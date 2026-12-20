@@ -1246,7 +1246,7 @@ fn a_straightened_leg_keeps_its_clearance_round_a_corner() {
                     area: None,
                 };
                 super::frame(&mut spec, p, t);
-                let super::Plan::Aim(a) = super::plan(&mut cache, spec, p, t, Fixed::ZERO, Fixed::ZERO) else { continue };
+                let super::Plan::Aim(a) = super::plan(&mut cache, spec, p, t, Fixed::ZERO, Fixed::ZERO, &mut None) else { continue };
                 let (px, pz, ax, az) = (p.x.to_f32() as f64, p.z.to_f32() as f64, a.x.to_f32() as f64, a.z.to_f32() as f64);
                 let nearest = (0..=400)
                     .map(|s| s as f64 / 400.0)

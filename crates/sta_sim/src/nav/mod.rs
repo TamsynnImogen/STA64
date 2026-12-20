@@ -834,7 +834,7 @@ impl Sim {
             // only way: it is dropped, and the craft plans as before.
             if keep_out.is_some() {
                 let plain = spec_with(&black_holes);
-                let open = |cache: &mut Cache, nav: &Option<(Spec, Vec3)>| nav.as_ref().is_none_or(|(s, g)| reachable(cache, s.clone(), p, *g));
+                let open = |cache: &mut Cache, nav: &Option<(Spec, Vec3)>| nav.as_ref().is_none_or(|(s, g)| reachable(cache, s, p, *g));
                 if !open(&mut self.nav, &planned) && open(&mut self.nav, &plain) {
                     self.watchdog.drop_keep_out(id);
                     planned = plain;
@@ -1062,8 +1062,8 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
 
 /// Whether the goal `t` lies in the component of `p`'s cell on the grid `spec` builds (true
 /// when `p` has no cell to plan from, or sits in a pocket the planner leaves to SIM-21).
-fn reachable(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3) -> bool {
-    let (_, grid) = cache.grid(spec);
+fn reachable(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
+    let (_, grid) = cache.grid_for(spec);
     let Some(start) = grid.entry(p) else { return true };
     let Some(component) = grid.component(start) else { return true };
     grid.size(component) < POCKET || grid.component(grid.cell_of(t)) == Some(component)
