@@ -1,4 +1,4 @@
-# Replace and replacement weapon rules per game (#PR)
+# Replace and replacement weapon rules per game (#2255)
 
 ## Needs your check
 

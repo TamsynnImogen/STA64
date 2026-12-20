@@ -1,4 +1,4 @@
-# PR #PR: ODF: replace and replacement weapon rules per game
+# PR #2255: ODF: replace and replacement weapon rules per game
 
 Evidence grade for every row: read from the hooks and the executables, static. Armada I, stock Armada II and Native are unchanged.
 
