@@ -1,5 +1,10 @@
 # Techtree files (.tt and FO .xml)
 
+A hash starts a single-line comment after a row or include. A leading
+`#include` still reads another tree. Delimit names containing a hash with
+quotes or angle brackets. Comments do not add prerequisites (#2356, guide
+pp. 83–85).
+
 Fleet Operations 4 text trees retain repeated positive dependency groups as
 alternatives, including groups contributed by an included file. A later
 zero-count entry adds no group and keeps earlier groups in this profile. The
