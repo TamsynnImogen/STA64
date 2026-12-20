@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Scale of the beam model radius, varying with target distance"
 
 [support]
-status = "yes"
+status = "partial"
 note = "Mining-beam model radius scale; absent or not positive counts as one. The engine's root default was not traced. Read in all five games."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

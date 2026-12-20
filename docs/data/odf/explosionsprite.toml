@@ -6,7 +6,7 @@ kind = "string;sprite"
 purpose = "Sprite for the detonation"
 
 [support]
-status = "yes"
+status = "partial"
 note = "Fleet Operations hooks only: the sprite of a beam's impact particle when the ordnance has no explosionHit; with one, that explosion is built instead and no particle is drawn. The modding guide's 'when the ordnance impacts' is too broad: beams only. The hooks' own default name is not resolved: STA64 keeps the engine's fixed impact sprite when the key is absent (INTERIM)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

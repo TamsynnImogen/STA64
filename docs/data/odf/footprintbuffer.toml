@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Rectangular footprint size blocking nearby building"
 
 [support]
-status = "yes"
+status = "partial"
 note = "Armada II family stations: widens the box on every side for the map-edge test and the station grid, not for the object test; a station with a positive value blocks other stations' grid test unless addToPlanner = 0. Absent: a larger engine default on starbases, else 0. Rotated stations widen every side as well. Grid cell rounding is not modelled."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

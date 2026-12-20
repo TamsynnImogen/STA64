@@ -1,7 +1,7 @@
 key = "buildName"
 
 [support]
-status = "yes"
+status = "partial"
 note = "Armada I: the title of one of the map editor's fixed build-list menus, shown as written (empty when absent). Read by Armada I only."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
