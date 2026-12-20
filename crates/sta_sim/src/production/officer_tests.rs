@@ -16,8 +16,21 @@ fn n(v: i32) -> Fixed {
 }
 
 fn content(pay_on_queue: bool) -> Arc<ContentDb> {
+    content_with(pay_on_queue, |_| {})
+}
+
+/// [`content`] with `tweak` applied to the rig's station.
+fn content_with(pay_on_queue: bool, tweak: impl Fn(&mut UnitDef)) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
-    let mut features = fake.features().clone();
+    content_in(fake.profile(), fake.features().clone(), pay_on_queue, tweak)
+}
+
+/// [`content_with`] under `profile` and its `features`.
+fn content_in(
+    profile: sta_content::Profile, features: sta_content::Features, pay_on_queue: bool, tweak: impl Fn(&mut UnitDef),
+) -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    let mut features = features;
     features.pay_on_queue = pay_on_queue;
     let unit = |name: &str, class: &str, officers: i32| {
         let mut u = UnitDef::new(name, class);
@@ -33,7 +46,7 @@ fn content(pay_on_queue: bool) -> Arc<ContentDb> {
     let mut rig = unit("off_rig", "constructionrig", 0);
     rig.movement = MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 0.2);
     rig.build.list = vec![DefRef::new("off_station5")];
-    let mut builder = ContentDb::builder().profile(fake.profile()).features(features.clone());
+    let mut builder = ContentDb::builder().profile(profile).features(features.clone());
     for w in fake.weapons() {
         builder = builder.weapon(w.clone());
     }
@@ -43,17 +56,25 @@ fn content(pay_on_queue: bool) -> Arc<ContentDb> {
             .unit(rig)
             .unit(unit("off_ship4", "craft", 4))
             .unit(unit("off_ship0", "craft", 0))
-            .unit(unit("off_station5", "shipyard", 5))
+            .unit({
+                let mut station = unit("off_station5", "shipyard", 5);
+                tweak(&mut station);
+                station
+            })
             .build()
             .unwrap(),
     )
 }
 
 fn game(pay_on_queue: bool, limit: Option<i32>) -> Sim {
+    game_on(content(pay_on_queue), limit)
+}
+
+fn game_on(content: Arc<ContentDb>, limit: Option<i32>) -> Sim {
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 26,
         map: Arc::new(MapDef::empty()),
-        content: content(pay_on_queue),
+        content,
         players: vec![PlayerSetup { id: OWNER, team: TeamId(0), race: "fx".into(), control: Control::Human }],
         options: GameOptions::default(),
     });
@@ -325,4 +346,66 @@ fn removing_a_prepaid_waiting_job_releases_only_its_officer_reservation() {
     sim.step(&[cmd(CommandKind::Order(Order::CancelBuild { builder: yard, slot: 1, job }))]);
     assert_eq!(sim.production.queue(yard).len(), 2);
     assert_eq!(officers(&sim), [n(8), n(12)]);
+}
+
+/// #2319: a rig whose structure cannot start on arrival reports its first lack, in the engines' order (dilithium,
+/// officers, crew), and nothing for a start that is paid.
+#[test]
+fn a_rig_refused_on_arrival_reports_its_first_lack() {
+    let arrive = |sim: &mut Sim, rig: EntityId, at: Vec3| {
+        sim.units.get_mut(rig).unwrap().pos = at;
+        sim.step(&[]).events.into_iter().filter_map(|e| match e {
+            SimEvent::StartRefused { by, shortage } => Some((by, shortage)),
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    let site = Vec3 { x: n(4000), y: Fixed::ZERO, z: Fixed::ZERO };
+    // Officers: the limit admits 4, the station takes 5.
+    let mut sim = game(false, Some(4));
+    let rig = spawn(&mut sim, "off_rig", 0);
+    assert!(order(&mut sim, rig, "off_station5", Some(site)));
+    assert_eq!(arrive(&mut sim, rig, site), vec![(rig, afford::Shortfall::Officers)]);
+    assert!(!sim.production.is_deploying(rig));
+    // Dilithium is tested first.
+    let mut sim = game_on(content_with(false, |station| station.build.cost = vec![n(100)]), Some(4));
+    let rig = spawn(&mut sim, "off_rig", 0);
+    assert!(order(&mut sim, rig, "off_station5", Some(site)));
+    assert_eq!(arrive(&mut sim, rig, site), vec![(rig, afford::Shortfall::Resource(0))]);
+    // Armada II: the station's crew above the team crew, once officers fit; officers are tested before crew.
+    let profile = sta_content::Profile::Sta2Classic;
+    let crewed = || content_in(profile, profile.features(), false, |station| station.crew = n(50));
+    for (limit, first) in [(8, afford::Shortfall::Crew), (4, afford::Shortfall::Officers)] {
+        let mut sim = game_on(crewed(), Some(limit));
+        sim.economy.set_personnel(OWNER, Some(n(10)), None);
+        let rig = spawn(&mut sim, "off_rig", 0);
+        assert!(order(&mut sim, rig, "off_station5", Some(site)));
+        assert_eq!(arrive(&mut sim, rig, site), vec![(rig, first)], "limit {limit}");
+    }
+    // Room for it: no report.
+    let mut sim = game(false, Some(8));
+    let rig = spawn(&mut sim, "off_rig", 0);
+    assert!(order(&mut sim, rig, "off_station5", Some(site)));
+    assert!(arrive(&mut sim, rig, site).is_empty());
+}
+
+/// #2318: deleting the running build and a stop announce the cancel; a queued job removed without starting
+/// announces nothing.
+#[test]
+fn cancelling_a_running_build_is_announced() {
+    let mut sim = game(false, None);
+    let yard = spawn(&mut sim, "off_yard", 0);
+    assert!(order(&mut sim, yard, "off_ship0", None));
+    assert!(order(&mut sim, yard, "off_ship4", None));
+    let jobs = sim.production_view().remove(0).jobs;
+    assert!(jobs[0].started && !jobs[1].started);
+    let cancelled = |events: &[SimEvent]| events.iter().filter(|e| matches!(e, SimEvent::BuildCancelled { .. })).cloned().collect::<Vec<_>>();
+    let delete = |slot: u32| cmd(CommandKind::Order(Order::CancelBuild { builder: yard, slot, job: jobs[slot as usize].queue_id.unwrap() }));
+    assert!(cancelled(&sim.step(&[delete(1)]).events).is_empty(), "a waiting job");
+    let out = sim.step(&[delete(0)]);
+    assert_eq!(cancelled(&out.events), vec![SimEvent::BuildCancelled { builder: yard, what: jobs[0].def }]);
+    // A stop with a running build.
+    assert!(order(&mut sim, yard, "off_ship0", None));
+    let what = sim.production_view().remove(0).jobs[0].def;
+    let out = sim.step(&[cmd(CommandKind::Order(Order::Stop { units: vec![yard] }))]);
+    assert_eq!(cancelled(&out.events), vec![SimEvent::BuildCancelled { builder: yard, what }]);
 }

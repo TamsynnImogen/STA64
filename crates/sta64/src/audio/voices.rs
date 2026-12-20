@@ -36,6 +36,9 @@
 //!   (#2020): heard when the unit is the local player's, or the event is `Global`.
 //! - A [`SimEvent::ReplacementSaid`] plays the replacement weapon's `replacementEvent` (Fleet Operations hooks),
 //!   heard by the speaker's owner only.
+//! - A [`SimEvent::BuildCancelled`] says the producer's cancel lines ([`cancel_lines`]) and a
+//!   [`SimEvent::StartRefused`] the line of the first lack ([`refusal_line`]), Armada II family, for the local
+//!   player's own units only.
 //! - A [`SimEvent::Hit`] on one of the local player's units by another player plays
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
 //!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
@@ -54,6 +57,7 @@ use bevy::time::Real;
 use sta_content::{Profile, UnitDef, VoiceTopic};
 use sta_sim::command::AlertState;
 use sta_sim::event::SimEvent;
+use sta_sim::production::afford::Shortfall;
 use sta_sim::{EntityId, PlayerId};
 
 use super::{Resolver, play_sounds};
@@ -104,6 +108,19 @@ const RESEARCH_BEGIN: &str = "ResearchBegin";
 const RESEARCH_COMPLETE: &str = "ResearchComplete";
 const SHIP_UPGRADE_BEGIN: &str = "ShipUpgradeBegin";
 const SHIP_UPGRADE_COMPLETE: &str = "ShipUpgradeComplete";
+// The cancel lines (lookup names into the install's events table; read from the executable and the Fleet Operations
+// hooks, static).
+const CONSTRUCTION_CANCELLED: &str = "ConstructionCancelled";
+const RESEARCH_CANCELLED: &str = "ResearchCancelled";
+const SHIP_UPGRADE_CANCELLED: &str = "ShipUpgradeCancelled";
+// The advisor lines of a start the team cannot pay, one per lack (lookup names into the install's events table; read
+// from the executable and the Fleet Operations hooks, static). A lack of officers says the team race's
+// `insufficientOfficersEvent` instead.
+const INSUFFICIENT_DILITHIUM: &str = "InsufficientDilithium";
+const INSUFFICIENT_CREW: &str = "InsufficientCrew";
+const INSUFFICIENT_LATINUM: &str = "InsufficientLatinum";
+const INSUFFICIENT_METAL: &str = "InsufficientMetal";
+const INSUFFICIENT_BIOMATTER: &str = "InsufficientBiomatter";
 
 /// Which end of a build an advisor line marks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +169,48 @@ pub fn construction_line(profile: Profile, producer: &str, item: &UnitDef, phase
         (Set::Upgrade, BuildPhase::Begin) => SHIP_UPGRADE_BEGIN,
         (Set::Upgrade, BuildPhase::Complete) => SHIP_UPGRADE_COMPLETE,
     })
+}
+
+/// The advisor lines a cancelled running build says, in order (Armada II family; read from the executable and the
+/// Fleet Operations hooks, static). Every producer says the construction-cancelled line; a research station says its
+/// own line first (the research line, or the upgrade line for a pod with `isShipUpgrade`), an evolver the upgrade line
+/// first, so those say two. Under the hooks the cancelled item's `constructionVoice` picks the producer's line and
+/// the research station's line (1 and 2 the construction line, 3 research, 4 upgrade, 5 none, other values the
+/// line the producer would say); the evolver's own line is not rerouted.
+pub fn cancel_lines(profile: Profile, producer: &str, item: &UnitDef) -> Vec<&'static str> {
+    let routed = |stock: &'static str| -> Option<&'static str> {
+        match item.sounds.construction_voice.filter(|_| profile.has_fo_hook()) {
+            Some(1 | 2) => Some(CONSTRUCTION_CANCELLED),
+            Some(3) => Some(RESEARCH_CANCELLED),
+            Some(4) => Some(SHIP_UPGRADE_CANCELLED),
+            Some(5) => None,
+            _ => Some(stock),
+        }
+    };
+    let own = match producer {
+        "research" => {
+            let upgrade = item.class.0 == "pod" && item.raw.bool("isShipUpgrade").unwrap_or(false);
+            routed(if upgrade { SHIP_UPGRADE_CANCELLED } else { RESEARCH_CANCELLED })
+        }
+        "evolver" => Some(SHIP_UPGRADE_CANCELLED),
+        _ => None,
+    };
+    own.into_iter().chain(routed(CONSTRUCTION_CANCELLED)).collect()
+}
+
+/// The advisor line of a start refused for `shortage` ([`SimEvent::StartRefused`]; Armada II family, read from the
+/// executable and the Fleet Operations hooks, static): `None` for officers, which say the team race's
+/// `insufficientOfficersEvent`. Resource ids as the sim's: dilithium, latinum, metal, biomatter. INTERIM: Roots sends
+/// the biomatter line elsewhere by a field of the local player's race that is not read, so it says nothing there.
+pub fn refusal_line(profile: Profile, shortage: Shortfall) -> Option<&'static str> {
+    match shortage {
+        Shortfall::Resource(0) => Some(INSUFFICIENT_DILITHIUM),
+        Shortfall::Crew => Some(INSUFFICIENT_CREW),
+        Shortfall::Resource(1) => Some(INSUFFICIENT_LATINUM),
+        Shortfall::Resource(2) => Some(INSUFFICIENT_METAL),
+        Shortfall::Resource(3) if profile != Profile::Fo4 => Some(INSUFFICIENT_BIOMATTER),
+        _ => None,
+    }
 }
 
 /// The `attackPower` a class without the key counts in the combat situation: the craft class root's default (read
@@ -333,7 +392,9 @@ pub struct SpecialVoice {
 /// that is when any of the ordered units has it on (a toggle, a running beam or projection, an aura or boost, a
 /// switched resource weapon, a weapon that starts toggled on); a target click and a press of an unlit button set it
 /// (read from the executable, static; Armada II, Fleet Operations 3.x and 4, Roots). INTERIM: Shift with a lit
-/// button sets it in the original; STA64's special button has no Shift variant.
+/// button sets it in the original; STA64's special button has no Shift variant. INTERIM: in a mixed selection each
+/// unit's own special in `slot` counts; how the original lights one button over classes whose slots differ was not
+/// compared.
 pub fn special_voice(
     db: &sta_content::ContentDb,
     view: &sta_sim::WorldView,
@@ -702,6 +763,8 @@ fn run_voices(
     let mut separated = Vec::new();
     let mut shot_events = Vec::new();
     let mut replacement_lines = Vec::new();
+    let mut cancels = Vec::new();
+    let mut refusals = Vec::new();
     for SimMsg(ev) in sim.read() {
         match ev {
             SimEvent::BuildStarted { builder, what } => builds.push((*builder, Some(*what), BuildPhase::Begin)),
@@ -719,6 +782,8 @@ fn run_voices(
                 }
             }
             SimEvent::CloakStarted { id, on, .. } => cloaks.push((*id, *on)),
+            SimEvent::BuildCancelled { builder, what } => cancels.push((*builder, *what)),
+            SimEvent::StartRefused { by, shortage } => refusals.push((*by, *shortage)),
             SimEvent::ReplacementSaid { speaker, weapon } => {
                 if let Some(name) = db.weapon(*weapon).and_then(|w| w.replace.as_ref()).and_then(|r| r.options.event.clone()) {
                     replacement_lines.push((*speaker, name));
@@ -829,6 +894,32 @@ fn run_voices(
             }
         }
     }
+    // A cancelled running build: the producer's cancel lines ([`cancel_lines`]), and a start the team could not pay:
+    // the line of its first lack ([`refusal_line`]) or, for officers, the team race's `insufficientOfficersEvent`
+    // (absent or unknown: silent). The local player's own units only (the lines are not `Global`).
+    let mut officer_lines = Vec::new();
+    if profile.is_armada2() {
+        for (builder, what) in cancels {
+            let (Some(producer), Some(item)) = (def_of(builder), db.unit(what)) else { continue };
+            if owned(builder) {
+                for name in cancel_lines(profile, &producer.class.0, item) {
+                    speak(st, builder, Line::Computer(name), None);
+                }
+            }
+        }
+        for (by, shortage) in refusals {
+            if !owned(by) {
+                continue;
+            }
+            if shortage == Shortfall::Officers {
+                if let Some(event) = st.race.as_deref().and_then(|race| db.race_officer_event(race)).filter(|n| known(n)) {
+                    officer_lines.push(event.to_owned());
+                }
+            } else if let Some(name) = refusal_line(profile, shortage) {
+                speak(st, by, Line::Computer(name), None);
+            }
+        }
+    }
     // A craft the nebula's hit destroyed this tick is only in the previous view.
     for (id, name) in nebula {
         if owned(id) {
@@ -850,6 +941,9 @@ fn run_voices(
         if let Some(name) = line.filter(|n| known(n)) {
             out.write(PlaySound { name, at: None, bus: Bus::Voice });
         }
+    }
+    for name in officer_lines {
+        out.write(PlaySound { name, at: None, bus: Bus::Voice });
     }
     // A build head that waits for officers: the producer's team race's `insufficientOfficersEvent`, on every tick the
     // head waits (the build start is tried again each tick; `super::EventGate`'s `TriggerInterval` spaces the line).
@@ -1369,6 +1463,72 @@ mod tests {
                 got.extend(r.frame());
             }
             assert!(got.is_empty(), "another player's build is not announced: {got:?}");
+        }
+    }
+
+    /// #2318: the cancel lines per producer, `isShipUpgrade` and `constructionVoice`; the evolver's own line is not
+    /// rerouted by the hooks.
+    #[test]
+    fn cancel_lines_by_producer_and_construction_voice() {
+        let db = db(Profile::Fo4);
+        let item = |n: &str| db.unit(db.key(n).unwrap()).unwrap().clone();
+        let mut upgrade_pod = UnitDef::new("pod_x", "pod");
+        upgrade_pod.raw = Arc::new(sta_odf::resolve("pod_x", &mut |_| Some("isShipUpgrade = 1\n".into())).unwrap());
+        for p in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(cancel_lines(p, "shipyard", &item("cruiser")), [CONSTRUCTION_CANCELLED]);
+            assert_eq!(cancel_lines(p, "constructionrig", &item("base")), [CONSTRUCTION_CANCELLED]);
+            assert_eq!(cancel_lines(p, "research", &item("cruiser")), [RESEARCH_CANCELLED, CONSTRUCTION_CANCELLED]);
+            assert_eq!(cancel_lines(p, "research", &upgrade_pod), [SHIP_UPGRADE_CANCELLED, CONSTRUCTION_CANCELLED]);
+            assert_eq!(cancel_lines(p, "evolver", &item("cruiser")), [SHIP_UPGRADE_CANCELLED, CONSTRUCTION_CANCELLED]);
+        }
+        for p in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(cancel_lines(p, "shipyard", &item("cv2")), [CONSTRUCTION_CANCELLED]);
+            assert_eq!(cancel_lines(p, "shipyard", &item("cv3")), [RESEARCH_CANCELLED]);
+            assert_eq!(cancel_lines(p, "research", &item("cv3")), [RESEARCH_CANCELLED, RESEARCH_CANCELLED]);
+            assert_eq!(cancel_lines(p, "shipyard", &item("cv4")), [SHIP_UPGRADE_CANCELLED]);
+            assert_eq!(cancel_lines(p, "research", &item("cv5")), Vec::<&str>::new());
+            assert_eq!(cancel_lines(p, "evolver", &item("cv5")), [SHIP_UPGRADE_CANCELLED]);
+        }
+        assert_eq!(cancel_lines(Profile::Sta2Classic, "shipyard", &item("cv3")), [CONSTRUCTION_CANCELLED]);
+    }
+
+    /// #2318, #2319: a cancelled running build says the producer's cancel lines and a refused start the line of its
+    /// first lack, officers the team race's `insufficientOfficersEvent`; the local player's own units only, Armada II
+    /// family only; Roots says no biomatter line.
+    #[test]
+    fn a_cancel_and_a_refused_start_say_their_advisor_lines() {
+        let world = |owner: u32, cv3: &str| {
+            format!(
+                r#"{{ units: [
+                    {{ id: 1, def: "lab", owner: {owner}, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
+                    {{ id: 2, def: "cruiser", owner: {owner}, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 50 }} }}] }},
+                  ], events: [
+                    {{ at: 20, event: {{ BuildCancelled: {{ builder: 1, what: {cv3} }} }} }},
+                    {{ at: 30, event: {{ StartRefused: {{ by: 2, shortage: "Officers" }} }} }},
+                    {{ at: 40, event: {{ StartRefused: {{ by: 2, shortage: {{ Resource: 2 }} }} }} }},
+                    {{ at: 50, event: {{ StartRefused: {{ by: 2, shortage: {{ Resource: 3 }} }} }} }},
+                  ] }}"#
+            )
+        };
+        for (profile, said) in [
+            (Profile::Sta2Classic, vec![RESEARCH_CANCELLED, CONSTRUCTION_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, INSUFFICIENT_BIOMATTER]),
+            (Profile::FleetOps4, vec![RESEARCH_CANCELLED, RESEARCH_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, INSUFFICIENT_BIOMATTER]),
+            (Profile::Fo4, vec![RESEARCH_CANCELLED, RESEARCH_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL]),
+            (Profile::Sta1Classic, vec![]),
+            (Profile::Native, vec![]),
+        ] {
+            let with_event = || db(profile).with_race_officer_events(vec![("federation".into(), "MadeUpShortOfOfficers".into())]);
+            let cv3 = with_event().key("cv3").unwrap().0.to_string();
+            for owner in [0, 1] {
+                let mut r = rig_as(&world(owner, &cv3), profile);
+                r.app.insert_resource(ContentRes(Arc::new(with_event())));
+                let mut got = Vec::new();
+                for _ in 0..60 {
+                    got.extend(r.frame());
+                }
+                let expected: Vec<String> = if owner == 0 { said.iter().map(|s| s.to_string()).collect() } else { Vec::new() };
+                assert_eq!(got, expected, "{profile:?}, owner {owner}");
+            }
         }
     }
 

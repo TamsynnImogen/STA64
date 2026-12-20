@@ -323,6 +323,20 @@ fn pay(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: Co
     true
 }
 
+impl Production {
+    /// What `p` lacks first to start building `def`, in the engines' test order
+    /// ([`afford::start_shortfall`]).
+    pub(crate) fn start_shortfall(&self, units: &Entities, db: &ContentDb, eco: &Economy, p: PlayerId, def: ContentKey) -> Option<afford::Shortfall> {
+        let d = db.unit(def)?;
+        afford::start_shortfall(
+            &eco.stock_of(p),
+            &eco.scaled_cost(p, &d.build.cost),
+            !self.officers_admit(units, db, eco, p, def),
+            afford::crew_short(db, d, eco.crew_of(p)),
+        )
+    }
+}
+
 fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: ContentKey) {
     let Some(d) = db.unit(def) else { return };
     for (i, c) in eco.scaled_cost(p, &d.build.cost).into_iter().enumerate() {
@@ -588,11 +602,12 @@ impl Production {
 
     /// Explicit Stop preserves the existing non-refundable active-weld rule.
     /// The caller removes these unfinished actors through ordinary despawn.
-    pub(crate) fn cancel_welds(&mut self, ids: &[EntityId]) -> Vec<EntityId> {
+    /// Returns `(site, builder)` per cancelled weld.
+    pub(crate) fn cancel_welds(&mut self, ids: &[EntityId]) -> Vec<(EntityId, EntityId)> {
         let sites: Vec<_> = self.welds.iter()
             .filter(|(site, weld)| ids.contains(site) || ids.contains(&weld.builder))
-            .map(|(site, _)| site).collect();
-        for &site in &sites { self.welds.remove(site); }
+            .map(|(site, weld)| (site, weld.builder)).collect();
+        for &(site, _) in &sites { self.welds.remove(site); }
         sites
     }
 
@@ -785,7 +800,9 @@ impl Production {
     /// Its paid active build credits the class costs and discharges officers.
     /// For preload and other profiles, refunding exactly the paid jobs is
     /// STA64's interim rule and matches its existing queue-wide cancellation.
-    /// The normal production step admits and starts the next job in this tick.
+    /// The normal production step admits and starts the next job in this tick. Cancelling the
+    /// started job announces [`SimEvent::BuildCancelled`] into `events` (the player's queue delete
+    /// cancels the running build only when it deletes that job; read from the executable, static).
     pub(crate) fn cancel_build(
         &mut self,
         db: &ContentDb,
@@ -794,6 +811,7 @@ impl Production {
         builder: &Entity,
         slot: u32,
         job: BuildQueueId,
+        events: &mut Vec<SimEvent>,
     ) -> bool {
         if db.unit(builder.def).is_some_and(|def| def.fleet_policy.lock_queue) {
             return false;
@@ -810,12 +828,16 @@ impl Production {
         if item.paid {
             refund(eco, db, units, item.owner, item.def);
         }
+        if item.started {
+            events.push(SimEvent::BuildCancelled { builder: builder.id, what: item.def });
+        }
         true
     }
 
     /// `Stop` or a non-queued `Move`: drop the queues and deploys of the
     /// player's `ids`, refunding what was paid. A pending rig deploy leaves
-    /// the rig's movement to the caller.
+    /// the rig's movement to the caller. Returns the running builds it
+    /// dropped, `(builder, what)`.
     pub(crate) fn cancel(
         &mut self,
         db: &ContentDb,
@@ -823,17 +845,22 @@ impl Production {
         eco: &mut Economy,
         player: PlayerId,
         ids: &[EntityId],
-    ) {
+    ) -> Vec<(EntityId, ContentKey)> {
+        let mut running = Vec::new();
         for &id in ids {
             if units
                 .get(id)
                 .is_some_and(|u| !player.is_player() || (u.owner == player
                     && !db.unit(u.def).is_some_and(|def| def.fleet_policy.lock_queue)))
             {
+                if let Some(head) = self.queues.get(id).and_then(|q| q.first()).filter(|job| job.started) {
+                    running.push((id, head.def));
+                }
                 self.drop_queue(db, units, eco, id);
                 self.drop_deploy(db, units, eco, id);
             }
         }
+        running
     }
 
     /// One tick: finish welds and queue heads, then start queue heads and
@@ -1072,6 +1099,11 @@ impl Production {
             }
             self.deploys.remove(rig);
             if !d.paid && !(self.officers_admit(units, db, eco, d.owner, d.def) && pay(eco, db, units, d.owner, d.def)) {
+                // The rig's start fails through the producer's build start, which says the first lack
+                // and drops the job (read from the executable, static).
+                if let Some(shortage) = self.start_shortfall(units, db, eco, d.owner, d.def) {
+                    events.push(SimEvent::StartRefused { by: rig, shortage });
+                }
                 continue;
             }
             let Some(def) = db.unit(d.def) else { continue };

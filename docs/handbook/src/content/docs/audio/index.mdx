@@ -6,6 +6,8 @@ sources:
   - crates/sta_assets/src/audio.rs
   - crates/sta64/src/audio/sfx.rs
   - crates/sta64/src/audio/voices.rs
+  - crates/sta_sim/src/production/mod.rs
+  - crates/sta_sim/src/replacement.rs
   - crates/sta64/src/audio/ambient.rs
   - crates/sta64/src/audio/mixer.rs
   - crates/sta64/src/audio/mod.rs
@@ -233,6 +235,15 @@ the build waits, as often as the event's `TriggerInterval` allows. Your own
 race's line is said, whichever race built the producer. Armada I does not read
 the key.
 
+The same line is said once when a construction rig reaches its site and the
+structure's officers do not fit (the rig then drops the build), and, under Fleet
+Operations 4 and Roots, when a replacement weapon's activation needs more
+officers than you have free. Those two starts test every cost in one order:
+dilithium, officers, crew, latinum, metal, biomatter; the first one short says
+its line (a fixed advisor line for the others) and nothing is charged. Roots
+says no line for a biomatter shortage yet: its engine sends that line elsewhere
+for some races.
+
 ```ini
 // my_race.odf
 insufficientOfficersEvent = "MyRaceNeedsOfficers"
@@ -249,12 +260,21 @@ the ship lines, 2 the facility lines, 3 the research lines, 4 the upgrade lines,
 and 5 says nothing. 0 and other values keep the producer's lines. Armada I
 announces the end of a build only, at the new unit.
 
+Cancelling the build that is running (deleting it from the queue, or stopping
+the producer) says the construction-cancelled line; deleting a build that has
+not started says nothing. A research station first says its research-cancelled
+line (the upgrade-cancelled line for a pod with `isShipUpgrade`), and an evolver
+its upgrade-cancelled line, so they say two lines. Under Fleet Operations
+`constructionVoice` picks the cancel line too, for the producer's line and the
+research station's own: 1 and 2 the construction line, 3 research, 4 upgrade,
+5 none.
+
 :::note[Unverified]
 Which unit of a group speaks when the first one cannot carry out the order was
 not measured. When two units tie for one of the units a combat situation keeps
 an eye on, the original takes the first in its own search order and STA64 the
-first in its unit order. An order that switches a special weapon other than a
-point defence off says the same as one that switches it on.
+first in its unit order. Whether the original plays both lines of a research
+station's cancel was not heard.
 :::
 
 ## What is not finished
@@ -264,7 +284,7 @@ point defence off says the same as one that switches it on.
 - Repair ships say the station-assistance line, but do not repair stations yet.
 - With dilithium short, a build that waits says nothing yet; Armada I's
   officer shortage line is not played yet.
-- The construction cancel line, the multi-unit fusing weapon's `eventFire` and
+- The multi-unit fusing weapon's `eventFire` and
   `eventCancel`, and the Fleet Operations weapon classes' `eventFire` are not
   played yet. The fusing weapon's `offSound` plays once at the fused ship when
   the fusion completes (Armada II family).
