@@ -703,9 +703,10 @@ pub struct Weapons {
     special_fire: Vec<(EntityId, EntityId)>,
     /// The crafts whose attack order's target fails the commanded-target test because their last
     /// commanded special was `beneficial`, with the enemy that takes its place as their current
-    /// target (`Sim::beneficial_picks`): fired at and approached as the order's target is.
-    /// Ascending craft id. Set by the sim before each tick's approach; not state of its own.
-    beneficial_picks: Vec<(EntityId, EntityId)>,
+    /// target, `None` for no target at all (`Sim::beneficial_picks`): fired at and approached
+    /// as the order's target is. Ascending craft id. Set by the sim before each tick's
+    /// approach; not state of its own.
+    beneficial_picks: Vec<(EntityId, Option<EntityId>)>,
     /// The invalid-target marks of this update (`super::invalid_target`): team bits per unit,
     /// ascending id. Set by the sim before each step; not state of its own.
     invalid: Vec<(EntityId, u32)>,
@@ -1109,25 +1110,34 @@ impl Weapons {
     }
 
     /// The enemies that take the place of attack orders' targets this tick (ascending craft id).
-    pub(crate) fn set_beneficial_picks(&mut self, rows: Vec<(EntityId, EntityId)>) {
+    pub(crate) fn set_beneficial_picks(&mut self, rows: Vec<(EntityId, Option<EntityId>)>) {
         self.beneficial_picks = rows;
     }
 
-    /// The enemy that takes the place of `id`'s attack order's target this tick, if any.
-    pub(crate) fn beneficial_pick(&self, id: EntityId) -> Option<EntityId> {
+    /// What takes the place of `id`'s attack order's target this tick, if anything: an enemy,
+    /// or `Some(None)` for no target at all.
+    pub(crate) fn beneficial_pick(&self, id: EntityId) -> Option<Option<EntityId>> {
         self.beneficial_picks.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.beneficial_picks[i].1)
     }
 
     /// The order's target the regular weapons of `id` fire at: its attack order's, else the
     /// target its held commanded special gives them, unless the unit holds its fire
     /// (`Opportunity::No`; STA64's choice, not traced in the original).
+    ///
+    /// After a beneficial special the attack order's target may be replaced
+    /// ([`Weapons::beneficial_pick`]); the replacement is fired at only while opportunity fire
+    /// is allowed.
     fn ordered_target(&self, id: EntityId, opportunity: Opportunity) -> Option<EntityId> {
-        self.attack.get(id).map(|&t| self.beneficial_pick(id).unwrap_or(t)).or_else(|| {
-            if opportunity == Opportunity::No {
-                return None;
-            }
-            self.special_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.special_fire[i].1)
-        })
+        if let Some(&t) = self.attack.get(id) {
+            return match self.beneficial_pick(id) {
+                None => Some(t),
+                Some(pick) => pick.filter(|_| opportunity != Opportunity::No),
+            };
+        }
+        if opportunity == Opportunity::No {
+            return None;
+        }
+        self.special_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.special_fire[i].1)
     }
 
     /// The invalid-target marks for the next step (ascending unit id).

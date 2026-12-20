@@ -209,6 +209,12 @@ fn attack_after_special(profile: Profile, beneficial: bool, computer: bool, bait
 /// [`attack_after_special`], the caster's flag set by hand after the special when `flag` (as a
 /// mission script's order on a computer player's craft would).
 fn attack_after_special_flagged(profile: Profile, beneficial: bool, computer: bool, bait: Option<i32>, flag: bool) -> (Vec<EntityId>, Sim, [EntityId; 3]) {
+    attack_after_special_with(profile, beneficial, computer, bait, flag, |_, _| {})
+}
+
+/// [`attack_after_special_flagged`], `prep` run on the sim and [caster, far enemy, second
+/// enemy] before the first order.
+fn attack_after_special_with(profile: Profile, beneficial: bool, computer: bool, bait: Option<i32>, flag: bool, prep: impl Fn(&mut Sim, [EntityId; 3])) -> (Vec<EntityId>, Sim, [EntityId; 3]) {
     let effect = if beneficial { restore() } else { A2Effect::SensorJammer };
     let mut sim = sim(db(profile, special(effect, beneficial), false), computer);
     let db = Arc::clone(sim.content.as_ref().unwrap());
@@ -222,6 +228,7 @@ fn attack_after_special_flagged(profile: Profile, beneficial: bool, computer: bo
         let u = sim.units.get_mut(id).unwrap();
         u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
     }
+    prep(&mut sim, [caster, far, bait]);
     let aim = if beneficial { friend } else { far };
     let special = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![caster], slot: 0, target: Target::Entity(aim) }) };
     WorldSource::step(&mut sim, &[special]);
@@ -403,4 +410,76 @@ fn bad_last_special_rows_are_refused() {
     assert!(with_rows(&sim, &[EntityId(9_999)]).is_err(), "unknown entity");
     let (sim, caster, ..) = two_specials(Profile::Native);
     assert!(with_rows(&sim, &[caster]).is_err(), "outside the Armada II family");
+}
+
+/// A change of owner keeps the flag: the engine builds a craft's process, which holds the flag,
+/// only when the craft is created or loaded, and a capture or another owner change goes through
+/// the team change alone (stock and the three Fleet Operations hooks; read from the executable
+/// and the hooks, static).
+#[test]
+fn a_change_of_owner_keeps_the_last_special_flag() {
+    for profile in A2 {
+        let (_, mut sim, [caster, ..]) = attack_after_special(profile, true, false, Some(-200));
+        assert!(sim.last_special_beneficial.contains(caster), "{profile:?}");
+        assert!(sim.transfer_owner(PlayerId::SCRIPT, caster, PlayerId(1)), "{profile:?}");
+        assert_eq!(sim.units.get(caster).map(|u| u.owner), Some(PlayerId(1)), "{profile:?}");
+        assert!(sim.last_special_beneficial.contains(caster), "{profile:?}: kept across the owner change");
+    }
+}
+
+/// The combat assessment may pick the ordered target itself: then the craft acts as if it had
+/// no flag and closes on its ordered target.
+#[test]
+fn an_ordered_target_that_outscores_the_other_enemy_stays_the_target() {
+    for profile in A2 {
+        let shielded = |sim: &mut Sim, [_, _, bait]: [EntityId; 3]| {
+            for s in sim.units.get_mut(bait).unwrap().shields.now.iter_mut() {
+                *s = Fixed::from_int(10_000);
+            }
+        };
+        let (_, sim, [caster, far, bait]) = attack_after_special_with(profile, true, false, Some(-200), false, shielded);
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let score = |id| crate::combat::targeting::score(&db, sim.units.get(id).unwrap());
+        assert!(score(far) > score(bait), "{profile:?}: the ordered target scores higher");
+        assert_eq!(sim.weapons.beneficial_pick(caster), None, "{profile:?}");
+        assert!(goal_x(&sim, caster).is_some_and(|x| x > Fixed::ZERO), "{profile:?}: closes on the ordered target");
+    }
+}
+
+/// At green alert the engine's pick gives no target at all: the craft fires at nothing, not
+/// even an enemy in reach, and keeps closing on its ordered target. At yellow, without a recent
+/// hit, the other enemy is still its current target (it does not close on the ordered target)
+/// but its weapons hold.
+#[test]
+fn green_alert_fires_at_nothing_and_closes_on_the_order_yellow_holds_fire_at_the_pick() {
+    for profile in A2 {
+        let green = |sim: &mut Sim, [caster, ..]: [EntityId; 3]| {
+            assert!(sim.edit_alert(caster, crate::command::AlertState::Green));
+        };
+        let (fired, sim, [caster, ..]) = attack_after_special_with(profile, true, false, Some(-200), false, green);
+        assert!(fired.is_empty(), "{profile:?}: green {fired:?}");
+        assert_eq!(sim.weapons.beneficial_pick(caster), Some(None), "{profile:?}");
+        assert!(goal_x(&sim, caster).is_some_and(|x| x > Fixed::ZERO), "{profile:?}: green closes on the ordered target");
+        let yellow = |sim: &mut Sim, [caster, ..]: [EntityId; 3]| {
+            assert!(sim.edit_alert(caster, crate::command::AlertState::Yellow));
+        };
+        let (fired, sim, [caster, _, bait]) = attack_after_special_with(profile, true, false, Some(-200), false, yellow);
+        assert!(fired.is_empty(), "{profile:?}: yellow {fired:?}");
+        assert_eq!(sim.weapons.beneficial_pick(caster), Some(Some(bait)), "{profile:?}");
+        assert!(goal_x(&sim, caster).is_none_or(|x| x <= Fixed::ZERO), "{profile:?}: yellow does not close on the ordered target");
+    }
+}
+
+/// An ordered target within the weapons' reach, seen, an enemy and not behind a planet stays
+/// the target while the flag is on.
+#[test]
+fn an_ordered_target_in_reach_is_kept() {
+    for profile in A2 {
+        let near = |sim: &mut Sim, [_, far, _]: [EntityId; 3]| {
+            sim.units.get_mut(far).unwrap().pos = at(300, 0);
+        };
+        let (fired, sim, [caster, far, _]) = attack_after_special_with(profile, true, false, Some(-200), false, near);
+        assert_eq!(fired.first(), Some(&far), "{profile:?}: {fired:?}");
+        assert_eq!(sim.weapons.beneficial_pick(caster), None, "{profile:?}");
+    }
 }

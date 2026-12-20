@@ -236,7 +236,7 @@ impl Sim {
     /// craft's order (Armada II family): the craft's flag takes the special's `beneficial`,
     /// whatever the cast then does (cooldown, energy and readiness are not asked). The engine
     /// stores no order, and so sets nothing, for an order with no target or for a multi-ship
-    /// special (the fusions that need several crafts); a computer player fires its specials directly,
+    /// special (`multiReqClass` keys); a computer player fires its specials directly,
     /// never through this order (read from the executable, static), so STA64's computer
     /// players' special orders set nothing either.
     pub(crate) fn latch_commanded_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) {
@@ -244,10 +244,7 @@ impl Sim {
             return;
         }
         let Some(weapon) = self.a1_script_special(db, id, slot) else { return };
-        use sta_content::{A2Effect, stock_special::{Beam, StockSpecial}};
-        let multi_ship = matches!(weapon.a2_special.map(|s| s.effect),
-            Some(A2Effect::Stock(StockSpecial::CubeFusion { .. } | StockSpecial::Beam { effect: Beam::BioPulse { .. }, .. })));
-        if multi_ship {
+        if weapon.multi_ship {
             return;
         }
         let on = weapon.base.beneficial == Some(true);
@@ -255,16 +252,26 @@ impl Sim {
     }
 
     /// The crafts whose plain attack order's target fails the commanded-target test this tick
-    /// because their last commanded special was `beneficial`, with the enemy that becomes their
-    /// current target instead (Armada II family; read from the executable and the three Fleet
+    /// because their last commanded special was `beneficial`, with what becomes their current
+    /// target instead (Armada II family; read from the executable and the three Fleet
     /// Operations hooks, static). Stock Armada II lets a computer player's craft keep its
-    /// ordered target whatever the flag; the hooks remove that case. A failing craft keeps its
-    /// ordered target while it is within its weapons' reach; otherwise the combat assessment's
-    /// best-scored enemy within its scan range (not only its weapons' reach; the same pick as
-    /// the idle assist's own target) becomes its current target: its regular weapons fire at
-    /// it and it closes on it as on an attack order's target. With no such enemy it has no
-    /// row and keeps closing on its ordered target. Ascending.
-    pub(crate) fn beneficial_picks(&mut self, db: &ContentDb) -> Vec<(EntityId, EntityId)> {
+    /// ordered target whatever the flag; the hooks remove that case. For a failing craft:
+    ///
+    /// - at green alert the engine's pick gives no target at all: the row says `None`, its
+    ///   regular weapons fire at nothing and it keeps closing on its ordered target;
+    /// - it keeps its ordered target (no row) while that target is within its weapons' reach,
+    ///   seen by its owner, an enemy, not marked invalid for it and not behind a planet;
+    /// - otherwise the combat assessment's best-scored enemy becomes its current target: its
+    ///   regular weapons fire at it (at yellow only while opportunity fire is allowed) and it
+    ///   closes on it as on an attack order's target. When that enemy is the ordered target
+    ///   itself, or there is none, there is no row and it closes on its ordered target.
+    ///
+    /// The assessment is approximated (see the `beneficial` key note): its reach is the larger
+    /// of the craft's sensor range and its weapons' reach, centre to centre in three
+    /// dimensions, without the team's sensor upgrade; it is taken every tick (the engine
+    /// refreshes it every two seconds or when a unit it tracks dies), and ties go to the
+    /// nearer on the map plane, then the lower id. Ascending.
+    pub(crate) fn beneficial_picks(&mut self, db: &ContentDb) -> Vec<(EntityId, Option<EntityId>)> {
         if self.last_special_beneficial.is_empty() || !db.profile().is_armada2() {
             return Vec::new();
         }
@@ -283,17 +290,34 @@ impl Sim {
         let mut rows = Vec::new();
         for (id, ordered) in latched {
             let (Some(u), Some(o)) = (self.units.get(id), self.units.get(ordered)) else { continue };
-            let Some(def) = db.unit(u.def) else { continue };
-            let Some(range) = crate::movement::approach::attack_range(db, def) else { continue };
-            if crate::combat::weapons::in_fire_reach(db, u, o, range) {
+            if self.alerts.state(id) == crate::command::AlertState::Green {
+                rows.push((id, None));
                 continue;
             }
+            let Some(def) = db.unit(u.def) else { continue };
+            let Some(range) = crate::movement::approach::attack_range(db, def) else { continue };
             let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
-            let candidates = self.units.iter().filter(|t| t.id != ordered
+            let side = |t: &crate::world::Entity| crate::relations::Side::of(t, self.perception.get(t.id).copied().unwrap_or(t.owner));
+            let valid = crate::combat::weapons::in_fire_reach(db, u, o, range)
+                && seen.is_none_or(|ids| ids.binary_search(&ordered).is_ok())
+                && dip.units_enemy(crate::relations::Side::of(u, u.owner), side(o))
+                && !self.marked_for(u, o)
+                && !planets.block(u.pos, o.pos, ordered);
+            if valid {
+                continue;
+            }
+            let reach = def.sensor.max(range);
+            let within = |t: &crate::world::Entity| {
+                let (dx, dy, dz) = (t.pos.x - u.pos.x, t.pos.y - u.pos.y, t.pos.z - u.pos.z);
+                dx * dx + dy * dy + dz * dz <= reach * reach
+            };
+            let candidates = self.units.iter().filter(|t| within(t)
                 && crate::combat::targeting::candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
-                && !self.marked_for(u, t) && !planets.block(u.pos, t.pos, t.id));
-            if let Some(pick) = crate::combat::targeting::best(db, u, def.sensor.max(range), false, candidates) {
-                rows.push((id, pick.id));
+                && !self.marked_for(u, t));
+            if let Some(pick) = crate::combat::targeting::best(db, u, reach, false, candidates)
+                && pick.id != ordered
+            {
+                rows.push((id, Some(pick.id)));
             }
         }
         rows

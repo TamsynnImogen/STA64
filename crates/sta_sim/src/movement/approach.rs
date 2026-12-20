@@ -651,7 +651,7 @@ impl Sim {
         for (id, tid) in attacks {
             // After a beneficial special the craft may close on another enemy than its order's
             // target (`Sim::beneficial_picks`).
-            let tid = self.weapons.beneficial_pick(id).unwrap_or(tid);
+            let tid = self.weapons.beneficial_pick(id).flatten().unwrap_or(tid);
             if self.scripted.a1_special_detouring(id) || db.profile() == sta_content::Profile::Sta2Classic && self.wormhole_transit.in_transit(id) {
                 continue;
             }
