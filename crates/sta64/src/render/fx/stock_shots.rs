@@ -1207,7 +1207,8 @@ pub(super) fn update_shots(
                                 colour: Vec3::ONE,
                                 born: now_ticks,
                                 life: spec.life,
-                                anchor: Anchor::Frame(stock_flares::to_local(body.heading, end - body.centre)),
+                                anchor: Anchor::Frame(stock_flares::unit_frame(&link, id, alpha, shifted(&offsets, id))
+                                    .map_or(Vec3::ZERO, |frame| frame.rotation.inverse() * (end - body.centre))),
                                 at: end,
                                 shown: true,
                             };

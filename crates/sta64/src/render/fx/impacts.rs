@@ -287,6 +287,11 @@ fn track(
     }
 }
 
+type ImpactContext<'w, 's> = (
+    Local<'s, bool>, Option<Res<'w, SimLink>>, Option<Res<'w, HitShields>>,
+    Option<Res<'w, crate::render::mining::VisualOffsets>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_impacts(
     mut cmds: Commands,
@@ -304,7 +309,7 @@ pub(super) fn spawn_impacts(
     mut dying: ResMut<super::stock_hull_hits::DyingUnits>,
     points: Option<Res<super::stock_hull_hits::HullHitPoints>>,
     // One parameter: the system is at Bevy's limit of sixteen.
-    (mut logged, link, hit_shields): (Local<bool>, Option<Res<SimLink>>, Option<Res<HitShields>>),
+    (mut logged, link, hit_shields, offsets): ImpactContext<'_, '_>,
 ) {
     let tick = clock.tick();
     let shell = refit_shield_shell(profile.as_deref(), effects.as_deref());
@@ -414,8 +419,11 @@ pub(super) fn spawn_impacts(
                     {
                         // Where the stock beam drawing says its end on the hull is; else the event's place (the target's
                         // centre). INTERIM against the original's hit node.
-                        let spot = points.as_ref().and_then(|p| p.of(*by, *weapon, *target)).unwrap_or(at);
-                        let local = super::stock_flares::to_local(s.heading, spot - s.pos);
+                        let node = points.as_ref().and_then(|p| p.of(*by, *weapon, *target));
+                        let Some(frame) = link.as_deref().and_then(|link| super::stock_flares::unit_frame(
+                            link, *target, clock.alpha(), super::weapons::shifted(&offsets, *target),
+                        )) else { continue };
+                        let local = super::stock_flares::hit_local(&frame, node, at - s.pos);
                         let profile = content.as_ref().map_or(sta_content::Profile::Native, |c| c.0.profile());
                         let radius = super::stock_flares::spark_radius(profile, s.shield_hull, s.radius);
                         super::stock_hull_hits::raise_hit_spark(&mut cmds, store, sprites, &mut logged, *target, radius, local, rand(*target, tick, 0, 70), clock.now() * TICK_HZ as f64);

@@ -419,3 +419,59 @@ fn parts_are_picked_by_their_whole_vertex_counts_not_their_sample_sizes() {
     assert_eq!(small, 100, "one pick in thirty-one, not the 100 of 356 a sample-weighted choice gives");
 }
 
+
+/// A hardpoint hit already includes the visual shift. Move and bank the ship
+/// between ticks, then remove it before the spark's timer runs out.
+#[test]
+fn hull_spark_follows_the_interpolated_pose_and_releases_its_slot() {
+    use bevy::ecs::system::RunSystemOnce;
+    use crate::render::mining::VisualOffsets;
+    use sta_sim::Fixed;
+
+    let id = EntityId(4);
+    let shift = Vec3::new(20.0, 3.0, -7.0);
+    let local = Vec3::new(5.0, 0.0, 0.0);
+    let mut app = run_scene(Some(RenderProfile::Stock), true, &beam_hit(14), 18, |app, f| {
+        if f == 0 {
+            model(app, 4, &[("hull_a", local)], None);
+        }
+    });
+    // Mining rebuilds VisualOffsets each update. Inject the berth shift
+    // after that pass and before running just the flare system.
+    app.insert_resource(VisualOffsets(BTreeMap::from([(id, shift)])));
+    let pose = stock_flares::unit_frame(app.world().resource::<SimLink>(), id, 1.0, shift).unwrap();
+    let node = pose.translation + local;
+    assert!(stock_flares::hit_local(&pose, Some(node), Vec3::ZERO).abs_diff_eq(local, 0.001));
+    app.world_mut().run_system_once(stock_flares::update_flares).unwrap();
+    let sparks = flares(&mut app, FlareKind::HullHit);
+    assert_eq!(sparks.len(), 1);
+    assert!(sparks[0].at.abs_diff_eq(Vec3::new(0.0, 0.0, -600.0) + shift + local, 0.001), "first contact {:?}", sparks[0].at);
+
+    let mut before = app.world().resource::<SimLink>().real_curr().as_ref().clone();
+    before.units.iter_mut().find(|u| u.id == id).unwrap().heading = (Fixed::ZERO, Fixed::ONE);
+    let mut after = before.clone();
+    let target = after.units.iter_mut().find(|u| u.id == id).unwrap();
+    target.pos.x = Fixed::from_int(80);
+    target.heading = (Fixed::ONE, Fixed::ZERO);
+    after.appearance.attitudes.push((id, [Fixed::ONE, Fixed::ONE]));
+    let mut link = app.world_mut().resource_mut::<SimLink>();
+    link.feed(Arc::new(before));
+    link.feed(Arc::new(after.clone()));
+    let mut clock = AnimClock::default();
+    clock.begin_frame(0.5 / f64::from(TICK_HZ));
+    clock.end_frame();
+    assert!((clock.alpha() - 0.5).abs() < 1e-5);
+    app.insert_resource(clock);
+    app.world_mut().run_system_once(stock_flares::update_flares).unwrap();
+    let rotated = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_4)
+        * Quat::from_rotation_x(0.5) * Quat::from_rotation_z(0.5);
+    let expected = Vec3::new(40.0, 0.0, -600.0) + shift + rotated * local;
+    let spark = &flares(&mut app, FlareKind::HullHit)[0];
+    assert!(spark.at.abs_diff_eq(expected, 0.001), "{:?} vs {expected}", spark.at);
+
+    after.units.retain(|u| u.id != id);
+    app.world_mut().resource_mut::<SimLink>().feed(Arc::new(after));
+    app.world_mut().run_system_once(stock_flares::update_flares).unwrap();
+    assert!(flares(&mut app, FlareKind::HullHit).is_empty());
+    assert_eq!(app.world().resource::<NodeParticles>().live(id), 0);
+}
