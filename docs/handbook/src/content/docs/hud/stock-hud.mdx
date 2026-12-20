@@ -201,7 +201,11 @@ example, set `photonTorpedoLabel` to a key in
 `Dynamic_Localized_Strings.h`. The selected unit panel looks up that key
 in the same mounted table as the unit name. A missing key falls back
 to a STA64 translation or the literal label. An explicitly empty entry
-hides the caption.
+hides the caption. An amount still appears when the display mode calls
+for one. A long line scales down to keep the amount inside the authored
+rectangle. Allow enough width for the longest translation and the full
+magazine count. Labels and icons retain their transparent backgrounds
+when the status colour changes.
 
 The ready and waiting states look up `GUI_SD_SPE_READY` and
 `GUI_SD_AMMO_WAITING` in the same order. Their English fallbacks are
