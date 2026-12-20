@@ -98,16 +98,37 @@ activation assumptions. They do not change the historical baseline counts.
 
 | Feature family | Native acceptance requirement | Follow-up |
 |---|---|---|
-| A2FOCraftIdentity | Select an owned ship, verify names, registry, counter visibility, resupply and facing colours | #1782, #2223 |
+| A2FOCraftIdentity | Select an owned ship, verify names, registry, counter visibility, resupply and facing colours | #1782, #2223, PR #2312 |
 | A2FODirectionalShields | Match the authored capacities after map load, spawn, production and restore. Damage only the facing exposed to the attacker | #2281, PR #2307 |
 | A2FOEnergySystems | Compare single and mixed stores, inherited debit, reload and replenishment | #2280, PR #2301 |
 | A2FOFireArcs | Check volumes, target acquisition, rejection and previews at either side of an arc boundary | #1778 |
 | A2FOMissionSelector | Use the mod's map and text overrides. Retain script readiness checks and progression | #2296, PR #2308 |
-| A2FOSwarmSystem | Check ambient traffic and hardpoint visits on a moving host. It must never create gameplay entities | #2290 |
+| A2FOSwarmSystem | Check ambient traffic and hardpoint visits on a moving host. It must never create gameplay entities | #2290, PR #2311 |
 
 Use the same map, faction and opening orders on the reference engine. Record
 reproducible differences separately from verification requests. Do not infer
 Jan_B's ODF key, accepted values or shield-layer commands from similar names.
+
+### Evidence after the baseline
+
+The integration checkout combined the five code PRs below. These results
+describe its Linux tests while the PRs await review. They leave the pinned
+CSV classifications unchanged. All five changes need further verification.
+
+| Rows | Candidate implementation | Evidence and remaining scope |
+|---|---|---|
+| 31–33 | #2301, `sta_content` launcher costs | Six profile controls. The close-range AE shooter spent five of fifty rounds in 600 ticks. Check resupply, AI and debit timing. |
+| 36 | #2307, `sta_content` policy and `sta_sim` entity creation | 613 quad definitions after inheritance. A live target lost aft capacity independently. Five warnings about zero or inconsistent totals need reference comparison. No new sector modes. |
+| 39 | #2312, `sta64/src/ui/hud/stock/shield_ring.rs` | The Federation GUI and art with synthetic readings produced rotated, centred 25% and 50% fills on a Vulkan target. Check interactive positioning, counters and other races. |
+| 23 | #2311, `sta64/src/render/units/swarm.rs` | The AE trading station and a zero-count control differed at ticks 1, 50 and 175 as the craft moved. Check moving hosts, cloak and route timing. |
+| 77–78 | #2308, `sta_mission` and campaign UI | 37 selector entries resolved, all classified as legacy. No mission was played. Script support remains separate. |
+
+The unmodified mod descriptor and a disposable control without extension
+declarations or DLLs produced matching combat observations, 1,200 tick
+digests and all 37 campaign records. The station frames and isolated
+shield graphic also matched. The direct mod folder and its live Roots
+mount agreed on content, combat ticks and the station frames. This does
+not cover all gameplay interactions or establish reference engine parity.
 
 ### Classic installation checks
 
@@ -117,3 +138,12 @@ classic AssetVersion range. Compare a merged mod copy with an overlay over
 that same classic parent. For duplicate ODF stems compare the winning
 definitions as well as the profile. A standalone copy can preserve flat
 lookup where an overlay's precedence would select a different file.
+
+The ten compared pairs were both GOG games, Future Tense, Millennium
+Project 2.0.3, Borg Incursion 2, its 3.01 patch and Counterstrike, and
+three Vital Responses variants (base, 1.1 and beta). Each used 10000 for
+Armada I or 20000 for Armada II. All ten pairs matched the content digest,
+300 tick digests, the discovered legacy catalogue and the 800 × 450 Vulkan
+frame at tick 25. Vital Responses required standalone merged Roots copies
+to reproduce the flat weapon lookup. These are two-scout smoke tests.
+Long play, Windows, audio and multiplayer remain open.
