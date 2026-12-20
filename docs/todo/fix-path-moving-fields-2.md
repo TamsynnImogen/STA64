@@ -1,4 +1,4 @@
-# Pathfinding: anticipate moving asteroid fields (PR #NN)
+# Pathfinding: anticipate moving asteroid fields (PR #2381)
 
 ## Needs your check
 

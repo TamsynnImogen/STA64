@@ -1,4 +1,4 @@
-# PR #NN: Pathfinding: anticipate moving asteroid fields
+# PR #2381: Pathfinding: anticipate moving asteroid fields
 
 Evidence grade: STA64's own steering rule, not measured (Cedric's playtest of #2370, 2026-12-20). That the Armada I flight model holds its path point at rest on the last point of its course, so it brakes onto a near aim point, is read from the executable, static.
 
