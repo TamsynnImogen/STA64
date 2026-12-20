@@ -108,16 +108,16 @@ mod tests {
         sta_assets::a2fmt::odf::Odf::parse_single("button.odf", text.as_bytes())
     }
 
-    const FIVE: &str = "colorNormal = 0.5 0.25 1\ncolorMouseOver = 1 1 1\ncolorPressed = 1 0.75 0.5\ncolorActive = 0.5 0.5 1\ncolorDisabled = 0.5 0 0\n";
+    const FIVE: &str = "colorNormal = 0.5 0.25 1\ncolorMouseOver = 0.125 0.875 0.25\ncolorPressed = 0.75 0.375 0.625\ncolorActive = 0.25 1 0.125\ncolorDisabled = 0.375 0.125 0.875\n";
 
     #[test]
     fn the_five_face_colours_are_read_from_the_shared_button_odf() {
         let t = FaceTint::from_odf(&odf(FIVE)).0.expect("all five set");
         assert_eq!(t.normal, [0.5, 0.25, 1.0]);
-        assert_eq!(t.hovered, [1.0, 1.0, 1.0]);
-        assert_eq!(t.pressed, [1.0, 0.75, 0.5]);
-        assert_eq!(t.active, [0.5, 0.5, 1.0]);
-        assert_eq!(t.disabled, [0.5, 0.0, 0.0]);
+        assert_eq!(t.hovered, [0.125, 0.875, 0.25]);
+        assert_eq!(t.pressed, [0.75, 0.375, 0.625]);
+        assert_eq!(t.active, [0.25, 1.0, 0.125]);
+        assert_eq!(t.disabled, [0.375, 0.125, 0.875]);
         // One left out: STA64's generic tints stay (INTERIM).
         assert_eq!(FaceTint::from_odf(&odf("colorNormal = 1 1 1\ncolorMouseOver = 1 1 1\ncolorPressed = 1 1 1\ncolorActive = 1 1 1\n")), FaceTint(None));
     }
