@@ -7,5 +7,5 @@ purpose = "Child entries expanded into a submenu under parent buildItem # (indic
 
 [support]
 status = { A1 = "no", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "A2FOHybridBuild extension. Shipyards and starbases offer real children in the effective production list. The parent uses its profile slot limit and child indices range from 0 to 56. Nested navigation and hybrid method selection remain open."
+note = "A2FOHybridBuild extension. Shipyards and starbases offer real children in the effective production list. The parent uses its profile slot limit and child indices range from 0 to 56. Only the first valid page for a resolved parent is used. More than 57 resolved products including ordinary siblings rejects the submenu expansion. Nested navigation and hybrid method selection remain open."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

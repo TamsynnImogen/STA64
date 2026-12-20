@@ -904,6 +904,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             }
         }
         explosion_names.extend(def.stats.self_destruct.clone());
+        crate::unit::resolve_build_pages(&mut def, profile, &unit_names, &file, &mut warnings);
         def.build.list.retain_mut(|b| {
             let n = stem(&b.odf);
             if !unit_names.contains(&n) {
