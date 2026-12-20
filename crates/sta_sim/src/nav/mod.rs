@@ -30,7 +30,12 @@
 //!   `IMPASSABLE_TERRAIN` (-1) blocks. `addToPathPlanner = 0` (the generated
 //!   nebula of Armada II's nebula-generation special) leaves it out. The
 //!   radius planned round is the region's times
-//!   `NEBULAE_PATHING_SAFETY_COEFFICIENT` (1.8).
+//!   `NEBULAE_PATHING_SAFETY_COEFFICIENT` (1.8). Nebulae are planned where their
+//!   effects act (`regions::state`): a removed one (by a mission or its `lifeTimer`) is
+//!   no longer planned round; one moved and then removed stays planned round at both
+//!   places it still acts. The original's planner cost is set once and not withdrawn
+//!   on removal (Armada I, read from the executable, static; not measured); STA64
+//!   follows the effect instead.
 //! - **Map borders**: a unit that SIM-22 confines treats every cell outside
 //!   its volume as blocked; any other unit pays `OFF_MAP_PATHING_COST`
 //!   (90000) outside the map's bounds.
@@ -417,12 +422,17 @@ impl Sim {
         ).collect())
     }
 
-    /// The map's nebulae that cost anything other than open space.
+    /// The map's nebulae that cost anything other than open space, planned where their effects
+    /// act: from the same cover as the effects ([`RegionStates::cover`](crate::regions::state::RegionStates::cover)).
+    /// A removed nebula leaves the plan; one a mission moved and then removed stays planned round
+    /// at its map position and at its last drawn position, where its effect still acts unseen
+    /// (the original's defect, which STA64 reproduces). A nebula only moved is planned at its map
+    /// position, where its effect stays.
     fn nebulae(&self, rules: &PathingRules) -> Vec<Nebula> {
         let default = cell_cost(rules.default_cost, rules);
         let db = self.content.as_deref();
         let mut out = Vec::new();
-        for r in self.regions.iter().filter(|r| r.kind == RegionKind::Nebula) {
+        for (i, r) in self.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Nebula) {
             let data = db
                 .and_then(|db| db.key(&r.odf).and_then(|k| db.unit(k)))
                 .and_then(|d| d.nebula_pathing);
@@ -440,30 +450,33 @@ impl Sim {
             if cost == default {
                 continue;
             }
-            let (shape, core) = match r.shape {
-                RegionShape::Sphere { centre, radius } => (
-                    Solid::Sphere {
-                        centre,
-                        radius: radius * rules.nebula_safety,
-                    },
-                    Solid::Sphere { centre, radius },
-                ),
-                RegionShape::Box { min, max } => (Solid::Box { min, max }, Solid::Box { min, max }),
+            match r.shape {
+                RegionShape::Sphere { centre, radius } => {
+                    let index = u32::try_from(i).unwrap_or(u32::MAX);
+                    for (centre, _) in self.region_states.cover(index, centre) {
+                        out.push(Nebula {
+                            hazard: Hazard { shape: Solid::Sphere { centre, radius: radius * rules.nebula_safety }, cost },
+                            core: Solid::Sphere { centre, radius },
+                        });
+                    }
+                }
+                // A mission neither moves nor removes a box (`regions::state`).
+                RegionShape::Box { min, max } => out.push(Nebula {
+                    hazard: Hazard { shape: Solid::Box { min, max }, cost },
+                    core: Solid::Box { min, max },
+                }),
                 _ => continue,
-            };
-            out.push(Nebula {
-                hazard: Hazard { shape, cost },
-                core,
-            });
+            }
         }
         out
     }
 
-    /// [`Sim::nebulae`] with its buckets, from the memo while the content and regions stay.
+    /// [`Sim::nebulae`] with its buckets, from the memo while the content, the regions and the
+    /// nebulae a mission moved or removed (or a `lifeTimer` took away) stay.
     fn nebula_plan(&mut self, rules: &PathingRules) -> Arc<nebulae::NebulaPlan> {
         let plan = match self.nav.nebula_plan.take() {
-            Some(m) if m.holds(self.content.as_ref(), self.planner_regions()) => m,
-            _ => Arc::new(nebulae::NebulaPlan::new(self.content.clone(), self.planner_regions(), self.nebulae(rules), self.asteroid_hazards(rules))),
+            Some(m) if m.holds(self.content.as_ref(), self.planner_regions(), &self.region_states) => m,
+            _ => Arc::new(nebulae::NebulaPlan::new(self.content.clone(), self.planner_regions(), &self.region_states, self.nebulae(rules), self.asteroid_hazards(rules))),
         };
         self.nav.nebula_plan = Some(Arc::clone(&plan));
         plan

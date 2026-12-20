@@ -87,14 +87,20 @@ impl RegionStates {
     /// position, and -1 at the drawn position of a removed one. A removed nebula never moved
     /// contributes nothing (its two contributions cancel).
     pub(crate) fn contributions<'a>(&'a self, regions: &'a [Region]) -> impl Iterator<Item = (u32, Vec3, Fixed, i32)> + 'a {
-        (0..u32::try_from(regions.len()).unwrap_or(u32::MAX)).filter_map(|i| nebula(regions, i).map(|n| (i, n))).flat_map(move |(i, (centre, radius))| {
-            let (home, drawn) = match self.rows.get(&i) {
-                Some(r) if r.removed && r.drawn == centre => (None, None),
-                Some(r) if r.removed => (Some((i, centre, radius, 1)), Some((i, r.drawn, radius, -1))),
-                _ => (Some((i, centre, radius, 1)), None),
-            };
-            home.into_iter().chain(drawn)
-        })
+        (0..u32::try_from(regions.len()).unwrap_or(u32::MAX))
+            .filter_map(|i| nebula(regions, i).map(|n| (i, n)))
+            .flat_map(move |(i, (centre, radius))| self.cover(i, centre).map(move |(at, sign)| (i, at, radius, sign)))
+    }
+
+    /// The contributions of the nebula `index` the map placed at `centre`, as `(centre, sign)`
+    /// ([`RegionStates::contributions`]).
+    pub(crate) fn cover(&self, index: u32, centre: Vec3) -> impl Iterator<Item = (Vec3, i32)> + use<> {
+        let (home, drawn) = match self.rows.get(&index) {
+            Some(r) if r.removed && r.drawn == centre => (None, None),
+            Some(r) if r.removed => (Some((centre, 1)), Some((r.drawn, -1))),
+            _ => (Some((centre, 1)), None),
+        };
+        home.into_iter().chain(drawn)
     }
 
     /// Every row, ascending region index.
