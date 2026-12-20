@@ -92,6 +92,8 @@ fn short_word(strings: Option<&Strings>, resources: &ResourceModel, needs: &Need
     match shortfall {
         Shortfall::Resource(slot) => slot_word(strings, resources, slot),
         Shortfall::Officers => officers_word(strings, &needs.officers_key),
+        // Only the Armada II family names a crew shortfall.
+        Shortfall::Crew => tr("crew"),
     }
 }
 

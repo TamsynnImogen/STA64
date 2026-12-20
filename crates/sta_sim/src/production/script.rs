@@ -106,7 +106,7 @@ impl Production {
             }
             BuildQueueEdit::Remove(slot) => {
                 if let Some(job) = self.queues.get(id).and_then(|q| q.get(slot as usize)).map(|job| job.id) {
-                    self.cancel_build(db, eco, builder, slot, job);
+                    self.cancel_build(db, units, eco, builder, slot, job);
                 }
             }
             BuildQueueEdit::Complete => {

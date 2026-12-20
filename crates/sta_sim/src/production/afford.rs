@@ -1,8 +1,9 @@
 //! Why a player cannot pay for a build, from what a client sees ([`PlayerView`]).
 //!
-//! The sim's own payment test ([`super::can_pay`]) and this one share [`first_short`], so a client
-//! that asks before it sends an order gets the answer the sim will give, and can name what is short.
-//! The officer test is the admission rule of [`super::officers`] over the view's `[census, limit]`.
+//! The sim's own payment test ([`super::can_pay`]) and this one share [`first_short`] and
+//! [`crew_short`], so a client that asks before it sends an order gets the answer the sim will give,
+//! and can name what is short. The officer test is the admission rule of [`super::officers`] over
+//! the view's `[census, limit]`. Armada I's officer-quarters crew is not tested here.
 //! The one thing a view cannot carry is the seat race's latinum factor (a team the data frees of
 //! latinum); a client asking for such a seat sees the unscaled latinum cost.
 
@@ -18,11 +19,20 @@ pub enum Shortfall {
     Resource(usize),
     /// The officer census plus the build's officers would pass the limit.
     Officers,
+    /// The Armada II family: the team crew is below the build's `crewCost`.
+    Crew,
 }
 
 /// The first resource id whose positive `cost` is above what `have` holds.
 pub(super) fn first_short(have: &[Fixed], cost: &[Fixed]) -> Option<usize> {
     cost.iter().enumerate().find(|&(i, &c)| c > Fixed::ZERO && have.get(i).is_none_or(|&h| h < c)).map(|(i, _)| i)
+}
+
+/// Whether a team holding `crew` (`None`: no crew pool, not tested) cannot start a build of `d`:
+/// in the Armada II family a build starts only when the built class's `crewCost` is at most the
+/// team crew, with no exception for a cost of 0 (read from the executables and hooks, static).
+pub fn crew_short(db: &ContentDb, d: &sta_content::UnitDef, crew: Option<Fixed>) -> bool {
+    db.profile().is_armada2() && crew.is_some_and(|pool| d.crew > pool)
 }
 
 /// Why `p` cannot start building `def` now, `None` when it can. A view limit of 0 reads as "no
@@ -31,6 +41,9 @@ pub fn build_shortfall(db: &ContentDb, p: &PlayerView, def: ContentKey) -> Optio
     let d = db.unit(def)?;
     if let Some(i) = first_short(&p.resources, &d.build.cost) {
         return Some(Shortfall::Resource(i));
+    }
+    if crew_short(db, d, p.crew) {
+        return Some(Shortfall::Crew);
     }
     let cost = d.build.officers.max(Fixed::ZERO);
     let [census, limit] = p.officers;

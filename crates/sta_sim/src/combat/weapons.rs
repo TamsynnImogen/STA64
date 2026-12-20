@@ -2379,6 +2379,11 @@ impl crate::Sim {
             .iter()
             .filter_map(|u| {
                 let crew = u.crew?;
+                // Every game slows only a class whose `crewCost` is not 0 (read from the
+                // executables, static); Native keeps STA64's crew-maximum test alone.
+                if db.profile() != sta_content::Profile::Native && db.unit(u.def).is_none_or(|d| d.crew == Fixed::ZERO) {
+                    return None;
+                }
                 let race = self.unit_race(u.id).unwrap_or("");
                 let repair = match repairs.iter().find(|(r, _)| *r == race) {
                     Some(&(_, repair)) => repair,

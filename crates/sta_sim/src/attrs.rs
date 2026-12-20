@@ -257,7 +257,7 @@ const CAP: i64 = 1_000_000_000;
 impl crate::Sim {
     pub(crate) fn crew_capacity(&self, player: PlayerId) -> Option<Fixed> {
         self.content.as_deref().and_then(|db| {
-            crate::economy::Economy::derived_crew_capacity(&self.units, db, &self.attrs, player)
+            crate::economy::Economy::derived_crew_capacity(&self.units, db, player)
                 .map(|c| Fixed::from_bits(c.to_bits().saturating_add(self.economy.crew_capacity_adjust(player).to_bits())))
         })
     }

@@ -13,6 +13,9 @@ sources:
   - crates/sta_sim/src/economy/recycle.rs
   - crates/sta_content/src/build_time.rs
   - crates/sta_sim/src/production/mod.rs
+  - crates/sta_sim/src/replacement.rs
+  - crates/sta_sim/src/production/transfer.rs
+  - crates/sta_sim/src/economy/crew.rs
   - crates/sta_sim/src/production/launch.rs
   - crates/sta_sim/src/specials/a1.rs
   - crates/sta_sim/src/setup.rs
@@ -205,6 +208,14 @@ Each profile reads the freighter and economy keys its original game reads:
 - **Cancelled builds** (Armada II family). A cancel refunds what the team's
   race pays at that moment, so a race change in between changes the refund.
 - **`crewCost`** is a whole number in the Armada II family: the fraction is dropped.
+  It is also a build cost there: a build starts only when the team's crew is at
+  least the built class's `crewCost`, and then takes it from the team, at the
+  same moment as the other costs (when queued on a yard that charges then). A
+  team whose crew is below zero starts no build at all, not even one without
+  crew. A cancel gives the crew back up to the team's crew capacity, and gives
+  none back while the team holds more crew than its capacity. A replacement
+  weapon with a negative `CrewCost` under the Fleet Operations profiles gives
+  crew back by the same rule. Armada I charges crew only for officer quarters.
 - **Latinum fields** (class `latinum`) never block in the Armada II family and
   Native: a station may be placed over one and craft fly through it. The class
   reads neither `canWeBuildInHere` nor `addToPathPlanner`. Armada I has no

@@ -332,6 +332,7 @@ pub fn affordable(feed: &HudFeed, armed: &Armed) -> bool {
         .iter()
         .enumerate()
         .all(|(i, &c)| c <= sta_sim::Fixed::ZERO || p.resources.get(i).is_some_and(|&h| h >= c))
+        && !sta_sim::production::afford::crew_short(db, def, p.crew)
 }
 
 fn paint(color: Color) -> impl Fn(&mut StandardMaterial) {

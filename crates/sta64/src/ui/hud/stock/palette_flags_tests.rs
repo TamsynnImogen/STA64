@@ -94,7 +94,10 @@ fn the_flag_word_defaults_follow_the_engine() {
         legacy("pf_yard", "shipyard", "alert = 0\n"),
         legacy("pf_craft", "craft", ""),
         half, whole,
-    ], &[(1, "pf_producer", ME), (2, "pf_yard", ME), (3, "pf_craft", ME), (4, "pf_half", ME), (5, "pf_whole", ME)], &[]);
+        legacy("pf_flag_half", "craft", "show_sw_autonomy = 0.5\n"),
+        legacy("pf_flag_more", "craft", "show_sw_autonomy = 1.5\n"),
+    ], &[(1, "pf_producer", ME), (2, "pf_yard", ME), (3, "pf_craft", ME), (4, "pf_half", ME), (5, "pf_whole", ME),
+        (6, "pf_flag_half", ME), (7, "pf_flag_more", ME)], &[]);
     let flag = |id, key| orders::has_flag(&f, unit(&f, id), key);
     assert!(flag(1, "alert"), "every producer class defaults alert to on");
     assert!(!flag(2, "alert"), "an explicit zero wins");
@@ -102,6 +105,8 @@ fn the_flag_word_defaults_follow_the_engine() {
     assert!(!flag(3, "transporter") && !flag(3, "ship") && !flag(3, "has_hitpoints"), "every other flag is off");
     assert!(!flag(4, "show_sw_autonomy"), "special energy is read as a whole number");
     assert!(flag(5, "show_sw_autonomy"));
+    // An explicit flag is read as an integer: a fraction is cut to its whole part.
+    assert!(!flag(6, "show_sw_autonomy") && flag(7, "show_sw_autonomy"));
 }
 
 /// Sweep M2: `mobile` is STA64's own source name. The Armada II family drops it like any unknown name, so neither a

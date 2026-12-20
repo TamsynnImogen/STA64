@@ -22,7 +22,8 @@ fn add(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()))
 }
 
-fn bound(v: Fixed) -> Fixed {
+/// A team pool value kept within the bounds every pool edit writes.
+pub(crate) fn bound(v: Fixed) -> Fixed {
     Fixed::from_bits(v.to_bits().clamp(-(LIMIT << 32), LIMIT << 32))
 }
 

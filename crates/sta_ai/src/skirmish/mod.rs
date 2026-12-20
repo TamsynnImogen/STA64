@@ -834,39 +834,44 @@ impl SkirmishController {
             total.iter().filter(|(k, _)| role_of(&db, **k) == role).map(|(_, n)| *n).sum()
         };
 
-        let mut reserve = vec![Fixed::ZERO; me.resources.len().max(4)];
+        // What is held back: each resource, then the team crew. The Armada II family's builds take
+        // the built class's `crewCost` from the team crew with the other costs, and start only when
+        // the crew covers it, even a cost of 0 (read from the executables and hooks, static).
+        let crew_cost = |d: &sta_content::UnitDef| db.profile().is_armada2().then_some(d.crew);
+        let mut reserve = (vec![Fixed::ZERO; me.resources.len().max(4)], Fixed::ZERO);
+        let add = |reserve: &mut (Vec<Fixed>, Fixed), d: &sta_content::UnitDef| {
+            for (i, &c) in d.build.cost.iter().enumerate() {
+                if i >= reserve.0.len() {
+                    reserve.0.resize(i + 1, Fixed::ZERO);
+                }
+                reserve.0[i] = reserve.0[i] + c;
+            }
+            if let Some(crew) = crew_cost(d) {
+                reserve.1 = reserve.1 + crew;
+            }
+        };
         // Unless the game charges on queueing, what waits behind a yard's head
         // item is not paid for yet: keep that money out of reach.
         if !db.features().pay_on_queue {
             for q in self.queued.values() {
                 for &(_, k) in q.iter().skip(1) {
                     if let Some(d) = db.unit(k) {
-                        for (i, &c) in d.build.cost.iter().enumerate() {
-                            if i >= reserve.len() {
-                                reserve.resize(i + 1, Fixed::ZERO);
-                            }
-                            reserve[i] = reserve[i] + c;
-                        }
+                        add(&mut reserve, d);
                     }
                 }
             }
         }
-        let affordable = |def: ContentKey, reserve: &[Fixed]| -> bool {
+        let affordable = |def: ContentKey, reserve: &(Vec<Fixed>, Fixed)| -> bool {
             db.unit(def).is_some_and(|d| {
                 d.build.cost.iter().enumerate().all(|(i, &c)| {
                     c <= Fixed::ZERO
-                        || me.resources.get(i).copied().unwrap_or(Fixed::ZERO) - reserve.get(i).copied().unwrap_or(Fixed::ZERO) >= c
-                })
+                        || me.resources.get(i).copied().unwrap_or(Fixed::ZERO) - reserve.0.get(i).copied().unwrap_or(Fixed::ZERO) >= c
+                }) && crew_cost(d).is_none_or(|crew| me.crew.is_none_or(|have| crew <= have - reserve.1))
             })
         };
-        let spend = |def: ContentKey, reserve: &mut Vec<Fixed>| {
+        let spend = |def: ContentKey, reserve: &mut (Vec<Fixed>, Fixed)| {
             if let Some(d) = db.unit(def) {
-                for (i, &c) in d.build.cost.iter().enumerate() {
-                    if i >= reserve.len() {
-                        reserve.resize(i + 1, Fixed::ZERO);
-                    }
-                    reserve[i] = reserve[i] + c;
-                }
+                add(reserve, d);
             }
         };
         let plan_race = self.instant_action.then(|| state.race());

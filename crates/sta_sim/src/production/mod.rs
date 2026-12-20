@@ -26,6 +26,8 @@
 //!   when the order is accepted (rejected if it cannot be paid); otherwise a
 //!   queue item waits at the head until the stock covers it and pays as it
 //!   starts, and a rig pays on deploy (dropping the deploy if it cannot).
+//!   In the Armada II family the cost includes the built class's `crewCost`, taken from the team
+//!   crew and given back on a refund ([`add_build_crew`]).
 //! - Cancel: a `Stop` on a yard drops its whole queue, a non-queued `Move` or a
 //!   `Stop` on a rig drops its pending deploy; whatever was paid is refunded in
 //!   full (items that have started included). A yard or rig destroyed before
@@ -279,15 +281,26 @@ fn job_ticks(db: &ContentDb, job: &Item, factor: Option<f32>) -> u64 {
     job.ticks.unwrap_or_else(|| ticks_of(db, job.def, factor))
 }
 
-/// Take the whole cost of `def` from `p`, or nothing.
+/// Whether `p` can pay for `def`: every resource cost, and the build's team crew.
+///
+/// The Armada II family (every engine and hook, read from the executables and hooks, static)
+/// starts a build only when the built class's whole `crewCost` is at most the team's crew, so a
+/// team whose crew a destroyed-unit charge drove below zero starts nothing, not even a build
+/// without crew. A seat with no crew pool (content that sets none) is not tested. Armada I tests
+/// only its officer quarters' crew ([`officer_upgrades::crew_cost`]); Native none.
 fn can_pay(eco: &Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool {
     let Some(d) = db.unit(def) else { return false };
-    let crew = officer_upgrades::crew_cost(d);
-    afford::first_short(&eco.stock_of(p), &eco.scaled_cost(p, &d.build.cost)).is_none()
-        && (crew == Fixed::ZERO || eco.crew_of(p).is_some_and(|pool| pool >= crew))
+    let crew_ok = if db.profile().is_armada2() {
+        !afford::crew_short(db, d, eco.crew_of(p))
+    } else {
+        let crew = officer_upgrades::crew_cost(d);
+        crew == Fixed::ZERO || eco.crew_of(p).is_some_and(|pool| pool >= crew)
+    };
+    afford::first_short(&eco.stock_of(p), &eco.scaled_cost(p, &d.build.cost)).is_none() && crew_ok
 }
 
-fn pay(eco: &mut Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool {
+/// Take the whole cost of `def` from `p`, or nothing.
+fn pay(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: ContentKey) -> bool {
     let Some(d) = db.unit(def) else { return false };
     if !can_pay(eco, db, p, def) {
         return false;
@@ -298,6 +311,10 @@ fn pay(eco: &mut Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool 
             debug_assert!(ok);
         }
     }
+    if db.profile().is_armada2() {
+        add_build_crew(eco, db, units, p, Fixed::from_bits(d.crew.to_bits().saturating_neg()));
+        return true;
+    }
     let crew = officer_upgrades::crew_cost(d);
     if crew > Fixed::ZERO {
         let paid = eco.withdraw_crew(p, crew);
@@ -306,14 +323,41 @@ fn pay(eco: &mut Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool 
     true
 }
 
-fn refund(eco: &mut Economy, db: &ContentDb, p: PlayerId, def: ContentKey) {
+fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: ContentKey) {
     let Some(d) = db.unit(def) else { return };
     for (i, c) in eco.scaled_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
             eco.credit_stock(Some(db), p, i as u8, c);
         }
     }
-    officer_upgrades::credit_crew(eco, p, officer_upgrades::crew_cost(d));
+    if db.profile().is_armada2() {
+        add_build_crew(eco, db, units, p, d.crew);
+    } else {
+        officer_upgrades::credit_crew(eco, p, officer_upgrades::crew_cost(d));
+    }
+}
+
+/// The Armada II family's team crew add for a build's `crewCost`: the start takes it, a cancel
+/// gives it back (read from the executables and hooks, static). The add clamps to the team's crew
+/// capacity, drops a positive add while the crew is above it, and has no floor (see
+/// [`crate::team_pool::crew_pool_after`]). Content without crew rules has no capacity to clamp to.
+fn add_build_crew(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, x: Fixed) {
+    if x != Fixed::ZERO {
+        let capacity = eco.crew_capacity(units, db, p);
+        apply_build_crew(eco, p, x, capacity);
+    }
+}
+
+/// [`add_build_crew`] with the capacity worked out beforehand.
+fn apply_build_crew(eco: &mut Economy, p: PlayerId, x: Fixed, capacity: Option<Fixed>) {
+    let Some(pool) = eco.crew_of(p) else { return };
+    let to = match capacity {
+        Some(capacity) => crate::team_pool::crew_pool_after(crate::command::TeamOp::CrewAddA2, pool, x, capacity)
+            .expect("a crew op"),
+        None => Fixed::from_bits(pool.to_bits().saturating_add(x.to_bits())),
+    };
+    let limit = eco.officer_base(p);
+    eco.set_personnel(p, Some(crate::economy::seat::bound(to)), limit);
 }
 
 impl Production {
@@ -362,7 +406,7 @@ impl Production {
         }
         let owner = builder.owner;
         let paid = db.unit_features(builder_def).pay_on_queue;
-        if paid && !(self.officers_admit(units, db, eco, owner, what) && pay(eco, db, owner, what)) {
+        if paid && !(self.officers_admit(units, db, eco, owner, what) && pay(eco, db, units, owner, what)) {
             return false;
         }
         self.last_job_id = id;
@@ -375,7 +419,7 @@ impl Production {
                     // a job paid on queueing is given its cost back.
                     let lost = q.pop().expect("the queue is over its limit");
                     if lost.paid {
-                        refund(eco, db, lost.owner, lost.def);
+                        refund(eco, db, units, lost.owner, lost.def);
                     }
                 }
             }
@@ -681,10 +725,10 @@ impl Production {
                     return false;
                 }
                 // Invalid geometry leaves an existing reservation untouched.
-                self.drop_deploy(db, eco, builder);
+                self.drop_deploy(db, units, eco, builder);
                 if pay_now
                     && !(self.officers_admit(units, db, eco, owner, what)
-                        && pay(eco, db, owner, what))
+                        && pay(eco, db, units, owner, what))
                 {
                     return false;
                 }
@@ -720,18 +764,18 @@ impl Production {
         }
     }
 
-    fn drop_deploy(&mut self, db: &ContentDb, eco: &mut Economy, rig: EntityId) {
+    fn drop_deploy(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, rig: EntityId) {
         if let Some(d) = self.deploys.remove(rig)
             && d.paid
         {
-            refund(eco, db, d.owner, d.def);
+            refund(eco, db, units, d.owner, d.def);
         }
     }
 
-    fn drop_queue(&mut self, db: &ContentDb, eco: &mut Economy, yard: EntityId) {
+    fn drop_queue(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, yard: EntityId) {
         for i in self.queues.remove(yard).unwrap_or_default() {
             if i.paid {
-                refund(eco, db, i.owner, i.def);
+                refund(eco, db, units, i.owner, i.def);
             }
         }
     }
@@ -745,6 +789,7 @@ impl Production {
     pub(crate) fn cancel_build(
         &mut self,
         db: &ContentDb,
+        units: &Entities,
         eco: &mut Economy,
         builder: &Entity,
         slot: u32,
@@ -763,7 +808,7 @@ impl Production {
             self.queues.remove(builder.id);
         }
         if item.paid {
-            refund(eco, db, item.owner, item.def);
+            refund(eco, db, units, item.owner, item.def);
         }
         true
     }
@@ -785,8 +830,8 @@ impl Production {
                 .is_some_and(|u| !player.is_player() || (u.owner == player
                     && !db.unit(u.def).is_some_and(|def| def.fleet_policy.lock_queue)))
             {
-                self.drop_queue(db, eco, id);
-                self.drop_deploy(db, eco, id);
+                self.drop_queue(db, units, eco, id);
+                self.drop_deploy(db, units, eco, id);
             }
         }
     }
@@ -849,7 +894,7 @@ impl Production {
         for yard in yards {
             if paused(yard) { continue; }
             let Some(y) = units.get(yard) else {
-                self.drop_queue(db, eco, yard);
+                self.drop_queue(db, units, eco, yard);
                 continue;
             };
             let (pos, heading, yard_def) = (y.pos, y.heading, y.def);
@@ -874,7 +919,7 @@ impl Production {
                     let product = db.unit(def);
                     if let Some(upgrade) = product.filter(|d| d.a1_officer_upgrade_gain.is_some()) {
                         if !builder.is_some_and(|base| self.finish_officer_upgrade(y, base, upgrade)) {
-                            refund(eco, db, owner, def);
+                            refund(eco, db, units, owner, def);
                         }
                     } else if let Some(d) = product {
                         let mut attachment = None;
@@ -882,7 +927,7 @@ impl Production {
                         let out = match builder {
                             Some(b) if research::external_pod(b, d) => {
                                 let Some(pod) = self.completed_slot(db, units, yard, b, d) else {
-                                    refund(eco, db, owner, def);
+                                    refund(eco, db, units, owner, def);
                                     if self.queues.get(yard).is_some_and(Vec::is_empty) {
                                         self.queues.remove(yard);
                                     }
@@ -945,7 +990,7 @@ impl Production {
                             completed.replaced_builders.push((yard, id));
                         }
                         if single_use {
-                            self.drop_queue(db, eco, yard);
+                            self.drop_queue(db, units, eco, yard);
                             continue;
                         }
                     }
@@ -970,7 +1015,7 @@ impl Production {
             if let Some(head) = q.first_mut()
                 && !head.started
                 && admitted
-                && (head.paid || pay(eco, db, head.owner, head.def))
+                && (head.paid || pay(eco, db, units, head.owner, head.def))
             {
                 head.paid = true;
                 head.started = true;
@@ -999,7 +1044,7 @@ impl Production {
         for rig in rigs {
             let d = *self.deploys.get(rig).expect("listed");
             let Some(r) = units.get(rig) else {
-                self.drop_deploy(db, eco, rig);
+                self.drop_deploy(db, units, eco, rig);
                 continue;
             };
             let evolves = db.unit(r.def).is_some_and(sta_content::UnitDef::is_evolver);
@@ -1022,11 +1067,11 @@ impl Production {
             }
             let next_job = self.last_job_id.checked_add(1).map(BuildQueueId);
             if evolves && next_job.is_none() {
-                self.drop_deploy(db, eco, rig);
+                self.drop_deploy(db, units, eco, rig);
                 continue;
             }
             self.deploys.remove(rig);
-            if !d.paid && !(self.officers_admit(units, db, eco, d.owner, d.def) && pay(eco, db, d.owner, d.def)) {
+            if !d.paid && !(self.officers_admit(units, db, eco, d.owner, d.def) && pay(eco, db, units, d.owner, d.def)) {
                 continue;
             }
             let Some(def) = db.unit(d.def) else { continue };

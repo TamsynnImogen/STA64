@@ -93,8 +93,9 @@ subsystems and damage state.
 In every game profile a unit reloads slower when its crew runs low: at or below
 its race's `crewYellowStatus` share of its maximum crew a reload takes the race's
 `weaponYellow` times as long, at or below `crewRedStatus` `weaponRed` times. Set
-`crewAffectsWeaponDelay = 0` on a weapon to keep its reload steady. These are
-race file keys; the same keys in a ship ODF do nothing.
+`crewAffectsWeaponDelay = 0` on a weapon to keep its reload steady. The status keys are
+race file keys; the same keys in a ship ODF do nothing. A unit whose class has a
+`crewCost` of 0 is never slowed, whatever crew it carries.
 
 A weapon with `restrictFireArc = 1` fires only at targets within `fireArc`
 radians of the bow, either side. Under the Armada II, Fleet Operations and Roots

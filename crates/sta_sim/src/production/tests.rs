@@ -12,6 +12,8 @@ mod view_tests;
 mod free_unit_tests;
 #[path = "site_tests.rs"]
 mod site_tests;
+#[path = "build_crew_tests.rs"]
+mod build_crew_tests;
 
 const P0: PlayerId = PlayerId(0);
 
