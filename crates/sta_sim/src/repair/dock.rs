@@ -98,6 +98,13 @@ impl DockFrame {
         self
     }
 
+    /// The frame with its entry moved `waiting` further back along the dock axis: a queued
+    /// ship's place behind the head's entry.
+    pub(crate) fn behind(mut self, waiting: Fixed) -> Self {
+        self.entry = sub(self.entry, mul(Vec3 { x: self.heading.0, y: Fixed::ZERO, z: self.heading.1 }, waiting));
+        self
+    }
+
     fn speed(&self, craft: &Entity) -> Fixed {
         let factor = self.a1_limits.map_or(Fixed::from_f64(2.5), |(factor, _)| factor);
         craft.stats.combat_speed.max(Fixed::ONE) * factor.max(Fixed::ZERO)

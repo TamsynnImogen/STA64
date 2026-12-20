@@ -13,4 +13,5 @@
 - [ ] Craft-craft separation and the planner's turn radius are unchanged; a large ship turning into a gap can still overshoot (not reproduced).
 - [ ] A leg crossing the outline grown by the body is checked against the contact region at points a unit apart, at most 512 of them: a leg longer than 512 units can pass a graze shallower than its sample gap. Short per-tick legs are exact to a unit.
 - [ ] Whether the original's repair queue, like its build queue, is exempt from station collision is not established; STA64 steps the repair entry and exit clear of the outline instead.
+- [ ] With a long outline a guided hull is carried further forward along its launch line before it turns to its rally point (the original's build queue releases it where its own queue manager does; not measured).
 - [ ] A finished hull from a builder without a launch node is not guided out and is let go at its launch point, which may lie inside the builder's outline; it is pushed out sideways there.
