@@ -2197,6 +2197,9 @@ fn replace_text(r: &crate::lifecycle::ReplaceDef, profile: Profile, era: Content
         if options.required_crew != 0 {
             c.int("required_crew", options.required_crew);
         }
+        if options.enemy_of_all {
+            c.flag("enemy_of_all", true);
+        }
         if !options.transfer_extra_weapons {
             c.flag("drop_extra_weapons", true);
         }

@@ -641,8 +641,8 @@ impl Sim {
         if ids.is_empty() { return; }
         let Some(db) = self.content.clone() else { return };
         let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
-        let (players, rel) = (self.players.clone(), self.relations.clone());
-        let dip = crate::relations::Diplomacy::new(&players, &rel);
+        let (players, rel, unlike) = (self.players.clone(), self.relations.clone(), self.enemy_of_all.clone());
+        let dip = crate::relations::Diplomacy::new(&players, &rel).with_unlike(&unlike);
         let seats = !self.players.is_empty();
         let visibility = if seats { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared } else { Vec::new() };
         for id in ids {

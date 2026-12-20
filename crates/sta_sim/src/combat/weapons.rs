@@ -70,6 +70,7 @@ use crate::alert::Opportunity;
 use crate::specials::{self, Specials};
 use crate::event::{SimEvent, Target};
 use crate::ship_upgrades::{Effect, ShipUpgrades};
+use crate::relations::Side;
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
@@ -2199,9 +2200,10 @@ impl Weapons {
         let allowed = |t: &Entity| {
             masked.is_none_or(|w| {
                 let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
-                let stance = if teams.is_enemy(u.owner, perceived) {
+                let (me, them) = (Side::of(u, u.owner), Side::of(t, perceived));
+                let stance = if teams.units_enemy(me, them) {
                     super::hit_roll::Stance::Enemy
-                } else if teams.confirmed_ally(perceived, u.owner) {
+                } else if teams.units_ally(me, them) {
                     super::hit_roll::Stance::Ally
                 } else {
                     super::hit_roll::Stance::Neutral
@@ -2271,7 +2273,7 @@ impl Weapons {
         let mut best: Option<(Fixed, &Entity)> = None;
         for t in units.iter() {
             let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
-            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(u.owner, t.id) || !returns(t) || invalid(t) {
+            if !teams.units_enemy(Side::of(u, u.owner), Side::of(t, perceived)) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(u.owner, t.id) || !returns(t) || invalid(t) {
                 continue;
             }
             let d = flat(u.pos, t.pos).1;
