@@ -806,7 +806,7 @@ fn step_sim(
             events.retain(|e| !matches!(e, SimEvent::Destroyed { id, .. } if r.take(*id)));
         }
         let remapped = remap_replaced_selection(&mut selection, &events, link.real_curr(), link.player());
-        let selected = apply_replacement_select(&mut selection, groups.as_deref_mut(), &events, link.real_curr(), link.player());
+        let selected = apply_replacement_select(&mut selection, groups.as_mut().map(|g| g.reborrow()), &events, link.real_curr(), link.player());
         if remapped || selected {
             selection_changed.write(SelectionChanged);
         }
@@ -909,9 +909,9 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
 /// selected; with `always` the player's own results are added at the end when it was not (INTERIM:
 /// whether value 1 selects another player's results is not measured); an old object that is gone
 /// leaves the selection. With `group` the first result joins every numbered group of the old
-/// object. Groups are touched only when something joins, so their change detection stays quiet.
-fn apply_replacement_select(
-    selection: &mut Selection, mut groups: Option<&mut crate::input::select::ControlGroups>,
+/// object.
+fn apply_replacement_select<G: std::ops::DerefMut<Target = crate::input::select::ControlGroups>>(
+    selection: &mut Selection, mut groups: Option<G>,
     events: &[SimEvent], view: &WorldView, player: PlayerId,
 ) -> bool {
     let mut changed = false;
@@ -933,7 +933,8 @@ fn apply_replacement_select(
             selection.0.remove(gone);
             changed = true;
         }
-        if *group && let (Some(first), Some(groups)) = (results.first().filter(|id| ours(id)), groups.as_deref_mut())
+        // Read first and written only on a join, so the resource's change detection stays quiet.
+        if *group && let (Some(first), Some(groups)) = (results.first().filter(|id| ours(id)), groups.as_mut())
             && groups.groups.iter().any(|g| g.contains(old) && !g.contains(first))
         {
             for g in groups.groups.iter_mut().filter(|g| g.contains(old) && !g.contains(first)) {
@@ -968,10 +969,10 @@ mod tests {
         assert_eq!(groups.groups[3], [gone, a]);
         // Value 0, the old one not selected: nothing is selected.
         let mut selection = Selection(vec![first]);
-        assert!(!apply_replacement_select(&mut selection, None, &select(false, false), &view, PlayerId(0)));
+        assert!(!apply_replacement_select(&mut selection, None::<&mut crate::input::select::ControlGroups>, &select(false, false), &view, PlayerId(0)));
         assert_eq!(selection.0, [first]);
         // Value 1 selects them anyway.
-        assert!(apply_replacement_select(&mut selection, None, &select(true, false), &view, PlayerId(0)));
+        assert!(apply_replacement_select(&mut selection, None::<&mut crate::input::select::ControlGroups>, &select(true, false), &view, PlayerId(0)));
         assert_eq!(selection.0, [first, a, b]);
     }
 

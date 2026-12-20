@@ -7,6 +7,6 @@ purpose = "Warp speed of a unit brought in by warpIn; physics max speed ignored 
 
 [support]
 status = "partial"
-note = "Float read by the replace weapon loader in the Fleet Operations hooks, with a nonzero default. No reader in Armada I or stock Armada II (string check). Consumer (read from the hooks, static): the warp-in flight's top speed, unless it is the sentinel that keeps the physics speed; in Roots any other value holds instant activations back while the owner is short of the weapon's special energy, and a zero value lets such an owner without live children destroy itself (a real death); STA64 does both. STA64 uses it as the warp speed of its own warp-in, without the sentinel (#2329)."
+note = "Float read by the replace weapon loader in the Fleet Operations hooks, with a nonzero default. No reader in Armada I or stock Armada II (string check). Consumer (read from the hooks, static): the warp-in flight's top speed, unless it is the sentinel that keeps the physics speed; in Roots any other value holds activations back while the owner is short of the weapon's special energy (an instant one waits, an order is kept), and a zero value lets such an owner without live children destroy itself (a real death); STA64 does both. STA64 uses it as the warp speed of its own warp-in, without the sentinel (#2329)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

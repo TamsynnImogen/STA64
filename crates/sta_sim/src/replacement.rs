@@ -725,13 +725,19 @@ impl Sim {
         if choices.is_empty() {
             return false;
         }
+        // The hooks carry one recorded command (`current_command`); Native keeps its own rule:
+        // the attack target, else the move target with its waypoints.
         let carried = (options.maintain_orders && db.profile().has_fo_hook()).then(|| self.current_command(id, &source));
+        let native_carry = (options.maintain_orders && !db.profile().has_fo_hook())
+            .then(|| (self.weapons.attack_of(id).filter(|&target| target != id), self.movement.course(id).cloned()));
         let name = options.keep_name.then(|| self.switches.names().into_iter()
             .find(|row| row.0 == id).map(|(_, name)| name)).flatten();
         let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         let race_override = self.attrs.race(id).map(str::to_owned);
         let mut spawned = Vec::new();
-        for (key, [x, y, z]) in choices {
+        // Whether the first choice (the hooks' slot 0) spawned: only it may join a numbered group.
+        let mut first_spawned = false;
+        for (slot, (key, [x, y, z])) in choices.into_iter().enumerate() {
             // Each result joins the census before the next one is admitted.
             // Retain this mode's tech test (including mode 1's reversal), so
             // an XML alternative must still satisfy tech and cap together.
@@ -755,6 +761,7 @@ impl Sim {
                 at
             };
             let Some(new) = self.spawn_unqueued_def(key, source.owner, entry, source.heading) else { continue };
+            first_spawned |= slot == 0;
             self.copy_preserved_weapons(db, &source, new);
             if options.transfer_extra_weapons {
                 self.specials.copy_fleet_extra_weapons(id, new, self.clock);
@@ -786,6 +793,15 @@ impl Sim {
                 self.apply_scripted(source.owner, &Order::MoveWarp { units: vec![new], to: at, queue: false });
             } else if let Some(carried) = &carried && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
                 self.carry_command(db, source.owner, new, carried);
+            } else if let Some((attack, course)) = &native_carry && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
+                if let Some(target) = *attack {
+                    self.weapons.order_attack(db, &self.units, source.owner, &[new], target);
+                } else {
+                    self.set_target(new, source.target);
+                    if let Some(course) = course {
+                        self.movement.set_waypoints(new, course.waypoints.clone());
+                    }
+                }
             }
             spawned.push(new);
         }
@@ -853,7 +869,7 @@ impl Sim {
             // `ignoreInterface` (4.x and Roots; the 3.x hook's group rule is not traced yet).
             self.events.push(SimEvent::Replaced { old: id, new: spawned[0], select: false });
             if options.select_mode != 2 {
-                let group = matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+                let group = first_spawned && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
                     && self.units.get(spawned[0]).and_then(|u| db.unit(u.def)).is_some_and(|def| !def.fleet_policy.ignore_interface);
                 self.events.push(SimEvent::ReplacementSelect { old: id, results: spawned.clone(), always: options.select_mode == 1, group });
             }
@@ -885,10 +901,10 @@ impl Sim {
                 }
             } else if self.replacement_energy_after(db, id, weapon) >= Fixed::ZERO {
                 let weapon = weapon.clone();
-                if let Some(mut mount) = self.replacements.mount(id, index).cloned() {
-                    mount.pending = None;
-                    self.replacements.set_mount(id, index, mount);
-                }
+                // An earlier row this tick may have carried out or dropped the request.
+                let Some(mut mount) = self.replacements.mount(id, index).cloned().filter(|m| m.pending == Some(target)) else { continue };
+                mount.pending = None;
+                self.replacements.set_mount(id, index, mount);
                 self.execute_replacement(db, id, index, &weapon, target, true);
             }
         }
@@ -1594,6 +1610,21 @@ CrewCost = -30
         }
     }
 
+    /// Native keeps its own `replacementMaintainOrders`: the move target with its waypoints.
+    #[test]
+    fn native_maintained_orders_keep_the_move_with_its_waypoints() {
+        let (mut sim, _, old, new) = fixture_class_with(Some(sta_content::Profile::Native), "craft", "replacementMaintainOrders = 1\n", mobile);
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        let goal = Vec3 { x: Fixed::from_int(800), ..Vec3::ZERO };
+        let queued = Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO };
+        sim.set_target(source, Some(goal));
+        sim.movement.set_waypoints(source, vec![queued]);
+        sim.step(&[use_weapon(source, Target::None)]);
+        let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+        assert_eq!(sim.units.get(result).unwrap().target, Some(goal));
+        assert_eq!(sim.movement.course(result).map(|c| c.waypoints.clone()), Some(vec![queued]), "the queued waypoint");
+    }
+
     /// The 4.x and Roots hooks start the source's running transport again on the new craft; the
     /// 3.x hook does not.
     #[test]
@@ -1869,12 +1900,15 @@ CrewCost = -30
         assert!(sim.units.iter().any(|u| u.def == new), "an idle producer is not held");
     }
 
-    /// Roots' hold: a first delay that runs out while held marks the first activation done
-    /// without firing it. Without a cycle the weapon then never fires; with one it fires a whole
-    /// cycle after the release; without a first delay it fires on the release.
+    /// Roots' hold: a first delay that runs out while held (a zero one on the first held tick)
+    /// marks the first activation done without firing it. Without a cycle the weapon then never
+    /// fires; with one it fires a whole cycle after the release.
     #[test]
     fn roots_hold_spends_a_first_delay_that_runs_out_while_held() {
-        for (timers, fires_after) in [("replacementInstantDelay = 0.5\n", None), ("replacementInstantDelay = 0.5\nreplacementInstantCycle = 1\n", Some(true)), ("", Some(false))] {
+        for (timers, fires_after) in [
+            ("replacementInstantDelay = 0.5\n", None), ("replacementInstantDelay = 0.5\nreplacementInstantCycle = 1\n", Some(true)),
+            ("", None), ("replacementInstantCycle = 1\n", Some(true)),
+        ] {
             let odf = format!("requiredCrew = 1\nreplacementInstantPlayer = 1\n{timers}");
             let (mut sim, db, old, new) = fixture_class(Some(sta_content::Profile::Fo4), "shipyard", &odf);
             sim.economy.set_personnel(OWNER, Some(Fixed::from_int(1_000)), None);
@@ -1888,8 +1922,7 @@ CrewCost = -30
             production.cancel(&db, units, economy, OWNER, &[source]);
             sim.step(&[]);
             match fires_after {
-                Some(false) => assert!(fired(&sim), "{timers:?}: fires on the release"),
-                Some(true) => {
+                Some(_) => {
                     assert!(sim.units.contains(source), "{timers:?}: waits for the cycle");
                     for _ in 0..40 { sim.step(&[]); }
                     assert!(fired(&sim), "{timers:?}: fires a cycle after the release");

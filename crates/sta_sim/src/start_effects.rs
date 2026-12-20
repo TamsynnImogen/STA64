@@ -305,13 +305,6 @@ impl Sim {
         }
     }
 
-    /// The `replacementInstantDelay` of the replacement weapon at `hardpoint` of `id`.
-    fn first_delay(&self, db: &ContentDb, id: EntityId, hardpoint: u8) -> Tick {
-        self.units.get(id).and_then(|u| db.unit(u.def))
-            .and_then(|def| db.weapon(def.hardpoints.get(usize::from(hardpoint))?.weapon.key))
-            .and_then(|w| w.replace.as_ref()).map_or(0, |r| r.delay)
-    }
-
     /// Whether the replacement weapon at `hardpoint` of `id` runs under the hooks' instant rules
     /// (the Fleet Operations profiles, with the weapon's own options).
     fn hook_instant_rule(&self, db: &ContentDb, id: EntityId, hardpoint: u8) -> bool {
@@ -352,13 +345,12 @@ impl Sim {
                     self.retire(row.id);
                 }
                 Act::Replace(hp) if self.queue_holds_replacement(&db, row.id, usize::from(hp)) => {
-                    // Roots' production hold: a first delay that runs out during the hold marks
-                    // the first activation done without firing it, so the weapon goes off only
-                    // at the end of its cycle, counted from the release (the cycle row from the
-                    // spawn, stopped by the hold), and never without a cycle. A weapon without a
-                    // first delay fires on the first tick the hold is off (read from the hook,
-                    // static).
-                    if self.first_delay(&db, row.id, hp) == 0 || !self.hook_instant_rule(&db, row.id, hp) {
+                    // Roots' production hold: a first delay that runs out during the hold (a
+                    // zero one on the first held tick) marks the first activation done without
+                    // firing it, so the weapon goes off only at the end of its cycle, counted
+                    // from the release (the cycle row from the spawn, stopped by the hold), and
+                    // never without a cycle (read from the hook, static).
+                    if !self.hook_instant_rule(&db, row.id, hp) {
                         self.start_effects.add(Row { at: self.clock.saturating_add(1), ..row });
                     }
                 }
