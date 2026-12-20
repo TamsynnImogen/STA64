@@ -260,9 +260,9 @@ fn a_footprint_aligned_station_snaps_its_site_to_the_placement_grid() {
         let corner = if profile == Profile::Fo4 { point(100.0, 0.0) } else { point(125.0, 25.0) };
         assert_eq!(at("corner", point(130.0, -20.0)), corner, "{profile:?}: the low byte of freighterSize");
         let mut rules = db.rules().clone();
-        rules.cfg.station_placement_grid_size = Some(Fixed::from_int(40));
+        rules.cfg.station_placement_grid_size = Some(Fixed::from_int(64));
         let db = db.with_rules(rules);
-        assert_eq!(site::aligned(&db, db.key("aligned").unwrap(), point(130.0, 90.0)), point(140.0, 100.0), "{profile:?}: the header's cell");
+        assert_eq!(site::aligned(&db, db.key("aligned").unwrap(), point(130.0, 90.0)), point(160.0, 96.0), "{profile:?}: the header's cell");
     }
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
         let db = stations(profile, &odfs);

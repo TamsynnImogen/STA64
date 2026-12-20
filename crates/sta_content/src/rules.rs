@@ -2952,7 +2952,7 @@ mod cfg_tests {
         rules.cfg.deconstruct_percent_time = Some(Fixed::ONE);
         rules.cfg.biomatter_recycle_fraction = Some(Fixed::ONE);
         rules.cfg.map_edge_buffer = Some(Fixed::from_int(100));
-        rules.cfg.station_placement_grid_size = Some(Fixed::from_int(40));
+        rules.cfg.station_placement_grid_size = Some(Fixed::from_int(64));
         rules.cfg.freighters_per_moon = Some(4);
         rules.cfg.resource_threat_penalty_coefficient = Some(Fixed::ONE);
         rules.cfg.easy_mining_modifier = Some(Fixed::from_int(3));

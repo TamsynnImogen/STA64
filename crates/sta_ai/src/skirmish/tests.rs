@@ -580,6 +580,49 @@ fn fleet_ops_rig_site_search_skips_the_padded_nebula_square_the_sim_refuses() {
     assert!(!result.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
 }
 
+/// A `footprintAligned` station (Fleet Operations 4, Roots): the computer tests and reserves the snapped site, the
+/// point the sim builds at. Invented content.
+#[test]
+fn a_rig_tests_and_reserves_the_snapped_site_of_an_aligned_station() {
+    use sta_sim::production::site;
+    for profile in [sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        let mut product = sta_content::UnitDef::new("fx_yard", "shipyard");
+        product.hull = Fixed::from_int(100);
+        let names = ["fx_yard".to_owned()];
+        let (loaded, _) = sta_content::odf::load_with(profile, &Default::default(), &names, &mut |_, layer| {
+            (layer == 0).then(|| "classLabel = \"shipyard\"\nfootprintAligned = 1\n".to_owned())
+        }).unwrap();
+        product.raw = Arc::clone(&loaded.unit(loaded.key("fx_yard").unwrap()).unwrap().raw);
+        let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+        rig.hull = Fixed::from_int(100);
+        rig.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+        rig.build.list = vec![DefRef::new("fx_yard")];
+        let db = ContentDb::builder().profile(profile).unit(rig).unit(product).build().unwrap();
+        let mut setup = setup(7, db);
+        let map = Arc::make_mut(&mut setup.map);
+        map.regions.clear();
+        map.objects = vec![sta_content::MapObject {
+            odf: "fx_rig".into(), owner: Some(0), pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE),
+            label: None, initial: None,
+        }];
+        let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+        cfg.home = Vec3::from_f32([7.0, 0.0, 3.0]);
+        let ai = SkirmishController::new(cfg);
+        let mut sim = Sim::from_setup(&setup);
+        let view = sim.view();
+        let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
+        let what = setup.content.key("fx_yard").unwrap();
+        let (index, at) = ai.construction_site(&view, builder, what).unwrap();
+        assert_ne!(at, ai.site(index), "{profile:?}: off the grid");
+        assert_eq!(at, site::aligned(&setup.content, what, ai.site(index)), "{profile:?}");
+        let result = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build {
+            builder, what, at: Some(at),
+        }) }]);
+        assert!(!result.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), "{profile:?}");
+        assert!(sim.production_view().iter().any(|row| row.site.as_ref().is_some_and(|site| site.pos == at)), "{profile:?}");
+    }
+}
+
 #[test]
 fn welding_rigs_are_skipped_until_the_building_flag_clears() {
     let fake = sta_content::fake::db();

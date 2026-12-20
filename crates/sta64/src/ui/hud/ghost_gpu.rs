@@ -59,7 +59,6 @@ fn installed_ghost_is_readable_without_lights() {
     )
     .unwrap()
     .view();
-    let grid_cfg = sta_content::layered::cfg_h(&vfs, "RTS_CFG.h");
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -341,7 +340,7 @@ fn installed_ghost_is_readable_without_lights() {
         "placement grid missing or obscured: {grid_pixels}"
     );
     let assets = app.world().resource::<FootprintAssets>();
-    assert_eq!(assets.cell_size, footprint_cell_size(grid_cfg.as_ref()));
+    assert_eq!(assets.cell_size, footprint_cell_size(&db.rules().cfg));
     drop(frames);
 
     // With the cursor ghost hidden, the existing station, constructor and map
