@@ -190,12 +190,18 @@ variant from its combat situation: the
 enemy craft and stations you can see within a square around it on the map (not
 a circle), as wide each way as its sensor range times your sensor upgrade or its
 longest regular weapon range, whichever is larger. Special weapons' ranges do
-not count, nor do dying, decloaking or fully phase-cloaked units (a phase cloak, or a Fleet Operations cloak with `phaseCloak`, fully engaged). The unit reassesses its situation
+not count, nor do dying or fully phase-cloaked units (a phase cloak, or a Fleet Operations cloak with `phaseCloak`, fully engaged), nor decloaking ones unless the unit itself carries a cloak detector with `detectClass = 3` whose technology you have. The unit reassesses its situation
 at a fixed interval of game time, and at once when one of the units it keeps an
 eye on dies: the friendly unit with the lowest shield fraction (Roots leaves out
 cloaked and unshielded ones there) and the one with the most shields, and, among
-the enemies within a circle of that reach, the best target, the nearest and the
-one with the most shields. A line in between reads the last assessment, so an
+the enemies within a circle of that reach that it could pick as a target, the
+best target, the nearest and the one with the most shields, once among all of
+them and once among those not marked invalid as a target for your side (a class
+with `invalidAsTarget`, an enemy your side is beaming to, or one an invalidating
+ordnance holds). It cannot pick a derelict unless it is on a search and destroy,
+a unit a mission script barred as a target for your side, any enemy when its
+class sets `canOnlyAttackPlanets`, or a unit in a nebula that hides its contents
+while it is outside one. Ties go to the first unit in STA64's order. A line in between reads the last assessment, so an
 enemy that has just arrived, or one that has just died elsewhere in the square,
 may still count as it did. A unit without any weapon never picks a variant. Selecting it says the
 easy, normal or hard line by the enemies' total `attackPower` against the

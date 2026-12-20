@@ -293,4 +293,18 @@ impl Sim {
     pub(crate) fn marked_for(&self, u: &Entity, t: &Entity) -> bool {
         self.invalid_targets.marked(t.id, u.owner)
     }
+
+    /// The view's copy of what the engine's target-validity tests read of each unit.
+    pub(crate) fn target_tests_view(&self) -> crate::view::TargetTestsView {
+        let derelicts = self.units.iter().filter(|u| self.subsystems.get(u.id).is_some_and(|r| r.derelict)).map(|u| u.id).collect();
+        let barred = self.switches.to_rows().into_iter().filter(|(_, s)| s.not_target_of != 0).map(|(id, s)| (id, s.not_target_of)).collect();
+        let searching = self
+            .units
+            .iter()
+            .filter(|u| matches!(self.scripted.job(u.id), Some(crate::orders::Job::SearchAndDestroy)))
+            .map(|u| u.id)
+            .collect();
+        let nebula_hidden = self.nebula_hidden(&self.nebula_contents_now());
+        crate::view::TargetTestsView { derelicts, barred, invalid_marks: self.invalid_targets.rows(), nebula_hidden, searching }
+    }
 }

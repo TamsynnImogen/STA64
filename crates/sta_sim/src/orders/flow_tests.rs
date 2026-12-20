@@ -115,6 +115,7 @@ fn a_craft_without_the_combat_bit_refuses_the_four_attack_orders() {
         s.sim.step(&[order(ME, Order::Stop { units: vec![me] })]);
         s.sim.step(&[order(ME, Order::SearchAndDestroy { units: vec![me] })]);
         assert_eq!(matches!(job(&s), Some(Job::SearchAndDestroy)), takes, "search and destroy, {caster}");
+        assert_eq!(crate::WorldSource::view(&s.sim).target_tests.is_searching(me), takes, "the view, {caster}");
         // Orders that are not those four stay open to it: a move, and an attack without a target.
         s.sim.step(&[order(ME, Order::AttackAny { units: vec![me] })]);
         assert!(matches!(job(&s), Some(Job::AttackAny)), "{caster}");

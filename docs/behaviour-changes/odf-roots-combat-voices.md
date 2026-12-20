@@ -1,0 +1,6 @@
+# PR #NNNN: ODF: Fleet Operations combat voice variants
+
+| key / rule | profiles | before (STA64) | after | why |
+| --- | --- | --- | --- | --- |
+| Fleet Operations combat situation: decloaking units | Fo3, FleetOps4, Fo4 (Sta1Classic, Sta2Classic, Native: no combat situation, unchanged) | A decloaking unit was never counted | A unit carrying a cloak detector of detection class 3 whose technology its team has counts decloaking units; others still do not | The engine's per-craft sight of cloaks is set only by that weapon (read from the executable, static) |
+| Fleet Operations combat situation: tracked enemies | Fo3, FleetOps4, Fo4 (others unchanged) | Every enemy within the circle could be tracked, so its death reassessed at once | Only enemies that pass the engine's target tests are tracked (no derelict unless the unit searches and destroys or its race is exempt, none a mission barred for the team, none for a planets-only class, none hidden in a nebula from outside), with a second set over those not marked invalid as a target for the team | The engine's assessment fills its slots that way; only the timing of an early reassessment changes, never the count (read from the executable and hooks, static) |

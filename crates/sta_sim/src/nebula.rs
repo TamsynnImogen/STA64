@@ -399,8 +399,23 @@ impl Sim {
             _ => Arc::new(FieldMemo::new(Arc::clone(&db), self.bounds, &self.regions, &self.region_states)),
         };
         self.nav.nebula_fields = Some(Arc::clone(&memo));
+        self.nebula_contents_with(&db, &memo)
+    }
+
+    /// [`Self::nebula_contents`] without updating the memo, for the view: the memo of the last
+    /// tick when it still holds, else a fresh one.
+    pub(crate) fn nebula_contents_now(&self) -> Inside {
+        let Some(db) = self.content.clone() else { return Inside::default() };
+        let memo = match self.nav.nebula_fields.as_ref() {
+            Some(m) if m.holds(&db, self.bounds, &self.regions, &self.region_states) => Arc::clone(m),
+            _ => Arc::new(FieldMemo::new(Arc::clone(&db), self.bounds, &self.regions, &self.region_states)),
+        };
+        self.nebula_contents_with(&db, &memo)
+    }
+
+    fn nebula_contents_with(&self, db: &ContentDb, memo: &FieldMemo) -> Inside {
         let index = &memo.index;
-        let generated: Vec<Field> = self.generated_fields(&db).collect();
+        let generated: Vec<Field> = self.generated_fields(db).collect();
         if index.fields.is_empty() && generated.is_empty() {
             return Inside::default();
         }

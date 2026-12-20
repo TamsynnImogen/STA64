@@ -144,6 +144,23 @@ fn shots_at(s: &mut Scene, shooter: EntityId, target: EntityId, ticks: u32, comm
 }
 
 #[test]
+fn the_view_carries_what_the_target_tests_read() {
+    for profile in ARMADA_TWO {
+        let mut s = scene(profile, hold(true, None), false);
+        let target = s.target;
+        let empty = s.sim.view().target_tests.clone();
+        assert_eq!(empty, crate::view::TargetTestsView::default(), "{profile:?}: nothing to list");
+        s.sim.subsystems.edit(target, |r| r.derelict = true);
+        s.sim.invalid_targets.mark_now(target, PlayerId(1));
+        assert_eq!(s.sim.apply_switch_edit(&crate::command::Edit::AllowAsTarget { id: target, player: PlayerId(2), allowed: false }), Some(true));
+        let tests = s.sim.view().target_tests.clone();
+        assert!(tests.is_derelict(target), "{profile:?}: derelict");
+        assert!(tests.marked_for(target, PlayerId(1)) && !tests.marked_for(target, PlayerId(2)), "{profile:?}: marked for seat 1 only");
+        assert!(tests.barred_for(target, PlayerId(2)) && !tests.barred_for(target, PlayerId(1)), "{profile:?}: barred for seat 2 only");
+    }
+}
+
+#[test]
 fn a_held_target_is_left_alone_by_the_holders_team_only() {
     for profile in ARMADA_TWO {
         let mut s = scene(profile, hold(true, None), false);

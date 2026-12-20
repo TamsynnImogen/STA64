@@ -125,6 +125,8 @@ fn an_ordered_attack_from_outside_never_hits_a_unit_in_a_hiding_nebula() {
         attack(&mut sim, 1, shooter, hidden);
         assert_eq!(hits(&mut sim, shooter, hidden, 90), 0, "{profile:?}");
         assert_eq!(sim.weapons.attack_of(shooter), Some(hidden), "{profile:?}: the order stays");
+        // The view lists the unit inside the hiding nebula, not the one outside.
+        assert_eq!(sim.view().target_tests.nebula_hidden, [hidden], "{profile:?}: the view");
     }
 }
 
