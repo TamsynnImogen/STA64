@@ -55,7 +55,10 @@ pub fn on_release(ev: On<PointerRelease>, mut q: Query<&mut WidgetState>) {
 }
 
 /// Pointer click: the widget's kind decides what happens.
-pub fn on_click(ev: On<PointerClick>, mut commands: Commands) {
+pub fn on_click(ev: On<PointerClick>, mut commands: Commands, editing: Option<Res<crate::editor::Editing>>) {
+    if editing.is_some() && ev.button != bevy::picking::pointer::PointerButton::Primary {
+        return;
+    }
     let e = ev.entity;
     commands.queue(move |w: &mut World| click(w, e));
 }
@@ -206,5 +209,26 @@ pub fn fill_bars(
     }
     for (p, kids) in &progress {
         set(kids, p.0);
+    }
+}
+
+#[test]
+fn editor_buttons_ignore_secondary_pointer_clicks() {
+    use bevy::picking::{backend::HitData, pointer::{Location, PointerButton, PointerId}};
+    let mut app = App::new();
+    app.init_resource::<crate::editor::Editing>().add_message::<ButtonClicked>().add_observer(on_click);
+    let world = app.world_mut();
+    let e = world.spawn(UiButton).id();
+    for (button, count) in [(PointerButton::Secondary, 0), (PointerButton::Primary, 1)] {
+        world.trigger(PointerClick {
+            entity: e,
+            pointer: bevy::picking::events::Pointer::new(
+                PointerId::Mouse,
+                Location { target: bevy::camera::NormalizedRenderTarget::None { width: 1, height: 1 }, position: Vec2::ZERO },
+            ),
+            button, hit: HitData::new(e, 0.0, None, None), duration: std::time::Duration::ZERO, count: 1,
+        });
+        world.flush();
+        assert_eq!(world.resource::<Messages<ButtonClicked>>().len(), count);
     }
 }

@@ -97,9 +97,13 @@ pub fn kit_click(w: &mut World, e: Entity) {
 #[allow(clippy::type_complexity)]
 fn on_click(
     mut ev: On<PointerClick>,
+    editing: Option<Res<crate::editor::Editing>>,
     kit: Query<(), Or<(With<Checkbox>, With<Dropdown>, With<DropdownOption>, With<Tab>)>>,
     mut commands: Commands,
 ) {
+    if editing.is_some() && ev.button != bevy::picking::pointer::PointerButton::Primary {
+        return;
+    }
     let e = ev.entity;
     if kit.contains(e) {
         ev.propagate(false);
