@@ -8,7 +8,7 @@
 
 ## Follow-ups
 
-- [ ] #1783 left: transwarp drive `initialDistance` (drive model ahead, owner moves there during charge-up; sim change, replay format bump), fusing `initialDistance` / `finalDistance` (formation spacing and the crunch at a fixed speed; ask the group-movement agent before reusing formation code), `effectRadius` (no clamp, 0 = no effect; dormant), the unquoted-string reader check, the Fo3 shield-hit model gate (#1781).
+- [ ] #1783 left: transwarp drive `initialDistance` (owner moves there during charge-up: done in #2246 for the Armada II family, no format bump; the drive model is in docs/todo/odf-roots-misc-singletons.md), fusing `initialDistance` / `finalDistance` (formation spacing and the crunch at a fixed speed; ask the group-movement agent before reusing formation code), `effectRadius` (no clamp, 0 = no effect; dormant), the unquoted-string reader check, the Fo3 shield-hit model gate (#1781).
 - [ ] Impact explosion sound (audio/sfx.rs) still picks by the hit's shield damage and sizes the ring sound by `Radius` alone: switch it to `WeaponDef::impact_explosion` / `impact_radius` once #1795 merges.
 - [ ] Impact explosion place: the shield one at the ordnance's own place, the hull one at the target's hit node and attached to the target (STA64 draws both at the beam's end point).
 - [ ] Uni torpedo impact path and the other beam classes (`utribeam`, `pdlbeam`, `tractor_bm`, `holding_bm`): confirm they raise the impact explosions; `unibeam` team colour (dormant in the shipped configs).

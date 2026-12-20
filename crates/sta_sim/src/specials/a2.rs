@@ -1010,10 +1010,10 @@ impl Sim {
             self.charge_a2_special(db, &caster, def, w, slot, cooldown);
             // The drive is placed `initialDistance` ahead of the caster's nose and the caster is ordered there until
             // the jump stops it (Armada II family, read from the executables, static). With none that is a move to its
-            // own place, which STA64 gives as a stop; Armada I keeps the stop.
-            if initial == Fixed::ZERO {
-                self.stop_for_transwarp(caster.owner, id);
-            } else {
+            // own place, which STA64 gives as a stop; Armada I and Native read none (content). INTERIM: the original
+            // takes the caster's 3-D front vector; STA64 uses its flat heading at the caster's height.
+            // A move the caster cannot take (engines out, an order it refuses) leaves the stop.
+            let moved = initial != Fixed::ZERO && {
                 let ahead = Vec3 {
                     x: caster.pos.x + caster.heading.0 * initial,
                     y: caster.pos.y,
@@ -1023,7 +1023,10 @@ impl Sim {
                     player: caster.owner,
                     seq: 0,
                     kind: crate::command::CommandKind::Order(crate::command::Order::move_to(vec![id], ahead, false)),
-                });
+                })
+            };
+            if !moved {
+                self.stop_for_transwarp(caster.owner, id);
             }
             self.specials.a2.shots.push(Shot {
                 source: id, owner: caster.owner, target: id, weapon: w.key, at,

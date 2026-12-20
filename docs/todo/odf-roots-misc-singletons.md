@@ -12,3 +12,6 @@
 - [ ] Evolution and Roots hooks load a tech tree in the format its file extension names (one format each, nothing for another extension); STA64 finds a tree by stem and prefers one format when both exist in a layer.
 - [ ] `forceInvalidateTarget`: the per-team "invalid as target" mark (set by the ordnance on its target, cleared every frame, read by automatic target choice, the AI's preferred targets, regular fire at an explicit target after the order's frame, and AI automatic specials unless `ignoreValidAsTarget`) is not modelled; it needs a new snapshot record.
 - [ ] `lodShift` (Roots): the damage multiplier when the target's shields are below the weapon's base damage, and the AI-owner crew gate on the mark above; waits on the mark.
+- [ ] Transwarp drive move order: the original aims it along the caster's 3-D front vector; STA64 uses the flat heading at the caster's height (INTERIM).
+- [ ] Nanite roll: STA64 counts a shot as without a target once the client stops drawing the target unit (fog can do that too); the sim's own target state would be exact.
+- [ ] Fused-ship `offSound`: a mission script replacing a unit of a fusing weapon's own class with its fused class would also play the sound.

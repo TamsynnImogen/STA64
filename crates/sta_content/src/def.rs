@@ -1779,7 +1779,7 @@ pub enum A2Effect {
     TranswarpGate,
     /// The transwarp drive. `initial` is its ordnance's `initialDistance` (Armada II family; absent, a literal
     /// default that leaves the caster in place; read from the executables, static): at launch the drive is placed that far ahead of the caster's nose
-    /// and the caster is ordered to fly there until the jump. Armada I keeps none.
+    /// and the caster is ordered to fly there until the jump. Armada I and Native keep none.
     TranswarpDrive { initial: Fixed },
     GalaxySeparate,
     GalaxyIntegrate { initial: Fixed, final_distance: Fixed },
@@ -2155,8 +2155,8 @@ impl CommandoFall {
 /// is drawn on a random target hardpoint of the firer for `ownerSystemDuration` seconds, then nothing for
 /// `timeBetweenSystems`, then on a random target hardpoint of the target. In the Armada II family it stays there until
 /// the takeover ends: nothing clears the model from the takeover's effect before that, and `targetSystemDuration`
-/// only times when the hidden ordnance itself expires, which nothing observes. Armada I (not re-checked) keeps the
-/// earlier reading, the target phase lasting `targetSystemDuration`. A time left out skips its phase (the class prototype
+/// only times when the hidden ordnance itself expires, which nothing observes. Armada I (not re-checked) and Native
+/// keep the earlier reading, the target phase lasting `targetSystemDuration`. A time left out skips its phase (the class prototype
 /// is zeroed).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct OverrideVisual {
@@ -2166,7 +2166,7 @@ pub struct OverrideVisual {
     pub owner: f32,
     /// `timeBetweenSystems`, seconds.
     pub between: f32,
-    /// `targetSystemDuration`, seconds, where it ends the target phase (Armada I); `None`: the phase lasts until the
+    /// `targetSystemDuration`, seconds, where it ends the target phase (Armada I and Native); `None`: the phase lasts until the
     /// takeover ends.
     pub target: Option<f32>,
 }
@@ -2180,7 +2180,7 @@ pub enum OverridePhase {
     Between,
     /// On the target.
     Target,
-    /// Over (Armada I, after `targetSystemDuration`).
+    /// Over (Armada I and Native, after `targetSystemDuration`).
     Done,
 }
 

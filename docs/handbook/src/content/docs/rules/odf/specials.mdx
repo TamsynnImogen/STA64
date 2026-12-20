@@ -73,9 +73,11 @@ Part of [ODF files](../). The key table is on that page.
 - **Transwarp drive** (`transwarpconduit` weapon with a `transwarpdrive`
   ordnance, Armada II family). When it fires, the caster is ordered to the
   point `initialDistance` ahead of its nose (absent: the caster stays put);
-  after the ordnance's `lifeSpan` it jumps to the order's point and stops. A
-  `switchToAttack` follow-up order replaces the short move. The drive's own
-  model is not drawn yet. Armada I ignores `initialDistance`.
+  after the ordnance's `lifeSpan` it jumps to the point it was fired at and
+  stops. A `switchToAttack` follow-up order replaces the short move; with
+  `switchToAttack` off, `needTarget` on gives a stop that replaces it too. The
+  drive's own model is not drawn yet. STA64's Armada I profile keeps the stop
+  (not yet applied).
 - **Micro-organism and psionic disruption** `particleArt`: the originals draw
   that model at the target's centre while the drain or the disruption lasts.
   STA64 does not draw it yet.
