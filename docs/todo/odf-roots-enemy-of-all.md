@@ -1,4 +1,4 @@
-# replacementEnemyOfAll: the enemy-of-all-unlike relation (PR #NNNN)
+# replacementEnemyOfAll: the enemy-of-all-unlike relation (PR #2270)
 
 ## Needs your check
 
