@@ -43,10 +43,34 @@ use app::LaunchConfig;
 use bevy::prelude::*;
 
 /// The info overlay's two mount lines: the install and the layers mounted over it.
+/// The install, the mounted layer chain and the detected profile with the
+/// step and file that decided it (#2213: testers report this line, so a mod
+/// running under a profile inherited from its parent or host shows here).
 pub(crate) fn mount_summary(root: &std::path::Path, vfs: &sta_vfs::Vfs) -> String {
     let chain: Vec<_> = vfs.layers().iter().map(|l| l.name()).collect();
     let archives = vfs.layers().iter().map(|l| l.archives.len()).sum::<usize>();
-    format!("Install: {}\nMounted: {}  ({} FPQ archives)", root.display(), chain.join(" -> "), archives)
+    let profile = sta_content::Profile::detect_with_source(vfs);
+    format!("Install: {}\nMounted: {}  ({} FPQ archives)\nProfile: {profile}", root.display(), chain.join(" -> "), archives)
+}
+
+/// `--where <asset>`: the profile and, for each name, every layer that
+/// provides it, winner first (#2213). A bare name (no folder) is also looked up
+/// the way the renderer and audio find textures, models and sounds.
+fn where_report(vfs: &sta_vfs::Vfs, names: &[String]) {
+    for name in names {
+        let mut paths = vec![name.replace('\\', "/")];
+        if !paths[0].contains('/') {
+            paths.extend(sta_assets::find_model(vfs, name).map(|(p, _)| p));
+            paths.extend(sta_assets::find_texture(vfs, name).map(|(p, _)| p));
+            paths.extend(sta_assets::audio::find_sound(vfs, name).map(|(p, _)| p));
+            if paths.len() > 1 {
+                paths.remove(0);
+            }
+        }
+        for path in paths {
+            println!("{}", vfs.provenance(&path));
+        }
+    }
 }
 
 fn mount(cfg: &LaunchConfig, report: &diagnostics::Report) -> (sta_vfs::Vfs, String) {
@@ -153,6 +177,10 @@ pub fn run(mut cfg: LaunchConfig) {
     let report = diagnostics::Report::open();
     let (vfs, summary) = mount(&cfg, &report);
     println!("{summary}");
+    if !cfg.where_assets.is_empty() {
+        where_report(&vfs, &cfg.where_assets);
+        return;
+    }
     if cfg.mission_report {
         if !mission_report(&vfs) {
             std::process::exit(1);

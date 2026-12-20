@@ -590,8 +590,8 @@ fn remount(
         notices.write(Notice::new(Severity::Bad, "No game install is available"));
         return;
     };
-    let vfs = match sta_content::profile::mount_install(root, folder.as_deref()) {
-        Ok((v, _)) => v,
+    let (vfs, profile) = match sta_content::profile::mount_install(root, folder.as_deref()) {
+        Ok(mounted) => mounted,
         Err(e) => {
             catalogue.report("Cannot load mod", &format!("{}: {e}", folder.as_deref().unwrap_or("Base game")));
             notices.write(Notice::new(Severity::Bad, format!("Cannot mount {}: {e}", folder.as_deref().unwrap_or("the base game"))));
@@ -601,8 +601,8 @@ fn remount(
     let mut next_catalogue = catalogue.next_mount();
     match front_end_data(&vfs, &mut next_catalogue, Some(root)) {
         Ok(d) => {
-            info!("mounted {}", vfs.layers().iter().map(|l| l.name()).collect::<Vec<_>>().join(" -> "));
             browser.mount_summary = crate::mount_summary(root, &vfs);
+            info!("{}", browser.mount_summary.replace('\n', "; "));
             browser.maps = d.screens.maps.iter().map(|m| m.def.name.clone()).collect();
             commands.insert_resource(SetupDraft::new(&d.screens));
             commands.insert_resource(d.screens.colours.clone());
@@ -627,6 +627,9 @@ fn remount(
         }
     }
     mounted.0 = vfs;
+    // The look follows the new mount as at a start with this mod (#2213): a Native
+    // mod picked after a stock install (or the reverse) kept the first mount's look.
+    commands.insert_resource(crate::render::profile::RenderProfile::for_content(profile));
     commands.insert_resource(SelectedMod(folder.clone()));
     commands.insert_resource(ActiveMod(folder));
     if let Some(next) = &mut next {
