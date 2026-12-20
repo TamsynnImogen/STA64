@@ -341,15 +341,15 @@ mod tests {
         }
     }
 
-    /// A legacy rig that leaves the keys out gets the engines' own: six bees, the fixed model and sprite, beam width
-    /// one, a second before take-off and closure, half a second of welding.
+    /// A legacy rig that leaves the keys out gets the engine's own count, model, sprite, beam width and timings.
     #[test]
     fn a_legacy_rig_without_the_keys_takes_the_engine_defaults() {
         for profile in Profile::ALL.into_iter().filter(|p| *p != Profile::Native) {
             let spec = bee_spec(&odf("unitName = \"x\"\n"), profile, "constructionrig").unwrap();
-            assert_eq!(spec.count, 6, "{profile:?}");
+            assert_eq!(i64::from(spec.count), RIG_BEE_COUNT, "{profile:?}");
             assert_eq!((spec.model.as_deref(), spec.sprite.as_deref()), (Some(RIG_BEE_MODEL), Some("phaser")));
-            assert_eq!((spec.width, spec.takeoff, spec.welding, spec.closure), (1.0, 1.0, 0.5, 1.0), "{profile:?}");
+            assert_eq!((spec.width, spec.takeoff, spec.welding, spec.closure), (RIG_BEAM_WIDTH, RIG_TAKEOFF, RIG_WELDING, RIG_CLOSURE), "{profile:?}");
+            assert_ne!((spec.takeoff, spec.closure), (NATIVE_TAKEOFF, NATIVE_CLOSURE), "differs from STA64's own defaults");
         }
     }
 

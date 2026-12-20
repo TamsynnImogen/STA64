@@ -7,5 +7,5 @@ purpose = "Worker bee object name"
 
 [support]
 status = { A1 = "yes", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "yes" }
-note = "Model of a construction rig's worker bees. A missing name selects a fixed model from the mounted content in legacy profiles (both host readers, static); an inherited or explicit value wins. Native keeps explicit models only. Drone-type special weapons also read it in the Armada II family; STA64 does not draw drone bees yet (no Roots weapon is of that class, so Roots data is fully covered)."
+note = "Model of a construction rig's worker bees. A missing name selects a fixed model from the mounted content in legacy profiles (both host readers, static); an inherited or explicit value wins. Native keeps explicit models only. Drone-type special weapons also read it in the Armada II family; STA64 does not draw drone bees yet (no Roots weapon is of that class, so Roots data is fully covered; a Roots mod with a drone-class weapon draws none, #2240)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

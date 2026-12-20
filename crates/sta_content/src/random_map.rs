@@ -178,7 +178,7 @@ pub trait Classes {
 
     /// The asteroid field radius that sets the spacing of its vertical stack.
     fn asteroid_field_radius(&mut self, _odf: &str) -> f32 {
-        200.0
+        crate::map::NATIVE_FIELD_RADIUS
     }
 }
 
@@ -216,7 +216,8 @@ impl Classes for ContentClasses<'_, '_> {
     }
 
     fn asteroid_field_radius(&mut self, odf: &str) -> f32 {
-        (self.odfs)(odf).map_or(200.0, |o| crate::map::field_radius(&o))
+        let profile = self.db.profile();
+        (self.odfs)(odf).map_or(crate::map::NATIVE_FIELD_RADIUS, |o| crate::map::field_radius(&o, profile))
     }
 }
 

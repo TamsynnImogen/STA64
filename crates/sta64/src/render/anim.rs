@@ -456,11 +456,14 @@ pub struct YardPlayback {
     ended: bool,
     /// The flag the yard holds: `Some(true)` forward to the last key (2), `Some(false)` back to the first (4).
     flag: Option<bool>,
+    /// Armada II family: the output hold and the restart on each change (read from the executables, static).
+    /// Armada I and Native keep moving on from the pose they have, with no hold.
+    armada2: bool,
 }
 
 impl YardPlayback {
     pub fn new(profile: sta_content::Profile) -> Self {
-        YardPlayback { playback: RepairPlayback::default(), events_only: profile == sta_content::Profile::Sta1Classic, building: false, ended: false, flag: None }
+        YardPlayback { playback: RepairPlayback::default(), events_only: profile == sta_content::Profile::Sta1Classic, building: false, ended: false, flag: None, armada2: profile.is_armada2() }
     }
 
     /// Whether the model goes to its last key (flag 2) rather than its first (flag 4, or no flag yet). `launching`:
@@ -473,6 +476,9 @@ impl YardPlayback {
         if self.events_only {
             return !building && self.ended;
         }
+        if !self.armada2 {
+            return !building;
+        }
         if building {
             self.flag = Some(false);
         } else if !launching {
@@ -483,7 +489,8 @@ impl YardPlayback {
 
     fn pose(&mut self, track: &NodeAnim, now: f64, building: bool, launching: bool) -> Transform {
         let open = self.open(building, launching);
-        self.playback.restarting_pose(track, now, open).unwrap_or_else(|| track.pose_at(0.0))
+        let pose = if self.armada2 { self.playback.restarting_pose(track, now, open) } else { self.playback.pose(track, now, open) };
+        pose.unwrap_or_else(|| track.pose_at(0.0))
     }
 }
 
@@ -871,6 +878,11 @@ mod tests {
             assert!(yard.open(false, false), "{profile:?}: open once it is out");
             assert!(yard.open(false, true), "{profile:?}: held open");
         }
+        for profile in [sta_content::Profile::Native, sta_content::Profile::Sta1Classic] {
+            let mut yard = YardPlayback::new(profile);
+            assert!(!yard.open(true, false));
+            assert!(yard.open(false, true), "{profile:?}: no output hold, the yard opens when the build ends");
+        }
     }
 
     /// Each change of flag restarts the play from its own end: a yard told to shut half way through opening jumps to
@@ -885,6 +897,15 @@ mod tests {
         assert_eq!(position(1.0, true), 19.0, "back from the last key");
         assert!((position(2.0, true) - 9.5).abs() < 0.6);
         assert_eq!(position(2.0, false), 0.0, "forward from the first key");
+        // Armada I and Native move on from the pose they have.
+        for profile in [sta_content::Profile::Native, sta_content::Profile::Sta1Classic] {
+            let mut yard = YardPlayback::new(profile);
+            let mut position = |second, building| yard.pose(&door, second, building, false).translation.x;
+            position(0.0, true);
+            assert_eq!(position(0.0, false), 0.0, "{profile:?}: a build ended, so even Armada I opens");
+            assert!((position(1.0, false) - 9.5).abs() < 0.6);
+            assert!((position(1.0, true) - 9.5).abs() < 0.6, "{profile:?}: no jump to the last key");
+        }
     }
 
     /// A starbase that sets `buildAnimation` runs the shipyard's update in the Armada II family.

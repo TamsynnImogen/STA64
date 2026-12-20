@@ -7,5 +7,5 @@ purpose = "Radius of the field and its impassable footprint"
 
 [support]
 status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
-note = "Asteroid field radius: the rocks' containment, the impassable footprint and the minimap size; the engine's own radius when absent, an authored value as it is (Armada II family, executable, static). STA64 reads a negative value as zero (its own guard). Armada I reads the key too, but its absent default is not established; STA64 uses the Armada II one there."
+note = "Asteroid field radius: the rocks' containment, the impassable footprint and the minimap size; the engine's own radius when absent, an authored value as it is (Armada II family, executable, static); STA64 reads a negative value as zero there (its own guard). Armada I reads the key too, but its absent default is not established; there, and in Native, STA64 keeps its own radius for an absent or non-positive value."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

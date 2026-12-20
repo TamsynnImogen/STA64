@@ -1040,9 +1040,10 @@ fn update_cities(
                     state.layers.push(CityLayer { material, entity, alloc: None, shown: None });
                 }
                 commands.entity(parent).insert(state);
-            } else if state.is_some() && body.ground.is_empty() && body.shell.is_some() {
-                // A planet with clouds and no ground draws no cities, but the engine eases its drawn race and
-                // population all the same (on the planet, whatever it draws), and its clouds are tinted by them.
+            } else if state.is_some() {
+                // A planet without the two ground meshes draws no cities, but the engine eases its drawn race and
+                // population all the same (on every planet with a team, whatever it draws); its clouds are tinted
+                // by them.
                 commands.entity(parent).insert(PlanetCities { layers: Vec::new(), drawn: Drawn::default(), seen: false, painted: None });
             }
             continue;

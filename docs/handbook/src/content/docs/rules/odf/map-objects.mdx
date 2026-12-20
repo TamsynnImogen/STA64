@@ -169,7 +169,8 @@ cstar.0 = 6
 An **asteroid field** makes between `minAsteroids` and `maxAsteroids` rocks;
 without the keys the engine's own defaults apply. `fieldRadius` is the field's
 size: the rocks stay inside it, ships cannot pass it and the minimap draws it.
-Without the key the field takes the engine's own radius. The rocks drift as a spring
+Without the key the field takes the engine's own radius in the Armada II and
+Fleet Operations profiles; Armada I and Native keep STA64's own. The rocks drift as a spring
 system, as in every original game. Two rocks closer than a spacing push each
 other apart, and further apart they pull together. The spacing is
 `repelIfWithin` (default 0.5) times `fieldRadius`. `orbitingSpeed`

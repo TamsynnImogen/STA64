@@ -117,10 +117,10 @@ pub const MINIMAL_TEXELS: f32 = 1.0;
 ///   draws nothing);
 /// - asteroid field: twice its `fieldRadius`;
 /// - planet: twice the sphere radius.
-pub fn class_footprint(class: &str, raw: &Odf, sphere_radius: f32, keys: &MapKeys) -> Option<(f32, Option<f32>)> {
+pub fn class_footprint(class: &str, raw: &Odf, sphere_radius: f32, keys: &MapKeys, profile: sta_content::Profile) -> Option<(f32, Option<f32>)> {
     let width = match class {
         "nebula_obj" => sphere_radius,
-        "asteroidfield" => 2.0 * field_radius(raw),
+        "asteroidfield" => 2.0 * field_radius(raw, profile),
         "planet" => 2.0 * sphere_radius,
         _ => return None,
     };
@@ -181,7 +181,7 @@ impl DefCache {
                     let keys = MapKeys::of(&d.raw);
                     let classic = armada1;
                     let model_radius = d.sphere_radius.to_f32();
-                    let rule = (!classic).then(|| class_footprint(&d.class.0, &d.raw, model_radius, &keys)).flatten();
+                    let rule = (!classic).then(|| class_footprint(&d.class.0, &d.raw, model_radius, &keys, db.profile())).flatten();
                     let (radius, sprite_texels) = match rule {
                         Some(rule) => rule,
                         // The key's value, zero or less included (nothing drawn); without the key craft 2
@@ -222,7 +222,7 @@ struct StaticIcon {
 }
 
 impl RadarStatics {
-    pub fn of_map<'a>(map: &sta_bzn::Map, regions: &[sta_content::Region], armada1: bool, mut definition: impl FnMut(&str) -> Option<&'a UnitDef>) -> RadarStatics {
+    pub fn of_map<'a>(map: &sta_bzn::Map, regions: &[sta_content::Region], armada1: bool, profile: sta_content::Profile, mut definition: impl FnMut(&str) -> Option<&'a UnitDef>) -> RadarStatics {
         let mut out = RadarStatics::default();
         let mut taken = vec![false; regions.len()];
         for o in &map.objects {
@@ -242,7 +242,7 @@ impl RadarStatics {
             let model_radius = def.sphere_radius.to_f32();
             let keys = MapKeys::of(raw);
             // Planets are simulation units, never statics.
-            let rule = if def.class.0 == "planet" { None } else { class_footprint(&def.class.0, raw, model_radius, &keys) };
+            let rule = if def.class.0 == "planet" { None } else { class_footprint(&def.class.0, raw, model_radius, &keys, profile) };
             let (radius, rule_texels) = match rule {
                 Some(rule) => rule,
                 None if def.class.0 == "background_obj" => (model_radius, None),
@@ -1398,7 +1398,7 @@ mod tests {
             objects: vec![at("lt_nebula", 100.0, 200.0), at("lt_default_nebula", 1.0, 2.0), at("lt_belt", 300.0, 400.0), at("lt_hidden", 5.0, 5.0), at("lt_bare_nebula", 6.0, 6.0), at("lt_planet_like", 7.0, 7.0), at("lt_unknown", 8.0, 8.0)],
             ..Default::default()
         };
-        let statics = RadarStatics::of_map(&map, &[], false, |name| db.key(name).and_then(|key| db.unit(key)));
+        let statics = RadarStatics::of_map(&map, &[], false, db.profile(), |name| db.key(name).and_then(|key| db.unit(key)));
         let sprite = Some("sprite_a".to_owned());
         let obj = |x, z, radius| LayerObject { at: Vec2::new(x, z), radius, size_texels: None, sprite: sprite.clone(), warp_radius: None, nebula: false };
         let nebula = |o: LayerObject| LayerObject { nebula: true, ..o };
@@ -1406,7 +1406,7 @@ mod tests {
         // A key-less definition is one texel; `mapSize` itself never sizes a nebula or belt, and the
         // effect radius never stands in for a model without points.
         assert_eq!(statics.layers, [(None, nebula(obj(100.0, 200.0, 700.0))), (None, nebula(one(1.0, 2.0, 0.0))), (None, one(300.0, 400.0, 250.0))]);
-        let a1 = RadarStatics::of_map(&map, &[], true, |name| db.key(name).and_then(|key| db.unit(key)));
+        let a1 = RadarStatics::of_map(&map, &[], true, db.profile(), |name| db.key(name).and_then(|key| db.unit(key)));
         assert_eq!(a1.layers.iter().map(|(_, o)| o.size_texels).collect::<Vec<_>>(), [Some(5.0), Some(1.0), Some(1.0)]);
 
     }
@@ -1420,7 +1420,7 @@ mod tests {
     /// The side of the class-rule square in texels, as the picture draws it.
     fn texels(class: &str, extra: &str, model_radius: f32, map: &RadarMap) -> i64 {
         let (raw, keys) = keyed(class, extra);
-        let (width, fixed) = class_footprint(class, &raw, model_radius, &keys).unwrap();
+        let (width, fixed) = class_footprint(class, &raw, model_radius, &keys, sta_content::Profile::Sta2Classic).unwrap();
         sprite_side(width, fixed, map)
     }
 
@@ -1478,10 +1478,10 @@ mod tests {
     #[test]
     fn the_class_rule_covers_nebulae_belts_and_planets_only() {
         let (raw, keys) = keyed("craft", "mapSize = 6\n");
-        assert_eq!(class_footprint("craft", &raw, 300.0, &keys), None);
-        assert_eq!(class_footprint("station", &raw, 300.0, &keys), None);
+        assert_eq!(class_footprint("craft", &raw, 300.0, &keys, sta_content::Profile::Sta2Classic), None);
+        assert_eq!(class_footprint("station", &raw, 300.0, &keys, sta_content::Profile::Sta2Classic), None);
         let (raw, keys) = keyed("planet", "mapSize = 6\n");
-        assert_eq!(class_footprint("planet", &raw, 300.0, &keys), Some((600.0, None)));
+        assert_eq!(class_footprint("planet", &raw, 300.0, &keys, sta_content::Profile::Sta2Classic), Some((600.0, None)));
         // Sim units follow it too: a nebula unit with a model radius, one texel without the key.
         // The width is the sphere radius, not the collision radius.
         let mut with = UnitDef::new("lt_n_with", "nebula_obj");
@@ -1607,7 +1607,7 @@ mod tests {
             t[11] = 20.0;
             t
         }, ..default() }], ..default() };
-        let layer = |armada1| RadarStatics::of_map(&map, &[], armada1, |n| db.key(n).and_then(|k| db.unit(k))).layers[0].1.size_texels;
+        let layer = |armada1| RadarStatics::of_map(&map, &[], armada1, db.profile(), |n| db.key(n).and_then(|k| db.unit(k))).layers[0].1.size_texels;
         assert_eq!(layer(true), Some(5.0));
         assert_ne!(layer(false), Some(5.0));
     }
@@ -1634,7 +1634,7 @@ mod tests {
                 radius: sta_sim::Fixed::from_int(500),
             },
         }];
-        let statics = RadarStatics::of_map(&map, &regions, true, |_| Some(&def));
+        let statics = RadarStatics::of_map(&map, &regions, true, sta_content::Profile::Sta1Classic, |_| Some(&def));
         let mut s = scene();
         s.app.insert_resource(statics.clone());
         s.app.world_mut().resource_mut::<RadarState>().map = Some(square(6400.0));
@@ -1767,7 +1767,7 @@ mod tests {
         let mut object = sta_bzn::MapObject { odf: "lt_region".into(), ..default() };
         object.transform[9] = 3200.0;
         object.transform[11] = 3200.0;
-        s.app.insert_resource(RadarStatics::of_map(&sta_bzn::Map { objects: vec![object], ..default() }, &[], false, |name| db.key(name).and_then(|key| db.unit(key))));
+        s.app.insert_resource(RadarStatics::of_map(&sta_bzn::Map { objects: vec![object], ..default() }, &[], false, db.profile(), |name| db.key(name).and_then(|key| db.unit(key))));
         s.show();
         let w = s.app.world_mut();
         let mut icons = w.query::<(&RadarIcon, &Node, &MaterialNode<AdditiveImage>)>();
