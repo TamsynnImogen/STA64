@@ -535,6 +535,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     if (fo_hook || profile == crate::Profile::Native) && matches!(own.as_str(), "replaceweapon" | "utilityweapon") {
         d.starts_toggled_on = r.flag("isToggledOn").unwrap_or(false);
     }
+    // `alwaysDeductValues`: the Fleet Operations hooks' cannon class only (read from the hooks, static).
+    if fo_hook && own == "cannonimp" {
+        d.always_deduct_values = r.flag("alwaysDeductValues").unwrap_or(false);
+    }
     if fo_hook && own == "replaceweapon" {
         d.replacement_keeps_log = r.flag("replacementRegisterAsNew") == Some(false);
         d.replacement_log_creation = u8::from(odf.i64("replacementCreationType") == Some(1));
@@ -1700,6 +1704,20 @@ mod tests {
             assert_eq!(read("classLabel = \"UtilityWeapon\"\nisToggledOn = 1\n", profile), reads, "utility, {profile:?}");
             assert!(!read("classLabel = \"UtilityWeapon\"\nlinkWeapon = 2\n", profile), "utility absent: off, {profile:?}");
             assert!(!read("classLabel = \"launcher\"\nisToggledOn = 1\n", profile), "another class, {profile:?}");
+        }
+    }
+
+    /// `alwaysDeductValues` is read on the Fleet Operations hooks' cannon class only (absent: off).
+    #[test]
+    fn only_the_fleet_operations_cannon_class_reads_always_deduct_values() {
+        let read = |text: &str, profile| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(text.to_owned())).unwrap();
+            weapon_def_for_profile("w", &odf, None, profile, false, &mut Vec::new()).0.always_deduct_values
+        };
+        for profile in crate::Profile::ALL {
+            assert_eq!(read("classLabel = \"cannonimp\"\nalwaysDeductValues = 1\n", profile), profile.has_fo_hook(), "{profile:?}");
+            assert!(!read("classLabel = \"cannonimp\"\n", profile), "absent: off, {profile:?}");
+            assert!(!read("classLabel = \"cannon\"\nalwaysDeductValues = 1\n", profile), "another class, {profile:?}");
         }
     }
 

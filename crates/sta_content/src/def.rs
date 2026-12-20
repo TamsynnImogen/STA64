@@ -2008,6 +2008,11 @@ pub struct WeaponDef {
     /// it off, so STA64 keeps no toggle state for them and the start state is the lit special button. Client
     /// only: not digested.
     pub starts_toggled_on: bool,
+    /// `alwaysDeductValues` (the Fleet Operations hooks' cannon class, absent: off): a fire cycle
+    /// that made no shot still charges the weapon's energy and resource costs, plays the fire
+    /// voice and resets the cooldown (read from the hooks, static). Read, not applied yet: no
+    /// STA64 rule acts on it.
+    pub always_deduct_values: bool,
     /// The ordnance's crew-loss keys (SIM-39); `None` when it has none of them.
     pub crew_loss: Option<OrdnanceCrewLoss>,
     /// `damageVariance` of the ordnance (SIM-39): each hit does `damageBase`
@@ -2761,6 +2766,7 @@ impl WeaponDef {
             activate_on_team_change: false,
             toggle: false,
             starts_toggled_on: false,
+            always_deduct_values: false,
             crew_loss: None,
             damage_variance: Fixed::ZERO,
             features: None,

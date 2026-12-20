@@ -815,9 +815,20 @@ impl Sim {
                         accepted |= self.toggle_resource_weapon(&db, id, index, *slot);
                         continue;
                     }
+                    // A toggled special switched off in reach fires no shot ([`Sim::a2_toggle_refire`]).
+                    let switch_off = self.a2_toggle_refire(&db, id, *slot, *target) && self.a2_special_in_reach(&db, id, *slot, *target);
                     match self.order_a2_special(&db, c.player, id, *slot, *target)
                         .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
                     {
+                        Some(true) if switch_off => {
+                            accepted = true;
+                            if let command::Target::Entity(t) = *target {
+                                self.clear_invalid_mark_on_order(&[id], t);
+                            }
+                            if !self.mine_cast {
+                                self.after_toggle_switch_off(&db, (c.player, c.seq), id, *slot, *target);
+                            }
+                        }
                         Some(true) => {
                             accepted = true;
                             // The new order clears the caster's team mark on its target before the

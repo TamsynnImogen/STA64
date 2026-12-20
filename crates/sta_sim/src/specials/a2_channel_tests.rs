@@ -334,3 +334,104 @@ fn a_cloak_engage_ends_the_casters_sustained_beam() {
         assert_eq!(beams(&sim), 0, "{profile:?}: the engage ended it");
     }
 }
+
+/// A bore that may take two targets in turn: `toggle` as asked, targets at 100 and at `far`.
+fn refire_sim(profile: Profile, toggle: bool, far: i32) -> (Sim, EntityId, EntityId, EntityId) {
+    refire_sim_with(profile, toggle, far, false)
+}
+
+/// [`refire_sim`], the bore with `forceInvalidateTarget` as asked.
+fn refire_sim_with(profile: Profile, toggle: bool, far: i32, invalidate: bool) -> (Sim, EntityId, EntityId, EntityId) {
+    let mut bore = WeaponDef::new("bore", "bore", WeaponKind::Beam);
+    bore.base.special = Some(true);
+    bore.range = Fixed::from_int(300);
+    bore.energy_cost = Fixed::ONE;
+    bore.toggle = toggle;
+    bore.base.force_invalidate_target = invalidate.then_some(true);
+    bore.a2_special = Some(A2SpecialDef {
+        effect: A2Effect::AutoAssimilator { rate: Fixed::ONE, attack_range: Fixed::from_int(1000) },
+        target: A2Target::Entity, duration: 0, flight: 10_000, max_targets: 1, hit_condition: 0, projectile: false,
+    });
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["bore"])).unit(ship("target", &[])).weapon(bore).build().unwrap();
+    let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+        players: vec![seat(0), seat(1)],
+    });
+    let mut spawn = |name: &str, player: u8, x: i32, z: i32| {
+        let key = sim.content.as_ref().unwrap().key(name).unwrap();
+        sim.spawn_def(key, PlayerId(player), Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }, (Fixed::ONE, Fixed::ZERO)).unwrap()
+    };
+    let caster = spawn("caster", 0, 0, 0);
+    let first = spawn("target", 1, 100, 0);
+    let second = spawn("target", 1, 0, far);
+    (sim, caster, first, second)
+}
+
+fn beam_targets(sim: &Sim) -> Vec<EntityId> {
+    sim.specials.a2.channels.iter().map(|c| c.target).collect()
+}
+
+/// Armada II family: an active `toggle` special that needs a target, ordered at a target in
+/// reach again, is switched off: the switch-off and the new shot cancel out (read from the
+/// executable, static). Without `toggle`, and in Native, the running beam keeps its target and
+/// the order is refused.
+#[test]
+fn an_active_toggle_beam_ordered_at_a_target_in_reach_is_switched_off() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        for again in [false, true] {
+            let (mut sim, caster, first, second) = refire_sim(profile, true, 120);
+            fire(&mut sim, caster, first);
+            sim.step(&[]);
+            assert_eq!(beam_targets(&sim), [first], "{profile:?}");
+            fire(&mut sim, caster, if again { first } else { second });
+            sim.step(&[]);
+            assert_eq!(beam_targets(&sim), [], "{profile:?}, same target {again}: switched off");
+        }
+    }
+    for (profile, toggle) in [(Profile::Fo4, false), (Profile::Native, true)] {
+        let (mut sim, caster, first, second) = refire_sim(profile, toggle, 120);
+        fire(&mut sim, caster, first);
+        sim.step(&[]);
+        assert_eq!(beam_targets(&sim), [first], "{profile:?}");
+        fire(&mut sim, caster, second);
+        assert_eq!(beam_targets(&sim), [first], "{profile:?} toggle {toggle}: the running beam keeps its target");
+    }
+}
+
+/// Out of reach, the switched-off special is fired anew at the new target once the craft has
+/// closed in (read from the executable, static).
+#[test]
+fn an_active_toggle_beam_ordered_at_a_target_out_of_reach_closes_in_and_fires_at_it() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        let (mut sim, caster, first, second) = refire_sim(profile, true, 450);
+        fire(&mut sim, caster, first);
+        sim.step(&[]);
+        assert_eq!(beam_targets(&sim), [first], "{profile:?}");
+        fire(&mut sim, caster, second);
+        assert_eq!(beam_targets(&sim), [], "{profile:?}: switched off at the order");
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held, cooling {:?}", sim.specials.a2.cooling);
+        let mut ticks = 0;
+        while beam_targets(&sim).is_empty() && ticks < 30 * 30 {
+            sim.step(&[]);
+            ticks += 1;
+        }
+        assert_eq!(beam_targets(&sim), [second], "{profile:?}: fires at the new target on arrival");
+    }
+}
+
+/// A switch-off in reach fires no shot, so a `forceInvalidateTarget` special does not mark its
+/// target for the caster's team, as a cast does.
+#[test]
+fn a_toggle_switch_off_in_reach_marks_no_invalid_target() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        let (mut sim, caster, first, _) = refire_sim_with(profile, true, 120, true);
+        fire(&mut sim, caster, first);
+        assert!(sim.invalid_targets.marked(first, PlayerId(0)), "{profile:?}: the cast marks its target");
+        sim.step(&[]);
+        fire(&mut sim, caster, first);
+        assert_eq!(beam_targets(&sim), [], "{profile:?}");
+        assert!(!sim.invalid_targets.marked(first, PlayerId(0)), "{profile:?}: the switch-off marks nothing");
+    }
+}
