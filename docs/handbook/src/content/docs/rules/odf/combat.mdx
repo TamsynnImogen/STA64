@@ -121,7 +121,9 @@ matches with custom art.
 
 With the `directional_shields` [feature](../../native-features/),
 `directionalShields = 1` sets up independent fore, aft, port and starboard
-capacities. A hit consumes its facing before it damages the hull. Missing or
+capacities. The aliases `true`, `yes` and `on` select the same layout, ignoring
+case. Use `0`, `false`, `no` or `off` to disable it. A hit consumes its
+facing before it damages the hull. Missing or
 zero capacity entries share the remainder of `maxShields`. Omit `maxShields`
 when all four entries are positive to derive the total from them.
 

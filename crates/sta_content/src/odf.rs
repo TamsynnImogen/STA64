@@ -769,7 +769,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             native.insert("pay_on_queue", on);
         }
         if extension_shields && mod_overrides.get("directional_shields").is_none()
-            && odf.i64("directionalShields") == Some(1)
+            && crate::unit::shield_mode(odf) == Some(1)
         {
             native.insert("directional_shields", true);
         }
