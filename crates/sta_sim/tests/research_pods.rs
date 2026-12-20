@@ -507,3 +507,36 @@ fn hybrid_host_retains_research_admission_and_restores_a_pending_pod() {
         assert!(load(profile, info, &anonymous).key("lab").is_none(), "{profile:?}");
     }
 }
+
+/// Optional assembled testbed. Native parent movement data alone leaves
+/// constructors immobile under the Armada II rules needed by this child.
+#[test]
+fn assembled_hybrid_testbed_can_move_a_constructor_and_complete_research() {
+    let Some(root) = std::env::var_os("STA64_TEST_HYBRID_INSTALL") else { return };
+    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some("STA64Testbed_Hybrid")).unwrap();
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    assert_eq!(db.profile(), Profile::Sta2Classic);
+    let tree = db.tech_tree().unwrap();
+    let has_base = sta_content::Owned::new("terran").with("tb_t_starbase", 1);
+    assert!(tree.availability_for_builder(&db, "tb_t_research", "tb_t_constructor", &has_base, false).is_available());
+    assert!(tree.allows_ai_build(&db, "tb_relay", "tb_t_research", &has_base.with("tb_t_research", 1), Some("terran")));
+    let mut map = MapDef::empty();
+    map.bounds = (at(-4000, -500, -4000), at(4000, 500, 4000));
+    let owner = PlayerId(0);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 41, map: Arc::new(map), content: Arc::new(db),
+        players: vec![PlayerSetup { id: owner, team: TeamId(0), race: "terran".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    });
+    let facing = (Fixed::ZERO, Fixed::ONE);
+    let ship = sim.spawn_def(key(&sim, "tb_t_constructor"), owner, Vec3::ZERO, facing).unwrap();
+    let lab = sim.spawn_def(key(&sim, "tb_t_research"), owner, at(-1500, 0, 0), facing).unwrap();
+    sim.step(&[Command { player: owner, seq: 0, kind: CommandKind::Order(Order::Move {
+        units: vec![ship], to: at(0, 0, 1500), queue: false, mode: None,
+    }) }]);
+    assert!(build(&mut sim, lab, "tb_relay", 1));
+    for _ in 0..120 { sim.step(&[]); }
+    assert_ne!(sim.unit(ship).unwrap().pos, Vec3::ZERO);
+    assert_eq!(research(&sim, lab).pods.len(), 1);
+}

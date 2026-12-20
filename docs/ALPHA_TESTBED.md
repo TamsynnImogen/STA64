@@ -18,6 +18,12 @@ parent technology tree and adds one prerequisite. The automated test
 also substitutes a sparse explicit list, checks rejected declarations
 and compares the resumed simulation with uninterrupted play.
 
+This child adds smooth flight and positive combat speeds to the
+inherited physics files. Armada II requires them for the testbed's
+constructors to move. Set `STA64_TEST_HYBRID_INSTALL` to the folder
+containing `Data/Mods` and run the `sta_sim` test `research_pods` to
+check actual movement and pod completion with the assembled child.
+
 ## Optional AI plan encoding scenario (#2361)
 
 Copy `tools/testbed/fixtures/plans/STA64Testbed_Plans` alongside

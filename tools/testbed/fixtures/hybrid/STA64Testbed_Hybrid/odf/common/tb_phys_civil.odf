@@ -1,0 +1,3 @@
+#include "tb_phys_civil.odf"
+combatSpeed = 120
+physics = "smooth"
