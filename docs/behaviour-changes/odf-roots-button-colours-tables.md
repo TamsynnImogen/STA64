@@ -1,4 +1,4 @@
-# PR #0: button face colours and Admiral's Log table screens per game
+# PR #2257: button face colours and Admiral's Log table screens per game
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet
 Operations 3.x and Evolution engines and Roots run the same routines, the Evolution and Roots hooks
