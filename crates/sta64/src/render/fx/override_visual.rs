@@ -3,16 +3,17 @@
 //! The rules and their grades (read from the executables, static; the same code in every game):
 //!
 //! - **What.** When a computer override hits, its ordnance's `particleArt` model is drawn on the firer for
-//!   `ownerSystemDuration` seconds, then nowhere for `timeBetweenSystems`, then on the target for
-//!   `targetSystemDuration` ([`sta_content::OverrideVisual`]). Each defaults to 0, so a phase the ordnance does not
-//!   time is skipped. No model name: nothing is drawn.
+//!   `ownerSystemDuration` seconds, then nowhere for `timeBetweenSystems`, then on the target
+//!   ([`sta_content::OverrideVisual`]; Armada I, not re-checked, for `targetSystemDuration`). A phase the ordnance does not time is skipped. No model
+//!   name: nothing is drawn.
 //! - **Where.** On a target hardpoint of the craft, picked at random when the phase begins; the model hangs on that
 //!   node and follows it, and is drawn only while the craft is. The pick comes from a hash of the target, the tick of
 //!   the hit and the phase (presentation only, INTERIM: the original draws from its own random stream). A craft
 //!   whose model has none of those nodes takes its centre (INTERIM).
-//! - **When it ends.** At the end of the target phase, when the target is gone, or when the takeover itself ends
-//!   (STA64 lists an override only while its takeover runs, INTERIM: whether the original keeps the model on the
-//!   target after the ordnance expires is not traced).
+//! - **When it ends.** When the takeover itself ends (STA64 lists an override only while its takeover runs) or the
+//!   target is gone: in the Armada II family the model belongs to the takeover's effect, which nothing clears before
+//!   that, so `targetSystemDuration` (which only times the hidden ordnance's own expiry) does not end it. Armada I
+//!   also ends it after `targetSystemDuration`.
 
 use std::collections::BTreeMap;
 

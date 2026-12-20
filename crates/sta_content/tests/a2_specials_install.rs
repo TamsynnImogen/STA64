@@ -28,7 +28,7 @@ fn the_installed_stock_specials_resolve_to_mounted_abilities() {
     {
         assert!(weapons.iter().any(|(w, _)| w.class.0 == class), "{profile:?}: {class}");
     }
-    assert!(weapons.iter().any(|(_, rule)| rule.effect == A2Effect::TranswarpDrive
+    assert!(weapons.iter().any(|(_, rule)| matches!(rule.effect, A2Effect::TranswarpDrive { .. })
         && rule.target == A2Target::Point && rule.flight > 0));
     assert!(weapons.iter().any(|(_, rule)| matches!(rule.effect, A2Effect::MicroDrain { system, per_second }
         if system == if profile == Profile::Sta1Classic { 9 } else { 1 } && per_second > Fixed::ZERO)));

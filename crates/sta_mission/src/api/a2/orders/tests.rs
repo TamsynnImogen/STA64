@@ -140,7 +140,7 @@ fn named_special_attack_queues_the_mounted_slot_for_both_apis() {
     }
     let mut weapon = WeaponDef::new("fixture_jump", "transwarpdrive", WeaponKind::Beam);
     weapon.a2_special = Some(A2SpecialDef {
-        target: A2Target::Point, effect: A2Effect::TranswarpDrive, duration: 0, flight: 1,
+        target: A2Target::Point, effect: A2Effect::TranswarpDrive { initial: sta_core::Fixed::ZERO }, duration: 0, flight: 1,
         max_targets: 1, hit_condition: 0, projectile: false,
     });
     let s = scene_with(Arc::new(db.weapon(weapon).build().unwrap()),

@@ -6,6 +6,6 @@ kind = "string;array"
 purpose = "Techtree file listed at slot X in the game setup dropdown"
 
 [support]
-status = "partial"
-note = "Every game but a campaign mission plays with the tree this key names for the match's tech level, in place of the map's tree; a campaign mission keeps the map's. No entry: the engine's default tree, or in the Evolution and Roots profiles the RTS_CFG.h default tree key when set. Instant Action and the host lobby select the level. Evolution stays at level 0 pending verification of lookup precedence."
+status = { A1 = "yes", A2 = "yes", FO3 = "yes", FO4 = "partial", Roots = "yes" }
+note = "Every game but a campaign mission plays with the tree this key names for the match's tech level, in place of the map's tree; a campaign mission keeps the map's. No entry: the engine's default tree, or in the Evolution and Roots profiles the RTS_CFG.h default tree key when set. Instant Action and the host lobby select the level. Evolution stays at level 0 pending verification of lookup precedence. Roots names its trees with an extension its hook's loader reads by format; STA64 finds a tree by stem (docs/todo/odf-roots-misc-singletons.md)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

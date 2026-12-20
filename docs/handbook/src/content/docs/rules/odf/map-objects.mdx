@@ -21,6 +21,7 @@ sources:
   - crates/sta64/src/placement.rs
   - crates/sta64/src/sim_link.rs
   - crates/sta64/src/render/fx/stock_shield_hits.rs
+  - crates/sta64/src/render/fx/override_visual.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -259,8 +260,10 @@ utritium ball reads `scalingCount` but nothing uses it.
 
 A computer override's ordnance (class `override`) draws its `particleArt` model
 on a target hardpoint of the firer for `ownerSystemDuration` seconds, then
-nowhere for `timeBetweenSystems`, then on a target hardpoint of the target for
-`targetSystemDuration`. Each defaults to 0, which skips that phase.
+nowhere for `timeBetweenSystems`, then on a target hardpoint of the target
+until the takeover ends. A time left out skips its phase. In the
+Armada II family `targetSystemDuration` does not shorten the last phase;
+Armada I ends it after `targetSystemDuration`.
 
 ```ini
 // my_black_hole.odf
