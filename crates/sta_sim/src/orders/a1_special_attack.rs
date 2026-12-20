@@ -172,7 +172,8 @@ impl Sim {
             let beneficial = self.a1_script_special(db, id, slot)?.base.beneficial == Some(true);
             let visible = self.players.is_empty()
                 || visibility.iter().find(|(p, _)| *p == owner).is_some_and(|(_, ids)| ids.binary_search(&target).is_ok());
-            let blocked = planets.block(caster.pos, self.units.get(target)?.pos, target);
+            // A target gone from the units blocks nothing: the computer-player case keeps its row.
+            let blocked = self.units.get(target).is_some_and(|t| planets.block(caster.pos, t.pos, target));
             let computer = computer_case && self.ai_seats.contains(&owner);
             ((visible && !blocked && !beneficial) || computer).then_some((id, target))
         }).collect()

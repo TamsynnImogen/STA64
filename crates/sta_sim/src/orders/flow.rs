@@ -49,7 +49,19 @@ impl Sim {
     /// What follows a commanded special of `id` in `slot` that took (see the module docs).
     /// `warp_left`: the order already dropped the craft's warp (a converted Mine attack), so no
     /// stop ends it here.
-    pub(crate) fn after_commanded_special(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, slot: u8, target: Target, warp_left: bool) {
+    pub(crate) fn after_commanded_special(&mut self, db: &ContentDb, order: (PlayerId, u32), id: EntityId, slot: u8, target: Target, warp_left: bool) {
+        self.follow_commanded_special(db, order, id, slot, target, warp_left, true);
+    }
+
+    /// [`Sim::after_commanded_special`] for an order that switched a toggled special off in
+    /// reach ([`Sim::a2_toggle_refire`]): the order counts as fired, but no shot leaves, so the
+    /// target is not marked invalid.
+    pub(crate) fn after_toggle_switch_off(&mut self, db: &ContentDb, order: (PlayerId, u32), id: EntityId, slot: u8, target: Target) {
+        self.follow_commanded_special(db, order, id, slot, target, false, false);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn follow_commanded_special(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, slot: u8, target: Target, warp_left: bool, mark: bool) {
         if !db.profile().is_armada2() {
             return;
         }
@@ -58,7 +70,9 @@ impl Sim {
         let Some(def) = db.unit(unit.def) else { return };
         let Some((_, kind, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return };
         // The cast marks its target invalid for the caster's team (`combat::invalid_target`).
-        if let Target::Entity(t) = target {
+        if let Target::Entity(t) = target
+            && mark
+        {
             self.mark_on_commanded_special(db, w, id, t);
         }
         // A toggle or a point-defence switch is no cast that fires. A Fleet Operations ram is

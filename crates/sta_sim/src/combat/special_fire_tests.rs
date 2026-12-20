@@ -185,7 +185,10 @@ fn a_craft_holding_fire_does_not_fire_at_its_special_target() {
 
 /// A planet across the line from the caster to its special's target keeps the regular weapons
 /// off that target: they pick as an idle craft does (the engine's blocked-path test in the
-/// commanded-special target rule; read from the executable, static).
+/// commanded-special target rule; read from the executable, static). Without the test, the
+/// stock and both Fleet Operations 3.x and Evolution profiles fire at the special's target or at
+/// nothing; Roots, which keeps firing at other enemies while closing in, reaches the idle pick
+/// through that fallback either way.
 #[test]
 fn a_planet_across_the_line_keeps_the_regular_weapons_off_the_special_target() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {

@@ -142,11 +142,9 @@ impl Federation {
             .chain(self.fusions.iter().map(|f| (f.source, f.slot)))
     }
 
-    /// Whether `id` runs a gate, a projection or a fusion from its special in `slot`.
-    pub(super) fn runs(&self, id: EntityId, slot: u8) -> bool {
-        self.gates.iter().any(|g| (g.source, g.slot) == (id, slot))
-            || self.projections.iter().any(|p| (p.source, p.slot) == (id, slot))
-            || self.fusions.iter().any(|f| (f.source, f.slot) == (id, slot))
+    /// Whether `id` runs a hologram projection from its special in `slot`.
+    pub(super) fn projects(&self, id: EntityId, slot: u8) -> bool {
+        self.projections.iter().any(|p| (p.source, p.slot) == (id, slot))
     }
 
     pub(crate) fn gate_ends(&self) -> impl Iterator<Item = EntityId> + '_ {

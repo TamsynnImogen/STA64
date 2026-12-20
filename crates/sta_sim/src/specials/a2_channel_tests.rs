@@ -337,11 +337,17 @@ fn a_cloak_engage_ends_the_casters_sustained_beam() {
 
 /// A bore that may take two targets in turn: `toggle` as asked, targets at 100 and at `far`.
 fn refire_sim(profile: Profile, toggle: bool, far: i32) -> (Sim, EntityId, EntityId, EntityId) {
+    refire_sim_with(profile, toggle, far, false)
+}
+
+/// [`refire_sim`], the bore with `forceInvalidateTarget` as asked.
+fn refire_sim_with(profile: Profile, toggle: bool, far: i32, invalidate: bool) -> (Sim, EntityId, EntityId, EntityId) {
     let mut bore = WeaponDef::new("bore", "bore", WeaponKind::Beam);
     bore.base.special = Some(true);
     bore.range = Fixed::from_int(300);
     bore.energy_cost = Fixed::ONE;
     bore.toggle = toggle;
+    bore.base.force_invalidate_target = invalidate.then_some(true);
     bore.a2_special = Some(A2SpecialDef {
         effect: A2Effect::AutoAssimilator { rate: Fixed::ONE, attack_range: Fixed::from_int(1000) },
         target: A2Target::Entity, duration: 0, flight: 10_000, max_targets: 1, hit_condition: 0, projectile: false,
@@ -412,5 +418,20 @@ fn an_active_toggle_beam_ordered_at_a_target_out_of_reach_closes_in_and_fires_at
             ticks += 1;
         }
         assert_eq!(beam_targets(&sim), [second], "{profile:?}: fires at the new target on arrival");
+    }
+}
+
+/// A switch-off in reach fires no shot, so a `forceInvalidateTarget` special does not mark its
+/// target for the caster's team, as a cast does.
+#[test]
+fn a_toggle_switch_off_in_reach_marks_no_invalid_target() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        let (mut sim, caster, first, _) = refire_sim_with(profile, true, 120, true);
+        fire(&mut sim, caster, first);
+        assert!(sim.invalid_targets.marked(first, PlayerId(0)), "{profile:?}: the cast marks its target");
+        sim.step(&[]);
+        fire(&mut sim, caster, first);
+        assert_eq!(beam_targets(&sim), [], "{profile:?}");
+        assert!(!sim.invalid_targets.marked(first, PlayerId(0)), "{profile:?}: the switch-off marks nothing");
     }
 }

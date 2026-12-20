@@ -847,9 +847,26 @@ impl Sim {
             && !self.a2_special_in_reach(db, id, slot, target)
     }
 
+    /// Armada II family: whether an order of `id`'s special in `slot` at `target` meets the
+    /// special switched on: a `toggle` special that needs a target, running a sustained beam or
+    /// a hologram projection, ordered at a target (the same one or another). The engine then
+    /// switches it off; its switch-off and the new shot land in the same weapon update and
+    /// cancel out (the special-attack handler and the weapon's trigger; read from the
+    /// executable, static). The gate and fusion classes' own update is not read: their specials
+    /// keep refusing such an order, as Native does for every special.
+    pub(crate) fn a2_toggle_refire(&self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> bool {
+        if !db.profile().is_armada2() || target == Target::None {
+            return false;
+        }
+        let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return false };
+        let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        w.toggle && rule.target != A2Target::Immediate
+            && (self.specials.a2.channel_running(id, slot) || self.specials.a2.federation.projects(id, slot))
+    }
+
     /// Whether a held special order of `id` stands: a mobile craft of `player` whose special in
-    /// `slot` may close in (not a ram, a toggle, a transwarp drive, a running channel or the
-    /// terrain artillery's pick of a unit), and a target it may take. Energy, ammunition and
+    /// `slot` may close in (not a ram, a self-destruct or regeneration, a transwarp drive, a
+    /// running channel or the terrain artillery's pick of a unit), and a target it may take. Energy, ammunition and
     /// cooldown are not asked: a held order waits for them.
     pub(crate) fn a2_special_hold_valid(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
         if !db.features().special_order_approach || !player.is_player() {
@@ -925,15 +942,10 @@ impl Sim {
         } else {
             target
         };
-        // Armada II family: an active `toggle` special that needs a target, ordered at a target
-        // again (the same one or another), is switched off. The engine's switch-off and the new
-        // shot land in the same weapon update and cancel out, so with the target in reach the
-        // order ends there, counted as fired; out of reach the craft closes in and fires anew on
-        // arrival (the special-attack handler and the weapon's trigger; read from the
-        // executable, static). Native keeps refusing the order while the special runs.
-        if db.profile().is_armada2() && w.toggle && rule.target != A2Target::Immediate && target != Target::None
-            && (self.specials.a2.channel_running(id, slot) || self.specials.a2.federation.runs(id, slot))
-        {
+        // An active toggled special that needs a target, ordered at a target again, is switched
+        // off ([`Sim::a2_toggle_refire`]): in reach the order ends there, counted as fired; out of
+        // reach the craft closes in and fires anew on arrival.
+        if self.a2_toggle_refire(db, id, slot, target) {
             self.specials.a2.channels.retain(|c| (c.source, c.slot) != (id, slot));
             let _ = self.cancel_federation(id, slot, Target::None);
             if self.a2_special_in_reach(db, id, slot, target) {

@@ -2,9 +2,13 @@
 
 ## Needs your check
 
-- [?] `toggle`, Armada II family: the engine drops a switch-off while the weapon's shot timer still runs, so a repeat ordered soon after a toggled special that needs a target went on leaves it on in reach, and out of reach switches it off on arrival instead of on at the new target; STA64 switches off at once. Which STA64 timer matches the weapon's shot timer is not established. Bench (#1772): order a tractor beam at a target, then at once at another in reach: does the beam stay on the first?
+- [?] `toggle`, Armada II family, beams only (the hologram has no such test): the engine drops a switch-off while the beam weapon's shot timer still runs, so a repeat ordered soon after a toggled beam went on leaves it on in reach, and out of reach switches it off on arrival instead of on at the new target; STA64 switches off at once. Which STA64 timer matches the weapon's shot timer is not established. Bench (#1772): order a tractor beam at a target, then at once at another in reach: does the beam stay on the first?
 
 ## Follow-ups
 
-- [ ] `beneficial`, commanded special: keep the last commanded special's `beneficial` per craft and apply the target test to a later attack order's target (see `docs/todo/odf-roots-target-score.md`); needs new saved per-craft state (#2049).
+- [ ] `toggle` switch-off out of reach: when the order cannot be held after the switch-off (the cast not ready, or the seat check fails), STA64 drops it; the engine keeps the order and fires once ready. Hold it in that case too.
+- [ ] `toggle` switch-off in reach: STA64 ends the order without asking whether the special may take the new target, and marks nothing; when the engine's may-hit test and its target mark run on that path is not read.
+- [ ] `toggle` re-order on a gate or fusion special: the wormhole-generator and fusing classes' own update is not read, so STA64 keeps refusing a targeted re-order while their special runs.
+
+- [ ] `beneficial`, commanded special: keep the last commanded special's `beneficial` per craft and apply the target test to a later attack order's target (see `docs/todo/odf-roots-target-score.md`); left out of this PR as a scope choice: it needs a per-craft snapshot record (#2049).
 - [ ] `avoidanceClass`, guard order: the guard's station rule is now read (an offset taken where the guard stood when ordered, read in the ward's facing frame and anchored on the ward's goal while it moves, kept only while no enemy is chosen and the guard is near its far point; the Roots engine adds a visibility check on the ward). Replace STA64's own guard station with it and run the follow branch on that point (#2233).

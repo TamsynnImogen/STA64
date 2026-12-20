@@ -81,6 +81,8 @@ fn world_with_fuse_switch(
 ) -> Sim {
     let mut gate = special("gate", A2Effect::TranswarpGate, A2Target::Point);
     gate.a2_special.as_mut().unwrap().duration = duration;
+    // The wormhole generator class starts with `toggle` on.
+    gate.toggle = true;
     gate.federation = Some(FederationWeaponDef::Gate {
         portal: "portal".into(),
         drain,
@@ -277,6 +279,21 @@ fn transwarp_gate_traversal_cancel_and_snapshot() {
     );
     assert!(sim.units.get(pairs[0].0).is_none());
     assert!(sim.units.get(pairs[0].1).is_none());
+}
+
+/// An open gate whose weapon has `toggle` on, ordered at another point, stays open: the
+/// re-order rule for toggled specials that need a target covers sustained beams and the
+/// hologram projection only (the gate and fusion classes' own update is not read).
+#[test]
+fn a_toggled_gate_ordered_at_another_point_stays_open() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let mut sim = world_with_gate(profile, Fixed::ZERO, sta_core::Tick::MAX);
+        let source = spawn(&mut sim, "source", 0, 0);
+        sim.step(&[cast(0, source, 0, Target::Point(at(300)))]);
+        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "{profile:?}");
+        sim.step(&[cast(0, source, 0, Target::Point(at(-300)))]);
+        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "{profile:?}: still open");
+    }
 }
 
 #[test]
