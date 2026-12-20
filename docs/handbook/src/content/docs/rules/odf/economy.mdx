@@ -11,6 +11,7 @@ sources:
   - crates/sta_sim/src/economy/dock.rs
   - crates/sta_sim/src/economy/node_choice.rs
   - crates/sta_sim/src/economy/recycle.rs
+  - crates/sta_content/src/unit.rs
   - crates/sta_content/src/build_time.rs
   - crates/sta_sim/src/production/mod.rs
   - crates/sta_sim/src/replacement.rs
@@ -359,10 +360,9 @@ metalRecyclingFraction = 0.5
 
 - **Decommissioning.** In the Armada II family (stock and Fleet Operations) a
   `shipyard` takes decommissioned ships unless it sets
-  `decommissionFacility = 0`; a `starbase` never does, whatever it sets. Other
-  station classes take them only with `decommissionFacility = 1` (interim: the
-  original reads the key in the yard loader only, so the rule for other
-  classes is not measured). Armada I has its own decommission rule, not
+  `decommissionFacility = 0`; a `starbase` takes them only when it sets
+  `decommissionFacility = 1`. Only the yard classes read the key: on any other
+  class it has no effect. Armada I has its own decommission rule, not
   modelled here. The native profile reads the key as written (off when
   absent).
 - **Build time.** `buildTime` is in seconds. In the Armada II family an item

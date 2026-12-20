@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Whether the shipyard can decommission objects"
 
 [support]
-status = "partial"
-note = "Armada II family: on by default for the shipyard class, and for the Fleet Operations build yard class, which all three hooks build on the shipyard class; the starbase class is always off. Armada I has no such key: ignored there. INTERIM: the original reads the key only in the yard loader, so the value 1 on other station classes is not measured. Armada I decommissions by its own rule (a recycle timer and decommissionValue), not modelled."
+status = "yes"
+note = "Armada II family (stock Armada II read from the executable, static; the Fleet Operations 3.x, Evolution and Roots engines run the same yard loader and yard list unchanged and their hooks run it before their own reads, derived): only the yard loader reads the key, and only the shipyard and starbase classes are built on it. A shipyard without the key is a decommission facility; a starbase without it is not (its class template sets it off); either takes the value it sets. Every other class ignores the key. The Fleet Operations build yard class is built on the shipyard class in all three hooks, so it defaults on too. The yard a decommissioned ship goes to is picked among the owner's facilities by recycling value less distance. Armada I has no such key: ignored there; it decommissions by its own rule (a recycle timer and decommissionValue), not modelled. Native reads the authored flag on any station, off when absent. Shipped data of every Armada II game sets the key on shipyards and starbases only, so no stock unit takes the other-class or starbase-on path; a starbase that sets it to 1 in the Fleet Operations profiles is derived from the engine, not read through the hooks (mod-facing). Tracked: docs/todo/odf-roots-command-buttons.md."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

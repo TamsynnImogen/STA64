@@ -1055,18 +1055,19 @@ fn build_item_limit(profile: crate::Profile) -> Option<u32> {
     }
 }
 
-/// `decommissionFacility`. The Armada II family's yard loader defaults it on for the
-/// shipyard class, and the starbase class turns it off whatever the ODF says; Armada I
-/// has no such key (read from the executable, static). The Fleet Operations `buildyard`
-/// class is built on the shipyard class, so it defaults on too (read from the hooks,
-/// static). Native reads the authored flag only.
+/// `decommissionFacility`. In the Armada II family only the yard loader reads it, and the
+/// shipyard and starbase classes are the only ones built on it: a shipyard without the key is
+/// a facility, a starbase without it is not (its class template sets it off), and either takes
+/// the authored value; every other class ignores the key. Armada I has no such key (read from
+/// the executable, static). The Fleet Operations `buildyard` class is built on the shipyard
+/// class, so it defaults on too (read from the hooks, static). Native reads the authored flag only.
 fn decommission_facility(profile: crate::Profile, class: &str, authored: Option<bool>) -> Option<bool> {
     match profile {
         crate::Profile::Sta1Classic => None,
         crate::Profile::Native => authored,
-        _ if class == "starbase" => Some(false),
+        _ if class == "starbase" => Some(authored.unwrap_or(false)),
         _ if class == "shipyard" || class == "buildyard" && profile.has_fo_hook() => Some(authored.unwrap_or(true)),
-        _ => authored,
+        _ => None,
     }
 }
 
@@ -2141,12 +2142,14 @@ maxRotationSpeed = 0.5
         let yard = "classLabel = \"shipyard\"\n";
         let off_yard = "classLabel = \"shipyard\"\ndecommissionFacility = 0\n";
         let base = "classLabel = \"starbase\"\ndecommissionFacility = 1\n";
+        let plain_base = "classLabel = \"starbase\"\n";
         let other = "classLabel = \"research\"\ndecommissionFacility = 1\n";
         for profile in [Sta2Classic, Fo3, FleetOps4, Fo4] {
             assert_eq!(read_in(profile, yard).repair.decommission_facility, Some(true), "{profile:?}: a yard without the key takes ships");
             assert_eq!(read_in(profile, off_yard).repair.decommission_facility, Some(false), "{profile:?}");
-            assert_eq!(read_in(profile, base).repair.decommission_facility, Some(false), "{profile:?}: the starbase class turns it off");
-            assert_eq!(read_in(profile, other).repair.decommission_facility, Some(true), "{profile:?}: other classes read the key");
+            assert_eq!(read_in(profile, base).repair.decommission_facility, Some(true), "{profile:?}: a starbase takes the authored value");
+            assert_eq!(read_in(profile, plain_base).repair.decommission_facility, Some(false), "{profile:?}: a starbase without the key is no facility");
+            assert_eq!(read_in(profile, other).repair.decommission_facility, None, "{profile:?}: only the yard classes read the key");
         }
         assert_eq!(read_in(Sta1Classic, yard).repair.decommission_facility, None, "Armada I has no decommission yards");
         assert_eq!(read_in(Sta1Classic, base).repair.decommission_facility, None);
