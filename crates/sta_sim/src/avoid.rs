@@ -388,8 +388,16 @@ impl Sim {
                     continue;
                 }
                 let on_leg = match o.ellipse {
-                    // A station's shield outline is tested as itself, grown as a circle is.
-                    Some(ellipse) => leg_hits_ellipse(p, t, &ellipse.grown(grow)),
+                    // A station's shield outline: the outline grown as a circle is (an exact test
+                    // of a region holding the contact one), then, from a craft clear of it, the
+                    // contact region itself. A target outside the contact region but inside the
+                    // grown outline, off its axes (where a target in the station is pushed out
+                    // to), is flown to rather than detoured round for ever.
+                    Some(ellipse) => leg_hits_ellipse(p, t, &ellipse.grown(grow)) && {
+                        let shape = Shape::Ellipse(ellipse);
+                        use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
+                        !keeps_clear(p, &shape, grow) || !leg_keeps_clear(p, t, &shape, grow)
+                    },
                     None => {
                         let (qx, qz) = (cx - ux * s, cz - uz * s);
                         (qx * qx + qz * qz).sqrt() < reach

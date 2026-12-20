@@ -1348,3 +1348,101 @@ fn a_leader_route_keeps_its_clearance_round_a_corner() {
     assert!(legs > 200, "only {legs} legs");
     assert!(cut.is_empty(), "{} of {legs} legs cut the clearance: {:?}", cut.len(), &cut[..cut.len().min(5)]);
 }
+
+/// A long, thin shield outline (invented, 400 by 60) and a large craft (body 150) ordered to a
+/// point inside it off its axes, behind an asteroid field that makes it plan: the goal is pushed
+/// out to where the craft touches the outline along the line from its centre. The contact region
+/// is not convex there, so the outline still counts as blocking while the craft is clear of it
+/// (it is led round to the goal, not left at the tip of the outline with no straight way in),
+/// and steering flies to a target outside the contact region but inside the outline grown on
+/// both axes (it does not circle the grown outline for ever).
+#[test]
+#[allow(clippy::disallowed_methods)] // platform maths only place the target and measure
+fn a_goal_off_a_long_outlines_axes_is_reached() {
+    let base = content(None);
+    let profile = sta_content::Profile::Sta2Classic;
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_station" {
+            u.radius = Fixed::from_int(200);
+            u.scale = Fixed::ONE;
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([400.0, 80.0, 60.0]) });
+            // No goal displacement off it (`avoidanceClass = 0`): the planner alone leads the craft.
+            u.stats.avoidance_class = Some(0);
+        } else if u.odf == "fx_cruiser" {
+            u.radius = Fixed::from_int(200);
+            // A tight turn, so its order ends close to the goal (`deploy_reach`).
+            u.movement = sta_content::MoveStats::from_f32(140.0, 1.0, 8.0, 1.0, 0.2);
+        }
+        b = b.unit(u);
+    }
+    let mut sim = sim_with(vec![sphere(RegionKind::AsteroidField, "fx_asteroids", 0, 1000, 250)], Arc::new(b.build().unwrap()));
+    let key = sim.content().unwrap().key("fx_station").unwrap();
+    sim.spawn_def(key, PlayerId(2), v(0, 2000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let ship = put(&mut sim, "fx_cruiser", v(0, 0));
+    // 15 degrees off the outline's long axis (world x): the outline lies about 202 out there,
+    // the craft touches at about 352; the outline grown by the body on both axes reaches
+    // about 467 in that direction.
+    let (c, s) = (15f64.to_radians().cos(), 15f64.to_radians().sin());
+    let target = Vec3 { x: Fixed::from_f64(100.0 * c), y: Fixed::ZERO, z: Fixed::from_f64(2000.0 + 100.0 * s) };
+    go(&mut sim, ship, target);
+    for _ in 0..4000 {
+        sim.step(&[]);
+    }
+    let end = sim.unit(ship).unwrap().pos;
+    let (dx, dz) = (end.x.to_f32() as f64, end.z.to_f32() as f64 - 2000.0);
+    let from_centre = (dx * dx + dz * dz).sqrt();
+    assert!(from_centre < 352.0 + 40.0, "stopped short, {from_centre} from the centre at {:?}", end.to_f32());
+}
+
+/// The grid blocks the contact region round a shield outline, not the outline grown on both
+/// axes: off a long outline's axes the grown outline reaches far beyond it, and blocked the cells
+/// round the goal pushed out of the station, so the plan stopped at the nearest free cell short
+/// of it. Every cell centre near the outline is blocked exactly where a craft there would touch.
+#[test]
+fn the_grid_blocks_a_long_outline_where_a_craft_touches_it() {
+    use super::grid::{Grid, Spec};
+    use crate::spatial::{Ellipse, Shape, clear_of_ellipse, push_from_shape};
+    let outline = Shape::Ellipse(Ellipse { centre: v(2000, 2000), radii: (Fixed::from_int(400), Fixed::from_int(60)), heading: (Fixed::ZERO, Fixed::ONE) });
+    let mut spec = Spec {
+        origin: (0, 0),
+        cell: 32,
+        width: 1,
+        height: 1,
+        default_cost: 1,
+        body: Fixed::from_int(150),
+        solids: vec![outline],
+        hazards: Default::default(),
+        area: None,
+    };
+    super::frame(&mut spec, v(0, 0), v(4000, 4000));
+    let clearance = spec.clearance();
+    let grid = Grid::build(spec);
+    // A target just off the centre, 15 degrees off the long axis, pushed out as the planner does.
+    let mut goal = Vec3 { x: Fixed::from_int(2097), y: Fixed::ZERO, z: Fixed::from_int(2026) };
+    let (dx, dz) = push_from_shape(goal, clearance, &outline);
+    goal.x = goal.x + dx;
+    goal.z = goal.z + dz;
+    let Shape::Ellipse(e) = outline else { unreachable!() };
+    let cell = Fixed::from_int(32);
+    let mut near_goal = 0;
+    for i in 1100..2900 {
+        for j in 1700..2300 {
+            if i % 16 != 0 || j % 16 != 0 {
+                continue;
+            }
+            let k = grid.cell_of(v(i, j));
+            let c = grid.centre(k, Fixed::ZERO);
+            assert_eq!(grid.passable(k), clear_of_ellipse(c, clearance, &e), "cell at {:?}", c.to_f32());
+            let (gx, gz) = ((c.x - goal.x).abs(), (c.z - goal.z).abs());
+            if gx <= cell && gz <= cell && grid.passable(k) {
+                near_goal += 1;
+            }
+        }
+    }
+    assert!(near_goal > 0, "every cell round the pushed goal {:?} is blocked", goal.to_f32());
+}

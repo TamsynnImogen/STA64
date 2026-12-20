@@ -621,9 +621,17 @@ impl Sim {
         }
         let blocked = solids.iter().any(|s| {
             // A round solid the target lies in (as SIM-21 sees it) is the target's own: SIM-21
-            // flies to its edge. A box never is. The cheap reject in `leg_touches` runs first.
+            // flies to its edge. A box never is. A shield outline is only while the craft rests
+            // against it: its contact region is not convex, so a craft clear of it may have no
+            // straight way to the edge point its target is pushed to. The cheap reject in
+            // `leg_touches` runs first.
+            use crate::boundary::contact::keeps_clear;
             leg_touches(p, goal, s, clearance)
-                && (matches!(s, Shape::Solid(Solid::Box { .. })) || crate::boundary::contact::keeps_clear(t, s, clearance))
+                && match s {
+                    Shape::Solid(Solid::Box { .. }) => true,
+                    Shape::Ellipse(_) => keeps_clear(t, s, clearance) || keeps_clear(p, s, clearance),
+                    Shape::Solid(Solid::Sphere { .. }) => keeps_clear(t, s, clearance),
+                }
         }) || nebulae.blocks(p, goal, body, default_cost) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);
             (f.cost == BLOCKED || f.cost > default_cost) && segment_near(p, goal, c, r)

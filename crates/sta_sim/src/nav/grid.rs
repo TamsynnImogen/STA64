@@ -177,7 +177,7 @@ impl Spec {
 
     /// How far round `solid` a cell centre is blocked: the solid's radius
     /// plus the clearance for a sphere, the clearance from the faces for a
-    /// box, the clearance added to both semi-axes for an ellipse.
+    /// box, and for an ellipse the clearance beyond its outline along the line from its centre.
     pub(crate) fn reach(&self, solid: &Shape) -> Fixed {
         match *solid {
             Shape::Solid(Solid::Sphere { radius, .. }) => radius + self.clearance(),
@@ -189,10 +189,9 @@ impl Spec {
     fn covers(solid: &Shape, r: Fixed, x: i64, z: i64) -> bool {
         match solid {
             Shape::Solid(s) => distance2(x, z, s) < sq(r.to_bits() as i128),
-            Shape::Ellipse(e) => {
-                let p = Vec3 { x: Fixed::from_bits(x), y: Fixed::ZERO, z: Fixed::from_bits(z) };
-                e.grown(r).unit(p).is_some_and(crate::spatial::inside_unit)
-            }
+            // The contact region collision, the leg tests and the goal push share
+            // ([`crate::spatial::clear_of_ellipse`]), not the outline grown on both axes.
+            Shape::Ellipse(e) => !crate::spatial::clear_of_ellipse(Vec3 { x: Fixed::from_bits(x), y: Fixed::ZERO, z: Fixed::from_bits(z) }, r, e),
         }
     }
 
