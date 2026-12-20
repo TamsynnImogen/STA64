@@ -8,6 +8,7 @@
 
 - [ ] Moving asteroid fields: the original's look-ahead with `OBSTACLE_AVOIDANCE = 1` (the craft stops and holds while a belt is about to hit it) is not ported; a mod setting the key gets STA64's pass-behind rule.
 - [ ] Moving asteroid fields: the route planner still sees only the belt's authored track; a field whose sweep covers the leader's next path segment could make the planner consider crossing the track elsewhere.
-- [ ] Moving asteroid fields: fields gone round as one are taken at the velocity of the first field met; fields of different belts moving different ways are not combined.
-- [ ] Moving asteroid fields: a field coming head-on along the craft's course leaves the side to the tie rule (anticlockwise), so craft either side of its line may split.
+- [ ] Moving asteroid fields: fields gone round as one are taken at the velocity of the first field met; a field of another belt met on the way behind is gone round where it will be, or the craft waits, which is an estimate.
 - [ ] Moving asteroid fields: the wait-or-pass estimate counts turns at the cruise turn rate and flight at cruise speed, not acceleration; a craft at rest may wait where a moving one would pass.
+- [ ] Moving asteroid fields: a craft that can neither pass behind a field nor wait safely flies on and is pushed out; it could instead step aside along the field's motion when that is cheap.
+- [ ] Moving asteroid fields: no bias toward the craft's present heading between ticks, so a craft near the wait-or-pass boundary may switch between them.

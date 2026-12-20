@@ -185,19 +185,15 @@ impl Sim {
 
     /// Move targets out of solids and aim craft whose way is blocked round
     /// the blocker. Returns the real targets to put back after kinematics.
-    pub(crate) fn steer_around(&mut self, obstacles: &[Obstacle]) -> Vec<(EntityId, Vec3)> {
-        let moving = self.moving_fields();
-        if obstacles.is_empty() && moving.is_empty() {
+    /// `caps` are the tick's speed caps (nebulae, freighters), ascending id.
+    pub(crate) fn steer_around(&mut self, obstacles: &[Obstacle], caps: &[(EntityId, (Fixed, Fixed))]) -> Vec<(EntityId, Vec3)> {
+        let margin = Fixed::from_int(MARGIN);
+        let plan = self.moving_plan(caps, margin);
+        if obstacles.is_empty() && plan.is_none() {
             return Vec::new();
         }
         let radii: Vec<Fixed> = self.units.iter().map(|u| self.body_radius(u.def)).collect();
-        let margin = Fixed::from_int(MARGIN);
         let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
-        let turn_rates: Vec<Fixed> = if moving.is_empty() {
-            Vec::new()
-        } else {
-            self.units.iter().map(|u| crate::kinematics::cruise_turn_rate(self.content.as_deref(), u, model)).collect()
-        };
         let flows = model.flows_through_waypoints();
         let mut held = Vec::new();
         let mut blocked = Vec::new();
@@ -254,17 +250,24 @@ impl Sim {
                 held.push((u.id, real));
             }
             // Past the moving asteroid fields first (`moving`); the static solids then on that leg.
-            if !moving.is_empty() {
-                let craft = moving::Craft { pos: p, target: t, speed: u.stats.max_speed, body: ur, heading: u.heading, turn_rate: turn_rates[index] };
-                match moving::judge(&craft, margin, &moving) {
-                    moving::Way::Clear => {}
-                    moving::Way::Wait => {
-                        if t == real {
-                            held.push((u.id, real));
-                        }
-                        u.target = None;
-                        continue;
-                    }
+            if let Some(plan) = &plan {
+                let unit: &crate::Unit = u;
+                let content = self.content.as_deref();
+                let turn = || crate::kinematics::cruise_turn_rate(content, unit, model);
+                let craft = moving::Craft { pos: p, target: t, speed: plan.speeds[index], moving: unit.speed, body: ur, heading: unit.heading, turn_rate: &turn };
+                let judged = match plan.leader(unit.id) {
+                    Some((leader, j)) if leader == unit.id => j,
+                    // A formation follower does as its leader: waits with it, or passes on its side.
+                    Some((_, j)) => match j.way {
+                        moving::Way::Wait => j,
+                        moving::Way::Pass(_) => moving::judge(&craft, margin, &plan.fields, Some(j.side)),
+                        moving::Way::Clear => moving::judge(&craft, margin, &plan.fields, None),
+                    },
+                    None => moving::judge(&craft, margin, &plan.fields, None),
+                };
+                let wait = match judged.way {
+                    moving::Way::Clear => false,
+                    moving::Way::Wait => true,
                     moving::Way::Pass(aim) => {
                         let aim = away_from(p, aim, far);
                         if volume.is_none_or(|v| crate::boundary::contact::legal_target(&v, p, aim, ur, &solids)) {
@@ -273,8 +276,19 @@ impl Sim {
                             }
                             t = aim;
                             u.target = Some(t);
+                            false
+                        } else {
+                            // No legal way behind: wait where waiting is safe.
+                            judged.may_wait
                         }
                     }
+                };
+                if wait {
+                    if t == real {
+                        held.push((u.id, real));
+                    }
+                    u.target = None;
+                    continue;
                 }
             }
             // The first solid on the straight leg.
