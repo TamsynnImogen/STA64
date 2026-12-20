@@ -122,6 +122,17 @@ fn a_craft_without_the_combat_bit_refuses_the_four_attack_orders() {
 }
 
 #[test]
+fn the_fleet_operations_view_lists_a_craft_on_search_and_destroy() {
+    for (profile, listed) in [(Profile::Sta2Classic, false), (Profile::Fo4, true)] {
+        let mut s = scene(profile, "st_caster", |_| {});
+        let me = s.me;
+        s.sim.step(&[order(ME, Order::SearchAndDestroy { units: vec![me] })]);
+        assert!(matches!(job(&s), Some(Job::SearchAndDestroy)), "{profile:?}: the order");
+        assert_eq!(crate::WorldSource::view(&s.sim).target_tests.is_searching(me), listed, "{profile:?}: the view");
+    }
+}
+
+#[test]
 fn a_transport_attack_from_a_craft_without_the_combat_bit_is_refused() {
     let mut s = scene(Profile::Sta2Classic, "st_mute", |_| {});
     let c = order(ME, Order::Transport { units: vec![s.me], target: s.enemy, attack: true });

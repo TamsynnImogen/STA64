@@ -293,4 +293,26 @@ impl Sim {
     pub(crate) fn marked_for(&self, u: &Entity, t: &Entity) -> bool {
         self.invalid_targets.marked(t.id, u.owner)
     }
+
+    /// The view's copy of what the engine's target-validity tests read of each unit; only the Fleet Operations
+    /// profiles' combat situation reads it, so it stays empty in the others.
+    pub(crate) fn target_tests_view(&self) -> crate::view::TargetTestsView {
+        if !self.content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
+            return crate::view::TargetTestsView::default();
+        }
+        let derelicts = self.units.iter().filter(|u| self.subsystems.get(u.id).is_some_and(|r| r.derelict)).map(|u| u.id).collect();
+        let searching = self
+            .units
+            .iter()
+            .filter(|u| matches!(self.scripted.job(u.id), Some(crate::orders::Job::SearchAndDestroy)))
+            .map(|u| u.id)
+            .collect();
+        crate::view::TargetTestsView {
+            derelicts,
+            barred: self.switches.barred_rows(),
+            invalid_marks: self.invalid_targets.rows(),
+            nebula_hidden: self.weapons.hidden().to_vec(),
+            searching,
+        }
+    }
 }

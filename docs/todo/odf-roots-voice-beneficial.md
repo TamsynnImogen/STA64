@@ -5,4 +5,4 @@
 - [ ] Toggle-off voice: only the point defence toggle has a view state, so the other toggles (auras, boosts, regeneration, a channelled beam) still say the attack line when switched off; expose the active specials in the view and set `SpecialVoice::deactivate` from it.
 - [ ] Planet-attack alert and the shooter-side enemy-engaged line are not played by STA64 at all; add them (stock: every hit, any shooter; Fleet Operations and Roots: skipped for a beneficial weapon). Stock plays the hit alert for any shooter, STA64 only for another player's hit.
 - [ ] The Fleet Operations hooks take the stock-like hit branch only on a weapon-class condition in the hooks, else they do not set the unit's time-last-attacked; bench question, not followed.
-- [ ] Combat-situation cache for the flee and repair-combat lines (#2112): later PR.
+- [x] Combat-situation cache for the flee and repair-combat lines (#2112): later PR. (done: #2185 and #2367)

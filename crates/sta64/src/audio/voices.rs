@@ -239,23 +239,31 @@ fn shield_pool(db: &sta_content::ContentDb, def: &UnitDef, u: &sta_sim::UnitView
     }
 }
 
+/// The race lookup name whose craft keep derelict enemies in the tracked slots of their combat situation (a fixed
+/// name the engine compares exactly against the craft's race; read from the executable, static).
+const DERELICT_EXEMPT_RACE: &str = "species8472";
+
 /// The combat situation of `id` that the Fleet Operations variants read (read from the executable, static: the stock
 /// combat assessment, kept by the hooks), with the units whose death reassesses it at once. Only a unit with at least
 /// one weapon, regular or special, assesses one (the engine gives such a craft its weapon carrier); a unit with none
 /// has none. It counts the other live units within a square on the map plane (not a circle) whose half-side is the
 /// larger of the unit's scan range times its team's sensor upgrade and its longest regular weapon range (special
 /// weapons do not count): the enemy ones, their summed `attackPower`, and the summed `attackPower` of the friendly
-/// ones; neutral units do not count, nor does a unit that is decloaking or fully phase cloaked ([`phase_cloaked`]). It
-/// counts the units the local player's team
-/// sees. The scan range is the one the sensors use now (a nebula's or a disabled sensor's override), as the fog's.
-/// The voice state keeps it between assessments (`assess_combat`).
+/// ones; neutral units do not count, nor does a unit that is fully phase cloaked ([`phase_cloaked`]) or decloaking,
+/// unless the speaker sees cloaked units ([`sees_cloaks`]). It counts the units the local player's team sees. The
+/// scan range is the one the sensors use now (a nebula's or a disabled sensor's override), as the fog's. The voice
+/// state keeps it between assessments (`assess_combat`).
 ///
 /// The units it tracks are the ones the engine's assessment keeps in its slots: the friendly unit with the lowest
-/// shield fraction (Roots skips cloaking or cloaked ones and ones without shields there) and the one with the most shields, and,
-/// among the enemies within the circle of that half-side, the best target by the Fleet Operations hooks' score
-/// (`attackPower / (hull + shields)`), the nearest by surface distance and the one with the most shields. Ties go to
-/// the first in STA64's unit order (the engine's to the first in its spatial-grid walk); the engine's further
-/// target-validity tests on the enemy slots are not repeated.
+/// shield fraction (Roots skips cloaking or cloaked ones and ones without shields there) and the one with the most
+/// shields, and, among the enemies within the circle of that half-side that pass the engine's target tests, the best
+/// target by the Fleet Operations hooks' score (`attackPower / (hull + shields)`), the nearest by surface distance and
+/// the one with the most shields, twice: once over every such enemy, once over those not marked invalid as a target
+/// for the unit's team ([`marked_invalid`]). The target tests pass over a derelict (unless the unit's order is a
+/// search and destroy or its race is the exempt one), a unit a mission barred as a target for the unit's team, every
+/// enemy when the unit's class may attack only planets, and a unit inside a nebula that hides its contents while
+/// the unit is outside. Ties go to the first in STA64's unit order (the engine's to the first in its spatial-grid
+/// walk, which follows the engine's own positions).
 pub fn combat_situation(
     db: &sta_content::ContentDb,
     view: &sta_sim::WorldView,
@@ -282,13 +290,20 @@ pub fn combat_situation(
         .map(|w| w.range.to_f32())
         .fold(scan, f32::max);
     let at = unit.pos.to_f32();
+    let tests = &view.target_tests;
+    let sees_cloaks = sees_cloaks(db, view, id);
+    let race = view.attrs.races.iter().find(|r| r.0 == id).map_or(def.race.as_str(), |r| r.1.as_str());
+    let keeps_derelicts = tests.is_searching(id) || race == DERELICT_EXEMPT_RACE;
+    let only_planets = def.stats.can_only_attack_planets == Some(true);
+    let outside_hiding = !tests.in_hiding_nebula(id);
     let mut c = Combat::default();
     // The tracked slots: (value, unit). A lower value wins `weakest_ally` and `nearest`, a higher one the others.
     let mut weakest_ally: Option<(f32, EntityId)> = None;
     let mut strongest_ally: Option<(f32, EntityId)> = None;
-    let mut best: Option<(f32, EntityId)> = None;
-    let mut nearest: Option<(f32, EntityId)> = None;
-    let mut most_shields: Option<(f32, EntityId)> = None;
+    // The enemy slots: best score, nearest, most shields; over every enemy that passes the target tests, and over
+    // those of them not marked invalid as a target for the unit's team.
+    let mut every: [Option<(f32, EntityId)>; 3] = [None; 3];
+    let mut unmarked: [Option<(f32, EntityId)>; 3] = [None; 3];
     let higher = |slot: &mut Option<(f32, EntityId)>, v: f32, id| {
         // The engine starts these slots at -1 and takes a strictly higher value.
         if v > slot.map_or(-1.0, |s| s.0) {
@@ -304,10 +319,13 @@ pub fn combat_situation(
         let Some(d) = db.unit(u.def) else { continue };
         let kind = sta_sim::world::EntityKind::of_def(d);
         let alive = u.hull[0] > sta_sim::Fixed::ZERO && !u.flags.contains(sta_sim::view::UnitFlags::DYING);
-        // A decloaking unit is skipped unless the team sees cloaked units; STA64's Armada II family has no team-wide
-        // sight of cloaked units, so it is always skipped there.
         let decloaking = view.cloak_of(u.id).is_some_and(|row| row.phase == sta_sim::view::CloakPhase::Disengaging);
-        if u.id == id || !alive || decloaking || phase_cloaked(db, view, u, d) || !matches!(kind, sta_sim::world::EntityKind::Craft | sta_sim::world::EntityKind::Station) {
+        if u.id == id
+            || !alive
+            || (decloaking && !sees_cloaks)
+            || phase_cloaked(db, view, u, d)
+            || !matches!(kind, sta_sim::world::EntityKind::Craft | sta_sim::world::EntityKind::Station)
+        {
             continue;
         }
         let p = u.pos.to_f32();
@@ -329,17 +347,63 @@ pub fn combat_situation(
             c.enemies += 1;
             c.enemy_power += power;
             let dist = ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2) + (p[2] - at[2]).powi(2)).sqrt();
-            if dist <= reach {
-                higher(&mut best, power / (u.hull[0].to_f32() + shields), u.id);
-                lower(&mut nearest, dist - def.radius.to_f32() - d.radius.to_f32(), u.id);
-                higher(&mut most_shields, shields, u.id);
+            let passes = dist <= reach
+                && (!tests.is_derelict(u.id) || keeps_derelicts)
+                && !tests.barred_for(u.id, unit.owner)
+                && !only_planets
+                && !(outside_hiding && tests.in_hiding_nebula(u.id));
+            if passes {
+                let score = power / (u.hull[0].to_f32() + shields);
+                let surface = dist - def.radius.to_f32() - d.radius.to_f32();
+                let marked = marked_invalid(db, view, unit.owner, u, d);
+                for slots in [Some(&mut every), (!marked).then_some(&mut unmarked)].into_iter().flatten() {
+                    higher(&mut slots[0], score, u.id);
+                    lower(&mut slots[1], surface, u.id);
+                    higher(&mut slots[2], shields, u.id);
+                }
             }
         }
     }
-    let mut tracked: Vec<EntityId> = [weakest_ally, strongest_ally, best, nearest, most_shields].into_iter().flatten().map(|s| s.1).collect();
+    let mut tracked: Vec<EntityId> =
+        [weakest_ally, strongest_ally].into_iter().chain(every).chain(unmarked).flatten().map(|s| s.1).collect();
     tracked.sort_unstable();
     tracked.dedup();
     Some((c, tracked))
+}
+
+/// Whether the unit `id` counts decloaking units in its combat situation: the engine keeps a per-craft byte for it,
+/// which only a cloak-detection special weapon of detection class 3 on the craft sets, every update, to whether its
+/// team has that weapon's technology (read from the executable, static; the Fleet Operations hooks only read it).
+/// STA64 takes the sensors' test for such a detector: a live, finished unit carrying the weapon, researched.
+fn sees_cloaks(db: &sta_content::ContentDb, view: &sta_sim::WorldView, id: EntityId) -> bool {
+    let Some(u) = view.unit(id) else { return false };
+    let Some(def) = db.unit(u.def) else { return false };
+    u.hull[0] > sta_sim::Fixed::ZERO
+        && u.progress.is_none_or(|p| p >= sta_sim::Fixed::ONE)
+        && def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).any(|w| {
+            w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::DetectCloak && s.detect_class == DETECT_CLASS_SEES)
+                && sta_sim::specials::a1_weapon_researched(view, db, id, w)
+        })
+}
+
+/// The detection class of a cloak-detection weapon that sets its craft's sight of cloaked units (read from the
+/// executable, static).
+const DETECT_CLASS_SEES: u32 = 3;
+
+/// Whether `u` carries the "invalid as target" mark for team `team` (read from the executable and hooks, static): the
+/// simulation's marks (an invalidating ordnance or commanded special), every team's under the Fleet Operations hooks
+/// for a class with `invalidAsTarget`, and, while a unit transports to an enemy `u`, the transporting unit's team and
+/// its confirmed allies'. The engine also marks the target of a computer seat's colony or commando pod, which the
+/// Fleet Operations profiles' data does not carry.
+fn marked_invalid(db: &sta_content::ContentDb, view: &sta_sim::WorldView, team: PlayerId, u: &sta_sim::UnitView, d: &UnitDef) -> bool {
+    let friends = |a: PlayerId, b: PlayerId| sta_sim::context::is_friend(view, a, b) && sta_sim::context::is_friend(view, b, a);
+    view.target_tests.marked_for(u.id, team)
+        || (db.profile().has_fo_hook() && d.invalid_as_target)
+        || view.transport_rows.iter().filter(|row| row.1 == u.id).any(|row| {
+            view.unit(row.0).is_some_and(|carrier| {
+                carrier.owner.is_player() && !sta_sim::context::is_friend(view, carrier.owner, u.owner) && friends(carrier.owner, team)
+            })
+        })
 }
 
 /// Whether `u` is fully phase cloaked: the combat assessment skips such a unit, friend or enemy, before it counts
@@ -1092,6 +1156,15 @@ mod tests {
         lance.range = sta_sim::Fixed::from_int(2000);
         lance.a2_special = sep_special();
         builder = builder.weapon(lance);
+        // A cloak-detection special of the class that sees cloaked units, on no unit unless a test adds it.
+        let mut grid = sta_content::WeaponDef::new("grid", "detectcloak", sta_content::WeaponKind::Beam);
+        grid.a1_special = Some(sta_content::A1SpecialDef { detect_class: 3, ..sta_content::A1SpecialDef::new(sta_content::A1SpecialKind::DetectCloak) });
+        builder = builder.weapon(grid);
+        // An enemy craft whose class is invalid as a target (`invalidAsTarget`).
+        let mut decoy = UnitDef::new("decoy", "craft");
+        decoy.race = "romulan".into();
+        decoy.invalid_as_target = true;
+        builder = builder.unit(decoy);
         let mut sensor_pod = UnitDef::new("sensor_pod", "starbase");
         sensor_pod.system_upgrade = Some(sta_content::SystemUpgrade { system: sta_content::UpgradeSystem::Sensors, tier: 2, multiplier: sta_sim::Fixed::from_f64(1.5) });
         builder = builder.unit(sensor_pod);
@@ -1838,6 +1911,120 @@ mod tests {
         assert_eq!(enemies(&view), Some(1), "seen");
         view.cloak_rows = vec![sta_sim::view::CloakRow { id: EntityId(10), phase: sta_sim::view::CloakPhase::Disengaging, left: 5, total: 10 }];
         assert_eq!(enemies(&view), Some(0), "decloaking");
+    }
+
+    /// The cruiser's combat situation among `units` (the cruiser tweaked by `tweak`), after `edit` changes the view.
+    fn situation(profile: Profile, tweak: impl Fn(&mut UnitDef), units: &[Placed], edit: &dyn Fn(&mut sta_sim::WorldView)) -> Option<(Combat, Vec<EntityId>)> {
+        use sta_sim::WorldSource;
+        let db = db_with(profile, tweak);
+        let source = ScriptedSource::from_json5(&world_of(units), &db).unwrap();
+        let mut view = (*source.view()).clone();
+        edit(&mut view);
+        combat_situation(&db, &view, &sta_sim::ship_upgrades::ShipUpgrades::default(), PlayerId(0), EntityId(1))
+    }
+
+    const FLEET_OPS: [Profile; 3] = [Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+    #[test]
+    fn a_unit_with_a_cloak_detector_counts_a_decloaking_unit() {
+        let detector = |c: &mut UnitDef| {
+            flees(c);
+            c.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("grid"), node: String::new(), arc: None });
+        };
+        let decloaking = |view: &mut sta_sim::WorldView| {
+            view.cloak_rows = vec![sta_sim::view::CloakRow { id: EntityId(10), phase: sta_sim::view::CloakPhase::Disengaging, left: 5, total: 10 }];
+        };
+        let enemy = [("warbird", 1, (100, 0), 0, None)];
+        for profile in FLEET_OPS {
+            assert_eq!(situation(profile, detector, &enemy, &decloaking).map(|(c, t)| (c.enemies, t)), Some((1, vec![EntityId(10)])), "{profile:?} with a detector");
+            assert_eq!(situation(profile, flees, &enemy, &decloaking).map(|(c, _)| c.enemies), Some(0), "{profile:?} without");
+        }
+    }
+
+    #[test]
+    fn a_derelict_enemy_is_tracked_only_by_a_searching_or_exempt_unit() {
+        let enemy = [("warbird", 1, (100, 0), 0, None)];
+        let derelict = |view: &mut sta_sim::WorldView| view.target_tests.derelicts = vec![EntityId(10)];
+        let searching = |view: &mut sta_sim::WorldView| {
+            derelict(view);
+            view.target_tests.searching = vec![EntityId(1)];
+        };
+        let exempt = |view: &mut sta_sim::WorldView| {
+            derelict(view);
+            view.attrs.races = vec![(EntityId(1), DERELICT_EXEMPT_RACE.into())];
+        };
+        for profile in FLEET_OPS {
+            let found = |edit: &dyn Fn(&mut sta_sim::WorldView)| situation(profile, flees, &enemy, edit).map(|(c, t)| (c.enemies, t));
+            assert_eq!(found(&derelict), Some((1, vec![])), "{profile:?}: counted, not tracked");
+            assert_eq!(found(&searching), Some((1, vec![EntityId(10)])), "{profile:?}: search and destroy");
+            assert_eq!(found(&exempt), Some((1, vec![EntityId(10)])), "{profile:?}: exempt race");
+        }
+    }
+
+    #[test]
+    fn an_enemy_a_mission_bars_as_a_target_for_the_team_is_not_tracked() {
+        let enemy = [("warbird", 1, (100, 0), 0, None)];
+        for profile in FLEET_OPS {
+            for (seat, tracked) in [(0, vec![]), (1, vec![EntityId(10)])] {
+                let barred = move |view: &mut sta_sim::WorldView| view.target_tests.barred = vec![(EntityId(10), 1 << seat)];
+                assert_eq!(situation(profile, flees, &enemy, &barred).map(|(c, t)| (c.enemies, t)), Some((1, tracked)), "{profile:?}: barred for seat {seat}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_unit_that_may_attack_only_planets_tracks_no_enemy() {
+        let planets_only = |c: &mut UnitDef| {
+            flees(c);
+            c.stats.can_only_attack_planets = Some(true);
+        };
+        let enemy = [("warbird", 1, (100, 0), 0, None)];
+        for profile in FLEET_OPS {
+            assert_eq!(situation(profile, planets_only, &enemy, &|_| ()).map(|(c, t)| (c.enemies, t)), Some((1, vec![])), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn an_enemy_hidden_in_a_nebula_is_tracked_only_from_inside_one() {
+        let enemy = [("warbird", 1, (100, 0), 0, None)];
+        for profile in FLEET_OPS {
+            for (hidden, tracked) in [(vec![EntityId(10)], vec![]), (vec![EntityId(1), EntityId(10)], vec![EntityId(10)]), (vec![EntityId(1)], vec![EntityId(10)])] {
+                let edit = |view: &mut sta_sim::WorldView| view.target_tests.nebula_hidden.clone_from(&hidden);
+                assert_eq!(situation(profile, flees, &enemy, &edit).map(|(c, t)| (c.enemies, t)), Some((1, tracked)), "{profile:?}: hidden {hidden:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_enemies_marked_invalid_for_the_team_leave_a_second_set_of_slots() {
+        // Two equal enemies; the nearer (10) wins every slot. Marked invalid as a target for the cruiser's team, it
+        // leaves the second set to the farther (11), so both are tracked; a mark for another team changes nothing.
+        let two = [("warbird", 1, (100, 0), 0, None), ("warbird", 1, (0, 150), 0, None)];
+        let marked = |bits: u32| move |view: &mut sta_sim::WorldView| view.target_tests.invalid_marks = vec![(EntityId(10), bits)];
+        // A unit of the cruiser's team (or of a confirmed ally) transporting to the nearer enemy marks it too.
+        let boarded = |carrier_owner: u32| {
+            move |view: &mut sta_sim::WorldView| {
+                let mut carrier = view.units[0].clone();
+                carrier.id = EntityId(20);
+                carrier.owner = PlayerId(carrier_owner as u8);
+                carrier.pos.x = sta_sim::Fixed::from_int(4000);
+                view.units.push(carrier);
+                view.transport_rows = vec![(EntityId(20), EntityId(10))];
+            }
+        };
+        for profile in FLEET_OPS {
+            let found = |edit: &dyn Fn(&mut sta_sim::WorldView)| situation(profile, flees, &two, edit).map(|(c, t)| (c.enemies, t));
+            assert_eq!(found(&|_| ()), Some((2, vec![EntityId(10)])), "{profile:?}: unmarked");
+            assert_eq!(found(&marked(1)), Some((2, vec![EntityId(10), EntityId(11)])), "{profile:?}: marked for the team");
+            assert_eq!(found(&marked(2)), Some((2, vec![EntityId(10)])), "{profile:?}: marked for another team");
+            assert_eq!(found(&boarded(0)), Some((2, vec![EntityId(10), EntityId(11)])), "{profile:?}: own transporter");
+            assert_eq!(found(&boarded(2)), Some((2, vec![EntityId(10)])), "{profile:?}: another team's transporter");
+        }
+        // A class invalid as a target is marked for every team under the Fleet Operations hooks.
+        let decoy = [("decoy", 1, (100, 0), 0, None), ("warbird", 1, (0, 150), 0, None)];
+        for profile in FLEET_OPS {
+            assert_eq!(situation(profile, flees, &decoy, &|_| ()).map(|(c, t)| (c.enemies, t)), Some((2, vec![EntityId(10), EntityId(11)])), "{profile:?}: invalid as a target");
+        }
     }
 
     #[test]

@@ -2,5 +2,5 @@
 
 ## Follow-ups
 
-- [ ] Voice combat situation, Fleet Operations: reassess at once only when a unit the target choice tracks dies (best target, nearest, most shields, lowest-shield ally and the other slots), not on the death of any counted unit; needs the simulation's target slots in the view (#2112).
-- [ ] Voice combat situation, Fleet Operations: when the Armada II family gains a team-wide sight of cloaked units, count decloaking units for a team that has it (executable, static).
+- [x] Voice combat situation, Fleet Operations: reassess at once only when a unit the target choice tracks dies (best target, nearest, most shields, lowest-shield ally and the other slots), not on the death of any counted unit; needs the simulation's target slots in the view (#2112). (done: #2210, and the target tests in #2367)
+- [x] Voice combat situation, Fleet Operations: count decloaking units for a speaker that sees cloaked units. (done: #2367; corrected: the sight is the speaker's own, set only by a cloak-detection special of detection class 3 on it whose technology its team has, not a team-wide sight; executable, static)

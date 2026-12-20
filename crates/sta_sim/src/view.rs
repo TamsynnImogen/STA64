@@ -176,6 +176,52 @@ pub struct WorldView {
     /// units, wormhole links, travel switches and trade tallies (#2028 batch S1).
     #[serde(default)]
     pub script_reads: crate::script_reads::ScriptReadsView,
+    /// The per-unit facts the engine's target-validity tests read, for the client's combat
+    /// situation (Fleet Operations combat voice variants). Derived; presentation only.
+    #[serde(default)]
+    pub target_tests: TargetTestsView,
+}
+
+/// What the Armada II family's target-validity tests read of each unit, for readers outside the
+/// simulation (the combat situation behind the Fleet Operations combat voice variants). Every list
+/// ascends by id and holds only units that are not in the default state.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TargetTestsView {
+    /// Units under the derelict latch (no crew left).
+    pub derelicts: Vec<EntityId>,
+    /// Units a mission barred as a target (`AllowAsTarget`): bit `p` set bars seat `p`.
+    pub barred: Vec<(EntityId, u32)>,
+    /// The per-team "invalid as target" marks (`combat::invalid_target`): bit `p` set marks it for
+    /// seat `p`.
+    pub invalid_marks: Vec<(EntityId, u32)>,
+    /// Units inside a nebula kind with `hideContents`.
+    pub nebula_hidden: Vec<EntityId>,
+    /// Units whose current order is a search and destroy.
+    pub searching: Vec<EntityId>,
+}
+
+impl TargetTestsView {
+    pub fn is_derelict(&self, id: EntityId) -> bool {
+        self.derelicts.binary_search(&id).is_ok()
+    }
+
+    /// A mission barred `id` as a target for seat `by`.
+    pub fn barred_for(&self, id: EntityId, by: PlayerId) -> bool {
+        by.0 < 32 && self.barred.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| self.barred[i].1 & (1 << by.0) != 0)
+    }
+
+    /// `id` carries the "invalid as target" mark for seat `by`.
+    pub fn marked_for(&self, id: EntityId, by: PlayerId) -> bool {
+        by.0 < 32 && self.invalid_marks.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| self.invalid_marks[i].1 & (1 << by.0) != 0)
+    }
+
+    pub fn in_hiding_nebula(&self, id: EntityId) -> bool {
+        self.nebula_hidden.binary_search(&id).is_ok()
+    }
+
+    pub fn is_searching(&self, id: EntityId) -> bool {
+        self.searching.binary_search(&id).is_ok()
+    }
 }
 
 /// One producer as mission scripts read it ([`WorldView::producer_rows`]).
