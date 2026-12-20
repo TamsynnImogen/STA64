@@ -2,7 +2,7 @@ use sta_core::{Fixed, Vec3};
 
 use super::{Leg, clear, contact, distance, legal_target, product, visible};
 use crate::boundary::BoundaryVolume;
-use crate::spatial::Solid;
+use crate::spatial::{Shape, Solid};
 
 fn v(x: i32, z: i32) -> Vec3 {
     Vec3 {
@@ -34,10 +34,10 @@ fn legal_target_checks_volume_clearance_and_exact_short_segment() {
         y: Fixed::ZERO,
         z: Fixed::from_bits(z),
     };
-    let tiny = Solid::Sphere {
+    let tiny = Shape::Solid(Solid::Sphere {
         centre: raw(-1, 2),
         radius: Fixed::from_bits(2),
-    };
+    });
     assert!(legal_target(
         &bounds,
         raw(0, 0),
@@ -56,10 +56,10 @@ fn legal_target_checks_volume_clearance_and_exact_short_segment() {
     assert!(legal_target(&bounds, v(11, 0), v(10, 0), Fixed::ZERO, &[]));
     assert!(!legal_target(&bounds, v(0, 0), v(0, 0), -Fixed::ONE, &[]));
 
-    let crossing = Solid::Sphere {
+    let crossing = Shape::Solid(Solid::Sphere {
         centre: v(0, 0),
         radius: Fixed::from_int(2),
-    };
+    });
     assert!(!legal_target(
         &bounds,
         v(-5, 0),
@@ -88,10 +88,10 @@ fn sphere_contacts_recover_near_every_comparison_border_without_clipping_into_bl
         (v(0, -350), v(-300, -350), v(0, -467)),
         (v(350, 350), v(0, 0), v(467, 467)),
     ] {
-        let blocker = Solid::Sphere {
+        let blocker = Shape::Solid(Solid::Sphere {
             centre,
             radius: Fixed::from_int(30),
-        };
+        });
         let result = contact(
             &bounds,
             origin,
@@ -111,10 +111,10 @@ fn sphere_contacts_recover_near_every_comparison_border_without_clipping_into_bl
 #[test]
 fn contact_checks_blocker_even_when_omitted_and_chooses_reachable_box_face() {
     let bounds = volume();
-    let wall = Solid::Box {
+    let wall = Shape::Solid(Solid::Box {
         min: v(350, -40),
         max: v(390, 40),
-    };
+    });
     let result = contact(
         &bounds,
         v(200, 0),
@@ -133,10 +133,10 @@ fn contact_checks_blocker_even_when_omitted_and_chooses_reachable_box_face() {
         &[wall]
     ));
 
-    let separating = Solid::Box {
+    let separating = Shape::Solid(Solid::Box {
         min: v(-50, -500),
         max: v(50, 500),
-    };
+    });
     let opposite = contact(
         &bounds,
         v(-300, 0),
@@ -152,20 +152,20 @@ fn contact_checks_blocker_even_when_omitted_and_chooses_reachable_box_face() {
 #[test]
 fn contacts_respect_other_solids_and_circle_intersections_when_cardinals_are_outside() {
     let bounds = volume();
-    let centre = Solid::Sphere {
+    let centre = Shape::Solid(Solid::Sphere {
         centre: v(350, 0),
         radius: Fixed::from_int(30),
-    };
+    });
     let blockers = [
         centre,
-        Solid::Sphere {
+        Shape::Solid(Solid::Sphere {
             centre: v(350, -200),
             radius: Fixed::from_int(30),
-        },
-        Solid::Sphere {
+        }),
+        Shape::Solid(Solid::Sphere {
             centre: v(350, 200),
             radius: Fixed::from_int(30),
-        },
+        }),
     ];
     let selected = contact(
         &bounds,
@@ -185,10 +185,10 @@ fn contacts_respect_other_solids_and_circle_intersections_when_cardinals_are_out
         &blockers
     ));
 
-    let large = Solid::Sphere {
+    let large = Shape::Solid(Solid::Sphere {
         centre: v(0, 0),
         radius: Fixed::from_int(400),
-    };
+    });
     let corner = contact(
         &bounds,
         v(-400, -400),
@@ -208,10 +208,10 @@ fn contacts_respect_other_solids_and_circle_intersections_when_cardinals_are_out
         &[large]
     ));
 
-    let covered = Solid::Sphere {
+    let covered = Shape::Solid(Solid::Sphere {
         centre: v(0, 0),
         radius: Fixed::from_int(1000),
-    };
+    });
     assert_eq!(
         contact(
             &bounds,
@@ -241,10 +241,10 @@ fn selected_contact_uses_projected_desired_y_and_stable_candidate_order() {
         Fixed::from_bits(429496736),
     )
     .unwrap();
-    let sphere = Solid::Sphere {
+    let sphere = Shape::Solid(Solid::Sphere {
         centre: v(0, 0),
         radius: Fixed::from_int(10),
-    };
+    });
     let desired = Vec3 {
         y: Fixed::from_int(600),
         ..v(0, 0)
@@ -278,10 +278,10 @@ fn selected_contact_uses_projected_desired_y_and_stable_candidate_order() {
 #[test]
 fn invalid_or_unprovable_geometry_returns_none_without_panicking() {
     let bounds = volume();
-    let sphere = Solid::Sphere {
+    let sphere = Shape::Solid(Solid::Sphere {
         centre: v(0, 0),
         radius: Fixed::from_int(10),
-    };
+    });
     assert_eq!(
         contact(
             &bounds,
@@ -318,10 +318,10 @@ fn invalid_or_unprovable_geometry_returns_none_without_panicking() {
         ),
         None
     );
-    let reversed = Solid::Box {
+    let reversed = Shape::Solid(Solid::Box {
         min: v(5, 5),
         max: v(-5, -5),
-    };
+    });
     assert_eq!(
         contact(
             &bounds,
@@ -379,9 +379,9 @@ fn a_solid_far_from_the_leg_is_one_the_checked_tests_pass() {
         let c = point(&mut next);
         let solid = if next(3) == 0 {
             let d = point(&mut next);
-            Solid::Box { min: Vec3 { x: c.x.min(d.x), y: Fixed::ZERO, z: c.z.min(d.z) }, max: Vec3 { x: c.x.max(d.x), y: Fixed::ZERO, z: c.z.max(d.z) } }
+            Shape::Solid(Solid::Box { min: Vec3 { x: c.x.min(d.x), y: Fixed::ZERO, z: c.z.min(d.z) }, max: Vec3 { x: c.x.max(d.x), y: Fixed::ZERO, z: c.z.max(d.z) } })
         } else {
-            Solid::Sphere { centre: c, radius: Fixed::from_bits(next(800 << 32) as i64) }
+            Shape::Solid(Solid::Sphere { centre: c, radius: Fixed::from_bits(next(800 << 32) as i64) })
         };
         let radius = Fixed::from_bits(next(200 << 32) as i64);
         if Leg::new(a, b, radius).is_some_and(|leg| leg.far(&solid)) {
@@ -392,4 +392,32 @@ fn a_solid_far_from_the_leg_is_one_the_checked_tests_pass() {
         }
     }
     assert!(far > 10_000 && near > 10_000, "both kinds tried: {far} far, {near} near");
+}
+
+/// A station's shield outline: a fast leg through it stops at the outline grown by the body,
+/// legs past it are free, and a checked contact round it lies on its contact line.
+#[test]
+fn legs_and_contacts_follow_an_ellipse() {
+    use crate::spatial::Ellipse;
+    let outline = Shape::Ellipse(Ellipse { centre: v(50, 0), radii: (Fixed::from_int(200), Fixed::from_int(80)), heading: (Fixed::ZERO, Fixed::ONE) });
+    let radius = Fixed::from_int(20);
+    let stop = super::stop_at_solid(v(-450, 0), v(450, 0), &outline, radius).expect("stopped");
+    assert!((stop.x - Fixed::from_int(-170)).abs() < Fixed::from_f64(0.001) && stop.z == Fixed::ZERO, "{stop:?}");
+    // Through the minor side, past the end of the major axis, and along it outside.
+    assert!(super::stop_at_solid(v(50, -450), v(50, 450), &outline, radius).is_some_and(|p| (p.z + Fixed::from_int(100)).abs() < Fixed::from_f64(0.001)));
+    assert_eq!(super::stop_at_solid(v(-450, 120), v(450, 120), &outline, radius), None);
+    assert_eq!(super::stop_at_solid(v(300, -450), v(300, 450), &outline, radius), None);
+    // The circle round the centre that holds the outline grown by the body would block this.
+    assert!(clear(v(200, 90), &outline, radius) && visible(v(200, 90), v(450, 90), &outline, radius));
+    assert!(!clear(v(240, 0), &outline, radius));
+    let bounds = volume();
+    let point = contact(&bounds, v(-450, 10), v(50, 10), &outline, radius, Fixed::ZERO, &[outline]).expect("a contact");
+    // On the contact line: the outline's own distance in its direction plus the body.
+    let (x, z) = ((point.x - Fixed::from_int(50)).to_f32() as f64, point.z.to_f32() as f64);
+    #[allow(clippy::disallowed_methods)] // the reference distance in floats
+    let (d, outline_at) = {
+        let d = (x * x + z * z).sqrt();
+        (d, 1.0 / ((x / d / 200.0).powi(2) + (z / d / 80.0).powi(2)).sqrt())
+    };
+    assert!((d - outline_at - 20.0).abs() < 0.01 && clear(point, &outline, radius), "{point:?}");
 }

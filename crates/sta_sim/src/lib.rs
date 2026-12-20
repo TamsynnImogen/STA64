@@ -1235,6 +1235,7 @@ impl Sim {
             self.inherit_builder_ai(from, completed.free_units);
             self.cloak_built_units(from);
             for (unit, yard, exit) in completed.launches {
+                let exit = self.launch_exit_clear_of_builder(unit, yard, exit);
                 self.repairs.launch(unit, yard, exit);
             }
             for (unit, rally) in completed.gate_rallies {

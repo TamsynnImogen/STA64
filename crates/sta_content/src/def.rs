@@ -1042,7 +1042,9 @@ pub struct UnitDef {
     /// Scaled model offsets for stock torpedo launch, by weapon mount index.
     pub torpedo_origins: Vec<(usize, sta_core::Vec3)>,
     pub a1_beam_hardpoints: A1BeamHardpoints,
-    /// Model-space collision shape for stock mine ordnance, when a SOD provides one.
+    /// The model's shield ellipsoid in model space (after `scaleSOD` and `shieldPad`), when a
+    /// SOD provides one: Armada I and every Armada II family profile. Stock ordnance hits it
+    /// (Armada I and stock Armada II), and Armada II family stations collide by its outline.
     pub shield_geometry: Option<ShieldGeometry>,
     pub build: BuildDef,
     /// Where finished units leave this builder; `None`: not read (the unit

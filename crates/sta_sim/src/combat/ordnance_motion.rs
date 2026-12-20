@@ -68,6 +68,15 @@ pub(crate) fn steer(heading: Vec3, aim: Vec3, limit: Fixed) -> Vec3 {
     direction(turned, length(turned))
 }
 
+/// The shield ellipsoid ordnance hits on `def`: Armada I and stock Armada II only. The Fleet
+/// Operations profiles load the ellipsoid for station collision, but their shots keep the
+/// rule they had (whether their hook changes shield hits is not established).
+pub(crate) fn shield_hit_shape(db: &sta_content::ContentDb, def: sta_core::ContentKey) -> Option<ShieldGeometry> {
+    matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+        .then(|| db.unit(def).and_then(|d| d.shield_geometry))
+        .flatten()
+}
+
 pub(crate) fn max_axis(axes: Vec3) -> Fixed {
     axes.x.max(axes.y).max(axes.z)
 }
@@ -144,4 +153,32 @@ fn segment_ellipsoid_entry(start: Vec3, end: Vec3, axes: Vec3) -> Option<Fixed> 
 
 pub(crate) fn travel(heading: Vec3, distance: Fixed) -> Vec3 {
     Vec3 { x: heading.x * distance, y: heading.y * distance, z: heading.z * distance }
+}
+
+#[cfg(test)]
+mod shield_hit_tests {
+    use sta_content::{ContentDb, Profile, UnitDef, def::ShieldGeometry};
+    use sta_core::{Fixed, Vec3};
+
+    /// Shots and mines hit the shield ellipsoid in Armada I and stock Armada II only: the Fleet
+    /// Operations profiles load it for station collision, and their hits keep their rule.
+    #[test]
+    fn only_armada_one_and_stock_armada_two_shots_hit_the_shield_ellipsoid() {
+        let shield = ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([120.0, 40.0, 90.0]) };
+        for (profile, hits) in [
+            (Profile::Sta1Classic, true),
+            (Profile::Sta2Classic, true),
+            (Profile::Fo3, false),
+            (Profile::FleetOps4, false),
+            (Profile::Fo4, false),
+            (Profile::Native, false),
+        ] {
+            let mut unit = UnitDef::new("fx_station", "starbase");
+            unit.radius = Fixed::from_int(100);
+            unit.shield_geometry = Some(shield);
+            let db = ContentDb::builder().profile(profile).unit(unit).build().unwrap();
+            let key = db.key("fx_station").unwrap();
+            assert_eq!(super::shield_hit_shape(&db, key), hits.then_some(shield), "{profile:?}");
+        }
+    }
 }

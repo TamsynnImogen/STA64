@@ -3,7 +3,7 @@
 use sta_core::{Fixed, Vec3};
 
 use super::BoundaryVolume;
-use crate::spatial::Solid;
+use crate::spatial::{Ellipse, Shape, Solid};
 
 pub(crate) type Distance = (bool, u128); // 129-bit sum of two squared raw-coordinate differences.
 
@@ -18,7 +18,11 @@ fn raw(value: Fixed) -> i128 {
     i128::from(value.to_bits())
 }
 
-fn clear(point: Vec3, solid: &Solid, radius: Fixed) -> bool {
+fn clear(point: Vec3, shape: &Shape, radius: Fixed) -> bool {
+    let solid = match shape {
+        Shape::Solid(solid) => solid,
+        Shape::Ellipse(ellipse) => return radius >= Fixed::ZERO && crate::spatial::clear_of_ellipse(point, radius, ellipse),
+    };
     match *solid {
         Solid::Sphere {
             centre,
@@ -61,11 +65,64 @@ fn product(a: u128, b: u128) -> (u128, u128) {
     (high, low)
 }
 
-fn visible(origin: Vec3, target: Vec3, solid: &Solid, radius: Fixed) -> bool {
+/// Whether the leg from `(px, pz)` to `(qx, qz)` (raw) keeps `sum` (raw) from `(cx, cz)`,
+/// given that both ends already do. `None` where the arithmetic would overflow.
+pub(crate) fn leg_clear_of_circle((px, pz): (i128, i128), (qx, qz): (i128, i128), (cx, cz): (i128, i128), sum: i128) -> Option<bool> {
+    let (dx, dz) = (qx - px, qz - pz);
+    let (cx, cz) = (cx - px, cz - pz);
+    let length2 = dx.checked_mul(dx)?.checked_add(dz.checked_mul(dz)?)?;
+    if length2 == 0 {
+        return Some(true);
+    }
+    let dot = cx.checked_mul(dx)?.checked_add(cz.checked_mul(dz)?)?;
+    if dot <= 0 || dot >= length2 {
+        return Some(true); // Clear endpoints have already been checked.
+    }
+    let cross = cx
+        .checked_mul(dz)?
+        .checked_sub(cz.checked_mul(dx)?)?
+        .unsigned_abs();
+    let sum = u128::try_from(sum).ok()?;
+    Some(product(cross, cross) >= product(sum.checked_mul(sum)?, length2 as u128))
+}
+
+/// Whether the leg keeps clear of `ellipse` grown by `radius`: in the ellipse's unit-circle
+/// coordinates (an affine map, so a straight leg stays straight) the leg must keep clear of
+/// the unit circle.
+fn ellipse_leg_clear(origin: Vec3, target: Vec3, ellipse: &Ellipse, radius: Fixed) -> Option<bool> {
+    let grown = ellipse.grown(radius);
+    let (a, b) = (grown.unit(origin)?, grown.unit(target)?);
+    let wide = |(x, z): (i64, i64)| (i128::from(x), i128::from(z));
+    if leg_clear_of_circle(wide(a), wide(b), (0, 0), raw(Fixed::ONE))? {
+        return Some(true);
+    }
+    // The leg crosses the outline grown by the body, which holds the contact region
+    // ([`crate::spatial::clear_of_ellipse`]) without being it: test points along the leg a unit
+    // apart, at most `LEG_SAMPLES` of them (on a longer leg they lie further apart, and a graze
+    // shallower than the gap between them can pass; the legs a craft moves in a tick are short).
+    const LEG_SAMPLES: i128 = 512;
+    let (dx, dz) = (raw(target.x) - raw(origin.x), raw(target.z) - raw(origin.z));
+    let length = (dx.unsigned_abs().pow(2).checked_add(dz.unsigned_abs().pow(2))?).isqrt();
+    let n = i128::try_from(length >> 32).ok()?.clamp(1, LEG_SAMPLES);
+    for k in 1..n {
+        let at = |o: Fixed, d: i128| i64::try_from(raw(o) + d * k / n).ok().map(Fixed::from_bits);
+        let p = Vec3 { x: at(origin.x, dx)?, y: origin.y, z: at(origin.z, dz)? };
+        if !crate::spatial::clear_of_ellipse(p, radius, ellipse) {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+fn visible(origin: Vec3, target: Vec3, shape: &Shape, radius: Fixed) -> bool {
     // Recovery from a pre-existing overlap may reach a clear endpoint.
-    if !clear(origin, solid, radius) {
+    if !clear(origin, shape, radius) {
         return true;
     }
+    let solid = match shape {
+        Shape::Solid(solid) => solid,
+        Shape::Ellipse(ellipse) => return ellipse_leg_clear(origin, target, ellipse, radius).unwrap_or(false),
+    };
     let (px, pz, qx, qz) = (raw(origin.x), raw(origin.z), raw(target.x), raw(target.z));
     let (dx, dz) = (qx - px, qz - pz);
     let checked = || -> Option<bool> {
@@ -73,23 +130,7 @@ fn visible(origin: Vec3, target: Vec3, solid: &Solid, radius: Fixed) -> bool {
             Solid::Sphere {
                 centre,
                 radius: solid_radius,
-            } => {
-                let (cx, cz) = (raw(centre.x) - px, raw(centre.z) - pz);
-                let length2 = dx.checked_mul(dx)?.checked_add(dz.checked_mul(dz)?)?;
-                if length2 == 0 {
-                    return Some(true);
-                }
-                let dot = cx.checked_mul(dx)?.checked_add(cz.checked_mul(dz)?)?;
-                if dot <= 0 || dot >= length2 {
-                    return Some(true); // Clear endpoints have already been checked.
-                }
-                let cross = cx
-                    .checked_mul(dz)?
-                    .checked_sub(cz.checked_mul(dx)?)?
-                    .unsigned_abs();
-                let sum = u128::try_from(raw(solid_radius) + raw(radius)).ok()?;
-                Some(product(cross, cross) >= product(sum.checked_mul(sum)?, length2 as u128))
-            }
+            } => leg_clear_of_circle((px, pz), (qx, qz), (raw(centre.x), raw(centre.z)), raw(solid_radius) + raw(radius)),
             Solid::Box { min, max } => {
                 type Fraction = (i128, i128); // positive denominator
                 let compare = |a: Fraction, b: Fraction| {
@@ -130,7 +171,7 @@ fn visible(origin: Vec3, target: Vec3, solid: &Solid, radius: Fixed) -> bool {
 
 /// Stop a movement leg at its first obstacle contact. Existing overlaps are
 /// handled by separation, which also lets ships leave a spawn or berth.
-pub(crate) fn stop_at_solid(origin: Vec3, target: Vec3, solid: &Solid, radius: Fixed) -> Option<Vec3> {
+pub(crate) fn stop_at_solid(origin: Vec3, target: Vec3, solid: &Shape, radius: Fixed) -> Option<Vec3> {
     let contact_free = |end| clear(end, solid, radius) && visible(origin, end, solid, radius);
     if Leg::new(origin, target, radius).is_some_and(|leg| leg.far(solid))
         || !clear(origin, solid, radius)
@@ -163,12 +204,12 @@ pub(crate) fn legal_target(
     origin: Vec3,
     target: Vec3,
     radius: Fixed,
-    solids: &[Solid],
+    solids: &[Shape],
 ) -> bool {
     if radius < Fixed::ZERO || volume.check(target, false).outside {
         return false;
     }
-    let checked = |solid: &Solid| clear(target, solid, radius) && visible(origin, target, solid, radius);
+    let checked = |solid: &Shape| clear(target, solid, radius) && visible(origin, target, solid, radius);
     match Leg::new(origin, target, radius) {
         Some(leg) => solids.iter().all(|solid| leg.far(solid) || checked(solid)),
         None => solids.iter().all(checked),
@@ -200,8 +241,20 @@ impl Leg {
     /// Z: then `clear` holds at its end and `visible` along it (both strictly separated on that
     /// axis), so their answer is known without their arithmetic. False for a solid they would
     /// refuse as malformed, or beyond twice [`Leg::SAFE`].
-    fn far(&self, solid: &Solid) -> bool {
+    fn far(&self, shape: &Shape) -> bool {
         let big = |v: Fixed| v.to_bits().unsigned_abs() > 2 * Self::SAFE;
+        let circle;
+        let solid = match shape {
+            Shape::Solid(solid) => solid,
+            // Its bounding circle: the outline lies within it whatever its heading.
+            Shape::Ellipse(ellipse) => {
+                if ellipse.radii.0 <= Fixed::ZERO || ellipse.radii.1 <= Fixed::ZERO {
+                    return false;
+                }
+                circle = Solid::Sphere { centre: ellipse.centre, radius: ellipse.bounding_radius() };
+                &circle
+            }
+        };
         let (lo, hi) = match *solid {
             Solid::Sphere { centre, radius } => {
                 if radius < Fixed::ZERO || radius.to_bits().unsigned_abs() > Self::SAFE || big(centre.x) || big(centre.z) {
@@ -232,11 +285,15 @@ fn point(x: i128, z: i128, y: Fixed) -> Option<Vec3> {
 fn candidates(
     volume: &BoundaryVolume,
     desired: Vec3,
-    blocker: &Solid,
+    blocker: &Shape,
     expansion: Fixed,
 ) -> Vec<Vec3> {
     let mut out = Vec::new();
     let y = volume.check(desired, true).position.y;
+    let blocker = match blocker {
+        Shape::Solid(solid) => solid,
+        Shape::Ellipse(ellipse) => return ellipse_candidates(desired, ellipse, expansion, y),
+    };
     match *blocker {
         Solid::Sphere { centre, radius } => {
             if radius < Fixed::ZERO {
@@ -302,6 +359,25 @@ fn candidates(
     out
 }
 
+/// Contact candidates round an ellipse grown by `expansion` (and a hair, so that rounding
+/// never leaves one inside): its four vertices and the point on the line from its centre
+/// through `desired`.
+fn ellipse_candidates(desired: Vec3, ellipse: &Ellipse, expansion: Fixed, y: Fixed) -> Vec<Vec3> {
+    // The ends of the axes (where the contact distance is the semi-axis plus the expansion),
+    // and `desired` pushed out along the centre line.
+    let grown = ellipse.grown(expansion + HAIR);
+    let one = raw(Fixed::ONE) as i64;
+    let mut out: Vec<Vec3> = [(-one, 0), (one, 0), (0, -one), (0, one)].into_iter().filter_map(|u| grown.from_unit(u, y)).collect();
+    let (dx, dz) = crate::spatial::push_from_ellipse(desired, expansion + HAIR, ellipse);
+    if (dx, dz) != (Fixed::ZERO, Fixed::ZERO) {
+        out.push(Vec3 { x: desired.x + dx, y, z: desired.z + dz });
+    }
+    out
+}
+
+/// How far beyond an ellipse's grown outline its contact candidates lie (2^-16 units).
+const HAIR: Fixed = Fixed::from_bits(1 << 16);
+
 /// Find a checked contact around one blocker. Candidate expansion uses the
 /// physical blocker size, actor radius and caller-supplied steering margin;
 /// validation always uses physical clearance only.
@@ -309,10 +385,10 @@ pub(crate) fn contact(
     volume: &BoundaryVolume,
     origin: Vec3,
     desired: Vec3,
-    blocker: &Solid,
+    blocker: &Shape,
     radius: Fixed,
     margin: Fixed,
-    solids: &[Solid],
+    solids: &[Shape],
 ) -> Option<Vec3> {
     if radius < Fixed::ZERO || margin < Fixed::ZERO {
         return None;

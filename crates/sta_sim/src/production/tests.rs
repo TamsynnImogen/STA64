@@ -1156,3 +1156,54 @@ fn a_rotated_yard_guides_a_new_hull_out_before_rally_steering() {
     for _ in 0..1800 { sim.step(&[]); }
     assert!(sim.units.get(ship).unwrap().pos.x < Fixed::ZERO, "the new order must survive launch");
 }
+
+/// Stock Armada II with a yard whose shield outline (invented, long along the launch axis)
+/// reaches past the launch corridor's exit: the new hull is guided on past the outline and let
+/// go clear of it, on its launch line, instead of being let go inside it and pushed out sideways.
+#[test]
+fn a_new_hull_is_let_go_clear_of_its_builders_shield_outline() {
+    let base = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(base.features().clone());
+    for weapon in base.weapons() { b = b.weapon(weapon.clone()); }
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_yard" {
+            unit.radius = Fixed::from_int(90);
+            unit.launch = Some(sta_content::LaunchPoint {
+                offset: (Fixed::from_int(10), Fixed::ZERO), height: Fixed::ZERO,
+                dir: (Fixed::ZERO, Fixed::ONE), clear: Fixed::from_int(135), node: Some("bay".into()),
+            });
+            unit.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([120.0, 80.0, 300.0]) });
+        } else if unit.odf == "fx_frigate" {
+            unit.radius = Fixed::from_int(25);
+            unit.build.ticks = 4;
+        }
+        b = b.unit(unit);
+    }
+    let db = Arc::new(b.build().unwrap());
+    let mut sim = game_with_content(db);
+    let yard = spawn(&mut sim, "fx_yard", Vec3::ZERO);
+    sim.units.get_mut(yard).unwrap().heading = (Fixed::ONE, Fixed::ZERO);
+    fund(&mut sim, 5000);
+    let ship = sim.units.next_id();
+    assert!(build(&mut sim, yard, "fx_frigate", None));
+    for _ in 0..10 {
+        if sim.units.contains(ship) { break; }
+        sim.step(&[]);
+    }
+    assert!(sim.repairs.guided(ship));
+    for _ in 0..400 {
+        sim.step(&[]);
+        if !sim.repairs.guided(ship) { break; }
+    }
+    assert!(!sim.repairs.guided(ship));
+    // Let go beyond the outline's far end (300) grown by the hull's body and the margin, on the
+    // launch line (the bay sits 10 to the side).
+    let at = sim.units.get(ship).unwrap().pos;
+    assert!(at.x >= Fixed::from_int(300 + 18), "let go at {:?}", at.to_f32());
+    for _ in 0..30 {
+        sim.step(&[]);
+        let z = sim.units.get(ship).unwrap().pos.z;
+        assert!((z - Fixed::from_int(-10)).abs() < Fixed::from_int(2), "pushed sideways to {:?}", z.to_f32());
+    }
+}

@@ -456,3 +456,71 @@ fn a_derelict_on_approach_releases_the_repair_queue() {
     assert_eq!(w.sim.is_derelict(w.ship), Some(true));
     assert_eq!(w.sim.repairs.queue(w.yard), &[next]);
 }
+
+/// The yard of the test below, under stock Armada II: an invented outline, centred behind the
+/// model origin and long along the dock axis, that covers the queue's entry.
+fn outline_yard_db() -> Arc<ContentDb> {
+    db_on(Some(sta_content::Profile::Sta2Classic), |u| match u.odf.as_str() {
+        "fx_yard" => {
+            u.radius = Fixed::from_int(200);
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry {
+                centre: Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(-100) },
+                axes: Vec3::from_f32([150.0, 80.0, 330.0]),
+            });
+        }
+        "fx_cruiser" => u.radius = Fixed::from_int(60),
+        _ => {}
+    })
+}
+
+/// A ship waiting behind the head keeps its place a queue spacing behind the head's entry, also
+/// where the outline pushed that entry back: the two do not step to the same clear point.
+#[test]
+fn a_queue_behind_an_outline_keeps_its_spacing() {
+    let db = outline_yard_db();
+    let w = world(Arc::clone(&db), -1500);
+    let y = w.sim.units.get(w.yard).unwrap();
+    let (bay, craft) = (db.unit(y.def).unwrap(), db.unit(db.key("fx_cruiser").unwrap()).unwrap());
+    // The spacing the queue gives a ship of this size (twice its radius).
+    let spacing = Fixed::from_int(120);
+    let head = super::service::dock_frame(&db, y, bay, craft, Fixed::ZERO).unwrap().entry;
+    let next = super::service::dock_frame(&db, y, bay, craft, spacing).unwrap().entry;
+    let shape = w.sim.obstacles().into_iter().find(|o| o.source == Some(w.yard)).unwrap().shape();
+    // The head's entry did step: the outline covered where the queue first put it.
+    let unstepped = super::dock::DockFrame::new(db.profile(), y, bay, craft, Fixed::ZERO).unwrap().entry;
+    assert!(crate::spatial::push_from_shape(unstepped, Fixed::from_int(45), &shape) != (Fixed::ZERO, Fixed::ZERO));
+    let gap = ((next.x - head.x) * (next.x - head.x) + (next.z - head.z) * (next.z - head.z)).sqrt();
+    assert!((gap - spacing).abs() < Fixed::from_f64(0.01), "the waiting ship is {gap:?} behind the head's entry");
+}
+
+/// Stock Armada II with a yard whose shield outline (invented: centred behind the model origin,
+/// long along the dock axis) covers the queue's approach entry: the ship still reaches the entry,
+/// docks and is repaired, and leaves.
+#[test]
+fn a_ship_docks_where_the_yards_shield_outline_reaches_past_the_old_entry() {
+    let db = outline_yard_db();
+    let mut w = world(Arc::clone(&db), -1500);
+    let (ship, yard) = (w.ship, w.yard);
+    // The setting is the one under test: the entry as the queue placed it before lies inside the
+    // outline a craft of this size is pushed off.
+    let old_entry = {
+        let y = w.sim.units.get(yard).unwrap();
+        let (bay, craft) = (db.unit(y.def).unwrap(), db.unit(db.key("fx_cruiser").unwrap()).unwrap());
+        super::dock::DockFrame::new(db.profile(), y, bay, craft, Fixed::ZERO).unwrap().entry
+    };
+    let shape = w.sim.obstacles().into_iter().find(|o| o.source == Some(yard)).unwrap().shape();
+    let (px, pz) = crate::spatial::push_from_shape(old_entry, Fixed::from_int(45), &shape);
+    assert!(px != Fixed::ZERO || pz != Fixed::ZERO, "the outline does not cover the old entry");
+    w.damage(ship);
+    assert!(!rejected(&w.order(vec![ship], None)));
+    let mut docked = false;
+    for _ in 0..60 * TICK_HZ {
+        w.sim.step(&[]);
+        docked |= w.sim.repairs().docked_yards().contains(&yard);
+        if w.whole(ship) && w.sim.repairs().yard_of(ship).is_none() {
+            break;
+        }
+    }
+    assert!(docked, "never docked: at {:?}", w.sim.unit(ship).unwrap().pos.to_f32());
+    assert!(w.whole(ship), "not repaired");
+}

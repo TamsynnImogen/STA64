@@ -2691,7 +2691,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
 fn geometry_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     let mut text = Canon::new();
     text.fixed("radius", u.radius);
-    if era >= ContentEra::PreStockMissile && matches!(db.profile, Profile::Sta1Classic | Profile::Sta2Classic)
+    // The Fleet Operations profiles collide by the ellipsoid since station collision moved to it.
+    let shields = matches!(db.profile, Profile::Sta1Classic | Profile::Sta2Classic) || (era == ContentEra::Current && db.profile.is_armada2());
+    if era >= ContentEra::PreStockMissile && shields
         && let Some(shield) = u.shield_geometry
     {
         let vector = |v: sta_core::Vec3| [v.x, v.y, v.z].map(fixed_text);
@@ -3180,6 +3182,31 @@ fn blast_canon(rule: &mut Canon, blast: crate::SelfDestructBlast) {
 mod tests {
     use super::*;
     use crate::def::WeaponKind;
+
+    /// The shield ellipsoid is digested in every Armada II family profile now that stations
+    /// collide by it, and in the earlier eras only where shots and mines read it (Armada I and
+    /// stock Armada II); Native never reads it.
+    #[test]
+    fn the_shield_ellipsoid_is_digested_where_collision_or_hits_read_it() {
+        let mut unit = UnitDef::new("fx_station", "starbase");
+        unit.radius = sta_core::Fixed::from_int(100);
+        let shielded = |u: &UnitDef| UnitDef {
+            shield_geometry: Some(crate::def::ShieldGeometry { centre: sta_core::Vec3::ZERO, axes: sta_core::Vec3::from_f32([120.0, 40.0, 90.0]) }),
+            ..u.clone()
+        };
+        for (profile, now, before) in [
+            (Profile::Sta1Classic, true, true),
+            (Profile::Sta2Classic, true, true),
+            (Profile::Fo3, true, false),
+            (Profile::FleetOps4, true, false),
+            (Profile::Fo4, true, false),
+            (Profile::Native, false, false),
+        ] {
+            let db = ContentDb::builder().profile(profile).build().unwrap();
+            let moves = |era| geometry_text(&db, &unit, era) != geometry_text(&db, &shielded(&unit), era);
+            assert_eq!((moves(ContentEra::Current), moves(ContentEra::PreA1ContainmentBreach)), (now, before), "{profile:?}");
+        }
+    }
 
     /// The replacement's computer-player tech skip is a sim rule: under Fleet Operations 4 and Roots with a tech
     /// tree, a plan's `checkTechnologyAvailable = 0` moves the digest; elsewhere it does not.

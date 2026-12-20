@@ -253,7 +253,7 @@ fn fly_stock(db: &ContentDb, s: &mut Shot, mut flight: Flight, weapon: &WeaponDe
                     t.shields.now[0] > Fixed::ZERO
                 };
                 if shields_up && weapon.base.ignore_shield != Some(true)
-                    && let Some(shape) = db.unit(t.def).and_then(|d| d.shield_geometry)
+                    && let Some(shape) = super::ordnance_motion::shield_hit_shape(db, t.def)
                     && let Some(impact) = shield_entry(s.pos, travel(heading, s.step), t, shape)
                 {
                     return Fate::Hit(impact);

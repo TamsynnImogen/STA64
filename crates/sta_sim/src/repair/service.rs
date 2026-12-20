@@ -608,7 +608,7 @@ impl Sim {
                 }
                 let (Some(u), Some(y)) = (self.units.get(ship), self.units.get(yard)) else { continue };
                 if let (Some(craft), Some(bay)) = (db.unit(u.def), db.unit(y.def))
-                    && let Some(frame) = DockFrame::new(db.profile(), y, bay, craft, waiting)
+                    && let Some(frame) = dock_frame(&db, y, bay, craft, waiting)
                 {
                     waiting = waiting + (craft.radius * Fixed::from_int(2)).max(Fixed::from_int(25));
                     if head {
@@ -700,7 +700,7 @@ impl Sim {
             }
             let frame = self.units.get(ship).zip(self.units.get(yard)).and_then(|(u, y)| {
                 if !alive(u) || !self.repair_yard_ok(db, yard, u.owner) { return None; }
-                DockFrame::new(db.profile(), y, db.unit(y.def)?, db.unit(u.def)?, Fixed::ZERO)
+                dock_frame(db, y, db.unit(y.def)?, db.unit(u.def)?, Fixed::ZERO)
             });
             if let Some(frame) = &frame {
                 let u = self.units.get_mut(ship).expect("valid repair ship");
@@ -815,3 +815,35 @@ impl Sim {
 #[cfg(test)]
 #[path = "rows_tests.rs"]
 mod rows_tests;
+
+/// The yard's dock frame ([`DockFrame::new`]) for a ship `waiting` behind the head: the head's
+/// entry and exit clear of the yard's collision shape for this craft ([`DockFrame::clear_of`]),
+/// then the ship's place `waiting` further back from that entry, so the queue keeps its spacing
+/// however far the entry stepped.
+pub(super) fn dock_frame(db: &ContentDb, yard: &crate::world::Entity, bay: &sta_content::UnitDef, craft: &sta_content::UnitDef, waiting: Fixed) -> Option<DockFrame> {
+    let head = DockFrame::new(db.profile(), yard, bay, craft, Fixed::ZERO)?;
+    let reach = craft.radius * Fixed::from_int(3) / Fixed::from_int(4) + crate::avoid::clearance_margin();
+    Some(head.clear_of(&crate::avoid::collision_shape(db, yard, bay), reach).behind(waiting))
+}
+
+impl Sim {
+    /// A guided launch's exit moved forward along the new hull's heading until the hull, let go
+    /// there, keeps clear of its builder's collision shape ([`super::dock::clear_along`]), and
+    /// the hull's own target with it when that was the exit. The Armada II family's build queue
+    /// is not pushed by stations (read from the executable, static); STA64 guides the hull
+    /// through the builder's outline and lets it go beyond it. Armada II family only.
+    pub(crate) fn launch_exit_clear_of_builder(&mut self, ship: EntityId, yard: EntityId, exit: crate::Vec3) -> crate::Vec3 {
+        let (Some(db), Some(u), Some(y)) = (self.content.clone(), self.units.get(ship), self.units.get(yard)) else { return exit };
+        let (Some(craft), Some(bay)) = (db.unit(u.def), db.unit(y.def)) else { return exit };
+        // The build-queue rule this follows is the Armada II family's; Armada I keeps its exit.
+        if !db.profile().is_armada2() {
+            return exit;
+        }
+        let reach = craft.radius * Fixed::from_int(3) / Fixed::from_int(4) + crate::avoid::clearance_margin();
+        let clear = super::dock::clear_along(exit, u.heading, &crate::avoid::collision_shape(&db, y, bay), reach);
+        if let Some(u) = self.units.get_mut(ship).filter(|u| u.target == Some(exit)) {
+            u.target = Some(clear);
+        }
+        clear
+    }
+}

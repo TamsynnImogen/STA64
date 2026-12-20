@@ -86,6 +86,25 @@ impl DockFrame {
         Some(Self { point, heading, entry, exit, a1_limits: None })
     }
 
+    /// The frame with its approach entry stepped back along the dock axis, and its exit
+    /// forward ([`clear_along`]), until each keeps `reach` (the craft's body and the steering
+    /// margin) from `shape`, the yard's collision shape. A craft steers to the entry and is let
+    /// go at the exit under normal collision: where the yard's shield outline reaches past the
+    /// points the queue measures from its radius, the entry could not be reached and a released
+    /// craft was pushed out sideways. STA64's own rule.
+    pub(crate) fn clear_of(mut self, shape: &crate::spatial::Shape, reach: Fixed) -> Self {
+        self.entry = clear_along(self.entry, (-self.heading.0, -self.heading.1), shape, reach);
+        self.exit = clear_along(self.exit, self.heading, shape, reach);
+        self
+    }
+
+    /// The frame with its entry moved `waiting` further back along the dock axis: a queued
+    /// ship's place behind the head's entry.
+    pub(crate) fn behind(mut self, waiting: Fixed) -> Self {
+        self.entry = sub(self.entry, mul(Vec3 { x: self.heading.0, y: Fixed::ZERO, z: self.heading.1 }, waiting));
+        self
+    }
+
     fn speed(&self, craft: &Entity) -> Fixed {
         let factor = self.a1_limits.map_or(Fixed::from_f64(2.5), |(factor, _)| factor);
         craft.stats.combat_speed.max(Fixed::ONE) * factor.max(Fixed::ZERO)
@@ -159,6 +178,20 @@ impl DockFrame {
         craft.speed = speed;
         distance <= step
     }
+}
+
+/// `p` moved along `dir` (a unit XZ vector) in the queue's 25-unit steps until it keeps `reach`
+/// from `shape`; `p` itself when it already does.
+pub(crate) fn clear_along(mut p: Vec3, dir: (Fixed, Fixed), shape: &crate::spatial::Shape, reach: Fixed) -> Vec3 {
+    let step = Vec3 { x: dir.0 * Fixed::from_int(25), y: Fixed::ZERO, z: dir.1 * Fixed::from_int(25) };
+    // Far past any outline a station's model makes: the steps stop at the first clear point.
+    for _ in 0..256 {
+        if crate::spatial::push_from_shape(p, reach, shape) == (Fixed::ZERO, Fixed::ZERO) {
+            break;
+        }
+        p = add(p, step);
+    }
+    p
 }
 
 /// Keep a new hull on its build axis until normal steering and station collision
