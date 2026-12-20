@@ -1,4 +1,4 @@
-# PR #NNNN: Pathfinding: pass behind moving asteroid fields
+# PR #2370: Pathfinding: pass behind moving asteroid fields
 
 Evidence grade: measured (the original's behaviour: Armada I keeps moving fields out of its planner and has a look-ahead only with `OBSTACLE_AVOIDANCE` on, which the stock configuration turns off and the bench read off at run time; a parked craft is shoved along). STA64's new rule: not measured (its own improvement, Cedric's decision 2026-12-20).
 

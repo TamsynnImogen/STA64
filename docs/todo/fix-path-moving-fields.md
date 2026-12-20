@@ -1,4 +1,4 @@
-# Pathfinding: pass behind moving asteroid fields (PR #NNNN)
+# Pathfinding: pass behind moving asteroid fields (PR #2370)
 
 ## Needs your check
 
