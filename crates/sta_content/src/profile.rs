@@ -1065,10 +1065,9 @@ mod tests {
     #[test]
     fn mounted_quad_flags_agree_with_numeric_modes_and_respect_overrides() {
         let data = Tmp::new();
-        let load = |mode: &str, extra: &str, damage: bool| {
-            let bridge = if damage { "active1=A2FOWeaponDamageControls" } else { "" };
+        let load = |mode: &str, extra: &str, config: &str| {
             data.file("Data/Mods/quad/info.ini", &format!(
-                "[mod]\nAssetVersion=40000\n[modules]\nactive0=A2FODirectionalShields\n{bridge}\n"
+                "[mod]\nAssetVersion=40000\n{config}\n"
             )).file("Data/Mods/quad/odf/ship.odf", &format!(
                 "classLabel = \"craft\"\nmaxShields = 40\ndirectionalShields = {mode}\n{extra}\n"
             ));
@@ -1078,20 +1077,21 @@ mod tests {
             let ship = db.unit(db.key("ship").unwrap()).unwrap();
             (ship.shield_facings.is_some(), db.digest().sha256(), warnings.iter().any(|w| w.message.contains("directionalShields")))
         };
-        let enabled = load("1", "", true);
-        let disabled = load("0", "", true);
+        let enabled = load("1", "", "");
+        let disabled = load("0", "", "");
         assert!(enabled.0 && !disabled.0);
         assert_ne!(enabled.1, disabled.1);
         for mode in ["1.0f", "TRUE", "Yes", "\"On\""] {
-            assert_eq!(load(mode, "", true), enabled, "{mode}");
-            assert!(!load(mode, "Feature_directional_shields = 0", true).0);
-            assert!(!load(mode, "", false).0);
+            assert_eq!(load(mode, "", ""), enabled, "{mode}");
+            assert_eq!(load(mode, "", "[modules]\nactive0=A2FODirectionalShields"), enabled);
+            assert!(!load(mode, "Feature_directional_shields = 0", "").0);
+            assert!(!load(mode, "", "[Features]\ndirectional_shields = off").0);
         }
         for mode in ["FALSE", "no", "\"Off\""] {
-            assert_eq!(load(mode, "", true), disabled, "{mode}");
-            assert!(!load(mode, "Feature_directional_shields = 1", true).2);
+            assert_eq!(load(mode, "", ""), disabled, "{mode}");
+            assert!(!load(mode, "Feature_directional_shields = 1", "").2);
         }
-        assert!(load("invalid", "Feature_directional_shields = 1", true).2);
+        assert!(load("invalid", "Feature_directional_shields = 1", "").2);
     }
 
     #[test]
