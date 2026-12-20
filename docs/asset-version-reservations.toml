@@ -130,12 +130,13 @@ asset_version = 30207
 profile = "fo3"
 assignment = "convention"
 
+# Evolution (a Fleet Ops 4 mod) declares this asset target in its info.ini.
 [[release]]
-name = "Fleet Ops 4.0 (Evolution)"
+name = "Fleet Ops 4.0"
 version = "4.0"
 asset_version = 40000
 profile = "fleetops4"
-assignment = "shipped"
+assignment = "convention"
 
 # The bundled 4.0Z package ships with the Jan_B engine target.
 [[release]]
