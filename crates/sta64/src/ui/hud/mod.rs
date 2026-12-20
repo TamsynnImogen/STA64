@@ -240,7 +240,7 @@ impl Plugin for HudPlugin {
                     ghost::update_ghost,
                     ghost::tint_ghost,
                     (ghost::sync_footprints, object_footprints::sync_object_footprints).chain(),
-                    (stock::update_weapon_icon_tint, stock::tint_ammunition, super::gui_sprites::paint.after(super::theme::WidgetPaint), stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility).chain(),
+                    (stock::update_weapon_icon_tint, stock::tint_ammunition, stock::shield_ring::update, super::gui_sprites::paint.after(super::theme::WidgetPaint), stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility).chain(),
                 )
                     .chain()
                     .in_set(GameSet::Ui)
