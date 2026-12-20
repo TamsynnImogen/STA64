@@ -412,14 +412,14 @@ fn reference_frame(angle: f64, rate: f64, b: &BorgFlight, frame: f64) -> (f64, f
     (angle + rate * frame + alpha * frame * frame / 2.0, rate + alpha * frame)
 }
 
-/// A Borg craft that is pitched or banked (here one bringing a tilt from another control) turns
-/// back to level on both axes by the spin law and keys, frame by frame, without turning its
-/// facing; the tilt moves into the Borg state and is shown from there.
+/// A Borg craft that is pitched or banked turns back to level on both axes by the spin law and
+/// keys, frame by frame, without turning its facing, and shows its tilt while it lasts. Nothing
+/// in STA64 tilts a Borg craft yet: the test sets the tilt.
 #[test]
 fn a_tilted_craft_rights_itself_by_the_spin_law() {
     let b = keys();
     let mut u = craft(b);
-    u.attitude = Some(crate::kinematics::attitude::Attitude { pitch: f(0.3), pitch_rate: Fixed::ZERO, roll: f(-0.5) });
+    u.borg = Some(State { pitch: f(0.3), roll: f(-0.5), ..State::at_rest(&u) });
     let (mut pitch, mut pitch_rate, mut roll, mut roll_rate) = (0.3, 0.0, -0.5, 0.0);
     for frame in 1..=100 {
         for _ in 0..FRAME_TICKS {
@@ -432,24 +432,25 @@ fn a_tilted_craft_rights_itself_by_the_spin_law() {
         assert!((s.roll.to_f32() as f64 - roll).abs() < 1e-4, "frame {frame}: bank {} vs {roll}", s.roll.to_f32());
         assert!(s.pitch_rate.abs() <= b.max_rotation_speed && s.roll_rate.abs() <= b.max_rotation_speed);
     }
-    assert!(u.attitude.is_none());
     assert_eq!(u.heading, NORTH);
     let s = u.borg.unwrap();
     assert!(s.pitch.abs() < f(1e-3) && s.roll.abs() < f(1e-3), "level: {} {}", s.pitch.to_f32(), s.roll.to_f32());
     // On the way there the tilt is what the craft shows.
     let mut v = craft(b);
-    v.attitude = Some(crate::kinematics::attitude::Attitude { pitch: f(0.3), ..Default::default() });
+    v.borg = Some(State { pitch: f(0.3), ..State::at_rest(&v) });
     tick(&mut v);
     assert!(tilt(&v).is_some_and(|[p, r]| p > f(0.29) && r == Fixed::ZERO));
 }
 
 /// A large tilt is righted at no more than `maxRotationSpeed`, reached with the lag
-/// `1 / rotationAcceleration`; a craft that cannot spin keeps its tilt.
+/// `1 / rotationAcceleration`; a craft that cannot spin keeps its tilt. The cap holds only while
+/// `rotationAcceleration` times the 0.1 s control frame is at most 1: above that the held
+/// acceleration overshoots it within the frame, for the yaw too and in the original alike.
 #[test]
 fn a_large_tilt_is_righted_at_the_rate_limit() {
     let b = keys();
     let mut u = craft(b);
-    u.attitude = Some(crate::kinematics::attitude::Attitude { roll: f(2.5), ..Default::default() });
+    u.borg = Some(State { roll: f(2.5), ..State::at_rest(&u) });
     let mut fastest = Fixed::ZERO;
     for _ in 0..(20 * TICK_HZ) {
         tick(&mut u);
@@ -461,7 +462,7 @@ fn a_large_tilt_is_righted_at_the_rate_limit() {
     let mut still = keys();
     still.max_rotation_speed = Fixed::ZERO;
     let mut v = craft(still);
-    v.attitude = Some(crate::kinematics::attitude::Attitude { pitch: f(0.4), ..Default::default() });
+    v.borg = Some(State { pitch: f(0.4), ..State::at_rest(&v) });
     for _ in 0..TICK_HZ {
         tick(&mut v);
     }

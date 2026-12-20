@@ -23,8 +23,8 @@
 //!   wants both at zero. STA64 works the error per axis on its yaw, pitch and
 //!   bank angles; the engine takes it from the rotation between the attitude
 //!   it has and the one it wants, which differs only while the craft is
-//!   tilted and turning at once (INTERIM, STA64's own; nothing in STA64 tilts
-//!   a Borg craft except a pitch or bank it brings from another control).
+//!   tilted and turning at once (INTERIM, STA64's own). Nothing in STA64
+//!   tilts a Borg craft yet; the righting is ready for the colonize tilt.
 //! - *Near the goal.* Within `tooCloseToTurn` of its final point the craft
 //!   holds position on the chase point with the same stiffness and holds its
 //!   facing while slower than `tooSlowToTurn`. With nothing to do it brakes
@@ -104,8 +104,6 @@ pub(crate) struct State {
 
 impl State {
     fn at_rest(u: &Unit) -> State {
-        // A pitch or bank brought from another control is righted from where it is.
-        let tilt = u.attitude.unwrap_or_default();
         State {
             vel: Vec3 { x: u.heading.0 * u.speed, y: Fixed::ZERO, z: u.heading.1 * u.speed },
             desired: u.heading,
@@ -114,9 +112,9 @@ impl State {
             accel: Vec3::ZERO,
             alpha: Fixed::ZERO,
             frame: 0,
-            pitch: tilt.pitch,
-            roll: tilt.roll,
-            pitch_rate: tilt.pitch_rate,
+            pitch: Fixed::ZERO,
+            roll: Fixed::ZERO,
+            pitch_rate: Fixed::ZERO,
             roll_rate: Fixed::ZERO,
             pitch_alpha: Fixed::ZERO,
             roll_alpha: Fixed::ZERO,
@@ -293,8 +291,6 @@ enum Servo {
 /// One tick of a Borg craft.
 pub(crate) fn step(u: &mut Unit, b: &BorgFlight, leg: Leg) {
     let mut s = u.borg.unwrap_or_else(|| State::at_rest(u));
-    // The Borg state carries the craft's pitch and bank from here on.
-    u.attitude = None;
     // Another rule changed the speed (a warp exit, a hold): keep the direction.
     let len = length(s.vel);
     if len != u.speed {

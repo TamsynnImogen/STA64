@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Hover physics: maximum roll while turning; must be nonzero"
 
 [support]
-status = { A1 = "yes", A2 = "partial", FO3 = "yes", FO4 = "yes", Roots = "yes" }
-note = "Armada I: bank limit, applied in the attitude block; the steady turn rate does not depend on it; STA64 matches. Armada II family: read only from the physics file's hover parameter set; a value in a unit ODF does nothing, in the original and in STA64 alike. No unit of the Fleet Operations 3.x, Fleet Operations 4 or Roots data reaches the hover control (read from data), so STA64 matches there; stock Armada II ships hover physics files that no unit uses, hence partial. A mod whose physics file selects hover (or leaves `physics` out, or misspells it) flies the smooth model in STA64, with a load warning (interim, #2271)."
+status = "yes"
+note = "Armada I: bank limit, applied in the attitude block; the steady turn rate does not depend on it; STA64 matches. Armada II family: read only from the physics file's hover parameter set; a value in a unit ODF does nothing, in the original and in STA64 alike. No unit of the stock Armada II, Fleet Operations 3.x, Fleet Operations 4 or Roots data reaches the hover control (physics and trek physics files checked, read from data), so STA64 matches for that data. The stock install ships hover physics files that no unit uses; a mod could point a unit at them. A mod whose physics file selects hover (or leaves `physics` out, or misspells it) flies the smooth model in STA64, with a load warning (interim, #2271)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
