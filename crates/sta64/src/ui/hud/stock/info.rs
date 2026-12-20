@@ -31,20 +31,26 @@ pub(in crate::ui::hud) enum StockText {
     Ammunition(EntityId, usize),
 }
 
+/// Mod-authored captions belong to the mounted game. Keep explicit empty
+/// translations and fall back to STA64 strings only for absent game keys.
+fn magazine_caption(feed: &HudFeed, key: &str, fallback: &str) -> String {
+    if let Some(value) = feed.texts.get(key) {
+        return value.to_owned();
+    }
+    let value = crate::ui::i18n::tr(key);
+    if value == key { fallback.to_owned() } else { value }
+}
+
 fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> {
     let [now, max] = feed.view.ammunition.stores_for(id)?[slot];
     if max <= Fixed::ZERO { return None; }
     let def = feed.def(feed.view.unit(id)?)?;
     let prefix = sta_content::ammunition::PREFIXES[slot];
-    let label = crate::ui::i18n::tr(def.raw.str(&format!("{prefix}Label")).unwrap_or(sta_content::ammunition::LABELS[slot]));
+    let key = def.raw.str(&format!("{prefix}Label")).unwrap_or(sta_content::ammunition::LABELS[slot]);
     let icon = def.raw.f32(&format!("{prefix}DisplayMode")) == Some(2.0);
-    let local = |key, fallback: &str| {
-        let value = crate::ui::i18n::tr(key);
-        if value == key { fallback.to_owned() } else { value }
-    };
     let value = match def.raw.f32(&format!("{prefix}ValueDisplayMode")) {
         Some(1.0) => format!("{}/{}", now.to_bits() >> 32, max.to_bits() >> 32),
-        Some(2.0) if now >= max => local("GUI_SD_SPE_READY", "Ready"),
+        Some(2.0) if now >= max => magazine_caption(feed, "GUI_SD_SPE_READY", "Ready"),
         Some(2.0) => {
             let store = def.ammunition.stores[slot];
             use sta_content::ammunition::Recharge;
@@ -54,7 +60,7 @@ fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> 
                 let seconds = (max - now).to_bits() as u64;
                 format!("{}s", seconds.div_ceil(store.rate.to_bits() as u64))
             } else if store.recharge == Recharge::Resupply {
-                local("GUI_SD_AMMO_WAITING", "Resupply")
+                magazine_caption(feed, "GUI_SD_AMMO_WAITING", "Resupply")
             } else {
                 format!("{}/{}", now.to_bits() >> 32, max.to_bits() >> 32)
             }
@@ -62,19 +68,44 @@ fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> 
         Some(3.0) => String::new(),
         _ => format!("{}%", i128::from(now.to_bits()) * 100 / i128::from(max.to_bits())),
     };
-    Some(if icon { value } else if value.is_empty() { label } else { format!("{label}  {value}") })
+    if icon { return Some(value); }
+    let label = magazine_caption(feed, key, key);
+    Some(if value.is_empty() { label } else if label.is_empty() { value } else { format!("{label}: {value}") })
 }
 
 #[derive(Component, Clone, Copy)]
 pub(in crate::ui::hud) struct AmmunitionTint(EntityId, usize);
 
+/// Fit a translated caption and live amount as one line. Glyph runs are
+/// measured before UI transforms, so a shorter replacement can grow back
+/// to full size. Scaling about the centre needs a half-width correction
+/// to keep the left edge pinned to the authored area.
+fn magazine_fit(width: f32, available: f32) -> UiTransform {
+    if width <= available || available <= 0.0 {
+        return UiTransform::IDENTITY;
+    }
+    UiTransform {
+        scale: Vec2::splat(available / width),
+        translation: Val2::px((available - width) * 0.5, 0.0),
+        ..default()
+    }
+}
+
 #[allow(clippy::type_complexity)] // Each row can carry its tint in any of these UI components.
 pub(in crate::ui::hud) fn tint_ammunition(
     feed: Res<HudFeed>,
     stock: Res<super::StockState>,
-    mut rows: Query<(&AmmunitionTint, Option<&mut SpriteText>, Option<&mut GuiImage>, Option<&mut BackgroundColor>)>,
+    mut rows: Query<(&AmmunitionTint, Has<StockBar>, Option<&mut SpriteText>, Option<&mut GuiImage>, Option<&mut BackgroundColor>)>,
+    mut captions: Query<(&ComputedNode, &ChildOf, &mut UiTransform), (With<AmmunitionTint>, With<SpriteText>)>,
+    nodes: Query<&ComputedNode>,
 ) {
-    for (&AmmunitionTint(id, slot), text, icon, bar) in &mut rows {
+    for (run, parent, mut transform) in &mut captions {
+        let Ok(area) = nodes.get(parent.parent()) else { continue };
+        let inv = run.inverse_scale_factor();
+        let fit = magazine_fit(run.size().x * inv, area.size().x * inv);
+        if *transform != fit { *transform = fit; }
+    }
+    for (&AmmunitionTint(id, slot), is_bar, text, icon, bar) in &mut rows {
         let Some([now, max]) = feed.view.ammunition.stores_for(id).map(|row| row[slot]) else { continue; };
         let fraction = now.to_f32() / max.to_f32();
         let (suffix, fallback) = if fraction <= 0.25 { ("CriticalColor", Color::srgb(1.0, 0.20, 0.15)) }
@@ -84,7 +115,9 @@ pub(in crate::ui::hud) fn tint_ammunition(
         let color = stock.layout.as_ref().and_then(|layout| layout.colour(&key)).unwrap_or(fallback);
         if let Some(mut text) = text && text.color != color { text.color = color; }
         if let Some(mut icon) = icon && icon.color != color { icon.color = color; }
-        if let Some(mut bar) = bar && bar.0 != color { bar.0 = color; }
+        // Bevy also gives labels and icons a background. Filling it with
+        // the foreground colour makes the caption disappear.
+        if is_bar && let Some(mut bar) = bar && bar.0 != color { bar.0 = color; }
     }
 }
 
@@ -1288,6 +1321,57 @@ mod tests {
         view::{PlayerView, WorldView},
     };
     use std::sync::Arc;
+
+    #[test]
+    fn translated_magazine_line_preserves_its_left_edge_and_recovers_after_shortening() {
+        let fit = magazine_fit(240., 150.);
+        assert_eq!(fit.scale, Vec2::splat(0.625));
+        assert_eq!(fit.translation, Val2::px(-45., 0.));
+        assert_eq!(magazine_fit(110., 150.), UiTransform::IDENTITY);
+        assert_eq!(magazine_fit(240., 0.), UiTransform::IDENTITY);
+        assert_eq!(magazine_fit(0., 0.), UiTransform::IDENTITY);
+    }
+
+    #[test]
+    fn ammunition_tint_changes_text_and_icons_without_filling_their_backgrounds() {
+        let mut app = App::new();
+        let mut feed = HudFeed::default();
+        let id = EntityId(1);
+        Arc::make_mut(&mut feed.view).ammunition.stores.push((id, [[Fixed::ONE; 2]; 3]));
+        app.insert_resource(feed)
+            .init_resource::<super::super::StockState>()
+            .add_systems(Update, tint_ammunition);
+        let tint = AmmunitionTint(id, 0);
+        let label = app.world_mut().spawn((
+            tint, SpriteText { text: "Reserve".into(), size: 12., color: Color::WHITE }, BackgroundColor(Color::NONE),
+        )).id();
+        let icon = app.world_mut().spawn((tint, GuiImage::new("reserve"), BackgroundColor(Color::NONE))).id();
+        let fill = app.world_mut().spawn((tint, StockBar::Ammunition(id, 0, 80.), BackgroundColor(Color::NONE))).id();
+        app.update();
+        let healthy = Color::srgb(0.25, 1.0, 0.30);
+        let world = app.world();
+        assert_eq!(world.get::<SpriteText>(label).unwrap().color, healthy);
+        assert_eq!(world.get::<GuiImage>(icon).unwrap().color, healthy);
+        assert_eq!(world.get::<BackgroundColor>(fill).unwrap().0, healthy);
+        for entity in [label, icon] {
+            assert_eq!(world.get::<BackgroundColor>(entity).unwrap().0, Color::NONE);
+        }
+    }
+
+    #[test]
+    fn magazine_labels_and_status_use_the_mounted_game_translation_first() {
+        let feed = HudFeed {
+            texts: Arc::new(sta_content::strings::StringTable::parse(
+                r#"{ "TEST_MAG", "Réserve", "GUI_SD_SPE_READY", "Prêt", "TEST_EMPTY", "" }"#,
+            )),
+            ..Default::default()
+        };
+        assert_eq!(magazine_caption(&feed, "TEST_MAG", "TEST_MAG"), "Réserve");
+        assert_eq!(magazine_caption(&feed, "GUI_SD_SPE_READY", "Ready"), "Prêt");
+        assert_eq!(magazine_caption(&feed, "TEST_EMPTY", "unused"), "");
+        assert_eq!(magazine_caption(&feed, "TEST_NOT_FOUND", "Resupply"), "Resupply");
+        assert_eq!(magazine_caption(&feed, "Reserve A", "Reserve A"), "Reserve A");
+    }
 
     #[test]
     fn the_hull_tooltip_key_names_the_hull_display_only_under_the_fleet_operations_4_hooks() {
