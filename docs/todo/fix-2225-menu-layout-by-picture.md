@@ -1,4 +1,4 @@
-# Main menu: picture layout and title follow the mod's own art (#0000, part of #2224, #2225)
+# Main menu: picture layout and title follow the mod's own art (#2238, part of #2224, #2225)
 
 ## Needs your check
 

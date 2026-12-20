@@ -1,4 +1,4 @@
-# PR #0000: Main menu: picture layout and title follow the mod's own art, not the profile
+# PR #2238: Main menu: picture layout and title follow the mod's own art, not the profile
 
 Evidence grade: read from the executable, static (the Fleet Operations 3.x, 4.0 and Roots hooks: main form resources and its create and paint handlers). Roots' column also measured on a frame earlier; the 3.x and 4.0 column not checked on a frame.
 
