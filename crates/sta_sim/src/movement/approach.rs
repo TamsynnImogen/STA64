@@ -651,7 +651,11 @@ impl Sim {
         for (id, tid) in attacks {
             // After a beneficial special the craft may close on another enemy than its order's
             // target (`Sim::beneficial_picks`).
-            let tid = self.weapons.beneficial_pick(id).flatten().unwrap_or(tid);
+            // With no target left (`None`), it closes on the ordered target's centre, with no
+            // buffer and no turn to face it.
+            let pick = self.weapons.beneficial_pick(id);
+            let centre_goal = pick == Some(None);
+            let tid = pick.flatten().unwrap_or(tid);
             if self.scripted.a1_special_detouring(id) || db.profile() == sta_content::Profile::Sta2Classic && self.wormhole_transit.in_transit(id) {
                 continue;
             }
@@ -730,7 +734,7 @@ impl Sim {
                 distance > range - Fixed::from_int(50)
             });
             let goal = if closer {
-                let off = r_t + r_own + goal_gap();
+                let off = if centre_goal { Fixed::ZERO } else { r_t + r_own + goal_gap() };
                 let (ux, uz) = if centre == Fixed::ZERO { (Fixed::ZERO, Fixed::ZERO) } else { (dx / centre, dz / centre) };
                 Some(Vec3 { x: t.pos.x + ux * off, y: t.pos.y, z: t.pos.z + uz * off })
             } else {
@@ -739,7 +743,7 @@ impl Sim {
                 // the hooks, static). The hooks also skip the turn for every craft while it is fully
                 // cloaked by the Fleet Operations cloak, whatever `turnToFire` says (hook, static).
                 let fleet_cloaked = db.profile().has_fo_hook() && self.specials.fleet_fully_cloaked(&db, u);
-                if !def.fleet_policy.hold_heading && !fleet_cloaked {
+                if !def.fleet_policy.hold_heading && !fleet_cloaked && !centre_goal {
                     plan.face = Some(t.pos);
                 }
                 None

@@ -257,14 +257,17 @@ impl Sim {
     /// Operations hooks, static). Stock Armada II lets a computer player's craft keep its
     /// ordered target whatever the flag; the hooks remove that case. For a failing craft:
     ///
-    /// - at green alert the engine's pick gives no target at all: the row says `None`, its
-    ///   regular weapons fire at nothing and it keeps closing on its ordered target;
+    /// - at green alert the engine's pick gives no target at all: the row says `None`;
     /// - it keeps its ordered target (no row) while that target is within its weapons' reach,
-    ///   seen by its owner, an enemy, not marked invalid for it and not behind a planet;
+    ///   seen by its owner, an enemy, not marked invalid for it and not behind a planet, and,
+    ///   at yellow or while the craft is cloaked, has this craft as its own current target;
     /// - otherwise the combat assessment's best-scored enemy becomes its current target: its
     ///   regular weapons fire at it (at yellow only while opportunity fire is allowed) and it
     ///   closes on it as on an attack order's target. When that enemy is the ordered target
-    ///   itself, or there is none, there is no row and it closes on its ordered target.
+    ///   itself there is no row; when there is none the row says `None`.
+    ///
+    /// A `None` row: the regular weapons fire at nothing and the craft closes on its ordered
+    /// target's centre, without the attack buffer and without turning to face it.
     ///
     /// The assessment is approximated (see the `beneficial` key note): its reach is the larger
     /// of the craft's sensor range and its weapons' reach, centre to centre in three
@@ -298,26 +301,29 @@ impl Sim {
             let Some(range) = crate::movement::approach::attack_range(db, def) else { continue };
             let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
             let side = |t: &crate::world::Entity| crate::relations::Side::of(t, self.perception.get(t.id).copied().unwrap_or(t.owner));
+            // At yellow, and at red while cloaked, the engine keeps the ordered target only while
+            // that target's own current target is this craft; STA64 reads the target's current
+            // target from its orders ([`crate::combat::weapons::Weapons::current_target`]).
+            let targeting_me_only = match self.alerts.state(id) {
+                crate::command::AlertState::Yellow => true,
+                _ => u.flags.contains(crate::view::UnitFlags::CLOAKED),
+            };
             let valid = crate::combat::weapons::in_fire_reach(db, u, o, range)
                 && seen.is_none_or(|ids| ids.binary_search(&ordered).is_ok())
                 && dip.units_enemy(crate::relations::Side::of(u, u.owner), side(o))
                 && !self.marked_for(u, o)
-                && !planets.block(u.pos, o.pos, ordered);
+                && !planets.block(u.pos, o.pos, ordered)
+                && (!targeting_me_only || self.weapons.current_target(ordered) == Some(id));
             if valid {
                 continue;
             }
             let reach = def.sensor.max(range);
-            let within = |t: &crate::world::Entity| {
-                let (dx, dy, dz) = (t.pos.x - u.pos.x, t.pos.y - u.pos.y, t.pos.z - u.pos.z);
-                dx * dx + dy * dy + dz * dz <= reach * reach
-            };
-            let candidates = self.units.iter().filter(|t| within(t)
+            let candidates = self.units.iter().filter(|t| crate::combat::weapons::within_3d(u.pos, t.pos, reach)
                 && crate::combat::targeting::candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
                 && !self.marked_for(u, t));
-            if let Some(pick) = crate::combat::targeting::best(db, u, reach, false, candidates)
-                && pick.id != ordered
-            {
-                rows.push((id, Some(pick.id)));
+            match crate::combat::targeting::best(db, u, reach, false, candidates) {
+                Some(pick) if pick.id == ordered => {}
+                pick => rows.push((id, pick.map(|p| p.id))),
             }
         }
         rows

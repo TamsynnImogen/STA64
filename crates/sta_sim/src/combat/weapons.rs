@@ -1114,6 +1114,18 @@ impl Weapons {
         self.beneficial_picks = rows;
     }
 
+    /// The current target of `id` as far as its orders say: its attack order's (or what replaces
+    /// it after a beneficial special), else its held commanded special's, else its guard
+    /// target. STA64 keeps no per-craft current target of the engine's kind; this stands in
+    /// for it where a rule asks whom a unit targets.
+    pub(crate) fn current_target(&self, id: EntityId) -> Option<EntityId> {
+        if let Some(&t) = self.attack.get(id) {
+            return self.beneficial_pick(id).unwrap_or(Some(t));
+        }
+        self.special_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.special_fire[i].1)
+            .or_else(|| self.guard_target(id))
+    }
+
     /// What takes the place of `id`'s attack order's target this tick, if anything: an enemy,
     /// or `Some(None)` for no target at all.
     pub(crate) fn beneficial_pick(&self, id: EntityId) -> Option<Option<EntityId>> {

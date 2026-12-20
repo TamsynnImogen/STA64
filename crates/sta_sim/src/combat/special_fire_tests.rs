@@ -483,3 +483,84 @@ fn an_ordered_target_in_reach_is_kept() {
         assert_eq!(sim.weapons.beneficial_pick(caster), None, "{profile:?}");
     }
 }
+
+/// An ordered target in reach gives way to the other enemy while it is behind a planet, or
+/// marked invalid for the craft's team (the engine's valid-target test).
+#[test]
+fn an_ordered_target_in_reach_behind_a_planet_or_marked_invalid_gives_way() {
+    for profile in A2 {
+        let behind_planet = |sim: &mut Sim, [_, far, _]: [EntityId; 3]| {
+            sim.units.get_mut(far).unwrap().pos = at(300, 0);
+            let db = Arc::clone(sim.content.as_ref().unwrap());
+            sim.spawn_def(db.key("fx_world").unwrap(), crate::world::NEUTRAL, at(150, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        };
+        let (fired, sim, [caster, far, bait]) = attack_after_special_with(profile, true, false, Some(-200), false, behind_planet);
+        assert!(!fired.contains(&far), "{profile:?}: planet {fired:?}");
+        assert_eq!(sim.weapons.beneficial_pick(caster), Some(Some(bait)), "{profile:?}: planet");
+        // A mark lasts one update: set it, then take the picks at once.
+        let near = |sim: &mut Sim, [_, far, _]: [EntityId; 3]| {
+            sim.units.get_mut(far).unwrap().pos = at(300, 0);
+        };
+        let (_, mut sim, [caster, far, bait]) = attack_after_special_with(profile, true, false, Some(-200), false, near);
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        assert!(!sim.beneficial_picks(&db).iter().any(|r| r.0 == caster), "{profile:?}: unmarked, kept");
+        sim.invalid_targets.mark_now(far, PlayerId(0));
+        assert!(sim.beneficial_picks(&db).contains(&(caster, Some(bait))), "{profile:?}: marked");
+    }
+}
+
+/// At yellow alert the ordered target in reach is kept only while its own current target is
+/// this craft; otherwise the other enemy takes its place.
+#[test]
+fn at_yellow_an_ordered_target_in_reach_is_kept_only_while_it_targets_the_craft() {
+    for profile in A2 {
+        let yellow_near = |sim: &mut Sim, [caster, far, _]: [EntityId; 3]| {
+            assert!(sim.edit_alert(caster, crate::command::AlertState::Yellow));
+            sim.units.get_mut(far).unwrap().pos = at(300, 0);
+        };
+        let (_, sim, [caster, _, bait]) = attack_after_special_with(profile, true, false, Some(-200), false, yellow_near);
+        assert_eq!(sim.weapons.beneficial_pick(caster), Some(Some(bait)), "{profile:?}: not targeted by it");
+        let targeted = |sim: &mut Sim, ids @ [caster, far, _]: [EntityId; 3]| {
+            yellow_near(sim, ids);
+            // An armed ordered target (the plain one has no weapon and refuses an attack order).
+            let armed = sim.content.as_ref().unwrap().key("fx_caster").unwrap();
+            sim.units.get_mut(far).unwrap().def = armed;
+            let attack = Command { player: PlayerId::SCRIPT, seq: 9, kind: CommandKind::Order(Order::Attack { units: vec![far], target: caster }) };
+            WorldSource::step(sim, &[attack]);
+            assert_eq!(sim.weapons.attack_of(far), Some(caster));
+        };
+        let (fired, sim, [caster, far, _]) = attack_after_special_with(profile, true, false, Some(-200), false, targeted);
+        assert_eq!(sim.weapons.beneficial_pick(caster), None, "{profile:?}: targeted by it");
+        assert_eq!(fired.first(), Some(&far), "{profile:?}: {fired:?}");
+    }
+}
+
+/// The assessment skips the planet test: an enemy behind a planet is still picked. Its reach is
+/// measured in three dimensions: an enemy within reach on the map plane but far above is not.
+/// At yellow with a recent hit the pick is fired at.
+#[test]
+fn the_assessment_ignores_planets_measures_in_three_dimensions_and_yellow_fires_after_a_hit() {
+    for profile in A2 {
+        let planet = |sim: &mut Sim, _: [EntityId; 3]| {
+            let db = Arc::clone(sim.content.as_ref().unwrap());
+            sim.spawn_def(db.key("fx_world").unwrap(), crate::world::NEUTRAL, at(-100, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        };
+        let (_, sim, [caster, _, bait]) = attack_after_special_with(profile, true, false, Some(-200), false, planet);
+        assert_eq!(sim.weapons.beneficial_pick(caster), Some(Some(bait)), "{profile:?}: behind a planet");
+        let high = |sim: &mut Sim, [_, _, bait]: [EntityId; 3]| {
+            sim.units.get_mut(bait).unwrap().pos.y = Fixed::from_int(5_000);
+        };
+        // With the other enemy out of reach above, the ordered target is the assessment's pick.
+        let (fired, sim, [caster, _, bait]) = attack_after_special_with(profile, true, false, Some(-200), false, high);
+        assert!(!fired.contains(&bait), "{profile:?}: {fired:?}");
+        assert_eq!(sim.weapons.beneficial_pick(caster), None, "{profile:?}: out of reach above");
+        assert!(goal_x(&sim, caster).is_some_and(|x| x > Fixed::ZERO), "{profile:?}: closes on the ordered target");
+        let hit = |sim: &mut Sim, [caster, ..]: [EntityId; 3]| {
+            assert!(sim.edit_alert(caster, crate::command::AlertState::Yellow));
+            let now = sim.tick;
+            sim.alerts.stamp(caster, now);
+        };
+        let (fired, _, [_, _, bait]) = attack_after_special_with(profile, true, false, Some(-200), false, hit);
+        assert_eq!(fired.first(), Some(&bait), "{profile:?}: yellow after a hit");
+    }
+}

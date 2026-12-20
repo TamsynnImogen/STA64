@@ -2278,6 +2278,15 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     if w.cloak_keeps_shields {
         c.flag("cloak_keeps_shields", true);
     }
+    // Only when set, so other content keeps its digest: the Armada II family's commanded-special
+    // rules read both (`multi_ship`: no stored order; `beneficial` on a special that is not a
+    // projectile: the commanded-target test and the last-special flag).
+    if w.multi_ship {
+        c.flag("multi_ship", true);
+    }
+    if db.profile().is_armada2() && w.base.special == Some(true) && w.kind != crate::WeaponKind::Projectile && w.base.beneficial == Some(true) {
+        c.flag("special_beneficial", true);
+    }
     // Only for a probe launcher, so other content keeps its digest.
     if let Some(probe) = w.probe {
         c.fixed("probe_scan", probe.scan).int("probe_life", probe.life.map_or(-1, i128::from)).flag("probe_sees_cloaked", probe.sees_cloaked)
