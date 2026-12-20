@@ -118,9 +118,12 @@ fn the_attack_order_closes_to_the_detonators_range_not_the_regular_weapons() {
     }
 }
 
+/// Without the missile controller the detonator is a commanded special: once it fires, the
+/// order follows the shot as every commanded special's does. Here (`switchToAttack` absent,
+/// an enemy target) the craft attacks again; Native keeps STA64's earlier end of the attack.
 #[test]
-fn the_detonator_fires_at_the_ordered_target_once_in_range_and_the_attack_ends() {
-    for profile in DETONATING {
+fn the_detonator_fires_at_the_ordered_target_once_in_range_and_the_attack_follows_the_shot() {
+    for profile in DETONATING.into_iter().chain([Profile::Native]) {
         let mut sim = sim(profile);
         let missile = spawn(&mut sim, "missile", 0, 0);
         let target = spawn(&mut sim, "target", 1, 2000);
@@ -131,7 +134,8 @@ fn the_detonator_fires_at_the_ordered_target_once_in_range_and_the_attack_ends()
         let fired = (0..10).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e,
             SimEvent::Fired { shooter, target: Target::Entity(t), .. } if *shooter == missile && *t == target)));
         assert!(fired, "{profile:?}");
-        assert_eq!(sim.weapons.attack_of(missile), None, "{profile:?}: the fired detonator ends the attack");
+        let kept = profile != Profile::Native;
+        assert_eq!(sim.weapons.attack_of(missile) == Some(target), kept, "{profile:?}: the attack after the shot");
     }
 }
 
@@ -166,5 +170,288 @@ fn a_detonator_craft_is_not_pushed_out_of_the_planet_it_attacks() {
         let x = |id| sim.units.get(id).unwrap().pos.x;
         assert_eq!(x(attacking) == Fixed::from_int(200), profile != Profile::Sta1Classic, "{profile:?}: the attacked planet");
         assert!(x(idle) < Fixed::from_int(-200), "{profile:?}: pushed out");
+    }
+}
+
+/// A detonator (`range`) on `missile`, whose `aiName` names the missile controller, a gun of
+/// range 100 on `armed`, which also has the controller and the detonator, and a `target`;
+/// every craft has radius 20 and the missile a combat speed below its impulse speed.
+fn missile_sim(profile: Profile, effect: A2Effect, range: i32) -> Sim {
+    let mut det = WeaponDef::new("det", "det", WeaponKind::Beam);
+    det.base.special = Some(true);
+    det.range = Fixed::from_int(range);
+    det.a2_special = Some(A2SpecialDef {
+        effect, target: A2Target::Entity, duration: 50, flight: 100, max_targets: 1, hit_condition: 0, projectile: false,
+    });
+    let mut gun = WeaponDef::new("gun", "gun", WeaponKind::Beam);
+    gun.range = Fixed::from_int(100);
+    gun.damage = Fixed::ONE;
+    let controlled = |name: &str, mounts: &[&str]| {
+        let mut u = ship(name, mounts, Some("det"));
+        u.stats.missile_controller = true;
+        u.radius = Fixed::from_int(20);
+        u.movement.combat_speed = Fixed::from_int(30);
+        u
+    };
+    let mut target = ship("target", &[], None);
+    target.radius = Fixed::from_int(20);
+    let mut world = UnitDef::new("world", "planet");
+    world.radius = Fixed::from_int(400);
+    world.hull = Fixed::from_int(500);
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(controlled("missile", &["det"])).unit(controlled("armed", &["gun", "det"])).unit(target).unit(world)
+        .weapon(det).weapon(gun).build().unwrap();
+    let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+    Sim::from_setup(&GameSetup {
+        seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+        players: vec![seat(0), seat(1)],
+    })
+}
+
+fn fired_at(events: &[SimEvent], shooter: EntityId, target: EntityId) -> bool {
+    events.iter().any(|e| matches!(e, SimEvent::Fired { shooter: s, target: Target::Entity(t), .. } if *s == shooter && *t == target))
+}
+
+fn place(sim: &mut Sim, id: EntityId, x: i32, y: i32) {
+    let u = sim.units.get_mut(id).unwrap();
+    u.pos = Vec3 { x: Fixed::from_int(x), y: Fixed::from_int(y), z: Fixed::ZERO };
+}
+
+/// The missile controller fires once the gap between the bounding spheres, in 3D, is below the
+/// weapon's range (read from the executables, static): a gap of 5 fires a range-10 detonator,
+/// the same gap on the map plane with a height difference does not.
+#[test]
+fn the_missile_controller_fires_when_the_sphere_gap_in_3d_is_below_the_range() {
+    for profile in DETONATING {
+        for (height, fires) in [(0, true), (60, false)] {
+            let mut sim = missile_sim(profile, A2Effect::SensorJammer, 10);
+            let missile = spawn(&mut sim, "missile", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 2000);
+            sim.weapons.set_attack(missile, target);
+            place(&mut sim, target, 45, height);
+            let db = sim.content.clone().unwrap();
+            sim.events.clear();
+            sim.step_missile_detonators(&db);
+            assert_eq!(fired_at(&sim.events, missile, target), fires, "{profile:?} height {height}");
+            assert_eq!(sim.weapons.attack_of(missile), Some(target), "{profile:?}: the order stays after the shot");
+        }
+    }
+}
+
+/// The missile controller flies at the target's centre, so a detonator shorter than the
+/// attack approach's stand-off still fires; the order stays after the shot. Without the
+/// controller (Native reads none) STA64's approach parks it outside.
+#[test]
+fn the_missile_controller_rams_its_target_and_keeps_the_order() {
+    for profile in DETONATING {
+        let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+        let missile = spawn(&mut sim, "missile", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 600);
+        sim.step(&[attack(missile, target)]);
+        let fired = (0..1200).any(|_| fired_at(&sim.step(&[]).events, missile, target));
+        assert!(fired, "{profile:?}");
+        assert_eq!(sim.weapons.attack_of(missile), Some(target), "{profile:?}");
+    }
+}
+
+/// Inside a gap of 100 the missile controller steers at the target's centre at impulse speed,
+/// with no combat-speed cap; with its weapons system off it gets no steering. Farther off it
+/// moves to the centre (read from the executables, static).
+#[test]
+fn the_missile_controller_rams_at_impulse_close_in_and_coasts_with_weapons_off() {
+    for profile in DETONATING {
+        let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+        let missile = spawn(&mut sim, "missile", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 2000);
+        sim.weapons.set_attack(missile, target);
+        let plan = |sim: &mut Sim| sim.steer_attackers(&sim.gravity_wells(), &[]).into_iter().find(|p| p.0 == missile).map(|p| p.1);
+        let goal = |sim: &Sim| sim.unit(missile).unwrap().target;
+        let centre = Some(sim.unit(target).unwrap().pos);
+        assert!(plan(&mut sim).is_some_and(|p| p.cap.is_none()), "{profile:?}: far");
+        assert_eq!(goal(&sim), centre, "{profile:?}: far, at the centre");
+        place(&mut sim, target, 120, 0);
+        let centre = Some(sim.unit(target).unwrap().pos);
+        assert_eq!(plan(&mut sim), Some(crate::kinematics::Plan::default()), "{profile:?}: close in, no cap");
+        assert_eq!(goal(&sim), centre, "{profile:?}: close in");
+        sim.units.get_mut(missile).unwrap().flags = sim.unit(missile).unwrap().flags | crate::view::UnitFlags::WEAPONS_OFF;
+        assert_eq!(plan(&mut sim), Some(crate::kinematics::Plan::default()), "{profile:?}: weapons off");
+        assert_eq!(goal(&sim), None, "{profile:?}: weapons off, no steering");
+    }
+}
+
+/// A planet farther than a gap of 1000 is approached beside it, its own radius plus one and a
+/// half planet radii from the centre on the craft's side, with a warp request; nearer, at its
+/// centre (read from the executables, static).
+#[test]
+fn the_missile_controller_aims_beside_a_far_planet_and_at_a_near_one() {
+    for profile in DETONATING {
+        let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+        let missile = spawn(&mut sim, "missile", 0, 0);
+        let planet = spawn(&mut sim, "world", 1, 3000);
+        let db = sim.content.clone().unwrap();
+        let (u, t) = (sim.unit(missile).unwrap().clone(), sim.unit(planet).unwrap().clone());
+        let beside = Vec3 { x: Fixed::from_int(3000 - 20 - 600), ..Vec3::ZERO };
+        assert_eq!(super::missile_course(&db, &u, &t, false), super::MissileCourse::Move { goal: beside, warp: true }, "{profile:?}");
+        place(&mut sim, planet, 1300, 0);
+        let t = sim.unit(planet).unwrap().clone();
+        assert_eq!(super::missile_course(&db, &u, &t, false), super::MissileCourse::Move { goal: t.pos, warp: false }, "{profile:?}");
+    }
+}
+
+/// The missile controller's order ends when the target dies, and under a cease-fire.
+#[test]
+fn the_missile_controllers_order_ends_with_its_target_or_a_cease_fire() {
+    for profile in DETONATING {
+        for cease_fire in [false, true] {
+            let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+            let missile = spawn(&mut sim, "missile", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 2000);
+            sim.weapons.set_attack(missile, target);
+            if cease_fire {
+                sim.fleet_ops4.rules.cease_fire_until = sim.clock + 100;
+            } else {
+                sim.units.get_mut(target).unwrap().flags = sim.unit(target).unwrap().flags | crate::view::UnitFlags::DYING;
+            }
+            let db = sim.content.clone().unwrap();
+            sim.step_missile_detonators(&db);
+            assert_eq!(sim.weapons.attack_of(missile), None, "{profile:?} cease-fire {cease_fire}");
+        }
+    }
+}
+
+/// The missile controller keeps flying at a target its team does not see; a craft without it
+/// flies to where it last steered.
+#[test]
+fn the_missile_controller_homes_on_a_target_out_of_sight() {
+    for profile in DETONATING {
+        let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+        let missile = spawn(&mut sim, "missile", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 2000);
+        sim.weapons.set_attack(missile, target);
+        place(&mut sim, target, 9000, 0);
+        // Where it was last steered: a craft that does not see its target keeps flying there.
+        sim.units.get_mut(missile).unwrap().target = Some(Vec3 { x: Fixed::from_int(-100), ..Vec3::ZERO });
+        sim.steer_attackers(&sim.gravity_wells(), &[]);
+        assert_eq!(sim.unit(missile).unwrap().target, Some(sim.unit(target).unwrap().pos), "{profile:?}");
+    }
+}
+
+/// The missile controller's ram fires no regular weapon: an armed craft with it is held.
+#[test]
+fn the_missile_controller_holds_regular_fire_during_its_attack() {
+    for profile in DETONATING {
+        let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+        let armed = spawn(&mut sim, "armed", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 50);
+        sim.weapons.set_attack(armed, target);
+        let db = sim.content.clone().unwrap();
+        assert_eq!(sim.missile_controller_fire(&db).0, vec![armed], "{profile:?}");
+    }
+    let mut sim = missile_sim(Profile::Native, A2Effect::SensorJammer, 1);
+    let armed = spawn(&mut sim, "armed", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    sim.weapons.set_attack(armed, target);
+    let db = sim.content.clone().unwrap();
+    assert!(sim.missile_controller_fire(&db).0.is_empty(), "Native has no missile controller");
+}
+
+/// Without the missile controller, the commanded special-weapon task closes on a craft
+/// target's centre in the Armada II family; Native keeps the stand-off point.
+#[test]
+fn the_commanded_detonator_closes_on_the_targets_centre() {
+    for profile in DETONATING.into_iter().chain([Profile::Native]) {
+        let mut sim = sim(profile);
+        let missile = spawn(&mut sim, "missile", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 2000);
+        sim.weapons.set_attack(missile, target);
+        sim.steer_attackers(&sim.gravity_wells(), &[]);
+        let at_centre = sim.unit(missile).unwrap().target == Some(sim.unit(target).unwrap().pos);
+        assert_eq!(at_centre, profile != Profile::Native, "{profile:?}");
+    }
+}
+
+/// The Roots shape: a missile-controller craft whose detonator launches a black hole rams its
+/// target, fires, and is gone with the black hole's first frame.
+#[test]
+fn a_black_hole_detonator_rams_fires_and_takes_its_caster() {
+    use sta_content::stock_special::{ModelScale, StockSpecial};
+    let model = ModelScale { initial: Fixed::ONE, max: Fixed::from_int(2), visual: Fixed::ONE };
+    let hole = StockSpecial::Singularity { radius: Fixed::from_int(50), start: Fixed::from_int(10), growth: 30, shrink: 30, centred: true, model };
+    for profile in DETONATING {
+        let mut sim = missile_sim(profile, A2Effect::Stock(hole), 1);
+        let missile = spawn(&mut sim, "missile", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 600);
+        sim.step(&[attack(missile, target)]);
+        let fired = (0..1200).any(|_| fired_at(&sim.step(&[]).events, missile, target));
+        assert!(fired, "{profile:?}");
+        sim.step(&[]);
+        assert!(sim.unit(missile).is_none(), "{profile:?}: the caster is gone");
+    }
+}
+
+/// A regular weapon `gun` (range 100) as the detonator of `rammer` (with the missile
+/// controller when `controller`), which also carries a regular `spare`; `gun`'s
+/// `switchToAttack` and `needTarget` as given.
+fn regular_sim(profile: Profile, controller: bool, switch_to_attack: Option<bool>, need_target: Option<bool>) -> Sim {
+    let mut gun = WeaponDef::new("gun", "gun", WeaponKind::Beam);
+    gun.range = Fixed::from_int(100);
+    gun.damage = Fixed::ONE;
+    gun.base.switch_to_attack = switch_to_attack;
+    gun.base.need_target = need_target;
+    let mut spare = WeaponDef::new("spare", "spare", WeaponKind::Beam);
+    spare.range = Fixed::from_int(100);
+    spare.damage = Fixed::ONE;
+    let mut rammer = ship("rammer", &["gun", "spare"], Some("gun"));
+    rammer.stats.missile_controller = controller;
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(rammer).unit(ship("target", &[], None)).weapon(gun).weapon(spare).build().unwrap();
+    let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+    Sim::from_setup(&GameSetup {
+        seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+        players: vec![seat(0), seat(1)],
+    })
+}
+
+/// A missile controller whose detonator is a regular weapon fires that weapon alone during its
+/// attack; without the controller both regular weapons fire.
+#[test]
+fn a_missile_controller_fires_only_its_regular_detonator() {
+    for profile in DETONATING {
+        for controller in [true, false] {
+            let mut sim = regular_sim(profile, controller, None, None);
+            let rammer = spawn(&mut sim, "rammer", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 50);
+            sim.step(&[attack(rammer, target)]);
+            let db = sim.content.clone().unwrap();
+            let (gun, spare) = (db.key("gun").unwrap(), db.key("spare").unwrap());
+            let mut fired = Vec::new();
+            for _ in 0..60 {
+                for e in sim.step(&[]).events {
+                    if let SimEvent::Fired { shooter, weapon, .. } = e && shooter == rammer {
+                        fired.push(weapon);
+                    }
+                }
+            }
+            assert!(fired.contains(&gun), "{profile:?} {controller}");
+            assert_eq!(fired.contains(&spare), !controller, "{profile:?} {controller}: the other weapon");
+        }
+    }
+}
+
+/// Without the missile controller a regular detonator's shot is followed as a commanded
+/// special's: with `switchToAttack` off and `needTarget` on the craft stops; with the keys
+/// absent the attack stands. Native keeps attacking.
+#[test]
+fn a_regular_detonators_shot_is_followed_as_a_commanded_specials() {
+    for profile in DETONATING.into_iter().chain([Profile::Native]) {
+        for (switch, need, stops) in [(None, None, false), (Some(false), Some(true), profile != Profile::Native), (Some(false), None, false)] {
+            let mut sim = regular_sim(profile, false, switch, need);
+            let rammer = spawn(&mut sim, "rammer", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 50);
+            sim.step(&[attack(rammer, target)]);
+            let fired = (0..60).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == rammer)));
+            assert!(fired, "{profile:?}");
+            assert_eq!(sim.weapons.attack_of(rammer).is_none(), stops, "{profile:?} {switch:?} {need:?}");
+        }
     }
 }

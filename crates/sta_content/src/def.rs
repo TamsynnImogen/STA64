@@ -1202,6 +1202,10 @@ pub struct UnitStatsDef {
     pub self_destruct: Option<String>,
     /// `missileDetonator` (Armada II): an ODF name, lower case.
     pub missile_detonator: Option<String>,
+    /// `aiName` names the engine's missile controller, written exactly (the engine's lookup is
+    /// case sensitive): an attack order then runs that controller's ram at the
+    /// `missileDetonator` weapon's target (read by `sta_sim::orders::missile_detonator`).
+    pub missile_controller: bool,
     /// `defaultGreenAlert`.
     pub default_green_alert: Option<bool>,
     /// `alwaysUseSpecialWeapons`.

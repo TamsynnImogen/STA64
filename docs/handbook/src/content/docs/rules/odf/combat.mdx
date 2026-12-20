@@ -29,6 +29,7 @@ sources:
   - crates/sta_sim/src/movement/approach.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/orders/missile_detonator.rs
+  - crates/sta_content/src/stock_special.rs
   - crates/sta_sim/src/avoid.rs
   - crates/sta64/src/render/turrets.rs
   - crates/sta64/src/render/fx/stock_shots.rs
@@ -248,14 +249,37 @@ color = 1.0 0.6 0.2
 
 ## A ship that attacks with one weapon
 
-`missileDetonator` names one of the craft's own weapons. An attack order on a
-unit then uses that weapon: the craft closes to its range and fires it, and
-the attack cursor is offered on enemies even when the craft has no regular
-weapon. Once the weapon has fired, the attack order ends. While that weapon is
-aimed at a planet, the craft is not pushed back out of that planet when it
-overlaps it, so it can fly into the planet it attacks; every other solid and
-other ships still push it. Armada II and every Fleet Operations build read the
-key; Armada I has no such key and ignores it.
+`missileDetonator` names one of the craft's own weapons, special or regular. An
+attack order on a unit then uses that weapon, and the attack cursor is offered
+on enemies even when the craft has no regular weapon. Armada II and every Fleet
+Operations build read the key, all by the same rule; Armada I has no such key
+and ignores it.
+
+What the craft does next depends on the behaviour controller its `aiName`
+attaches:
+
+- **The engine's missile controller** (the name written exactly as the engine
+  spells it): the craft rams. It flies at the target's centre and, once close,
+  steers straight at it at full impulse speed (not capped to combat speed),
+  as long as its weapons system is on. A planet far off is approached beside it,
+  with a warp request. The weapon fires whenever the gap between the two
+  bounding spheres, measured in 3D, is below the weapon's range, and the order
+  stays after the shot. The order ends when the target is destroyed or dying,
+  or under a cease-fire. The ram ignores what the team can see, the alert
+  level and attack patterns, and fires no other weapon.
+- **Any other controller**: the craft runs the ordinary special-weapon order.
+  It closes to the weapon's range, at the target's centre (a planet: at its
+  edge), fires, and then follows `switchToAttack` and `needTarget` as after any
+  special: with `switchToAttack` on and an enemy target it keeps attacking and
+  fires again when the weapon is ready.
+
+A cannon whose ordnance is a black hole creator opens the black hole as a
+toggle launcher does, and the black hole explodes the ship that cast it on its
+first frame: a one-shot ram.
+
+While the weapon is aimed at a planet, the craft is not pushed back out of
+that planet when it overlaps it, so it can fly into the planet it attacks;
+every other solid and other ships still push it.
 
 ```ini title="rammer.odf"
 weapon1 = "rammerCharge"

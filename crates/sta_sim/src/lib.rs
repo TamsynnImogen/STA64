@@ -1046,6 +1046,11 @@ impl Sim {
             self.step_automatic_specials(&db, &hidden, &nebula_holds.held);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
             held.extend(self.scripted.holding_fire());
+            // The missile controller's ram fires no regular weapon but a regular detonator
+            // (`orders::missile_detonator`).
+            let (missiles, sole) = self.missile_controller_fire(&db);
+            held.extend(missiles);
+            self.weapons.fire_only(sole);
             self.weapons.set_attack_points(self.scripted.attack_points());
             held.extend(self.beam_colony_orders(&db));
             if self.stock_a2_wormholes() {
@@ -1073,6 +1078,7 @@ impl Sim {
             self.reflect_special_hits(&db, from, &mut impact_rules);
             self.record_engagement(from);
             self.record_enemy_hits(from);
+            self.follow_regular_detonator_shots(&db, from);
             self.finish_invalid_marks(&db, from);
             // An attack whose target is gone leaves no course behind (SIM-36).
             for id in self.weapons.take_ended() {
