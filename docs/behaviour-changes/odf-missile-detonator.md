@@ -1,4 +1,4 @@
-# PR #NNNN: ODF: missile detonator craft per game
+# PR #2310: ODF: missile detonator craft per game
 
 Evidence grade for every row: read from the executables and hooks, static.
 

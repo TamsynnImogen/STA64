@@ -1,4 +1,4 @@
-# ODF: missile detonator craft per game (#NNNN)
+# ODF: missile detonator craft per game (#2310)
 
 ## Needs your check
 
