@@ -5,7 +5,8 @@
 //!
 //! - **Mission order:** `mshell.set`, one `.bzn` per line, `//` comments. On
 //!   the Armada II shell (stock, Roots and its mods) a `-` line closes a
-//!   campaign group; Armada I pads its groups with `none` lines. Read from data.
+//!   campaign group; Armada I pads its groups with `none` lines. An authoritative
+//!   Armada II selector containing only custom slots supplies its own order.
 //! - **Names, titles, locked text:** `label.map`: `single_player` keys
 //!   `tutorials`, `federation_campaign`, `klingon_campaign`, `borg_campaign`
 //!   (Armada I: `race_names`), `mission_select` keyed by `.bzn`, and the
@@ -303,16 +304,19 @@ impl CampaignBook {
     pub fn load(src: &dyn CampaignSource, layout: ShellLayout) -> CampaignBook {
         let labels = src.labels();
         let mut warnings = Vec::new();
-        let groups = match src.read("mshell.set") {
-            Some(b) => {
-                let (groups, warn) = parse_mshell(&sta_content::strings::decode_text(&b), layout);
-                warnings.extend(warn);
-                groups
-            }
-            None => {
-                warnings.push("no mshell.set: no campaigns".to_owned());
-                Vec::new()
-            }
+        let selector = match layout {
+            ShellLayout::Armada1 => None,
+            ShellLayout::Armada2 => selector::read(src),
+        };
+        let groups = if selector.as_ref().is_some_and(selector::Catalogue::independent) {
+            Vec::new()
+        } else if let Some(bytes) = src.read("mshell.set") {
+            let (groups, warn) = parse_mshell(&sta_content::strings::decode_text(&bytes), layout);
+            warnings.extend(warn);
+            groups
+        } else {
+            warnings.push("no mshell.set: no campaigns".to_owned());
+            Vec::new()
         };
         let slots = layout.slots();
         if groups.iter().skip(slots.len()).any(|g| !g.is_empty()) {
@@ -337,8 +341,8 @@ impl CampaignBook {
                 locked_text: slot.requires.and_then(|(_, l)| l).and_then(label),
             })
             .collect();
-        if layout == ShellLayout::Armada2 {
-            selector::apply(src, &labels, &mut campaigns, &mut warnings);
+        if let Some(catalogue) = selector {
+            selector::apply(catalogue, src, &labels, &mut campaigns, &mut warnings);
         }
         let give_all_missions = src
             .cfg_value("ART_CFG.h", "GIVE_ALL_MISSIONS")

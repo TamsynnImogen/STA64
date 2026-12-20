@@ -54,9 +54,22 @@ fn briefing(m: &mut CampaignMission, meta: &Metadata, section: &str) {
     }
 }
 
-pub(super) fn apply(
-    src: &dyn CampaignSource, labels: &LabelMap, campaigns: &mut Vec<Campaign>, warnings: &mut Vec<String>,
-) {
+/// Merge the selector layers and validate indices once, before reading any maps.
+pub(super) struct Catalogue {
+    meta: Metadata,
+    configured: BTreeMap<usize, BTreeSet<usize>>,
+    replace: bool,
+}
+
+impl Catalogue {
+    /// A replacement tree outside the stock slots cannot inherit any stock
+    /// filenames. Mixed trees may still use metadata-only overrides.
+    pub(super) fn independent(&self) -> bool {
+        self.replace && self.configured.keys().all(|slot| *slot >= A2_SLOTS.len())
+    }
+}
+
+pub(super) fn read(src: &dyn CampaignSource) -> Option<Catalogue> {
     let meta = Metadata::read(src);
     let mut configured: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for section in meta.0.keys() {
@@ -71,8 +84,16 @@ pub(super) fn apply(
             configured.entry(slot).or_default();
         }
     }
-    if configured.is_empty() { return; }
+    // An empty INI catalogue falls back to the native shell.
+    if configured.is_empty() { return None; }
     let replace = meta.value("selector", "catalogmode").is_some_and(|s| s.eq_ignore_ascii_case("ini"));
+    Some(Catalogue { meta, configured, replace })
+}
+
+pub(super) fn apply(
+    catalogue: Catalogue, src: &dyn CampaignSource, labels: &LabelMap, campaigns: &mut Vec<Campaign>, warnings: &mut Vec<String>,
+) {
+    let Catalogue { meta, configured, replace } = catalogue;
     if replace { campaigns.retain(|c| configured.contains_key(&c.slot)); }
     for (slot, rows) in configured {
         let key = format!("campaign{slot}");

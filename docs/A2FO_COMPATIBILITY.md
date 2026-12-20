@@ -203,7 +203,7 @@ activation assumptions. They do not change the historical baseline counts.
 | A2FODirectionalShields | Match the authored capacities after map load, spawn, production and restore. Damage only the facing exposed to the attacker | #2281, PR #2307 |
 | A2FOEnergySystems | Compare single and mixed stores, inherited debit, reload and replenishment | #2280, PR #2301 |
 | A2FOFireArcs | Check volumes, target acquisition, rejection and previews at either side of an arc boundary | #1778 |
-| A2FOMissionSelector | Use the mod's map and text overrides. Retain script readiness checks and progression | #2296, PR #2308 |
+| A2FOMissionSelector | Use map and text overrides. Load custom-only INI trees independently of mshell.set (guide pp. 592–593). Verify artwork, locks and launch separately | #2296, PR #2308 |
 | A2FOSwarmSystem | Check ambient traffic and hardpoint visits on a moving host. It must never create gameplay entities | #2290 |
 
 Use the same map, faction and opening orders on the reference engine. Record

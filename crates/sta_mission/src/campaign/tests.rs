@@ -633,3 +633,47 @@ file=extra.bzn
     assert_eq!(book.blocked().len(), 2);
     assert_eq!(CampaignProgress::restore_for(&book, &p.save()).unwrap(), p);
 }
+
+#[test]
+fn custom_book_runs_without_reading_the_native_table() {
+    struct Standalone(Arc<MemSource>);
+    impl CampaignSource for Standalone {
+        fn read(&self, path: &str) -> Option<Vec<u8>> {
+            assert_ne!(path, "mshell.set", "a replacement book must be independent");
+            self.0.read(path)
+        }
+    }
+    let src = Arc::new(MemSource::new()
+        .with("mission_selector.ini", include_str!("../../../../tools/testbed/fixtures/campaigns/STA64Testbed_Campaigns/mission_selector.ini"))
+        .with("bzn/tb_combat.bzn", "synthetic")
+        .with("bzn/tb_fleet.bzn", "synthetic")
+        .with("missions/tb_combat.lua", WIN_SOON)
+        .with("missions/tb_fleet.lua", LOSE_SOON)
+        .with("objectives/SynF1_Objectives.txt", OBJECTIVES));
+    let book = CampaignBook::load(&Standalone(src.clone()), ShellLayout::Armada2);
+    assert!(book.warnings.is_empty());
+    assert_eq!(book.campaigns.len(), 1);
+    let c = book.campaign("campaign127").unwrap();
+    assert_eq!(c.missions.len(), 2);
+    assert_eq!(c.missions[0].bzn, "tb_combat.bzn");
+    let host = FakeHost(src);
+    let mut r = CampaignRunner::new(book);
+    let active = r.start(&host, "campaign127", 0, 7).unwrap();
+    let outcome = active.run(10 * TICK_HZ_U64).unwrap();
+    assert!(outcome.won);
+    r.finish(outcome).unwrap();
+    assert!(matches!(r.start(&host, "campaign127", 1, 7), Err(StartError::Locked { .. })));
+    assert_eq!(CampaignProgress::restore_for(&r.book, &r.progress.save()).unwrap(), r.progress);
+}
+
+#[test]
+fn empty_replacement_keeps_the_native_book_and_native_rows_can_inherit_maps() {
+    let native = CampaignBook::load(&source(), ShellLayout::Armada2);
+    let mode = "[selector]\ncatalogMode=ini\n";
+    let empty = source().with("mission_selector.ini", mode);
+    assert_eq!(CampaignBook::load(&empty, ShellLayout::Armada2), native);
+    let subset = source().with("mission_selector.ini", format!("{mode}[campaign1.mission1]\ntitle=Second\n"));
+    let book = CampaignBook::load(&subset, ShellLayout::Armada2);
+    assert_eq!(book.campaigns.len(), 1);
+    assert_eq!(book.campaigns[0].missions[0].bzn, "syn_fed02.bzn");
+}
