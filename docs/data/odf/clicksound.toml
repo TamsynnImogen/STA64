@@ -7,6 +7,6 @@ purpose = "Sound file the in-game buttons play when pressed, for players of this
 
 [support]
 status = "yes"
-note = "Race ODF. At match start the local player's race (the mission's race in a mission) sets the press sound of every standard in-game button. Absent: the race's name as written plus a fixed click suffix. A file the mount lacks is logged once and replaced by the engine's own button sound, then by silence. The config header's button sample is not used for these buttons. The front-end menus do not read it. Armada I has no such key. Executable (static); the Fleet Operations hooks and Roots leave the read and the call unchanged."
+note = "Race ODF. At match start the local player's race (the mission's race in a mission) sets the press sound of every standard in-game button. Absent: the race's name as written plus a fixed click suffix. A file the mount lacks is logged once and replaced by the engine's own button sound, then by silence. The original cuts the name to a fixed length and finds the file only by the name as written; STA64 finds a sound by its stem with any extension. The config header's button sample is not used for these buttons. The front-end menus do not read it. Armada I has no such key. Executable (static); the Fleet Operations hooks and Roots leave the read and the call unchanged."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
