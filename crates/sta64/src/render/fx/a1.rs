@@ -98,9 +98,7 @@ pub fn stock_model(weapon: &sta_content::WeaponDef, kind: A1SpecialKind) -> Opti
     if !matches!(kind, A1SpecialKind::Mines | A1SpecialKind::ShieldDisruptor | A1SpecialKind::Stasis) {
         return None;
     }
-    let name = weapon.look.geometry.as_deref()?.trim().to_ascii_lowercase();
-    let stem = name.strip_suffix(".sod").unwrap_or(&name).to_owned();
-    (!stem.is_empty()).then_some(stem)
+    super::stock_shots::model_stem(weapon.look.geometry.as_deref())
 }
 
 /// The uniform scale of a stasis field's model: its `Radius` over the model's database radius.

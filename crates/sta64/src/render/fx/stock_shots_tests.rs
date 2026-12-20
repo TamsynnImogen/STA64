@@ -2353,3 +2353,34 @@ fn a_fired_hook_torpedo_carries_its_model_along_its_flight() {
         }
     }
 }
+
+/// #2214: a hook torpedo whose ordnance leaves `Radius` out takes the engine's ordnance default for its sprite; one
+/// of no size shows nothing. Before: it fell back to the bolt.
+#[test]
+fn a_hook_torpedo_sprite_without_radius_takes_the_engine_default() {
+    let t = table();
+    for profile in HOOK_PROFILES {
+        let mut d = uni_torpedo("w", None, Some("torpspr"));
+        d.look.radius = None;
+        let spec = stock_spec_in(RenderProfile::Stock, profile, &d, &t).expect("a sprite shot");
+        assert_eq!((spec.path, spec.radius), (ShotPath::Sprite, UNI_TORPEDO_DEFAULT_RADIUS), "{profile:?}");
+        d.look.radius = Some(0.0);
+        let spec = stock_spec_in(RenderProfile::Stock, profile, &d, &t).expect("a shot that draws nothing");
+        assert_eq!((spec.path, spec.model), (ShotPath::Model, None), "{profile:?}");
+    }
+}
+
+/// Leaving the match drops every stock shot and its model: none outlives its match into the next one.
+#[test]
+fn leaving_the_match_drops_the_shots_and_their_models() {
+    let setup = Setup { db: uni_db(sta_content::Profile::Fo4), events: vec![(4, "w_uni", 0, 2)], ..Setup::new(ShotCfg::default()) };
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    let models = |app: &mut App| app.world_mut().query_filtered::<Entity, With<super::super::a1::OrdnanceModel>>().iter(app.world()).count();
+    for _ in 0..8 {
+        app.update();
+    }
+    assert!(models(&mut app) > 0, "the torpedo is in flight");
+    app.world_mut().run_schedule(OnExit(crate::app::AppState::InGame));
+    assert_eq!(models(&mut app), 0);
+    assert!(shots(&mut app).is_empty());
+}

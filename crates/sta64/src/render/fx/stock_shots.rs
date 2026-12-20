@@ -162,8 +162,8 @@ pub struct ShotSpec {
     pub life: f32,
     /// `travelTimeFraction` (beams).
     pub travel: f32,
-    /// The model a [`ShotPath::Model`] shot is drawn as: its `shotGeometry` (file stem, lower case). `None`: the shot
-    /// draws nothing.
+    /// The model a [`ShotPath::Model`] shot is drawn as: its `shotGeometry` (file stem, lower case), its front (SOD +z,
+    /// render -z) along the flight. `None`: the shot draws nothing (its light still shines).
     pub model: Option<String>,
 }
 
@@ -216,12 +216,17 @@ pub fn stock_spec_in(look: RenderProfile, profile: sta_content::Profile, def: &W
 /// the hooks, static). It is built on the engine's guided missile.
 pub const UNI_TORPEDO_CLASS: &str = "unitorpedo";
 
+/// The hooks' torpedo's `Radius` when its ordnance leaves the key out: the engine's ordnance class default, which the
+/// hooks' class keeps (read from the executable and the hooks, static).
+pub const UNI_TORPEDO_DEFAULT_RADIUS: f32 = 0.05;
+
 /// How the Fleet Operations hooks draw their torpedo class ([`UNI_TORPEDO_CLASS`]), or `None` for any other class or
 /// a game without the hooks (read from the hooks, static, the same code in FO 3.x, FO 4 and Roots):
 ///
 /// - its `Sprite` names an entry of the sprite table: that sprite, a screen-aligned square of half size `Radius`,
-///   always white (the hooks set white; `shotColor` is not read). STA64 needs the sprite additive and a `Radius`
-///   above 0, as for the other sprite shots, else the shot keeps today's drawing;
+///   always white (the hooks set white; `shotColor` is not read); without `Radius` the engine's default
+///   ([`UNI_TORPEDO_DEFAULT_RADIUS`]). STA64 needs the sprite additive, as for the other sprite shots, else the shot
+///   keeps today's drawing;
 /// - else (no `Sprite`, or one the table lacks): its `shotGeometry` model at the shot, the model's own size, facing
 ///   its flight, the model's sprite and emitter nodes with it;
 /// - neither: nothing (the engine draws an instance without a model; INTERIM for a model the files lack, which the
@@ -235,11 +240,11 @@ pub fn hook_spec(profile: sta_content::Profile, def: &WeaponDef, table: &SpriteT
     Some(match sprite {
         Some(name) => {
             let blend = table.sprite(name).map(|s| spr_anim::sprite_blend(&s.material));
-            match (blend, look.radius.filter(|r| *r > 0.0)) {
-                (Some(SpriteBlend::Add), Some(radius)) => {
-                    Ok(ShotSpec { path: ShotPath::Sprite, sprite: name.to_owned(), radius, length: 0.0, life: 0.0, travel: 0.0, model: None })
-                }
-                (Some(SpriteBlend::Add), None) => Err("no Radius key"),
+            let radius = look.radius.unwrap_or(UNI_TORPEDO_DEFAULT_RADIUS);
+            match blend {
+                // A square of no size shows nothing.
+                Some(SpriteBlend::Add) if radius <= 0.0 => Ok(ShotSpec { path: ShotPath::Model, sprite: String::new(), radius: 0.0, length: 0.0, life: 0.0, travel: 0.0, model: None }),
+                Some(SpriteBlend::Add) => Ok(ShotSpec { path: ShotPath::Sprite, sprite: name.to_owned(), radius, length: 0.0, life: 0.0, travel: 0.0, model: None }),
                 _ => Err("its sprite is not additive"),
             }
         }
@@ -1343,7 +1348,17 @@ pub(super) fn pose_models(mut q: Query<(&StockShot, &mut Transform, &mut Visibil
     }
 }
 
-/// The rotation that turns a model's +z along `dir` (render space), else `last`.
+/// The entities [`clear`] drops: shots and flares.
+type OfTheMatch = Or<(With<StockShot>, With<Flare>)>;
+
+/// Leaving the match drops every shot (its model with it) and flare: none of them outlives its match.
+fn clear(mut cmds: Commands, q: Query<Entity, OfTheMatch>) {
+    for e in &q {
+        cmds.entity(e).try_despawn();
+    }
+}
+
+/// The rotation that turns a model's front (SOD +z, render -z) along `dir` (render space), else `last`.
 pub fn model_facing(dir: Vec3, last: Quat) -> Quat {
     super::a1::facing(Vec3::ZERO, dir, last)
 }
@@ -1684,6 +1699,7 @@ impl Plugin for StockShotsPlugin {
         app.init_resource::<crate::render::stock::nebula_light::PointLights>();
         app.add_systems(Update, collect_lights.after(update_shots).in_set(GameSet::Interpolate));
         app.add_systems(Update, pose_models.after(update_shots).in_set(GameSet::Interpolate));
+        app.add_systems(OnExit(crate::app::AppState::InGame), clear);
         app.add_systems(
             Update,
             draw_shots

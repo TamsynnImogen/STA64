@@ -333,7 +333,9 @@ not tint it). Otherwise it is its `shotGeometry` model at the model's own size,
 its front along its flight, with the model's sprite and emitter nodes (glows,
 flares, trails). So give a torpedo its own model and leave out `Sprite` (or name
 one the table lacks) to have it drawn as that model. With neither a usable
-sprite nor a model the torpedo is not drawn at all. Its model takes no team
+sprite nor a model the torpedo is not drawn at all, but its `lightColor` light
+still shines, as in the original. Without `Radius` the sprite takes the engine's
+small default size. Its model takes no team
 colour. The engine's own torpedo classes (`photontorpedo` and the others) draw
 their sprite and never their `shotGeometry`, in every game. The Remaster look
 keeps drawing these torpedoes as bolts.
