@@ -132,7 +132,7 @@ fn button_specials(db: &ContentDb, def: &sta_content::UnitDef, view: &sta_sim::W
                         && !db.weapon_features(weapon).a1_compat
                     || weapon.raw.i64("buttonSlot").is_some_and(|n| (1..=5).contains(&n)))
                 && !super::avatar::choice_weapon(db, def, view, u.id, slot))
-                .then(|| (slot as u8, kind, entries.as_ref().and_then(|e| e.get(slot).copied().flatten())))
+                .then_some((slot as u8, kind, entries.as_ref().and_then(|e| e.get(slot).copied().flatten())))
         })
         .collect();
     if entries.is_some() {
