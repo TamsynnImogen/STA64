@@ -14,6 +14,8 @@ sources:
   - crates/sta_sim/src/nav/mod.rs
   - crates/sta_sim/src/avoid/moving.rs
   - crates/sta_sim/src/belts.rs
+  - crates/sta_sim/src/nav/grid.rs
+  - crates/sta_sim/src/boundary/contact.rs
   - crates/sta64/src/render/asteroid_field.rs
   - crates/sta_sim/src/wormholes.rs
   - crates/sta_sim/src/start_effects.rs
@@ -139,8 +141,9 @@ in Armada II and the Fleet Operations profiles, see
 both widened by the planning ship's size and a small margin, so a route never
 leads through a gap the ship cannot fly. The originals plan round the box alone
 and ignore the ship's size; STA64 widens this in every profile. Ships can still
-close to the physical hull, for example when towing a flag to a starbase. Setting `addToPlanner = 0` also removes
-the obstacle from route planning.
+close to the physical hull, for example when towing a flag to a starbase. Setting `addToPlanner = 0` removes
+the box from route planning, as in the originals; STA64 still plans round the
+shape ships collide with, so routes never lead through the object.
 
 The box stays aligned with the map in stock Armada II and Fleet Operations,
 whatever direction the station faces. Roots and the A2FOExtensions rotation

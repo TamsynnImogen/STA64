@@ -19,10 +19,10 @@
 //!   both from the one list collision reads, so routes never lead where collision stops a craft.
 //!   The originals plan round the footprint alone, without the mover's size: STA64's own
 //!   improvement, every profile.
-//!   A unit whose ODF says `addToPlanner = 0` (stock Armada II's orbital
-//!   stations and the Species 8472 mine) is left out of planning, as the
-//!   original never adds it to its planners (read from the executable,
-//!   static); SIM-21 still keeps craft off it up close.
+//!   A unit whose ODF says `addToPlanner = 0` adds no footprint, as the original never adds it
+//!   to its planners (read from the executable, static); the planner still blocks its
+//!   collision shape, so a route never leads through what collision stops (STA64's own rule,
+//!   every profile). A black hole with it is left out of planning.
 //! - **Nebulae** ([`RegionKind::Nebula`], from `nebula_obj` map objects) cost
 //!   their ODF's `pathing_cost` per cell
 //!   ([`NebulaPathing`](sta_content::NebulaPathing), hashed with the
@@ -188,21 +188,27 @@ impl std::fmt::Debug for Cache {
 }
 
 impl Cache {
+    #[cfg(test)]
     fn grid(&mut self, spec: Spec) -> (u64, Arc<Grid>) {
-        if let Some(i) = self.grids.iter().position(|(_, g)| g.spec == spec) {
+        self.grid_for(&spec)
+    }
+
+    /// The grid `spec` builds, from the cache when an equal or equivalent one is there.
+    fn grid_for(&mut self, spec: &Spec) -> (u64, Arc<Grid>) {
+        if let Some(i) = self.grids.iter().position(|(_, g)| g.spec == *spec) {
             let e = self.grids.remove(i);
             self.grids.insert(0, e.clone());
             return e;
         }
         // A solid that creeps (an orbiting station) changes the spec every tick but the cells
         // only now and then: when the cached grid has the same cells, it is the grid.
-        if let Some(i) = self.grids.iter().position(|(_, o)| o.matches_moved_solids(&spec)) {
+        if let Some(i) = self.grids.iter().position(|(_, o)| o.matches_moved_solids(spec)) {
             let e = self.grids.remove(i);
             self.grids.insert(0, e.clone());
             return e;
         }
         self.builds += 1;
-        let g = Grid::build(spec);
+        let g = Grid::build(spec.clone());
         // Shapes that moved and came to the same costs (as one cell centre leaves and another
         // enters) are the cached grid too.
         if let Some(i) = self.grids.iter().position(|(_, o)| o.same_cells(&g)) {
@@ -531,13 +537,17 @@ impl Sim {
         let db = self.content.as_deref();
         let native_asteroids = self.a1_asteroid_routing();
         let planned = |o: &crate::avoid::Obstacle| {
-            (!native_asteroids || o.source.is_some() || matches!(o.solid, Solid::Box { .. }))
-                && o.source.and_then(|id| self.units.get(id))
+            !native_asteroids || o.source.is_some() || matches!(o.solid, Solid::Box { .. })
+        };
+        // `addToPlanner = 0` leaves out a unit's footprint (`obstacles_with_planner_bounds`), not
+        // its collision shape; a black hole with it is left out entirely.
+        let added = |o: &crate::avoid::Obstacle| {
+            o.source.and_then(|id| self.units.get(id))
                 .and_then(|e| db.and_then(|db| db.unit(e.def)))
                 .is_none_or(|d| d.stats.add_to_planner != Some(false))
         };
         let mut solids: Vec<_> = self.obstacles_with_planner_bounds(true).into_iter().filter(planned).collect();
-        let holes = self.black_hole_navigation().filter(planned);
+        let holes = self.black_hole_navigation().filter(|o| planned(o) && added(o));
         let cost = db.filter(|db| db.profile() == sta_content::Profile::Sta1Classic)
             .and_then(|db| db.rules().a1_black_hole_pathing().cost)
             .map_or(BLOCKED, |cost| cell_cost(cost, rules));
@@ -581,13 +591,14 @@ impl Sim {
         // The body and SIM-21's contact margin, as the grid blocks cells (`Spec::clearance`).
         let clearance = body + crate::avoid::clearance_margin();
         let mut goal = t;
+        // Out of every solid by the clearance, as the grid blocks it, so the goal's cell is free.
         for s in &solids {
             let (c, r) = shape_circle(s);
-            let r = r + body;
+            let r = r + clearance;
             if (goal.x - c.x).abs() > r || (goal.z - c.z).abs() > r {
                 continue;
             }
-            let (dx, dz) = crate::spatial::push_from_shape(goal, body, s);
+            let (dx, dz) = crate::spatial::push_from_shape(goal, clearance, s);
             goal.x = goal.x + dx;
             goal.z = goal.z + dz;
         }
@@ -610,9 +621,9 @@ impl Sim {
         }
         let blocked = solids.iter().any(|s| {
             // A round solid the target lies in (as SIM-21 sees it) is the target's own: SIM-21
-            // flies to its edge. A box never is.
-            let own = !matches!(s, Shape::Solid(Solid::Box { .. })) && !crate::boundary::contact::keeps_clear(t, s, clearance);
-            !own && leg_touches(p, goal, s, clearance)
+            // flies to its edge. A box never is. The cheap reject in `leg_touches` runs first.
+            leg_touches(p, goal, s, clearance)
+                && (matches!(s, Shape::Solid(Solid::Box { .. })) || crate::boundary::contact::keeps_clear(t, s, clearance))
         }) || nebulae.blocks(p, goal, body, default_cost) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);
             (f.cost == BLOCKED || f.cost > default_cost) && segment_near(p, goal, c, r)
@@ -898,9 +909,8 @@ fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>
 /// `lead`: how far ahead an aim point must be (the smooth model hands a
 /// course over to its next waypoint within `pathLeadDistance` of a target).
 fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed) -> Plan {
-    // The exact leg test reads this tick's solids: a cached grid may hold where they were.
-    let solids = Spec { solids: spec.solids.clone(), hazards: Hazards::default(), area: None, ..spec };
-    let (id, grid) = cache.grid(spec);
+    // The exact leg test reads this tick's solids (`spec`): a cached grid may hold where they were.
+    let (id, grid) = cache.grid_for(&spec);
     let Some(start) = grid.entry(p) else {
         return Plan::Keep;
     };
@@ -957,7 +967,7 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     let mut first = None;
     let mut beyond = None;
     // The cells the straight leg reaches at no more than the path's cost, nearest first.
-    let mut straight = Vec::new();
+    let (mut straight, mut count) = ([Vec3::ZERO; LOOK], 0);
     for _ in 0..LOOK {
         let Some(n) = grid.descend(&field, k) else {
             break;
@@ -974,16 +984,18 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
             .is_some_and(|line| line <= path.saturating_add(slack))
         {
             if !within(p, c, near) || k == goal {
-                straight.push(c);
+                straight[count] = c;
+                count += 1;
             }
-        } else if !straight.is_empty() {
+        } else if count > 0 {
             break;
         }
     }
+    let straight = &straight[..count];
     // The farthest of them whose leg also keeps the clearance from every solid exactly
     // (the cells alone let a leg cut a corner); the nearest when none does. Usually the
     // farthest passes, so this costs one exact test per routed craft.
-    let aim = straight.iter().rev().find(|&&c| solids.leg_keeps_clear(p, c)).or(straight.first()).copied();
+    let aim = straight.iter().rev().find(|&&c| spec.leg_keeps_clear(p, c)).or(straight.first()).copied();
     // No cell is both clear in a straight line and beyond the arrival
     // radius: fly to the first path cell that is beyond it (SIM-21 steers
     // round what grazes the leg), never to one a craft at rest would count
@@ -997,9 +1009,8 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
 /// Walk the cost-to-go field from `p` to `goal` and return the string-pulled
 /// sequence of turn waypoints ending at `final_dest` (SIM-79, ADR 0011 G5).
 fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: Vec3) -> Vec<Vec3> {
-    // The exact leg test reads this tick's solids: a cached grid may hold where they were.
-    let solids = Spec { solids: spec.solids.clone(), hazards: Hazards::default(), area: None, ..spec };
-    let (id, grid) = cache.grid(spec);
+    // The exact leg test reads this tick's solids (`spec`): a cached grid may hold where they were.
+    let (id, grid) = cache.grid_for(&spec);
     let Some(start) = grid.entry(p) else {
         return vec![final_dest];
     };
@@ -1043,7 +1054,7 @@ fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: V
         if grid
             .line_cost(cur_pos, c)
             .is_some_and(|line| line <= path.saturating_add(slack))
-            && solids.leg_keeps_clear(cur_pos, c)
+            && spec.leg_keeps_clear(cur_pos, c)
         {
             last_clear = Some((next, c));
             k = next;
@@ -1057,6 +1068,13 @@ fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: V
             cur_cell = next;
             k = next;
         }
+    }
+    // The last leg, to the destination itself, keeps the clearance too: else the route goes by
+    // the last cell it reached in a straight line.
+    if let Some((_, cc)) = last_clear
+        && !spec.leg_keeps_clear(cur_pos, final_dest)
+    {
+        points.push(cc);
     }
     points.push(final_dest);
     points

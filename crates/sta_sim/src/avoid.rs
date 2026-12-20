@@ -43,8 +43,8 @@
 //! line. A station without a readable model keeps the circle below, or the footprint box
 //! where the station-rotation module is on ([`collision_shape`]); Armada I and Native keep the
 //! circle. Steering goes round the outline grown by the body on both semi-axes, which holds the
-//! contact region (tested and detoured where that outline is a unit circle); the planner keeps
-//! planning round the footprint box (SIM-23).
+//! contact region (tested and detoured where that outline is a unit circle); the planner
+//! (SIM-23) blocks the footprint box together with the same collision shape.
 //!
 //! # Steering
 //!
@@ -102,8 +102,8 @@ fn three_quarters(r: Fixed) -> Fixed {
 
 /// An obstacle, with its source actor when it comes from a map object.
 pub(crate) struct Obstacle {
-    /// Its shape for the planner and for steering: for a station with a shield outline
-    /// (`ellipse`), that outline's bounding circle.
+    /// Its shape; for a station with a shield outline (`ellipse`), that outline's bounding
+    /// circle, for quick rejects only (the planner, steering and collision read [`Obstacle::shape`]).
     pub(crate) solid: Solid,
     /// The station's shield outline, which collision uses instead of `solid`.
     pub(crate) ellipse: Option<Ellipse>,
@@ -220,7 +220,7 @@ impl Sim {
                 // not by a larger collision hull, so tows still reach the starbase. It blocks
                 // the footprint and the collision shape together, so it never routes a craft
                 // where collision would stop it.
-                let footprint = planning
+                let footprint = (planning && d.stats.add_to_planner != Some(false))
                     .then(|| crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading))
                     .flatten()
                     .map(|site| Shape::Solid(footprint_box(site, e.pos, radius)));

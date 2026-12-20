@@ -937,9 +937,9 @@ fn the_path_planning_switch_overrides_the_cfg_key_both_ways() {
 
 /// SIM-65: an enemy station of radius 400 on the course; `addToPlanner` as given. The
 /// cruiser's motion tick by tick from the origin towards (0, 3000).
-fn past_a_station(add_to_planner: Option<bool>, pathing: Option<PathingRules>) -> Vec<(Vec3, (Fixed, Fixed))> {
+fn past_a_station(profile: sta_content::Profile, add_to_planner: Option<bool>, footprint: bool) -> Vec<(Vec3, (Fixed, Fixed))> {
     let base = content(None);
-    let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
     for w in base.weapons() {
         b = b.weapon(w.clone());
     }
@@ -947,16 +947,17 @@ fn past_a_station(add_to_planner: Option<bool>, pathing: Option<PathingRules>) -
         let mut u = u.clone();
         if u.odf == "fx_station" {
             u.radius = Fixed::from_int(400);
+            u.scale = Fixed::ONE;
             u.stats.add_to_planner = add_to_planner;
+            // A footprint far wider than the collision circle (300).
+            u.repair_bounds = footprint.then(|| sta_content::repair_geometry::RepairBounds {
+                min: Vec3::from_f32([-900.0, -50.0, -100.0]),
+                max: Vec3::from_f32([900.0, 50.0, 100.0]),
+            });
         }
         b = b.unit(u);
     }
-    let db = b.build().unwrap();
-    let db = match pathing {
-        Some(p) => db.with_rules(Rules::default().with_pathing(p)),
-        None => db,
-    };
-    let mut sim = sim_with(Vec::new(), Arc::new(db));
+    let mut sim = sim_with(Vec::new(), Arc::new(b.build().unwrap()));
     let key = sim.content().unwrap().key("fx_station").unwrap();
     sim.spawn_def(key, PlayerId(2), v(0, 1500), (Fixed::ZERO, Fixed::ONE)).unwrap();
     let ship = put(&mut sim, "fx_cruiser", v(0, 0));
@@ -970,15 +971,19 @@ fn past_a_station(add_to_planner: Option<bool>, pathing: Option<PathingRules>) -
         .collect()
 }
 
+/// `addToPlanner = 0` leaves a station's footprint out of planning, as the original does, but
+/// the planner still goes round the shape the station collides with: the route is the one
+/// round a station without a footprint, not the one round its footprint, and not the one with
+/// no planning at all.
 #[test]
-fn a_station_with_add_to_planner_zero_is_left_out_of_planning() {
-    let unplanned = PathingRules { enabled: false, ..Default::default() };
-    let planned_round = past_a_station(None, None);
-    let left_out = past_a_station(Some(false), None);
-    let no_planning = past_a_station(None, Some(unplanned));
-    assert_ne!(planned_round, no_planning, "a station is planned round by default");
-    assert_eq!(left_out, no_planning, "`addToPlanner = 0`: as if the planner were off");
-    assert_eq!(past_a_station(Some(true), None), planned_round, "`addToPlanner = 1` is the default");
+fn add_to_planner_zero_drops_the_footprint_and_keeps_the_collision_shape() {
+    use sta_content::Profile::{Native, Sta2Classic};
+    let footprint_left_out = past_a_station(Sta2Classic, Some(false), true);
+    assert_eq!(footprint_left_out, past_a_station(Sta2Classic, None, false), "the route round the collision shape alone");
+    assert_ne!(footprint_left_out, past_a_station(Sta2Classic, None, true), "the footprint is planned round by default");
+    assert_eq!(past_a_station(Sta2Classic, Some(true), true), past_a_station(Sta2Classic, None, true), "`addToPlanner = 1` is the default");
+    // Without a footprint (Native has none) the key changes nothing: the collision shape stays.
+    assert_eq!(past_a_station(Native, Some(false), true), past_a_station(Native, None, true));
 }
 
 /// A mission's edit of the nebula `index` (as `RemoveObject` and `SetPosition` send it).
@@ -1256,4 +1261,90 @@ fn a_straightened_leg_keeps_its_clearance_round_a_corner() {
     }
     assert!(checked > 200, "only {checked} aims");
     assert!(cut.is_empty(), "{} of {checked} legs cut the clearance: {:?}", cut.len(), &cut[..cut.len().min(5)]);
+}
+
+/// A target inside a station's shield outline, behind an asteroid field that makes the craft
+/// plan: the outline is the target's own (SIM-21 flies to its edge), so the planner leads the
+/// craft round the field to the outline's edge, never into the outline, and it stops there.
+#[test]
+fn a_target_inside_an_outline_behind_a_field_is_flown_to_the_outline() {
+    let db = station_gap_content(sta_content::Profile::Sta2Classic, true);
+    let mut sim = sim_with(vec![sphere(RegionKind::AsteroidField, "fx_asteroids", 0, 700, 200)], db);
+    let key = sim.content().unwrap().key("fx_station").unwrap();
+    sim.spawn_def(key, PlayerId(2), v(0, 1500), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let ship = put(&mut sim, "fx_cruiser", v(0, 0));
+    go(&mut sim, ship, v(0, 1500));
+    let mut closest = f64::MAX;
+    for _ in 0..3000 {
+        sim.step(&[]);
+        let p = sim.unit(ship).unwrap().pos;
+        closest = closest.min(gap(p, v(0, 1500)));
+        assert!(gap(p, v(0, 700)) > 200.0 + 75.0 - 1.0, "into the field at {:?}", p.to_f32());
+    }
+    // The outline (260) plus the cruiser's body (75).
+    assert!(closest > 335.0 - 1.0, "into the outline: {closest}");
+    let end = sim.unit(ship).unwrap().pos;
+    assert!(gap(end, v(0, 1500)) < 335.0 + 60.0, "stopped short at {:?}", end.to_f32());
+}
+
+/// The leader route (`plan_points`) takes no leg that cuts into a solid's clearance either:
+/// round the same off-lattice box as the string-pulling test, every leg between consecutive
+/// route points keeps the clearance (less the grid's own corner step), from starts clear of it.
+#[test]
+#[allow(clippy::disallowed_methods)] // platform maths only place the starts and measure the legs
+fn a_leader_route_keeps_its_clearance_round_a_corner() {
+    use super::grid::Spec;
+    use crate::spatial::Solid;
+    let (min, max) = (v(1022, 1022), v(1428, 1178));
+    let body = Fixed::from_int(40);
+    let clearance = 40.0 + crate::avoid::clearance_margin().to_f32() as f64;
+    let distance = |x: f64, z: f64| {
+        let dx = (1022.0 - x).max(x - 1428.0).max(0.0);
+        let dz = (1022.0 - z).max(z - 1178.0).max(0.0);
+        (dx * dx + dz * dz).sqrt()
+    };
+    let at = |angle: f64, r: f64| Vec3 {
+        x: Fixed::from_f64(1225.0 + r * angle.cos()),
+        y: Fixed::ZERO,
+        z: Fixed::from_f64(1100.0 + r * angle.sin()),
+    };
+    let mut cache = super::Cache::default();
+    let (mut legs, mut cut) = (0, Vec::new());
+    for k in 0..72 {
+        let angle = k as f64 * std::f64::consts::TAU / 72.0;
+        for r in [250.0, 285.0, 330.0] {
+            let (p, t) = (at(angle, r), at(angle + std::f64::consts::PI, 600.0));
+            if distance(p.x.to_f32() as f64, p.z.to_f32() as f64) < clearance {
+                continue;
+            }
+            let mut spec = Spec {
+                origin: (0, 0),
+                cell: 50,
+                width: 1,
+                height: 1,
+                default_cost: 100,
+                body,
+                solids: vec![Solid::Box { min, max }.into()],
+                hazards: Default::default(),
+                area: None,
+            };
+            super::frame(&mut spec, p, t);
+            let points = super::plan_points(&mut cache, spec, p, t, t);
+            let mut from = p;
+            for &to in &points {
+                let (ax, az, bx, bz) = (from.x.to_f32() as f64, from.z.to_f32() as f64, to.x.to_f32() as f64, to.z.to_f32() as f64);
+                let nearest = (0..=400)
+                    .map(|s| s as f64 / 400.0)
+                    .map(|f| distance(ax + (bx - ax) * f, az + (bz - az) * f))
+                    .fold(f64::MAX, f64::min);
+                if nearest < clearance - GRID_CORNER {
+                    cut.push((k, r, nearest));
+                }
+                legs += 1;
+                from = to;
+            }
+        }
+    }
+    assert!(legs > 200, "only {legs} legs");
+    assert!(cut.is_empty(), "{} of {legs} legs cut the clearance: {:?}", cut.len(), &cut[..cut.len().min(5)]);
 }

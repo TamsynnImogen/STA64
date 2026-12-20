@@ -7,7 +7,7 @@
 ## Follow-ups
 
 - [ ] The craft side of a craft-station contact is its round body; the original uses the craft's own shield ellipsoid along the line between the centres. Moving craft to their ellipsoids is SIM-32's swap.
-- [ ] Route planning still plans round the footprint box: block the union of the box and the shield outline in the planner grids and its blocked-leg test (the follow-up planner PR).
+- [x] Route planning still plans round the footprint box: block the union of the box and the shield outline in the planner grids and its blocked-leg test (the follow-up planner PR, #2371).
 - [ ] Fleet Operations 3.x and 4 shots and mines do not hit the shield ellipsoid yet (only Armada I and stock Armada II do); whether their hook changes the hit rule is not established.
 - [ ] Roots' `shieldScale` key (meaning not traced) may change the shield ellipsoid there; STA64 ignores it.
 - [ ] Craft-craft separation and the planner's turn radius are unchanged; a large ship turning into a gap can still overshoot (not reproduced).
