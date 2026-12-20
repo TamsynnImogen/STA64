@@ -32,6 +32,12 @@ Test names identify related coverage at the pinned revision. For missing
 features the named STA64 path is the closest integration point. For example,
 a test of ordinary interception cannot verify a custom firing cycle.
 
+## Since the baseline
+
+| Rows | Status and evidence | Still to verify |
+|---|---|---|
+| 1, 6 (declarations only) · #2279 | Indexed DLL stems, quoting and host fallback implemented. See `required_modules_use_numbered_keys_and_dll_stems`, `module_names_are_matched_across_layers_without_a_plugin` and `module_presence_fallback_belongs_to_the_host`. | Partial overall. Check conflicts, conversion defaults, marker-only installations and real parent chains. A1Compat identifies a conversion without changing AssetVersion. |
+
 ## Reading the evidence
 
 * The source tree contains 2,965 tracked files. The inventory covers all 48 module

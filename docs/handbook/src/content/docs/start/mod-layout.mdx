@@ -114,7 +114,16 @@ surrounding quotes is removed). A mod's `info.ini` may also sit inside its root
 | `SettingsDirectory` | Read and kept |
 | `DefaultGameSpeed` | Whole number |
 | `Website`, `Email` | Shown in the Mod manager |
-| `[modules]` | Not read (hook modules are never loaded, D2); a mod that has one loads without a warning |
+| `[modules]` | Selects supported native features by name. STA64 never loads the DLL (D2). |
+
+For features that use the A2FO module policy, use numbered `requiredN`,
+`rejectN` and `activeN` entries. The numbers can have gaps. Names ignore
+case and accept quotes and an optional `.dll` suffix. A module name cannot
+be a path. Requirements and rejections carry through the parent chain.
+Rejection wins. The nearest `[modules]` section supplies the optional list,
+even when empty. Without a section, only the host installation supplies
+legacy presence markers. The Armada I conversion marker uses the required
+list alone and leaves the selected game profile unchanged.
 
 STA64 extras, all optional and ignorable by the original engines:
 
