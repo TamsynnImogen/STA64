@@ -935,3 +935,24 @@ fn zero_weighs_leaves_out_a_timed_disable_and_every_other_profile() {
     c.profile = Profile::Native;
     assert_eq!(super::casualty::zero_weighs(&db(&c), None, id), 0);
 }
+
+/// Aim nodes hang off a pitched target's hull: its nose node rises toward a shooter above, so
+/// the facing blend favours it, and a shot aimed at it goes to the tilted point.
+#[test]
+fn aim_nodes_tilt_with_a_pitched_target() {
+    use crate::kinematics::attitude::Attitude;
+    let (mut t, def) = blend_target();
+    let above = v3(0.0, 20.0, 0.0);
+    let level = super::casualty::facing_shares(above, &t, &def.hit_hardpoints, Fixed::from_int(3));
+    near(num(level[0]), num(level[1]), 1e-6);
+    t.attitude = Some(Attitude { pitch: fx(0.5), ..Attitude::default() });
+    let pitched = super::casualty::facing_shares(above, &t, &def.hit_hardpoints, Fixed::from_int(3));
+    assert!(pitched[0] > pitched[1], "the raised nose node is nearer the shooter");
+
+    let mut u = UnitDef::new("ship", "craft");
+    u.hit_hardpoints.locations[0] = vec![v3(0.0, 0.0, 10.0)];
+    let d = ContentDb::builder().profile(Profile::Sta2Classic).unit(u).build().unwrap();
+    t.def = d.key("ship").unwrap();
+    let at = super::casualty::aim_offset(&d, AimLocation::System(0), Some(0), &t);
+    assert!(at.y > fx(4.0), "the aim point rises with the nose: {at:?}");
+}

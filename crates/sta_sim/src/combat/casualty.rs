@@ -225,7 +225,7 @@ pub(crate) fn facing_shares(firing: sta_core::Vec3, t: &Entity, hit: &sta_conten
     let mut nodes = Vec::new();
     for k in BLENDED {
         for &local in &hit.locations[k] {
-            let offset = crate::group::rotate_offset(local, t.heading);
+            let offset = crate::kinematics::attitude::body_offset(t, local);
             let at = sta_core::Vec3 { x: t.pos.x + offset.x, y: t.pos.y + offset.y, z: t.pos.z + offset.z };
             nodes.push((k, length(difference(at, firing))));
         }
@@ -265,7 +265,7 @@ pub(crate) fn aim_node(def: &UnitDef, location: sta_content::target_hardpoints::
 pub(crate) fn aim_offset(db: &ContentDb, location: sta_content::target_hardpoints::AimLocation, node: Option<u16>, t: &Entity) -> sta_core::Vec3 {
     let local = node.zip(db.unit(t.def))
         .and_then(|(node, def)| def.hit_hardpoints.aims(location).get(usize::from(node)).copied());
-    local.map_or(sta_core::Vec3::ZERO, |local| crate::group::rotate_offset(local, t.heading))
+    local.map_or(sta_core::Vec3::ZERO, |local| crate::kinematics::attitude::body_offset(t, local))
 }
 
 /// The Armada II family location roll when a shot is made (see the module notes): with

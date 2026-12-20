@@ -8,16 +8,26 @@
 //!   moves along its pitched nose, so the pitch is what changes its height. With no point to
 //!   steer to, a craft with `pitchDefaultSpeed > 0` returns to `pitchDefault` (degrees, nose up
 //!   positive) at `pitchDefaultSpeed / 4` of both limits; otherwise its pitch rate runs down to
-//!   zero and the pitch it has is kept.
+//!   zero and the pitch it has is kept. Inside the too-close-to-turn band no direction servo
+//!   runs, so the idle rule applies there too. The servo runs in every phase of a warp, and
+//!   the craft moves along its pitched nose there as at impulse speed. A pitched craft arrives
+//!   once it is within `tooCloseToTurn` of its point in three dimensions and stops where it is,
+//!   keeping the height left.
 //! - *Bank.* Set each tick, not integrated: `rollCoupling / 20` times the tick's yaw change per
 //!   second, fading linearly to nothing at 45 degrees of pitch (none beyond). A positive
 //!   `rollCoupling` banks into the turn. The bank changes no position.
+//!
+//! - *Hull transform.* The craft's transform is its pitch, yaw and bank, so a model node
+//!   (a weapon's firing node, a hit location's aim node, a torpedo origin) tilts with the hull
+//!   ([`body_offset`]).
 //!
 //! A craft whose physics file has no `pitchOmega` has no pitch servo: its height moves by
 //! STA64's straight line (`climb_line`, interim), and it only banks.
 
 use serde::{Deserialize, Serialize};
 use sta_core::Fixed;
+
+use sta_core::Vec3;
 
 use crate::Unit;
 use crate::world::Fnv;
@@ -62,6 +72,18 @@ pub(crate) fn pitches(u: &Unit) -> bool {
 /// `(cos, sin)` of `angle`, from the fixed-point rotation helper (no platform maths).
 pub(crate) fn cos_sin(angle: Fixed) -> (Fixed, Fixed) {
     rotate_by((Fixed::ONE, Fixed::ZERO), angle)
+}
+
+/// `local` (model axes: x right, y up, z nose) in world axes on `u`: turned by its heading and,
+/// for a smooth-control craft that is not level, tilted by its pitch and bank first, as the
+/// original's transform hangs its nodes off pitch, yaw and roll (read from the executable,
+/// static). Armada I Director's Cut craft keep their own transform
+/// ([`super::a1::flight::model_offset`]).
+pub(crate) fn body_offset(u: &Unit, local: Vec3) -> Vec3 {
+    match u.attitude {
+        Some(a) => super::a1::flight::transform(super::a1::flight::axes(u.heading, a.pitch, a.roll), local),
+        None => crate::group::rotate_offset(local, u.heading),
+    }
 }
 
 fn store(u: &mut Unit, a: Attitude) {

@@ -70,7 +70,8 @@ pub(crate) fn axes(heading: (Fixed, Fixed), pitch: Fixed, bank: Fixed) -> [Vec3;
         difference(travel(up, bank_cos), travel(right, bank_sin)), nose]
 }
 
-fn transform([right, up, nose]: [Vec3; 3], local: Vec3) -> Vec3 {
+/// `local` in the axes `[right, up, nose]`.
+pub(crate) fn transform([right, up, nose]: [Vec3; 3], local: Vec3) -> Vec3 {
     add(add(travel(right, local.x), travel(up, local.y)), travel(nose, local.z))
 }
 

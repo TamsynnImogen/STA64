@@ -72,6 +72,8 @@ pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, 
     let mut r = Reader { odf: ph, file, warnings: &mut *warnings };
     let mut m = movement_from_keys(|key| match key {
         "impulseSpeed" if combat_ok => Some(r.num(key).unwrap_or(A2_ROOT_IMPULSE_SPEED)),
+        // A Boolean, read below with the engines' Boolean rule.
+        "turnControlSquared" => None,
         _ => r.num(key),
     }, false);
     // `tooCloseForWarp` and `headingCloseEnoughForWarp` are ignored on purpose: the Armada II
@@ -94,6 +96,11 @@ pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, 
     m.too_close_to_turn = Fixed::from_f64(r.num("tooCloseToTurn").unwrap_or(A2_ROOT_TOO_CLOSE_TO_TURN).max(0.0));
     // The engine keeps the square of `pathLeadDistance`, so a negative value acts as its size.
     m.path_lead = r.num("pathLeadDistance").map_or_else(|| Fixed::from_f64(f64::from(A2_ROOT_PATH_LEAD_SQUARED.sqrt())), |v| Fixed::from_f64(v.abs()));
+    // `turnControlSquared` is the engines' Boolean read (`true`, `false`, else the whole-number
+    // prefix non-zero), so `0.5` is false and `1.5` true (read from the executable, static).
+    if let Some(v) = r.flag("turnControlSquared") {
+        m.turn_control_squared = v;
+    }
     m.control = FlightControl::of_value(ph.str("physics"));
     if m.control != FlightControl::Borg {
         m.attitude = smooth_attitude(|key| Reader { odf: ph, file, warnings: &mut *warnings }.num(key));
@@ -1820,6 +1827,24 @@ maxRotationSpeed = 0.5
         let borg = odf(&format!("physics = \"borg\"\n{keys}"));
         assert_eq!(a2_movement(Some(&borg), None, "p.odf", &mut Vec::new()).attitude, None);
         assert_eq!(movement(Some(&ph), "p.odf", &mut Vec::new()).attitude, None);
+    }
+
+    /// `turnControlSquared` is a Boolean under the Armada II engine: `true`/`false`, else the
+    /// whole-number prefix, so a fraction below one reads false (read from the executable,
+    /// static).
+    #[test]
+    fn turn_control_squared_takes_the_engine_boolean_read() {
+        let read = |value: &str| {
+            let ph = odf(&format!("physics = \"smooth\"\ncombatSpeed = 10\nimpulseSpeed = 20\nturnControlSquared = {value}\n"))
+                .with_value_rules(sta_odf::ValueRules::Classic);
+            let mut w = Vec::new();
+            let squared = a2_movement(Some(&ph), None, "p.odf", &mut w).turn_control_squared;
+            assert!(w.is_empty(), "{value}: {w:?}");
+            squared
+        };
+        for (value, squared) in [("0.5", false), ("1.5", true), ("2", true), ("-1", true), ("0", false), ("TRUE", true), ("false", false)] {
+            assert_eq!(read(value), squared, "{value}");
+        }
     }
 
     /// Sweep M2: the Armada II family reads neither warp-on-move key, so its physics reader drops them; the Native

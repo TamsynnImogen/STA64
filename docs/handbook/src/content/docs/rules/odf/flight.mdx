@@ -11,6 +11,7 @@ sources:
   - crates/sta_sim/src/avoid.rs
   - crates/sta_sim/src/avoid/goal.rs
   - crates/sta_sim/src/group/formation_move.rs
+  - crates/sta_sim/src/combat/fire_node.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -135,22 +136,31 @@ forwardControlDistance = 60.5
 
 A smooth craft pitches and banks. While it steers toward a point, its nose
 turns up or down toward the point's height and the craft flies along its
-nose, so the pitch is what changes its height. A craft that stops to face a
-target in weapons range turns its nose up or down toward the target too.
-`pitchOmega` sets the pitch
+nose, so the pitch is what changes its height, on warp legs too. A craft that
+stops to face a target in weapons range turns its nose up or down toward the
+target too. `pitchOmega` sets the pitch
 rate limit (half of `combatSpeed` times the value, in radians per second) and
 `pitchAlpha` the pitch acceleration as a share of that limit per second; above
 impulse speed `pitchOmegaFractionAtRest` and `pitchAlphaFractionAtRest` scale
-them as the turn fractions scale the turn. With nothing to steer to, a craft
+them as the turn fractions scale the turn. With nothing to steer to (at rest,
+after arriving, and close to its point inside `tooCloseToTurn`, where the
+craft no longer steers), a craft
 whose `pitchDefaultSpeed` is above zero returns its nose to `pitchDefault`
 (degrees, nose up positive) at a quarter of that value times the limits; at
-zero or below it keeps the pitch it has. `rollCoupling` banks the craft into
+zero or below it keeps the pitch it has. A pitching craft arrives once it is
+within `tooCloseToTurn` of its point in three dimensions and stops there,
+keeping whatever height is left. `rollCoupling` banks the craft into
 its turns: the bank in radians is the value over 20 times the turn rate in
-radians per second, fading to none at 45 degrees of pitch. The bank moves
-nothing. Set every pitch key: a file without `pitchOmega` gets no pitch servo
-in STA64, and its craft change height on a straight line to their point
-instead (the original leaves the value undefined). Borg craft and Armada I do
-not read these keys.
+radians per second, fading to none at 45 degrees of pitch; a negative value
+banks out of the turn. The bank moves nothing. Pitch and bank tilt the
+craft's weapon hardpoints and hit locations along with the model, so shots
+leave from where the drawn hardpoint is. `turnControlSquared` is a yes/no
+switch: `true`, `false`, or a whole number (a fraction such as `0.5` counts
+as `0`, so off). Set every pitch key: a file without `pitchOmega` gets no
+pitch servo in STA64, and its craft change height on a straight line to
+their point instead (the original leaves the value undefined); STA64 also
+treats a negative pitch rate or acceleration as zero. Borg craft and Armada I
+do not read these keys.
 
 ```ini
 // mymod_cruiser_phys.odf

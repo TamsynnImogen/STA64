@@ -112,23 +112,44 @@ fn a_pitched_craft_arrives_at_the_height_of_its_goal() {
     assert!(off < 5.0, "height off by {off}");
 }
 
-/// A steep approach: a point high above a short horizontal run. The craft arrives on the plane at
-/// once; it settles onto the point's height before it counts as arrived (interim rule).
+/// A steep approach: a point high above a short horizontal run. Arrival is decided in three
+/// dimensions, so the craft pitches steeply and keeps flying until it is within
+/// `tooCloseToTurn` of the point; then it stops where it is, keeping what height is left.
 #[test]
-fn a_steep_goal_settles_on_its_height_before_arriving() {
+fn a_steep_goal_is_reached_in_three_dimensions() {
     for dy in [300.0, -250.0] {
         let goal = Vec3 { x: f(10.0), y: f(dy), z: f(20.0) };
         let mut u = craft(pitched(PitchServo { omega: f(1.0), alpha: f(1.0), ..servo() }, 0.0));
         u.target = Some(goal);
-        for _ in 0..(30 * TICK_HZ) {
+        let mut steepest = 0.0f64;
+        for _ in 0..(60 * TICK_HZ) {
             tick(&mut u);
+            steepest = steepest.max(pitch(&u).abs());
             if u.target.is_none() {
                 break;
             }
         }
         assert!(u.target.is_none(), "{dy}: arrived");
-        assert_eq!(u.pos.y, goal.y, "{dy}: on the height");
+        assert!(steepest > 1.0, "{dy}: pitched steeply ({steepest})");
+        let off = Vec3 { x: u.pos.x - goal.x, y: u.pos.y - goal.y, z: u.pos.z - goal.z };
+        let dist = (off.x * off.x + off.y * off.y + off.z * off.z).sqrt();
+        assert!(dist < f(40.0), "{dy}: within tooCloseToTurn in three dimensions ({})", dist.to_f32());
     }
+}
+
+/// Within `tooCloseToTurn` of its point in three dimensions and slow, the craft stops at once:
+/// the height left is kept (no snap) and the pitch takes the idle rule.
+#[test]
+fn arrival_keeps_the_height_left() {
+    let mut u = craft(pitched(servo(), 0.0));
+    u.target = Some(Vec3 { x: Fixed::ZERO, y: f(20.0), z: f(10.0) });
+    tick(&mut u);
+    assert!(u.target.is_none(), "arrived");
+    assert_eq!(u.pos.y, Fixed::ZERO);
+    for _ in 0..TICK_HZ {
+        tick(&mut u);
+    }
+    assert_eq!(u.pos.y, Fixed::ZERO, "no settling onto the point's height");
 }
 
 /// With nothing to steer to: `pitchDefaultSpeed > 0` returns the nose to `pitchDefault` at a
@@ -289,4 +310,145 @@ fn facing_a_target_pitches_toward_it() {
         face(Model::Smooth, &mut u, Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(300) }, dt);
     }
     assert!(pitch(&u).abs() < 1e-6, "pitch {}", pitch(&u));
+}
+
+/// On a warp leg a craft with a pitch servo moves along the pitched nose it starts each tick
+/// with, its servo aiming at the goal: level on the first tick (no straight line to the goal's
+/// height), then climbing as the nose comes up. Without a servo the straight line still climbs.
+#[test]
+fn a_warp_leg_climbs_along_the_pitched_nose() {
+    let goal = Vec3 { x: Fixed::ZERO, y: f(200.0), z: f(4000.0) };
+    let warp = f(400.0);
+    let dt = 1.0 / TICK_HZ as f64;
+    let mut u = craft(pitched(servo(), 0.0));
+    u.speed = warp;
+    u.target = Some(goal);
+    steer_at(Model::Smooth, &mut u, Leg::default(), warp, Fixed::ZERO);
+    assert_eq!(u.pos.y, Fixed::ZERO, "the first tick moves along the level nose");
+    assert!(pitch(&u) > 0.0, "the servo aims at the goal at warp");
+    for _ in 0..10 {
+        let (y, p0) = (u.pos.y, pitch(&u));
+        steer_at(Model::Smooth, &mut u, Leg::default(), warp, Fixed::ZERO);
+        let rise = (u.pos.y - y).to_f32() as f64;
+        let want = 400.0 * dt * attitude::cos_sin(f(p0)).1.to_f32() as f64;
+        assert!((rise - want).abs() < 1e-2, "rise {rise} vs {want} at pitch {p0}");
+    }
+
+    let mut level = craft(None);
+    level.speed = warp;
+    level.target = Some(goal);
+    steer_at(Model::Smooth, &mut level, Leg::default(), warp, Fixed::ZERO);
+    assert!(level.pos.y > Fixed::ZERO, "no servo: the straight line climbs at once");
+}
+
+/// Inside the too-close band no direction servo runs: the pitch takes the idle rule (here it
+/// holds), however far the point lies above.
+#[test]
+fn the_too_close_band_leaves_the_pitch_to_the_idle_rule() {
+    let mut u = craft(pitched(servo(), 0.0));
+    u.speed = f(30.0);
+    u.target = Some(Vec3 { x: Fixed::ZERO, y: f(20.0), z: f(30.0) });
+    tick(&mut u);
+    assert!(u.target.is_some(), "still on its way (above the arrival speed)");
+    assert_eq!(u.attitude.map(|a| (a.pitch, a.pitch_rate)).unwrap_or_default(), (Fixed::ZERO, Fixed::ZERO));
+}
+
+/// Model nodes hang off the hull's pitch, heading and bank: a node on the nose rises with the
+/// pitch, one on the right wing with the bank; a level craft turns them by its heading alone.
+#[test]
+fn model_nodes_tilt_with_the_hull() {
+    let mut u = craft(pitched(servo(), 1.0));
+    u.heading = (Fixed::ONE, Fixed::ZERO);
+    let nose = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: f(10.0) };
+    let wing = Vec3 { x: f(10.0), y: Fixed::ZERO, z: Fixed::ZERO };
+    assert_eq!(attitude::body_offset(&u, nose), crate::group::rotate_offset(nose, u.heading));
+    u.attitude = Some(Attitude { pitch: f(0.3), roll: f(-0.2), ..Attitude::default() });
+    let up = attitude::body_offset(&u, nose);
+    let (cos, sin) = attitude::cos_sin(f(0.3));
+    assert_eq!((up.x, up.y), (cos * f(10.0), sin * f(10.0)), "up along the heading: {up:?}");
+    u.attitude = Some(Attitude { roll: f(-0.2), ..Attitude::default() });
+    let side = attitude::body_offset(&u, wing);
+    assert_eq!(side.y, attitude::cos_sin(f(-0.2)).1 * f(10.0), "right wing down: {side:?}");
+    let shot = crate::combat::fire_node::on_unit(&u, wing);
+    assert_eq!(shot.y, side.y, "firing nodes take the tilt");
+}
+
+/// The speed asked for to keep pace with a climbing chase point counts the height terms: the
+/// stock projection on the pitched nose, and the hooks' component-wise product with its height
+/// term.
+#[test]
+fn the_asked_speed_counts_the_climb() {
+    let (cos, sin) = attitude::cos_sin(f(0.5));
+    let up = [Fixed::ZERO, sin, cos];
+    let level = [Fixed::ZERO, Fixed::ZERO, Fixed::ONE];
+    let cs = f(100.0);
+    let near = |a: Fixed, b: f64| (a.to_f32() as f64 - b).abs() < 0.05;
+    assert!(near(smooth::requested_speed_3d(false, up, up, cs), 100.0), "nose along the climb: full pace");
+    assert!(near(smooth::requested_speed_3d(false, level, up, cs), 100.0 * cos.to_f32() as f64), "level nose: the projection");
+    let (ss, cc) = (sin * sin, cos * cos);
+    let product = (ss * ss + cc * cc).sqrt().to_f32() as f64 * 100.0;
+    assert!(near(smooth::requested_speed_3d(true, up, up, cs), product), "hooks: with the height term");
+    assert!(near(smooth::requested_speed_3d(true, level, up, cs), 100.0 * cos.to_f32() as f64), "hooks: level nose drops it");
+}
+
+/// A point close on the plane and in height, but out of reach in three dimensions and behind
+/// the nose, is still steered to: the close test measures it in three dimensions as the arrival
+/// does, so the craft turns, reaches it and arrives instead of stopping for good.
+#[test]
+fn a_point_behind_and_above_is_reached() {
+    let goal = Vec3 { x: Fixed::ZERO, y: f(35.0), z: f(-30.0) };
+    let mut u = craft(pitched(PitchServo { omega: f(1.0), alpha: f(1.0), ..servo() }, 0.0));
+    // A tight turning circle, so the point never falls inside it on the way.
+    u.stats.turn_omega = f(1.0);
+    u.target = Some(goal);
+    tick(&mut u);
+    assert!(u.omega != Fixed::ZERO, "steers toward the point");
+    for _ in 0..(60 * TICK_HZ) {
+        tick(&mut u);
+        if u.target.is_none() {
+            break;
+        }
+    }
+    assert!(u.target.is_none(), "arrived");
+    let off = Vec3 { x: u.pos.x - goal.x, y: u.pos.y - goal.y, z: u.pos.z - goal.z };
+    assert!((off.x * off.x + off.y * off.y + off.z * off.z).sqrt() < f(40.0), "within tooCloseToTurn");
+}
+
+/// The smooth step asks a pitched craft for the chase pace along the three-dimensional chase
+/// direction: a steep chase point ahead of a level nose asks little, so the craft brakes, where
+/// a craft without a pitch servo keeps its cruise speed.
+#[test]
+fn the_step_asks_a_pitched_craft_for_the_climbing_pace() {
+    let aim = Vec3 { x: Fixed::ZERO, y: f(300.0), z: f(10.0) };
+    let queued = [Vec3 { x: Fixed::ZERO, y: f(300.0), z: f(2000.0) }];
+    let run = |attitude| {
+        let mut u = craft(attitude);
+        u.speed = f(80.0);
+        u.target = Some(aim);
+        step(Model::Smooth, &mut u, Leg { queued: &queued, ..Leg::default() });
+        u.speed
+    };
+    let level = run(None);
+    let pitched = run(pitched(servo(), 0.0));
+    assert!(pitched < level, "pitched {} vs level {}", pitched.to_f32(), level.to_f32());
+}
+
+/// The forward push of a warp exit goes along the pitched nose.
+#[test]
+fn the_warp_exit_push_follows_the_pitched_nose() {
+    use crate::movement::approach::Warp;
+    let mut u = craft(pitched(servo(), 0.0));
+    u.stats.warp_speed = f(400.0);
+    u.speed = f(400.0);
+    u.attitude = Some(Attitude { pitch: f(0.5), ..Attitude::default() });
+    u.target = Some(Vec3 { x: Fixed::ZERO, y: f(2000.0), z: f(4000.0) });
+    let mut warp = Warp::default();
+    let before = u.pos;
+    step_shaped(Model::Smooth, &mut u, Leg::default(), None, &mut warp, 0, f(200.0));
+    let (dy, dz) = (u.pos.y - before.y, u.pos.z - before.z);
+    assert!(dz > f(80.0) / Fixed::from_int(TICK_HZ as i32) * Fixed::from_int(2), "the push is there: {}", dz.to_f32());
+    // The impulse tick and the push both go along the nose the tick starts with.
+    let (cos, sin) = attitude::cos_sin(f(0.5));
+    let ratio = (dy / dz - sin / cos).abs();
+    assert!(ratio < f(0.001), "climbs along the nose: {}", (dy / dz).to_f32());
 }
