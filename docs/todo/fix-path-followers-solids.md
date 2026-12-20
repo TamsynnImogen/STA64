@@ -1,4 +1,4 @@
-# Pathfinding: formation followers keep clear of solids (#NNNN)
+# Pathfinding: formation followers keep clear of solids (#2373)
 
 ## Follow-ups
 

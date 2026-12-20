@@ -1,4 +1,4 @@
-# PR #NNNN: Pathfinding: formation followers keep clear of solids (ADR 0011 G5)
+# PR #2373: Pathfinding: formation followers keep clear of solids (ADR 0011 G5)
 
 Evidence grade: STA64's own rule (ADR 0011 G5, "Solids"); not measured. The originals plan
 without the mover's size and leave a follower to its steering (read from the executables,
