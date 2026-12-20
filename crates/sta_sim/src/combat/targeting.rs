@@ -331,7 +331,9 @@ impl Sim {
                 }
                 if f.assist_on_ally_fire && self.engagement.fired.get(a.id).is_some() {
                     let reach = def.sensor.max(range);
-                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts))).map(|t| t.id);
+                    // The idle craft's own pick passes over a target marked invalid for its team
+                    // (`invalid_target`; the engine's valid-target test).
+                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t))).map(|t| t.id);
                     if pick.is_some() {
                         break;
                     }

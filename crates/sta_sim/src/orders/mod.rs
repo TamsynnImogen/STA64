@@ -716,7 +716,8 @@ impl Sim {
                     }
                     let seen = seats.then(|| visibility.iter().find(|(p, _)| *p == owner).map_or(&[][..], |(_, ids)| ids.as_slice()));
                     let derelicts = targeting::Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
-                    let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts);
+                    // A target marked invalid for the craft's team is no pick (`combat::invalid_target`).
+                    let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t);
                     let current = self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| ok(t) && flat(pos, t.pos) <= reach).map(|t| t.id);
                     // The best-scoring candidate, else (Armada II family) the nearest: a score at or
                     // below the floor is no best.

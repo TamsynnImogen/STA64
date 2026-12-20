@@ -2562,6 +2562,13 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     if era == ContentEra::Current && w.base.ignore_valid_as_target == Some(true) {
         c.flag("ignore_valid_as_target", true);
     }
+    // `sta_sim::combat::invalid_target`: the team mark, and the Roots gate and damage multiplier.
+    if era == ContentEra::Current && w.base.force_invalidate_target == Some(true) {
+        c.flag("force_invalidate_target", true);
+    }
+    if era == ContentEra::Current && let Some(lod) = w.base.lod_shift.filter(|v| *v != Fixed::ZERO) {
+        c.raw("lod_shift", &fixed_text(lod));
+    }
     if features.weapon_cloak_fire && w.base.cloak_enable == Some(true) {
         c.raw("cloak_enable", "1");
     }

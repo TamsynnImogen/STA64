@@ -2452,6 +2452,10 @@ pub struct WeaponBaseDef {
     pub ignore_shield: Option<bool>,
     /// Ordnance `forceInvalidateTarget` (Armada II).
     pub force_invalidate_target: Option<bool>,
+    /// Ordnance `lodShift`, read only in the Roots profile (the Roots engine's damage multiplier
+    /// on a target with less shield than the base damage, and its crew gate on the
+    /// `forceInvalidateTarget` mark; no other game reads it).
+    pub lod_shift: Option<Fixed>,
     /// Ordnance `canAttackStations` (Armada II mines).
     pub can_attack_stations: Option<bool>,
     /// Ordnance `specialValue`.

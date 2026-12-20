@@ -33,6 +33,8 @@ sources:
   - crates/sta_sim/src/combat/flight.rs
   - crates/sta64/src/render/fx/weapons.rs
   - crates/sta64/src/render/fx/impacts.rs
+  - crates/sta_sim/src/combat/invalid_target.rs
+  - crates/sta_sim/src/specials/automatic/utility.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -426,6 +428,47 @@ ignores it altogether. STA64 caps the magnitude at one million.
 
 ```ini title="decoy_buoy.odf"
 attackPower = -1000
+```
+
+## Targets held by a beam: `forceInvalidateTarget` and `lodShift`
+
+`forceInvalidateTarget = 1` in an **ordnance** file (on a weapon file the key
+does nothing) marks the ordnance's target as off limits for the firing ship's
+own player. In every Armada II family profile the ordnance sets the mark when it
+takes its target, on every update a beam is held, and when it hits; a special
+weapon ordered on a target sets it as it is cast. A phase-cloaked target is not
+marked, nor is a target hidden in a nebula when the firing ship is not.
+
+While a unit is marked for a player, that player's own ships and stations:
+
+- fire no regular weapon at it, not even when it is their attack order's target,
+  except on the update the attack (or any order naming it) is given, so one
+  volley goes out and then they hold;
+- do not pick it for fire on their own, for an attack without a target or while
+  guarding;
+- leave it out of their automatic special-weapon choice, unless that special
+  weapon sets `ignoreValidAsTarget = 1`.
+
+Other players are not affected: an ally or a third party still shoots at it.
+
+How long the mark lasts depends on the game. Stock Armada II and Fleet
+Operations 3.x and 4.0 clear it on every update, so it holds only while the
+ordnance keeps setting it (a held beam, a stream of hits). Roots keeps every
+mark on a ship or station while an enemy has hit it recently (within a short
+fixed window of the engine).
+
+`lodShift` is an ordnance key only Roots reads:
+
+- A non-zero value multiplies a hit on a ship or station whose current shields
+  are below the hit's base damage (`damageBase`, for the target's class).
+- Ordnance fired by a computer player's unit with a non-zero `lodShift` does not
+  set the mark while the target's current crew is above the value; a negative
+  value never sets it. A human player's ordnance always does.
+
+```ini title="grapple_beam_ordnance.odf"
+classLabel = "holding_bm"
+forceInvalidateTarget = 1
+lodShift = 250
 ```
 
 ## Weapon delays, hit chance and impact explosions

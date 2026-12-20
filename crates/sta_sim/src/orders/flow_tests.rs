@@ -146,9 +146,14 @@ fn a_switch_to_attack_special_at_an_enemy_becomes_an_attack_on_it() {
 #[test]
 fn a_special_whose_ordnance_invalidates_the_target_attacks_without_one() {
     let mut s = scene(Profile::Sta2Classic, "st_caster", |w| w.base.force_invalidate_target = Some(true));
+    let db = Arc::clone(s.sim.content.as_ref().unwrap());
+    let far = s.sim.spawn_def(db.key("st_target").unwrap(), THEM, v(0, -300), AHEAD).unwrap();
     let enemy = s.enemy;
     cast(&mut s, 0, Target::Entity(enemy));
     assert!(matches!(job(&s), Some(Job::AttackAny)));
+    // The cast marked its target for the caster's team (`combat::invalid_target`), so the attack
+    // without a target takes the other enemy.
+    assert_eq!(attacking(&s), Some(far));
 }
 
 #[test]

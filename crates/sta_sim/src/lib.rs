@@ -265,6 +265,8 @@ pub struct Sim {
     approach_warp: movement::approach::Warp,
     /// Recent hits and shots for assists (SIM-36); in the digest once any is.
     engagement: combat::targeting::Engagement,
+    /// The per-team invalid-as-target marks (`forceInvalidateTarget`); in the digest once any exists.
+    invalid_targets: combat::invalid_target::InvalidTargets,
     /// Alert levels, last enemy hits and ally attack counters (LUA-32); in the digest once any exists.
     alerts: alert::Alerts,
     /// Pending start-helper lifecycle steps (SIM-28); in the digest once any exist.
@@ -400,6 +402,7 @@ impl Sim {
             ferengi: Default::default(),
             approach_warp: Default::default(),
             engagement: Default::default(),
+            invalid_targets: Default::default(),
             alerts: Default::default(),
             start_effects: Default::default(),
             replacements: Default::default(),
@@ -757,6 +760,8 @@ impl Sim {
                 let took: Vec<EntityId> = units.iter().copied()
                     .filter(|&id| self.weapons.attack_of(id) == Some(*target) && self.unit(id).is_some_and(|u| u.orderable()))
                     .collect();
+                // The new order clears each taker's team mark on its target (`combat::invalid_target`).
+                self.clear_invalid_mark_on_order(&took, *target);
                 for &id in &took {
                     self.movement.clear_waypoints(id);
                 }
@@ -809,6 +814,11 @@ impl Sim {
                     {
                         Some(true) => {
                             accepted = true;
+                            // The new order clears the caster's team mark on its target before the
+                            // cast may set it again (`combat::invalid_target`).
+                            if let command::Target::Entity(t) = *target {
+                                self.clear_invalid_mark_on_order(&[id], t);
+                            }
                             // A converted Mine attack runs its own follow-up (`economy::ships`).
                             if !self.mine_cast {
                                 self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target, false);
@@ -824,6 +834,9 @@ impl Sim {
                                 self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
                             }
                             self.hold_a2_special(&db, id, *slot, *target);
+                            if let command::Target::Entity(t) = *target {
+                                self.clear_invalid_mark_on_order(&[id], t);
+                            }
                             accepted = true;
                         }
                         Some(false) => {}
@@ -989,6 +1002,9 @@ impl Sim {
             self.forget_hits_of_cloakers(cloak_from);
             self.raise_alert_of_cloakers(cloak_from);
             let from = self.events.len();
+            // The engine clears the invalid-target marks here, after its command processing and
+            // before its ordnance update (`combat::invalid_target`).
+            self.begin_invalid_marks(&db, &hidden);
             let mut lost = self.step_a2_specials(&db);
             lost.extend(died);
             lost.extend(fallen_into_wells);
@@ -1011,6 +1027,7 @@ impl Sim {
             self.weapons.set_special_fire(special_fire);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
+            self.weapons.set_invalid_marks(self.invalid_targets.rows());
             let cease_fire = self.fleet_cease_fire();
             let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
@@ -1021,6 +1038,7 @@ impl Sim {
             self.reflect_special_hits(&db, from, &mut impact_rules);
             self.record_engagement(from);
             self.record_enemy_hits(from);
+            self.finish_invalid_marks(&db, from);
             // An attack whose target is gone leaves no course behind (SIM-36).
             for id in self.weapons.take_ended() {
                 if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft) {
@@ -1382,6 +1400,9 @@ impl Sim {
         }
         if !self.engagement.is_empty() {
             self.engagement.hash_into(&mut h);
+        }
+        if !self.invalid_targets.is_empty() {
+            self.invalid_targets.hash_into(&mut h);
         }
         h.u64(self.labels.len() as u64);
         for (id, label) in self.labels.iter() {

@@ -467,6 +467,7 @@ impl Sim {
         self.approach_warp.remove(id);
         self.watchdog.remove(id);
         self.engagement.remove(id);
+        self.invalid_targets.remove(id);
         self.economy.remove_docks(id);
         self.economy.forget_infinite(id);
         self.economy.forget_removed(id);

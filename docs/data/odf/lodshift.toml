@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Undocumented level-of-detail shift value"
 
 [support]
-status = "no"
-note = "No effect in stock Armada II, Fleet Operations 3.x or 4.0 (the stored value has no reader); Armada I: no reader found; the Roots engine applies a damage multiplier and a team-mark gate, which are not implemented. Not read by STA64."
+status = "yes"
+note = "Roots only (an ordnance key; stock Armada II, Fleet Operations 3.x and 4.0 store it and never read it, Armada I has no reader): a non-zero value multiplies a hit on a craft or station whose current shields are below the hit's base damage, after the variance, and stops ordnance of a computer seat's unit from marking a target invalid (forceInvalidateTarget) while the target's current crew is above it; a negative value never marks. Read by STA64 in the Roots profile only."
 ignored = ["A1", "A2", "FO3", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

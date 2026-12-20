@@ -89,6 +89,8 @@ impl Sim {
         {
             return false;
         }
+        // A sustained beam marks its target every update (`combat::invalid_target`).
+        self.mark_from_ordnance(db, w, channel.source, channel.target);
 
         let per_tick = Fixed::from_int(TICK_HZ as i32);
         match rule.effect {

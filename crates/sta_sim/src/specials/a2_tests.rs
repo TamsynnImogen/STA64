@@ -2413,10 +2413,12 @@ fn a_converted_mine_order_ends_a_running_beam_only_when_it_needs_a_target() {
 fn the_first_shot_of_a_converted_mine_attack_hands_over_as_the_engine_does() {
     use sta_content::stock_special::{Beam, StockSpecial};
     // (switchToAttack, needTarget, forceInvalidateTarget) -> (attacks the target, attack without
-    // a target, mining again)
+    // a target, mining again). With `forceInvalidateTarget` the beam marks its target invalid for
+    // the freighter's team (`combat::invalid_target`): the attack without a target finds no other
+    // enemy to take here, and STA64 ends an attack without a target that has nothing to pick.
     let cases = [
         (None, false, false, (true, false, false)),
-        (Some(true), false, true, (false, true, false)),
+        (Some(true), false, true, (false, false, false)),
         (Some(false), true, false, (false, false, false)),
         (Some(false), false, false, (false, false, true)),
     ];

@@ -12,6 +12,7 @@ pub mod flight;
 pub(crate) mod fire_node;
 pub(crate) mod ordnance_motion;
 pub mod hit_roll;
+pub mod invalid_target;
 pub mod muzzle;
 pub mod pd;
 pub mod targeting;
@@ -55,3 +56,5 @@ mod first_shot_tests;
 mod targeting_tests;
 #[cfg(test)]
 mod special_fire_tests;
+#[cfg(test)]
+mod invalid_target_tests;

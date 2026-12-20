@@ -57,6 +57,10 @@ impl Sim {
         let (owner, hull) = (unit.owner, unit.hull[0]);
         let Some(def) = db.unit(unit.def) else { return };
         let Some((_, kind, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return };
+        // The cast marks its target invalid for the caster's team (`combat::invalid_target`).
+        if let Target::Entity(t) = target {
+            self.mark_on_commanded_special(db, w, id, t);
+        }
         // A toggle or a point-defence switch is no cast that fires. A Fleet Operations ram is
         // the craft's own run at its target, which any later order ends in STA64: no follow-up
         // (the hook's ram process is not traced).

@@ -921,6 +921,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.production.build_time_percent()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.beam_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.mining_difficulty_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.invalid_targets.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1529,6 +1530,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the invalid-target marks (`combat::invalid_target`).
+        let (invalid_target_rows, rest): (crate::combat::invalid_target::InvalidTargetRows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1792,6 +1799,11 @@ impl Sim {
         if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(clock, hull(*id))) {
             return Err(SnapshotError::Corrupt("warp ramp longer than a ramp can be, with a shift out of range or from the future".into()));
         }
+        if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+            return Err(corrupt("invalid-target marks outside the Armada II family"));
+        }
+        let invalid_targets = crate::combat::invalid_target::InvalidTargets::from_rows(invalid_target_rows, |id| units.contains(id))
+            .ok_or_else(|| corrupt("invalid-target marks out of order, empty or of an unknown entity"))?;
         let engagement = crate::combat::targeting::Engagement::from_rec(engagement_rows, clock, |id| units.contains(id))
             .ok_or_else(|| SnapshotError::Corrupt("engagement rows out of order, from the future or of an unknown entity".into()))?;
         let mut alerts = crate::alert::Alerts::from_rec(
@@ -1929,6 +1941,7 @@ impl Sim {
             approach_warp,
             watchdog,
             engagement,
+            invalid_targets,
             alerts,
             start_effects,
             replacements,
@@ -2643,10 +2656,10 @@ mod tests {
         // scales and seat colours (two lists), the remembered drop-off stations and the computer
         // players' resource plans, then the script's unset game speed, the invincible flags and the
         // converted Mine attacks, freight motions and `HardpointShift` nodes (four empty lists), and the
-        // build-time modifier (one byte, 100), then the mining shots and the mining difficulty (two
-        // empty lists).
-        assert_eq!(body[body.len() - 3], 100);
-        let mut numbered = body[..body.len() - 20].to_vec();
+        // build-time modifier (one byte, 100), then the mining shots, the mining difficulty and the
+        // invalid-target marks (three empty lists).
+        assert_eq!(body[body.len() - 4], 100);
+        let mut numbered = body[..body.len() - 21].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

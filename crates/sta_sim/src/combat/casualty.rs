@@ -626,8 +626,22 @@ pub(crate) fn clear_derelict(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx) {
 pub(super) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, damage: Fixed, variance_multiplier: Fixed, channels: Option<super::damage::DamageChannels>, location: Option<sta_content::target_hardpoints::AimLocation>) -> (Fixed, Fixed, bool) {
     // SIM-73 `weapon_target_damage`: the target's own variance row.
     let variance = if db.weapon_features(w).weapon_target_damage { super::hit_roll::variance_for(db, w, t) } else { w.damage_variance };
-    let d = varied(damage, variance * variance_multiplier, ctx.rng);
+    let d = roots_lod_shift(t, w, db, varied(damage, variance * variance_multiplier, ctx.rng));
     resolve_after_variance(t, def, db, ctx, pool, d, w.crew_loss.unwrap_or_default(), channels, location.map(location_spot))
+}
+
+/// Roots `lodShift`: a hit on a craft or station whose current shields are below the hit's base
+/// damage (its `damageBase` row for the target, before the roll) is multiplied by a non-zero
+/// `lodShift`, after the variance and before the split between shields and hull (read from the
+/// Roots engine, static; no other game reads the key, so `lod_shift` is only set under Roots).
+pub(crate) fn roots_lod_shift(t: &Entity, w: &WeaponDef, db: &ContentDb, d: Fixed) -> Fixed {
+    let Some(lod) = w.base.lod_shift.filter(|v| *v != Fixed::ZERO) else { return d };
+    let shields = t.shields.now.iter().fold(Fixed::ZERO, |a, s| a + *s);
+    if matches!(t.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) && shields < super::hit_roll::damage_for(db, w, t) {
+        d * lod
+    } else {
+        d
+    }
 }
 
 /// Armada I allocates the shield-protected part to its one health pool and

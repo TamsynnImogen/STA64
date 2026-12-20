@@ -705,6 +705,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             // No such ordnance key in Armada I (read from the executable, static).
             d.base.force_invalidate_target = None;
         }
+        // `lodShift`: every Armada II family engine stores it, only the Roots engine reads it
+        // (read from the executables, static).
+        if profile == crate::Profile::Fo4 {
+            d.base.lod_shift = signed(&mut o, "lodShift");
+        }
         let loss = crate::def::OrdnanceCrewLoss {
             threshold: o.fixed("damageThreshold"),
             shield: o.fixed("shieldCrewModifier"),
@@ -1679,6 +1684,17 @@ mod tests {
         for profile in crate::Profile::ALL {
             assert_eq!(sounds_in(profile, gun, "classLabel = \"photontorpedo\"\nshotInfo = \"InventedImpact\"\n").shot_info.as_deref(), Some("InventedImpact"), "{profile:?}");
             assert_eq!(sounds_in(profile, gun, "classLabel = \"photontorpedo\"\nshotInfo = \"\"\n").shot_info, None, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn only_roots_reads_the_ordnance_lod_shift() {
+        let gun = sta_odf::resolve("gun", &mut |_| Some("[WeaponClass]\nclassLabel = \"cannon\"\nlodShift = 3\n".to_owned())).unwrap();
+        let shot = sta_odf::resolve("shot", &mut |_| Some("classLabel = \"photontorpedo\"\nlodShift = 2.5\n".to_owned())).unwrap();
+        for profile in crate::Profile::ALL {
+            let b = weapon_def_for_profile("gun", &gun, Some(&shot), profile, false, &mut Vec::new()).0.base;
+            let read = (profile == crate::Profile::Fo4).then(|| Fixed::from_f64(2.5));
+            assert_eq!(b.lod_shift, read, "{profile:?}: the ordnance's value, never the weapon's");
         }
     }
 
