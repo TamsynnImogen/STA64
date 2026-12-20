@@ -1,4 +1,4 @@
-# Roots leftovers: loss costs, shields and combat voices (PR #0000)
+# Roots leftovers: loss costs, shields and combat voices (PR #2305)
 
 ## Needs your check
 
@@ -8,6 +8,6 @@
 
 - [ ] `shieldScale` (Roots), simulation: a shot meets the shield on the ellipsoid with its radii times the key, so a projectile detonates there, earlier, and grazing shots that miss the craft's own ellipsoid hit. STA64's Fleet Operations profiles have no shield contact for projectiles yet; give Fo4 the shield geometry first (#883). (build-ready: Fo4 only: test ellipsoid radii times the key; read from the executable, static)
 - [ ] `shieldScale` (Roots): the craft's selection effect is drawn the key times larger (#883). STA64 draws another selection marker under Roots; establish which selection visual Roots shows first.
-- [ ] Armada II family: a craft whose model radius is below the header's minimum strategic-view object radius is drawn enlarged by the ratio, capped by the header's maximum strategic-view object scale, while the normal camera is active; Roots then also scales its shield caps by `shieldScale` (#2112). STA64 draws no craft enlarged. (build-ready: Sta2Classic, Fo3, FleetOps4, Fo4: rule as stated, both values from `RTS_CFG.h`; read from the executable, static)
+- [ ] Armada II family: a craft whose model radius is below the header's minimum strategic-view object radius is drawn enlarged by the ratio, capped by the header's maximum strategic-view object scale, while the normal camera is active; Roots then also scales its shield caps by `shieldScale` (#2304). STA64 draws no craft enlarged. (build-ready: Sta2Classic, Fo3, FleetOps4, Fo4: rule as stated, both values from `RTS_CFG.h`; read from the executable, static)
 - [ ] `missileDetonator`: the shipped detonator craft run the engine's missile controller named by their `aiName`, not the commanded special-weapon task; STA64 parks them outside a very short detonator range, and the Roots detonator, a cannon launching a black-hole ordnance, gets no special slot, so it never fires (#1735). (build-ready: Sta2Classic, Fo3, FleetOps4, Fo4: rule in #1735; read from the executable, static)
 - [ ] `destroyed*Cost`: the charge's computer-seat factor needs a per-seat computer difficulty, the resource-cost slider and the unit cost modifier as match settings, which STA64 does not have; adding them is new match state (#1993, #2050).
