@@ -128,7 +128,7 @@ lacks is refused when it is built, before anything runs, with one line per
 unresolved reference naming the object and the kind:
 `scene: [Object.<name>] Odf=<odf>: weapon "<name>" not found`. The kinds are
 `weapon` (a hardpoint's weapon ODF is not defined, or its include chain is
-broken), `ordnance` (a weapon's `ordName` ODF is missing), `model` and
+broken), `ordnance` (a required `ordName` ODF is missing), `model` and
 `texture` (the model file, or a texture its meshes name, is not found as the
 renderer looks for them; needs `--install-content`, since built-in content has
 no files). An ODF whose own `#include` is missing is not in the content
@@ -138,6 +138,14 @@ the install. `AllowMissing=weapons,ordnance,textures,models` (or `all`) in
 `[Scene]`, or in one `[Object.*]`, keeps those kinds out of the check, for
 tests *of* broken content. Spawns made later by the `spawn` command are not
 checked.
+
+A ranged object affector in the Armada II family can run without a separate
+shot (guide p. 255, #2382). The loader still reports unresolved names. The
+strict scene check allows this optional reference without relaxing any other
+check. To test a local scene against real content warnings, set
+`STA64_SCENE_ROOT`, `STA64_SCENE_MOD` and `STA64_SCENE_FILE`, then run
+`tools/agent-cargo test -p sta_bench --test scene_content installed_strict -- --ignored`.
+This exercises scene construction without model validation or rendering.
 
 **Why maps help parity.** Same `Map=`, same `Seed=`, compared after N seconds
 needs no coordinates to agree between engines: the map places its own objects
