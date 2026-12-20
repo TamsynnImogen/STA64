@@ -1752,9 +1752,11 @@ impl Weapons {
                 let cooling = if temporary { !specials.fleet_extra_ready(u.id, key, tick) }
                     else { self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) };
                 let Some(w) = db.weapon(key) else { continue };
-                if let Ok(n) = self.sole.binary_search_by_key(&u.id, |row| row.0) && self.sole[n].1 != key {
+                let sole = self.sole.binary_search_by_key(&u.id, |row| row.0).ok().map(|n| self.sole[n].1);
+                if sole.is_some_and(|only| only != key) {
                     continue;
                 }
+                let sole = sole.is_some();
                 let hardpoint_arc = hardpoint_arc.filter(|_| db.legacy_fire_arcs(def, w));
                 if turret.is_none() && cooling {
                     continue;
@@ -1835,6 +1837,13 @@ impl Weapons {
                 });
                 let target = if point_aim.is_some() {
                     None
+                } else if sole {
+                    // The missile controller fires its regular detonator at the order's target
+                    // alone, once the bounding-sphere gap is below the range (`orders::missile_detonator`).
+                    self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
+                        target.hull[0] > Fixed::ZERO && !target.flags.contains(UnitFlags::DYING)
+                            && crate::orders::missile_detonator::sphere_gap(db, u, target) < w.range
+                            && arc.allows(u, target.pos))
                 } else if resupply {
                     self.ammunition.marker_target(u.id, i as u8).and_then(|target| units.get(target))
                         .filter(|target| flat(u.pos, target.pos).1 <= w.range && arc.allows(u, target.pos))

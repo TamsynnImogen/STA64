@@ -250,8 +250,9 @@ color = 1.0 0.6 0.2
 ## A ship that attacks with one weapon
 
 `missileDetonator` names one of the craft's own weapons, special or regular. An
-attack order on a unit then uses that weapon, and the attack cursor is offered
-on enemies even when the craft has no regular weapon. Armada II and every Fleet
+attack order on a unit, and a special order aimed at a unit (whichever special
+button), then uses that weapon; a special order aimed at a point does not. The
+attack cursor is offered on enemies even when the craft has no regular weapon. Armada II and every Fleet
 Operations build read the key, all by the same rule; Armada I has no such key
 and ignores it.
 
@@ -260,8 +261,8 @@ attaches:
 
 - **The engine's missile controller** (the name written exactly as the engine
   spells it): the craft rams. It flies at the target's centre and, once close,
-  steers straight at it at full impulse speed (not capped to combat speed),
-  as long as its weapons system is on. A planet far off is approached beside it,
+  steers straight at it at full impulse speed (not capped to combat speed, and
+  without braking), as long as its weapons system is on. A planet far off is approached beside it,
   with a warp request. The weapon fires whenever the gap between the two
   bounding spheres, measured in 3D, is below the weapon's range, and the order
   stays after the shot. The order ends when the target is destroyed or dying,

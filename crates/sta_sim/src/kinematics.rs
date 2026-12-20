@@ -157,6 +157,10 @@ pub struct Leg<'a> {
     /// temporary cap (approach, group pace, gravity, chant): the turn limits measure the speed
     /// against it, so a craft slowing to a cap keeps its impulse-level limits (`None`: `max_speed`).
     pub impulse: Option<Fixed>,
+    /// Pursue the target: the chase point moves at the speed limit, so the craft neither brakes
+    /// onto the target nor arrives at it (the missile controller's ram,
+    /// `orders::missile_detonator`). Smooth model only.
+    pub pursue: bool,
 }
 
 pub(crate) fn dt() -> Fixed {
@@ -285,6 +289,8 @@ pub(crate) struct Plan {
     pub face: Option<Vec3>,
     /// Armada I Director’s Cut's pursuit or maneuver for this tick.
     pub dogfight: Option<Dogfight>,
+    /// Hold the speed limit onto the target with no arrival braking ([`Leg::pursue`]).
+    pub pursue: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -503,7 +509,7 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
     }
     let impulse = u.stats.max_speed;
     u.stats.max_speed = cap;
-    step(model, u, leg);
+    step(model, u, Leg { pursue: plan.pursue, ..leg });
     u.stats.max_speed = impulse;
 }
 
@@ -768,12 +774,12 @@ impl Sim {
                 // `warp_shape`: a craft with a warp phase enters, flies and leaves by the shape.
                 (None, plan) if self.approach_warp.phase(u.id).is_some() && warp_shape(db, u) => {
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
-                    step_shaped(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0) }, plan, &mut self.approach_warp, self.clock, radius);
+                    step_shaped(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false }, plan, &mut self.approach_warp, self.clock, radius);
                 }
-                (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0) }, plan),
+                (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false }, plan),
                 // Out of warp with no attack left: the warp-out still runs.
-                (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0) }, Plan::default()),
-                (None, None) => step(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0) }),
+                (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false }, Plan::default()),
+                (None, None) => step(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false }),
             }
             (u.stats.max_speed, u.stats.warp_speed, u.stats.turn_omega, u.stats.combat_speed) = own;
             if crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy) {
@@ -1258,7 +1264,7 @@ mod smooth {
         // from the executable, static). Without a pitch servo the straight line has already
         // landed it on the height, and the plane distance decides.
         let arrive_dist = if attitude::pitches(u) { to_final_3d } else { to_final };
-        if last_leg && arrive_dist < near && u.speed < arrive_share() * st.combat_speed {
+        if last_leg && !leg.pursue && arrive_dist < near && u.speed < arrive_share() * st.combat_speed {
             u.target = None;
             halt(u, &lim, dt);
             return;
@@ -1277,7 +1283,7 @@ mod smooth {
         let h = u.heading;
         let cross = h.0 * tz - h.1 * tx;
         let dot = h.0 * tx + h.1 * tz;
-        let chase_speed = if last_leg { Fixed::ZERO } else { st.max_speed };
+        let chase_speed = if last_leg && !leg.pursue { Fixed::ZERO } else { st.max_speed };
 
         // Too close to turn: the final point is near, or the chase point
         // lies inside the full-speed turning circle on its side.

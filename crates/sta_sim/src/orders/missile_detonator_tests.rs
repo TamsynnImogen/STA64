@@ -271,7 +271,7 @@ fn the_missile_controller_rams_at_impulse_close_in_and_coasts_with_weapons_off()
         assert_eq!(goal(&sim), centre, "{profile:?}: far, at the centre");
         place(&mut sim, target, 120, 0);
         let centre = Some(sim.unit(target).unwrap().pos);
-        assert_eq!(plan(&mut sim), Some(crate::kinematics::Plan::default()), "{profile:?}: close in, no cap");
+        assert_eq!(plan(&mut sim), Some(crate::kinematics::Plan { pursue: true, ..Default::default() }), "{profile:?}: close in, no cap, no braking");
         assert_eq!(goal(&sim), centre, "{profile:?}: close in");
         sim.units.get_mut(missile).unwrap().flags = sim.unit(missile).unwrap().flags | crate::view::UnitFlags::WEAPONS_OFF;
         assert_eq!(plan(&mut sim), Some(crate::kinematics::Plan::default()), "{profile:?}: weapons off");
@@ -453,5 +453,45 @@ fn a_regular_detonators_shot_is_followed_as_a_commanded_specials() {
             assert!(fired, "{profile:?}");
             assert_eq!(sim.weapons.attack_of(rammer).is_none(), stops, "{profile:?} {switch:?} {need:?}");
         }
+    }
+}
+
+/// Inside the close gap the ram holds impulse speed onto the target's centre: it does not brake
+/// for the point it steers at, as an arriving craft would (read from the executables, static).
+#[test]
+fn the_ram_holds_impulse_speed_close_in() {
+    for profile in DETONATING {
+        let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+        let missile = spawn(&mut sim, "missile", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 2000);
+        sim.step(&[]);
+        place(&mut sim, target, 130, 0);
+        sim.weapons.set_attack(missile, target);
+        let impulse = sim.unit(missile).unwrap().stats.max_speed;
+        sim.units.get_mut(missile).unwrap().speed = impulse;
+        // Until the spheres touch: an arriving craft would brake well before.
+        let mut ticks = 0;
+        while sim.unit(missile).unwrap().pos.x < Fixed::from_int(88) {
+            sim.step(&[]);
+            assert_eq!(sim.unit(missile).unwrap().speed, impulse, "{profile:?} tick {ticks}");
+            ticks += 1;
+            assert!(ticks < 60, "{profile:?}: the ram reaches the target");
+        }
+    }
+}
+
+/// An explicit special order on an object to a detonator craft becomes the detonator's order,
+/// as an attack order does; one on a point does not. Native keeps the special order.
+#[test]
+fn a_special_order_on_an_object_becomes_the_detonators_order() {
+    for profile in DETONATING.into_iter().chain([Profile::Native]) {
+        let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+        let missile = spawn(&mut sim, "missile", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 2000);
+        let special = |target| Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![missile], slot: 0, target }) };
+        sim.step(&[special(Target::Point(Vec3 { x: Fixed::from_int(500), ..Vec3::ZERO }))]);
+        assert_eq!(sim.weapons.attack_of(missile), None, "{profile:?}: a point order");
+        sim.step(&[special(Target::Entity(target))]);
+        assert_eq!(sim.weapons.attack_of(missile) == Some(target), profile != Profile::Native, "{profile:?}");
     }
 }

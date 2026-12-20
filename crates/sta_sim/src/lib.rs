@@ -802,6 +802,13 @@ impl Sim {
                     if db.features().special_order_approach && self.units.get(id).is_some_and(|u| u.owner == c.player) {
                         self.scripted.drop_special_attack(id);
                     }
+                    // A special order on an object to a `missileDetonator` craft becomes that weapon's
+                    // order, as an attack order does (`orders::missile_detonator`).
+                    if let command::Target::Entity(t) = *target && orders::missile_detonator::converts_special_order(&db, &self.units, c.player, id, t) {
+                        let order = Order::Attack { units: vec![id], target: t };
+                        accepted |= self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(order) });
+                        continue;
+                    }
                     if cease_fire && !self.units.get(id).and_then(|unit| db.unit(unit.def))
                         .and_then(|def| specials::specials_of(&db, def).nth(usize::from(*slot)))
                         .is_some_and(|(_, weapon)| weapon.fleet_policy.override_cease_fire)

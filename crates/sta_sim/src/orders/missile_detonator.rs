@@ -26,7 +26,7 @@ use sta_content::{ContentDb, Profile, UnitDef, WeaponDef};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
 use crate::Sim;
-use crate::command::{Command, CommandKind, Order, Target};
+use crate::command::Target;
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity};
@@ -45,9 +45,9 @@ const MISSILE_PLANET_FAR_GAP: i32 = 1000;
 /// static).
 const MISSILE_PLANET_AIM_RADII: f64 = 1.5;
 
-/// The class label of the planet object type, the only type whose planet query answers yes
+/// The class labels of the planet object type, the only type whose planet query answers yes
 /// (read from the executables, static).
-const PLANET_CLASS: &str = "planet";
+const PLANET_CLASSES: [&str; 2] = ["planet", "planet_obj"];
 
 /// How the missile controller moves its craft this tick ([`missile_course`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -87,15 +87,18 @@ pub(crate) fn missile_controller(db: &ContentDb, def: &UnitDef) -> bool {
 
 /// The gap between the bounding spheres of `u` and `t`, in 3D (negative when they overlap),
 /// as the missile controller measures it.
-fn sphere_gap(db: &ContentDb, u: &Entity, t: &Entity) -> Fixed {
+pub(crate) fn sphere_gap(db: &ContentDb, u: &Entity, t: &Entity) -> Fixed {
     use crate::combat::ordnance_motion::{difference, length};
     let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
     length(difference(t.pos, u.pos)) - radius(u) - radius(t)
 }
 
-/// Is `t` a planet as the engine's planet query answers it (the planet object type only)?
+/// Is `t` a planet as the engine's planet query answers it: the planet object type (class
+/// labels `planet` and `planet_obj`, a resource object here) and no other (read from the
+/// executables, static). Shared by the planet push and the missile controller.
 pub(crate) fn is_planet(db: &ContentDb, t: &Entity) -> bool {
-    db.unit(t.def).is_some_and(|d| d.class.0 == PLANET_CLASS)
+    t.kind == crate::world::EntityKind::Resource
+        && db.unit(t.def).is_some_and(|d| PLANET_CLASSES.contains(&d.class.0.as_str()))
 }
 
 /// The missile controller's course for `u` attacking `t` (Armada II family, read from the
@@ -144,6 +147,13 @@ pub(crate) fn takes_attack(db: &ContentDb, units: &Entities, player: PlayerId, i
     })
 }
 
+/// Does a special order on `target` to `id` become its detonator's order? An explicit special
+/// order on an object is redirected to the `missileDetonator` weapon, as an attack order is
+/// (Armada II family, read from the executables, static); a location order is not.
+pub(crate) fn converts_special_order(db: &ContentDb, units: &Entities, player: PlayerId, id: EntityId, target: EntityId) -> bool {
+    db.profile().is_armada2() && takes_attack(db, units, player, id, target)
+}
+
 impl Sim {
     /// The planet `id`'s detonator is aimed at, if any: the Armada II family's push of a craft out
     /// of a planet it overlaps skips the planet its `missileDetonator` weapon targets, so such a
@@ -156,9 +166,7 @@ impl Sim {
         let def = db.unit(self.units.get(id)?.def)?;
         detonator(db, def)?;
         let t = self.units.get(target)?;
-        let planet = t.kind == crate::world::EntityKind::Resource
-            && db.unit(t.def).is_some_and(|d| matches!(d.class.0.as_str(), "planet" | "planet_obj"));
-        planet.then_some(target)
+        is_planet(db, t).then_some(target)
     }
 
     /// Whether `id`'s weapons system is off for the missile controller's ram: switched or
@@ -189,9 +197,7 @@ impl Sim {
 
     /// What follows a shot of a regular detonator weapon at the craft's attack target, without
     /// the missile controller (Armada II family, read from the executables, static): the
-    /// follow-up of a commanded special-weapon shot. With `switchToAttack` (absent: on) the
-    /// attack stands on an enemy and becomes an attack without a target on any other; with it
-    /// off, `needTarget` on stops the craft and off leaves its order.
+    /// follow-up of a commanded special-weapon shot ([`Sim::follow_commanded_weapon`]).
     pub(crate) fn follow_regular_detonator_shots(&mut self, db: &ContentDb, from: usize) {
         if !db.profile().is_armada2() {
             return;
@@ -213,20 +219,8 @@ impl Sim {
             if weapon.key != key || missile_controller(db, def) {
                 continue;
             }
-            let order = if weapon.base.switch_to_attack.unwrap_or(true) {
-                let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
-                let enemy = self.units.get(target)
-                    .is_some_and(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING) && dip.is_enemy(owner, t.owner));
-                if enemy || def.combat_orders_refused {
-                    continue;
-                }
-                Order::AttackAny { units: vec![id] }
-            } else if weapon.base.need_target.unwrap_or(false) {
-                Order::Stop { units: vec![id] }
-            } else {
-                continue;
-            };
-            self.apply_command(&Command { player: owner, seq: 0, kind: CommandKind::Order(order) });
+            let weapon = weapon.clone();
+            self.follow_commanded_weapon(db, (owner, 0), id, &weapon, Some(false), Target::Entity(target), false, true);
         }
     }
 

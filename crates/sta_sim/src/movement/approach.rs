@@ -688,7 +688,8 @@ impl Sim {
                     MissileCourse::Ram(aim) => Some(aim),
                     _ => None,
                 };
-                plans.push((id, Plan::default()));
+                // The ram holds impulse speed onto the centre and never brakes for it.
+                plans.push((id, Plan { pursue: matches!(course, MissileCourse::Ram(_)), ..Plan::default() }));
                 continue;
             }
             let Some(def) = db.unit(u.def) else { continue };

@@ -1180,11 +1180,11 @@ fn creation_default(odf: &Odf, key: &str, file: &str, warnings: &mut Vec<Warning
 /// 32-bit float (read from the executable, static).
 pub const ROOTS_OFFICER_CAP_SENTINEL: f32 = 0.12345;
 
-/// The CON-55 stat keys of a unit ODF. A value that does not parse warns and stays unset.
 /// Rule: the `aiName` by which the Armada II family attaches its missile controller to a craft;
 /// the lookup compares it case sensitively (read from the executables, static).
 const MISSILE_CONTROLLER: &str = "MissileProcess";
 
+/// The CON-55 stat keys of a unit ODF. A value that does not parse warns and stays unset.
 fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::UnitStatsDef {
     let mut r = Reader { odf, file, warnings };
     let signed = |r: &mut Reader, key: &str| r.num(key).map(Fixed::from_f64);
