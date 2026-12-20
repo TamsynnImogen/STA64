@@ -169,6 +169,11 @@ impl Sim {
         is_planet(db, t).then_some(target)
     }
 
+    /// Does `id` run the missile controller ([`missile_controller`])?
+    pub(crate) fn runs_missile_controller(&self, db: &ContentDb, id: EntityId) -> bool {
+        self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|d| missile_controller(db, d))
+    }
+
     /// Whether `id`'s weapons system is off for the missile controller's ram: switched or
     /// knocked out, or held by a special.
     pub(crate) fn weapons_system_off(&self, id: EntityId) -> bool {

@@ -495,3 +495,23 @@ fn a_special_order_on_an_object_becomes_the_detonators_order() {
         assert_eq!(sim.weapons.attack_of(missile) == Some(target), profile != Profile::Native, "{profile:?}");
     }
 }
+
+/// A beneficial special may turn an attacker onto another enemy (`Sim::beneficial_picks`); the
+/// missile controller's ram keeps to the order's target, and a craft without it takes the pick.
+#[test]
+fn the_ram_keeps_to_the_ordered_target_after_a_beneficial_pick() {
+    for profile in DETONATING {
+        for controller in [true, false] {
+            // `sim`'s missile has the same detonator craft shape without the controller.
+            let mut sim = if controller { missile_sim(profile, A2Effect::SensorJammer, 1) } else { sim(profile) };
+            let missile = spawn(&mut sim, "missile", 0, 0);
+            let ordered = spawn(&mut sim, "target", 1, 2000);
+            let other = spawn(&mut sim, "target", 1, -2000);
+            sim.weapons.set_attack(missile, ordered);
+            sim.weapons.set_beneficial_picks(vec![(missile, other)]);
+            sim.steer_attackers(&sim.gravity_wells(), &[]);
+            let goal = sim.unit(missile).unwrap().target.unwrap();
+            assert_eq!(goal.x > Fixed::ZERO, controller, "{profile:?} controller {controller}");
+        }
+    }
+}

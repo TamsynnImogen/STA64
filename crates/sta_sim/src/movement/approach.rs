@@ -653,8 +653,9 @@ impl Sim {
             // After a beneficial special the craft may close on another enemy than its order's
             // target (`Sim::beneficial_picks`).
             // With no target left (`None`), it closes on the ordered target's centre, with no
-            // buffer and no turn to face it.
-            let pick = self.weapons.beneficial_pick(id);
+            // buffer and no turn to face it. The missile controller's ram keeps to the order's
+            // target, as it consults no target choice (`orders::missile_detonator`).
+            let pick = if self.runs_missile_controller(&db, id) { None } else { self.weapons.beneficial_pick(id) };
             let centre_goal = pick == Some(None);
             let tid = pick.flatten().unwrap_or(tid);
             if self.scripted.a1_special_detouring(id) || db.profile() == sta_content::Profile::Sta2Classic && self.wormhole_transit.in_transit(id) {
