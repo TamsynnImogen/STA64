@@ -5,6 +5,7 @@ status: partial
 sidebar:
   order: 2
 sources:
+  - crates/sta64/src/ui/hud/stock/shield_ring.rs
   - crates/sta_content/src/gui_cfg.rs
   - crates/sta64/src/ui/hud/stock/layout.rs
   - crates/sta64/src/ui/gui_sprites.rs
@@ -491,3 +492,25 @@ The exact set of keys the HUD does not read (accepted but ignored) is not
 published as a list; the audit above is the authority. Whether every key of
 Armada I's older layout form is honoured was not checked.
 :::
+
+## Directional shield graphic
+
+An owned unit with four authored shield pools can show its facings on the
+stock single-selection panel. Supply the four directional sprites and
+set `infoSingleDirectionalShieldsGraphicArea` in the GUI layout.
+A producer can use `infoBuildDirectionalShieldsGraphicArea` instead.
+A zero-sized rectangle hides the graphic.
+
+The per-facing GUI area takes priority over the unit's `forwardShieldPos`,
+`aftShieldPos`, `portShieldPos` or `starboardShieldPos`. The latter are
+offsets from the graphic origin in UI units. Omitted rectangles use a
+scaled 128-unit layout. Use `directionalShieldColor`,
+`directionalShieldLowColor` and `directionalShieldCriticalColor` to tint
+normal, half-strength and quarter-strength segments.
+
+In `ART_CFG.h`, `directionalShieldDisplayMode` 1 drains each segment and
+2 changes its colour at full size. Set each of
+`directionalShieldForwardPosition`, `directionalShieldAftPosition`,
+`directionalShieldPortPosition` and `directionalShieldStarboardPosition`
+to a distinct number from 0 to 3, clockwise from the top. This leaves
+combat directions unchanged.
