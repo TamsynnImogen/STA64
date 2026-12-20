@@ -1,4 +1,4 @@
-# PR #0000: ODF: shield and hit effects per game
+# PR #2322: ODF: shield and hit effects per game
 
 Evidence grade for every row: read from the executables and the Fleet Operations hooks, static.
 

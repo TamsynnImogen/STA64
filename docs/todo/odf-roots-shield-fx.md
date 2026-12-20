@@ -1,4 +1,4 @@
-# Shield and hit effects per game (PR #0000)
+# Shield and hit effects per game (PR #2322)
 
 ## Needs your check
 
