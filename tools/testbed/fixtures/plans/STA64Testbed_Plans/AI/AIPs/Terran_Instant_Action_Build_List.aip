@@ -1,0 +1,3 @@
+﻿#include "PATROL.h"
+int checkTechnologyAvailable = REQUIRE_TECH;
+Patrol the_build_list[1] = { "tb_t_scout", PAIR };

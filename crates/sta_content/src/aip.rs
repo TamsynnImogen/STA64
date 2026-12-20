@@ -41,7 +41,9 @@ pub(crate) fn instant_action_plans(
 ) -> BTreeMap<String, InstantActionPlan> {
     let read = |path: &str| {
         let bytes = vfs.read(path)?.ok()?;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+        // Decode each file before recognizing directives. A UTF-8 signature
+        // must not hide the first include or a definition in its header.
+        Some(crate::strings::decode_text(&bytes))
     };
     let mut load = |name: &str| read(&format!("{AIP_DIR}{name}")).or_else(|| read(name));
     let a1 = profile == Profile::Sta1Classic;

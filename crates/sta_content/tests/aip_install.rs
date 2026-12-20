@@ -39,7 +39,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn read(p: &Path) -> Option<String> {
-    std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    std::fs::read(p).ok().map(|b| sta_content::strings::decode_text(&b))
 }
 
 #[test]

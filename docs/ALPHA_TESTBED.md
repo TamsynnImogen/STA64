@@ -6,6 +6,24 @@ distribute, and gives testers one map per group of systems so a report points
 at one area. Release target: **24 December 2026** (closed alpha, invited
 testers only). Packages TOOL-20..25 in [WORKPLAN.md](WORKPLAN.md).
 
+## Optional AI plan encoding scenario (#2361)
+
+Copy `tools/testbed/fixtures/plans/STA64Testbed_Plans` alongside
+`STA64Testbed` and mount the child as Armada II (AssetVersion 20000).
+The first line of the Terran plan includes a header that sets
+`checkTechnologyAvailable` to 1 and requests two scouts via the build
+list. Both files deliberately start with a UTF-8 byte order mark.
+Compare the resolved list and AI orders to a copy saved without those
+marks. A list entry is a request. Construction also needs an available
+producer, technology and resources.
+
+The guide describes AI files and lists on pp. 92–96. Encoding follows
+STA64's existing legacy text convention. The guide does not establish
+original engine support for signatures. The `sta_content` integration
+test `aip_text` also moves the header to a lower layer and checks the
+technology gate before and after acquiring the required relay. The A1
+case loads a legacy-encoded default plan alongside the UTF-8 files.
+
 ## Optional wreckage scenario (#2289)
 
 Copy `tools/testbed/fixtures/wreckage/STA64Testbed_Wreckage` next to the
