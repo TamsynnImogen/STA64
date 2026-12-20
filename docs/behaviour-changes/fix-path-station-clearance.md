@@ -1,4 +1,4 @@
-# PR #NNNN: Pathfinding: plan around stations as they collide
+# PR #2371: Pathfinding: plan around stations as they collide
 
 Evidence grade: STA64's own improvements (ADR 0011 G11), not rules of the originals. The originals plan round a station's footprint (model box and side buffers) without the mover's size, on a quadtree, at a very high but finite cost (read from the executable, static); collision uses the shield ellipsoid in the Armada II family. On by default in every profile.
 
