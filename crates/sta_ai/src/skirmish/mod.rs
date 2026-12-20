@@ -1433,4 +1433,6 @@ mod special_forces_tests;
 #[cfg(test)]
 mod derelict_tests;
 #[cfg(test)]
+mod wormhole_perception_tests;
+#[cfg(test)]
 mod tests;
