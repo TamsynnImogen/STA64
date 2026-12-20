@@ -502,17 +502,12 @@ pub(crate) fn parse(
     a1: bool,
 ) -> Option<(StockSpecial, sta_core::Tick)> {
     if class == "speed_boost" && !a1 {
-        return Some((
-            StockSpecial::SpeedBoost {
-                multiplier: Fixed::from_f64(
-                    launcher
-                        .num("speedModifier")
-                        .unwrap_or(3.0)
-                        .clamp(1.0, 10.0),
-                ),
-            },
-            0,
-        ));
+        // `speedModifier`, with the engine's default when absent (read from the executable, static). A negative factor is kept: Roots
+        // builds faster by its magnitude and leaves the speed alone (`sta_sim::specials::Specials::build_boost`);
+        // elsewhere it changes nothing. The bounds (1 to 10 for a speed factor, -1000 below zero) are STA64's.
+        let factor = launcher.num("speedModifier").unwrap_or(3.0);
+        let factor = if factor < 0.0 { factor.max(-1000.0) } else { factor.clamp(1.0, 10.0) };
+        return Some((StockSpecial::SpeedBoost { multiplier: Fixed::from_f64(factor) }, 0));
     }
     if !a1 {
         match class {
@@ -826,5 +821,23 @@ mod tests {
         assert_eq!(range("-40"), Fixed::from_int(-10));
         assert_eq!(range("40"), Fixed::from_int(10));
         assert_eq!(range("1.5"), Fixed::from_f64(1.5));
+    }
+
+    /// The speed boost keeps a negative `speedModifier` (Roots' build boost) and bounds a speed factor to 1..10.
+    #[test]
+    fn a_speed_boost_keeps_a_negative_factor() {
+        let factor = |text: &str| {
+            let odf = sta_odf::resolve("x", &mut |_| Some(text.to_owned())).unwrap();
+            let mut warnings = Vec::new();
+            let mut launcher = Reader { odf: &odf, file: "w.odf", warnings: &mut warnings };
+            match parse(&mut launcher, None, "speed_boost", None, false) {
+                Some((StockSpecial::SpeedBoost { multiplier }, _)) => multiplier,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(factor("speedModifier = -1.75\n"), Fixed::from_f64(-1.75));
+        assert_eq!(factor("speedModifier = 0.5\n"), Fixed::ONE);
+        assert_eq!(factor("speedModifier = 40\n"), Fixed::from_int(10));
+        assert_eq!(factor(""), Fixed::from_int(3));
     }
 }

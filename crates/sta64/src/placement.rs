@@ -97,7 +97,7 @@ pub fn ghost_site_with_context(
                 orbit: Some(Err(e)),
             };
         }
-        None => (cursor, facing, None),
+        None => (site::aligned(db, what, cursor), facing, None),
     };
     let others = view
         .units

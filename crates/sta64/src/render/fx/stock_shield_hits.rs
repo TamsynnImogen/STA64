@@ -159,6 +159,8 @@ fn type_models(db: &ContentDb) -> BTreeSet<String> {
 
 fn impact_model(profile: Profile, def: Option<&UnitDef>, fraction: f32) -> Option<String> {
     reads_cap_keys(profile).then_some(())?;
+    // Roots: a class whose hit effects see full shields never shows its critical model.
+    let fraction = if def.is_some_and(|d| d.hit_effects_see_full_shields(profile)) { 1.0 } else { fraction };
     // The original stores the fraction as a float and compares it to a
     // wider 0.2 constant. Widening here preserves the same boundary.
     let key = FLEET_OPS_HIT_KEYS[usize::from(f64::from(fraction) <= 0.2)];

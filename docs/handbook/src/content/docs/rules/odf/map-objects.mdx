@@ -16,6 +16,11 @@ sources:
   - crates/sta_sim/src/start_effects.rs
   - crates/sta_mission/src/api/transwarp.rs
   - crates/sta64/src/ui/hud/stock/selection_readouts.rs
+  - crates/sta_sim/src/production/site.rs
+  - crates/sta_content/src/def.rs
+  - crates/sta64/src/placement.rs
+  - crates/sta64/src/sim_link.rs
+  - crates/sta64/src/render/fx/stock_shield_hits.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -134,6 +139,33 @@ keep their radius-based bounds.
 the original's skirmish setup. STA64 has no map-depth option and always plays
 the default depth, so both keys have no effect, as in the original at that
 depth: an object above or below a site still blocks it.
+
+Roots gives `downBuffer` a second meaning: a craft whose class sets it to
+exactly `0` has its shields read as full by the hit effects. An ordnance that
+hits it always shows its `explosionShieldHit` explosion, never its
+`explosionHit`, and the shield-hit model never switches to the class's
+`ShieldHitCritical` look, however low the shields are. Any other value, or no
+key, keeps the usual effects. The other games read the key for placement only.
+
+### Grid-aligned stations (Fleet Operations 4 and Roots)
+
+A station class with `footprintAligned = 1` (or `true`) snaps its build site
+to the station placement grid, whose cell size is `STATION_PLACEMENT_GRID_SIZE`
+in `RTS_CFG.h` (the engine has its own size when the header has none). The
+point is cut down to whole cells on each axis, toward zero, and moved to the
+cell's centre; the ghost, the clearance test and the finished station all use
+that point, for the player's and the computer's orders alike. Under the Roots
+profile the station goes to the cell's corner instead when the class's
+`freighterSize` is `0` (more exactly, when its lowest byte is zero, so `256`
+does the same). Orbital stations keep their orbit slot. Stock Armada II and
+Fleet Operations 3.x do not read the key.
+
+```ini
+// mymod_outpost.odf: built on the grid, at a cell corner under Roots
+classLabel = "starbase"
+footprintAligned = 1
+freighterSize = 0
+```
 
 ## Starfields, asteroid fields and wormholes
 

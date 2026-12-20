@@ -390,7 +390,7 @@ pub(super) fn spawn_impacts(
                     // INTERIM: all hits in one tick share its end state. Direct
                     // bench messages bypass the link and have only the current view.
                     let raised = hit_shields.as_ref().and_then(|samples| samples.get(id)).unwrap_or_else(|| {
-                        HitShields::raised(link.as_ref().and_then(|link| link.curr().unit(*target)), *facing)
+                        HitShields::raised(Some(db), link.as_ref().and_then(|link| link.curr().unit(*target)), *facing)
                     });
                     let impact = gun.impact_explosion(raised)?;
                     let definition = db.explosions().explosion(impact)?;
@@ -949,11 +949,11 @@ mod tests {
             (Fixed::ZERO, Fixed::ONE), sta_content::MoveStats::default()).view();
         u.shields = [[Fixed::from_int(5), Fixed::from_int(50)], [Fixed::ZERO, Fixed::from_int(50)], [Fixed::from_int(5), Fixed::from_int(50)], [Fixed::ZERO, Fixed::from_int(50)]];
         // Shields left on the facing hit: the shield explosion, whatever the hit did to them.
-        assert_eq!(gun.impact_explosion(HitShields::raised(Some(&u), 0)), Some("shieldboom"));
+        assert_eq!(gun.impact_explosion(HitShields::raised(None, Some(&u), 0)), Some("shieldboom"));
         // Before: a hit that did shield damage took the shield explosion even when it emptied them.
-        assert_eq!(gun.impact_explosion(HitShields::raised(Some(&u), 1)), Some("hullboom"));
-        assert_eq!(gun.impact_explosion(HitShields::raised(None, 0)), Some("hullboom"), "a unit gone with the hit");
-        assert!(!HitShields::raised(Some(&u), 9));
+        assert_eq!(gun.impact_explosion(HitShields::raised(None, Some(&u), 1)), Some("hullboom"));
+        assert_eq!(gun.impact_explosion(HitShields::raised(None, None, 0)), Some("hullboom"), "a unit gone with the hit");
+        assert!(!HitShields::raised(None, Some(&u), 9));
     }
 
     /// `rootNode` puts a rumble explosion at the target's root in its frame; without it, or for another class, the

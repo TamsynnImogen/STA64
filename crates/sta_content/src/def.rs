@@ -1381,6 +1381,17 @@ pub const STARBASE_FOOTPRINT_BUFFER: f64 = 100.0;
 /// and every other game default to 0 (read from the executable, static).
 pub const ROOTS_SOUTH_BUFFER: f64 = 0.1;
 
+/// The Fleet Operations hooks' `freighterSize` when a class chain does not set it (read from the hooks, static).
+pub const FO_HOOK_FREIGHTER_SIZE: i64 = 1;
+
+/// The side of the station placement cells when `RTS_CFG.h` does not set `STATION_PLACEMENT_GRID_SIZE` (read
+/// from the executable, static; the same in every Armada II family engine).
+pub const DEFAULT_STATION_PLACEMENT_GRID_SIZE: f64 = 50.0;
+
+/// The share of a cell the Fleet Operations 4 and Roots hooks add after cutting a `footprintAligned` site down to
+/// whole cells, putting it on the cell's centre (read from the hooks, static).
+pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
+
 impl UnitDef {
     /// Whether the class is placed below the grid (`moveBelowCombatArea`). Absent, only the black hole
     /// class sets it; moons, wormholes, latinum and every other class do not (read from the executable,
@@ -1397,6 +1408,51 @@ impl UnitDef {
             let default = if key == "southBuffer" && profile == crate::Profile::Fo4 { ROOTS_SOUTH_BUFFER } else { 0.0 };
             Fixed::from_f64(self.raw.f32(key).filter(|v| v.is_finite()).map_or(default, f64::from))
         })
+    }
+
+    /// Roots: a class whose `downBuffer` is exactly zero has its shields read as full by the hook's hit effects
+    /// (the impact explosion and the shield-hit model), whatever they hold; absent it is the engine's non-zero
+    /// default, so stock behaviour (read from the executable and the hook, static). The test is on the raw bits: minus zero
+    /// counts as set. No other game reads the key this way.
+    pub fn hit_effects_see_full_shields(&self, profile: crate::Profile) -> bool {
+        profile == crate::Profile::Fo4 && self.raw.f32("downBuffer").is_some_and(|v| v.to_bits() == 0)
+    }
+
+    /// `footprintAligned`: whether a station built of this class snaps its site to the station placement
+    /// grid ([`Self::aligned_site`]). Only the Fleet Operations 4 and Roots hooks read it, on the built
+    /// class: `true` or `false`, else a number other than zero; absent, off (read from the hooks, static).
+    pub fn footprint_aligned(&self, profile: crate::Profile) -> bool {
+        matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4)
+            && self.raw.str("footprintAligned").is_some_and(|v| {
+                let v = v.trim_end_matches(';').trim();
+                if v.eq_ignore_ascii_case("true") {
+                    true
+                } else if v.eq_ignore_ascii_case("false") {
+                    false
+                } else {
+                    self.raw.f32("footprintAligned").is_some_and(|n| n != 0.0)
+                }
+            })
+    }
+
+    /// The build site a `footprintAligned` station of this class takes for the point `(x, z)`, on a placement
+    /// grid of `cell` units: each coordinate divided by the cell, truncated toward zero, plus half a cell, times
+    /// the cell (world coordinates as the map gives them, the corner at zero). Roots adds the half cell only while
+    /// the low byte of the class's `freighterSize` (absent: [`FO_HOOK_FREIGHTER_SIZE`]) is not
+    /// zero; a class that sets it to
+    /// zero snaps to the cell's corner (read from the hooks, static). `None`: the class does not snap, or the cell
+    /// is not positive (STA64's guard; the hooks divide by it).
+    pub fn aligned_site(&self, profile: crate::Profile, cell: Fixed, x: Fixed, z: Fixed) -> Option<(Fixed, Fixed)> {
+        if !self.footprint_aligned(profile) || cell <= Fixed::ZERO {
+            return None;
+        }
+        let half = profile != crate::Profile::Fo4 || self.freighter_size.unwrap_or(FO_HOOK_FREIGHTER_SIZE) & 0xff != 0;
+        let offset = if half { Fixed::from_f64(ALIGNED_CELL_OFFSET) } else { Fixed::ZERO };
+        let snap = |v: Fixed| {
+            let cells = (v / cell).to_bits() / Fixed::ONE.to_bits();
+            (Fixed::from_bits(cells * Fixed::ONE.to_bits()) + offset) * cell
+        };
+        Some((snap(x), snap(z)))
     }
 
     /// `footprintBuffer`: the clearance a station keeps from the map edge and

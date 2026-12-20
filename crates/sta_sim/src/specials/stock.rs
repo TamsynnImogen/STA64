@@ -131,6 +131,28 @@ impl Specials {
             .unwrap_or(Fixed::ONE)
     }
 
+    /// Roots: how many times faster `id` builds while its speed boost with a negative `speedModifier` is on, the
+    /// factor's magnitude; `None` for any other object or game. The patched engine's build update looks up the
+    /// first timed speed enhancer on the building object itself (a yard's or evolver's queue, a rig's site) and
+    /// multiplies the build's time step by minus its factor when the factor is negative (read from the executable,
+    /// static). Only the speed boost creates that enhancer, one at a time; recycling is not a build and is not
+    /// boosted.
+    pub(crate) fn build_boost(&self, db: &ContentDb, id: EntityId, tick: Tick) -> Option<Fixed> {
+        if db.profile() != sta_content::Profile::Fo4 {
+            return None;
+        }
+        let factor = self.a2.effects.iter().find_map(|e| {
+            if e.target != id || e.until <= tick || !matches!(e.status, super::Status::Stock(Status::Boost(_))) {
+                return None;
+            }
+            match db.weapon(e.weapon)?.a2_special?.effect {
+                A2Effect::Stock(StockSpecial::SpeedBoost { multiplier }) => Some(multiplier),
+                _ => None,
+            }
+        })?;
+        (factor < Fixed::ZERO).then(|| factor.abs())
+    }
+
     pub(crate) fn intel(
         &self,
         owner: PlayerId,
@@ -673,7 +695,12 @@ impl Sim {
                 }
             }
             StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. } => {
-                if target != Target::None || caster.kind != EntityKind::Craft {
+                // The speed boost has no station test in the Armada II family (read from the executable, static):
+                // a station switches it on as a ship does, and Roots' yards build faster by a negative factor.
+                let station_boost = matches!(effect, StockSpecial::SpeedBoost { .. })
+                    && caster.kind == EntityKind::Station
+                    && db.profile().is_armada2();
+                if target != Target::None || (caster.kind != EntityKind::Craft && !station_boost) {
                     return Some(false);
                 }
                 self.specials.a2.record_effect(Effect {

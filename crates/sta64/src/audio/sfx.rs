@@ -275,16 +275,19 @@ fn run_sfx(
                 }
             }
             SimEvent::Hit { target, weapon, shield, at, .. } => {
+                // Roots: a class whose hit effects see full shields plays the shield-hit impact explosion's sound.
+                let full = st.seen.get(target).and_then(|s| db.unit(s.1)).is_some_and(|d| d.hit_effects_see_full_shields(db.profile()));
+                let raised = *shield > Fixed::ZERO || full;
                 let names = &cfg.names;
                 let name = if *shield > Fixed::ZERO { &names.shield_hit } else { &names.hull_hit };
                 if st.seen.get(target).is_none_or(|s| sees(*target, s.2)) {
                     let authored = db.weapon(*weapon).and_then(|w| {
-                        if *shield > Fixed::ZERO { w.shield_impact.as_deref() } else { w.hull_impact.as_deref() }
+                        if raised { w.shield_impact.as_deref() } else { w.hull_impact.as_deref() }
                     }).and_then(|impact| db.explosions().explosion(impact)).and_then(|definition| definition.sound.as_deref());
                     let special = db.weapon(*weapon).and_then(hit_sound);
                     want.push((special.or(authored).unwrap_or(name).to_owned(), *at));
                     if let Some(gun) = db.weapon(*weapon)
-                        && let Some(impact) = if *shield > Fixed::ZERO { gun.shield_impact.as_deref() } else { gun.hull_impact.as_deref() }
+                        && let Some(impact) = if raised { gun.shield_impact.as_deref() } else { gun.hull_impact.as_deref() }
                         && let Some((delay, ring)) = db.explosions().explosion(impact).and_then(|x| ring_sound(db, x, gun.look.radius.unwrap_or(8.0).max(1.0)))
                     {
                         rings.push((delay, ring, *at));
