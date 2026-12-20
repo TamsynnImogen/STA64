@@ -12,6 +12,8 @@ sources:
   - crates/sta_content/src/unit.rs
   - crates/sta_sim/src/avoid.rs
   - crates/sta_sim/src/nav/mod.rs
+  - crates/sta_sim/src/avoid/moving.rs
+  - crates/sta_sim/src/belts.rs
   - crates/sta64/src/render/asteroid_field.rs
   - crates/sta_sim/src/wormholes.rs
   - crates/sta_sim/src/start_effects.rs
@@ -217,6 +219,17 @@ twice that speed. It is not a spin of the whole field. The rocks stay inside
 the field, and their total motion neither dies out nor grows. Each rock also
 tumbles about its own three axes at rates scaled by `rotationSpeed`
 (default 0.2). The rocks move only while the field is in sight.
+
+Armada I moves fields a map binds to a belt; the Armada II family reads the
+binding but never moves them; Native moves them. Ships do not plan round a
+moving field's live place, as in the original, but in every profile STA64
+steers them behind it: round its trailing side, opposite its motion. Fields
+close together along a belt, and fields met on the way behind, are gone round
+as one. A ship waits for the field to go by instead only when passing behind
+would get it there no sooner, for example when the field is right in front and
+about to clear its way. A formation follows its leader: it waits with it where waiting is safe, and otherwise passes on its side. The
+original only pushes a ship out of a moving field, which carries it along the
+belt.
 
 ```ini
 classLabel = "asteroidfield"

@@ -1012,7 +1012,7 @@ impl Sim {
         let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed);
         routed.extend(followers);
         let obstacles = self.obstacles();
-        let held = self.steer_around(&obstacles);
+        let held = self.steer_around(&obstacles, &speed_caps, &plans);
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including
         // temporary navigation and avoidance targets.

@@ -1,0 +1,436 @@
+//! Craft pass behind moving asteroid fields, or wait for them (`avoid::moving`).
+
+use std::sync::Arc;
+
+use sta_content::{AsteroidBelt, BeltPath, ContentDb, MapDef, Region, RegionKind, RegionShape};
+use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
+
+use super::{Craft, MovingField, Way, judge};
+use crate::command::{Command, CommandKind, Order};
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::{Sim, WorldSource};
+
+fn v(x: i32, z: i32) -> Vec3 {
+    Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
+}
+
+/// Fake content whose cruiser (140 units a second, one radian a second) has a circle of 100: body 75.
+fn content() -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        let mut u = u.clone();
+        u.radius = Fixed::from_int(if u.odf == "fx_cruiser" { 100 } else { 0 });
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+const BODY: f64 = 75.0;
+/// Nearer than this to a field's edge (radius plus body) counts as touching it: the push out of a
+/// field leaves a craft that flew in exactly on the edge.
+const TOUCH: f64 = -1.0;
+/// Belt path points are this far apart along X.
+const STEP: i32 = 400;
+/// The belt path starts at this X.
+const START: i32 = -8000;
+
+fn field(at: Vec3, radius: i32) -> Region {
+    Region { kind: RegionKind::AsteroidField, odf: "fx_asteroids".into(), shape: RegionShape::Sphere { centre: at, radius: Fixed::from_int(radius) } }
+}
+
+/// A belt along X at `z` moving +X at `speed` units a second, with fields of `radius` whose centres
+/// start at `xs`, plus the `extra` regions after them.
+fn belt_map(z: i32, speed: i32, radius: i32, xs: &[i32], extra: Vec<Region>) -> MapDef {
+    let mut map = MapDef::empty();
+    add_belt(&mut map, z, 1, speed, radius, xs);
+    map.regions.extend(extra);
+    map
+}
+
+/// Add a belt along X at `z` moving at `speed` units a second toward +X (`sense` 1) or -X (-1),
+/// with fields of `radius` whose centres start at `xs`.
+fn add_belt(map: &mut MapDef, z: i32, sense: i32, speed: i32, radius: i32, xs: &[i32]) {
+    let path = map.belt_paths.len() as u32;
+    let points = (0..41).map(|i| v(sense * (START + i * STEP), z)).collect();
+    map.belt_paths.push(BeltPath::new(points, Fixed::from_int(speed) / Fixed::from_int(STEP)));
+    for &x in xs {
+        map.belts.push(AsteroidBelt { region: map.regions.len() as u32, path, offset: Vec3::ZERO, t: Fixed::from_int(sense * x - START) / Fixed::from_int(STEP) });
+        map.regions.push(field(v(x, z), radius));
+    }
+}
+
+fn sim(map: MapDef) -> Sim {
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+    Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: content(), players: vec![seat], options: GameOptions::default() })
+}
+
+fn put(sim: &mut Sim, at: Vec3) -> EntityId {
+    let key = sim.content().unwrap().key("fx_cruiser").unwrap();
+    sim.spawn_def(key, PlayerId(1), at, (Fixed::ZERO, Fixed::ONE)).unwrap()
+}
+
+fn go(sim: &mut Sim, ids: &[EntityId], to: Vec3) {
+    let kind = CommandKind::Order(Order::Move { units: ids.to_vec(), to, queue: false, mode: None });
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind }]);
+}
+
+fn gap(a: Vec3, b: Vec3) -> f64 {
+    let (dx, dz) = (a.x - b.x, a.z - b.z);
+    (dx * dx + dz * dz).sqrt().to_f32() as f64
+}
+
+/// The live centres of the map's first `n` regions.
+fn centres(sim: &Sim, n: usize) -> Vec<Vec3> {
+    sim.regions()[..n]
+        .iter()
+        .map(|r| match r.shape {
+            RegionShape::Sphere { centre, .. } => centre,
+            _ => unreachable!(),
+        })
+        .collect()
+}
+
+/// How far inside a field's radius plus its body a craft came (negative: never touched).
+fn depth(sim: &Sim, id: EntityId, n: usize, radius: i32) -> f64 {
+    let at = sim.unit(id).unwrap().pos;
+    centres(sim, n).iter().map(|&c| radius as f64 + BODY - gap(at, c)).fold(f64::MIN, f64::max)
+}
+
+#[test]
+fn a_craft_crossing_a_dense_moving_belt_passes_behind_it_and_arrives() {
+    // Four overlapping fields moving +X at 60 a second across the course; before, the craft flew
+    // into them and was carried along the belt.
+    let xs = [-1150, -850, -550, -250];
+    let mut s = sim(belt_map(0, 60, 220, &xs, Vec::new()));
+    let ship = put(&mut s, v(0, -1500));
+    let goal = v(0, 1500);
+    go(&mut s, &[ship], goal);
+    let mut worst = f64::MIN;
+    let mut crossed = None;
+    for tick in 0..2400 {
+        s.step(&[]);
+        worst = worst.max(depth(&s, ship, xs.len(), 220));
+        let at = s.unit(ship).unwrap().pos;
+        if crossed.is_none() && at.z >= Fixed::ZERO {
+            let tail = centres(&s, xs.len()).iter().map(|c| c.x).min().unwrap();
+            crossed = Some((at.x, tail));
+        }
+        if gap(at, goal) < 1.0 {
+            assert!(tick < 1200, "arrived late, on tick {tick}");
+            break;
+        }
+    }
+    assert!(worst < TOUCH, "touched a field ({worst})");
+    let (x, tail) = crossed.expect("never crossed the belt");
+    assert!(x < tail, "crossed at {x:?}, not behind the last field at {tail:?}");
+    let end = s.unit(ship).unwrap().pos;
+    assert!(gap(end, goal) < 1.0, "ended at {end:?}");
+}
+
+#[test]
+fn a_group_goes_round_the_same_side_of_a_moving_field() {
+    // Three craft abreast, the fields across all their courses: pushed out, each would leave by the
+    // side nearer to it, but all pass behind the fields.
+    let xs = [-1150, -850, -550, -250];
+    let mut s = sim(belt_map(0, 60, 220, &xs, Vec::new()));
+    let ships: Vec<_> = [-400, 0, 400].iter().map(|&x| put(&mut s, v(x, -1500))).collect();
+    go(&mut s, &ships, v(0, 1500));
+    let mut worst = f64::MIN;
+    let mut crossed = vec![None; ships.len()];
+    for _ in 0..2400 {
+        s.step(&[]);
+        let tail = centres(&s, xs.len()).iter().map(|c| c.x).min().unwrap();
+        for (i, &id) in ships.iter().enumerate() {
+            worst = worst.max(depth(&s, id, xs.len(), 220));
+            let at = s.unit(id).unwrap().pos;
+            if crossed[i].is_none() && at.z >= Fixed::ZERO {
+                crossed[i] = Some(at.x < tail);
+            }
+        }
+    }
+    assert!(worst < TOUCH, "touched a field ({worst})");
+    assert_eq!(crossed, vec![Some(true); ships.len()], "every craft passes behind the fields");
+    for id in ships {
+        let u = s.unit(id).unwrap();
+        assert!(u.pos.z > Fixed::from_int(1000), "{:?} did not get across", u.pos);
+    }
+}
+
+#[test]
+fn a_craft_waits_for_a_field_about_to_clear_its_way_then_goes() {
+    // A field moving +X at 120 a second is just in front and almost off the course: going round
+    // behind it means turning nearly square and back, so the craft waits, then flies straight.
+    let mut s = sim(belt_map(-1309, 120, 100, &[-75], Vec::new()));
+    let ship = put(&mut s, v(0, -1500));
+    let goal = v(0, 1000);
+    go(&mut s, &[ship], goal);
+    let mut worst = f64::MIN;
+    let mut most_aside = 0.0f64;
+    for _ in 0..30 {
+        s.step(&[]);
+        worst = worst.max(depth(&s, ship, 1, 100));
+    }
+    // A second on: it has barely moved.
+    assert!(gap(s.unit(ship).unwrap().pos, v(0, -1500)) < 20.0, "went at {:?}", s.unit(ship).unwrap().pos);
+    let mut arrived = false;
+    for _ in 0..1200 {
+        s.step(&[]);
+        worst = worst.max(depth(&s, ship, 1, 100));
+        let at = s.unit(ship).unwrap().pos;
+        most_aside = most_aside.max(at.x.abs().to_f32() as f64);
+        if gap(at, goal) < 1.0 {
+            arrived = true;
+            break;
+        }
+    }
+    assert!(worst < TOUCH, "touched the field ({worst})");
+    assert!(arrived, "ended at {:?}", s.unit(ship).unwrap().pos);
+    assert!(most_aside < 5.0, "went {most_aside} aside rather than straight");
+}
+
+#[test]
+fn a_static_field_is_steered_round_as_before() {
+    // The same map with its belt moving and with the belt at rest: a craft going round a static
+    // field elsewhere flies the same track tick for tick, while the craft crossing the moving belt
+    // passes behind its field.
+    let map = |speed| belt_map(-6000, speed, 220, &[-500], vec![field(v(0, 0), 300)]);
+    let (mut with, mut without) = (sim(map(60)), sim(map(0)));
+    let order = |id, to| Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Move { units: vec![id], to, queue: false, mode: None }) };
+    let start = |s: &mut Sim| {
+        let a = put(s, v(0, -1500));
+        let crosser = put(s, v(0, -7500));
+        s.step(&[order(a, v(0, 1500)), order(crosser, v(0, -4500))]);
+        (a, crosser)
+    };
+    let (a, crosser) = start(&mut with);
+    let (b, _) = start(&mut without);
+    let mut crossed = None;
+    let mut worst = f64::MIN;
+    for _ in 0..1500 {
+        with.step(&[]);
+        without.step(&[]);
+        worst = worst.max(depth(&with, crosser, 1, 220));
+        let (p, q) = (with.unit(a).unwrap().pos, without.unit(b).unwrap().pos);
+        assert_eq!(p, q, "the craft round the static field went another way");
+        let at = with.unit(crosser).unwrap().pos;
+        if crossed.is_none() && at.z >= Fixed::from_int(-6000) {
+            crossed = Some(at.x < centres(&with, 1)[0].x);
+        }
+    }
+    assert!(gap(with.unit(a).unwrap().pos, v(0, 1500)) < 1.0);
+    assert_eq!(crossed, Some(true), "the craft crossing the belt passes behind its field");
+    assert!(worst < TOUCH, "the crossing craft touched the moving field ({worst})");
+}
+
+/// Run `s` until every craft of `ships` is past `z` or `ticks` run out; the deepest any came into
+/// the first `n` regions (fields of `radius`).
+fn cross_all(s: &mut Sim, ships: &[EntityId], n: usize, radius: i32, z: i32, ticks: u32) -> f64 {
+    let mut worst = f64::MIN;
+    for _ in 0..ticks {
+        s.step(&[]);
+        for &id in ships {
+            worst = worst.max(depth(s, id, n, radius));
+        }
+        if ships.iter().all(|&id| s.unit(id).unwrap().pos.z > Fixed::from_int(z)) {
+            break;
+        }
+    }
+    for &id in ships {
+        let at = s.unit(id).unwrap().pos;
+        assert!(at.z > Fixed::from_int(z), "{at:?} did not get across");
+    }
+    worst
+}
+
+#[test]
+fn a_craft_crosses_a_sparse_belt_without_touching_a_field() {
+    // Fields with gaps about one field wide: going behind one must not run into the next.
+    let xs = [-2400, -1800, -1200, -600, 0, 600];
+    let mut s = sim(belt_map(0, 60, 150, &xs, Vec::new()));
+    let ship = put(&mut s, v(0, -1500));
+    go(&mut s, &[ship], v(0, 1500));
+    let worst = cross_all(&mut s, &[ship], xs.len(), 150, 1000, 2400);
+    assert!(worst < TOUCH, "touched a field ({worst})");
+}
+
+#[test]
+fn a_craft_crosses_two_belts_moving_opposite_ways() {
+    let mut map = MapDef::empty();
+    add_belt(&mut map, 0, 1, 60, 200, &[-900, -500]);
+    add_belt(&mut map, 900, -1, 60, 200, &[900, 500]);
+    let mut s = sim(map);
+    let ship = put(&mut s, v(0, -1500));
+    go(&mut s, &[ship], v(0, 2500));
+    let worst = cross_all(&mut s, &[ship], 4, 200, 2000, 3000);
+    assert!(worst < TOUCH, "touched a field ({worst})");
+}
+
+/// [`content`] in the Armada I profile.
+fn armada_one() -> Arc<ContentDb> {
+    let base = content();
+    let mut b = ContentDb::builder().profile(sta_content::Profile::Sta1Classic).features(sta_content::Profile::Sta1Classic.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        b = b.unit(u.clone());
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// Two cruisers sent across in formation on `map` under Armada I rules.
+fn formation(map: MapDef, from: [Vec3; 2], to: Vec3) -> (Sim, [EntityId; 2]) {
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+    let db = armada_one();
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: db.clone(), players: vec![seat], options: GameOptions::default() });
+    let key = db.key("fx_cruiser").unwrap();
+    let ids = from.map(|at| s.spawn_def(key, PlayerId(1), at, (Fixed::ZERO, Fixed::ONE)).unwrap());
+    let kind = CommandKind::Order(Order::Move { units: ids.to_vec(), to, queue: false, mode: Some(crate::command::MoveMode::Formation) });
+    s.step(&[Command { player: PlayerId(1), seq: 0, kind }]);
+    assert!(s.groups().of_entity(ids[0]).is_some_and(|g| g.members.len() == 2), "one formation");
+    (s, ids)
+}
+
+#[test]
+fn an_armada_one_formation_crosses_a_belt_behind_it_at_its_own_pace() {
+    let xs = [-1150, -850, -550, -250];
+    let (mut s, ships) = formation(belt_map(0, 60, 220, &xs, Vec::new()), [v(-100, -1500), v(100, -1500)], v(0, 1500));
+    let worst = cross_all(&mut s, &ships, xs.len(), 220, 1000, 3000);
+    assert!(worst < TOUCH, "touched a field ({worst})");
+}
+
+#[test]
+fn an_armada_one_follower_held_to_its_accelerating_leader_never_flies_into_the_belt() {
+    // Both start at rest just short of the belt: the follower may fly no faster than its leader
+    // as it gathers speed, and still goes round behind the fields with it rather than straight on.
+    let xs = [-1000, -700, -400, -100];
+    let (mut s, ships) = formation(belt_map(0, 60, 220, &xs, Vec::new()), [v(-60, -650), v(60, -800)], v(0, 1500));
+    let worst = cross_all(&mut s, &ships, xs.len(), 220, 1000, 3000);
+    assert!(worst < TOUCH, "touched a field ({worst})");
+}
+
+#[test]
+fn a_formation_waits_with_its_leader() {
+    // The tiny gap of the single-craft test, met by a formation: the leader waits and so does the
+    // follower, though the field is no danger to it.
+    let (mut s, ships) = formation(belt_map(-1309, 120, 100, &[-75], Vec::new()), [v(0, -1500), v(0, -1800)], v(0, 1000));
+    let starts: Vec<Vec3> = ships.iter().map(|&id| s.unit(id).unwrap().pos).collect();
+    for _ in 0..30 {
+        s.step(&[]);
+    }
+    for (&id, &at) in ships.iter().zip(&starts) {
+        let now = s.unit(id).unwrap().pos;
+        assert!(gap(now, at) < 20.0, "{id:?} went from {at:?} to {now:?}");
+    }
+    let worst = cross_all(&mut s, &ships, 1, 100, 0, 1800);
+    assert!(worst < TOUCH, "touched the field ({worst})");
+}
+
+fn judge_at(pos: Vec3, target: Vec3, fields: &[MovingField]) -> Way {
+    let turn = || Fixed::ONE;
+    let craft = Craft { pos, target, speed: Fixed::from_int(140), moving: Fixed::ZERO, body: Fixed::from_int(75), heading: (Fixed::ZERO, Fixed::ONE), turn_rate: &turn };
+    judge(&craft, Fixed::from_int(12), fields, None).way
+}
+
+fn moving(x: i32, z: i32, radius: i32, vx: i32) -> MovingField {
+    MovingField { centre: v(x, z), radius: Fixed::from_int(radius), velocity: (Fixed::from_int(vx), Fixed::ZERO) }
+}
+
+#[test]
+fn the_side_comes_from_the_fields_motion_not_from_the_craft() {
+    // Craft either side of the field's line: both aim to its trailing (-X) side.
+    for x in [-150, 150] {
+        let way = judge_at(v(x, -1000), v(x, 1500), &[moving(-400, 0, 220, 60)]);
+        let Way::Pass(aim) = way else {
+            panic!("{way:?} from {x}");
+        };
+        assert!(aim.x < Fixed::from_int(x), "from {x} aimed at {aim:?}");
+    }
+    // Reversed motion: the other side.
+    let Way::Pass(aim) = judge_at(v(0, -1000), v(0, 1500), &[moving(400, 0, 220, -60)]) else { panic!() };
+    assert!(aim.x > Fixed::ZERO, "{aim:?}");
+    // A field that has gone by, or is far off: clear.
+    assert_eq!(judge_at(v(0, -1000), v(0, 1500), &[moving(800, 0, 220, 60)]), Way::Clear);
+    assert_eq!(judge_at(v(0, -1000), v(0, 1500), &[moving(-4000, 0, 220, 60)]), Way::Clear);
+    // Just in front and almost off the course: it waits.
+    assert_eq!(judge_at(v(0, -1500), v(0, 1000), &[moving(-75, -1309, 100, 120)]), Way::Wait);
+}
+
+#[test]
+fn a_craft_chasing_a_field_does_not_aim_past_the_horizon() {
+    // A field ahead moving the craft's way almost as fast: the craft could hardly gain on it, so
+    // it does not try to pass; any aim stays within what it can fly in the horizon.
+    let field = MovingField { centre: v(0, 0), radius: Fixed::from_int(200), velocity: (Fixed::ZERO, Fixed::from_int(136)) };
+    for x in [-120, 0, 120] {
+        match judge_at(v(x, -600), v(x, 20_000), &[field]) {
+            Way::Pass(aim) => assert!(gap(aim, v(x, -600)) <= 20.0 * 140.0 + 1.0, "aimed at {aim:?}"),
+            Way::Wait | Way::Clear => {}
+        }
+    }
+}
+
+#[test]
+fn a_field_on_the_way_behind_another_is_gone_round_too() {
+    // A field of another belt, off the straight course but on the way behind the first field: the
+    // craft goes round it too, or waits.
+    let (p, t) = (v(0, -1000), v(0, 1500));
+    let first = moving(-400, 0, 220, 60);
+    let Way::Pass(aim) = judge_at(p, t, &[first]) else { panic!("no pass behind the first field") };
+    let half = Vec3 { x: (p.x + aim.x) / Fixed::from_int(2), y: Fixed::ZERO, z: (p.z + aim.z) / Fixed::from_int(2) };
+    let other = MovingField { centre: half, radius: Fixed::from_int(60), velocity: (Fixed::from_int(-5), Fixed::ZERO) };
+    assert_eq!(judge_at(p, t, &[other]), Way::Clear, "the second field alone is off the course");
+    match judge_at(p, t, &[first, other]) {
+        Way::Pass(aim) => {
+            // The leg to the new aim keeps clear of the second field (which moves a little meanwhile).
+            let (len, dir) = super::unit((aim.x - p.x, aim.z - p.z)).unwrap();
+            let c = (other.centre.x - p.x, other.centre.z - p.z);
+            let along = super::dot(c, dir).max(Fixed::ZERO).min(len);
+            let off = gap(Vec3 { x: p.x + dir.0 * along, y: Fixed::ZERO, z: p.z + dir.1 * along }, other.centre);
+            assert!(off >= 60.0 + BODY, "the new aim {aim:?} still runs through the second field ({off})");
+        }
+        // Or it waits for the first field to go by.
+        Way::Wait => {}
+        Way::Clear => panic!("flies on into the first field"),
+    }
+}
+
+#[test]
+fn a_follower_on_its_leaders_side_never_flies_straight_on_into_a_field() {
+    // Fields faster than the craft: no pass exists. With the leader's side forced, the follower
+    // waits where that is safe, and otherwise heads for the tangent point on that side.
+    let turn = || Fixed::ONE;
+    let at = |pos: Vec3| Craft { pos, target: v(pos.x.to_f32() as i32, 1500), speed: Fixed::from_int(140), moving: Fixed::from_int(140), body: Fixed::from_int(75), heading: (Fixed::ZERO, Fixed::ONE), turn_rate: &turn };
+    let margin = Fixed::from_int(12);
+    let fast = |x, z| MovingField { centre: v(x, z), radius: Fixed::from_int(220), velocity: (Fixed::from_int(400), Fixed::ZERO) };
+    let lead = Some((-Fixed::ONE, (Fixed::from_int(400), Fixed::ZERO)));
+    // Off its course for now: it waits.
+    let safe = at(v(0, -1000));
+    let fields = [fast(-2000, 0)];
+    assert!(super::safe_to_wait(&safe, margin, &fields));
+    assert_eq!(judge(&safe, margin, &fields, lead).way, Way::Wait);
+    // About to be run over where it stands: it goes for the tangent point instead.
+    let fields = [fast(-900, -900)];
+    let exposed = at(v(0, -1000));
+    assert!(!super::safe_to_wait(&exposed, margin, &fields));
+    let j = judge(&exposed, margin, &fields, lead);
+    assert!(matches!(j.way, Way::Pass(_)), "{j:?}");
+}
+
+#[test]
+fn the_speed_judged_is_the_one_allowed_now() {
+    use crate::group::pace::PaceCap;
+    let mut s = sim(MapDef::empty());
+    let id = put(&mut s, v(0, 0));
+    let u = s.unit(id).unwrap().clone();
+    let full = super::allowed_speed(&u, &[], &[], &[]);
+    assert_eq!(full, u.stats.max_speed);
+    assert_eq!(super::allowed_speed(&u, &[(id, (Fixed::from_int(50), Fixed::from_int(900)))], &[], &[]), Fixed::from_int(50), "nebula cap");
+    assert_eq!(super::allowed_speed(&u, &[], &[(id, Fixed::from_int(70))], &[]), Fixed::from_int(70), "combat speed");
+    assert_eq!(super::allowed_speed(&u, &[], &[], &[(id, PaceCap::A1FollowerSpeed(Fixed::from_int(30)))]), Fixed::from_int(30), "held to the leader");
+    let share = Fixed::from_f64(0.9);
+    assert_eq!(super::allowed_speed(&u, &[], &[], &[(id, PaceCap::A1LeaderThrottle(share))]), full * share, "leader throttle");
+}

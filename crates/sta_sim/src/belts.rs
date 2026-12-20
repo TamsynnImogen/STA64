@@ -13,6 +13,8 @@
 //! - **Ships** are pushed out of a moving field as out of any field (no damage; measured). Stock
 //!   Armada I has no look-ahead for a moving field. The route planner registers the authored
 //!   track once, independently of the fields' live centres and offsets.
+//! - **Steering** (STA64's own, every profile): a craft passes behind a moving field or waits for
+//!   it to go by ([`crate::avoid::moving`]), from the velocity [`Belts::velocities`] derives.
 //!
 //! INTERIM (not measured; `TODO.md`): a moving field blocks a build site while it passes, its map
 //! footprint stays at the start place, and under fog its remembered drawing keeps moving.
@@ -102,6 +104,27 @@ impl Belts {
                 b.t = b.t - end;
             }
         }
+    }
+
+    /// How fast each moving field travels now, units per second in X and Z, ascending region index:
+    /// the move [`Belts::step`] gives it over the coming tick (or, just after the jump back to the
+    /// path's start, over the one after). Derived from the saved place on the path: nothing new is kept.
+    pub(crate) fn velocities(&self) -> Vec<(u32, (Fixed, Fixed))> {
+        let hz = Fixed::from_int(TICK_HZ as i32);
+        self
+            .rows
+            .iter()
+            .filter_map(|b| {
+                let path = &self.paths[b.path as usize];
+                if path.speed == Fixed::ZERO {
+                    return None;
+                }
+                let step = path.speed / hz;
+                let (from, to) = if b.t >= step { (b.t - step, b.t) } else { (b.t, b.t + step) };
+                let (a, z) = (path.at(from), path.at(to));
+                Some((b.region, ((z.x - a.x) * hz, (z.z - a.z) * hz)))
+            })
+            .collect()
     }
 
     /// The live centres of the moving fields, ascending region index.
