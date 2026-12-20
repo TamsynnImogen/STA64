@@ -1,4 +1,4 @@
-# Mod asset provenance and profile diagnostics (#2213, PR #TBD)
+# Mod asset provenance and profile diagnostics (#2213, PR #2235)
 
 ## Needs your check
 - [?] #2213: a tester runs `--where` on each asset that looks wrong in the two batch-002 mods and reports the `Profile:` line; each symptom is then fixed or moved to the issue owning its cause.

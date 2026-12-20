@@ -1,4 +1,4 @@
-# PR #TBD: the render look follows a front-end mod switch
+# PR #2235: the render look follows a front-end mod switch
 
 Evidence grade: not measured (STA64's own start rule, applied again on a remount).
 
