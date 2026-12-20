@@ -217,13 +217,98 @@ impl Sim {
             self.start_effects.expire(id, self.clock + life);
         }
         for (i, hp) in def.hardpoints.iter().enumerate().take(256) {
-            if let Some(r) = db.weapon(hp.weapon.key).and_then(|w| w.replace.as_ref()).filter(|r| {
-                r.fires_for(kind) && (r.options != Default::default()
-                    || (r.required_officers.is_none() && (def.hidden || kind == Owner::Ai)))
-            }) {
+            let Some(r) = db.weapon(hp.weapon.key).and_then(|w| w.replace.as_ref()) else { continue };
+            if db.profile().has_fo_hook() && r.options != Default::default() {
+                // The hooks test the instant triggers every tick against the current owner, so a
+                // weapon with any of them waits whoever owns it now (`instant_trigger`).
+                if !r.instant.iter().any(|&on| on) {
+                    continue;
+                }
+                self.start_effects.add(Row { at: self.clock + r.delay, id, act: Act::Replace(i as u8) });
+                // The 4.x and Roots hooks build the cycle timer with the weapon, at the full
+                // cycle; it runs only once the first activation is done, except during a Roots
+                // energy wait (read from the hooks, static).
+                if cycle_from_spawn(db.profile()) && r.options.cycle > 0 {
+                    self.start_effects.add(Row { at: self.clock + r.options.cycle, id, act: Act::ReplaceCycle(i as u8) });
+                }
+            } else if r.fires_for(kind) && (r.options != Default::default()
+                || (r.required_officers.is_none() && (def.hidden || kind == Owner::Ai)))
+            {
                 self.start_effects.add(Row { at: self.clock + r.delay, id, act: Act::Replace(i as u8) });
             }
         }
+    }
+
+    /// Whether the instant activation of the replacement weapon at `hardpoint` of `id` may run
+    /// this tick, as the Fleet Operations hooks test it every tick (read from the hooks, static):
+    /// - `replacementInstantDerelict`: the owner has no team;
+    /// - `replacementInstantPlayer`: a team no computer runs; `replacementInstantAI`: a team a
+    ///   computer runs; both stay off while the owner is a crewless derelict craft;
+    /// - Roots only: the owner's special energy less the weapon's `specialEnergyCost` must not be
+    ///   negative, unless `warpInSpeed` is zero ([`Trigger::EnergyShort`]).
+    ///
+    /// A dying source runs nothing.
+    pub(crate) fn instant_trigger(&self, db: &ContentDb, id: EntityId, hardpoint: u8) -> Trigger {
+        let Some(unit) = self.units.get(id).filter(|u| !u.flags.contains(crate::view::UnitFlags::DYING)) else { return Trigger::Off };
+        let Some(def) = db.unit(unit.def) else { return Trigger::Off };
+        let Some(weapon) = def.hardpoints.get(usize::from(hardpoint)).and_then(|hp| db.weapon(hp.weapon.key)) else { return Trigger::Off };
+        let Some(rule) = weapon.replace.as_ref() else { return Trigger::Off };
+        let kind = self.owner_kind(unit.owner);
+        if !rule.fires_for(kind) {
+            return Trigger::Off;
+        }
+        if kind != Owner::Derelict && unit.kind == crate::world::EntityKind::Craft && self.is_derelict(id) == Some(true) {
+            return Trigger::Off;
+        }
+        if db.profile() == sta_content::Profile::Fo4 && rule.options.warp_speed != Fixed::ZERO
+            && self.replacement_energy_after(db, id, weapon) < Fixed::ZERO
+        {
+            return Trigger::EnergyShort;
+        }
+        Trigger::On
+    }
+
+    /// Each tick, before the due rows run: the instant replacement timers that do not run this
+    /// tick are put off by it (`instant_trigger`). The first delay (`replacementInstantDelay`)
+    /// runs only while the trigger holds; the cycle (`replacementInstantCycle`) too, and in the
+    /// 4.x and Roots hooks only once the first activation is done, though a Roots energy wait
+    /// runs it (read from the hooks, static). Roots' production hold has its own timers
+    /// ([`Sim::step_replacement_holds`]).
+    fn put_off_idle_instant_timers(&mut self, db: &ContentDb) {
+        if !db.profile().has_fo_hook() {
+            return;
+        }
+        let first_pending: Vec<(EntityId, u8)> = self.start_effects.rows.iter()
+            .filter_map(|r| if let Act::Replace(hp) = r.act { Some((r.id, hp)) } else { None }).collect();
+        let off: Vec<bool> = self.start_effects.rows.iter().map(|r| {
+            let (Act::Replace(hp) | Act::ReplaceCycle(hp)) = r.act else { return false };
+            if !self.hook_instant_rule(db, r.id, hp) || self.queue_holds_replacement(db, r.id, usize::from(hp)) {
+                return false;
+            }
+            match (self.instant_trigger(db, r.id, hp), r.act) {
+                (Trigger::Off, _) | (Trigger::EnergyShort, Act::Replace(_)) => true,
+                (Trigger::EnergyShort, _) => false,
+                (Trigger::On, Act::Replace(_)) => false,
+                (Trigger::On, _) => cycle_from_spawn(db.profile()) && first_pending.contains(&(r.id, hp)),
+            }
+        }).collect();
+        if off.iter().any(|&o| o) {
+            for (row, off) in self.start_effects.rows.iter_mut().zip(off) {
+                if off {
+                    row.at = row.at.saturating_add(1);
+                }
+            }
+            self.start_effects.rows.sort_unstable();
+        }
+    }
+
+    /// Whether the replacement weapon at `hardpoint` of `id` runs under the hooks' instant rules
+    /// (the Fleet Operations profiles, with the weapon's own options).
+    fn hook_instant_rule(&self, db: &ContentDb, id: EntityId, hardpoint: u8) -> bool {
+        db.profile().has_fo_hook() && self.units.get(id).and_then(|u| db.unit(u.def))
+            .and_then(|def| db.weapon(def.hardpoints.get(usize::from(hardpoint))?.weapon.key))
+            .and_then(|w| w.replace.as_ref())
+            .is_some_and(|r| r.options != Default::default())
     }
 
     /// Earlier snapshots did not track the age of a visible Utritium Ball.
@@ -244,7 +329,13 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
-        for row in self.start_effects.take_due(self.clock) {
+        self.put_off_idle_instant_timers(&db);
+        let due = self.start_effects.take_due(self.clock);
+        // A 4.x cycle row due on the tick the first activation runs, or before it, waits for the
+        // tick after (the hooks test the cycle only once the first activation is done).
+        let first: Vec<(EntityId, u8)> = due.iter().chain(&self.start_effects.rows)
+            .filter_map(|r| if let Act::Replace(hp) = r.act { Some((r.id, hp)) } else { None }).collect();
+        for row in due {
             match row.act {
                 Act::Expire => {
                     self.retire(row.id);
@@ -255,21 +346,45 @@ impl Sim {
                     // stops its timer (`step_replacement_holds`).
                     self.start_effects.add(Row { at: self.clock.saturating_add(1), ..row });
                 }
-                Act::Replace(hp) | Act::ReplaceCycle(hp) => self.fire_replacement(&db, row.id, hp),
+                Act::ReplaceCycle(hp) if cycle_from_spawn(db.profile()) && first.contains(&(row.id, hp))
+                    && self.hook_instant_rule(&db, row.id, hp) =>
+                {
+                    self.start_effects.add(Row { at: self.clock.saturating_add(1), ..row });
+                }
+                Act::Replace(hp) | Act::ReplaceCycle(hp) => self.fire_replacement(&db, row, hp),
             }
         }
     }
 
-    fn fire_replacement(&mut self, db: &ContentDb, id: EntityId, hardpoint: u8) {
+    fn fire_replacement(&mut self, db: &ContentDb, row: Row, hardpoint: u8) {
+        let id = row.id;
         let Some(source) = self.units.get(id) else { return };
         let Some(def) = db.unit(source.def) else { return };
         let Some(weapon) = def.hardpoints.get(hardpoint as usize).and_then(|hp| db.weapon(hp.weapon.key)) else { return };
         let Some(r) = weapon.replace.as_ref() else { return };
         if r.options != Default::default() {
-            if !r.fires_for(self.owner_kind(source.owner)) {
+            if db.profile().has_fo_hook() {
+                match self.instant_trigger(db, id, hardpoint) {
+                    // An owner that changed since the timers were put off this tick: the timer
+                    // stays due and waits for the trigger (`put_off_idle_instant_timers`).
+                    // A Roots energy wait: the due timer stays due and fires once the energy is there.
+                    Trigger::Off | Trigger::EnergyShort => {
+                        self.start_effects.add(Row { at: self.clock.saturating_add(1), ..row });
+                        return;
+                    }
+                    Trigger::On => {}
+                }
+            } else if !r.fires_for(self.owner_kind(source.owner)) {
                 return;
             }
             let fired = self.execute_replacement(db, id, hardpoint as usize, weapon, crate::command::Target::None, false);
+            if cycle_from_spawn(db.profile()) {
+                // The cycle row from the spawn runs on; a cycle activation starts the next cycle.
+                if matches!(row.act, Act::ReplaceCycle(_)) && r.options.cycle > 0 && self.units.contains(id) {
+                    self.start_effects.add(Row { at: self.clock.saturating_add(r.options.cycle), id, act: Act::ReplaceCycle(hardpoint) });
+                }
+                return;
+            }
             // The 3.x hook gates the instant activation by `replacementInstantCycle` only with
             // `replacementKeepOwner`; without it the weapon tries again every tick until a slot is
             // admitted (read from the hook, static). The 4.x and Roots hooks wait a cycle.
@@ -329,6 +444,23 @@ impl Sim {
         }
         out
     }
+}
+
+/// Whether an instant replacement may run this tick ([`Sim::instant_trigger`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Trigger {
+    Off,
+    /// Roots: the trigger holds but the owner lacks the weapon's special energy; the first
+    /// delay stands still, the cycle runs on and nothing fires.
+    EnergyShort,
+    On,
+}
+
+/// The 4.x and Roots hooks build the `replacementInstantCycle` timer with the weapon and test it
+/// only after the first instant activation; the 3.x hook starts it at that activation (read
+/// from the hooks, static).
+fn cycle_from_spawn(profile: sta_content::Profile) -> bool {
+    matches!(profile, sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
 }
 
 /// Roots: a `latinum` object (latinum nebula, debris field) counts its `lifeTimer` down and is

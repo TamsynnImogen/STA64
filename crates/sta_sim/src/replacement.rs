@@ -35,6 +35,28 @@ fn reverses_tech(profile: sta_content::Profile, mode: i64) -> bool {
     mode == 1 && profile != sta_content::Profile::Fo3
 }
 
+/// A source craft's current command as `replacementMaintainOrders` hands it on: the command
+/// the hooks record each tick (by kind: none, a point, a target object), mapped onto STA64's
+/// order state, and the transport it runs, which the 4.x and Roots hooks restart.
+struct Carried {
+    command: CarriedOrder,
+    transport: Option<EntityId>,
+}
+
+enum CarriedOrder {
+    None,
+    Move(Vec3),
+    Warp(Vec3),
+    Patrol(Vec3),
+    Attack(EntityId),
+    AttackPoint(Vec3),
+    Guard(EntityId),
+    SearchAndDestroy,
+    Scout,
+    Mine,
+    Repair,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Mount {
     ready: Tick,
@@ -571,7 +593,10 @@ impl Sim {
         let crew_short = options.crew_cost > crew.unwrap_or(Fixed::ZERO);
         let energy_capacity = self.specials.pool(id, def).map_or(Fixed::ZERO, |pool| pool.max);
         let current_energy = self.specials.energy_of(id).unwrap_or(energy_capacity);
-        let energy = if manual { current_energy - weapon.energy_cost } else { current_energy };
+        // Roots tests and spends the special energy on every activation, instant ones too (read
+        // from the hook, static).
+        let charged = manual || db.profile() == sta_content::Profile::Fo4;
+        let energy = if charged { current_energy - weapon.energy_cost } else { current_energy };
         // Both hooks test the special energy before the resources and refuse a short one silently.
         let says_refusal = says_refusal && energy >= Fixed::ZERO;
         let first_lack = |officers_short| crate::production::afford::start_shortfall(&stock, &costs, officers_short, crew_short);
@@ -594,13 +619,22 @@ impl Sim {
         if self.queue_holds_replacement(db, id, index) {
             return false;
         }
+        // Roots: with `warpInSpeed` exactly zero an activation short of special energy is not
+        // held back; instead an owner with no live child destroys itself (a real death), and one
+        // with a live child does nothing (read from the hook, static).
+        if db.profile() == sta_content::Profile::Fo4 && options.warp_speed == Fixed::ZERO && energy < Fixed::ZERO {
+            if mount.children.iter().all(Option::is_none) {
+                self.kill_by_damage(id);
+            }
+            return false;
+        }
         if db.profile() == sta_content::Profile::Fo3 && options.required_crew > 0
             && let Some(crew) = self.economy.crew_of(source.owner)
             && crew < Fixed::from_int(options.required_crew.min(i64::from(i32::MAX)) as i32)
         {
             return false;
         }
-        if manual && (energy < Fixed::ZERO
+        if charged && energy < Fixed::ZERO || manual && (energy < Fixed::ZERO
             || costs.iter().zip(&stock).any(|(&cost, &balance)| cost > balance)
             || crew_short)
         {
@@ -622,8 +656,7 @@ impl Sim {
         if choices.is_empty() {
             return false;
         }
-        let attack = self.weapons.attack_of(id);
-        let course = self.movement.course(id).cloned();
+        let carried = options.maintain_orders.then(|| self.current_command(id, &source));
         let name = options.keep_name.then(|| self.switches.names().into_iter()
             .find(|row| row.0 == id).map(|(_, name)| name)).flatten();
         let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
@@ -682,15 +715,8 @@ impl Sim {
             if entry != at && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
                 self.edit_warp_speed(new, Some(options.warp_speed));
                 self.apply_scripted(source.owner, &Order::MoveWarp { units: vec![new], to: at, queue: false });
-            } else if options.maintain_orders && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
-                if let Some(target) = attack.filter(|&target| target != id) {
-                    self.weapons.order_attack(db, &self.units, source.owner, &[new], target);
-                } else {
-                    self.set_target(new, source.target);
-                    if let Some(course) = &course {
-                        self.movement.set_waypoints(new, course.waypoints.clone());
-                    }
-                }
+            } else if let Some(carried) = &carried && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
+                self.carry_command(db, source.owner, new, carried);
             }
             spawned.push(new);
         }
@@ -718,6 +744,8 @@ impl Sim {
             } else if options.crew_cost < Fixed::ZERO && !hook_refund {
                 self.economy.edit_team_crew(source.owner, crew.unwrap_or(Fixed::ZERO) - options.crew_cost);
             }
+            self.specials.set_energy(&self.units, db, id, energy);
+        } else if charged && weapon.energy_cost != Fixed::ZERO {
             self.specials.set_energy(&self.units, db, id, energy);
         }
         // `replacementEvent` (read from the hooks, static): the hooks say it with the speaker's
@@ -756,6 +784,75 @@ impl Sim {
             self.push_build_items(new);
         }
         true
+    }
+
+    /// The owner's special energy less the weapon's `specialEnergyCost`, as the hooks test it.
+    pub(crate) fn replacement_energy_after(&self, db: &ContentDb, id: EntityId, weapon: &WeaponDef) -> Fixed {
+        let capacity = self.units.get(id).and_then(|u| db.unit(u.def)).and_then(|def| self.specials.pool(id, def)).map_or(Fixed::ZERO, |pool| pool.max);
+        self.specials.energy_of(id).unwrap_or(capacity) - weapon.energy_cost
+    }
+
+    /// The one current command of `id` that `replacementMaintainOrders` hands on, in STA64's
+    /// order state ([`Carried`]).
+    fn current_command(&self, id: EntityId, source: &Entity) -> Carried {
+        use crate::orders::Job;
+        let transport = self.transports.target_of(id);
+        let command = match self.scripted.job(id) {
+            Some(Job::Guard { ward }) => CarriedOrder::Guard(*ward),
+            Some(Job::SearchAndDestroy) => CarriedOrder::SearchAndDestroy,
+            Some(Job::Scout { .. } | Job::A1Scout(_)) => CarriedOrder::Scout,
+            Some(Job::Patrol { points, .. }) if points.len() == 2 => CarriedOrder::Patrol(points[1]),
+            Some(Job::AttackPoint { at }) => CarriedOrder::AttackPoint(*at),
+            Some(Job::Warp) => source.target.map_or(CarriedOrder::None, CarriedOrder::Warp),
+            _ => match self.weapons.attack_of(id).filter(|&target| target != id) {
+                Some(target) => CarriedOrder::Attack(target),
+                None if self.economy.is_mining(id) => CarriedOrder::Mine,
+                None if self.repairs.guided(id) => CarriedOrder::Repair,
+                None => source.target.map_or(CarriedOrder::None, CarriedOrder::Move),
+            },
+        };
+        Carried { command, transport }
+    }
+
+    /// `replacementMaintainOrders` (read from the hooks, static): every tick the hooks record the
+    /// source craft's current command, and each new craft gets it again unless it is none or a
+    /// stop. One command only: a queued waypoint list or a move's further legs are not carried;
+    /// a patrol is the patrol command to its far point, from where the new craft stands. The 4.x
+    /// and Roots hooks also start the source's transport again, at its target, when the new craft
+    /// can transport to it.
+    fn carry_command(&mut self, db: &ContentDb, owner: PlayerId, new: EntityId, carried: &Carried) {
+        let units = vec![new];
+        let order = match carried.command {
+            CarriedOrder::None => None,
+            CarriedOrder::Attack(target) => {
+                self.weapons.order_attack(db, &self.units, owner, &units, target);
+                None
+            }
+            CarriedOrder::Move(to) => {
+                self.set_target(new, Some(to));
+                None
+            }
+            CarriedOrder::Warp(to) => Some(Order::MoveWarp { units, to, queue: false }),
+            CarriedOrder::AttackPoint(at) => Some(Order::AttackPoint { units, at }),
+            CarriedOrder::Guard(ward) => Some(Order::Guard { units, ward }),
+            CarriedOrder::SearchAndDestroy => Some(Order::SearchAndDestroy { units }),
+            CarriedOrder::Scout => Some(Order::Scout { units }),
+            CarriedOrder::Patrol(to) => {
+                let from = self.units.get(new).map_or(to, |u| u.pos);
+                Some(Order::Patrol { units, points: vec![from, to] })
+            }
+            CarriedOrder::Mine => Some(Order::Mine { units, node: EntityId::NONE }),
+            CarriedOrder::Repair => Some(Order::Repair { units, yard: None }),
+        };
+        let mut orders: Vec<Order> = order.into_iter().collect();
+        if let Some(target) = carried.transport
+            && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+        {
+            orders.push(Order::Transport { units: vec![new], target, attack: false });
+        }
+        for order in orders {
+            self.apply_command(&crate::command::Command { player: owner, seq: 0, kind: crate::command::CommandKind::Order(order) });
+        }
     }
 
     fn open_replacement_position(&self, db: &ContentDb, key: ContentKey, source: EntityId, origin: Vec3) -> Vec3 {
@@ -800,6 +897,11 @@ mod tests {
 
     /// [`fixture_in`] with the source of class `class` (a producer, for a build queue).
     fn fixture_class(profile: Option<sta_content::Profile>, class: &str, odf: &str) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
+        fixture_class_with(profile, class, odf, |_| {})
+    }
+
+    /// [`fixture_class`] with `edit` applied to the source and the result class.
+    fn fixture_class_with(profile: Option<sta_content::Profile>, class: &str, odf: &str, edit: impl Fn(&mut UnitDef)) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
         let mut base = UnitDef::new("replace_base", class);
         base.hull = Fixed::from_int(100);
         base.special_energy_max = Fixed::from_int(100);
@@ -809,6 +911,8 @@ mod tests {
         result.special_energy_max = Fixed::from_int(200);
         // A producer source keeps a queued job long enough to watch.
         result.build.ticks = 1_000;
+        edit(&mut base);
+        edit(&mut result);
         let mut weapon = WeaponDef::new("replace_test", "replaceweapon", WeaponKind::Beam);
         let raw = sta_odf::resolve("replace_test", &mut |_| Some(format!(
             "classLabel = replaceweapon\nreplacement0Class0 = replace_result\n{odf}"
@@ -1232,6 +1336,146 @@ CrewCost = -30
             sim.retire(blocker);
             for _ in 0..3 { sim.step(&[]); }
             assert_eq!(!sim.units.contains(source), retries, "{profile:?}");
+        }
+    }
+
+    const AI: PlayerId = PlayerId(2);
+    const HOOKS: [sta_content::Profile; 3] = [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4];
+
+    /// The hooks test the instant triggers every tick against the current owner: a player's unit
+    /// with a computer-only instant weapon fires once a computer player owns it.
+    #[test]
+    fn an_instant_trigger_follows_the_current_owner() {
+        for profile in HOOKS {
+            let (mut sim, _, old, new) = capped_fixture_in(Some(profile), "replacementInstantAI = 1\n", false, "replace_base 0\nreplace_result 0\n");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            for _ in 0..5 { sim.step(&[]); }
+            assert!(sim.units.contains(source), "{profile:?}: a player's unit");
+            sim.units.get_mut(source).unwrap().owner = AI;
+            for _ in 0..3 { sim.step(&[]); }
+            assert!(!sim.units.contains(source) && sim.units.iter().any(|u| u.def == new && u.owner == AI), "{profile:?}: fired for the computer");
+        }
+    }
+
+    /// `replacementInstantDelay` runs only on ticks where the trigger holds.
+    #[test]
+    fn the_instant_delay_runs_only_while_the_trigger_holds() {
+        use crate::start_effects::Act;
+        for profile in HOOKS {
+            let (mut sim, db, old, _) = capped_fixture_in(Some(profile), "replacementInstantAI = 1\nreplacementInstantDelay = 1\n", false, "replace_base 0\nreplace_result 0\n");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let [(due, Act::Replace(0))] = sim.start_effects.rows_of(source)[..] else { panic!("{profile:?}: one first row") };
+            for _ in 0..4 { sim.step(&[]); }
+            assert_eq!(sim.start_effects.rows_of(source), vec![(due + 4, Act::Replace(0))], "{profile:?}: put off by each idle tick");
+            sim.units.get_mut(source).unwrap().owner = AI;
+            sim.step(&[]);
+            assert_eq!(sim.start_effects.rows_of(source), vec![(due + 4, Act::Replace(0))], "{profile:?}: running");
+            let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+            assert_eq!(restored.digest(), sim.digest());
+        }
+    }
+
+    /// The player and computer triggers stay off while the owner is a crewless derelict craft.
+    #[test]
+    fn a_crewless_derelict_craft_keeps_its_instant_weapon_off() {
+        for profile in HOOKS {
+            let (mut sim, _, old, _) = capped_fixture_in(Some(profile), "replacementInstantPlayer = 1\n", false, "replace_base 0\nreplace_result 0\n");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.subsystems.edit(source, |row| row.derelict = true);
+            for _ in 0..5 { sim.step(&[]); }
+            assert!(sim.units.contains(source), "{profile:?}");
+            sim.subsystems.edit(source, |row| row.derelict = false);
+            for _ in 0..3 { sim.step(&[]); }
+            assert!(!sim.units.contains(source), "{profile:?}: fires once crewed");
+        }
+    }
+
+    /// Roots tests and spends the weapon's special energy on instant activations too; the other
+    /// hooks fire without it.
+    #[test]
+    fn roots_instant_activations_wait_for_and_spend_special_energy() {
+        use sta_content::Profile::{FleetOps4, Fo4};
+        for (profile, waits) in [(FleetOps4, false), (Fo4, true)] {
+            let (mut sim, db, old, new) = fixture_in(Some(profile), "replacementInstantPlayer = 1\nreplacementKeepOwner = 1\n");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.specials.set_energy(&sim.units, &db, source, Fixed::from_int(10));
+            for _ in 0..3 { sim.step(&[]); }
+            assert_eq!(!sim.units.iter().any(|u| u.def == new), waits, "{profile:?}");
+            if waits {
+                sim.specials.set_energy(&sim.units, &db, source, Fixed::from_int(50));
+                for _ in 0..3 { sim.step(&[]); }
+                assert!(sim.units.iter().any(|u| u.def == new), "{profile:?}: fires with the energy");
+                assert_eq!(sim.specials.energy_of(source), Some(Fixed::from_int(30)), "{profile:?}: the cost is spent");
+            } else {
+                assert_eq!(sim.specials.energy_of(source), Some(Fixed::from_int(10)), "{profile:?}: nothing spent");
+            }
+        }
+    }
+
+    /// Roots: with `warpInSpeed` 0, an owner short of the energy with no live child destroys
+    /// itself (a real death).
+    #[test]
+    fn roots_zero_warp_in_speed_destroys_an_owner_short_of_energy() {
+        use sta_content::Profile::{FleetOps4, Fo4};
+        for (profile, dies) in [(FleetOps4, false), (Fo4, true)] {
+            let (mut sim, db, old, new) = fixture_in(Some(profile), "replacementInstantPlayer = 1\nreplacementKeepOwner = 1\nwarpInSpeed = 0\n");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.specials.set_energy(&sim.units, &db, source, Fixed::from_int(10));
+            let mut died = false;
+            for _ in 0..3 {
+                died |= sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Dying { id, .. } | SimEvent::Destroyed { id, .. } if *id == source));
+            }
+            assert_eq!(died, dies, "{profile:?}");
+            assert_eq!(sim.units.iter().any(|u| u.def == new), !dies, "{profile:?}");
+        }
+    }
+
+    /// The 4.x and Roots cycle timer is built with the weapon and runs on through a Roots energy
+    /// wait, so the activation after a long wait comes on the next tick.
+    #[test]
+    fn a_roots_energy_wait_runs_the_cycle_timer() {
+        use crate::start_effects::Act;
+        let (mut sim, db, old, new) = fixture_in(Some(sta_content::Profile::Fo4),
+            "replacementInstantPlayer = 1\nreplacementKeepOwner = 1\nreplacementInstantCycle = 0.1\n");
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.specials.set_energy(&sim.units, &db, source, Fixed::ZERO);
+        let cycle_due = |sim: &Sim| sim.start_effects.rows_of(source).into_iter().find_map(|(at, act)| matches!(act, Act::ReplaceCycle(0)).then_some(at));
+        let due = cycle_due(&sim).expect("a cycle row from the spawn");
+        while sim.clock <= due + 2 { sim.step(&[]); }
+        assert!(!sim.units.iter().any(|u| u.def == new), "no energy");
+        sim.specials.set_energy(&sim.units, &db, source, Fixed::from_int(100));
+        sim.step(&[]);
+        assert_eq!(sim.units.iter().filter(|u| u.def == new).count(), 1, "the first activation");
+        sim.step(&[]);
+        assert_eq!(sim.units.iter().filter(|u| u.def == new).count(), 2, "the overdue cycle on the next tick");
+    }
+
+    fn mobile(def: &mut UnitDef) {
+        def.movement.max_speed = Fixed::from_int(10);
+    }
+
+    /// `replacementMaintainOrders` hands on the one current command: a move without its queued
+    /// waypoints, a guard order.
+    #[test]
+    fn maintained_orders_carry_one_command() {
+        for profile in HOOKS {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "replacementMaintainOrders = 1\n", mobile);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let goal = Vec3 { x: Fixed::from_int(800), ..Vec3::ZERO };
+            sim.set_target(source, Some(goal));
+            sim.movement.set_waypoints(source, vec![Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO }]);
+            sim.step(&[use_weapon(source, Target::None)]);
+            let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+            assert_eq!(sim.units.get(result).unwrap().target, Some(goal), "{profile:?}");
+            assert!(sim.movement.course(result).is_none_or(|c| c.waypoints.is_empty()), "{profile:?}: no queued waypoint");
+
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "replacementMaintainOrders = 1\n", mobile);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let ward = sim.spawn_def(old, OWNER, Vec3 { x: Fixed::from_int(300), ..Vec3::ZERO }, HEADING).unwrap();
+            assert!(sim.apply_scripted(OWNER, &Order::Guard { units: vec![source], ward }));
+            sim.step(&[use_weapon(source, Target::None)]);
+            let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+            assert_eq!(sim.scripted.job(result), Some(&crate::orders::Job::Guard { ward }), "{profile:?}");
         }
     }
 

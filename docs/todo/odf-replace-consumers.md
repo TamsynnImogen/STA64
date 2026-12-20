@@ -2,11 +2,11 @@
 
 ## Follow-ups
 
-- [ ] Instant triggers (`replacementInstantPlayer`, `replacementInstantAI`, `replacementInstantDerelict`) are tested every tick against the current owner in the hooks; STA64 decides when the object appears. `replacementInstantDelay` and `replacementInstantCycle` count only while the trigger holds (#2300).
-- [ ] Roots tests and spends the special energy cost on instant activations too, and `warpInSpeed` zero lets an owner short of energy destroy itself; STA64 does neither (#2300).
-- [ ] `replacementMaintainOrders` carries one current command (no stop, no waypoint list; 4.0 and Roots also the rally point); STA64 carries the attack or move target with its waypoints (#2300).
+- [x] Instant triggers (`replacementInstantPlayer`, `replacementInstantAI`, `replacementInstantDerelict`) are tested every tick against the current owner in the hooks; STA64 decides when the object appears. `replacementInstantDelay` and `replacementInstantCycle` count only while the trigger holds (#2300). (done in odf-roots-replace-tail); the 3.x shot-timer gate stays open in `docs/todo/odf-roots-replace-tail.md`
+- [x] Roots tests and spends the special energy cost on instant activations too, and `warpInSpeed` zero lets an owner short of energy destroy itself; STA64 does neither (#2300). (done in odf-roots-replace-tail)
+- [x] `replacementMaintainOrders` carries one current command (no stop, no waypoint list; 4.0 and Roots also the rally point); STA64 carries the attack or move target with its waypoints (#2300). (done in odf-roots-replace-tail); the second record is the source's running transport, not a rally point
 - [ ] `transferStats` also carries subsystem health and state, state flags and one scaled timed effect; every hook also carries the experience fraction; STA64 carries hull, shields, energy and crew only (#2300).
 - [ ] `replacementFindOpenSpot` uses the engine's open-spot search; STA64 its own ring search (#2300).
-- [ ] `warpIn` / `warpInSpeed` flight (off-map start, no team or hits in flight, arrival re-check, source stop) and `replacement#Class#Position` under warp-in (#2300).
-- [ ] `selectMode`: selection of every result and numbered-group membership (#2300).
+- [ ] `warpIn` / `warpInSpeed` flight (off-map start, no team or hits in flight, arrival re-check, source stop) and `replacement#Class#Position` under warp-in (#2329).
+- [ ] `selectMode`: selection of every result and numbered-group membership (#2300). Roots graded yes: no Roots data reaches it.
 - [ ] Replacement aim point: the hooks use the weapon's target point only when it is not the zero vector, and take any target object; STA64 uses a zero target point as given and refuses a target with no hull left (#2300).

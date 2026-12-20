@@ -7,6 +7,6 @@ purpose = "New unit arrives from off-map at warp speed; shared hardcoded warp ef
 
 [support]
 status = "partial"
-note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). Consumer (read from the hooks, static): skips the admission test; results start off the map and fly in without a team, collision avoidance or ordnance hits, then re-check admission on arrival and leave when it fails; without `replacementMaintainOrders` the source is told to stop. STA64 starts them beside the source and sends them by warp without the arrival check (#2300)."
+note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). Consumer (read from the hooks, static): skips the admission test; results start off the map and fly in without a team, collision avoidance or ordnance hits, then re-check admission on arrival and leave when it fails; without `replacementMaintainOrders` the source is told to stop. STA64 starts them beside the source and sends them by warp without the arrival check (#2329)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
