@@ -7,8 +7,10 @@
 ## Follow-ups
 
 - [ ] The craft side of a craft-station contact is its round body; the original uses the craft's own shield ellipsoid along the line between the centres. Moving craft to their ellipsoids is SIM-32's swap.
-- [ ] The contact outline is the ellipse grown by the body on both semi-axes; the original's centre-line depth lies up to a few units further in between the axes. Revisit with the craft-ellipsoid swap.
 - [ ] Route planning still plans round the footprint box: block the union of the box and the shield outline in the planner grids and its blocked-leg test (the follow-up planner PR).
 - [ ] Fleet Operations 3.x and 4 shots and mines do not hit the shield ellipsoid yet (only Armada I and stock Armada II do); whether their hook changes the hit rule is not established.
 - [ ] Roots' `shieldScale` key (meaning not traced) may change the shield ellipsoid there; STA64 ignores it.
 - [ ] Craft-craft separation and the planner's turn radius are unchanged; a large ship turning into a gap can still overshoot (not reproduced).
+- [ ] A leg crossing the outline grown by the body is checked against the contact region at points a unit apart, at most 512 of them: a leg longer than 512 units can pass a graze shallower than its sample gap. Short per-tick legs are exact to a unit.
+- [ ] Whether the original's repair queue, like its build queue, is exempt from station collision is not established; STA64 steps the repair entry and exit clear of the outline instead.
+- [ ] A finished hull from a builder without a launch node is not guided out and is let go at its launch point, which may lie inside the builder's outline; it is pushed out sideways there.

@@ -287,25 +287,48 @@ pub fn inside_unit((ux, uz): (i64, i64)) -> bool {
     square(ux) + square(uz) < 1u128 << 64
 }
 
+/// Where a round body of `radius` at `p` touches `ellipse` along the line from its centre:
+/// `(distance, contact)` from the centre, raw 32.32 bits, the contact distance being the
+/// outline's own distance in `p`'s direction plus `radius` (the original's narrow phase, the
+/// overlap measured along the line between the centres). `None` when `p` is so far off that a
+/// coordinate does not fit (it touches nothing) or a semi-axis is not positive. At dead centre
+/// the direction is the ellipse's own x axis.
+fn centre_line_contact(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> Option<(i128, i128)> {
+    let (wx, wz) = (i128::from((p.x - ellipse.centre.x).to_bits()), i128::from((p.z - ellipse.centre.z).to_bits()));
+    let distance = i128::try_from((wx.unsigned_abs().pow(2).checked_add(wz.unsigned_abs().pow(2))?).isqrt()).ok()?;
+    let (ux, uz) = ellipse.unit(p)?;
+    let norm = i128::try_from((u128::from(ux.unsigned_abs()).pow(2) + u128::from(uz.unsigned_abs()).pow(2)).isqrt()).ok()?;
+    // The outline's distance from the centre in `p`'s direction: |p - c| / |u|.
+    let outline = if norm == 0 { i128::from(ellipse.radii.0.to_bits()) } else { (distance << 32) / norm };
+    Some((distance, outline + i128::from(radius.to_bits())))
+}
+
+/// Whether a round body of `radius` at `p` keeps clear of `ellipse` ([`push_from_ellipse`]'s
+/// contact): touching keeps clear.
+pub fn clear_of_ellipse(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> bool {
+    centre_line_contact(p, radius, ellipse).is_none_or(|(distance, contact)| distance >= contact)
+}
+
 /// How far a disc of `radius` at `p` must move to clear `ellipse`, in XZ; zero when it does not
-/// touch. The disc touches where its centre is on the outline grown by `radius` on both
-/// semi-axes, and leaves along the line from the centre (the original's push for ellipsoids;
-/// with a round body the grown outline is the contact one on the axes and lies at most a few
-/// units further out between them).
+/// touch. It touches when its centre is nearer the ellipse's centre than the outline in its
+/// direction plus `radius`, and leaves along the line from the centre to that distance (the
+/// original's push for ellipsoids, with STA64's round body in place of the craft's own
+/// ellipsoid).
 pub fn push_from_ellipse(p: Vec3, radius: Fixed, ellipse: &Ellipse) -> (Fixed, Fixed) {
-    let grown = ellipse.grown(radius);
-    let Some((ux, uz)) = grown.unit(p) else { return NO_SHIFT };
-    if !inside_unit((ux, uz)) {
+    let Some((distance, contact)) = centre_line_contact(p, radius, ellipse) else { return NO_SHIFT };
+    if distance >= contact {
         return NO_SHIFT;
     }
-    let (fx, fz) = (Fixed::from_bits(ux), Fixed::from_bits(uz));
-    let q = (fx * fx + fz * fz).sqrt();
-    // Dead centre: out along the ellipse's own x axis.
-    let edge = if q == Fixed::ZERO { (Fixed::ONE, Fixed::ZERO) } else { (fx / q, fz / q) };
-    let (Some(to), Some(from)) = (grown.from_unit((edge.0.to_bits(), edge.1.to_bits()), p.y), grown.from_unit((ux, uz), p.y)) else {
-        return NO_SHIFT;
-    };
-    (to.x - from.x, to.z - from.z)
+    let Ok(contact) = i64::try_from(contact) else { return NO_SHIFT };
+    if distance == 0 {
+        // Dead centre: out along the ellipse's own x axis.
+        return ellipse.world((Fixed::from_bits(contact), Fixed::ZERO)).unwrap_or(NO_SHIFT);
+    }
+    let out = |w: Fixed| i64::try_from(i128::from(w.to_bits()) * i128::from(contact) / distance).ok().map(|v| Fixed::from_bits(v) - w);
+    match (out(p.x - ellipse.centre.x), out(p.z - ellipse.centre.z)) {
+        (Some(dx), Some(dz)) => (dx, dz),
+        _ => NO_SHIFT,
+    }
 }
 
 /// A collision shape: a [`Solid`], or a station's [`Ellipse`].
@@ -718,6 +741,7 @@ mod tests {
     /// radius; a turned ellipse is pushed in its own axes.
     #[test]
     fn ellipses_push_out_along_the_centre_line() {
+        #![allow(clippy::disallowed_methods)] // the reference distance in floats
         // Equal to a few bits: the push goes through the ellipse's unit-circle coordinates.
         let close = |(dx, dz): (Fixed, Fixed), (x, z): (i32, i32)| {
             let hair = Fixed::from_bits(1 << 12);
@@ -728,11 +752,23 @@ mod tests {
         assert!(close(push_from_ellipse(at(10, -3), f(5), &ahead), (0, -14)));
         assert_eq!(push_from_ellipse(at(46, 0), f(5), &ahead), NO_SHIFT);
         assert_eq!(push_from_ellipse(at(10, 18), f(5), &ahead), NO_SHIFT);
-        // Between the axes: on the grown outline afterwards, along the centre line.
+        // Between the axes: afterwards the outline's own distance plus the body from the centre,
+        // along the centre line.
         let (dx, dz) = push_from_ellipse(at(20, 4), f(5), &ahead);
-        let (x, z) = ((f(10) + dx).to_f32() as f64 / 35.0, (f(4) + dz).to_f32() as f64 / 17.0);
-        assert!((x * x + z * z - 1.0).abs() < 1e-6, "{x} {z}");
+        let (x, z) = ((f(10) + dx).to_f32() as f64, (f(4) + dz).to_f32() as f64);
+        let outline = (1.0f64 + 0.16).sqrt() / ((0.4f64 / 12.0).powi(2) + (1.0f64 / 30.0).powi(2)).sqrt();
+        assert!(((x * x + z * z).sqrt() - (outline + 5.0)).abs() < 1e-5, "{x} {z}");
         assert!(((f(4) + dz) / (f(10) + dx) - Fixed::from_f64(0.4)).abs() < Fixed::from_f64(1e-6));
+        assert!(clear_of_ellipse(Vec3 { x: f(20) + dx, y: Fixed::ZERO, z: f(4) + dz }, f(5), &ahead));
+        // Dead centre: out along the ellipse's x axis by its semi-axis and the body.
+        assert!(close(push_from_ellipse(at(10, 0), f(5), &ahead), (35, 0)));
+        // A long outline: at 45 degrees the outline lies about 70 from the centre, so a body of
+        // 50 touches at about 120; the outline grown by the body on both axes would reach about
+        // 138 there. A body at 130 is clear.
+        let long = Ellipse { centre: at(0, 0), radii: (f(400), f(50)), heading: (Fixed::ZERO, Fixed::ONE) };
+        assert!(clear_of_ellipse(at(92, 92), f(50), &long));
+        assert_eq!(push_from_ellipse(at(92, 92), f(50), &long), NO_SHIFT);
+        assert!(!clear_of_ellipse(at(80, 80), f(50), &long));
         // Facing +x: the ellipse's own x runs along the world's -z.
         let east = Ellipse { heading: (Fixed::ONE, Fixed::ZERO), ..ahead };
         assert!(close(push_from_ellipse(at(10, -10), f(5), &east), (0, -25)));

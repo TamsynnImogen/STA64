@@ -752,3 +752,20 @@ fn a_ship_ordered_through_a_stations_outline_goes_round_it() {
     let u = sim.unit(ship).unwrap();
     assert!(u.target.is_none() && gap(u.pos, v(100, 900)) < 25.0, "ended at {:?}, target {:?}", u.pos, u.target);
 }
+
+/// Pinned: a craft ordered through a stock Armada II station's shield outline and one placed
+/// inside it off its axes, a few hundred ticks. Any change to the outline's contact, push, leg
+/// tests or detours moves this digest; update it only for a deliberate rule change.
+#[test]
+fn the_shield_outline_scenario_keeps_its_digest() {
+    const OUTLINE_DIGEST: u64 = 0x36e6_ecd1_ad8b_638e;
+    let mut sim = sim_with(Vec::new(), outline_content(sta_content::Profile::Sta2Classic));
+    put(&mut sim, "fx_station", 1, v(0, 0));
+    let through = put(&mut sim, "fx_cruiser", 1, v(100, -900));
+    put(&mut sim, "fx_cruiser", 1, v(300, 90));
+    go(&mut sim, 1, &[through], v(150, 900));
+    for _ in 0..900 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.digest(), OUTLINE_DIGEST, "{:#018x}", sim.digest());
+}

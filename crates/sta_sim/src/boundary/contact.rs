@@ -3,7 +3,7 @@
 use sta_core::{Fixed, Vec3};
 
 use super::BoundaryVolume;
-use crate::spatial::{Ellipse, Shape, Solid, inside_unit};
+use crate::spatial::{Ellipse, Shape, Solid};
 
 pub(crate) type Distance = (bool, u128); // 129-bit sum of two squared raw-coordinate differences.
 
@@ -21,8 +21,7 @@ fn raw(value: Fixed) -> i128 {
 fn clear(point: Vec3, shape: &Shape, radius: Fixed) -> bool {
     let solid = match shape {
         Shape::Solid(solid) => solid,
-        // A point too far to scale lies far outside the outline.
-        Shape::Ellipse(ellipse) => return radius >= Fixed::ZERO && ellipse.grown(radius).unit(point).is_none_or(|u| !inside_unit(u)),
+        Shape::Ellipse(ellipse) => return radius >= Fixed::ZERO && crate::spatial::clear_of_ellipse(point, radius, ellipse),
     };
     match *solid {
         Solid::Sphere {
@@ -94,7 +93,25 @@ fn ellipse_leg_clear(origin: Vec3, target: Vec3, ellipse: &Ellipse, radius: Fixe
     let grown = ellipse.grown(radius);
     let (a, b) = (grown.unit(origin)?, grown.unit(target)?);
     let wide = |(x, z): (i64, i64)| (i128::from(x), i128::from(z));
-    leg_clear_of_circle(wide(a), wide(b), (0, 0), raw(Fixed::ONE))
+    if leg_clear_of_circle(wide(a), wide(b), (0, 0), raw(Fixed::ONE))? {
+        return Some(true);
+    }
+    // The leg crosses the outline grown by the body, which holds the contact region
+    // ([`crate::spatial::clear_of_ellipse`]) without being it: test points along the leg a unit
+    // apart, at most `LEG_SAMPLES` of them (on a longer leg they lie further apart, and a graze
+    // shallower than the gap between them can pass; the legs a craft moves in a tick are short).
+    const LEG_SAMPLES: i128 = 512;
+    let (dx, dz) = (raw(target.x) - raw(origin.x), raw(target.z) - raw(origin.z));
+    let length = (dx.unsigned_abs().pow(2).checked_add(dz.unsigned_abs().pow(2))?).isqrt();
+    let n = i128::try_from(length >> 32).ok()?.clamp(1, LEG_SAMPLES);
+    for k in 1..n {
+        let at = |o: Fixed, d: i128| i64::try_from(raw(o) + d * k / n).ok().map(Fixed::from_bits);
+        let p = Vec3 { x: at(origin.x, dx)?, y: origin.y, z: at(origin.z, dz)? };
+        if !crate::spatial::clear_of_ellipse(p, radius, ellipse) {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 fn visible(origin: Vec3, target: Vec3, shape: &Shape, radius: Fixed) -> bool {
@@ -346,20 +363,16 @@ fn candidates(
 /// never leaves one inside): its four vertices and the point on the line from its centre
 /// through `desired`.
 fn ellipse_candidates(desired: Vec3, ellipse: &Ellipse, expansion: Fixed, y: Fixed) -> Vec<Vec3> {
+    // The ends of the axes (where the contact distance is the semi-axis plus the expansion),
+    // and `desired` pushed out along the centre line.
     let grown = ellipse.grown(expansion + HAIR);
     let one = raw(Fixed::ONE) as i64;
-    let mut units = vec![(-one, 0), (one, 0), (0, -one), (0, one)];
-    if let Some((ux, uz)) = grown.unit(desired) {
-        let square = |v: i64| u128::from(v.unsigned_abs()) * u128::from(v.unsigned_abs());
-        // The length in 32.32 bits: the root of a sum with 64 fractional bits.
-        if let Ok(length) = i64::try_from((square(ux) + square(uz)).isqrt())
-            && length > 0
-        {
-            let length = Fixed::from_bits(length);
-            units.push(((Fixed::from_bits(ux) / length).to_bits(), (Fixed::from_bits(uz) / length).to_bits()));
-        }
+    let mut out: Vec<Vec3> = [(-one, 0), (one, 0), (0, -one), (0, one)].into_iter().filter_map(|u| grown.from_unit(u, y)).collect();
+    let (dx, dz) = crate::spatial::push_from_ellipse(desired, expansion + HAIR, ellipse);
+    if (dx, dz) != (Fixed::ZERO, Fixed::ZERO) {
+        out.push(Vec3 { x: desired.x + dx, y, z: desired.z + dz });
     }
-    units.into_iter().filter_map(|u| grown.from_unit(u, y)).collect()
+    out
 }
 
 /// How far beyond an ellipse's grown outline its contact candidates lie (2^-16 units).

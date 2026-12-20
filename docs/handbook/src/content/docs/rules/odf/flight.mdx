@@ -12,6 +12,7 @@ sources:
   - crates/sta_sim/src/avoid/goal.rs
   - crates/sta_sim/src/spatial.rs
   - crates/sta_sim/src/boundary/contact.rs
+  - crates/sta_sim/src/repair/dock.rs
   - crates/sta_sim/src/group/formation_move.rs
   - crates/sta_sim/src/combat/fire_node.rs
 adr:
@@ -45,16 +46,22 @@ In Armada II and the Fleet Operations profiles, a craft collides with a
 station's shield ellipsoid, seen from above. The engine fits the ellipsoid
 to the station's model: centred on the centre of the model's box (not the
 model origin), its axes in the box's proportions and grown until the whole
-model fits inside, then grown by `shieldPad` along its longest axis.
-`scaleSOD` scales it with the model. It turns with the station. A craft
-stops at that outline grown by its own body and is pushed out along the
-line from the outline's centre. Steering goes round the same outline. Route
+model fits inside, then all three scaled up together until the longest has
+grown by `shieldPad`.
+`scaleSOD` scales it with the model. It turns with the station. Along the
+line from the outline's centre to a craft, the craft touches where its
+centre is as far out as the outline in that direction plus its own body, and
+is pushed out along that line. Steering goes round the outline with a little
+room to spare. A ship in its builder's launch corridor or a repair yard's
+dock passes through the outline; the corridor and the yard's approach are
+lengthened where the outline reaches past them. Route
 planning still uses the station's footprint (its model box with the side
 buffers), so a gap the footprint leaves open may still be closed by the
 outline.
 
-A station whose model cannot be read is a circle round its origin, as in
-Armada I and Native, where every station keeps that circle.
+A station whose model cannot be read is a circle round its origin, or its
+footprint box where the station-rotation option is on. In Armada I and
+Native every station keeps the circle.
 
 ## Move goals inside a stopped object
 

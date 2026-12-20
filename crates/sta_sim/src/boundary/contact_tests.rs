@@ -395,7 +395,7 @@ fn a_solid_far_from_the_leg_is_one_the_checked_tests_pass() {
 }
 
 /// A station's shield outline: a fast leg through it stops at the outline grown by the body,
-/// legs past it are free, and a checked contact round it lies on the grown outline.
+/// legs past it are free, and a checked contact round it lies on its contact line.
 #[test]
 fn legs_and_contacts_follow_an_ellipse() {
     use crate::spatial::Ellipse;
@@ -412,6 +412,12 @@ fn legs_and_contacts_follow_an_ellipse() {
     assert!(!clear(v(240, 0), &outline, radius));
     let bounds = volume();
     let point = contact(&bounds, v(-450, 10), v(50, 10), &outline, radius, Fixed::ZERO, &[outline]).expect("a contact");
-    let (x, z) = ((point.x - Fixed::from_int(50)).to_f32() as f64 / 220.0, point.z.to_f32() as f64 / 100.0);
-    assert!((x * x + z * z - 1.0).abs() < 1e-6 && clear(point, &outline, radius), "{point:?}");
+    // On the contact line: the outline's own distance in its direction plus the body.
+    let (x, z) = ((point.x - Fixed::from_int(50)).to_f32() as f64, point.z.to_f32() as f64);
+    #[allow(clippy::disallowed_methods)] // the reference distance in floats
+    let (d, outline_at) = {
+        let d = (x * x + z * z).sqrt();
+        (d, 1.0 / ((x / d / 200.0).powi(2) + (z / d / 80.0).powi(2)).sqrt())
+    };
+    assert!((d - outline_at - 20.0).abs() < 0.01 && clear(point, &outline, radius), "{point:?}");
 }

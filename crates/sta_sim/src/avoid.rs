@@ -37,12 +37,14 @@
 //!
 //! STA64 keeps collision flat, so a station is its ellipsoid's outline in XZ. The original
 //! measures the overlap along the line between the two centres, with the craft's own
-//! ellipsoid; here the craft is its round body, and contact is where its centre reaches the
-//! outline grown by the body on both semi-axes: exact on the axes, at most a few units further
-//! out between them. A craft is pushed out along the line from the outline's centre. A
-//! station without a readable model keeps the circle below; Armada I and Native keep it too.
-//! Steering goes round the outline itself (tested and detoured where the outline is a unit
-//! circle); the planner keeps planning round the footprint box (SIM-23).
+//! ellipsoid; here the craft is its round body, so along the line between the centres it
+//! touches where its centre is the outline's own distance in that direction plus the body
+//! ([`push_from_ellipse`](crate::spatial::push_from_ellipse)), and it is pushed out along that
+//! line. A station without a readable model keeps the circle below, or the footprint box
+//! where the station-rotation module is on ([`collision_shape`]); Armada I and Native keep the
+//! circle. Steering goes round the outline grown by the body on both semi-axes, which holds the
+//! contact region (tested and detoured where that outline is a unit circle); the planner keeps
+//! planning round the footprint box (SIM-23).
 //!
 //! # Steering
 //!
@@ -79,6 +81,12 @@ type Lift = (EntityId, Fixed);
 /// Extra room kept round a solid when steering, units.
 const MARGIN: i32 = 12;
 
+/// The room beyond a craft's body at which a leg counts as touching a solid: steering detours
+/// round what a leg passes within it. Half of [`MARGIN`].
+pub(crate) fn clearance_margin() -> Fixed {
+    Fixed::from_int(MARGIN / 2)
+}
+
 /// Vertical share of a craft-craft push under the Armada II family rule, per
 /// unit of overlap depth. Fitted to the bench marks (head-on over a parked
 /// craft, a crossing at 30 degrees, a glancing pass), not read: the
@@ -111,6 +119,19 @@ impl Obstacle {
         let (c, r) = self.circle();
         let reach = r + slack;
         (p.x - c.x).abs() <= reach && (p.z - c.z).abs() <= reach
+    }
+
+    /// An obstacle of `shape`: an ellipse keeps its bounding circle as `solid`.
+    pub(crate) fn of(shape: Shape, source: Option<EntityId>, station: bool) -> Obstacle {
+        match shape {
+            Shape::Solid(solid) => Obstacle { solid, ellipse: None, source, station },
+            Shape::Ellipse(ellipse) => Obstacle {
+                solid: Solid::Sphere { centre: ellipse.centre, radius: ellipse.bounding_radius() },
+                ellipse: Some(ellipse),
+                source,
+                station,
+            },
+        }
     }
 
     /// The shape collision pushes craft off.
@@ -191,41 +212,17 @@ impl Sim {
                 _ => false,
             };
             if solid {
-                // The Armada II family's collision pushes craft off a station's shield ellipsoid
-                // (module notes); the planner keeps the footprint below.
-                let outline = (!planning && e.kind == EntityKind::Station && db.profile().is_armada2())
-                    .then_some(d.shield_geometry)
-                    .flatten()
-                    .and_then(|shield| station_outline(shield, e.pos, e.heading));
-                if let Some(ellipse) = outline {
-                    out.push(Obstacle {
-                        solid: Solid::Sphere { centre: ellipse.centre, radius: ellipse.bounding_radius() },
-                        ellipse: Some(ellipse),
-                        source: Some(e.id),
-                        station: true,
-                    });
-                    continue;
-                }
                 // Stock construction clearance is reserved by the planner, not a
                 // larger collision hull. Tows must still approach the starbase.
                 // The planner holds the footprint without `footprintBuffer`: that
                 // padding only blocks the station grid (read from the executable, static).
-                let bounds = if planning || db.rules().a2fo_station_rotation() {
-                    crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading)
+                let shape = if planning {
+                    let bounds = crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading);
+                    Shape::Solid(bounds.map_or(Solid::Sphere { centre: e.pos, radius }, |site| footprint_box(site, e.pos, radius)))
                 } else {
-                    None
+                    collision_shape(db, e, d)
                 };
-                let solid = bounds
-                    .map_or(Solid::Sphere { centre: e.pos, radius }, |site| Solid::Box {
-                        min: Vec3 { x: site.min.0, y: e.pos.y - radius, z: site.min.1 },
-                        max: Vec3 { x: site.max.0, y: e.pos.y + radius, z: site.max.1 },
-                    });
-                out.push(Obstacle {
-                    solid,
-                    ellipse: None,
-                    source: Some(e.id),
-                    station: e.kind == EntityKind::Station,
-                });
+                out.push(Obstacle::of(shape, Some(e.id), e.kind == EntityKind::Station));
             }
         }
         out
@@ -349,7 +346,7 @@ impl Sim {
             }
             let (ux, uz) = (lx / len, lz / len);
             let mut hit: Option<(Fixed, Vec3, Fixed, Shape)> = None;
-            let grow = ur + margin / Fixed::from_int(2);
+            let grow = ur + clearance_margin();
             for o in mine() {
                 let (c, r) = o.circle();
                 let reach = r + grow;
@@ -372,8 +369,17 @@ impl Sim {
                     continue;
                 }
                 // A round solid not ahead of the craft (behind it or abeam, e.g.
-                // one it rests against while leaving) is not on the leg.
-                if cx * ux + cz * uz <= Fixed::ZERO {
+                // one it rests against while leaving) is not on the leg. For a shield outline
+                // ahead is judged where it is a unit circle (the leg's direction there is not
+                // the world's).
+                let ahead = match o.ellipse.map(|e| e.grown(grow)).and_then(|e| e.unit(p).zip(e.unit(t))) {
+                    Some(((px, pz), (tx, tz))) => {
+                        let wide = |v: i64| i128::from(v);
+                        -wide(px) * (wide(tx) - wide(px)) - wide(pz) * (wide(tz) - wide(pz)) > 0
+                    }
+                    None => cx * ux + cz * uz > Fixed::ZERO,
+                };
+                if !ahead {
                     continue;
                 }
                 let on_leg = match o.ellipse {
@@ -690,6 +696,33 @@ fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, gro
     let cross = |x: Fixed, z: Fixed| dir.0 * (z - p.z) - dir.1 * (x - p.x);
     let k = [cross(lo_x, lo_z), cross(lo_x, hi_z), cross(hi_x, lo_z), cross(hi_x, hi_z)];
     !(k.iter().all(|&v| v >= Fixed::ZERO) || k.iter().all(|&v| v <= Fixed::ZERO))
+}
+
+/// The shape collision pushes craft off a solid unit `e` (definition `d`): an Armada II family
+/// station's shield outline (module notes), else a station's footprint box where the
+/// station-rotation module is on (also for a model without a readable shield), else the body
+/// circle, three quarters of the model radius.
+pub(crate) fn collision_shape(db: &sta_content::ContentDb, e: &crate::world::Entity, d: &sta_content::UnitDef) -> Shape {
+    let radius = three_quarters(d.radius);
+    let outline = (e.kind == EntityKind::Station && db.profile().is_armada2())
+        .then_some(d.shield_geometry)
+        .flatten()
+        .and_then(|shield| station_outline(shield, e.pos, e.heading));
+    if let Some(ellipse) = outline {
+        return Shape::Ellipse(ellipse);
+    }
+    let rotated = db.rules().a2fo_station_rotation()
+        .then(|| crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading))
+        .flatten();
+    Shape::Solid(rotated.map_or(Solid::Sphere { centre: e.pos, radius }, |site| footprint_box(site, e.pos, radius)))
+}
+
+/// A station's footprint as a solid box, `radius` deep above and below its position.
+fn footprint_box(site: crate::production::site::Bounds, pos: Vec3, radius: Fixed) -> Solid {
+    Solid::Box {
+        min: Vec3 { x: site.min.0, y: pos.y - radius, z: site.min.1 },
+        max: Vec3 { x: site.max.0, y: pos.y + radius, z: site.max.1 },
+    }
 }
 
 /// A station's shield outline at `pos` facing `heading`: the ellipsoid's semi-axes along the
