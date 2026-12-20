@@ -136,6 +136,8 @@ pub fn hull_triangles(mesh: &Mesh) -> Option<HullTriangles> {
 /// does not say about it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct HullPart {
+    /// An A2FOExtensions bump declaration enables relief in Stock as well as Refit.
+    pub mapped_bump: bool,
     /// The group's lighting material is self-illuminating: the texture's alpha marks
     /// the lit-from-within texels.
     pub self_illum: bool,
@@ -1381,6 +1383,30 @@ mod gpu {
             }
             set(&mut app, None, None);
             let s_base = take(&mut app, "mapped-stock-none");
+            // A height ramp converted by the same path as a SOD bump map.
+            // Compare like-for-like lighting, without a specular or emissive overlay.
+            let heights = sta_assets::Rgba {
+                width: 8, height: 8, has_alpha: false,
+                pixels: (0..64u8).flat_map(|i| [i % 8 * 36, 0, 0, 255]).collect(),
+            };
+            let normal = sta_assets::pixels::height_to_normal(&heights);
+            let normal = app.world_mut().resource_mut::<Assets<Image>>().add(
+                crate::render::textures::upload(&sta_assets::pixels::generate_mips(&normal), false),
+            );
+            let handle = app.world().get::<MeshMaterial3d<HullMaterial>>(subject).unwrap().0.clone();
+            let original = app.world().resource::<Assets<HullMaterial>>().get(&handle).unwrap().clone();
+            let source = app.world().resource::<Assets<StandardMaterial>>().get(&std).unwrap().clone();
+            let bumped = StandardMaterial { normal_map_texture: Some(normal), ..source };
+            let stock_view = app.world().resource::<super::HullView>();
+            assert!(stock_view.stock);
+            let plain = super::hull_material(&bumped, &HullPart::default(), stock_view);
+            assert_eq!(plain.params.cut.y, 0.0);
+            let relief = super::hull_material(&bumped, &HullPart { mapped_bump: true, ..default() }, stock_view);
+            assert!(relief.params.cut.y > 0.0);
+            *app.world_mut().resource_mut::<Assets<HullMaterial>>().get_mut(&handle).unwrap() = relief;
+            let raised = take(&mut app, "mapped-stock-bump");
+            assert!(compare(&s_base, &raised).0 > 0.5, "the height ramp should affect Stock lighting");
+            *app.world_mut().resource_mut::<Assets<HullMaterial>>().get_mut(&handle).unwrap() = original;
             set(&mut app, Some(white.clone()), None);
             let s_lit = take(&mut app, "mapped-stock-white");
             set(&mut app, Some(black.clone()), None);

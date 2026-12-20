@@ -58,6 +58,17 @@ On destruction one valid entry is chosen (from the entity, the system and the
 destruction count) and its whole subtree is hidden. When the subsystem is
 repaired the part grows back with the repair progress.
 
+### SOD bump maps
+
+In the effective `ART_CFG.h`, set `#define A2FO_BUMP_SUFFIX "_bump"`
+(alias `BumpTextureSuffix`) to enable height shading in Stock and discover
+height maps in Stock and Refit. A diffuse named `mymod_hull` then looks for
+`mymod_hull_bump.dds` or `mymod_hull_bump.tga`. A height slot in the SOD
+takes precedence even when its file is missing. The normal comes from the
+height gradient, so lighting can differ from the extension's DOT3 path.
+Without a valid suffix Stock keeps the flat look and Refit can still use
+the authored height slot.
+
 ### Specular and emissive maps
 
 ```c title="ART_CFG.h"

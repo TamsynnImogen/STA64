@@ -614,8 +614,14 @@ fn spawn_mesh(
         let diffuse = maps.diffuse.as_deref().and_then(|n| ctx.textures.colour(n, ctx.borg));
         let texture = want(&maps.diffuse, diffuse, stats);
         // SOD bump path: height map. M3D: bump map, normal or height by content.
+        let mut mapped_bump = false;
         let normal = match (&maps.height, &maps.bump) {
             _ if !ctx.normal_maps => None,
+            _ if model.format == sta_assets::model::SourceFormat::Sod && !ctx.unlit => {
+                let (normal, enabled) = ctx.textures.sod_height(maps);
+                mapped_bump = enabled && normal.is_some();
+                want(&maps.height, normal, stats)
+            }
             (Some(h), _) => want(&maps.height, ctx.textures.normal_from_height(h), stats),
             (None, Some(b)) => want(&maps.bump, ctx.textures.normal_from_bump(b), stats),
             _ => None,
@@ -768,6 +774,7 @@ fn spawn_mesh(
         };
         let hull = (native.is_none() && !ctx.unlit && (rock.is_none() || moon.is_some())).then_some(crate::render::hulls::HullPart {
             self_illum,
+            mapped_bump,
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
             team,

@@ -1,0 +1,4 @@
+file = "ART_CFG.h"
+entry = "A2FO_BUMP_SUFFIX"
+status = "partial"
+note = "SOD height map suffix (alias BumpTextureSuffix). Uses native DDS/TGA discovery when no explicit height slot exists. Lighting approximates DOT3 with STA64's hull normals. Read from A2FOExtensions, not measured."

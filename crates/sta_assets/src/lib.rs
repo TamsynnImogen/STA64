@@ -122,6 +122,12 @@ pub fn find_texture(vfs: &Vfs, name: &str) -> Option<(String, TextureFormat)> {
     find_best(vfs, name, &TEXTURE_DIRS, &formats)
 }
 
+/// Native Storm3D texture lookup for extension-derived bump maps. Limit the
+/// candidates before ranking layers so an unrelated PNG cannot hide a DDS/TGA.
+pub fn find_legacy_texture(vfs: &Vfs, name: &str) -> Option<(String, TextureFormat)> {
+    find_best(vfs, name, &TEXTURE_DIRS, &[(TextureFormat::Dds, "dds"), (TextureFormat::Tga, "tga")])
+}
+
 pub fn find_model(vfs: &Vfs, name: &str) -> Option<(String, ModelFormat)> {
     let formats = ModelFormat::PREFERENCE.map(|f| (f, f.extension()));
     find_best(vfs, name, &MODEL_DIRS, &formats)

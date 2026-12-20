@@ -1,4 +1,4 @@
-//! Specular and emissive maps on hulls (RND-38), ported from the A2FOExtensions project
+//! Bump, specular and emissive maps on hulls (RND-38), ported from the A2FOExtensions project
 //! (https://github.com/TamsynnImogen/A2FOExtensions), so mods authored for it work unchanged
 //! where the rules below are the extension's. Implements ADR 0004 D2 (the extension's content
 //! conventions are adapted, none of its code runs), with D1, D3 and D11.
@@ -10,6 +10,12 @@
 //! it was measured on a running extension.
 //!
 //! # Declaration (the mod's `ART_CFG.h`)
+//!
+//! `A2FO_BUMP_SUFFIX` (alias `BumpTextureSuffix`) adds a DDS/TGA height map
+//! to SOD materials without one. This is a class-level lookup on the original
+//! diffuse name. Capture never substitutes a faction-specific normal map.
+//! Read from A2FOExtensions' configuration and renderer documentation. The
+//! existing normal shader approximates the extension's DOT3 lighting.
 //!
 //! `#define A2FO_SPECULAR_SUFFIX "_specular"` and `#define A2FO_EMISSIVE_SUFFIX "_emissive_"`
 //! (aliases `SpecularTextureSuffix`, `EmissiveTextureSuffix`). Read the way STA64 reads every cfg
@@ -79,12 +85,14 @@ fn setting(cfg: &sta_assets::cfg_h::CfgH, names: [&str; 4]) -> Option<String> {
     names.iter().find_map(|n| cfg.raw(n)).and_then(valid_suffix)
 }
 
+const BUMP_NAMES: [&str; 4] = ["A2FO_BUMP_SUFFIX", "a2fo_bump_suffix", "BumpTextureSuffix", "bumptexturesuffix"];
 const SPEC_NAMES: [&str; 4] = ["A2FO_SPECULAR_SUFFIX", "a2fo_specular_suffix", "SpecularTextureSuffix", "speculartexturesuffix"];
 const EMIT_NAMES: [&str; 4] = ["A2FO_EMISSIVE_SUFFIX", "a2fo_emissive_suffix", "EmissiveTextureSuffix", "emissivetexturesuffix"];
 
 /// The `ART_CFG.h` declarations: a map convention is on when its suffix is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MapSuffixes {
+    pub bump: Option<String>,
     pub specular: Option<String>,
     pub emissive: Option<String>,
 }
@@ -93,7 +101,7 @@ impl MapSuffixes {
     /// The declarations of one effective (already layered) `ART_CFG.h`. An empty or invalid value
     /// is off.
     pub fn from_cfg(cfg: &sta_assets::cfg_h::CfgH) -> MapSuffixes {
-        MapSuffixes { specular: setting(cfg, SPEC_NAMES), emissive: setting(cfg, EMIT_NAMES) }
+        MapSuffixes { bump: setting(cfg, BUMP_NAMES), specular: setting(cfg, SPEC_NAMES), emissive: setting(cfg, EMIT_NAMES) }
     }
 
     /// The text of one `ART_CFG.h` as the effective file.
@@ -107,8 +115,9 @@ impl MapSuffixes {
         sta_content::layered::cfg_h(vfs, "ART_CFG.h").map(|c| MapSuffixes::from_cfg(&c)).unwrap_or_default()
     }
 
+    #[cfg(test)]
     pub fn any(&self) -> bool {
-        self.specular.is_some() || self.emissive.is_some()
+        self.bump.is_some() || self.specular.is_some() || self.emissive.is_some()
     }
 }
 
@@ -222,6 +231,19 @@ impl Loader<'_> {
         s
     }
 
+    /// Resolve the height map of a legacy SOD hull. An authored slot is
+    /// authoritative even if its texture cannot be decoded. The flag tells
+    /// Stock whether the mod opted into bump lighting.
+    pub(super) fn sod_height(&mut self, maps: &sta_assets::model::Maps) -> (Option<Handle<Image>>, bool) {
+        let suffix = self.map_suffixes().bump;
+        if let Some(name) = &maps.height {
+            return (self.normal_from_height(name), suffix.is_some());
+        }
+        let (Some(diffuse), Some(suffix)) = (&maps.diffuse, suffix) else { return (None, false) };
+        let image = self.derived_height(&format!("{}{suffix}", stem(diffuse)));
+        (image, true)
+    }
+
     /// The maps the mod's declarations give a group whose diffuse is `diffuse` (`faction`: the
     /// faction suffix of the variant drawn, `known`: the faction suffixes a diffuse may end in).
     /// `None` when nothing is declared or no file exists; nothing is searched when undeclared.
@@ -233,7 +255,7 @@ impl Loader<'_> {
     /// Resolve one material's maps, with inherited class ODF entries when available.
     pub fn hull_maps_for_part(&mut self, diffuse: &str, faction: Option<&str>, known: &[&str], raw: Option<&sta_odf::Odf>) -> Option<HullMaps> {
         let suffixes = self.map_suffixes();
-        if !suffixes.any() && raw.is_none() {
+        if suffixes.specular.is_none() && suffixes.emissive.is_none() && raw.is_none() {
             return None;
         }
         // The spawn path has no faction catalogue at hand: the races' declared suffixes are read
@@ -567,6 +589,41 @@ mod tests {
     }
 
     #[test]
+    fn sod_bump_convention_is_opt_in_and_never_replaces_an_explicit_slot() {
+        use sta_assets::model::Maps;
+
+        let files = [
+            ("panel_ridge.tga", tga(35, 35, 35)),
+            ("authored.tga", tga(80, 80, 80)),
+            ("other_ridge.png", png(90, 90, 90)),
+        ];
+        let maps = Maps { diffuse: Some("Panel.DDS".into()), ..default() };
+        let install = Install::new("bump", Some("#define A2FO_BUMP_SUFFIX \"_ridge\"\n"), &files);
+        install.run(false, |loader| {
+            let (height, enabled) = loader.sod_height(&maps);
+            assert!(enabled);
+            let height = height.expect("derived TGA");
+            assert_eq!(loader.sod_height(&maps).0.as_ref(), Some(&height), "cached");
+            assert_eq!(loader.images.get(&height).unwrap().texture_descriptor.format,
+                bevy::render::render_resource::TextureFormat::Rgba8Unorm);
+            let explicit = Maps { height: Some("authored".into()), ..maps.clone() };
+            let authored = loader.normal_from_height("authored").unwrap();
+            assert_ne!(height, authored);
+            assert_eq!(loader.sod_height(&explicit).0, Some(authored));
+            let missing = Maps { height: Some("missing".into()), ..maps.clone() };
+            assert!(loader.sod_height(&missing).0.is_none());
+            let other = Maps { diffuse: Some("other".into()), ..default() };
+            assert!(loader.sod_height(&other).0.is_none(), "PNG is not a native bump map");
+        });
+        install.top_cfg("#define BumpTextureSuffix \"\"\n");
+        install.run(true, |loader| assert_eq!(loader.sod_height(&maps), (None, false)));
+        install.top_cfg("#include \"ART_CFG.h\"\n");
+        install.run(true, |loader| assert!(loader.sod_height(&maps).0.is_some()));
+        assert_eq!(cfg("#define BumpTextureSuffix \"_a\"").bump.as_deref(), Some("_a"));
+        assert!(cfg("#define A2FO_BUMP_SUFFIX \"../x\"").bump.is_none());
+    }
+
+    #[test]
     fn a_declared_specular_map_is_found_with_the_faction_map_first() {
         let install = Install::new("spec", Some(SPEC_CFG), &[("ship_specular.tga", tga(10, 20, 30)), ("ship_specular_b.tga", tga(200, 100, 50))]);
         let ((base, faction), _) = install.run(false, |l| {
@@ -676,7 +733,7 @@ mod tests {
     #[test]
     fn a_specular_map_over_the_cap_is_refused_and_the_switches_skip_the_work() {
         let install = Install::new("cap", Some("#define A2FO_SPECULAR_SUFFIX \"_specular\"\n#define A2FO_EMISSIVE_SUFFIX \"_emissive_\"\n"), &[("ship_specular.tga", tga(1, 2, 3)), ("ship_emissive_warp.tga", tga(4, 5, 6))]);
-        let s = MapSuffixes { specular: Some("_specular".into()), emissive: Some("_emissive_".into()) };
+        let s = MapSuffixes { bump: None, specular: Some("_specular".into()), emissive: Some("_emissive_".into()) };
         let ((over, off), cached) = install.run(false, |l| {
             let over = l.hull_maps_with(&s, "ship", None, &[], MapSwitches::default(), 10);
             let off = l.hull_maps_with(&s, "ship", None, &[], MapSwitches { specular: false, emissive: false, ..MapSwitches::default() }, MAX_SPECULAR_BYTES);
