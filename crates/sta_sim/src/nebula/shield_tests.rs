@@ -264,8 +264,9 @@ fn authored_delay_follows_one_second_off_only_for_armada_two_family() {
         for seconds in [None, Some(0), Some(1), Some(6)] {
             let (mut s, id) = leave_with_delay(profile, seconds.map(Fixed::from_int));
             let wait = match seconds {
-                // #1775: a zero delay skips the second off as well (measured on stock Armada II).
-                Some(0) if profile != Profile::Native => 0,
+                // #1775: a zero delay skips the second off as well (measured on stock Armada II); an absent key is
+                // zero in the Armada II family (read from the executables, static; before: STA64's fallback).
+                Some(0) | None if profile != Profile::Native => 0,
                 Some(n) if profile != Profile::Native => (1 + n as u64) * second,
                 _ => RETURN_DELAY,
             };
@@ -290,4 +291,95 @@ fn damaged_generator_waits_for_full_repair_before_the_authored_delay_even_across
         assert_eq!(until_back(sim, id, RETURN_DELAY), Some((u64::from(sta_core::TICK_HZ), entry())));
     }
     assert_eq!(back.snapshot(), s.snapshot());
+}
+
+const A2_FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// One hit of `damage` on `id`, through the damage pass, at the sim's tick.
+fn hit(s: &mut Sim, id: EntityId, damage: i32) {
+    let db = s.content().cloned().unwrap();
+    let mut events = vec![crate::event::SimEvent::Hit {
+        target: id, by: id, weapon: sta_content::ContentKey::NONE, facing: 0,
+        shield: Fixed::ZERO, hull: Fixed::from_int(damage), at: sta_core::Vec3::ZERO,
+    }];
+    let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, timed: None };
+    crate::combat::damage::apply(&mut s.units, &db, &mut events, 0, &mut ctx, &mut s.zero_shield_holds, s.clock, &s.specials, &[]);
+}
+
+/// The return is the craft's one shield countdown (read from the executables, static): a hit at zero during it
+/// restarts it at the craft's `shieldDelay`.
+#[test]
+fn a_hit_at_zero_during_the_return_restarts_the_wait() {
+    let second = u64::from(sta_core::TICK_HZ);
+    for profile in A2_FAMILY {
+        let (mut s, id) = leave_with_delay(profile, Some(Fixed::from_int(2)));
+        run(&mut s, 2 * second as u32);
+        hit(&mut s, id, 1);
+        // Before: back a second later, at the row's own end. Now on the tick the hit's wait ends.
+        assert_eq!(until_back(&mut s, id, 4 * second), Some((2 * second + 1, entry())), "{profile:?}");
+    }
+    let (mut s, id) = leave_with_delay(Profile::Native, None);
+    run(&mut s, 2 * sta_core::TICK_HZ);
+    hit(&mut s, id, 1);
+    assert_eq!(until_back(&mut s, id, RETURN_DELAY), Some((RETURN_DELAY - 2 * second + 1, entry())), "Native unchanged");
+}
+
+/// The countdown stands still while the craft may not repair (read from the executables, static).
+#[test]
+fn the_wait_stands_still_while_the_craft_may_not_repair() {
+    let second = u64::from(sta_core::TICK_HZ);
+    for profile in A2_FAMILY {
+        let (mut s, id) = leave_with_delay(profile, Some(Fixed::from_int(2)));
+        let edit = |on| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::CraftCanRepair(id, on)) };
+        run(&mut s, 2 * second as u32);
+        s.step(&[edit(false)]);
+        run(&mut s, 19);
+        s.step(&[edit(true)]);
+        // Before: back at the row's own end, 3 s after leaving (ten steps on). Now twenty ticks later.
+        assert_eq!(until_back(&mut s, id, 4 * second), Some((30, entry())), "{profile:?}");
+    }
+}
+
+/// A derelict keeps the recorded value (read from the executables, static); Native drops it (unchanged).
+#[test]
+fn a_derelict_keeps_the_record_in_the_armada_two_family() {
+    for profile in A2_FAMILY {
+        let (mut s, id) = world_crew(Some(profile), &[("fx_still", NEAR)], true);
+        run(&mut s, 3);
+        teleport(&mut s, id, FAR);
+        let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, timed: None };
+        crate::combat::casualty::kill_crew(s.units.get_mut(id).unwrap(), &mut ctx, Fixed::from_int(10_000));
+        run(&mut s, 3 * RETURN_DELAY as u32);
+        assert_eq!(shields(&s, id), Fixed::ZERO, "{profile:?}");
+        // Before: the record was dropped.
+        assert!(!s.nebula_shields.is_empty(), "{profile:?}");
+    }
+}
+
+/// A yard's repair runs the countdown at its pace (read from the executables, static).
+#[test]
+fn a_repair_shortens_the_return() {
+    let second = u64::from(sta_core::TICK_HZ);
+    for profile in A2_FAMILY {
+        let (mut s, id) = leave_with_delay(profile, Some(Fixed::from_int(2)));
+        run(&mut s, 2 * second as u32);
+        let db = s.content().cloned().unwrap();
+        // One second of the countdown left: one repair tick spends it.
+        assert_eq!(s.dock_shield_countdown(&db, id, Fixed::from_int(50)), Fixed::ZERO, "{profile:?}");
+        assert_eq!(shields(&s, id), entry(), "{profile:?}: back at once");
+        assert!(s.nebula_shields.is_empty(), "{profile:?}");
+        // Late enough in the match that the spent wait can be marked before tick zero.
+        let db = super::tests::content_with_delay(false, Some(profile), Some(Fixed::from_int(4)));
+        let mut s = sim_with(vec![neb("fx_still", v(NEAR, 1000), 300)], db.clone());
+        let id = put(&mut s, "fx_cruiser", 1, v(FAR, 1000));
+        run(&mut s, 10 * second as u32);
+        s.units.get_mut(id).unwrap().shields.now = [entry(); 4];
+        teleport(&mut s, id, NEAR);
+        run(&mut s, 3);
+        teleport(&mut s, id, FAR);
+        run(&mut s, 2 * second as u32);
+        // Three seconds left: one repair tick runs, the rest waits.
+        s.dock_shield_countdown(&db, id, Fixed::from_int(50));
+        assert_eq!(until_back(&mut s, id, 4 * second), Some((41, entry())), "{profile:?}: on the tick the forty end");
+    }
 }

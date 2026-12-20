@@ -2240,8 +2240,12 @@ impl OverrideVisual {
 impl ShotLook {
     /// `travelTimeFraction` when the key is absent (read from the executable, static).
     pub const DEFAULT_TRAVEL_TIME_FRACTION: f32 = 0.1;
-    /// `explosionSizeFactor` when the key is absent (read from the hooks, static).
-    pub const DEFAULT_IMPACT_SIZE_FACTOR: f32 = 1.0;
+    /// `explosionSizeFactor` when the key is absent: the engine's factor for a beam's impact particle, which the hooks
+    /// take as their default (read from the executable and the hooks, static).
+    pub const DEFAULT_IMPACT_SIZE_FACTOR: f32 = 2.0;
+    /// An ordnance's `Radius` when no class in its chain sets it: the root ordnance class's (read from the executable,
+    /// static). The hooks' impact explosions take it as it is, with no lower bound.
+    pub const DEFAULT_ORDNANCE_RADIUS: f32 = 0.05;
     /// `explosionDuration` when the key is absent (read from the hooks, static).
     pub const DEFAULT_IMPACT_DURATION: f32 = 1.0;
     /// `rollRate` of a nanite ordnance when the key is absent (read from the executable, static).
@@ -2706,18 +2710,19 @@ impl WeaponDef {
         }
     }
 
-    /// The impact explosion the Fleet Operations hooks build for a hit: `explosionShieldHit` while the target's
-    /// shields are above zero after the hit, else `explosionHit`; no fallback between the two (read from the hooks,
-    /// static). Only the beam and photon torpedo hits build them, which the reader keeps to.
+    /// The impact explosion the Fleet Operations hooks build for a torpedo's hit: `explosionShieldHit` while the
+    /// target's shields are above zero after the hit, else `explosionHit`; no fallback between the two (read from the
+    /// hooks, static). A beam builds only `explosionHit`, from the beam's update (`stock_shots.rs`); the reader keeps
+    /// each key to the classes that build it.
     pub fn impact_explosion(&self, shields_after_hit: bool) -> Option<&str> {
         if shields_after_hit { self.shield_impact.as_deref() } else { self.hull_impact.as_deref() }
     }
 
     /// The impact explosion's radius: the ordnance's `Radius` times `explosionSizeFactor` (read from the hooks,
-    /// static). INTERIM: an absent `Radius` reads as 8 and a smaller one as 1 (STA64's).
+    /// static; the defaults [`ShotLook::DEFAULT_ORDNANCE_RADIUS`] and [`ShotLook::DEFAULT_IMPACT_SIZE_FACTOR`]).
     pub fn impact_radius(&self) -> f32 {
         let factor = self.look.impact_size_factor.unwrap_or(ShotLook::DEFAULT_IMPACT_SIZE_FACTOR);
-        self.look.radius.unwrap_or(8.0).max(1.0) * factor
+        self.look.radius.unwrap_or(ShotLook::DEFAULT_ORDNANCE_RADIUS) * factor
     }
 
     /// The Federation campaign station mounts this ability directly. The

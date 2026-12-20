@@ -143,6 +143,7 @@ impl Plugin for SfxPlugin {
         app.add_message::<SimMsg>()
             .add_message::<PlaySound>()
             .add_message::<crate::render::mining::MiningShot>()
+            .add_message::<crate::render::fx::stock_explosions::BeamImpactBuilt>()
             .init_resource::<SfxConfig>()
             .init_resource::<SfxState>()
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_units)
@@ -213,7 +214,11 @@ fn run_sfx(
     cfg: Res<SfxConfig>,
     cam: Query<&GlobalTransform, crate::map::MainCamera>,
     mut msgs: MessageReader<SimMsg>,
-    mut mining: MessageReader<crate::render::mining::MiningShot>,
+    (mut mining, mut beam_impacts, hit_shields): (
+        MessageReader<crate::render::mining::MiningShot>,
+        MessageReader<crate::render::fx::stock_explosions::BeamImpactBuilt>,
+        Option<Res<crate::sim_link::HitShields>>,
+    ),
     mut st: ResMut<SfxState>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     script_sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
@@ -230,6 +235,7 @@ fn run_sfx(
     let (Some(link), Some(content)) = (link, content) else {
         msgs.clear();
         mining.clear();
+        beam_impacts.clear();
         return;
     };
     let st = &mut *st;
@@ -253,7 +259,7 @@ fn run_sfx(
     let mut rings: Vec<(f32, String, SimVec3)> = Vec::new();
     let mut promoted = false;
     let mut fused: HashSet<EntityId> = HashSet::new();
-    for SimMsg(ev) in msgs.read() {
+    for (SimMsg(ev), msg_id) in msgs.read_with_id() {
         match ev {
             SimEvent::RankPromoted { owner, .. } if me == Some(*owner) && !promoted => {
                 // Requests in one audio update start on the same sample. A group promotion
@@ -309,20 +315,22 @@ fn run_sfx(
                 }
             }
             SimEvent::Hit { target, weapon, shield, at, .. } => {
-                // Roots: a class whose hit effects see full shields plays the shield-hit impact explosion's sound.
+                // The impact explosion's sound goes with the explosion: a torpedo's at its hit, by the shields right
+                // after it (`HitShields`; Roots: a class whose hit effects see full shields takes the shield one); a
+                // drawn beam's when its update builds it (`BeamImpactBuilt`, below).
                 let full = st.seen.get(target).and_then(|s| db.unit(s.1)).is_some_and(|d| d.hit_effects_see_full_shields(db.profile()));
-                let raised = *shield > Fixed::ZERO || full;
+                let raised = hit_shields.as_ref().and_then(|h| h.get(msg_id)).unwrap_or(*shield > Fixed::ZERO || full);
+                let beam = db.weapon(*weapon).is_some_and(|w| w.kind == sta_content::WeaponKind::Beam);
                 let names = &cfg.names;
                 let name = if *shield > Fixed::ZERO { &names.shield_hit } else { &names.hull_hit };
                 if st.seen.get(target).is_none_or(|s| sees(*target, s.2)) {
-                    let authored = db.weapon(*weapon).and_then(|w| {
-                        if raised { w.shield_impact.as_deref() } else { w.hull_impact.as_deref() }
-                    }).and_then(|impact| db.explosions().explosion(impact)).and_then(|definition| definition.sound.as_deref());
+                    let authored = db.weapon(*weapon).filter(|_| !beam).and_then(|w| w.impact_explosion(raised))
+                        .and_then(|impact| db.explosions().explosion(impact)).and_then(|definition| definition.sound.as_deref());
                     let special = db.weapon(*weapon).and_then(hit_sound);
                     want.push((special.or(authored).unwrap_or(name).to_owned(), *at));
-                    if let Some(gun) = db.weapon(*weapon)
-                        && let Some(impact) = if raised { gun.shield_impact.as_deref() } else { gun.hull_impact.as_deref() }
-                        && let Some((delay, ring)) = db.explosions().explosion(impact).and_then(|x| ring_sound(db, x, gun.look.radius.unwrap_or(8.0).max(1.0)))
+                    if let Some(gun) = db.weapon(*weapon).filter(|_| !beam)
+                        && let Some(impact) = gun.impact_explosion(raised)
+                        && let Some((delay, ring)) = db.explosions().explosion(impact).and_then(|x| ring_sound(db, x, gun.impact_radius()))
                     {
                         rings.push((delay, ring, *at));
                     }
@@ -375,6 +383,21 @@ fn run_sfx(
     // The stock warp sounds: the look is the Stock look and the content's profile plays them (`warp_sfx`).
     let play_warp = super::warp_sfx::profile_plays(db.profile()) && crate::render::fx::warp_flash::stock_warp(profile.as_deref(), effects.as_deref());
     want.extend(st.warp.wanted(view, play_warp, &sees));
+    for built in beam_impacts.read() {
+        let Some(&(_, _, owner)) = st.seen.get(&built.target) else { continue };
+        let at = built.at;
+        if !sees(built.target, owner) {
+            continue;
+        }
+        let Some(gun) = db.weapon(built.weapon) else { continue };
+        let Some(definition) = gun.hull_impact.as_deref().and_then(|name| db.explosions().explosion(name)) else { continue };
+        if let Some(sound) = definition.sound.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            want.push((sound.to_owned(), at));
+        }
+        if let Some((delay, ring)) = ring_sound(db, definition, gun.impact_radius()) {
+            rings.push((delay, ring, at));
+        }
+    }
     for shot in mining.read() {
         let (Some(&(pos, _, owner)), Some(name)) = (st.seen.get(&shot.shooter), db.weapon(shot.weapon).and_then(|w| w.fire_sound.clone())) else { continue };
         if sees(shot.shooter, owner) {

@@ -545,6 +545,8 @@ pub struct StockShot {
     impact_flare: Option<FlareSpec>,
     /// A beam has reached its target (once per beam): its flare or its shield cap was raised then.
     arrived: bool,
+    /// A beam whose ordnance has a Fleet Operations `explosionHit` still to raise (once per beam).
+    hook_explosion: bool,
     /// A projectile whose sim flies it by its own flight (`ordnance_flight`, #1068): it is drawn where the view's
     /// shot row says, not along the line to its target. `bound` is the row's shot number once it is found.
     flown: bool,
@@ -946,6 +948,7 @@ impl StockShots<'_, '_> {
             muzzle_flare,
             impact_flare,
             arrived: false,
+            hook_explosion: spec.path == ShotPath::Ribbon && def.look.impact_duration.is_some() && def.hull_impact.is_some(),
             flown: spec.path != ShotPath::Ribbon && sta_sim::combat::flight::flies(content.0.profile(), content.0.weapon_features(def), def),
             bound: None,
             start_distance: 0.0,
@@ -1004,6 +1007,7 @@ pub(super) fn update_shots(
     fractions: Res<BeamFractions>,
     mut points: ResMut<super::stock_hull_hits::HullHitPoints>,
     mut q: Query<(Entity, &mut StockShot)>,
+    (mut explosions, mut built): (Option<ResMut<super::stock_explosions::ExplosionQueue>>, MessageWriter<super::stock_explosions::BeamImpactBuilt>),
 ) {
     let alpha = clock.alpha();
     let now_ticks = clock.now() * TICK_HZ as f64;
@@ -1230,6 +1234,29 @@ pub(super) fn update_shots(
                             origin: CapOrigin::Beam { fired: s.fired },
                             fraction: None,
                         });
+                    }
+                }
+            }
+            // Fleet Operations hooks (read from the hooks, static): in place of the hull impact particle, a beam whose
+            // ordnance has an `explosionHit` builds that explosion once, on the first update from its arrival on at
+            // which the target's shields are down (the beam's own damage lands at its end) or the ordnance ignores
+            // them; never on a planet, never its `explosionShieldHit`, and the Roots shield buffer plays no part.
+            if s.hook_explosion && !lost && !s.pinned && s.arrived
+                && let (Target::Entity(id), Some(body)) = (s.target, s.last_body.clone())
+                && stock_flares::hook_beam_explosion_due(&body, s.ignore_shield)
+            {
+                s.hook_explosion = false;
+                let helps = ctx.content.as_ref().is_some_and(|c| stock_flares::beneficial_skips_impact(c.0.profile(), s.beneficial, &body));
+                if let (false, Some(c), Some(queue)) = (helps, ctx.content.as_ref(), explosions.as_mut())
+                    && let Some(gun) = c.0.weapon(s.weapon)
+                    && let Some(definition) = gun.hull_impact.as_deref().and_then(|name| c.0.explosions().explosion(name))
+                {
+                    let (spot, facing) = super::impacts::impact_place(definition, body.centre, body.heading, Some(end), end, (end - start).normalize_or(body.heading));
+                    if let Some(mut request) = super::stock_explosions::with_definition(&c.0, definition, id, spot, facing, gun.impact_radius(), now_ticks) {
+                        let frame = stock_flares::unit_frame(&link, id, alpha, shifted(&offsets, id));
+                        request.follow = super::impacts::impact_follow(definition, id, frame.as_ref(), spot);
+                        queue.0.push(request);
+                        built.write(super::stock_explosions::BeamImpactBuilt { target: id, weapon: s.weapon, at: sta_sim::Vec3::from_f32([spot.x, spot.y, -spot.z]) });
                     }
                 }
             }
@@ -1674,6 +1701,7 @@ impl Plugin for StockShotsPlugin {
         app.init_resource::<ProfileEffects>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::Shots);
         app.init_resource::<ShieldCapQueue>().init_resource::<super::stock_hull_hits::HullHitPoints>();
+        app.add_message::<super::stock_explosions::BeamImpactBuilt>();
         app.init_resource::<ShotSprites>().init_resource::<ShotBatches>().init_resource::<NodeParticles>();
         app.init_resource::<super::stock_transport::GlowRadii>().init_resource::<super::stock_transport::TransporterSlots>();
         app.add_systems(

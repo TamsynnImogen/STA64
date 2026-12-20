@@ -187,14 +187,25 @@ impl Plugin for ImpactFxPlugin {
     }
 }
 
-/// Where an impact explosion goes and which way it faces: a Fleet Operations rumble explosion with `rootNode` set at
-/// the target's root, in the target's frame; every other one at the hit node when the shot's drawing gives one, else
-/// at the event's place, facing along the hit (read from the hooks, static, for `rootNode`).
+/// Where an impact explosion goes and which way it faces (read from the hooks, static): a Fleet Operations rumble
+/// explosion with `rootNode` set at the target's root, in the target's frame; a hull explosion at the shot's aimed
+/// node on the target (`node`; the event's place when the drawing gives none); a torpedo's shield explosion at the
+/// torpedo where it struck, along its flight (the caller passes no node and the flight as `dir`; INTERIM: the
+/// flight is taken from the shooter to the hit).
 pub(super) fn impact_place(def: &sta_content::ExplosionDef, root: Vec3, heading: Vec3, node: Option<Vec3>, at: Vec3, dir: Vec3) -> (Vec3, Vec3) {
     if def.rumble.is_some_and(|r| r.at_root()) {
         return (root, heading);
     }
     (node.unwrap_or(at), dir)
+}
+
+/// Whether and where an impact explosion keeps to the unit it struck: only a Fleet Operations rumble explosion, at
+/// the unit's root with `rootNode`, else at `spot` in the unit's frame now (read from the hooks, static).
+pub(super) fn impact_follow(def: &sta_content::ExplosionDef, unit: EntityId, frame: Option<&Transform>, spot: Vec3) -> Option<super::stock_explosions::Follow> {
+    let rumble = def.rumble?;
+    let frame = frame?;
+    let local = if rumble.at_root() { Vec3::ZERO } else { frame.rotation.inverse() * (spot - frame.translation) };
+    Some(super::stock_explosions::Follow { unit, local })
 }
 
 /// splitmix64 to a float in `[0, 1)`; one stream per `(unit, tick, idx, salt)`.
@@ -391,17 +402,23 @@ pub(super) fn spawn_impacts(
                 });
                 let authored_fx = content.as_ref().and_then(|c| {
                     let db = &*c.0;
-                    let gun = db.weapon(*weapon)?;
-                    // INTERIM: all hits in one tick share its end state. Direct
-                    // bench messages bypass the link and have only the current view.
+                    // A drawn beam raises its hull explosion from its own update (`stock_shots.rs`), never at its hit.
+                    let gun = db.weapon(*weapon).filter(|g| g.kind != WeaponKind::Beam)?;
+                    // The pool after this hit and before the later ones of its tick (`HitShields`). Direct bench
+                    // messages bypass the link and have only the current view.
                     let raised = hit_shields.as_ref().and_then(|samples| samples.get(id)).unwrap_or_else(|| {
                         HitShields::raised(Some(db), link.as_ref().and_then(|link| link.curr().unit(*target)), *facing)
                     });
                     let impact = gun.impact_explosion(raised)?;
                     let definition = db.explosions().explosion(impact)?;
                     let radius = gun.impact_radius();
-                    let (spot, facing) = impact_place(definition, s.pos, s.heading, points.as_ref().and_then(|p| p.of(*by, *weapon, *target)), at, dir);
-                    super::stock_explosions::with_definition(db, definition, *target, spot, facing, radius, clock.now() * TICK_HZ as f64)
+                    let node = if raised { None } else { points.as_ref().and_then(|p| p.of(*by, *weapon, *target)) };
+                    let flight = seen.0.get(by).map(|shooter| at - shooter.pos).and_then(Vec3::try_normalize).unwrap_or(dir);
+                    let (spot, facing) = impact_place(definition, s.pos, s.heading, node, at, if raised { flight } else { dir });
+                    let mut request = super::stock_explosions::with_definition(db, definition, *target, spot, facing, radius, clock.now() * TICK_HZ as f64)?;
+                    let frame = link.as_deref().and_then(|link| super::stock_flares::unit_frame(link, *target, clock.alpha(), super::weapons::shifted(&offsets, *target)));
+                    request.follow = impact_follow(definition, *target, frame.as_ref(), spot);
+                    Some(request)
                 });
                 if let (Some(queue), Some(request)) = (explosions.as_mut(), authored_fx) {
                     queue.0.push(request);
@@ -978,6 +995,17 @@ mod tests {
         assert_eq!(impact_place(&def(Some(false), true), root, heading, node, at, dir), (node.unwrap(), dir));
         assert_eq!(impact_place(&def(None, true), root, heading, None, at, dir), (at, dir), "absent: the hit, no node: the event's place");
         assert_eq!(impact_place(&def(None, false), root, heading, node, at, dir), (node.unwrap(), dir), "no rumble keys (another profile)");
+        // The hooks attach a rumble explosion to the struck unit: at its root with `rootNode`, else at the spot in its
+        // frame; any other explosion stays put. Before: every one stayed put.
+        let frame = Transform::from_translation(root).with_rotation(Quat::from_rotation_y(1.0));
+        let spot = Vec3::new(4.0, 2.0, 3.0);
+        let id = EntityId(7);
+        assert_eq!(impact_follow(&def(Some(true), true), id, Some(&frame), spot).map(|f| f.local), Some(Vec3::ZERO));
+        let follow = impact_follow(&def(None, true), id, Some(&frame), spot).unwrap();
+        assert!(super::super::stock_explosions::followed_at(&follow, &frame).distance(spot) < 1e-4);
+        let moved = Transform::from_translation(root + Vec3::X * 10.0).with_rotation(frame.rotation);
+        assert!(super::super::stock_explosions::followed_at(&follow, &moved).distance(spot + Vec3::X * 10.0) < 1e-4);
+        assert_eq!(impact_follow(&def(None, false), id, Some(&frame), spot), None);
     }
     use crate::app::configure_sets;
     use crate::sim_link::{ContentRes, SimLinkPlugin};

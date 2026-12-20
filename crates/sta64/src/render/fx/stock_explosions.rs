@@ -117,6 +117,25 @@ pub struct ExplosionRequest {
     pub born: f64,
     pub explosion: ExplosionDef,
     pub wave: Option<ShockwaveDef>,
+    /// A Fleet Operations impact rumble explosion keeps to the unit it struck ([`Follow`]); every other explosion
+    /// stays where it was built.
+    pub follow: Option<Follow>,
+}
+
+/// Where an attached explosion stays on the unit it struck: the Fleet Operations hooks attach their impact
+/// explosions of class `rumbleexplode` and move them with the unit each update while it exists, at its root with
+/// `rootNode`, else at the struck point in the unit's frame (read from the hooks, static). The explosion's own turn
+/// is kept (INTERIM: whether it also takes the unit's turn is not established).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Follow {
+    pub unit: EntityId,
+    /// The offset from the unit's root in its frame (zero at the root).
+    pub local: Vec3,
+}
+
+/// The place of a followed explosion in the unit's `frame` now.
+pub fn followed_at(follow: &Follow, frame: &Transform) -> Vec3 {
+    frame.translation + frame.rotation * follow.local
 }
 
 /// The request for a unit of definition `def` destroyed at `at` facing `heading`, or none when its `fireball`
@@ -139,7 +158,7 @@ pub fn self_destruct_request(db: &ContentDb, def: ContentKey, unit: EntityId, at
 pub(super) fn with_definition(db: &ContentDb, explosion: &ExplosionDef, unit: EntityId, at: Vec3, heading: Vec3, radius: f32, born: f64) -> Option<ExplosionRequest> {
     let explosion = explosion.clone();
     let wave = explosion.shockwave.as_deref().filter(|w| !w.trim().is_empty() && !w.trim().eq_ignore_ascii_case("null")).and_then(|w| db.explosions().shockwave(w)).cloned();
-    Some(ExplosionRequest { unit, at, heading, radius, born, explosion, wave })
+    Some(ExplosionRequest { unit, at, heading, radius, born, explosion, wave, follow: None })
 }
 
 /// How long the fireball lives, seconds: `length`, else the engine's default (`ExplosionDef::life`; read from the
@@ -328,6 +347,15 @@ pub fn cluster_quad() -> Mesh {
 #[derive(Resource, Default, Debug)]
 pub struct ExplosionQueue(pub Vec<ExplosionRequest>);
 
+/// A beam's Fleet Operations hull explosion was built this frame (`stock_shots.rs`), for its sound.
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub struct BeamImpactBuilt {
+    pub target: EntityId,
+    pub weapon: ContentKey,
+    /// Where the explosion was built, in map space (the renderer mirrors Z), so its sound plays there.
+    pub at: sta_sim::Vec3,
+}
+
 /// One fireball. Tests key on `(unit, born)`, never on the Bevy `Entity`.
 #[derive(Component, Debug, Clone)]
 pub struct StockExplosion {
@@ -341,6 +369,7 @@ pub struct StockExplosion {
     /// The turn per frame's axis.
     axis: Vec3,
     pub visuals: bool,
+    pub follow: Option<Follow>,
 }
 
 /// One ring.
@@ -414,7 +443,7 @@ fn spawn_explosions(mut cmds: Commands, mut queue: ResMut<ExplosionQueue>) {
         let seed = u64::from(r.unit.0).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ r.born.to_bits().rotate_left(17);
         super::stock_rumble::spawn_rumble(&mut cmds, r.explosion.rumble.as_ref(), r.at, r.born, seed);
         cmds.spawn((
-            StockExplosion { unit: r.unit, born: r.born, radius: r.radius, explosion: r.explosion, wave: r.wave, ring_made: false, axis, visuals: false },
+            StockExplosion { unit: r.unit, born: r.born, radius: r.radius, explosion: r.explosion, wave: r.wave, ring_made: false, axis, visuals: false, follow: r.follow },
             Transform::from_translation(r.at).with_rotation(frame),
             Visibility::default(),
         ));
@@ -424,8 +453,19 @@ fn spawn_explosions(mut cmds: Commands, mut queue: ResMut<ExplosionQueue>) {
 /// Make each fireball's ring when due, turn it and end it at its life. The shockwave is checked before the end of
 /// life in the same update (read from the executable, static), so a long frame does not skip a ring whose delay is
 /// close to the length.
-fn update_explosions(mut cmds: Commands, clock: Res<AnimClock>, mut q: Query<(Entity, &mut StockExplosion, &mut Transform)>) {
+fn update_explosions(
+    mut cmds: Commands,
+    clock: Res<AnimClock>,
+    link: Option<Res<crate::sim_link::SimLink>>,
+    offsets: Option<Res<crate::render::mining::VisualOffsets>>,
+    mut q: Query<(Entity, &mut StockExplosion, &mut Transform)>,
+) {
     for (e, mut x, mut tf) in &mut q {
+        if let (Some(follow), Some(link)) = (x.follow, link.as_deref())
+            && let Some(frame) = super::stock_flares::unit_frame(link, follow.unit, clock.alpha(), super::weapons::shifted(&offsets, follow.unit))
+        {
+            tf.translation = followed_at(&follow, &frame);
+        }
         let age = secs_since(&clock, x.born);
         if !x.ring_made && shockwave_due(&x.explosion, x.wave.is_some(), age, x.radius) {
             x.ring_made = true;
@@ -644,7 +684,7 @@ impl Plugin for StockExplosionsPlugin {
         crate::render::safe_mode::register_mesh_guard(app);
         app.init_resource::<ProfileEffects>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::Explosions);
-        app.init_resource::<ExplosionQueue>().init_resource::<ExplosionAssets>();
+        app.init_resource::<ExplosionQueue>().init_resource::<ExplosionAssets>().add_message::<BeamImpactBuilt>();
         app.add_systems(
             Update,
             (

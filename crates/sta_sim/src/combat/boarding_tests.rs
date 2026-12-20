@@ -55,6 +55,8 @@ fn db_for(profile: Profile, crew_red: Option<f64>, on: bool, tweak: &dyn Fn(&str
         u.crew = fx(CREW);
         u.maximum_crew = Some(fx(CREW));
         u.radius = Fixed::from_int(RADIUS);
+        // STA64's fallback wait, authored: the Armada II family waits nothing for an absent key.
+        u.transport.shield_delay = Some(fx(3.0));
         tweak(key, &mut u);
         b = b.unit(u);
     }
@@ -476,7 +478,8 @@ fn transport_state_round_trips_through_a_snapshot_and_keeps_stepping_alike() {
 
 /// The full digest after an authored scripted run: a carrier boards a shot-down enemy of low
 /// crew, the first party arrives, the unit is captured (owner, race, order Stop) and
-/// the carrier goes on. The layout of every transport field is in it.
+/// the carrier goes on. The layout of every transport field is in it. Moved when the fixture authored
+/// `shieldDelay` (in the content digest) and the pulse hold of a target with no `shieldRate` stopped counting down.
 #[test]
 fn a_scripted_capture_run_is_pinned() {
     let mut w = world(1, 300);
@@ -491,7 +494,7 @@ fn a_scripted_capture_run_is_pinned() {
     assert_eq!(w.sim.digest(), CAPTURE_RUN_DIGEST, "{:#x}", w.sim.digest());
 }
 
-const CAPTURE_RUN_DIGEST: u64 = 0x0a11_02fd_018a_f949;
+const CAPTURE_RUN_DIGEST: u64 = 0x21be_b6e8_ccab_4c90;
 
 #[test]
 fn the_sample_state_is_well_formed() {
@@ -600,7 +603,14 @@ fn disable_shields_and_shield_delay_come_from_the_keys() {
     let (_, default_held, default_until) = hold(db(None, true));
     assert_eq!(shields, 90.0, "disableShieldsOnTransport = 0 keeps the carrier's shields");
     assert!(!held && default_held);
-    assert_eq!(default_until - until, 30, "the target's shieldDelay of 2.0 s instead of the 3.0 s default");
+    assert_eq!(default_until - until, 30, "the target's shieldDelay of 2.0 s instead of the authored 3.0 s");
+    // An absent key: the Armada II family's root class waits nothing (read from the executables, static), so the
+    // pulse holds the target for no tick. Before: STA64's 3 s fallback.
+    let absent = |k: &str, u: &mut UnitDef| if k == "beta" { u.transport.shield_delay = None };
+    let mut w = world_with(db_with(None, true, &absent, |r| r), PlayerId(1), "beta", 300);
+    w.lower_shields(w.target);
+    w.order();
+    assert!(w.sim.transports.holds.get(&(w.target, TARGET_HOLD)).is_none_or(|t| *t <= w.sim.clock));
 }
 
 #[test]
@@ -760,7 +770,8 @@ fn an_allied_targets_shields_drop_for_the_transfer_and_return_in_full_after_the_
 /// the second party arrives and captures it. New pin (SIM-71); moved by #1484: the boarding loss
 /// latches the target derelict before the capture re-crews it, and the latch empties its health;
 /// moved by #1483 (the idle seats and the last attackers are hashed under Armada I); moved by bench
-/// batch 5: Armada I's feature set (in the content digest) gains `shield_zero_hold`.
+/// batch 5: Armada I's feature set (in the content digest) gains `shield_zero_hold`; moved when the fixture
+/// authored `shieldDelay` (in the content digest).
 #[test]
 fn an_armada_one_boarding_run_is_pinned() {
     let mut w = world_with(a1_db(&[("alpha", 1.25), ("beta", 0.75)], 400.0, &|_, _| {}), PlayerId(1), "beta", 300);
@@ -774,7 +785,7 @@ fn an_armada_one_boarding_run_is_pinned() {
     assert_eq!(w.sim.digest(), A1_RUN_DIGEST, "{:#x}", w.sim.digest());
 }
 
-const A1_RUN_DIGEST: u64 = 0x2d3d_49e8_4524_bd04;
+const A1_RUN_DIGEST: u64 = 0x3df3_8d5e_be2f_037a;
 
 // SIM-46 transport attack (Roots, `transport_attack_by_weld`).
 

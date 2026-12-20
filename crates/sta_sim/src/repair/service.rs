@@ -56,6 +56,9 @@ use crate::world::{Entity, EntityKind, Fnv};
 
 /// Surface distance at which the head of a queue is serviced (ours).
 pub const DOCK_REACH: Fixed = Fixed::from_bits(30 << 32);
+/// Seconds of shield regeneration (and, in the Armada II family, of the `shieldDelay` countdown) one second of yard or
+/// repair-beam repair runs (read from the executables, static).
+pub const SHIELD_REPAIR_PACE: Fixed = Fixed::from_bits(50 << 32);
 /// Surface distance at which a waiting ship holds (ours).
 pub const WAIT_REACH: Fixed = Fixed::from_bits(150 << 32);
 /// Roots (the Fo4 profile) lets a ship enter the queue 50 further out than stock
@@ -732,14 +735,25 @@ impl Sim {
         self.restore_shields(db, id, Fixed::ONE);
     }
 
-    /// Shields at 50 times the unit's own recharge rate, times `scale` (S).
+    /// Shields at [`SHIELD_REPAIR_PACE`] times the unit's own recharge rate, times `scale` (S). The Armada II family runs the craft's
+    /// `shieldDelay` countdown at that pace first and regenerates only with what is left
+    /// ([`Sim::dock_shield_countdown`]).
     pub(super) fn restore_shields(&mut self, db: &ContentDb, id: EntityId, scale: Fixed) {
         let Some(u) = self.units.get(id) else { return };
         let Some(def) = db.unit(u.def) else { return };
         let shield_rate = def.shields.recharge * Fixed::from_int(TICK_HZ as i32);
+        let below = u.shields.now.iter().zip(u.shields.caps()).take(if u.shields.directional { 4 } else { 1 }).any(|(now, max)| *now < max);
+        let full = mul(SHIELD_REPAIR_PACE, scale);
+        let ticks = if !db.profile().is_armada2() {
+            full
+        } else if below && def.shields.recharge > Fixed::ZERO {
+            self.dock_shield_countdown(db, id, full)
+        } else {
+            return;
+        };
         let Some(u) = self.units.get_mut(id) else { return };
-        if u.shields.max > Fixed::ZERO {
-            let gain = mul(mul(per_tick(shield_rate), Fixed::from_int(50)), scale);
+        if u.shields.max > Fixed::ZERO && ticks > Fixed::ZERO {
+            let gain = if ticks == full { mul(mul(per_tick(shield_rate), SHIELD_REPAIR_PACE), scale) } else { mul(per_tick(shield_rate), ticks) };
             let pools = if u.shields.directional { 4 } else { 1 };
             let caps = u.shields.caps();
             for (pool, cap) in u.shields.now[..pools].iter_mut().zip(caps) {

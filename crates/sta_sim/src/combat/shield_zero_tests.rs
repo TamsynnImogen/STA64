@@ -86,7 +86,7 @@ fn pass(sim: &mut Sim, tick: u64) {
         &db,
         &sim.switches,
         &sim.subsystems,
-        &sim.transports,
+        &mut sim.transports,
         &mut sim.zero_shield_holds,
         tick,
         &sim.specials,
@@ -132,14 +132,72 @@ fn the_fleet_operations_profiles_hold_an_empty_pool_as_stock_does() {
 }
 
 #[test]
-fn positive_pool_never_holds_and_missing_key_uses_transport_fallback() {
-    let (mut sim, id) = setup(Profile::Sta2Classic, None);
-    hit(&mut sim, id, 3);
-    assert!(sim.zero_shield_holds.is_empty());
-    pass(&mut sim, 1);
-    assert_eq!(shield(&sim, id), Fixed::from_int(8));
-    hit(&mut sim, id, 8);
-    assert_eq!(sim.zero_shield_holds.until(id, 0), 91);
+fn positive_pool_never_holds_and_a_missing_key_waits_not_at_all() {
+    // The Armada II family's root craft class starts `shieldDelay` at zero (read from the executables, static).
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, id) = setup(profile, None);
+        hit(&mut sim, id, 3);
+        assert!(sim.zero_shield_holds.is_empty());
+        pass(&mut sim, 1);
+        assert_eq!(shield(&sim, id), Fixed::from_int(8));
+        hit(&mut sim, id, 8);
+        // Before: held for STA64's 3 s fallback.
+        assert!(sim.zero_shield_holds.is_empty(), "{profile:?}");
+        pass(&mut sim, 2);
+        assert_eq!(shield(&sim, id), Fixed::ONE, "{profile:?}: regenerating on the next tick");
+    }
+}
+
+/// The Armada II family counts the wait down only where the shields could regenerate (read from the executables,
+/// static): a switched-off generator, a repair ban or a derelict crew stand it still for as long as they last.
+#[test]
+fn the_hold_stands_still_while_the_shields_could_not_regenerate() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for gate in 0..3 {
+            let (mut sim, id) = setup(profile, Some(2.0));
+            (sim.tick, sim.clock) = (10, 10);
+            hit(&mut sim, id, 10);
+            assert_eq!(sim.zero_shield_holds.until(id, 0), 70);
+            pass(&mut sim, 11);
+            match gate {
+                0 => sim.subsystems.edit(id, |r| r.off |= 0b100),
+                1 => sim.switches.edit(id, |s| s.no_repair = true),
+                _ => sim.subsystems.edit(id, |r| r.derelict = true),
+            }
+            for t in 12..22 {
+                pass(&mut sim, t);
+            }
+            match gate {
+                0 => sim.subsystems.edit(id, |r| r.off = 0),
+                1 => sim.switches.edit(id, |s| s.no_repair = false),
+                _ => sim.subsystems.edit(id, |r| r.derelict = false),
+            }
+            // Before: the end stayed at 70.
+            assert_eq!(sim.zero_shield_holds.until(id, 0), 80, "{profile:?} gate {gate}");
+            pass(&mut sim, 79);
+            assert_eq!(shield(&sim, id), Fixed::ZERO, "{profile:?} gate {gate}");
+            pass(&mut sim, 80);
+            assert_eq!(shield(&sim, id), Fixed::ONE, "{profile:?} gate {gate}");
+        }
+    }
+}
+
+/// A yard or a repair beam runs the countdown at the repair's pace and regenerates only with the rest
+/// (read from the executables, static).
+#[test]
+fn a_repair_runs_the_wait_down_at_its_pace_and_regenerates_with_the_rest() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let (mut sim, id) = setup(profile, Some(2.0));
+        (sim.tick, sim.clock) = (10, 10);
+        hit(&mut sim, id, 10);
+        let db = sim.content.clone().unwrap();
+        assert_eq!(sim.dock_shield_countdown(&db, id, Fixed::from_int(50)), Fixed::ZERO);
+        assert_eq!(sim.zero_shield_holds.until(id, 0), 20, "{profile:?}: 60 ticks to wait, 50 run");
+        assert_eq!(sim.dock_shield_countdown(&db, id, Fixed::from_int(50)), Fixed::from_int(40), "{profile:?}");
+        assert!(sim.zero_shield_holds.is_empty(), "{profile:?}");
+        // No wait: the whole pace regenerates.
+        assert_eq!(sim.dock_shield_countdown(&db, id, Fixed::from_int(50)), Fixed::from_int(50), "{profile:?}");
+    }
 }
 
 #[test]

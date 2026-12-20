@@ -1807,6 +1807,7 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         muzzle_flare: None,
         impact_flare: None,
         arrived: false,
+        hook_explosion: false,
         flown: false,
         bound: None,
         start_distance: 0.0,
@@ -2399,4 +2400,95 @@ fn leaving_the_match_drops_the_shots_and_their_models() {
     app.world_mut().run_schedule(OnExit(crate::app::AppState::InGame));
     assert_eq!(models(&mut app), 0);
     assert!(shots(&mut app).is_empty());
+}
+
+/// Content for the Fleet Operations beam explosion: the phaser lands at its end (thirty ticks), its ordnance names an
+/// authored hull explosion (`explosionHit`) and has the hooks' impact particle duration.
+fn hooked_content() -> ContentDb {
+    let mut phaser = phaser();
+    phaser.duration = 30;
+    phaser.hull_impact = Some("t_boom".into());
+    phaser.look.impact_duration = Some(0.5);
+    let mut ship = UnitDef::new("t_ship", "cruiser");
+    ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("w_phaser"), node: "hp_phaser".into(), arc: None }];
+    let mut features = sta_content::Features::default();
+    features.beam_damage_at_end = true;
+    let boom = sta_content::ExplosionDef {
+        name: "t_boom".into(),
+        class: "fireballexplode".into(),
+        sound: Some("t_boom.wav".into()),
+        model: Some("cluster".into()),
+        length: Some(Fixed::from_int(10)),
+        shockwave: None,
+        shockwave_delay: None,
+        shockwave_minimum: None,
+        rumble: None,
+    };
+    ContentBuilder::default()
+        .features(features)
+        .weapon(phaser)
+        .unit(ship)
+        .unit(UnitDef::new("t_target", "cruiser"))
+        .unit(UnitDef::new("t_planet", "planet"))
+        .build()
+        .unwrap()
+        .with_explosions(sta_content::ExplosionTable::from_parts([boom], [], sta_content::ChunkCfg::default()))
+}
+
+#[derive(Resource, Default)]
+struct BuiltSeen(Vec<super::super::stock_explosions::BeamImpactBuilt>);
+
+fn record_built(mut built: MessageReader<super::super::stock_explosions::BeamImpactBuilt>, mut seen: ResMut<BuiltSeen>) {
+    seen.0.extend(built.read().copied());
+}
+
+/// The explosions built on unit 2 (their birth ticks) and the `BeamImpactBuilt` messages, over 70 frames of a phaser
+/// fired at tick 4 that lands at tick 34 (its `Hit`), with the app's impacts and explosions plugins.
+fn hooked_run(shields: bool, shields_until: Option<u64>, target: &'static str) -> (Vec<u64>, Vec<super::super::stock_explosions::BeamImpactBuilt>) {
+    let mut setup = Setup::new(ShotCfg::default()).fire(4, "w_phaser", 0).hit(34, "w_phaser").held(4, 34);
+    setup.db = hooked_content();
+    setup.shields = shields;
+    setup.shields_until = shields_until;
+    setup.target_def = target;
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<crate::render::fx::quad::FxQuadMaterial>>()
+        .init_resource::<Assets<crate::render::fx::shield::ShieldMaterial>>()
+        .init_resource::<Assets<crate::render::fx::fire::FireMaterial>>()
+        .add_plugins(super::super::impacts::ImpactFxPlugin)
+        .init_resource::<BuiltSeen>()
+        .add_systems(Update, record_built);
+    configure_sets(&mut app);
+    let mut born = std::collections::BTreeSet::new();
+    for _ in 0..70 {
+        app.update();
+        let mut q = app.world_mut().query::<&super::super::stock_explosions::StockExplosion>();
+        born.extend(q.iter(app.world()).filter(|e| e.unit == EntityId(2)).map(|e| e.born as u64));
+    }
+    let built = std::mem::take(&mut app.world_mut().resource_mut::<BuiltSeen>().0);
+    (born.into_iter().collect(), built)
+}
+
+#[test]
+fn a_hooked_beam_builds_its_hull_explosion_once_after_the_shields_drop_and_none_at_its_hit() {
+    // Shields up until tick 20, the beam held from 4 to its hit at 34: one explosion, built after the drop and before
+    // the hit, with one message for its sound at the place it was built; the hit itself builds none.
+    let (born, built) = hooked_run(true, Some(20), "t_target");
+    assert_eq!(born.len(), 1, "explosions born at {born:?}");
+    assert!((20..34).contains(&born[0]), "born at {}", born[0]);
+    assert_eq!(built.len(), 1);
+    assert_eq!(built[0].target, EntityId(2));
+    // The explosion goes on the target, 600 ahead (map space).
+    assert!((built[0].at.z.to_f32() - 600.0).abs() < 50.0, "sound at {:?}", built[0].at);
+    // Shields up the whole time: none, at the hit neither.
+    let (born, built) = hooked_run(true, None, "t_target");
+    assert!(born.is_empty() && built.is_empty(), "{born:?}");
+    // A planet: never.
+    let (born, built) = hooked_run(false, None, "t_planet");
+    assert!(born.is_empty() && built.is_empty(), "{born:?}");
+    // Shields down from the start: one, on arrival, well before the hit.
+    let (born, built) = hooked_run(false, None, "t_target");
+    assert_eq!((born.len(), built.len()), (1, 1), "{born:?}");
+    assert!(born[0] < 20, "born at {}", born[0]);
 }

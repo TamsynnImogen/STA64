@@ -1026,7 +1026,7 @@ impl Sim {
             self.restore_carrier_shields(&returned);
             let shields_off = if nebulae.is_empty() { Vec::new() } else { self.nebula_shields_enter(&db, &nebulae) };
             self.update_fleet_cloak(&db);
-            combat::damage::recharge(&mut self.units, &db, &self.switches, &self.subsystems, &self.transports, &mut self.zero_shield_holds, self.clock, &self.specials);
+            combat::damage::recharge(&mut self.units, &db, &self.switches, &self.subsystems, &mut self.transports, &mut self.zero_shield_holds, self.clock, &self.specials);
             let nebula_holds = if nebulae.is_empty() { nebula::Holds::default() } else { self.nebula_systems(&db, &nebulae) };
             let mut shields_off = shields_off;
             shields_off.extend(self.a1_cloak_pools(&db));
