@@ -791,6 +791,14 @@ pub struct DestroyedCost {
     pub crew: Fixed,
 }
 
+/// Resolved neutral replacement on destruction. The threshold is the
+/// number of successful outcomes among 2^32 possible uniform draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wreckage {
+    pub target: DefRef,
+    pub threshold: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SelfDestructBlast {
     pub damage: Fixed,
@@ -957,6 +965,8 @@ pub struct UnitDef {
     pub hull: Fixed,
     /// Resolved shockwave of this unit's Armada II self-destruct explosion.
     pub self_destruct_blast: Option<SelfDestructBlast>,
+    /// A2FOWreckage class and chance, independent of fireball effects.
+    pub wreckage: Option<Wreckage>,
     pub shields: ShieldDef,
     /// A2FO quad shield capacities: forward, aft, port, starboard.
     pub shield_facings: Option<[Fixed; 4]>,
@@ -1621,6 +1631,7 @@ impl UnitDef {
             movement_control: true,
             hull: Fixed::ZERO,
             self_destruct_blast: None,
+            wreckage: None,
             shields: ShieldDef::default(),
             shield_facings: None,
             shields_as_armour: false,
