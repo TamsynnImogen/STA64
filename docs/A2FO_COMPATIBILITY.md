@@ -6,6 +6,20 @@ The most immediate risks are mod selection, missing costs, unsupported shield la
 the difference between a build descriptor and a real ship. A parsed key, a feature flag
 and a matching string in source are insufficient evidence of gameplay support.
 
+## Stock shield segment presentation (#2223)
+
+For the authored templates from #2339, the stock single-unit HUD uses
+`dstc` and `dsts` for three sectors, `dsh` for fore/aft and `dshs` for
+port/starboard. A missing sector has no track. A depleted sector retains
+its track. This does not affect combat routing or visibility. Existing
+quad remaps and the ammunition panel are separate controls. The module
+remains partial pending installed sprite, numeric fallback and timing checks.
+
+Run `ui::hud::stock::shield_ring::gpu::mounted_sector_masks_are_mirrored_on_the_correct_axes`
+with `STA64_GPU_TESTS=1` and optionally set `STA64_GPU_OUT` to a directory
+for the four synthetic panels. The fixture tests the HUD independently
+of simulation loading and requires no game install.
+
 ## Capture variants after the baseline
 
 Row 16 (#2291) is partially implemented. The mounted A2-family database
