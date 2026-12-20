@@ -243,6 +243,23 @@ fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, head
     Ok(EntityRef::Spawn(handle))
 }
 
+/// The label table learns the units it sees for the first time: one nothing labelled takes its
+/// class `label`, as every object the engine constructs does (a yard's or a constructor's product
+/// included), so `GetHandle` finds it by that label (read from the executables, static, every
+/// game). A spawn receipt's own label replaces it afterwards.
+pub(crate) fn note_class_labels(c: &mut Ctx) {
+    let Some(db) = c.content.clone() else { return };
+    let fresh: Vec<(EntityId, sta_core::ContentKey)> = c.view.units.iter().filter(|u| c.fresh.contains(&u.id)).map(|u| (u.id, u.def)).collect();
+    for (id, def) in fresh {
+        if c.labels.contains_key(&id) {
+            continue;
+        }
+        if let Some(label) = db.unit(def).and_then(|def| def.stats.label.clone()) {
+            c.labels.insert(id, label);
+        }
+    }
+}
+
 /// Queue a mining or trading station's `buildFreighter` ([`Edit::BuildFreighter`]): a pending
 /// handle like a spawn's, which the receipt resolves. `odf` is the station's free freighter.
 pub(super) fn queue_freighter(c: &mut Ctx, station: EntityId, odf: ContentKey) -> Result<EntityRef, &'static str> {

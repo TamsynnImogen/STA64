@@ -114,16 +114,24 @@ impl HudFeed {
         self.def(u).map_or_else(|| format!("#{}", u.id.0), |d| craft_names::instance(d, self.view.craft_name(u.id), &self.texts))
     }
 
-    /// The mouseover strip's name: the unit's given name (script-set, else the map's) when it has
-    /// one, else the authored type caption (independent of craft name). Whether the original's
-    /// strip shows a given name or the type caption is not established.
+    /// The mouseover strip's name. The Armada II family's strip shows a craft's own name (the one a
+    /// script set, else the map's, else the one drawn from `possibleCraftNames`; empty when it has
+    /// none) when its class sets `isHero`, and the type caption for every other craft, named or not
+    /// (read from the executable, static; the Fleet Operations hooks and the Roots engine leave the
+    /// routine as it is). Armada I (paused, not measured) and STA64's own profile keep the given name,
+    /// else the type caption.
     pub(crate) fn unit_label(&self, u: &UnitView) -> String {
-        if let Some(n) = self.given_name(u) {
-            return n.to_owned();
+        let Some(d) = self.def(u) else { return format!("#{}", u.id.0) };
+        let caption = || craft_names::localized(d, &self.texts, &d.class.0).to_owned();
+        if self.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+            if d.stats.is_hero != Some(true) {
+                return caption();
+            }
+            return self.given_name(u).map(str::to_owned)
+                .or_else(|| craft_names::pool_name(d, self.view.craft_name(u.id)))
+                .unwrap_or_default();
         }
-        self.def(u).map_or_else(|| format!("#{}", u.id.0), |d| {
-            craft_names::localized(d, &self.texts, &d.class.0).to_owned()
-        })
+        self.given_name(u).map_or_else(caption, str::to_owned)
     }
 
     /// The selected units the player may order.
@@ -1838,6 +1846,43 @@ mod tests {
         let shown = f.view.unit(EntityId(1)).unwrap();
         assert_eq!(f.unit_label(shown), "Beispielschiff");
         assert_eq!(f.name(shown), "Beispielschiff");
+    }
+
+    /// The Armada II family's mouseover strip names a hero craft by its own name (script, map or
+    /// drawn name; empty without one) and every other craft by its type caption, even a named one.
+    /// STA64's own profile keeps the given name. Invented names only.
+    #[test]
+    fn the_mouseover_strip_names_only_heroes_by_their_own_name_in_the_armada_ii_family() {
+        use sta_content::Profile;
+        let def = |odf: &str, text: &str| {
+            let resolved = sta_odf::resolve("ship", &mut |_| Some(text.to_owned())).unwrap();
+            sta_content::unit::unit_def(odf, &resolved, None, &mut Vec::new())
+        };
+        let hero = "classLabel = \"craft\"\nunitName = \"Hero Caption\"\nisHero = 1\npossibleCraftNames = \"Drawn One\"\nmaxHealth = 100";
+        let plain = "classLabel = \"craft\"\nunitName = \"Plain Caption\"\npossibleCraftNames = \"Drawn Two\"\nmaxHealth = 100";
+        let nameless = "classLabel = \"craft\"\nunitName = \"Lone Caption\"\nisHero = 1\nmaxHealth = 100";
+        for profile in [Profile::Native, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let db = ContentDb::builder().profile(profile)
+                .unit(def("fx_hero", hero)).unit(def("fx_plain", plain)).unit(def("fx_nameless", nameless))
+                .build().unwrap();
+            let units = vec![unit(&db, 1, "fx_hero", 1, 80.0, None), unit(&db, 2, "fx_plain", 1, 80.0, None),
+                unit(&db, 3, "fx_nameless", 1, 80.0, None), unit(&db, 4, "fx_plain", 1, 80.0, None)];
+            let mut f = feed(db, units, &[]);
+            let drawn = sta_sim::craft_names::CraftName { row: 0, repeat: 0 };
+            let view = Arc::make_mut(&mut f.view);
+            view.craft_names = vec![(EntityId(1), drawn), (EntityId(2), drawn)];
+            view.attrs.names = vec![(EntityId(4), "Script Name".into())];
+            let label = |f: &HudFeed, id: u32| f.unit_label(f.view.unit(EntityId(id)).unwrap());
+            let shown: Vec<String> = (1..=4).map(|id| label(&f, id)).collect();
+            if profile.is_armada2() {
+                assert_eq!(shown, ["Drawn One", "Plain Caption", "", "Plain Caption"], "{profile:?}");
+                // A script name is a hero's own name too.
+                Arc::make_mut(&mut f.view).attrs.names = vec![(EntityId(1), "Renamed Hero".into())];
+                assert_eq!(label(&f, 1), "Renamed Hero", "{profile:?}");
+            } else {
+                assert_eq!(shown, ["Hero Caption", "Plain Caption", "Lone Caption", "Script Name"], "{profile:?}");
+            }
+        }
     }
 
     /// A name the map gave a unit shows on the selection card and the hover/tile name; a name a

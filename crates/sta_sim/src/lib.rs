@@ -1141,6 +1141,7 @@ impl Sim {
                 self.default_alert(id);
                 self.register_fleet_cloak(id);
                 self.register_fleet_perception(id);
+                self.take_class_label(id);
             }
             // Apply producer settings after the class defaults.
             self.inherit_builder_ai(from, completed.free_units);

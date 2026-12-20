@@ -6,6 +6,6 @@ kind = "string"
 purpose = "Overrides editor name; used to refer to hero ships from scripts"
 
 [support]
-status = "partial"
-note = "Read by Armada I and the Armada II family: a map object or a script's spawn without a label of its own takes its class label. Objects a yard or a constructor builds do not take it yet (see the TODO file)."
+status = "yes"
+note = "Read by Armada I and the Armada II family: every object the engine constructs takes its class label when nothing gives it one of its own, whatever made it (the map, a script, a yard, a construction rig, a free unit, a research pod, a replacement); a map's or a script's own label replaces it (executable, static; the Roots label code is unchanged). Missions find such objects by that label. A class without a label gives its objects none."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

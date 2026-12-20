@@ -17,6 +17,7 @@ sources:
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/craft_names.rs
   - crates/sta64/src/ui/hud/craft_names.rs
+  - crates/sta64/src/ui/hud/model.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -72,6 +73,16 @@ possibleCraftNames = "Vesper" "Larkspur" "Meridian"
   given it as the first unused one, and then carries no name (its `unitName`
   shows).
 - A craft whose class lists no names shows its `unitName`.
+
+On the info bar under the pointer the Armada II family profiles name only a
+hero by its own name (the one a mission set, else the map's, else the drawn
+name; nothing when it has none). Every other craft shows its `unitName` there,
+even one with a name of its own; the selection panel still shows that name.
+
+`label` names the objects of a class for mission scripts. Every object takes
+its class `label` when nothing gives it one of its own: objects from the map, a
+script, a shipyard, a construction rig, a free unit, a research pod or a
+replacement alike. A label the map or the script gives replaces it.
 
 `possibleCaptainNames` and `possibleCraftRegistry` are STA64 extension keys that
 no shipped engine reads: entry number N belongs to the name in the same entry
