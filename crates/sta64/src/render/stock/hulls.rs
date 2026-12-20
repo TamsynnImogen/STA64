@@ -36,7 +36,7 @@
 //! lit as before: interim). See [`apply_material`].
 //!
 //! Data keys read: per SOD lighting material `ambient`, `diffuse`, `specular`, `power`,
-//! `self_illuminating`; the mesh's bump flag (read, and not drawn as relief); the map's ambient colour (`GlobalAmbientLight`) and its `dlight`
+//! `self_illuminating`; the mesh's bump flag (relief with an extension declaration); the map's ambient colour (`GlobalAmbientLight`) and its `dlight`
 //! colours (the scene's directional lights).
 
 use bevy::prelude::*;
@@ -148,9 +148,12 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, _m: &StandardMat
     p.cut.w = if l.model == 0 && !armada_one { 1.0 } else { 0.0 };
     // The lighting model also picks how a nebula's light reaches the group (`stock/nebula_light.rs`).
     p.nmod.x = f32::from(l.model);
-    // A bump-mapped mesh is the engine's GPU vertex path, not a look: the originals' Borg
-    // faces show no relief (measured, `hull-borg` pairs), so the normal map is not applied.
-    p.cut.y = 0.0;
+    // Preserve the measured flat Borg surfaces (hull-borg pairs) unless the
+    // mod declares extension bump lighting. hull_material already gated the
+    // normal strength on the presence of a usable texture and tangent frame.
+    if !part.mapped_bump {
+        p.cut.y = 0.0;
+    }
 }
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ pub(crate) use pbr::TextureUse;
 #[derive(Resource, Default)]
 pub struct TextureCache {
     pub map: HashMap<String, Option<Handle<Image>>>,
-    /// The mount's specular and emissive map declarations and which `ART_CFG.h` copies they came from (RND-38).
+    /// The mount's bump, specular and emissive map declarations and which `ART_CFG.h` copies they came from (RND-38).
     pub map_config: Option<(String, crate::render::mapped::MapSuffixes)>,
     /// The faction suffixes the mount's races declare, with the layer names they were read for.
     pub race_suffixes: Option<(String, Vec<String>)>,
@@ -101,11 +101,20 @@ impl Loader<'_> {
 
     /// A normal map built from the height map `name`.
     pub fn normal_from_height(&mut self, name: &str) -> Option<Handle<Image>> {
-        let key = format!("n:{}", name.to_ascii_lowercase());
+        self.height_image(format!("n:{}", name.to_ascii_lowercase()), |vfs| sta_assets::find_texture(vfs, name))
+    }
+
+    /// As for an explicit SOD height map, but only native formats qualify for
+    /// suffix discovery. Keep misses separate from explicit lookups.
+    pub(super) fn derived_height(&mut self, name: &str) -> Option<Handle<Image>> {
+        self.height_image(format!("m:h:{}", name.to_ascii_lowercase()), |vfs| sta_assets::find_legacy_texture(vfs, name))
+    }
+
+    fn height_image(&mut self, key: String, find: impl FnOnce(&sta_vfs::Vfs) -> Option<(String, sta_assets::TextureFormat)>) -> Option<Handle<Image>> {
         if let Some(h) = self.cache.map.get(&key) {
             return h.clone();
         }
-        let img = sta_assets::find_texture(self.vfs, name).and_then(|(path, fmt)| {
+        let img = find(self.vfs).and_then(|(path, fmt)| {
             sta_assets::decode_rgba(self.vfs, &path, fmt)
                 .map_err(|e| warn!("{e}"))
                 .ok()
