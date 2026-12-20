@@ -1604,3 +1604,61 @@ fn a_yard_orders_no_craft_the_team_crew_cannot_cover() {
     }
     assert!(ordered(Profile::Native, 50) > 0, "Native builds take no crew");
 }
+
+#[test]
+fn research_uses_another_station_when_the_last_pod_slot_is_reserved_or_filled() {
+    use sta_content::{RepairAttachment, ResearchSlot, UnitDef};
+    let mut station = UnitDef::new("lab", "research");
+    station.hull = Fixed::from_int(100);
+    station.build.list = ["first", "second"].map(DefRef::new).to_vec();
+    station.research_slots.push(ResearchSlot {
+        node: "research".into(),
+        reserved_for: None,
+        pose: Some(RepairAttachment {
+            origin: Vec3::ZERO,
+            axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(Vec3::from_f32),
+        }),
+    });
+    let pod = |name: &str| {
+        let mut unit = UnitDef::new(name, "pod");
+        unit.hull = Fixed::from_int(10);
+        unit.build.ticks = 12;
+        unit
+    };
+    let db = ContentDb::builder().profile(sta_content::Profile::Sta1Classic)
+        .unit(station).unit(pod("first")).unit(pod("second")).build().unwrap();
+    let setup = setup(17, db);
+    let key = |name| setup.content.key(name).unwrap();
+    let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+    cfg.params.miners = 0;
+    cfg.params.build_list = ["first", "second"].map(|name| BuildItem {
+        unit: name.into(), count: Fixed::ONE, base: None, max: None, tech_level: None,
+    }).to_vec();
+    let mut sim = Sim::from_setup(&setup);
+    let lab = |s: &mut Sim, x| s.spawn_def(key("lab"), P0, Vec3::from_f32([x, 0., 800.]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let a = lab(&mut sim, 800.);
+    let mut ai = SkirmishController::new(cfg);
+    let plan = |ai: &mut SkirmishController, sim: &mut Sim, events: &[SimEvent]| {
+        let mut out = Vec::new();
+        ai.think_as(&sim.view(), events, &mut out, Think::FullNow);
+        let orders = out.iter().filter_map(|c| match c.kind {
+            CommandKind::Order(Order::Build { builder, what, .. }) => Some((builder, what)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        let events = sim.step(&out).events;
+        assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{orders:?}");
+        (orders, events)
+    };
+    let (orders, mut events) = plan(&mut ai, &mut sim, &[]);
+    assert_eq!(orders, [(a, key("first"))]);
+    assert_eq!(sim.view().producer(a).unwrap().queue, [key("first")]);
+    for _ in 0..20 {
+        let (orders, next) = plan(&mut ai, &mut sim, &events);
+        assert!(orders.is_empty());
+        events = next;
+    }
+    assert_eq!(sim.view().producer(a).unwrap().pods.len(), 1);
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(setup.content.clone())).unwrap();
+    let b = lab(&mut loaded, 1400.);
+    assert_eq!(plan(&mut ai, &mut loaded, &events).0, [(b, key("second"))]);
+}

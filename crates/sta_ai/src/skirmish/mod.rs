@@ -364,6 +364,26 @@ struct Own {
     welding: bool,
 }
 
+/// A technology can be unlocked for the player even when this particular
+/// lab has no socket left. Use only the owned producer's published row.
+/// Count ordinary pods waiting for a socket as well as completed ones.
+/// Replacement upgrades may reuse a socket, so leave those to production.
+fn has_pod_space(db: &ContentDb, view: &WorldView, yard: &Own, product: ContentKey) -> bool {
+    let Some(station) = db.unit(yard.def).filter(|u| !u.research_slots.is_empty()) else { return true };
+    let ordinary = |key| db.unit(key).is_some_and(|d| {
+        d.class.0 == "pod" && !d.research_station_upgrade && d.system_upgrade.is_none()
+    });
+    if !ordinary(product) { return true; }
+    let capacity = station.research_slots.iter().filter(|s| s.pose.is_some()).count();
+    let Some(row) = view.producer(yard.id) else { return capacity > 0 };
+    if row.pods.len() >= capacity || row.queue.contains(&product)
+        || row.pods.iter().any(|&id| view.unit(id).is_some_and(|u| u.def == product))
+    {
+        return false;
+    }
+    row.pods.len() + row.queue.iter().filter(|&&key| ordinary(key)).count() < capacity
+}
+
 #[derive(Clone)]
 struct PlanningTech<'a> {
     own: Owned,
@@ -987,7 +1007,9 @@ impl SkirmishController {
             if self.queued.get(&y.id).map_or(0, Vec::len) >= MAX_QUEUED {
                 continue;
             }
-            let opts: Vec<_> = buildable(y.def).into_iter().filter(|&k| !needs_site(y.def, k)).collect();
+            let opts: Vec<_> = buildable(y.def).into_iter()
+                .filter(|&k| !needs_site(y.def, k) && has_pod_space(&db, view, y, k))
+                .collect();
             let miners = count_role(&total, Role::Miner);
             let armies = count_role(&total, Role::Warship);
             let mut want: Option<ContentKey> = None;

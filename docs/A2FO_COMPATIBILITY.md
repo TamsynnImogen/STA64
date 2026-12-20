@@ -145,6 +145,15 @@ restored into the same content digest, a replay and a second peer. Check Linux
 and Windows with the same inputs. Prefer synthetic fixtures and hold real
 install comparisons locally. Record skipped tests and unknown profiles.
 
+### AI and research capacity (#2338)
+
+The classic Future Tense Borg opening exposed an AI order loop after
+the technology tree became available (#2336). The skirmish planner
+checks attached and queued ordinary research pods on each owned lab.
+An unlocked item can remain legal at another lab. This check is separate
+from attached yard selection (#2295) and does not establish parity for
+system upgrade chains or reserved socket assignments.
+
 ### Producer submenus after the baseline
 
 Row 61 (#2284) is partial. On A2-family shipyards and starbases,
