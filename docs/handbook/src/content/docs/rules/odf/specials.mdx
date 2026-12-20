@@ -28,6 +28,9 @@ sources:
   - crates/sta_sim/src/colony/mod.rs
   - crates/sta_sim/src/specials/a1.rs
   - crates/sta_sim/src/specials/a1_support.rs
+  - crates/sta_sim/src/specials/probe.rs
+  - crates/sta_sim/src/sensors.rs
+  - crates/sta64/src/render/fog.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -457,6 +460,48 @@ movementSpeed = 6
 minTime = 1
 maxTime = 3
 startReturnTime = 1.5
+```
+
+## Probe torpedoes
+
+In Armada II and every Fleet Operations build an `areacannon` launcher that is
+not a special (`special = 0`) and whose ordnance has
+`classLabel = "probetorpedo"` fires probes. When its shot timer (`shotDelay`)
+allows, it picks every craft and station within its `range` (not the carrier
+itself, up to `maxTargets`, skipping enemies with `hitCondition = 1` and
+allies with `hitCondition = 2`) and fires one probe from the carrier at each.
+With none in reach it fires one probe at a point `range` away.
+
+A probe flies at the ordnance's `shotSpeed`, turning toward the craft it was
+fired at, and stops for good once it reaches the point it was fired at (where
+that craft was at the time). With `shotSpeed = 0` it stays where it was fired.
+From launch until its `lifeSpan` runs out (without `lifeSpan` it lasts for
+ever) it scans `rangeScan` around it (default 200) for its owner's team, as a
+ship's sensors do: allies who share sight see through it, and the ground it
+scans is explored. It does no damage and cannot be targeted. `periodScan` has
+no effect.
+
+In Roots a probe whose ordnance sets `detectCloak` to a non-zero whole number
+also sees cloaked ships inside its scan; the other games read the key and do
+nothing with it.
+
+A hidden effect object that carries such a launcher, with a short-lived probe
+of speed 0, makes a sensor bubble that refreshes every `shotDelay`:
+
+```ini
+// probe launcher
+classLabel = "areacannon"
+special = 0
+ordName = "my_scan_probe"
+range = 600
+shotDelay = 1
+
+// my_scan_probe.odf
+classLabel = "probetorpedo"
+shotSpeed = 0
+lifeSpan = 2
+rangeScan = 900
+detectCloak = 0
 ```
 
 ## A freighter that mines ships

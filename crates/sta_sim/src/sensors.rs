@@ -11,7 +11,10 @@
 //! - A player also sees every other entity that is within the sensor range of
 //!   any non-projectile entity of its team, measured in the XZ plane. Exactly
 //!   at the range is not seen (the grid's overlap test is strict).
-//! - Cloaked entities require a researched Armada I tachyon detector or shared allied sight.
+//! - A live probe torpedo's scanner sees for its owner as a craft's sensors do
+//!   ([`crate::specials::probe`]).
+//! - Cloaked entities require a researched Armada I tachyon detector, a Roots probe that detects
+//!   cloaks, or shared allied sight.
 //! - Neutral entities (owner not seated) see nothing and are seen like any
 //!   other non-allied entity.
 //!
@@ -121,6 +124,9 @@ pub(crate) struct Inputs {
     /// `intel[p]`: the ids, ascending, of the entities whose sensors seat `p` uses as its own
     /// through a stock intel effect (on one target, or on the target's whole fleet).
     intel: Vec<Vec<EntityId>>,
+    /// The live probe torpedoes' scanners, in launch order ([`crate::specials::probe`]): each sees for
+    /// its owner as a craft's sensors do.
+    eyes: Vec<crate::specials::probe::Eye>,
 }
 
 impl Inputs {
@@ -160,7 +166,7 @@ impl Inputs {
                 ids
             })
             .collect();
-        Inputs { seers, players, allies, intel }
+        Inputs { seers, players, allies, intel, eyes: specials.probe_eyes(content) }
     }
 }
 
@@ -184,6 +190,11 @@ fn sight(inputs: &Inputs) -> Passes {
                     for j in grid.overlapping_indices(e.pos, e.range) {
                         seen[j] |= e.detector || !inputs.seers[j].cloaked;
                     }
+                }
+            }
+            for eye in inputs.eyes.iter().filter(|eye| eye.owner == owner) {
+                for j in grid.overlapping_indices(eye.pos, eye.range) {
+                    seen[j] |= eye.sees_cloaked || !inputs.seers[j].cloaked;
                 }
             }
             seen
@@ -257,14 +268,17 @@ impl Memo {
     pub(crate) fn covers(&self, owner: PlayerId, point: Vec3) -> bool {
         let Some((inputs, _)) = &self.last else { return false };
         let Some(p) = inputs.players.iter().position(|&p| p == owner) else { return false };
+        let within = |pos: Vec3, range: Fixed| {
+            let (dx, dz) = (point.x - pos.x, point.z - pos.z);
+            dx.abs() <= range && dz.abs() <= range && dx * dx <= range * range - dz * dz
+        };
         inputs.players.iter().enumerate().any(|(q, &player)| {
-            inputs.allies[p * inputs.players.len() + q] && inputs.seers.iter().any(|seer| {
+            inputs.allies[p * inputs.players.len() + q] && (inputs.seers.iter().any(|seer| {
                 if seer.range <= Fixed::ZERO || (seer.owner != player && inputs.intel[q].binary_search(&seer.id).is_err()) {
                     return false;
                 }
-                let (dx, dz) = (point.x - seer.pos.x, point.z - seer.pos.z);
-                dx.abs() <= seer.range && dz.abs() <= seer.range && dx * dx <= seer.range * seer.range - dz * dz
-            })
+                within(seer.pos, seer.range)
+            }) || inputs.eyes.iter().any(|eye| eye.owner == player && within(eye.pos, eye.range)))
         })
     }
 }

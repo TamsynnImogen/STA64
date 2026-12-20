@@ -7,5 +7,5 @@ purpose = "Sensor line-of-sight radius while sensors work; also drives target fa
 
 [support]
 status = "yes"
-note = "Craft sensor range (also the probe ordnance's scan range in the engine; the probe class is not modelled). Absent: the craft class's positive root default in the Armada II family, which STA64 takes for craft classes (Armada I paused, Native zero); the probe's absent scan range is not modelled."
+note = "Craft sensor range, and the scan range of a probe torpedo (Armada II family), which sees for its owner as a craft's sensors do. Absent: the craft class's positive root default in the Armada II family, which STA64 takes for craft classes (Armada I paused, Native zero); a probe's own default, read from the executable (static), which STA64 takes."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

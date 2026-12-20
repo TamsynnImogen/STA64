@@ -1032,6 +1032,8 @@ impl Sim {
             self.weapons.set_crew_delay(crew_delay);
             self.weapons.set_invalid_marks(self.invalid_targets.rows());
             let cease_fire = self.fleet_cease_fire();
+            // The probes fired on earlier ticks fly on or go before this tick's launchers fire.
+            self.specials.step_probes(&db, &self.units, self.clock);
             let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {

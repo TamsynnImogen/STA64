@@ -1979,6 +1979,9 @@ pub struct WeaponDef {
     /// The launcher is an area launcher (`areacannon` or `areamissile`): its `hitCondition`
     /// skips one relation only and lets neutrals through (read from the executables, static).
     pub area_launcher: bool,
+    /// A probe torpedo ordnance behind a non-special area launcher (Armada II family; see
+    /// [`ProbeDef`]).
+    pub probe: Option<ProbeDef>,
     pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
     pub fleet_cloak: Option<FleetCloak>,
     pub fleet_cloak_reveal: Tick,
@@ -2332,6 +2335,24 @@ pub struct CannonTargets {
     pub relation: u8,
     pub invalid: u8,
     pub cloaked: u8,
+}
+
+/// A probe torpedo (`probetorpedo` ordnance) fired by a non-special area launcher, Armada II family:
+/// the launcher puts one on each target it hits and the probe scans the ground around it for its
+/// owner's team until its life runs out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProbeDef {
+    /// The scanner's reach (`rangeScan`; the engine's default when absent), measured as a craft's sensor
+    /// range is.
+    pub scan: Fixed,
+    /// How long the probe lives from launch (`lifeSpan`); `None` when absent: for ever.
+    pub life: Option<Tick>,
+    /// The scanner also sees cloaked craft (`detectCloak`, Roots only).
+    pub sees_cloaked: bool,
+    /// The launcher's `maxTargets` (its built-in cap when absent).
+    pub max_targets: u32,
+    /// The launcher's `hitCondition`: 1 skips enemies, 2 allies, any other value none.
+    pub hit_condition: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2720,6 +2741,7 @@ impl WeaponDef {
             cannon_targets: None,
             a1_area_cannon: None,
             area_launcher: false,
+            probe: None,
             uni_ordnance: None,
             fleet_cloak: None,
             fleet_cloak_reveal: 0,
