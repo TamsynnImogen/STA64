@@ -176,6 +176,40 @@ nebula is not measured. The leader's own route stays as SIM-23 has it:
 re-derived each tick from the cost field and not stored, so a station built
 across the way is planned round at once.
 
+Solids (amended; approved by Cedric, 2026-12-20). The leader's route is one
+its largest member can fly, but a member's offset can put its body into a
+solid the leader passes beside: an asteroid field, a station or a planet at
+the side of a narrow gap. Then the member follows the leader's track instead
+of its slot:
+
+- *Formation move.* While the leader has a move order, a follower whose slot
+  beside the leader, carried a short way along the leader's leg, or whose way
+  back to that slot comes within its body radius of a solid the leader is not
+  against, steers at a point on the leader's leg a little ahead of itself.
+  It is paced to its place in the file, on the leader's leg its slot's
+  distance behind the leader: level with or ahead of that place it is held
+  to the leader's speed times G7's factor, behind it it is not capped. So
+  the members file through behind the leader. A follower whose leg to that
+  point crosses a solid plans the leg itself, as for a hazard nebula, so it
+  reaches the leader's track instead of being held at the solid. Nothing is
+  stored; the rule is
+  judged each tick, and the follower returns to its slot as soon as the lane
+  and its way back are clear.
+- *Group move.* A shifted point on the way (not the last one) within a
+  member's body radius of a solid that the leader's matching point is clear
+  of is left out, as one in a hazard nebula is. The follower's own planning
+  then connects the points either side of it.
+- *The destination.* As for nebulae, a slot at the destination is not moved:
+  a member whose destination slot touches a solid flies to it as before.
+
+The rule applies in every profile, the native one included: it is a
+guaranteed improvement (no player of the originals relies on followers being
+held against a solid) and keeps the group together, which the guidelines
+rank above each member's own best route. The leader's clearance is not
+widened to the formation's width (open question 4). The originals plan
+without the mover's size and leave followers to their steering (read from
+the executables, static); the rule is STA64's own and not measured.
+
 **G15. Routes are costed by time; a nebula's danger by lasting damage.**
 *Amendment (fix/path-time-cost; the intent approved by Cedric on 2026-12-21, the
 wording on the PR).* "When I order a ship somewhere, it goes there in the most
@@ -397,7 +431,11 @@ on one side and arrives in formation.
    "continues" as a stated improvement (G9)?
 3. Does Armada I get the stuck-follower fallback (G6)?
 4. Should the group's route allow for the formation's width, not only for its
-   largest craft (G5)?
+   largest craft (G5)? **Decided 2026-12-20 (Cedric):** no. The leader keeps
+   planning for its largest craft, so a group still takes a gap a column of
+   its members can fly; members whose slots would put them into a solid
+   follow the leader's track there and return to their slots after it (G5,
+   "Solids").
 
 Raised by the first implementing package (CON-59, #1306) for the deciders;
 the decisions above are unchanged:

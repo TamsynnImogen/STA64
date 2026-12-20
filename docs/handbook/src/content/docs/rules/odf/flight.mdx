@@ -16,6 +16,8 @@ sources:
   - crates/sta_sim/src/group/formation_move.rs
   - crates/sta_sim/src/orders/guard.rs
   - crates/sta_sim/src/combat/fire_node.rs
+  - crates/sta_sim/src/group/solids.rs
+  - crates/sta_sim/src/group/group_move.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -128,6 +130,20 @@ A guard flies at its own speed (the original matches it to the ward's speed,
 as for formation followers), turns toward an enemy at its own turn rate, and
 takes as the ward's attacker the nearest enemy aiming at the ward (STA64 keeps
 no record of who hit the ward last). All three are interim. Armada I keeps its own guard rule. Native keeps STA64's own station.
+
+## Formations past solids
+
+A group plans one route, the leader's, sized for its largest member. When a
+member's place in the formation would put it into an asteroid field, a
+station or a planet the leader passes beside (one side of a narrow gap, say),
+that member follows the leader's track instead and takes its place again once
+the way is clear. In a formation move the members file through behind the
+leader, each its slot's distance back. In a group move a point of the
+member's route that would put it into such a solid is left out, and its own
+route planning goes round from the points either side. A slot at the
+destination is not moved. This is STA64's own rule, in every profile: the original games leave
+such a member to its steering, which can split the group or hold the member
+against the solid.
 
 ## Flight control of a physics file
 

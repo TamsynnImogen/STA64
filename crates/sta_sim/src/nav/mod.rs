@@ -133,7 +133,8 @@ use crate::Sim;
 use crate::movement::gravity::GravityWells;
 use crate::spatial::{Shape, Solid};
 use crate::world::EntityKind;
-use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec, ceil_units, floor_units};
+use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec};
+pub(crate) use grid::{ceil_units, floor_units};
 
 /// The most cells a side of the grid has; the cell doubles from the
 /// rules' resolution until the map fits.
@@ -172,6 +173,10 @@ pub(crate) struct Cache {
     builds: u64,
     /// The planner's view of the map's nebulae.
     nebula_plan: Option<Arc<nebulae::NebulaPlan>>,
+    /// ADR 0011 G5, the solids rule: the formation followers filing behind their leader this
+    /// tick. Written by the followers' steering and read by the pace caps in the same step, so a
+    /// load that starts it empty changes nothing; it is not in the digest or the snapshot.
+    pub(crate) formation_trail: Vec<crate::group::solids::Trail>,
     /// The sensor pass's memo (#1017). It lives here because this is the sim's one store of
     /// memos that is outside the digest and the snapshot and is built empty on load; it has
     /// nothing to do with path planning.
@@ -956,7 +961,8 @@ impl Sim {
 
     /// ADR 0011 G5: of the formation-move followers steering at their slot points this tick
     /// (`followers`), those whose leg to it passes a hazard nebula plan that leg as any craft
-    /// does (#1543). Armada I followers also route around solid obstacles. Returns the slot
+    /// does (#1543), and so do those filing behind their leader past a solid (the solids rule).
+    /// Armada I followers also route around solid obstacles. Returns the slot
     /// points to put back after kinematics.
     pub(crate) fn route_formation_followers(&mut self, wells: &GravityWells, followers: &[EntityId]) -> Vec<(EntityId, Vec3)> {
         if followers.is_empty() {
@@ -1035,7 +1041,11 @@ impl Sim {
                 self.group_max_body_radius(id)
                     .unwrap_or_else(|| self.body_radius(u.def)),
             );
-            if followers.is_some() && !armada_one && !nebulae.blocks(p, t, body, default_cost) {
+            // ADR 0011 G5, the solids rule: a follower filing behind its leader plans its way onto
+            // the leader's track when a solid stands between (`unit_nav_spec` finds the leg clear
+            // otherwise).
+            let filing = followers.is_some() && self.nav.formation_trail.binary_search_by_key(&id, |t| t.follower).is_ok();
+            if followers.is_some() && !armada_one && !filing && !nebulae.blocks(p, t, body, default_cost) {
                 continue;
             }
             let approach = plans.binary_search_by_key(&id, |p| p.0).ok().map(|i| plans[i].1);
