@@ -135,6 +135,14 @@ mod tests {
             let (db, _) = load(profile, FILES);
             assert!(!db.explosion_blames_exploder("sboom"), "{profile:?}");
         }
+        // Read as the engine's integer reader takes it: the whole part.
+        for (value, on) in [("1.0", true), ("0.5", false)] {
+            let mut files = FILES.to_vec();
+            let text = format!("classLabel = \"fireballexplode\"\nblameTheExploder = {value}\n");
+            files[3] = ("sboom", &text);
+            let (db, _) = load(Profile::Fo4, &files);
+            assert_eq!(db.explosion_blames_exploder("sboom"), on, "{value}");
+        }
     }
 
     /// Both keys enter the content digest.

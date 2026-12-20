@@ -476,18 +476,20 @@ fn nanite_drift(ord: &mut Reader<'_>) -> NaniteDrift {
 ///
 /// In the Armada II family the wedge the wave hits ends at the arc's last ray, from the ray table
 /// its `waveArc` and `rays` build ([`crate::explosion::arc_edge_degrees`]; read from the executables,
-/// static), not at half of `waveArc`. Where the original never finishes building that table, STA64
+/// static), not at half of `waveArc`; a last ray past the side mirrors back. Where the original never finishes building that table, STA64
 /// warns and keeps half of `waveArc`. Armada I (not traced) and Native (`armada2` false) keep half of
 /// `waveArc`.
 pub(crate) fn repulsion_wave(mut wave: Option<&mut Reader<'_>>, armada2: bool) -> (StockSpecial, Tick) {
     let mut num = |key, default: f64| wave.as_deref_mut().and_then(|r| r.num(key)).unwrap_or(default);
     let force = num("repulsionForce", WAVE_FORCE_DEFAULT).max(0.0);
-    let arc = num("waveArc", WAVE_ARC_DEFAULT).clamp(0.0, 360.0);
+    let written = num("waveArc", WAVE_ARC_DEFAULT);
+    let arc = written.clamp(0.0, 360.0);
     let disable = num("disableTime", WAVE_DISABLE_SECONDS_DEFAULT).max(0.0);
     let rays = num("rays", f64::from(crate::explosion::DEFAULT_RAYS)).max(0.0).floor().min(1.0e6) as u32;
     let mut half = arc / 2.0;
     if armada2 {
-        match crate::explosion::arc_edge_degrees(arc as f32, rays) {
+        // The table takes `waveArc` as written (a negative arc keeps the ring's angles); the bound is STA64's.
+        match crate::explosion::arc_edge_degrees(written.clamp(-1.0e6, 1.0e6) as f32, rays) {
             Some(edge) => half = f64::from(edge),
             None => {
                 if let Some(r) = &mut wave {

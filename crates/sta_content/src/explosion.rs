@@ -309,12 +309,12 @@ pub fn arc_ray_angles(arc: f32, rays: u32) -> Option<Vec<f32>> {
 
 /// The half-angle, degrees, of the wedge a shockwave arc hits: the last ray's angle turned into
 /// `-180..=180`, as an absolute value; the wave also needs the target in front of its direction,
-/// so the wedge is at most a half plane (read from the executables, static). `None` where
-/// [`arc_ray_angles`] is.
+/// so a last ray past the side mirrors back (an edge of `e` past 90 degrees hits as `180 - e`; read
+/// from the executables, static). `None` where [`arc_ray_angles`] is.
 pub fn arc_edge_degrees(arc: f32, rays: u32) -> Option<f32> {
     let last = *arc_ray_angles(arc, rays)?.last()?;
-    let wrapped = (last + 180.0).rem_euclid(360.0) - 180.0;
-    Some(wrapped.abs().min(90.0))
+    let edge = ((last + 180.0).rem_euclid(360.0) - 180.0).abs();
+    Some(if edge > 90.0 { 180.0 - edge } else { edge })
 }
 
 /// `radiusFactor` and `rate` of a shockwave ODF as the self-destruct blast reads them: the value the ODF sets,
@@ -520,7 +520,11 @@ fn shockwave_def(wave: &str, odf: &sta_odf::Odf, profile: Profile, warnings: &mu
             def.top_edge = nonneg(&mut r, "topEdgeModifier");
         }
         RingShape::Arc => {
-            def.arc = r.num("waveArc").map(|v| Fixed::from_f64(v.clamp(0.0, 360.0)));
+            // The Armada II family builds its ray table from `waveArc` as written: a negative arc keeps the
+            // ring's angles, one past 360 builds a table as any other (read from the executables, static).
+            // The bound of a million degrees is STA64's.
+            let bounds = if profile.is_armada2() { (-1.0e6, 1.0e6) } else { (0.0, 360.0) };
+            def.arc = r.num("waveArc").map(|v| Fixed::from_f64(v.clamp(bounds.0, bounds.1)));
             def.arc_table = profile.is_armada2();
         }
         RingShape::Ring => {}
@@ -809,7 +813,14 @@ mod tests {
         assert_eq!(arc_edge_degrees(5.0, 5), Some(72.0));
         let short = arc_ray_angles(45.0, 4).unwrap();
         assert_eq!(short, vec![-22.0, -7.0, 8.0, 270.0]);
-        assert_eq!(arc_edge_degrees(45.0, 4), Some(90.0), "the ring's last ray, at most a half plane");
+        assert_eq!(arc_edge_degrees(45.0, 4), Some(90.0), "the ring's last ray");
+        // A last ray past the side mirrors back: the wave also needs the target in front.
+        assert_eq!(arc_edge_degrees(270.0, 2), Some(45.0));
+        assert_eq!(arc_edge_degrees(360.0, 10), Some(0.0));
+        assert_eq!(arc_edge_degrees(1.0, 2), Some(0.0));
+        // A negative arc builds no angle of its own: the ring's angles stay.
+        assert_eq!(arc_ray_angles(-90.0, 4), Some(vec![0.0, 90.0, 180.0, 270.0]));
+        assert_eq!(arc_edge_degrees(-90.0, 4), Some(90.0));
         // More angles than rays: the first `rays` of them.
         assert_eq!(arc_ray_angles(10.0, 8).unwrap().len(), 8);
         // The original never finishes: a step below one degree, no arc, fewer than two rays.

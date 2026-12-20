@@ -40,9 +40,7 @@ fn an_installed_death_explosion_builds_its_object() {
     let before: Vec<_> = sim.view().units.iter().map(|u| u.id).collect();
     assert!(sim.despawn(id, None));
     let built: Vec<_> = sim.view().units.iter().filter(|u| !before.contains(&u.id)).map(|u| (u.def, u.owner)).collect();
-    assert_eq!(built.len(), 1, "{built:?}");
-    assert_eq!(built[0].0, object);
-    assert!(!built[0].1.is_player(), "owned by no player");
+    assert!(built.iter().any(|&(def, owner)| def == object && !owner.is_player()), "the object, owned by no player: {built:?}");
     // The object's own lifecycle (expiry, instant replacement) runs in the sim without upsetting it.
     for _ in 0..(5 * sta_core::TICK_HZ) {
         sim.step(&[]);

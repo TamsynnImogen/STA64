@@ -39,6 +39,7 @@ impl Sim {
     }
 }
 
-/// The owner of an object a rumble explosion builds: no player, as the hooks build
-/// it on the no-player team (read from the executable, static).
+/// The owner of an object a rumble explosion builds: the hooks build it on team 0, the no-player
+/// team (read from the hooks, static), which STA64 maps to its neutral owner as it does for maps
+/// and missions.
 pub(crate) const EXPLOSION_OBJECT_OWNER: sta_core::PlayerId = crate::world::NEUTRAL;
