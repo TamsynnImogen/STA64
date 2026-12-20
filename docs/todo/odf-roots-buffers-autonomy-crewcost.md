@@ -1,4 +1,4 @@
-# ODF: station buffers, special-weapon autonomy flag and crew cost per game (PR #NN)
+# ODF: station buffers, special-weapon autonomy flag and crew cost per game (PR #2316)
 
 ## Follow-ups
 
