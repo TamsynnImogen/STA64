@@ -1134,6 +1134,79 @@ mod tests {
         assert_eq!(cut.get("part2"), Some(&1.0), "an alphathreshold mesh cuts by texture alpha: {cut:?}");
     }
 
+    /// One mesh sharing a texture across paint and plain metal, with an independent
+    /// green sprite. Test the renderer inputs rather than inferring tint from names.
+    #[test]
+    fn team_paint_does_not_recolour_ordinary_faces_or_sprite_nodes() {
+        use bevy::ecs::world::CommandQueue;
+        use bevy::image::CompressedImageFormats;
+        use crate::render::hulls::{HullPart, HullView, hull_material};
+        use sta_assets::model::Node;
+
+        let sod = sta_assets::a2fmt::sod::Sod::parse(&sod_with_texture_materials(&["default"])).unwrap();
+        let mut model = Model::from_sod(&sod);
+        let mut paint = model.materials[0].clone();
+        paint.name = "Team_stripe".into();
+        paint.self_illuminating = true;
+        model.materials.push(paint);
+        let NodeKind::Mesh(mesh) = &mut model.nodes[1].kind else { panic!("fixture mesh") };
+        let mut stripe = mesh.groups[0].clone();
+        stripe.material = "TEAM_stripe".into();
+        mesh.groups.push(stripe);
+        model.nodes[1].children.push(2);
+        model.nodes.push(Node {
+            name: "lamp_1".into(), parent: Some(1), children: vec![],
+            transform: Matrix34::IDENTITY, kind: NodeKind::Sprite,
+        });
+
+        let sprites = SpriteTable::parse(
+            b"sprite_table\n@reference=64\n@tmaterial=additive\nlight tex 0 0 64 64\n@sprite_node lamp light const (1,1) (0,1,0) billboard\n",
+        );
+        let vfs = sta_vfs::Vfs::default();
+        let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+        let mut cache = crate::render::textures::TextureCache::default();
+        let mut parts = PartCache::default();
+        for team in [Color::srgb(1.0, 0.0, 0.0), Color::srgb(0.0, 0.0, 1.0)] {
+            let mut world = World::new();
+            let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+            let mut queue = CommandQueue::default();
+            {
+                let mut commands = Commands::new(&mut queue, &world);
+                let mut ctx = SpawnCtx {
+                    commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                    textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                    team, borg: false, sprites: &sprites, damaged: false,
+                    normal_maps: false, parts: Some(&mut parts), model_key: "striped".into(), unlit: false,
+                    scale: 1.0, diffuse_tint: false,
+                };
+                spawn(&mut ctx, &model, root);
+            }
+            queue.apply(&mut world);
+            let lamp = world.query_filtered::<&SpriteFx, Without<TeamPart>>().single(&world).unwrap();
+            assert_eq!(lamp.colour, [0.0, 1.0, 0.0]);
+            assert_eq!(materials.get(&lamp.material).unwrap().base_color, Color::srgb(0.0, 1.0, 0.0));
+
+            let mut faces = world.query::<(&crate::render::appearance::ModelPart, &HullPart, Has<TeamPart>)>();
+            assert_eq!(faces.iter(&world).count(), 2);
+            for (part, hull, marked) in faces.iter(&world) {
+                let painted = part.group == 1;
+                let source = materials.get(&part.base).unwrap();
+                assert_eq!(source.base_color, if painted { team } else { Color::WHITE });
+                assert_eq!(marked, painted);
+                // These are the three distinct lighting paths for legacy ships.
+                for (stock, a1) in [(true, true), (true, false), (false, false)] {
+                    let mut view = HullView::default();
+                    view.set_stock(stock);
+                    view.set_armada_one(a1);
+                    let params = hull_material(source, hull, &view).params;
+                    assert_eq!(params.tint.w > 0.0, painted);
+                    assert_eq!(params.mdif.w > 0.0, painted && a1);
+                    assert_eq!(params.amb.w > 0.0, painted);
+                }
+            }
+        }
+    }
+
     /// A planet's nimbus is the sprite node named by its model (synthetic table, no game data):
     /// one with a matching node gets a hidden-until-Stock additive billboard of that node's size and
     /// colour; a model with none (the table has no such id) gets nothing.
