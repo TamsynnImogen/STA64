@@ -1,4 +1,4 @@
-# Stuck-order watch by game time (PR #NN)
+# Stuck-order watch by game time (PR #2375)
 
 ## Follow-ups
 

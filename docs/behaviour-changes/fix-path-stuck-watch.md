@@ -1,4 +1,4 @@
-# PR #NN: Pathfinding: notice stuck orders sooner
+# PR #2375: Pathfinding: notice stuck orders sooner
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
