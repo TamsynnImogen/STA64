@@ -376,7 +376,7 @@ fn a_rig_refused_on_arrival_reports_its_first_lack() {
     let crewed = || content_in(profile, profile.features(), false, |station| station.crew = n(50));
     for (limit, first) in [(8, afford::Shortfall::Crew), (4, afford::Shortfall::Officers)] {
         let mut sim = game_on(crewed(), Some(limit));
-        sim.economy.set_personnel(OWNER, Some(n(10)), None);
+        sim.economy.set_personnel(OWNER, Some(n(10)), Some(n(limit)));
         let rig = spawn(&mut sim, "off_rig", 0);
         assert!(order(&mut sim, rig, "off_station5", Some(site)));
         assert_eq!(arrive(&mut sim, rig, site), vec![(rig, first)], "limit {limit}");

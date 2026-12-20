@@ -800,9 +800,10 @@ impl Production {
     /// Its paid active build credits the class costs and discharges officers.
     /// For preload and other profiles, refunding exactly the paid jobs is
     /// STA64's interim rule and matches its existing queue-wide cancellation.
-    /// The normal production step admits and starts the next job in this tick. Cancelling the
-    /// started job announces [`SimEvent::BuildCancelled`] into `events` (the player's queue delete
-    /// cancels the running build only when it deletes that job; read from the executable, static).
+    /// The normal production step admits and starts the next job in this tick. `None` when
+    /// refused, else the removed job's class and whether it had started (the player's queue delete cancels the
+    /// running build only when it deletes that job, which the caller announces as
+    /// [`SimEvent::BuildCancelled`]; read from the executable, static).
     pub(crate) fn cancel_build(
         &mut self,
         db: &ContentDb,
@@ -811,15 +812,14 @@ impl Production {
         builder: &Entity,
         slot: u32,
         job: BuildQueueId,
-        events: &mut Vec<SimEvent>,
-    ) -> bool {
+    ) -> Option<(ContentKey, bool)> {
         if db.unit(builder.def).is_some_and(|def| def.fleet_policy.lock_queue) {
-            return false;
+            return None;
         }
-        let Some(queue) = self.queues.get_mut(builder.id) else { return false; };
+        let queue = self.queues.get_mut(builder.id)?;
         let slot = slot as usize;
         if !queue.get(slot).is_some_and(|item| item.id == job && item.owner == builder.owner) {
-            return false;
+            return None;
         }
         let item = queue.remove(slot);
         if queue.is_empty() {
@@ -828,10 +828,7 @@ impl Production {
         if item.paid {
             refund(eco, db, units, item.owner, item.def);
         }
-        if item.started {
-            events.push(SimEvent::BuildCancelled { builder: builder.id, what: item.def });
-        }
-        true
+        Some((item.def, item.started))
     }
 
     /// `Stop` or a non-queued `Move`: drop the queues and deploys of the
