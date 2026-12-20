@@ -50,7 +50,8 @@ use crate::spatial::Shape;
 pub(crate) struct Trail {
     pub(crate) follower: EntityId,
     pub(crate) leader: EntityId,
-    /// Its place in the file: on the leader's leg, its slot's distance behind the leader.
+    /// Its place in the file: on the leader's leg at its slot's distance, behind the leader, or
+    /// ahead of it for a forward slot.
     pub(crate) point: Vec3,
     /// The leader's leg direction (unit, XZ).
     pub(crate) dir: (Fixed, Fixed),
