@@ -21,6 +21,7 @@ sources:
   - crates/sta64/src/render/fx/stock_cloak.rs
   - crates/sta64/src/ui/hud/stock/mod.rs
   - crates/sta64/src/ui/hud/commands.rs
+  - crates/sta64/src/ui/hud/model.rs
   - crates/sta64/src/ui/hud/avatar.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/mine_array.rs
@@ -159,8 +160,46 @@ special = 1
 buttonSlot = 2
 ```
 
+Two specials are the same mode when they have the same weapon class and the
+same ordnance (or neither has one); every Fleet Operations build also asks for
+the same `buttonSlot`. A weapon of a mode already in the list takes no place of
+its own.
+
+### Several ships selected
+
+The palette has its own special list, twelve places in stock Armada II and
+fifty-five in the Fleet Operations builds. It merges the lists of the selected
+ships into it, ship by ship in selection order: a weapon of a mode already
+there joins that button; otherwise it takes the same place when it is free,
+else the highest free place. The palette never shows its first place, so a
+ship's seventh special, which falls back into that place, has no button.
+
+A press orders every selected ship that carries a weapon of the button's mode
+and may fire it now; each ship fires its own first weapon of that mode. When
+any of them has the weapon switched on, the press switches it off on those
+ships and the others take no order; with Shift held the press switches it on
+instead. A button is lit while its ships have the
+weapon on: stock Armada II lights it only when all of them have, the Fleet
+Operations builds when any has.
+
+```ini title="mylight_net.odf and myheavy_net.odf (weapons)"
+; Same class and ordnance: one button in stock Armada II.
+; Different buttonSlot: two buttons in the Fleet Operations builds.
+classLabel = "mynetlauncher"
+ordName = "mynet_shot"
+buttonSlot = 2   ; 3 in the second file
+```
+
+Not yet in STA64: the unit under the cursor when a special's hotkey is pressed
+is left out of the merge and taken as the target, and decides by the weapon's
+target keys whether the button shows; and the original lists a special only
+when its technology is possible for the team (a technology entry the tree
+switches off hides it), which STA64 does not check.
+
 Armada I places its specials on the rail at 1 to 5 instead, and Native shows
-every special except one with `buttonSlot = -1`, ordered by slot.
+every special except one with `buttonSlot = -1`, ordered by slot, and a
+selection of several ships shows only the specials every ship has at the same
+place.
 
 ## What a special does to the caster's orders
 

@@ -2990,6 +2990,13 @@ fn installed_roots_bars_for_a_station_and_a_ship_follow_the_install_data() {
     }
 }
 
+/// The palette key of unit 1's special at `slot`.
+fn special_key(feed: &HudFeed, slot: u8) -> u8 {
+    crate::ui::hud::commands::palette_specials(feed).into_iter()
+        .find(|s| s.members.contains(&(EntityId(1), slot)))
+        .unwrap_or_else(|| panic!("no button for slot {slot}")).key
+}
+
 /// #2021: a replacement weapon whose definition starts it toggled on (`isToggledOn`) shows its button lit from the
 /// start; the same weapon without the key does not.
 #[test]
@@ -3016,7 +3023,8 @@ fn a_replacement_weapon_that_starts_toggled_on_has_its_button_lit() {
         let feed = feed(&db);
         let cruiser = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
         let slot = sta_sim::specials::specials_indexed(&db, cruiser).position(|(_, _, w)| w.odf == "ui_swap").unwrap() as u8;
-        assert_eq!(special_lit(&feed, slot), on, "isToggledOn = {on}");
+        let key = special_key(&feed, slot);
+        assert_eq!(special_lit(&feed, key), on, "isToggledOn = {on}");
     }
 }
 
@@ -3026,12 +3034,14 @@ fn a_replacement_weapon_that_starts_toggled_on_has_its_button_lit() {
 fn a_special_switch_button_is_lit_and_tinted_only_while_the_switch_is_on() {
     let db = content();
     let mut feed = feed(&db);
-    assert!(!special_lit(&feed, 3), "off: not lit");
+    // Native: the key is the slot.
+    let (key, other) = (3, 2);
+    assert!(!special_lit(&feed, key), "off: not lit");
     Arc::make_mut(&mut feed.view).a1_specials.active = vec![(EntityId(1), 3)];
-    assert!(special_lit(&feed, 3), "on: lit");
-    assert!(!special_lit(&feed, 2), "another slot stays dark");
+    assert!(special_lit(&feed, key), "on: lit");
+    assert!(!special_lit(&feed, other), "another slot stays dark");
     feed.selected.clear();
-    assert!(!special_lit(&feed, 3), "a unit that is not selected lights nothing");
+    assert!(!special_lit(&feed, key), "a unit that is not selected lights nothing");
 
     let blue = Color::srgba(0.5, 0.5, 1.0, 1.0);
     let native = NativeCommands { button_colors: ButtonOdfColors { active: Some(blue), ..default() }, ..default() };

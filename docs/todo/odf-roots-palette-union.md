@@ -1,0 +1,15 @@
+# Special weapon palette: mixed selections as in the original (PR #NNNN)
+
+## Needs your check
+
+- [?] Bench (#1772): which palette mode stock Armada II and the Fleet Operations builds run by default (the palette at the cursor or the fixed panel), which decides how often the unit under the cursor takes part in a press.
+- [?] Bench (#1772): what "on" means for a special that is not a toggle, and what a plain press on its lit button does; STA64 reads "on" as the sim's active special or point-defence state.
+- [?] Bench (#1772): which weapon classes build the hooks' ranged object affector family, whose mode test leaves out `buttonSlot`; STA64 compares `buttonSlot` for every class in the Fleet Operations builds.
+- [?] Bench (#1772): what happens when more craft carry a button's weapon than the press's order holds (sixteen in stock, thirty under the hooks); STA64 orders all of them.
+- [?] Stock Armada II lights a button when every craft that may fire its weapon has it on; STA64 counts every selected craft that carries it, ready or not.
+
+## Follow-ups
+
+- [ ] Special-weapon hotkeys: STA64 has none. With them, the unit under the cursor at the press is left out of the merge when two or more craft are selected, an aimed special fires straight at it, and the weapon's target keys (enemy and allied craft and stations) decide whether the button shows; the Fleet Operations builds add `showInMultiSelect` and their technology checks there (executable and hooks, static).
+- [ ] Special-weapon buttons, FO 4 and Roots: the hooks' button check asks the technology item's flagged requirement lists; which tech-tree syntax sets the flag is not read.
+- [ ] The palette's button cap: stock packs the buttons that have a mode to the front of the palette and caps them at its width times its height; STA64's stock bar keeps its own cell capacity.
