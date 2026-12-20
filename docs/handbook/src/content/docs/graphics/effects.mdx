@@ -325,6 +325,27 @@ fallRate = 12.0
 rotationRate = 0.01
 ```
 
+Under the Fleet Operations profiles (FO 3.x, FO 4 and Roots) a torpedo of the
+hooks' own class (`classLabel = "unitorpedo"`) is drawn the way the hooks draw
+it. When its `Sprite` names an entry of the sprite table, it is that sprite, a
+square of half size `Radius` facing the camera, always white (`shotColor` does
+not tint it). Otherwise it is its `shotGeometry` model at the model's own size,
+its front along its flight, with the model's sprite and emitter nodes (glows,
+flares, trails). So give a torpedo its own model and leave out `Sprite` (or name
+one the table lacks) to have it drawn as that model. With neither a usable
+sprite nor a model the torpedo is not drawn at all, but its `lightColor` light
+still shines, as in the original. Without `Radius` the sprite takes the engine's
+small default size. Its model takes no team
+colour. The engine's own torpedo classes (`photontorpedo` and the others) draw
+their sprite and never their `shotGeometry`, in every game. The Remaster look
+keeps drawing these torpedoes as bolts.
+
+```ini title="mymod_torpedo_model.odf"
+classLabel = "unitorpedo"
+shotGeometry = "mymod_torpedo.sod"
+lightColor = 0.9 0.4 0.2
+```
+
 A nanite shot (ordnance class `nanitesordnance`) rolls by `rollRate` (default 1).
 Each game update adds the rate times the update's time to the angle and turns the
 shot by that whole angle again, so the spin speeds up the longer the shot flies.
@@ -354,8 +375,9 @@ the next `lightFalloffRange` (defaults 100 and 5), the same rule as a nebula's.
 An ordnance without `lightColor` sheds no light. The special-weapon ordnance the
 Stock look follows in flight (most Armada I special weapons) carries
 it too, and so do a black hole creator and a flux wave while their models are
-drawn. Mines, the nebula creator, the repulsion field and wave and the
-Fleet Operations hook classes' ordnance do not light yet.
+drawn, and a Fleet Operations hook torpedo (`unitorpedo`) in the Stock look.
+Mines, the nebula creator, the repulsion field and wave and the other Fleet
+Operations hook classes' ordnance do not light yet.
 
 Under the Fleet Operations profiles (and Native) any other object that sets
 `lightColor` carries the same light at its centre, for example a glowing moon. A

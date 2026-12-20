@@ -10,7 +10,10 @@
 //!   target from its hits, `a1.rs`) are ribbons, `pphaser` a streak,
 //!   `photontorpedo`, `polerontorpedo`, `shieldremovingtorpedo`, `artillery`, `plasmacannon` and
 //!   `chainpulsar` sprites (read from the executable, static). Under the Fleet Operations hooks `unibeam` is drawn as
-//!   `phaser`, flare included ([`drawing_class`]; read from the hooks, static). Every other class, and a shot
+//!   `phaser`, flare included ([`drawing_class`]; read from the hooks, static), and the hooks' own torpedo class
+//!   (`unitorpedo`) is drawn by [`hook_spec`]: its sprite when `Sprite` names an entry of the table, else its
+//!   `shotGeometry` model at its own size facing its flight, sprite and emitter nodes included ([`pose_models`];
+//!   read from the hooks, static; #2214). Every other class, and a shot
 //!   whose ordnance lacks the keys below or whose sprite is not an additive sprite of the
 //!   table, keeps today's drawing in both looks. The switch is [`Effect::Shots`], registered as
 //!   stock here and checked per class in `weapons::spawn_fx`; `Effect::Weapons` is not.
@@ -112,6 +115,8 @@ pub enum ShotPath {
     Streak,
     /// A screen-aligned animated sprite at the shot.
     Sprite,
+    /// The ordnance's `shotGeometry` model at the shot, facing its flight ([`hook_spec`]).
+    Model,
 }
 
 /// The ordnance class labels with a stock drawing (read from the executable, static).
@@ -157,6 +162,9 @@ pub struct ShotSpec {
     pub life: f32,
     /// `travelTimeFraction` (beams).
     pub travel: f32,
+    /// The model a [`ShotPath::Model`] shot is drawn as: its `shotGeometry` (file stem, lower case), its front (SOD +z,
+    /// render -z) along the flight. `None`: the shot draws nothing (its light still shines).
+    pub model: Option<String>,
 }
 
 /// The stock drawing of `def`, if its class has one and its data carries what the drawing reads:
@@ -182,14 +190,73 @@ pub fn shot_spec_or_reason(def: &WeaponDef, table: &SpriteTable) -> Result<ShotS
             look.travel_time_fraction.unwrap_or(sta_content::ShotLook::DEFAULT_TRAVEL_TIME_FRACTION).clamp(0.0, 1.0),
         ),
         ShotPath::Streak => (look.length.filter(|l| *l > 0.0).ok_or("no Length key")?, 0.0, 0.0),
-        ShotPath::Sprite => (0.0, 0.0, 0.0),
+        ShotPath::Sprite | ShotPath::Model => (0.0, 0.0, 0.0),
     };
-    Ok(ShotSpec { path, sprite: name.to_owned(), radius, length, life, travel })
+    Ok(ShotSpec { path, sprite: name.to_owned(), radius, length, life, travel, model: None })
 }
 
 /// [`shot_spec`] under a look: the Remaster look (`Refit`) never takes the stock path.
 pub fn stock_spec(look: RenderProfile, def: &WeaponDef, table: &SpriteTable) -> Option<ShotSpec> {
     (look == RenderProfile::Stock).then(|| shot_spec(def, table)).flatten()
+}
+
+/// [`stock_spec`] in the game `profile`: under the Fleet Operations hooks the hooks' own torpedo class is drawn by
+/// [`hook_spec`], every other class as [`stock_spec`] says.
+pub fn stock_spec_in(look: RenderProfile, profile: sta_content::Profile, def: &WeaponDef, table: &SpriteTable) -> Option<ShotSpec> {
+    if look != RenderProfile::Stock {
+        return None;
+    }
+    match hook_spec(profile, def, table) {
+        Some(spec) => spec.ok(),
+        None => shot_spec(def, table),
+    }
+}
+
+/// The ordnance class label of the Fleet Operations hooks' torpedo (every hook build: FO 3.x, FO 4, Roots; read from
+/// the hooks, static). It is built on the engine's guided missile.
+pub const UNI_TORPEDO_CLASS: &str = "unitorpedo";
+
+/// The hooks' torpedo's `Radius` when its ordnance leaves the key out: the engine's ordnance class default, which the
+/// hooks' class keeps (read from the executable and the hooks, static).
+pub const UNI_TORPEDO_DEFAULT_RADIUS: f32 = 0.05;
+
+/// How the Fleet Operations hooks draw their torpedo class ([`UNI_TORPEDO_CLASS`]), or `None` for any other class or
+/// a game without the hooks (read from the hooks, static, the same code in FO 3.x, FO 4 and Roots):
+///
+/// - its `Sprite` names an entry of the sprite table: that sprite, a screen-aligned square of half size `Radius`,
+///   always white (the hooks set white; `shotColor` is not read); without `Radius` the engine's default
+///   ([`UNI_TORPEDO_DEFAULT_RADIUS`]). STA64 needs the sprite additive, as for the other sprite shots, else the shot
+///   keeps today's drawing;
+/// - else (no `Sprite`, or one the table lacks): its `shotGeometry` model at the shot, the model's own size, facing
+///   its flight, the model's sprite and emitter nodes with it;
+/// - neither: nothing (the engine draws an instance without a model; INTERIM for a model the files lack, which the
+///   engine cannot load either: also nothing).
+pub fn hook_spec(profile: sta_content::Profile, def: &WeaponDef, table: &SpriteTable) -> Option<Result<ShotSpec, &'static str>> {
+    if !profile.has_fo_hook() || def.class.0 != UNI_TORPEDO_CLASS {
+        return None;
+    }
+    let look = &def.look;
+    let sprite = look.sprite.as_deref().filter(|name| table.sprite(name).is_some());
+    Some(match sprite {
+        Some(name) => {
+            let blend = table.sprite(name).map(|s| spr_anim::sprite_blend(&s.material));
+            let radius = look.radius.unwrap_or(UNI_TORPEDO_DEFAULT_RADIUS);
+            match blend {
+                // A square of no size shows nothing.
+                Some(SpriteBlend::Add) if radius <= 0.0 => Ok(ShotSpec { path: ShotPath::Model, sprite: String::new(), radius: 0.0, length: 0.0, life: 0.0, travel: 0.0, model: None }),
+                Some(SpriteBlend::Add) => Ok(ShotSpec { path: ShotPath::Sprite, sprite: name.to_owned(), radius, length: 0.0, life: 0.0, travel: 0.0, model: None }),
+                _ => Err("its sprite is not additive"),
+            }
+        }
+        None => Ok(ShotSpec { path: ShotPath::Model, sprite: String::new(), radius: 0.0, length: 0.0, life: 0.0, travel: 0.0, model: model_stem(look.geometry.as_deref()) }),
+    })
+}
+
+/// The file stem of a `shotGeometry` value, lower case; `None` for an empty one.
+pub fn model_stem(geometry: Option<&str>) -> Option<String> {
+    let name = geometry?.trim().to_ascii_lowercase();
+    let stem = name.strip_suffix(".sod").unwrap_or(&name);
+    (!stem.is_empty()).then(|| stem.to_owned())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -417,6 +484,8 @@ pub enum Geom {
     Segment { a: Vec3, b: Vec3 },
     /// A sprite centred on `c`.
     Billboard { c: Vec3 },
+    /// A model at `c` flying along `dir`.
+    Model { c: Vec3, dir: Vec3 },
 }
 
 /// One shot drawn the Stock way. Tests key on `(shooter, weapon, fired)`, never on the Bevy `Entity`.
@@ -498,7 +567,7 @@ impl StockShot {
         let light = self.light.as_ref()?;
         let at = match self.geom {
             Geom::None => return None,
-            Geom::Billboard { c } => c,
+            Geom::Billboard { c } | Geom::Model { c, .. } => c,
             Geom::Segment { .. } if self.path == ShotPath::Ribbon => self.origin,
             Geom::Segment { a, .. } => a,
         };
@@ -628,7 +697,11 @@ impl StockShots<'_, '_> {
     /// How `def` is drawn under the Stock look, or `None`: the Refit look, or a class without a stock drawing.
     pub(super) fn stock_path(&self, def: &WeaponDef) -> Option<ShotPath> {
         let tables = self.tables.as_deref()?;
-        stock_spec(self.look(), def, &tables.0).map(|s| s.path)
+        match self.content.as_deref() {
+            Some(content) => stock_spec_in(self.look(), content.0.profile(), def, &tables.0),
+            None => stock_spec(self.look(), def, &tables.0),
+        }
+        .map(|s| s.path)
     }
 
     /// A beam of `def` under `beam_damage_at_end` (#1068): the sim keeps it in flight and applies its damage when
@@ -750,7 +823,7 @@ impl StockShots<'_, '_> {
     ) -> bool {
         let location = roll.location;
         let (Some(tables), Some(content)) = (self.tables.as_deref(), self.content.as_deref()) else { return false };
-        let Some(spec) = stock_spec(self.look(), def, &tables.0) else { return false };
+        let Some(spec) = stock_spec_in(self.look(), content.0.profile(), def, &tables.0) else { return false };
         let alpha = clock.alpha();
         // A shot at nothing in particular has no end to reach: today's drawing.
         let (to, pinned) = match target {
@@ -836,7 +909,7 @@ impl StockShots<'_, '_> {
             .filter(|f| ribbon && has_muzzle_flare(drawing_class(def)) && self.flare_sprite_usable(&f.sprite))
             .map(|f| FlareSpec { sprite: f.sprite.to_ascii_lowercase(), half: spec.radius * f.radius_multiplier, life: stock_flares::muzzle_life(spec.life, spec.travel) * TICK_HZ as f32 });
         let impact_flare = ribbon.then(|| stock_flares::impact_spec(def, spec.radius)).flatten().filter(|f| self.flare_sprite_usable(&f.sprite));
-        cmds.spawn(StockShot {
+        let mut shot = cmds.spawn(StockShot {
             path: spec.path,
             shooter,
             weapon,
@@ -880,6 +953,11 @@ impl StockShots<'_, '_> {
             geom: Geom::None,
             hidden_shooter: !self.client_draws(shooter),
         });
+        // A model shot carries its model (spawned by `a1::attach_models`, the units' model code), placed and shown by
+        // [`pose_models`].
+        if let Some(name) = spec.model {
+            shot.insert((super::a1::OrdnanceModel { name, field: None }, Transform::from_translation(muzzle), Visibility::Hidden));
+        }
         true
     }
 }
@@ -1218,6 +1296,7 @@ pub(super) fn update_shots(
             };
             s.geom = match s.path {
                 ShotPath::Sprite => Geom::Billboard { c: pos },
+                ShotPath::Model => Geom::Model { c: pos, dir },
                 _ => {
                     let (head, tail) = streak_ends(s.muzzle, dir, pos + dir * s.per_tick, s.length);
                     Geom::Segment { a: head, b: tail }
@@ -1227,7 +1306,7 @@ pub(super) fn update_shots(
         // #1145: a shot of a shooter the client does not draw is drawn only while it is over ground in sight.
         if s.hidden_shooter {
             let head = match s.geom {
-                Geom::Billboard { c } => c,
+                Geom::Billboard { c } | Geom::Model { c, .. } => c,
                 Geom::Segment { a, .. } if s.path != ShotPath::Ribbon => a,
                 _ => s.muzzle,
             };
@@ -1247,6 +1326,41 @@ pub(super) fn update_shots(
             points.0.push((by, weapon, target, end));
         }
     }
+}
+
+/// Place each model shot's model where the shot is this frame, its front along its flight (the hooks' torpedo is the
+/// engine's guided missile, which flies along its own front and is drawn at its own transform; read from the hooks and
+/// the executable, static), and show it only while the shot is drawn. No team colour (INTERIM, as the other ordnance
+/// models; not measured for this class).
+pub(super) fn pose_models(mut q: Query<(&StockShot, &mut Transform, &mut Visibility), With<super::a1::OrdnanceModel>>) {
+    for (s, mut tf, mut vis) in &mut q {
+        let shown = match s.geom {
+            Geom::Model { c, dir } => {
+                tf.translation = c;
+                tf.rotation = model_facing(dir, tf.rotation);
+                Visibility::Inherited
+            }
+            _ => Visibility::Hidden,
+        };
+        if *vis != shown {
+            *vis = shown;
+        }
+    }
+}
+
+/// The entities [`clear`] drops: shots and flares.
+type OfTheMatch = Or<(With<StockShot>, With<Flare>)>;
+
+/// Leaving the match drops every shot (its model with it) and flare: none of them outlives its match.
+fn clear(mut cmds: Commands, q: Query<Entity, OfTheMatch>) {
+    for e in &q {
+        cmds.entity(e).try_despawn();
+    }
+}
+
+/// The rotation that turns a model's front (SOD +z, render -z) along `dir` (render space), else `last`.
+pub fn model_facing(dir: Vec3, last: Quat) -> Quat {
+    super::a1::facing(Vec3::ZERO, dir, last)
 }
 
 /// This frame's shot lights ([`StockShot::light_at`]) for the Stock hulls' point lights.
@@ -1446,7 +1560,7 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
                 g.quad(ribbon_corners(eye, a, b, s.radius), u_end, s.colour);
             }
             Geom::Billboard { c } => g.quad(billboard_corners(c, right, up, s.radius), 1.0, s.colour),
-            Geom::None => {}
+            Geom::Model { .. } | Geom::None => {}
         }
     }
     for f in flares.filter(|f| f.shown) {
@@ -1584,6 +1698,8 @@ impl Plugin for StockShotsPlugin {
         );
         app.init_resource::<crate::render::stock::nebula_light::PointLights>();
         app.add_systems(Update, collect_lights.after(update_shots).in_set(GameSet::Interpolate));
+        app.add_systems(Update, pose_models.after(update_shots).in_set(GameSet::Interpolate));
+        app.add_systems(OnExit(crate::app::AppState::InGame), clear);
         app.add_systems(
             Update,
             draw_shots
