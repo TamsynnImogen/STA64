@@ -55,6 +55,15 @@ a test of ordinary interception cannot verify a custom firing cycle.
 |---|---|---|
 | 1, 6 (declarations only) · #2279 | Indexed DLL stems, quoting and host fallback implemented. See `required_modules_use_numbered_keys_and_dll_stems`, `module_names_are_matched_across_layers_without_a_plugin` and `module_presence_fallback_belongs_to_the_host`. | Partial overall. Check conflicts, conversion defaults, marker-only installations and real parent chains. A1Compat identifies a conversion without changing AssetVersion. |
 
+### Evolver geometry after the baseline (#2282)
+
+Row 62 now uses the inherited `cocoon` on the producing Evolver. The
+renderer loads the mounted default on missing geometry and conceals the
+embryo only after geometry attaches. This is a presentation change.
+The testbed exercises inherited, missing, empty and repeated shells and
+cancellation. Compare a live evolution through completion before grading
+the row verified. KA2 AE use remains unconfirmed.
+
 ## Reading the evidence
 
 * The source tree contains 2,965 tracked files. The inventory covers all 48 module

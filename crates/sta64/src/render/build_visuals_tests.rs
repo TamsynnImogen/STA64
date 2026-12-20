@@ -143,7 +143,7 @@ fn a_loaded_cocoon_conceals_the_embryo_after_one_third_and_cancel_restores_it() 
     app.add_systems(Update, sync_embryo_meshes);
     let parent = app.world_mut().spawn(SimEntity(EntityId(1))).id();
     let mesh = app.world_mut().spawn((EmbryoMesh, Visibility::Inherited, ChildOf(parent))).id();
-    let visual = BuildVisual { builder: EntityId(1), def: product, kind: Kind::Cocoon, owner: PlayerId(0) };
+    let visual = BuildVisual { builder: EntityId(1), builder_def: product, def: product, kind: Kind::Cocoon, owner: PlayerId(0) };
     install_link(&mut app, view.clone(), vec![row(1, product, 0.5, true, true, None)]);
     app.update();
     assert_eq!(app.world().get::<Visibility>(mesh), Some(&Visibility::Inherited));
@@ -503,6 +503,7 @@ fn installed_ship_preview_attaches_partial_model_without_selection() {
         .spawn((
             BuildVisual {
                 builder: EntityId(1),
+                builder_def: key,
                 def: key,
                 kind: Kind::Ship,
                 owner: PlayerId(0),
@@ -601,3 +602,32 @@ fn leaving_a_match_removes_blueprints_ship_hulls_and_sparks_without_a_link() {
         0
     );
 }
+
+#[test]
+fn cocoon_choice_follows_the_inherited_evolver_class_and_never_the_product() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let files = [
+            ("seed", "#include \"parent.odf\"\nclassLabel = evolver\n"),
+            ("parent", "cocoon = \" shell.SOD \"\n"),
+            ("other", "classLabel = evolver\ncocoon = \"\"\n"),
+            ("product", "classLabel = evolver\ncocoon = wrong\n"),
+        ];
+        let names = ["seed", "other", "product"].map(str::to_owned);
+        let (db, _) = sta_content::odf::load_with(profile, &Default::default(), &names, &mut |path, layer| {
+            files.iter().find(|(key, _)| layer == 0 && *key == path.trim_end_matches(".odf")).map(|(_, text)| text.to_string())
+        }).unwrap();
+        let visual = BuildVisual {
+            builder: EntityId(7), builder_def: db.key("seed").unwrap(), def: db.key("product").unwrap(),
+            kind: Kind::Cocoon, owner: PlayerId(1),
+        };
+        let default = BuildVisual { builder_def: db.key("other").unwrap(), ..visual };
+        assert_eq!(visual.model_override(&db), Some(if profile.is_armada2() { "shell.SOD" } else { DEFAULT_COCOON }));
+        assert_eq!(default.model_override(&db), Some(DEFAULT_COCOON));
+        assert_eq!(BuildVisual { kind: Kind::Ship, ..visual }.model_override(&db), None);
+        assert_ne!(visual, default);
+    }
+}
+
+#[path = "cocoon_gpu.rs"]
+mod cocoon_gpu;
