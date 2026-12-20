@@ -6,6 +6,7 @@ kind = "string"
 purpose = "Physics file swapped in on entering combat"
 
 [support]
-status = { A1 = "no", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "Armada II and Fleet Operations: read for Borg craft; its spin keys are applied (a key it leaves out comes from the physics file). Not yet: its linear Borg keys and the smooth model's switch to it in dogfight maneuvers. With the Fleet Operations and Roots data the combat files change nothing, so the switch has no visible effect there. Armada I has no reader."
+status = { A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Armada II family: the second parameter set (the combat file's keys over the physics file). Borg craft read their spin keys from it in every mode, applied. Not yet: the switch to the whole second set (the linear Borg keys and the smooth keys) in dogfight manoeuvres other than stand-and-shoot, which STA64 does not have (AI lane, #2273). With the Fleet Operations and Roots data the combat files change no key of either set, so the switch has no visible effect there. Armada I has no reader."
+ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

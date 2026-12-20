@@ -369,6 +369,8 @@ fn borg_rows_are_checked_and_an_older_snapshot_loads_without_them() {
     segments[chain::BORG_FLIGHT] = postcard::to_allocvec(&vec![(ship, state), (smooth, state)]).unwrap();
     assert!(Sim::from_snapshot(&segments.concat(), Some(Arc::clone(&db))).is_err());
     segments[chain::BORG_FLIGHT] = postcard::to_allocvec(&vec![(ship, State { side: 4, ..state })]).unwrap();
+    assert!(Sim::from_snapshot(&segments.concat(), Some(Arc::clone(&db))).is_err());
+    segments[chain::BORG_FLIGHT] = postcard::to_allocvec(&vec![(ship, State { pitch: f(4.0), ..state })]).unwrap();
     assert!(Sim::from_snapshot(&segments.concat(), Some(db)).is_err());
 }
 
@@ -398,4 +400,70 @@ fn adrift_the_facing_wanted_is_the_current_one() {
     u.borg = Some(State { desired: rotate_by(NORTH, f(1.0)), ..State::at_rest(&u) });
     crate::kinematics::coast(&mut u);
     assert_eq!(u.borg.unwrap().desired, u.heading);
+}
+
+/// One control frame of the Borg law on one axis, in `f64`: the acceleration worked out at the
+/// frame's start and held across it, the motion exact for constant acceleration.
+fn reference_frame(angle: f64, rate: f64, b: &BorgFlight, frame: f64) -> (f64, f64) {
+    let (rs, ra, wmax) = (b.rotation_stiffness.to_f32() as f64, b.rotation_acceleration.to_f32() as f64, b.max_rotation_speed.to_f32() as f64);
+    let want = rs * -angle - 2.0 * (b.rotation_stiffness.sqrt().to_f32() as f64) * rate;
+    let share = ((want + ra * rate) / (ra * wmax)).clamp(-1.0, 1.0);
+    let alpha = share * ra * wmax - ra * rate;
+    (angle + rate * frame + alpha * frame * frame / 2.0, rate + alpha * frame)
+}
+
+/// A Borg craft that is pitched or banked (here one bringing a tilt from another control) turns
+/// back to level on both axes by the spin law and keys, frame by frame, without turning its
+/// facing; the tilt moves into the Borg state and is shown from there.
+#[test]
+fn a_tilted_craft_rights_itself_by_the_spin_law() {
+    let b = keys();
+    let mut u = craft(b);
+    u.attitude = Some(crate::kinematics::attitude::Attitude { pitch: f(0.3), pitch_rate: Fixed::ZERO, roll: f(-0.5) });
+    let (mut pitch, mut pitch_rate, mut roll, mut roll_rate) = (0.3, 0.0, -0.5, 0.0);
+    for frame in 1..=100 {
+        for _ in 0..FRAME_TICKS {
+            tick(&mut u);
+        }
+        (pitch, pitch_rate) = reference_frame(pitch, pitch_rate, &b, 0.1);
+        (roll, roll_rate) = reference_frame(roll, roll_rate, &b, 0.1);
+        let s = u.borg.unwrap();
+        assert!((s.pitch.to_f32() as f64 - pitch).abs() < 1e-4, "frame {frame}: pitch {} vs {pitch}", s.pitch.to_f32());
+        assert!((s.roll.to_f32() as f64 - roll).abs() < 1e-4, "frame {frame}: bank {} vs {roll}", s.roll.to_f32());
+        assert!(s.pitch_rate.abs() <= b.max_rotation_speed && s.roll_rate.abs() <= b.max_rotation_speed);
+    }
+    assert!(u.attitude.is_none());
+    assert_eq!(u.heading, NORTH);
+    let s = u.borg.unwrap();
+    assert!(s.pitch.abs() < f(1e-3) && s.roll.abs() < f(1e-3), "level: {} {}", s.pitch.to_f32(), s.roll.to_f32());
+    // On the way there the tilt is what the craft shows.
+    let mut v = craft(b);
+    v.attitude = Some(crate::kinematics::attitude::Attitude { pitch: f(0.3), ..Default::default() });
+    tick(&mut v);
+    assert!(tilt(&v).is_some_and(|[p, r]| p > f(0.29) && r == Fixed::ZERO));
+}
+
+/// A large tilt is righted at no more than `maxRotationSpeed`, reached with the lag
+/// `1 / rotationAcceleration`; a craft that cannot spin keeps its tilt.
+#[test]
+fn a_large_tilt_is_righted_at_the_rate_limit() {
+    let b = keys();
+    let mut u = craft(b);
+    u.attitude = Some(crate::kinematics::attitude::Attitude { roll: f(2.5), ..Default::default() });
+    let mut fastest = Fixed::ZERO;
+    for _ in 0..(20 * TICK_HZ) {
+        tick(&mut u);
+        fastest = fastest.max(u.borg.unwrap().roll_rate.abs());
+    }
+    assert!(fastest <= b.max_rotation_speed && fastest > b.max_rotation_speed - f(0.01), "rate {}", fastest.to_f32());
+    assert!(u.borg.unwrap().roll.abs() < f(0.01), "level: {}", u.borg.unwrap().roll.to_f32());
+
+    let mut still = keys();
+    still.max_rotation_speed = Fixed::ZERO;
+    let mut v = craft(still);
+    v.attitude = Some(crate::kinematics::attitude::Attitude { pitch: f(0.4), ..Default::default() });
+    for _ in 0..TICK_HZ {
+        tick(&mut v);
+    }
+    assert_eq!(tilt(&v), Some([f(0.4), Fixed::ZERO]));
 }
