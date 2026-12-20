@@ -8,7 +8,7 @@ use super::layout::{Slot, contain_fit, region};
 use super::screens::{Placed, cap};
 use crate::frontend::screens::view::Ctx;
 use crate::frontend::screens::{Act, Screen};
-use crate::frontend::shell_art::ShellButton;
+use crate::frontend::shell_art::{ShellButton, ShellFallbackFrame};
 use crate::ui::sprite_font::{FontRole, ScalableText, SpriteText, SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{Focusable, KitFocus, UiButton, WidgetState};
 
@@ -160,30 +160,78 @@ fn title_size(name: &str, scale: f32) -> f32 {
     (68.0_f32.min(680.0 * 2.0 / (chars * 0.6)).max(24.0)) * scale
 }
 
-/// Width over height of the Roots main-menu picture. Read from data.
+/// Width over height of the Fleet Operations main-menu pictures (800x600 and Roots' 1200x900).
+/// Read from data.
 const ROOTS_PICTURE_ASPECT: f32 = 4.0 / 3.0;
-/// The picture's own button panel, as fractions of the picture: left, top, width, height.
-/// Measured from a frame of the stock Roots main menu (evidence: measured).
+/// The Roots picture's own button panel, as fractions of the picture: left, top, width, height.
+/// Measured from a frame of the stock Roots main menu (evidence: measured). Only the tests' reference
+/// for where the picture draws its panel: the column must stay inside it.
+#[cfg(test)]
 const ROOTS_PICTURE_PANEL: [f32; 4] = [0.375, 0.3625, 0.25, 0.3995];
-/// Button column left and right edges, fractions of the picture width.
-/// Measured from a frame of the stock Roots main menu (evidence: measured).
-const ROOTS_BUTTON_X: [f32; 2] = [0.401, 0.602];
-/// First button top, button height and top-to-top pitch, fractions of the picture height.
-/// Measured from a frame of the stock Roots main menu (evidence: measured).
-const ROOTS_BUTTON_Y: [f32; 3] = [0.3875, 0.032, 0.0466];
-/// Vertical centre of the version string, fraction of the picture height.
-/// Measured from a frame of the stock Roots main menu (evidence: measured).
-const ROOTS_VERSION_CENTRE_Y: f32 = 0.731;
-/// Label cap height, fraction of the picture height.
-/// Measured from a frame of the stock Roots main menu (evidence: measured).
-const ROOTS_LABEL_CAP: f32 = 0.0175;
 /// Cap height over font size of the sprite faces. Arranged.
 const CAP_PER_EM: f32 = 0.7;
 
-/// Whether the front page is laid out on the Roots picture: the picture carries the title and
-/// the panel, so no title or divider is drawn and the buttons sit in the panel. Interim: decided
-/// by the content profile and the stock look, not read from the picture. Grade: arranged.
-pub(super) fn on_picture(ctx: &Ctx) -> bool {
+/// Where a Fleet Operations game's main form puts its button column and version line over the
+/// main picture, as fractions of the picture. The form is the hook's own (code, not data); the
+/// picture and the button art come from the mount, the mod first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MainForm {
+    /// Column left edge and button width, fractions of the picture width.
+    x: f32,
+    w: f32,
+    /// Button height, fraction of the picture height.
+    h: f32,
+    /// Button tops in the form's order: Single Player, Instant Action, Multiplayer, Map Editor,
+    /// Options, Credits, Exit. Fractions of the picture height.
+    tops: [f32; 7],
+    /// Label cap height, fraction of the picture height.
+    cap: f32,
+    /// Vertical centre of the version line, fraction of the picture height. The line is centred
+    /// on the picture's middle, as the form centres it on its width.
+    version_y: f32,
+    /// The pill art the form gives its buttons.
+    art: ShellButton,
+}
+
+/// Roots' main form: 1200x900, the wide pill. Read from the hook's form (static) and measured
+/// from a frame of the stock Roots main menu (evidence: measured).
+const ROOTS_FORM: MainForm = MainForm {
+    x: 0.401,
+    w: 0.201,
+    h: 0.032,
+    tops: [0.3875, 0.4341, 0.4807, 0.5273, 0.5739, 0.6205, 0.6671],
+    cap: 0.0175,
+    version_y: 0.731,
+    art: ShellButton::Main,
+};
+
+/// Fleet Operations 3.x and 4.0 share one main form: 800x600, the small pill, its column centred
+/// on the picture. Read from the hook's form and FormCreate (static); not checked on a frame.
+const FLEET_OPS_FORM: MainForm = MainForm {
+    x: 324.0 / 800.0,
+    w: 152.0 / 800.0,
+    h: 22.0 / 600.0,
+    tops: [232.0 / 600.0, 263.0 / 600.0, 296.0 / 600.0, 328.0 / 600.0, 360.0 / 600.0, 392.0 / 600.0, 424.0 / 600.0],
+    // The label takes the share of the button height it takes on Roots' frame. Arranged.
+    cap: 22.0 / 600.0 * (0.0175 / 0.032),
+    // The version label's top plus half its line. Read from the hook's form (static).
+    version_y: 479.5 / 600.0,
+    art: ShellButton::MainNarrow,
+};
+
+/// The main form of the mounted Fleet Operations game, by the game whose hook draws the menu:
+/// Roots for the Roots profile, the 3.x/4.0 form for the other two. `None` outside a stock Fleet
+/// Operations look, where STA64's own column and title stand.
+pub(super) fn main_form(ctx: &Ctx) -> Option<MainForm> {
+    if !ctx.fleet_ops() {
+        return None;
+    }
+    Some(if ctx.data.content.profile() == sta_content::Profile::Fo4 { ROOTS_FORM } else { FLEET_OPS_FORM })
+}
+
+/// Whether the Single Player screen is laid out on Roots' own campaign picture, which only Roots
+/// ships. Grade: arranged.
+pub(super) fn on_roots_picture(ctx: &Ctx) -> bool {
     ctx.stock_look() && ctx.data.content.profile() == sta_content::Profile::Fo4
 }
 
@@ -305,7 +353,7 @@ fn spawn_a1_picture(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     // STA64 Skirmish / Instant Action entry in the open top-centre space.
     let instant_r = a1_rect(pic, 240.0, 8.0, 160.0, 20.0);
     let size = (instant_r.height() * 0.72).clamp(11.0, 18.0);
-    button(p, size, Slot::MainInstantAction, instant_r, label(ctx, cap(ctx, "instant_action", "Instant action")), Some(Act::Goto(Screen::Setup)), false);
+    button(p, size, Slot::MainInstantAction, instant_r, label(ctx, cap(ctx, "instant_action", "Instant action")), Some(Act::Goto(Screen::Setup)), false, ShellButton::Main);
 }
 
 fn a2_rect(pic: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
@@ -396,7 +444,8 @@ pub(super) fn picture_rect(b: Vec2) -> Rect {
     Rect::new(left * b.x, top * b.y, (left + width) * b.x, (top + height) * b.y)
 }
 
-/// The picture's panel inside the box `b`, px.
+/// The Roots picture's drawn panel inside the box `b`, px: the tests' reference for the column.
+#[cfg(test)]
 fn picture_panel(b: Vec2) -> Rect {
     let pic = picture_rect(b);
     let [x, y, w, h] = ROOTS_PICTURE_PANEL;
@@ -404,21 +453,17 @@ fn picture_panel(b: Vec2) -> Rect {
     Rect::from_corners(min, min + Vec2::new(w, h) * pic.size())
 }
 
-/// `rows` button rectangles of the Roots look inside the picture `pic`: fixed first top and pitch.
-fn panel_rows(pic: Rect, rows: usize) -> Vec<Rect> {
-    let [x0, x1] = ROOTS_BUTTON_X;
-    let [first, height, pitch] = ROOTS_BUTTON_Y;
-    (0..rows).map(|i| {
-        let top = pic.min.y + (first + pitch * i as f32) * pic.height();
-        Rect::new(
-            pic.min.x + x0 * pic.width(), top,
-            pic.min.x + x1 * pic.width(), top + height * pic.height(),
-        )
-    }).collect()
+/// The form's seven button rectangles inside the picture `pic`, in the form's order.
+fn form_rows(form: &MainForm, pic: Rect) -> [Rect; 7] {
+    form.tops.map(|top| {
+        let min = pic.min + Vec2::new(form.x, top) * pic.size();
+        Rect::from_corners(min, min + Vec2::new(form.w, form.h) * pic.size())
+    })
 }
 
-/// The Roots picture lists Map Editor (fifth in the stock order) before Options (fourth).
-fn roots_order<T>(rows: &mut [T]) {
+/// Every Fleet Operations main form lists Map Editor (fifth in the stock order) before Options
+/// (fourth). Read from the hook's form (static).
+fn form_order<T>(rows: &mut [T]) {
     rows.swap(3, 4);
 }
 
@@ -433,12 +478,13 @@ fn version<'a>(ctx: &'a Ctx<'_>) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
-fn button(p: &mut Box_<'_>, size: f32, slot: Slot, r: Rect, text: String, act: Option<Act>, scalable: bool) {
+#[allow(clippy::too_many_arguments)]
+fn button(p: &mut Box_<'_>, size: f32, slot: Slot, r: Rect, text: String, act: Option<Act>, scalable: bool, art: ShellButton) {
     let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
     let ink = if act.is_some() { WHITE } else { DIM };
     let mut entity = p.spawn((
         Placed(slot), MainMenuButton, UiButton, state, BackgroundColor(BUTTON_BACK),
-        ShellButton::Main,
+        art,
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(r.min.x),
@@ -474,27 +520,29 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
         return;
     }
     let scale = b.y / 1080.0;
-    let picture = on_picture(ctx);
-    if !picture {
-        let name = title(ctx);
-        at(
-            p,
-            Slot::MainTitle,
-            b,
-            (
-                ScalableText,
-                sprite_text_styled(
-                    name.to_owned(), title_size(name, scale), GOLD,
-                    SpriteTextStyle::role(FontRole::VeryLarge).wrapped(region(Slot::MainTitle).px(b).width()),
-                ),
-            ),
-        );
-        let r = region(Slot::MainDivider).px(b);
-        at(p, Slot::MainDivider, b, (Node { width: Val::Px(r.width()), height: Val::Px(r.height()), ..default() }, BackgroundColor(GOLD)));
+    let form = main_form(ctx);
+    // No original draws a title over its main picture: on a Fleet Operations form the title is
+    // STA64's stand-in for a mount without one, hidden while the picture is drawn.
+    let name = title(ctx);
+    let title_node = (
+        ScalableText,
+        sprite_text_styled(
+            name.to_owned(), title_size(name, scale), GOLD,
+            SpriteTextStyle::role(FontRole::VeryLarge).wrapped(region(Slot::MainTitle).px(b).width()),
+        ),
+    );
+    let r = region(Slot::MainDivider).px(b);
+    let divider = (Node { width: Val::Px(r.width()), height: Val::Px(r.height()), ..default() }, BackgroundColor(GOLD));
+    if form.is_some() {
+        at(p, Slot::MainTitle, b, (title_node, ShellFallbackFrame));
+        at(p, Slot::MainDivider, b, (divider, ShellFallbackFrame));
+    } else {
+        at(p, Slot::MainTitle, b, title_node);
+        at(p, Slot::MainDivider, b, divider);
     }
 
     // Stock profiles have no Mod manager here; it sits under Options.
-    let map_editor = if picture { "Map Editor" } else { "Map editor" };
+    let map_editor = if form.is_some() { "Map Editor" } else { "Map editor" };
     let mut rows = vec![
         (Slot::MainSinglePlayer, label(ctx, cap(ctx, "single_player", "Single player")), Some(Act::Goto(Screen::SinglePlayer))),
         (Slot::MainInstantAction, label(ctx, cap(ctx, "instant_action", "Instant action")), Some(Act::Goto(Screen::Setup))),
@@ -504,30 +552,31 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
         (Slot::MainCredits, label(ctx, cap(ctx, "credits", "Credits")), None),
         (Slot::MainExit, label(ctx, crate::ui::i18n::tr("Exit")), Some(Act::Exit)),
     ];
-    if picture {
-        roots_order(&mut rows);
-    }
-    if !ctx.stock_look() {
-        rows.push((Slot::MainMods, label(ctx, cap(ctx, "mod_manager", "Mod manager")), Some(Act::PickMod)));
-    }
     let pic = picture_rect(b);
-    let stacked = panel_rows(pic, rows.len());
-    let size = if picture { ROOTS_LABEL_CAP * pic.height() / CAP_PER_EM } else { 26.0 * scale };
-    for (i, (slot, text, act)) in rows.into_iter().enumerate() {
-        let r = if picture { stacked[i] } else { region(slot).px(b) };
-        button(p, size, slot, r, text, act, ctx.theme.scalable_text);
+    let Some(form) = form else {
+        if !ctx.stock_look() {
+            rows.push((Slot::MainMods, label(ctx, cap(ctx, "mod_manager", "Mod manager")), Some(Act::PickMod)));
+        }
+        for (slot, text, act) in rows {
+            button(p, 26.0 * scale, slot, region(slot).px(b), text, act, ctx.theme.scalable_text, ShellButton::Main);
+        }
+        return;
+    };
+    form_order(&mut rows);
+    let size = form.cap * pic.height() / CAP_PER_EM;
+    for ((slot, text, act), r) in rows.into_iter().zip(form_rows(&form, pic)) {
+        button(p, size, slot, r, text, act, ctx.theme.scalable_text, form.art);
     }
 
-    if picture && let Some(version) = version(ctx) {
+    if let Some(version) = version(ctx) {
         let size = 18.0 * scale;
-        let panel = picture_panel(b);
-        let centre = pic.min.y + ROOTS_VERSION_CENTRE_Y * pic.height();
+        let centre = pic.min.y + form.version_y * pic.height();
         p.spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(panel.min.x),
+                left: Val::Px(pic.min.x + 0.25 * pic.width()),
                 top: Val::Px(centre - size * 0.75),
-                width: Val::Px(panel.width()),
+                width: Val::Px(0.5 * pic.width()),
                 height: Val::Px(size * 1.5),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
@@ -602,25 +651,32 @@ mod tests {
             let pic = picture_rect(b);
             let panel = picture_panel(b);
             assert!(panel.min.x >= pic.min.x && panel.max.x <= pic.max.x && panel.min.y >= pic.min.y && panel.max.y <= pic.max.y, "{window:?}");
-            for n in [6, 7] {
-                let rows = panel_rows(pic, n);
-                assert_eq!(rows.len(), n);
+            for form in [ROOTS_FORM, FLEET_OPS_FORM] {
+                let rows = form_rows(&form, pic);
                 for r in &rows {
-                    assert!(r.min.x >= panel.min.x && r.max.x <= panel.max.x && r.min.y >= panel.min.y && r.max.y <= panel.max.y, "{window:?} {n} {r:?}");
+                    assert!(r.min.x >= pic.min.x && r.max.x <= pic.max.x && r.min.y >= pic.min.y && r.max.y <= pic.max.y, "{window:?} {r:?}");
                 }
-                assert!(rows.windows(2).all(|w| w[0].max.y <= w[1].min.y), "{window:?}");
-                // Fewer buttons keep the same first top and pitch.
-                assert!((rows[0].min.y - panel_rows(pic, 7)[0].min.y).abs() < 1e-3);
-                assert!(((rows[1].min.y - rows[0].min.y) / pic.height() - ROOTS_BUTTON_Y[2]).abs() < 1e-4);
+                assert!(rows.windows(2).all(|w| w[0].max.y <= w[1].min.y), "{window:?}: rows do not overlap");
+                // Each form centres its column on the picture's middle.
+                assert!((rows[0].center().x - pic.center().x).abs() < 0.01 * pic.width(), "{window:?} {form:?}");
+            }
+            for r in form_rows(&ROOTS_FORM, pic) {
+                assert!(r.min.x >= panel.min.x && r.max.x <= panel.max.x && r.min.y >= panel.min.y && r.max.y <= panel.max.y, "{window:?} {r:?}");
             }
         }
     }
 
     #[test]
-    fn roots_lists_map_editor_before_options() {
+    fn every_fleet_ops_form_lists_map_editor_before_options() {
         let mut order = ["single", "instant", "multi", "options", "editor", "credits", "exit"];
-        roots_order(&mut order);
+        form_order(&mut order);
         assert_eq!(order, ["single", "instant", "multi", "editor", "options", "credits", "exit"]);
+    }
+
+    #[test]
+    fn the_3x_and_4_0_form_uses_the_small_pill_and_roots_the_wide_one() {
+        assert_eq!(FLEET_OPS_FORM.art, ShellButton::MainNarrow);
+        assert_eq!(ROOTS_FORM.art, ShellButton::Main);
     }
 
     #[test]

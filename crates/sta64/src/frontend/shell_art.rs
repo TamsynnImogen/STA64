@@ -105,6 +105,9 @@ const EXTENSIONS: [&str; 3] = ["png", "bmp", "tga"];
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ShellButton {
     Main,
+    /// The main-menu column of Fleet Operations 3.x and 4.0: the small `Button1` pill, which their
+    /// main form gives its buttons where Roots' gives the wide one (read from the hook, static).
+    MainNarrow,
     Left,
     Center,
     Right,
@@ -135,7 +138,7 @@ impl ShellButton {
     /// Button state stems (normal, hover, down, disabled) in the mounted art.
     fn stems(self) -> [&'static str; 4] {
         match self {
-            Self::Main => ["button1", "button1_hoover", "button1_down", "button1_disabled"],
+            Self::Main | Self::MainNarrow => ["button1", "button1_hoover", "button1_down", "button1_disabled"],
             Self::Left => ["largeleft", "largeleft_high", "largelefth", ""],
             Self::Center => ["largecenter", "largecenter_high", "largecenterh", ""],
             Self::Right => ["largeright", "largeright_high", "largerighth", ""],
@@ -158,7 +161,7 @@ impl ShellButton {
             // Fleet Operations' main and options columns use the wider 241x30 pill art.
             Self::Main => Some(("bitmaps/sharedbuttons", ["middlemediumbut", "middlemediumbut_high", "middlemediumbuth", "middlemediumbut_dis"])),
             // Fleet Operations' footer/back, setup back, and map-select action buttons use the 152x22 pill art.
-            Self::OptionsBack | Self::SetupBack | Self::SmallLeft | Self::SmallRight => {
+            Self::MainNarrow | Self::OptionsBack | Self::SetupBack | Self::SmallLeft | Self::SmallRight => {
                 Some(("bitmaps/sharedbuttons", ["button1", "button1_hoover", "button1_down", "button1_disabled"]))
             }
             // Fleet Operations' setup advanced toggle uses optbuttnorm (read from data).
@@ -170,7 +173,7 @@ impl ShellButton {
     /// Stock Armada I directory + stems (executable, static).
     fn a1_stems(self) -> Option<(&'static str, [&'static str; 4])> {
         match self {
-            Self::Main | Self::Wide | Self::Center => {
+            Self::Main | Self::MainNarrow | Self::Wide | Self::Center => {
                 Some(("bitmaps/multiset", ["nav2but1", "nav2but2", "nav2but3", "nav2but0"]))
             }
             Self::Left | Self::OptionsBack | Self::SetupBack | Self::SmallLeft => {
@@ -756,7 +759,7 @@ pub(crate) fn load_art(
         // STANDARD_SLIDER's track and the installed horizontal tab artwork.
         art.slider = Some(["slider", "slidetab"].map(|stem| load_button(&mounted.0, SLIDER_DIRECTORY, stem, &mut images)));
     }
-    let buttons: &[ShellButton] = if screen == Screen::Main { &[ShellButton::Main] } else { &ShellButton::SUBMENU };
+    let buttons: &[ShellButton] = if screen == Screen::Main { &[ShellButton::Main, ShellButton::MainNarrow] } else { &ShellButton::SUBMENU };
     let extra: &[ShellButton] = match screen {
         Screen::Setup => &ShellButton::SETUP,
         Screen::SettingsPage(OptionsPage::Graphics) => &[ShellButton::OptionsBack, ShellButton::OptionsToggle],

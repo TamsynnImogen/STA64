@@ -1262,6 +1262,65 @@ fn card_nodes(app: &mut App) -> Vec<(Slot, Rect, String, bool, Color, bool)> {
         .collect()
 }
 
+/// A Fleet Operations mount, with or without its own main-menu picture.
+fn main_picture_mount(tag: &str, picture: bool) -> PathBuf {
+    let dir = authored_mount_for(tag, false, "fleetops");
+    if picture {
+        // The path is the code's own constant, so the test cannot drift from it.
+        let main = dir.join(format!("{}.png", crate::frontend::shell_art::MAIN_PICTURE));
+        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+        image::RgbaImage::from_pixel(8, 6, image::Rgba([SINGLE_RGB[0], SINGLE_RGB[1], SINGLE_RGB[2], 255])).save(main).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn every_fleet_ops_main_menu_lays_its_buttons_on_its_games_form_and_draws_no_title_over_the_picture() {
+    use crate::frontend::screens::stock::Placed;
+    use crate::frontend::screens::stock::layout::contain_fit;
+    use crate::frontend::shell_art::{ShellButton, ShellFallbackFrame};
+
+    for picture in [true, false] {
+        let dir = main_picture_mount(if picture { "fo-main-picture" } else { "fo-main-bare" }, picture);
+        for (profile, art) in [
+            (sta_content::Profile::Fo3, ShellButton::MainNarrow),
+            (sta_content::Profile::FleetOps4, ShellButton::MainNarrow),
+            (sta_content::Profile::Fo4, ShellButton::Main),
+        ] {
+            let ctx = format!("{profile:?}, picture {picture}");
+            let mut app = art_app(&dir, false, fixture(false, None), (1920, 1080));
+            app.world_mut().resource_mut::<ScreenData>().content = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+            go(&mut app, Screen::Settings);
+            go(&mut app, Screen::Main);
+            // The title is STA64's stand-in for a missing picture: drawn without one, hidden over one.
+            let fallback: Vec<Visibility> = app.world_mut().query_filtered::<&Visibility, With<ShellFallbackFrame>>().iter(app.world()).copied().collect();
+            assert_eq!(fallback.len(), 2, "{ctx}: the title and its divider stand by");
+            let want = if picture { Visibility::Hidden } else { Visibility::Inherited };
+            assert!(fallback.iter().all(|v| *v == want), "{ctx}: {fallback:?}");
+            // The buttons sit on the game's form: one column centred on the 4:3 picture, Map Editor
+            // above Options, in the pill art that game's form uses.
+            let b = fit_box(Vec2::new(1920.0, 1080.0));
+            let [l, t, pw, ph] = contain_fit(b, 4.0 / 3.0);
+            let pic = Rect::new(l * b.x, t * b.y, (l + pw) * b.x, (t + ph) * b.y);
+            let buttons: Vec<(Slot, Rect, Option<ShellButton>)> = {
+                let mut q = app.world_mut().query::<(Entity, &Placed, Option<&ShellButton>)>();
+                let found: Vec<(Entity, Slot, Option<ShellButton>)> = q.iter(app.world()).map(|(e, p, k)| (e, p.0, k.copied())).collect();
+                found.into_iter().filter(|(_, slot, _)| !matches!(slot, Slot::MainTitle | Slot::MainDivider)).map(|(e, slot, k)| (slot, node_rect(&app, e), k)).collect()
+            };
+            assert_eq!(buttons.len(), 7, "{ctx}: {buttons:?}");
+            for (slot, r, kind) in &buttons {
+                assert_eq!(*kind, Some(art), "{ctx}: {slot:?}");
+                assert!((r.center().x - pic.center().x).abs() < 0.01 * pic.width(), "{ctx}: {slot:?} {r:?} off the picture's column");
+                assert!(r.min.y >= pic.min.y && r.max.y <= pic.max.y, "{ctx}: {slot:?}");
+            }
+            let top = |want: Slot| buttons.iter().find(|(s, ..)| *s == want).unwrap().1.min.y;
+            assert!(top(Slot::MainMapEditor) < top(Slot::MainOptions), "{ctx}: Map Editor above Options");
+            assert!(top(Slot::MainSinglePlayer) < top(Slot::MainInstantAction) && top(Slot::MainCredits) < top(Slot::MainExit), "{ctx}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 #[test]
 fn roots_campaign_cards_are_clear_whole_picture_click_areas_with_the_name_centred_and_locked_ones_stay_off() {
     use crate::frontend::screens::stock::{PictureCard, PictureCardHoverLabel, Placed, layout::contain_fit};

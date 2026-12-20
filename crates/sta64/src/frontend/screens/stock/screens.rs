@@ -231,7 +231,7 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     let n = ctx.campaigns.map_or(cards.len(), |c| c.book.campaigns.len().max(1));
     // Roots, stock Armada II, and stock Armada I: the picture's 4:3 tiles are the buttons;
     // nothing is drawn on the artwork itself, and hovering a tile shows its campaign name.
-    let roots_picture = super::main_menu::on_picture(ctx);
+    let roots_picture = super::main_menu::on_roots_picture(ctx);
     let a2_picture = super::main_menu::on_a2_picture(ctx);
     let a1_picture = super::main_menu::on_a1_picture(ctx);
     let picture = roots_picture || a2_picture || a1_picture;
