@@ -579,3 +579,57 @@ fn a_held_back_win_ends_the_mission_as_won_at_its_time_and_stays_told_apart() {
     assert_eq!(o.tick, 61);
     assert!(matches!(&state, MissionEndState::HeldWin(why) if why.contains("CountUnits")), "{state:?}");
 }
+
+#[test]
+fn selector_changes_the_actual_map_and_briefing_without_unlocking_native_missions() {
+    let original = CampaignBook::load(&source(), ShellLayout::Armada2);
+    let src = source().with("mission_selector.ini", r#"
+[campaign1]
+title = Patrols
+overview = Guard the station
+[ campaign1.mission1]
+file = alternate.bzn
+unlocked = 1
+description = New orders
+objectives = Hold\nReturn
+"#).with("misc/mission_selector.ini", "[campaign1.mission1]\ntitle = Watch\n")
+        .with("bzn/alternate.bzn", "synthetic").with("missions/alternate.lua", WIN_SOON);
+    let book = CampaignBook::load(&src, ShellLayout::Armada2);
+    let c = &book.campaigns[1];
+    assert_eq!(c.name.as_deref(), Some("Patrols"));
+    assert_eq!(c.overview.as_deref(), Some("Guard the station"));
+    let m = &c.missions[1];
+    assert_eq!(m.bzn, "alternate.bzn");
+    assert!(m.map_present && matches!(m.script, MissionScript::Lua { .. }));
+    assert_eq!(m.title.as_deref(), Some("Watch"));
+    assert_eq!(m.briefing.as_ref().unwrap().goals, ["Hold", "Return"]);
+    assert!(!CampaignProgress::new(&book).may_start(&book, &c.id, 1));
+    assert_ne!(book.digest(), original.digest());
+    assert_eq!(CampaignBook::load(&src, ShellLayout::Armada1), CampaignBook::load(&source(), ShellLayout::Armada1));
+}
+
+#[test]
+fn replacement_catalogue_orders_sparse_rows_and_keeps_custom_locks() {
+    let src = source().with("mission_selector.ini", r#"
+[selector]
+catalogMode=ini
+[campaign9.mission511]
+file=late.bzn
+[campaign9.mission2]
+file=early.bzn
+unlocked=0
+[campaign9.mission3]
+file=../escape.bzn
+[campaign9.mission512]
+file=extra.bzn
+"#);
+    let book = CampaignBook::load(&src, ShellLayout::Armada2);
+    assert_eq!(book.campaigns.len(), 1);
+    let c = &book.campaigns[0];
+    assert_eq!(c.missions.iter().map(|m| m.bzn.as_str()).collect::<Vec<_>>(), ["early.bzn", "late.bzn"]);
+    let p = CampaignProgress::new(&book);
+    assert!(!p.may_start(&book, &c.id, 0));
+    assert!(p.may_start(&book, &c.id, 1));
+    assert_eq!(book.blocked().len(), 2);
+    assert_eq!(CampaignProgress::restore_for(&book, &p.save()).unwrap(), p);
+}

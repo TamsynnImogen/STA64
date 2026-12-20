@@ -172,3 +172,29 @@ layer down, and then change only what differs. This works for ODFs, and by D11
 for `.h` configuration files and `.tt` tech trees, with provenance in the
 [coverage report](../checking-your-mod/). See [ODF files](../../rules/odf/) for
 the syntax. There is no separate patch format.
+
+## Campaign selector
+
+On Armada II family installations, put `mission_selector.ini` at the mod
+root or under `misc`. Child values override individual parent fields.
+Campaign and mission numbers start at zero. An existing mission keeps its
+progression rules when you replace its map. Custom slots start unlocked
+unless their author sets `unlocked = 0`. A missing map or unavailable
+script still prevents launch.
+
+```ini title="mission_selector.ini"
+[campaign1]
+title = Border watch
+overview = Patrol the outer colonies.
+
+[campaign1.mission0]
+file = patrol.bzn
+title = First watch
+description = Escort the convoy.
+objectives = Meet the convoy.\nReach the colony.
+```
+
+For a replacement list, set `catalogMode = ini` in `[selector]`. Empty
+configuration falls back to the ordinary campaigns. Use campaign numbers
+0–127 and mission numbers 0–511. The existing shell limits the number of
+cards it can show. Selector-specific images and Refit scenes are pending.
