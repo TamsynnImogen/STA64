@@ -3,6 +3,7 @@
 ## Needs your check
 
 - [?] Model beams (#1772): in stock Armada II and Roots, fire a tractor beam, a holding beam and a hologram generator at a ship and compare with STA64's Stock look: the model's length and width, that it shows at full length at once, and the hologram generator's beam ending after its ordnance's `lifeSpan`.
+- [?] Model beam life (#1772): a tractor or holding beam is drawn for the weapon's `duration` or until its toggle ends (a model beam ends at once when its target is gone); in stock Armada II and Roots, keep one on for longer than its ordnance's `lifeSpan` and toggle it off, and check the drawn beam lasts exactly as long as the original's.
 - [?] Repulsion field shot (#1772): in stock Armada II with the highest graphics detail, the shot flies as a streak of its sprite and lights hulls near its head; compare length and width with STA64.
 
 ## Follow-ups

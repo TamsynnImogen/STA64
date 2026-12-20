@@ -10,8 +10,9 @@
 //! blend are its own). The shape is the model's own, so a beam is a cone where the model is one (grades: the keys and
 //! the model reference read from data; the scale rule, the defaults and the classes read from the executable, static;
 //! the cone look stated by a player). The tractor beam ends on the target hardpoint its weapon picked in the original;
-//! STA64 ends every model beam at the target's centre (INTERIM). The tractor and holding beams show at full length for
-//! as long as they are on, the hologram generator's for its ordnance's `lifeSpan`.
+//! STA64 ends every model beam at the target's centre (INTERIM). A model beam ends at once when its target is gone.
+//! The tractor and holding beams show at full length for as long as they are on, the hologram generator's for its
+//! ordnance's `lifeSpan`.
 //!
 //! The beam's colour: a group's lighting-material `diffuse` multiplies its texture (`SpawnCtx::diffuse_tint`),
 //! as the unlit additive path otherwise drops it. The numbers are gamma-space values, as on the lit hull path,
@@ -60,10 +61,13 @@ pub fn beam_transform(from: Vec3, to: Vec3, radius: f32, length: f32) -> Transfo
 
 /// Whether `def`'s beam is drawn as its ordnance's model under `look`: a model beam class of the content's profile
 /// (`sta_content::weapon::MODEL_BEAM_CLASSES`, which [`sta_content::WeaponDef::shot_scale`] marks) whose ordnance names a
-/// model. The mining beam is drawn so under every look; the tractor, holding and hologram generator beams under the
-/// Stock look only (the Remaster look keeps its own cone and beam recipes for them).
+/// model (`shotGeometry`; a `Sprite` alone does not make one). The mining beam is drawn so under every look; the
+/// tractor, holding and hologram generator beams under the Stock look only (the Remaster look keeps its own cone and
+/// beam recipes for them).
 pub fn draws_model(look: RenderProfile, def: &sta_content::WeaponDef) -> bool {
-    def.shot_scale.is_some() && def.fx.is_some() && (def.class.0 == MINING_BEAM_CLASS || look == RenderProfile::Stock)
+    def.shot_scale.is_some()
+        && def.look.geometry.as_deref().is_some_and(|g| !g.trim().is_empty())
+        && (def.class.0 == MINING_BEAM_CLASS || look == RenderProfile::Stock)
 }
 
 /// INTERIM (not established): a model that names no blend mode (the loader gives it `opaque`) is drawn
@@ -149,7 +153,7 @@ pub(super) fn attach_models(
         if !draws_model(look, def) {
             continue;
         }
-        let (Some(scale), Some(name)) = (def.shot_scale, def.fx.as_deref()) else { continue };
+        let (Some(scale), Some(name)) = (def.shot_scale, def.look.geometry.as_deref()) else { continue };
         let key = name.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
         let found = models
             .0
@@ -322,6 +326,7 @@ mod tests {
         let def = |class: &str, scaled: bool| {
             let mut d = sta_content::WeaponDef::new("w", class, sta_content::WeaponKind::Beam);
             d.fx = Some("beam.sod".into());
+            d.look.geometry = Some("beam.sod".into());
             d.shot_scale = scaled.then_some(sta_content::def::ShotScale { radius: sta_sim::Fixed::ONE, length: sta_sim::Fixed::ONE });
             d
         };
@@ -331,8 +336,8 @@ mod tests {
             assert!(!draws_model(RenderProfile::Stock, &def(class, false)), "{class}");
         }
         let mut bare = def("tractor_bm", true);
-        bare.fx = None;
-        assert!(!draws_model(RenderProfile::Stock, &bare), "no model named");
+        bare.look.geometry = None;
+        assert!(!draws_model(RenderProfile::Stock, &bare), "no model named, whatever its sprite");
     }
 
     #[test]

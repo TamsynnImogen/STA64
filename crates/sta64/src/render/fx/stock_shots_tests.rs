@@ -60,6 +60,7 @@ fn tractor() -> WeaponDef {
 fn hologen() -> WeaponDef {
     let mut w = weapon("w_holo", "hologenerator", WeaponKind::Projectile, ShotLook { life_span: Some(2.0), ..look("torpspr") });
     w.fx = Some("holobeam.sod".into());
+    w.look.geometry = Some("holobeam.sod".into());
     w.shot_scale = Some(sta_content::def::ShotScale { radius: Fixed::from_int(2), length: Fixed::from_int(7) });
     w
 }

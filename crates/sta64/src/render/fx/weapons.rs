@@ -480,6 +480,12 @@ pub(super) fn update_fx(
             && !fx.target_lost
             && matches!(fx.target, Target::Entity(id) if point(&link, id, alpha).is_none())
         {
+            // A model beam (`mining_beam`) has no fade of its own: it ends the moment its target is gone (read from the
+            // executable, static).
+            if model_beam.is_some() {
+                cmds.entity(e).try_despawn();
+                continue;
+            }
             fx.target_lost = true;
             fx.life = fx.life.min(age + BEAM_FALL * TICK_HZ as f32);
         }
@@ -721,6 +727,11 @@ mod tests {
     /// `fog`: a fog grid exists (the client then draws only what has an entity: here nothing, so the shooter is
     /// one the client does not draw).
     fn beam_run_with(shooter_until: Option<u64>, target_until: Option<u64>, frames: usize, fog: Option<crate::render::fog::FogGrid>) -> Vec<(usize, f32, f32)> {
+        beam_run_inner(shooter_until, target_until, frames, fog, false)
+    }
+
+    /// `model`: every beam is drawn as a model beam (`mining_beam::ModelBeam` added as soon as it exists).
+    fn beam_run_inner(shooter_until: Option<u64>, target_until: Option<u64>, frames: usize, fog: Option<crate::render::fog::FogGrid>, model: bool) -> Vec<(usize, f32, f32)> {
         let db = sta_content::fake::db();
         let beam = db.key("fx_beam").unwrap().0;
         let until = |u: Option<u64>| u.map_or(String::new(), |t| format!(", until: {t}"));
@@ -747,6 +758,13 @@ mod tests {
         let mut out = Vec::new();
         for _ in 0..frames {
             app.update();
+            if model {
+                let mut beams = app.world_mut().query_filtered::<(Entity, &WeaponFx), Without<super::super::mining_beam::ModelBeam>>();
+                let new: Vec<Entity> = beams.iter(app.world()).filter(|(_, f)| f.kind == FxKind::Beam).map(|(e, _)| e).collect();
+                for e in new {
+                    app.world_mut().entity_mut(e).insert(super::super::mining_beam::ModelBeam { radius: 1.0, length: 1.0 });
+                }
+            }
             let mut q = app.world_mut().query::<&WeaponFx>();
             let live: Vec<&WeaponFx> = q.iter(app.world()).filter(|f| matches!(f.kind, FxKind::Beam | FxKind::Impact)).collect();
             let reach = live.iter().filter(|f| f.kind == FxKind::Beam).map(|f| f.to.distance(f.from)).fold(0.0, f32::max);
@@ -892,6 +910,17 @@ mod tests {
         let last = cut.iter().rposition(|r| r.0 == 2).unwrap();
         let alone_last = beam_run(None, None, 70).iter().rposition(|r| r.0 == 2).unwrap();
         assert!(last + 2 <= alone_last, "still drawn at frame {last}, a lone beam at {alone_last}");
+    }
+
+    /// A model beam has no fade: the frame its target is gone it ends, where a recipe beam falls off.
+    #[test]
+    fn a_model_beam_ends_at_once_when_its_target_is_gone() {
+        // Per frame: whether a beam (not its flare) is alive, by its drawn reach.
+        let beams = |model: bool| beam_run_inner(None, Some(50), 70, None, model).iter().map(|r| r.2 > 0.0).collect::<Vec<_>>();
+        let (faded, model) = (beams(false), beams(true));
+        let last = |v: &[bool]| v.iter().rposition(|b| *b).unwrap();
+        assert!(model.iter().any(|b| *b), "the model beam was drawn");
+        assert!(last(&model) < last(&faded), "the model beam ended at frame {}, the faded one at {}", last(&model), last(&faded));
     }
 
     #[test]

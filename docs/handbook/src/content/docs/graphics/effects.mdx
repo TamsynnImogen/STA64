@@ -24,6 +24,7 @@ sources:
   - crates/sta64/src/clock.rs
   - crates/sta64/src/render/fx/stock_shots.rs
   - crates/sta64/src/render/fx/mining_beam.rs
+  - crates/sta_content/src/weapon.rs
   - crates/sta64/src/render/planet.rs
   - crates/sta64/src/render/planet_rules.rs
   - crates/sta64/src/render/profile.rs
@@ -375,7 +376,8 @@ animation; a tractor or holding beam for as long as it is on, a hologram
 generator's for its ordnance's `lifeSpan`. The mining beam is drawn so in every
 look, the other three in the Stock look (the Remaster look keeps its cone). The
 tractor beam ends at the target's centre (the original ends it on the hardpoint
-its weapon picked).
+its weapon picked). A model beam ends at once when its target is gone, with no
+fade.
 
 ```ini title="mymod_tractor_o.odf"
 classLabel = "tractor_bm"

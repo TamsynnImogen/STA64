@@ -746,6 +746,24 @@ mod tests {
         }
     }
 
+    /// A rumble explosion's `explSound` is the death sound of the unit that names it, like a fireball's, under the
+    /// Fleet Operations hooks (their rumble class is built on the fireball class; read from the hooks, static).
+    #[test]
+    fn a_rumble_fireball_gives_its_unit_its_death_sound_under_the_hooks() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let files = [
+                ("ship", "classLabel = \"wingman\"\nunitName = \"Ship\"\nfireball = \"quake\"\n"),
+                ("quake", "classLabel = \"rumbleexplode\"\nexplSound = \"quake.wav\"\nrumbleStrength = 3\n"),
+            ];
+            let (db, _) = crate::odf::load_with(profile, &crate::Overrides::default(), &["ship".into()], &mut |file, version| {
+                (version == 0).then(|| files.iter().find(|(key, _)| *key == file.trim_end_matches(".odf")).map(|(_, body)| (*body).to_owned())).flatten()
+            }).unwrap();
+            let ship = db.unit(db.key("ship").unwrap()).unwrap();
+            assert_eq!(ship.sounds.explode.as_deref(), Some("quake.wav"), "{profile:?}");
+            assert!(db.explosion_of(ship).is_some_and(|x| x.rumble.is_some()), "{profile:?}: read as a rumble explosion");
+        }
+    }
+
     fn loaded(length: &str) -> crate::ContentDb {
         let files = [
             ("ship", "classLabel = \"wingman\"\nunitName = \"Ship\"\nfireball = \"boom\"\nselfDestruct = \"selfboom\"\n".to_owned()),
