@@ -1,4 +1,4 @@
-# PR #NN: ODF: construction rig and map-object defaults per game
+# PR #2241: ODF: construction rig and map-object defaults per game
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet Operations builds and
 Roots run the same routines unchanged).

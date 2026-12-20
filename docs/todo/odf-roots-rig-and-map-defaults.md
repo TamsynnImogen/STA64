@@ -1,4 +1,4 @@
-# Construction rig and map-object defaults per game (#NN)
+# Construction rig and map-object defaults per game (#2241)
 
 ## Follow-ups
 
