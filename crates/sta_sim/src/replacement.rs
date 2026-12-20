@@ -352,6 +352,45 @@ impl Sim {
         true
     }
 
+    /// Roots' production hold on a replacement weapon (read from the hook, static): when the
+    /// low byte of the weapon's `requiredCrew` is not zero and its owner has anything in its
+    /// build queue, the job in progress included, the weapon does nothing. An order to use it is
+    /// dropped, an instant replacement waits, and its shot timer and `replacementInstantCycle`
+    /// timer stand still; only the first `replacementInstantDelay` runs on. Other games never
+    /// hold. Limit: on an owner that is not a producer the hook reads an unrelated field of the
+    /// object in place of the queue; STA64 never holds such a weapon.
+    pub(crate) fn queue_holds_replacement(&self, db: &ContentDb, id: EntityId, hardpoint: usize) -> bool {
+        // The hook tests one byte of the integer it loads: a value of 256 holds nothing.
+        db.profile() == sta_content::Profile::Fo4
+            && self.production.has_queue(id)
+            && self.units.get(id).and_then(|unit| db.unit(unit.def))
+                .and_then(|def| db.weapon(def.hardpoints.get(hardpoint)?.weapon.key))
+                .and_then(|weapon| weapon.replace.as_ref())
+                .is_some_and(|rule| rule.options.required_crew as u8 != 0)
+    }
+
+    /// Each tick, before the replacement rows run: the timers Roots' production hold stops
+    /// ([`Sim::queue_holds_replacement`]) are put off by the tick, the weapon's shot timer and
+    /// its instant cycle alike.
+    pub(crate) fn step_replacement_holds(&mut self) {
+        let Some(db) = self.content.clone().filter(|db| db.profile() == sta_content::Profile::Fo4) else { return };
+        let held: Vec<(EntityId, usize)> = self.replacements.0.iter()
+            .flat_map(|(id, actor)| actor.mounts.iter().filter(|(_, mount)| mount.ready > self.clock).map(move |(index, _)| (id, *index)))
+            .filter(|&(id, index)| self.queue_holds_replacement(&db, id, index))
+            .collect();
+        for (id, index) in held {
+            if let Some(mut mount) = self.replacements.mount(id, index).cloned() {
+                mount.ready = mount.ready.saturating_add(1);
+                self.replacements.set_mount(id, index, mount);
+            }
+        }
+        if !self.start_effects.is_empty() {
+            let mut start_effects = std::mem::take(&mut self.start_effects);
+            start_effects.hold_cycles(|id, hardpoint| self.queue_holds_replacement(&db, id, usize::from(hardpoint)));
+            self.start_effects = start_effects;
+        }
+    }
+
     pub(crate) fn order_replacements(
         &mut self, db: &ContentDb, player: PlayerId, ids: &[EntityId], slot: u8, target: Target,
     ) -> bool {
@@ -472,8 +511,11 @@ impl Sim {
             }
         }
         // `requiredCrew`: the 3.x hook needs the team's crew pool to hold that many and spends
-        // none; the Evolution hook reads it and never uses it (read from the hooks, static). The
-        // Roots rule differs and is not implemented (interim).
+        // none; the Evolution hook reads it and never uses it (read from the hooks, static). Roots
+        // holds the weapon while its owner has something queued (`queue_holds_replacement`).
+        if self.queue_holds_replacement(db, id, index) {
+            return false;
+        }
         if db.profile() == sta_content::Profile::Fo3 && options.required_crew > 0
             && let Some(crew) = self.economy.crew_of(source.owner)
             && crew < Fixed::from_int(options.required_crew.min(i64::from(i32::MAX)) as i32)
@@ -594,6 +636,19 @@ impl Sim {
             }
             self.specials.set_energy(&self.units, db, id, energy);
         }
+        // `replacementEvent` (read from the hooks, static): the hooks say it with the speaker's
+        // captain voice on the newest vessel when the source goes (`replacementKeepOwner` 0), or
+        // on the source when it stays; when that object is not a vessel the other one speaks,
+        // and when neither is, nobody does. An absent or unknown event is silent.
+        if db.profile().has_fo_hook() && options.event.is_some()
+            && let Some(key) = def.hardpoints.get(index).map(|hp| hp.weapon.key)
+        {
+            let vessel = |id: EntityId| self.units.get(id).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station));
+            let (first, second) = if options.keep_owner { (id, last) } else { (last, id) };
+            if let Some(speaker) = [first, second].into_iter().find(|&who| vessel(who)) {
+                self.events.push(SimEvent::ReplacementSaid { speaker, weapon: key });
+            }
+        }
         if options.keep_owner {
             mount.ready = self.clock.saturating_add(weapon.refire);
             if options.concurrent_children > 0 {
@@ -656,13 +711,20 @@ mod tests {
     }
 
     fn fixture_in(profile: Option<sta_content::Profile>, odf: &str) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
-        let mut base = UnitDef::new("replace_base", "craft");
+        fixture_class(profile, "craft", odf)
+    }
+
+    /// [`fixture_in`] with the source of class `class` (a producer, for a build queue).
+    fn fixture_class(profile: Option<sta_content::Profile>, class: &str, odf: &str) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
+        let mut base = UnitDef::new("replace_base", class);
         base.hull = Fixed::from_int(100);
         base.special_energy_max = Fixed::from_int(100);
         base.hardpoints.push(Hardpoint { weapon: DefRef::new("replace_test"), node: "hp01".into(), arc: None });
         let mut result = UnitDef::new("replace_result", "craft");
         result.hull = Fixed::from_int(200);
         result.special_energy_max = Fixed::from_int(200);
+        // A producer source keeps a queued job long enough to watch.
+        result.build.ticks = 1_000;
         let mut weapon = WeaponDef::new("replace_test", "replaceweapon", WeaponKind::Beam);
         let raw = sta_odf::resolve("replace_test", &mut |_| Some(format!(
             "classLabel = replaceweapon\nreplacement0Class0 = replace_result\n{odf}"
@@ -1000,21 +1062,172 @@ mod tests {
         assert_eq!(Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap().digest(), sim.digest());
     }
 
-    /// `transferExtraWeapons` (default on) carries the extra-weapon effects to the new craft; 0 drops them.
+    /// `transferExtraWeapons` (default on) carries the extra-weapon effects to the new craft with the
+    /// time they have left; 0 drops them. Every Fleet Operations hook.
     #[test]
     fn extra_weapon_effects_follow_the_replacement_unless_transfer_is_off() {
-        for (odf, carried) in [("", true), ("transferExtraWeapons = 0\n", false)] {
-            let (mut sim, db, old, new) = fixture_in(Some(sta_content::Profile::Fo4), odf);
-            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
-            let extra = db.key("replace_test").unwrap();
-            let until = sim.clock + 300;
-            sim.specials.add_fleet_extra_weapon(source, extra, until);
-            sim.step(&[use_weapon(source, Target::None)]);
-            let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
-            let on_new: Vec<_> = sim.specials.fleet_extra_weapons(output, sim.clock).collect();
-            assert_eq!(on_new, if carried { vec![extra] } else { vec![] }, "{odf:?}");
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for profile in [Fo3, FleetOps4, Fo4] {
+            for (odf, carried) in [("", true), ("transferExtraWeapons = 0\n", false)] {
+                let (mut sim, db, old, new) = fixture_in(Some(profile), odf);
+                let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                let extra = db.key("replace_test").unwrap();
+                let until = sim.clock + 300;
+                sim.specials.add_fleet_extra_weapon(source, extra, until);
+                sim.step(&[use_weapon(source, Target::None)]);
+                let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+                let on_new: Vec<_> = sim.specials.fleet_extra_weapons(output, sim.clock).collect();
+                assert_eq!(on_new, if carried { vec![extra] } else { vec![] }, "{profile:?} {odf:?}");
+                if carried {
+                    assert_eq!(sim.specials.fleet_extra_weapons(output, until - 1).count(), 1, "{profile:?}: the time left goes along");
+                    assert_eq!(sim.specials.fleet_extra_weapons(output, until).count(), 0, "{profile:?}: and no more");
+                }
+            }
         }
     }
+
+    fn said(events: &[SimEvent]) -> Vec<(EntityId, ContentKey)> {
+        events.iter().filter_map(|e| match e {
+            SimEvent::ReplacementSaid { speaker, weapon } => Some((*speaker, *weapon)),
+            _ => None,
+        }).collect()
+    }
+
+    /// `replacementEvent`: the new vessel says it when the source goes, the source when it stays
+    /// (Fleet Operations hooks); Native says nothing.
+    #[test]
+    fn the_replacement_event_is_said_by_the_new_vessel_or_the_kept_source() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for profile in [Some(Fo3), Some(FleetOps4), Some(Fo4), None] {
+            for keep in [false, true] {
+                let odf = format!("replacementEvent = \"MadeUpLine\"\nreplacementKeepOwner = {}\n", u8::from(keep));
+                let (mut sim, db, old, new) = fixture_in(profile, &odf);
+                let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                sim.step(&[]);
+                let out = sim.step(&[use_weapon(source, Target::None)]);
+                let made = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+                let expected = if profile.is_none() { vec![] }
+                    else { vec![(if keep { source } else { made }, db.key("replace_test").unwrap())] };
+                assert_eq!(said(&out.events), expected, "{profile:?}, keep owner {keep}");
+            }
+        }
+        let (mut sim, _, old, _) = fixture_in(Some(Fo4), "");
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.step(&[]);
+        assert!(said(&sim.step(&[use_weapon(source, Target::None)]).events).is_empty(), "no event, no line");
+    }
+
+    /// A Roots producer with something queued.
+    fn queued_producer(odf: &str, profile: sta_content::Profile) -> (Sim, Arc<ContentDb>, EntityId, ContentKey) {
+        let (mut sim, db, old, new) = fixture_class(Some(profile), "shipyard", odf);
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.economy.set_personnel(OWNER, Some(Fixed::from_int(1_000)), None);
+        sim.step(&[]);
+        let build = Command { player: OWNER, seq: 1, kind: CommandKind::Order(Order::Build { builder: source, what: new, at: None }) };
+        sim.step(&[build]);
+        assert!(sim.production.has_queue(source), "the yard queued the job");
+        (sim, db, source, new)
+    }
+
+    /// `requiredCrew` in Roots: a flag in its low byte that holds the weapon while its owner has
+    /// anything queued. Fleet Operations 4.0 ignores the key.
+    #[test]
+    fn roots_holds_a_flagged_replacement_while_its_owner_builds() {
+        use sta_content::Profile::{FleetOps4, Fo4};
+        for (profile, odf, fires) in [
+            (Fo4, "requiredCrew = 1\n", false),
+            (Fo4, "requiredCrew = -1\n", false),
+            (Fo4, "requiredCrew = 256\n", true),
+            (Fo4, "", true),
+            (FleetOps4, "requiredCrew = 1\n", true),
+        ] {
+            let (mut sim, _, source, new) = queued_producer(odf, profile);
+            let before = sim.units.iter().filter(|u| u.def == new).count();
+            let out = sim.step(&[use_weapon(source, Target::None)]);
+            let fired = sim.units.iter().filter(|u| u.def == new).count() > before;
+            assert_eq!(fired, fires, "{profile:?} {odf:?}");
+            assert_eq!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), !fires, "{profile:?} {odf:?}");
+        }
+        // With the queue empty the weapon works.
+        let (mut sim, _, old, new) = fixture_class(Some(Fo4), "shipyard", "requiredCrew = 1\n");
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.step(&[]);
+        sim.step(&[use_weapon(source, Target::None)]);
+        assert!(sim.units.iter().any(|u| u.def == new), "an idle producer is not held");
+    }
+
+    /// An instant replacement whose first delay runs out while held fires on the first tick the
+    /// queue is empty.
+    #[test]
+    fn roots_hold_lets_the_first_delay_run_and_fires_when_the_queue_empties() {
+        let odf = "requiredCrew = 1\nreplacementInstantPlayer = 1\nreplacementInstantDelay = 0.5\n";
+        let (mut sim, db, old, new) = fixture_class(Some(sta_content::Profile::Fo4), "shipyard", odf);
+        sim.economy.set_personnel(OWNER, Some(Fixed::from_int(1_000)), None);
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        let build = Command { player: OWNER, seq: 1, kind: CommandKind::Order(Order::Build { builder: source, what: new, at: None }) };
+        sim.step(&[build]);
+        let delay = sim.start_effects.rows_of(source).first().expect("the first row").0;
+        while sim.clock <= delay + 3 {
+            sim.step(&[]);
+        }
+        assert!(sim.units.contains(source) && !sim.units.iter().any(|u| u.def == new && u.id != source), "held past its delay");
+        let (production, units, economy) = (&mut sim.production, &sim.units, &mut sim.economy);
+        production.cancel(&db, units, economy, OWNER, &[source]);
+        sim.step(&[]);
+        assert!(!sim.units.contains(source), "fired at once");
+    }
+
+    /// The hold stops the instant cycle's timer: a held cycle row is put off by each held tick.
+    #[test]
+    fn roots_hold_stops_the_instant_cycle() {
+        use crate::start_effects::Act;
+        let odf = "requiredCrew = 1\nreplacementInstantPlayer = 1\nreplacementInstantDelay = 0.1\nreplacementInstantCycle = 5\nreplacementKeepOwner = 1\n";
+        let (mut sim, db, old, new) = fixture_class(Some(sta_content::Profile::Fo4), "shipyard", odf);
+        sim.economy.set_personnel(OWNER, Some(Fixed::from_int(1_000)), None);
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        while !sim.units.iter().any(|u| u.def == new) {
+            sim.step(&[]);
+        }
+        let [(due, Act::ReplaceCycle(0))] = sim.start_effects.rows_of(source)[..] else { panic!("one cycle row") };
+        let build = Command { player: OWNER, seq: 1, kind: CommandKind::Order(Order::Build { builder: source, what: new, at: None }) };
+        sim.step(&[build]);
+        let mut held = 0;
+        for _ in 0..4 {
+            held += u64::from(sim.production.has_queue(source));
+            sim.step(&[]);
+        }
+        assert_eq!(held, 4);
+        let [(later, Act::ReplaceCycle(0))] = sim.start_effects.rows_of(source)[..] else { panic!("one cycle row") };
+        assert!(later >= due + held && later <= due + held + 1, "{due} + {held} held ticks -> {later}");
+        let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(restored.start_effects.rows_of(source), sim.start_effects.rows_of(source));
+        assert_eq!(restored.digest(), sim.digest());
+    }
+
+    /// The hold stops the weapon's shot timer: a kept source waits the held ticks on top of its refire.
+    #[test]
+    fn roots_hold_stops_the_shot_timer() {
+        let (mut sim, db, old, new) = fixture_class(Some(sta_content::Profile::Fo4), "shipyard", "requiredCrew = 1\nreplacementKeepOwner = 1\n");
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.economy.set_personnel(OWNER, Some(Fixed::from_int(1_000)), None);
+        sim.step(&[]);
+        sim.step(&[use_weapon(source, Target::None)]);
+        let ready = sim.replacements.mount(source, 0).expect("the mount fired").ready;
+        let build = Command { player: OWNER, seq: 1, kind: CommandKind::Order(Order::Build { builder: source, what: new, at: None }) };
+        sim.step(&[build]);
+        let ready_now = |sim: &Sim| sim.replacements.mount(source, 0).unwrap().ready;
+        let mut held = 0;
+        for _ in 0..5 {
+            let (queued, before) = (sim.production.has_queue(source), ready_now(&sim));
+            sim.step(&[]);
+            assert_eq!(ready_now(&sim), before + u64::from(queued), "put off by every held tick");
+            held += u64::from(queued);
+        }
+        assert_eq!(held, 5, "the job stayed queued");
+        assert!(ready_now(&sim) > ready + 4);
+        assert_eq!(Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap().digest(), sim.digest());
+    }
+
 
     #[test]
     fn autonomous_keep_owner_cycles_but_respects_live_child_capacity_after_load() {

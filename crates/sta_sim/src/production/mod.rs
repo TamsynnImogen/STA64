@@ -351,7 +351,13 @@ impl Production {
         let limit = db.build_queue_limit(builder_def) as usize;
         let queued = self.queues.get(builder.id).map_or(0, Vec::len);
         let Some(id) = self.last_job_id.checked_add(1) else { return false; };
-        if queued >= limit {
+        let priority = db.unit(what).is_some_and(|product| product.fleet_policy.priority_build);
+        // `priorityBuild` under the Fleet Operations hooks: with two or more jobs queued the hook
+        // takes the jobs behind the one in progress out, queues the new one and queues them again
+        // through the engine's capped push, so a full queue takes the new job and loses its last
+        // one (read from the hooks and the executable, static). Native refuses it like any job.
+        let bumps = priority && queued >= 2 && db.profile().has_fo_hook();
+        if queued >= limit && !bumps {
             return false;
         }
         let owner = builder.owner;
@@ -361,9 +367,18 @@ impl Production {
         }
         self.last_job_id = id;
         let item = Item { id: BuildQueueId(id), def: what, owner, done: 0, started: false, paid, ticks: None };
-        let priority = db.unit(what).is_some_and(|product| product.fleet_policy.priority_build);
         match self.queues.get_mut(builder.id) {
-            Some(q) if priority => insert_priority(q, item),
+            Some(q) if priority => {
+                insert_priority(q, item);
+                if q.len() > limit {
+                    // The lost job was never charged in the original (a job pays as it starts);
+                    // a job paid on queueing is given its cost back.
+                    let lost = q.pop().expect("the queue is over its limit");
+                    if lost.paid {
+                        refund(eco, db, lost.owner, lost.def);
+                    }
+                }
+            }
             Some(q) => q.push(item),
             None => { self.queues.insert(builder.id, vec![item]); }
         }
@@ -459,6 +474,11 @@ impl Production {
 
     pub(crate) fn clear_builder_rally(&mut self, id: EntityId) {
         self.rallies.remove_builder(id);
+    }
+
+    /// Whether anything is queued at `yard`, the job in progress included.
+    pub(crate) fn has_queue(&self, yard: EntityId) -> bool {
+        self.queues.get(yard).is_some_and(|q| !q.is_empty())
     }
 
     /// Items queued at `yard`, in order, as `(def, ticks done)`.

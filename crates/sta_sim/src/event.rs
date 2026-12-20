@@ -161,6 +161,10 @@ pub enum SimEvent {
     /// unit's model has, in list order (`root` included). Sent when either is known. Appended to
     /// preserve event tags.
     ShotNodes { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: EntityId, firing: Option<u16>, aim: Option<u16> },
+    /// Fleet Operations hooks: a replacement weapon's `replacementEvent`, said by `speaker` (the
+    /// new or the old vessel, `Sim::execute_replacement`) as the replacement happens. The old
+    /// vessel may already be gone from the view. Not hashed. Appended to preserve event tags.
+    ReplacementSaid { speaker: EntityId, weapon: ContentKey },
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.

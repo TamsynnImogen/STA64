@@ -6,7 +6,7 @@ kind = "event"
 purpose = "Event triggered when the replacement activates (needs a craft involved)"
 
 [support]
-status = "parsed"
-note = "Read by the replace weapon loader; the voice line the hooks play on the new or the old craft is not implemented."
+status = "yes"
+note = "Fleet Operations hooks: as the replacement happens the event is said with the captain voice by the newest vessel when the source goes (replacementKeepOwner 0), by the source when it stays; when that object is not a vessel (craft or station) the other one speaks, and when neither is, nobody does. Heard by the speaker's owner, or by everyone for a Global event; an absent or unknown event is silent."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

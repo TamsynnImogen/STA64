@@ -34,6 +34,8 @@
 //!   the warning's hit destroyed still counts as the player's.
 //! - A [`SimEvent::Hit`] by a weapon whose ordnance names a `shotInfo` event triggers that event at the unit hit
 //!   (#2020): heard when the unit is the local player's, or the event is `Global`.
+//! - A [`SimEvent::ReplacementSaid`] plays the replacement weapon's `replacementEvent` (Fleet Operations hooks),
+//!   heard as a `shotInfo` event is.
 //! - A [`SimEvent::Hit`] on one of the local player's units by another player plays
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
 //!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
@@ -662,6 +664,7 @@ fn run_voices(
     let mut builds = Vec::new();
     let mut separated = Vec::new();
     let mut shot_events = Vec::new();
+    let mut replacement_lines = Vec::new();
     for SimMsg(ev) in sim.read() {
         match ev {
             SimEvent::BuildStarted { builder, what } => builds.push((*builder, Some(*what), BuildPhase::Begin)),
@@ -679,6 +682,11 @@ fn run_voices(
                 }
             }
             SimEvent::CloakStarted { id, on, .. } => cloaks.push((*id, *on)),
+            SimEvent::ReplacementSaid { speaker, weapon } => {
+                if let Some(name) = db.weapon(*weapon).and_then(|w| w.replace.as_ref()).and_then(|r| r.options.event.clone()) {
+                    replacement_lines.push((*speaker, name));
+                }
+            }
             _ => {}
         }
     }
@@ -830,6 +838,16 @@ fn run_voices(
             out.write(PlaySound { name, at: None, bus: Bus::Voice });
         }
     }
+    // A replacement weapon's `replacementEvent` (Fleet Operations hooks; read from the hooks, static): the
+    // speaker's captain line, heard like every event call on a unit (its team is the local player's, or the
+    // event is `Global`); a name the events table does not have is silent. INTERIM: like the lines above, it
+    // plays in the local player's race and without a position.
+    for (speaker, name) in replacement_lines {
+        let heard = owned(speaker) || resolver.0.event(&name).is_some_and(|e| e.global);
+        if heard && known(&name) {
+            out.write(PlaySound { name, at: None, bus: Bus::Voice });
+        }
+    }
     for (target, by) in alert_hits {
         let owner_of = |id: &EntityId| view.unit(*id).or_else(|| link.prev().unit(*id)).map(|u| u.owner);
         if owner_of(&target) != Some(me) || owner_of(&by).is_none_or(|o| o == me) {
@@ -927,6 +945,13 @@ mod tests {
             let mut shot = sta_content::WeaponDef::new(name, "photontorpedo", sta_content::WeaponKind::Projectile);
             shot.sounds.shot_info = Some(event.into());
             builder = builder.weapon(shot);
+        }
+        // Replacement weapons with a `replacementEvent`: an ordinary one, a `Global` one and one the events table does not have.
+        for (name, event) in [("swap_plain", "MadeUpSwap"), ("swap_global", "GlobalSwap"), ("swap_unknown", "UnknownSwap")] {
+            let mut swap = sta_content::WeaponDef::new(name, "replaceweapon", sta_content::WeaponKind::Beam);
+            let raw = sta_odf::resolve(name, &mut |_| Some(format!("classLabel = replaceweapon\nreplacement0Class0 = cruiser\nreplacementEvent = \"{event}\"\n"))).unwrap();
+            swap.replace = sta_content::lifecycle::replace_def(&raw);
+            builder = builder.weapon(swap);
         }
         // A beneficial shot with no event of its own (a heal).
         let mut heal = sta_content::WeaponDef::new("heal_shot", "photontorpedo", sta_content::WeaponKind::Projectile);
@@ -1273,6 +1298,31 @@ mod tests {
                 got.extend(r.frame());
             }
             assert!(got.is_empty(), "another player's build is not announced: {got:?}");
+        }
+    }
+
+    /// `replacementEvent`: the speaker the sim names says it, when it is the local player's or the event is `Global`.
+    #[test]
+    fn a_replacement_says_its_event_for_the_speakers_owner() {
+        let run = |owner: u32, weapon: &str, profile| {
+            let key = db(profile).key(weapon).unwrap().0;
+            let timeline = format!(
+                r#"{{ units: [
+                    {{ id: 2, def: "cruiser", owner: {owner}, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
+                  ], events: [{{ at: 20, event: {{ ReplacementSaid: {{ speaker: 2, weapon: {key} }} }} }}] }}"#
+            );
+            let mut r = rig_as(&timeline, profile);
+            let mut got = Vec::new();
+            for _ in 0..30 {
+                got.extend(r.frame());
+            }
+            got
+        };
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(run(0, "swap_plain", profile), ["MadeUpSwap"], "{profile:?}");
+            assert!(run(1, "swap_plain", profile).is_empty(), "{profile:?}: another player's vessel is not heard");
+            assert_eq!(run(1, "swap_global", profile), ["GlobalSwap"], "{profile:?}: a Global event is heard by all");
+            assert!(run(0, "swap_unknown", profile).is_empty(), "{profile:?}: an unknown event is silent");
         }
     }
 

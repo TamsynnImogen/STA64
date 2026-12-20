@@ -98,8 +98,8 @@ impl super::Specials {
     }
 
     /// `transferExtraWeapons`: recreate `from`'s running extra-weapon effects on `to`, each with
-    /// the time it has left (the hooks recreate every such effect on the new object; whether the
-    /// copy keeps the time left was not traced, interim).
+    /// the time it has left (the hooks build each copy with the old effect's remaining time; read
+    /// from the hooks, static).
     pub(crate) fn copy_fleet_extra_weapons(&mut self, from: EntityId, to: EntityId, now: Tick) {
         let copies: Vec<Effect> = self.a2.effects.iter()
             .filter(|e| e.target == from && e.until > now && matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(_))))

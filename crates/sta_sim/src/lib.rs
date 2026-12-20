@@ -921,6 +921,7 @@ impl Sim {
         if let Some(db) = self.content.clone() {
             self.step_a1_timers(&db);
         }
+        self.step_replacement_holds();
         self.step_start_effects();
         self.refresh_ship_upgrades();
         self.hold_welding_builders();
