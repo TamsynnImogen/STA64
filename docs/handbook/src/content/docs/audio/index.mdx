@@ -209,8 +209,10 @@ does not repeat the same kind of line in quick succession.
 In Armada II and Fleet Operations the special weapon's own keys decide what an
 order to use it says. `speakOnAttack = 0` makes it silent; the default is on,
 and a self-destruct never speaks on its order. Otherwise `attackSpeech = 1`
-says `eventAttack` and `attackSpeech = 0` says `eventAcknowledge`; an order that
-switches a toggle weapon off always says `eventAcknowledge`. Absent,
+says `eventAttack` and `attackSpeech = 0` says `eventAcknowledge`. A press of a
+lit special button (any selected unit has the weapon on), which switches a
+toggle weapon off, always says `eventAcknowledge`; a click on a target says the
+line `attackSpeech` picks, even while the weapon runs. Absent,
 `attackSpeech` is on unless the weapon is `beneficial`. Armada I reads neither
 key and says `eventAcknowledge`.
 

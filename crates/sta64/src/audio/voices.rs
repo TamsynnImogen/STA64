@@ -323,9 +323,38 @@ pub struct SpecialVoice {
     pub speak: bool,
     /// `attackSpeech`: on, the order says the attack line, else the acknowledge line.
     pub attack: bool,
-    /// The order switches a running toggle weapon off (the original's order activate flag is clear): it
-    /// says the acknowledge line whatever `attackSpeech` says.
+    /// The order's activate flag is clear (a press of a lit button, which switches a running toggle weapon off):
+    /// it says the acknowledge line whatever `attackSpeech` says ([`special_voice`]).
     pub deactivate: bool,
+}
+
+/// The voice keys of `id`'s special in `slot` for a special-weapon order given to `units`, `None` when the slot has
+/// none. The order's activate flag is clear when it names no target and the special's button is lit or partly lit,
+/// that is when any of the ordered units has it on (a toggle, a running beam or projection, an aura or boost, a
+/// switched resource weapon, a weapon that starts toggled on); a target click and a press of an unlit button set it
+/// (read from the executable, static; Armada II, Fleet Operations 3.x and 4, Roots). INTERIM: Shift with a lit
+/// button sets it in the original; STA64's special button has no Shift variant.
+pub fn special_voice(
+    db: &sta_content::ContentDb,
+    view: &sta_sim::WorldView,
+    units: &[EntityId],
+    id: EntityId,
+    slot: u8,
+    targeted: bool,
+) -> Option<SpecialVoice> {
+    let weapon_of = |unit: EntityId| {
+        view.unit(unit)
+            .and_then(|u| db.unit(u.def))
+            .and_then(|d| sta_sim::specials::specials_indexed_in_view(db, d, view, unit).nth(usize::from(slot)))
+            .map(|(_, _, w)| w)
+    };
+    let w = weapon_of(id)?;
+    let on = |unit: EntityId| {
+        view.unit(unit).is_some_and(|u| u.owner == view.unit(id).map_or(u.owner, |me| me.owner))
+            && (sta_sim::specials::a1_special_active(view, unit, slot) || weapon_of(unit).is_some_and(|w| w.starts_toggled_on))
+    };
+    let lit = !targeted && units.iter().any(|&unit| on(unit));
+    Some(SpecialVoice { speak: w.sounds.speak_on_attack, attack: w.sounds.attack_speech, deactivate: lit })
 }
 
 fn is_fleet_ops(profile: Profile) -> bool {
@@ -343,17 +372,16 @@ pub fn topic_for_order(profile: Profile, kind: OrderKind, who: Speaker) -> Optio
         OrderKind::Attack => Line::Topic(VoiceTopic::Attack),
         // The Armada II family's special-weapon order: the weapon's `speakOnAttack` off is silent, its
         // `attackSpeech` says eventAttack, else eventAcknowledge; an order that switches a toggle weapon off
-        // (the order's activate flag clear) says eventAcknowledge whatever `attackSpeech` is (read from the
-        // executable, static; Armada II, Fleet Operations 3.x and 4, Roots). INTERIM: only a point defence
-        // toggle is known to be on; the other switches have no view state.
-        OrderKind::Special(_) if profile.is_armada2() => match who.special {
+        // (the order's activate flag clear, [`special_voice`]) says eventAcknowledge whatever `attackSpeech` is
+        // (read from the executable, static; Armada II, Fleet Operations 3.x and 4, Roots).
+        OrderKind::Special { .. } if profile.is_armada2() => match who.special {
             Some(s) if !s.speak => return None,
             Some(s) if s.attack && !s.deactivate => Line::Topic(VoiceTopic::Attack),
             _ => Line::Topic(VoiceTopic::Acknowledge),
         },
         // Armada I reads neither key; its special order is answered as the build-type orders (INTERIM:
         // not compared with its order handler).
-        OrderKind::Build | OrderKind::Mine | OrderKind::Acknowledge | OrderKind::Special(_) => Line::Topic(VoiceTopic::Acknowledge),
+        OrderKind::Build | OrderKind::Mine | OrderKind::Acknowledge | OrderKind::Special { .. } => Line::Topic(VoiceTopic::Acknowledge),
         OrderKind::Transport if who.station => return None,
         OrderKind::Transport => Line::Topic(VoiceTopic::Transport),
         OrderKind::Repair | OrderKind::RepairAt(_) => return repair(),
@@ -738,10 +766,9 @@ fn run_voices(
         // The first of the ordered units speaks; if it has nothing to say, nobody does.
         let Some(&id) = o.units.iter().find(|&&id| mine(id)) else { continue };
         let special = match o.kind {
-            OrderKind::Special(slot) => view.unit(id).and_then(|u| db.unit(u.def)).and_then(|d| sta_sim::specials::specials_indexed_in_view(db, d, view, id).nth(usize::from(slot))),
+            OrderKind::Special { slot, targeted } => special_voice(db, view, &o.units, id, slot, targeted),
             _ => None,
-        }
-        .map(|(_, _, w)| SpecialVoice { speak: w.sounds.speak_on_attack, attack: w.sounds.attack_speech, deactivate: w.toggle && matches!(o.kind, OrderKind::Special(slot) if view.point_defence_on(id, slot)) });
+        };
         let who = Speaker { station: def_of(id).is_some_and(is_facility), has_shipyard: has_shipyard(), special };
         // A tender assisting a friendly ship is giving service. A yard is
         // irrelevant to that acknowledgement. The sim still judges beam eligibility.
@@ -1232,7 +1259,7 @@ mod tests {
     #[test]
     fn a_special_order_follows_the_weapons_speak_on_attack_and_attack_speech() {
         let with = |speak, attack| Speaker { special: Some(SpecialVoice { speak, attack, deactivate: false }), ..Speaker::default() };
-        let t = |p, w| topic_for_order(p, OrderKind::Special(0), w);
+        let t = |p, w| topic_for_order(p, OrderKind::Special { slot: 0, targeted: false }, w);
         for p in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             assert_eq!(t(p, with(false, true)), None, "speakOnAttack off: silent ({p:?})");
             assert_eq!(t(p, with(true, true)), Some(Line::Topic(VoiceTopic::Attack)));
@@ -1250,6 +1277,41 @@ mod tests {
         // Armada I reads neither key.
         assert_eq!(t(Profile::Sta1Classic, off(true, true)), Some(Line::Topic(VoiceTopic::Acknowledge)));
         assert_eq!(t(Profile::Sta1Classic, with(false, true)), Some(Line::Topic(VoiceTopic::Acknowledge)));
+    }
+
+    /// A press of a lit special button (no target) clears the order's activate flag: a toggle aura that any ordered
+    /// unit runs says the acknowledge line though `attackSpeech` is on; a target click, or the button unlit, says the
+    /// attack line (#2112). Before, only a point defence's on state was known.
+    #[test]
+    fn a_press_of_a_lit_special_button_says_the_acknowledge_line() {
+        use sta_sim::view::{UnitFlags, UnitView};
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let mut aura = sta_content::WeaponDef::new("aura", "rangedobjectaffector", sta_content::WeaponKind::Beam);
+            aura.a2_special = sep_special();
+            aura.toggle = true;
+            aura.sounds.attack_speech = true;
+            let mut ship = UnitDef::new("ship", "craft");
+            ship.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("aura"), node: String::new(), arc: None });
+            let db = ContentDb::builder().profile(profile).features(profile.features()).weapon(aura).unit(ship).build().unwrap();
+            let unit = |n: u32| UnitView {
+                id: EntityId(n), def: db.key("ship").unwrap(), owner: PlayerId(0),
+                pos: sta_sim::Vec3::ZERO, heading: (sta_sim::Fixed::ZERO, sta_sim::Fixed::ONE), speed: sta_sim::Fixed::ZERO,
+                hull: [sta_sim::Fixed::ONE; 2], shields: [[sta_sim::Fixed::ZERO; 2]; 4],
+                crew: None, energy: None, autonomy: None, flags: UnitFlags::SELECTABLE, progress: None,
+            };
+            let mut view = sta_sim::WorldView { units: vec![unit(1), unit(2)], ..Default::default() };
+            let topic = |view: &sta_sim::WorldView, units: &[u32], targeted| {
+                let units: Vec<EntityId> = units.iter().map(|&n| EntityId(n)).collect();
+                let who = Speaker { special: special_voice(&db, view, &units, units[0], 0, targeted), ..Speaker::default() };
+                topic_for_order(profile, OrderKind::Special { slot: 0, targeted }, who)
+            };
+            assert_eq!(topic(&view, &[1], false), Some(Line::Topic(VoiceTopic::Attack)), "unlit ({profile:?})");
+            // The second ordered unit runs it: the button is partly lit and the press clears the flag for all.
+            view.a1_specials.active = vec![(EntityId(2), 0)];
+            assert_eq!(topic(&view, &[1, 2], false), Some(Line::Topic(VoiceTopic::Acknowledge)), "lit ({profile:?})");
+            assert_eq!(topic(&view, &[1, 2], true), Some(Line::Topic(VoiceTopic::Attack)), "target click ({profile:?})");
+            assert_eq!(topic(&view, &[1], false), Some(Line::Topic(VoiceTopic::Attack)), "not among the ordered units ({profile:?})");
+        }
     }
 
     #[test]

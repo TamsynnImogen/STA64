@@ -601,8 +601,9 @@ pub enum OrderKind {
     Attack,
     Build,
     Formation,
-    /// A special-weapon order, with the unit's special slot it uses.
-    Special(u8),
+    /// A special-weapon order: the unit's special slot it uses, and whether it names a target (a unit or a
+    /// point). A press of a lit button names none.
+    Special { slot: u8, targeted: bool },
     Cloak,
     Mine,
     /// Go to a yard for repair.
@@ -635,7 +636,9 @@ impl OrderKind {
             Order::Transport { attack: false, .. } => OrderKind::Transport,
             Order::Build { .. } | Order::BuildFacing { .. } => OrderKind::Build,
             Order::Formation { .. } => OrderKind::Formation,
-            Order::Special { slot, .. } | Order::A1SpecialAttack { slot, .. } => OrderKind::Special(*slot),
+            Order::Special { slot, target, .. } | Order::A1SpecialAttack { slot, target, .. } => {
+                OrderKind::Special { slot: *slot, targeted: *target != sta_sim::command::Target::None }
+            }
             Order::Cloak { .. } => OrderKind::Cloak,
             Order::Mine { .. } => OrderKind::Mine,
             Order::Repair {
