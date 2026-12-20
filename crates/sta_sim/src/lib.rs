@@ -991,6 +991,8 @@ impl Sim {
         if let Some(db) = self.content.as_deref() {
             self.economy.merge_latinum_speed_caps(db, &self.units, &mut speed_caps);
         }
+        // A craft a cap holds still waits; the stuck-order watch counts the tick as progress.
+        self.excuse_capped(&speed_caps);
         // #1483: before the approach, so a new attack order steers this tick.
         self.step_computer_engage(&hidden);
         // The enemies that replace attack orders' targets after a beneficial special, for the

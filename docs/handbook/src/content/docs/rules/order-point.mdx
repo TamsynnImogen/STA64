@@ -10,6 +10,7 @@ sources:
   - crates/sta64/src/frontend/screens/stock/controls.rs
   - crates/sta_content/src/rules.rs
   - docs/data/cfg/
+  - crates/sta_sim/src/watchdog.rs
 adr:
   - "0004 D9"
 ---
@@ -78,3 +79,23 @@ On the minimap, a warp move takes the order point's current height, and every
 other minimap order goes to the midpoint of the combat floor and ceiling.
 
 {/* TODO: the match's map-depth option, which swaps in other floor and ceiling entries, is not modelled; see docs/todo/feat-move-goal-height.md. */}
+
+## When a move cannot be flown
+
+A ship that makes no headway on a move order is noticed by game time, in every
+game profile. Headway is measured along the planned route, so a long way round
+an obstacle counts as headway all the time.
+
+- After 20 seconds with no headway, the ship plans its route again. The planner
+  is asked to keep clear of the spot just ahead of the ship, so it picks the
+  other side of the obstacle or another route.
+- After a further 40 seconds with no headway, the order ends as blocked.
+
+The time does not run while a ship waits for a reason. This covers a ship waiting for a moving
+asteroid field to pass, a formation
+follower on its slot, a group held back by a member that cannot move, a ship
+queued at a repair yard, engines held by a special weapon, and a speed cap that
+holds the ship still. A slow ship needs less headway to count than a fast one.
+The rule is STA64's own and has no config entry. The Armada II planner also
+plans again when a unit makes no headway (read from the executable, static).
+

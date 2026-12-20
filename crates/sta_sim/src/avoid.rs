@@ -340,6 +340,8 @@ impl Sim {
                         held.push((u.id, real));
                     }
                     u.target = None;
+                    // Waiting for a field to pass is no stuck order (`watchdog`).
+                    self.watchdog.excuse(u.id, self.clock);
                     continue;
                 }
             }

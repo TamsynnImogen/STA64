@@ -86,7 +86,7 @@ fn patrol_loops_the_path_from_its_first_point_for_ever_without_being_ended_as_st
     let mut laps = 0;
     let mut last_leg = 0;
     let mut events = Vec::new();
-    // Ten minutes: far past the stuck-order watch's two-minute limit.
+    // Ten minutes: far past the stuck-order watch's windows.
     for i in 0..(600 * HZ) {
         events.extend(WorldSource::step(&mut sim, &if i == 0 { vec![o.clone()] } else { vec![] }).events);
         if let Some(crate::orders::Job::Patrol { leg, .. }) = sim.scripted.job(s) {

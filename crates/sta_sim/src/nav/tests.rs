@@ -758,7 +758,7 @@ fn a_craft_at_rest_beside_an_impassable_nebula_does_not_cut_its_corner() {
 }
 
 /// A slow craft's way round a long wall of blocking fields takes longer than
-/// the stuck-order watch's two minutes standing still, and never gets nearer
+/// both of the stuck-order watch's windows, and never gets nearer
 /// the goal on the way: it keeps flying, and the order ends by arrival, not by
 /// the watch.
 #[test]
@@ -779,7 +779,7 @@ fn a_slow_craft_flying_round_a_long_wall_is_not_cut_off() {
     let end = sim.unit(ship).unwrap().pos;
     assert_eq!(blocked, 0, "the order was ended as blocked after {ticks} ticks at {end:?}");
     assert!(gap(end, v(0, 1500)) < 150.0, "ended at {end:?} after {ticks} ticks");
-    assert!(ticks > 3600, "the detour should outlast two minutes ({ticks} ticks)");
+    assert!(ticks > 3600, "the detour should outlast both windows ({ticks} ticks)");
 }
 
 fn creep_spec(solid: crate::spatial::Solid) -> super::grid::Spec {
