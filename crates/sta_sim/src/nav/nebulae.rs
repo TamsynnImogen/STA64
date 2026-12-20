@@ -1,6 +1,7 @@
-//! The map's nebulae and Armada I asteroid footprints, kept from tick to tick while the content and
-//! the regions they come from stay the same (a memo in [`Cache`](super::Cache), outside the
-//! digest and snapshots), with buckets that let the per-unit tests skip far nebulae.
+//! The map's nebulae and Armada I asteroid footprints, kept from tick to tick while the content,
+//! the regions they come from and the nebulae removed stay the same (a memo in
+//! [`Cache`](super::Cache), outside the digest and snapshots), with buckets that let the per-unit
+//! tests skip far nebulae.
 //!
 //! The buckets only ever skip a nebula the exact test would refuse: every answer is the one a
 //! scan of all of them gives.
@@ -12,6 +13,7 @@ use sta_core::Vec3;
 
 use super::grid::{BLOCKED, Hazard, ceil_units, floor_units};
 use super::{Nebula, circle, inside, segment_near};
+use crate::regions::state::{RegionState, RegionStates};
 use crate::spatial::Solid;
 
 /// Whole-unit extent `(min x, min z, max x, max z)`, as [`super::frame`] grows the grid by.
@@ -21,6 +23,10 @@ pub(crate) struct NebulaPlan {
     /// Held so that its address, which identifies it, cannot be reused by other content.
     content: Option<Arc<ContentDb>>,
     regions: Vec<Region>,
+    /// The rows of the nebulae removed when it was built, which are all the planned cover depends
+    /// on (a nebula only moved is planned where the map placed it): a removal rebuilds it, a move
+    /// does not.
+    removed: Vec<(u32, RegionState)>,
     nebulae: Vec<Nebula>,
     /// The nebula hazards followed by asteroid planner footprints.
     pub(super) hazards: Arc<[Hazard]>,
@@ -31,20 +37,20 @@ pub(crate) struct NebulaPlan {
 }
 
 impl NebulaPlan {
-    pub(super) fn new<'a>(content: Option<Arc<ContentDb>>, regions: impl Iterator<Item = &'a Region>, nebulae: Vec<Nebula>, asteroids: Vec<Hazard>) -> NebulaPlan {
+    pub(super) fn new<'a>(content: Option<Arc<ContentDb>>, regions: impl Iterator<Item = &'a Region>, states: &RegionStates, nebulae: Vec<Nebula>, asteroids: Vec<Hazard>) -> NebulaPlan {
         let hazards: Arc<[Hazard]> = nebulae.iter().map(|n| n.hazard).chain(asteroids).collect();
         let extent = hazards.iter().map(hazard_extent).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
         let buckets = Buckets::new(&nebulae);
-        NebulaPlan { content, regions: regions.cloned().collect(), nebulae, hazards, extent, buckets }
+        NebulaPlan { content, regions: regions.cloned().collect(), removed: removed(states).collect(), nebulae, hazards, extent, buckets }
     }
 
-    pub(super) fn holds<'a>(&self, content: Option<&Arc<ContentDb>>, regions: impl Iterator<Item = &'a Region>) -> bool {
+    pub(super) fn holds<'a>(&self, content: Option<&Arc<ContentDb>>, regions: impl Iterator<Item = &'a Region>, states: &RegionStates) -> bool {
         let same = match (&self.content, content) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
-        same && self.regions.iter().eq(regions)
+        same && self.removed.iter().copied().eq(removed(states)) && self.regions.iter().eq(regions)
     }
 
     fn asteroids(&self) -> &[Hazard] {
@@ -87,6 +93,11 @@ impl NebulaPlan {
         self.nebulae.iter().any(|n| hazard(n, floor) && inside(p, &n.hazard.shape) && !inside(anchor, &n.core))
             || self.asteroids().iter().any(|h| (h.cost == BLOCKED || h.cost > floor) && inside(p, &h.shape) && !inside(anchor, &h.shape))
     }
+}
+
+/// The rows of the removed nebulae of `states`.
+fn removed(states: &RegionStates) -> impl Iterator<Item = (u32, RegionState)> + '_ {
+    states.rows().filter(|(_, r)| r.removed)
 }
 
 /// Whether `n` is a hazard: dearer than open space (`floor`), or blocking.
@@ -241,7 +252,7 @@ mod tests {
                 Nebula { hazard: Hazard { shape, cost }, core }
             })
             .collect();
-        NebulaPlan::new(None, std::iter::empty(), nebulae, Vec::new())
+        NebulaPlan::new(None, std::iter::empty(), &RegionStates::default(), nebulae, Vec::new())
     }
 
     #[test]

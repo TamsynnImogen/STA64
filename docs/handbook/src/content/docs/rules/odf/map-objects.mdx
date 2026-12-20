@@ -11,6 +11,7 @@ sources:
   - crates/sta_content/src/lifecycle.rs
   - crates/sta_content/src/unit.rs
   - crates/sta_sim/src/avoid.rs
+  - crates/sta_sim/src/nav/mod.rs
   - crates/sta64/src/render/asteroid_field.rs
   - crates/sta_sim/src/wormholes.rs
   - crates/sta_sim/src/start_effects.rs
@@ -82,7 +83,9 @@ Part of [ODF files](../). The key table is on that page.
   it at the end of its first update. It goes as a
   mission's removal takes a nebula: its drawing and its effect vanish together,
   and a nebula a mission had moved leaves its effect behind at the map position
-  and at its last place, as a removal does there. For example, a
+  and at its last place, as a removal does there. Routes follow the effect:
+  craft stop planning round a nebula once it is gone, but keep planning round
+  the unseen leftovers of a moved one. For example, a
   `lifeTimer = 120` nebula clears two minutes into the match. The timer stops
   while the game is paused and follows the game speed.
 - **Latinum objects in Roots.** Under the Roots profile an object of class

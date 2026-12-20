@@ -979,3 +979,105 @@ fn a_station_with_add_to_planner_zero_is_left_out_of_planning() {
     assert_eq!(left_out, no_planning, "`addToPlanner = 0`: as if the planner were off");
     assert_eq!(past_a_station(Some(true), None), planned_round, "`addToPlanner = 1` is the default");
 }
+
+/// A mission's edit of the nebula `index` (as `RemoveObject` and `SetPosition` send it).
+fn edit_nebula(sim: &mut Sim, edit: crate::command::RegionEdit) {
+    let out = sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::Region(edit)) }]);
+    assert!(!out.events.iter().any(|e| matches!(e, crate::event::SimEvent::Rejected { .. })), "{edit:?} refused");
+}
+
+/// Fly a cruiser from the origin to (0, 3000) in `sim`; the closest it came to `centre`.
+fn fly_across(sim: &mut Sim, centre: Vec3) -> f64 {
+    let ship = put(sim, "fx_cruiser", v(0, 0));
+    go(sim, ship, v(0, 3000));
+    let mut closest = f64::MAX;
+    for _ in 0..3000 {
+        sim.step(&[]);
+        closest = closest.min(gap(sim.unit(ship).unwrap().pos, centre));
+    }
+    assert!(gap(sim.unit(ship).unwrap().pos, v(0, 3000)) < 1.0, "ended at {:?}", sim.unit(ship).unwrap().pos);
+    closest
+}
+
+/// A nebula a mission removed (or a `lifeTimer` took away) has no effect left, so routes no longer
+/// go round it.
+#[test]
+fn a_removed_nebula_no_longer_shapes_the_route() {
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)]);
+    edit_nebula(&mut sim, crate::command::RegionEdit::Remove(0));
+    let closest = fly_across(&mut sim, v(0, 1500));
+    assert!(closest < 10.0, "still went round the removed nebula: {closest} from its centre");
+}
+
+/// The plan is kept from tick to tick; removing a nebula builds it again, without it.
+#[test]
+fn removing_a_nebula_rebuilds_the_plan() {
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)]);
+    let rules = sim.pathing_rules();
+    let plan = sim.nebula_plan(&rules);
+    assert_eq!(plan.hazards.len(), 1);
+    assert!(Arc::ptr_eq(&plan, &sim.nebula_plan(&rules)), "kept while nothing changes");
+    edit_nebula(&mut sim, crate::command::RegionEdit::Remove(0));
+    let after = sim.nebula_plan(&rules);
+    assert!(!Arc::ptr_eq(&plan, &after), "the removal rebuilt the plan");
+    assert!(after.hazards.is_empty(), "{:?}", after.hazards);
+}
+
+/// A nebula moved and then removed keeps acting unseen at its map position and at its last drawn
+/// position (`regions::state`): routes keep going round both.
+#[test]
+fn the_leftovers_of_a_moved_then_removed_nebula_are_still_planned_round() {
+    // Placed off the course, drawn on it, then removed: the leftover on the course is the drawn one.
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 3000, 1500, 400)]);
+    edit_nebula(&mut sim, crate::command::RegionEdit::Move(0, v(0, 1500)));
+    let rules = sim.pathing_rules();
+    assert_eq!(sim.nebula_plan(&rules).hazards.len(), 1, "a move leaves the effect, and the plan, at the map position");
+    edit_nebula(&mut sim, crate::command::RegionEdit::Remove(0));
+    let plan = sim.nebula_plan(&rules);
+    let centres: Vec<Vec3> = plan.hazards.iter().map(|h| super::circle(&h.shape).0).collect();
+    assert_eq!(centres, [v(3000, 1500), v(0, 1500)]);
+    let closest = fly_across(&mut sim, v(0, 1500));
+    assert!(closest > 400.0, "entered the unseen leftover: {closest} from its centre");
+}
+
+/// A move changes only where the nebula is drawn: the plan, at the map position, is kept.
+#[test]
+fn moving_a_nebula_keeps_the_plan() {
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)]);
+    let rules = sim.pathing_rules();
+    let plan = sim.nebula_plan(&rules);
+    edit_nebula(&mut sim, crate::command::RegionEdit::Move(0, v(2000, 1500)));
+    assert!(Arc::ptr_eq(&plan, &sim.nebula_plan(&rules)), "a move rebuilt the plan");
+    edit_nebula(&mut sim, crate::command::RegionEdit::Move(0, v(-2000, 1500)));
+    assert!(Arc::ptr_eq(&plan, &sim.nebula_plan(&rules)), "a second move rebuilt the plan");
+}
+
+/// A nebula whose class has no effects (one the content does not know) leaves no effect behind when
+/// moved and removed, so nothing is planned round either.
+#[test]
+fn a_nebula_without_effects_leaves_nothing_to_plan_round_when_removed() {
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_nebula", 3000, 1500, 400)]);
+    let rules = sim.pathing_rules();
+    assert_eq!(sim.nebula_plan(&rules).hazards.len(), 1, "planned at its map position while it is there");
+    edit_nebula(&mut sim, crate::command::RegionEdit::Move(0, v(0, 1500)));
+    edit_nebula(&mut sim, crate::command::RegionEdit::Remove(0));
+    assert!(sim.nebula_plan(&rules).hazards.is_empty(), "{:?}", sim.nebula_plan(&rules).hazards);
+    let closest = fly_across(&mut sim, v(0, 1500));
+    assert!(closest < 10.0, "went round a leftover with no effect: {closest} from its centre");
+}
+
+/// A nebula whose `lifeTimer` runs out leaves the plan as a mission's removal takes it.
+#[test]
+fn a_nebula_whose_life_timer_runs_out_leaves_the_plan() {
+    let fading = nebula("fx_fading", "effectRadius = 400\npathing_cost = 400\nlifeTimer = 2\n");
+    let mut sim = sim_with(vec![sphere(RegionKind::Nebula, "fx_fading", 0, 1500, 400)], content_as(sta_content::fake::db().profile(), None, vec![fading]));
+    let rules = sim.pathing_rules();
+    assert_eq!(sim.nebula_plan(&rules).hazards.len(), 1);
+    for _ in 0..90 {
+        sim.step(&[]);
+    }
+    assert!(sim.region_states.is_removed(0), "the timer ran out");
+    assert!(sim.nebula_plan(&rules).hazards.is_empty(), "{:?}", sim.nebula_plan(&rules).hazards);
+    let closest = fly_across(&mut sim, v(0, 1500));
+    assert!(closest < 10.0, "still went round the expired nebula: {closest} from its centre");
+}
