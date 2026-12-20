@@ -249,7 +249,15 @@ fn env_fit() -> super::layout::HudFit {
 }
 
 fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, label: &str, options: GameOptions, hover_mode: HoverCapture) {
-    let layout = crate::game::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("installed {cfg} missing"));
+    // Some standalone FO mods supply just the race sheet. Keep a missing
+    // base sheet fatal, but allow the same unsuffixed candidate as the game.
+    let layout = crate::game::gui_layout(&vfs, cfg).or_else(|| {
+        if profile == UiProfile::FleetOps && cfg == "gui_federation16x9.cfg" {
+            crate::game::gui_layout(&vfs, "gui_federation.cfg")
+        } else {
+            None
+        }
+    }).unwrap_or_else(|| panic!("installed {cfg} missing"));
     let stock = StockLayout::for_aspect_fit(&layout, size.x as f32 / size.y as f32, env_fit())
         .with_info_profile(profile);
     let resource = stock.pieces("resourcePanel");
@@ -265,6 +273,8 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         HoverCapture::ActiveConstruction(product, _) => active_fconst_feed(&vfs, product),
         _ => feed(&vfs, options, group_count),
     };
+    // ExternalFeed bypasses the live HUD system which supplies this table.
+    hud_feed.texts = Arc::new(sta_content::strings::StringTable::load(&vfs));
     let original = hud_feed.selected[0];
     let hover = match hover_mode {
         HoverCapture::Selected | HoverCapture::BuildPage | HoverCapture::ActiveConstruction(..) | HoverCapture::ClassicStart(..) => None,
@@ -331,7 +341,8 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         assert_eq!(crew_tint, Some(Color::srgb(1.0, 0.0, 0.0)), "Classic starbase at10percent must be red");
     }
     let percent = |now: i128, max: i128| (max > 0).then(|| {
-        (now * 200 + max).div_euclid(max * 2).to_string()
+        let suffix = if profile == UiProfile::Armada1 { "" } else { "%" };
+        format!("{}{suffix}", (now * 200 + max).div_euclid(max * 2))
     });
     let whole = |value: Fixed| { let bits=value.to_bits(); if bits>0 { (bits/Fixed::ONE.to_bits()).max(1) } else { bits/Fixed::ONE.to_bits() } };
     let expected_bar = {
