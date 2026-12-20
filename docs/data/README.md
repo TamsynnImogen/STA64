@@ -1,5 +1,6 @@
 # Data feature inventory
 
+See [Legacy file readers](formats.md) for the seven-format census and the path from each reader to the game.
 ODF keys of Armada I, Armada II and Fleet Operations, and what STA64 reads of them.
 Game files are scanned for key names only; no counts or sample values are recorded here
 (ADR 0003).
