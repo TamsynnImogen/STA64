@@ -1,4 +1,4 @@
-# The invalid-target mark (forceInvalidateTarget, lodShift) per game
+# The invalid-target mark (forceInvalidateTarget, lodShift) per game (PR #2247)
 
 ## Needs your check
 
