@@ -1,4 +1,4 @@
-# Replace weapon key tail per game (#0000)
+# Replace weapon key tail per game (#2331)
 
 ## Follow-ups
 

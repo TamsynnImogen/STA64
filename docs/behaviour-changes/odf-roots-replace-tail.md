@@ -1,4 +1,4 @@
-# PR #0000: ODF: replace weapon key tail per game
+# PR #2331: ODF: replace weapon key tail per game
 
 Evidence grade: read from the Fleet Operations hooks (3.x, 4.0, Roots), static, with synthetic ODF regression tests. Armada I, stock Armada II and Native are unchanged.
 
