@@ -169,6 +169,7 @@ pub(super) fn rows(
     object: Option<&MapObject>,
     extras: Option<&ObjectProperties>,
     can_change_identity: bool,
+    strings: &sta_content::StringTable,
 ) -> Vec<Row> {
     let view = link.real_curr();
     let Some(unit) = view.unit(id) else { return Vec::new() };
@@ -214,7 +215,7 @@ pub(super) fn rows(
     let craft = Section::new("Craft");
     let name_section = if is_craft(def) { craft } else { Section::new(subclass(def).unwrap_or("GameObject")) };
     use crate::ui::hud::model::craft_names;
-    let identity = craft_names::identity(def, view.craft_name(id));
+    let identity = craft_names::identity_in(def, view.craft_name(id), strings);
     let name = view.attrs.names.iter().find(|row| row.0 == id).map(|row| row.1.as_str())
         .or_else(|| object.map(|object| object.instance_name.as_str()).filter(|name| !name.is_empty()))
         .unwrap_or(&identity.name);
@@ -272,7 +273,7 @@ pub(super) fn rows(
     {
         let producer = Section::new("Producer").advanced();
         if let Some(product) = db.unit(job.def) {
-            producer.row(&mut rows, "Building", None, &product.odf);
+            producer.row(&mut rows, "Building", None, craft_names::localized(product, strings, &product.odf));
         }
         producer.row(&mut rows, "Build progress", None, fixed_text(job.progress));
     }
@@ -338,11 +339,12 @@ pub(super) fn plan(
     can_change_identity: bool,
     inputs: &BTreeMap<&str, &str>,
     restore: bool,
+    strings: &sta_content::StringTable,
 ) -> Result<Plan, String> {
     let unit = link.real_curr().unit(id).ok_or("Object no longer available")?;
     let db = &content.0;
     let def = db.unit(unit.def).ok_or("Object definition is unavailable")?;
-    let rows = rows(id, link, Some(content), object, extras, can_change_identity);
+    let rows = rows(id, link, Some(content), object, extras, can_change_identity, strings);
     let changed = |key: &str| -> Option<&str> {
         let initial = rows.iter().find(|row| row.key == Some(key))?;
         inputs.get(key).copied().filter(|value| *value != initial.value)

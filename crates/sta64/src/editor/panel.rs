@@ -176,6 +176,7 @@ pub(super) fn draw(
                         object,
                         extras,
                         can_change_objects,
+                        &editing.strings,
                     )
                 })
                 .unwrap_or_default();
@@ -242,7 +243,7 @@ pub(super) fn draw(
             && let Some(content) = &content
         {
             if let Some(name) = content.0.name(unit.def) {
-                ui.spawn(kit_text(&theme, name, theme.text_size, theme.text));
+                ui.spawn(kit_text(&theme, editing.caption(Some(&content.0), name), theme.text_size, theme.text));
             }
             if super::editable(&content.0, unit.def) {
                 ui.spawn((
@@ -283,12 +284,13 @@ pub(super) fn draw(
             ui.spawn((palette_row(&button_theme, "Back  ·  Tab", width), Act::Back));
         }
         for (i, entry) in entries.iter().enumerate() {
-            let label = match entry.kind {
+            let label = match &entry.kind {
                 super::EntryKind::Branch(_) => {
-                    format!("F{}  {}  ›", entry.slot + 1, entry.label)
+                    format!("F{}  {}  ›", entry.slot + 1, editing.strings.get_or_key(&entry.label))
                 }
-                super::EntryKind::Leaf { .. } => {
-                    format!("F{}  {}", entry.slot + 1, entry.label)
+                super::EntryKind::Leaf { odf, .. } => {
+                    let name = editing.caption(content.as_ref().map(|c| c.0.as_ref()), odf);
+                    format!("F{}  {name}", entry.slot + 1)
                 }
             };
             ui.spawn((palette_row(&button_theme, &label, width), Act::Entry(i)));

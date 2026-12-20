@@ -61,6 +61,9 @@ pub(crate) struct AuthoringRun;
 pub(crate) struct Editing {
     previous_fog: bool,
     palette: Palette,
+    // Keep the HUD table for the editing session, including the original
+    // values against which inspector drafts are compared on Apply.
+    strings: std::sync::Arc<sta_content::StringTable>,
     directory: Vec<usize>,
     /// The team used for placement, with zero reserved for neutral objects.
     placement_team: u8,
@@ -245,6 +248,7 @@ fn load_map(
     link: Option<ResMut<SimLink>>,
     document: Option<Res<Document>>,
     mount: Option<Res<Mounted>>,
+    strings: Option<Res<crate::ui::i18n::Strings>>,
     mut commands: Commands,
     mut notices: MessageWriter<Notice>,
 ) {
@@ -282,17 +286,18 @@ fn load_map(
             return;
         }
     }
-    commands.insert_resource(begin_editing(&mut link, mount.as_deref()));
+    commands.insert_resource(begin_editing(&mut link, mount.as_deref(), strings.as_deref()));
     commands.remove_resource::<EditorLoad>();
     next.set(AppState::InGame);
 }
 
-fn begin_editing(link: &mut SimLink, mount: Option<&Mounted>) -> Editing {
+fn begin_editing(link: &mut SimLink, mount: Option<&Mounted>, strings: Option<&crate::ui::i18n::Strings>) -> Editing {
     let previous_fog = link.fog_lifted();
     link.set_fog_lifted(true);
     let player = link.player();
     let placement_team = if player.is_player() { player.0 + 1 } else { 0 };
-    Editing { previous_fog, placement_team, palette: mount.map_or_else(Palette::default, |v| Palette::load(&v.0)), ..default() }
+    let strings = strings.map(|s| s.game_table()).unwrap_or_default();
+    Editing { previous_fog, placement_team, strings, palette: mount.map_or_else(Palette::default, |v| Palette::load(&v.0)), ..default() }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -303,6 +308,7 @@ pub(crate) fn toggle_key(
     editing: Option<Res<Editing>>,
     net: Option<Res<crate::game::net_match::NetGame>>,
     mount: Option<Res<Mounted>>,
+    strings: Option<Res<crate::ui::i18n::Strings>>,
     link: Option<ResMut<SimLink>>,
     mut selection: ResMut<Selection>,
     mut changed: MessageWriter<SelectionChanged>,
@@ -324,7 +330,7 @@ pub(crate) fn toggle_key(
         link.set_fog_lifted(playing.previous_fog);
         commands.remove_resource::<Editing>();
     } else {
-        commands.insert_resource(begin_editing(&mut link, mount.as_deref()));
+        commands.insert_resource(begin_editing(&mut link, mount.as_deref(), strings.as_deref()));
     }
     selection.0.clear();
     changed.write(SelectionChanged);
@@ -394,6 +400,14 @@ fn ground(aim: crate::input::select::AimState, y: f32, bounds: Option<&crate::ui
 }
 
 impl Editing {
+    /// Labels are presentation only. Clipboard entries and map objects keep
+    /// their original ODF identifiers even when two classes share a caption.
+    fn caption<'a>(&'a self, db: Option<&'a sta_content::ContentDb>, odf: &'a str) -> &'a str {
+        db.and_then(|db| db.unit(db.key(odf)?)).map_or(odf, |def| {
+            crate::ui::hud::model::craft_names::localized(def, &self.strings, odf)
+        })
+    }
+
     fn entries(&self) -> &[palette::Entry] {
         let mut entries = self.palette.root.as_slice();
         for &index in &self.directory {
@@ -512,7 +526,7 @@ fn tools(
             let inputs = drafts.iter().map(|(&key, value)| (key, value.as_str())).collect();
             let before = history::Checkpoint::take(&mut link, document.as_deref(), ids.as_deref(), names.as_deref(), &selection);
             let result = apply_inspector(id, &mut link, &content, bounds.as_deref(), document.as_deref_mut(),
-                ids.as_deref_mut(), names.as_deref_mut(), &inputs, restore);
+                ids.as_deref_mut(), names.as_deref_mut(), &inputs, restore, &editing.strings);
             match result {
                 Ok(updated) => {
                     if updated {
@@ -629,9 +643,9 @@ fn tools(
             editing.history.record(before);
             selection.0 = vec![id];
             changed.write(SelectionChanged);
-            editing.status = format!("Placed {odf}");
+            editing.status = format!("Placed {}", editing.caption(Some(&content.0), &odf));
         } else {
-            editing.status = format!("Could not place {odf} here");
+            editing.status = format!("Could not place {} here", editing.caption(Some(&content.0), &odf));
         }
         return;
     }
@@ -713,7 +727,7 @@ fn tools(
     let cut = allow_topology && editor_chord(&keys, KeyCode::KeyX);
     if (cut || editor_chord(&keys, KeyCode::KeyC)) && let Some(odf) = content.0.name(unit.def) {
         editing.clipboard = Some((odf.to_owned(), unit.owner));
-        editing.status = format!("Copied {odf}");
+        editing.status = format!("Copied {}", editing.caption(Some(&content.0), odf));
         if !cut {
             return;
         }
@@ -793,6 +807,7 @@ fn apply_inspector(
     names: Option<&mut crate::ui::hud::instance_names::InstanceNames>,
     inputs: &BTreeMap<&str, &str>,
     restore: bool,
+    strings: &sta_content::StringTable,
 ) -> Result<bool, String> {
     let index = ids.as_ref().and_then(|ids| ids.0.get(&id).copied())
         .filter(|&index| document.as_ref().is_some_and(|doc| doc.object(index).is_some()));
@@ -807,7 +822,7 @@ fn apply_inspector(
         let heading = [unit.heading.0.to_f32(), unit.heading.1.to_f32()];
         doc.prepare_placement(odf, team, unit.pos.to_f32(), heading)
     });
-    let plan = inspector::plan(id, link, content, object, new_placement, prior, can_change_identity, inputs, restore)?;
+    let plan = inspector::plan(id, link, content, object, new_placement, prior, can_change_identity, inputs, restore, strings)?;
     if !plan.changed {
         return Ok(false);
     }
