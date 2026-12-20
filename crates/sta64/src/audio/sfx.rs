@@ -680,6 +680,36 @@ mod tests {
         assert!(got.iter().position(|(n, _)| n == "ring.wav") > Some(dies), "the ring sounds after the delay, behind the death sound");
     }
 
+    /// Under the Fleet Operations hooks a rumble explosion is built on the fireball class and plays its `explSound`
+    /// once (read from the hooks, static): the frigate dying with a rumble fireball sounds it exactly once.
+    #[test]
+    fn a_rumble_explosion_sounds_its_explsound_once_under_the_fleet_operations_hooks() {
+        for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut boom = explosion("rumble", Some("rumble.wav"));
+            boom.class = "rumbleexplode".into();
+            boom.rumble = Some(sta_content::explosion::RumbleDef::default());
+            let db = sta_content::fake::db();
+            let mut b = sta_content::ContentDb::builder().profile(profile).features(db.features().clone());
+            for w in db.weapons() {
+                b = b.weapon(w.clone());
+            }
+            for u in db.units() {
+                let mut u = u.clone();
+                if u.odf == "fx_frigate" {
+                    u.fx.explosion = Some("rumble".into());
+                    u.sounds.explode = boom.sound.clone();
+                }
+                b = b.unit(u);
+            }
+            let db = b.build().unwrap().with_explosions(sta_content::ExplosionTable::from_parts([boom], [], sta_content::ChunkCfg::default()));
+            let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
+            let got = run(&mut app, &log, 60);
+            let rumbles: Vec<_> = got.iter().filter(|(n, _, _)| n == "rumble.wav").collect();
+            assert_eq!(rumbles.len(), 1, "{profile:?}: {got:?}");
+            assert_eq!(rumbles[0].2, Some([0.0, 0.0, 600.0]), "{profile:?}: at the explosion");
+        }
+    }
+
     #[test]
     fn a_ring_below_the_minimum_or_without_a_sound_is_silent() {
         for db in [ringing(0.0, 50.0, Some("ring.wav")), ringing(0.0, 10.0, None)] {

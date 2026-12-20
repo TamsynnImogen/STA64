@@ -1952,10 +1952,9 @@ pub struct WeaponDef {
     pub fire_sound: Option<String>,
     /// Ordnance or beam effect name (resolved client-side).
     pub fx: Option<String>,
-    /// A mining beam's drawn size: ordnance `radiusScale` and `lengthScale` (read from data;
-    /// the client scales the `shotGeometry` model by `(radius, radius, length / lengthScale)`).
-    /// `None` for every other weapon and for a mining beam with neither key. Render only: not
-    /// digested.
+    /// A model beam's drawn size (`weapon::MODEL_BEAM_CLASSES`): ordnance `radiusScale` and `lengthScale`, or the
+    /// class defaults; the client scales the `shotGeometry` model by `(radius, radius, length / lengthScale)`.
+    /// `None` for every other weapon. Render only: not digested.
     pub shot_scale: Option<ShotScale>,
     /// What the stock look draws the shot from (ordnance look keys). Render only: not digested.
     pub look: ShotLook,
@@ -2088,7 +2087,7 @@ pub struct WeaponDef {
     pub raw: Arc<sta_odf::Odf>,
 }
 
-/// A mining beam's `radiusScale` and `lengthScale` (ordnance keys, read from data).
+/// A model beam's `radiusScale` and `lengthScale` (ordnance keys, read from data; defaults: `weapon::model_beam_scale`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShotScale {
     pub radius: Fixed,

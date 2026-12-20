@@ -181,7 +181,7 @@ fn a_replacement_weapon_carries_its_timer_and_child_slots_up_to_the_smaller_cap(
     let children: Vec<EntityId> = (0..3).map(|_| spawn(&mut sim, &db, "rx_child")).collect();
     let ready = sim.clock + 50;
     // Slot 0 is free: the slots keep their places, so only the child in slot 1 fits the new cap of 2.
-    sim.replacements.set_mount(id, 0, Mount { ready, children: vec![None, Some(children[0]), Some(children[1])] });
+    sim.replacements.set_mount(id, 0, Mount { ready, children: vec![None, Some(children[0]), Some(children[1])], ..Default::default() });
     let new = script_replace(&mut sim, &db, id, "rx_two");
     let mount = sim.replacements.mount(new, 0).expect("the carried mount");
     assert_eq!((mount.ready, mount.children.as_slice()), (ready, &[None, Some(children[0])][..]));
@@ -200,7 +200,7 @@ fn a_child_that_changed_owner_frees_its_slot_before_the_copy() {
     let kept = spawn(&mut sim, &db, "rx_child");
     let lost = spawn(&mut sim, &db, "rx_child");
     sim.units.get_mut(lost).unwrap().owner = PlayerId(2);
-    sim.replacements.set_mount(id, 0, Mount { ready: 0, children: vec![Some(lost), Some(kept)] });
+    sim.replacements.set_mount(id, 0, Mount { ready: 0, children: vec![Some(lost), Some(kept)], ..Default::default() });
     let new = script_replace(&mut sim, &db, id, "rx_two");
     assert_eq!(sim.replacements.mount(new, 0).unwrap().children, [None, Some(kept), None]);
 }
@@ -258,8 +258,8 @@ fn a_restored_mount_with_more_child_slots_than_its_cap_is_refused() {
     let db = content(Profile::Fo4, &[("rx_one", &["rx_spawner_small"])]);
     let mut sim = world(&db);
     let id = spawn(&mut sim, &db, "rx_one");
-    sim.replacements.set_mount(id, 0, Mount { ready: 0, children: vec![None; 2] });
+    sim.replacements.set_mount(id, 0, Mount { ready: 0, children: vec![None; 2], ..Default::default() });
     assert!(super::Replacements::restore(sim.replacements.record(), &sim.units, Some(&db)).is_some());
-    sim.replacements.set_mount(id, 0, Mount { ready: 0, children: vec![None; 3] });
+    sim.replacements.set_mount(id, 0, Mount { ready: 0, children: vec![None; 3], ..Default::default() });
     assert!(super::Replacements::restore(sim.replacements.record(), &sim.units, Some(&db)).is_none());
 }

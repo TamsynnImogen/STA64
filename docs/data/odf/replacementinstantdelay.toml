@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Delay before instant replacements take effect (overridden by shotDelay)"
 
 [support]
-status = "partial"
-note = "Float read by the replace weapon loader; the 3.x hook defaults to zero, the 4.0 and Roots hooks default to the parent class's value, whose root is zero. No reader in Armada I or stock Armada II (string check). STA64's loader and its zero default match the reader in every Fleet Operations build. Consumer (read from the hooks, static): the delay counts only on ticks where the instant trigger holds; the 3.x hook also waits for the weapon's refire timer and fires a tick later. STA64 counts from the moment the object appears (#2300)."
+status = { FO3 = "partial", FO4 = "yes", Roots = "yes" }
+note = "Float read by the replace weapon loader; the 3.x hook defaults to zero, the 4.0 and Roots hooks default to the parent class's value, whose root is zero. No reader in Armada I or stock Armada II (string check). STA64's loader and its zero default match the reader in every Fleet Operations build. Consumer (read from the hooks, static): one delay per weapon, counted only on ticks where an instant trigger holds; in Roots also only while the owner has the weapon's special energy (unless `warpInSpeed` is zero). STA64 does the same. The 3.x hook also waits for the weapon's shot timer and fires a tick after the delay ran out, which STA64 does not (#2300)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

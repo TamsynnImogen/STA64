@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Seconds between repeated activations when the owner is kept; 0 disables"
 
 [support]
-status = "partial"
-note = "Float read by the replace weapon loader; the 3.x hook defaults to zero, the 4.0 and Roots hooks default to the parent class's value, whose root is zero. No reader in Armada I or stock Armada II (string check). STA64's loader and its zero default match the reader in every Fleet Operations build. Consumer (read from the hooks, static): in the 4.0 and Roots hooks the cycle timer runs only while the instant trigger holds and repeats whether or not the source is kept; the 3.x hook applies it only with `replacementKeepOwner`. STA64 schedules it from the last activation (#2300)."
+status = { FO3 = "partial", FO4 = "yes", Roots = "yes" }
+note = "Float read by the replace weapon loader; the 3.x hook defaults to zero, the 4.0 and Roots hooks default to the parent class's value, whose root is zero. No reader in Armada I or stock Armada II (string check). STA64's loader and its zero default match the reader in every Fleet Operations build. Consumer (read from the hooks, static): in the 4.0 and Roots hooks the cycle timer starts full with the weapon and counts only while an instant trigger holds and the first activation has happened, whether or not the source is kept; a Roots energy wait counts it as well, so after a long wait the next activation follows on the next tick; zero or less never repeats. STA64 does the same. The 3.x hook starts the cycle at the first activation, applies it only with `replacementKeepOwner`, counts it up past the cycle and waits for the shot timer; STA64 schedules it from the activation and does not wait (#2300)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

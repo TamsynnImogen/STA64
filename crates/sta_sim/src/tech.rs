@@ -323,8 +323,10 @@ pub(crate) fn build_allowed(
     {
         return false;
     }
-    // The AI rule stays with Evolution until the AI claim compares it per hook.
-    if db.profile() == sta_content::Profile::FleetOps4 && let Some(def) = definition
+    // `isResearchedByYard`: every Fleet Operations hook sends a computer player's request for a
+    // research pod with the flag to its yards instead of its research stations (read from the
+    // hooks, static: the same detour in the 3.x, 4.x and Roots hooks).
+    if db.profile().has_fo_hook() && let Some(def) = definition
         && sim.ai_seats.contains(&b.owner) && db.unit(what).is_some_and(|product| product.yard_research)
         && !matches!(def.class.0.as_str(), "shipyard" | "buildyard")
     {
@@ -580,6 +582,35 @@ mod tests {
         assert!(!build(&mut sim, P0, mine, "fx_cruiser"), "omitted: refused");
         assert!(!build(&mut sim, P1, theirs, "fx_cruiser"), "omitted: refused for the AI seat");
         assert!(!build(&mut sim, P1, theirs, "edit_page"));
+    }
+
+    /// `isResearchedByYard`: every Fleet Operations hook sends a computer player's research pod
+    /// with the flag to its yards (read from the hooks, static); stock Armada II has no such key.
+    #[test]
+    fn a_computer_players_yard_researched_pod_is_built_by_yards_under_every_hook() {
+        use sta_content::{DefRef, Profile};
+        for (profile, routed) in [(Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Sta2Classic, false)] {
+            let mut pod = UnitDef::new("pod", "researchpod");
+            pod.hull = Fixed::from_int(10);
+            pod.yard_research = true;
+            let mut station = UnitDef::new("lab", "starbase");
+            station.hull = Fixed::from_int(100);
+            station.build.list = vec![DefRef::new("pod")];
+            let mut yard = UnitDef::new("dock", "shipyard");
+            yard.hull = Fixed::from_int(100);
+            yard.build.list = vec![DefRef::new("pod")];
+            let db = ContentDb::builder().profile(profile).features(profile.features()).unit(pod).unit(station).unit(yard).build().unwrap();
+            let seat = |id: u8| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(),
+                control: if id == 0 { Control::Human } else { Control::Ai("test".into()) } };
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 3, map: Arc::new(sta_content::MapDef::empty()), content: Arc::new(db),
+                players: vec![seat(0), seat(1)], options: GameOptions::default(),
+            });
+            let (lab, dock, human_lab) = (spawn(&mut sim, "lab", P1), spawn(&mut sim, "dock", P1), spawn(&mut sim, "lab", P0));
+            assert_eq!(build(&mut sim, P1, lab, "pod"), !routed, "{profile:?}: the computer's research station");
+            assert!(build(&mut sim, P1, dock, "pod"), "{profile:?}: the computer's yard");
+            assert!(build(&mut sim, P0, human_lab, "pod"), "{profile:?}: a player is not routed");
+        }
     }
 
     #[test]

@@ -1,0 +1,4 @@
+#include "tb_page_yard.odf"
+unitName = "Duplicate page"
+buildItem3 = "TB_PAGE_LABEL.ODF"
+buildItem3Refit0 = "tb_t_cruiser"

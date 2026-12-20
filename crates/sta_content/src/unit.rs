@@ -780,26 +780,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     let (ship, evolve, trade_station) = (flag(&mut r, "ship"), flag(&mut r, "evolve"), flag(&mut r, "trade_station"));
     d.build.setup_scale = crate::build_time::SetupScale::of(profile, &file, ship, evolve, trade_station);
     d.build.officers = r.fixed("officerCost");
-    let item_limit = build_item_limit(profile);
-    // Publish actual products to the shared AI, tech and order paths.
-    // Research pods and module catalogues have their own indexed rules.
-    let pages = if profile.is_armada2() && matches!(d.class.0.as_str(), "shipyard" | "starbase") {
-        build_pages(odf)
-    } else {
-        Default::default()
-    };
-    for (slot, raw) in numbered(odf, "builditem").into_iter().filter(|(index, _)| item_limit.is_none_or(|limit| *index < limit)) {
-        let item = raw.trim().trim_matches('"').trim();
-        // `NULL` leaves a gap in the button grid; it is not a reference.
-        if !item.is_empty() && !item.eq_ignore_ascii_case("null") {
-            if let Some(page) = pages.get(&slot) {
-                d.build.has_submenus = true;
-                d.build.list.extend(page.values().map(|child| DefRef::new(child.as_str())));
-            } else {
-                d.build.list.push(DefRef::new(item));
-            }
-        }
-    }
+    d.build.list = root_items(odf, profile).map(|(_, item)| DefRef::new(item)).collect();
     d.build.availability = crate::build_availability::read(odf, profile, &file, r.warnings);
     // Only the Dominion War hook reads these keys. The Armada engines and the Evolution and
     // Roots hooks ignore both (read from the executables and hooks, static). Native keeps them.
@@ -1036,9 +1017,68 @@ const A2_BUILD_ITEMS: u32 = 14;
 /// (read from the hook, static).
 const FO_HOOK_BUILD_ITEMS: u32 = 57;
 
-/// A2FOHybridBuild's presentation ODF is never itself a product. Child
-/// indices are sparse and numeric. A child keeps its own product identity,
-/// so ordinary definition resolution and missing-reference warnings apply.
+/// Preserve the parent slot even when the profile skips holes in the grid.
+fn root_items(odf: &Odf, profile: crate::Profile) -> impl Iterator<Item = (u32, &str)> {
+    let limit = build_item_limit(profile);
+    numbered(odf, "builditem").into_iter().filter_map(move |(slot, raw)| {
+        let item = raw.trim().trim_matches('"').trim();
+        (limit.is_none_or(|max| slot < max) && !item.is_empty() && !item.eq_ignore_ascii_case("null"))
+            .then_some((slot, item))
+    })
+}
+
+/// Guide p. 549 and A2FOHybridBuild. Validate against the mounted classes
+/// before publishing the same products to AI, technology and order admission.
+/// Never fall back to purchasing a presentation class on malformed input.
+pub(crate) fn resolve_build_pages(
+    def: &mut UnitDef, profile: crate::Profile, units: &std::collections::BTreeSet<String>,
+    file: &str, warnings: &mut Vec<Warning>,
+) {
+    if !profile.is_armada2() || !matches!(def.class.0.as_str(), "shipyard" | "starbase") {
+        return;
+    }
+    let pages = build_pages(&def.raw);
+    if pages.is_empty() { return; }
+
+    let mut expanded = Vec::new();
+    let mut parents = std::collections::BTreeSet::new();
+    for (slot, item) in root_items(&def.raw, profile) {
+        let parent = stem(item);
+        let Some(page) = pages.get(&slot) else {
+            // Unknown ordinary items are diagnosed by the normal resolver.
+            expanded.push((false, DefRef::new(parent)));
+            continue;
+        };
+        def.build.has_submenus = true;
+        if !units.contains(&parent) {
+            warnings.push(Warning::new(file, format!("buildItem{slot}: missing submenu parent {parent}")));
+            continue;
+        }
+        if parents.contains(&parent) {
+            warnings.push(Warning::new(file, format!("buildItem{slot}: duplicate submenu parent {parent}, later page ignored")));
+            continue;
+        }
+        let start = expanded.len();
+        for (index, child) in page {
+            if units.contains(child) {
+                expanded.push((true, DefRef::new(child.as_str())));
+            } else {
+                warnings.push(Warning::new(file, format!("buildItem{slot}Refit{index}: missing build item {child}")));
+            }
+        }
+        if expanded.len() > start { parents.insert(parent); }
+    }
+    // Only resolved targets occupy slots. On overflow reject all pages,
+    // retaining plain siblings in their original order, never a prefix.
+    let count = expanded.iter().filter(|(_, item)| units.contains(&item.odf)).count();
+    if count > FO_HOOK_BUILD_ITEMS as usize {
+        warnings.push(Warning::new(file, "expanded build list exceeds 57 targets, submenus rejected"));
+        expanded.retain(|(child, _)| !child);
+    }
+    def.build.list = expanded.into_iter().map(|(_, item)| item).collect();
+}
+
+/// Child indices are sparse, numeric and independent of the parent slot.
 fn build_pages(odf: &Odf) -> std::collections::BTreeMap<u32, std::collections::BTreeMap<u32, String>> {
     fn slot(index: &str) -> Option<u32> {
         if !index.bytes().all(|b| b.is_ascii_digit()) { return None; }

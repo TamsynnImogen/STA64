@@ -175,6 +175,12 @@ pub enum SimEvent {
     /// Operations 4 and Roots hooks) a replacement weapon's activation. Nothing was charged. The
     /// client's shortage advisor lines follow it. Not hashed. Appended to preserve event tags.
     StartRefused { by: EntityId, shortage: crate::production::afford::Shortfall },
+    /// Fleet Operations hooks: a replacement weapon's `selectMode` other than 2, after its
+    /// [`SimEvent::Replaced`] (whose `select` is then false). Each of `results` is selected where
+    /// `old` was selected, or wherever it is with `always` (`selectMode` 1), in `old`'s place in
+    /// the selection; with `group` the first result joins `old`'s numbered groups. Selection and
+    /// groups are the client's. Not hashed. Appended to preserve event tags.
+    ReplacementSelect { old: EntityId, results: Vec<EntityId>, always: bool, group: bool },
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.

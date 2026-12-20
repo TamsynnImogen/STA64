@@ -6,5 +6,7 @@ kind = "bool"
 purpose = "Pod is researched by a yard"
 
 [support]
-status = { A1 = "partial", A2 = "partial", FO3 = "partial", FO4 = "yes", Roots = "partial" }
-verified = { FO4 = "exe" }
+status = "yes"
+note = "Read into the research pod's class record by all three Fleet Operations hooks and consumed by the same detour of the computer player's unit requests (read from the hooks, static): a research pod with the flag is requested from the computer's yards instead of its research stations. Players are not routed. Armada I and stock Armada II have neither the key nor the detour. STA64 refuses a computer player's build of such a pod anywhere but a yard, in every Fleet Operations profile."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

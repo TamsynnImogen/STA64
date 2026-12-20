@@ -777,6 +777,7 @@ fn step_sim(
     mut hit_shields: ResMut<HitShields>,
     mut selection: ResMut<Selection>,
     mut selection_changed: MessageWriter<SelectionChanged>,
+    mut groups: Option<ResMut<crate::input::select::ControlGroups>>,
     removals: Option<Res<ScriptRemovals>>,
     (mut admirals_log, content, cinematic): StepExtras<'_>,
 ) {
@@ -804,7 +805,9 @@ fn step_sim(
         if let Some(r) = &removals {
             events.retain(|e| !matches!(e, SimEvent::Destroyed { id, .. } if r.take(*id)));
         }
-        if remap_replaced_selection(&mut selection, &events, link.real_curr(), link.player()) {
+        let remapped = remap_replaced_selection(&mut selection, &events, link.real_curr(), link.player());
+        let selected = apply_replacement_select(&mut selection, groups.as_mut().map(|g| g.reborrow()), &events, link.real_curr(), link.player());
+        if remapped || selected {
             selection_changed.write(SelectionChanged);
         }
         hit_shields.publish(events, link.real_curr(), content.as_deref().map(|c| &*c.0), &mut out);
@@ -901,9 +904,77 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
     changed
 }
 
+/// Fleet Operations `selectMode` ([`SimEvent::ReplacementSelect`]; read from the hooks, static):
+/// each selectable result goes into the selection in the old object's place when the old one was
+/// selected; with `always` the player's own results are added at the end when it was not (INTERIM:
+/// whether value 1 selects another player's results is not measured); an old object that is gone
+/// leaves the selection. With `group` the first result joins every numbered group of the old
+/// object.
+fn apply_replacement_select<G: std::ops::DerefMut<Target = crate::input::select::ControlGroups>>(
+    selection: &mut Selection, mut groups: Option<G>,
+    events: &[SimEvent], view: &WorldView, player: PlayerId,
+) -> bool {
+    let mut changed = false;
+    for event in events {
+        let SimEvent::ReplacementSelect { old, results, always, group } = event else { continue };
+        let pickable = |id: &EntityId| view.unit(*id).is_some_and(|u| u.hull[0] > sta_sim::Fixed::ZERO && crate::input::select::selectable(u));
+        let ours = |id: &EntityId| pickable(id) && view.unit(*id).is_some_and(|u| u.owner == player);
+        let at = selection.0.iter().position(|id| id == old);
+        if at.is_some() || *always {
+            let picked: Vec<EntityId> = results.iter().copied()
+                .filter(|id| if at.is_some() { pickable(id) } else { ours(id) } && !selection.0.contains(id)).collect();
+            if !picked.is_empty() {
+                let at = at.unwrap_or(selection.0.len());
+                selection.0.splice(at..at, picked);
+                changed = true;
+            }
+        }
+        if view.unit(*old).is_none() && let Some(gone) = selection.0.iter().position(|id| id == old) {
+            selection.0.remove(gone);
+            changed = true;
+        }
+        // Read first and written only on a join, so the resource's change detection stays quiet.
+        if *group && let (Some(first), Some(groups)) = (results.first().filter(|id| ours(id)), groups.as_mut())
+            && groups.groups.iter().any(|g| g.contains(old) && !g.contains(first))
+        {
+            for g in groups.groups.iter_mut().filter(|g| g.contains(old) && !g.contains(first)) {
+                g.push(*first);
+            }
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fleet_operations_replacement_selects_its_results_where_the_old_one_was() {
+        let mut sim = Sim::new(1);
+        let spawn = |sim: &mut Sim, owner| sim.spawn(owner, SimVec3::ZERO,
+            (Fixed::ZERO, Fixed::ONE), MoveStats::from_f32(140.0, 100.0, 1.0, 1.0, 1.0));
+        let (first, other, a, b, gone) = (spawn(&mut sim, 0), spawn(&mut sim, 0), spawn(&mut sim, 0), spawn(&mut sim, 0), EntityId(999));
+        let mut view = (*sim.view()).clone();
+        for unit in &mut view.units {
+            unit.hull = [Fixed::ONE; 2];
+        }
+        let select = |always, group| [SimEvent::ReplacementSelect { old: gone, results: vec![a, b], always, group }];
+        // Value 0: the old one was selected, so are the results, in its place, and the first joins its group.
+        let mut selection = Selection(vec![first, gone, other]);
+        let mut groups = crate::input::select::ControlGroups::default();
+        groups.groups[3] = vec![gone];
+        assert!(apply_replacement_select(&mut selection, Some(&mut groups), &select(false, true), &view, PlayerId(0)));
+        assert_eq!(selection.0, [first, a, b, other]);
+        assert_eq!(groups.groups[3], [gone, a]);
+        // Value 0, the old one not selected: nothing is selected.
+        let mut selection = Selection(vec![first]);
+        assert!(!apply_replacement_select(&mut selection, None::<&mut crate::input::select::ControlGroups>, &select(false, false), &view, PlayerId(0)));
+        assert_eq!(selection.0, [first]);
+        // Value 1 selects them anyway.
+        assert!(apply_replacement_select(&mut selection, None::<&mut crate::input::select::ControlGroups>, &select(true, false), &view, PlayerId(0)));
+        assert_eq!(selection.0, [first, a, b]);
+    }
 
     #[test]
     fn a_repair_ack_preserves_only_an_explicit_target() {
