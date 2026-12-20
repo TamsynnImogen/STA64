@@ -3,6 +3,7 @@ title: Units, overrides and craft names
 description: Base definitions, one-value overrides and craft names.
 status: works
 sources:
+  - crates/sta64/src/render/units/swarm.rs
   - crates/sta_odf/src/lib.rs
   - crates/sta_odf/src/cst.rs
   - docs/ODF_FMT.md
@@ -130,3 +131,27 @@ file has none; moons, wormholes and latinum do not. `distanceBelowGrid` alone
 sinks nothing: Roots uses a positive value on craft and stations as an AI
 grouping tag. The black hole's pull follows its height, so a sunk hole also
 pulls downward. Armada I keeps the given height.
+
+## Ambient craft
+
+Armada II family and Native units can carry visual traffic. Each numbered
+`swarm` names a model. Its members travel with the host and disappear with
+it. They have no orders, targeting, collision or save records.
+
+```ini title="patrol-yard.odf"
+swarm0 = "courier"
+swarm0Count = 5
+swarm0Hardpoint = "launch"
+swarm0Interaction = "pier1" "pier2"
+swarm0InteractionTime = 3
+swarm0MinSpeed = 6
+swarm0MaxSpeed = 10
+swarm0Radius = 50
+```
+
+Indices 0–63 may have gaps. Each definition allows up to 256 members and
+a host allows 1024 total. Launch and interaction points reserve one space
+each by default. Set `HardpointCapacity` or `InteractionCapacity` on the
+numbered prefix to zero for unlimited visits. With `AvoidHost` enabled,
+the roaming distance starts outside the hull. Use `MinRadius`, `MaxRadius`
+and `HostClearance` to adjust the volume.

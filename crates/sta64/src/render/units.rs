@@ -36,6 +36,7 @@ use crate::sim_link::{SimEntity, SimLink};
 use crate::viewer::{Mounted, TeamColours};
 
 mod diagnostics;
+mod swarm;
 
 #[cfg(test)]
 #[path = "units/defiant_tests.rs"]
@@ -168,6 +169,8 @@ pub struct UnitsRenderPlugin;
 impl Plugin for UnitsRenderPlugin {
     fn build(&self, app: &mut App) {
         add_view_systems(app);
+        app.add_systems(PostUpdate, swarm::advance.before(TransformSystems::Propagate)
+            .run_if(resource_exists::<AnimClock>));
         crate::render::seat_colours::build(app);
         app.init_resource::<crate::render::construction::ConstructionEdges>()
             .init_resource::<crate::render::construction::ConstructionWork>()
@@ -739,6 +742,11 @@ pub(crate) fn attach_models(
         }
         if def.class.0.eq_ignore_ascii_case("planet_obj") {
             model_scene::spawn_planet_nimbus(&mut ctx, &def.model, e);
+        }
+        if let Some(unit) = sim
+            && content.0.profile() != sta_content::Profile::Sta1Classic
+        {
+            swarm::attach(&mut ctx, &mut models, &vfs.0, &def.raw, &model, &stats, e, unit.0, partial);
         }
         let policy = models.appearance.entry(need.0).or_insert_with(|| {
             crate::render::appearance::ModelInstance::new(need.0, model.clone(), model_scale, def).policy
