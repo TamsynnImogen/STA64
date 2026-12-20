@@ -117,3 +117,24 @@ classic AssetVersion range. Compare a merged mod copy with an overlay over
 that same classic parent. For duplicate ODF stems compare the winning
 definitions as well as the profile. A standalone copy can preserve flat
 lookup where an overlay's precedence would select a different file.
+
+### Installed skirmish replay checks (#2306, #2277, #2278)
+
+The Linux check uses `sta_bench` test
+`an_installed_skirmish_capture_replays_to_the_same_digest` with
+`STA64_TEST_INSTALL` and optionally `STA64_TEST_MOD`. Run with
+`--nocapture` and exclude any SKIP. The selected VFS name is required
+for A1's companion MDF. Check that both seats have units and reload the
+capture from its recorded install. The human and idle seats run 300 ticks.
+
+The GOG games, Future Tense, Millennium Project 2.0.3, Borg Incursion 2
+(including 3.01 and Counterstrike) and Vital Responses (base, 1.1 and
+1.2 beta) gave matching direct and Roots content digests within each
+pair. Each of these 20 runs replayed to its own final digest. This checks
+mounting, opening fleets and deterministic playback. It leaves AI,
+visual fidelity, warnings and original-game comparison open.
+
+The local Fleet Ops 4.0Z package declares 50000 (Roots). A separate
+40000 control selected FleetOps4 and changed the digest. Keep these
+observations separate. KA2 AE 1.6 declares 40000. Its 37 legacy campaign
+entries remained unstarted in the readiness probe.
