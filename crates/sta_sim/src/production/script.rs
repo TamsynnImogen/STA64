@@ -154,6 +154,7 @@ impl crate::Sim {
         self.default_alert(id);
         self.register_fleet_cloak(id);
         self.register_fleet_perception(id);
+        self.take_class_label(id);
         let from = self.events.len();
         self.inherit_builder_ai(from, vec![(station, id)]);
         if let Some(race) = self.unit_race(station).map(str::to_owned)

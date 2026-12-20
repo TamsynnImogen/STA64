@@ -901,8 +901,11 @@ mod tests {
         let content = Arc::new(b.build().unwrap());
         let mut sim = Sim::from_setup(&GameSetup { content: content.clone(), ..setup(MapDef::empty()) });
         let key = |odf: &str| content.key(odf).unwrap();
-        let yard = sim.units.next_id();
         let bench = |seq, e| cmd(PlayerId::BENCH, seq, CommandKind::Edit(e));
+        let spawned = sim.units.next_id();
+        sim.step(&[spawn(0, &content, "fx_frigate", 0, v(900, 0, 0))]);
+        assert_eq!(sim.labels.get(spawned).map(String::as_str), Some("FixtureBuilt"), "a spawned object takes it too");
+        let yard = sim.units.next_id();
         sim.step(&[
             spawn(1, &content, "fx_yard", 0, v(0, 0, 0)),
             bench(2, Edit::Cargo(PlayerId(0), 0, Fixed::from_int(50_000))),

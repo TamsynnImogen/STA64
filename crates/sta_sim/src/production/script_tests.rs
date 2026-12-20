@@ -38,6 +38,7 @@ fn content() -> Arc<ContentDb> {
     market.class = sta_content::ClassLabel::new("trading_station");
     let mut hauler = UnitDef::new("q_hauler", "freighter");
     hauler.race = "fx".into();
+    hauler.stats.label = Some("q_hauler_tag".into());
     hauler.hull = Fixed::from_int(100);
     hauler.crew = Fixed::from_int(50);
     hauler.maximum_crew = Some(Fixed::from_int(50));
@@ -153,6 +154,8 @@ fn build_freighter_makes_the_free_freighter_now_at_no_cost() {
         let u = sim.units.get(*id).unwrap();
         assert_eq!((u.def, u.owner), (hauler, OWNER));
         assert!(u.flags.contains(crate::view::UnitFlags::ENGINES_OFF), "a system with no hit points starts offline");
+        // Like every constructed object it takes its class `label` (read from the executables, static).
+        assert_eq!(sim.labels.get(*id).map(String::as_str), Some("q_hauler_tag"));
     }
     assert_eq!(sim.units.get(mine).unwrap().crew.unwrap()[0], Fixed::from_int(150), "its crew came from the station");
     assert_eq!(stock(&sim), Fixed::from_int(100), "no charge");

@@ -1586,6 +1586,12 @@ mod class_objects;
 mod producers;
 mod docks;
 mod economy_names;
+mod seats_session;
+mod world_names;
+mod sim_reads;
+mod draw_calls;
+mod map_nebulae;
+
 /// A unit the script did not make (a yard's product, a bench spawn) joins the label table with its
 /// class `label`, so `findOne` finds it; map units keep their own labels (read from the
 /// executables, static; invented names).
@@ -1614,9 +1620,3 @@ fn a_unit_made_after_the_start_is_found_by_its_class_label() {
     assert_eq!(g.rt.eval::<Option<u32>>("return EntityFinder():findOne('built_one').id").unwrap(), Some(id.0));
     assert!(g.rt.labels().contains(&(EntityId(3), "wing".to_owned())), "a map label stays");
 }
-
-mod seats_session;
-mod world_names;
-mod sim_reads;
-mod draw_calls;
-mod map_nebulae;
