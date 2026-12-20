@@ -2151,6 +2151,11 @@ maxRotationSpeed = 0.5
             assert_eq!(read_in(profile, plain_base).repair.decommission_facility, Some(false), "{profile:?}: a starbase without the key is no facility");
             assert_eq!(read_in(profile, other).repair.decommission_facility, None, "{profile:?}: only the yard classes read the key");
         }
+        let plain_build_yard = "classLabel = \"buildyard\"\n";
+        assert_eq!(read_in(Sta2Classic, plain_build_yard).repair.decommission_facility, None, "stock Armada II has no build yard class");
+        for profile in [Fo3, FleetOps4, Fo4] {
+            assert_eq!(read_in(profile, plain_build_yard).repair.decommission_facility, Some(true), "{profile:?}: the build yard defaults on as a shipyard");
+        }
         assert_eq!(read_in(Sta1Classic, yard).repair.decommission_facility, None, "Armada I has no decommission yards");
         assert_eq!(read_in(Sta1Classic, base).repair.decommission_facility, None);
         assert_eq!(read_in(Native, yard).repair.decommission_facility, None, "Native reads the authored flag only");
