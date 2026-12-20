@@ -106,6 +106,59 @@ impl Scripted {
     }
 }
 
+/// The crafts whose last commanded special was `beneficial` (Armada II family; read from the
+/// executable, static). The engine keeps the value in a per-craft flag that a commanded special
+/// writes as it is set up and that only the next commanded special overwrites; its target rule
+/// for a plain attack order reads it too ([`Sim::beneficial_picks`]). A craft is listed while
+/// its flag is on. Saved in one record appended in the development format, in the digest once
+/// any is listed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LastSpecialBeneficial(std::collections::BTreeSet<EntityId>);
+
+impl LastSpecialBeneficial {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains(&self, id: EntityId) -> bool {
+        self.0.contains(&id)
+    }
+
+    pub(crate) fn set(&mut self, id: EntityId, on: bool) {
+        if on {
+            self.0.insert(id);
+        } else {
+            self.0.remove(&id);
+        }
+    }
+
+    pub(crate) fn remove(&mut self, id: EntityId) {
+        self.0.remove(&id);
+    }
+
+    /// The snapshot record: the listed crafts in id order.
+    pub(crate) fn rows(&self) -> Vec<EntityId> {
+        self.0.iter().copied().collect()
+    }
+
+    /// `None` for rows out of order, repeated or of an unknown entity.
+    pub(crate) fn from_rows(rows: Vec<EntityId>, exists: impl Fn(EntityId) -> bool) -> Option<Self> {
+        if !rows.windows(2).all(|w| w[0] < w[1]) || !rows.iter().all(|&id| exists(id)) {
+            return None;
+        }
+        Some(Self(rows.into_iter().collect()))
+    }
+
+    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        h.str("last_special_beneficial");
+        h.u64(self.0.len() as u64);
+        for id in &self.0 {
+            h.u64(u64::from(id.0));
+        }
+    }
+}
+
 impl Sim {
     pub(crate) fn order_a1_special_attack(
         &mut self, player: PlayerId, id: EntityId, slot: u8, target: Target,
@@ -147,8 +200,8 @@ impl Sim {
     /// computer player's craft whatever the special. The Fleet Operations hooks drop that
     /// computer-player case, so under them a beneficial special never turns the regular weapons
     /// on the unit it helps. Without a row the craft picks its target as it would idle (an
-    /// enemy, or none). Not followed: the engine keeps the last commanded special's
-    /// `beneficial` and applies the same test to a later attack order's target.
+    /// enemy, or none). The engine keeps the last commanded special's `beneficial`
+    /// and applies the same test to a later attack order's target ([`Sim::beneficial_picks`]).
     pub(crate) fn special_fire_targets(&mut self, db: &ContentDb) -> Vec<(EntityId, EntityId)> {
         if self.scripted.special_attacks.is_empty() || !db.profile().is_armada2() {
             return Vec::new();
@@ -177,6 +230,73 @@ impl Sim {
             let computer = computer_case && self.ai_seats.contains(&owner);
             ((visible && !blocked && !beneficial) || computer).then_some((id, target))
         }).collect()
+    }
+
+    /// A commanded special of `id` in `slot` at `target`, ordered by `player`, is stored as the
+    /// craft's order (Armada II family): the craft's flag takes the special's `beneficial`,
+    /// whatever the cast then does (cooldown, energy and readiness are not asked). The engine
+    /// stores no order, and so sets nothing, for an order with no target or for a multi-ship
+    /// special (the fusions that need several crafts); a computer player fires its specials directly,
+    /// never through this order (read from the executable, static), so STA64's computer
+    /// players' special orders set nothing either.
+    pub(crate) fn latch_commanded_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) {
+        if !db.profile().is_armada2() || target == Target::None || self.ai_seats.contains(&player) {
+            return;
+        }
+        let Some(weapon) = self.a1_script_special(db, id, slot) else { return };
+        use sta_content::{A2Effect, stock_special::{Beam, StockSpecial}};
+        let multi_ship = matches!(weapon.a2_special.map(|s| s.effect),
+            Some(A2Effect::Stock(StockSpecial::CubeFusion { .. } | StockSpecial::Beam { effect: Beam::BioPulse { .. }, .. })));
+        if multi_ship {
+            return;
+        }
+        let on = weapon.base.beneficial == Some(true);
+        self.last_special_beneficial.set(id, on);
+    }
+
+    /// The crafts whose plain attack order's target fails the commanded-target test this tick
+    /// because their last commanded special was `beneficial`, with the enemy that becomes their
+    /// current target instead (Armada II family; read from the executable and the three Fleet
+    /// Operations hooks, static). Stock Armada II lets a computer player's craft keep its
+    /// ordered target whatever the flag; the hooks remove that case. A failing craft keeps its
+    /// ordered target while it is within its weapons' reach; otherwise the combat assessment's
+    /// best-scored enemy within its scan range (not only its weapons' reach; the same pick as
+    /// the idle assist's own target) becomes its current target: its regular weapons fire at
+    /// it and it closes on it as on an attack order's target. With no such enemy it has no
+    /// row and keeps closing on its ordered target. Ascending.
+    pub(crate) fn beneficial_picks(&mut self, db: &ContentDb) -> Vec<(EntityId, EntityId)> {
+        if self.last_special_beneficial.is_empty() || !db.profile().is_armada2() {
+            return Vec::new();
+        }
+        let computer_case = !db.profile().has_fo_hook();
+        let latched: Vec<(EntityId, EntityId)> = self.last_special_beneficial.rows().into_iter()
+            .filter(|&id| !(computer_case && self.units.get(id).is_some_and(|u| self.ai_seats.contains(&u.owner))))
+            .filter_map(|id| Some((id, self.weapons.attack_of(id)?)))
+            .collect();
+        if latched.is_empty() {
+            return Vec::new();
+        }
+        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
+        let derelicts = crate::combat::targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let planets = crate::combat::fire_node::Planets::of(db, &self.units);
+        let mut rows = Vec::new();
+        for (id, ordered) in latched {
+            let (Some(u), Some(o)) = (self.units.get(id), self.units.get(ordered)) else { continue };
+            let Some(def) = db.unit(u.def) else { continue };
+            let Some(range) = crate::movement::approach::attack_range(db, def) else { continue };
+            if crate::combat::weapons::in_fire_reach(db, u, o, range) {
+                continue;
+            }
+            let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
+            let candidates = self.units.iter().filter(|t| t.id != ordered
+                && crate::combat::targeting::candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
+                && !self.marked_for(u, t) && !planets.block(u.pos, t.pos, t.id));
+            if let Some(pick) = crate::combat::targeting::best(db, u, def.sensor.max(range), false, candidates) {
+                rows.push((id, pick.id));
+            }
+        }
+        rows
     }
 
     /// Whether `id`'s special in `slot` has `warpEnable` on (absent: off).

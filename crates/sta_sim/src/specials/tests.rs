@@ -724,8 +724,10 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     run(&mut live, &[cloak(1, c, true)], 40);
     let mut bytes = live.snapshot();
     bytes.truncate(bytes.len() - crate::fingerprint::LEN);
-    // The development format's mining shots, mining difficulty, invalid-target marks, probe torpedoes
-    // and enemy-of-all flags are last (five empty lists), after the build-time modifier (one byte, 100).
+    // The development format's mining shots, mining difficulty, invalid-target marks, probe torpedoes,
+    // enemy-of-all flags and last-special beneficial flags are last (six empty lists), after the
+    // build-time modifier (one byte, 100).
+    assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));

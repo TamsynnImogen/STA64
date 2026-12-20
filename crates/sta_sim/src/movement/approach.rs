@@ -649,6 +649,9 @@ impl Sim {
         // Armada II family: planets across the line of fire (`combat::fire_node`); empty elsewhere.
         let planets = if attacks.is_empty() { Default::default() } else { crate::combat::fire_node::Planets::of(&db, &self.units) };
         for (id, tid) in attacks {
+            // After a beneficial special the craft may close on another enemy than its order's
+            // target (`Sim::beneficial_picks`).
+            let tid = self.weapons.beneficial_pick(id).unwrap_or(tid);
             if self.scripted.a1_special_detouring(id) || db.profile() == sta_content::Profile::Sta2Classic && self.wormhole_transit.in_transit(id) {
                 continue;
             }

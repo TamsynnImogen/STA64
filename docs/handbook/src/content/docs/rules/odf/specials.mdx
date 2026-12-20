@@ -7,6 +7,7 @@ sources:
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/orders/flow.rs
   - crates/sta_sim/src/orders/a1_special_attack.rs
+  - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_content/src/stock_special.rs
   - crates/sta64/src/ui/hud/stock/drift.rs
   - crates/sta_sim/src/kinematics/borg.rs
@@ -196,6 +197,13 @@ weapon changes what the craft is doing, by keys of the weapon:
   special's target for its regular weapons whatever the special (they fire
   only if they may target allies). The Fleet Operations builds remove that
   exception.
+  The craft remembers whether its last special ordered at a target was
+  beneficial until the next such order (a computer player's own special use
+  does not count). While it was, an attack order's target gets the same
+  test: out of reach, the best enemy the craft sees becomes its target, and
+  it fires at that enemy and closes on it instead; with no enemy in sight it
+  keeps closing on its ordered target (in stock Armada II for a player's
+  craft only).
 - Armada I reads `switchToAttack` but its specials are not changed here.
 
 `toggle` (absent: off) decides whether ordering an active special again, with

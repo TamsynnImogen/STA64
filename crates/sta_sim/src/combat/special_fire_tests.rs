@@ -197,3 +197,210 @@ fn a_planet_across_the_line_keeps_the_regular_weapons_off_the_special_target() {
         assert_eq!(fired.first(), Some(&bait), "{profile:?}: the idle rule's pick");
     }
 }
+
+/// Caster (player 0, a computer player when `computer`) first ordered to use its special (on
+/// its own unit 300 ahead, or on an enemy), then to attack an enemy beyond its guns' reach (900
+/// to the side), with a second enemy at `bait` on the other side when given. Whom its regular
+/// weapons fired at in five seconds after, the sim and [caster, far enemy, second enemy].
+fn attack_after_special(profile: Profile, beneficial: bool, computer: bool, bait: Option<i32>) -> (Vec<EntityId>, Sim, [EntityId; 3]) {
+    attack_after_special_flagged(profile, beneficial, computer, bait, false)
+}
+
+/// [`attack_after_special`], the caster's flag set by hand after the special when `flag` (as a
+/// mission script's order on a computer player's craft would).
+fn attack_after_special_flagged(profile: Profile, beneficial: bool, computer: bool, bait: Option<i32>, flag: bool) -> (Vec<EntityId>, Sim, [EntityId; 3]) {
+    let effect = if beneficial { restore() } else { A2Effect::SensorJammer };
+    let mut sim = sim(db(profile, special(effect, beneficial), false), computer);
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let (caster_def, other) = (db.key("fx_caster").unwrap(), db.key("fx_other").unwrap());
+    let caster = sim.spawn_def(caster_def, PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let friend = sim.spawn_def(other, PlayerId(0), at(0, 300), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let far = sim.spawn_def(other, PlayerId(1), at(900, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    // Without a second enemy one is still spawned, beyond every scan range.
+    let bait = sim.spawn_def(other, PlayerId(1), at(bait.unwrap_or(-20_000), 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    for id in [friend, far, bait] {
+        let u = sim.units.get_mut(id).unwrap();
+        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+    }
+    let aim = if beneficial { friend } else { far };
+    let special = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![caster], slot: 0, target: Target::Entity(aim) }) };
+    WorldSource::step(&mut sim, &[special]);
+    if flag {
+        sim.last_special_beneficial.set(caster, true);
+    }
+    let attack = Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Attack { units: vec![caster], target: far }) };
+    let mut fired = Vec::new();
+    for i in 0..30 * 5 {
+        let cmds = if i == 0 { vec![attack.clone()] } else { Vec::new() };
+        for e in WorldSource::step(&mut sim, &cmds).events {
+            if let SimEvent::Fired { shooter, target: Aim::Entity(t), .. } = e
+                && shooter == caster
+                && !fired.contains(&t)
+            {
+                fired.push(t);
+            }
+        }
+    }
+    (fired, sim, [caster, far, bait])
+}
+
+/// The caster's movement goal: toward the far enemy (`x > 0`), toward the second enemy
+/// (`x < 0`), or none.
+fn goal_x(sim: &Sim, caster: EntityId) -> Option<Fixed> {
+    sim.units.get(caster).unwrap().target.map(|t| t.x)
+}
+
+const A2: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// After a beneficial commanded special, a later attack order's target fails the engine's
+/// commanded-target test (the flag only the next commanded special overwrites). Out of reach,
+/// the combat assessment's best enemy becomes the craft's current target: with that enemy in
+/// reach the craft fires at it and stands, it does not close on its ordered target. After a
+/// special that is not beneficial the craft holds for its ordered target and closes on it
+/// (stock and Fleet Operations 3.x and Evolution fire at nothing meanwhile; Roots fires at the
+/// enemy in reach either way). Read from the executable, static.
+#[test]
+fn after_a_beneficial_special_an_attack_order_out_of_reach_takes_the_best_enemy_and_stands() {
+    for profile in A2 {
+        let (fired, sim, [caster, far, bait]) = attack_after_special(profile, true, false, Some(-200));
+        assert!(!fired.contains(&far), "{profile:?}: {fired:?}");
+        assert_eq!(fired.first(), Some(&bait), "{profile:?}: the assessment's pick");
+        assert!(goal_x(&sim, caster).is_none_or(|x| x <= Fixed::ZERO), "{profile:?}: does not close on the ordered target");
+        let (fired, sim, [caster, ..]) = attack_after_special(profile, false, false, Some(-200));
+        assert!(goal_x(&sim, caster).is_some_and(|x| x > Fixed::ZERO), "{profile:?}: closes on the ordered target");
+        if profile != Profile::Fo4 {
+            assert!(fired.is_empty(), "{profile:?}: holds for the ordered target: {fired:?}");
+        }
+    }
+}
+
+/// The best enemy need not be in reach: within the craft's scan range it becomes the current
+/// target and the craft closes on it, not on its ordered target. With no enemy in scan range the
+/// craft keeps closing on its ordered target.
+#[test]
+fn the_best_enemy_out_of_reach_is_approached_and_with_none_the_ordered_target_is() {
+    for profile in A2 {
+        let (fired, sim, [caster, far, _]) = attack_after_special(profile, true, false, Some(-800));
+        assert!(!fired.contains(&far), "{profile:?}: {fired:?}");
+        assert!(goal_x(&sim, caster).is_some_and(|x| x < Fixed::ZERO), "{profile:?}: closes on the best enemy");
+        let (fired, sim, [caster, ..]) = attack_after_special(profile, true, false, None);
+        assert!(fired.is_empty(), "{profile:?}: {fired:?}");
+        assert!(goal_x(&sim, caster).is_some_and(|x| x > Fixed::ZERO), "{profile:?}: closes on the ordered target");
+    }
+}
+
+/// A computer player fires its specials directly, never through a commanded special order, so
+/// its special orders set no flag: its attack order holds for the ordered target as before.
+#[test]
+fn a_computer_players_special_order_sets_no_flag() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let (fired, sim, [caster, ..]) = attack_after_special(profile, true, true, Some(-200));
+        assert!(!sim.last_special_beneficial.contains(caster), "{profile:?}");
+        assert!(fired.is_empty(), "{profile:?}: {fired:?}");
+    }
+}
+
+/// Stock Armada II keeps a computer player's craft on its ordered target whatever the flag;
+/// the Fleet Operations hooks remove that case.
+#[test]
+fn a_flagged_stock_computer_players_craft_keeps_its_ordered_target_fleet_ops_does_not() {
+    let (fired, _, _) = attack_after_special_flagged(Profile::Sta2Classic, true, true, Some(-200), true);
+    assert!(fired.is_empty(), "stock computer player: {fired:?}");
+    for profile in [Profile::Fo3, Profile::FleetOps4] {
+        let (fired, _, [_, _, bait]) = attack_after_special_flagged(profile, true, true, Some(-200), true);
+        assert_eq!(fired.first(), Some(&bait), "{profile:?}");
+    }
+}
+
+/// A two-special caster: slot 0 beneficial (shield restoring, short reach), slot 1 not (a
+/// sensor jammer); a friend 300 ahead and an enemy 300 to the side, both out of reach.
+fn two_specials(profile: Profile) -> (Sim, EntityId, EntityId, EntityId) {
+    let mut d = db(profile, special(restore(), true), false);
+    let mut jam_def = WeaponDef::new("fx_jam", "fx_jam", WeaponKind::Beam);
+    jam_def.base.special = Some(true);
+    jam_def.base.beneficial = Some(false);
+    jam_def.range = n(60);
+    jam_def.energy_cost = n(30);
+    jam_def.shot_speed = n(1000);
+    jam_def.refire = 4;
+    jam_def.a2_special = Some(A2SpecialDef { effect: A2Effect::SensorJammer, target: A2Target::Entity, duration: 7, flight: 100, max_targets: 1, hit_condition: 0, projectile: false });
+    let mut caster = d.units().find(|u| u.odf == "fx_caster").unwrap().clone();
+    caster.odf = "fx_two".into();
+    caster.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_jam"), node: "hp01".into(), arc: None });
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in d.weapons().cloned().chain([jam_def]) {
+        b = b.weapon(w);
+    }
+    for u in d.units().cloned().chain([caster]) {
+        b = b.unit(u);
+    }
+    d = b.build().unwrap();
+    let mut sim = sim(d, false);
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let caster = sim.spawn_def(db.key("fx_two").unwrap(), PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let friend = sim.spawn_def(db.key("fx_other").unwrap(), PlayerId(0), at(0, 300), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let enemy = sim.spawn_def(db.key("fx_other").unwrap(), PlayerId(1), at(300, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    (sim, caster, friend, enemy)
+}
+
+fn special_order(player: PlayerId, caster: EntityId, slot: u8, target: Target) -> Command {
+    Command { player, seq: 0, kind: CommandKind::Order(Order::Special { units: vec![caster], slot, target }) }
+}
+
+/// The flag is written when the targeted order is stored, cast or held (both orders here stay
+/// held, out of reach), by a player's or a script's order alike; a later special that is not
+/// beneficial clears it; an order with no target leaves it alone.
+#[test]
+fn the_flag_follows_the_last_targeted_commanded_special() {
+    for profile in A2 {
+        let (mut sim, caster, friend, enemy) = two_specials(profile);
+        WorldSource::step(&mut sim, &[special_order(PlayerId(0), caster, 0, Target::Entity(friend))]);
+        assert!(sim.last_special_beneficial.contains(caster), "{profile:?}: set by a held order");
+        WorldSource::step(&mut sim, &[special_order(PlayerId(0), caster, 1, Target::None)]);
+        assert!(sim.last_special_beneficial.contains(caster), "{profile:?}: an order with no target sets nothing");
+        WorldSource::step(&mut sim, &[special_order(PlayerId(0), caster, 1, Target::Entity(enemy))]);
+        assert!(!sim.last_special_beneficial.contains(caster), "{profile:?}: cleared by a special that is not beneficial");
+        WorldSource::step(&mut sim, &[special_order(PlayerId::SCRIPT, caster, 0, Target::Entity(friend))]);
+        assert!(sim.last_special_beneficial.contains(caster), "{profile:?}: a script's order sets it too");
+    }
+}
+
+/// The flag survives a snapshot and is in the digest, goes with its craft, and is never set in
+/// Native or Armada I.
+#[test]
+fn the_last_special_flag_is_saved_goes_with_its_craft_and_only_the_armada_two_family_sets_it() {
+    let (_, mut sim, [caster, ..]) = attack_after_special(Profile::Fo4, true, false, Some(-200));
+    assert!(sim.last_special_beneficial.contains(caster));
+    let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert!(back.last_special_beneficial.contains(caster));
+    assert_eq!(back.digest(), sim.digest());
+    sim.despawn(caster, None);
+    assert!(sim.last_special_beneficial.is_empty(), "removed with its craft");
+    for profile in [Profile::Native, Profile::Sta1Classic] {
+        let (_, sim, _) = attack_after_special(profile, true, false, Some(-200));
+        assert!(sim.last_special_beneficial.is_empty(), "{profile:?}");
+    }
+}
+
+/// A snapshot whose last-special rows are out of order, name an unknown entity or come from a
+/// profile outside the Armada II family is refused.
+#[test]
+fn bad_last_special_rows_are_refused() {
+    let with_rows = |sim: &Sim, rows: &[EntityId]| {
+        let bytes = sim.snapshot();
+        let end = bytes.len() - crate::fingerprint::LEN;
+        // The record is the last one before the fingerprint, here empty (one byte).
+        assert_eq!(bytes[end - 1], 0);
+        let mut out = bytes[..end - 1].to_vec();
+        out.extend(postcard::to_allocvec(&rows.to_vec()).unwrap());
+        out.extend_from_slice(&bytes[end..]);
+        Sim::from_snapshot(&out, sim.content.clone())
+    };
+    let (sim, caster, friend, _) = two_specials(Profile::Fo4);
+    let (a, b) = (caster.min(friend), caster.max(friend));
+    assert!(with_rows(&sim, &[a, b]).is_ok(), "a well-formed record loads");
+    assert!(with_rows(&sim, &[b, a]).is_err(), "out of order");
+    assert!(with_rows(&sim, &[EntityId(9_999)]).is_err(), "unknown entity");
+    let (sim, caster, ..) = two_specials(Profile::Native);
+    assert!(with_rows(&sim, &[caster]).is_err(), "outside the Armada II family");
+}

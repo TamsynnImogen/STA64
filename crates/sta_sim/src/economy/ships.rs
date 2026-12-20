@@ -310,6 +310,9 @@ impl Sim {
                     if self.specials.a2.channel_running(id, slot) {
                         continue;
                     }
+                    // The converted attack is a commanded special the engine stores, whoever owns
+                    // the freighter (`LastSpecialBeneficial`).
+                    self.latch_commanded_special(db, sta_core::PlayerId::SCRIPT, id, slot, Target::Entity(target));
                     self.mine_cast = true;
                     let took = self.order_a2_special(db, owner, id, slot, Target::Entity(target)) == Some(true);
                     self.mine_cast = false;

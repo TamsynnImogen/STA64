@@ -482,6 +482,7 @@ impl Sim {
         self.engagement.remove(id);
         self.invalid_targets.remove(id);
         self.enemy_of_all.remove(id);
+        self.last_special_beneficial.remove(id);
         self.economy.remove_docks(id);
         self.economy.forget_infinite(id);
         self.economy.forget_removed(id);

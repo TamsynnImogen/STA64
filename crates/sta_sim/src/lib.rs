@@ -272,6 +272,8 @@ pub struct Sim {
     invalid_targets: combat::invalid_target::InvalidTargets,
     /// The units hostile to every other class (`replacementEnemyOfAll`); in the digest once any is.
     enemy_of_all: relations::EnemyOfAll,
+    /// The crafts whose last commanded special was `beneficial`; in the digest once any is.
+    last_special_beneficial: orders::a1_special_attack::LastSpecialBeneficial,
     /// Alert levels, last enemy hits and ally attack counters (LUA-32); in the digest once any exists.
     alerts: alert::Alerts,
     /// Pending start-helper lifecycle steps (SIM-28); in the digest once any exist.
@@ -409,6 +411,7 @@ impl Sim {
             engagement: Default::default(),
             invalid_targets: Default::default(),
             enemy_of_all: Default::default(),
+            last_special_beneficial: Default::default(),
             alerts: Default::default(),
             start_effects: Default::default(),
             replacements: Default::default(),
@@ -815,6 +818,11 @@ impl Sim {
                         accepted |= self.toggle_resource_weapon(&db, id, index, *slot);
                         continue;
                     }
+                    // The engine stores the targeted order, and with it the special's `beneficial`,
+                    // before it tries the cast (`LastSpecialBeneficial`).
+                    if self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player) {
+                        self.latch_commanded_special(&db, c.player, id, *slot, *target);
+                    }
                     // A toggled special switched off in reach fires no shot ([`Sim::a2_toggle_refire`]).
                     let switch_off = self.a2_toggle_refire(&db, id, *slot, *target) && self.a2_special_in_reach(&db, id, *slot, *target);
                     match self.order_a2_special(&db, c.player, id, *slot, *target)
@@ -960,6 +968,13 @@ impl Sim {
         }
         // #1483: before the approach, so a new attack order steers this tick.
         self.step_computer_engage(&hidden);
+        // The enemies that replace attack orders' targets after a beneficial special, for the
+        // approach and the weapons of this tick.
+        let picks = match self.content.clone() {
+            Some(db) => self.beneficial_picks(&db),
+            None => Vec::new(),
+        };
+        self.weapons.set_beneficial_picks(picks);
         let mut plans = self.steer_attackers(&gravity_wells, &speed_caps);
         // Before routing and avoidance replace targets with detours.
         self.follow_into_wormholes();
@@ -1426,6 +1441,9 @@ impl Sim {
         }
         if !self.enemy_of_all.is_empty() {
             self.enemy_of_all.hash_into(&mut h);
+        }
+        if !self.last_special_beneficial.is_empty() {
+            self.last_special_beneficial.hash_into(&mut h);
         }
         h.u64(self.labels.len() as u64);
         for (id, label) in self.labels.iter() {
