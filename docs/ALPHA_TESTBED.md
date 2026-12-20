@@ -114,3 +114,18 @@ still emits the normal timeline for investigation.
 | 19 Dec | TOOL-25 | Release candidate: zip, tester README, bug-report flow (TOOL-14 capture), headless smoke over every map |
 | 20–23 Dec | — | Buffer, fixes from a dry run |
 | 24 Dec | — | Closed alpha out |
+
+### Optional launcher comparison (#2280)
+
+The [magazine fixture](../tools/testbed/fixtures/ammunition) is a loose
+child of STA64Testbed_Defence. Copy its STA64Testbed_Magazines directory
+beside the base and Defence mods in an extracted testbed. Run the
+`magazines.ini` scene with that child selected. The frigate has one
+single-store launcher and a second that inherits its cost and adds a
+quantum round. Neither parent is edited.
+
+On Native, check the two amounts at spawn (5 and 2), after the first
+volley (3 and 1) and after 200 ticks (both empty). The beams still fire.
+Run `sta_sim` test `launcher_debits` to compare the A2-family rule where
+a launcher with two positive costs has no debit. The optional child is
+for local testing and does not change the signed bundle.

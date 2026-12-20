@@ -1,0 +1,5 @@
+#include "tb_t_frigate.odf"
+maxPhotonTorpedoes = 5
+maxQuantumTorpedoes = 2
+weapon3 = "tb_photon"
+weapon4 = "tb_mixed"
