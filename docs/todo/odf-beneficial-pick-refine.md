@@ -1,4 +1,4 @@
-# The beneficial flag's pick: alert gates and the valid ordered target (PR #PRNUM)
+# The beneficial flag's pick: alert gates and the valid ordered target (PR #2314)
 
 ## Follow-ups
 
