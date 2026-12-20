@@ -519,6 +519,7 @@ fn spawn_stock(commands: &mut Commands, root: Entity, theme: &Theme, cfg: &HudCo
 
 /// Spawn the radar bottom left, in the theme's panel. Does nothing if one exists.
 pub fn spawn_radar(
+    editing: Option<Res<crate::editor::Editing>>,
     mut commands: Commands,
     theme: Res<Theme>,
     profile: Option<Res<UiProfile>>,
@@ -526,13 +527,14 @@ pub fn spawn_radar(
     existing: Query<(Entity, Option<&Children>), With<RadarRoot>>,
 ) {
     let t = &*theme;
-    let stock = profile.is_some_and(|p| p.is_stock()) && config.as_ref().is_some_and(|c| c.gui.is_some());
+    let stock = editing.is_none() && profile.is_some_and(|p| p.is_stock()) && config.as_ref().is_some_and(|c| c.gui.is_some());
     let root = if let Some((root, children)) = existing.iter().next() {
         if children.is_some_and(|children| !children.is_empty()) { return; }
         root
     } else {
         commands.spawn((
             RadarRoot,
+            RelativeCursorPosition::default(),
             Node { position_type: PositionType::Absolute, left: Val::Px(10.0), bottom: Val::Px(10.0), ..default() },
         )).id()
     };
@@ -830,19 +832,19 @@ pub struct RadarUi;
 // an actual change (measured, trace build: ~0.21 ms/frame before, now runs
 // only on the rare frame something changed).
 fn rebuild_on_theme_change(
+    (editing, mut last_mode): (Option<Res<crate::editor::Editing>>, Local<Option<bool>>),
     mut commands: Commands,
     theme: Res<Theme>,
     profile: Option<Res<UiProfile>>,
     config: Option<Res<HudConfig>>,
     roots: Query<Option<&Children>, With<RadarRoot>>,
     mut blips: ResMut<BlipEntities>,
-    mut ran_once: Local<bool>,
 ) {
-    let changed = !*ran_once
+    let changed = *last_mode != Some(editing.is_some())
         || theme.is_changed()
         || profile.as_ref().is_some_and(|p| p.is_changed())
         || config.as_ref().is_some_and(|c| c.is_changed());
-    *ran_once = true;
+    *last_mode = Some(editing.is_some());
     if !changed {
         return;
     }
@@ -852,6 +854,19 @@ fn rebuild_on_theme_change(
         }
     }
     blips.0.clear();
+}
+
+/// The map editor owns the left edge. Use the standalone radar in the
+/// opposite corner, even when the race GUI normally embeds it in a console.
+fn editor_position(mut roots: Query<&mut Node, With<RadarRoot>>) {
+    for mut node in &mut roots {
+        if node.right != Val::Px(10.0) || node.left != Val::Auto {
+            node.left = Val::Auto;
+            node.top = Val::Auto;
+            node.right = Val::Px(10.0);
+            node.bottom = Val::Px(10.0);
+        }
+    }
 }
 
 impl Plugin for RadarPlugin {
@@ -873,6 +888,7 @@ impl Plugin for RadarPlugin {
                 (
                     rebuild_on_theme_change,
                     spawn_radar,
+                    editor_position.run_if(resource_exists::<crate::editor::Editing>),
                     feed_from_link.run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<super::hud::ExternalFeed>)),
                     // Not over a cutscene: the hidden square keeps its last cursor position.
                     drag.run_if(not(crate::ui::presentation::cutscene_running)),

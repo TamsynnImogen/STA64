@@ -463,11 +463,12 @@ fn show_match_ui(
     state: Option<Res<State<AppState>>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     editor: Option<Res<crate::editor::Editing>>,
-    mut ui: Query<&mut Visibility, MatchUi>,
+    mut ui: Query<(&mut Visibility, Has<crate::ui::radar::RadarRoot>), MatchUi>,
 ) {
     // Not over a script's cineractive either: the cinematic view has no HUD panel (Refit, static).
-    let want = if state.is_some_and(|s| *s.get() == AppState::InGame) && !cine.is_some_and(|c| c.on) && editor.is_none() { Visibility::Inherited } else { Visibility::Hidden };
-    for mut v in &mut ui {
+    let in_match = state.is_some_and(|s| *s.get() == AppState::InGame) && !cine.is_some_and(|c| c.on);
+    for (mut v, radar) in &mut ui {
+        let want = if in_match && (radar || editor.is_none()) { Visibility::Inherited } else { Visibility::Hidden };
         v.set_if_neq(want);
     }
 }
@@ -656,4 +657,22 @@ pub(crate) fn apply_campaigns(commands: &mut Commands, loaded: Option<(crate::fr
 /// The maps of `data` as the map view's browser lists them.
 pub(crate) fn browser_for(data: &ScreenData, summary: String) -> MapBrowser {
     MapBrowser { maps: data.maps.iter().map(|m| m.def.name.clone()).collect(), index: 0, dirty: false, mount_summary: summary, info: String::new() }
+}
+
+#[test]
+fn authoring_keeps_only_the_radar_and_play_restores_the_hud() {
+    let mut app = App::new();
+    app.insert_resource(State::new(AppState::InGame)).init_resource::<crate::editor::Editing>()
+        .add_systems(Update, show_match_ui);
+    let radar = app.world_mut().spawn((crate::ui::radar::RadarRoot, Visibility::Hidden)).id();
+    let hud = app.world_mut().spawn((crate::ui::hud::HudRoot, Visibility::Inherited)).id();
+    app.update();
+    assert_eq!(app.world().get::<Visibility>(radar), Some(&Visibility::Inherited));
+    assert_eq!(app.world().get::<Visibility>(hud), Some(&Visibility::Hidden));
+    app.world_mut().remove_resource::<crate::editor::Editing>();
+    app.update();
+    assert_eq!(app.world().get::<Visibility>(hud), Some(&Visibility::Inherited));
+    app.insert_resource(State::new(AppState::FrontEnd));
+    app.update();
+    assert_eq!(app.world().get::<Visibility>(radar), Some(&Visibility::Hidden));
 }
