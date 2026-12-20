@@ -715,12 +715,24 @@ pub(crate) fn attach_models(
         if let Some(unit) = sim && def.latinum_freighter.is_some() {
             super::particles::attach_latinum_spray(ctx.commands, ctx.sprites, unit.0, &def.raw, &model.nodes, &stats.nodes);
         }
-        if !partial && let Some(overlay) = def.overlay_model.as_deref()
+        if (!partial || sim.is_some()) && let Some(overlay) = def.overlay_model.as_deref()
             && let Some(CachedUnitModel { model, path, .. }) = models.get(&vfs.0, overlay)
         {
             ctx.model_key = path;
             ctx.damaged = false;
-            model_scene::spawn_with_odf(&mut ctx, &model, e, &def.raw);
+            // NeedsModel is consumed once. A station first seen unfinished
+            // keeps this tree when its progress clears. Reveal the overlay
+            // as a whole with the other decorations, outside the face budget.
+            // Yard previews without a sim owner are replaced at launch.
+            let parent = if partial {
+                ctx.commands.spawn((
+                    crate::render::construction::ConstructionDecor { owner: e },
+                    Visibility::Hidden, Transform::IDENTITY, ChildOf(e),
+                )).id()
+            } else {
+                e
+            };
+            model_scene::spawn_attached(&mut ctx, &model, e, parent, None, &def.raw);
         }
         if crate::map::planet_under_the_layers(content.0.profile(), &def.class.0) {
             ctx.commands.entity(e).insert(crate::map::BackgroundObject);
@@ -1894,6 +1906,73 @@ mod view_tests {
         assert_eq!(app.world().resource::<SimEntities>().0.get(&EntityId(2)), Some(&map_planet));
         assert_eq!(roots(&mut app).iter().filter(|r| r.0 == EntityId(2)).count(), 1, "a second entity was made for the planet");
         assert!(app.world().get_entity(map_ship).is_err(), "an unseen neutral ship stays drawn");
+    }
+
+    /// A station first seen during construction keeps the same root when
+    /// finished. Its overlay should then match one seen complete at load.
+    #[test]
+    fn an_overlay_waits_for_completion_without_reloading_the_hull() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::render::construction::{ConstructionDecor, ConstructionEdges, sync_reveal};
+        use sta_assets::a2fmt::Matrix34;
+        use sta_assets::model::{Node, NodeKind, SourceFormat};
+
+        let mut def = sta_content::UnitDef::new("dock", "station");
+        def.model = "base".into();
+        def.overlay_model = Some("traffic".into());
+        def.scale = Fixed::from_int(2);
+        let db = sta_content::ContentDb::builder().unit(def).build().unwrap();
+        let key = db.key("dock").unwrap();
+        let mut dock = unit(1, 1, 100, UnitFlags::default());
+        dock.def = key;
+        dock.progress = Some(Fixed::ONE / Fixed::from_int(2));
+        let mut initial = view(0, vec![dock], vec![]);
+        let mut models = UnitModels::default();
+        for name in ["base", "traffic"] {
+            let mut transform = Matrix34::IDENTITY;
+            transform.m[9] = 3.0;
+            let model = Model {
+                format: SourceFormat::Sod, version: 1.93, materials: vec![],
+                nodes: vec![Node { name: name.into(), parent: None, children: vec![], transform, kind: NodeKind::Null }],
+                channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None,
+            };
+            models.models.insert(name.into(), Some(CachedUnitModel {
+                path: name.into(), model: Arc::new(model), bounds: None, shield: None,
+            }));
+        }
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>()
+            .insert_resource(Mounted(sta_vfs::Vfs::default()))
+            .insert_resource(ContentRes(Arc::new(db)))
+            .insert_resource(SpriteTables(Arc::new(sta_assets::a2fmt::spr::SpriteTable::default())))
+            .init_resource::<crate::render::moons::MoonVariants>()
+            .init_resource::<TextureCache>()
+            .init_resource::<PartCache>()
+            .init_resource::<ConstructionEdges>()
+            .insert_resource(models)
+            .insert_resource(SimLink::new(Box::new(Views(vec![initial.clone()], 0)), Box::new(LocalRouter::new()), PlayerId(1)));
+        let w = app.world_mut();
+        let root = w.spawn((SimEntity(EntityId(1)), NeedsModel(key), TeamColour(Color::WHITE))).id();
+        w.run_system_once(attach_models).unwrap();
+        w.run_system_once(sync_reveal).unwrap();
+        let mut nodes = w.query::<(&Name, &Transform, &ChildOf)>();
+        let (_, pose, parent) = nodes.iter(w).find(|(name, _, _)| name.as_str() == "traffic").unwrap();
+        assert_eq!(pose.translation, Vec3::X * 6.0);
+        let pivot = parent.parent();
+        assert_eq!(w.get::<ChildOf>(pivot).unwrap().parent(), root);
+        assert_eq!(w.get::<Visibility>(pivot), Some(&Visibility::Hidden));
+        initial.units[0].progress = None;
+        w.resource_mut::<SimLink>().feed(Arc::new(initial));
+        w.run_system_once(sync_reveal).unwrap();
+        assert_eq!(w.get::<Visibility>(pivot), Some(&Visibility::Inherited));
+        assert!(w.get::<ConstructionDecor>(pivot).is_none());
+        w.run_system_once(attach_models).unwrap();
+        assert_eq!(nodes.iter(w).filter(|(name, _, _)| name.as_str() == "traffic").count(), 1);
+        w.despawn(root);
+        assert!(w.get_entity(pivot).is_err());
     }
 
     /// An A2 `planet` re-created from the view (the map view draws its body, so attach_models skips it) gets `NoIcon`
