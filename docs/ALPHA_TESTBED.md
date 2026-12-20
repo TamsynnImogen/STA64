@@ -6,6 +6,18 @@ distribute, and gives testers one map per group of systems so a report points
 at one area. Release target: **24 December 2026** (closed alpha, invited
 testers only). Packages TOOL-20..25 in [WORKPLAN.md](WORKPLAN.md).
 
+## Optional hybrid research station (#2284)
+
+Copy `tools/testbed/fixtures/hybrid/STA64Testbed_Hybrid` beside the
+extracted `STA64Testbed`. Mount the child as Armada II. Build the
+Terran Relay Laboratory, order a Signal Relay, cancel and retry.
+Only one relay should attach at `pod01`. Save while it is pending and
+check the completed research after loading. The child inherits the
+parent technology tree and adds one prerequisite. The automated test
+`hybrid_host_retains_research_admission_and_restores_a_pending_pod`
+also substitutes a sparse explicit list, checks rejected declarations
+and compares the resumed simulation with uninterrupted play.
+
 ## Optional AI plan encoding scenario (#2361)
 
 Copy `tools/testbed/fixtures/plans/STA64Testbed_Plans` alongside

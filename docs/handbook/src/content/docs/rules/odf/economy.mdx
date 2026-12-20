@@ -459,6 +459,22 @@ metalRecyclingFraction = 0.5
   Scripts find it by that name. All profiles.
 
 
+### Hybrid research hosts
+
+Armada II family mods that select both `A2FOHybridBuild` and
+`A2FOFeaturePack` can use `classLabel = "hybridbuild"` for a research
+station. STA64 reads the existing module declarations. The research
+path runs natively. Keep a model with the named `podHardpoints` and
+include the station and its pods in the technology tree.
+
+By default the station retains its normal research and upgrade lists.
+For a separate research list, set `researchItem0` through
+`researchItem56`. Gaps are allowed. This list replaces the primary
+and secondary research choices. A target shared with another explicit
+method is ambiguous and is dropped with a warning. Ordinary
+`research` stations ignore this extension. The other three production
+methods and the shared hybrid queue are still pending.
+
 ## Scavengers on a map
 
 For Armada I, place a neutral craft with class label `scavenger`,

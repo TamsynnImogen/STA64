@@ -578,7 +578,7 @@ impl ContentDb {
             .collect();
         for (_, def) in &mut self.defs {
             let Def::Unit(station) = def else { continue };
-            if station.class.0 != "research" {
+            if station.class.0 != "research" || crate::unit::explicit_research(station) {
                 continue;
             }
             let odf = &station.raw;
