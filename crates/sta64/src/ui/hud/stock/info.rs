@@ -31,20 +31,26 @@ pub(in crate::ui::hud) enum StockText {
     Ammunition(EntityId, usize),
 }
 
+/// Mod-authored captions belong to the mounted game. Keep explicit empty
+/// translations and fall back to STA64 strings only for absent game keys.
+fn magazine_caption(feed: &HudFeed, key: &str, fallback: &str) -> String {
+    if let Some(value) = feed.texts.get(key) {
+        return value.to_owned();
+    }
+    let value = crate::ui::i18n::tr(key);
+    if value == key { fallback.to_owned() } else { value }
+}
+
 fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> {
     let [now, max] = feed.view.ammunition.stores_for(id)?[slot];
     if max <= Fixed::ZERO { return None; }
     let def = feed.def(feed.view.unit(id)?)?;
     let prefix = sta_content::ammunition::PREFIXES[slot];
-    let label = crate::ui::i18n::tr(def.raw.str(&format!("{prefix}Label")).unwrap_or(sta_content::ammunition::LABELS[slot]));
+    let key = def.raw.str(&format!("{prefix}Label")).unwrap_or(sta_content::ammunition::LABELS[slot]);
     let icon = def.raw.f32(&format!("{prefix}DisplayMode")) == Some(2.0);
-    let local = |key, fallback: &str| {
-        let value = crate::ui::i18n::tr(key);
-        if value == key { fallback.to_owned() } else { value }
-    };
     let value = match def.raw.f32(&format!("{prefix}ValueDisplayMode")) {
         Some(1.0) => format!("{}/{}", now.to_bits() >> 32, max.to_bits() >> 32),
-        Some(2.0) if now >= max => local("GUI_SD_SPE_READY", "Ready"),
+        Some(2.0) if now >= max => magazine_caption(feed, "GUI_SD_SPE_READY", "Ready"),
         Some(2.0) => {
             let store = def.ammunition.stores[slot];
             use sta_content::ammunition::Recharge;
@@ -54,7 +60,7 @@ fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> 
                 let seconds = (max - now).to_bits() as u64;
                 format!("{}s", seconds.div_ceil(store.rate.to_bits() as u64))
             } else if store.recharge == Recharge::Resupply {
-                local("GUI_SD_AMMO_WAITING", "Resupply")
+                magazine_caption(feed, "GUI_SD_AMMO_WAITING", "Resupply")
             } else {
                 format!("{}/{}", now.to_bits() >> 32, max.to_bits() >> 32)
             }
@@ -62,7 +68,9 @@ fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> 
         Some(3.0) => String::new(),
         _ => format!("{}%", i128::from(now.to_bits()) * 100 / i128::from(max.to_bits())),
     };
-    Some(if icon { value } else if value.is_empty() { label } else { format!("{label}  {value}") })
+    if icon { return Some(value); }
+    let label = magazine_caption(feed, key, key);
+    Some(if value.is_empty() { label } else { format!("{label}  {value}") })
 }
 
 #[derive(Component, Clone, Copy)]
@@ -1285,6 +1293,21 @@ mod tests {
         view::{PlayerView, WorldView},
     };
     use std::sync::Arc;
+
+    #[test]
+    fn magazine_labels_and_status_use_the_mounted_game_translation_first() {
+        let feed = HudFeed {
+            texts: Arc::new(sta_content::strings::StringTable::parse(
+                r#"{ "TEST_MAG", "Réserve", "GUI_SD_SPE_READY", "Prêt", "TEST_EMPTY", "" }"#,
+            )),
+            ..Default::default()
+        };
+        assert_eq!(magazine_caption(&feed, "TEST_MAG", "TEST_MAG"), "Réserve");
+        assert_eq!(magazine_caption(&feed, "GUI_SD_SPE_READY", "Ready"), "Prêt");
+        assert_eq!(magazine_caption(&feed, "TEST_EMPTY", "unused"), "");
+        assert_eq!(magazine_caption(&feed, "TEST_NOT_FOUND", "Resupply"), "Resupply");
+        assert_eq!(magazine_caption(&feed, "Reserve A", "Reserve A"), "Reserve A");
+    }
 
     #[test]
     fn the_hull_tooltip_key_names_the_hull_display_only_under_the_fleet_operations_4_hooks() {
