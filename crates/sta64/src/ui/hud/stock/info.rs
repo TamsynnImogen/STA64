@@ -70,18 +70,41 @@ fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> 
     };
     if icon { return Some(value); }
     let label = magazine_caption(feed, key, key);
-    Some(if value.is_empty() { label } else { format!("{label}  {value}") })
+    Some(if value.is_empty() { label } else if label.is_empty() { value } else { format!("{label}: {value}") })
 }
 
 #[derive(Component, Clone, Copy)]
 pub(in crate::ui::hud) struct AmmunitionTint(EntityId, usize);
+
+/// Fit a translated caption and live amount as one line. Glyph runs are
+/// measured before UI transforms, so a shorter replacement can grow back
+/// to full size. Scaling about the centre needs a half-width correction
+/// to keep the left edge pinned to the authored area.
+fn magazine_fit(width: f32, available: f32) -> UiTransform {
+    if width <= available || available <= 0.0 {
+        return UiTransform::IDENTITY;
+    }
+    UiTransform {
+        scale: Vec2::splat(available / width),
+        translation: Val2::px((available - width) * 0.5, 0.0),
+        ..default()
+    }
+}
 
 #[allow(clippy::type_complexity)] // Each row can carry its tint in any of these UI components.
 pub(in crate::ui::hud) fn tint_ammunition(
     feed: Res<HudFeed>,
     stock: Res<super::StockState>,
     mut rows: Query<(&AmmunitionTint, Has<StockBar>, Option<&mut SpriteText>, Option<&mut GuiImage>, Option<&mut BackgroundColor>)>,
+    mut captions: Query<(&ComputedNode, &ChildOf, &mut UiTransform), (With<AmmunitionTint>, With<SpriteText>)>,
+    nodes: Query<&ComputedNode>,
 ) {
+    for (run, parent, mut transform) in &mut captions {
+        let Ok(area) = nodes.get(parent.parent()) else { continue };
+        let inv = run.inverse_scale_factor();
+        let fit = magazine_fit(run.size().x * inv, area.size().x * inv);
+        if *transform != fit { *transform = fit; }
+    }
     for (&AmmunitionTint(id, slot), is_bar, text, icon, bar) in &mut rows {
         let Some([now, max]) = feed.view.ammunition.stores_for(id).map(|row| row[slot]) else { continue; };
         let fraction = now.to_f32() / max.to_f32();
@@ -1295,6 +1318,16 @@ mod tests {
         view::{PlayerView, WorldView},
     };
     use std::sync::Arc;
+
+    #[test]
+    fn translated_magazine_line_preserves_its_left_edge_and_recovers_after_shortening() {
+        let fit = magazine_fit(240., 150.);
+        assert_eq!(fit.scale, Vec2::splat(0.625));
+        assert_eq!(fit.translation, Val2::px(-45., 0.));
+        assert_eq!(magazine_fit(110., 150.), UiTransform::IDENTITY);
+        assert_eq!(magazine_fit(240., 0.), UiTransform::IDENTITY);
+        assert_eq!(magazine_fit(0., 0.), UiTransform::IDENTITY);
+    }
 
     #[test]
     fn ammunition_tint_changes_text_and_icons_without_filling_their_backgrounds() {
