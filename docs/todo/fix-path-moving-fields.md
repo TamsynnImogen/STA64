@@ -12,3 +12,5 @@
 - [ ] Moving asteroid fields: the wait-or-pass estimate counts turns at the cruise turn rate and flight at cruise speed, not acceleration; a craft at rest may wait where a moving one would pass.
 - [ ] Moving asteroid fields: a craft that can neither pass behind a field nor wait safely flies on and is pushed out; it could instead step aside along the field's motion when that is cheap.
 - [ ] Moving asteroid fields: no bias toward the craft's present heading between ticks, so a craft near the wait-or-pass boundary may switch between them.
+- [ ] Moving asteroid fields: when a formation leader's way is clear, a follower judges for itself, so the outer craft of a wide formation may wait alone while the leader carries on and the group splits for a moment; a follower could wait in that case only when it cannot pass.
+- [ ] Moving asteroid fields: a formation leader is judged on its order's own target, while steering uses the target after the push out of a static solid and the map-volume contact; the two differ only for a destination inside a static solid or outside the volume. Judge the leader on the same pushed target.
