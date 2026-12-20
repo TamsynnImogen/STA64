@@ -165,6 +165,16 @@ pub enum SimEvent {
     /// new or the old vessel, `Sim::execute_replacement`) as the replacement happens. The old
     /// vessel may already be gone from the view. Not hashed. Appended to preserve event tags.
     ReplacementSaid { speaker: EntityId, weapon: ContentKey },
+    /// A producer's running build of `what` was cancelled by its owner: the queue delete of the
+    /// started job, or a stop of the producer (or of a rig welding a structure). A queued job that
+    /// had not started is removed without one. The client's construction-cancelled advisor lines
+    /// follow it. Not hashed. Appended to preserve event tags.
+    BuildCancelled { builder: EntityId, what: ContentKey },
+    /// A start the team could not pay was refused at `by`, and `shortage` was the first lack in the
+    /// engines' test order ([`crate::production::afford::start_shortfall`]): a rig's structure on arrival at its site, or (Fleet
+    /// Operations 4 and Roots hooks) a replacement weapon's activation. Nothing was charged. The
+    /// client's shortage advisor lines follow it. Not hashed. Appended to preserve event tags.
+    StartRefused { by: EntityId, shortage: crate::production::afford::Shortfall },
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.

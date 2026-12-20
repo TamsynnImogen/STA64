@@ -12,8 +12,8 @@ use sta_core::{ContentKey, Fixed};
 
 use crate::view::PlayerView;
 
-/// What is missing for a build.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What is missing for a build; also what a refused start lacked first ([`crate::SimEvent::StartRefused`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Shortfall {
     /// The stock of this resource id is below the cost.
     Resource(usize),
@@ -26,6 +26,24 @@ pub enum Shortfall {
 /// The first resource id whose positive `cost` is above what `have` holds.
 pub(super) fn first_short(have: &[Fixed], cost: &[Fixed]) -> Option<usize> {
     cost.iter().enumerate().find(|&(i, &c)| c > Fixed::ZERO && have.get(i).is_none_or(|&h| h < c)).map(|(i, _)| i)
+}
+
+/// What a start lacks first in the order the Armada II family engines test it at the start (the producer's build start, and
+/// the Fleet Operations 4 and Roots hooks' replacement activation): dilithium, officers, crew, then latinum, metal and
+/// biomatter (read from the executable and the hooks, static). `stock` and `cost` are by resource id, cost already
+/// scaled; the officer and crew answers come from [`super::Production::officers_admit`] and [`crew_short`].
+pub(crate) fn start_shortfall(stock: &[Fixed], cost: &[Fixed], officers_short: bool, crew_short: bool) -> Option<Shortfall> {
+    let (dilithium, rest) = (cost.get(..1).unwrap_or_default(), cost.get(1..).unwrap_or_default());
+    if first_short(stock, dilithium).is_some() {
+        return Some(Shortfall::Resource(0));
+    }
+    if officers_short {
+        return Some(Shortfall::Officers);
+    }
+    if crew_short {
+        return Some(Shortfall::Crew);
+    }
+    first_short(stock.get(1..).unwrap_or_default(), rest).map(|i| Shortfall::Resource(i + 1))
 }
 
 /// Whether a team holding `crew` (`None`: no crew pool, not tested) cannot start a build of `d`:

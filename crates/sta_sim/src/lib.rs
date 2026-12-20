@@ -694,11 +694,21 @@ impl Sim {
                     self.economy.forget_on_stop(&eligible);
                 }
                 self.economy.cancel(self.content.as_deref(), &self.units, c.player, &eligible);
+                // A stop cancels the producer's running build, a rig's weld included, which the
+                // producer announces (read from the executable, static). A stand-down reaches here in
+                // Armada I only, which has no cancel line.
+                let mut running = Vec::new();
                 if let Some(db) = self.content.clone() {
-                    self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
+                    running = self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
                 }
-                for site in self.production.cancel_welds(&eligible) {
+                for (site, builder) in self.production.cancel_welds(&eligible) {
+                    if let Some(what) = self.units.get(site).map(|u| u.def) {
+                        running.push((builder, what));
+                    }
                     self.despawn_removed(site);
+                }
+                if !stand_down {
+                    self.events.extend(running.into_iter().map(|(builder, what)| SimEvent::BuildCancelled { builder, what }));
                 }
                 if stand_down {
                     for &id in &eligible {
@@ -937,7 +947,12 @@ impl Sim {
                 let Some(builder) = self.units.get(*builder).filter(|unit|
                     c.player.is_player() && unit.owner == c.player && !unit.flags.contains(view::UnitFlags::DYING)
                 ) else { return false; };
-                self.production.cancel_build(db, &self.units, &mut self.economy, builder, *slot, *job)
+                let Some((what, started)) = self.production.cancel_build(db, &self.units, &mut self.economy, builder, *slot, *job)
+                else { return false; };
+                if started {
+                    self.events.push(SimEvent::BuildCancelled { builder: builder.id, what });
+                }
+                true
             }
         }
     }

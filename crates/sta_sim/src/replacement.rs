@@ -560,12 +560,31 @@ impl Sim {
             return false;
         }
         let Some(def) = db.unit(source.def) else { return false };
+        // A manual activation the team cannot pay says its first lack under the Fleet Operations 4
+        // and Roots hooks, and nothing is charged (read from the hooks, static; the 3.x hook is not
+        // read). INTERIM: STA64 tests the free children before the costs, the hooks after them.
+        let says_refusal = manual && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+            && !self.queue_holds_replacement(db, id, index);
+        let stock = self.economy.stock_of(source.owner);
+        let costs = self.economy.scaled_cost(source.owner, &options.cost);
+        let crew = self.economy.crew_of(source.owner);
+        let crew_short = options.crew_cost > crew.unwrap_or(Fixed::ZERO);
+        let energy_capacity = self.specials.pool(id, def).map_or(Fixed::ZERO, |pool| pool.max);
+        let current_energy = self.specials.energy_of(id).unwrap_or(energy_capacity);
+        let energy = if manual { current_energy - weapon.energy_cost } else { current_energy };
+        // Both hooks test the special energy before the resources and refuse a short one silently.
+        let says_refusal = says_refusal && energy >= Fixed::ZERO;
+        let first_lack = |officers_short| crate::production::afford::start_shortfall(&stock, &costs, officers_short, crew_short);
         if let Some(n) = rule.required_officers.filter(|&n| n != 0)
             && let Some(cap) = self.officer_limit(source.owner)
         {
             let required = Fixed::from_int(n.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
             let after = self.officer_census(source.owner) + required;
             if (n > 0 && cap > Fixed::ZERO && after > cap) || (n < 0 && after < cap) {
+                // A negative requirement (the census must reach the limit) is no officer shortage.
+                if says_refusal && n > 0 && let Some(shortage) = first_lack(true) {
+                    self.events.push(SimEvent::StartRefused { by: id, shortage });
+                }
                 return false;
             }
         }
@@ -581,16 +600,13 @@ impl Sim {
         {
             return false;
         }
-        let energy_capacity = self.specials.pool(id, def).map_or(Fixed::ZERO, |pool| pool.max);
-        let current_energy = self.specials.energy_of(id).unwrap_or(energy_capacity);
-        let energy = if manual { current_energy - weapon.energy_cost } else { current_energy };
-        let stock = self.economy.stock_of(source.owner);
-        let costs = self.economy.scaled_cost(source.owner, &options.cost);
-        let crew = self.economy.crew_of(source.owner);
         if manual && (energy < Fixed::ZERO
             || costs.iter().zip(&stock).any(|(&cost, &balance)| cost > balance)
-            || options.crew_cost > crew.unwrap_or(Fixed::ZERO))
+            || crew_short)
         {
+            if says_refusal && let Some(shortage) = first_lack(false) {
+                self.events.push(SimEvent::StartRefused { by: id, shortage });
+            }
             return false;
         }
         // `required*`: after the cost check the 3.x hook also needs each pool to hold its required
@@ -1058,6 +1074,45 @@ CrewCost = -30
             assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} with {metal} metal");
             assert_eq!(sim.economy.stock_of(OWNER), stock.to_vec(), "{profile:?}: nothing is spent");
         }
+    }
+
+    /// #2319: a manual activation the team cannot pay reports its first lack under the Fleet Operations 4 and Roots
+    /// hooks (dilithium, then officers, crew, latinum, metal, biomatter); the 3.x hook is not read and reports none.
+    #[test]
+    fn a_refused_activation_reports_its_first_lack_under_the_four_x_hooks() {
+        use crate::production::afford::Shortfall as S;
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        let refusal_at = |profile, odf: &str, stock: [i32; 4], officers: Option<i32>, energy: Option<i32>| {
+            let (mut sim, _, old, _) = fixture_in(Some(profile), &format!("replacementKeepOwner = 1\n{odf}"));
+            sim.economy.set_stock(OWNER, stock.map(Fixed::from_int));
+            sim.economy.set_personnel(OWNER, Some(Fixed::from_int(10)), officers.map(Fixed::from_int));
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[]);
+            if let Some(energy) = energy {
+                let db = sim.content.clone().unwrap();
+                sim.specials.set_energy(&sim.units, &db, source, Fixed::from_int(energy));
+            }
+            sim.step(&[use_weapon(source, Target::None)]).events.into_iter().filter_map(|e| match e {
+                SimEvent::StartRefused { by, shortage } => Some((by == source, shortage)),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        let refusal = |profile, odf: &str, stock, officers| refusal_at(profile, odf, stock, officers, None);
+        let full = [100, 100, 100, 100];
+        for profile in [FleetOps4, Fo4] {
+            // The hooks test the special energy first and refuse a short one silently.
+            assert!(refusal_at(profile, "requiredOfficers = 5\n", full, Some(2), Some(5)).is_empty(), "energy short");
+            assert!(refusal_at(profile, "MetalCost = 200\n", full, None, Some(5)).is_empty(), "energy short");
+            // A negative officer requirement is no shortage.
+            assert!(refusal(profile, "requiredOfficers = -5\n", full, Some(20)).is_empty(), "negative requirement");
+            assert_eq!(refusal(profile, "requiredOfficers = 5\n", full, Some(2)), vec![(true, S::Officers)], "{profile:?}");
+            assert_eq!(refusal(profile, "requiredOfficers = 5\nDilithiumCost = 200\n", full, Some(2)), vec![(true, S::Resource(0))]);
+            assert_eq!(refusal(profile, "MetalCost = 200\nCrewCost = 20\n", full, None), vec![(true, S::Crew)]);
+            assert_eq!(refusal(profile, "LatinumCost = 200\nBiomatterCost = 200\n", full, None), vec![(true, S::Resource(1))]);
+            assert_eq!(refusal(profile, "BiomatterCost = 200\n", full, None), vec![(true, S::Resource(3))]);
+            assert!(refusal(profile, "MetalCost = 50\n", full, None).is_empty(), "paid: no report");
+        }
+        assert!(refusal(Fo3, "requiredOfficers = 5\n", full, Some(2)).is_empty(), "the 3.x hook is not read");
     }
 
     #[test]
