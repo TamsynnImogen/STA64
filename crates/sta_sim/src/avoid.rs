@@ -313,7 +313,15 @@ impl Sim {
                     Some((_, j)) => match j.way {
                         moving::Way::Wait if moving::safe_to_wait(&craft, margin, &plan.fields) => j,
                         moving::Way::Wait | moving::Way::Pass(_) => moving::judge(&craft, margin, &plan.fields, Some((j.side, j.velocity))),
-                        moving::Way::Clear => moving::judge(&craft, margin, &plan.fields, None),
+                        // The leader's way is clear: a follower that can pass does, rather than
+                        // wait alone while the group goes on.
+                        moving::Way::Clear => {
+                            let mine = moving::judge(&craft, margin, &plan.fields, None);
+                            match (mine.way, mine.pass) {
+                                (moving::Way::Wait, Some(aim)) => moving::Judgement { way: moving::Way::Pass(aim), ..mine },
+                                _ => mine,
+                            }
+                        }
                     },
                     None => moving::judge(&craft, margin, &plan.fields, None),
                 };
@@ -321,7 +329,13 @@ impl Sim {
                     moving::Way::Clear => false,
                     moving::Way::Wait => true,
                     moving::Way::Pass(aim) => {
-                        let aim = away_from(p, aim, far);
+                        // At least a second's flight on, and beyond where the flight model would
+                        // read the aim point as the end of the order: braking onto it (or, Native,
+                        // stopping on it), or (Armada I) dropping out of warp. Past the tangent
+                        // point the course stays clear of the field gone round.
+                        let st = unit.stats;
+                        let lead = far.max(st.max_speed).max(if flows { st.path_lead.max(st.too_close_for_warp) } else { Fixed::ZERO });
+                        let aim = away_from(p, aim, lead);
                         if volume.is_none_or(|v| crate::boundary::contact::legal_target(&v, p, aim, ur, &solids)) {
                             if t == real {
                                 held.push((u.id, real));

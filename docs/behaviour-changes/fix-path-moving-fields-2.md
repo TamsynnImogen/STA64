@@ -1,0 +1,10 @@
+# PR #NN: Pathfinding: anticipate moving asteroid fields
+
+Evidence grade: STA64's own steering rule, not measured (Cedric's playtest of #2370, 2026-12-20). That the Armada I flight model holds its path point at rest on the last point of its course, so it brakes onto a near aim point, is read from the executable, static.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Craft meeting a moving asteroid field | All (where fields move) | The craft always went behind the field met first, and behind every field of the belt its way ran into, so a craft just in front of a belt's head turned back down the whole belt | The craft takes the quickest clear way round any field near its course, each field judged where it will be: behind as a rule, ahead only when under way, a body's width clear and a second sooner; a course no field will meet is flown straight on | Ships flew along the rear of moving belts and turned back when they could have gone on |
+| Aim point of a pass round a moving field | All | At least the arrival radius away (`tooCloseToTurn`); a Native craft stopped on a tangent point it reached, an Armada I craft braked onto an aim nearer than `pathLeadDistance` and left warp nearer than `tooCloseForWarp` | At least a second's flight away and beyond `pathLeadDistance` and `tooCloseForWarp` | Ships slowed down a lot near moving fields |
+| Formation follower when its leader's way is clear | All | A follower that judged it should wait waited alone, though it could pass | It passes | The group no longer splits for a moment |
+| Route planner aim point inside a costly cell (an Armada I belt track, a nebula) | Armada I, and every profile whose planner sees costly cells | The straight leg to a further path cell was allowed one open-space cell of extra cost for the craft's offset in its own cell, so inside a costly band the aim fell back to the next cell and the craft braked onto it | The allowance is the craft's own cell's cost (open space at least) | Ships slowed down crossing a belt's track |

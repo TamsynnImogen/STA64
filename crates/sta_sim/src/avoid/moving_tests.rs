@@ -336,6 +336,13 @@ fn judge_at(pos: Vec3, target: Vec3, fields: &[MovingField]) -> Way {
     judge(&craft, Fixed::from_int(12), fields, None).way
 }
 
+/// As [`judge_at`], for a craft already at its cruise speed.
+fn judge_cruising(pos: Vec3, target: Vec3, fields: &[MovingField]) -> Way {
+    let turn = || Fixed::ONE;
+    let craft = Craft { pos, target, speed: Fixed::from_int(140), moving: Fixed::from_int(140), body: Fixed::from_int(75), heading: (Fixed::ZERO, Fixed::ONE), turn_rate: &turn };
+    judge(&craft, Fixed::from_int(12), fields, None).way
+}
+
 fn moving(x: i32, z: i32, radius: i32, vx: i32) -> MovingField {
     MovingField { centre: v(x, z), radius: Fixed::from_int(radius), velocity: (Fixed::from_int(vx), Fixed::ZERO) }
 }
@@ -385,11 +392,8 @@ fn a_field_on_the_way_behind_another_is_gone_round_too() {
     assert_eq!(judge_at(p, t, &[other]), Way::Clear, "the second field alone is off the course");
     match judge_at(p, t, &[first, other]) {
         Way::Pass(aim) => {
-            // The leg to the new aim keeps clear of the second field (which moves a little meanwhile).
-            let (len, dir) = super::unit((aim.x - p.x, aim.z - p.z)).unwrap();
-            let c = (other.centre.x - p.x, other.centre.z - p.z);
-            let along = super::dot(c, dir).max(Fixed::ZERO).min(len);
-            let off = gap(Vec3 { x: p.x + dir.0 * along, y: Fixed::ZERO, z: p.z + dir.1 * along }, other.centre);
+            // The leg to the new aim keeps clear of the second field as it moves meanwhile.
+            let off = nearest_on_the_way(p, aim, &other);
             assert!(off >= 60.0 + BODY, "the new aim {aim:?} still runs through the second field ({off})");
         }
         // Or it waits for the first field to go by.
@@ -433,4 +437,144 @@ fn the_speed_judged_is_the_one_allowed_now() {
     assert_eq!(super::allowed_speed(&u, &[], &[], &[(id, PaceCap::A1FollowerSpeed(Fixed::from_int(30)))]), Fixed::from_int(30), "held to the leader");
     let share = Fixed::from_f64(0.9);
     assert_eq!(super::allowed_speed(&u, &[], &[], &[(id, PaceCap::A1LeaderThrottle(share))]), full * share, "leader throttle");
+}
+
+/// A belt of four overlapping fields moving +X at 60 a second whose head is at X -250.
+fn train() -> Vec<MovingField> {
+    [-1150, -850, -550, -250].iter().map(|&x| moving(x, 0, 220, 60)).collect()
+}
+
+/// Where a craft flying from `p` at the aim point `aim` at 140 a second comes nearest the field `f`
+/// (moving on at its velocity) before it gets there: the gap between craft and field centre.
+fn nearest_on_the_way(p: Vec3, aim: Vec3, f: &MovingField) -> f64 {
+    let (len, dir) = super::unit((aim.x - p.x, aim.z - p.z)).unwrap();
+    let s = Fixed::from_int(140);
+    (0..=100)
+        .map(|i| {
+            let t = len / s * Fixed::from_int(i) / Fixed::from_int(100);
+            let at = Vec3 { x: p.x + dir.0 * s * t, y: Fixed::ZERO, z: p.z + dir.1 * s * t };
+            let centre = Vec3 { x: f.centre.x + f.velocity.0 * t, y: Fixed::ZERO, z: f.centre.z + f.velocity.1 * t };
+            gap(at, centre)
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn a_course_well_ahead_of_an_approaching_field_goes_straight() {
+    // The field is far up the belt: by the time it reaches the course the craft has long crossed.
+    for x in [-1600, -1200] {
+        assert_eq!(judge_at(v(0, -600), v(0, 1500), &[moving(x, 0, 220, 60)]), Way::Clear, "field at {x}");
+    }
+    // A belt's head well up the course: straight on too.
+    let head: Vec<MovingField> = train().iter().map(|f| moving(f.centre.x.to_f32() as i32 - 600, 0, 220, 60)).collect();
+    assert_eq!(judge_at(v(0, -600), v(0, 1500), &head), Way::Clear);
+}
+
+#[test]
+fn a_craft_in_front_of_a_belts_head_passes_ahead_of_it() {
+    // The course grazes the head of the belt coming at it: going ahead of the head is a small
+    // turn, going behind the belt a long way back down it.
+    let p = v(250, -500);
+    match judge_cruising(p, v(250, 1500), &train()) {
+        Way::Clear => {}
+        Way::Pass(aim) => assert!(aim.x > Fixed::from_int(250), "swung back to the belt's rear: {aim:?}"),
+        Way::Wait => panic!("waits in front of the belt"),
+    }
+}
+
+#[test]
+fn a_craft_ahead_of_a_field_moving_its_way_does_not_swing_to_its_rear() {
+    // The craft is at the field's front edge and moves away from it along X a little faster than
+    // the field does, but its course cuts close in front of it.
+    let f = moving(-300, 0, 220, 60);
+    let (p, t) = (v(-80, -300), v(1120, 1550));
+    let (_, dir) = super::unit((t.x - p.x, t.z - p.z)).unwrap();
+    let reach = Fixed::from_int(220 + 75 + 6);
+    assert!(super::meets(p, dir, Fixed::from_int(140), Fixed::from_int(20), &f, reach).is_some(), "the straight course meets the field");
+    match judge_cruising(p, t, &[f]) {
+        Way::Clear => {}
+        Way::Pass(aim) => {
+            assert!(aim.x > p.x, "turned back behind the field: {aim:?}");
+            assert!(nearest_on_the_way(p, aim, &f) >= 220.0 + BODY, "the way ahead runs into the field");
+        }
+        Way::Wait => panic!("waits ahead of the field"),
+    }
+}
+
+#[test]
+fn a_course_the_field_will_have_left_goes_straight() {
+    // The field sits on the course now, but it will be well past by the time the craft gets there.
+    assert_eq!(judge_at(v(0, -1500), v(0, 1500), &[moving(0, 0, 220, 200)]), Way::Clear);
+    assert_eq!(judge_at(v(0, -1500), v(0, 1500), &[moving(-150, 1200, 150, 120)]), Way::Clear);
+}
+
+#[test]
+fn a_real_meeting_passes_behind_where_the_field_will_be() {
+    // The craft would meet the field: it passes behind the field's trailing edge as it will be
+    // when the craft gets there, not as it is now.
+    let f = moving(-400, 0, 220, 60);
+    let p = v(0, -1000);
+    let Way::Pass(aim) = judge_at(p, v(0, 1500), &[f]) else { panic!("no pass") };
+    let now_trailing = -400.0 - 220.0 - BODY;
+    assert!((aim.x.to_f32() as f64) > now_trailing, "aims behind the field's present place: {aim:?}");
+    assert!(nearest_on_the_way(p, aim, &f) >= 220.0 + BODY, "the way behind runs into the field");
+}
+
+/// An Armada I cruiser flying from `from` to `to` on `map`: its lowest speed while it is more than
+/// `clear` from the belt's track (Z 0) and has been under way for three seconds, the tick it
+/// arrived, how far it strayed from the straight line, and whether it touched one of the first `n`
+/// fields (of `radius`).
+fn a1_flight(map: MapDef, from: Vec3, to: Vec3, clear: f64, n: usize, radius: i32) -> (f64, Option<u32>, f64, bool) {
+    let _g = crate::kinematics::a1::seam::set(crate::kinematics::a1_tests::params());
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: armada_one(), players: vec![seat], options: GameOptions::default() });
+    let ship = put(&mut s, from);
+    go(&mut s, &[ship], to);
+    let (dx, dz) = ((to.x - from.x).to_f32() as f64, (to.z - from.z).to_f32() as f64);
+    let l = gap(from, to);
+    let (mut lowest, mut aside, mut touched) = (f64::MAX, 0.0f64, false);
+    for tick in 0..3000 {
+        s.step(&[]);
+        let u = s.unit(ship).unwrap();
+        let (px, pz) = ((u.pos.x - from.x).to_f32() as f64, (u.pos.z - from.z).to_f32() as f64);
+        aside = aside.max(((px * dz - pz * dx) / l).abs());
+        touched |= n > 0 && depth(&s, ship, n, radius) > TOUCH;
+        if tick > 90 && (u.pos.z.to_f32() as f64).abs() > clear && gap(u.pos, to) > 400.0 {
+            lowest = lowest.min(u.speed.to_f32() as f64);
+        }
+        if gap(u.pos, to) < 200.0 {
+            return (lowest, Some(tick), aside, touched);
+        }
+    }
+    (lowest, None, aside, touched)
+}
+
+#[test]
+fn an_armada_one_craft_passing_a_field_keeps_its_speed() {
+    // Passing behind a field off the belt's track: no braking onto the aim point.
+    let (lowest, arrived, _, touched) = a1_flight(belt_map(0, 60, 200, &[-800], Vec::new()), v(0, -1500), v(0, 1500), 250.0, 1, 200);
+    assert!(arrived.is_some() && !touched);
+    assert!(lowest >= 0.9 * 140.0, "slowed to {lowest}");
+}
+
+#[test]
+fn an_armada_one_craft_flying_alongside_a_field_keeps_its_speed() {
+    let (lowest, arrived, _, touched) = a1_flight(belt_map(0, 60, 200, &[-600], Vec::new()), v(-1500, 330), v(3000, 330), 0.0, 1, 200);
+    assert!(arrived.is_some() && !touched);
+    assert!(lowest >= 0.9 * 140.0, "slowed to {lowest}");
+}
+
+#[test]
+fn an_armada_one_craft_in_front_of_a_belts_head_crosses_ahead_of_it() {
+    // The belt's head reaches the course about when the craft does, just behind it: the craft
+    // crosses ahead of the head instead of turning back down the whole belt, and keeps its speed.
+    let xs = [-1150, -850, -550, -250];
+    let (from, to) = (v(650, -1500), v(650, 1500));
+    let (_, open, _, _) = a1_flight(belt_map(0, 60, 220, &[-9000], Vec::new()), from, to, 250.0, 0, 220);
+    let (lowest, arrived, aside, touched) = a1_flight(belt_map(0, 60, 220, &xs, Vec::new()), from, to, 250.0, 4, 220);
+    let (open, arrived) = (open.unwrap(), arrived.expect("arrives"));
+    assert!(!touched, "touched the belt");
+    assert!(arrived <= open + 60, "took {arrived} ticks against {open} on an open course");
+    assert!(aside < 400.0, "strayed {aside} from the course");
+    assert!(lowest >= 0.9 * 140.0, "slowed to {lowest}");
 }
