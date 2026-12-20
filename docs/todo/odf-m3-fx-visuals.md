@@ -6,7 +6,7 @@ The special-weapon visuals of sweep slice M3: the commando fall, the nanite roll
 
 - [?] Commando fall: the pitch steps once per game update with no time factor; STA64 takes its sim tick as the update. The original's update rate and the wrap of the angle are bench questions (#1772).
 - [?] Commando fall in the Fleet Operations profiles: their data sets none of the four keys, which STA64 reads as 0 (nothing drawn after the hit); how long the teams stay and fall there is a bench question (#1772).
-- [?] Nanite roll: STA64 takes its sim tick as the update the roll steps by, and turns the bolt's rays rather than a model; confirm the speeding spin on the original (#1772).
+- [?] Nanite roll: STA64 turns the bolt's rays rather than a model. Settled statically in #2246: a shot with a target spins steadily; only a shot without one speeds up, and its update length is still a bench question (#1772).
 - [ ] Commando fall: the team is placed on the target's selection sphere toward the shooter, facing the target; the original keeps its place and facing relative to the target at the hit, which the sim's flat flight does not give (#1989).
 - [ ] Commando team in flight: drawn as the generic bolt, not its `shotGeometry` model (#1989).
 - [x] Colonizer pods carry the same four fall keys; whether their class uses the commando fall is not traced (#1989). (matches: Colonizer pods do not use the commando fall: their class is built on the missile class, and only the commando team class reads the four fall keys, so the keys in pod files are ignored. STA64 gives the fall to commando teams only; read from the executable, static)

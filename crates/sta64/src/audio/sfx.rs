@@ -11,6 +11,8 @@
 //!   static; the key from data). Whether a long clip is cut at the next shot or at the end of the
 //!   beam is not established: each shot starts its own clip (INTERIM, see TODO.md).
 //! - `CloakStarted`: the cloaking device's `fireSound` on an engage, its `offSound` when a disengage starts.
+//! - `Replaced` by a fusion (Armada II family): the fusing weapon's `offSound` at the fused ship, once
+//!   ([`fusion_off_sound`]).
 //! - `Hit`: a special weapon's ordnance `hitSound` when it names one ([`hit_sound`]), else
 //!   [`SfxNames::shield_hit`] when shields took damage, else [`SfxNames::hull_hit`], at the impact point.
 //! - `Destroyed`: the unit's `sounds.explode` (a self-destruct's `selfDestruct` explosion sound instead), at its last
@@ -170,6 +172,23 @@ fn ring_sound(db: &sta_content::ContentDb, explosion: &sta_content::ExplosionDef
 
 /// The sound a special weapon's hit plays at what it hits: its ordnance's `hitSound`. Only the special ordnance classes
 /// play it, from their own hit; the plain ordnance hit never does (read from the executables, static, every engine).
+/// The `offSound` of the fusing weapon of `old` whose fused class is `new` (Armada II family; read from the
+/// executables, static): a fusion plays it once the fused ship is built and its parts are gone, at the new ship.
+/// A fusion that breaks up before that plays nothing, and no other replacement plays it.
+fn fusion_off_sound(db: &sta_content::ContentDb, old: &sta_content::UnitDef, new: &sta_content::UnitDef) -> Option<String> {
+    if !db.profile().is_armada2() {
+        return None;
+    }
+    old.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).find(|w| {
+        w.class.0 == "fusingweapon"
+            && (w.stock_object.as_deref().is_some_and(|fused| fused.eq_ignore_ascii_case(&new.odf))
+                || matches!(&w.federation, Some(sta_content::def::FederationWeaponDef::Integrate { combined, .. })
+                    if combined.eq_ignore_ascii_case(&new.odf)))
+    })
+    .and_then(|w| w.sounds.off.clone())
+    .filter(|name| !name.trim().is_empty())
+}
+
 fn hit_sound(weapon: &sta_content::WeaponDef) -> Option<&str> {
     let special = weapon.a1_special.is_some() || weapon.a2_special.is_some() || weapon.base.special == Some(true);
     weapon.sounds.hit.as_deref().filter(|_| special)
@@ -233,6 +252,7 @@ fn run_sfx(
     let mut want: Vec<(String, SimVec3)> = Vec::new();
     let mut rings: Vec<(f32, String, SimVec3)> = Vec::new();
     let mut promoted = false;
+    let mut fused: HashSet<EntityId> = HashSet::new();
     for SimMsg(ev) in msgs.read() {
         match ev {
             SimEvent::RankPromoted { owner, .. } if me == Some(*owner) && !promoted => {
@@ -258,6 +278,20 @@ fn run_sfx(
                 if let Some(name) = name.filter(|n| !n.trim().is_empty())
                     && sees(*id, owner)
                 {
+                    want.push((name, pos));
+                }
+            }
+            // A fusion's parts each report the fused ship; its sound plays once.
+            SimEvent::Replaced { old, new, .. } => {
+                let (Some(&(_, old_def, _)), Some(&(pos, new_def, owner))) = (st.seen.get(old), st.seen.get(new)) else { continue };
+                if fused.contains(new) {
+                    continue;
+                }
+                if let (Some(old_def), Some(new_def)) = (db.unit(old_def), db.unit(new_def))
+                    && let Some(name) = fusion_off_sound(db, old_def, new_def)
+                    && sees(*new, owner)
+                {
+                    fused.insert(*new);
                     want.push((name, pos));
                 }
             }
@@ -535,6 +569,46 @@ mod tests {
         let (mut app, log) = scene_in(b.build().unwrap(), &tl, Some(PlayerId(0)));
         let got: Vec<_> = run(&mut app, &log, 400).into_iter().map(|(name, bus, _)| (name, bus)).collect();
         assert_eq!(got, [("fx_beam_fire".to_owned(), Bus::Sfx), ("cloak_off.wav".to_owned(), Bus::Sfx)]);
+    }
+
+    /// A fusion plays its fusing weapon's `offSound` once at the fused ship in the Armada II family; Native and
+    /// Armada I play nothing, and a replacement by another weapon plays nothing.
+    #[test]
+    fn a_fusion_plays_the_fusing_weapons_off_sound_once_at_the_fused_ship() {
+        let played = |profile: sta_content::Profile, fused: &str| {
+            let fake = sta_content::fake::db();
+            let mut b = sta_content::ContentDb::builder().profile(profile).features(fake.features().clone());
+            for w in fake.weapons() {
+                b = b.weapon(w.clone());
+            }
+            let mut fuse = sta_content::WeaponDef::new("fx_fuse", "fusingweapon", sta_content::WeaponKind::Beam);
+            fuse.stock_object = Some(fused.to_owned());
+            fuse.sounds.off = Some("fuse_off.wav".to_owned());
+            b = b.weapon(fuse);
+            for u in fake.units() {
+                let mut u = u.clone();
+                if u.odf == "fx_cruiser" {
+                    u.hardpoints.push(sta_content::def::Hardpoint { weapon: sta_content::def::DefRef::new("fx_fuse"), node: "hp_fuse".into(), arc: None });
+                }
+                b = b.unit(u);
+            }
+            let tl = r#"{ units: [
+                  { id: 1, def: "fx_cruiser", owner: 0, hull: 800, rails: [{ at: 0, pos: { x: 5, y: 0, z: 7 } }] },
+                  { id: 2, def: "fx_cruiser", owner: 0, hull: 800, rails: [{ at: 0, pos: { x: 6, y: 0, z: 7 } }] },
+                  { id: 3, def: "fx_frigate", owner: 0, hull: 800, rails: [{ at: 0, pos: { x: 9, y: 0, z: 7 } }] },
+                ],
+                events: [
+                  { at: 10, event: { Replaced: { old: 1, new: 3, select: true } } },
+                  { at: 10, event: { Replaced: { old: 2, new: 3, select: false } } },
+                ] }"#;
+            let (mut app, log) = scene_in(b.build().unwrap(), tl, Some(PlayerId(0)));
+            run(&mut app, &log, 400).into_iter().map(|(name, bus, _)| (name, bus)).collect::<Vec<_>>()
+        };
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            assert_eq!(played(profile, "fx_frigate"), [("fuse_off.wav".to_owned(), Bus::Sfx)], "{profile:?}");
+            assert_eq!(played(profile, "fx_station"), [], "{profile:?}: not this weapon's fused class");
+        }
+        assert_eq!(played(sta_content::Profile::Native, "fx_frigate"), []);
     }
 
     fn explosion(name: &str, sound: Option<&str>) -> sta_content::ExplosionDef {

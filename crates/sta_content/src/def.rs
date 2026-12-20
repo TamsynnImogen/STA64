@@ -1777,7 +1777,10 @@ pub enum A2Effect {
     ShieldProjector(Fixed),
     ShieldInversion(Fixed),
     TranswarpGate,
-    TranswarpDrive,
+    /// The transwarp drive. `initial` is its ordnance's `initialDistance` (Armada II family; absent, a literal
+    /// default that leaves the caster in place; read from the executables, static): at launch the drive is placed that far ahead of the caster's nose
+    /// and the caster is ordered to fly there until the jump. Armada I and Native keep none.
+    TranswarpDrive { initial: Fixed },
     GalaxySeparate,
     GalaxyIntegrate { initial: Fixed, final_distance: Fixed },
     HoloGenerator,
@@ -2148,10 +2151,13 @@ impl CommandoFall {
     }
 }
 
-/// The computer override's visual sequence (read from the executables, static; every game alike): after the hit the
-/// `particleArt` model is drawn on a random target hardpoint of the firer for `ownerSystemDuration` seconds, then
-/// nothing for `timeBetweenSystems`, then on a random target hardpoint of the target for `targetSystemDuration`.
-/// Each is 0 when absent (the class prototype is zeroed).
+/// The computer override's visual sequence (read from the executables, static): after the hit the `particleArt` model
+/// is drawn on a random target hardpoint of the firer for `ownerSystemDuration` seconds, then nothing for
+/// `timeBetweenSystems`, then on a random target hardpoint of the target. In the Armada II family it stays there until
+/// the takeover ends: nothing clears the model from the takeover's effect before that, and `targetSystemDuration`
+/// only times when the hidden ordnance itself expires, which nothing observes. Armada I (not re-checked) and Native
+/// keep the earlier reading, the target phase lasting `targetSystemDuration`. A time left out skips its phase (the class prototype
+/// is zeroed).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct OverrideVisual {
     /// `particleArt`: the model's name.
@@ -2160,8 +2166,9 @@ pub struct OverrideVisual {
     pub owner: f32,
     /// `timeBetweenSystems`, seconds.
     pub between: f32,
-    /// `targetSystemDuration`, seconds.
-    pub target: f32,
+    /// `targetSystemDuration`, seconds, where it ends the target phase (Armada I and Native); `None`: the phase lasts until the
+    /// takeover ends.
+    pub target: Option<f32>,
 }
 
 /// Where the computer override's visual is at a moment of its sequence.
@@ -2173,7 +2180,7 @@ pub enum OverridePhase {
     Between,
     /// On the target.
     Target,
-    /// Over.
+    /// Over (Armada I and Native, after `targetSystemDuration`).
     Done,
 }
 
@@ -2182,12 +2189,11 @@ impl OverrideVisual {
     pub fn phase(&self, age: f32) -> OverridePhase {
         let owner = self.owner.max(0.0);
         let between = owner + self.between.max(0.0);
-        let target = between + self.target.max(0.0);
         if age < owner {
             OverridePhase::Owner
         } else if age < between {
             OverridePhase::Between
-        } else if age < target {
+        } else if self.target.is_none_or(|target| age < between + target.max(0.0)) {
             OverridePhase::Target
         } else {
             OverridePhase::Done
@@ -2206,19 +2212,25 @@ impl ShotLook {
     pub const DEFAULT_ROLL_RATE: f32 = 1.0;
 
     /// A nanite shot's roll `age` seconds into its flight, radians, with `updates_per_second` game updates a second
-    /// (read from the executables, static): each update adds `rollRate` times the update's time to a stored angle and
-    /// turns the shot by that whole angle again, so the turn per update grows and the spin speeds up over the flight.
-    /// Taken over continuous time: the sum of `rate x dt x k` for the updates `k` so far. `None` for a shot that does
-    /// not roll.
-    pub fn roll(&self, age: f32, updates_per_second: f32) -> Option<f32> {
-        self.roll_rate.map(|rate| Self::roll_at(rate, age, updates_per_second))
+    /// (read from the executables, static). Each update adds `rollRate` times the update's time to a stored angle and
+    /// turns the shot by that whole angle. While the shot has a target its orientation is rebuilt from its lead
+    /// direction first every update, so the drawn roll is the angle itself: a steady spin of `rollRate` radians a
+    /// second. Once it has none (`untargeted_since`, seconds into the flight; 0 for a shot fired with none) nothing
+    /// rebuilds it, the turns add up and the spin speeds up. `None` for a shot that does not roll.
+    pub fn roll(&self, age: f32, updates_per_second: f32, untargeted_since: Option<f32>) -> Option<f32> {
+        self.roll_rate.map(|rate| Self::roll_at(rate, age, updates_per_second, untargeted_since))
     }
 
     /// [`ShotLook::roll`] for a `rollRate` of `rate`.
-    pub fn roll_at(rate: f32, age: f32, updates_per_second: f32) -> f32 {
-        let n = (age.max(0.0) * updates_per_second).max(0.0);
+    pub fn roll_at(rate: f32, age: f32, updates_per_second: f32, untargeted_since: Option<f32>) -> f32 {
+        let age = age.max(0.0);
+        let Some(lost) = untargeted_since.map(|t| t.clamp(0.0, age)) else { return rate * age };
         let dt = 1.0 / updates_per_second.max(1e-3);
-        rate * dt * n * (n + 1.0) * 0.5
+        // Updates up to the loss, and since it: the roll held at the loss, then each later update turns by the
+        // whole angle so far.
+        let before = lost / dt;
+        let after = (age - lost) / dt;
+        rate * lost + rate * dt * (after * before + after * (after + 1.0) * 0.5)
     }
 }
 

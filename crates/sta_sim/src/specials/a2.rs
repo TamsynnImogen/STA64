@@ -472,7 +472,7 @@ impl State {
                     && (artillery && s.target == EntityId::NONE || by_key(s.weapon)
                         .is_some_and(|w| match w.effect {
                             A2Effect::SelfDestruct(_) => false,
-                            A2Effect::TranswarpDrive => s.source == s.target && units.contains(s.target),
+                            A2Effect::TranswarpDrive { .. } => s.source == s.target && units.contains(s.target),
                             A2Effect::FleetOps(rule) if matches!(rule.kind, sta_content::def::FleetSpecialKind::TerrainArtillery) =>
                                 s.target == EntityId::NONE && db.and_then(|db| db.weapon(s.weapon)).is_some_and(|w| w.ground_ordnance.is_some()),
                             A2Effect::Stock(StockSpecial::GravityMine { .. } | StockSpecial::Field { .. }
@@ -859,7 +859,7 @@ impl Sim {
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
         if rule.effect.is_ram() || terrain_artillery(w, rule) || w.range <= Fixed::ZERO
-            || matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_) | A2Effect::TranswarpDrive)
+            || matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_) | A2Effect::TranswarpDrive { .. })
             || self.specials.a2.channels.iter().any(|c| c.source == id && c.slot == slot)
         {
             return false;
@@ -1001,14 +1001,33 @@ impl Sim {
         {
             return Some(false);
         }
-        if rule.effect == A2Effect::TranswarpDrive {
+        if let A2Effect::TranswarpDrive { initial } = rule.effect {
             if caster.kind != EntityKind::Craft || !matches!(target, Target::Point(_))
                 || self.specials.a2.shots.iter().any(|s| s.source == id && s.target == id && s.weapon == w.key)
             {
                 return Some(false);
             }
             self.charge_a2_special(db, &caster, def, w, slot, cooldown);
-            self.stop_for_transwarp(caster.owner, id);
+            // The drive is placed `initialDistance` ahead of the caster's nose and the caster is ordered there until
+            // the jump stops it (Armada II family, read from the executables, static). With none that is a move to its
+            // own place, which STA64 gives as a stop; Armada I and Native read none (content). INTERIM: the original
+            // takes the caster's 3-D front vector; STA64 uses its flat heading at the caster's height.
+            // A move the caster cannot take (engines out, an order it refuses) leaves the stop.
+            let moved = initial != Fixed::ZERO && {
+                let ahead = Vec3 {
+                    x: caster.pos.x + caster.heading.0 * initial,
+                    y: caster.pos.y,
+                    z: caster.pos.z + caster.heading.1 * initial,
+                };
+                self.apply_command(&crate::command::Command {
+                    player: caster.owner,
+                    seq: 0,
+                    kind: crate::command::CommandKind::Order(crate::command::Order::move_to(vec![id], ahead, false)),
+                })
+            };
+            if !moved {
+                self.stop_for_transwarp(caster.owner, id);
+            }
             self.specials.a2.shots.push(Shot {
                 source: id, owner: caster.owner, target: id, weapon: w.key, at,
                 expires: self.clock.saturating_add(rule.flight.max(1)),
@@ -1369,7 +1388,7 @@ impl Sim {
             {
                 continue;
             }
-            if rule.effect == A2Effect::TranswarpDrive {
+            if matches!(rule.effect, A2Effect::TranswarpDrive { .. }) {
                 if self.clock < shot.expires {
                     self.specials.a2.shots.push(shot);
                 } else if self.units.get(shot.source)
@@ -1509,7 +1528,7 @@ impl Sim {
             | A2Effect::ShieldProjector(_)
             | A2Effect::ShieldInversion(_)
             | A2Effect::TranswarpGate
-            | A2Effect::TranswarpDrive
+            | A2Effect::TranswarpDrive { .. }
             | A2Effect::GalaxySeparate
             | A2Effect::GalaxyIntegrate { .. }
             | A2Effect::HoloGenerator

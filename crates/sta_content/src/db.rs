@@ -2330,7 +2330,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             crate::A2Effect::ShieldInversion(_) => "shield_inversion",
             crate::A2Effect::DeathChant { .. } => "death_chant",
             crate::A2Effect::TranswarpGate => "transwarp_gate",
-            crate::A2Effect::TranswarpDrive => "transwarp_drive",
+            crate::A2Effect::TranswarpDrive { .. } => "transwarp_drive",
             crate::A2Effect::GalaxySeparate => "galaxy_separate",
             crate::A2Effect::GalaxyIntegrate { .. } => "galaxy_integrate",
             crate::A2Effect::HoloGenerator => "holo_generator",
@@ -2351,6 +2351,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             crate::A2Effect::AutoAssimilator { rate, attack_range } => {
                 special.fixed("value", rate).fixed("attack_range", attack_range);
             }
+            crate::A2Effect::TranswarpDrive { initial } => { special.fixed("initial", initial); }
             crate::A2Effect::GalaxyIntegrate { initial, final_distance } => {
                 special.fixed("initial", initial).fixed("final", final_distance);
             }

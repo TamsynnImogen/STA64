@@ -368,7 +368,7 @@ fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
             art: o.text("particleArt"),
             owner: look_num(o, "ownerSystemDuration").unwrap_or(0.0),
             between: look_num(o, "timeBetweenSystems").unwrap_or(0.0),
-            target: look_num(o, "targetSystemDuration").unwrap_or(0.0),
+            target: (!profile.is_armada2()).then(|| look_num(o, "targetSystemDuration").unwrap_or(0.0)),
         }),
         commando_fall: (class == "klingoncommandoteam").then(|| {
             let mut signed = |key: &str| o.num(key).filter(|v| v.is_finite()).map_or(0.0, |v| v as f32);
@@ -785,7 +785,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             }
         }
         if d.a1_special.is_none() {
-            d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), a1, &file, warnings);
+            d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), a1, profile.is_armada2(), &file, warnings);
             if fo_hook && d.base.special == Some(true) {
                 let mut launch = Reader { odf, file: &file, warnings };
                 d.a2_special = fleet_special(&mut launch, &own, profile).or(d.a2_special);
@@ -981,7 +981,11 @@ const AREA_LAUNCHER_TARGETS: u32 = 20;
 /// with it in every game (read from the executables, static).
 const TRACTOR_TOW_DISTANCE: f64 = 60.0;
 
-fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, file: &str, warnings: &mut Vec<Warning>) -> Option<A2SpecialDef> {
+#[allow(clippy::too_many_arguments)]
+fn a2_special(
+    launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, armada2: bool, file: &str,
+    warnings: &mut Vec<Warning>,
+) -> Option<A2SpecialDef> {
     let mut l = Reader { odf: launch, file, warnings };
     if l.flag("special") != Some(true) {
         return None;
@@ -989,7 +993,7 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
     let mut duration = 0;
     let effect = match (own, ord_class) {
         ("wormholegen", _) if launch.str("wormholeID").is_some() => A2Effect::TranswarpGate,
-        ("transwarpconduit", Some("transwarpdrive")) => A2Effect::TranswarpDrive,
+        ("transwarpconduit", Some("transwarpdrive")) => A2Effect::TranswarpDrive { initial: Fixed::ZERO },
         ("separatingweapon", _) if !a1 => A2Effect::GalaxySeparate,
         ("fusingweapon", _) if !a1 && l.flag("saucerFormation") == Some(true)
             && launch.str("fusedClass").is_some()
@@ -1107,6 +1111,14 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
                     data.effect = A2Effect::PlasmaOverload { mount, delay };
                 }
             }
+            // The drive class reads `initialDistance` with a literal default (the caster stays put), not the parent's (Armada II family,
+            // read from the executables, static; the Fleet Operations hooks leave the reader alone). Armada I (not yet
+            // applied) and Native keep the stop.
+            A2Effect::TranswarpDrive { .. } if armada2 => {
+                // Taken as read: a negative distance puts the point behind the caster.
+                let initial = o.num("initialDistance").filter(|v| v.is_finite()).unwrap_or(0.0);
+                data.effect = A2Effect::TranswarpDrive { initial: Fixed::from_f64(initial) };
+            }
             A2Effect::HoldingBeam { .. } => {
                 data.effect = A2Effect::HoldingBeam {
                     delay: o.ticks("boardingDelay"), interval: o.ticks("boardingInterval").max(1),
@@ -1156,7 +1168,7 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
                 Fixed::from_f64(o.num("targetRange").unwrap_or(TRACTOR_TOW_DISTANCE).max(1.0))),
             A2Effect::SelfDestruct(_) | A2Effect::RestoreShields(_) | A2Effect::Regeneration(_)
             | A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage
-            | A2Effect::TranswarpGate | A2Effect::TranswarpDrive | A2Effect::GalaxySeparate | A2Effect::GalaxyIntegrate { .. }
+            | A2Effect::TranswarpGate | A2Effect::TranswarpDrive { .. } | A2Effect::GalaxySeparate | A2Effect::GalaxyIntegrate { .. }
             | A2Effect::HoloGenerator | A2Effect::Stock(_) | A2Effect::FleetOps(_) => {}
         }
     }
@@ -1764,18 +1776,26 @@ mod look_tests {
         assert_eq!(CommandoFall::default().phase(0.0, 10.0), CommandoPhase::Done);
     }
 
-    /// Sweep M3: a nanite shot reads `rollRate` (1 when unset) and its roll speeds up over the flight.
+    /// Sweep M3: a nanite shot reads `rollRate` (a built-in default when unset). With a target it spins steadily at `rollRate` radians
+    /// a second; without one its roll speeds up over the flight.
     #[test]
-    fn a_nanite_shot_rolls_faster_as_it_flies() {
+    fn a_nanite_shot_spins_steadily_with_a_target_and_faster_without() {
         assert_eq!(look("nanitesordnance", "rollRate = 12\n").roll_rate, Some(12.0));
         assert_eq!(look("nanitesordnance", "").roll_rate, Some(ShotLook::DEFAULT_ROLL_RATE));
         assert_eq!(look("photontorpedo", "rollRate = 12\n").roll_rate, None);
         let l = look("nanitesordnance", "rollRate = 2\n");
-        let roll = |t: f32| l.roll(t, 10.0).unwrap();
-        // The first update turns by rate x dt; the turn of each second is larger than the last.
-        assert!((roll(0.1) - 0.2).abs() < 1e-5, "{}", roll(0.1));
-        assert!(roll(2.0) - roll(1.0) > 1.5 * (roll(1.0) - roll(0.0)));
-        assert_eq!(look("photontorpedo", "").roll(1.0, 10.0), None);
+        let held = |t: f32| l.roll(t, 10.0, None).unwrap();
+        assert_eq!([0.0, 0.5, 1.0, 3.0].map(held), [0.0, 1.0, 2.0, 6.0]);
+        // Fired with no target: the first update turns by rate x dt; each second turns more than the last.
+        let free = |t: f32| l.roll(t, 10.0, Some(0.0)).unwrap();
+        assert!((free(0.1) - 0.2).abs() < 1e-5, "{}", free(0.1));
+        assert!(free(2.0) - free(1.0) > 1.5 * (free(1.0) - free(0.0)));
+        // Lost after a second: steady until then, faster afterwards, continuous at the loss.
+        let lost = |t: f32| l.roll(t, 10.0, Some(1.0)).unwrap();
+        assert_eq!(lost(0.5), 1.0);
+        assert!((lost(1.0) - 2.0).abs() < 1e-5);
+        assert!(lost(1.1) - lost(1.0) > held(1.1) - held(1.0) + 1e-3);
+        assert_eq!(look("photontorpedo", "").roll(1.0, 10.0, None), None);
     }
 
     /// Sweep M3: `shieldGeometryName` is kept as written for every ordnance class.
@@ -1917,22 +1937,31 @@ mod look_tests {
         }
     }
 
-    /// R5: the computer override reads its visual's model and three timers in every game, defaults 0, and they time
-    /// the visual, not the AI alone. Invented values.
+    /// R5: the computer override reads its visual's model and timers in every game, absent ones skipping their phase. In the Armada II
+    /// family the model stays on the target until the takeover ends, whatever `targetSystemDuration` says; Armada I
+    /// and Native keep the earlier reading. Invented values.
     #[test]
     fn the_computer_override_reads_its_visual_timers_in_every_profile() {
         use crate::def::{OverridePhase as P, OverrideVisual};
         for profile in crate::Profile::ALL {
+            let target = (!profile.is_armada2()).then_some(2.0);
             let v = def_in(profile, "override", "particleArt = \"zap\"\nownerSystemDuration = 1\ntimeBetweenSystems = 0.5\ntargetSystemDuration = 2\n").look.override_visual;
-            assert_eq!(v, Some(OverrideVisual { art: Some("zap".into()), owner: 1.0, between: 0.5, target: 2.0 }), "{profile:?}");
-            assert_eq!(def_in(profile, "override", "").look.override_visual, Some(OverrideVisual::default()), "{profile:?}");
+            assert_eq!(v, Some(OverrideVisual { art: Some("zap".into()), owner: 1.0, between: 0.5, target }), "{profile:?}");
+            let empty = OverrideVisual { target: target.map(|_| 0.0), ..Default::default() };
+            assert_eq!(def_in(profile, "override", "").look.override_visual, Some(empty), "{profile:?}");
             assert_eq!(def_in(profile, "phaser", "targetSystemDuration = 2\n").look.override_visual, None, "{profile:?}");
         }
-        let v = OverrideVisual { art: None, owner: 1.0, between: 0.5, target: 2.0 };
-        assert_eq!([0.0, 0.99, 1.0, 1.49, 1.5, 3.49, 3.5].map(|t| v.phase(t)), [P::Owner, P::Owner, P::Between, P::Between, P::Target, P::Target, P::Done]);
-        // Zero durations skip straight through.
-        assert_eq!(OverrideVisual::default().phase(0.0), P::Done);
-        assert_eq!(OverrideVisual { target: 1.0, ..Default::default() }.phase(0.0), P::Target);
+        let a2 = OverrideVisual { art: None, owner: 1.0, between: 0.5, target: None };
+        assert_eq!([0.0, 0.99, 1.0, 1.49, 1.5, 3.49, 3.5, 60.0].map(|t| a2.phase(t)),
+            [P::Owner, P::Owner, P::Between, P::Between, P::Target, P::Target, P::Target, P::Target]);
+        let a1 = OverrideVisual { target: Some(2.0), ..a2.clone() };
+        assert_eq!([1.5, 3.49, 3.5].map(|t| a1.phase(t)), [P::Target, P::Target, P::Done]);
+        // Zero durations skip straight to the target, for good in the Armada II family.
+        assert_eq!(OverrideVisual::default().phase(0.0), P::Target);
+        assert_eq!(OverrideVisual { target: Some(0.0), ..Default::default() }.phase(0.0), P::Done);
+        // No owner phase and a short gap: on the target a tenth of a second after the hit, until the takeover ends.
+        let short = OverrideVisual { between: 0.1, ..Default::default() };
+        assert_eq!([0.05, 0.1, 0.2, 20.0].map(|t| short.phase(t)), [P::Between, P::Target, P::Target, P::Target]);
     }
 
     #[test]
@@ -2049,6 +2078,26 @@ mod look_tests {
         let a1 = weapon_def_for_profile("gmyotron", &launcher, Some(&ordnance), crate::Profile::Sta1Classic, false, &mut Vec::new()).0;
         assert_eq!(a1.a2_special, a2.a2_special);
         assert_eq!(a1.energy_cost, a2.energy_cost);
+    }
+
+    /// The transwarp drive reads its ordnance's `initialDistance` (absent: the caster stays put) in the Armada II family only;
+    /// Armada I and Native keep the stop.
+    #[test]
+    fn the_transwarp_drive_reads_initial_distance_in_the_armada_ii_family() {
+        let launcher = sta_odf::resolve("fixture", &mut |_| Some(
+            "classLabel = \"transwarpconduit\"\nspecial = 1\ntargetLocation = 1\nneedTarget = 1\n".to_owned()
+        )).unwrap();
+        for (ord, value) in [("initialDistance = 20\n", 20.0), ("initialDistance = -5\n", -5.0), ("", 0.0)] {
+            let ordnance = sta_odf::resolve("shot", &mut |_| Some(format!("classLabel = \"transwarpdrive\"\nlifeSpan = 1\n{ord}"))).unwrap();
+            let read = |profile| weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0
+                .a2_special.map(|s| s.effect);
+            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+                assert_eq!(read(profile), Some(A2Effect::TranswarpDrive { initial: Fixed::from_f64(value) }), "{profile:?} {ord}");
+            }
+            assert_eq!(read(crate::Profile::Sta1Classic), Some(A2Effect::TranswarpDrive { initial: Fixed::ZERO }), "{ord}");
+            // Native builds no such special from this launcher, or one that reads no distance.
+            assert!(matches!(read(crate::Profile::Native), None | Some(A2Effect::TranswarpDrive { initial: Fixed::ZERO })), "{ord}");
+        }
     }
 
     #[test]

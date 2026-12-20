@@ -856,9 +856,9 @@ fn plasma_overload_delays_only_the_selected_caster_mount_at_launch() {
 }
 
 #[test]
-fn transwarp_drive_jumps_to_empty_space_after_its_delay_in_both_games() {
+fn transwarp_drive_jumps_to_its_point_after_its_delay_in_both_games() {
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
-        let mut drive = special("drive", A2Effect::TranswarpDrive, A2Target::Point, false);
+        let mut drive = special("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Point, false);
         drive.a2_special.as_mut().unwrap().flight = 3;
         let db = ContentDb::builder().profile(profile)
             .unit(ship("caster", &["drive"]))
@@ -878,6 +878,37 @@ fn transwarp_drive_jumps_to_empty_space_after_its_delay_in_both_games() {
             let b = restored.step(&[]);
             assert_eq!(a.view.digest, b.view.digest);
             assert_eq!(a.view.unit(caster).unwrap().pos, if tick == 3 { at } else { Vec3::ZERO });
+        }
+    }
+}
+
+/// `initialDistance` (Armada II family, read from the executables, static): at launch the caster is ordered to the
+/// point that far ahead of its nose; the jump at the drive's expiry stops it at the drive's target point. With
+/// `switchToAttack` off nothing follows the cast (`orders::flow`), so the move holds until the jump.
+#[test]
+fn transwarp_drive_orders_its_caster_initial_distance_ahead_until_the_jump() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut drive = special("drive", A2Effect::TranswarpDrive { initial: fixed(400) }, A2Target::Point, false);
+        drive.a2_special.as_mut().unwrap().flight = 3;
+        drive.base.switch_to_attack = Some(false);
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drive"]))
+            .weapon(drive).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let at = pos(150);
+        sim.step(&[cast(0, caster, 0, Target::Point(at))]);
+        assert_eq!(sim.unit(caster).unwrap().target, Some(pos(400)), "{profile:?}: ordered ahead of its nose");
+        for tick in 1..=3 {
+            let step = sim.step(&[]);
+            let unit = step.view.unit(caster).unwrap();
+            if tick == 3 {
+                assert_eq!(unit.pos, at, "{profile:?}");
+                assert_eq!(sim.unit(caster).unwrap().target, None, "{profile:?}: the jump stops it");
+            } else {
+                assert!(unit.pos.x >= Fixed::ZERO && unit.pos.x < pos(400).x, "{profile:?}: tick {tick}");
+                assert_eq!(sim.unit(caster).unwrap().target, Some(pos(400)), "{profile:?}: still ordered ahead, tick {tick}");
+            }
         }
     }
 }

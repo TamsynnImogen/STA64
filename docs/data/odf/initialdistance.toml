@@ -7,5 +7,5 @@ purpose = "Distance from the craft at which the warp sprite appears"
 
 [support]
 status = "partial"
-note = "Transwarp drive: the drive object is placed this far ahead and the owner moves there; fusing weapon: formation spacing. Read in all five games. STA64 uses it as the fusion gather reach only; the transwarp drive does not read it and the fused formation spacing is not built (docs-odf-verdicts-d7.md, effects-per-game.md), in every profile."
+note = "Transwarp drive (Armada II family; absent, the caster stays put): at launch the drive is placed this far ahead of the caster's nose and the caster is ordered there until the jump stops it at the drive's target point (a following switchToAttack order, or a needTarget stop, replaces that move); STA64 keeps the stop for Armada I (not yet applied). The drive's own model is not drawn. Fusing weapon: formation spacing; STA64 uses it as the fusion gather reach only and does not build the fused formation (docs-odf-verdicts-d7.md, effects-per-game.md), in every profile."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

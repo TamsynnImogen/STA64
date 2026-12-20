@@ -355,10 +355,11 @@ shotGeometry = "mymod_torpedo.sod"
 lightColor = 0.9 0.4 0.2
 ```
 
-A nanite shot (ordnance class `nanitesordnance`) rolls by `rollRate` (default 1).
-Each game update adds the rate times the update's time to the angle and turns the
-shot by that whole angle again, so the spin speeds up the longer the shot flies.
-STA64 turns the bolt's rays by that roll.
+A nanite shot (ordnance class `nanitesordnance`) rolls by `rollRate` (a built-in
+default when absent). While it has a target it spins steadily at `rollRate` radians a second. Once it
+has none, each game update turns it by the whole angle so far again, so the
+spin speeds up. STA64 turns the bolt's rays by that roll. Other ordnance
+classes ignore `rollRate`.
 
 An ordnance's `shieldGeometryName` picks which of the game's built-in shield
 effects its hits draw on a shielded target, by the exact name of the effect's

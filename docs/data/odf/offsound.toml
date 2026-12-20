@@ -6,6 +6,6 @@ kind = "string"
 purpose = "Sound file (with extension) played when the weapon stops after firing"
 
 [support]
-status = "partial"
-note = "Played at the craft as a cloak's disengage starts. The multi-unit fusing weapon's use of it is not implemented yet."
+status = "yes"
+note = "Played by two classes only (Armada II family; read from the executables and hooks, static): a cloak as its disengage starts, at the craft, and a fusing weapon once the fused ship is built and its parts are gone, at the new ship (a fusion that breaks up plays nothing). Heard where the local player sees the unit. Armada I: the cloak use as before."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
