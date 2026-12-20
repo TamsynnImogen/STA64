@@ -3164,11 +3164,11 @@ mod tests {
             assert!(!t.iter().any(|x| x == "BRIEFING SUMMARY:" || x == "OBJECTIVES:"), "{t:?}");
         }
 
-        /// An OK border picture no sprite table defines draws nothing.
+        /// An OK border picture no sprite table defines draws nothing; the okay button with art is a standard button.
         #[test]
         fn a_missing_ok_border_picture_draws_nothing() {
             let (vfs, _t) = art_install();
-            let mut app = stock_app(&format!("{CFG}objectivesOkayBorderImage = \"no_such_border\"\n"), 4.0 / 3.0, UiProfile::FleetOps, Some(vfs));
+            let mut app = stock_app(&format!("{CFG}objectivesOkayBorderImage = \"no_such_border\"\nobjectivesOkayButtonImage = \"ok_face\"\n"), 4.0 / 3.0, UiProfile::FleetOps, Some(vfs));
             app.init_resource::<crate::ui::gui_sprites::GuiSprites>()
                 .insert_resource(crate::ui::gui_sprites::GuiSkin::default())
                 .add_systems(Update, crate::ui::gui_sprites::paint.after(draw_panel));
@@ -3176,6 +3176,8 @@ mod tests {
             app.update();
             let borders: Vec<bool> = app.world_mut().query_filtered::<Option<&ImageNode>, With<crate::ui::hud::button_border::ButtonBorder>>().iter(app.world()).map(|i| i.is_some()).collect();
             assert_eq!(borders, [false], "the border is there and shows no picture");
+            let standard = app.world_mut().query_filtered::<(), (With<OkButton>, With<crate::ui::hud::button_face::StandardFace>)>().iter(app.world()).count();
+            assert_eq!(standard, 1, "its face takes the shared button colours");
         }
 
         #[test]

@@ -15,8 +15,12 @@
 //! Armada I reads the same set but is not covered here (its buttons keep STA64's tints until measured on Armada I);
 //! Native has no button ODF of the original's.
 //!
-//! INTERIM, not measured: where the install's button ODF leaves a face colour out, the original draws with a
-//! zero-initialised default (inferred); until that is settled such an install keeps STA64's generic tints.
+//! INTERIM, not measured: where the install's button ODF leaves a face colour out (or gives a part outside 0..1,
+//! which reads as left out), the original draws with a zero-initialised default (inferred); until that is settled
+//! the previous rule applies: the present colours as a plain tint on the grid, STA64's own tints elsewhere.
+//!
+//! Not drawn yet: the Evolution and Roots hooks fill a special weapon's button by its recharge whenever exactly one
+//! craft is selected (read from the Roots hook, static).
 
 use bevy::prelude::*;
 

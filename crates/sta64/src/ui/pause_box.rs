@@ -237,6 +237,7 @@ mod tests {
         let image = app.world().get::<super::super::gui_sprites::GuiImage>(first).expect("the border is the button's first child");
         assert_eq!(image.names, vec!["go_frame".to_owned()]);
         assert!(app.world().get::<super::super::hud::button_border::ButtonBorder>(first).is_some());
+        assert!(app.world().get::<super::super::hud::button_face::StandardFace>(button).is_some(), "its face takes the shared button colours");
     }
 
     #[test]

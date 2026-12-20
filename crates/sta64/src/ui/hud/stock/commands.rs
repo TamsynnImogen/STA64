@@ -7,7 +7,6 @@ use sta_assets::a2fmt::odf::Odf;
 use sta_content::{OdfIndex, Profile};
 use sta_vfs::Vfs;
 
-
 #[derive(Clone, Debug, Default)]
 pub struct NativeCommands {
     /// Lower-case ODF stems to authored command records.
@@ -386,10 +385,10 @@ mod tests {
     #[test]
     fn the_shared_button_odf_gives_every_button_its_state_colours() {
         let install = Install::new("shared_button");
-        install.file("Data/odf/other/button.odf", "colorNormal = 1 1 1\ncolorActive = 0.5 0.5 1.0\ncolorDisabled = 0.5 0 0\n");
+        install.file("Data/odf/other/button.odf", "colorNormal = 1 1 1\ncolorActive = 0.25 0.75 0.125\ncolorDisabled = 0.375 0 0.125\n");
         let loaded = NativeCommands::load(&install.mount(None));
-        assert_eq!(loaded.button_colors.active, Some(Color::srgba(0.5, 0.5, 1.0, 1.0)));
-        assert_eq!(loaded.button_colors.disabled, Some(Color::srgba(0.5, 0.0, 0.0, 1.0)));
+        assert_eq!(loaded.button_colors.active, Some(Color::srgba(0.25, 0.75, 0.125, 1.0)));
+        assert_eq!(loaded.button_colors.disabled, Some(Color::srgba(0.375, 0.0, 0.125, 1.0)));
         assert_eq!(loaded.button_colors.hovered, None);
         let bare = Install::new("no_shared_button");
         bare.file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\n");

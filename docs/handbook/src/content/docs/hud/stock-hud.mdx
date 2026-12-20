@@ -297,7 +297,7 @@ original reads that set once for all buttons, so a colour key in a command ODF
 of its own has no effect, in STA64 as in the original. The face takes the
 colour of the first state that applies (disabled, pressed, active, mouse over,
 normal), multiplied into the picture's colour values as they are stored, so a
-value above 1 brightens and a value of 1 leaves the picture as drawn. An
+value of 1 leaves the picture as drawn. Each part is a number from 0 to 1. An
 invented example that keeps the pictures as drawn except a reddish disabled
 state:
 
@@ -309,8 +309,11 @@ colorActive    = 1 1 1
 colorDisabled  = 0.6 0.2 0.2
 ```
 
-A shared file that leaves one of the five out keeps STA64's own tints for every
-state for now. Armada I reads the same five keys; its buttons still use STA64's
+A shared file that leaves one of the five out, or gives a part outside 0 to 1
+(which counts as left out for now), gets the previous rule: the colours it does
+give as a plain tint on the grid, STA64's own tints elsewhere. In Fleet
+Operations 4.0 and Roots the original also fills a special weapon's button by
+its recharge while one craft is selected; STA64 does not draw that fill yet. Armada I reads the same five keys; its buttons still use STA64's
 own colours.
 
 ### Sprites
