@@ -98,3 +98,48 @@ fn escape_cancels_a_held_drag_without_a_move() {
     mouse(&mut app, false);
     assert_eq!(app.world().resource::<SimLink>().real_curr().unit(id).unwrap().pos.to_f32(), [0.0; 3]);
 }
+
+#[test]
+fn box_and_shift_selection_edit_only_members_as_one_undo_step() {
+    let (mut app, first) = app();
+    hotkey(&mut app);
+    let def = app.world().resource::<ContentRes>().0.key("fx_cruiser").unwrap();
+    let mut add = |x| app.world_mut().resource_mut::<SimLink>().edit_placement(PlacementEdit::Place {
+        def, owner: PlayerId(0), at: SimVec3::from_f32([x, 0.0, 0.0]),
+    }).unwrap();
+    let second = add(80.0);
+    let other = add(160.0);
+    pickable(&mut app, first);
+    for (id, x) in [(second, 0.3), (other, 0.9)] {
+        let e = pickable(&mut app, id);
+        app.world_mut().entity_mut(e).insert(GlobalTransform::from_xyz(x, 0.0, 0.0));
+    }
+    point(&mut app, Vec2::new(425.0, 325.0), Vec3::X * 100.0);
+    mouse(&mut app, true);
+    point(&mut app, Vec2::new(700.0, 500.0), Vec3::X * 120.0);
+    mouse(&mut app, false);
+    assert_eq!(app.world().resource::<Selection>().0, [first, second]);
+    let original = app.world().resource::<SimLink>().real_curr().unit(other).unwrap().clone();
+    let world = app.world_mut();
+    for (field, mut text) in world.query::<(&panel::InspectorField, &mut TextField)>().iter_mut(world) {
+        if field.0 == "team" { text.text = "2".into(); }
+        if field.0 == "yaw" { text.text = "45".into(); }
+    }
+    let button = world.query::<(Entity, &panel::Act)>().iter(world).find(|(_, a)| matches!(a, panel::Act::ApplyGroup)).unwrap().0;
+    world.write_message(ButtonClicked(button));
+    app.update();
+    for owner in [1, 0, 1] {
+        let view = app.world().resource::<SimLink>().real_curr();
+        for id in [first, second] {
+            let u = view.unit(id).unwrap();
+            assert_eq!(u.owner, PlayerId(owner));
+            if owner == 1 { assert!((u.heading.0.to_f32() - 0.707).abs() < 0.01); }
+        }
+        assert_eq!(view.unit(other), Some(&original));
+        chord(&mut app, if owner == 1 { KeyCode::KeyZ } else { KeyCode::KeyY });
+    }
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftLeft);
+    point(&mut app, Vec2::new(500.0, 400.0), Vec3::ZERO);
+    mouse(&mut app, true);
+    assert_eq!(app.world().resource::<Selection>().0.len(), 1);
+}

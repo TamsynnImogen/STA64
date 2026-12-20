@@ -40,6 +40,7 @@ pub(crate) enum Act {
     ApplyStats,
     RestoreStats,
     MapSettings,
+    ApplyGroup,
     ApplyMap,
 }
 
@@ -239,7 +240,18 @@ pub(super) fn draw(
             kit_button(&button_theme, "Return to main menu", width),
             Act::Exit,
         ));
-        if let Some(unit) = selected
+        if selection.0.len() > 1 {
+            use crate::ui::theme::{TextFilter, text_field};
+            ui.spawn(kit_text(&theme, format!("{} selected", selection.0.len()), theme.text_size, theme.text));
+            ui.spawn(kit_text(&theme, "Leave unchanged fields blank", theme.small_size, theme.text));
+            if can_change_objects {
+                for (key, label) in [("team", "Team (0–8)"), ("yaw", "Heading (degrees)"), ("hull", "Current health")] {
+                    ui.spawn((text_field(&button_theme, "", label, width, 12, TextFilter::Any), InspectorField(key)));
+                }
+                ui.spawn((kit_button(&button_theme, "Apply to selection", width), Act::ApplyGroup));
+                ui.spawn((kit_button(&button_theme, "Rotate all  ·  [ / ]", width), Act::Rotate));
+            }
+        } else if let Some(unit) = selected
             && let Some(content) = &content
         {
             if let Some(name) = content.0.name(unit.def) {
@@ -265,7 +277,7 @@ pub(super) fn draw(
         ui.spawn(kit_text(&theme, hint, theme.small_size, theme.text));
         ui.spawn(kit_text(
             &theme,
-            "Double-click an object to inspect",
+            "Shift+click or drag empty space to select",
             theme.small_size,
             theme.text,
         ));
