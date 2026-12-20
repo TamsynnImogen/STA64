@@ -1039,3 +1039,45 @@ fn the_leftovers_of_a_moved_then_removed_nebula_are_still_planned_round() {
     let closest = fly_across(&mut sim, v(0, 1500));
     assert!(closest > 400.0, "entered the unseen leftover: {closest} from its centre");
 }
+
+/// A move changes only where the nebula is drawn: the plan, at the map position, is kept.
+#[test]
+fn moving_a_nebula_keeps_the_plan() {
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)]);
+    let rules = sim.pathing_rules();
+    let plan = sim.nebula_plan(&rules);
+    edit_nebula(&mut sim, crate::command::RegionEdit::Move(0, v(2000, 1500)));
+    assert!(Arc::ptr_eq(&plan, &sim.nebula_plan(&rules)), "a move rebuilt the plan");
+    edit_nebula(&mut sim, crate::command::RegionEdit::Move(0, v(-2000, 1500)));
+    assert!(Arc::ptr_eq(&plan, &sim.nebula_plan(&rules)), "a second move rebuilt the plan");
+}
+
+/// A nebula whose class has no effects (one the content does not know) leaves no effect behind when
+/// moved and removed, so nothing is planned round either.
+#[test]
+fn a_nebula_without_effects_leaves_nothing_to_plan_round_when_removed() {
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_nebula", 3000, 1500, 400)]);
+    let rules = sim.pathing_rules();
+    assert_eq!(sim.nebula_plan(&rules).hazards.len(), 1, "planned at its map position while it is there");
+    edit_nebula(&mut sim, crate::command::RegionEdit::Move(0, v(0, 1500)));
+    edit_nebula(&mut sim, crate::command::RegionEdit::Remove(0));
+    assert!(sim.nebula_plan(&rules).hazards.is_empty(), "{:?}", sim.nebula_plan(&rules).hazards);
+    let closest = fly_across(&mut sim, v(0, 1500));
+    assert!(closest < 10.0, "went round a leftover with no effect: {closest} from its centre");
+}
+
+/// A nebula whose `lifeTimer` runs out leaves the plan as a mission's removal takes it.
+#[test]
+fn a_nebula_whose_life_timer_runs_out_leaves_the_plan() {
+    let fading = nebula("fx_fading", "effectRadius = 400\npathing_cost = 400\nlifeTimer = 2\n");
+    let mut sim = sim_with(vec![sphere(RegionKind::Nebula, "fx_fading", 0, 1500, 400)], content_as(sta_content::fake::db().profile(), None, vec![fading]));
+    let rules = sim.pathing_rules();
+    assert_eq!(sim.nebula_plan(&rules).hazards.len(), 1);
+    for _ in 0..90 {
+        sim.step(&[]);
+    }
+    assert!(sim.region_states.is_removed(0), "the timer ran out");
+    assert!(sim.nebula_plan(&rules).hazards.is_empty(), "{:?}", sim.nebula_plan(&rules).hazards);
+    let closest = fly_across(&mut sim, v(0, 1500));
+    assert!(closest < 10.0, "still went round the expired nebula: {closest} from its centre");
+}

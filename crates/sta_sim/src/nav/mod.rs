@@ -427,7 +427,8 @@ impl Sim {
     /// A removed nebula leaves the plan; one a mission moved and then removed stays planned round
     /// at its map position and at its last drawn position, where its effect still acts unseen
     /// (the original's defect, which STA64 reproduces). A nebula only moved is planned at its map
-    /// position, where its effect stays.
+    /// position, where its effect stays. A removed nebula whose class has no effects (one the
+    /// content does not know) leaves nothing behind, as it leaves no effect.
     fn nebulae(&self, rules: &PathingRules) -> Vec<Nebula> {
         let default = cell_cost(rules.default_cost, rules);
         let db = self.content.as_deref();
@@ -453,6 +454,10 @@ impl Sim {
             match r.shape {
                 RegionShape::Sphere { centre, radius } => {
                     let index = u32::try_from(i).unwrap_or(u32::MAX);
+                    let effects = db.and_then(|db| db.key(&r.odf).and_then(|k| db.unit(k))).is_some_and(|d| d.nebula_effects.is_some());
+                    if !effects && self.region_states.is_removed(index) {
+                        continue;
+                    }
                     for (centre, _) in self.region_states.cover(index, centre) {
                         out.push(Nebula {
                             hazard: Hazard { shape: Solid::Sphere { centre, radius: radius * rules.nebula_safety }, cost },
