@@ -1,4 +1,4 @@
-# Replace-weapon key readers under the Fleet Operations hooks (#NNNN)
+# Replace-weapon key readers under the Fleet Operations hooks (#2302)
 
 ## Needs your check
 

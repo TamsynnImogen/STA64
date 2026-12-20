@@ -1,4 +1,4 @@
-# PR #NNNN: ODF: replace-weapon key readers under the Fleet Operations hooks
+# PR #2302: ODF: replace-weapon key readers under the Fleet Operations hooks
 
 Evidence grade for every row: read from the hooks and the executables, static. Armada I, stock Armada II and Native are unchanged.
 
