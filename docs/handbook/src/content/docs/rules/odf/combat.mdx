@@ -17,6 +17,7 @@ sources:
   - crates/sta_sim/src/nebula.rs
   - crates/sta64/src/audio/voices.rs
   - crates/sta_content/src/weapon.rs
+  - crates/sta_content/src/ammunition.rs
   - crates/sta_content/src/odf.rs
   - crates/sta_sim/src/combat/hit_roll.rs
   - crates/sta64/src/render/fx/stock_flares.rs
@@ -47,6 +48,14 @@ import StatusBadge from '../../../../components/StatusBadge.astro';
 <StatusBadge status="works" />
 
 Part of [ODF files](../). The key table is on that page.
+
+## Launcher ammunition
+
+On Armada II and Fleet Operations profiles, give an A2FO launcher one
+positive cost per projectile. Choose `photonTorpedoCost`, `quantumTorpedoCost`
+or `shuttleCraftCost`. When changing stores in a child ODF, set the inherited
+cost to zero. Two or more positive costs produce a load warning and the
+weapon consumes no ammunition. Native supports simultaneous costs.
 
 ## Hull-mounted turrets
 
