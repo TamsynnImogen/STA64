@@ -4,7 +4,8 @@
 //!
 //! For each race with a start station (a builder the tree lets a player with
 //! nothing own, as the sim does when the map places the station), prints the tree, and its build list with only that
-//! station owned. Requires at least one such station with an available option.
+//! station owned. When every such station is blocked, also check the complete
+//! authored standard start. A producer can require another starting unit.
 //!
 //! - STA64_TEST_INSTALL (+ STA64_TEST_MOD): a Fleet Operations / Roots install.
 //! - STA64_TEST_DIR: a plain game folder (A1 / A2 retail) mounted as one layer;
@@ -15,6 +16,43 @@ use std::path::{Path, PathBuf};
 
 use sta_content::{Availability, ContentDb, OdfIndex, Owned};
 use sta_vfs::Vfs;
+
+/// Count tech-eligible slots for both callers. An AI plan may waive a
+/// requirement, so its count must never establish player eligibility.
+/// Missing ODFs are not usable producers or products.
+fn standard_options(db: &ContentDb, race: &str, units: &[sta_core::ContentKey]) -> (usize, usize) {
+    let tree = db.tech_tree().expect("tech tree");
+    let start = units.iter().filter_map(|&key| db.unit(key));
+    let owned = start.clone().fold(Owned::new(race), |state, unit| state.with(&unit.odf, 1));
+    let (mut player, mut ai) = (0, 0);
+    for unit in start {
+        for item in &unit.build.list {
+            if db.unit(item.key).is_none() {
+                continue;
+            }
+            player += usize::from(tree.availability_for_builder(db, &item.odf, &unit.odf, &owned, false).is_available());
+            ai += usize::from(tree.allows_ai_build(db, &item.odf, &unit.odf, &owned, Some(race)));
+        }
+    }
+    (player, ai)
+}
+
+#[test]
+fn a_starting_yard_needs_the_other_starting_unit() {
+    use sta_content::{DefRef, TechTree, UnitDef};
+    let mut yard = UnitDef::new("yard", "shipyard");
+    yard.build.list.push(DefRef::new("probe"));
+    let (tree, warnings) = TechTree::parse("start.tt", "yard 0\nrelay 0\nprobe 2 yard relay\n");
+    assert!(warnings.is_empty());
+    let db = ContentDb::builder().unit(yard).unit(UnitDef::new("relay", "station"))
+        .unit(UnitDef::new("probe", "craft")).tech_tree(tree).build().unwrap();
+    let yard = db.key("yard").unwrap();
+    let relay = db.key("relay").unwrap();
+    assert_eq!(standard_options(&db, "blue", &[]), (0, 0));
+    assert_eq!(standard_options(&db, "blue", &[yard]), (0, 0));
+    assert_eq!(standard_options(&db, "blue", &[relay]), (0, 0));
+    assert_eq!(standard_options(&db, "blue", &[yard, relay]), (1, 1));
+}
 
 fn check(label: &str, vfs: &Vfs) {
     let (index, _) = OdfIndex::build(vfs);
@@ -29,6 +67,7 @@ fn check(label: &str, vfs: &Vfs) {
         warnings.len(),
         db.len()
     );
+    let (catalogue, _) = sta_content::Races::load(vfs, &index);
     let mut races: BTreeSet<&str> = db.units().map(|u| u.race.as_str()).filter(|r| !r.is_empty()).collect();
     races.insert("");
     let mut playable = 0;
@@ -53,7 +92,17 @@ fn check(label: &str, vfs: &Vfs) {
         let avail = |o: &[sta_content::BuildOption]| o.iter().filter(|o| o.availability.is_available()).count();
         playable += rows.iter().filter(|(_, o)| avail(o) > 0).count();
         if !race.is_empty() && !rows.is_empty() && rows.iter().all(|(_, o)| avail(o) == 0) {
-            dead_races.push(race.to_owned());
+            // Use only an authored playable race. A generated default fleet
+            // for an unknown label would turn a real failure into a pass.
+            let (player, ai) = catalogue.get_playable(race).map_or((0, 0), |_| {
+                standard_options(&db, race, &catalogue.loadout(&db, race).units)
+            });
+            eprintln!("{race}: no single-station options, authored start permits {player} player and {ai} AI slots");
+            if player == 0 {
+                dead_races.push(race.to_owned());
+            } else {
+                playable += 1;
+            }
         }
         // Build options of any start station that the tree does not list at
         // all: the sim blocks these, whatever is owned.
@@ -73,9 +122,9 @@ fn check(label: &str, vfs: &Vfs) {
             );
         }
     }
-    assert!(playable > 0, "{label}: no start station has an available build option");
-    // Every race with a start base can build something from it.
-    assert!(dead_races.is_empty(), "{label}: races whose start bases have no available build option: {dead_races:?}");
+    assert!(playable > 0, "{label}: no start has an available build option");
+    // Every race with an inferred base needs a viable opening.
+    assert!(dead_races.is_empty(), "{label}: races with no available build option on either start: {dead_races:?}");
 }
 
 /// The NotListed rule (`TechTree::availability_for_builder`): counts, per
