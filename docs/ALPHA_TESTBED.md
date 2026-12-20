@@ -42,6 +42,23 @@ test `aip_text` also moves the header to a lower layer and checks the
 technology gate before and after acquiring the required relay. The A1
 case loads a legacy-encoded default plan alongside the UTF-8 files.
 
+## Movement in legacy testbed children (#2365)
+
+Copy the entire child folder, including `odf/common`. Plans (20000),
+Campaigns, Pages, Cocoon and ScalarPD (40000) run under Armada II family
+rules. Their six small physics overrides inherit the original hull settings
+from the Native testbed and supply smooth control and a positive combat
+speed for each size. Each child stays independently installable with its
+usual parents. Changing the stock reader or the Native base would mask
+the difference the test is meant to catch.
+
+To test a complete install, set `STA64_TEST_FLIGHT_INSTALL` to the
+folder containing `Data/Mods` with those five children and their parents.
+Run the `sta_sim` integration test `fixture_flight`. It moves a Terran
+constructor, restores an in-flight snapshot and checks both simulations
+after 120 ticks. Without an install it uses synthetic parent definitions
+and the same five child layers.
+
 ## Optional wreckage scenario (#2289)
 
 Copy `tools/testbed/fixtures/wreckage/STA64Testbed_Wreckage` next to the
