@@ -1,6 +1,6 @@
 # A2FOExtensions compatibility baseline
 
-[Feature matrix](A2FO_COMPATIBILITY.csv) · [Field index](A2FO_FIELDS.csv) · [Tracker #2276](https://github.com/TamsynnImogen/STA64/issues/2276)
+[Feature matrix](A2FO_COMPATIBILITY.csv) · [Field index](A2FO_FIELDS.csv) · [Tracker #2276](https://github.com/TamsynnImogen/STA64/issues/2276) · [Guide comparison](A2FO_GUIDE.md)
 
 The most immediate risks are mod selection, missing costs, unsupported shield layouts and
 the difference between a build descriptor and a real ship. A parsed key, a feature flag
