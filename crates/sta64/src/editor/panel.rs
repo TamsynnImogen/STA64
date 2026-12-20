@@ -219,7 +219,10 @@ pub(super) fn draw(
             kit_button(&button_theme, "Play  ·  Ctrl+E", width),
             Act::Play,
         ));
-        if document.is_some() {
+        if let Some(doc) = &document {
+            if !doc.path.starts_with("new:") && !doc.path.to_ascii_lowercase().ends_with(".sol") {
+                ui.spawn(kit_text(&theme, "Edited copies can omit unknown BZN records. Originals stay intact.", theme.small_size, theme.text));
+            }
             ui.spawn((
                 kit_button(&button_theme, "Save copy  ·  Ctrl+S", width),
                 Act::Save,

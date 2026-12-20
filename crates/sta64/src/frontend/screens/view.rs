@@ -29,6 +29,7 @@ pub enum Act {
     PickEditorMap,
     /// Open the selected editor map through `EditorPlugin`.
     OpenEditorMap,
+    CreateEditorMap,
     /// Open map select with the draft's map picked.
     PickMap,
     /// Open mod select with the chosen mod picked.
@@ -497,8 +498,12 @@ fn map_select(ctx: &Ctx) -> impl Bundle {
     })
 }
 
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NewMapField { Name, Width, Depth }
+
 fn editor_map_select(ctx: &Ctx) -> impl Bundle {
     let t = ctx.theme.clone();
+    let can_create = ctx.data.content.profile() != sta_content::Profile::Sta1Classic;
     let names: Vec<String> = ctx.editor_maps.iter().map(|path| {
         if let Some(name) = path.strip_prefix("saved:") {
             return format!("{name} (saved)");
@@ -515,6 +520,18 @@ fn editor_map_select(ctx: &Ctx) -> impl Bundle {
     content(ctx.theme, move |p| {
         let rows: Vec<&str> = names.iter().map(String::as_str).collect();
         p.spawn(scroll_list(&t, &rows, selected, scroll, EditorMapList));
+        if can_create {
+            use crate::ui::theme::{TextFilter, text_field};
+            let default_size = 10_000_u32.to_string();
+            p.spawn(row(t.gap)).with_children(|r| {
+                r.spawn((text_field(&t, "", &tr("Map name"), 180.0, 48, TextFilter::Name), NewMapField::Name));
+                r.spawn(label(&t, &tr("Width")));
+                r.spawn((text_field(&t, &default_size, "", 80.0, 5, TextFilter::Digits), NewMapField::Width));
+                r.spawn(label(&t, &tr("Depth")));
+                r.spawn((text_field(&t, &default_size, "", 80.0, 5, TextFilter::Digits), NewMapField::Depth));
+                r.spawn((button(&t, &tr("New map"), 124.0), Act::CreateEditorMap));
+            });
+        }
         p.spawn(row(t.gap)).with_children(|r| {
             if selected.is_some() {
                 r.spawn((button(&t, &tr("Open map"), 220.0), Act::OpenEditorMap));

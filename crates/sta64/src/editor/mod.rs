@@ -5,6 +5,7 @@ mod document;
 mod history;
 mod inspector;
 mod map_settings;
+pub(crate) mod new_map;
 mod palette;
 mod panel;
 
@@ -174,6 +175,9 @@ fn saved_map_file(path: &str) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn read_map(vfs: &sta_vfs::Vfs, path: &str) -> Result<Vec<u8>, String> {
+    if let Some(spec) = path.strip_prefix("new:") {
+        return new_map::bytes(spec);
+    }
     if path.starts_with("saved:") {
         let file = saved_map_file(path)?;
         if !file.symlink_metadata().is_ok_and(|meta| meta.file_type().is_file()) {
