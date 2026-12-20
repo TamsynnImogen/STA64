@@ -95,13 +95,21 @@ impl Economy {
         let (_, gain_cap) = team_numbers(units, db, attrs, rules, player);
         Some(capacity_of(rules, gain_cap, Fixed::ZERO))
     }
+
+    /// The capacity of `player`'s crew pool with a script's offset, as a crew add clamps to it
+    /// (`None` when the content has no crew rules). The accumulation rate is not needed, so
+    /// neither are the script races.
+    pub(crate) fn crew_capacity(&self, units: &Entities, db: &ContentDb, player: PlayerId) -> Option<Fixed> {
+        let rules = db.rules().crew()?;
+        Some(capacity_of(rules, gain_capacity(units, db, player), self.crew_capacity_adjust(player)))
+    }
 }
 
-/// `(accumulation bits per second, capacity from stations and planets)` of one team.
-/// A starbase's rate is that of its own race, which a script may have changed.
-fn team_numbers(units: &Entities, db: &ContentDb, attrs: &crate::attrs::Attrs, rules: &sta_content::CrewRules, player: PlayerId) -> (i128, Fixed) {
+/// The capacity `player`'s finished stations and Producer planets give, the second term of
+/// [`team_numbers`].
+fn gain_capacity(units: &Entities, db: &ContentDb, player: PlayerId) -> Fixed {
     const LIMIT: i128 = 1_000_000_000;
-    let (mut rate, mut capacity) = (0i128, 0i128);
+    let mut capacity = 0i128;
     for u in units.iter() {
         if u.owner != player || u.flags.contains(UnitFlags::DYING) || u.progress.is_some_and(|p| p < Fixed::ONE) {
             continue;
@@ -109,12 +117,25 @@ fn team_numbers(units: &Entities, db: &ContentDb, attrs: &crate::attrs::Attrs, r
         let Some(def) = db.unit(u.def) else { continue };
         if def.planet_role == Some(sta_content::PlanetRole::Producer) {
             capacity += i128::from(def.planet_crew_gain.max(0));
+        } else if u.kind == EntityKind::Station {
+            capacity += i128::from(def.crew_gain.to_bits()) >> 32;
+        }
+    }
+    Fixed::from_int(capacity.clamp(0, LIMIT) as i32)
+}
+
+/// `(accumulation bits per second, capacity from stations and planets)` of one team.
+/// A starbase's rate is that of its own race, which a script may have changed.
+fn team_numbers(units: &Entities, db: &ContentDb, attrs: &crate::attrs::Attrs, rules: &sta_content::CrewRules, player: PlayerId) -> (i128, Fixed) {
+    let mut rate = 0i128;
+    for u in units.iter() {
+        if u.owner != player || u.flags.contains(UnitFlags::DYING) || u.progress.is_some_and(|p| p < Fixed::ONE) {
             continue;
         }
-        if u.kind != EntityKind::Station {
+        let Some(def) = db.unit(u.def) else { continue };
+        if def.planet_role == Some(sta_content::PlanetRole::Producer) || u.kind != EntityKind::Station {
             continue;
         }
-        capacity += i128::from(def.crew_gain.to_bits()) >> 32;
         let race = attrs.race(u.id).unwrap_or(def.race.as_str()).trim();
         if def.class.0 == "starbase"
             && let Some((_, r)) = rules.races.iter().find(|(k, _)| k.eq_ignore_ascii_case(race))
@@ -128,7 +149,7 @@ fn team_numbers(units: &Entities, db: &ContentDb, attrs: &crate::attrs::Attrs, r
             rate += bits;
         }
     }
-    (rate, Fixed::from_int(capacity.clamp(0, LIMIT) as i32))
+    (rate, gain_capacity(units, db, player))
 }
 
 /// Armada I: the `crewModifier` of the planet nearest to `base` among those that entered the

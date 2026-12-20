@@ -99,6 +99,27 @@ fn map_edge_keeps_the_buffered_footprint_inside_the_margin() {
     assert_eq!(candidate(&db, db.key("padded").unwrap(), at, site::FORWARD).edge_margin, None);
 }
 
+/// A negative `footprintBuffer` is used as written: it shrinks the box the map edge and the
+/// station grid test, and the station blocks no grid cells (read from the executable and the
+/// hooks, static). STA64 used to clamp it to zero.
+#[test]
+fn a_negative_footprint_buffer_shrinks_the_edge_and_grid_box() {
+    let (narrow, padded) = (yard(-20), yard(50));
+    let map = (v(0, 0), v(2_000, 2_000));
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = with_edge_buffer(stations(profile, &[("narrow", &narrow), ("padded", &padded)]), 100);
+        let what = db.key("narrow").unwrap();
+        // At 135 the model box reaches x = 85, past the margin; shrunk by 20 it starts at 105.
+        assert_eq!(check_candidate(Some(&map), candidate(&db, what, v(135, 1_000), site::FORWARD), []), Ok(()), "{profile:?}");
+        assert_eq!(check_candidate(Some(&map), candidate(&db, what, v(120, 1_000), site::FORWARD), []), Err(SiteError::OffMap), "{profile:?}");
+        // At 140 the shrunk box (110..170) stays clear of the padded station's grid (-100..100).
+        assert_eq!(place(&db, "narrow", v(140, 0), &[("padded", v(0, 0))]), Ok(()), "{profile:?}");
+        assert_eq!(place(&db, "narrow", v(115, 0), &[("padded", v(0, 0))]), Err(SiteError::Blocked), "{profile:?}");
+        // It blocks no grid cells of its own: only the object test sees it.
+        assert_eq!(place(&db, "padded", v(100, 0), &[("narrow", v(0, 0))]), Ok(()), "{profile:?}");
+    }
+}
+
 #[test]
 fn starbases_block_only_through_the_station_grid() {
     let starbase = "classLabel = \"starbase\"\nis_starbase = 1\n";

@@ -80,3 +80,39 @@ fn the_new_race_keys_are_digested_only_when_set() {
     let keyed = RaceRepair { weapon_red: Some(f(5.0)), ..base };
     assert_ne!(with(base), with(keyed));
 }
+
+/// The reload crew factor skips a class whose `crewCost` is 0 in every game, even with a crew
+/// maximum and a crew below it; Native slows any unit with a crew maximum.
+#[test]
+fn a_class_without_a_crew_cost_is_never_slowed_in_the_games() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let fake = sta_content::fake::db();
+        let mut features = fake.features().clone();
+        features.crew_weapon_delay = true;
+        let mut b = ContentDb::builder().profile(profile).features(features);
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in fake.units() {
+            let mut u = u.clone();
+            if u.odf == "fx_frigate" {
+                u.crew = Fixed::ZERO;
+            }
+            b = b.unit(u);
+        }
+        let db = Arc::new(b.build().unwrap());
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+        let setup = GameSetup { seed: 7, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(), players: vec![seat(1)], options: GameOptions::default() };
+        let mut sim = Sim::from_setup(&setup);
+        let at = |x: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::ZERO };
+        let crewed = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), at(0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let free = sim.spawn_def(db.key("fx_frigate").unwrap(), PlayerId(1), at(500), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        for id in [crewed, free] {
+            sim.units.get_mut(id).unwrap().crew = Some([f(10.0), f(100.0)]);
+        }
+        let slowed: Vec<_> = sim.crew_weapon_delays(&db).into_iter().map(|(id, _)| id).collect();
+        assert!(slowed.contains(&crewed), "{profile:?}");
+        assert_eq!(slowed.contains(&free), profile == Profile::Native, "{profile:?}");
+    }
+}

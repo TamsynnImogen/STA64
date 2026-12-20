@@ -164,13 +164,16 @@ fn grow(b: Bounds, by: Fixed) -> Bounds {
 }
 
 /// The `footprintBuffer` a site of `def` keeps: Armada II family stations
-/// other than orbital ones; 0 for everything else.
+/// other than orbital ones; 0 for everything else. The value is used as
+/// written: a negative one shrinks the box the map edge and the station grid
+/// test, and only a positive one makes a placed station block the grid (read
+/// from the executable and the hooks, static).
 pub fn footprint_buffer(db: &ContentDb, def: ContentKey) -> Fixed {
     db.unit(def)
         .filter(|unit| db.profile().is_armada2()
             && crate::world::EntityKind::of_def(unit) == crate::world::EntityKind::Station
             && !super::orbit::is_orbital(unit))
-        .map_or(Fixed::ZERO, |unit| unit.footprint_buffer().max(Fixed::ZERO))
+        .map_or(Fixed::ZERO, sta_content::UnitDef::footprint_buffer)
 }
 
 /// The footprint grown by its `footprintBuffer` on every side: what the map

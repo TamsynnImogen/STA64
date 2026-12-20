@@ -124,6 +124,8 @@ has no `addToPathPlanner` or `craft_max_speed_fraction` either: its profile plan
 around every nebula and takes no speed fraction from the ODF.
 
 `footPrintBuffer` defaults to 0, except on a starbase, which has a larger engine default.
+A negative `footPrintBuffer` is used as written: it narrows the box the map
+edge and the station grid test, and the station blocks no grid space of its own.
 The side buffers default to 0, except `southBuffer` under the Roots profile,
 whose engine default is a small positive number. Route planning uses the box
 with side buffers. Ships can still close to the physical hull, for example

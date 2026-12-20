@@ -13,6 +13,9 @@ pub(crate) struct TransferPlan {
     builder: EntityId,
     refund: Option<(PlayerId, [Fixed; RESOURCES])>,
     crew_refund: Option<(PlayerId, Fixed)>,
+    /// `Some` in the Armada II family: the crew capacity the refund clamps to, taken before the
+    /// transfer.
+    crew_capacity: Option<Option<Fixed>>,
     children: Vec<EntityId>,
 }
 
@@ -32,6 +35,7 @@ impl Production {
             builder: id,
             refund: None,
             crew_refund: None,
+            crew_capacity: None,
             children: Vec::new(),
         };
         let stock = eco.stock_of(unit.owner);
@@ -110,11 +114,16 @@ impl Production {
                 true
             };
             plan.credit(&mut balance, unit.owner, &eco.scaled_cost(unit.owner, &def.build.cost), refundable)?;
-            let crew = super::officer_upgrades::crew_cost(def);
-            if refundable && crew > Fixed::ZERO {
+            // The Armada II family gives back each refunded job's `crewCost` with the other costs;
+            // Armada I only its officer quarters' crew.
+            let crew = if db?.profile().is_armada2() { def.crew } else { super::officer_upgrades::crew_cost(def) };
+            if refundable && crew != Fixed::ZERO {
                 let owed = plan.crew_refund.map_or(Fixed::ZERO, |(_, paid)| paid);
                 plan.crew_refund = Some((unit.owner, Fixed::from_bits(owed.to_bits().checked_add(crew.to_bits())?)));
             }
+        }
+        if let Some(db) = db.filter(|db| db.profile().is_armada2()) {
+            plan.crew_capacity = Some(eco.crew_capacity(units, db, unit.owner));
         }
         Some(plan)
     }
@@ -129,7 +138,10 @@ impl Production {
             eco.set_stock(owner, stock);
         }
         if let Some((owner, crew)) = plan.crew_refund {
-            super::officer_upgrades::credit_crew(eco, owner, crew);
+            match plan.crew_capacity {
+                Some(capacity) => super::apply_build_crew(eco, owner, crew, capacity),
+                None => super::officer_upgrades::credit_crew(eco, owner, crew),
+            }
         }
         plan.children
     }

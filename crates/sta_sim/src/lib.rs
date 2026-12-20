@@ -927,7 +927,7 @@ impl Sim {
                 let Some(builder) = self.units.get(*builder).filter(|unit|
                     c.player.is_player() && unit.owner == c.player && !unit.flags.contains(view::UnitFlags::DYING)
                 ) else { return false; };
-                self.production.cancel_build(db, &mut self.economy, builder, *slot, *job)
+                self.production.cancel_build(db, &self.units, &mut self.economy, builder, *slot, *job)
             }
         }
     }

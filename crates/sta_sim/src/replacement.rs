@@ -649,9 +649,13 @@ impl Sim {
             for (slot, cost) in costs.into_iter().enumerate() {
                 if cost != Fixed::ZERO { self.economy.spend(source.owner, slot as u8, cost); }
             }
+            // The Fleet Operations hooks give a negative `CrewCost` back through the team crew
+            // add, which keeps to the team's crew capacity (read from the hooks, static).
+            let hook_refund = options.crew_cost < Fixed::ZERO && db.profile().has_fo_hook()
+                && self.edit_team_pool(source.owner, crate::command::TeamOp::CrewAddA2, -options.crew_cost);
             if options.crew_cost > Fixed::ZERO {
                 self.economy.withdraw_crew(source.owner, options.crew_cost);
-            } else if options.crew_cost < Fixed::ZERO {
+            } else if options.crew_cost < Fixed::ZERO && !hook_refund {
                 self.economy.edit_team_crew(source.owner, crew.unwrap_or(Fixed::ZERO) - options.crew_cost);
             }
             self.specials.set_energy(&self.units, db, id, energy);
@@ -826,6 +830,32 @@ mod tests {
             options: GameOptions::default(),
         });
         (sim, db, old, new)
+    }
+
+    /// A negative `CrewCost` gives crew back through the team crew add in every Fleet Operations
+    /// hook, so it stops at the team's crew capacity (read from the hooks, static); Native keeps
+    /// its unclamped refund.
+    #[test]
+    fn a_negative_crew_cost_refund_keeps_to_the_crew_capacity_under_the_hooks() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4, Native};
+        for (profile, want) in [(Fo3, 100), (FleetOps4, 100), (Fo4, 100), (Native, 120)] {
+            let (_, db, old, new) = fixture_in(Some(profile), "replacementKeepOwner = 1
+CrewCost = -30
+");
+            let crew = sta_content::CrewRules { starting_capacity: Some(100), max_crew: None, clamps_stock: false, races: Vec::new() };
+            let db = Arc::new((*db).clone().with_rules(db.rules().clone().with_crew(crew)));
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 7, content: db, map: Arc::new(MapDef::empty()),
+                players: vec![PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human }],
+                options: GameOptions::default(),
+            });
+            sim.economy.set_personnel(OWNER, Some(Fixed::from_int(90)), None);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[]);
+            sim.step(&[use_weapon(source, Target::None)]);
+            assert!(sim.units.iter().any(|u| u.def == new), "{profile:?}");
+            assert_eq!(sim.economy.crew_of(OWNER), Some(Fixed::from_int(want)), "{profile:?}");
+        }
     }
 
     #[test]

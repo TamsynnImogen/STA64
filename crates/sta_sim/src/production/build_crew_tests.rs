@@ -1,0 +1,115 @@
+//! The team crew a build takes in the Armada II family: the built class's whole `crewCost`,
+//! tested and taken when the build is paid, given back on a refund with the team crew add's
+//! capacity rule (read from the executables and hooks, static). Native takes none. Invented
+//! numbers on the fake content.
+
+use super::*;
+use sta_content::{CrewRules, Profile, Rules};
+
+const A2_FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// The fake content under `profile`, its frigate costing `crew` crew, with a team crew capacity.
+fn crew_content(profile: Profile, pay_on_queue: bool, crew: i32, capacity: i64) -> Arc<ContentDb> {
+    let fake = content(pay_on_queue);
+    let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_frigate" {
+            u.crew = Fixed::from_int(crew);
+        }
+        b = b.unit(u);
+    }
+    let rules = Rules::default().with_crew(CrewRules { starting_capacity: Some(capacity), max_crew: None, clamps_stock: false, races: Vec::new() });
+    Arc::new(b.build().unwrap().with_rules(rules))
+}
+
+fn crew_game(profile: Profile, pay_on_queue: bool, frigate_crew: i32, capacity: i64, pool: i32) -> (Sim, EntityId) {
+    let mut sim = game_with_content(crew_content(profile, pay_on_queue, frigate_crew, capacity));
+    let yard = spawn(&mut sim, "fx_yard", v(0, 0));
+    fund(&mut sim, 10_000);
+    sim.economy.set_personnel(P0, Some(Fixed::from_int(pool)), None);
+    (sim, yard)
+}
+
+fn crew(sim: &Sim) -> Fixed {
+    sim.economy.crew_of(P0).expect("a crew pool")
+}
+
+fn stop(sim: &mut Sim, yard: EntityId) {
+    sim.step(&[cmd(P0, 9, CommandKind::Order(Order::Stop { units: vec![yard] }))]);
+}
+
+#[test]
+fn an_armada_two_build_takes_its_crew_cost_as_it_starts_and_a_cancel_gives_it_back() {
+    for profile in A2_FAMILY {
+        let (mut sim, yard) = crew_game(profile, false, 80, 1_000, 100);
+        assert!(build(&mut sim, yard, "fx_frigate", None), "{profile:?}");
+        assert_eq!(crew(&sim), Fixed::from_int(20), "{profile:?}: taken at the start");
+        // The next frigate waits at the head: 80 crew are more than the 20 left.
+        assert!(build(&mut sim, yard, "fx_frigate", None), "{profile:?}");
+        let mut log = Vec::new();
+        run(&mut sim, 500, &mut log);
+        assert_eq!(built(&log).len(), 1, "{profile:?}");
+        assert_eq!(crew(&sim), Fixed::from_int(20), "{profile:?}");
+        assert_eq!(sim.production.queue(yard).len(), 1, "{profile:?}: waiting for crew");
+        // Enough crew starts it; a cancel of the started build gives the crew back.
+        sim.economy.set_personnel(P0, Some(Fixed::from_int(90)), None);
+        run(&mut sim, 1, &mut log);
+        assert_eq!(crew(&sim), Fixed::from_int(10), "{profile:?}");
+        stop(&mut sim, yard);
+        assert_eq!(crew(&sim), Fixed::from_int(90), "{profile:?}: refunded");
+    }
+    // Native keeps its own rule: no team crew for a build.
+    let (mut sim, yard) = crew_game(Profile::Native, false, 80, 1_000, 100);
+    assert!(build(&mut sim, yard, "fx_frigate", None));
+    assert_eq!(crew(&sim), Fixed::from_int(100));
+}
+
+#[test]
+fn a_build_paid_on_queueing_takes_its_crew_then() {
+    for profile in A2_FAMILY {
+        let (mut sim, yard) = crew_game(profile, true, 80, 1_000, 100);
+        assert!(build(&mut sim, yard, "fx_frigate", None), "{profile:?}");
+        assert_eq!(crew(&sim), Fixed::from_int(20), "{profile:?}");
+        assert!(!build(&mut sim, yard, "fx_frigate", None), "{profile:?}: refused without the crew");
+        assert_eq!(crew(&sim), Fixed::from_int(20), "{profile:?}");
+    }
+}
+
+/// The refund is a team crew add: over the capacity it is dropped, else clamped to it.
+#[test]
+fn a_crew_refund_keeps_to_the_team_capacity() {
+    for profile in A2_FAMILY {
+        // 200 crew over a capacity of 50: the start takes 80, the cancel gives nothing back.
+        let (mut sim, yard) = crew_game(profile, false, 80, 50, 200);
+        assert!(build(&mut sim, yard, "fx_frigate", None), "{profile:?}");
+        assert_eq!(crew(&sim), Fixed::from_int(120), "{profile:?}");
+        stop(&mut sim, yard);
+        assert_eq!(crew(&sim), Fixed::from_int(120), "{profile:?}: dropped above the capacity");
+        // 100 crew under a capacity of 150: the cancel stops at the capacity.
+        let (mut sim, yard) = crew_game(profile, false, 80, 150, 100);
+        assert!(build(&mut sim, yard, "fx_frigate", None), "{profile:?}");
+        sim.economy.set_personnel(P0, Some(Fixed::from_int(100)), None);
+        stop(&mut sim, yard);
+        assert_eq!(crew(&sim), Fixed::from_int(150), "{profile:?}: clamped to the capacity");
+    }
+}
+
+/// The start tests the cost against the crew even when the cost is zero, so a team whose crew is
+/// below zero starts nothing.
+#[test]
+fn a_team_below_zero_crew_starts_no_build() {
+    for profile in A2_FAMILY {
+        let (mut sim, yard) = crew_game(profile, false, 0, 1_000, -5);
+        assert!(build(&mut sim, yard, "fx_frigate", None), "{profile:?}");
+        assert_eq!(sim.production.queue(yard), vec![(key(&sim, "fx_frigate"), 0)], "{profile:?}");
+        assert!(!sim.production.queues.get(yard).unwrap()[0].started, "{profile:?}");
+        sim.economy.set_personnel(P0, Some(Fixed::ZERO), None);
+        let mut log = Vec::new();
+        run(&mut sim, 1, &mut log);
+        assert!(sim.production.queues.get(yard).unwrap()[0].started, "{profile:?}");
+    }
+}
