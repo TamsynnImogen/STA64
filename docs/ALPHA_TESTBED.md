@@ -177,3 +177,16 @@ First run without a stock shell. Then copy the generated
 distinct. Missing and empty settings should match each other, with no
 geometry on the first run and the Frigate on the second. Cancellation
 must clear the preview in both runs.
+
+### Independent campaign selector (#2296)
+
+Copy `tools/testbed/fixtures/campaigns/STA64Testbed_Campaigns` beside
+the built `STA64Testbed` in Data/Mods. Use the child with AssetVersion
+40000. Select Outer patrols. Its two rows use the parent's Combat and
+Fleet maps and Lua scripts. First patrol (row 2) should launch Combat.
+Reserve fleet (row 511) should remain locked even after the first win.
+Check that leaving the campaign and reloading preserves the correct list.
+
+For a control, replace the loose child's selector with only the
+`[selector]` header and `catalogMode=ini`. Reopen the mod. The parent's
+ordinary campaign list should return. Restore the fixture after testing.
