@@ -539,6 +539,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     if fo_hook && own == "cannonimp" {
         d.always_deduct_values = r.flag("alwaysDeductValues").unwrap_or(false);
     }
+    // `multiReqClass#`: counted by the weapon class of the Armada II family (read from the
+    // executable, static).
+    d.multi_ship = a2 && odf.str("multiReqClass0").is_some_and(|s| !s.is_empty());
     if fo_hook && own == "replaceweapon" {
         d.replacement_keeps_log = r.flag("replacementRegisterAsNew") == Some(false);
         d.replacement_log_creation = u8::from(odf.i64("replacementCreationType") == Some(1));
@@ -1718,6 +1721,19 @@ mod tests {
             assert_eq!(read("classLabel = \"cannonimp\"\nalwaysDeductValues = 1\n", profile), profile.has_fo_hook(), "{profile:?}");
             assert!(!read("classLabel = \"cannonimp\"\n", profile), "absent: off, {profile:?}");
             assert!(!read("classLabel = \"cannon\"\nalwaysDeductValues = 1\n", profile), "another class, {profile:?}");
+        }
+    }
+
+    /// A weapon naming a `multiReqClass0` is a multi-ship weapon in the Armada II family.
+    #[test]
+    fn a_weapon_with_a_multi_ship_class_is_multi_ship_in_the_armada_two_family() {
+        let read = |text: &str, profile| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(text.to_owned())).unwrap();
+            weapon_def_for_profile("w", &odf, None, profile, false, &mut Vec::new()).0.multi_ship
+        };
+        for profile in crate::Profile::ALL {
+            assert_eq!(read("classLabel = \"beam\"\nmultiReqClass0 = \"fx_mate\"\n", profile), profile.is_armada2(), "{profile:?}");
+            assert!(!read("classLabel = \"beam\"\n", profile), "absent, {profile:?}");
         }
     }
 

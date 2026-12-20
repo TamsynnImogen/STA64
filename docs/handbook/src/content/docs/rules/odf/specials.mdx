@@ -199,11 +199,19 @@ weapon changes what the craft is doing, by keys of the weapon:
   exception.
   The craft remembers whether its last special ordered at a target was
   beneficial until the next such order (a computer player's own special use
-  does not count). While it was, an attack order's target gets the same
-  test: out of reach, the best enemy the craft sees becomes its target, and
-  it fires at that enemy and closes on it instead; with no enemy in sight it
-  keeps closing on its ordered target (in stock Armada II for a player's
-  craft only).
+  does not count; a capture keeps it). While it was, an attack order's
+  target gets the same test (in stock Armada II for a player's craft only):
+  - At green alert the craft has no target at all: it fires at nothing and
+    keeps closing on its ordered target.
+  - It keeps its ordered target while that target is within its weapons'
+    reach, seen, an enemy, not marked invalid for its team and not behind a
+    planet. At yellow alert, or while the craft is cloaked, the ordered
+    target must also be targeting the craft.
+  - Otherwise the best enemy the craft sees becomes its target, and it
+    closes on that enemy instead. At yellow it fires at it only within the
+    short window after an enemy hit on the craft. When that best enemy is
+    the ordered target itself, nothing changes; with no enemy in sight it
+    fires at nothing and keeps closing on its ordered target.
 - Armada I reads `switchToAttack` but its specials are not changed here.
 
 `toggle` (absent: off) decides whether ordering an active special again, with

@@ -2013,6 +2013,11 @@ pub struct WeaponDef {
     /// voice and resets the cooldown (read from the hooks, static). Read, not applied yet: no
     /// STA64 rule acts on it.
     pub always_deduct_values: bool,
+    /// The weapon names a `multiReqClass0` (the Armada II family's weapon class counts its
+    /// `multiReqClass#` keys as it is built): a multi-ship weapon, whose targeted commanded
+    /// order the engine hands to the team-mates and never stores as the craft's order (read
+    /// from the executable, static).
+    pub multi_ship: bool,
     /// The ordnance's crew-loss keys (SIM-39); `None` when it has none of them.
     pub crew_loss: Option<OrdnanceCrewLoss>,
     /// `damageVariance` of the ordnance (SIM-39): each hit does `damageBase`
@@ -2767,6 +2772,7 @@ impl WeaponDef {
             toggle: false,
             starts_toggled_on: false,
             always_deduct_values: false,
+            multi_ship: false,
             crew_loss: None,
             damage_variance: Fixed::ZERO,
             features: None,
