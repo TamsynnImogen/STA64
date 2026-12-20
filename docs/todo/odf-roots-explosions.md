@@ -1,4 +1,4 @@
-# Explosions and shockwaves per game (#0000)
+# Explosions and shockwaves per game (#2249)
 
 - [ ] `createObject`: the object of a weapon impact explosion (built on the hit, and kept on the struck unit's root, hit node or offset while the explosion lasts) and of an artillery explosion is not built yet (Fleet Operations hooks, read from the hooks, static) (#1989).
 - [ ] Ring kills credited to the craft's last attacker are not modelled: a self-destruct or latinum explosion with `blameTheShooter` and without `blameTheExploder`, or one that is itself a shockwave, names no killer in STA64. Also the original falls back to the victim's last attacker for a kill with no source (debrief record; Fleet Operations experience) (read from the executables and hooks, static) (#1728).

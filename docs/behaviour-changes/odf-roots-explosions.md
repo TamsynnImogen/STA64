@@ -1,4 +1,4 @@
-# PR #0000: Explosions and shockwaves per game
+# PR #2249: Explosions and shockwaves per game
 
 Evidence grade: read from the executable, static (Fleet Operations rules: read from the hooks, static).
 
