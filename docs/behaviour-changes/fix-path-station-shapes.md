@@ -1,4 +1,4 @@
-# PR #NNNN: Collision: stations push ships off their shield ellipsoid
+# PR #2369: Collision: stations push ships off their shield ellipsoid
 
 Evidence grade: read from the executable, static, for stock Armada II (collision prevention measures the overlap of shield ellipsoids along the line between the centres; a station never moves; the ellipsoid is centred on the hull box centre and padded by `shieldPad`). Roots: the same routines, byte-identical (read from the executable, static). Fleet Operations 3.x and 4: assumed to match, derived from data (their engine is packed). The station-rotation module turns the placed station, its footprints and its planner rectangles; it does not change collision (read from the module's source, static). Craft against station is not measured on the bench.
 
