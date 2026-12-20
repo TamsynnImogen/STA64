@@ -210,3 +210,12 @@ The local Fleet Ops 4.0Z package declares 50000 (Roots). A separate
 40000 control selected FleetOps4 and changed the digest. Keep these
 observations separate. KA2 AE 1.6 declares 40000. Its 37 legacy campaign
 entries remained unstarted in the readiness probe.
+
+### Armada I technology search (#2327, #2306)
+
+The classic Future Tense AI opening exposed a tree lookup outside the
+extension feature counts. Search the active Armada I layer's loose
+`addon/*.tt` before its stock tree. Apply the same ordering for includes
+and source diagnostics. A2FOExtensions declarations do not control this
+standalone Armada I behaviour. Exercise both direct mounting and a Roots
+child declaring AssetVersion 10000 on a multiplayer map such as `2blue`.
