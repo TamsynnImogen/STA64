@@ -677,16 +677,21 @@ mod tests {
         app.world_mut().write_message(ModChosen(None));
         app.update();
         let back: Vec<_> = race_list.iter().map(|r| live(&mut app, r)).collect();
+        // A resolver advances its variant roll across races. Restarting the reference
+        // for each race compares different clips if only some variants are available.
+        let mut expected_mod = fresh(Some(&modname));
         for (i, race) in race_list.iter().enumerate() {
-            let expected = count(&mut fresh(Some(&modname)), race);
+            let expected = count(&mut expected_mod, race);
             eprintln!("| {modname} | {race} | on base mount: {}/{} | after the switch: {}/{} | fresh mount: {}/{} | switched back: {}/{} |", before[i].0, before[i].1, after[i].0, after[i].1, expected.0, expected.1, back[i].0, back[i].1);
-            assert!(expected.0 > 0, "{race} has no voice that resolves on the {modname} mount");
-            assert_eq!(after[i].0, expected.0, "{race}: after the switch the live resolver reads the mod's tables");
+            // Skirmish slots can exist without any matching unit voice references.
+            if expected.1 > 0 {
+                assert!(expected.0 > 0, "{race} has no voice that resolves on the {modname} mount");
+            }
+            assert_eq!(after[i], expected, "{race}: after the switch the live resolver reads the mod's tables");
         }
-        // Switching back restores the base game's tables.
-        for (i, race) in race_list.iter().enumerate() {
-            assert_eq!(back[i], count(&mut fresh(None), race), "{race}: after switching back");
-        }
+        assert!(after.iter().any(|&(resolved, _)| resolved > 0), "no voices exercised on {modname}");
+        // A switch back must reproduce the original base sequence for every race.
+        assert_eq!(back, before, "switching back restores the base game's voice tables");
     }
 
     #[test]
