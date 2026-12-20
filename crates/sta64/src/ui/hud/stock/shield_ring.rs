@@ -6,7 +6,7 @@ use sta_assets::cfg_h::CfgH;
 use sta_sim::{EntityId, Fixed};
 use super::{info::{chosen_rect, node}, layout::StockLayout};
 use super::super::{layout::R, model::HudFeed};
-use crate::ui::gui_sprites::GuiImage;
+use crate::ui::{gui_sprites::GuiImage, i18n::Strings, notices::Tooltip};
 use crate::viewer::Mounted;
 
 const FACES: [&str; 4] = ["Forward", "Aft", "Port", "Starboard"];
@@ -136,6 +136,23 @@ fn inset(area: R, horizontal: bool, fraction: f32) -> Vec2 {
     if horizontal { Vec2::new(area.w * half, 0.) } else { Vec2::new(0., area.h * half) }
 }
 
+/// Cache displayed values, so fractional regeneration does not allocate
+/// new labels every frame. The face is the same source as the painted fill.
+#[derive(Component, Default)]
+pub(in crate::ui::hud) struct ShieldHint(Option<(usize, [i32; 2])>);
+
+fn hint(face: usize, [now, cap]: [i32; 2], strings: Option<&Strings>) -> Tooltip {
+    // A2FOCraftIdentity uses separate directional strings. The ODF's
+    // shieldTooltip describes the aggregate bar, not an individual arc.
+    let key = format!("GUI_SD_DIRSHIELD_{}", FACES[face].to_ascii_uppercase());
+    let lookup = |key: &str| strings.and_then(|s| s.native_text(key)).filter(|s| !s.trim().is_empty());
+    let label = lookup(&format!("{key}_TOOLTIP")).unwrap_or(FACES[face]);
+    let fallback = ["Protection at the bow", "Protection at the stern", "Protection on the port side", "Protection on the starboard side"];
+    let detail = lookup(&format!("{key}_VTOOLTIP")).unwrap_or(fallback[face]);
+    let strength = lookup("GUI_SD_DIRSHIELD_STRENGTH").unwrap_or("Shield strength");
+    Tooltip::new(format!("{label}: {now} / {cap}")).verbose(format!("{detail}\n{strength}: {now} / {cap}"))
+}
+
 pub(super) fn spawn(
     commands: &mut Commands, root: Entity, layout: &StockLayout, origin: Vec2, builder: bool,
     id: EntityId, def: &sta_content::UnitDef,
@@ -155,7 +172,12 @@ pub(super) fn spawn(
         let Some((sprite, _, mirror)) = kind.art(slot) else { continue };
         let mut track = GuiImage::new(sprite);
         track.color = Color::srgb(0.17, 0.17, 0.17);
-        let track = commands.spawn((ChildOf(root), node(area), track, Pickable::IGNORE)).id();
+        // Pick the full track. The charge clip can shrink to zero. Do not
+        // intercept controls beneath the ring or make the fill a second target.
+        let track = commands.spawn((
+            ChildOf(root), node(area), track, ShieldHint::default(), Tooltip::new(""),
+            Pickable { is_hoverable: true, should_block_lower: false },
+        )).id();
         let clip = commands.spawn((ChildOf(root), Node { overflow: Overflow::clip(), ..node(area) }, Pickable::IGNORE)).id();
         let fill = commands.spawn((
             ChildOf(clip), node(R::new(0., 0., area.w, area.h)), GuiImage::new(sprite), Pickable::IGNORE,
@@ -178,6 +200,7 @@ fn style([now, cap]: [Fixed; 2], palette: [Color; 3], fixed: bool) -> (f32, Colo
 pub(in crate::ui::hud) fn update(
     feed: Res<HudFeed>, mount: Option<Res<Mounted>>, mut policy: Local<Option<Policy>>,
     segments: Query<(&Segment, Entity)>, mut nodes: Query<&mut Node>, mut images: Query<&mut GuiImage>,
+    strings: Option<Res<Strings>>, mut tips: Query<(&mut ShieldHint, &mut Tooltip)>,
 ) {
     if mount.as_ref().is_some_and(|m| m.is_changed()) { *policy = None; }
     if segments.is_empty() { return; }
@@ -188,6 +211,13 @@ pub(in crate::ui::hud) fn update(
     for (arc, entity) in &segments {
         let Some(unit) = feed.view.unit(arc.id) else { continue };
         let face = settings.source.filter(|_| arc.remappable).map_or(arc.original, |m| m[arc.slot]);
+        let values = unit.shields[face].map(|n| n.to_f32().round_ties_even() as i32);
+        if let Ok((mut previous, mut tip)) = tips.get_mut(arc.track)
+            && (previous.0 != Some((face, values)) || strings.as_ref().is_some_and(|s| s.is_changed()))
+        {
+            previous.0 = Some((face, values));
+            *tip = hint(face, values, strings.as_deref());
+        }
         let (fill, color) = style(unit.shields[face], arc.palette, settings.fixed_size);
         let rgb = color.to_srgba();
         let dim = Color::srgba(rgb.red * 0.16, rgb.green * 0.16, rgb.blue * 0.16, rgb.alpha);
@@ -268,6 +298,71 @@ mod tests {
                 assert_eq!(rects[0], Some(R::new(24., 8., 216., 64.)));
                 assert_eq!(rects[1], Some(R::new(116., 56., 144., 80.)));
             }
+        }
+    }
+
+    #[test]
+    fn sector_tracks_expose_live_localized_strength_even_when_depleted() {
+        use sta_content::gui_cfg::{GuiLayout, Rect};
+        use sta_sim::WorldSource;
+        use std::sync::Arc;
+        let mut layout = GuiLayout { canvas: (128, 128), ..default() };
+        layout.rects.insert("infoSingleDirectionalShieldsGraphicArea".into(), Rect { x: 0, y: 0, w: 128, h: 128 });
+        let layout = StockLayout::new(&layout, Vec2::splat(128.));
+        let mut def = sta_content::UnitDef::new("probe", "craft");
+        let db = sta_content::ContentDb::builder().unit(def.clone()).build().unwrap();
+        for caps in [[1,1,1,1], [1,0,1,1], [0,1,1,1], [1,1,0,0], [0,0,1,1]] {
+            let mut view = sta_sim::fake::ScriptedSource::from_json5(
+                r#"{units:[{id:1,def:"probe",owner:0,hull:100,rails:[{at:0,pos:{x:0,y:0,z:0}}]}]}"#, &db,
+            ).unwrap().view();
+            let maxima = std::array::from_fn(|i| Fixed::from_int(caps[i] * (10 + i as i32)));
+            def.shield_facings = Some(maxima);
+            Arc::make_mut(&mut view).units[0].shields = maxima.map(|cap| [Fixed::ZERO, cap]);
+            let mut app = App::new();
+            app.insert_resource(HudFeed { view, ..default() }).add_systems(Update, update);
+            let root = app.world_mut().spawn_empty().id();
+            spawn(&mut app.world_mut().commands(), root, &layout, Vec2::ZERO, false, EntityId(1), &def);
+            app.world_mut().flush();
+            app.update();
+            let tracks: Vec<_> = app.world_mut().query::<&Segment>().iter(app.world()).map(|s| (s.track, s.original)).collect();
+            assert_eq!(tracks.len(), caps.iter().sum::<i32>() as usize);
+            for &(entity, face) in &tracks {
+                let pick = app.world().get::<Pickable>(entity).unwrap();
+                assert!(pick.is_hoverable && !pick.should_block_lower);
+                let tip = app.world().get::<Tooltip>(entity).unwrap();
+                assert_eq!(tip.short, format!("{}: 0 / {}", FACES[face], 10 + face));
+                assert_eq!(tip.text_at(0.), None);
+                assert_eq!(tip.text_at(60.), tip.verbose.as_deref());
+            }
+            app.insert_resource(Strings::from_game("test", r#"
+                "GUI_SD_DIRSHIELD_FORWARD_TOOLTIP", "Bug"
+                "GUI_SD_DIRSHIELD_FORWARD_VTOOLTIP", "Vorderer Schild"
+                "GUI_SD_DIRSHIELD_STRENGTH", "Stärke"
+            "#));
+            app.update();
+            if let Some(&(entity, _)) = tracks.iter().find(|t| t.1 == 0) {
+                assert_eq!(app.world().get::<Tooltip>(entity).unwrap().short, "Bug: 0 / 10");
+                Arc::make_mut(&mut app.world_mut().resource_mut::<HudFeed>().view).units[0].shields[0][0] = Fixed::from_int(7);
+                app.update();
+                let tip = app.world().get::<Tooltip>(entity).unwrap();
+                assert_eq!(tip.short, "Bug: 7 / 10");
+                assert_eq!(tip.text_at(60.), Some("Vorderer Schild\nStärke: 7 / 10"));
+            }
+
+            // Drive the same pointer observers as the live HUD on the actual track.
+            use bevy::picking::{backend::HitData, events::{Pointer, PointerEnter, PointerLeave}, pointer::{Location, PointerId}};
+            use crate::ui::notices::{NoticePlugin, TipHover};
+            NoticePlugin.build(&mut app);
+            let entity = tracks[0].0;
+            let pointer = Pointer::new(PointerId::Mouse, Location {
+                target: bevy::camera::NormalizedRenderTarget::None { width: 128, height: 128 },
+                position: Vec2::ZERO,
+            });
+            let hit = HitData::new(root, 0.0, None, None);
+            app.world_mut().trigger(PointerEnter { entity, pointer: pointer.clone(), hit: hit.clone(), is_in_bounds: true });
+            assert_eq!(app.world().resource::<TipHover>().target, Some(entity));
+            app.world_mut().trigger(PointerLeave { entity, pointer, hit, was_in_bounds: true });
+            assert_eq!(app.world().resource::<TipHover>().target, None);
         }
     }
 
