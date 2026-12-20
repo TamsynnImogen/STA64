@@ -333,7 +333,7 @@ fn the_unit_relations_read_the_flag_before_the_seats() {
     let mut unlike = EnemyOfAll::new();
     unlike.insert(EntityId(1));
     let dip = Diplomacy::plain(&players).with_unlike(&unlike);
-    let side = |id, owner, class| Side { id: EntityId(id), owner: PlayerId(owner), class };
+    let side = |id, owner, class| Side { id: EntityId(id), owner: PlayerId(owner), real: PlayerId(owner), class };
     let flagged = side(1, 1, cruiser);
     // Enemy, either way round.
     assert!(dip.units_enemy(flagged, side(2, 1, frigate)) && dip.units_enemy(side(2, 1, frigate), flagged));
@@ -344,7 +344,31 @@ fn the_unit_relations_read_the_flag_before_the_seats() {
     assert!(dip.units_ally(flagged, side(3, 2, cruiser)) && !dip.units_ally(flagged, side(2, 1, frigate)));
     assert!(dip.units_ally(side(2, 1, frigate), flagged), "the other unit's view is its seat's");
     assert!(!dip.units_ally(side(3, 2, cruiser), flagged));
+    // The flag's test reads the real owner; the fallback the shown one.
+    let shown_neutral = Side { owner: PlayerId(9), ..side(5, 2, frigate) };
+    assert!(dip.units_enemy(flagged, shown_neutral), "a player's object shown as neutral is still of a player");
+    let shown_player = Side { owner: PlayerId(1), ..side(6, 9, frigate) };
+    assert!(!dip.units_enemy(flagged, shown_player), "a neutral object shown as the flagged unit's side keeps the seat relation");
     // Without the flag, the seats decide.
     let plain = Diplomacy::plain(&players);
     assert!(plain.units_enemy(flagged, side(3, 2, cruiser)) && !plain.units_enemy(flagged, side(2, 1, frigate)));
+}
+
+/// The player orders that pick their own targets read the unit relation too: an attack without a
+/// target takes an own-side unit of another class when one side carries the flag.
+#[test]
+fn an_attack_without_a_target_picks_an_own_side_unit_of_another_class_from_the_flag() {
+    for flagged in [false, true] {
+        let mut f = fixture();
+        assert!(f.sim.despawn(f.b, None));
+        let frigate = f.sim.content().unwrap().key("fx_frigate").unwrap();
+        let own = f.sim.spawn_def(frigate, PlayerId(1), at(2000, 1650), AHEAD).unwrap();
+        if flagged {
+            f.sim.enemy_of_all.insert(f.a);
+        }
+        let any = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::AttackAny { units: vec![own] }) };
+        f.sim.step(&[any]);
+        f.sim.step(&[]);
+        assert_eq!(f.sim.weapons.attack_of(own), flagged.then_some(f.a), "flagged {flagged}");
+    }
 }

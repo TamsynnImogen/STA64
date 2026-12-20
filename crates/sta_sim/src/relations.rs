@@ -23,16 +23,26 @@
 //! executables and the hooks, static): the engine also keeps a per-object
 //! "enemy of all unlike" flag, which a replacement with that key sets on each
 //! new object. Its object-to-object tests read the flag before the team
-//! relation: when either object carries it and the other belongs to a seat,
-//! the two are enemies exactly when their classes differ, whoever owns them;
-//! and an object of a seat is the flagged object's ally exactly when it is of
-//! the same class (asked of the flagged object only). The engine's mind-control
-//! checks come first and still win; STA64 has no mind control, so nothing
-//! precedes the flag here. The seat-to-seat tests above ignore the flag.
+//! relation: when either object carries it and the other's real owner is a
+//! seat, the two are enemies exactly when their classes differ, whoever owns
+//! them; and an object of a seat is the flagged object's ally exactly when it
+//! is of the same class (asked of the flagged object only). The seat-to-seat
+//! tests above ignore the flag.
+//!
+//! Two engine checks come before the flag and win over it: the asking object's
+//! insanity byte (an insane object is everyone's enemy and nobody's ally) and
+//! the controller or hologram team on either object. STA64 models insanity as
+//! a transfer to the neutral owner (or the rogue status), which fires through
+//! the rogue path and is no seat, and a computer override as a transfer of the
+//! real owner, so neither reaches [`Diplomacy::units_enemy`] as a separate input;
+//! the remaining gap (a flagged object under another player's control) is a todo
+//! line of the replacement rules (#2251).
+//!
 //! [`Diplomacy::units_enemy`] and [`Diplomacy::units_ally`] are the unit-level
 //! reading, used where a unit picks or fires at another on its own: the
-//! automatic pick, answering an attacker, assists, auto-fire and a guard's
-//! defence.
+//! automatic pick, answering an attacker, assists, auto-fire, the player
+//! orders that pick their own targets (attack without a target, search and
+//! destroy, the tactical attacks) and a guard's defence.
 //!
 //! Not modelled: explicit attack orders are never refused for relation (as in
 //! the original); a commanded attack is dropped when the shooter's view of the
@@ -215,18 +225,21 @@ impl EnemyOfAll {
     }
 }
 
-/// One side of a unit-level relation test: the unit, the owner the test reads (the perceived owner
-/// for a target, as the seat tests do) and its class.
+/// One side of a unit-level relation test: the unit, the owner the seat relation reads (the
+/// perceived owner for a target, as the seat tests do), its real owner, which the flag's "belongs to
+/// a player" test reads, and its class.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Side {
     pub id: EntityId,
     pub owner: PlayerId,
+    pub real: PlayerId,
     pub class: ContentKey,
 }
 
 impl Side {
+    /// `u` as seen with `owner` as its owner for the seat relation.
     pub(crate) fn of(u: &crate::world::Entity, owner: PlayerId) -> Self {
-        Side { id: u.id, owner, class: u.def }
+        Side { id: u.id, owner, real: u.owner, class: u.def }
     }
 }
 
@@ -280,20 +293,20 @@ impl<'a> Diplomacy<'a> {
     }
 
     /// Unit `a` may pick unit `b` on its own: when either carries the enemy-of-all-unlike flag and
-    /// the other's owner is a seat, exactly when their classes differ; else [`Self::is_enemy`] of
-    /// the owners (see the module docs).
+    /// the other's real owner is a seat, exactly when their classes differ; else [`Self::is_enemy`]
+    /// of the owners (see the module docs).
     pub(crate) fn units_enemy(&self, a: Side, b: Side) -> bool {
-        if (self.unlike.contains(a.id) && self.is_seat(b.owner)) || (self.unlike.contains(b.id) && self.is_seat(a.owner)) {
+        if (self.unlike.contains(a.id) && self.is_seat(b.real)) || (self.unlike.contains(b.id) && self.is_seat(a.real)) {
             return a.class != b.class;
         }
         self.is_enemy(a.owner, b.owner)
     }
 
     /// Unit `b` counts as unit `a`'s ally: when `a` carries the enemy-of-all-unlike flag and `b`'s
-    /// owner is a seat, exactly when they are of one class; else [`Self::confirmed_ally`] of the
-    /// owners. Only the asking unit's flag counts, as in the engine.
+    /// real owner is a seat, exactly when they are of one class; else [`Self::confirmed_ally`] of
+    /// the owners. Only the asking unit's flag counts, as in the engine.
     pub(crate) fn units_ally(&self, a: Side, b: Side) -> bool {
-        if self.unlike.contains(a.id) && self.is_seat(b.owner) {
+        if self.unlike.contains(a.id) && self.is_seat(b.real) {
             return a.class == b.class;
         }
         self.confirmed_ally(b.owner, a.owner)
