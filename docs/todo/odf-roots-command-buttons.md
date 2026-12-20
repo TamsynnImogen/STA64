@@ -1,4 +1,4 @@
-# Command button slot and colour keys per game (PR #NNNN)
+# Command button slot and colour keys per game (PR #2343)
 
 ## Needs your check
 

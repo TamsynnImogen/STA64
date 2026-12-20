@@ -1,4 +1,4 @@
-# PR #NNNN: ODF: command button slot and colour keys per game
+# PR #2343: ODF: command button slot and colour keys per game
 
 Evidence grade for every row: read from the executable, static (stock Armada II); the Fleet Operations 3.x, Evolution and Roots engines run the same yard routines unchanged and their hooks run them before their own reads (derived). No shipped unit of any game takes either changed path.
 
