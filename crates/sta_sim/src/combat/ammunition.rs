@@ -36,6 +36,15 @@ impl Ammunition {
         self.spent.get(&id).copied().unwrap_or_else(|| def.ammunition.capacity())
     }
 
+    /// A capture changes class without reloading spent stores. Preserve
+    /// available rounds up to the new capacity and omit full rows as usual.
+    pub(crate) fn carry_stores(&mut self, old: EntityId, new: EntityId, before: &UnitDef, after: &UnitDef) {
+        let current = self.current(old, before);
+        let capacity = after.ammunition.capacity();
+        let carried = std::array::from_fn(|i| current[i].min(capacity[i]));
+        if carried != capacity { self.spent.insert(new, carried); }
+    }
+
     pub(crate) fn affordable(&self, owner: &Entity, def: &UnitDef, cost: Amounts) -> usize {
         if cost == EMPTY { return usize::MAX; }
         let current = self.current(owner.id, def);

@@ -6,6 +6,23 @@ The most immediate risks are mod selection, missing costs, unsupported shield la
 the difference between a build descriptor and a real ship. A parsed key, a feature flag
 and a matching string in source are insufficient evidence of gameplay support.
 
+## Capture variants after the baseline
+
+Row 16 (#2291) is partially implemented. The mounted A2-family database
+indexes real base and variant pairs, independent of the texture resolver.
+`sta_sim/tests/owner_variants.rs` covers initial map classes, a child override,
+inherited suffixes, explicit opt-out, damaged craft recapture, matching
+restored peers and recorded playback. Definitions without matching units
+leave the capture on its canonical base.
+
+This uses the existing guarded handover and vessel replacement. The source
+owner's orders are cancelled. A timed controller does not acquire a new
+class. Unfinished construction, neutral placement, arbitrary scripted
+spawns, race edits without a transfer and production completion are outside
+this pass. Check real boarding with upgrades, attached stations, active
+disables, fleet limits, AI, cargo, cloak and visual state before upgrading
+the result.
+
 ## Scope and counts
 
 This snapshot compares [A2FOExtensions 7eaa2c7](https://github.com/TamsynnImogen/A2FOExtensions/tree/7eaa2c76d3a7cd287a8f36940ad62c273cfabb76)

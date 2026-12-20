@@ -304,6 +304,9 @@ pub struct Sim {
     /// engage on the tick's weapon pass. Filled by the tick's commands and
     /// drained by the same tick, so it is empty between ticks and not saved.
     team_changes: Vec<EntityId>,
+    /// Pending permanent owner changes. Drained in command order before
+    /// simulation and after boarding, never persisted across tick boundaries.
+    owner_changes: Vec<EntityId>,
     /// Cosmetic owning-seat faction labels, recorded from resolved setup.
     appearance_factions: Vec<(PlayerId, String)>,
     // (Also the setup race of each seat: the base of `Sim::seat_race`, which picks the officer cap
@@ -427,6 +430,7 @@ impl Sim {
             switches: Default::default(),
             relations: Default::default(),
             team_changes: Vec::new(),
+            owner_changes: Vec::new(),
             appearance_factions: Vec::new(),
             colonies: Default::default(),
             transports: Default::default(),
@@ -1143,6 +1147,7 @@ impl Sim {
             }
             self.specials.react(&mut self.units, &db, &mut self.events, from);
             self.time_recloaks(&db);
+            self.resolve_owner_changes();
             self.step_rank_promotions(&db);
             self.victory.step(&self.units, Some(&db), &mut lost, &mut self.events,
                 |u| self.specials.temporarily_controlled_by(u, self.clock));
@@ -1694,6 +1699,7 @@ impl WorldSource for Sim {
                 }
             }
         }
+        self.resolve_owner_changes();
         // Resolve only after the complete ordered batch: another transfer in
         // this batch can restore an asset. No transient candidate is persisted.
         self.victory.step(&self.units, self.content.as_deref(), &mut captured, &mut self.events,

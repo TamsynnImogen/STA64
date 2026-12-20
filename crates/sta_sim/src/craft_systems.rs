@@ -73,6 +73,13 @@ impl CraftSystems {
         self.0.get(&id).copied().unwrap_or_default()
     }
 
+    /// A captured vessel retains script disable latches and overrides.
+    pub(crate) fn transfer(&mut self, old: EntityId, new: EntityId) {
+        if let Some(row) = self.0.remove(&old) {
+            self.0.insert(new, row);
+        }
+    }
+
     pub(crate) fn forget(&mut self, id: EntityId) {
         self.0.remove(&id);
     }

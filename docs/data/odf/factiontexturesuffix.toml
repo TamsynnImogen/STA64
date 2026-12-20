@@ -6,6 +6,6 @@ kind = "string"
 purpose = "Suffix appended to mesh texture names (and ODF names) for units owned by this faction; up to 32 chars"
 
 [support]
-status = "yes"
-note = "A2FOExtensions key. Faction suffix for hull texture lookup. Not read by Armada I, Armada II, Fleet Operations 3.x, Fleet Operations 4.0 or Roots (read from the executables and hooks, static). STA64 offers it as an A2FOExtensions extension in every profile; stock data does not set it, so it acts only when a mod sets the key."
+status = { A1 = "yes", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "A2FOExtensions, outside the original game readers. Hull texture lookup is independent. A2-family mapped vessels, starting fleets and permanent transfers can also resolve a same-kind ODF from the mounted unit table. The Borg default applies to ODFs only when the suffix is absent. Explicit empty disables it. Production completion and race changes without transfer remain unverified."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
