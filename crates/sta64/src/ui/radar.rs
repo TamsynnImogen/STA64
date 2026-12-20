@@ -41,8 +41,8 @@ use sta_sim::view::{Relation, UnitFlags};
 use sta_sim::{EntityId, PlayerId, WorldView};
 
 use super::sprite_font::sprite_text;
-use super::theme::{Theme, ThemePlugin, mix, panel_with};
-use super::gui_sprites::{GuiImage, GuiImageSampling};
+use super::theme::{Theme, ThemePlugin, UiButton, WidgetState, mix, panel_with};
+use super::gui_sprites::{GuiButton, GuiButtonColors, GuiImage, GuiImageSampling};
 use crate::app::GameSet;
 use crate::sim_link::{ContentRes, Selection, SimLink};
 use crate::ui::i18n::tr;
@@ -504,11 +504,17 @@ fn spawn_stock(commands: &mut Commands, root: Entity, theme: &Theme, cfg: &HudCo
         let Some(rect) = layout.rect(key) else { continue };
         let picture_key = if station { "minimapStationFilterButton" } else { "minimapShipFilterButton" };
         let picture = layout.name(picture_key).unwrap_or(fallback);
+        // A standard button of the original: its face takes the shared button colours by state (`button_face`);
+        // where none apply (Native) it keeps the plain picture.
         commands.spawn((
             FilterName { station },
             crate::ui::notices::Tooltip::new(crate::ui::i18n::tooltip_key(if station { "Stations" } else { "Ships" })),
             stock_rect(rect),
-            GuiImage::new(picture),
+            UiButton,
+            WidgetState::Normal,
+            GuiButton { names: vec![picture.to_owned()], keep_label: false },
+            GuiButtonColors { normal: Color::WHITE, hovered: Color::WHITE, pressed: Color::WHITE, disabled: Color::WHITE, active: Color::WHITE },
+            crate::ui::hud::button_face::StandardFace,
             ChildOf(chrome),
         ));
         // No caption in the stock look: the gui cfg gives the filter areas a picture and no
@@ -1285,7 +1291,11 @@ minimapStationFilterButton = \"station_art\"
         // No caption over the authored button art in the stock look.
         assert_eq!(count::<crate::ui::sprite_font::SpriteText>(&mut app), 0);
         assert_eq!(count::<Text>(&mut app), 0);
-        assert_eq!(count::<GuiImage>(&mut app), 5);
+        assert_eq!(count::<GuiImage>(&mut app), 3);
+        // The filters are standard buttons: their faces take the shared button colours.
+        let filters = app.world_mut().query_filtered::<&GuiButton, (With<FilterName>, With<crate::ui::hud::button_face::StandardFace>)>()
+            .iter(app.world()).map(|b| b.names[0].clone()).collect::<Vec<_>>();
+        assert!(filters.contains(&"ship_art".to_owned()) && filters.contains(&"station_art".to_owned()), "{filters:?}");
         assert_eq!(count::<RadarFog>(&mut app), 1);
         let outline = app.world_mut().query::<(&RadarCamera, &Node)>().iter(app.world())
             .find(|(camera, _)| camera.0 == 0).map(|(_, node)| node.clone()).unwrap();
@@ -1299,8 +1309,6 @@ minimapStationFilterButton = \"station_art\"
         let background = app.world_mut().query::<&GuiImage>().iter(app.world())
             .find(|image| image.names[0] == "map_background").unwrap();
         assert_eq!(background.sampling, GuiImageSampling::Linear);
-        assert!(names.contains(&("ship_art".to_owned(), 0)));
-        assert!(names.contains(&("station_art".to_owned(), 0)));
 
         let target = app.world_mut().spawn_empty().id();
         app.world_mut().entity_mut(root).insert(UiTargetCamera(target));

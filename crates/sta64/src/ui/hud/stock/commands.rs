@@ -7,7 +7,6 @@ use sta_assets::a2fmt::odf::Odf;
 use sta_content::{OdfIndex, Profile};
 use sta_vfs::Vfs;
 
-use crate::ui::gui_sprites::DisplayTint;
 
 #[derive(Clone, Debug, Default)]
 pub struct NativeCommands {
@@ -21,12 +20,6 @@ pub struct NativeCommands {
     /// button (command, build item, special weapon) takes them; no game reads a colour from a command ODF (read
     /// from the executables, static; a lit special is blue, measured).
     pub button_colors: ButtonOdfColors,
-    /// The normal, hover and pressed tints of the panel group's buttons in the Armada II look: the shared button
-    /// ODF's `colorNormal`, `colorMouseOver` and `colorPressed`, each multiplying the art in its state. Read from
-    /// data (the keys); normal and hover are measured (bench, stock Armada II). The pressed colour is applied the
-    /// same way, not measured (INTERIM). `None` when the install's button ODF lacks one of the three (the group's
-    /// buttons then take the generic tint).
-    pub button_tint: Option<DisplayTint>,
     /// The install's command hotkey table (`commandHotkeys` of the command list), in file order; `None` when no
     /// command list was loaded or the profile reads no such table (Armada I), so the HUD's own key list applies.
     pub hotkeys: Option<Vec<CommandHotkey>>,
@@ -172,15 +165,6 @@ pub(crate) fn colour(odf: &Odf, key: &str) -> Option<Color> {
     ))
 }
 
-/// `colorNormal`, `colorMouseOver` and `colorPressed` as per-channel factors; `None` unless all three are set.
-fn button_tint(odf: &Odf) -> Option<DisplayTint> {
-    let factors = |key: &str| {
-        let c = colour(odf, key)?.to_srgba();
-        Some([c.red, c.green, c.blue])
-    };
-    Some(DisplayTint { normal: factors("colorNormal")?, hovered: factors("colorMouseOver")?, pressed: factors("colorPressed")? })
-}
-
 /// An ODF by name through the install's index, layered as [`NativeCommands::load`] always did (stock Armada II
 /// takes the first definition, every other profile the layered one).
 fn resolve_odf(vfs: &Vfs, index: &OdfIndex, a2_first: bool, name: &str) -> Option<Odf> {
@@ -292,7 +276,6 @@ impl NativeCommands {
             listed,
             hotkeys,
             button_colors: resolve(BUTTON_ODF).map(|odf| ButtonOdfColors::read(&odf)).unwrap_or_default(),
-            button_tint: resolve(BUTTON_ODF).and_then(|odf| button_tint(&odf)),
         }
     }
 
@@ -424,22 +407,6 @@ mod tests {
         let loaded = NativeCommands::load(&install.mount(None));
         assert_eq!(loaded.button_colors.hovered, Some(Color::srgba(0.25, 0.5, 1.0, 1.0)));
         assert_eq!(loaded.button_colors.normal, None);
-    }
-
-    #[test]
-    fn the_shared_button_odf_gives_the_panel_groups_tint_as_its_own_colours() {
-        let install = Install::new("button_tint");
-        install.file(
-            "Data/odf/other/button.odf",
-            "colorNormal = 0.5 0.25 0.2\ncolorMouseOver = 0.75 0.125 0.4\ncolorPressed = 1.0 0.5 0.2\n",
-        );
-        let tint = NativeCommands::load(&install.mount(None)).button_tint.unwrap();
-        assert_eq!(tint.normal, [0.5, 0.25, 0.2]);
-        assert_eq!(tint.hovered, [0.75, 0.125, 0.4]);
-        assert_eq!(tint.pressed, [1.0, 0.5, 0.2]);
-        let partial = Install::new("button_tint_partial");
-        partial.file("Data/odf/other/button.odf", "colorNormal = 0.5 0.5 0.5\ncolorPressed = 1 1 1\n");
-        assert_eq!(NativeCommands::load(&partial.mount(None)).button_tint, None);
     }
 
     #[test]

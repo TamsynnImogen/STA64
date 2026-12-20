@@ -176,6 +176,7 @@ pub(crate) fn draw(
                     // The authored image at the authored size, not the theme's pill.
                     e.insert((
                         super::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true },
+                        super::hud::button_face::StandardFace,
                         Node { width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::End, ..default() },
                         BackgroundColor(Color::NONE),
                     ));

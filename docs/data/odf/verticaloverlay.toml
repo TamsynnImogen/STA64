@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Bitmap used for vertical overlay lines on log screens"
 
 [support]
-status = "partial"
-note = "Drawn at vertOverlayRect_0 and _1 on the four individual screens, tinted with the selected player's colour (placement under the lists is interim). Classic looks only."
+status = "yes"
+note = "Armada II family (stock Armada II, Fleet Operations 3.x, Evolution, Roots; read from the executables, static): drawn at vertOverlayRect_0 and _1 on the Battles, Ships, Build and Tally screens after everything else on the screen, merged with the selected player's colour; the picture keeps its own size from the rectangle's top-left corner and is cut to the rectangle (never stretched); a rectangle with no width or height draws nothing. Classic looks only. Armada I has no Admiral's Log."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

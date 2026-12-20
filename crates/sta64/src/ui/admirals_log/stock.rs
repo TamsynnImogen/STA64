@@ -13,8 +13,8 @@
 //!   selected) drawn bit-masked with the player colour.
 //! - Tabs: the current tab's art differs from the others; the label is centred with a fixed top
 //!   offset.
-//! - Table screens: header labels from the label file's log section in the general text colour
-//!   (inferred: not traced to each label), cells in each player's colour.
+//! - Table screens: header labels from the label file's log section in the general text colour,
+//!   cells in each player's colour (read from the executable, static).
 //! - Fleet Operations hooks load a `.png` before the named file at every location (Fleet Operations
 //!   3.x read from its hook, static; 4.0 and Roots inferred: the same patch set).
 //!
@@ -25,6 +25,8 @@ mod timeline;
 
 #[cfg(test)]
 pub(super) use timeline::{graph_pixels as timeline_graph_pixels, icon_list as timeline_icon_list};
+#[cfg(test)]
+pub(super) use individual::{OverlayCut, TallyEffectiveness};
 
 use std::collections::HashMap;
 
@@ -124,6 +126,19 @@ fn srgb8(colour: Color) -> [u8; 3] {
 }
 
 fn rgb(c: [f32; 3]) -> Color { Color::srgb(c[0], c[1], c[2]) }
+
+/// A label's text colour from `generalTextColor`: each part times 255, truncated toward zero, its low eight bits
+/// (so a part past 1 or below 0 wraps; read from the executable, static). It colours the column headers of the
+/// Score, Military, Economy, Battles and Tally screens and the Tally effectiveness text; the data rows take the
+/// player's colour.
+pub(super) fn label_colour(c: [f32; 3]) -> Color {
+    let [r, g, b] = c.map(|v| ((f64::from(v) * 255.0).trunc() as i64 & 0xff) as u8);
+    Color::srgb_u8(r, g, b)
+}
+
+/// The engine's default text colour of a log label that no layout key colours: the Timeline legend (read from the
+/// executable, static; the same constant in every Armada II family engine).
+pub(super) const LEGEND_COLOUR: Color = Color::srgb_u8(0xff, 0xbf, 0x00);
 
 /// The layout of the match's mount and the game profile it was read for.
 pub(crate) struct Classic {
@@ -349,7 +364,7 @@ fn screen_body(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l
     if let Some(table) = l.tables.get(screen) {
         for (i, key) in TABLE_LABELS[screen].iter().enumerate() {
             s.spawn((centred(table.header(i), k), Pickable::IGNORE))
-                .with_children(|h| { h.spawn(text(f, f.label(key), size, rgb(l.general_text_colour), true)); });
+                .with_children(|h| { h.spawn(text(f, f.label(key), size, label_colour(l.general_text_colour), true)); });
         }
         let text_of = |key: &str, fallback: &str| f.game_text(key, fallback);
         for (row, (id, cells)) in report.table(dialog.tab, &text_of).into_iter().enumerate() {

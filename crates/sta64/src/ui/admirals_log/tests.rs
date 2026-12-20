@@ -799,3 +799,75 @@ fn build_rows_sort_and_battles_group_losses_close_in_time() {
     assert_eq!(report.effectiveness(PlayerId(0)).rating, Some(0));
     assert_eq!(report.build_rows(PlayerId(0), SortKey::Lost)[0].lost, 3);
 }
+
+/// A mount with the layout and the given pictures (each a plain picture of its size).
+fn layout_mount_with_art(layout: &str, art: &[(&str, u32, u32)]) -> crate::viewer::Mounted {
+    let dir = std::env::temp_dir().join(format!("sta64_adlog_art_{}_{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("Data/odf/made_up/AdmiralsLog.odf");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, layout).unwrap();
+    for (path, w, h) in art {
+        let path = dir.join("Data").join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::RgbaImage::from_pixel(*w, *h, image::Rgba([200, 150, 100, 255])).save(&path).unwrap();
+    }
+    crate::viewer::Mounted(sta_vfs::Vfs::mount_install(&dir, None).unwrap())
+}
+
+fn open_screen_with_art(profile: Profile, tab: Tab, layout: &str, art: &[(&str, u32, u32)]) -> App {
+    let mounted = layout_mount_with_art(layout, art);
+    let mut app = app_with(profile, |app| {
+        app.init_resource::<Assets<Image>>().insert_resource(mounted).insert_resource(UiProfile::Armada2);
+    });
+    app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
+    app.world_mut().resource_mut::<AdmiralsLog>().dialog.as_mut().unwrap().tab = tab;
+    app.update();
+    app
+}
+
+const OVERLAY_LAYOUT: &str = "verticalOverlay = \"art/v.png\"\nvertOverlayRect_0 = 10 20 3 1\nvertOverlayRect_1 = 50 60 0 5\n\
+generalTextColor = 2.0 -1 0.5\ntallyEffectivenessRect = 5 100 200 40\n";
+
+#[test]
+fn overlays_keep_their_own_size_are_cut_to_their_rectangle_and_come_last_in_every_classic_profile() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut app = open_screen_with_art(profile, Tab::Tally, &format!("{SCREEN_LAYOUT}{OVERLAY_LAYOUT}"), &[("art/v.png", 4, 2)]);
+        let mut cuts = app.world_mut().query_filtered::<(Entity, &Node, &Children, &ChildOf), With<stock::OverlayCut>>();
+        let found: Vec<_> = cuts.iter(app.world()).map(|(e, n, c, p)| (e, n.clone(), c[0], p.parent())).collect();
+        // Before: the rectangle with no width drew the picture at its own size, and both were stretched.
+        assert_eq!(found.len(), 1, "{profile:?}: a rectangle with no width draws nothing");
+        let (cut, node, picture, parent) = found[0].clone();
+        assert_eq!((node.left, node.top, node.width, node.height), (px(10), px(20), px(3), px(1)), "{profile:?}");
+        assert_eq!(node.overflow, Overflow::clip(), "{profile:?}: cut to the rectangle");
+        let pic = app.world().get::<Node>(picture).unwrap();
+        assert_eq!((pic.left, pic.top, pic.width, pic.height), (px(0), px(0), px(4), px(2)), "{profile:?}: the picture's own size, not stretched");
+        assert!(app.world().get::<ImageNode>(picture).is_some());
+        let siblings: Vec<Entity> = app.world().get::<Children>(parent).unwrap().iter().collect();
+        let mut eff = app.world_mut().query_filtered::<Entity, With<stock::TallyEffectiveness>>();
+        let eff = eff.single(app.world()).unwrap();
+        let pos = |e: Entity| siblings.iter().position(|&s| s == e).unwrap();
+        assert!(pos(cut) > pos(eff), "{profile:?}: drawn over the effectiveness text");
+        assert_eq!(pos(cut), siblings.len() - 1, "{profile:?}: drawn last");
+    }
+}
+
+#[test]
+fn the_effectiveness_text_takes_the_general_text_colour_wrapped_as_the_engine_converts_it() {
+    let mut app = open_screen_with_art(Profile::Fo4, Tab::Tally, &format!("{SCREEN_LAYOUT}{OVERLAY_LAYOUT}"), &[]);
+    let mut q = app.world_mut().query_filtered::<&Children, With<stock::TallyEffectiveness>>();
+    let text = q.single(app.world()).unwrap()[0];
+    let colour = app.world().get::<crate::ui::sprite_font::SpriteText>(text).unwrap().color;
+    // Before: the selected player's colour. Each part times 255, truncated, low eight bits.
+    assert_eq!(colour, Color::srgb_u8(254, 1, 127));
+}
+
+#[test]
+fn the_timeline_legend_keeps_the_engines_default_label_colour() {
+    let layout = format!("{LAYOUT}generalTextColor = 0 1 0\ntimeLineArea = 20 30 200 80\ntimeLineTextArea = 0 0 100 14\n");
+    let mut app = open_screen_with_art(Profile::Fo4, Tab::Timeline, &layout, &[]);
+    let colours: Vec<Color> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world())
+        .filter(|t| t.color == stock::LEGEND_COLOUR || t.color == Color::srgb_u8(0, 255, 0)).map(|t| t.color).collect();
+    // Before: the legend took the general text colour.
+    assert!(!colours.is_empty() && colours.iter().all(|c| *c == stock::LEGEND_COLOUR), "{colours:?}");
+}

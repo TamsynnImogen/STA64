@@ -38,7 +38,8 @@ use crate::ui::profile::UiProfile;
 use bevy::picking::Pickable;
 use super::node;
 use crate::input::select::CameraFocus;
-use crate::ui::gui_sprites::{DisplayTint, GuiButton, GuiButtonColors};
+use crate::ui::gui_sprites::{GuiButton, GuiButtonColors};
+use crate::ui::hud::button_face::StandardFace;
 use crate::ui::hud::HudFeed;
 use crate::ui::ingame_menu::OpenInGameMenu;
 use crate::ui::notices::Tooltip;
@@ -152,7 +153,7 @@ pub(in crate::ui::hud) fn solid(layout: &StockLayout, more: bool, profile: Optio
 
 /// Spawn the panel group: its background pieces and every button whose area the cfg authors (a zero
 /// rectangle hides it).
-pub(in crate::ui::hud) fn spawn(commands: &mut Commands, parent: Entity, layout: &StockLayout, theme: &Theme, more: bool, display_tint: Option<DisplayTint>, fleet_ops: bool) {
+pub(in crate::ui::hud) fn spawn(commands: &mut Commands, parent: Entity, layout: &StockLayout, theme: &Theme, more: bool, fleet_ops: bool) {
     let area = panel_rect(layout).unwrap_or(R::new(0.0, 0.0, 0.0, 0.0));
     let group = commands
         .spawn((
@@ -181,6 +182,7 @@ pub(in crate::ui::hud) fn spawn(commands: &mut Commands, parent: Entity, layout:
             UiButton,
             state,
             GuiButtonColors::default(),
+            StandardFace,
             tip,
             GuiButton { names: vec![sprite(layout, k)], keep_label: false },
             node,
@@ -189,9 +191,6 @@ pub(in crate::ui::hud) fn spawn(commands: &mut Commands, parent: Entity, layout:
         ));
         if second {
             button.insert(SecondRow);
-        }
-        if let Some(tint) = display_tint {
-            button.insert(tint);
         }
         let id = button.id();
         crate::ui::hud::button_border::attach(commands, id, border(layout, k));

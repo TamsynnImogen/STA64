@@ -1469,7 +1469,7 @@ fn draw_panel(
                 });
             }
             if let Some(img) = &l.ok_image {
-                e.insert(crate::ui::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true });
+                e.insert((crate::ui::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true }, crate::ui::hud::button_face::StandardFace));
             }
             // A border name no sprite table defines draws nothing and logs nothing, as in the original (read from
             // the executable, static).

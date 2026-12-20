@@ -100,6 +100,8 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
         app.add_plugins(crate::ui::theme::ThemePlugin);
         // P12-D: the button borders' colours from the install's shared button ODF, and their tint by state.
         app.add_plugins(crate::ui::hud::button_border::ButtonBorderPlugin);
+        // The standard buttons' face colours from the same file, by state.
+        app.add_plugins(crate::ui::hud::button_face::ButtonFacePlugin);
         if map_view {
             app.add_plugins(crate::editor::EditorPlugin);
         }

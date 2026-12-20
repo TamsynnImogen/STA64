@@ -6,7 +6,7 @@ kind = "rect"
 purpose = "Build tab: position and size of the sort button"
 
 [support]
-status = "partial"
-note = "Only its size is read; the buttons stand at the four header x keys on the class header's y. Classic looks only."
+status = "yes"
+note = "Armada II family (stock Armada II, Fleet Operations 3.x, Evolution, Roots; read from the executables, static): only its width and height are read; the four Build sort buttons stand at the four header x keys on the class header's y. Classic looks only. Armada I has no Admiral's Log. The sort order rules are tracked in docs/todo/admirals-log-screens.md."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
