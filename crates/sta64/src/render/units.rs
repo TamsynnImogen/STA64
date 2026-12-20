@@ -555,6 +555,23 @@ impl UnitModels {
         Some((cached.path, cached.model))
     }
 
+    /// Empty transform-only SODs load successfully but cannot cover an embryo.
+    /// Look for an actual face before accepting a custom shell instead of the
+    /// mounted default. This runs only when attaching a construction model.
+    fn cocoon(&mut self, vfs: &sta_vfs::Vfs, key: &str) -> Option<CachedUnitModel> {
+        let default = super::build_visuals::DEFAULT_COCOON;
+        let mut load = |name: &str| {
+            self.get(vfs, name).filter(|entry| {
+                entry.bounds.is_some() && entry.model.nodes.iter().filter_map(|node| node.mesh())
+                    .any(|mesh| mesh.groups.iter().any(|group| !group.faces.is_empty()))
+            })
+        };
+        match load(key) {
+            None if key != default => load(default),
+            result => result,
+        }
+    }
+
     fn get(&mut self, vfs: &sta_vfs::Vfs, key: &str) -> Option<CachedUnitModel> {
         self.models.entry(key.to_owned()).or_insert_with(|| {
             let (path, format) = sta_assets::find_model(vfs, key)?;
@@ -611,9 +628,13 @@ pub(crate) fn attach_models(
         }
         // A resource moon's marker is drawn as the moon the game swaps it for (RND-16).
         let def = moons.moon_for(&vfs.0, &content.0, def, sim.map_or(0, |s| s.0.0 as u64)).unwrap_or(def);
-        let override_model = build_visual.and_then(crate::render::build_visuals::BuildVisual::model_override);
+        let override_model = build_visual.and_then(|visual| visual.model_override(&content.0));
         let key = override_model.unwrap_or(&def.model).to_ascii_lowercase().trim_end_matches(".sod").to_owned();
-        let found = models.get(&vfs.0, &key);
+        let found = if override_model.is_some() {
+            models.cocoon(&vfs.0, &key)
+        } else {
+            models.get(&vfs.0, &key)
+        };
         let Some(CachedUnitModel { path, model, bounds, shield }) = found else {
             warn!("unit model unavailable: id={:?} odf={} model={key}", sim.map(|s| s.0), def.odf);
             continue;
@@ -712,7 +733,9 @@ pub(crate) fn attach_models(
             model_scene::spawn_with_odf(&mut ctx, &model, under, &def.raw)
         };
         if override_model.is_some() {
-            commands.entity(e).insert(crate::render::build_visuals::CocoonMesh);
+            if stats.triangles > 0 {
+                commands.entity(e).insert(crate::render::build_visuals::CocoonMesh);
+            }
             continue;
         }
         if let Some(unit) = sim && def.latinum_freighter.is_some() {

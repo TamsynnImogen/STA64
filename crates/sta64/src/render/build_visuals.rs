@@ -21,6 +21,7 @@ use crate::viewer::TeamColours;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildVisual {
     builder: EntityId,
+    builder_def: ContentKey,
     def: ContentKey,
     kind: Kind,
     owner: PlayerId,
@@ -40,10 +41,20 @@ enum Kind {
     Cocoon,
 }
 
+pub(super) const DEFAULT_COCOON: &str = "8472_cocoon";
+
 impl BuildVisual {
-    pub(super) fn model_override(&self) -> Option<&'static str> {
-        // Armada II's Evolver uses this mounted model during construction.
-        (self.kind == Kind::Cocoon).then_some("8472_cocoon")
+    /// A2FOHybridBuild registers the command on the Evolver class. The
+    /// product can have a different model and even its own cocoon policy.
+    /// Resolve when attaching a mesh, never on the per-frame site pass.
+    pub(super) fn model_override(self, db: &sta_content::ContentDb) -> Option<&str> {
+        if self.kind != Kind::Cocoon { return None; }
+        let custom = db.unit(self.builder_def)
+            .filter(|unit| unit.is_evolver() && db.profile().is_armada2())
+            .and_then(|unit| unit.raw.str("cocoon"))
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        Some(custom.unwrap_or(DEFAULT_COCOON))
     }
 }
 
@@ -244,6 +255,7 @@ fn wanted(link: &SimLink, content: &ContentRes, local: &LocalPlayer) -> Vec<Want
         out.push(Wanted {
             key: BuildVisual {
                 builder: row.builder,
+                builder_def: builder.def,
                 def: job.def,
                 kind,
                 owner: builder.owner,

@@ -138,3 +138,21 @@ volley (3 and 1) and after 200 ticks (both empty). The beams still fire.
 Run `sta_sim` test `launcher_debits` to compare the A2-family rule where
 a launcher with two positive costs has no debit. The optional child is
 for local testing and does not change the signed bundle.
+
+### Evolver shells (#2282)
+
+Copy `tools/testbed/fixtures/cocoon/STA64Testbed_Cocoon` alongside a generated
+`STA64Testbed` under a private test install's `Data/Mods`. This child selects
+AssetVersion 40000 for the rendering check. It reuses the testbed Titan as
+the custom shell and the Destroyer as the product. The job views are frozen
+so the test can switch builders without advancing the simulation.
+
+Set `STA64_GPU_TESTS=1`, `STA64_COCOON_TESTBED` to the install root and
+optionally `STA64_GPU_OUT` to a capture directory. Run
+`tools/agent-cargo test --locked -p sta64 --lib mounted_cocoons_change`.
+First run without a stock shell. Then copy the generated
+`STA64Testbed/sod/tb_h_frigate.sod` to the child's `sod/8472_cocoon.sod`
+(create the directory first) and repeat. The inherited shell must remain
+distinct. Missing and empty settings should match each other, with no
+geometry on the first run and the Frigate on the second. Cancellation
+must clear the preview in both runs.
