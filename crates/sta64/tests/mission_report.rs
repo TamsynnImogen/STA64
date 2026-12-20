@@ -81,3 +81,71 @@ fn direct_data_launch_mounts_the_selected_mod_from_arguments_or_a_managed_sessio
     }
     fs::remove_dir_all(tmp).unwrap();
 }
+
+/// The executable location supplies the default. Neither the process working
+/// directory nor the presence of a hook DLL identifies the active host.
+#[test]
+fn executable_beside_or_inside_data_mounts_identical_layers_from_another_directory() {
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_sta64"));
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let tmp = exe
+        .parent()
+        .unwrap()
+        .join(format!("host test {}-{stamp}", std::process::id()));
+    let install = tmp.join("Game");
+    let data = install.join("Data");
+    let cwd = tmp.join("Other");
+    fs::create_dir_all(cwd.join("Data")).unwrap();
+    let bytes = sta_bzn::write::write(&sta_bzn::Map::default()).unwrap();
+    for (layer, name, ini) in [
+        (data.clone(), "base", "[Mod]\nAssetVersion=40000\n"),
+        (data.join("Mods/Parent"), "parent", "[Mod]\n"),
+        (
+            data.join("Mods/Child"),
+            "child",
+            "[Mod]\nParentMod=Parent\n",
+        ),
+    ] {
+        fs::create_dir_all(layer.join("bzn")).unwrap();
+        fs::write(layer.join("info.ini"), ini).unwrap();
+        fs::write(layer.join(format!("bzn/{name}.bzn")), &bytes).unwrap();
+    }
+    fs::write(install.join("FleetOpsHook.dll"), []).unwrap();
+    let run = |program: &std::path::Path, explicit: bool| {
+        let mut cmd = Command::new(program);
+        if explicit {
+            cmd.arg("--install-root").arg(&install);
+        }
+        let report = cmd
+            .current_dir(&cwd)
+            .env_remove("STA64_SESSION")
+            .env_remove("STA64_CONTENT_ROOT")
+            .env("STA64_DATA_DIR", tmp.join("user"))
+            .args(["--mod", "Child", "--mission-report"])
+            .output()
+            .unwrap();
+        assert!(report.status.success(), "{report:?}");
+        let text = String::from_utf8(report.stdout).unwrap();
+        assert!(
+            text.contains("3 maps:") && text.contains("Child -> Parent -> Data"),
+            "{text}"
+        );
+        text[text.find("Mounted:").unwrap()..].to_owned()
+    };
+    let reference = run(exe, true);
+    for folder in [&install, &data] {
+        let local = folder.join(exe.file_name().unwrap());
+        fs::hard_link(exe, &local)
+            .or_else(|_| fs::copy(exe, &local).map(|_| ()))
+            .unwrap();
+        assert_eq!(run(&local, false), reference);
+        fs::write(data.join("FleetOpsHook.dll"), []).unwrap();
+        assert_eq!(run(&local, false), reference);
+        fs::remove_file(data.join("FleetOpsHook.dll")).unwrap();
+        fs::remove_file(local).unwrap();
+    }
+    fs::remove_dir_all(tmp).unwrap();
+}
