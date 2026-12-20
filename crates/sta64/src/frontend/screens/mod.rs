@@ -347,6 +347,8 @@ fn load_editor_maps(mounted: Option<Res<crate::viewer::Mounted>>, mut picker: Re
 /// press the screen's own buttons, so a key does what the click does.
 #[allow(clippy::too_many_arguments)]
 fn on_keys(
+    focus: Option<Res<crate::ui::theme::KitFocus>>,
+    new_fields: Query<(), With<view::NewMapField>>,
     keys: Res<ButtonInput<KeyCode>>,
     screen: Res<State<Screen>>,
     boxes: Query<&ScrollBox>,
@@ -371,6 +373,9 @@ fn on_keys(
         {
             clicks.write(ButtonClicked(entity));
         }
+        return;
+    }
+    if focus.and_then(|f| f.0).is_some_and(|e| new_fields.contains(e)) && !keys.just_pressed(KeyCode::Escape) {
         return;
     }
     let (take, back) = match screen.get() {
@@ -470,6 +475,11 @@ pub(crate) fn menu_random() -> u64 {
     crate::clock::splitmix64(now)
 }
 
+type EditorPickerInputs<'w, 's> = (
+    MessageWriter<'w, crate::editor::OpenMap>, Res<'w, EditorMapPicker>, Option<Res<'w, crate::viewer::Mounted>>,
+    Query<'w, 's, (&'static view::NewMapField, &'static crate::ui::theme::TextField)>,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_buttons(
     mut clicks: MessageReader<ButtonClicked>,
@@ -487,7 +497,7 @@ pub(crate) fn on_buttons(
     mut notices: Option<ResMut<Messages<crate::ui::notices::Notice>>>,
     launch_options: Res<ModLaunchOptions>,
     flow: Option<Res<crate::game::flow::FlowConfig>>,
-    (mut open_editor, picker, mounted): (MessageWriter<crate::editor::OpenMap>, Res<EditorMapPicker>, Option<Res<crate::viewer::Mounted>>),
+    (mut open_editor, picker, mounted, fields): EditorPickerInputs<'_, '_>,
 ) {
     use crate::ui::notices::{Notice, Severity};
     let Some(mut draft) = draft else { return };
@@ -520,6 +530,16 @@ pub(crate) fn on_buttons(
                 next.set(Screen::MapSelect);
             }
             Act::PickEditorMap => next.set(Screen::MapEditorPicker),
+            Act::CreateEditorMap => {
+                use view::NewMapField::*;
+                let field = |key| fields.iter().find(|(k, _)| **k == key).map_or("", |(_, v)| v.text.as_str());
+                match crate::editor::new_map::request(field(Name), field(Width), field(Depth)) {
+                    Ok(request) => { open_editor.write(request); }
+                    Err(error) => if let Some(notices) = &mut notices {
+                        notices.write(Notice::new(Severity::Bad, error));
+                    },
+                }
+            }
             Act::OpenEditorMap => {
                 if let Some(path) = picker.maps.get(picker.selected) {
                     open_editor.write(crate::editor::OpenMap(path.clone()));

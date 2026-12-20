@@ -153,7 +153,7 @@ fn every_screen_is_reached_by_state_and_replaces_the_last() {
         (Screen::SinglePlayer, "Single player", 6),
         (Screen::Setup, "Instant action", 2 * 2 + 8 + 11),
         (Screen::MapSelect, "Select map", 2),
-        (Screen::MapEditorPicker, "Map editor", 2),
+        (Screen::MapEditorPicker, "Map editor", 3),
         (Screen::Settings, "Options", 1),
         (Screen::ModSelect, "Mods", 5 + usize::from(cfg!(target_os = "linux"))),
     ];
@@ -166,6 +166,24 @@ fn every_screen_is_reached_by_state_and_replaces_the_last() {
     }
     go(&mut app, Screen::Main);
     assert_eq!(roots(&mut app), [Screen::Main]);
+}
+
+#[test]
+fn new_map_requires_a_valid_name_and_uses_the_picker_dimensions() {
+    let mut app = app();
+    go(&mut app, Screen::MapEditorPicker);
+    press(&mut app, Act::CreateEditorMap);
+    assert!(app.world().resource::<Seen>().editor.is_empty());
+    let w = app.world_mut();
+    for (field, mut value) in w.query::<(&view::NewMapField, &mut crate::ui::theme::TextField)>().iter_mut(w) {
+        value.text = match field {
+            view::NewMapField::Name => "Spica",
+            view::NewMapField::Width => "6000",
+            view::NewMapField::Depth => "8000",
+        }.into();
+    }
+    press(&mut app, Act::CreateEditorMap);
+    assert_eq!(app.world().resource::<Seen>().editor, ["new:6000x8000/Spica.bzn"]);
 }
 
 #[test]

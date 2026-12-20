@@ -226,6 +226,11 @@ impl Document {
         }
         let mut map = self.map.clone();
         map.objects = placements;
+        // Canonical BZN output cannot retain records outside Map. An
+        // unchanged copy (including after undo) can keep the entire source.
+        if sta_bzn::parse(&self.source).is_ok_and(|original| original == map) {
+            return Ok(self.source.to_vec());
+        }
         let bytes = sta_bzn::write::write(&map).map_err(|error| error.to_string())?;
         let parsed = sta_bzn::parse(&bytes).map_err(|error| error.to_string())?;
         if parsed.objects != map.objects {
@@ -358,6 +363,16 @@ fn write_properties(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchanged_bzn_keeps_unmodelled_source_bytes() {
+        let map = Map { version: 3013, size: [4000.0, 500.0, 5000.0], ..Default::default() };
+        let mut source = sta_bzn::write::write(&map).unwrap();
+        source.extend_from_slice(b"\n\n  \n");
+        let parsed = sta_bzn::parse(&source).unwrap();
+        let doc = Document::new("bzn/keep.bzn".into(), source.clone(), parsed).unwrap();
+        assert_eq!(doc.bytes().unwrap(), source);
+    }
 
     #[test]
     fn editor_properties_round_trip_with_their_map_copy() {
