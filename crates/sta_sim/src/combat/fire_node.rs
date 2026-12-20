@@ -117,7 +117,7 @@ pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entit
 
 /// `local` (scaled model space) on `unit` in world space.
 pub(crate) fn on_unit(unit: &Entity, local: Vec3) -> Vec3 {
-    let offset = crate::group::rotate_offset(local, unit.heading);
+    let offset = crate::kinematics::attitude::body_offset(unit, local);
     Vec3 { x: unit.pos.x + offset.x, y: unit.pos.y + offset.y, z: unit.pos.z + offset.z }
 }
 

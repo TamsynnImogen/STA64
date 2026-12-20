@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Smooth physics: pitch acceleration and deceleration"
 
 [support]
-status = "partial"
-note = "Smooth control: the pitch acceleration, the value times the pitch rate limit per second (absent: 1, interim). Limits as for pitchOmega."
+status = "yes"
+note = "Smooth control: the pitch acceleration, the value times the pitch rate limit per second, used by the pitch servo and by the idle return and hold (see pitchOmega). A negative value counts as zero in STA64 (the original freezes the pitch then); absent: 1, STA64's own value for an undefined one (every shipped file sets it). Read from the executables, static; the same in every Armada II family game."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

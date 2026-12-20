@@ -70,12 +70,15 @@
 //!   of `combatSpeed`, the unit is told to stop: it brakes to rest where it
 //!   is, without snapping onto the point.
 //!
-//! The game runs this at 10 Hz and re-aims the damped heading once a tick;
-//! we re-aim every one of our ticks, so the damped tail of a turn settles a
-//! little faster than the game's. Heights follow the pitch servo and the
+//! The game runs this once per game step (the frame time in a single-player
+//! game, a negotiated rate in a network game) and integrates the controllers
+//! exactly within the step, so for a fixed goal the result does not depend on
+//! the step (read from the executable, static). It re-reads the goal once a
+//! step; we re-read it every one of our fixed ticks, so the damped tail of a
+//! turn can settle a little differently from the game's. Heights follow the pitch servo and the
 //! craft banks into its turns ([`attitude`]); a craft whose physics file has
-//! no pitch servo moves its height along STA64's straight line to the goal.
-//! Warp legs keep that straight line too (interim).
+//! no pitch servo moves its height along STA64's straight line to the goal,
+//! on warp legs too.
 //!
 //! **Borg** (Armada II's "borg" control, [`borg`]). Not a profile model: under
 //! [`Model::Smooth`], a unit whose physics file names the Borg control flies
@@ -340,11 +343,16 @@ fn steer_at(model: Model, u: &mut Unit, leg: Leg, v: Fixed, shift: Fixed) {
         _ => borg::travel_dir(u),
     };
     let (from, goal) = (u.pos, u.target);
+    // A craft with a pitch servo moves along the pitched nose it starts the tick with, its
+    // servo running as at impulse speed, in every warp phase (read from the executable, static).
+    let pitched = model == Model::Smooth && attitude::pitches(u);
+    let (level, rise) = if pitched { attitude::cos_sin(smooth::pitch_of(u)) } else { (Fixed::ONE, Fixed::ZERO) };
     u.speed = u.speed.min(u.stats.max_speed);
     step(model, u, Leg { turn_speed: Some(v), ..leg });
     let ds = v * dt + shift;
-    u.pos = Vec3 { x: from.x + heading.0 * ds, y: from.y, z: from.z + heading.1 * ds };
-    if let Some(t) = goal {
+    let flat = ds * level;
+    u.pos = Vec3 { x: from.x + heading.0 * flat, y: from.y + ds * rise, z: from.z + heading.1 * flat };
+    if let Some(t) = goal.filter(|_| !pitched) {
         match model {
             Model::Smooth => climb_line(u, t, ds, flat_distance(from, t), dt),
             _ => climb(u, t, dt),
@@ -443,6 +451,10 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
         // Straight on: no yaw change, so no bank.
         attitude::bank(u, Fixed::ZERO);
         let flat = u.target.map(|t| flat_distance(u.pos, t));
+        if model == Model::Smooth && !borg && attitude::pitches(u) {
+            straight_pitched(u, dt);
+            return;
+        }
         if borg {
             // A Borg craft warps along its velocity, toward its goal, whatever its facing.
             let dir = u.target.map_or_else(|| borg::travel_dir(u), |t| crate::world::unit_heading((t.x - u.pos.x, t.z - u.pos.z)));
@@ -467,7 +479,9 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
         u.omega = Fixed::ZERO;
         attitude::bank(u, Fixed::ZERO);
         let dir = borg::travel_dir(u);
-        if borg::params(u).is_some() {
+        if model == Model::Smooth && borg::params(u).is_none() && attitude::pitches(u) {
+            straight_pitched(u, dt);
+        } else if borg::params(u).is_some() {
             u.pos.x = u.pos.x + dir.0 * u.speed * dt;
             u.pos.z = u.pos.z + dir.1 * u.speed * dt;
             borg::carry(u, dir);
@@ -486,6 +500,20 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
     u.stats.max_speed = cap;
     step(model, u, leg);
     u.stats.max_speed = impulse;
+}
+
+/// A straight tick (no yaw) of a smooth craft with a pitch servo on a warp leg: it moves along
+/// the pitched nose it starts the tick with while its pitch servo aims at its goal (the idle
+/// rule without one), as in every phase of the original's warp (read from the executable,
+/// static).
+fn straight_pitched(u: &mut Unit, dt: Fixed) {
+    let (level, rise) = attitude::cos_sin(smooth::pitch_of(u));
+    let lim = smooth::limits(u, None, None);
+    let goal = u.target.map(|t| atan2(t.y - u.pos.y, flat_distance(u.pos, t)));
+    attitude::servo(u, goal, lim.pitch.0, lim.pitch.1);
+    let ds = u.speed * dt;
+    let flat = ds * level;
+    u.pos = Vec3 { x: u.pos.x + u.heading.0 * flat, y: u.pos.y + ds * rise, z: u.pos.z + u.heading.1 * flat };
 }
 
 /// Brake to rest while turning to face `p` (an attacker in range turns its
@@ -1130,11 +1158,18 @@ mod smooth {
     /// velocity, `chase_speed sqrt((h.x to.x)^2 + (h.z to.z)^2)`, never negative and not zero
     /// while the chase point moves off both axes of the nose (read from the hook, static).
     pub(super) fn requested_speed(brake_accel: bool, h: (Fixed, Fixed), to: (Fixed, Fixed), chase_speed: Fixed) -> Fixed {
+        requested_speed_3d(brake_accel, [h.0, Fixed::ZERO, h.1], [to.0, Fixed::ZERO, to.1], chase_speed)
+    }
+
+    /// [`requested_speed`] with a pitched nose `n` and a chase direction `to` that climbs:
+    /// the height terms join the projection and the hooks' component-wise product as the other
+    /// two axes do (read from the executable and the hooks, static).
+    pub(super) fn requested_speed_3d(brake_accel: bool, n: [Fixed; 3], to: [Fixed; 3], chase_speed: Fixed) -> Fixed {
         if brake_accel {
-            let (x, z) = (h.0 * to.0, h.1 * to.1);
-            chase_speed * (x * x + z * z).sqrt()
+            let [x, y, z] = [n[0] * to[0], n[1] * to[1], n[2] * to[2]];
+            chase_speed * (x * x + y * y + z * z).sqrt()
         } else {
-            (chase_speed * (h.0 * to.0 + h.1 * to.1)).max(Fixed::ZERO)
+            (chase_speed * (n[0] * to[0] + n[1] * to[1] + n[2] * to[2])).max(Fixed::ZERO)
         }
     }
 
@@ -1154,7 +1189,7 @@ mod smooth {
     }
 
     /// The pitch `u` starts the tick with.
-    fn pitch_of(u: &Unit) -> Fixed {
+    pub(super) fn pitch_of(u: &Unit) -> Fixed {
         u.attitude.map_or(Fixed::ZERO, |a| a.pitch)
     }
 
@@ -1209,24 +1244,16 @@ mod smooth {
             _ => (target, leg.queued.is_empty()),
         };
 
-        let (dx, _, dz, _) = to(aim);
+        let (dx, dy, dz, _) = to(aim);
         let flat = (dx * dx + dz * dz).sqrt();
-        let (fx, _, fz, _) = to(final_point);
+        let (fx, _, fz, to_final_3d) = to(final_point);
         let to_final = (fx * fx + fz * fz).sqrt();
-        if last_leg && to_final < near && u.speed < arrive_share() * st.combat_speed {
-            if attitude::pitches(u) && u.pos.y != final_point.y {
-                // INTERIM (STA64): a pitched craft arriving off its point's height (a steep
-                // approach) brakes where it is and settles straight onto the height at up to its
-                // cruise speed, then arrives; the original decides arrival on the plane and its
-                // handling of a remaining height is not traced. Without a pitch servo the straight
-                // line has already landed it on the height.
-                halt(u, &lim, dt);
-                climb(u, final_point, dt);
-                if u.pos.y == final_point.y {
-                    u.target = None;
-                }
-                return;
-            }
+        // A craft with a pitch servo arrives within `tooCloseToTurn` of its point in three
+        // dimensions and stops where it is: a height still left is kept, not corrected (read
+        // from the executable, static). Without a pitch servo the straight line has already
+        // landed it on the height, and the plane distance decides.
+        let arrive_dist = if attitude::pitches(u) { to_final_3d } else { to_final };
+        if last_leg && arrive_dist < near && u.speed < arrive_share() * st.combat_speed {
             u.target = None;
             halt(u, &lim, dt);
             return;
@@ -1265,7 +1292,14 @@ mod smooth {
         let close = height_ok && (to_final <= st.too_close_to_turn || inside_circle);
 
         // Speed by distance along the nose, or full speed.
-        let along = h.0 * cx + h.1 * cz;
+        // A pitched craft measures it along its pitched nose to the chase point on the line to
+        // the aim (read from the executable, static), so a steep climb is not taken for arrival.
+        let along = if attitude::pitches(u) {
+            let (level, rise) = attitude::cos_sin(pitch_of(u));
+            (h.0 * cx + h.1 * cz) * level + dy * (chase_dist / flat) * rise
+        } else {
+            h.0 * cx + h.1 * cz
+        };
         let by_distance = close || dot > cone();
         let (ds, v) = if by_distance {
             let fcd = st.forward_control_distance;
@@ -1274,7 +1308,14 @@ mod smooth {
                 d = d * d.abs() / fcd;
             }
             let d = d.max(Fixed::ZERO);
-            let ve = requested_speed(st.brake_accel, h, (tx, tz), chase_speed);
+            let ve = if attitude::pitches(u) && chase_speed > Fixed::ZERO {
+                let (level, rise) = attitude::cos_sin(pitch_of(u));
+                let span = (flat * flat + dy * dy).sqrt();
+                let to = [dx / span, dy / span, dz / span];
+                requested_speed_3d(st.brake_accel, [h.0 * level, rise, h.1 * level], to, chase_speed)
+            } else {
+                requested_speed(st.brake_accel, h, (tx, tz), chase_speed)
+            };
             if ve > Fixed::ZERO {
                 pc_through(d, u.speed, ve, lim.accel, st.max_speed, dt)
             } else {
@@ -1309,9 +1350,11 @@ mod smooth {
         let pitch = pitch_of(u);
         if attitude::pitches(u) {
             // The nose turns up or down toward the chase point, which lies on the line to the
-            // aim: its elevation is the aim's. INTERIM: the servo keeps aiming inside the
-            // too-close band too, where the yaw stops (not traced in the original).
-            attitude::servo(u, Some(atan2(aim.y - u.pos.y, flat)), lim.pitch.0, lim.pitch.1);
+            // aim: its elevation is the aim's. Inside the too-close band no direction servo
+            // runs, so the pitch takes the idle rule as the yaw rate runs down (read from the
+            // executable, static).
+            let goal = (!close).then(|| atan2(aim.y - u.pos.y, flat));
+            attitude::servo(u, goal, lim.pitch.0, lim.pitch.1);
         } else {
             climb_line(u, aim, ds, flat, dt);
         }

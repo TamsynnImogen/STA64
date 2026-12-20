@@ -139,7 +139,7 @@ pub(super) fn launch(
     } else if stock(db.profile()) {
         let offset = db.unit(shooter.def).and_then(|d| {
             let i = d.torpedo_origins.binary_search_by_key(&mount, |(i, _)| *i).ok()?;
-            Some(crate::group::rotate_offset(d.torpedo_origins[i].1, shooter.heading))
+            Some(crate::kinematics::attitude::body_offset(shooter, d.torpedo_origins[i].1))
         }).unwrap_or(Vec3::ZERO);
         let at = Vec3 { x: shooter.pos.x + offset.x, y: shooter.pos.y + offset.y, z: shooter.pos.z + offset.z };
         (at, lead(at, target, w.shot_speed))
