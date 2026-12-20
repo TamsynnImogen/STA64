@@ -54,6 +54,17 @@ Part of [ODF files](../). The key table is on that page.
   The ordnance also needs `segments` (a whole number, not zero) and `rays`
   other than 1: the original games divide by them as the carrier is built and
   stop without them. STA64 plays on and warns at load.
+  In Armada II and every Fleet Operations build the explosion's `rays` and
+  `waveArc` lay out the arc's rays: whole degrees, a step of
+  `waveArc / (rays - 1)` apart, starting at minus half the arc. The last ray
+  marks the edge of the wedge the wave hits, so it can fall a little short of
+  half of `waveArc`. When the arc makes fewer angles than there are rays, the
+  rest keep the plain ring's angles and the last of those is the edge, which
+  can be much wider. A last ray past the side mirrors back: an edge of 135
+  degrees hits as 45. A negative `waveArc` keeps the ring's angles. Keep at
+  least two rays and a step of one degree or more (`rays - 1` not above
+  `waveArc`): the original games never finish loading such a wave, and STA64
+  warns and uses half of `waveArc`.
 - **Tractor beam** (every game). `targetRange` is read only by the holding,
   tech assimilation and tractor beam classes, and only the tractor beam uses
   it: each tick it pulls the target towards the owner, in three dimensions, by

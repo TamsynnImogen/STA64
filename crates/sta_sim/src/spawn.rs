@@ -380,14 +380,26 @@ impl Sim {
         self.despawn_charged(id, by, cause, true)
     }
 
+    /// A craft whose self-destruct countdown ran out, its blast already queued: it is its own
+    /// killer and goes with its self-destruct explosion instead of its `fireball`.
+    pub(crate) fn despawn_self_destructed(&mut self, id: EntityId) -> bool {
+        let cause = self.destruction_cause(id);
+        self.despawn_exploding(id, Some(id), cause, true, true)
+    }
+
     /// [`Sim::despawn_as`]; `charge`: an exploding unit's owner pays its destroyed cost.
     fn despawn_charged(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal, charge: bool) -> bool {
+        self.despawn_exploding(id, by, cause, charge, false)
+    }
+
+    /// [`Sim::despawn_charged`]; `self_destructed`: the self-destruct explosion went off already.
+    fn despawn_exploding(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal, charge: bool, self_destructed: bool) -> bool {
         if cause == Removal::Exploded {
             // A freighter with latinum aboard explodes over its load's radius instead (Armada II
             // family, read from the executable, static).
-            if !self.queue_latinum_explosion(id) {
-                self.release_self_destruct(id);
-            }
+            let (latinum, blast) = self.queue_latinum_explosion(id);
+            let self_destructed = self_destructed || !blast && self.release_self_destruct(id);
+            self.build_explosion_object(id, latinum || self_destructed);
             // A unit that went through its dying phase paid when the phase started.
             if charge && !self.units.get(id).is_some_and(|u| u.flags.contains(UnitFlags::DYING)) {
                 self.charge_destroyed_cost(id);
@@ -407,10 +419,11 @@ impl Sim {
         removed
     }
 
-    fn queue_latinum_explosion(&mut self, id: EntityId) -> bool {
-        let Some(db) = self.content.clone() else { return false };
-        self.economy.latinum_blast_radius(&db, &self.units, id)
-            .is_some_and(|radius| self.queue_latinum_blast(&db, id, radius))
+    /// Whether the unit explodes over its latinum load, and whether that queued a blast.
+    fn queue_latinum_explosion(&mut self, id: EntityId) -> (bool, bool) {
+        let Some(db) = self.content.clone() else { return (false, false) };
+        let Some(radius) = self.economy.latinum_blast_radius(&db, &self.units, id) else { return (false, false) };
+        (true, self.queue_latinum_blast(&db, id, radius))
     }
 
     /// Fleet Operations `destroyed*Cost`: the owner pays when its craft or station is destroyed

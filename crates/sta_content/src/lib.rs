@@ -27,6 +27,7 @@ pub mod db;
 pub mod def;
 pub mod digest;
 pub mod explosion;
+mod explosion_object;
 pub mod fake;
 pub mod features;
 pub(crate) mod freight;

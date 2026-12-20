@@ -227,14 +227,12 @@ pub fn ring_mesh(rays: u32) -> Mesh {
     ray_mesh(&(0..n).map(|i| std::f32::consts::TAU * i as f32 / n as f32).collect::<Vec<_>>())
 }
 
-/// A shockwave arc's unit mesh (class `shockwavecannon`): the plain ring's bands, its `rays` rays spread evenly over
-/// `arc` degrees about local +Z, which the arc's transform turns to its direction. As in the plain ring, the last
-/// ray joins the first (read from the executable, static); the even spread is INTERIM (the table's step is not decoded).
-pub fn arc_mesh(rays: u32, arc: f32) -> Mesh {
-    let n = rays.max(1);
-    let half = arc.to_radians() / 2.0;
-    let step = if n > 1 { 2.0 * half / (n - 1) as f32 } else { 0.0 };
-    ray_mesh(&(0..n).map(|i| -half + step * i as f32).collect::<Vec<_>>())
+/// A shockwave arc's unit mesh (class `shockwavecannon`): the plain ring's bands at the arc's ray angles (degrees
+/// about local +Z, which the arc's transform turns to its direction; [`ShockwaveDef::arc_ray_degrees`]: the Armada II
+/// family's ray table, read from the executables, static). As in the plain ring, the last ray joins the first (read
+/// from the executable, static).
+pub fn arc_mesh(degrees: &[f32]) -> Mesh {
+    ray_mesh(&degrees.iter().map(|d| d.to_radians()).collect::<Vec<_>>())
 }
 
 /// The plain ring's bands at the given ray angles (radians about the vertical axis, 0 along local +Z), each ray
@@ -299,7 +297,7 @@ pub fn wave_mesh(wave: &ShockwaveDef) -> Mesh {
     let rays = wave.ray_count();
     match wave.shape() {
         RingShape::Ring => ring_mesh(rays),
-        RingShape::Arc => arc_mesh(rays, wave.arc_degrees().to_f32()),
+        RingShape::Arc => arc_mesh(&wave.arc_ray_degrees()),
         RingShape::Omega => omega_mesh(rays, wave.growth().to_f32(), wave.top_edge_factor().to_f32(), wave.height().to_f32()),
     }
 }

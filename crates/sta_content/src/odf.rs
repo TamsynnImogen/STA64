@@ -603,7 +603,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             };
             let file = format!("{name}.odf");
             let mut reader = wave.as_ref().map(|odf| Reader { odf, file: &file, warnings: &mut warnings });
-            let (effect, disable) = crate::stock_special::repulsion_wave(reader.as_mut());
+            let (effect, disable) = crate::stock_special::repulsion_wave(reader.as_mut(), profile.is_armada2());
             if let Some(special) = &mut def.a2_special {
                 special.effect = crate::A2Effect::Stock(effect);
                 special.duration = disable;
@@ -866,7 +866,10 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             if let Some(name) = def.stats.self_destruct.as_deref() {
                 let key = stem(name);
                 if !self_destruct_blasts.contains_key(&key) {
-                    let blast = explosion_blast(&key, profile, false, loader, &mut warnings);
+                    // The Armada II family builds the `selfDestruct` ODF as an explosion of its own
+                    // class, so one that is a shockwave is the blast itself (read from the
+                    // executables, static). Armada I is not traced; it keeps the fireball's ring.
+                    let blast = explosion_blast(&key, profile, profile.is_armada2(), loader, &mut warnings);
                     self_destruct_blasts.insert(key.clone(), blast);
                 }
                 def.self_destruct_blast = self_destruct_blasts[&key];
@@ -956,6 +959,8 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
     let mut explosions = crate::ExplosionTable::read(explosion_names.iter().chain(&weapon_explosions).map(String::as_str), profile, loader, &mut warnings);
     explosions.add_waves(special_waves.iter().map(|(w, n)| (w.as_str(), n.as_str())), profile, loader, &mut warnings);
     let db = db.with_explosions(explosions);
+    let keys = crate::explosion_object::read(explosion_names.iter().chain(&weapon_explosions).map(String::as_str), &db, loader, &mut warnings);
+    let db = db.with_sim_explosions(keys);
     Ok((db, warnings))
 }
 
@@ -1069,9 +1074,9 @@ mod tests {
         let ordnance = ("pushround.odf", "classLabel = \"repulsionwave\"\nrepulsionForce = 7\nwaveArc = 300\nspecialValue = 3\nsegments = 4\n");
         let wave_file = format!("{REPULSION_WAVE_EXPLOSION}.odf");
         let wave = "classLabel = \"shockwavecannon\"\nrepulsionForce = 12\nwaveArc = 60\ndisableTime = 5\n";
-        let wave_effect = |force: f64, arc: f64| StockSpecial::Repulsion {
+        let wave_effect = |force: f64, half: f64| StockSpecial::Repulsion {
             force: Fixed::from_f64(force),
-            cone_cos: Some(crate::weapon::fire_arc(arc.to_radians() / 2.0).min_dot),
+            cone_cos: Some(crate::weapon::fire_arc(half.to_radians()).min_dot),
         };
         // Native has no stock special weapons.
         for profile in Profile::ALL.into_iter().filter(|p| *p != Profile::Native) {
@@ -1084,7 +1089,10 @@ mod tests {
                 }).unwrap();
                 let special = db.weapon(db.key("pusher").unwrap()).unwrap().a2_special.unwrap();
                 // Before: the ordnance's force, arc and `specialValue` drove the wave.
-                let (effect, hold) = if with_wave { (wave_effect(12.0, 60.0), 5.0) } else { (wave_effect(50.0, 90.0), 10.0) };
+                // The Armada II family's wedge ends at the last ray of the ray table (60 degrees and the
+                // default 10 rays: 28 degrees); Armada I keeps half the arc.
+                let half = if profile.is_armada2() { 28.0 } else { 30.0 };
+                let (effect, hold) = if with_wave { (wave_effect(12.0, half), 5.0) } else { (wave_effect(50.0, 45.0), 10.0) };
                 assert_eq!(special.effect, crate::A2Effect::Stock(effect), "{profile:?} {with_wave}");
                 assert_eq!(special.duration, sta_core::seconds_to_ticks(hold), "{profile:?} {with_wave}");
                 assert_eq!(warnings.is_empty(), with_wave, "{profile:?}: {warnings:?}");
@@ -1144,6 +1152,24 @@ mod tests {
             for name in ["plain", "disabled", "child"] {
                 assert_eq!(art(name), None, "{profile:?} {name}");
             }
+        }
+    }
+
+    /// In the Armada II family a `selfDestruct` that names a shockwave ODF is the blast itself; Armada I keeps
+    /// reading the ring of a fireball only. Before: no blast in any profile.
+    #[test]
+    fn a_self_destruct_naming_a_shockwave_is_its_own_blast_in_the_armada_two_family() {
+        let files = [
+            ("ship", "classLabel = \"wingman\"\nweapon1 = \"gselfdes\"\nselfDestruct = \"ring\"\n"),
+            ("gselfdes", "classLabel = \"selfdestruct\"\nwpnName = \"Self Destruct\"\nspecial = 1\n"),
+            ("ring", "classLabel = \"shockwavexplode\"\ndamageBase = 50\nradiusFactor = 1\nrate = 10\n"),
+        ];
+        let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
+            let blast = db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast;
+            assert_eq!(blast.map(|b| b.damage), profile.is_armada2().then(|| Fixed::from_int(50)), "{profile:?}");
         }
     }
 

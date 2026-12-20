@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "If set, the killer of the exploding unit is credited for resulting kills"
 
 [support]
-note = "Original rule (executable, static; STA64 differs): When a fireball explosion's `blameTheShooter` is set (A2 family, default false), kills by the shockwave it spawns are credited to the fireball's source; without it the shockwave kill has no killer. STA64's shockwaves do no sim damage yet, so the rule lands with shockwave damage."
+note = "Original rule (executable, static; STA64 differs): read on fireball explosions (Armada II family, default false). With it (or `blameTheExploder`) set, the ring a self-destruct or latinum `selfDestruct` explosion spawns carries that explosion's source; without `blameTheExploder` that source is the craft's last attacker. STA64 does not track the last attacker, so such kills name no killer (#1728); a death fireball carries no source in any case."
 status = "no"
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe" }

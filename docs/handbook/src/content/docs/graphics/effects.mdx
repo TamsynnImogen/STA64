@@ -228,8 +228,11 @@ The ring's class sets its shape. `shockwavexplode` is the plain ring.
 base at 0.1, 0.2, 0.3 and 0.4 of `rate`: `waveHeight` (default 30) is the height
 of the bands' outer edges above and below, and `topEdgeModifier` (default 1.0)
 their distance as a share of the base radius. Its colour drops to a third when it
-starts to fade. `shockwavecannon` spreads its `rays` over `waveArc` degrees
-(default 90) about its direction, the last ray joined to the first.
+starts to fade. `shockwavecannon` lays its `rays` over `waveArc` degrees
+(default 90) about its direction, the last ray joined to the first. In Armada II
+and Fleet Operations the rays sit at whole degrees, `waveArc / (rays - 1)` apart
+from minus half the arc, so the last one can stop short of the edge; Armada I
+and Native spread them evenly.
 
 ```ini title="mymod_omega_wave.odf"
 classLabel = "omegaexplode"

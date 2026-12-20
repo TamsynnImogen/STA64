@@ -81,6 +81,9 @@ pub struct ContentDb {
     /// Explosion definitions the units name and the `ART_CFG.h` chunk settings (#1153).
     /// Presentation only: never in the digest.
     explosions: Arc<crate::ExplosionTable>,
+    /// The explosion keys the sim reads (`createObject`, `blameTheExploder`), digested
+    /// (`explosion_object`).
+    sim_explosions: Arc<crate::explosion_object::SimExplosions>,
     /// The mounted layers' names, top first: informational (D10), recorded
     /// in replays and snapshots, never compared.
     packs: Vec<String>,
@@ -1251,6 +1254,28 @@ impl ContentDb {
         self.explosions.explosion(u.stats.self_destruct.as_deref()?)
     }
 
+    /// The unit the rumble explosion `explosion` builds on its first frame (`createObject`, Fleet Operations
+    /// hooks only; read from the hooks, static), if any.
+    pub fn explosion_object(&self, explosion: &str) -> Option<ContentKey> {
+        self.sim_explosions.objects.get(&crate::odf::stem(explosion)).copied()
+    }
+
+    /// Whether the explosion `explosion` sets `blameTheExploder` (the Armada II family; read from the
+    /// executables, static): the kills of the ring a self-destruct or latinum explosion spawns are then
+    /// the exploding craft's.
+    pub fn explosion_blames_exploder(&self, explosion: &str) -> bool {
+        self.sim_explosions.exploder_blamed.contains(&crate::odf::stem(explosion))
+    }
+
+    /// This database with these sim explosion keys, digested (D10).
+    pub(crate) fn with_sim_explosions(mut self, keys: crate::explosion_object::SimExplosions) -> ContentDb {
+        if keys != crate::explosion_object::SimExplosions::default() {
+            self.sim_explosions = Arc::new(keys);
+            self.digest = digest_of(&self);
+        }
+        self
+    }
+
     /// This database with these explosion definitions (authored ones in tests). The digest does not change.
     pub fn with_explosions(mut self, table: crate::ExplosionTable) -> ContentDb {
         self.explosions = Arc::new(table);
@@ -1423,7 +1448,7 @@ impl ContentBuilder {
             defs, profile: self.profile, features: self.features, resources,
             tech: self.tech.map(Arc::new), instant_action: Arc::default(), map_confinement, construction_confinement, has_map_confinement,
             map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(), strategic_map: crate::StrategicMap::default(), team_palette: Arc::default(),
-            a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), packs: Vec::new(),
+            a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), sim_explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
             race_officer_text: Arc::default(),
             race_log_labels: Arc::default(),
@@ -2804,6 +2829,14 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 out.push(DigestEntry::new(digest::key("ai:replacement-skips-tech:", race), "on"));
             }
         }
+    }
+    // Only for explosions that set these keys, so every other content keeps its digest.
+    for (explosion, unit) in db.sim_explosions.objects.iter().filter(|_| era == ContentEra::Current) {
+        let unit = db.name(*unit).unwrap_or("-");
+        out.push(DigestEntry::new(digest::key("explosion-object:", explosion), quoted(unit)));
+    }
+    for explosion in db.sim_explosions.exploder_blamed.iter().filter(|_| era == ContentEra::Current) {
+        out.push(DigestEntry::new(digest::key("explosion-blames-exploder:", explosion), "on"));
     }
     out.push(DigestEntry::new("resources:slots", format!("[{}]", crate::resources::KEYS.join(","))));
     out.push(DigestEntry::new("resources:aliases", db.resources.aliases_text()));

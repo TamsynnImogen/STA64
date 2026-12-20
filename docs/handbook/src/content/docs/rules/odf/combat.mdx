@@ -12,6 +12,8 @@ sources:
   - crates/sta_content/src/explosion.rs
   - crates/sta64/src/render/fx/stock_explosions.rs
   - crates/sta64/src/render/fx/stock_rumble.rs
+  - crates/sta_content/src/explosion_object.rs
+  - crates/sta_sim/src/explosion_object.rs
   - crates/sta_sim/src/nebula.rs
   - crates/sta64/src/audio/voices.rs
   - crates/sta_content/src/weapon.rs
@@ -167,6 +169,15 @@ override it. An explicit `"null"` suppresses the default, including when
 inherited. The Stock effect falls back to the ordinary death effect if the
 self-destruct explosion cannot be resolved. Native keeps its explicit choices.
 
+In Armada II and every Fleet Operations build the same `selfDestruct`
+explosion also goes off when a freighter explodes with latinum aboard, and a
+mine array sets it off on its target. A `selfDestruct` that names a shockwave
+ODF directly is the blast itself (STA64 draws it as a plain fireball for now).
+Who is credited with the ring's kills follows the original: set
+`blameTheExploder = 1` on the self-destruct explosion to credit the craft that
+blew up; without it the kills name no killer. A unit's death `fireball` and a
+mine array's blast never credit anyone. Armada I does not read the key.
+
 Every explosion object, a shockwave ring included, plays its `explSound` once,
 as a 3D sound at the explosion, when it is made: for a unit's death, a weapon
 impact, a self-destruct or a ring. The legacy profiles look up only the
@@ -189,8 +200,16 @@ shake. The shake runs its whole duration even when the fireball's `length` is
 shorter. With `rootNode = 1` the explosion sits at the struck unit's centre
 instead of where the shot hit. The shake is the player's own view only: it is
 drawn from the game's display randomness and changes nothing in the match. The
-other profiles have no such class and ignore these keys. `createObject` is not
-read yet.
+other profiles have no such class and ignore these keys.
+
+A rumble explosion with `createObject` also builds that ODF where it goes off,
+facing the way the exploding unit faced and owned by no player, as a real game
+object: it runs its own weapons, expiry and replacement rules. STA64 builds it
+for a unit's death `fireball`, its `selfDestruct` (self-destruct or latinum
+load) and a mine array's explosion. Use it, for example, for a hidden helper
+that replaces itself with wreckage. A `createObject` that names no unit warns
+and builds nothing. Impact and artillery explosions do not build their object
+yet.
 
 ```ini title="my_quake.odf"
 classLabel = "rumbleexplode"

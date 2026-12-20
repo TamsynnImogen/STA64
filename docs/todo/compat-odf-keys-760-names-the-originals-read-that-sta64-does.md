@@ -91,7 +91,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A2] nanites (1): `wphoton` (every key verified per game in its key file: supported or no effect there)
 - [x] [A2] technology tree (1): `isShipUpgrade` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] explosion (1): `explSound` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] explosion (1): `blameTheExploder`
+- [x] [A2] explosion (1): `blameTheExploder` (done: read for the self-destruct and latinum rings; the last-attacker credit stays in docs/todo/odf-roots-explosions.md)
 - [ ] [A1 A2] ion storm (1): `damageValue`
 - [ ] [A1 A2] utritium ball (1): `damageValue`
 - [ ] [A2] build screen (1): `sortButtonRect`
@@ -143,7 +143,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2] chain pulsar (3): `chainDamageModifier`, `chainRadius`, `maxHits` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A2 FO] agent saboteur (1): `eventFire`
 - [x] [FO] agent saboteur (2): `destructionProbability`, `ownerGainsXP` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [FO] rumble explosion (1): `createObject`
+- [x] [FO] rumble explosion (1): `createObject` (done: built for death, self-destruct, latinum and mine explosions; impact and artillery explosions stay in docs/todo/odf-roots-explosions.md)
 - [x] [A2] economy screen (8): `betweenPlayerSpace`, `crewHeaderRect`, `dilithiumHeaderRect`, `latinumHeaderRect`, `metalHeaderRect`, `totalEconHeaderRect`, `tradeHeaderRect`, `player1DilData` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] timeline screen (8): `timeLineArea`, `timeLineBattlesArea`, `timelineBattlesIcon`, `timeLineBattlesIconArea`, `timeLineTextArea`, `timeLinePlanetArea`, `timelinePlanetIcon`, `timeLinePlanetIconArea` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] score screen (7): `betweenPlayerSpace`, `economyHeaderRect`, `gamePtsHeaderRect`, `militaryHeaderRect`, `scienceHeaderRect`, `totalScoreHeaderRect`, `player1ScoreData` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
