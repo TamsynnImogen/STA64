@@ -291,3 +291,40 @@ fn installed_classic_constructor_has_live_health_derived_shields() {
         warnings.len()
     );
 }
+
+#[test]
+fn authored_quad_and_scalar_ships_keep_independent_pools_through_spawn_and_restore() {
+    for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
+        let (db, _) = sta_content::odf::load_with(
+            profile,
+            &Overrides::default(),
+            &["quad".into(), "plain".into()],
+            &mut |name, version| {
+                if version != 0 {
+                    return None;
+                }
+                let flag = if name.starts_with("quad") { "on" } else { "off" };
+                Some(format!(
+                    "classLabel = \"craft\"\nmaxHealth = 100\nmaxShields = 80\ndirectionalShields = {flag}\nforwardShieldStrength = 40\naftShieldStrength = 10\n"
+                ))
+            },
+        ).unwrap();
+        let db = Arc::new(db);
+        let game = setup(db.clone(), vec![object("quad")]);
+        let mut sim = Sim::from_setup(&game);
+        let first = sim.view().units[0].id;
+        let expected = [40, 10, 15, 15].map(|cap| [n(cap); 2]);
+        assert_eq!(sim.view().unit(first).unwrap().shields, expected, "{profile:?}");
+        for name in ["quad", "plain"] {
+            let id = sim.spawn_def(db.key(name).unwrap(), PlayerId(0), Vec3::ZERO, HEADING).unwrap();
+            let shields = &sim.unit(id).unwrap().shields;
+            assert_eq!(shields.directional, name == "quad");
+            assert_eq!(shields.view(), if name == "quad" { expected } else { [[n(80); 2]; 4] });
+        }
+        let bytes = sim.snapshot();
+        let restored = Sim::from_snapshot(&bytes, Some(db)).unwrap();
+        assert_eq!(restored.view().unit(first).unwrap().shields, expected);
+        assert_eq!(restored.digest(), sim.digest());
+        assert_eq!(restored.snapshot(), bytes);
+    }
+}

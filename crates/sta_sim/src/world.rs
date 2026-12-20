@@ -325,6 +325,10 @@ impl Entity {
             e.flags = e.flags.with(UnitFlags::SELECTABLE, false);
         }
         e.hull = [def.initial_hull.unwrap_or(def.hull), def.hull];
+        // Spawn and restore must agree on the per-unit feature policy. A
+        // single pack can mix scalar and quad ships. Hand-built definitions
+        // without resolved switches still use the caller's defaults.
+        let features = def.features.as_ref().unwrap_or(features);
         e.shields = Shields::full(def.shields.max, features.directional_shields);
         let strength = def.initial_shields.unwrap_or(def.shields.max);
         e.shields.configure(def, features);

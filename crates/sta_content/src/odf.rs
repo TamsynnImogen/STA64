@@ -440,7 +440,7 @@ pub fn resolve_exact_for_profile(name: &str, profile: Profile, loader: &mut Load
 /// Build the database from ODFs found by `stems`. [`load`] is this over an
 /// install; tests give an in-memory loader.
 pub fn load_with(profile: Profile, mod_overrides: &Overrides, stems: &[String], loader: &mut Loader<'_>) -> Result<(ContentDb, Vec<Warning>)> {
-    load_with_a1(profile, mod_overrides, stems, loader, false, false)
+    load_with_a1(profile, mod_overrides, stems, loader, false)
 }
 
 fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
@@ -483,7 +483,7 @@ fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader:
     (blast.damage > Fixed::ZERO && blast.radius_factor > Fixed::ZERO && blast.rate > Fixed::ZERO).then_some(blast)
 }
 
-fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], loader: &mut Loader<'_>, a1_module: bool, extension_shields: bool) -> Result<(ContentDb, Vec<Warning>)> {
+fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], loader: &mut Loader<'_>, a1_module: bool) -> Result<(ContentDb, Vec<Warning>)> {
     let mut warnings = Vec::new();
     for name in &mod_overrides.unknown {
         warnings.push(Warning::new("info.ini", format!("[Features] {name} is not a feature switch")));
@@ -768,8 +768,9 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         {
             native.insert("pay_on_queue", on);
         }
-        if extension_shields && mod_overrides.get("directional_shields").is_none()
-            && odf.i64("directionalShields") == Some(1)
+        // Quad capacity is native to STA64. A legacy DLL list cannot veto an authored layout.
+        if profile.is_armada2() && mod_overrides.get("directional_shields").is_none()
+            && crate::unit::shield_mode(odf) == Some(1)
         {
             native.insert("directional_shields", true);
         }
@@ -973,12 +974,9 @@ pub fn load(vfs: &sta_vfs::Vfs, profile: Profile, index: &OdfIndex) -> Result<(C
     {
         overrides.insert("turrets", true);
     }
-    let extension_shields = profile.is_armada2()
-        && crate::profile::a2fo_module_selected(vfs, "A2FODirectionalShields")
-        && crate::profile::a2fo_module_selected(vfs, "A2FOWeaponDamageControls");
     let (db, mut warnings) = load_with_a1(
         profile, &overrides, &stems, &mut |n, v| index.load(vfs, n, v),
-        crate::profile::a1_compat(vfs), extension_shields,
+        crate::profile::a1_compat(vfs),
     )?;
     // #1153: the chunk settings of the effective `ART_CFG.h` (self-includes expanded, ADR 0004 D11).
     let mut table = db.explosions().clone();

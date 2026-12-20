@@ -292,9 +292,17 @@ pub fn unit_def(name: &str, odf: &Odf, phys: Option<&Odf>, warnings: &mut Vec<Wa
     unit
 }
 
+/// The module opt-in and the unit reader must agree on the same mode.
+/// Keep numeric modes distinct so unsupported layouts never become quad.
+pub(crate) fn shield_mode(odf: &Odf) -> Option<i64> {
+    odf.i64("directionalShields").or_else(|| {
+        crate::profile::parse_bool(odf.str("directionalShields")?).map(i64::from)
+    })
+}
+
 /// Resolve an explicitly authored quad policy after the unit's features.
 pub(crate) fn directional_shields(def: &mut UnitDef, odf: &Odf, file: &str, warnings: &mut Vec<Warning>) {
-    match odf.i64("directionalShields") {
+    match shield_mode(odf) {
         Some(1) => {}
         Some(0) => return,
         None if odf.raw("directionalShields").is_none() => return,
