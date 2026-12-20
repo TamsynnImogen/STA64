@@ -1061,6 +1061,36 @@ mod tests {
     }
 
     #[test]
+    fn scalar_interception_uses_the_inherited_module_policy_and_content_digest() {
+        let data = Tmp::new();
+        data.file("Data/info.ini", "[modules]\nactive0=\"A2FOPointDefenseCycles.dll\"\n")
+            .file("Data/Mods/patrol/odf/laser.odf", "classLabel = \"pointdefenselaser\"\n")
+            .file("Data/Mods/patrol/odf/screen.odf", "classLabel = \"ordnancedefenseweapon\"\nshotDelay = 0\n")
+            .file("Data/Mods/patrol/odf/pulse.odf", "#include \"laser.odf\"\nshotDelay = 1\nshotDelay0 = 0.1\nshotDelay1 = 0.2\n");
+        let load = |profile, policy: &str| {
+            data.file("Data/Mods/patrol/info.ini", &format!("[mod]\nAssetVersion=40000\n{policy}\n"));
+            let vfs = Vfs::mount_install(&data.0, Some("patrol")).unwrap();
+            let (index, _) = crate::OdfIndex::build(&vfs);
+            crate::ContentDb::load_as(&vfs, profile, &index).unwrap().0
+        };
+        let cycle = |db: &crate::ContentDb, name| {
+            db.weapon(db.key(name).unwrap()).unwrap().cannon_cycle.as_ref().map(|d| d.delays.clone())
+        };
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let selected = load(profile, "");
+            let stock = load(profile, "[modules]\nreject0=A2FOPointDefenseCycles");
+            assert_eq!(cycle(&selected, "laser"), Some(vec![30]), "{profile:?}");
+            assert_eq!(cycle(&selected, "screen"), Some(vec![0]));
+            assert_eq!(cycle(&selected, "pulse"), Some(vec![3, 6]));
+            assert_eq!(cycle(&stock, "laser"), None);
+            assert_ne!(selected.digest().sha256(), stock.digest().sha256(), "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(cycle(&load(profile, ""), "laser"), None);
+        }
+    }
+
+    #[test]
     fn mounted_sector_flags_agree_with_numeric_modes_and_respect_overrides() {
         let data = Tmp::new();
         let load = |mode: &str, extra: &str, config: &str| {

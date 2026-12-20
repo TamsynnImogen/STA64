@@ -72,7 +72,7 @@ type Progress = std::collections::BTreeMap<(EntityId, u8), CannonProgress>;
 
 /// Borrow the shared, snapshotted weapon state. Do not create a row until
 /// the mount actually fires. The ordinary PD cooldown and debt rules still
-/// apply to mounts without a numbered policy.
+/// apply to mounts without an extension policy, including unmodified stock lasers.
 struct Cycle<'a> {
     tick: u64,
     key: (EntityId, u8),

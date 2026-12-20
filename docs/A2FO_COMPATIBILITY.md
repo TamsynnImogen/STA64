@@ -124,8 +124,10 @@ the row verified. KA2 AE use remains unconfirmed.
 
 Row 45 now has a native path for both point defence classes. A numbered
 policy advances on a committed shot, keeps its own per-mount index and
-resets after the configured ready interval. Plain weapons keep their stock
-profile behaviour. Compare disabled time, zero-delay saturation, reload
+resets after the configured ready interval. With A2FOPointDefenseCycles
+selected by legacy content, a plain shotDelay is a repeating one-entry
+policy (guide pp. 543–544). Without that selection, plain weapons keep
+their stock profile behaviour. Compare disabled time, zero-delay saturation, reload
 modifiers and misses with the original before grading it verified.
 The synthetic Defence child exercises repeated attacks.
 
