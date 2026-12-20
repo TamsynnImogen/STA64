@@ -1,0 +1,3 @@
+#include "tb_phys_huge.odf"
+combatSpeed = 90
+physics = "smooth"
