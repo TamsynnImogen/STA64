@@ -51,7 +51,7 @@ fn damaged(profile: Profile) -> (Sim, EntityId) {
 /// One recharge pass on its own (no other system moves the hull).
 fn pass(sim: &mut Sim) {
     let db = sim.content.clone().unwrap();
-    super::damage::recharge(&mut sim.units, &db, &sim.switches, &sim.subsystems, &sim.transports, &mut sim.zero_shield_holds, sim.tick, &sim.specials);
+    super::damage::recharge(&mut sim.units, &db, &sim.switches, &sim.subsystems, &mut sim.transports, &mut sim.zero_shield_holds, sim.tick, &sim.specials);
 }
 
 #[test]

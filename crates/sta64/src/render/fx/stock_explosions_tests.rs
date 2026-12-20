@@ -251,7 +251,7 @@ fn a_glow_node_fades_in_and_out_on_a_living_fireball() {
     let root = app
         .world_mut()
         .spawn((
-            StockExplosion { unit: EntityId(1), born: 0.0, radius: 30.0, explosion: explosion("a", Some(5.0), None, None, None), wave: None, ring_made: false, axis: Vec3::Y, visuals: true },
+            StockExplosion { unit: EntityId(1), born: 0.0, radius: 30.0, explosion: explosion("a", Some(5.0), None, None, None), wave: None, ring_made: false, axis: Vec3::Y, visuals: true, follow: None },
             Transform::IDENTITY,
         ))
         .id();
@@ -415,7 +415,7 @@ fn step(app: &mut App) {
 }
 
 fn request_for(unit: u32, born_age: f32, heading: Vec3, explosion: ExplosionDef, wave: Option<ShockwaveDef>) -> ExplosionRequest {
-    ExplosionRequest { unit: EntityId(unit), at: Vec3::new(5.0, 6.0, 7.0), heading, radius: 30.0, born: -(born_age as f64) * TICK_HZ as f64, explosion, wave }
+    ExplosionRequest { unit: EntityId(unit), at: Vec3::new(5.0, 6.0, 7.0), heading, radius: 30.0, born: -(born_age as f64) * TICK_HZ as f64, explosion, wave, follow: None }
 }
 
 #[test]
@@ -480,6 +480,7 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
                 ring_made: false,
                 axis: Vec3::Y,
                 visuals: true,
+                follow: None,
             },
             Transform::IDENTITY,
         ))

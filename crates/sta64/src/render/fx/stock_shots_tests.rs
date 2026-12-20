@@ -1807,6 +1807,7 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         muzzle_flare: None,
         impact_flare: None,
         arrived: false,
+        hook_explosion: false,
         flown: false,
         bound: None,
         start_distance: 0.0,

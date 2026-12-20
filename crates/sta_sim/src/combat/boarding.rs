@@ -202,8 +202,20 @@ fn drops_shields(def: &UnitDef) -> bool {
 }
 
 /// The recharge hold set on a boarded target: its `shieldDelay`, else the default.
-fn shield_hold(def: &UnitDef, rules: &TransportRules) -> Tick {
-    def.transport.shield_delay.map_or(rules.target_shield_hold, ticks)
+fn shield_hold(db: &ContentDb, def: &UnitDef, rules: &TransportRules) -> Tick {
+    shield_delay(db, def, rules.target_shield_hold)
+}
+
+/// A unit's `shieldDelay` in ticks, its parent class's when its own ODF has none. With no value in the
+/// class chain the Armada II family (every Fleet Operations engine included) waits not at all: the root
+/// craft class starts the key at zero and no hook reads it (read from the executables, static). Armada I and
+/// Native keep `fallback`, STA64's interim wait.
+pub(crate) fn shield_delay(db: &ContentDb, def: &UnitDef, fallback: Tick) -> Tick {
+    match def.transport.shield_delay {
+        Some(seconds) => ticks(seconds),
+        None if db.profile().is_armada2() => 0,
+        None => fallback,
+    }
 }
 
 /// The carrier race's `crewRedStatus` (data), the executable's 0.25 when absent.
@@ -317,6 +329,20 @@ impl Transports {
     /// Whether a unit's shields may not recharge now.
     pub(crate) fn shields_held(&self, id: EntityId) -> bool {
         self.holds.contains_key(&(id, TARGET_HOLD)) || self.holds.contains_key(&(id, CARRIER_HOLD))
+    }
+
+    /// Whether a transporter's pulse holds the target's shields now (the Armada II family: its `shieldDelay`
+    /// countdown).
+    pub(crate) fn target_held(&self, id: EntityId) -> bool {
+        self.holds.contains_key(&(id, TARGET_HOLD))
+    }
+
+    /// A target's pulse hold stands still for one tick, as the craft's shield countdown does
+    /// ([`super::damage::shield_delay_counts`]).
+    pub(crate) fn pause_target_hold(&mut self, id: EntityId) {
+        if let Some(until) = self.holds.get_mut(&(id, TARGET_HOLD)) {
+            *until = until.saturating_add(1);
+        }
     }
 
     /// Holds that ended by `tick` are dropped (before the recharge pass); returns the
@@ -657,7 +683,7 @@ impl Sim {
         let drops = !rules.armada1 && drops_shields(cdef);
         let tick = self.clock;
         if enemy {
-            self.transports.hold(target, TARGET_HOLD, tick + shield_hold(tdef, rules));
+            self.transports.hold(target, TARGET_HOLD, tick + shield_hold(db, tdef, rules));
         } else if drops {
             // A non-enemy target's shields drop for the transfer too and return in full after the
             // hold, like the carrier's (M on an allied target; an own-team target is assumed equal).

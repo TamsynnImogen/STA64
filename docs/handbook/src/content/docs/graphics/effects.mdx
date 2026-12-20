@@ -374,7 +374,14 @@ four (the plain hit, shields down, add and subtract) after their own models, so
 there those names pick them and the original ones do not. Under the Fleet
 Operations profiles the struck craft's own key for that effect (`ShieldDown`,
 `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `ShieldSpecial4`) names the model
-instead, when it has one. A name that is not one of the game's effects draws the
+instead, when it has one; the key counts only in the craft's own ODF text (an
+`#include` counts, a parent class does not pass it on). In the original the
+last four effects also come from the special weapon classes `reflectweapon`,
+`remodulation` (its timed invulnerability; the Fleet Operations profiles also
+give it for a few seconds to a craft captured by boarding), `manheimeffect` and
+`CvoyantLink`. STA64 does not draw the `remodulation` and `CvoyantLink` effects
+yet, and its `reflectweapon` and `manheimeffect` models do not take the craft's
+keys yet. A name that is not one of the game's effects draws the
 struck craft's `ShieldDown` model in the Roots profile when it has one, and
 otherwise the plain hit (the original games fail there). The Native profile
 compares the name exactly.

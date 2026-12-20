@@ -539,16 +539,34 @@ impl HitShields {
         db: Option<&sta_content::ContentDb>,
         messages: &mut Messages<SimMsg>,
     ) {
-        for event in events {
-            let hit = match &event {
-                SimEvent::Hit { target, facing, .. } => Some((*target, *facing)),
-                _ => None,
-            };
-            let id = messages.write(SimMsg(event));
-            if let Some((target, facing)) = hit {
-                self.0.push((id, Self::raised(db, view.unit(target), facing)));
+        // The view holds each pool after all of the tick's hits, and nothing refills a pool between the hits of a
+        // tick (the recharge comes first), so the pool right after a hit is the view's plus what the later hits of the
+        // tick took from it (read from the sim's order). Walked backwards, one pool at a time.
+        let directional = |target: EntityId| db.and_then(|db| view.unit(target).and_then(|u| db.unit(u.def)).map(|d| db.unit_features(d).directional_shields)).unwrap_or(false);
+        let mut later: Vec<(EntityId, u8, sta_sim::Fixed)> = Vec::new();
+        let mut raised = vec![None; events.len()];
+        for (i, event) in events.iter().enumerate().rev() {
+            if let SimEvent::Hit { target, facing, shield, .. } = event {
+                let pool = if directional(*target) { *facing } else { 0 };
+                let taken = later.iter().filter(|(t, p, _)| t == target && *p == pool).fold(sta_sim::Fixed::ZERO, |a, l| a + l.2);
+                raised[i] = Some(Self::raised_after(db, view.unit(*target), *facing, taken));
+                later.push((*target, pool, *shield));
             }
         }
+        for (event, raised) in events.into_iter().zip(raised) {
+            let id = messages.write(SimMsg(event));
+            if let Some(raised) = raised {
+                self.0.push((id, raised));
+            }
+        }
+    }
+
+    /// [`Self::raised`] for a pool that held `taken` more right after the hit than the view shows.
+    fn raised_after(db: Option<&sta_content::ContentDb>, unit: Option<&sta_sim::UnitView>, facing: u8, taken: sta_sim::Fixed) -> bool {
+        unit.is_some_and(|u| {
+            u.shields.get(usize::from(facing)).is_some_and(|s| s[0] + taken > sta_sim::Fixed::ZERO)
+                || db.is_some_and(|db| db.unit(u.def).is_some_and(|d| d.hit_effects_see_full_shields(db.profile())))
+        })
     }
 
     /// Whether the hit's impact counts the target's shields as up: the hit side's shields above zero after the
@@ -949,6 +967,35 @@ mod tests {
             .map(|(_, id)| samples.get(id))
             .collect();
         assert_eq!(levels, [Some(true), None, Some(false), Some(true)]);
+    }
+
+    /// The Fleet Operations hooks pick a torpedo's impact explosion right after its own damage: in one tick, the hit
+    /// before the one that empties the shields still sees them up. Before: both read the tick's end (down).
+    #[test]
+    fn each_hit_of_a_tick_reads_the_shields_right_after_itself() {
+        use sta_sim::{ContentKey, Fixed};
+        let mut unit = sta_sim::world::Entity::new(
+            sta_sim::world::EntityKind::Craft,
+            ContentKey::NONE,
+            PlayerId(1),
+            SimVec3::ZERO,
+            (Fixed::ZERO, Fixed::ONE),
+            sta_content::MoveStats::default(),
+        )
+        .view();
+        unit.id = EntityId(17);
+        unit.shields = [[Fixed::ZERO, Fixed::from_int(10)]; 4];
+        let hit = |shield: i32, target| SimEvent::Hit {
+            target, by: EntityId(3), weapon: ContentKey::NONE, facing: 1,
+            shield: Fixed::from_int(shield), hull: Fixed::ZERO, at: SimVec3::ZERO,
+        };
+        let view = WorldView { units: vec![unit], ..default() };
+        let mut samples = HitShields::default();
+        let mut messages = Messages::default();
+        let mut cursor = messages.get_cursor();
+        samples.publish(vec![hit(1, EntityId(17)), hit(5, EntityId(9)), hit(3, EntityId(17))], &view, None, &mut messages);
+        let levels: Vec<_> = cursor.read_with_id(&messages).map(|(_, id)| samples.get(id)).collect();
+        assert_eq!(levels, [Some(true), Some(false), Some(false)]);
     }
 
     #[test]

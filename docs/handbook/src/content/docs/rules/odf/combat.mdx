@@ -25,6 +25,10 @@ sources:
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/combat/damage.rs
   - crates/sta_sim/src/nebula/shields.rs
+  - crates/sta_sim/src/repair/service.rs
+  - crates/sta_sim/src/combat/boarding.rs
+  - crates/sta64/src/sim_link.rs
+  - crates/sta64/src/audio/sfx.rs
   - crates/sta_sim/src/combat/targeting.rs
   - crates/sta_sim/src/movement/approach.rs
   - crates/sta_sim/src/specials/a2.rs
@@ -366,15 +370,29 @@ every tick, from the caster to the target. A beam longer than the ordnance's
 weapon's `range`, or the beam ends as soon as the target is farther away than
 `attackRange`; without the key it is zero and the beam ends at once.
 
-## Shield recovery after a nebula
+## Shield recovery and `shieldDelay`
 
-In Armada II and Fleet Operations, leaving the last region with
-`disableShields` starts a one-second wait. The shield generator must then be
-working and fully repaired before the craft's `shieldDelay` runs. A
-`shieldDelay` of zero skips all of it: the entry strength is back on the first
-tick outside. If the key is missing, STA64 keeps its interim four-second total
-for a healthy generator. Native keeps the fixed wait. The timings are
-measured on stock Armada II.
+In Armada II and Fleet Operations a craft's `shieldDelay` is one wait that
+several things start, each setting it back to the full delay: a hit that
+leaves the shields at zero (and every further hit at zero), leaving the last
+region with `disableShields`, the end of a stock cloak's decloak, and an enemy
+transporter pulse on the craft. Shields regenerate only once it has run out.
+The wait counts down only while the shields could regenerate: with the shield
+generator on and working, the craft not derelict and allowed to repair, its
+`shieldRate` above zero and its shields below their maximum. A switched-off
+generator or a repair ban stops the clock rather than resetting it. Repair at a
+yard, or by a repair ship's beam that repairs shields, runs the wait at the
+repair's much faster pace (times the beam's repair rate) and regenerates only with the time
+left over.
+
+After a nebula or a stock cloak the generator is off for one second first, and
+must be fully repaired before the wait runs; when the wait ends the shields
+come back in one step to the value they had when they went off. A hit at zero
+during that wait starts it again. A derelict keeps that value until it may
+take it back. A `shieldDelay` of zero skips all of it: the value is back on
+the first tick outside. A craft whose ODF chain never sets `shieldDelay` waits
+not at all. The timings are measured on stock Armada II. Native keeps its
+fixed four-second total after a nebula and a three-second hold elsewhere.
 
 Armada I has one health pool instead of shields. Inside a region with
 `disableShields` it reads zero, and on the first tick outside it is back at
@@ -562,19 +580,30 @@ hit: such a shooter always hits, and such a target is always hit (in Roots
 with `hitChanceMod` 1 or 2 it is rolled as a stopped target). A station you
 want to miss sometimes needs a physics file with a positive `combatSpeed`.
 
-Impact explosions (`explosionHit`, `explosionShieldHit`) come only from beam
-hits and photon or Uni torpedo hits. The shield one is shown while the target
-still has shields after the hit, so the hit that empties them shows the hull
-one; there is no fallback from one to the other. Both are `Radius` times
-`explosionSizeFactor` (default 1) in size. A beam whose ordnance has no
-`explosionHit` instead draws its usual impact particle on a bare hull, with
-`explosionSprite` as its sprite, `explosionSizeFactor` times its usual size, for
-`explosionDuration` seconds (default 1); without `explosionSprite` the usual
-sprite stays. A beam with an `explosionHit` draws no particle. A beam with `beneficial = 1` draws no
+Impact explosions (`explosionHit`, `explosionShieldHit`) are a Fleet
+Operations hook feature. A photon or Uni torpedo shows `explosionShieldHit`
+while its target still has shields right after that torpedo's damage, else
+`explosionHit`: the hit that empties the shields shows the hull one, and a
+later hit in the same moment sees what the earlier ones left. There is no
+fallback from one key to the other. The shield one appears where the torpedo
+struck, the hull one at the point the shot aimed at on the hull. A beam
+(`phaser`, `unibeam`, `beam`, `plasmaoverdrive`, `warpcoreoverload`,
+`remodulation`, `PsychonicBlast`) shows only `explosionHit`, once: on the first
+moment after it reaches its target at which the target's shields are down (its
+own damage lands when it ends), or at once when the ordnance has
+`ignoreShield`. A beam never shows `explosionShieldHit`, shows nothing on a
+planet, and Roots' `downBuffer` reading plays no part for beams. Other classes
+show neither key. Both are `Radius` times `explosionSizeFactor` (by default the
+engine's beam impact factor) in size; an ordnance without `Radius` anywhere in its chain has the engine's very
+small default. An impact explosion of class `rumbleexplode` stays on the unit
+it struck and moves with it, at its root with `rootNode`. A beam whose
+ordnance has no `explosionHit` instead draws its usual impact particle on a
+bare hull, with `explosionSprite` as its sprite, `explosionSizeFactor` times
+`Radius` in size (the default is the usual size), for `explosionDuration`
+seconds (default 1); without `explosionSprite` the usual sprite stays. A beam
+with an `explosionHit` draws no particle. A beam with `beneficial = 1` draws no
 impact particle on a target that has no shield up, in the Armada II family (not Armada I). A `unibeam` is built on the phaser
 class: it is drawn as a phaser and shows its `flareSprite` muzzle flare like one.
 
-In normal play the client uses the struck facing at the end of the hit's
-simulation tick, even if a single render frame spans several ticks. Hits
-within the same tick still share one final shield reading. Direct bench
-events without a tick reading use the latest view. These are interim limits.
+Direct bench events without a tick reading use the latest view for the
+shields after a hit.

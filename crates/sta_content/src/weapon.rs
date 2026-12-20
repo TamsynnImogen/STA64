@@ -37,6 +37,10 @@ use crate::Warning;
 /// Ordnance classes that are drawn as a beam rather than flown.
 pub const BEAM_CLASSES: &[&str] = &["phaser", "utribeam", "unibeam", "pdlbeam", "holding_bm", "tractor_bm"];
 
+/// The ordnance classes whose beam runs the engine's own beam update, whose hull impact the Fleet Operations hooks
+/// replace by the ordnance's `explosionHit` (read from the hooks, static). Lower case.
+pub const HOOK_IMPACT_BEAM_CLASSES: &[&str] = &["phaser", "unibeam", "beam", "plasmaoverdrive", "warpcoreoverload", "remodulation", "psychonicblast"];
+
 /// The probe torpedo's ordnance class.
 pub const PROBE_CLASS: &str = "probetorpedo";
 /// A probe's `rangeScan` when absent (read from the executable, static).
@@ -773,10 +777,14 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         let drawn_as = (fo_hook && class == "unibeam").then_some("phaser");
         d.look = shot_look(&mut o, drawn_as.or(ord_class.as_deref()).unwrap_or(""), profile);
         d.look.drawn_as = drawn_as.map(str::to_owned);
-        // The hooks raise the impact explosions only from the beam hit and the photon torpedo's hit (read from the
-        // hooks, static); the Uni torpedo is taken to do the same (INTERIM: its hit was not traced).
-        if !(BEAM_CLASSES.contains(&class.as_str()) || matches!(class.as_str(), "photontorpedo" | "unitorpedo")) {
+        // The hooks build the hull explosion from the engine's beam update ([`HOOK_IMPACT_BEAM_CLASSES`]) and from
+        // the photon and Uni torpedoes' hit, the shield explosion only from those torpedoes' hit (read from the hooks,
+        // static).
+        let torpedo = matches!(class.as_str(), "photontorpedo" | "unitorpedo");
+        if !(torpedo || HOOK_IMPACT_BEAM_CLASSES.contains(&class.as_str())) {
             d.hull_impact = None;
+        }
+        if !torpedo {
             d.shield_impact = None;
         }
         match kind {
@@ -1970,19 +1978,31 @@ mod look_tests {
         }
     }
 
-    /// #1783: under the hooks the impact explosions are `Radius` times `explosionSizeFactor` (default 1), and only the
-    /// beam and photon torpedo hits (and the Uni torpedo's) raise them. Invented values.
+    /// #1783: under the hooks the impact explosions are `Radius` times `explosionSizeFactor` (default 2); the beams of
+    /// the engine's beam update raise only the hull explosion, the photon and Uni torpedoes both. Invented values.
     #[test]
     fn impact_explosions_are_sized_by_the_factor_and_kept_to_beams_and_photon_torpedoes() {
         let keys = "explosionHit = \"bang\"\nexplosionShieldHit = \"fizz\"\nRadius = 6\n";
         for profile in [crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
             let d = def_in(profile, "photontorpedo", &format!("{keys}explosionSizeFactor = 2.5\n"));
-            // Before: `Radius` alone.
             assert_eq!(d.impact_radius(), 15.0, "{profile:?}");
-            assert_eq!(def_in(profile, "photontorpedo", keys).impact_radius(), 6.0, "{profile:?}");
-            for class in ["phaser", "unibeam", "photontorpedo", "unitorpedo"] {
+            // Before: `Radius` alone (a factor of 1), and an absent `Radius` 8, a smaller one 1.
+            assert_eq!(def_in(profile, "photontorpedo", keys).impact_radius(), 12.0, "{profile:?}");
+            assert_eq!(def_in(profile, "photontorpedo", "explosionHit = \"bang\"\n").impact_radius(), 0.1, "{profile:?}");
+            assert_eq!(def_in(profile, "photontorpedo", "explosionHit = \"bang\"\nRadius = 0.25\n").impact_radius(), 0.5, "{profile:?}");
+            for class in ["photontorpedo", "unitorpedo"] {
                 let d = def_in(profile, class, keys);
                 assert_eq!((d.impact_explosion(true), d.impact_explosion(false)), (Some("fizz"), Some("bang")), "{profile:?} {class}");
+            }
+            // Before: the beams raised the shield explosion too.
+            for class in ["phaser", "unibeam", "beam", "plasmaoverdrive", "warpcoreoverload", "remodulation", "PsychonicBlast"] {
+                let d = def_in(profile, class, keys);
+                assert_eq!((d.shield_impact.as_deref(), d.hull_impact.as_deref()), (None, Some("bang")), "{profile:?} {class}");
+            }
+            // Before: these beams raised both.
+            for class in ["utribeam", "pdlbeam", "holding_bm", "tractor_bm"] {
+                let d = def_in(profile, class, keys);
+                assert_eq!((d.shield_impact.as_deref(), d.hull_impact.as_deref()), (None, None), "{profile:?} {class}");
             }
             // Before: any class with the keys raised them.
             for class in ["pphaser", "artillery", "plasmacannon", "polerontorpedo"] {

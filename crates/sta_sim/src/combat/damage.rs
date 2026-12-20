@@ -67,6 +67,12 @@ impl ZeroShieldHolds {
         row[pool] = row[pool].max(until);
         self.rows.insert(id, row);
     }
+    /// Sets a pool's end tick, earlier or later; an end at or before now is no hold.
+    pub(crate) fn set(&mut self, id: EntityId, pool: usize, until: Tick) {
+        let mut row = self.rows.get(id).copied().unwrap_or([0; 4]);
+        row[pool] = until;
+        if row == [0; 4] { self.rows.remove(id); } else { self.rows.insert(id, row); }
+    }
     pub(crate) fn clear_pool(&mut self, id: EntityId, pool: usize) {
         let Some(mut row) = self.rows.get(id).copied() else { return };
         row[pool] = 0;
@@ -101,7 +107,7 @@ impl ZeroShieldHolds {
 
 /// Recharge every unit's shields by its definition's rate.
 #[allow(clippy::too_many_arguments)] // separate system state borrowed by the tick
-pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, transports: &super::boarding::Transports, holds: &mut ZeroShieldHolds, tick: Tick, specials: &crate::specials::Specials) {
+pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, transports: &mut super::boarding::Transports, holds: &mut ZeroShieldHolds, tick: Tick, specials: &crate::specials::Specials) {
     for u in units.iter_mut() {
         let pools = if u.shields.directional { 4 } else { 1 };
         let mut held = [false; 4];
@@ -115,6 +121,14 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             }
         }
         let armada_two = db.profile().is_armada2();
+        if armada_two && (held.contains(&true) || transports.target_held(u.id)) && !shield_delay_counts(u, db, switches, subsystems, specials, tick) {
+            // The wait is a countdown that stands still while the shields cannot regenerate: an
+            // end tick pushed on by one for every such tick.
+            for pool in (0..pools).filter(|&p| held[p]) {
+                holds.hold(u.id, pool, holds.until(u.id, pool).saturating_add(1));
+            }
+            transports.pause_target_hold(u.id);
+        }
         if armada_two {
             regenerate_hull(u, db, switches, subsystems);
         }
@@ -175,6 +189,23 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             }
         }
     }
+}
+
+/// Whether the Armada II family counts a craft's `shieldDelay` wait down this tick (read from the executables,
+/// static; every Fleet Operations engine keeps the routine): only where its shields could regenerate, so with
+/// the shield generator on, not destroyed and present, the craft not derelict and allowed to repair, its
+/// `shieldRate` above zero and its shields below their maximum. The same wait stands behind the empty-pool hold,
+/// the return after a shield-disabling nebula or a stock cloak, and a transporter's pulse.
+pub(crate) fn shield_delay_counts(u: &Entity, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, specials: &crate::specials::Specials, tick: Tick) -> bool {
+    let Some(def) = db.unit(u.def) else { return false };
+    let row = subsystems.get(u.id).unwrap_or_default();
+    let generator = system(Subsystem::Shields);
+    let hp = def.system_hit_points[generator];
+    let destroyed = hp > Fixed::ZERO && row.damage[generator] >= hp.to_bits();
+    let generator_on = row.off & (1 << generator) == 0 && !destroyed && !def.shield_generator_absent
+        && !specials.stasis(u.id, tick) && !specials.shields_held(u.id, tick);
+    let below = u.shields.now.iter().zip(u.shields.caps()).take(if u.shields.directional { 4 } else { 1 }).any(|(now, max)| *now < max);
+    generator_on && !row.derelict && !switches.no_repair(u.id) && def.shields.recharge > Fixed::ZERO && below
 }
 
 /// A class without `healthRate` regenerates hull at this share of its own `shieldRate`, at yards
@@ -404,10 +435,7 @@ pub(crate) fn apply(
                 // keeps regenerating them at once (not compared).
                 if let Some(def) = db.unit(t.def).filter(|def| db.unit_features(def).shield_zero_hold && db.profile() != sta_content::Profile::Sta1Classic) {
                     // The emptying hit and every later hit at zero restart the timer.
-                    let delay = def.transport.shield_delay.map_or(
-                        super::boarding::TransportRules::of(db).target_shield_hold,
-                        super::boarding::ticks,
-                    );
+                    let delay = super::boarding::shield_delay(db, def, super::boarding::TransportRules::of(db).target_shield_hold);
                     let until = tick.saturating_add(delay);
                     if until > tick { holds.hold(target, pool, until); }
                 }
