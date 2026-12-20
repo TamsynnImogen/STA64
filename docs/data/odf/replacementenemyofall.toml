@@ -7,6 +7,6 @@ purpose = "Spawned vessel is hostile to everyone while still controlled by its t
 
 [support]
 status = "no"
-note = "Read by every Fleet Operations hook; STA64 has no hostile-to-every-other-class relation yet."
+note = "Read by every Fleet Operations hook: the new object takes the engine's enemy-of-all-unlike flag, so after the mind-control checks it is an enemy of every object of a team whose class differs, its own side's included, and an ally only of its own class. STA64 relations are between seats only: not implemented (#2251)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

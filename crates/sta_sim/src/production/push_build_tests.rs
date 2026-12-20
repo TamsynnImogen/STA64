@@ -131,3 +131,53 @@ fn a_priority_build_goes_first_when_the_head_has_not_started() {
     insert_priority(&mut running, item(3, false));
     assert_eq!(running.iter().map(|i| i.id.0).collect::<Vec<_>>(), [1, 3, 2]);
 }
+
+/// `priorityBuild` on a full queue: under the Fleet Operations hooks the job goes in behind the
+/// one in progress and the last job is lost (given back its cost when it was paid on queueing);
+/// Native refuses it like any job.
+#[test]
+fn a_priority_build_on_a_full_queue_bumps_the_last_job_under_the_hooks() {
+    for (profile, pay_on_queue) in [(Profile::Fo3, false), (Profile::FleetOps4, false), (Profile::Fo4, true), (Profile::Native, false)] {
+        let mut product = UnitDef::new("plain", "craft");
+        product.hull = Fixed::from_int(100);
+        product.build.ticks = 20;
+        product.build.cost = vec![Fixed::from_int(10)];
+        let mut urgent = product.clone();
+        urgent.odf = "urgent".into();
+        urgent.fleet_policy.priority_build = true;
+        let mut last = product.clone();
+        last.odf = "last".into();
+        let mut yard = UnitDef::new("yard", "shipyard");
+        yard.hull = Fixed::from_int(100);
+        yard.build.queue_limit = Some(3);
+        let mut features = profile.features();
+        features.pay_on_queue = pay_on_queue;
+        let content = Arc::new(ContentDb::builder().profile(profile).features(features)
+            .unit(product).unit(urgent).unit(last).unit(yard).build().unwrap());
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 21,
+            map: Arc::new(MapDef::empty()),
+            content: Arc::clone(&content),
+            players: vec![PlayerSetup { id: OWNER, team: TeamId(0), race: "fx".into(), control: Control::Human }],
+            options: GameOptions::default(),
+        });
+        sim.economy.credit_stock(None, OWNER, 0, Fixed::from_int(1_000));
+        let yard = spawn(&mut sim, "yard");
+        let [plain, urgent, last] = ["plain", "urgent", "last"].map(|name| content.key(name).unwrap());
+        let build = |what| command(OWNER, CommandKind::Order(Order::Build { builder: yard, what, at: None }));
+        sim.step(&[build(plain)]);
+        sim.step(&[build(plain)]);
+        sim.step(&[build(last)]);
+        let defs = |sim: &Sim| sim.production.queue(yard).into_iter().map(|(def, _)| def).collect::<Vec<_>>();
+        assert_eq!(defs(&sim), [plain, plain, last], "{profile:?}: full");
+        let stock = sim.economy.stock_of(OWNER)[0];
+        sim.step(&[build(urgent)]);
+        if profile.has_fo_hook() {
+            assert_eq!(defs(&sim), [plain, urgent, plain], "{profile:?}: the last job is lost");
+            // Under pay-on-queue the urgent job pays and the lost one is given back.
+            assert_eq!(sim.economy.stock_of(OWNER)[0], stock, "{profile:?}");
+        } else {
+            assert_eq!(defs(&sim), [plain, plain, last], "{profile:?}: refused");
+        }
+    }
+}

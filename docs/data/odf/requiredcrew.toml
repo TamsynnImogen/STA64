@@ -3,10 +3,10 @@ key = "requiredCrew"
 [manual]
 engine = "FO"
 kind = "int"
-purpose = "Replace weapon: Fleet Operations 3.x requires that much crew in the pool and spends nothing; Fleet Operations 4.0 loads it and never uses it; Roots reads its low byte as a flag in a rule tied to the owner's production queue (only partly traced)"
+purpose = "Replace weapon: Fleet Operations 3.x requires that much crew in the pool and spends nothing; Fleet Operations 4.0 loads it and never uses it; Roots reads its low byte as a flag that holds the weapon while its owner has anything queued"
 
 [support]
-status = { FO3 = "yes", Roots = "no" }
-note = "Replace weapon. Fleet Operations 3.x: the weapon works only while the team's crew pool holds at least this many, and nothing is spent; STA64 applies this (sta_sim replacement.rs). Fleet Operations 4.0 reads it and never uses it. Roots uses it as a different flag tied to the owner's production queue (only partly traced): not implemented, waiting for a bench run."
+status = { FO3 = "yes", Roots = "yes" }
+note = "Replace weapon. Fleet Operations 3.x: the weapon works only while the team's crew pool holds at least this many, and nothing is spent. Fleet Operations 4.0 reads it and never uses it. Roots: a flag in the value's low byte (any value whose lowest byte is not zero; 256 does nothing): while the weapon's owner has anything in its build queue, the job in progress included, the weapon does nothing. An order to use it is dropped, an instant replacement waits and fires on the first tick the queue is empty, and the weapon's shot timer and instant cycle timer stand still; the first instant delay runs on. STA64 applies it (sta_sim replacement.rs). On an owner that is not a producer the hook reads an unrelated field in place of the queue; STA64 never holds such a weapon (every Roots file puts the key on producers; #2254)."
 ignored = ["A1", "A2", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

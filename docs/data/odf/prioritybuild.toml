@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Queues this item right after the active build, bumping the last if full"
 
 [support]
-status = "partial"
-note = "Fleet Operations hooks and Native: a queued job of the class goes behind the job in progress (in front of an unstarted head) once two or more jobs are queued. A full queue refuses the job first, so the original's loss of the last job never happens."
+status = { FO3 = "yes", FO4 = "partial", Roots = "yes" }
+note = "Fleet Operations hooks and Native: with two or more jobs queued, a job of the class goes behind the job in progress (in front of a head that has not started). Under the hooks a full queue takes it too and loses its last job; Native refuses it. Limit (4.0): for a race that pays on queueing, the hook's handling of the cost of the jobs taken out and put back is not traced; STA64 charges the new job and gives the lost one its cost back. No Roots race pays on queueing, and the 3.x profile never does (#2254)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

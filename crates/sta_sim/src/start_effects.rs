@@ -32,6 +32,10 @@
 //!   unit-cap pods) are **not run**: removing `<race>_effectsS` would drop a
 //!   tech-tree requirement of the race's starbase, and what the original does
 //!   is not measured; they are listed as unsupported.
+//! - **Roots' production hold.** A replacement weapon whose `requiredCrew` low byte is set does
+//!   nothing while its owner has anything queued ([`Sim::queue_holds_replacement`]): its first
+//!   row, once due, waits for the first tick the queue is empty; its cycle rows are put off by
+//!   every held tick.
 //! - Ending a lifecycle (expiry, replacement) is not a death: no
 //!   `SimEvent::Destroyed`.
 //! - An owner is a *player* (human, remote, idle seat), *AI* (`Control::Ai`) or
@@ -50,8 +54,23 @@ use crate::Sim;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Act {
     Expire,
-    /// Fire the replacement weapon at this hardpoint.
+    /// Fire the replacement weapon at this hardpoint: its first, delayed activation.
     Replace(u8),
+    /// Fire it again: a later turn of its `replacementInstantCycle`. Kept apart from the first
+    /// activation because Roots' production hold (see [`Sim::step_replacement_holds`]) stops the
+    /// cycle's timer but lets the first delay run.
+    ReplaceCycle(u8),
+}
+
+impl Act {
+    /// The row's code in the digest and the snapshot: 0 for expiry, `1 + hardpoint` for a
+    /// replacement, first or cycle alike (the snapshot row's flag tells them apart).
+    fn code(self) -> u16 {
+        match self {
+            Act::Expire => 0,
+            Act::Replace(i) | Act::ReplaceCycle(i) => 1 + u16::from(i),
+        }
+    }
 }
 
 /// A pending lifecycle step.
@@ -68,9 +87,10 @@ pub(crate) struct StartEffects {
     rows: Vec<Row>,
 }
 
-/// A snapshot row: `(tick, entity, act)`, with `act` 0 for expiry and
-/// `1 + hardpoint` for a replacement.
-pub(crate) type Rows = Vec<(u64, u32, u16)>;
+/// A snapshot row: `(tick, entity, act, cycle)`, with `act` 0 for expiry and
+/// `1 + hardpoint` for a replacement, and `cycle` set for a replacement's cycle row
+/// ([`Act::ReplaceCycle`]) only.
+pub(crate) type Rows = Vec<(u64, u32, u16, bool)>;
 
 impl StartEffects {
     fn add(&mut self, row: Row) {
@@ -98,28 +118,30 @@ impl StartEffects {
         for r in &self.rows {
             h.u64(r.at);
             h.u64(r.id.0 as u64);
-            h.u64(match r.act {
-                Act::Expire => 0,
-                Act::Replace(i) => 1 + u64::from(i),
-            });
+            h.u64(u64::from(r.act.code()));
+            // A cycle row adds a marker, so rows without one digest as before.
+            if matches!(r.act, Act::ReplaceCycle(_)) {
+                h.str("cycle");
+            }
         }
     }
 
     pub(crate) fn to_rec(&self) -> Rows {
         self.rows
             .iter()
-            .map(|r| (r.at, r.id.0, match r.act { Act::Expire => 0, Act::Replace(i) => 1 + u16::from(i) }))
+            .map(|r| (r.at, r.id.0, r.act.code(), matches!(r.act, Act::ReplaceCycle(_))))
             .collect()
     }
 
     /// `None` when the rows are out of order or name an entity that is gone.
     pub(crate) fn from_rec(rows: Rows, exists: impl Fn(EntityId) -> bool) -> Option<StartEffects> {
         let mut out = Vec::with_capacity(rows.len());
-        for (at, id, act) in rows {
+        for (at, id, act, cycle) in rows {
             let id = EntityId(id);
-            let act = match act {
-                0 => Act::Expire,
-                n if n <= 256 => Act::Replace((n - 1) as u8),
+            let act = match (act, cycle) {
+                (0, false) => Act::Expire,
+                (n @ 1..=256, false) => Act::Replace((n - 1) as u8),
+                (n @ 1..=256, true) => Act::ReplaceCycle((n - 1) as u8),
                 _ => return None,
             };
             if !exists(id) {
@@ -130,9 +152,30 @@ impl StartEffects {
         out.windows(2).all(|w| w[0] < w[1]).then_some(StartEffects { rows: out })
     }
 
+    /// The pending rows of `id`, as `(tick, act)`.
+    #[cfg(test)]
+    pub(crate) fn rows_of(&self, id: EntityId) -> Vec<(Tick, Act)> {
+        self.rows.iter().filter(|r| r.id == id).map(|r| (r.at, r.act)).collect()
+    }
+
     /// Drop the rows of a removed entity.
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.retain(|r| r.id != id);
+    }
+
+    /// Puts off by one tick each cycle row `held` names: the timer of a weapon Roots' production
+    /// hold stops.
+    pub(crate) fn hold_cycles(&mut self, held: impl Fn(EntityId, u8) -> bool) {
+        let mut moved = false;
+        for row in &mut self.rows {
+            if let Act::ReplaceCycle(hp) = row.act && held(row.id, hp) {
+                row.at = row.at.saturating_add(1);
+                moved = true;
+            }
+        }
+        if moved {
+            self.rows.sort_unstable();
+        }
     }
 
     fn take_due(&mut self, tick: Tick) -> Vec<Row> {
@@ -206,7 +249,13 @@ impl Sim {
                 Act::Expire => {
                     self.retire(row.id);
                 }
-                Act::Replace(hp) => self.fire_replacement(&db, row.id, hp),
+                Act::Replace(hp) | Act::ReplaceCycle(hp) if self.queue_holds_replacement(&db, row.id, usize::from(hp)) => {
+                    // Roots' production hold: the first delay has run out, so the weapon fires on
+                    // the first tick the hold is off. A cycle row does not get here: the hold
+                    // stops its timer (`step_replacement_holds`).
+                    self.start_effects.add(Row { at: self.clock.saturating_add(1), ..row });
+                }
+                Act::Replace(hp) | Act::ReplaceCycle(hp) => self.fire_replacement(&db, row.id, hp),
             }
         }
     }
@@ -222,7 +271,7 @@ impl Sim {
             }
             self.execute_replacement(db, id, hardpoint as usize, weapon, crate::command::Target::None, false);
             if r.options.cycle > 0 && self.units.contains(id) {
-                self.start_effects.add(Row { at: self.clock.saturating_add(r.options.cycle), id, act: Act::Replace(hardpoint) });
+                self.start_effects.add(Row { at: self.clock.saturating_add(r.options.cycle), id, act: Act::ReplaceCycle(hardpoint) });
             }
             return;
         }
@@ -397,6 +446,26 @@ mod tests {
         d.life = life;
         d.hull = Fixed::from_int(100);
         d
+    }
+
+    /// A cycle row keeps its kind through the snapshot row; a cycle flag on an expiry is refused.
+    #[test]
+    fn cycle_rows_round_trip_and_bad_flags_are_refused() {
+        let rows = StartEffects { rows: vec![
+            Row { at: 5, id: EntityId(1), act: Act::Expire },
+            Row { at: 6, id: EntityId(1), act: Act::Replace(2) },
+            Row { at: 7, id: EntityId(1), act: Act::ReplaceCycle(2) },
+        ] };
+        let rec = rows.to_rec();
+        assert_eq!(rec, [(5, 1, 0, false), (6, 1, 3, false), (7, 1, 3, true)]);
+        let back = StartEffects::from_rec(rec, |_| true).expect("valid rows");
+        assert_eq!(back.rows, rows.rows);
+        assert!(StartEffects::from_rec(vec![(5, 1, 0, true)], |_| true).is_none(), "an expiry is never a cycle");
+        assert!(StartEffects::from_rec(vec![(5, 1, 257, true)], |_| true).is_none(), "no such hardpoint");
+        let (mut a, mut b) = (Fnv::new(), Fnv::new());
+        StartEffects { rows: vec![Row { at: 6, id: EntityId(1), act: Act::Replace(2) }] }.hash_into(&mut a);
+        StartEffects { rows: vec![Row { at: 6, id: EntityId(1), act: Act::ReplaceCycle(2) }] }.hash_into(&mut b);
+        assert_ne!(a.0, b.0, "the digest tells them apart");
     }
 
     fn db() -> ContentDb {
