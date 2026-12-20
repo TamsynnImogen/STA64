@@ -589,6 +589,12 @@ mod tests {
     /// a Classic-style mod whose event names the base game lacks must not stay silent.
     #[test]
     fn a_mod_switch_remounts_the_sound_tables() {
+        for direct_data in [false, true] {
+            check_sound_remount(direct_data);
+        }
+    }
+
+    fn check_sound_remount(direct_data: bool) {
         use crate::frontend::screens::ModChosen;
         let dir = std::env::temp_dir().join(format!("sta64-voices-remount-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -607,8 +613,9 @@ mod tests {
         let mut app = App::new();
         app.insert_non_send(Mixer::new(Box::new(null)));
         app.add_plugins(AudioPlugin::default());
-        app.insert_resource(crate::game::flow::FlowConfig { install_root: Some(dir.clone()) });
-        let mut base = BankResolver::mount(&dir, None).unwrap();
+        let root = if direct_data { &data } else { &dir };
+        app.insert_resource(crate::game::flow::FlowConfig { install_root: Some(root.clone()) });
+        let mut base = BankResolver::mount(root, None).unwrap();
         base.set_race(Some("federation"));
         app.insert_resource(Resolver(Box::new(base)));
         app.update();

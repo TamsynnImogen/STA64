@@ -807,11 +807,17 @@ fn mod_select_lists_the_mods_and_reports_the_choice() {
 fn installed_mods_come_from_the_data_folder() {
     let dir = std::env::temp_dir().join(format!("sta64-screens-mods-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let m = dir.join("Mods").join("Cool");
+    let data = dir.join("dAtA");
+    let m = data.join("Mods").join("Cool");
     std::fs::create_dir_all(&m).unwrap();
     std::fs::write(m.join("info.ini"), "[Mod]\nName=Cool Mod\nDescription=Very cool\nAuthors=Ann\nVersion=2.1\n").unwrap();
-    std::fs::create_dir_all(dir.join("Mods").join("NotAMod")).unwrap();
+    std::fs::create_dir_all(data.join("Mods").join("NotAMod")).unwrap();
     let (mods, notes) = ScreenData::mods_in(&dir);
+    let (direct, _) = ScreenData::mods_in(&data);
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct[0].folder, "Cool");
+    assert!(direct[0].blocked.is_none());
+    sta_vfs::Vfs::mount_install(&data, Some(&direct[0].folder)).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(mods.len(), 1, "{notes:?}");
     assert_eq!((mods[0].folder.as_str(), mods[0].name.as_str(), mods[0].version.as_deref()), ("Cool", "Cool Mod", Some("2.1")));

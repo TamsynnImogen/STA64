@@ -166,8 +166,10 @@ impl ScreenData {
         }
     }
 
-    /// Every mod in a `Data` folder (CON-13), and a note for each folder skipped.
-    pub fn mods_in(data: &Path) -> (Vec<ModEntry>, Vec<String>) {
+    /// Discover mods from the same layer the game and audio will mount.
+    pub fn mods_in(root: &Path) -> (Vec<ModEntry>, Vec<String>) {
+        let resolved = sta_vfs::install_data_dir(root);
+        let data = resolved.as_deref().unwrap_or(root);
         match sta_vfs::mods::list_mods(data) {
             Ok((mods, notes)) => {
                 let entries = mods.iter().map(|m| {

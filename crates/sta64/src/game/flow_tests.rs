@@ -437,6 +437,12 @@ fn a_failed_remount_keeps_the_active_mod_identity() {
 
 #[test]
 fn a_successful_mod_switch_rebuilds_the_menu_scene_and_switches_back() {
+    for direct_data in [false, true] {
+        check_menu_remount(direct_data);
+    }
+}
+
+fn check_menu_remount(direct_data: bool) {
     use crate::frontend::scene::{MenuCamera, MenuScenePlugin};
     use crate::frontend::screens::{ActiveMod, ModChosen, SelectedMod};
     use crate::sim_link::SimEntities;
@@ -477,16 +483,17 @@ fn a_successful_mod_switch_rebuilds_the_menu_scene_and_switches_back() {
     .unwrap();
 
     let (mut app, _) = app();
-    let vfs = sta_vfs::Vfs::mount_install(&root, None).expect("synthetic base install mounts");
+    let launch = if direct_data { &data } else { &root };
+    let vfs = sta_vfs::Vfs::mount_install(launch, None).expect("synthetic base install mounts");
     let mut catalogue = crate::map::Catalogue::default();
-    let base = front_end_data(&vfs, &mut catalogue, Some(&root)).unwrap();
+    let base = front_end_data(&vfs, &mut catalogue, Some(launch)).unwrap();
     let browser = crate::map::browser(&vfs, None, String::new());
     app.insert_resource(Mounted(vfs))
         .insert_resource(catalogue)
         .insert_resource(base.screens)
         .insert_resource(MenuSceneSource(base.scene))
         .insert_resource(browser)
-        .insert_resource(FlowConfig { install_root: Some(root.clone()) })
+        .insert_resource(FlowConfig { install_root: Some(launch.clone()) })
         .add_plugins(AssetPlugin::default())
         .init_asset::<Mesh>()
         .init_asset::<Image>()

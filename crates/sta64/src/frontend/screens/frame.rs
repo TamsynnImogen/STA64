@@ -84,8 +84,7 @@ pub fn add_overlay(app: &mut App, what: Target, target: Handle<Image>, frame_siz
         Target::Frontend(screen) => {
             let mut data = ScreenData::fake();
             if screen == Screen::ModSelect && let Some(root) = &cfg.install_root {
-                let install_data = root.join("Data");
-                data.mods = ScreenData::mods_in(if install_data.is_dir() { &install_data } else { root }).0;
+                data.mods = ScreenData::mods_in(root).0;
                 data.base_name = root.file_name().map(|name| name.to_string_lossy().into_owned());
                 let folder = cfg.active_mod.clone();
                 let mod_row = folder.as_deref().and_then(|name| data.mods.iter().position(|m| m.folder.eq_ignore_ascii_case(name))).map_or(0, |index| index + 1);

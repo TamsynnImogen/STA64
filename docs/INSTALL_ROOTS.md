@@ -13,6 +13,10 @@ No new loading path, filesystem writes, platform conditionals or dependencies.
    active-mod/ParentMod chain and base Data layer without changes. Root-level
    archives or loose files outside Data cannot override this choice. An invalid
    Data path must report its existing error, not fall back to the parent root.
+   If there is no child, a path ending in `Data` with a `Mods` directory or
+   `info.ini` file identifies the data layer itself (#2372). Names are
+   case-insensitive. This also covers an executable placed directly in that
+   folder. The mod menu, game and audio use the same lookup.
 2. Only when Data is absent and **no mod was requested**, recognize an original
    flat A1 install if at least one root-level `.zfs` **file** exists. Extension
    matching is ASCII case-insensitive. Mount that folder as the one `root`
