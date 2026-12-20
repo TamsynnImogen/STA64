@@ -196,6 +196,11 @@ weapon changes what the craft is doing, by keys of the weapon:
   special's target for its regular weapons whatever the special (they fire
   only if they may target allies). The Fleet Operations builds remove that
   exception.
+  The craft remembers whether its last special ordered at a target was
+  beneficial until the next such order. While it was, an attack order's
+  target gets the same test: out of reach, the craft's regular weapons fire
+  at the enemy they would pick when idle (in stock Armada II for a player's
+  craft only).
 - Armada I reads `switchToAttack` but its specials are not changed here.
 
 `toggle` (absent: off) decides whether ordering an active special again, with

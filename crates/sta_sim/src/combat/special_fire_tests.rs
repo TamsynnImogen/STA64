@@ -197,3 +197,104 @@ fn a_planet_across_the_line_keeps_the_regular_weapons_off_the_special_target() {
         assert_eq!(fired.first(), Some(&bait), "{profile:?}: the idle rule's pick");
     }
 }
+
+/// Caster (player 0, a computer player when `computer`) first ordered to use its special (on
+/// its own unit 300 ahead, or on an enemy), then to attack an enemy beyond its guns' reach,
+/// with a second enemy in reach. Whom its regular weapons fired at in five seconds after.
+fn attack_after_special(profile: Profile, beneficial: bool, computer: bool) -> (Vec<EntityId>, Sim, [EntityId; 3]) {
+    attack_after_special_flagged(profile, beneficial, computer, false)
+}
+
+/// [`attack_after_special`], the caster's flag set by hand after the special when `flag` (as a
+/// mission script's order on a computer player's craft would).
+fn attack_after_special_flagged(profile: Profile, beneficial: bool, computer: bool, flag: bool) -> (Vec<EntityId>, Sim, [EntityId; 3]) {
+    let effect = if beneficial { restore() } else { A2Effect::SensorJammer };
+    let mut sim = sim(db(profile, special(effect, beneficial), false), computer);
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let (caster_def, other) = (db.key("fx_caster").unwrap(), db.key("fx_other").unwrap());
+    let caster = sim.spawn_def(caster_def, PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let friend = sim.spawn_def(other, PlayerId(0), at(0, 300), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let far = sim.spawn_def(other, PlayerId(1), at(900, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let bait = sim.spawn_def(other, PlayerId(1), at(-200, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    for id in [friend, far, bait] {
+        let u = sim.units.get_mut(id).unwrap();
+        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+    }
+    let aim = if beneficial { friend } else { far };
+    let special = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![caster], slot: 0, target: Target::Entity(aim) }) };
+    WorldSource::step(&mut sim, &[special]);
+    if flag {
+        sim.last_special_beneficial.set(caster, true);
+    }
+    let attack = Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Attack { units: vec![caster], target: far }) };
+    let mut fired = Vec::new();
+    for i in 0..30 * 5 {
+        let cmds = if i == 0 { vec![attack.clone()] } else { Vec::new() };
+        for e in WorldSource::step(&mut sim, &cmds).events {
+            if let SimEvent::Fired { shooter, target: Aim::Entity(t), .. } = e
+                && shooter == caster
+                && !fired.contains(&t)
+            {
+                fired.push(t);
+            }
+        }
+    }
+    (fired, sim, [caster, far, bait])
+}
+
+/// After a beneficial commanded special, a later attack order's target fails the engine's
+/// commanded-target test (the flag only the next commanded special overwrites): out of reach,
+/// the craft's regular weapons pick as an idle craft does. After a special that is not
+/// beneficial they hold for the ordered target (stock and Fleet Operations 3.x and Evolution;
+/// Roots fires at other enemies in reach either way). Read from the executable, static.
+#[test]
+fn after_a_beneficial_special_an_attack_order_out_of_reach_fires_at_the_idle_pick() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (fired, _, [_, far, bait]) = attack_after_special(profile, true, false);
+        assert!(!fired.contains(&far), "{profile:?}: {fired:?}");
+        assert_eq!(fired.first(), Some(&bait), "{profile:?}: the idle rule's pick");
+    }
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let (fired, _, _) = attack_after_special(profile, false, false);
+        assert!(fired.is_empty(), "{profile:?}: holds for the ordered target: {fired:?}");
+    }
+}
+
+/// A computer player fires its specials directly, never through a commanded special order, so
+/// its special orders set no flag: its attack order holds for the ordered target as before.
+#[test]
+fn a_computer_players_special_order_sets_no_flag() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let (fired, sim, [caster, ..]) = attack_after_special(profile, true, true);
+        assert!(!sim.last_special_beneficial.contains(caster), "{profile:?}");
+        assert!(fired.is_empty(), "{profile:?}: {fired:?}");
+    }
+}
+
+/// Stock Armada II keeps a computer player's craft on its ordered target whatever the flag;
+/// the Fleet Operations hooks remove that case.
+#[test]
+fn a_flagged_stock_computer_players_craft_keeps_its_ordered_target_fleet_ops_does_not() {
+    let (fired, _, _) = attack_after_special_flagged(Profile::Sta2Classic, true, true, true);
+    assert!(fired.is_empty(), "stock computer player: {fired:?}");
+    for profile in [Profile::Fo3, Profile::FleetOps4] {
+        let (fired, _, [_, _, bait]) = attack_after_special_flagged(profile, true, true, true);
+        assert_eq!(fired.first(), Some(&bait), "{profile:?}");
+    }
+}
+
+/// The flag survives a snapshot and is in the digest; Native and Armada I set none.
+#[test]
+fn the_last_special_flag_is_saved_and_only_the_armada_two_family_sets_it() {
+    let (_, sim, [caster, ..]) = attack_after_special(Profile::Fo4, true, false);
+    assert!(sim.last_special_beneficial.contains(caster));
+    let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert!(back.last_special_beneficial.contains(caster));
+    assert_eq!(back.digest(), sim.digest());
+    let (_, sim, [caster, ..]) = attack_after_special(Profile::Fo4, false, false);
+    assert!(!sim.last_special_beneficial.contains(caster), "a special that is not beneficial clears it");
+    for profile in [Profile::Native, Profile::Sta1Classic] {
+        let (_, sim, _) = attack_after_special(profile, true, false);
+        assert!(sim.last_special_beneficial.is_empty(), "{profile:?}");
+    }
+}

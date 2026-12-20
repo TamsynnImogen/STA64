@@ -106,6 +106,59 @@ impl Scripted {
     }
 }
 
+/// The crafts whose last commanded special was `beneficial` (Armada II family; read from the
+/// executable, static). The engine keeps the value in a per-craft flag that a commanded special
+/// writes as it is set up and that only the next commanded special overwrites; its target rule
+/// for a plain attack order reads it too ([`Sim::beneficial_latched`]). A craft is listed while
+/// its flag is on. Saved in one record appended in the development format, in the digest once
+/// any is listed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LastSpecialBeneficial(std::collections::BTreeSet<EntityId>);
+
+impl LastSpecialBeneficial {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains(&self, id: EntityId) -> bool {
+        self.0.contains(&id)
+    }
+
+    pub(crate) fn set(&mut self, id: EntityId, on: bool) {
+        if on {
+            self.0.insert(id);
+        } else {
+            self.0.remove(&id);
+        }
+    }
+
+    pub(crate) fn remove(&mut self, id: EntityId) {
+        self.0.remove(&id);
+    }
+
+    /// The snapshot record: the listed crafts in id order.
+    pub(crate) fn rows(&self) -> Vec<EntityId> {
+        self.0.iter().copied().collect()
+    }
+
+    /// `None` for rows out of order, repeated or of an unknown entity.
+    pub(crate) fn from_rows(rows: Vec<EntityId>, exists: impl Fn(EntityId) -> bool) -> Option<Self> {
+        if !rows.windows(2).all(|w| w[0] < w[1]) || !rows.iter().all(|&id| exists(id)) {
+            return None;
+        }
+        Some(Self(rows.into_iter().collect()))
+    }
+
+    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        h.str("last_special_beneficial");
+        h.u64(self.0.len() as u64);
+        for id in &self.0 {
+            h.u64(u64::from(id.0));
+        }
+    }
+}
+
 impl Sim {
     pub(crate) fn order_a1_special_attack(
         &mut self, player: PlayerId, id: EntityId, slot: u8, target: Target,
@@ -177,6 +230,36 @@ impl Sim {
             let computer = computer_case && self.ai_seats.contains(&owner);
             ((visible && !blocked && !beneficial) || computer).then_some((id, target))
         }).collect()
+    }
+
+    /// A commanded special of `id` in `slot` at `target`, ordered by `player`, is set up (Armada
+    /// II family): the craft's flag takes the special's `beneficial`. An order with no target
+    /// fires at once in the engine and sets nothing, and a computer player fires its specials
+    /// directly, never through this order (read from the executable, static); STA64's computer
+    /// players send special orders, so theirs set nothing either.
+    pub(crate) fn latch_commanded_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) {
+        if !db.profile().is_armada2() || target == Target::None || self.ai_seats.contains(&player) {
+            return;
+        }
+        let Some(weapon) = self.a1_script_special(db, id, slot) else { return };
+        let on = weapon.base.beneficial == Some(true);
+        self.last_special_beneficial.set(id, on);
+    }
+
+    /// The crafts whose plain attack order's target fails the commanded-target test this tick
+    /// because their last commanded special was `beneficial` (Armada II family; read from the
+    /// executable and the three Fleet Operations hooks, static). Stock Armada II lets a
+    /// computer player's craft keep its ordered target whatever the flag; the hooks remove that
+    /// case. Such a craft fires at its ordered target only while it can hit it, else picks as
+    /// an idle craft does. Ascending.
+    pub(crate) fn beneficial_latched(&self, db: &ContentDb) -> Vec<EntityId> {
+        if self.last_special_beneficial.is_empty() || !db.profile().is_armada2() {
+            return Vec::new();
+        }
+        let computer_case = !db.profile().has_fo_hook();
+        self.last_special_beneficial.rows().into_iter()
+            .filter(|&id| !(computer_case && self.units.get(id).is_some_and(|u| self.ai_seats.contains(&u.owner))))
+            .collect()
     }
 
     /// Whether `id`'s special in `slot` has `warpEnable` on (absent: off).

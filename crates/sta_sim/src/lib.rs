@@ -272,6 +272,8 @@ pub struct Sim {
     invalid_targets: combat::invalid_target::InvalidTargets,
     /// The units hostile to every other class (`replacementEnemyOfAll`); in the digest once any is.
     enemy_of_all: relations::EnemyOfAll,
+    /// The crafts whose last commanded special was `beneficial`; in the digest once any is.
+    last_special_beneficial: orders::a1_special_attack::LastSpecialBeneficial,
     /// Alert levels, last enemy hits and ally attack counters (LUA-32); in the digest once any exists.
     alerts: alert::Alerts,
     /// Pending start-helper lifecycle steps (SIM-28); in the digest once any exist.
@@ -409,6 +411,7 @@ impl Sim {
             engagement: Default::default(),
             invalid_targets: Default::default(),
             enemy_of_all: Default::default(),
+            last_special_beneficial: Default::default(),
             alerts: Default::default(),
             start_effects: Default::default(),
             replacements: Default::default(),
@@ -831,6 +834,7 @@ impl Sim {
                         }
                         Some(true) => {
                             accepted = true;
+                            self.latch_commanded_special(&db, c.player, id, *slot, *target);
                             // The new order clears the caster's team mark on its target before the
                             // cast may set it again (`combat::invalid_target`).
                             if let command::Target::Entity(t) = *target {
@@ -851,6 +855,7 @@ impl Sim {
                                 self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
                             }
                             self.hold_a2_special(&db, id, *slot, *target);
+                            self.latch_commanded_special(&db, c.player, id, *slot, *target);
                             if let command::Target::Entity(t) = *target {
                                 self.clear_invalid_mark_on_order(&[id], t);
                             }
@@ -1043,6 +1048,8 @@ impl Sim {
             self.weapons.set_guard_fire(guard_fire);
             let special_fire = self.special_fire_targets(&db);
             self.weapons.set_special_fire(special_fire);
+            let latched = self.beneficial_latched(&db);
+            self.weapons.set_beneficial_latched(latched);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
             self.weapons.set_invalid_marks(self.invalid_targets.rows());
@@ -1426,6 +1433,9 @@ impl Sim {
         }
         if !self.enemy_of_all.is_empty() {
             self.enemy_of_all.hash_into(&mut h);
+        }
+        if !self.last_special_beneficial.is_empty() {
+            self.last_special_beneficial.hash_into(&mut h);
         }
         h.u64(self.labels.len() as u64);
         for (id, label) in self.labels.iter() {

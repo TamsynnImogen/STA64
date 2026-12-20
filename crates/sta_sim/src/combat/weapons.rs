@@ -701,6 +701,11 @@ pub struct Weapons {
     /// (`Sim::special_fire_targets`): fired at as an attack order's target is. Ascending
     /// craft id. Set by the sim before each step; not state of its own.
     special_fire: Vec<(EntityId, EntityId)>,
+    /// The crafts whose attack order's target fails the commanded-target test because their last
+    /// commanded special was `beneficial` (`Sim::beneficial_latched`): they fire at the ordered
+    /// target only while they can hit it, else pick as an idle craft does. Ascending. Set by the
+    /// sim before each step; not state of its own.
+    beneficial_latched: Vec<EntityId>,
     /// The invalid-target marks of this update (`super::invalid_target`): team bits per unit,
     /// ascending id. Set by the sim before each step; not state of its own.
     invalid: Vec<(EntityId, u32)>,
@@ -750,6 +755,7 @@ impl Weapons {
             crew_delay: Vec::new(),
             guard_fire: Vec::new(),
             special_fire: Vec::new(),
+            beneficial_latched: Vec::new(),
             invalid: Vec::new(),
         })
     }
@@ -1100,6 +1106,11 @@ impl Weapons {
         rows.sort();
         rows.dedup_by_key(|r| r.0);
         self.special_fire = rows;
+    }
+
+    /// The crafts whose last commanded special was `beneficial`, for the next step.
+    pub(crate) fn set_beneficial_latched(&mut self, rows: Vec<EntityId>) {
+        self.beneficial_latched = rows;
     }
 
     /// The order's target the regular weapons of `id` fire at: its attack order's, else the
@@ -2241,8 +2252,11 @@ impl Weapons {
                 return None;
             }
             // SIM-36: on Roots a weapon that cannot reach the ordered target
-            // fires at another enemy in range (measured; stock does not).
-            if hittable(t) || primary_only || !db.features().attack_opportunity_fire {
+            // fires at another enemy in range (measured; stock does not). An attack order
+            // whose target fails the commanded-target test after a beneficial special does the
+            // same in every Armada II profile (read from the executable, static).
+            let latched = self.attack.get(u.id).is_some() && self.beneficial_latched.binary_search(&u.id).is_ok();
+            if hittable(t) || primary_only || !(db.features().attack_opportunity_fire || latched) {
                 return hittable(t).then_some(t);
             }
         }
