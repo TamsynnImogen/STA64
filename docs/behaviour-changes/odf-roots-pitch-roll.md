@@ -1,4 +1,4 @@
-# PR #NN: pitch and roll attitude per game
+# PR #2256: pitch and roll attitude per game
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet Operations and Roots
 engines run the same routines, and their hooks leave these parts alone).

@@ -1,4 +1,4 @@
-# Pitch and roll attitude per game (PR #NN)
+# Pitch and roll attitude per game (PR #2256)
 
 ## Needs your check
 
