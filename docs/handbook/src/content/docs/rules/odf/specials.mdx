@@ -171,8 +171,11 @@ The palette has its own special list, twelve places in stock Armada II and
 fifty-five in the Fleet Operations builds. It merges the lists of the selected
 ships into it, ship by ship in selection order: a weapon of a mode already
 there joins that button; otherwise it takes the same place when it is free,
-else the highest free place. The palette never shows its first place, so a
-ship's seventh special, which falls back into that place, has no button.
+else the highest free place. The palette never shows its first place. A
+ship's seventh special falls back into its own list's first place and then
+into the palette's: it has no button in a single selection, or while the
+palette's first place is still free (with another ship merged first, it can
+find that place taken and move to the highest free one).
 
 A press orders every selected ship that carries a weapon of the button's mode
 and may fire it now; each ship fires its own first weapon of that mode. When

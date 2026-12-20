@@ -297,7 +297,8 @@ pub enum Act {
     Back,
     /// Arm a map target; completed by the HUD's target click system.
     Target(TargetMode),
-    /// An immediate supported special slot (including untargeted replace weapons).
+    /// An immediate special button (including untargeted replace weapons), by its key: the sim slot in Native and
+    /// Armada I, the palette list place in the Armada II family (`commands::palette_specials`).
     Special(u8),
     /// An immediate special from an Armada I SpeedRail position.
     RailSpecial(u8),
@@ -362,7 +363,8 @@ pub enum TargetMode {
     TradeSource,
     /// Select a trading station as a cargo ship's trade destination.
     TradeDestination,
-    /// A replace weapon whose authored `needTarget` requires a map pick.
+    /// An aimed special button (or a replace weapon whose authored `needTarget` requires a map pick), by its key as
+    /// in [`Act::Special`].
     Special(u8),
     /// An aimed special from an Armada I SpeedRail position.
     RailSpecial(u8),
@@ -395,12 +397,12 @@ enum PointDefenceState {
 /// Whether this selection can send the point-defence toggle, and what it shows.
 /// The sim initializes an absent energy row to the unit's authored pool before
 /// handling a special order, so use that same initial value here.
-fn point_defence_state(feed: &HudFeed, key: u8) -> Option<(PointDefenceState, bool)> {
+fn point_defence_state(feed: &HudFeed, members: &[(EntityId, u8)]) -> Option<(PointDefenceState, bool)> {
     let db = feed.content.as_deref()?;
     let mut on = 0;
     let mut total = 0;
     let mut ready = false;
-    for (id, slot) in commands::special_members(feed, key) {
+    for &(id, slot) in members {
         let unit = feed.view.unit(id)?;
         let def = db.unit(unit.def)?;
         let (kind, weapon) = sta_sim::specials::specials_of(db, def).nth(slot as usize)?;
@@ -1160,7 +1162,7 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
         } else {
             continue;
         };
-        let weapon = selected_special_weapon(feed, *slot);
+        let weapon = special_weapon(feed, special);
         if own.len() > 1 && weapon.is_some_and(|weapon| weapon.fleet_policy.single_selection) {
             continue;
         }
@@ -1174,19 +1176,19 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
         let channel_on = matches!(kind, sta_sim::specials::SpecialKind::A2(_))
             && members.iter().any(|&(id, slot)| sta_sim::specials::a1_special_active(&feed.view, id, slot));
         let targeted = (*kind == sta_sim::specials::SpecialKind::Replace
-            && special_targeted(feed, *slot) == Some(true))
+            && special_targeted(feed, members) == Some(true))
             || !channel_on && matches!(
                 kind,
                 sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point)
                 | sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis)
             );
-        if *kind == sta_sim::specials::SpecialKind::Replace && special_targeted(feed, *slot).is_none() { continue; }
+        if *kind == sta_sim::specials::SpecialKind::Replace && special_targeted(feed, members).is_none() { continue; }
         // Native: a replace weapon whose `buttonSlot` key says 0 has no button. (In the Armada II family no
         // special with a slot of zero or below has one; `commands::special_list`.)
         if *kind == sta_sim::specials::SpecialKind::Replace && weapon.is_some_and(|w| w.raw.i64("buttonSlot") == Some(0)) { continue; }
         let act = if targeted { Act::Target(TargetMode::Special(*slot)) } else { Act::Special(*slot) };
         let mut b = if *kind == sta_sim::specials::SpecialKind::PointDefence {
-            let Some((state, ready)) = point_defence_state(feed, *slot) else { continue };
+            let Some((state, ready)) = point_defence_state(feed, members) else { continue };
             let status = match state {
                 PointDefenceState::Off => tr("Off"),
                 PointDefenceState::On => tr("On"),
@@ -1247,8 +1249,12 @@ fn evolve_button(cell: usize) -> Button {
 /// The weapon a special button stands for: in the Armada II family the weapon whose entry it is (the first merged
 /// unit's; the palette keeps that one's mode); elsewhere the slot's weapon when every selected owner uses the same one.
 pub(super) fn selected_special_weapon(feed: &HudFeed, key: u8) -> Option<&sta_content::WeaponDef> {
+    special_weapon(feed, &commands::palette_specials(feed).into_iter().find(|s| s.key == key)?)
+}
+
+/// [`selected_special_weapon`] for a palette special already at hand.
+pub(super) fn special_weapon<'a>(feed: &'a HudFeed, special: &commands::PaletteSpecial) -> Option<&'a sta_content::WeaponDef> {
     let db = feed.content.as_deref()?;
-    let special = commands::palette_specials(feed).into_iter().find(|s| s.key == key)?;
     let mut weapons = special.members.iter().map(|&(id, slot)| {
         let u = feed.view.unit(id)?;
         let (_, weapon) = sta_sim::specials::specials_in_view(db, feed.def(u)?, &feed.view, id).nth(usize::from(slot))?;
@@ -1261,10 +1267,9 @@ pub(super) fn selected_special_weapon(feed: &HudFeed, key: u8) -> Option<&sta_co
     weapons.all(|other| other.is_some_and(|w| w.key == weapon.key)).then_some(weapon)
 }
 
-/// A shared replace slot must agree on whether its weapons require a map pick.
-pub(super) fn special_targeted(feed: &HudFeed, key: u8) -> Option<bool> {
+/// The replace weapons of a special button's units (`members`) must agree on whether they require a map pick.
+pub(super) fn special_targeted(feed: &HudFeed, members: &[(EntityId, u8)]) -> Option<bool> {
     let db = feed.content.as_deref()?;
-    let members = commands::special_members(feed, key);
     let need_target = |&(id, slot): &(EntityId, u8)| {
         let def = feed.def(feed.view.unit(id)?)?;
         sta_sim::specials::specials_of(db, def).nth(usize::from(slot))
@@ -1520,10 +1525,10 @@ pub(super) fn special_press(feed: &HudFeed, key: u8, press: commands::SpecialPre
     let kind = special.kind;
     let any = |test: &dyn Fn(EntityId, u8) -> bool| members.iter().any(|&(id, slot)| test(id, slot));
     let pressable = (kind != SpecialKind::PointDefence
-            || if selected_special_weapon(feed, key).is_some_and(|weapon| weapon.a1_special.is_some()) {
+            || if special_weapon(feed, &special).is_some_and(|weapon| weapon.a1_special.is_some()) {
                 any(&|id, slot| sta_sim::specials::a1_special_ready(&feed.view, db, id, slot))
             } else {
-                point_defence_state(feed, key).is_some_and(|(_, ready)| ready)
+                point_defence_state(feed, members).is_some_and(|(_, ready)| ready)
             })
         && (!matches!(kind, SpecialKind::A1(_))
             || any(&|id, slot| sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)
@@ -1532,7 +1537,7 @@ pub(super) fn special_press(feed: &HudFeed, key: u8, press: commands::SpecialPre
         && !matches!(kind, SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
         && (!matches!(kind, SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
             || any(&|id, slot| sta_sim::specials::a1_special_active(&feed.view, id, slot)))
-        && (kind != SpecialKind::Replace || special_targeted(feed, key) == Some(false));
+        && (kind != SpecialKind::Replace || special_targeted(feed, members) == Some(false));
     if !pressable { return Vec::new() }
     special_orders(&commands::special_givers(feed, &special, press), sta_sim::command::Target::None).into_iter().map(|order| {
         let units = match &order { Order::Special { units, .. } => units.clone(), _ => Vec::new() };

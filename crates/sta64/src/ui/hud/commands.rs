@@ -50,7 +50,8 @@ pub struct Capabilities {
     pub recrew: bool,
     /// At least one eligible station is below its live crew maximum.
     pub recrew_ready: bool,
-    /// Same supported special kind at the same sim slot on every unit.
+    /// The special buttons, each with its key and kind ([`palette_specials`]): in Native and Armada I the sim slot
+    /// where every unit has the same supported kind, in the Armada II family the palette list place.
     pub specials: Vec<(u8, SpecialKind)>,
 }
 
@@ -152,18 +153,10 @@ pub(crate) fn button_slot(weapon: &sta_content::WeaponDef) -> i64 {
     weapon.raw.i64("buttonSlot").unwrap_or(1)
 }
 
-/// Places a craft's special weapons, given their `buttonSlot`s in weapon order, into the special-weapon list
-/// as the Armada II family engine does: a slot of zero or below gets no entry; otherwise the entry the slot
-/// names when it lies in the list and is still free, else the highest free entry; with every entry taken, none
-/// (read from the executable, static). Returns each weapon's entry.
-#[cfg(test)]
-pub(crate) fn place_specials(slots: impl IntoIterator<Item = i64>) -> Vec<Option<usize>> {
-    let mut taken = [false; SPECIAL_LIST_LEN];
-    slots.into_iter().map(|slot| place_special(&mut taken, slot)).collect()
-}
-
-/// One step of [`place_specials`]: the entry a weapon with `buttonSlot` `slot` takes in a list whose entries
-/// `taken` marks.
+/// The entry a special weapon with `buttonSlot` `slot` takes in a craft's special-weapon list whose entries `taken`
+/// marks, as the Armada II family engine places it: a slot of zero or below gets no entry; otherwise the entry the
+/// slot names when it lies in the list and is still free, else the highest free entry; with every entry taken,
+/// none (read from the executable, static).
 fn place_special(taken: &mut [bool; SPECIAL_LIST_LEN], slot: i64) -> Option<usize> {
     if slot <= 0 {
         return None;
@@ -206,16 +199,6 @@ pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &st
         entries[n] = entry;
     }
     Some(entries)
-}
-
-/// The special-weapon list entry of the selection's special `slot` (the first own selected unit's list;
-/// selections share only the specials every unit has at that slot). `None` outside the Armada II family or
-/// without an entry.
-#[cfg(test)]
-pub(crate) fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
-    let db = feed.content.as_deref()?;
-    let u = feed.selected_units().into_iter().find(|u| u.owner == feed.player)?;
-    special_list(db, feed.def(u)?, &feed.view, u.id)?.get(slot as usize).copied().flatten()
 }
 
 /// Places in the palette's own special-weapon list in the Armada II family, into which it merges the seven-entry
@@ -309,6 +292,12 @@ pub(crate) fn palette_specials(feed: &HudFeed) -> Vec<PaletteSpecial> {
     }).collect()
 }
 
+/// Whether a unit has its special at `slot` switched on: a running special or toggle, or point defence that is on.
+/// The palette's lit state and its press read the same state.
+pub(crate) fn special_on(feed: &HudFeed, id: EntityId, slot: u8) -> bool {
+    sta_sim::specials::a1_special_active(&feed.view, id, slot) || feed.view.point_defence_on(id, slot)
+}
+
 /// How a special button is pressed, for [`special_givers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpecialPress {
@@ -331,7 +320,7 @@ pub(crate) fn special_givers(feed: &HudFeed, special: &PaletteSpecial, press: Sp
     if !db.profile().is_armada2() {
         return members;
     }
-    let on = |&(id, slot): &(EntityId, u8)| sta_sim::specials::a1_special_active(&feed.view, id, slot);
+    let on = |&(id, slot): &(EntityId, u8)| special_on(feed, id, slot);
     let ready = |&(id, slot): &(EntityId, u8)| match special.kind {
         SpecialKind::A2(_) => sta_sim::specials::a2_special_ready(&feed.view, db, id, slot),
         SpecialKind::A1(_) => sta_sim::specials::a1_special_ready(&feed.view, db, id, slot),
@@ -566,6 +555,20 @@ mod tests {
     use sta_sim::{EntityId, PlayerId, Vec3, WorldView};
     use std::sync::Arc;
 
+/// Places specials with the given `buttonSlot`s, in weapon order, into an empty list ([`place_special`]); each one's entry.
+fn place_specials(slots: impl IntoIterator<Item = i64>) -> Vec<Option<usize>> {
+    let mut taken = [false; SPECIAL_LIST_LEN];
+    slots.into_iter().map(|slot| place_special(&mut taken, slot)).collect()
+}
+
+/// The entry of the first own selected unit's special `slot` in that unit's own special-weapon list. `None`
+/// outside the Armada II family or without an entry.
+fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
+    let db = feed.content.as_deref()?;
+    let u = feed.selected_units().into_iter().find(|u| u.owner == feed.player)?;
+    special_list(db, feed.def(u)?, &feed.view, u.id)?.get(slot as usize).copied().flatten()
+}
+
     #[test]
     fn the_special_list_takes_the_named_entry_else_the_highest_free_one() {
         // Slot 0 and below: none; in range and free: that entry; taken or out of range: the highest free one.
@@ -696,8 +699,18 @@ mod tests {
     /// One selected own craft per entry of `ships`, each mounting the given specials (name, ordnance, `buttonSlot`),
     /// all of one weapon class. Invented names.
     fn mixed_feed(profile: sta_content::Profile, ships: &[&[(&str, Option<&str>, i64)]]) -> HudFeed {
+        mixed_feed_with(profile, ships, &|_| {}, &|_| {})
+    }
+
+    /// [`mixed_feed`] with each weapon and the profile's features adjusted.
+    fn mixed_feed_with(
+        profile: sta_content::Profile, ships: &[&[(&str, Option<&str>, i64)]],
+        adjust: &dyn Fn(&mut WeaponDef), adjust_features: &dyn Fn(&mut sta_content::Features),
+    ) -> HudFeed {
         use sta_content::{A2Effect, A2SpecialDef, A2Target};
-        let mut build = ContentDb::builder().profile(profile).features(profile.features());
+        let mut features = profile.features();
+        adjust_features(&mut features);
+        let mut build = ContentDb::builder().profile(profile).features(features);
         let mut weapons = std::collections::BTreeSet::new();
         let mut units = Vec::new();
         for (index, specials) in ships.iter().enumerate() {
@@ -712,6 +725,7 @@ mod tests {
                         duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
                     });
                     weapon.raw = Arc::new(sta_odf::resolve(name, &mut |_| Some(format!("buttonSlot = {slot}\n"))).unwrap());
+                    adjust(&mut weapon);
                     build = build.weapon(weapon);
                 }
                 ship.hardpoints.push(Hardpoint { weapon: DefRef::new(name), node: String::new(), arc: None });
@@ -810,6 +824,79 @@ mod tests {
             let on: Vec<_> = crate::ui::hud::model::special_press(&feed, key, SpecialPress::SwitchOn).into_iter().map(|(_, units)| units).collect();
             let expected = if profile.is_armada2() { vec![EntityId(1)] } else { vec![EntityId(1), EntityId(2)] };
             assert_eq!(on, vec![expected], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_press_on_a_partly_active_point_defence_switches_off_those_that_are_on() {
+        use sta_content::Profile;
+        let ships: [&[(&str, Option<&str>, i64)]; 2] = [&[("mix_pd", None, 2)], &[("mix_pd", None, 2)]];
+        let pd = |w: &mut WeaponDef| { w.kind = WeaponKind::PointDefence; w.a2_special = None; };
+        let cycles = |f: &mut sta_content::Features| { f.pd_energy = true; f.point_defense_cycles = true; };
+        for profile in Profile::ALL {
+            let mut feed = mixed_feed_with(profile, &ships, &pd, &cycles);
+            let Some(&(key, SpecialKind::PointDefence)) = shared(&feed).specials.first() else { panic!("{profile:?}: no point-defence button") };
+            Arc::make_mut(&mut feed.view).active_point_defence = vec![(EntityId(2), 0)];
+            let expected = if profile.is_armada2() { vec![EntityId(2)] } else { vec![EntityId(1), EntityId(2)] };
+            assert_eq!(press(&feed, key), vec![(expected, 0)], "{profile:?}");
+        }
+    }
+
+    /// Two own craft with an aimed special, the first at its second slot, the second at its first; an enemy craft
+    /// (unit 3) to aim at. Invented names.
+    fn aimed_feed(profile: sta_content::Profile) -> HudFeed {
+        let ships: [&[(&str, Option<&str>, i64)]; 2] = [
+            &[("mix_own", Some("mix_own_shot"), 1), ("mix_aimed", Some("mix_aimed_shot"), 3)],
+            &[("mix_aimed_copy", Some("mix_aimed_shot"), 3)],
+        ];
+        let aimed = |w: &mut WeaponDef| {
+            if w.odf.starts_with("mix_aimed") {
+                w.a2_special.as_mut().unwrap().target = sta_content::A2Target::Entity;
+                w.range = Fixed::from_int(1000);
+                w.base.targets.enemy_craft = Some(true);
+                w.base.targets.allied_craft = Some(true);
+            }
+        };
+        let mut feed = mixed_feed_with(profile, &ships, &aimed, &|_| {});
+        let view = Arc::make_mut(&mut feed.view);
+        let mut enemy = view.units[0].clone();
+        enemy.id = EntityId(3);
+        enemy.owner = PlayerId(2);
+        view.units.push(enemy);
+        view.players = vec![sta_sim::view::PlayerView {
+            id: PlayerId(1), team: sta_sim::TeamId(1), crew: None,
+            resources: Vec::new(), officers: [Fixed::ZERO; 2], eliminated: false,
+            relations: vec![(PlayerId(2), sta_sim::view::Relation::Enemy)],
+        }];
+        feed
+    }
+
+    /// The (units, slot) of each special order an aimed pick of `target` gives.
+    fn aim(feed: &HudFeed, key: u8, target: EntityId) -> Vec<(Vec<EntityId>, u8)> {
+        let (orders, _) = crate::ui::hud::target_order(feed, crate::ui::hud::model::TargetMode::Special(key), Some(target), None)
+            .unwrap_or_default();
+        orders.into_iter().map(|order| match order {
+            Order::Special { units, slot, target: Target::Entity(at) } if at == target => (units, slot),
+            other => panic!("{other:?}"),
+        }).collect()
+    }
+
+    #[test]
+    fn an_aimed_special_fires_each_craft_at_its_own_slot() {
+        use sta_content::Profile;
+        for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
+            let feed = aimed_feed(profile);
+            assert_eq!(aim(&feed, 3, EntityId(3)), vec![(vec![EntityId(2)], 0), (vec![EntityId(1)], 1)], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_selected_craft_picked_as_the_target_does_not_fire_at_itself() {
+        use sta_content::Profile;
+        for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
+            let feed = aimed_feed(profile);
+            // The second craft is the pick: only the first fires.
+            assert_eq!(aim(&feed, 3, EntityId(2)), vec![(vec![EntityId(1)], 1)], "{profile:?}");
         }
     }
 

@@ -1244,7 +1244,7 @@ fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
                 || matches!(*kind, sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
                     && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
                         sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)))
-                || (*kind == sta_sim::specials::SpecialKind::Replace && model::special_targeted(feed, key) == Some(true))
+                || (*kind == sta_sim::specials::SpecialKind::Replace && model::special_targeted(feed, &members) == Some(true))
         }),
         TargetMode::TradeSource | TargetMode::TradeDestination => feed.own_selection().iter().any(|id| {
             feed.view.unit(*id).is_some_and(|u| feed.cargo_ship(u))
@@ -1452,10 +1452,9 @@ fn target_order(
             vec![Order::Rally { builders: ids.clone(), at }]
         }
         TargetMode::Special(key) => {
-            let kind = commands::shared(feed).specials.into_iter().find(|(s, _)| *s == key)?.1;
             let special = commands::palette_specials(feed).into_iter().find(|s| s.key == key)?;
-            let members = commands::special_givers(feed, &special, commands::SpecialPress::Aimed);
-            if members.is_empty() { return None; }
+            let kind = special.kind;
+            let mut members = commands::special_givers(feed, &special, commands::SpecialPress::Aimed);
             let at = match kind {
                 sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Stasis) => Target::Point(point?),
                 sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Point) => {
@@ -1484,6 +1483,15 @@ fn target_order(
                     None => Target::Point(point?),
                 },
             };
+            // Armada II family: with two or more units selected, a selected unit that is the pick's target does not fire
+            // at itself; the others do (read from the executables and the hooks, static).
+            if let Target::Entity(picked) = at
+                && feed.content.as_deref().is_some_and(|db| db.profile().is_armada2())
+                && feed.own_selection().len() >= 2
+            {
+                members.retain(|&(id, _)| id != picked);
+            }
+            if members.is_empty() { return None; }
             if matches!(kind, sta_sim::specials::SpecialKind::A1(_))
                 && !members.iter().any(|&(id, slot)| feed.content.as_deref().is_some_and(|db|
                     sta_sim::specials::a1_special_target_ok(&feed.view, db, id, slot, at))) {
