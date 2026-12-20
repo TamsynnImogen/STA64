@@ -33,8 +33,8 @@
 //!   moment, as the beam's end uses it. The sim applies a beam's damage on the fire tick (issue #1068),
 //!   earlier than the original, so a shield a beam has just brought down is already down when it arrives
 //!   (INTERIM, until the sim's timing follows). A craft is anything but a planet (INTERIM: the original's
-//!   test is not known beyond planets). The target's frame is its position and heading (the view has no
-//!   pitch or roll). A beam at a bare point has no object to attach a flare to: none (INTERIM).
+//!   test is not known beyond planets). The target's frame follows the interpolated position, heading and
+//!   flight attitude. A beam at a bare point has no object to attach a flare to: none (INTERIM).
 
 use bevy::prelude::*;
 use sta_sim::{EntityId, TICK_HZ};
@@ -156,7 +156,7 @@ pub enum Anchor {
     Node(Option<Entity>),
     /// A native pivot posed by the simulation.
     NativeMount(u8),
-    /// A point in the object's frame (its position and heading).
+    /// A model-local point, including any baked-in model scale.
     Frame(Vec3),
 }
 
@@ -237,21 +237,21 @@ impl NodeParticles {
     }
 }
 
-/// A unit's frame in render space: its position and its heading as a turn about the vertical.
-pub fn frame_rotation(heading: Vec3) -> Quat {
-    Quat::from_rotation_y((-heading.x).atan2(-heading.z))
+/// Use the same flight pose at attachment and on every subsequent frame.
+/// Shot endpoints already include the visual offset (for example at a berth).
+pub(super) fn unit_frame(link: &SimLink, id: EntityId, alpha: f32, offset: Vec3) -> Option<Transform> {
+    use crate::render::units::{flight_rotation, interpolated_attitude, to_bevy};
+    let (position, heading) = link.interpolate(id, alpha)?;
+    let attitude = interpolated_attitude(link, id, alpha).unwrap_or_default();
+    Some(Transform::from_translation(to_bevy(position) + offset)
+        .with_rotation(flight_rotation(heading, attitude)))
 }
 
-/// The impact point's offset in a target's frame, from its world offset to the centre.
-pub fn to_local(heading: Vec3, world_offset: Vec3) -> Vec3 {
-    frame_rotation(heading).inverse() * world_offset
-}
-
-fn unit_frame(link: &SimLink, id: EntityId, alpha: f32, offsets: &Option<Res<crate::render::mining::VisualOffsets>>) -> Option<(Vec3, Vec3)> {
-    let u = link.curr().unit(id)?;
-    let centre = point(link, id, alpha)? + shifted(offsets, id);
-    let heading = Vec3::new(u.heading.0.to_f32(), 0.0, -u.heading.1.to_f32()).normalize_or(Vec3::NEG_Z);
-    Some((centre, heading))
+/// A drawn hardpoint is in the interpolated frame. A bare sim event instead
+/// carries a tick-space position, so only its offset from that tick's centre
+/// belongs on the model. Mixing the two centres makes the spark trail the ship.
+pub(super) fn hit_local(frame: &Transform, node: Option<Vec3>, event_offset: Vec3) -> Vec3 {
+    frame.rotation.inverse() * node.map_or(event_offset, |p| p - frame.translation)
 }
 
 /// Move every flare with its object, end the old ones, and hide those whose object is hidden.
@@ -273,7 +273,7 @@ pub(super) fn update_flares(
         let place = match f.anchor {
             Anchor::Node(node) => point(&link, f.object, alpha).map(|p| p + shifted(&offsets, f.object) + node.and_then(|n| ctx.node_offset(f.object, n)).unwrap_or(Vec3::ZERO)),
             Anchor::NativeMount(slot) => ctx.native_muzzle(&link, f.object, slot).map(|at| at + shifted(&offsets, f.object)),
-            Anchor::Frame(local) => unit_frame(&link, f.object, alpha, &offsets).map(|(c, h)| c + frame_rotation(h) * local),
+            Anchor::Frame(local) => unit_frame(&link, f.object, alpha, shifted(&offsets, f.object)).map(|frame| frame.transform_point(local)),
         };
         let Some(at) = place.filter(|_| now - f.born < f64::from(f.life)) else {
             store.release(e);

@@ -151,12 +151,12 @@ struct HullVertices<'w, 's> {
 }
 
 impl HullVertices<'_, '_> {
-    /// The vertex `r` (0 to 1) picks among all the vertices of the hull parts under `root`, as its world offset from
-    /// the root's origin. The part is chosen by its full vertex count (every vertex of the model equally likely), then
+    /// The vertex `r` (0 to 1) picks among all the vertices of the hull parts under `root`, in the root's local
+    /// axes. Use the same propagated frame for both ends of the transform. The part is chosen by its full vertex count (every vertex of the model equally likely), then
     /// the vertex is the sampled one at the same relative place in the part. `None` without a drawn model, or without
     /// samples.
     fn pick(&self, root: Entity, r: f32) -> Option<Vec3> {
-        let base = self.roots.get(root).ok()?.translation();
+        let base = self.roots.get(root).ok()?;
         let parts: Vec<(&HullSample, &GlobalTransform)> = self.children.iter_descendants(root).filter_map(|e| self.parts.get(e).ok()).filter(|(s, _)| s.full > 0 && !s.points.is_empty()).collect();
         let total: usize = parts.iter().map(|p| p.0.full).sum();
         if total == 0 {
@@ -166,7 +166,7 @@ impl HullVertices<'_, '_> {
         for (s, t) in parts {
             if i < s.full {
                 let j = (i * s.points.len() / s.full).min(s.points.len() - 1);
-                return Some(t.transform_point(Vec3::from(s.points[j])) - base);
+                return Some(base.rotation().inverse() * (t.transform_point(Vec3::from(s.points[j])) - base.translation()));
             }
             i -= s.full;
         }
@@ -241,10 +241,9 @@ fn emit_death_sparks(
             match pick(&sprites, r(60)) {
                 Some(name) => {
                     // A vertex of the drawn model; without one, a point inside the shield ellipsoid (STA64's own).
-                    let local = root.and_then(|e| hulls.pick(e, r(61))).map_or_else(
-                        || point_in_sphere(r(61), r(62), r(63)) * super::impacts::shield_axes(heading, radius).1,
-                        |offset| stock_flares::to_local(heading, offset),
-                    );
+                    let local = root.and_then(|e| hulls.pick(e, r(61))).unwrap_or_else(|| {
+                        point_in_sphere(r(61), r(62), r(63)) * super::impacts::shield_axes(heading, radius).1
+                    });
                     store.spawn(&mut cmds, spark(FlareKind::DeathSpark, *id, name, size, local, *next));
                 }
                 None => {
