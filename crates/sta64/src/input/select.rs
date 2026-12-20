@@ -270,7 +270,7 @@ fn shift_add(sel: &mut Vec<EntityId>, id: EntityId, ship: impl Fn(EntityId) -> b
 /// The drag rectangle as UI node values: `(left, top, width, height)`. The
 /// cursor is in logical window pixels, and a `Val::Px` is multiplied by
 /// [`UiScale`] when the UI is laid out, so divide it out to land on the cursor.
-fn box_node(start: Vec2, cursor: Vec2, ui_scale: f32) -> (f32, f32, f32, f32) {
+pub(crate) fn box_node(start: Vec2, cursor: Vec2, ui_scale: f32) -> (f32, f32, f32, f32) {
     let k = if ui_scale > 0.0 { ui_scale } else { 1.0 };
     let (lo, hi) = (start.min(cursor) / k, start.max(cursor) / k);
     (lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
@@ -379,7 +379,7 @@ pub(crate) fn unit_under_where(
 
 /// Model pivots can be outside the visible hull. Match the icon's anchor for
 /// model picking and box/type selection without changing simulation positions.
-fn visual_centre(gt: &GlobalTransform, strategic: Option<&Strategic>) -> Vec3 {
+pub(crate) fn visual_centre(gt: &GlobalTransform, strategic: Option<&Strategic>) -> Vec3 {
     gt.transform_point(strategic.map_or(Vec3::ZERO, |s| s.centre))
 }
 

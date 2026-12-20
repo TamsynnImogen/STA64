@@ -63,11 +63,15 @@ pub(crate) struct AuthoringRun;
 pub(crate) struct Editing {
     previous_fog: bool,
     palette: Palette,
+    // Keep the HUD table for the editing session, including the original
+    // values against which inspector drafts are compared on Apply.
+    strings: std::sync::Arc<sta_content::StringTable>,
     directory: Vec<usize>,
     /// The team used for placement, with zero reserved for neutral objects.
     placement_team: u8,
     shortcut: Option<Shortcut>,
     gesture: Option<MoveGesture>,
+    marquee: Option<Vec2>,
     last_click: Option<(EntityId, Vec2, f64)>,
     inspected: Option<EntityId>,
     inspector_error: String,
@@ -200,6 +204,7 @@ impl Plugin for EditorPlugin {
             .add_systems(OnEnter(AppState::FrontEnd), clear)
             .add_systems(PreUpdate, palette_shortcut.after(InputSystems)
                 .run_if(resource_exists::<Editing>).run_if(in_state(AppState::InGame)))
+            .add_systems(Update, draw_marquee.in_set(GameSet::Ui).run_if(resource_exists::<Editing>))
             .add_systems(Update, open_map.in_set(GameSet::Ui).after(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)))
             .add_systems(Update, load_map.in_set(GameSet::Ui).after(crate::map::MapRebuild).run_if(in_state(AppState::Loading)))
             .add_systems(Update, toggle_key.in_set(GameSet::Input).before(crate::input::select::select).run_if(in_state(AppState::InGame))
@@ -255,6 +260,7 @@ fn load_map(
     link: Option<ResMut<SimLink>>,
     document: Option<Res<Document>>,
     mount: Option<Res<Mounted>>,
+    strings: Option<Res<crate::ui::i18n::Strings>>,
     mut commands: Commands,
     mut notices: MessageWriter<Notice>,
 ) {
@@ -292,17 +298,18 @@ fn load_map(
             return;
         }
     }
-    commands.insert_resource(begin_editing(&mut link, mount.as_deref()));
+    commands.insert_resource(begin_editing(&mut link, mount.as_deref(), strings.as_deref()));
     commands.remove_resource::<EditorLoad>();
     next.set(AppState::InGame);
 }
 
-fn begin_editing(link: &mut SimLink, mount: Option<&Mounted>) -> Editing {
+fn begin_editing(link: &mut SimLink, mount: Option<&Mounted>, strings: Option<&crate::ui::i18n::Strings>) -> Editing {
     let previous_fog = link.fog_lifted();
     link.set_fog_lifted(true);
     let player = link.player();
     let placement_team = if player.is_player() { player.0 + 1 } else { 0 };
-    Editing { previous_fog, placement_team, palette: mount.map_or_else(Palette::default, |v| Palette::load(&v.0)), ..default() }
+    let strings = strings.map(|s| s.game_table()).unwrap_or_default();
+    Editing { previous_fog, placement_team, strings, palette: mount.map_or_else(Palette::default, |v| Palette::load(&v.0)), ..default() }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -313,6 +320,7 @@ pub(crate) fn toggle_key(
     editing: Option<Res<Editing>>,
     net: Option<Res<crate::game::net_match::NetGame>>,
     mount: Option<Res<Mounted>>,
+    strings: Option<Res<crate::ui::i18n::Strings>>,
     link: Option<ResMut<SimLink>>,
     mut selection: ResMut<Selection>,
     mut changed: MessageWriter<SelectionChanged>,
@@ -334,7 +342,7 @@ pub(crate) fn toggle_key(
         link.set_fog_lifted(playing.previous_fog);
         commands.remove_resource::<Editing>();
     } else {
-        commands.insert_resource(begin_editing(&mut link, mount.as_deref()));
+        commands.insert_resource(begin_editing(&mut link, mount.as_deref(), strings.as_deref()));
     }
     selection.0.clear();
     changed.write(SelectionChanged);
@@ -360,7 +368,7 @@ fn palette_shortcut(mut keys: ResMut<ButtonInput<KeyCode>>, mut editing: ResMut<
         KeyCode::SuperLeft, KeyCode::SuperRight,
     ]);
     let shifted = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    let dialog = editing.inspected.is_some() || editing.map_settings || editing.gesture.is_some();
+    let dialog = editing.inspected.is_some() || editing.map_settings || editing.gesture.is_some() || editing.marquee.is_some();
     let mut shortcut = None;
     if !other_modifiers && shifted && !dialog {
         let up = keys.clear_just_pressed(KeyCode::ArrowUp);
@@ -404,6 +412,14 @@ fn ground(aim: crate::input::select::AimState, y: f32, bounds: Option<&crate::ui
 }
 
 impl Editing {
+    /// Labels are presentation only. Clipboard entries and map objects keep
+    /// their original ODF identifiers even when two classes share a caption.
+    fn caption<'a>(&'a self, db: Option<&'a sta_content::ContentDb>, odf: &'a str) -> &'a str {
+        db.and_then(|db| db.unit(db.key(odf)?)).map_or(odf, |def| {
+            crate::ui::hud::model::craft_names::localized(def, &self.strings, odf)
+        })
+    }
+
     fn entries(&self) -> &[palette::Entry] {
         let mut entries = self.palette.root.as_slice();
         for &index in &self.directory {
@@ -474,6 +490,7 @@ fn tools(
     let (Some(mut link), Some(content)) = (link, content) else { return };
     let mut document = document;
     let mut ids = ids;
+    let mut apply_group = false;
     let mut rotate = 0;
     let mut delete = false;
     let mut save = editor_chord(&keys, KeyCode::KeyS);
@@ -522,7 +539,7 @@ fn tools(
             let inputs = drafts.iter().map(|(&key, value)| (key, value.as_str())).collect();
             let before = history::Checkpoint::take(&mut link, document.as_deref(), ids.as_deref(), names.as_deref(), &selection);
             let result = apply_inspector(id, &mut link, &content, bounds.as_deref(), document.as_deref_mut(),
-                ids.as_deref_mut(), names.as_deref_mut(), &inputs, restore);
+                ids.as_deref_mut(), names.as_deref_mut(), &inputs, restore, &editing.strings);
             match result {
                 Ok(updated) => {
                     if updated {
@@ -561,6 +578,9 @@ fn tools(
         };
         return;
     }
+    if editing.shortcut == Some(Shortcut::Cancel) && editing.marquee.take().is_some() {
+        return;
+    }
     if editing.shortcut == Some(Shortcut::Cancel) && editing.gesture.take().is_some() {
         editing.last_click = None;
         return;
@@ -574,6 +594,7 @@ fn tools(
             panel::Act::Entry(i) => clicked_entry = Some(i),
             panel::Act::Back => back = true,
             panel::Act::Rotate => rotate = 1,
+            panel::Act::ApplyGroup => apply_group = true,
             panel::Act::Delete => delete = true,
             panel::Act::Save => save = true,
             panel::Act::Exit => { leave.write(crate::game::flow::LeaveMatch); }
@@ -639,9 +660,9 @@ fn tools(
             editing.history.record(before);
             selection.0 = vec![id];
             changed.write(SelectionChanged);
-            editing.status = format!("Placed {odf}");
+            editing.status = format!("Placed {}", editing.caption(Some(&content.0), &odf));
         } else {
-            editing.status = format!("Could not place {odf} here");
+            editing.status = format!("Could not place {} here", editing.caption(Some(&content.0), &odf));
         }
         return;
     }
@@ -670,7 +691,21 @@ fn tools(
             let target = unit_under_where(aim.cursor, aim.ray, &targets, |id| {
                 link.real_curr().unit(id).is_some_and(|unit| index_for(id).is_some() || editable(&content.0, unit.def))
             });
-            selection.0 = target.into_iter().collect();
+            let add = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+            editing.marquee = target.is_none().then_some(aim.cursor);
+            if add && let Some(id) = target {
+                if selection.0.contains(&id) {
+                    selection.0.retain(|&other| other != id);
+                } else {
+                    selection.0.push(id);
+                }
+                editing.last_click = None;
+                changed.write(SelectionChanged);
+                return;
+            }
+            if !add {
+                selection.0 = target.into_iter().collect();
+            }
             changed.write(SelectionChanged);
             editing.gesture = target.and_then(|id| {
                 let unit = link.real_curr().unit(id)?;
@@ -689,6 +724,26 @@ fn tools(
         if editing.gesture.is_none() {
             editing.last_click = None;
         }
+    }
+
+    if buttons.just_released(MouseButton::Left) && editing.marquee.is_some() {
+        let start = editing.marquee.take().unwrap();
+        if let Some(aim) = world_aim.filter(|a| a.cursor.distance(start) > CLICK_RADIUS) {
+            let rect = Rect::from_corners(start, aim.cursor);
+            let mut hits = Vec::new();
+            for (sim, _, gt, strategic) in &targets {
+                if link.real_curr().unit(sim.0).is_some_and(|u| editable(&content.0, u.def))
+                    && aim.project(crate::input::select::visual_centre(gt, strategic)).is_some_and(|p| rect.contains(p))
+                {
+                    hits.push(sim.0);
+                }
+            }
+            selection.0.extend(hits);
+            selection.0.sort_unstable();
+            selection.0.dedup();
+            changed.write(SelectionChanged);
+        }
+        return;
     }
 
     let mut move_commit = None;
@@ -712,6 +767,49 @@ fn tools(
             editing.last_click = None;
         }
     }
+    if selection.0.len() > 1 {
+        // Never silently apply a single-object command to just the first member.
+        if !allow_topology || (!apply_group && rotate == 0) { return; }
+        let inputs: BTreeMap<_, _> = fields.iter().filter_map(|(field, text, _, _)| {
+            let value = text?.text.trim();
+            (apply_group && !value.is_empty()).then_some((field.0, value))
+        }).collect();
+        let Some(before) = history::Checkpoint::take(&mut link, document.as_deref(), ids.as_deref(), names.as_deref(), &selection) else {
+            editing.status = "Cannot checkpoint this selection".into();
+            return;
+        };
+        let mut updated = 0;
+        let result = selection.0.iter().try_for_each(|&id| {
+            let unit = link.real_curr().unit(id).filter(|u| editable(&content.0, u.def)).ok_or("Selection contains a non-editable object")?;
+            let mut values = inputs.clone();
+            let yaw;
+            if rotate != 0 {
+                let object = ids.as_ref().and_then(|a| a.0.get(&id)).and_then(|&i| document.as_ref()?.object(i));
+                yaw = (inspector::angles(object, unit.heading)[0] + 90.0 * rotate as f32).to_string();
+                values.insert("yaw", &yaw);
+            }
+            if apply_inspector(id, &mut link, &content, bounds.as_deref(), document.as_deref_mut(),
+                ids.as_deref_mut(), names.as_deref_mut(), &values, false, &editing.strings)? {
+                updated += 1;
+            }
+            Ok::<_, String>(())
+        });
+        if let Err(error) = result {
+            // Keep undo and redo untouched if any member refuses the operation.
+            let mut rollback = history::History::default();
+            rollback.record(Some(before));
+            editing.status = match rollback.restore(false, &mut link, &content, document.as_deref_mut(),
+                ids.as_deref_mut(), names.as_deref_mut(), &mut selection) {
+                Ok(_) => error,
+                Err(reason) => format!("Could not undo selection edit: {reason}"),
+            };
+        } else if updated > 0 {
+            editing.history.record(Some(before));
+            editing.status = format!("Updated {updated} objects");
+        }
+        changed.write(SelectionChanged);
+        return;
+    }
     let Some(id) = selection.0.first().copied() else { return };
     let Some(unit) = link.real_curr().unit(id).cloned() else {
         selection.0.clear();
@@ -726,7 +824,7 @@ fn tools(
     let cut = allow_topology && editor_chord(&keys, KeyCode::KeyX);
     if (cut || editor_chord(&keys, KeyCode::KeyC)) && let Some(odf) = content.0.name(unit.def) {
         editing.clipboard = Some((odf.to_owned(), unit.owner));
-        editing.status = format!("Copied {odf}");
+        editing.status = format!("Copied {}", editing.caption(Some(&content.0), odf));
         if !cut {
             return;
         }
@@ -806,6 +904,7 @@ fn apply_inspector(
     names: Option<&mut crate::ui::hud::instance_names::InstanceNames>,
     inputs: &BTreeMap<&str, &str>,
     restore: bool,
+    strings: &sta_content::StringTable,
 ) -> Result<bool, String> {
     let index = ids.as_ref().and_then(|ids| ids.0.get(&id).copied())
         .filter(|&index| document.as_ref().is_some_and(|doc| doc.object(index).is_some()));
@@ -820,7 +919,7 @@ fn apply_inspector(
         let heading = [unit.heading.0.to_f32(), unit.heading.1.to_f32()];
         doc.prepare_placement(odf, team, unit.pos.to_f32(), heading)
     });
-    let plan = inspector::plan(id, link, content, object, new_placement, prior, can_change_identity, inputs, restore)?;
+    let plan = inspector::plan(id, link, content, object, new_placement, prior, can_change_identity, inputs, restore, strings)?;
     if !plan.changed {
         return Ok(false);
     }
@@ -848,4 +947,19 @@ fn apply_inspector(
         }
     }
     Ok(true)
+}
+
+/// Share the gameplay rectangle, but use the editor's own eligibility rules.
+fn draw_marquee(
+    editing: Res<Editing>, aim: Res<Aim>, scale: Option<Res<UiScale>>,
+    mut boxes: Query<(&mut Node, &mut Visibility), With<crate::input::select::SelectBox>>,
+) {
+    let Ok((mut node, mut visibility)) = boxes.single_mut() else { return };
+    let Some((start, aim)) = editing.marquee.zip(aim.0).filter(|(s, a)| s.distance(a.cursor) > CLICK_RADIUS) else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    let (l, t, w, h) = crate::input::select::box_node(start, aim.cursor, scale.map_or(1.0, |v| v.0));
+    (node.left, node.top, node.width, node.height) = (px(l), px(t), px(w), px(h));
+    *visibility = Visibility::Visible;
 }

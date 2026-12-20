@@ -591,7 +591,7 @@ fn inspector_shield_switch_preserves_authored_pools_on_reopen() {
     let content = ContentRes(content.clone());
     for (key, value) in [("shields", "27"), ("shields_on", "0"), ("shields_on", "1")] {
         assert!(apply_inspector(id, &mut link, &content, None, Some(&mut doc), Some(&mut authored),
-            None, &BTreeMap::from([(key, value)]), false).unwrap());
+            None, &BTreeMap::from([(key, value)]), false, &default()).unwrap());
     }
     let shields = link.real_curr().unit(id).unwrap().shields;
     assert_eq!(shields[0], [Fixed::ZERO, Fixed::from_int(50)]);
@@ -668,4 +668,37 @@ fn first_inspector_edit_adds_an_unmoved_live_object_to_the_map() {
     chord(&mut app, KeyCode::KeyY);
     assert_eq!(app.world().resource::<AuthoredIds>().0[&id], index);
     assert_eq!(app.world().resource::<Document>().object(index).unwrap().instance_name, "Endeavour");
+}
+
+#[test]
+fn localized_editor_captions_do_not_become_instance_names() {
+    let odf = sta_odf::resolve("ship", &mut |_| {
+        Some("classLabel = \"craft\"\nunitName = \"SHIP_KEY\"\nmaxHealth = 100".into())
+    }).unwrap();
+    let def = sta_content::unit::unit_def("fx_cruiser", &odf, None, &mut Vec::new());
+    let (mut app, id) = app_with_content(sta_content::ContentDb::builder().unit(def).build().unwrap());
+    app.insert_resource(crate::ui::i18n::Strings::from_game("de", "\"SHIP_KEY\", \"Kreuzer\""));
+    hotkey(&mut app);
+    app.world_mut().resource_mut::<Editing>().palette.root = vec![palette::Entry {
+        slot: 2, label: "fx_cruiser".into(),
+        kind: EntryKind::Leaf { odf: "fx_cruiser".into(), neutral: false },
+    }];
+    app.world_mut().resource_mut::<Selection>().0 = vec![id];
+    app.update();
+    let world = app.world_mut();
+    let mut texts = world.query::<&crate::ui::sprite_font::SpriteText>();
+    assert!(texts.iter(world).any(|t| t.text == "F3  Kreuzer"));
+    assert!(texts.iter(world).any(|t| t.text == "Kreuzer"));
+    let editing = world.resource::<Editing>();
+    let link = world.resource::<SimLink>();
+    let content = world.resource::<ContentRes>();
+    assert_eq!(editing.caption(Some(&content.0), "unknown"), "unknown");
+    let rows = inspector::rows(id, link, Some(content), None, None, true, &editing.strings);
+    assert_eq!(rows.iter().find(|row| row.key == Some("name")).unwrap().value, "Kreuzer");
+    let inputs = BTreeMap::from([("name", "Kreuzer")]);
+    let plan = inspector::plan(id, link, content, None, None, None, true, &inputs, false, &editing.strings).unwrap();
+    assert!(plan.edit.name.is_none());
+    let object = sta_bzn::MapObject { instance_name: "Aurora".into(), ..default() };
+    let rows = inspector::rows(id, link, Some(content), Some(&object), None, true, &editing.strings);
+    assert_eq!(rows.iter().find(|row| row.key == Some("name")).unwrap().value, "Aurora");
 }

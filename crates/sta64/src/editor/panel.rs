@@ -40,6 +40,7 @@ pub(crate) enum Act {
     ApplyStats,
     RestoreStats,
     MapSettings,
+    ApplyGroup,
     ApplyMap,
 }
 
@@ -176,6 +177,7 @@ pub(super) fn draw(
                         object,
                         extras,
                         can_change_objects,
+                        &editing.strings,
                     )
                 })
                 .unwrap_or_default();
@@ -241,11 +243,22 @@ pub(super) fn draw(
             kit_button(&button_theme, "Return to main menu", width),
             Act::Exit,
         ));
-        if let Some(unit) = selected
+        if selection.0.len() > 1 {
+            use crate::ui::theme::{TextFilter, text_field};
+            ui.spawn(kit_text(&theme, format!("{} selected", selection.0.len()), theme.text_size, theme.text));
+            ui.spawn(kit_text(&theme, "Leave unchanged fields blank", theme.small_size, theme.text));
+            if can_change_objects {
+                for (key, label) in [("team", "Team (0–8)"), ("yaw", "Heading (degrees)"), ("hull", "Current health")] {
+                    ui.spawn((text_field(&button_theme, "", label, width, 12, TextFilter::Any), InspectorField(key)));
+                }
+                ui.spawn((kit_button(&button_theme, "Apply to selection", width), Act::ApplyGroup));
+                ui.spawn((kit_button(&button_theme, "Rotate all  ·  [ / ]", width), Act::Rotate));
+            }
+        } else if let Some(unit) = selected
             && let Some(content) = &content
         {
             if let Some(name) = content.0.name(unit.def) {
-                ui.spawn(kit_text(&theme, name, theme.text_size, theme.text));
+                ui.spawn(kit_text(&theme, editing.caption(Some(&content.0), name), theme.text_size, theme.text));
             }
             if super::editable(&content.0, unit.def) {
                 ui.spawn((
@@ -267,7 +280,7 @@ pub(super) fn draw(
         ui.spawn(kit_text(&theme, hint, theme.small_size, theme.text));
         ui.spawn(kit_text(
             &theme,
-            "Double-click an object to inspect",
+            "Shift+click or drag empty space to select",
             theme.small_size,
             theme.text,
         ));
@@ -286,12 +299,13 @@ pub(super) fn draw(
             ui.spawn((palette_row(&button_theme, "Back  ·  Tab", width), Act::Back));
         }
         for (i, entry) in entries.iter().enumerate() {
-            let label = match entry.kind {
+            let label = match &entry.kind {
                 super::EntryKind::Branch(_) => {
-                    format!("F{}  {}  ›", entry.slot + 1, entry.label)
+                    format!("F{}  {}  ›", entry.slot + 1, editing.strings.get_or_key(&entry.label))
                 }
-                super::EntryKind::Leaf { .. } => {
-                    format!("F{}  {}", entry.slot + 1, entry.label)
+                super::EntryKind::Leaf { odf, .. } => {
+                    let name = editing.caption(content.as_ref().map(|c| c.0.as_ref()), odf);
+                    format!("F{}  {name}", entry.slot + 1)
                 }
             };
             ui.spawn((palette_row(&button_theme, &label, width), Act::Entry(i)));
