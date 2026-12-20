@@ -1,4 +1,4 @@
-# Pathfinding: removed nebulae stop shaping routes (#NN)
+# Pathfinding: removed nebulae stop shaping routes (#2368)
 
 ## Follow-ups
 

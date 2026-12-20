@@ -1,4 +1,4 @@
-# PR #NN: Pathfinding: removed nebulae stop shaping routes
+# PR #2368: Pathfinding: removed nebulae stop shaping routes
 
 Evidence grade: Armada I, read from the executable, static (the planner cost of a nebula is set once
 when it is placed and nothing withdraws it on removal); not measured. Armada II family: not
