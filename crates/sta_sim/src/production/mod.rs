@@ -221,8 +221,8 @@ fn finished(e: &Entity) -> bool {
 /// `priorityBuild` (Fleet Operations hooks and Native; the content loader reads it nowhere else):
 /// with two or more jobs queued, the hooks take out every job behind the one in progress (the
 /// head too when it has not started), push the new job and push the others back in their order
-/// (read from the hooks, static). A queue with fewer jobs takes it at the back as usual. STA64
-/// refuses a job for a full queue before this, so no job is ever pushed out of the back.
+/// (read from the hooks, static). A queue with fewer jobs takes it at the back as usual. Under the
+/// hooks `queue_build` lets a full queue take the job and drops its last one; Native refuses it.
 fn insert_priority(queue: &mut Vec<Item>, item: Item) {
     if queue.len() < 2 {
         queue.push(item);

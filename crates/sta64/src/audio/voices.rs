@@ -35,7 +35,7 @@
 //! - A [`SimEvent::Hit`] by a weapon whose ordnance names a `shotInfo` event triggers that event at the unit hit
 //!   (#2020): heard when the unit is the local player's, or the event is `Global`.
 //! - A [`SimEvent::ReplacementSaid`] plays the replacement weapon's `replacementEvent` (Fleet Operations hooks),
-//!   heard as a `shotInfo` event is.
+//!   heard by the speaker's owner only.
 //! - A [`SimEvent::Hit`] on one of the local player's units by another player plays
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
 //!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
@@ -839,12 +839,12 @@ fn run_voices(
         }
     }
     // A replacement weapon's `replacementEvent` (Fleet Operations hooks; read from the hooks, static): the
-    // speaker's captain line, heard like every event call on a unit (its team is the local player's, or the
-    // event is `Global`); a name the events table does not have is silent. INTERIM: like the lines above, it
-    // plays in the local player's race and without a position.
+    // speaker's captain line. The captain-voice routine first tests that the speaker is the local player's, so
+    // only its owner hears it, `Global` or not; a name the events table does not have is silent. INTERIM: it
+    // plays in the local player's race and without a position; the original passes no race, and which voice
+    // set the speaker's class picks is not traced (#2254).
     for (speaker, name) in replacement_lines {
-        let heard = owned(speaker) || resolver.0.event(&name).is_some_and(|e| e.global);
-        if heard && known(&name) {
+        if owned(speaker) && known(&name) {
             out.write(PlaySound { name, at: None, bus: Bus::Voice });
         }
     }
@@ -1321,7 +1321,7 @@ mod tests {
         for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             assert_eq!(run(0, "swap_plain", profile), ["MadeUpSwap"], "{profile:?}");
             assert!(run(1, "swap_plain", profile).is_empty(), "{profile:?}: another player's vessel is not heard");
-            assert_eq!(run(1, "swap_global", profile), ["GlobalSwap"], "{profile:?}: a Global event is heard by all");
+            assert!(run(1, "swap_global", profile).is_empty(), "{profile:?}: a captain line is the owner's only, Global or not");
             assert!(run(0, "swap_unknown", profile).is_empty(), "{profile:?}: an unknown event is silent");
         }
     }

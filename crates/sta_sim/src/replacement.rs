@@ -1185,9 +1185,11 @@ mod tests {
         let (mut sim, db, old, new) = fixture_class(Some(sta_content::Profile::Fo4), "shipyard", odf);
         sim.economy.set_personnel(OWNER, Some(Fixed::from_int(1_000)), None);
         let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
-        while !sim.units.iter().any(|u| u.def == new) {
+        for _ in 0..300 {
+            if sim.units.iter().any(|u| u.def == new) { break; }
             sim.step(&[]);
         }
+        assert!(sim.units.iter().any(|u| u.def == new), "the first instant replacement fired");
         let [(due, Act::ReplaceCycle(0))] = sim.start_effects.rows_of(source)[..] else { panic!("one cycle row") };
         let build = Command { player: OWNER, seq: 1, kind: CommandKind::Order(Order::Build { builder: source, what: new, at: None }) };
         sim.step(&[build]);
