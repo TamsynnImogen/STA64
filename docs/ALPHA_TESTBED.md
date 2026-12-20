@@ -145,6 +145,18 @@ first interval, then six ticks until the salvo ends. A second salvo after
 one second of ready idle time should start the short interval again.
 Remove the numbered lines and reset fields for the plain-delay control.
 
+For the scalar comparison, install `STA64Testbed_ScalarPD` from the same
+directory beside the numbered child. Mount Scalar Interception with the
+same scene. It uses AssetVersion 40000 and turns energy control back on.
+Without an order the laser stays off. At the start issue
+`special target tb_pd_cycle`. Watch for three ticks between shots in both
+salvos. For the stock control change `active0` to `reject0` in this loose
+child's info.ini, reload and repeat. Several interceptions can now occur
+on the same tick. Restore the original fixture afterwards. This is a
+stationary test with engines off. Mounting the Native testbed as Fleet
+Operations also reports missing combatSpeed on inherited ships. Use the
+Native parent for movement tests.
+
 ### Optional launcher comparison (#2280)
 
 The [magazine fixture](../tools/testbed/fixtures/ammunition) is a loose
