@@ -503,7 +503,10 @@ fn face(model: Model, u: &mut Unit, p: Vec3, dt: Fixed) {
     match model {
         // The Borg control has no facing servo: it brakes and keeps its last facing goal.
         Model::Smooth if let Some(b) = borg::params(u).copied() => borg::step(u, &b, Leg::default()),
-        Model::Smooth => smooth::face(u, err, dt),
+        // The facing servo sets the pitch goal too: the target's elevation from the craft's
+        // centre (an attacker standing to shoot steers its whole direction to the target; read
+        // from the executable, static).
+        Model::Smooth => smooth::face(u, err, atan2(p.y - u.pos.y, d), dt),
         Model::Native | Model::A1 => {
             let st = u.stats;
             let accel = st.forward_accel * st.max_speed;
@@ -1155,15 +1158,16 @@ mod smooth {
         u.attitude.map_or(Fixed::ZERO, |a| a.pitch)
     }
 
-    /// Brake to rest while turning by `err` radians (to face a target).
-    pub(super) fn face(u: &mut Unit, err: Fixed, dt: Fixed) {
+    /// Brake to rest while turning by `err` radians and pitching toward `pitch_goal` (radians,
+    /// nose up) to face a target.
+    pub(super) fn face(u: &mut Unit, err: Fixed, pitch_goal: Fixed, dt: Fixed) {
         let lim = limits(u, None, None);
         let (ds, v) = vc(u.speed, Fixed::ZERO, lim.brake, dt);
         let (dyaw, w) = pc(err, u.omega, lim.alpha, lim.omega, dt);
         u.speed = v.max(Fixed::ZERO);
         u.omega = w;
         let pitch = pitch_of(u);
-        attitude::servo(u, None, lim.pitch.0, lim.pitch.1);
+        attitude::servo(u, Some(pitch_goal), lim.pitch.0, lim.pitch.1);
         apply(u, dyaw, ds, pitch);
     }
 

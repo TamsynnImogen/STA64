@@ -3,7 +3,7 @@
 ## Needs your check
 
 - [?] Hit roll, Armada II family: a station or craft with no physics file (or no positive `combatSpeed`) now never misses, whatever its weapons' `hitChance`; Fleet Operations stations are the visible case. A unit with a physics file that stands still is rolled with its full stop terms. (build-ready: A2, FO 3.x, FO 4, Roots: as stated (executable and hooks, static))
-- [?] Fire arcs, Armada II family: a craft with a restricted weapon tests the arc about its hull as it pitches; a level ship no longer fires a restricted weapon at a target well above or below its bow, and a ship climbing or diving aims its arc up or down with it. Check a Roots escort with a restricted cannon against targets at different heights.
+- [?] Fire arcs, Armada II family: a craft with a restricted weapon tests the arc about its hull as it pitches; a level ship no longer fires a restricted weapon at a target well above or below its bow, and a ship climbing or diving aims its arc up or down with it. A ship standing to face a target in range now pitches its nose toward it. Check a Roots escort with a restricted cannon against targets at different heights.
 - [?] Build point, Armada II family: a unit from a yard whose build node sits above or below the yard appears at that height and climbs or dives to its rally point afterwards.
 
 ## Follow-ups

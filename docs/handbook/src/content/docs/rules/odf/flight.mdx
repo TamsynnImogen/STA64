@@ -135,7 +135,9 @@ forwardControlDistance = 60.5
 
 A smooth craft pitches and banks. While it steers toward a point, its nose
 turns up or down toward the point's height and the craft flies along its
-nose, so the pitch is what changes its height. `pitchOmega` sets the pitch
+nose, so the pitch is what changes its height. A craft that stops to face a
+target in weapons range turns its nose up or down toward the target too.
+`pitchOmega` sets the pitch
 rate limit (half of `combatSpeed` times the value, in radians per second) and
 `pitchAlpha` the pitch acceleration as a share of that limit per second; above
 impulse speed `pitchOmegaFractionAtRest` and `pitchAlphaFractionAtRest` scale

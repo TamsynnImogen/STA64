@@ -114,7 +114,12 @@ fn speed_fraction(db: &ContentDb, u: &Entity) -> Option<Fixed> {
     if !control && speed == Fixed::ZERO {
         return None;
     }
-    Some(if top > Fixed::ZERO && control { (speed / top).min(Fixed::ONE) } else if speed > Fixed::ZERO { Fixed::ONE } else { Fixed::ZERO })
+    Some(match (control && top > Fixed::ZERO, speed > Fixed::ZERO) {
+        (true, _) => (speed / top).min(Fixed::ONE),
+        // A positive speed over a zero divisor: past the cap.
+        (false, true) => Fixed::ONE,
+        (false, false) => Fixed::ZERO,
+    })
 }
 
 /// Roots' `hitChanceMod` of `weapon`, or `None` outside the Roots profile.

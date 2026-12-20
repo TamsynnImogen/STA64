@@ -266,3 +266,27 @@ fn the_attitude_is_drawn_and_kept_across_a_snapshot() {
     assert!(Sim::from_snapshot(&row(vec![(plain, a)]), Some(Arc::clone(&db))).is_err());
     assert!(Sim::from_snapshot(&row(vec![(ship, Attitude::default())]), Some(db)).is_err());
 }
+
+/// A craft facing a target in range turns its nose up or down toward the target's elevation:
+/// the engines' facing step steers the whole direction, which sets the pitch goal as well as the
+/// yaw goal (read from the executable, static). Before, the facing step ran the idle rule.
+#[test]
+fn facing_a_target_pitches_toward_it() {
+    let dt = dt();
+    for (height, up) in [(300, true), (-300, false)] {
+        let mut u = craft(pitched(servo(), 0.0));
+        let target = Vec3 { x: Fixed::ZERO, y: Fixed::from_int(height), z: Fixed::from_int(300) };
+        for _ in 0..400 {
+            face(Model::Smooth, &mut u, target, dt);
+        }
+        // 45 degrees toward the target, within the servo's settling.
+        let want = std::f64::consts::FRAC_PI_4 * if up { 1.0 } else { -1.0 };
+        assert!((pitch(&u) - want).abs() < 0.02, "height {height}: pitch {}", pitch(&u));
+    }
+    // A target on the craft's level: the nose stays level.
+    let mut u = craft(pitched(servo(), 0.0));
+    for _ in 0..100 {
+        face(Model::Smooth, &mut u, Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(300) }, dt);
+    }
+    assert!(pitch(&u).abs() < 1e-6, "pitch {}", pitch(&u));
+}
