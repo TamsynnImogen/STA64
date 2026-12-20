@@ -188,6 +188,9 @@ impl SoundResolver for BankResolver {
         self.rng ^= self.rng >> 7;
         self.rng ^= self.rng << 17;
         let roll = (self.rng >> 32) as usize;
+        // Use the very same variant roll. Extra VFS lookups only run at debug level.
+        debug!("sound request={name:?} asset={:?}", self.bank.resolve(&self.vfs, name, self.race.as_deref(), roll)
+            .map(|r| self.vfs.provenance(&r.path)));
         match self.bank.audio(&self.vfs, name, self.race.as_deref(), roll) {
             Some(a) => Some(Sound { name: name.to_owned(), sample_rate: a.sample_rate, frames: a.frames.clone() }),
             None => {

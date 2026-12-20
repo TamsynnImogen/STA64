@@ -779,6 +779,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         let mut o = Reader { odf: ord, file: &file, warnings };
         // The ordnance's `hitSound` (every engine; the special ordnance classes play it).
         d.sounds.hit = o.text("hitSound");
+        d.sounds.hit_source = ord.source("hitSound").cloned();
         // `shotInfo`: every engine reads it in the ordnance class and, on a hit on a live target, triggers that
         // entry of the events table at the target with no race (read from the executables, static).
         d.sounds.shot_info = o.text("shotInfo").map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
@@ -1424,6 +1425,21 @@ mod tests {
         let w = sta_odf::resolve("w", &mut |_| Some(weapon.to_owned())).unwrap();
         let o = sta_odf::resolve("o", &mut |_| Some(ordnance.to_owned())).unwrap();
         weapon_def_for_profile("w", &w, Some(&o), profile, false, &mut Vec::new()).0.sounds
+    }
+
+    #[test]
+    fn inherited_impact_sound_retains_the_defining_file() {
+        let w = sta_odf::resolve("launcher", &mut |_| Some(r#"ordName = "child""#.into())).unwrap();
+        let o = sta_odf::resolve("child", &mut |name| Some(match name.trim_end_matches(".odf") {
+            "child" => r#"#include "parent.odf""#.into(),
+            "parent" => "classLabel = \"phaser\"\nhitSound = \"spark.wav\"".into(),
+            _ => return None,
+        })).unwrap();
+        let sounds = weapon_def_for_profile("launcher", &w, Some(&o), crate::Profile::FleetOps4, false, &mut Vec::new()).0.sounds;
+        assert_eq!(sounds.hit.as_deref(), Some("spark.wav"));
+        let origin = sounds.hit_source.unwrap();
+        assert_eq!(origin.file.trim_end_matches(".odf"), "parent");
+        assert_eq!(origin.line, 2);
     }
 
     #[test]

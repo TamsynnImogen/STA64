@@ -658,9 +658,10 @@ pub struct SoundRefs {
 /// What a weapon and its ordnance play and say. Client only: not digested.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WeaponSounds {
-    /// The ordnance's `hitSound`: the special ordnance classes play it at what they hit (every
-    /// engine; the plain ordnance hit does not; read from the executables, static).
+    /// The ordnance's `hitSound`. Playback eligibility depends on class and profile.
     pub hit: Option<String>,
+    /// Winning assignment after inheritance, for client audio diagnostics only.
+    pub hit_source: Option<sta_odf::KeySource>,
     /// `offSound`: played at the owner when the weapon stops (a cloak's disengage).
     pub off: Option<String>,
     /// `eventFire`: the captain line a separating weapon says when it separates (Armada II family).
@@ -678,7 +679,7 @@ pub struct WeaponSounds {
 
 impl Default for WeaponSounds {
     fn default() -> Self {
-        Self { hit: None, off: None, event_fire: None, speak_on_attack: true, attack_speech: true, shot_info: None }
+        Self { hit: None, hit_source: None, off: None, event_fire: None, speak_on_attack: true, attack_speech: true, shot_info: None }
     }
 }
 

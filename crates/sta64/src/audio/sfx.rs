@@ -13,8 +13,7 @@
 //! - `CloakStarted`: the cloaking device's `fireSound` on an engage, its `offSound` when a disengage starts.
 //! - `Replaced` by a fusion (Armada II family): the fusing weapon's `offSound` at the fused ship, once
 //!   ([`fusion_off_sound`]).
-//! - `Hit`: a special weapon's ordnance `hitSound` when it names one ([`hit_sound`]), else
-//!   [`SfxNames::shield_hit`] when shields took damage, else [`SfxNames::hull_hit`], at the impact point.
+//! - `Hit`: an authored ordnance or impact cue ([`impact_cue`]), falling back to shield or hull damage.
 //! - `Destroyed`: the unit's `sounds.explode` (a self-destruct's `selfDestruct` explosion sound instead), at its last
 //!   known position, and the `explSound` of the shockwave ring it, a ground impact or an authored impact makes, once
 //!   after `shockwaveDelay` (`ring_sound`; under every look).
@@ -190,9 +189,30 @@ fn fusion_off_sound(db: &sta_content::ContentDb, old: &sta_content::UnitDef, new
     .filter(|name| !name.trim().is_empty())
 }
 
-fn hit_sound(weapon: &sta_content::WeaponDef) -> Option<&str> {
-    let special = weapon.a1_special.is_some() || weapon.a2_special.is_some() || weapon.base.special == Some(true);
-    weapon.sounds.hit.as_deref().filter(|_| special)
+/// Pick one immediate cue. The guide (Ordnance, p. 276) and FO mod feedback support
+/// explicit hitSound on ordinary phasers and photons (#2376). Keep the special-only
+/// rule elsewhere. A beam's explosion audio is scheduled by BeamImpactBuilt.
+fn impact_cue<'a>(db: &'a sta_content::ContentDb, gun: &'a sta_content::WeaponDef, raised: bool, fallback: &'a str) -> Option<(&'a str, &'static str)> {
+    let hit = gun.sounds.hit.as_deref().map(str::trim).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("null"));
+    if let Some(name) = hit
+        && (gun.a1_special.is_some() || gun.a2_special.is_some() || gun.base.special == Some(true))
+    {
+        return Some((name, "special hitSound"));
+    }
+    let beam = gun.kind == sta_content::WeaponKind::Beam;
+    let ordinary = db.profile().has_fo_hook() && matches!(gun.class.0.as_str(), "phaser" | "photontorpedo");
+    if !beam || ordinary {
+        let impact = if beam { gun.hull_impact.as_deref() } else { gun.impact_explosion(raised) };
+        if let Some(name) = impact.and_then(|key| db.explosions().explosion(key))
+            .and_then(|x| x.sound.as_deref()).map(str::trim).filter(|n| !n.is_empty())
+        {
+            return (!beam).then_some((name, "impact explSound"));
+        }
+    }
+    if ordinary && let Some(name) = hit {
+        return Some((name, "ordnance hitSound"));
+    }
+    Some((fallback, if hit.is_some() { "class/profile fallback" } else { "no authored cue" }))
 }
 
 /// The sound a unit's destruction plays: its fireball's `explSound`. A self-destruct spawns the unit's `selfDestruct`
@@ -314,7 +334,7 @@ fn run_sfx(
                     want.push((sound, *at));
                 }
             }
-            SimEvent::Hit { target, weapon, shield, at, .. } => {
+            SimEvent::Hit { target, by, weapon, shield, at, .. } => {
                 // The impact explosion's sound goes with the explosion: a torpedo's at its hit, by the shields right
                 // after it (`HitShields`; Roots: a class whose hit effects see full shields takes the shield one); a
                 // drawn beam's when its update builds it (`BeamImpactBuilt`, below).
@@ -324,10 +344,19 @@ fn run_sfx(
                 let names = &cfg.names;
                 let name = if *shield > Fixed::ZERO { &names.shield_hit } else { &names.hull_hit };
                 if st.seen.get(target).is_none_or(|s| sees(*target, s.2)) {
-                    let authored = db.weapon(*weapon).filter(|_| !beam).and_then(|w| w.impact_explosion(raised))
-                        .and_then(|impact| db.explosions().explosion(impact)).and_then(|definition| definition.sound.as_deref());
-                    let special = db.weapon(*weapon).and_then(hit_sound);
-                    want.push((special.or(authored).unwrap_or(name).to_owned(), *at));
+                    let gun = db.weapon(*weapon);
+                    let cue = match gun {
+                        Some(w) => impact_cue(db, w, raised, name),
+                        None => Some((name.as_str(), "unknown weapon")),
+                    };
+                    debug!("impact source={by:?} unit={:?} target={target:?} shield_damage={} shields_after={raised} weapon={:?} launcher={:?} ordnance={:?} class={:?} hitSound={:?} explosion={:?} cue={:?}",
+                        st.seen.get(by).and_then(|s| db.unit(s.1)).map(|u| &u.odf), *shield > Fixed::ZERO,
+                        gun.map(|w| &w.odf), gun.and_then(|w| w.raw.class_label()), gun.and_then(|w| w.raw.str("ordName")),
+                        gun.map(|w| &w.class), gun.and_then(|w| w.sounds.hit_source.as_ref()),
+                        gun.and_then(|w| if beam { w.hull_impact.as_deref() } else { w.impact_explosion(raised) }), cue);
+                    if let Some((sound, _)) = cue {
+                        want.push((sound.to_owned(), *at));
+                    }
                     if let Some(gun) = db.weapon(*weapon).filter(|_| !beam)
                         && let Some(impact) = gun.impact_explosion(raised)
                         && let Some((delay, ring)) = db.explosions().explosion(impact).and_then(|x| ring_sound(db, x, gun.impact_radius()))
@@ -812,11 +841,70 @@ mod tests {
         b.build().unwrap()
     }
 
+    /// Optional read-only probe. Supply a mounted mod and a comma-separated list of
+    /// launcher stems expected to use their own ordnance cues.
     #[test]
-    fn a_special_weapons_hit_plays_its_ordnance_hit_sound_and_a_plain_one_does_not() {
+    #[ignore = "requires STA64_IMPACT_ROOT, STA64_IMPACT_MOD and STA64_IMPACT_LAUNCHERS"]
+    fn installed_ordnance_cues_decode_from_the_selected_mount() {
+        let root = std::path::PathBuf::from(std::env::var_os("STA64_IMPACT_ROOT").unwrap());
+        let active = std::env::var("STA64_IMPACT_MOD").unwrap();
+        let (vfs, profile) = sta_content::profile::mount_install(&root, Some(&active)).unwrap();
+        let index = sta_content::OdfIndex::build(&vfs).0;
+        let db = sta_content::ContentDb::load(&vfs, &index).unwrap().0;
+        let mut bank = super::super::BankResolver::mount(&root, Some(&active)).unwrap();
+        for stem in std::env::var("STA64_IMPACT_LAUNCHERS").unwrap().split(',') {
+            let gun = db.weapon(db.key(stem.trim()).expect("launcher key")).expect("weapon");
+            for raised in [true, false] {
+                let (cue, reason) = impact_cue(&db, gun, raised, "fallback").unwrap();
+                assert_eq!(Some(cue), gun.sounds.hit.as_deref(), "{stem} {reason}");
+                let sound = bank.resolve(cue).expect("authored WAV");
+                assert!(!sound.frames.is_empty());
+                eprintln!("{profile:?} {stem} {:?} shields={raised} {reason} {cue} frames={}", gun.class, sound.frames.len());
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_fo_phaser_and_photon_hits_reach_the_mixer_once() {
+        for profile in sta_content::Profile::ALL {
+            let db = fake_as(profile, |w| {
+                let beam = w.odf == "fx_beam";
+                w.class.0 = if beam { "phaser" } else { "photontorpedo" }.into();
+                w.sounds.hit = Some(if beam { " spark_hit.wav " } else { "blast_hit.wav" }.into());
+            });
+            let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
+            let names: Vec<_> = run(&mut app, &log, 30).into_iter().map(|p| p.0).filter(|n| n.contains("hit")).collect();
+            let expected = if profile.has_fo_hook() { ["spark_hit.wav", "blast_hit.wav"] } else { ["xhit_pulse1.wav", "xhit_pulse2.wav"] };
+            assert_eq!(names, expected, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn impact_explosions_keep_priority_and_beams_wait_for_the_draw_event() {
+        let db = fake_as(sta_content::Profile::FleetOps4, |_| {}).with_explosions(sta_content::ExplosionTable::from_parts(
+            [explosion("burst", Some("burst.wav"))], [], sta_content::ChunkCfg::default()));
+        let mut gun = db.weapon(db.key("fx_torpedo").unwrap()).unwrap().clone();
+        gun.class.0 = "photontorpedo".into();
+        gun.hull_impact = Some("burst".into());
+        gun.shield_impact = None;
+        for value in ["", " NULL "] {
+            gun.sounds.hit = Some(value.into());
+            assert_eq!(impact_cue(&db, &gun, true, "default").unwrap().0, "default");
+        }
+        gun.sounds.hit = Some("custom.wav".into());
+        assert_eq!(impact_cue(&db, &gun, true, "default").unwrap().0, "custom.wav");
+        assert_eq!(impact_cue(&db, &gun, false, "default").unwrap().0, "burst.wav");
+        gun.kind = sta_content::WeaponKind::Beam;
+        gun.class.0 = "phaser".into();
+        assert_eq!(impact_cue(&db, &gun, false, "default"), None);
+    }
+
+    #[test]
+    fn outside_the_fo_phaser_and_photon_rule_only_special_weapons_play_hit_sound() {
         for profile in sta_content::Profile::ALL {
             // Both shots name a hit sound; only the torpedo is a special weapon.
             let db = fake_as(profile, |w| {
+                w.class.0 = "test_ordnance".into();
                 w.sounds.hit = Some(format!("{}_hit.wav", w.odf));
                 w.base.special = Some(w.odf == "fx_torpedo");
             });
