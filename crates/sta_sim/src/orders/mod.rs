@@ -726,7 +726,18 @@ impl Sim {
                             .or_else(|| db.profile().is_armada2().then(|| targeting::nearest(u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
                             .map(|t| t.id)
                     });
+                    // Armada II family: an enemy in reach that is left out only because it is marked
+                    // invalid for the craft's team keeps the attack without a target alive: the
+                    // engine keeps the command and picks again every update, so the craft takes the
+                    // enemy once the mark is gone (read from the executable, static).
+                    let held_back = pick.is_none() && db.profile().is_armada2() && self.units.iter().any(|t| {
+                        self.marked_for(u, t) && flat(pos, t.pos) <= reach
+                            && targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
+                    });
                     match pick {
+                        None if held_back => {
+                            self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
+                        }
                         Some(t) => {
                             if matches!(job, Job::TacticalAttackPoint { .. } | Job::TacticalAttack) {
                                 self.scripted.rows.insert(id, Job::AttackAny);

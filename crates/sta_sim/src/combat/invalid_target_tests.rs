@@ -24,6 +24,11 @@ fn at(x: i32, z: i32) -> Vec3 {
 
 /// A holding beam special that lasts for the whole test; `flag` sets `forceInvalidateTarget`.
 fn hold(flag: bool, lod_shift: Option<Fixed>) -> WeaponDef {
+    hold_for(flag, lod_shift, 10_000)
+}
+
+/// [`hold`] lasting `ticks`.
+fn hold_for(flag: bool, lod_shift: Option<Fixed>, ticks: u32) -> WeaponDef {
     let mut w = WeaponDef::new("fx_hold", "fx_hold", WeaponKind::Beam);
     w.base.special = Some(true);
     w.base.switch_to_attack = Some(false);
@@ -34,12 +39,12 @@ fn hold(flag: bool, lod_shift: Option<Fixed>) -> WeaponDef {
     w.energy_cost = n(1);
     w.a2_special = Some(A2SpecialDef {
         effect: A2Effect::HoldingBeam { delay: 0, interval: 1_000_000, party: Fixed::ZERO },
-        target: A2Target::Entity, duration: 100_000, flight: 10_000, max_targets: 1, hit_condition: 0, projectile: false,
+        target: A2Target::Entity, duration: 100_000, flight: ticks.into(), max_targets: 1, hit_condition: 0, projectile: false,
     });
     w
 }
 
-fn db(profile: Profile, hold: WeaponDef) -> ContentDb {
+fn db(profile: Profile, hold: WeaponDef, caster: &[&str]) -> ContentDb {
     let mut gun = WeaponDef::new("fx_gun", "phaser", WeaponKind::Beam);
     gun.range = n(500);
     gun.damage = n(1);
@@ -60,7 +65,7 @@ fn db(profile: Profile, hold: WeaponDef) -> ContentDb {
     };
     ContentDb::builder().profile(profile).features(profile.features())
         .weapon(gun).weapon(hold)
-        .unit(ship("fx_caster", &["fx_hold"])).unit(ship("fx_gunner", &["fx_gun"])).unit(ship("fx_other", &[]))
+        .unit(ship("fx_caster", caster)).unit(ship("fx_gunner", &["fx_gun"])).unit(ship("fx_other", &[]))
         .build().unwrap()
 }
 
@@ -76,11 +81,16 @@ struct Scene {
 /// Seat 0: the caster at the origin and a gunner beside it; seat 1: the target ahead of them; seat
 /// 2: an outsider gunner on the far side of the target, out of the others' reach. `computer`: seat 0 is a computer seat.
 fn scene(profile: Profile, hold: WeaponDef, computer: bool) -> Scene {
+    scene_with(profile, hold, computer, &["fx_hold"])
+}
+
+/// [`scene`] with the caster's weapons `mounts`.
+fn scene_with(profile: Profile, hold: WeaponDef, computer: bool, mounts: &[&str]) -> Scene {
     let seat = |p: u8, control| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "fx".into(), control };
     let first = if computer { Control::Ai("test".into()) } else { Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 7,
-        content: Arc::new(db(profile, hold)),
+        content: Arc::new(db(profile, hold, mounts)),
         map: Arc::new(MapDef::empty()),
         options: GameOptions::default(),
         players: vec![seat(0, first), seat(1, Control::Idle), seat(2, Control::Idle)],
@@ -194,20 +204,38 @@ fn a_projectile_or_beam_hit_marks_for_one_update_in_the_armada_two_family() {
 }
 
 #[test]
-fn roots_keeps_the_marks_of_a_unit_under_enemy_fire_for_its_window() {
+fn roots_keeps_the_marks_of_a_held_unit_for_its_window_after_the_hold() {
+    assert_eq!(ROOTS_KEEP_TICKS * 5, 8 * u64::from(sta_core::TICK_HZ), "the window in ticks");
     for profile in ARMADA_TWO {
-        let mut s = scene(profile, hold(true, None), false);
+        let mut s = scene(profile, hold_for(true, None, 60), false);
         quiet(&mut s);
-        let stamp = s.sim.clock;
-        s.sim.alerts.stamp(s.target, stamp);
-        s.sim.invalid_targets.mark_now(s.target, PlayerId(0));
+        let c = cast(&s);
+        let (gunner, target) = (s.gunner, s.target);
+        shots_at(&mut s, gunner, target, 1, &[(0, c)]);
+        let mut held = 0;
+        while !s.sim.specials.holding_beam_counts(&s.sim.units).is_empty() && held < 200 {
+            assert!(s.sim.invalid_targets.marked(target, PlayerId(0)), "{profile:?}: marked while held");
+            WorldSource::step(&mut s.sim, &[]);
+            held += 1;
+        }
+        assert!(held > 30, "{profile:?}: the hold ran");
+        // The hold counted as an enemy hit on every update it lasted, up to its last one (the
+        // update before the one that found it over).
+        assert_eq!(s.sim.alerts.since_hit(target, s.sim.clock), Some(2), "{profile:?}");
         let mut kept = 0;
-        while s.sim.invalid_targets.marked(s.target, PlayerId(0)) && kept < 200 {
+        while s.sim.invalid_targets.marked(target, PlayerId(0)) && kept < 200 {
             WorldSource::step(&mut s.sim, &[]);
             kept += 1;
         }
-        let expected = if profile == Profile::Fo4 { ROOTS_KEEP_TICKS + 1 } else { 1 };
-        assert_eq!(kept, expected, "{profile:?}: updates the mark lasted");
+        // Elsewhere the mark is gone on the update the hold ends; Roots keeps it until the last
+        // enemy hit, the hold's last update, is a full window old.
+        let age = s.sim.alerts.since_hit(target, s.sim.clock).unwrap();
+        if profile == Profile::Fo4 {
+            assert!(kept > 0, "{profile:?}");
+            assert_eq!(age, ROOTS_KEEP_TICKS + 1, "{profile:?}: age of the last hit when the mark goes");
+        } else {
+            assert_eq!((kept, age), (0, 2), "{profile:?}");
+        }
     }
 }
 
@@ -302,4 +330,58 @@ fn roots_lod_shift_multiplies_a_hit_on_a_target_with_less_shield_than_the_base_d
     assert_eq!(multiply(&s.sim, &w, s.target), d, "shields at the base damage");
 }
 
+#[test]
+fn an_attack_without_a_target_waits_for_the_mark_on_the_only_enemy_to_go() {
+    for profile in ARMADA_TWO {
+        // The caster has a regular weapon too; `switchToAttack` (absent: on) follows the cast with
+        // an attack without a target.
+        let mut h = hold_for(true, None, 60);
+        h.base.switch_to_attack = None;
+        h.base.need_target = None;
+        let mut s = scene_with(profile, h, false, &["fx_hold", "fx_gun"]);
+        quiet(&mut s);
+        // The target is the caster's only enemy.
+        assert!(s.sim.despawn(s.outsider, None));
+        let c = cast(&s);
+        let (caster, target) = (s.caster, s.target);
+        assert_eq!(shots_at(&mut s, caster, target, 30, &[(0, c)]), vec![0], "{profile:?}: the cast only");
+        assert!(matches!(s.sim.scripted.job(caster), Some(crate::orders::Job::AttackAny)), "{profile:?}: the order waits");
+        assert_eq!(s.sim.weapons.attack_of(caster), None, "{profile:?}");
+        let shots = shots_at(&mut s, caster, target, 200, &[]);
+        assert!(!shots.is_empty(), "{profile:?}: the caster attacks once the hold and its mark are gone");
+        assert_eq!(s.sim.weapons.attack_of(caster), Some(target), "{profile:?}");
+    }
+}
 
+#[test]
+fn an_idle_craft_does_not_take_up_an_attacker_its_side_holds() {
+    for (flag, answers) in [(false, true), (true, false)] {
+        let mut s = scene(Profile::Sta2Classic, hold(flag, None), false);
+        let db = Arc::clone(s.sim.content.as_ref().unwrap());
+        // The only enemy is an armed unit of seat 1 in reach of the gunner, which fires at it.
+        for id in [s.target, s.outsider] {
+            assert!(s.sim.despawn(id, None));
+        }
+        let attacker = s.sim.spawn_def(db.key("fx_gunner").unwrap(), PlayerId(1), at(100, 300), (Fixed::ZERO, -Fixed::ONE)).unwrap();
+        let u = s.sim.units.get_mut(attacker).unwrap();
+        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+        let c = order(0, Order::Special { units: vec![s.caster], slot: 0, target: Target::Entity(attacker) });
+        let gunner = s.gunner;
+        WorldSource::step(&mut s.sim, &[c]);
+        let mut engaged = false;
+        for _ in 0..300 {
+            WorldSource::step(&mut s.sim, &[]);
+            engaged |= s.sim.weapons.attack_of(gunner) == Some(attacker);
+        }
+        assert_eq!(engaged, answers, "flag {flag}");
+    }
+}
+
+#[test]
+fn marks_of_a_team_that_is_no_seat_are_refused() {
+    let exists = |_| true;
+    let seats = |p: PlayerId| p.0 < 2;
+    assert!(super::invalid_target::InvalidTargets::from_rows(vec![(EntityId(1), 0b11)], exists, seats).is_some());
+    assert!(super::invalid_target::InvalidTargets::from_rows(vec![(EntityId(1), 0b100)], exists, seats).is_none());
+    assert!(super::invalid_target::InvalidTargets::from_rows(vec![(EntityId(1), 0)], exists, seats).is_none());
+}

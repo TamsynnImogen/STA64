@@ -1802,8 +1802,8 @@ impl Sim {
         if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("invalid-target marks outside the Armada II family"));
         }
-        let invalid_targets = crate::combat::invalid_target::InvalidTargets::from_rows(invalid_target_rows, |id| units.contains(id))
-            .ok_or_else(|| corrupt("invalid-target marks out of order, empty or of an unknown entity"))?;
+        let invalid_targets = crate::combat::invalid_target::InvalidTargets::from_rows(invalid_target_rows, |id| units.contains(id), |p| b.players.iter().any(|(q, _)| *q == p))
+            .ok_or_else(|| corrupt("invalid-target marks out of order, empty, of an unknown entity or of no seat"))?;
         let engagement = crate::combat::targeting::Engagement::from_rec(engagement_rows, clock, |id| units.contains(id))
             .ok_or_else(|| SnapshotError::Corrupt("engagement rows out of order, from the future or of an unknown entity".into()))?;
         let mut alerts = crate::alert::Alerts::from_rec(

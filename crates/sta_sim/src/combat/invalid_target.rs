@@ -33,7 +33,7 @@
 //! Armada I has no such key, and Native keeps no marks.
 
 use sta_content::{ContentDb, Profile, WeaponDef};
-use sta_core::{EntityId, Fixed, PlayerId};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
@@ -41,8 +41,8 @@ use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
 
 /// Roots: a craft or station hit by an enemy fewer than this many ticks ago keeps its marks at the
-/// clear (the Roots hook's window converted to ticks; read from the hook, static).
-pub(crate) const ROOTS_KEEP_TICKS: u64 = 48;
+/// clear (the Roots hook's window of eight fifths of a second, in ticks; read from the hook, static).
+pub(crate) const ROOTS_KEEP_TICKS: u64 = 8 * TICK_HZ as u64 / 5;
 
 /// The marks as the snapshot stores them: `(unit, team bits)`, ascending unit, no zero bits.
 pub(crate) type InvalidTargetRows = Vec<(EntityId, u32)>;
@@ -119,9 +119,11 @@ impl InvalidTargets {
         }
     }
 
-    /// `None` when rows do not ascend, a row is zero or names no unit that `exists`.
-    pub(crate) fn from_rows(rows: InvalidTargetRows, exists: impl Fn(EntityId) -> bool) -> Option<InvalidTargets> {
-        if rows.iter().any(|(id, m)| *m == 0 || !exists(*id)) {
+    /// `None` when rows do not ascend, a row is zero, names no unit that `exists` or sets the bit
+    /// of a team that is no `seat`.
+    pub(crate) fn from_rows(rows: InvalidTargetRows, exists: impl Fn(EntityId) -> bool, seat: impl Fn(PlayerId) -> bool) -> Option<InvalidTargets> {
+        let seats = (0..32u8).filter(|&p| seat(PlayerId(p))).fold(0u32, |m, p| m | 1 << p);
+        if rows.iter().any(|(id, m)| *m == 0 || *m & !seats != 0 || !exists(*id)) {
             return None;
         }
         Some(InvalidTargets { marks: Table::from_rows(rows)?, ..InvalidTargets::default() })
@@ -224,6 +226,30 @@ impl Sim {
         }
         let team = o.owner;
         InvalidTargets::or(&mut self.invalid_targets.next, target, team);
+    }
+
+    /// A holding or tractor beam of `w` from `owner` held on `target` this update: the engine's
+    /// beam hits its target every update, which stamps the target's last enemy hit as any hit
+    /// does (`alert`: the yellow alert window, the guard's answer, the Roots keep above), unless
+    /// the target is phase cloaked or hidden in a nebula from an owner that is not (read from the
+    /// executables, static). Ordnance with the Fleet Operations hooks' `registerTargetHit = 0`
+    /// stamps nothing, as its other hits do not (the hook's effect here is not traced; todo).
+    /// Armada II family only.
+    pub(crate) fn stamp_sustained_hit(&mut self, db: &ContentDb, w: &WeaponDef, owner: EntityId, target: EntityId) {
+        if !self.invalid_targets.open || w.fleet_policy.suppress_retaliation || owner == target {
+            return;
+        }
+        let (Some(o), Some(t)) = (self.units.get(owner), self.units.get(target)) else { return };
+        if o.flags.contains(UnitFlags::DYING) || self.specials.phased(db, t) {
+            return;
+        }
+        let hidden = |id: EntityId| self.invalid_targets.hidden.binary_search(&id).is_ok();
+        if hidden(target) && !hidden(owner) {
+            return;
+        }
+        if crate::relations::Diplomacy::new(&self.players, &self.relations).is_enemy(t.owner, o.owner) {
+            self.alerts.stamp(target, self.clock);
+        }
     }
 
     /// A commanded special of `w` cast by `caster` at `target`: an ordnance with

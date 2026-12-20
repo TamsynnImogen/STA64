@@ -636,6 +636,8 @@ pub(super) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, 
 /// Roots engine, static; no other game reads the key, so `lod_shift` is only set under Roots).
 pub(crate) fn roots_lod_shift(t: &Entity, w: &WeaponDef, db: &ContentDb, d: Fixed) -> Fixed {
     let Some(lod) = w.base.lod_shift.filter(|v| *v != Fixed::ZERO) else { return d };
+    // The engine compares its one craft shield field; STA64 sums its shield pools (one pool
+    // outside directional shields; see the todo file).
     let shields = t.shields.now.iter().fold(Fixed::ZERO, |a, s| a + *s);
     if matches!(t.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) && shields < super::hit_roll::damage_for(db, w, t) {
         d * lod

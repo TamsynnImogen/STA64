@@ -442,7 +442,7 @@ marked, nor is a target hidden in a nebula when the firing ship is not.
 While a unit is marked for a player, that player's own ships and stations:
 
 - fire no regular weapon at it, not even when it is their attack order's target,
-  except on the update the attack (or any order naming it) is given, so one
+  except on the update an attack order naming it is given, so one
   volley goes out and then they hold;
 - do not pick it for fire on their own, for an attack without a target or while
   guarding;
@@ -455,7 +455,11 @@ How long the mark lasts depends on the game. Stock Armada II and Fleet
 Operations 3.x and 4.0 clear it on every update, so it holds only while the
 ordnance keeps setting it (a held beam, a stream of hits). Roots keeps every
 mark on a ship or station while an enemy has hit it recently (within a short
-fixed window of the engine).
+fixed window of the engine); a held holding or tractor beam counts as a hit on
+every update, so the marks last a little beyond the hold.
+
+A ship told to attack without a target keeps that order while the only enemies
+in reach are marked, and takes one once its mark is gone.
 
 `lodShift` is an ordnance key only Roots reads:
 
