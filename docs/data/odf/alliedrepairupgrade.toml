@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Buildable object that, once built, lets allies repair at this shipyard"
 
 [support]
-status = "yes"
+status = "partial"
 note = "Every Fleet Operations hook: once a shipyard (or a build yard, built on the shipyard class) has built this object, confirmed allies may repair there and the yard cannot build it again. Not modelled: an AI-owned ally yard whose class has the key admits allies without the upgrade."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

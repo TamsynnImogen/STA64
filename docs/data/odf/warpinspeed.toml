@@ -6,7 +6,7 @@ kind = "int"
 purpose = "Warp speed of a unit brought in by warpIn; physics max speed ignored while warping"
 
 [support]
-status = "yes"
+status = "partial"
 note = "Float read by the replace weapon loader in the Fleet Operations hooks, with a nonzero default. No reader in Armada I or stock Armada II (string check). STA64's default matches; the consumer (including a zero value) was not traced, so no Fleet Operations grade is given."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

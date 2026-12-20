@@ -6,5 +6,5 @@ kind = "bool"
 purpose = "Pod is researched by a yard"
 
 [support]
-status = "yes"
+status = { A1 = "partial", A2 = "partial", FO3 = "partial", FO4 = "yes", Roots = "partial" }
 verified = { FO4 = "exe" }

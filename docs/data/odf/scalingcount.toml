@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Number of growth steps to reach full size (ion storm; no effect on the utritium ball)"
 
 [support]
-status = "yes"
+status = "partial"
 note = "Ion storms in every game: the storm's model grows by one count per simulation step (not scaled by the frame time) from 1 while the count is below this, is drawn at the count times scalingStepSize, holds for lifeTimer and shrinks back by one count per step. A fraction ends at the next whole count. Read and never used by the utritium ball. The modding guide's default and its 'non-functional in Armada II and Fleet Operations' are wrong for ion storms (default 2). INTERIM: STA64 steps at its own simulation rate; no damage while shrinking (inferred)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -6,7 +6,7 @@ kind = "int;indexed"
 purpose = "Relative weight for picking this class in a random replacement slot"
 
 [support]
-status = "yes"
+status = "partial"
 note = "Whole number per class, summed per group; read by the replace weapon loader in the Fleet Operations hooks, with a nonzero default. No reader in Armada I or stock Armada II (string check). STA64's loader matches the reader; the consumer was not traced, so no Fleet Operations grade is given."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
