@@ -98,7 +98,7 @@ fn values_parse_as_the_engine_reads_them() {
     let l = layout();
     assert_eq!(l.background, "art/frame/Window.bmp", "doubled separators collapse, words after the quote are ignored");
     assert_eq!(l.button_text_colour, [0.5, 0.25, 1.0]);
-    assert_eq!(l.general_text_colour, [1.0, 0.0, 0.5], "colour parts are held to 0..1");
+    assert_eq!(l.general_text_colour, [2.0, -1.0, 0.5], "the label colour is kept as written");
     assert_eq!(l.save_rect, Rect { x: 300, y: 370, w: 60, h: 12 });
 }
 

@@ -125,7 +125,9 @@ pub struct LogLayout {
     pub player_button_art_selected: Option<String>,
     /// `buttonTextColor`: tab, save, done and player button text.
     pub button_text_colour: [f32; 3],
-    /// `generalTextColor`: the header labels (inferred: not traced to each use).
+    /// `generalTextColor`: the column headers of the Score, Military, Economy, Battles and Tally screens and the
+    /// Tally effectiveness text (read from the executable, static). Kept as written, out-of-range parts included:
+    /// the engine turns each part into a byte by `part * 255`, truncated, keeping the low eight bits.
     pub general_text_colour: [f32; 3],
     /// `dialogWinRect`: origin and size of every screen, relative to the window.
     pub dialog_rect: Rect,
@@ -193,7 +195,7 @@ impl LogLayout {
             player_button_art: art("playerButton"),
             player_button_art_selected: art("playerButtonH"),
             button_text_colour: colour("buttonTextColor"),
-            general_text_colour: colour("generalTextColor"),
+            general_text_colour: odf.raw("generalTextColor").map(parse_colour_as_written).unwrap_or_default(),
             dialog_rect: rect("dialogWinRect"),
             between_player_space: int("betweenPlayerSpace", 0),
             tables: std::array::from_fn(|t| TableLayout {
@@ -245,11 +247,16 @@ fn parse_int(raw: &str) -> Option<i32> {
 
 /// Three floats, each held to 0..1; a value short of three is black.
 fn parse_colour(raw: &str) -> [f32; 3] {
+    parse_colour_as_written(raw).map(|c| c.clamp(0.0, 1.0))
+}
+
+/// Three floats as written (a part that is not a finite number reads 0); a value short of three is black.
+fn parse_colour_as_written(raw: &str) -> [f32; 3] {
     let v: Vec<f32> = unquoted(raw).split_whitespace()
         .map_while(|t| t.trim_end_matches(';').trim_end_matches(['f', 'F']).parse::<f32>().ok())
         .take(3).collect();
     match v[..] {
-        [r, g, b] => [r, g, b].map(|c| if c.is_finite() { c.clamp(0.0, 1.0) } else { 0.0 }),
+        [r, g, b] => [r, g, b].map(|c| if c.is_finite() { c } else { 0.0 }),
         _ => [0.0; 3],
     }
 }

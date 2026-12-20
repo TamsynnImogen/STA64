@@ -176,6 +176,7 @@ pub(crate) fn draw(
                     // The authored image at the authored size, not the theme's pill.
                     e.insert((
                         super::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true },
+                        super::hud::button_face::StandardFace,
                         Node { width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::End, ..default() },
                         BackgroundColor(Color::NONE),
                     ));
@@ -236,6 +237,7 @@ mod tests {
         let image = app.world().get::<super::super::gui_sprites::GuiImage>(first).expect("the border is the button's first child");
         assert_eq!(image.names, vec!["go_frame".to_owned()]);
         assert!(app.world().get::<super::super::hud::button_border::ButtonBorder>(first).is_some());
+        assert!(app.world().get::<super::super::hud::button_face::StandardFace>(button).is_some(), "its face takes the shared button colours");
     }
 
     #[test]

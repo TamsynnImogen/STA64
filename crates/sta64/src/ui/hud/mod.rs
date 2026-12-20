@@ -42,6 +42,7 @@ pub mod model;
 pub(in crate::ui) mod officer_text;
 pub mod commands;
 pub mod button_border;
+pub mod button_face;
 mod panels;
 mod portrait;
 pub(in crate::ui) mod readouts;

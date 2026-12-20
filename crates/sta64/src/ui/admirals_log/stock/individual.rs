@@ -3,11 +3,14 @@
 //! rectangle is relative to the screen's dialog rectangle. Records come from the client's own
 //! report, as for the table screens.
 //!
-//! INTERIM, and not read from the original (N): which side of the frame art the two overlay pictures
-//! lie on (drawn under the lists, stretched to their rectangle), the header and filter texts (STA64's
-//! own words, not the install's string table), the sort directions, the columns' cell texts, what a
-//! battle is, the effectiveness formula, and the scroll step (a line per arrow, a window per click
-//! beside the slider).
+//! The overlay pictures are drawn last, over the lists: each at its rectangle's top-left corner at the
+//! picture's own size, cut to the rectangle (never stretched); a rectangle with no size draws nothing
+//! (read from the executable, static).
+//!
+//! INTERIM, and not read from the original (N): the header and filter texts (STA64's own words, not
+//! the install's string table), the sort directions, the columns' cell texts, what a battle is, the
+//! effectiveness formula and wording, and the scroll step (a line per arrow, a window per click beside
+//! the slider).
 
 use sta_content::admirals_log::individual::{
     self as rules, FILTER_BUTTONS, IndividualLayout, ScrollRects, SortKey, filter_button, filter_group, scroll_max, scroll_tab, ship_image_path,
@@ -23,31 +26,45 @@ type Range = (i32, i32);
 /// Draws the screen the dialog is on, inside its dialog node.
 pub(super) fn draw(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &LogLayout, k: f32, f: &mut Frame, fo: bool) -> Range {
     let colour = f.colours.owner_colour(dialog.seat).unwrap_or(Color::WHITE);
-    overlays(s, l, srgb8(colour), k, f, fo);
-    match dialog.tab {
+    let range = match dialog.tab {
         Tab::Ships => ships(s, report, dialog, l, k, f, fo, colour),
         Tab::Battles => battles(s, report, dialog, l, k, f, fo, colour),
         Tab::Build => build(s, report, dialog, l, k, f, fo, colour),
         Tab::Tally => { tally(s, report, dialog, l, k, f, colour); (0, 0) }
         _ => (0, 0),
-    }
+    };
+    overlays(s, l, srgb8(colour), k, f, fo);
+    range
 }
 
 /// The two overlay pictures of each direction at their `_0` and `_1` rectangles, tinted with the
-/// selected player's colour like the race icon. A null rectangle draws nothing; a rectangle with no
-/// size takes the picture's own.
+/// selected player's colour like the race icon, drawn after everything else on the screen. Each
+/// picture keeps its own size from the rectangle's top-left corner and is cut to the rectangle; a
+/// rectangle with no width or height draws nothing (read from the executable, static).
 fn overlays(s: &mut ChildSpawnerCommands, l: &LogLayout, colour: [u8; 3], k: f32, f: &mut Frame, fo: bool) {
     for (path, rects) in [(&l.vertical_overlay, &l.vertical_overlay_rects), (&l.horizontal_overlay, &l.horizontal_overlay_rects)] {
         let Some(art) = path.as_deref().and_then(|p| f.load(p, fo, Some(colour))) else { continue };
-        for r in rects.iter().filter(|r| **r != Rect::default()) {
-            let size = if r.w > 0 && r.h > 0 { Vec2::new(r.w as f32, r.h as f32) } else { art.1 };
-            s.spawn((image_node(&art.0), Pickable::IGNORE, Node {
+        for r in rects.iter().filter(|r| r.w > 0 && r.h > 0) {
+            s.spawn((OverlayCut, Pickable::IGNORE, Node {
                 position_type: PositionType::Absolute, left: px(r.x as f32 * k), top: px(r.y as f32 * k),
-                width: px(size.x * k), height: px(size.y * k), ..default()
-            }));
+                width: px(r.w as f32 * k), height: px(r.h as f32 * k), overflow: Overflow::clip(), ..default()
+            })).with_children(|cut| {
+                cut.spawn((image_node(&art.0), Pickable::IGNORE, Node {
+                    position_type: PositionType::Absolute, left: px(0.0), top: px(0.0),
+                    width: px(art.1.x * k), height: px(art.1.y * k), ..default()
+                }));
+            });
         }
     }
 }
+
+/// The box of the Tally effectiveness text.
+#[derive(Component)]
+pub(in crate::ui::admirals_log) struct TallyEffectiveness;
+
+/// The rectangle an overlay picture is cut to.
+#[derive(Component)]
+pub(in crate::ui::admirals_log) struct OverlayCut;
 
 fn image_node(handle: &Handle<Image>) -> ImageNode {
     ImageNode { image: handle.clone(), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() }
@@ -104,7 +121,7 @@ impl Window {
 }
 
 fn header(s: &mut ChildSpawnerCommands, r: Rect, label: String, l: &LogLayout, k: f32, f: &Frame) {
-    s.spawn((at(r, Vec2::ZERO, k), Pickable::IGNORE)).with_children(|h| { h.spawn(text(f, label, LINE * k, rgb(l.general_text_colour), true)); });
+    s.spawn((at(r, Vec2::ZERO, k), Pickable::IGNORE)).with_children(|h| { h.spawn(text(f, label, LINE * k, label_colour(l.general_text_colour), true)); });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -249,6 +266,7 @@ fn tally(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &Log
     lines.extend(e.most.map(|c| format!("{} {c}", tr("Most effective:"))));
     lines.extend(e.least.map(|c| format!("{} {c}", tr("Least effective:"))));
     lines.extend(e.versus.iter().map(|(name, kills, lost)| format!("{} {name}: {kills} / {lost}", tr("Against"))));
-    s.spawn((at(t.effectiveness, Vec2::ZERO, k), Pickable::IGNORE))
-        .with_children(|c| { c.spawn(text(f, lines.join("\n"), LINE * k, colour, false)); });
+    // The effectiveness text takes the general text colour, not the player's (read from the executable, static).
+    s.spawn((TallyEffectiveness, at(t.effectiveness, Vec2::ZERO, k), Pickable::IGNORE))
+        .with_children(|c| { c.spawn(text(f, lines.join("\n"), LINE * k, label_colour(l.general_text_colour), false)); });
 }

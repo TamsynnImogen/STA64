@@ -3,8 +3,9 @@
 //! `sta_content::admirals_log::timeline`; this file draws them. Records come from the client's own
 //! report (`Report::timeline`).
 //!
-//! INTERIM (N): the legend text colour is the general text colour; a craft under construction is not
-//! in a seat's strength.
+//! The legend text keeps the engine's default label colour (no layout key colours it).
+//!
+//! INTERIM (N): a craft under construction is not in a seat's strength.
 
 use sta_content::admirals_log::timeline::{self as rules, TimelineLayout};
 
@@ -65,7 +66,7 @@ pub(super) fn draw(s: &mut ChildSpawnerCommands, report: &Report, l: &LogLayout,
             g.spawn((image(handle), Pickable::IGNORE, Node { overflow: Overflow::visible(), ..at(icon.rect, Vec2::ZERO, k) }));
         }
     });
-    let colour = rgb(l.general_text_colour);
+    let colour = LEGEND_COLOUR;
     let size = LINE * k;
     let label = |s: &mut ChildSpawnerCommands, r: Rect, key: &str| {
         s.spawn((at(r, Vec2::ZERO, k), Pickable::IGNORE)).with_children(|h| { h.spawn(text(f, f.label(key), size, colour, false)); });

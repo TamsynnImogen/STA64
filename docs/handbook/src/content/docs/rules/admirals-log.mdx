@@ -93,7 +93,7 @@ of the same name first). With the native UI profile (`UiProfile=lcars`, see
 | `playerButton`, `playerButtonH` | player button art; the second only for the selected player on the Battles, Ships, Build and Tally screens |
 | `<race name>RaceIcon`, `<race name>RaceIconH` | a race's icon in its player buttons, by the race ODF's `name`, masked by the player colour |
 | `saveButtonRect`, `saveBmp`, `saveBmpH`, `doneButtonRect`, `doneBmp`, `doneBmpH` | the save and done buttons and their art (normal, pressed) |
-| `buttonTextColor`, `generalTextColor` | button text colour; table header colour (three numbers from 0 to 1) |
+| `buttonTextColor`, `generalTextColor` | button text colour; the column headers of the Score, Military, Economy, Battles and Tally screens and the Tally effectiveness text (three numbers from 0 to 1; each becomes part times 255, cut to a whole number, so a part outside 0 to 1 wraps round) |
 | `betweenPlayerSpace` | the gap below the table headers and between table rows |
 | the header rectangles of the Score, Military and Economy screens | where each column goes; only the first header's `y` places the header line |
 | `player1ScoreData`, `player1ShipData`, `player1DilData` | only their height: the row height of each table |
@@ -118,8 +118,11 @@ it.
 
 These four screens (the individual screens) are laid out from their own keys of the same layout
 file. Every rectangle is relative to `dialogWinRect`. On all four, the `verticalOverlay` and
-`horizontalOverlay` pictures are drawn at their `_0` and `_1` rectangles (a null rectangle draws
-nothing), tinted with the selected player's colour.
+`horizontalOverlay` pictures are drawn last, over everything else on the screen, at their `_0` and
+`_1` rectangles, tinted with the selected player's colour. Each picture keeps its own size from the
+rectangle's top-left corner and is cut to the rectangle, never stretched; a rectangle with no width
+or height draws nothing. The Timeline legend keeps the engine's own label colour, whatever
+`generalTextColor` says.
 
 Ships, Battles and Build have a scroll bar: the arrow, area and slider rectangles come from the
 screen's own `*ArrowUpRect`, `*ArrowDownRect` and `*ScrollAreaRect`, the art from the
@@ -180,4 +183,4 @@ doubles, so the whole match stays on the graph.
 Exchange purchases and sales, trade profit and the crew counts are not recorded, so their
 columns read zero or a dash; "spent" counts the cost of the jobs started. On the Timeline screen, whether a craft under construction counts toward strength is STA64's own for now. On the four
 individual screens, the header and filter texts, the sort directions, what counts as one battle,
-the effectiveness rating and the placement of the overlay pictures are STA64's own for now.
+and the wording and formula of the effectiveness text are STA64's own for now.

@@ -74,15 +74,31 @@ impl Default for GuiButtonColors {
     }
 }
 
-/// Opt-in per button: while normal, hovered or pressed the picture is replaced by a copy multiplied per channel
-/// in display (sRGB-encoded) values and clamped at white, drawn with a white tint, instead of the generic tint
-/// (which multiplies in linear light). The factors are the button ODF's colours of those states. Other states
-/// (disabled, an armed command) and buttons without this component are untouched.
+/// Opt-in per button: the picture is replaced by a copy multiplied per channel in display (sRGB-encoded) values
+/// and clamped at white, drawn with a white tint, instead of the generic tint (which multiplies in linear light).
+/// The factors are the shared button ODF's colours of the five states; the first that applies wins: disabled,
+/// pressed, active (an armed command, a lit special), hovered, normal (read from the executables and the Fleet
+/// Operations hooks, static). Buttons without this component are untouched.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct DisplayTint {
     pub normal: [f32; 3],
     pub hovered: [f32; 3],
     pub pressed: [f32; 3],
+    pub active: [f32; 3],
+    pub disabled: [f32; 3],
+}
+
+impl DisplayTint {
+    /// The factors of a button in `state`, `active` when it is armed or lit.
+    pub fn factors(&self, state: WidgetState, active: bool) -> [f32; 3] {
+        match state {
+            WidgetState::Disabled => self.disabled,
+            WidgetState::Pressed => self.pressed,
+            _ if active => self.active,
+            WidgetState::Hovered => self.hovered,
+            WidgetState::Normal => self.normal,
+        }
+    }
 }
 
 /// Multiply RGBA8 pixels per channel in display values, rounded and clamped to 0..=255; alpha is untouched.
@@ -495,12 +511,7 @@ pub fn paint(
     for (entity, button, state, colors, active, image, children, background, display_tint) in &mut buttons {
         // A display-space tint draws a pre-multiplied copy with a white tint; where that copy cannot be
         // built, the plain picture keeps the generic tint.
-        let factors = display_tint.and_then(|t| match state {
-            WidgetState::Normal if !active.is_some_and(|a| a.0) => Some(t.normal),
-            WidgetState::Hovered => Some(t.hovered),
-            WidgetState::Pressed => Some(t.pressed),
-            _ => None,
-        });
+        let factors = display_tint.map(|t| t.factors(*state, active.is_some_and(|a| a.0)));
         let mut copy = None;
         if has_sources && let Some(k) = factors {
             copy = art_tinted(&button.names, 0, GuiImageSource::Gui, false, GuiImageSampling::Nearest, None,
@@ -633,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn a_display_tint_button_draws_a_premultiplied_copy_while_hovered_or_pressed_and_no_other_button_changes() {
+    fn a_display_tint_button_draws_a_premultiplied_copy_by_state_in_the_original_order_and_no_other_button_changes() {
         let root = std::env::temp_dir().join(format!("sta64-display-tint-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let data = root.join("Data");
@@ -657,7 +668,7 @@ mod tests {
             .insert_resource(GuiSkin { table: None, ..default() })
             .insert_resource(Mounted(vfs))
             .add_systems(Update, paint);
-        let tint = DisplayTint { normal: [0.5, 0.75, 1.0], hovered: [1.25, 0.5, 0.8], pressed: [1.5, 1.0, 0.5] };
+        let tint = DisplayTint { normal: [0.5, 0.75, 1.0], hovered: [1.25, 0.5, 0.8], pressed: [1.5, 1.0, 0.5], active: [0.2, 1.0, 2.0], disabled: [1.0, 0.5, 0.0] };
         let spawn = |app: &mut App, with: bool| {
             let mut e = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["face".into()], keep_label: false }, Node::default(), BackgroundColor(Color::WHITE)));
             if with {
@@ -682,9 +693,16 @@ mod tests {
             assert_eq!(data, vec![150, 100, 40], "{state:?}: a button without the component keeps the picture");
             assert_ne!(colour, Color::WHITE, "{state:?}: and the generic tint");
         }
-        *app.world_mut().get_mut::<WidgetState>(tinted).unwrap() = WidgetState::Disabled;
+        // An armed button takes the active colour, hovered or not; pressed and disabled still come first.
+        app.world_mut().entity_mut(tinted).insert(GuiActive(true));
+        for (state, expect) in [(WidgetState::Normal, [30, 100, 80]), (WidgetState::Hovered, [30, 100, 80]), (WidgetState::Pressed, [225, 100, 20]), (WidgetState::Disabled, [150, 50, 0])] {
+            *app.world_mut().get_mut::<WidgetState>(tinted).unwrap() = state;
+            app.update();
+            assert_eq!(pixel(&app, tinted), (expect.to_vec(), Color::WHITE), "armed, {state:?}");
+        }
+        app.world_mut().entity_mut(tinted).insert(GuiActive(false));
         app.update();
-        assert_eq!(pixel(&app, tinted), (vec![150, 100, 40], GuiButtonColors::default().disabled), "disabled: generic");
+        assert_eq!(pixel(&app, tinted), (vec![150, 50, 0], Color::WHITE), "disabled: multiplied by its colour");
         let _ = fs::remove_dir_all(&root);
     }
 

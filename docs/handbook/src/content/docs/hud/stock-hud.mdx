@@ -13,6 +13,7 @@ sources:
   - crates/sta64/src/ui/cursor.rs
   - crates/sta64/src/ui/hud/stock/commands.rs
   - crates/sta64/src/ui/hud/button_border.rs
+  - crates/sta64/src/ui/hud/button_face.rs
   - crates/sta64/src/ui/hud/stock/buttons.rs
   - crates/sta64/src/ui/hud/stock/a1/control.rs
   - crates/sta64/src/ui/pause_box.rs
@@ -287,12 +288,33 @@ command it leaves out has no button, even one the HUD offers in its own layout
 (move, attack, stop, rally, and so on). An install without a command list gets
 STA64's own set, by the stock file names.
 
-Every grid button (commands, build items, special weapons) takes its state
-colours from the shared button ODF: `colorNormal`, `colorMouseOver`,
-`colorPressed`, `colorDisabled` and `colorActive`. The original reads that set
-once for all buttons, so a colour key in a command ODF of its own has no
-effect, in STA64 as in the original. A state the shared file leaves out keeps
-STA64's own tint.
+Every standard button takes its state colours from the shared button ODF:
+`colorNormal`, `colorMouseOver`, `colorPressed`, `colorDisabled` and
+`colorActive`. In the Armada II family looks these are the grid buttons
+(commands, build items, special weapons), the button panel, the minimap filter
+buttons, the pause box's unpause button and the objectives okay button. The
+original reads that set once for all buttons, so a colour key in a command ODF
+of its own has no effect, in STA64 as in the original. The face takes the
+colour of the first state that applies (disabled, pressed, active, mouse over,
+normal), multiplied into the picture's colour values as they are stored, so a
+value of 1 leaves the picture as drawn. Each part is a number from 0 to 1. An
+invented example that keeps the pictures as drawn except a reddish disabled
+state:
+
+```ini
+colorNormal    = 1 1 1
+colorMouseOver = 1 1 1
+colorPressed   = 1 1 1
+colorActive    = 1 1 1
+colorDisabled  = 0.6 0.2 0.2
+```
+
+A shared file that leaves one of the five out, or gives a part outside 0 to 1
+(which counts as left out for now), gets the previous rule: the colours it does
+give as a plain tint on the grid, STA64's own tints elsewhere. In Fleet
+Operations 4.0 and Roots the original also fills a special weapon's button by
+its recharge while one craft is selected; STA64 does not draw that fill yet. Armada I reads the same five keys; its buttons still use STA64's
+own colours.
 
 ### Sprites
 
