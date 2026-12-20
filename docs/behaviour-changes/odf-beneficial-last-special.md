@@ -1,4 +1,4 @@
-# PR #NN: ODF: the last commanded special's beneficial flag
+# PR #2309: ODF: the last commanded special's beneficial flag
 
 Evidence grade for every row: read from the executable and the three Fleet Operations
 hooks, static (the Roots engine leaves these routines unchanged). Native and Armada I

@@ -1,4 +1,4 @@
-# The last commanded special's beneficial flag (PR #NN)
+# The last commanded special's beneficial flag (PR #2309)
 
 ## Follow-ups
 
