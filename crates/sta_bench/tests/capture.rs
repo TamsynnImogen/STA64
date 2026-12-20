@@ -229,10 +229,13 @@ fn an_installed_skirmish_capture_replays_to_the_same_digest() {
     paths.sort();
     let map = paths
         .iter()
-        .filter(|p| p.to_ascii_lowercase().ends_with(".bzn"))
-        .filter_map(|p| vfs.read(p)?.ok())
-        .filter_map(|bytes| sta_bzn::parse(&bytes).ok())
-        .map(|bzn| sta_content::MapDef::convert_bzn_in(&bzn, &db, &vfs, &index).map)
+        .filter_map(|path| {
+            // The selected VFS stem locates Armada I's companion MDF.
+            // Unnamed conversion cannot recover those start positions.
+            let stem = path.strip_prefix("bzn/")?.strip_suffix(".bzn")?;
+            let bzn = sta_bzn::parse(&vfs.read(path)?.ok()?).ok()?;
+            Some(sta_content::MapDef::convert_bzn_named_in(&bzn, stem, &db, &vfs, &index).map)
+        })
         .find(|m| m.start_for(0).is_some() && m.start_for(1).is_some());
     let Some(map) = map else {
         eprintln!("SKIP: no map with two start positions");
@@ -240,6 +243,11 @@ fn an_installed_skirmish_capture_replays_to_the_same_digest() {
     };
     let s = setup(db.clone(), map, [playable[0].as_str(), playable[1].as_str()]);
     let mut game = Played::start(&s, Some(&races));
+    let opening = game.sim.view();
+    for seat in &s.players {
+        assert!(opening.units.iter().any(|unit| unit.owner == seat.id),
+            "{} has no starting unit on {}", seat.race, s.map.name);
+    }
     for tick in 0..300u32 {
         let cmds = if tick == 10 && game.sim.view().units.iter().any(|u| u.owner == PlayerId(0)) { vec![move_order(&game.sim, 0, 0)] } else { Vec::new() };
         game.step(&cmds);
