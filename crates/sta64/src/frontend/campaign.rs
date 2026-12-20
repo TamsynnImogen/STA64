@@ -270,7 +270,7 @@ impl Campaigns {
 
     /// Whether `mission` of `campaign` can be started.
     pub fn state(&self, campaign: &str, mission: usize) -> MissionState {
-        if !self.progress.available(&self.book, campaign).contains(&mission) {
+        if !self.progress.may_start(&self.book, campaign, mission) {
             return MissionState::Locked;
         }
         match self.blocked.iter().find(|b| b.campaign == campaign && b.index == mission) {
@@ -723,6 +723,9 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
     let state = cs.state(&c.id, pick);
     let picked = c.missions.get(pick);
     block(p, CSlot::ListDetails, mission_region(ctx, CSlot::ListDetails), |d| {
+        if let Some(overview) = &c.overview {
+            d.spawn(para(t, overview.clone(), t.small_size, t.text_dim));
+        }
         let Some(m) = picked else { return };
         d.spawn(para(t, mission_name(m), t.heading_size, t.title));
         match &state {

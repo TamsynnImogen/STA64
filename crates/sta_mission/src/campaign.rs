@@ -53,6 +53,8 @@ use crate::api::{MissionConfig, PlayerNumbering};
 use crate::runtime::{MissionEndState, MissionRuntime};
 use crate::Resolution;
 
+mod selector;
+
 // ---------------------------------------------------------------------------
 // Reading install data
 // ---------------------------------------------------------------------------
@@ -65,6 +67,11 @@ pub trait CampaignSource {
 
     fn exists(&self, path: &str) -> bool {
         self.read(path).is_some()
+    }
+
+    /// Selector metadata in override order, lowest layer first.
+    fn selector_files(&self) -> Vec<Vec<u8>> {
+        selector::PATHS.iter().filter_map(|path| self.read(path)).collect()
     }
 
     /// `label.map` (every layer for a VFS).
@@ -90,6 +97,21 @@ impl CampaignSource for Vfs {
 
     fn labels(&self) -> LabelMap {
         LabelMap::load(self)
+    }
+
+    fn selector_files(&self) -> Vec<Vec<u8>> {
+        let mut files = Vec::new();
+        for path in selector::PATHS {
+            for (name, source) in self.resolve_all(path) {
+                if let Some(layer) = self.layer_index(name)
+                    && let Ok(bytes) = self.read_from(layer, source)
+                {
+                    files.push((std::cmp::Reverse(layer), bytes));
+                }
+            }
+        }
+        files.sort_by_key(|(rank, _)| *rank);
+        files.into_iter().map(|(_, bytes)| bytes).collect()
     }
 
     /// With inheritance between layers (D11).
@@ -246,6 +268,10 @@ pub struct Campaign {
     /// Display name from `label.map`, if the install names it.
     pub name: Option<String>,
     pub missions: Vec<CampaignMission>,
+    /// Optional campaign introduction from the selector catalogue.
+    pub overview: Option<String>,
+    /// Custom missions use author locks independently of native progression.
+    pub custom_locks: BTreeMap<usize, bool>,
     /// The campaign that must be complete before this one opens.
     pub requires: Option<String>,
     /// What the shell says while it is locked.
@@ -297,19 +323,23 @@ impl CampaignBook {
             ));
         }
         let label = |key: &str| labels.get(key).first().cloned();
-        let campaigns = groups
+        let mut campaigns = groups
             .into_iter()
             .zip(slots)
             .enumerate()
             .map(|(slot_index, (group, slot))| Campaign {
                 id: slot.id.to_owned(),
                 slot: slot_index,
+                overview: None, custom_locks: BTreeMap::new(),
                 name: slot.name_label.and_then(label),
                 missions: group.iter().enumerate().map(|(i, bzn)| load_mission(src, &labels, i, bzn)).collect(),
                 requires: slot.requires.map(|(r, _)| slots[r].id.to_owned()),
                 locked_text: slot.requires.and_then(|(_, l)| l).and_then(label),
             })
             .collect();
+        if layout == ShellLayout::Armada2 {
+            selector::apply(src, &labels, &mut campaigns, &mut warnings);
+        }
         let give_all_missions = src
             .cfg_value("ART_CFG.h", "GIVE_ALL_MISSIONS")
             .and_then(|v| v.trim().parse::<i64>().ok())
@@ -681,6 +711,14 @@ impl CampaignProgress {
         book.campaign(campaign).is_some_and(|c| {
             !c.missions.is_empty() && c.requires.as_deref().is_none_or(|r| self.state(r).complete)
         })
+    }
+
+    /// Enforce the same author locks at both selection and launch.
+    pub fn may_start(&self, book: &CampaignBook, campaign: &str, mission: usize) -> bool {
+        if let Some(locked) = book.campaign(campaign).and_then(|c| c.custom_locks.get(&mission)) {
+            return !locked && self.is_open(book, campaign);
+        }
+        self.available(book, campaign).contains(&mission)
     }
 
     /// The missions the shell lists for an open campaign (0..=reached).
@@ -1229,7 +1267,7 @@ impl CampaignRunner {
             .missions
             .get(mission)
             .ok_or_else(|| StartError::NoSuchMission { campaign: campaign.to_owned(), mission })?;
-        if !self.progress.available(&self.book, campaign).contains(&mission) {
+        if !self.progress.may_start(&self.book, campaign, mission) {
             return Err(StartError::Locked { campaign: campaign.to_owned(), mission });
         }
         let (path, reader) = host.script(c, m).map_err(StartError::Blocked)?;

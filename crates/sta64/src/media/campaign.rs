@@ -258,6 +258,7 @@ mod tests {
                 missions: vec![mission(0, "fed1.bzn", &["F1DEM1.bik", "F1DEM2.bik"]), mission(1, "fed2.bzn", &[])],
                 requires: None,
                 locked_text: None,
+                overview: None, custom_locks: Default::default(),
             }],
             give_all_missions: false,
             warnings: vec![],
