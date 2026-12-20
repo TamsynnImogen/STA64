@@ -19,8 +19,12 @@ fn fx(v: f64) -> Fixed {
 
 /// The fake content with `fx_station` costing `cost` and `officers`.
 fn db(cost: [f64; 4], officers: f64) -> Arc<ContentDb> {
+    db_in(sta_content::fake::db().profile(), cost, officers)
+}
+
+fn db_in(profile: sta_content::Profile, cost: [f64; 4], officers: f64) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
-    let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
     for w in fake.weapons() {
         b = b.weapon(w.clone());
     }
@@ -93,4 +97,24 @@ fn build_shortfall_names_resources_first_then_officers() {
     assert_eq!(build_shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [2.0, 5.0]), key), Some(Shortfall::Officers), "2 + 4 is over 5");
     assert_eq!(build_shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [1.0, 5.0]), key), None, "1 + 4 fits 5");
     assert_eq!(build_shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [9.0, 0.0]), key), None, "a limit of 0 is no cap");
+}
+
+/// The Armada II family names a crew shortfall after the resources: the station's `crewCost` above
+/// the team crew, a team below zero even for a cost of 0. Native and a seat without a crew pool
+/// are not tested.
+#[test]
+fn build_shortfall_names_the_crew_in_the_armada_two_family() {
+    let with_crew = |crew: Option<f64>| PlayerView { crew: crew.map(fx), ..view([20.0, 0.0, 0.0, 0.0], [0.0, 0.0]) };
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        let db = db_in(profile, [20.0, 0.0, 0.0, 0.0], 0.0);
+        let key = db.key("fx_station").unwrap();
+        let crew = f64::from(db.unit(key).unwrap().crew.to_f32());
+        assert_eq!(build_shortfall(&db, &with_crew(Some(crew)), key), None, "{profile:?}");
+        assert_eq!(build_shortfall(&db, &with_crew(Some(crew - 1.0)), key), Some(Shortfall::Crew), "{profile:?}");
+        assert_eq!(build_shortfall(&db, &with_crew(None), key), None, "{profile:?}");
+        let short = PlayerView { crew: Some(fx(crew - 1.0)), ..view([19.0, 0.0, 0.0, 0.0], [0.0, 0.0]) };
+        assert_eq!(build_shortfall(&db, &short, key), Some(Shortfall::Resource(0)), "{profile:?}: resources first");
+    }
+    let db = db([20.0, 0.0, 0.0, 0.0], 0.0);
+    assert_eq!(build_shortfall(&db, &with_crew(Some(0.0)), db.key("fx_station").unwrap()), None, "Native");
 }

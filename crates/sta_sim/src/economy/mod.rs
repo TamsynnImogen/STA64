@@ -81,7 +81,7 @@ pub mod recycle;
 #[cfg(test)]
 mod recycle_tests;
 mod script_world;
-mod seat;
+pub(crate) mod seat;
 mod ships;
 pub(crate) use ships::ShipAttackRow;
 pub(crate) mod trade;

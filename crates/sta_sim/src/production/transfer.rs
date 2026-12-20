@@ -38,6 +38,10 @@ impl Production {
             crew_capacity: None,
             children: Vec::new(),
         };
+        let armada2 = db.is_some_and(|db| db.profile().is_armada2());
+        if let Some(db) = db.filter(|_| armada2) {
+            plan.crew_capacity = Some(eco.crew_capacity(units, db, unit.owner));
+        }
         let stock = eco.stock_of(unit.owner);
         let mut balance = std::array::from_fn(|i| stock.get(i).copied().unwrap_or(Fixed::ZERO));
         if let Some(deploy) = self.deploys.get(id) {
@@ -47,6 +51,9 @@ impl Production {
             let def = db?.unit(deploy.def)?;
             if deploy.paid {
                 plan.credit(&mut balance, unit.owner, &eco.scaled_cost(unit.owner, &def.build.cost), true)?;
+                if armada2 {
+                    plan.owe_crew(unit.owner, def.crew)?;
+                }
             }
         }
         for (child, weld) in self.welds.iter().filter(|(_, w)| w.builder == id) {
@@ -76,6 +83,9 @@ impl Production {
             }
             let prepaid = db?.unit_features(db?.unit(unit.def)?).pay_on_queue;
             plan.credit(&mut balance, unit.owner, &eco.scaled_cost(unit.owner, &def.build.cost), prepaid)?;
+            if prepaid && armada2 {
+                plan.owe_crew(unit.owner, def.crew)?;
+            }
             plan.children.push(child);
         }
         let Some(queue) = self.queues.get(id) else {
@@ -116,14 +126,10 @@ impl Production {
             plan.credit(&mut balance, unit.owner, &eco.scaled_cost(unit.owner, &def.build.cost), refundable)?;
             // The Armada II family gives back each refunded job's `crewCost` with the other costs;
             // Armada I only its officer quarters' crew.
-            let crew = if db?.profile().is_armada2() { def.crew } else { super::officer_upgrades::crew_cost(def) };
-            if refundable && crew != Fixed::ZERO {
-                let owed = plan.crew_refund.map_or(Fixed::ZERO, |(_, paid)| paid);
-                plan.crew_refund = Some((unit.owner, Fixed::from_bits(owed.to_bits().checked_add(crew.to_bits())?)));
+            let crew = if armada2 { def.crew } else { super::officer_upgrades::crew_cost(def) };
+            if refundable {
+                plan.owe_crew(unit.owner, crew)?;
             }
-        }
-        if let Some(db) = db.filter(|db| db.profile().is_armada2()) {
-            plan.crew_capacity = Some(eco.crew_capacity(units, db, unit.owner));
         }
         Some(plan)
     }
@@ -164,6 +170,15 @@ impl Production {
 }
 
 impl TransferPlan {
+    /// Add a refunded job's crew to what the old owner gets back; `None` on overflow.
+    fn owe_crew(&mut self, owner: PlayerId, crew: Fixed) -> Option<()> {
+        if crew != Fixed::ZERO {
+            let owed = self.crew_refund.map_or(Fixed::ZERO, |(_, paid)| paid);
+            self.crew_refund = Some((owner, Fixed::from_bits(owed.to_bits().checked_add(crew.to_bits())?)));
+        }
+        Some(())
+    }
+
     fn credit(
         &mut self,
         balance: &mut [Fixed; RESOURCES],

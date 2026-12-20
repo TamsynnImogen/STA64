@@ -16,6 +16,10 @@ fn pos(x: i32) -> Vec3 {
 }
 
 fn content(pay_on_queue: bool) -> Arc<ContentDb> {
+    content_in(sta_content::fake::db().profile(), pay_on_queue)
+}
+
+fn content_in(profile: sta_content::Profile, pay_on_queue: bool) -> Arc<ContentDb> {
     let base = sta_content::fake::db();
     let mut features = base.features().clone();
     features.pay_on_queue = pay_on_queue;
@@ -41,7 +45,7 @@ fn content(pay_on_queue: bool) -> Arc<ContentDb> {
     unsupported_cost.hull = Fixed::from_int(100);
     unsupported_cost.build.cost = vec![Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::ONE];
     let mut builder = ContentDb::builder()
-        .profile(base.profile())
+        .profile(profile)
         .features(features)
         .unit(rig)
         .unit(background)
@@ -58,10 +62,14 @@ fn content(pay_on_queue: bool) -> Arc<ContentDb> {
 }
 
 fn game(pay_on_queue: bool) -> Sim {
+    game_with(content(pay_on_queue))
+}
+
+fn game_with(content: Arc<ContentDb>) -> Sim {
     Sim::from_setup(&GameSetup {
         seed: 19,
         map: Arc::new(MapDef::empty()),
-        content: content(pay_on_queue),
+        content,
         players: [0, 1, 2]
             .map(|id| PlayerSetup {
                 id: PlayerId(id),
@@ -541,4 +549,36 @@ fn rig_and_planet_capture_replay_same_build_with_identical_events_and_digests() 
         assert_eq!(rerun.planet_crew_capacity(PlayerId(1)), expected.2);
     }
     assert_eq!(rerun.digest(), digest);
+}
+
+/// The Armada II family: a capture gives back the crew of a paid pending deploy and of a weld paid
+/// on queueing with the other costs, through the team crew add (STA64's capture refund contract).
+#[test]
+fn capture_refunds_the_crew_of_a_paid_deploy_and_weld_in_the_armada_two_family() {
+    use sta_content::{CrewRules, Profile, Rules};
+    let crew = |sim: &Sim| sim.economy.crew_of(PlayerId(0)).unwrap();
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for pay_on_queue in [false, true] {
+            let rules = Rules::default().with_crew(CrewRules { starting_capacity: Some(5_000), max_crew: None, clamps_stock: false, races: Vec::new() });
+            let db = Arc::new((*content_in(profile, pay_on_queue)).clone().with_rules(rules));
+            let start = |site: i32| {
+                let mut sim = game_with(db.clone());
+                let rig = spawn(&mut sim, "completion_rig", PlayerId(0), 0);
+                fund(&mut sim, 2000);
+                sim.economy.set_personnel(PlayerId(0), Some(Fixed::from_int(2000)), None);
+                build(&mut sim, rig, "fx_station", Some(pos(site)));
+                (sim, rig)
+            };
+            // A pending deploy is paid only on queueing.
+            let (mut sim, rig) = start(400);
+            assert_eq!(crew(&sim), Fixed::from_int(if pay_on_queue { 1000 } else { 2000 }), "{profile:?} {pay_on_queue}");
+            step_accepted(&mut sim, &[team(0, rig, PlayerId(1))]);
+            assert_eq!(crew(&sim), Fixed::from_int(2000), "{profile:?} {pay_on_queue}: deploy refund");
+            // A weld is paid; only a payment made on queueing comes back.
+            let (mut sim, rig) = start(10);
+            assert_eq!(crew(&sim), Fixed::from_int(1000), "{profile:?} {pay_on_queue}");
+            step_accepted(&mut sim, &[team(0, rig, PlayerId(1))]);
+            assert_eq!(crew(&sim), Fixed::from_int(if pay_on_queue { 2000 } else { 1000 }), "{profile:?} {pay_on_queue}: weld refund");
+        }
+    }
 }

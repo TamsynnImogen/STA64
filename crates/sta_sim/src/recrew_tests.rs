@@ -614,7 +614,7 @@ fn installed_station_recrew_records_a_binary_replay() {
         .crew()
         .filter(|rules| rules.clamps_stock)
         .and_then(|_| {
-            crate::economy::Economy::derived_crew_capacity(&control.units, &db, &control.attrs, ME)
+            crate::economy::Economy::derived_crew_capacity(&control.units, &db, ME)
         })
         .map_or(n(1_000_000), |capacity| capacity / n(2));
     let initialise = [

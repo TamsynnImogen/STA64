@@ -90,18 +90,15 @@ fn capacity_of(rules: &sta_content::CrewRules, gain_cap: Fixed, offset: Fixed) -
 impl Economy {
     /// The capacity of `player`'s crew pool without a script offset (None when
     /// the content has no crew rules).
-    pub(crate) fn derived_crew_capacity(units: &Entities, db: &ContentDb, attrs: &crate::attrs::Attrs, player: PlayerId) -> Option<Fixed> {
-        let rules = db.rules().crew()?;
-        let (_, gain_cap) = team_numbers(units, db, attrs, rules, player);
-        Some(capacity_of(rules, gain_cap, Fixed::ZERO))
+    pub(crate) fn derived_crew_capacity(units: &Entities, db: &ContentDb, player: PlayerId) -> Option<Fixed> {
+        Some(capacity_of(db.rules().crew()?, gain_capacity(units, db, player), Fixed::ZERO))
     }
 
     /// The capacity of `player`'s crew pool with a script's offset, as a crew add clamps to it
-    /// (`None` when the content has no crew rules). The accumulation rate is not needed, so
-    /// neither are the script races.
+    /// (`None` when the content has no crew rules).
     pub(crate) fn crew_capacity(&self, units: &Entities, db: &ContentDb, player: PlayerId) -> Option<Fixed> {
-        let rules = db.rules().crew()?;
-        Some(capacity_of(rules, gain_capacity(units, db, player), self.crew_capacity_adjust(player)))
+        let derived = Self::derived_crew_capacity(units, db, player)?;
+        Some(Fixed::from_bits(derived.to_bits().saturating_add(self.crew_capacity_adjust(player).to_bits())))
     }
 }
 

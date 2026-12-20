@@ -131,7 +131,7 @@ impl Sim {
             return db.profile() == sta_content::Profile::Sta1Classic
                 && self.economy.a1_dilithium_edit(&db, player, op, x);
         }
-        let capacity = Economy::derived_crew_capacity(&self.units, &db, &self.attrs, player);
+        let capacity = Economy::derived_crew_capacity(&self.units, &db, player);
         let census = self.production.officer_census(&self.units, &db, player);
         let officers = self.officer_limit(player).map(|cap| (census, cap, db.a1_officers()));
         self.economy.team_op(player, op, x, capacity, officers)

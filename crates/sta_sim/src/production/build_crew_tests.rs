@@ -113,3 +113,37 @@ fn a_team_below_zero_crew_starts_no_build() {
         assert!(sim.production.queues.get(yard).unwrap()[0].started, "{profile:?}");
     }
 }
+
+/// A construction rig pays as it deploys (or on queueing, for a rig that charges then): without
+/// the station's crew the deploy is dropped (or the order refused); with it the deploy takes it.
+#[test]
+fn a_rig_deploy_needs_and_takes_the_station_crew() {
+    for profile in A2_FAMILY {
+        let station_crew = |sim: &Sim| sim.content().unwrap().unit(key(sim, "fx_station")).unwrap().crew;
+        // Charged on deploy: the order is taken, the deploy dropped on arrival.
+        let mut sim = game_with_content(crew_content(profile, false, 80, 100_000));
+        let rig = spawn(&mut sim, "fx_rig", v(0, 0));
+        fund(&mut sim, 10_000);
+        let short = Fixed::from_bits(station_crew(&sim).to_bits() - Fixed::ONE.to_bits());
+        sim.economy.set_personnel(P0, Some(short), None);
+        assert!(build(&mut sim, rig, "fx_station", Some(v(400, 0))), "{profile:?}");
+        let mut log = Vec::new();
+        run(&mut sim, 600, &mut log);
+        assert!(sim.production.to_rec().welds.is_empty(), "{profile:?}: no weld");
+        assert!(!sim.production.is_deploying(rig), "{profile:?}: deploy dropped");
+        assert_eq!(crew(&sim), short, "{profile:?}");
+        // With the crew the deploy goes up and takes it.
+        sim.economy.set_personnel(P0, Some(station_crew(&sim)), None);
+        assert!(build(&mut sim, rig, "fx_station", Some(v(400, 0))), "{profile:?}");
+        run(&mut sim, 600, &mut log);
+        assert_eq!(sim.production.to_rec().welds.len(), 1, "{profile:?}: welding");
+        assert_eq!(crew(&sim), Fixed::ZERO, "{profile:?}");
+        // Charged on queueing: the order itself is refused.
+        let mut sim = game_with_content(crew_content(profile, true, 80, 100_000));
+        let rig = spawn(&mut sim, "fx_rig", v(0, 0));
+        fund(&mut sim, 10_000);
+        sim.economy.set_personnel(P0, Some(short), None);
+        assert!(!build(&mut sim, rig, "fx_station", Some(v(400, 0))), "{profile:?}");
+        assert_eq!(crew(&sim), short, "{profile:?}");
+    }
+}

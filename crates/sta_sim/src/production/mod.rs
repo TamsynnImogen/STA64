@@ -291,7 +291,7 @@ fn job_ticks(db: &ContentDb, job: &Item, factor: Option<f32>) -> u64 {
 fn can_pay(eco: &Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool {
     let Some(d) = db.unit(def) else { return false };
     let crew_ok = if db.profile().is_armada2() {
-        eco.crew_of(p).is_none_or(|pool| d.crew <= pool)
+        !afford::crew_short(db, d, eco.crew_of(p))
     } else {
         let crew = officer_upgrades::crew_cost(d);
         crew == Fixed::ZERO || eco.crew_of(p).is_some_and(|pool| pool >= crew)
@@ -357,7 +357,7 @@ fn apply_build_crew(eco: &mut Economy, p: PlayerId, x: Fixed, capacity: Option<F
         None => Fixed::from_bits(pool.to_bits().saturating_add(x.to_bits())),
     };
     let limit = eco.officer_base(p);
-    eco.set_personnel(p, Some(to), limit);
+    eco.set_personnel(p, Some(crate::economy::seat::bound(to)), limit);
 }
 
 impl Production {
