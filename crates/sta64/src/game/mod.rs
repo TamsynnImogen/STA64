@@ -65,6 +65,9 @@ pub struct LocalRace {
     pub sprites_override_global: bool,
     /// The gameplay playlist (calm music), empty when the install names none.
     pub music: Vec<String>,
+    /// The race ODF's in-game button sounds (`clickSound`, `rolloverSound` or their defaults);
+    /// `None` in Armada I, whose engine has no such keys, and for a race the install does not list.
+    pub button_sounds: Option<sta_content::RaceButtonSounds>,
 }
 
 /// The seats of a skirmish, and what was decided on the way.
@@ -144,6 +147,7 @@ pub fn local_race(races: &Races, name: &str) -> LocalRace {
         interface_sprites: def.and_then(|r| r.interface_sprites.clone()),
         music: def.map(|r| races.playlist(r, true)).unwrap_or_default(),
         sprites_override_global: def.is_some_and(|r| r.interface_sprites_override_global),
+        button_sounds: def.and_then(|r| races.button_sounds(&r.name)).cloned(),
     }
 }
 
@@ -597,7 +601,7 @@ mod gui_selection_tests {
             .add_systems(Update, apply_race);
         app.insert_resource(LocalRace {
             name: "test".into(), interface: Some("gui_test.cfg".into()),
-            interface_sprites: Some("gui_test.spr".into()), music: Vec::new(), sprites_override_global: false,
+            interface_sprites: Some("gui_test.spr".into()), music: Vec::new(), sprites_override_global: false, button_sounds: None,
         });
         app.update();
         assert_eq!(app.world().resource::<HudConfig>().gui.as_ref().unwrap().canvas, (1600, 1200));

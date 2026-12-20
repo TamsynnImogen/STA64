@@ -66,6 +66,12 @@ pub trait SoundResolver: Send + Sync {
     fn audio_params(&self) -> Option<sta_assets::audio::AudioParams> {
         None
     }
+
+    /// Whether `name` is a sound file the mount has. A resolver that reads no install accepts
+    /// every name (it has nothing to check against).
+    fn has_sound(&self, _name: &str) -> bool {
+        true
+    }
 }
 
 /// Resolves nothing and says so once: without an install there is no sound data (AUD-06).
@@ -139,10 +145,12 @@ impl BankResolver {
         asked.existing(|n| ui::sound_exists(&self.vfs, n))
     }
 
-    /// Mount `root` (+ `active_mod`) as the game does; `None` and a warning when it fails.
+    /// Mount `root` (+ `active_mod`) as the game's content does, the Roots settings-folder copy of
+    /// each mod included (#2230: a mod's own sounds there were found by the content but not by
+    /// sound); `None` and a warning when it fails.
     pub fn mount(root: &std::path::Path, active_mod: Option<&str>) -> Option<Self> {
-        match sta_vfs::Vfs::mount_install(root, active_mod) {
-            Ok(vfs) => Some(Self::new(vfs)),
+        match sta_content::profile::mount_install(root, active_mod) {
+            Ok((vfs, _)) => Some(Self::new(vfs)),
             Err(e) => {
                 warn!("audio: cannot mount {} for sound ({e}); sound is off", root.display());
                 None
@@ -162,6 +170,10 @@ impl SoundResolver for BankResolver {
 
     fn audio_params(&self) -> Option<sta_assets::audio::AudioParams> {
         self.params
+    }
+
+    fn has_sound(&self, name: &str) -> bool {
+        ui::sound_exists(&self.vfs, name)
     }
 
     fn event(&self, name: &str) -> Option<EventInfo> {

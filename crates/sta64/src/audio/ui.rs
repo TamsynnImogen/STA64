@@ -1,10 +1,17 @@
 //! UI sounds (AUD-05): click, hover, error and chat sounds on the UI bus.
 //!
-//! Names follow the engine's config. `RTS_CFG.h` gives `cfgSOUND_BUTTON_SAMPLE`
-//! (the HUD's click), `cfgSOUND_SHELL_BUTTON_HOVER` / `_CLICK` (the menus) and the
-//! chat pair; [`UiSounds::from_cfg`] reads them. The HUD's rollover is not in the
-//! config header (stock reads it from the GUI config's button section), so it defaults
-//! to the Federation file.
+//! Names follow the engine's config. `RTS_CFG.h` gives `cfgSOUND_SHELL_BUTTON_HOVER` /
+//! `_CLICK` (the menus) and the chat pair; [`UiSounds::from_cfg`] reads them.
+//!
+//! The in-game (HUD) buttons take their click and rollover from the local player's race ODF
+//! (`clickSound`, `rolloverSound`, defaults built from the race's `name`; #2230): at match start
+//! the Armada II family engines (stock, Fleet Operations 3.x and 4, Roots) set the sounds of every
+//! standard button from that race, and the header's `cfgSOUND_BUTTON_SAMPLE` is played only by
+//! the sound settings dialog (read from the executable, static). [`apply_race_button_sounds`] does
+//! that; a race file the mount lacks is logged once and replaced by the engine's own button sound,
+//! and by silence when that is missing too ([`UiSounds::with_race_buttons`]). Until a race is set
+//! (the viewer, a bench scene) and in Armada I, whose engine has no such keys, the HUD click stays
+//! the header's sample and the rollover the Federation file, as before.
 //!
 //! Which keys exist depends on the install (read from data, AUD-06): the Fleet
 //! Operations family (FO 3.2.7, Roots, FO 4.0, STA2 Classic, Dominion War) sets the
@@ -64,6 +71,10 @@ pub const CHAT_RECEIVE: &str = "Chatreceive.ogg";
 /// The engine's shell button sounds when a button has none of its own.
 pub const SHELL_HOVER_FALLBACK: &str = "cornron.wav";
 pub const SHELL_CLICK_FALLBACK: &str = "cornrclk.wav";
+/// The Armada II family engines' own in-game button sounds, played when the race's file is
+/// missing (fixed file names the engine opens from the install; read from the executable, static).
+pub const HUD_HOVER_FALLBACK: &str = "trekover.wav";
+pub const HUD_CLICK_FALLBACK: &str = "trekbeep.wav";
 
 /// Sound file names for each UI event.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
@@ -125,6 +136,26 @@ impl UiSounds {
         }
     }
 
+    /// The in-game button sounds of `race` (#2230), as the engine sets them at match start: each
+    /// configured name the mount has (`exists`) is kept; a missing one is replaced by the engine's
+    /// own button sound ([`HUD_CLICK_FALLBACK`], [`HUD_HOVER_FALLBACK`]), and by silence (an empty
+    /// name) when that is missing too. `missing` hears each name that was not found, once per call,
+    /// as the engine logs it once when the sounds are set rather than on every click.
+    pub fn with_race_buttons(&self, race: &sta_content::RaceButtonSounds, exists: impl Fn(&str) -> bool, mut missing: impl FnMut(&str)) -> Self {
+        let mut pick = |name: &str, fallback: &str| {
+            for n in [name, fallback] {
+                if !n.is_empty() && exists(n) {
+                    return n.to_owned();
+                }
+                missing(n);
+            }
+            String::new()
+        };
+        let hud_hover = pick(&race.rollover, HUD_HOVER_FALLBACK);
+        let hud_click = pick(&race.click, HUD_CLICK_FALLBACK);
+        Self { hud_click, hud_hover, ..self.clone() }
+    }
+
     /// The file for an event in a context.
     pub fn name(&self, sound: UiSound, ctx: UiContext) -> &str {
         match (sound, ctx) {
@@ -179,6 +210,7 @@ impl Plugin for UiSoundPlugin {
             .init_resource::<UiContext>()
             .add_observer(hover_sound)
             .add_systems(Update, sync_context.before(theme_clicks).in_set(crate::app::GameSet::Audio))
+            .add_systems(Update, apply_race_button_sounds.before(play_ui_sounds).in_set(crate::app::GameSet::Audio))
             .add_systems(Update, (theme_clicks, play_ui_sounds).chain().before(super::play_sounds).in_set(crate::app::GameSet::Audio));
     }
 }
@@ -197,6 +229,28 @@ fn sync_context(state: Option<Res<State<crate::app::AppState>>>, mut ctx: ResMut
     if *ctx != want {
         *ctx = want;
     }
+}
+
+/// Sets the HUD's click and rollover from the local player's race ([`UiSounds::with_race_buttons`]):
+/// when the race's sounds change, and again when the sound table is replaced (a remount). The
+/// race keeps them until another race sets its own, as the engine's button sounds stay set.
+fn apply_race_button_sounds(
+    race: Option<Res<crate::game::LocalRace>>,
+    resolver: Option<Res<super::Resolver>>,
+    sounds: Option<ResMut<UiSounds>>,
+    mut applied: Local<Option<sta_content::RaceButtonSounds>>,
+) {
+    let (Some(race), Some(resolver), Some(mut sounds)) = (race, resolver, sounds) else { return };
+    let Some(wanted) = race.button_sounds.as_ref() else { return };
+    // `is_changed` does not see this system's own write: only a new table (a remount) or a new race.
+    if !sounds.is_changed() && applied.as_ref() == Some(wanted) {
+        return;
+    }
+    let next = sounds.with_race_buttons(wanted, |n| resolver.0.has_sound(n), |n| warn!("audio: could not find button sound {n:?}"));
+    if *sounds != next {
+        *sounds = next;
+    }
+    *applied = Some(wanted.clone());
 }
 
 /// The pointer comes onto an enabled button, toggle or list row.
@@ -356,6 +410,94 @@ mod tests {
         // Nothing present: all silent (an empty name makes no PlaySound: see `empty_names_play_nothing`).
         let none = UiSounds::default().existing(|_| false);
         assert!([&none.hud_click, &none.hud_hover, &none.shell_click, &none.shell_hover, &none.error, &none.chat_send, &none.chat_receive].iter().all(|n| n.is_empty()));
+    }
+
+    fn race_buttons(click: &str, rollover: &str) -> sta_content::RaceButtonSounds {
+        sta_content::RaceButtonSounds { click: click.into(), rollover: rollover.into() }
+    }
+
+    /// #2230: the race's files when the mount has them, else the engine's own button sounds, else
+    /// silence; each missing name is reported once per setting, not per click.
+    #[test]
+    fn race_button_sounds_fall_back_to_the_engine_sounds_then_silence() {
+        let base = UiSounds::default();
+        let race = race_buttons("fx_click.wav", "fx_rollover.wav");
+        let mut missing = Vec::new();
+        let all = base.with_race_buttons(&race, |_| true, |n| missing.push(n.to_owned()));
+        assert_eq!((all.hud_click.as_str(), all.hud_hover.as_str()), ("fx_click.wav", "fx_rollover.wav"));
+        assert!(missing.is_empty());
+        assert_eq!((all.shell_click.as_str(), all.shell_hover.as_str(), all.error.as_str()), (SHELL_CLICK, SHELL_HOVER, ERROR), "only the HUD pair changes");
+
+        let engine = base.with_race_buttons(&race, |n| n == HUD_CLICK_FALLBACK || n == HUD_HOVER_FALLBACK, |n| missing.push(n.to_owned()));
+        assert_eq!((engine.hud_click.as_str(), engine.hud_hover.as_str()), (HUD_CLICK_FALLBACK, HUD_HOVER_FALLBACK));
+        assert_eq!(missing, ["fx_rollover.wav", "fx_click.wav"]);
+
+        missing.clear();
+        let none = base.with_race_buttons(&race, |_| false, |n| missing.push(n.to_owned()));
+        assert!(none.hud_click.is_empty() && none.hud_hover.is_empty(), "nothing to play: silent");
+        assert_eq!(missing.len(), 4);
+    }
+
+    /// #2230: in a match the HUD buttons click and roll over with the local race's sounds (not the
+    /// header's sample); the menus keep the shell sounds; a new table (a remount) gets them again.
+    #[test]
+    fn the_local_race_sets_the_hud_button_sounds() {
+        let (mut app, log) = app();
+        app.insert_resource(crate::game::LocalRace {
+            name: "fx".into(),
+            interface: None,
+            interface_sprites: None,
+            music: Vec::new(),
+            sprites_override_global: false,
+            button_sounds: Some(race_buttons("fx_click.wav", "fx_rollover.wav")),
+        });
+        app.update();
+        log.drain();
+        for (s, name) in [(UiSound::Click, "fx_click.wav"), (UiSound::Hover, "fx_rollover.wav")] {
+            app.world_mut().write_message(s);
+            app.update();
+            assert_eq!(plays(&log), [(name.to_owned(), Bus::Ui)], "{s:?}");
+        }
+        *app.world_mut().resource_mut::<UiContext>() = UiContext::Shell;
+        app.world_mut().write_message(UiSound::Click);
+        app.update();
+        assert_eq!(plays(&log), [(SHELL_CLICK.to_owned(), Bus::Ui)], "menus keep the shell sound");
+        *app.world_mut().resource_mut::<UiContext>() = UiContext::Hud;
+        app.insert_resource(UiSounds::default());
+        app.update();
+        app.world_mut().write_message(UiSound::Click);
+        app.update();
+        assert_eq!(plays(&log), [("fx_click.wav".to_owned(), Bus::Ui)], "kept over a new table");
+        // Armada I (no race button sounds): the HUD keeps the table's click.
+        app.world_mut().resource_mut::<crate::game::LocalRace>().button_sounds = None;
+        app.insert_resource(UiSounds::default());
+        app.update();
+        app.world_mut().write_message(UiSound::Click);
+        app.update();
+        assert_eq!(plays(&log), [(HUD_CLICK.to_owned(), Bus::Ui)]);
+    }
+
+    /// #2230: sound resolves a Roots mod's own files from its settings-folder copy, as the content
+    /// mount does, and from the mod's own folder.
+    #[test]
+    fn a_mods_own_button_sounds_resolve_from_every_layer_the_content_mounts() {
+        let dir = std::env::temp_dir().join(format!("sta64-2230-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |rel: &str, text: &str| {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        let m = "Fleet Ops Fx";
+        write("Data/odf/fx_base.odf", "classLabel = \"craft\"\n");
+        write(&format!("Data/Mods/{m}/info.ini"), &format!("[mod]\nName = {m}\n"));
+        write(&format!("Data/Mods/{m}/sounds/effects/fx_click.wav"), "");
+        write(&format!("Data/settings_saves_logs/mods/{m}/sounds/effects/fx_rollover.wav"), "");
+        let r = crate::audio::BankResolver::mount(&dir, Some(m)).expect("mounts");
+        assert!(r.has_sound("fx_click.wav"), "the mod's own folder");
+        assert!(r.has_sound("FX_ROLLOVER.wav"), "the Roots settings-folder copy of the mod");
+        assert!(!r.has_sound("fx_absent.wav"));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// Accepts any name and decodes it to silence.

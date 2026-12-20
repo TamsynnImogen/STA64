@@ -64,6 +64,20 @@ pub struct RaceLogLabels {
     pub recycled: Option<String>,
 }
 
+/// The sounds every standard in-game button plays, from the race ODF (#2230). The Armada II family
+/// (stock Armada II, Fleet Operations 3.x and 4, Roots) reads `clickSound` and `rolloverSound` when a
+/// race is set up; absent, each defaults to the race's `name` as written with `_click.wav` or
+/// `_rollover.wav` appended. At match start the local player's race sets them for every standard
+/// button (read from the executable, static; the Fleet Operations hooks and Roots leave the reads and
+/// the call unchanged). Armada I has no such keys (no literal in its executable): no entry there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RaceButtonSounds {
+    /// `clickSound`: played when a standard button is pressed.
+    pub click: String,
+    /// `rolloverSound`: played when the pointer comes onto a standard button.
+    pub rollover: String,
+}
+
 /// One race ODF.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RaceDef {
@@ -347,6 +361,8 @@ pub struct Races {
     /// The officer text keys of races that author any, by race key.
     officer_text: Vec<(String, RaceOfficerText)>,
     log_labels: Vec<(String, RaceLogLabels)>,
+    /// `clickSound` / `rolloverSound` with their defaults, by race key; empty in Armada I ([`RaceButtonSounds`]).
+    button_sounds: Vec<(String, RaceButtonSounds)>,
     /// `insufficientOfficersEvent` by race key and by ODF stem, races that author one (Armada II family only).
     officer_events: Vec<(String, String)>,
     gift_denied: Vec<(String, u8)>,
@@ -466,13 +482,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new() }, warnings);
+                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new() }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new() }, warnings);
+            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new() }, warnings);
         }
         // Both stock loaders initialise the count to zero before reading it, and the Fleet
         // Operations engines run the stock loader (read from the executables, static). Native
@@ -510,6 +526,7 @@ impl Races {
         let mut xp_denied = Vec::new();
         let mut officer_text: Vec<(String, RaceOfficerText)> = Vec::new();
         let mut log_labels: Vec<(String, RaceLogLabels)> = Vec::new();
+        let mut button_sounds: Vec<(String, RaceButtonSounds)> = Vec::new();
         let mut officer_events: Vec<(String, String)> = Vec::new();
         let mut gift_denied = Vec::new();
         let mut authored_names = Vec::new();
@@ -717,6 +734,15 @@ impl Races {
                     if labels != RaceLogLabels::default() {
                         log_labels.push((name.clone(), labels));
                     }
+                    if profile != Profile::Sta1Classic {
+                        // The default is built from `name` as written (the lookup ignores case).
+                        let authored = o.str("name").map_or_else(|| name.clone(), |n| n.trim().to_owned());
+                        let sounds = RaceButtonSounds {
+                            click: text("clicksound").unwrap_or_else(|| format!("{authored}_click.wav")),
+                            rollover: text("rolloversound").unwrap_or_else(|| format!("{authored}_rollover.wav")),
+                        };
+                        button_sounds.push((name.clone(), sounds));
+                    }
                     // The event a producer of the race's team says when a build waits for officers: the Armada II
                     // family reads it from the race ODF; Armada I has no such key (read from the executable, static).
                     if profile != Profile::Sta1Classic
@@ -789,12 +815,12 @@ impl Races {
         collect_latinum_denied.dedup();
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, officer_text, log_labels, officer_events, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names }, warnings)
+        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, officer_text, log_labels, button_sounds, officer_events, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
         let authored_names = races.iter().map(|r| r.name.clone()).collect();
-        Races { authored_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
+        Races { authored_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
     }
 
     /// The race whose `name` a unit's `race` value matches only when letter case is ignored, if
@@ -887,6 +913,12 @@ impl Races {
     pub fn log_labels(&self, name: &str) -> Option<&RaceLogLabels> {
         let n = name.trim().to_ascii_lowercase();
         self.log_labels.iter().find(|(k, _)| *k == n).map(|(_, t)| t)
+    }
+
+    /// The race's in-game button sounds by race key (any case); `None` in Armada I and for an unknown race.
+    pub fn button_sounds(&self, name: &str) -> Option<&RaceButtonSounds> {
+        let n = name.trim().to_ascii_lowercase();
+        self.button_sounds.iter().find(|(k, _)| *k == n).map(|(_, t)| t)
     }
 
     pub(crate) fn log_label_table(&self) -> &[(String, RaceLogLabels)] {
@@ -1342,6 +1374,31 @@ mod tests {
         assert!(races.get("child").unwrap().interface_sprites_override_global);
         assert!(!races.get("off").unwrap().interface_sprites_override_global);
         assert!(!races.get("absent").unwrap().interface_sprites_override_global);
+    }
+
+    /// #2230: the Armada II family reads `clickSound` / `rolloverSound` (inherited like any key), and
+    /// builds the default from the race's `name` as written; Armada I has no such keys.
+    #[test]
+    fn button_sounds_come_from_the_race_odf_with_a_name_based_default() {
+        const FILES: &[(&str, &str)] = &[
+            ("races", "numberOfRaces=3\nrace0=own\nrace1=plain\nrace2=child"),
+            ("own", "name=Invented\nclickSound=own_press.wav\nrolloverSound=own_enter.ogg"),
+            ("plain", "name = \"Plainfolk\""),
+            ("child", "#include \"own.odf\"\nname=kid"),
+        ];
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            let (races, warnings) = Races::load_with_profile(profile, &mut loader(FILES));
+            assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+            let own = races.button_sounds("INVENTED").unwrap();
+            assert_eq!((own.click.as_str(), own.rollover.as_str()), ("own_press.wav", "own_enter.ogg"), "{profile:?}");
+            let plain = races.button_sounds("plainfolk").unwrap();
+            assert_eq!((plain.click.as_str(), plain.rollover.as_str()), ("Plainfolk_click.wav", "Plainfolk_rollover.wav"), "{profile:?}");
+            let kid = races.button_sounds("kid").unwrap();
+            assert_eq!((kid.click.as_str(), kid.rollover.as_str()), ("own_press.wav", "own_enter.ogg"), "{profile:?}: inherited keys");
+            assert_eq!(races.button_sounds("nobody"), None);
+        }
+        let (a1, _) = Races::load_with_profile(Profile::Sta1Classic, &mut loader(FILES));
+        assert_eq!(a1.button_sounds("plainfolk"), None, "Armada I reads no button sound keys");
     }
 
     #[test]
