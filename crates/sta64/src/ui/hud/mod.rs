@@ -59,7 +59,7 @@ use sta_sim::{ContentKey, EntityId, Vec3 as SimVec3};
 pub use layout::{HudLayout, InfoHeight};
 pub use panels::HudRoot;
 pub use model::{Act, HudFeed, Page};
-use model::{Models, TargetMode, UnitOrder, command, models};
+use model::{Models, TargetMode, UnitOrder, models};
 use panels::{GridCell, GridPanel, GroupTile, InfoPanel, ResourceStrip};
 
 use super::notices::{Notice, NoticePlugin, NoticeRoot, Severity};
@@ -669,7 +669,15 @@ fn press(
                     clicked_pd_slot = Some(*slot);
                 }
                 let sources = stock::action_feed(stock.as_deref(), &feed, other);
-                for mut order in model::press_commands(&sources, other) {
+                // Shift with a special's button switches the weapon on (Armada II family; read from the executables
+                // and the hooks, static).
+                let shift = keys.as_ref().is_some_and(|k| k.pressed(KeyCode::ShiftLeft) || k.pressed(KeyCode::ShiftRight));
+                let orders = match other {
+                    Act::Special(key) if shift && press.is_some() && commands::shared(&sources).specials.iter().any(|s| s.0 == *key) =>
+                        model::special_press(&sources, *key, commands::SpecialPress::SwitchOn),
+                    _ => model::press_commands(&sources, other),
+                };
+                for mut order in orders {
                     if sources.selected == feed.selected {
                         yard_routing::route(&feed, other, &queue.0, &mut state.last_build_yard, &mut order);
                     }
@@ -743,11 +751,14 @@ fn press(
                     }
                 }
                 other => {
-                    if let Some(order) = command(&stock::action_feed(stock.as_deref(), &feed, &other), &other) {
+                    let orders = model::press_commands(&stock::action_feed(stock.as_deref(), &feed, &other), &other);
+                    if !orders.is_empty() {
                         state.placing = None;
                         state.targeting = None;
-                        issue_command(order, &mut queue, &mut issued, &mut targets);
                         gave = true;
+                    }
+                    for order in orders {
+                        issue_command(order, &mut queue, &mut issued, &mut targets);
                     }
                 }
             }
@@ -758,9 +769,10 @@ fn press(
     }
     if let Some(slot) = pd_hotkey_slot
         && clicked_pd_slot != Some(slot)
-        && let Some(order) = command(&feed, &Act::Special(slot))
     {
-        issue_command(order, &mut queue, &mut issued, &mut targets);
+        for order in model::press_commands(&feed, &Act::Special(slot)) {
+            issue_command(order, &mut queue, &mut issued, &mut targets);
+        }
     }
     if (command_profile == sta_content::Profile::Sta1Classic || profile.as_deref() == Some(&crate::ui::profile::UiProfile::Armada1))
         && scene.is_none() && menu.as_deref().is_none_or(|menu| !menu.open)
@@ -1224,14 +1236,16 @@ fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
         TargetMode::Repair => c.repair,
         TargetMode::Decommission => c.decommission,
         TargetMode::RailSpecial(position) => stock::a1::speed::special_can_aim(feed, position),
-        TargetMode::Special(slot) => c.specials.iter().any(|(s, kind)| *s == slot
-            && (matches!(*kind, sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
-                && feed.content.as_deref().is_some_and(|db| feed.own_selection().into_iter().any(|id|
+        TargetMode::Special(key) => c.specials.iter().any(|(s, kind)| *s == key && {
+            let members = commands::special_members(feed, key);
+            matches!(*kind, sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
+                && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
                     sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)))
                 || matches!(*kind, sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
-                    && feed.content.as_deref().is_some_and(|db| feed.own_selection().into_iter().any(|id|
+                    && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
                         sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)))
-                || (*kind == sta_sim::specials::SpecialKind::Replace && model::special_targeted(feed, slot) == Some(true)))),
+                || (*kind == sta_sim::specials::SpecialKind::Replace && model::special_targeted(feed, &members) == Some(true))
+        }),
         TargetMode::TradeSource | TargetMode::TradeDestination => feed.own_selection().iter().any(|id| {
             feed.view.unit(*id).is_some_and(|u| feed.cargo_ship(u))
         }),
@@ -1437,13 +1451,15 @@ fn target_order(
             };
             vec![Order::Rally { builders: ids.clone(), at }]
         }
-        TargetMode::Special(slot) => {
-            let kind = commands::shared(feed).specials.into_iter().find(|(s, _)| *s == slot)?.1;
+        TargetMode::Special(key) => {
+            let special = commands::palette_specials(feed).into_iter().find(|s| s.key == key)?;
+            let kind = special.kind;
+            let mut members = commands::special_givers(feed, &special, commands::SpecialPress::Aimed);
             let at = match kind {
                 sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Stasis) => Target::Point(point?),
                 sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Point) => {
                     if let Some(target) = target && feed.content.as_deref().is_some_and(|db| {
-                        ids.iter().all(|&id| sta_sim::specials::a2_special_can_snap_to_entity(&feed.view, db, id, slot))
+                        members.iter().all(|&(id, slot)| sta_sim::specials::a2_special_can_snap_to_entity(&feed.view, db, id, slot))
                     }) {
                         Target::Entity(target)
                     } else {
@@ -1467,17 +1483,27 @@ fn target_order(
                     None => Target::Point(point?),
                 },
             };
+            // Armada II family: with two or more units selected, a selected unit that is the pick's target does not fire
+            // at itself; the others do (read from the executables and the hooks, static).
+            if let Target::Entity(picked) = at
+                && feed.content.as_deref().is_some_and(|db| db.profile().is_armada2())
+                && feed.own_selection().len() >= 2
+            {
+                members.retain(|&(id, _)| id != picked);
+            }
+            if members.is_empty() { return None; }
             if matches!(kind, sta_sim::specials::SpecialKind::A1(_))
-                && !ids.iter().any(|id| feed.content.as_deref().is_some_and(|db|
-                    sta_sim::specials::a1_special_target_ok(&feed.view, db, *id, slot, at))) {
+                && !members.iter().any(|&(id, slot)| feed.content.as_deref().is_some_and(|db|
+                    sta_sim::specials::a1_special_target_ok(&feed.view, db, id, slot, at))) {
                 return None;
             }
             if matches!(kind, sta_sim::specials::SpecialKind::A2(_))
-                && !ids.iter().any(|id| feed.content.as_deref().is_some_and(|db|
-                    sta_sim::specials::a2_special_target_ok(&feed.view, db, *id, slot, at))) {
+                && !members.iter().any(|&(id, slot)| feed.content.as_deref().is_some_and(|db|
+                    sta_sim::specials::a2_special_target_ok(&feed.view, db, id, slot, at))) {
                 return None;
             }
-            vec![Order::Special { units: ids.clone(), slot, target: at }]
+            ids = members.iter().map(|&(id, _)| id).collect();
+            model::special_orders(&members, at)
         }
         TargetMode::RailSpecial(position) => return stock::a1::speed::special_orders(feed, position, target, point),
     };

@@ -439,14 +439,15 @@ fn fixed_opener(feed: &HudFeed, name: &str) -> Option<bool> {
     })
 }
 
-/// Where the special weapon a button fires sorts among the specials: in the Armada II family its entry in the
-/// special-weapon list (`commands::special_list`: the `buttonSlot` entry, or the highest free one; read from the
-/// executable, static); in Native its `buttonSlot`, `i64::MAX` when the weapon names none, so that it follows
+/// Where the special weapon a button fires sorts among the specials: in the Armada II family its place in the
+/// palette's special-weapon list, which the button's key is (`commands::palette_specials`: the selected craft's
+/// lists united, each entry at its `buttonSlot` place or the highest free one; read from the executable, static);
+/// in Native its `buttonSlot`, `i64::MAX` when the weapon names none, so that it follows
 /// the numbered ones.
 fn special_button_slot(feed: &HudFeed, act: &Act) -> Option<i64> {
     let (Act::Special(slot) | Act::Target(TargetMode::Special(slot))) = act else { return None };
     if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
-        return Some(super::commands::selected_special_entry(feed, *slot).map_or(i64::MAX, |e| e as i64));
+        return Some(i64::from(*slot));
     }
     Some(model::selected_special_weapon(feed, *slot).and_then(|w| w.raw.i64("buttonSlot")).unwrap_or(i64::MAX))
 }
@@ -593,12 +594,23 @@ fn button_colors(native: &NativeCommands) -> GuiButtonColors {
     colors
 }
 
-/// Whether a special's button is lit: any selected unit has it on (a switch such as a yard's repeat build, a
-/// toggled point defence, a channelled special), or its weapon starts toggled on (`isToggledOn`, #2021).
-fn special_lit(feed: &HudFeed, slot: u8) -> bool {
-    feed.own_selection().into_iter().any(|id| {
-        sta_sim::specials::a1_special_active(&feed.view, id, slot) || feed.view.point_defence_on(id, slot) || starts_toggled_on(feed, id, slot)
-    })
+/// Whether a special's button is lit: its units have it on ([`super::commands::special_on`]: a switch such as a
+/// yard's repeat build, a toggled point defence, a channelled special), or its weapon starts toggled on
+/// (`isToggledOn`, #2021). Stock Armada II needs every unit, the others any.
+pub(in crate::ui::hud) fn special_lit(feed: &HudFeed, key: u8) -> bool {
+    let members = super::commands::special_members(feed, key);
+    let on = |&(id, slot): &(sta_sim::EntityId, u8)| {
+        // `isToggledOn` only lights the button (see below); the press does not read it.
+        super::commands::special_on(feed, id, slot) || starts_toggled_on(feed, id, slot)
+    };
+    // Stock Armada II draws a button only some of whose craft have the weapon on like an enabled one, and lights
+    // it when all of them have; the Fleet Operations hooks light it when any has (read from the executables and the
+    // hooks, static).
+    if feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic) {
+        !members.is_empty() && members.iter().all(on)
+    } else {
+        members.iter().any(on)
+    }
 }
 
 /// The Fleet Operations hooks copy `isToggledOn` into the weapon's toggle state as they build it. In the hooks the
