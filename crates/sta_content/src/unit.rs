@@ -293,33 +293,46 @@ pub fn unit_def(name: &str, odf: &Odf, phys: Option<&Odf>, warnings: &mut Vec<Wa
 }
 
 /// The module opt-in and the unit reader must agree on the same mode.
-/// Keep numeric modes distinct so unsupported layouts never become quad.
+/// Retain the legacy boolean aliases for quad mode.
 pub(crate) fn shield_mode(odf: &Odf) -> Option<i64> {
-    odf.i64("directionalShields").or_else(|| {
-        crate::profile::parse_bool(odf.str("directionalShields")?).map(i64::from)
-    })
+    let text = odf.str("directionalShields")?.trim().trim_end_matches(';').trim();
+    if let Some(value) = crate::profile::parse_bool(text) { return Some(i64::from(value)); }
+    // Odf::i64 truncates fractional values, which would silently choose
+    // another layout. Keep the common whole-valued float spelling.
+    let mode = text.strip_suffix(['f', 'F']).unwrap_or(text).parse::<f64>().ok()?;
+    (mode.is_finite() && mode.fract() == 0.0).then_some(mode as i64)
 }
 
-/// Resolve an explicitly authored quad policy after the unit's features.
+/// Only active pools share capacity. Their strictly positive capacities
+/// encode the layout in the existing template and content digest, including
+/// when a hit has depleted every live pool.
 pub(crate) fn directional_shields(def: &mut UnitDef, odf: &Odf, file: &str, warnings: &mut Vec<Warning>) {
-    match shield_mode(odf) {
-        Some(1) => {}
+    // Forward, aft, port and starboard, in the same order as the unit view.
+    let active = match shield_mode(odf) {
+        Some(1) => [true; 4],
+        Some(2) => [true, false, true, true],
+        Some(3) => [false, true, true, true],
+        Some(4) => [true, true, false, false],
+        Some(5) => [false, false, true, true],
         Some(0) => return,
         None if odf.raw("directionalShields").is_none() => return,
         _ => {
-            warnings.push(Warning::new(file, "directionalShields expects 0 or quad mode 1"));
+            warnings.push(Warning::new(file, "directionalShields expects a mode from 0 through 5"));
             return;
         }
-    }
+    };
     let keys = ["forwardShieldStrength", "aftShieldStrength", "portShieldStrength", "starboardShieldStrength"];
     let mut reader = Reader { odf, file, warnings };
-    let values = keys.map(|key| reader.num(key));
+    let values: [Option<f64>; 4] = std::array::from_fn(|i| {
+        if active[i] { reader.num(keys[i]) } else { Some(0.0) }
+    });
     let max = odf.raw("maxShields").map(|_| "maxShields");
     let authored_max = max.and_then(|key| reader.num(key));
     let valid = |n: f64| (0.0..=1_000_000_000.0).contains(&n);
     let invalid = keys.iter().zip(values).any(|(key, n)| odf.raw(key).is_some() && !n.is_some_and(valid))
         || (max.is_some() && !authored_max.is_some_and(valid));
-    let explicit = values.map(|n| n.filter(|n| *n > 0.0));
+    // An inactive slot reserves zero and never counts as automatic.
+    let explicit: [Option<f64>; 4] = std::array::from_fn(|i| values[i].filter(|n| !active[i] || *n > 0.0));
     let allocated = explicit.iter().flatten().sum::<f64>();
     let mut unset = explicit.iter().filter(|n| n.is_none()).count();
     let total = authored_max.or_else(|| (unset == 0).then_some(allocated));
@@ -344,7 +357,8 @@ pub(crate) fn directional_shields(def: &mut UnitDef, odf: &Odf, file: &str, warn
     if let Some(last) = facings.iter().rposition(|&n| n > Fixed::ZERO) {
         facings[last] = facings[last] + remaining;
     }
-    if total == Fixed::ZERO || facings.iter().any(|&n| n < Fixed::ZERO) {
+    if total == Fixed::ZERO || facings.iter().zip(active).any(|(&n, used)| used && n <= Fixed::ZERO) {
+        reader.warnings.push(Warning::new(file, "directional shield layout leaves an active facing without capacity"));
         return;
     }
     def.shield_facings = Some(facings);

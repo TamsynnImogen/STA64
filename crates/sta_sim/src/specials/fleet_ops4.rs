@@ -319,7 +319,7 @@ impl Sim {
         if matches!(kind, FleetSpecialKind::Sabotage { .. }) {
             if let Some(target) = self.units.get(shot.target) {
                 self.events.push(SimEvent::Hit { target: target.id, by: shot.source, weapon: weapon.key,
-                    facing: super::facing(target.heading, target.pos, shot.at), shield: Fixed::ZERO,
+                    facing: super::shield_facing(target, shot.at), shield: Fixed::ZERO,
                     hull: weapon.damage.max(Fixed::ZERO), at: target.pos });
             }
             return;
@@ -340,7 +340,7 @@ impl Sim {
         }
         if hit {
             self.events.push(SimEvent::Hit { target: target.id, by: source.id, weapon: weapon.key,
-                facing: super::facing(target.heading, target.pos, source.pos), shield: Fixed::ZERO,
+                facing: super::shield_facing(&target, source.pos), shield: Fixed::ZERO,
                 hull: weapon.damage.max(Fixed::ZERO), at: target.pos });
             self.despawn(source.id, None);
         } else {

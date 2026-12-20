@@ -15,6 +15,16 @@ leave an unarmed neutral hull in its place. To compare ordinary destruction,
 set `wreckageChance = 0` in the loose child's `tb_fragile.odf`. This
 fixture reuses the parent models and leaves the signed bundle unchanged.
 
+## Optional shield sectors (#2281)
+
+Copy `tools/testbed/fixtures/sectors/STA64Testbed_Sectors` beside the
+base and Defence mods, then run the child with `sectors.ini`. The five
+stationary targets use the same inherited hull and total capacity. In
+numeric order the active pools should be four of 60, three of 80 with
+aft inactive, three of 80 with forward inactive, two of 120 fore and aft,
+then two of 120 port and starboard. Change the attacker's X or Z to test
+a different sector. Read the per-side values in the simulation view.
+
 ## Shape
 
 ```

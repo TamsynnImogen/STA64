@@ -8,7 +8,7 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::{SpecialKind, Specials, a1, specials_indexed};
 use crate::Sim;
-use crate::combat::weapons::{facing, flat, shot_reload};
+use crate::combat::weapons::{flat, shield_facing, shot_reload};
 use crate::command::{Subsystem, Target};
 use crate::event::SimEvent;
 use crate::relations::Diplomacy;
@@ -1576,7 +1576,7 @@ impl Sim {
                 target: id,
                 by: shot.source,
                 weapon: w.key,
-                facing: facing(t.heading, t.pos, shot.at),
+                facing: shield_facing(t, shot.at),
                 shield: Fixed::ZERO,
                 hull: w.damage.max(Fixed::ZERO),
                 at: t.pos,
@@ -1869,7 +1869,7 @@ impl Sim {
                     target: target.id,
                     by: blast.source,
                     weapon: blast.weapon,
-                    facing: facing(target.heading, target.pos, blast.at),
+                    facing: shield_facing(target, blast.at),
                     shield: Fixed::ZERO,
                     hull,
                     at: target.pos,

@@ -288,3 +288,37 @@ fn directional_armour_drains_only_the_struck_facing_and_ignores_shield_shutdown(
     let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
     assert_eq!(restored.view().unit(defended).unwrap().shields, unit.shields);
 }
+
+#[test]
+fn sector_hits_keep_their_angle_through_restore_and_only_overflow_the_struck_pool() {
+    let attacker = format!("{TARGET}\nrangeScan = 900\nweapon1 = \"gun\"");
+    for (mode, x, z, side) in [
+        (1, 150., 100., 3), (2, 150., 100., 0), (2, -150., -100., 2),
+        (3, 150., -100., 1), (3, 150., 100., 3), (4, -150., 30., 0),
+        (4, 150., -30., 1), (5, -30., 150., 2), (5, 30., -150., 3),
+    ] {
+        let ship = format!("{TARGET}\nmaxShields = 60\ndirectionalShields = {mode}\nshieldRate = 0");
+        let db = load(&[("ship", &ship), ("target", &attacker), ("gun", GUN), ("beam", BEAM)]);
+        let mut sim = match_sim(db.clone());
+        sim.step(&[spawn(&db, "ship", 0, [1600., 0., 1600.])]);
+        let before = sim.view().units[0].shields;
+        let mut copy = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+        let mut commands = vec![spawn(&db, "target", 1, [1600. + x, 0., 1600. + z])];
+        let hit = (0..180).find_map(|_| {
+            let output = sim.step(&commands);
+            copy.step(&commands);
+            commands.clear();
+            assert_eq!(sim.digest(), copy.digest());
+            output.events.into_iter().find_map(|event| match event {
+                SimEvent::Hit { target: EntityId(1), facing, shield, hull, .. } => Some((facing, shield, hull)),
+                _ => None,
+            })
+        });
+        let capacity = before[side][1];
+        assert!(capacity > Fixed::ZERO);
+        assert_eq!(hit, Some((side as u8, capacity, Fixed::from_int(42) - capacity)), "mode {mode}");
+        let mut expected = before;
+        expected[side][0] = Fixed::ZERO;
+        assert_eq!(sim.view().units[0].shields, expected);
+    }
+}
