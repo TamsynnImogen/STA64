@@ -11,6 +11,8 @@ sources:
   - crates/sta_content/src/rules.rs
   - docs/data/cfg/
   - crates/sta_sim/src/watchdog.rs
+  - crates/sta_sim/src/nav/mod.rs
+  - crates/sta_sim/src/avoid.rs
 adr:
   - "0004 D9"
 ---
@@ -93,7 +95,7 @@ an obstacle counts as headway all the time.
 
 The time does not run while a ship waits for a reason. This covers a ship waiting for a moving
 asteroid field to pass, a formation
-follower on its slot, a group held back by a member that cannot move, a ship
+follower on its slot, the leader of a group held back by a member that cannot move, a ship
 queued at a repair yard, engines held by a special weapon, and a speed cap that
 holds the ship still. A slow ship needs less headway to count than a fast one.
 The rule is STA64's own and has no config entry. The Armada II planner also

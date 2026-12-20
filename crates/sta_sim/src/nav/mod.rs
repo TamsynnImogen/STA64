@@ -814,7 +814,7 @@ impl Sim {
                 None => Vec::new(),
             };
             let fields = if keep_out.is_some() { &own_fields } else { &black_holes };
-            let Some((spec, goal)) = self.unit_nav_spec(
+            let spec_with = |fields: &[Hazard]| self.unit_nav_spec(
                 u,
                 t,
                 body,
@@ -828,7 +828,19 @@ impl Sim {
                 default_cost,
                 off_map,
                 resolution,
-            ) else {
+            );
+            let mut planned = spec_with(fields);
+            // A keep-out that cuts the goal off where the plain grid does not would close the
+            // only way: it is dropped, and the craft plans as before.
+            if keep_out.is_some() {
+                let plain = spec_with(&black_holes);
+                let open = |cache: &mut Cache, nav: &Option<(Spec, Vec3)>| nav.as_ref().is_none_or(|(s, g)| reachable(cache, s.clone(), p, *g));
+                if !open(&mut self.nav, &planned) && open(&mut self.nav, &plain) {
+                    self.watchdog.drop_keep_out(id);
+                    planned = plain;
+                }
+            }
+            let Some((spec, goal)) = planned else {
                 if watch {
                     let way = crate::watchdog::flat_way(p, t);
                     self.watch_progress(id, t, way, t, body, Some(cell));
@@ -1046,6 +1058,15 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
         Some(a) => Plan::Aim(a),
         None => Plan::Keep,
     }
+}
+
+/// Whether the goal `t` lies in the component of `p`'s cell on the grid `spec` builds (true
+/// when `p` has no cell to plan from, or sits in a pocket the planner leaves to SIM-21).
+fn reachable(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3) -> bool {
+    let (_, grid) = cache.grid(spec);
+    let Some(start) = grid.entry(p) else { return true };
+    let Some(component) = grid.component(start) else { return true };
+    grid.size(component) < POCKET || grid.component(grid.cell_of(t)) == Some(component)
 }
 
 /// A cost to go as units of open space: `cost` over a step's cost per unit.

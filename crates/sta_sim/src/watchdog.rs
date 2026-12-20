@@ -19,7 +19,9 @@
 //!   is planned again round a keep-out just ahead of it, on the way it was
 //!   trying to go (STA64's planner holds no route of its own, so another
 //!   route needs another obstacle). The planner then takes the other side or
-//!   another route; one replan per order.
+//!   another route; one replan per order. A keep-out that would cut the goal
+//!   off where the plain route does not is dropped (it would close the only
+//!   way), and the craft keeps its route.
 //! - **End**: after a further [`GIVE_UP`] (40 s) with no progress the order
 //!   ends, with its target and queued legs cleared (as a Stop does) and
 //!   [`SimEvent::OrderAbandoned`] raised ([`SimEvent::OrderBlocked`] too
@@ -198,6 +200,14 @@ impl Watchdog {
         }
     }
 
+    /// Drop the keep-out of `id` (it would close the only way to the goal); the replan stands.
+    pub(crate) fn drop_keep_out(&mut self, id: EntityId) {
+        if let Some(r) = self.rows.get_mut(id) {
+            r.keep_out_radius = Fixed::ZERO;
+        }
+        self.refresh_keep_outs();
+    }
+
     fn refresh_keep_outs(&mut self) {
         self.keep_outs = self.rows.iter().any(|(_, r)| r.keep_out_radius > Fixed::ZERO);
     }
@@ -209,8 +219,9 @@ impl Sim {
         // A formation follower steers at its slot, which follows the leader; the leader is
         // watched (group cohesion first).
         self.is_formation_follower_following(id)
-            // A group paced by a held member waits with it.
-            || self.groups.of_entity(id).is_some_and(|g| g.min_cruise_speed <= crate::speed_override::HELD_SPEED)
+            // A group leader paced by a held member waits with it (its followers are watched
+            // on their own, or follow it).
+            || self.groups.of_entity(id).is_some_and(|g| g.leader == id && g.min_cruise_speed <= crate::speed_override::HELD_SPEED)
             // A ship in a repair yard's line waits its turn; one on the dock motion is guided.
             || self.repairs.yard_of(id).is_some()
             || self.repairs.guided(id)

@@ -40,6 +40,23 @@ fn content(radius: i32, speed: i32) -> Arc<ContentDb> {
     Arc::new(b.build().unwrap())
 }
 
+/// The fake content, its cruiser of radius 100.
+fn fake_content(extra: Vec<sta_content::UnitDef>) -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units().cloned().chain(extra) {
+        let mut u = u;
+        if u.odf == "fx_cruiser" {
+            u.radius = Fixed::from_int(100);
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
 fn field(x: i32, z: i32, r: i32) -> Region {
     Region { kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Sphere { centre: v(x, z), radius: Fixed::from_int(r) } }
 }
@@ -217,4 +234,104 @@ fn the_keep_out_stays_off_the_craft_and_the_goal() {
     assert!(c.z > Fixed::ZERO && c.x == Fixed::ZERO, "ahead, on the way to the aim: {c:?}");
     assert_eq!(super::keep_out(pos, v(0, 1000), v(0, 600), body, cell), None, "the goal is never covered");
     assert_eq!(super::keep_out(pos, pos, pos, body, cell), None, "no heading, no keep-out");
+}
+
+/// A ring of overlapping fields round the goal with one gap, facing the ship, plugged by a field
+/// the planner does not see (its belt can carry it away).
+fn ringed_goal(db: Arc<ContentDb>) -> (Sim, u32) {
+    // 16 fields of radius 400 on a circle of 2000 round the origin (780 apart) overlap; the
+    // one at the bottom (towards the ship) is the plug.
+    let ring = [(765, -1848), (1414, -1414), (1848, -765), (2000, 0), (1848, 765), (1414, 1414), (765, 1848), (0, 2000)];
+    let mirrored = ring[..7].iter().map(|&(x, z)| (-x, z));
+    let mut regions: Vec<Region> = ring.iter().copied().chain(mirrored).map(|(x, z)| field(x, z, 400)).collect();
+    regions.push(field(0, -2000, 400));
+    let plug = (regions.len() - 1) as u32;
+    let mut sim = sim_with(regions, db);
+    sim.belts = crate::belts::Belts::of_map(
+        &[BeltPath::new(vec![v(0, 0), v(0, 1)], Fixed::from_bits(1))],
+        &[AsteroidBelt { region: plug, path: 0, offset: v(0, -2000), t: Fixed::ZERO }],
+        &sim.regions,
+    );
+    (sim, plug)
+}
+
+/// A ship stalled in the only gap of a wall round its goal keeps the gap: the replan's keep-out
+/// would cut the goal off, so it is dropped, and the ship flies in once the gap clears.
+#[test]
+fn a_keep_out_that_would_close_the_only_gap_is_dropped() {
+    let (mut sim, _) = ringed_goal(content(100, 120));
+    let ship = put(&mut sim, v(0, -4000));
+    let goal = v(0, 0);
+    go(&mut sim, &[ship], goal, None);
+    let mut events = Vec::new();
+    let row = |sim: &Sim| sim.watchdog.to_rec().into_iter().find(|(id, _)| *id == ship).map(|(_, r)| r).expect("still on its order");
+    // Stalled at the plug until the replan, and a moment on.
+    for _ in 0..2 * REPLAN {
+        events.extend(sim.step(&[]).events);
+        if row(&sim).replanned != 0 {
+            break;
+        }
+    }
+    for _ in 0..crate::TICK_HZ {
+        events.extend(sim.step(&[]).events);
+    }
+    let row = row(&sim);
+    assert!(row.replanned != 0, "no replan: {row:?}");
+    assert_eq!(row.keep_out_radius, Fixed::ZERO, "the keep-out closing the only gap stayed");
+    // The gap clears: the plug's belt carries it far away.
+    sim.belts.rows[0].offset = v(100_000, 100_000);
+    let (ticks, more) = run(&mut sim, ship, 6000);
+    events.extend(more);
+    let end = sim.unit(ship).unwrap().pos;
+    assert_eq!(abandoned(&events), 0, "ended at {end:?} after {ticks} more ticks");
+    assert!(gap(end, goal) < 200.0, "ended at {end:?} after {ticks} more ticks");
+}
+
+/// The wait for a moving field (`avoid::moving`) excuses the ship on every tick it waits.
+#[test]
+fn the_moving_field_wait_excuses_the_ship() {
+    // A field moving +X at 120 a second just in front and almost off the course: the ship
+    // waits for it rather than going round behind.
+    let mut map = MapDef::empty();
+    let points = (0..41).map(|i| v(-8000 + i * 400, -1309)).collect();
+    map.belt_paths.push(BeltPath::new(points, Fixed::from_int(120) / Fixed::from_int(400)));
+    map.belts.push(AsteroidBelt { region: 0, path: 0, offset: Vec3::ZERO, t: Fixed::from_int(-75 + 8000) / Fixed::from_int(400) });
+    map.regions.push(field(-75, -1309, 100));
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: fake_content(Vec::new()), players: vec![seat], options: GameOptions::default() });
+    let ship = put(&mut sim, v(0, -1500));
+    go(&mut sim, &[ship], v(0, 1000), None);
+    let mut excused = 0;
+    for _ in 0..30 {
+        sim.step(&[]);
+        let row = sim.watchdog.to_rec().into_iter().find(|(id, _)| *id == ship).map(|(_, r)| r);
+        if row.is_some_and(|r| sim.clock.saturating_sub(r.since) <= 1) && gap(sim.unit(ship).unwrap().pos, v(0, -1500)) < 20.0 {
+            excused += 1;
+        }
+    }
+    assert!(excused >= 20, "excused on {excused} of 30 waiting ticks");
+}
+
+/// A speed cap that holds a ship still (a nebula whose speed fraction leaves only the held
+/// speed) excuses it: the ship keeps its order far past both windows.
+#[test]
+fn a_ship_a_nebula_holds_still_is_never_ended() {
+    let text = "classLabel = \"nebula_obj\"\nunitName = \"fx_stop\"\ncraft_max_speed_fraction = 0.00001\n".to_owned();
+    let stems = ["fx_stop".to_owned()];
+    let (neb_db, _) = sta_content::odf::load_with(Default::default(), &Default::default(), &stems, &mut |_, version| (version == 0).then(|| text.clone())).unwrap();
+    let stop = neb_db.units().next().unwrap().clone();
+    let db = fake_content(vec![stop]);
+    let nebula = Region { kind: RegionKind::Nebula, odf: "fx_stop".into(), shape: RegionShape::Sphere { centre: v(0, 0), radius: Fixed::from_int(3000) } };
+    let mut sim = sim_with(vec![nebula], db);
+    sim.mission_switches.path_planning = Some(false);
+    let ship = put(&mut sim, v(0, 0));
+    go(&mut sim, &[ship], v(0, 6000), None);
+    let mut events = Vec::new();
+    for _ in 0..3 * (REPLAN + GIVE_UP) {
+        events.extend(sim.step(&[]).events);
+    }
+    let p = sim.unit(ship).unwrap().pos;
+    assert!(p.z < Fixed::from_int(100), "the nebula did not hold the ship: {p:?}");
+    assert_eq!(abandoned(&events), 0);
+    assert!(sim.unit(ship).unwrap().target.is_some());
 }
