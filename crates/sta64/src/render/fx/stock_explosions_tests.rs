@@ -159,7 +159,8 @@ fn the_omega_ring_grows_by_time_and_its_colour_steps_to_a_third_when_the_fade_st
 
 #[test]
 fn the_arc_spreads_its_rays_over_wave_arc_about_its_direction_and_joins_the_last_to_the_first() {
-    let mesh = arc_mesh(7, 90.0);
+    let even = ShockwaveDef { class: "shockwavecannon".into(), arc: Some(fx(90.0)), rays: Some(7), ..ShockwaveDef::default() };
+    let mesh = arc_mesh(&even.arc_ray_degrees());
     let positions: Vec<[f32; 3]> = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
     assert_eq!(positions.len(), 7 * 6);
     let angles: Vec<i32> = (0..7).map(|i| positions[i * 6][0].atan2(positions[i * 6][2]).to_degrees().round() as i32).collect();
@@ -171,6 +172,20 @@ fn the_arc_spreads_its_rays_over_wave_arc_about_its_direction_and_joins_the_last
     let arc = ShockwaveDef { class: "shockwavecannon".into(), arc: Some(fx(60.0)), rays: Some(3), ..ShockwaveDef::default() };
     let positions: Vec<[f32; 3]> = wave_mesh(&arc).attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
     assert_eq!(positions[0][0].atan2(positions[0][2]).to_degrees().round() as i32, -30);
+}
+
+/// In the Armada II family the arc's rays follow the class's ray table: whole-degree angles a step of
+/// `waveArc / (rays - 1)` apart from minus half the arc, so the last ray can fall short of the edge (read from
+/// the executables, static). Before: an even spread from edge to edge.
+#[test]
+fn an_armada_two_arc_draws_its_rays_at_the_ray_tables_angles() {
+    let arc = ShockwaveDef { class: "shockwavecannon".into(), arc: Some(fx(60.0)), rays: Some(10), arc_table: true, ..ShockwaveDef::default() };
+    let positions: Vec<[f32; 3]> = wave_mesh(&arc).attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
+    let angles: Vec<i32> = (0..10).map(|i| positions[i * 6][0].atan2(positions[i * 6][2]).to_degrees().round() as i32).collect();
+    assert_eq!(angles, vec![-30, -23, -16, -9, -2, 4, 10, 16, 22, 28]);
+    let even = ShockwaveDef { arc_table: false, ..arc };
+    let positions: Vec<[f32; 3]> = wave_mesh(&even).attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
+    assert_eq!(positions[9 * 6][0].atan2(positions[9 * 6][2]).to_degrees().round() as i32, 30, "Armada I and Native keep the even spread");
 }
 
 #[test]
@@ -527,7 +542,7 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
 fn every_explosion_mesh_carries_the_attributes_the_material_reads() {
     use crate::render::fx::stock_shots::missing_attributes;
     let meshes: Vec<(String, Mesh)> = [1u32, 6, 16].into_iter().map(|rays| (format!("ring of {rays} rays"), ring_mesh(rays)))
-        .chain([1u32, 7].map(|rays| (format!("arc of {rays} rays"), arc_mesh(rays, 90.0))))
+        .chain([1u32, 7].map(|rays| (format!("arc of {rays} rays"), wave_mesh(&ShockwaveDef { class: "shockwavecannon".into(), rays: Some(rays), ..ShockwaveDef::default() }))))
         .chain([("omega ring".to_owned(), omega_mesh(4, 10.0, 1.0, 30.0)), ("cluster quad".to_owned(), cluster_quad())]).collect();
     for (name, mesh) in &meshes {
         assert!(missing_attributes(mesh).is_empty(), "{name} lacks {:?}", missing_attributes(mesh));

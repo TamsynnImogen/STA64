@@ -127,6 +127,30 @@ fn a_mine_blows_up_on_its_target_and_is_gone() {
     }
 }
 
+/// A mine array's ring carries no damage source, so a craft it kills names no killer (read from the
+/// executables, static). Before: the mine was named.
+#[test]
+fn a_mine_blast_kill_names_no_killer() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = world(profile, keys());
+        spawn(&mut sim, "mine", 0, at(0));
+        let ship = spawn(&mut sim, "ship", 1, at(110));
+        sim.units.get_mut(ship).unwrap().hull[0] = f(1.0);
+        let mut killer = None;
+        for _ in 0..(10 * TICK_HZ) {
+            let out = sim.step(&[]);
+            killer = out.events.iter().find_map(|e| match *e {
+                crate::SimEvent::Destroyed { id, by, .. } if id == ship => Some(by),
+                _ => None,
+            });
+            if killer.is_some() {
+                break;
+            }
+        }
+        assert_eq!(killer, Some(None), "{profile:?}");
+    }
+}
+
 /// A target that goes away sends the mine home at `returnSpeed`, slower within `slowdownDist`.
 #[test]
 fn without_a_target_the_mine_goes_home_and_slows_near_it() {

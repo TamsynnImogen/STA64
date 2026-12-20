@@ -6,7 +6,7 @@ kind = "string"
 purpose = "ODF of an object spawned when the explosion occurs"
 
 [support]
-status = "no"
-note = "Fleet Operations rumble explosion: the hook builds this object at the explosion on its first frame. It is a game object with its own weapons, so it belongs to the sim; not read yet."
+status = { FO3 = "partial", FO4 = "partial", Roots = "yes" }
+note = "Fleet Operations hooks, class `rumbleexplode` (read from the hooks, static; every hook build alike): on its first frame the explosion builds the unit `createObject` names at the explosion's own place and facing, owned by no player, in the sim; nothing else is done to it. STA64 builds it when a unit dies with such a `fireball`, when it self-destructs or explodes over its latinum load with such a `selfDestruct`, and when a mine array's `selfDestruct` goes off on its target. Not built yet: the object of a weapon impact explosion (which also follows the struck unit while the explosion lasts) and of an artillery explosion (#1989); Roots data names `createObject` only in death and self-destruct explosions. A name that is no unit warns and builds nothing. Armada I and stock Armada II have no such class."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

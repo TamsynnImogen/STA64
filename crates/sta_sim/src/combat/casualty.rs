@@ -641,7 +641,7 @@ pub(crate) fn armada_one_hit(
     use super::damage::ImpactRule;
 
     let blast = rule.and_then(ImpactRule::blast);
-    let damage = if matches!(rule, Some(ImpactRule::A1Beam(_) | ImpactRule::Blast(_))) {
+    let damage = if matches!(rule, Some(ImpactRule::A1Beam(_) | ImpactRule::Blast(..))) {
         raw_damage
     } else {
         let variance = weapon.map_or(Fixed::ZERO, |w| w.damage_variance);

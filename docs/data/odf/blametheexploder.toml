@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "If set, the exploding object is credited for kills caused in the admiral's log"
 
 [support]
-note = "Original rule (executable, static; STA64 differs): Same gate as `blameTheShooter` but on the explosion class (A2 family, default false): when set, shockwave kills are credited to the exploding unit's source. STA64 has no shockwave damage in the sim yet."
-status = "no"
+status = { A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "yes" }
+note = "Read on every explosion class (Armada II family, default off; read from the executables, static; Fleet Operations and Roots unchanged). Only a craft's self-destruct and a freighter's latinum explosion (its `selfDestruct`) carry a damage source: with the key set on that explosion the kills of its ring are the exploding craft's; without it the ring carries none, unless the explosion sets `blameTheShooter` or is itself a shockwave, which credit the craft's last attacker. A death `fireball` and a mine array's blast never carry a source, whatever the keys. STA64 follows this, except that it does not track the last attacker: those kills name no killer (#1728); Roots data never takes that path. Armada I has no reader."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

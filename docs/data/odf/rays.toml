@@ -6,6 +6,6 @@ kind = "int"
 purpose = "Must be present or selecting the owner crashes; the effective value comes from the wave ODF"
 
 [support]
-status = "partial"
-note = "The shockwave ring's rays; absent: the engine's default (read from the executable, static). Has effect on the repulsion wave too (Armada II, Fleet Operations), not implemented; there rays = 1 divides by zero and stops the original games when a craft carrying the wave is built (measured on stock Armada II), so STA64 warns at load."
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "The shockwave ring's rays; absent: the engine's default (read from the executable, static). On the repulsion wave's explosion (class `shockwavecannon`) the rays also build the arc's ray table, in the Armada II family (read from the executables, static; Fleet Operations and Roots unchanged): whole-degree angles a step of `waveArc / (rays - 1)` apart from minus half the arc, the rays the arc does not reach keeping the ring's angles. The last ray sets the edges of the wedge the wave hits (at most a half plane) and the rays shape the arc's mesh; STA64 follows both. A table the original never finishes building (fewer than two rays, or a step under one degree) hangs or stops the original at load; STA64 warns and uses half the arc. On the repulsion wave ordnance `rays` feeds only a table nothing reads, but `rays = 1` there divides by zero and stops the original games when a craft carrying the wave is built (measured on stock Armada II), so STA64 warns at load. Armada I's arc table is not traced; STA64 spreads its rays evenly and uses half the arc."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

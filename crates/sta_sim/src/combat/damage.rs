@@ -219,21 +219,23 @@ pub(crate) enum ImpactRule {
     Aimed(Fixed, sta_content::target_hardpoints::AimLocation),
     /// A shockwave blast's frame: its damage is already varied, and it carries the shockwave's
     /// own crew law; the location is rolled when it lands (read from the executables, static).
-    Blast(sta_content::OrdnanceCrewLoss),
+    /// The second field is who is credited when the frame kills: the ring's damage source, which
+    /// need not be the hit's `by` (`Sim::blast_credit`).
+    Blast(sta_content::OrdnanceCrewLoss, Option<EntityId>),
 }
 
 impl ImpactRule {
     pub(super) fn variance_multiplier(self) -> Fixed {
         match self {
             Self::Variance(multiplier) | Self::Aimed(multiplier, _) => multiplier,
-            Self::A1Beam(_) | Self::Blast(_) => Fixed::ONE,
+            Self::A1Beam(_) | Self::Blast(..) => Fixed::ONE,
         }
     }
 
     /// The shockwave's crew law of a blast hit.
     pub(super) fn blast(self) -> Option<sta_content::OrdnanceCrewLoss> {
         match self {
-            Self::Blast(law) => Some(law),
+            Self::Blast(law, _) => Some(law),
             _ => None,
         }
     }
@@ -449,7 +451,11 @@ pub(crate) fn apply(
                 if until > tick { holds.hold(target, 0, until); }
             }
             if t.hull[0] <= Fixed::ZERO {
-                killed.push((target, Some(by)));
+                let killer = match rule {
+                    Some(ImpactRule::Blast(_, credit)) => credit,
+                    _ => Some(by),
+                };
+                killed.push((target, killer));
             }
         }
         events.push(SimEvent::Hit {

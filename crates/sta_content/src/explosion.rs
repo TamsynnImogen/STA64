@@ -140,6 +140,10 @@ pub struct ShockwaveDef {
     /// `waveArc`: degrees the arc of a shockwave arc spans about its direction (class
     /// `shockwavecannon` only; read from the executable, static).
     pub arc: Option<Fixed>,
+    /// The arc's rays follow the Armada II family's ray table ([`arc_ray_angles`]) instead of an even
+    /// spread: set when the mounted profile is of that family (Armada I is not traced; Native keeps
+    /// the even spread).
+    pub arc_table: bool,
 }
 
 /// How a shockwave ODF's ring is drawn, by its class (read from the executable, static).
@@ -163,7 +167,7 @@ const DEFAULT_LENGTH: f64 = 1.0;
 /// (read from the executable, static).
 const DEFAULT_MODEL: &str = "xplode";
 /// `rays` when absent (read from the executable, static).
-const DEFAULT_RAYS: u32 = 10;
+pub(crate) const DEFAULT_RAYS: u32 = 10;
 /// `color` when absent: each component (read from the executable, static).
 const DEFAULT_COLOR: f64 = 0.5;
 /// `texture` when absent: the ring texture the engine falls back to, a file of the player's install
@@ -258,6 +262,59 @@ impl ShockwaveDef {
     pub fn arc_degrees(&self) -> Fixed {
         self.arc.unwrap_or_else(|| Fixed::from_f64(DEFAULT_ARC))
     }
+
+    /// The arc's ray angles, degrees about its direction: the Armada II family's ray table where
+    /// [`Self::arc_table`] is set and the table can be built, else `rays` rays spread evenly over the arc
+    /// (STA64's).
+    pub fn arc_ray_degrees(&self) -> Vec<f32> {
+        let (arc, rays) = (self.arc_degrees().to_f32(), self.ray_count());
+        if self.arc_table && let Some(angles) = arc_ray_angles(arc, rays) {
+            return angles;
+        }
+        let n = rays.max(1);
+        let step = if n > 1 { arc / (n - 1) as f32 } else { 0.0 };
+        (0..n).map(|i| -arc / 2.0 + step * i as f32).collect()
+    }
+}
+
+/// The ray angles, in degrees about the arc's direction, of a shockwave arc (class `shockwavecannon`, the
+/// repulsion wave's explosion) as the Armada II family builds them (read from the executables, static; Fleet
+/// Operations and Roots unchanged). The class first lays its `rays` rays round the full circle as the plain
+/// ring does (ray `j` at `360 j / rays`); the arc then overwrites them from the first: it starts at minus half
+/// of `waveArc` cut to a whole number, and each next angle is the previous one plus `waveArc / (rays - 1)`,
+/// cut towards zero, while the angle stays within half the arc. An arc that makes fewer angles than rays
+/// keeps the ring's angles in the rest; one that makes more keeps the first `rays`. The last ray sets the
+/// arc's edges, which the wave's hit test uses ([`arc_edge_degrees`]); the rays shape its mesh.
+///
+/// `None` where the original never finishes building the class: a step below one degree (an arc of zero
+/// included) holds the angle at zero for ever, and fewer than two rays divide by zero or step backwards.
+pub fn arc_ray_angles(arc: f32, rays: u32) -> Option<Vec<f32>> {
+    if rays < 2 {
+        return None;
+    }
+    let step = arc / (rays - 1) as f32;
+    if (step.is_nan() || step < 1.0) && arc >= 0.0 {
+        return None;
+    }
+    let mut angles: Vec<f32> = (0..rays).map(|j| 360.0 * j as f32 / rays as f32).collect();
+    let mut angle = (-0.5 * arc).trunc();
+    let mut written = 0;
+    while angle <= 0.5 * arc && written < angles.len() {
+        angles[written] = angle;
+        written += 1;
+        angle = (angle + step).trunc();
+    }
+    Some(angles)
+}
+
+/// The half-angle, degrees, of the wedge a shockwave arc hits: the last ray's angle turned into
+/// `-180..=180`, as an absolute value; the wave also needs the target in front of its direction,
+/// so the wedge is at most a half plane (read from the executables, static). `None` where
+/// [`arc_ray_angles`] is.
+pub fn arc_edge_degrees(arc: f32, rays: u32) -> Option<f32> {
+    let last = *arc_ray_angles(arc, rays)?.last()?;
+    let wrapped = (last + 180.0).rem_euclid(360.0) - 180.0;
+    Some(wrapped.abs().min(90.0))
 }
 
 /// `radiusFactor` and `rate` of a shockwave ODF as the self-destruct blast reads them: the value the ODF sets,
@@ -462,7 +519,10 @@ fn shockwave_def(wave: &str, odf: &sta_odf::Odf, profile: Profile, warnings: &mu
             def.wave_height = r.num("waveHeight").map(Fixed::from_f64);
             def.top_edge = nonneg(&mut r, "topEdgeModifier");
         }
-        RingShape::Arc => def.arc = r.num("waveArc").map(|v| Fixed::from_f64(v.clamp(0.0, 360.0))),
+        RingShape::Arc => {
+            def.arc = r.num("waveArc").map(|v| Fixed::from_f64(v.clamp(0.0, 360.0)));
+            def.arc_table = profile.is_armada2();
+        }
         RingShape::Ring => {}
     }
     def
@@ -734,6 +794,28 @@ mod tests {
         assert_eq!((bare.height(), bare.top_edge_factor()), (fx(30.0), fx(1.0)));
         let arc = ShockwaveDef { class: "shockwavecannon".into(), ..ShockwaveDef::default() };
         assert_eq!((arc.shape(), arc.arc_degrees()), (RingShape::Arc, fx(90.0)));
+    }
+
+    /// The arc's ray table: whole-degree angles a step of `waveArc / (rays - 1)` apart from minus half the arc,
+    /// cut towards zero, within half the arc; rays the arc does not reach keep the ring's angles; no table where
+    /// the original never finishes building it (read from the executables, static).
+    #[test]
+    fn the_arc_ray_table_follows_the_engines_whole_degree_steps() {
+        assert_eq!(arc_ray_angles(90.0, 5), Some(vec![-45.0, -22.0, 0.0, 22.0, 44.0]));
+        assert_eq!(arc_edge_degrees(90.0, 5), Some(44.0));
+        assert_eq!(arc_ray_angles(60.0, 10).unwrap().last(), Some(&28.0));
+        // Fewer angles than rays: the rest keep the ring's, so the edge is the ring's last ray.
+        assert_eq!(arc_ray_angles(5.0, 5), Some(vec![-2.0, 0.0, 1.0, 2.0, 288.0]));
+        assert_eq!(arc_edge_degrees(5.0, 5), Some(72.0));
+        let short = arc_ray_angles(45.0, 4).unwrap();
+        assert_eq!(short, vec![-22.0, -7.0, 8.0, 270.0]);
+        assert_eq!(arc_edge_degrees(45.0, 4), Some(90.0), "the ring's last ray, at most a half plane");
+        // More angles than rays: the first `rays` of them.
+        assert_eq!(arc_ray_angles(10.0, 8).unwrap().len(), 8);
+        // The original never finishes: a step below one degree, no arc, fewer than two rays.
+        for (arc, rays) in [(10.0, 20), (0.0, 4), (90.0, 1), (90.0, 0)] {
+            assert_eq!(arc_ray_angles(arc, rays), None, "{arc} {rays}");
+        }
     }
 
     /// #883: two launchers sharing one repulsion ordnance without `segments` warn once for it.

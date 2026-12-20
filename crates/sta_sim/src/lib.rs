@@ -36,6 +36,9 @@ pub mod digest;
 pub mod economy;
 mod ferengi;
 pub mod event;
+mod explosion_object;
+#[cfg(test)]
+mod explosion_object_tests;
 pub mod fingerprint;
 pub mod fake;
 pub mod group;
@@ -1015,7 +1018,7 @@ impl Sim {
             let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {
-                impact_rules.extend(blast_hits.into_iter().map(|(index, law)| (index, combat::damage::ImpactRule::Blast(law))));
+                impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
                 impact_rules.sort_by_key(|row| row.0);
             }
             self.reflect_special_hits(&db, from, &mut impact_rules);

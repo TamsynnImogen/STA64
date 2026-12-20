@@ -212,6 +212,7 @@ impl Sim {
         self.mine_arrays.rows = rows;
         for (id, at, radius) in hits {
             self.queue_mine_blast(&db, id, at, radius);
+            self.build_mine_explosion_object(id, at);
             self.despawn_removed(id);
         }
     }
