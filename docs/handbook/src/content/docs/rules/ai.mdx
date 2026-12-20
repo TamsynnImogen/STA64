@@ -124,11 +124,13 @@ Other facts:
   does this when one resource is above 1200 and the other is below 100 or below
   a fifth of it. A lot costs 100 divided by the rate. Armada I has no
   `RECYCLER`.
-- Roots (`fo4`): a unit whose ODF sets a positive `collisionRadius` is not
-  used by the computer player (no fleet, goal, building or mining job) when that value, stored as a
+- Roots (`fo4`): a warship whose ODF sets a positive `collisionRadius` is left
+  out of the computer player's fleets and goals when that value, stored as a
   single-precision float, has a lowest byte of zero. Small whole numbers, halves and
   quarters do (`collisionRadius = 6` or `6.5`); a value such as
-  `6.1` does not. Other profiles ignore the key for the AI.
+  `6.1` does not. Other units keep their jobs: the original only withholds
+  squad membership, and building, mining and production do not depend on it.
+  Other profiles ignore the key for the AI.
 - The data table of known AIP keys is `docs/data/aip.md`. Its STA64 column
   predates the keys above and under-reports; the table above is correct.
 

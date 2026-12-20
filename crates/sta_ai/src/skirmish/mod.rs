@@ -243,12 +243,15 @@ fn role_of(db: &ContentDb, key: ContentKey) -> Role {
 }
 
 /// The role an own unit plays for the planner (AI-05): as [`role_of`], except that the Roots
-/// engine (`Fo4`) takes no own unit that is no AI agent ([`roots_no_ai_agent`]): whatever its
-/// kind, it plays no planner role (no fleet, wave, garrison, goal, building or mining job).
-/// Every other profile ignores `collisionRadius` here (no original reads it for the AI).
+/// engine (`Fo4`) leaves a warship that is no AI agent ([`roots_no_ai_agent`]) out of fleets and
+/// strategic goals (no wave, garrison or goal role). A non-agent only loses squad membership
+/// (and an escort goal STA64 does not model in the Armada II family); building, mining and
+/// production come from the unit list, so other kinds keep their role. Every other profile
+/// ignores `collisionRadius` here (no original reads it for the AI).
 fn fleet_role(db: &ContentDb, key: ContentKey) -> Role {
+    let role = role_of(db, key);
     let gated = db.profile() == sta_content::Profile::Fo4 && db.unit(key).is_some_and(roots_no_ai_agent);
-    if gated { Role::Other } else { role_of(db, key) }
+    if role == Role::Warship && gated { Role::Other } else { role }
 }
 
 /// Roots engine AI agent gate (read from the executable, static): an object the computer
