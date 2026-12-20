@@ -51,7 +51,13 @@ impl Ini {
                     continue;
                 }
                 let v = v.trim();
-                let v = v.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(v);
+                // Strip exactly one pair. A second, nested pair is part of
+                // the name and makes a module declaration invalid.
+                let v = match v.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                    Some(inner) => inner,
+                    None if section == "modules" => v.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).unwrap_or(v),
+                    None => v,
+                };
                 ini.sections.entry(section.clone()).or_default().push((k.to_owned(), v.to_owned()));
             }
         }
@@ -84,8 +90,6 @@ impl Ini {
                 return false;
             }
             let name = value.trim();
-            let name = ['\'', '"'].iter().find_map(|&quote| name.strip_prefix(quote)?.strip_suffix(quote))
-                .unwrap_or(name).trim();
             let name = name.split_at_checked(name.len().saturating_sub(4))
                 .filter(|(_, suffix)| suffix.eq_ignore_ascii_case(".dll"))
                 .map_or(name, |(base, _)| base.trim_end());
@@ -455,7 +459,7 @@ mod tests {
             assert!(Ini::parse(&format!("[Modules]\n{item}")).requires_module("A1Compat"), "{item}");
         }
         for item in ["required=A1Compat", "required-1=A1Compat", "required1=../A1Compat.dll",
-            "required1='A1Compat", "required1=A1Compat.dll.dll", "reject4=A1Compat"]
+            "required1='A1Compat", "required1=A1Compat.dll.dll", r#"required1="'A1Compat'""#, "reject4=A1Compat"]
         {
             assert!(!Ini::parse(&format!("[modules]\n{item}")).requires_module("A1Compat"), "{item}");
         }

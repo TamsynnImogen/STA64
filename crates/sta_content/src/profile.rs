@@ -634,7 +634,7 @@ pub(crate) fn a2fo_module_selected(vfs: &Vfs, name: &str) -> bool {
     let base_info = unmounted_data.and_then(|data| std::fs::read(find_ci(data, "info.ini")?).ok());
     let layer_infos = vfs.layers().iter().rev().filter_map(|layer| read_layer_info(layer).map(|(_, bytes)| bytes));
     for bytes in base_info.into_iter().chain(layer_infos) {
-        let ini = sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&bytes));
+        let ini = sta_vfs::mods::Ini::parse(&crate::strings::decode_text(&bytes));
         if !ini.sections().any(|name| name == "modules") {
             continue;
         }
@@ -680,7 +680,7 @@ fn a2fo_control_number(vfs: &Vfs, module: &str, section: &str, setting: &str) ->
     let root = host_data_dir(vfs).or_else(|| vfs.layers().last().map(|layer| layer.root.as_path()))?;
     let path = find_ci(root, &format!("{module}.ini"))?;
     let bytes = std::fs::read(path).ok()?;
-    let ini = sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&bytes));
+    let ini = sta_vfs::mods::Ini::parse(&crate::strings::decode_text(&bytes));
     if ini.get(section, "Enabled")?.trim() != "1" {
         return None;
     }
