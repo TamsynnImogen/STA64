@@ -15,7 +15,7 @@
 //! - **Side.** The craft passes behind the field: round its trailing side, opposite its
 //!   motion. The side comes from the field's velocity, not from where the craft is, so craft that
 //!   meet the same field go round the same side; a field coming almost head-on along the course
-//!   (within [`HEAD_ON`]) is always gone round anticlockwise. Fields whose rings the way behind
+//!   (or straight ahead of it, within [`HEAD_ON`]) is always gone round anticlockwise. Fields whose rings the way behind
 //!   runs into (a belt's fields close together), and fields met on the way to the aim point, are
 //!   gone round as one: the craft aims behind the last of them.
 //! - **Course.** Seen from the field, the craft flies at the tangent to the ring behind it; the
@@ -28,7 +28,9 @@
 //!   when it cannot outrun the field behind it, and only where no field met will run over it,
 //!   where it is and half a second ahead.
 //! - **Formations.** A formation's leader decides for its group: when it waits, its followers
-//!   wait; when it passes, they pass on its side.
+//!   wait where waiting is safe for them; otherwise, and when it passes, they go round its side
+//!   (if their first field moves the way its field does). A follower that cannot pass waits where
+//!   that is safe, or heads for the tangent point; it never flies straight on into a field.
 //!
 //! The push out of a field ([`crate::regions`]) is unchanged; the route planner keeps the belt's
 //! authored track and does not see the fields' live places.
@@ -86,17 +88,19 @@ pub(super) enum Way {
     Wait,
 }
 
-/// A judgement: the way, the side it goes round (+1 anticlockwise) and whether waiting is safe.
+/// A judgement: the way, the side it goes round (+1 anticlockwise), the velocity of the field it
+/// goes round, and whether waiting is safe.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Judgement {
     pub(super) way: Way,
     pub(super) side: Fixed,
+    pub(super) velocity: (Fixed, Fixed),
     pub(super) may_wait: bool,
 }
 
 impl Judgement {
     fn clear() -> Judgement {
-        Judgement { way: Way::Clear, side: Fixed::ONE, may_wait: false }
+        Judgement { way: Way::Clear, side: Fixed::ONE, velocity: (Fixed::ZERO, Fixed::ZERO), may_wait: false }
     }
 }
 
@@ -138,13 +142,15 @@ impl Sim {
 
     /// The plan for this tick, or `None` without moving fields. `caps` are the tick's speed caps
     /// (nebulae, freighters), ascending id; the group pace caps are added here.
-    pub(super) fn moving_plan(&self, caps: &[(EntityId, (Fixed, Fixed))], margin: Fixed) -> Option<Plan> {
+    pub(super) fn moving_plan(&self, caps: &[(EntityId, (Fixed, Fixed))], plans: &[(EntityId, crate::kinematics::Plan)], margin: Fixed) -> Option<Plan> {
         let fields = self.moving_fields();
         if fields.is_empty() {
             return None;
         }
         let pace = self.group_pace_caps(caps);
-        let speeds: Vec<Fixed> = self.units.iter().map(|u| allowed_speed(u, caps, &pace)).collect();
+        let mut combat: Vec<(EntityId, Fixed)> = plans.iter().filter_map(|(id, p)| Some((*id, p.cap?))).collect();
+        combat.sort_unstable();
+        let speeds: Vec<Fixed> = self.units.iter().map(|u| allowed_speed(u, caps, &combat, &pace)).collect();
         let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
         let mut leaders = Vec::new();
         let mut decisions = Vec::new();
@@ -152,7 +158,7 @@ impl Sim {
             let Some(u) = self.units.get(g.leader) else { continue };
             let Some(target) = u.target.filter(|_| u.mobile()) else { continue };
             let turn = || crate::kinematics::cruise_turn_rate(self.content.as_deref(), u, model);
-            let speed = allowed_speed(u, caps, &pace);
+            let speed = allowed_speed(u, caps, &combat, &pace);
             let craft = Craft { pos: u.pos, target, speed, moving: u.speed, body: self.body_radius(u.def), heading: u.heading, turn_rate: &turn };
             decisions.push((g.leader, judge(&craft, margin, &fields, None)));
             // A follower flying a solo plan (G6) is on its own.
@@ -165,12 +171,16 @@ impl Sim {
     }
 }
 
-/// The speed `u` may fly now: its cruise speed under the tick's caps and its group's pace.
-fn allowed_speed(u: &crate::Unit, caps: &[(EntityId, (Fixed, Fixed))], pace: &[(EntityId, crate::group::pace::PaceCap)]) -> Fixed {
+/// The speed `u` may fly now: its cruise speed under the tick's caps, its attack approach's cap
+/// (`combatSpeed`) and its group's pace.
+fn allowed_speed(u: &crate::Unit, caps: &[(EntityId, (Fixed, Fixed))], combat: &[(EntityId, Fixed)], pace: &[(EntityId, crate::group::pace::PaceCap)]) -> Fixed {
     use crate::group::pace::PaceCap;
     let mut s = u.stats.max_speed;
     if let Ok(i) = caps.binary_search_by_key(&u.id, |c| c.0) {
         s = s.min(caps[i].1.0);
+    }
+    if let Ok(i) = combat.binary_search_by_key(&u.id, |c| c.0) {
+        s = s.min(combat[i].1);
     }
     if let Ok(i) = pace.binary_search_by_key(&u.id, |c| c.0) {
         s = match pace[i].1 {
@@ -240,6 +250,9 @@ fn meets(p: Vec3, dir: V2, s: Fixed, horizon: Fixed, f: &MovingField, reach: Fix
         return None;
     }
     let dd = dot(d, d);
+    if dd < Fixed::from_f64(1e-6) {
+        return None;
+    }
     let t = (-qd / dd).min(horizon);
     let close = (q.0 + d.0 * t, q.1 + d.1 * t);
     if close.0.abs() >= reach || close.1.abs() >= reach {
@@ -262,9 +275,24 @@ fn misses(p: Vec3, f: &MovingField, reach: Fixed) -> bool {
     }
 }
 
+/// Whether a craft could stand and wait: no moving field runs over it where it is or half a second
+/// ahead on its course.
+pub(super) fn safe_to_wait(craft: &Craft, margin: Fixed, fields: &[MovingField]) -> bool {
+    let (p, t) = (craft.pos, craft.target);
+    let dir = unit((t.x - p.x, t.z - p.z)).map_or((Fixed::ZERO, Fixed::ZERO), |(_, d)| d);
+    let ahead = craft.moving / Fixed::from_int(2);
+    let stop = Vec3 { x: p.x + dir.0 * ahead, y: p.y, z: p.z + dir.1 * ahead };
+    fields.iter().all(|f| {
+        let reach = f.radius + craft.body + margin / Fixed::from_int(2);
+        misses(p, f, reach) && misses(stop, f, reach)
+    })
+}
+
 /// The craft's way past the moving `fields` this tick; `margin` is the steering margin. `side`
-/// forces the side to go round (a formation follower takes its leader's) and then never waits.
-pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: Option<Fixed>) -> Judgement {
+/// is a formation leader's side and the velocity of the field it goes round: a follower whose
+/// first field moves the same way goes round that side, and then waits only where waiting is safe
+/// and no pass exists, otherwise heads for the tangent point.
+pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: Option<(Fixed, (Fixed, Fixed))>) -> Judgement {
     let (p, t, s) = (craft.pos, craft.target, craft.speed);
     if s <= Fixed::ZERO || fields.is_empty() {
         return Judgement::clear();
@@ -281,9 +309,11 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     let field = fields[hit];
     let v = field.velocity;
     let Some((drift, along)) = unit(v) else { return Judgement::clear() };
-    // Behind: of the two ways round, the one leaning against the field's motion; head-on, anticlockwise.
-    let sign = side.unwrap_or_else(|| {
-        if -dot(along, dir) >= Fixed::from_f64(HEAD_ON) {
+    let forced = side.filter(|&(_, lead)| dot(lead, v) > Fixed::ZERO).map(|(sign, _)| sign);
+    // Behind: of the two ways round, the one leaning against the field's motion; head-on (or
+    // straight behind), anticlockwise.
+    let sign = forced.unwrap_or_else(|| {
+        if dot(along, dir).abs() >= Fixed::from_f64(HEAD_ON) {
             return Fixed::ONE;
         }
         let plus = tangent(p, field.centre, ring(&field), Fixed::ONE);
@@ -360,10 +390,6 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
             }
         }
     }
-    if side.is_some() {
-        let way = pass.map_or(Way::Clear, |(aim, _, _)| Way::Pass(aim));
-        return Judgement { way, side: sign, may_wait: false };
-    }
     let turn = |a: V2, b: V2| {
         let rate = (craft.turn_rate)();
         if rate > Fixed::ZERO { angle(a, b) / rate } else { Fixed::ZERO }
@@ -390,6 +416,14 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     let stop = Vec3 { x: p.x + dir.0 * ahead, y: p.y, z: p.z + dir.1 * ahead };
     let safe = blocking.iter().all(|&j| misses(p, &fields[j], reach(&fields[j])) && misses(stop, &fields[j], reach(&fields[j])));
     let may_wait = safe && clear_in.is_some();
+    if forced.is_some() {
+        let way = match pass {
+            Some((aim, _, _)) => Way::Pass(aim),
+            None if safe => Way::Wait,
+            None => Way::Pass(Vec3 { x: p.x + e.0 * l, y: t.y, z: p.z + e.1 * l }),
+        };
+        return Judgement { way, side: sign, velocity: v, may_wait: safe };
+    }
     let wait = clear_in.filter(|_| safe).map(|w| w + len / s + turn(craft.heading, dir));
     let way = match (pass, wait) {
         (None, Some(_)) => Way::Wait,
@@ -402,7 +436,7 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
             if passing >= wait { Way::Wait } else { Way::Pass(aim) }
         }
     };
-    Judgement { way, side: sign, may_wait }
+    Judgement { way, side: sign, velocity: v, may_wait }
 }
 
 #[cfg(test)]

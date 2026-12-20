@@ -304,6 +304,16 @@ fn an_armada_one_formation_crosses_a_belt_behind_it_at_its_own_pace() {
 }
 
 #[test]
+fn an_armada_one_follower_held_to_its_accelerating_leader_never_flies_into_the_belt() {
+    // Both start at rest just short of the belt: the follower may fly no faster than its leader
+    // as it gathers speed, and still goes round behind the fields with it rather than straight on.
+    let xs = [-1000, -700, -400, -100];
+    let (mut s, ships) = formation(belt_map(0, 60, 220, &xs, Vec::new()), [v(-60, -650), v(60, -800)], v(0, 1500));
+    let worst = cross_all(&mut s, &ships, xs.len(), 220, 1000, 3000);
+    assert!(worst < TOUCH, "touched a field ({worst})");
+}
+
+#[test]
 fn a_formation_waits_with_its_leader() {
     // The tiny gap of the single-craft test, met by a formation: the leader waits and so does the
     // follower, though the field is no danger to it.
@@ -386,4 +396,41 @@ fn a_field_on_the_way_behind_another_is_gone_round_too() {
         Way::Wait => {}
         Way::Clear => panic!("flies on into the first field"),
     }
+}
+
+#[test]
+fn a_follower_on_its_leaders_side_never_flies_straight_on_into_a_field() {
+    // Fields faster than the craft: no pass exists. With the leader's side forced, the follower
+    // waits where that is safe, and otherwise heads for the tangent point on that side.
+    let turn = || Fixed::ONE;
+    let at = |pos: Vec3| Craft { pos, target: v(pos.x.to_f32() as i32, 1500), speed: Fixed::from_int(140), moving: Fixed::from_int(140), body: Fixed::from_int(75), heading: (Fixed::ZERO, Fixed::ONE), turn_rate: &turn };
+    let margin = Fixed::from_int(12);
+    let fast = |x, z| MovingField { centre: v(x, z), radius: Fixed::from_int(220), velocity: (Fixed::from_int(400), Fixed::ZERO) };
+    let lead = Some((-Fixed::ONE, (Fixed::from_int(400), Fixed::ZERO)));
+    // Off its course for now: it waits.
+    let safe = at(v(0, -1000));
+    let fields = [fast(-2000, 0)];
+    assert!(super::safe_to_wait(&safe, margin, &fields));
+    assert_eq!(judge(&safe, margin, &fields, lead).way, Way::Wait);
+    // About to be run over where it stands: it goes for the tangent point instead.
+    let fields = [fast(-900, -900)];
+    let exposed = at(v(0, -1000));
+    assert!(!super::safe_to_wait(&exposed, margin, &fields));
+    let j = judge(&exposed, margin, &fields, lead);
+    assert!(matches!(j.way, Way::Pass(_)), "{j:?}");
+}
+
+#[test]
+fn the_speed_judged_is_the_one_allowed_now() {
+    use crate::group::pace::PaceCap;
+    let mut s = sim(MapDef::empty());
+    let id = put(&mut s, v(0, 0));
+    let u = s.unit(id).unwrap().clone();
+    let full = super::allowed_speed(&u, &[], &[], &[]);
+    assert_eq!(full, u.stats.max_speed);
+    assert_eq!(super::allowed_speed(&u, &[(id, (Fixed::from_int(50), Fixed::from_int(900)))], &[], &[]), Fixed::from_int(50), "nebula cap");
+    assert_eq!(super::allowed_speed(&u, &[], &[(id, Fixed::from_int(70))], &[]), Fixed::from_int(70), "combat speed");
+    assert_eq!(super::allowed_speed(&u, &[], &[], &[(id, PaceCap::A1FollowerSpeed(Fixed::from_int(30)))]), Fixed::from_int(30), "held to the leader");
+    let share = Fixed::from_f64(0.9);
+    assert_eq!(super::allowed_speed(&u, &[], &[], &[(id, PaceCap::A1LeaderThrottle(share))]), full * share, "leader throttle");
 }

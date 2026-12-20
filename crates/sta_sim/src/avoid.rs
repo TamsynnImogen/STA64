@@ -186,9 +186,10 @@ impl Sim {
     /// Move targets out of solids and aim craft whose way is blocked round
     /// the blocker. Returns the real targets to put back after kinematics.
     /// `caps` are the tick's speed caps (nebulae, freighters), ascending id.
-    pub(crate) fn steer_around(&mut self, obstacles: &[Obstacle], caps: &[(EntityId, (Fixed, Fixed))]) -> Vec<(EntityId, Vec3)> {
+    /// `plans` are the tick's attack approach plans, ascending id.
+    pub(crate) fn steer_around(&mut self, obstacles: &[Obstacle], caps: &[(EntityId, (Fixed, Fixed))], plans: &[(EntityId, crate::kinematics::Plan)]) -> Vec<(EntityId, Vec3)> {
         let margin = Fixed::from_int(MARGIN);
-        let plan = self.moving_plan(caps, margin);
+        let plan = self.moving_plan(caps, plans, margin);
         if obstacles.is_empty() && plan.is_none() {
             return Vec::new();
         }
@@ -257,10 +258,11 @@ impl Sim {
                 let craft = moving::Craft { pos: p, target: t, speed: plan.speeds[index], moving: unit.speed, body: ur, heading: unit.heading, turn_rate: &turn };
                 let judged = match plan.leader(unit.id) {
                     Some((leader, j)) if leader == unit.id => j,
-                    // A formation follower does as its leader: waits with it, or passes on its side.
+                    // A formation follower does as its leader: waits with it where waiting is safe
+                    // for it, or passes on its side.
                     Some((_, j)) => match j.way {
-                        moving::Way::Wait => j,
-                        moving::Way::Pass(_) => moving::judge(&craft, margin, &plan.fields, Some(j.side)),
+                        moving::Way::Wait if moving::safe_to_wait(&craft, margin, &plan.fields) => j,
+                        moving::Way::Wait | moving::Way::Pass(_) => moving::judge(&craft, margin, &plan.fields, Some((j.side, j.velocity))),
                         moving::Way::Clear => moving::judge(&craft, margin, &plan.fields, None),
                     },
                     None => moving::judge(&craft, margin, &plan.fields, None),
