@@ -628,7 +628,6 @@ fn read_layer_info(layer: &sta_vfs::Layer) -> Option<(PathBuf, Vec<u8>)> {
 /// A built-in A2FO module follows the most specific active list and all
 /// required/rejected entries. An installed core supplies legacy load-all mode.
 pub(crate) fn a2fo_module_selected(vfs: &Vfs, name: &str) -> bool {
-    let dll = format!("{name}.dll");
     let mut active = None;
     let (mut required, mut rejected) = (false, false);
     let unmounted_data = host_data_dir(vfs).filter(|&data| !vfs.layers().iter().any(|layer| layer.root == data));
@@ -639,20 +638,19 @@ pub(crate) fn a2fo_module_selected(vfs: &Vfs, name: &str) -> bool {
         if !ini.sections().any(|name| name == "modules") {
             continue;
         }
-        let names_module = |prefix: &str| ini.section("modules").iter().any(|(key, value)| {
-            let key = key.to_ascii_lowercase();
-            let matched = key.strip_prefix(prefix).is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()));
-            let module = value.trim().trim_matches('"').trim();
-            matched && (module.eq_ignore_ascii_case(name) || module.eq_ignore_ascii_case(&dll))
-        });
-        required |= names_module("required");
-        rejected |= names_module("reject");
-        active = Some(names_module("active"));
+        required |= ini.requires_module(name);
+        rejected |= ini.names_module("reject", name);
+        active = Some(ini.names_module("active", name));
     }
-    !rejected && (required || active.unwrap_or_else(|| vfs.resolve("A2FOExtensions.dll").is_some()
-        || vfs.resolve(&format!("modules/{dll}")).is_some()
-        || unmounted_data.is_some_and(|data| find_ci(data, "A2FOExtensions.dll").is_some()
-            || find_ci(data, "modules").is_some_and(|modules| find_ci(&modules, &dll).is_some()))))
+    // A2FOExtensions discovers unmanaged plugins at the host, never in
+    // Data/Mods/<mod>. A standalone mount can still have a host Data folder.
+    !rejected && (required || active.unwrap_or_else(|| {
+        let Some(root) = host_data_dir(vfs).or_else(|| vfs.layers().last().map(|l| l.root.as_path())) else {
+            return false;
+        };
+        find_ci(root, "A2FOExtensions.dll").is_some_and(|file| file.is_file())
+            || find_ci(root, "modules").and_then(|dir| find_ci(&dir, &format!("{name}.dll"))).is_some_and(|file| file.is_file())
+    }))
 }
 
 /// MultiYardBuild is an explicit mod opt-in, separate from multi-slot production.
@@ -769,7 +767,7 @@ impl Ini {
 /// menu follows Armada I's policy and the interface defaults to Armada I's.
 pub fn a1_compat(vfs: &Vfs) -> bool {
     vfs.layers().iter().filter_map(|l| {
-        let bytes = std::fs::read(find_ci(&l.root, "info.ini")?).ok()?;
+        let (_, bytes) = read_layer_info(l)?;
         Some(sta_vfs::mods::Ini::parse(&crate::strings::decode_text(&bytes)))
     }).any(|ini| ini.requires_module("A1Compat"))
 }
@@ -1127,6 +1125,36 @@ mod tests {
         data.file("Data/Mods/Parent/info.ini", "[mod]\nName=Parent\n");
         child("", active);
         assert!(!selected());
+    }
+
+    #[test]
+    fn module_names_are_matched_across_layers_without_a_plugin() {
+        let data = Tmp::new();
+        data.file("Data/info.ini", "[mod]\nName=Roots\n");
+        data.file("Data/Mods/Parent/info.ini", "[mod]\n[modules]\nrequired20='A1Compat.DLL'\nactive2=A2FOStationRotation\n");
+        let mount = |rows: &str| {
+            data.file("Data/Mods/Child/info.ini", &format!("[mod]\nParentMod=Parent\nAssetVersion=50000\n[modules]\n{rows}\n"));
+            Vfs::mount_install(&data.0, Some("Child")).unwrap()
+        };
+        let child = mount("active12='A2FOBuildTooltips.dll'");
+        assert!(a1_compat(&child));
+        assert_eq!(Profile::detect(&child), Profile::Fo4);
+        assert!(a2fo_module_selected(&child, "A2FOBuildTooltips"));
+        assert!(!a2fo_module_selected(&child, "A2FOStationRotation"));
+        assert!(a2fo_module_selected(&child, "A1Compat"));
+        let denied = mount("active0=A2FOBuildTooltips\nreject42='a2fobuildtooltips.DLL'");
+        assert!(!a2fo_module_selected(&denied, "A2FOBuildTooltips"));
+    }
+
+    #[test]
+    fn module_presence_fallback_belongs_to_the_host() {
+        let data = Tmp::new();
+        data.file("Data/Mods/Child/info.ini", "[mod]\nName=Child\n");
+        data.file("Data/Mods/Child/modules/A2FOBuildTooltips.dll", "");
+        let enabled = || a2fo_module_selected(&Vfs::mount_install(&data.0, Some("Child")).unwrap(), "A2FOBuildTooltips");
+        assert!(!enabled());
+        data.file("Data/Modules/A2FOBuildTooltips.DLL", "");
+        assert!(enabled());
     }
 
     #[test]

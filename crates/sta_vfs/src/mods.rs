@@ -8,9 +8,8 @@
 //! `ParentMod`, `standalone`, `ignoreParentMaps`, `AssetVersion`,
 //! `Screenshot`, `Icon`, `SettingsDirectory`, `DefaultGameSpeed`, `Website`,
 //! `Email`. Fleet Ops Roots also has a `[modules]` section (`activeN` /
-//! `requiredN`: hook modules); it is not read, because STA64 builds those
-//! extensions in natively (Tammy, 2026-11-12), and a mod that has one loads
-//! without a warning. Every section stays readable through [`ModInfo::ini`].
+//! `requiredN` / `rejectN`). These names select built-in behaviour only.
+//! STA64 never loads a DLL. Every section stays readable through [`ModInfo::ini`].
 //!
 //! The chain follows `ParentMod` as [`crate::mod_chain`] does (child first,
 //! names case-insensitive); here it is computed over the discovered list,
@@ -72,9 +71,26 @@ impl Ini {
     /// Whether a `[modules] requiredN` key names `module` (case-insensitive). Only the
     /// required list: `activeN` entries are optional extras (ADR 0006, 2026-11-17 amendment).
     pub fn requires_module(&self, module: &str) -> bool {
-        self.section("modules").iter().any(|(k, v)| {
-            k.to_ascii_lowercase().strip_prefix("required").is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
-                && v.trim().trim_matches('"').trim().eq_ignore_ascii_case(module)
+        self.names_module("required", module)
+    }
+
+    /// Match an A2FO `requiredN`, `rejectN` or `activeN` row against a bare
+    /// module stem. Indices may be sparse but must contain at least one digit.
+    /// Module names are metadata, never paths (A2FOExtensions module policy).
+    pub fn names_module(&self, list: &str, stem: &str) -> bool {
+        self.section("modules").iter().any(|(key, value)| {
+            let Some((prefix, index)) = key.split_at_checked(list.len()) else { return false };
+            if !prefix.eq_ignore_ascii_case(list) || index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            let name = value.trim();
+            let name = ['\'', '"'].iter().find_map(|&quote| name.strip_prefix(quote)?.strip_suffix(quote))
+                .unwrap_or(name).trim();
+            let name = name.split_at_checked(name.len().saturating_sub(4))
+                .filter(|(_, suffix)| suffix.eq_ignore_ascii_case(".dll"))
+                .map_or(name, |(base, _)| base.trim_end());
+            !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', ':', '"', '\''])
+                && name.eq_ignore_ascii_case(stem)
         })
     }
 
@@ -431,6 +447,18 @@ mod tests {
         }
         eprintln!("{} mods, {} notes", mods.len(), notes.len());
         assert!(!mods.is_empty());
+    }
+
+    #[test]
+    fn required_modules_use_numbered_keys_and_dll_stems() {
+        for item in ["REQUIRED007 = ' a1compat.DLL '", "required2 = \"A1Compat .dll\""] {
+            assert!(Ini::parse(&format!("[Modules]\n{item}")).requires_module("A1Compat"), "{item}");
+        }
+        for item in ["required=A1Compat", "required-1=A1Compat", "required1=../A1Compat.dll",
+            "required1='A1Compat", "required1=A1Compat.dll.dll", "reject4=A1Compat"]
+        {
+            assert!(!Ini::parse(&format!("[modules]\n{item}")).requires_module("A1Compat"), "{item}");
+        }
     }
 
     #[test]
