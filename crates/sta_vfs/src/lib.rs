@@ -118,6 +118,67 @@ pub enum Source {
     Whiteout,
 }
 
+/// The kind of physical source an [`Origin`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceKind {
+    /// A loose file in the layer folder (or the layer's Roots settings-folder copy).
+    Loose,
+    /// An entry of a root `.sta` archive.
+    Sta,
+    /// An entry of a root `.fpq` archive.
+    Fpq,
+    /// An entry of a root Armada I `.zfs` archive.
+    Zfs,
+}
+
+/// One layer's copy of a path, as [`Vfs::provenance`] reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// Index into [`Vfs::layers`]; 0 is the active mod.
+    pub layer: usize,
+    pub layer_name: String,
+    pub layer_root: PathBuf,
+    pub kind: SourceKind,
+    /// The loose file, or the archive that holds the entry.
+    pub file: PathBuf,
+}
+
+/// Every layer's copy of one virtual path, winner first ([`Vfs::provenance`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Provenance {
+    /// The normalised virtual path.
+    pub path: String,
+    pub layers: Vec<Origin>,
+    /// The layer whose `.sta` whiteout hides the path from there down.
+    pub hidden_by: Option<String>,
+}
+
+impl Provenance {
+    /// The copy a read returns.
+    pub fn winner(&self) -> Option<&Origin> {
+        self.layers.first()
+    }
+}
+
+impl std::fmt::Display for Provenance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.layers.is_empty() {
+            write!(f, "{}: not found", self.path)?;
+        }
+        for (n, o) in self.layers.iter().enumerate() {
+            let role = if n == 0 { "uses" } else { "hides" };
+            if n > 0 {
+                writeln!(f)?;
+            }
+            write!(f, "{}: {role} layer {} {:?} ({:?}, {})", self.path, o.layer, o.layer_name, o.kind, o.file.display())?;
+        }
+        if let Some(layer) = &self.hidden_by {
+            write!(f, "\n{}: hidden below layer {layer:?} by a .sta whiteout", self.path)?;
+        }
+        Ok(())
+    }
+}
+
 /// Where a ZFS entry's flat name mounts (lower-cased): Armada II's folder for
 /// its type.
 fn zfs_mount_path(name: &str) -> String {
@@ -363,6 +424,32 @@ impl Vfs {
             .filter_map(|(l, m)| m.get(&key).map(|s| (l.name(), s)))
             .take_while(|(_, s)| **s != Source::Whiteout)
             .collect()
+    }
+
+    /// Where `path` comes from, for diagnostics (#2213): every layer that
+    /// provides it, highest priority first, with the physical file (the loose
+    /// file, or the archive holding the entry). The first entry is the one
+    /// [`Vfs::read`] returns; an empty list means no layer has it, or a
+    /// whiteout hides it (then `hidden_by` names the whiteout's layer).
+    /// This only describes the mount; it never changes what a lookup returns.
+    pub fn provenance(&self, path: &str) -> Provenance {
+        let key = normalize(path);
+        let mut out = Provenance { path: key.clone(), ..Provenance::default() };
+        for (i, (layer, map)) in self.layers.iter().zip(self.index.iter()).enumerate() {
+            let Some(source) = map.get(&key) else { continue };
+            let (kind, file) = match source {
+                Source::Loose(p) => (SourceKind::Loose, p.clone()),
+                Source::Packed { archive, .. } => (SourceKind::Fpq, layer.archives[*archive].0.clone()),
+                Source::Zfs { archive, .. } => (SourceKind::Zfs, layer.zfs[*archive].0.clone()),
+                Source::Sta { archive, .. } => (SourceKind::Sta, layer.sta[*archive].0.clone()),
+                Source::Whiteout => {
+                    out.hidden_by = Some(layer.name.clone());
+                    break;
+                }
+            };
+            out.layers.push(Origin { layer: i, layer_name: layer.name.clone(), layer_root: layer.root.clone(), kind, file });
+        }
+        out
     }
 
     pub fn read(&self, path: &str) -> Option<std::io::Result<Vec<u8>>> {

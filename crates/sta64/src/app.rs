@@ -110,6 +110,9 @@ pub struct LaunchConfig {
     /// `Some("")`: `--map` without a name (the map browser).
     pub map: Option<String>,
     pub mission_report: bool,
+    /// `--where <asset>` (repeatable): print which mount layer and file each
+    /// asset resolves from, with the detected profile, then exit (#2213).
+    pub where_assets: Vec<String>,
     /// `--nointro` (the executables' own argument): skip the intro movies (MED-05).
     pub nointro: bool,
     /// Skip local skirmish AI, leaving its slots idle.
@@ -199,6 +202,8 @@ Usage: sta64 [options]
   --race <name>            with --skirmish: your race, e.g. federation (default: the first playable)
   --opponent-race <name>   with --skirmish: the opponent's race (default: the next playable one)
   --mission-report         print which mission script every map would run, then exit
+  --where <asset>          print the detected profile and which mount layer and file
+                           an asset path or name resolves from, then exit (repeatable)
   --nointro                skip the logo and title movies at start
   --noai                   leave local skirmish AI slots idle
   --mcp-seat <n>          allow MCP takeover of zero-based seat n in local Instant Action or skirmish
@@ -320,6 +325,10 @@ impl LaunchConfig {
                 "--ui-gallery" => cfg.ui_gallery = true,
                 "--lcars-ui" => cfg.lcars_ui = true,
                 "--mission-report" => cfg.mission_report = true,
+                "--where" => match value(&mut args) {
+                    Some(asset) => cfg.where_assets.push(asset),
+                    None => cfg.unknown.push("--where (needs an asset path or name)".into()),
+                },
                 "--nointro" | "-nointro" => cfg.nointro = true,
                 "--noai" | "-noai" => cfg.noai = true,
                 "--reveal" => match value(&mut args).as_deref().and_then(crate::render::reveal::parse_reveal) {
@@ -477,6 +486,7 @@ mod tests {
         assert_eq!(parse("--view fdefiant").view.as_deref(), Some("fdefiant"));
         assert_eq!(parse("--view fdefiant").mode(), Mode::Viewer);
         assert!(parse("--mission-report").mission_report);
+        assert_eq!(parse("--where sod/cruiser.sod --where hullplate").where_assets, ["sod/cruiser.sod", "hullplate"]);
         assert_eq!(parse("--view").mode(), Mode::Viewer);
         assert_eq!(parse("--ui-gallery").mode(), Mode::Viewer);
         assert_eq!(parse("").mode(), Mode::FrontEnd);

@@ -468,6 +468,8 @@ fn a_successful_mod_switch_rebuilds_the_menu_scene_and_switches_back() {
     .unwrap();
     std::fs::write(data.join("Menu/map.ini"), "[View.base_view]\nEye=0,0,400\n[Ship.base_ship]\nOdf=fcruiser\nAt=10,0,0\n").unwrap();
     std::fs::write(mod_dir.join("info.ini"), "[Mod]\nName=Scene Mod\n").unwrap();
+    std::fs::create_dir_all(data.join("Mods/Native Mod")).unwrap();
+    std::fs::write(data.join("Mods/Native Mod/info.ini"), "[Mod]\nName=Native Mod\nProfile=native\n").unwrap();
     std::fs::write(
         mod_dir.join("RefitScene/Menu/map.ini"),
         "[View.mod_view]\nEye=0,0,800\n[Ship.mod_ship]\nOdf=fcruiser\nAt=900,0,0\n",
@@ -520,6 +522,20 @@ fn a_successful_mod_switch_rebuilds_the_menu_scene_and_switches_back() {
     assert_eq!(ship(&app).1, base_x);
     assert!(app.world().get_entity(mod_camera).is_err());
     assert!(app.world().get_entity(mod_ship).is_err());
+
+    // #2213: the look follows the mount, as at a start with that mod (the
+    // environment override, when set, wins both times and is not checked here).
+    if std::env::var_os("STA64_RENDER_PROFILE").is_none() {
+        use crate::render::profile::RenderProfile;
+        assert_eq!(app.world().get_resource::<RenderProfile>(), Some(&RenderProfile::Stock), "the stock base install draws the Stock look");
+        app.world_mut().write_message(ModChosen(Some("Native Mod".into())));
+        settle(&mut app, 4);
+        assert_eq!(app.world().resource::<ActiveMod>().0.as_deref(), Some("Native Mod"));
+        assert_eq!(*app.world().resource::<RenderProfile>(), RenderProfile::Refit, "a Native mod picked in the front end draws the Refit look");
+        app.world_mut().write_message(ModChosen(None));
+        settle(&mut app, 4);
+        assert_eq!(*app.world().resource::<RenderProfile>(), RenderProfile::Stock, "and back to the base install's look");
+    }
 
     std::fs::remove_dir_all(root).unwrap();
 }

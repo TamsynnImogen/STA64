@@ -6022,6 +6022,7 @@ dependencies = [
  "sta_assets",
  "sta_bzn",
  "sta_core",
+ "sta_fpq",
  "sta_odf",
  "sta_testkit",
  "sta_vfs",

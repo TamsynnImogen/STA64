@@ -22,7 +22,13 @@ Use the game installation folder. For the flat stock installs, select the folder
 ./sta64 --install-root "/path/to/Fleet Operations" --mod "Exact Mod Folder Name" --mission-report
 ```
 
-Use `--mission-report` to check recognition and map availability, then omit it to enter the frontend. In the last example omit `--mod` to test the base installation. Record the detected profile and asset version where shown. A Fleet Operations 4 content pack that declares a Roots asset version tests Roots rules. See the [profile guide](../FO_PROFILE_DETECTION.md) for the distinction. Keep converted missions in STA64's per-user data folder. Use your original installation and existing files without moving its data into the alpha bundle.
+Use `--mission-report` to check recognition and map availability, then omit it to enter the frontend. In the last example omit `--mod` to test the base installation. Record the detected profile from the `Profile:` line printed at start (it names the detection step and the file that decided, for example a parent mod's or the base game's `info.ini`).
+
+When an asset looks as if it came from the wrong mod, ask where it resolves from. Give a path as the game knows it, or a bare model, texture or sound name; `--where` can be repeated, and it prints every layer that has the file, the one used first:
+
+```sh
+./sta64 --install-root "/path/to/Fleet Operations" --mod "Exact Mod Folder Name" --where sprites/sprites.spr --where ModelName
+``` A Fleet Operations 4 content pack that declares a Roots asset version tests Roots rules. See the [profile guide](../FO_PROFILE_DETECTION.md) for the distinction. Keep converted missions in STA64's per-user data folder. Use your original installation and existing files without moving its data into the alpha bundle.
 
 ## Checklists and recording results
 
