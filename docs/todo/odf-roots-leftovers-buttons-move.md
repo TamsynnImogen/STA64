@@ -1,4 +1,4 @@
-# Roots leftovers: special buttons, hotkeys, avoidance and beneficial specials (PR #NN)
+# Roots leftovers: special buttons, hotkeys, avoidance and beneficial specials (PR #2303)
 
 ## Needs your check
 

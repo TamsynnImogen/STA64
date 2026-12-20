@@ -1,4 +1,4 @@
-# PR #NN: ODF: Roots leftovers for special buttons, hotkeys, avoidance and beneficial specials
+# PR #2303: ODF: Roots leftovers for special buttons, hotkeys, avoidance and beneficial specials
 
 Evidence grade for every row: read from the executable, static (stock Armada II;
 the Roots engine and the Fleet Operations hooks leave these routines unchanged).
