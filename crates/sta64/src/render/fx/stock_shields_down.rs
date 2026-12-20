@@ -5,15 +5,15 @@
 //! The rules and their grades (read from data: a model or key; read from the executable, static: what the
 //! code does; measured: on the original in a bench session):
 //!
-//! - **The model** is the shields-down model ([`MODEL`]; the name STA64 looks up, no data key names it; read from
-//!   the executable, static), found through the mounted files (a mod's replacement included). Each of its mesh
+//! - **The model** is the shields-down model ([`default_model`]: [`MODEL`], under a Fleet Operations hook its renamed
+//!   [`FLEET_OPS_MODEL`]; the name STA64 looks up, no data key names it; read from the executable and hooks, static), found through the mounted files (a mod's replacement included). Each of its mesh
 //!   nodes is drawn as one band, additive and two-sided, with the node's own channel and flipbook where the model has them.
 //!   Under a Fleet Operations hook (FO 3.x, FO 4, Roots) a craft's `ShieldDown` names its own model, loaded once per
 //!   mount; without the key, or when that model does not load, the default (read from the hooks, static).
 //! - **Frame**: the target's transform, then the shield ellipsoid's axes divided by the model's database radius
 //!   (`stock_shield_hits::database_radius`), so a model whose vertices lie at its database radius lies on the ellipsoid (read from data, measured). The
-//!   ellipsoid is `impacts::shield_axes` (INTERIM, until SIM-32). Roots scales it by the craft's non-zero `shieldScale`
-//!   as it does the shield hit (`stock_shield_hits::shield_draw_scale`; INTERIM for this model, see there).
+//!   ellipsoid is `impacts::shield_axes` (INTERIM, until SIM-32). Roots' `shieldScale` does not scale it: the
+//!   model is drawn with an identity frame that no ordnance collision moves (read from the executable, static).
 //! - **When**: the bands appear in the tick a shield pool reaches zero (the sim's `ShieldsDown` event, measured) and
 //!   are removed in the tick the pool is above zero again, which the sim's zero-shield hold (feature
 //!   `shield_zero_hold`, #1101) puts `shieldDelay` after the last damage taken at zero (measured). The
@@ -64,12 +64,20 @@ use crate::sim_link::{ContentRes, SimLink, SimMsg};
 /// The shields-down model STA64 looks up (no data key names it; read from the executable, static). A mod's mounted
 /// files may replace it.
 pub const MODEL: &str = "xshlddie";
+/// The same model under every Fleet Operations hook, which renames it in the engine's table (read from the hooks,
+/// static).
+pub const FLEET_OPS_MODEL: &str = "shield_down";
+
+/// The default shields-down model of `profile`: [`FLEET_OPS_MODEL`] under a Fleet Operations hook, else [`MODEL`].
+pub fn default_model(profile: sta_content::Profile) -> &'static str {
+    if profile.has_fo_hook() { FLEET_OPS_MODEL } else { MODEL }
+}
 /// The craft key every Fleet Operations hook build reads for its own shields-down model; without it the craft keeps
-/// [`MODEL`] (read from the hooks, static). Neither Armada I nor stock Armada II reads it.
+/// [`default_model`] (read from the hooks, static). Neither Armada I nor stock Armada II reads it.
 const FLEET_OPS_DOWN_KEY: &str = "ShieldDown";
 
 /// The shields-down model a craft of `def` names under `profile`: its `ShieldDown` model in a profile with a Fleet
-/// Operations hook, `None` (the default [`MODEL`]) otherwise or without the key.
+/// Operations hook, `None` (the default, [`default_model`]) otherwise or without the key.
 pub fn down_model_name(profile: sta_content::Profile, def: &sta_content::UnitDef) -> Option<String> {
     profile.has_fo_hook().then_some(())?;
     let name = def.raw.str(FLEET_OPS_DOWN_KEY)?.trim();
@@ -292,7 +300,6 @@ pub(super) fn place(
     offsets: Option<Res<crate::render::mining::VisualOffsets>>,
     clock: Res<AnimClock>,
     link: Res<SimLink>,
-    content: Res<ContentRes>,
     ctx: StockShots,
     assets: Option<Res<ShieldsDownAssets>>,
     models: Option<Res<ShieldsDownModels>>,
@@ -312,11 +319,7 @@ pub(super) fn place(
         }
         let Some(r_db) = assets_for(assets.as_deref(), models.as_deref(), s.model.as_deref()).map(|a| a.r_db) else { continue };
         let (centre, rot, axes) = body.shield_frame();
-        // Roots scales the shield drawing by the craft's `shieldScale`; the shields-down model is taken to share that
-        // draw (INTERIM: the scale is read for the shield-hit draw, static; its use for this model is not traced).
-        let def = link.curr().unit(s.unit).and_then(|u| content.0.unit(u.def));
-        let extra = super::stock_shield_hits::shield_draw_scale(content.0.profile(), def);
-        *tf = Transform { translation: centre, rotation: rot, scale: axes / r_db.max(1e-3) * extra };
+        *tf = Transform { translation: centre, rotation: rot, scale: axes / r_db.max(1e-3) };
     }
 }
 
@@ -407,7 +410,7 @@ pub(super) fn load_assets(
     }
     // The crafts' own models (Fleet Operations), each loaded once; one that does not load leaves its crafts on the default.
     let profile = content.0.profile();
-    let names: BTreeSet<String> = content.0.units().filter_map(|u| down_model_name(profile, u)).filter(|n| n != MODEL).collect();
+    let names: BTreeSet<String> = content.0.units().filter_map(|u| down_model_name(profile, u)).filter(|n| n != default_model(profile)).collect();
     let mut own = HashMap::new();
     for name in names {
         let Some((_, model)) = super::mining_beam::load_named_model(&vfs.0, &name, "shields-down model") else { continue };
@@ -420,18 +423,19 @@ pub(super) fn load_assets(
     if !own.is_empty() {
         cmds.insert_resource(ShieldsDownModels(own));
     }
-    let Some((_, model)) = super::mining_beam::load_named_model(&vfs.0, MODEL, "shields-down model") else {
-        warn!("stock shields down: the model {MODEL} is not in the mounted files; only crafts with their own model draw one");
+    let default = default_model(profile);
+    let Some((_, model)) = super::mining_beam::load_named_model(&vfs.0, default, "shields-down model") else {
+        warn!("stock shields down: the model {default} is not in the mounted files; only crafts with their own model draw one");
         return;
     };
     let Some(geo) = band_geometry(&model) else {
-        warn!("stock shields down: the model {MODEL} has no geometry; only crafts with their own model draw one");
+        warn!("stock shields down: the model {default} has no geometry; only crafts with their own model draw one");
         return;
     };
     let mut tex = |name: &str| loader.loader().colour(name, false);
     match build_assets(geo, &mut tex, &mut meshes, &mut mats) {
         Some(a) => cmds.insert_resource(a),
-        None => warn!("stock shields down: a texture of {MODEL} is not in the mounted files; only crafts with their own model draw one"),
+        None => warn!("stock shields down: a texture of {default} is not in the mounted files; only crafts with their own model draw one"),
     }
 }
 

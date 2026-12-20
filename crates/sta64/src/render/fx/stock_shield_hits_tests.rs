@@ -187,51 +187,79 @@ fn fleet_operations_selects_the_authored_critical_cap_at_or_below_twenty_percent
             assert_eq!(impact_model(profile, Some(&unit), fraction).as_deref(), Some(expected), "{profile:?}");
         }
     }
-    for profile in [Profile::Fo4, Profile::FleetOps4] {
-        assert_eq!(default_cap_model(profile), FLEET_OPS_MODEL);
+    // Every hook renames the engine's first type: FO 3.x too.
+    for profile in [Profile::Fo4, Profile::FleetOps4, Profile::Fo3] {
+        assert_eq!(default_cap_model(profile), "shield_hit");
     }
     for profile in [Profile::Sta2Classic, Profile::Sta1Classic, Profile::Native] {
         assert_eq!(impact_model(profile, Some(&unit), 0.01), None);
     }
-    for profile in [Profile::Sta2Classic, Profile::Sta1Classic, Profile::Fo3, Profile::Native] {
+    for profile in [Profile::Sta2Classic, Profile::Sta1Classic, Profile::Native] {
         assert_eq!(default_cap_model(profile), DEFAULT_MODEL);
     }
 }
 
-/// Sweep M3: `shieldGeometryName` picks the type by exact name from the game's list; Armada I knows two types.
+/// `shieldGeometryName` picks the type by name from the game's list, without regard to letter case in Armada I and the
+/// Armada II family (exactly in Native); Armada I knows every type but the last; the Fleet Operations hooks rename the
+/// first four.
 #[test]
-fn the_shield_geometry_name_picks_the_type_by_exact_name_per_game() {
+fn the_shield_geometry_name_picks_the_type_by_name_per_game() {
     let named = |name: Option<&str>| {
         let mut w = phaser(1);
         w.look.shield_geometry = name.map(Into::into);
         w
     };
+    let mixed = |name: &str| name.chars().enumerate().map(|(i, c)| if i % 2 == 0 { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() }).collect::<String>();
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        assert_eq!(shield_type(profile, &named(None)), 0, "{profile:?}");
-        assert_eq!(shield_type(profile, &named(Some(SHIELD_TYPES[1]))), 1, "{profile:?}");
-        assert_eq!(shield_type(profile, &named(Some(SHIELD_TYPES[7]))), 7, "{profile:?}");
-        // Exact: another spelling is not the type.
-        assert_eq!(shield_type(profile, &named(Some(&SHIELD_TYPES[7].to_ascii_lowercase()))), 0, "{profile:?}");
-        assert_eq!(shield_type(profile, &named(Some("no_such_type"))), 0, "{profile:?}");
+        let types = shield_types(profile);
+        assert_eq!(shield_type(profile, &named(None)), Some(0), "{profile:?}");
+        assert_eq!(shield_type(profile, &named(Some(types[1]))), Some(1), "{profile:?}");
+        assert_eq!(shield_type(profile, &named(Some(types[7]))), Some(7), "{profile:?}");
+        // Letter case does not matter.
+        assert_eq!(shield_type(profile, &named(Some(&mixed(types[4])))), Some(4), "{profile:?}");
+        assert_eq!(shield_type(profile, &named(Some(&mixed(types[6])))), Some(6), "{profile:?}");
+        assert_eq!(shield_type(profile, &named(Some(&types[7].to_ascii_lowercase()))), Some(7), "{profile:?}");
+        assert_eq!(shield_type(profile, &named(Some("no_such_type"))), None, "{profile:?}");
     }
-    assert_eq!(shield_type(Profile::Sta1Classic, &named(Some(SHIELD_TYPES[1]))), 1);
-    assert_eq!(shield_type(Profile::Sta1Classic, &named(Some(SHIELD_TYPES[2]))), 0);
+    // The hooks' renamed names are types there, and the stock names of those four are not.
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(shield_type(profile, &named(Some(FLEET_OPS_SHIELD_TYPES[3]))), Some(3), "{profile:?}");
+        assert_eq!(shield_type(profile, &named(Some(SHIELD_TYPES[3]))), None, "{profile:?}");
+    }
+    assert_eq!(shield_type(Profile::Sta2Classic, &named(Some(SHIELD_TYPES[3]))), Some(3));
+    assert_eq!(shield_type(Profile::Sta2Classic, &named(Some(FLEET_OPS_SHIELD_TYPES[3]))), None);
+    assert_eq!(shield_type(Profile::Sta1Classic, &named(Some(SHIELD_TYPES[1]))), Some(1));
+    assert_eq!(shield_type(Profile::Sta1Classic, &named(Some(&mixed(SHIELD_TYPES[2])))), Some(2));
+    assert_eq!(shield_type(Profile::Sta1Classic, &named(Some(SHIELD_TYPES[6]))), Some(6));
+    assert_eq!(shield_type(Profile::Sta1Classic, &named(Some(SHIELD_TYPES[7]))), None);
+    // Native keeps the exact comparison.
+    assert_eq!(shield_type(Profile::Native, &named(Some(SHIELD_TYPES[7]))), Some(7));
+    assert_eq!(shield_type(Profile::Native, &named(Some(&mixed(SHIELD_TYPES[4])))), None);
 }
 
-/// Sweep M3: a type other than the plain hit draws its stock model, or under a Fleet Operations hook the craft's key
-/// for that type when it has one; the plain hit keeps its own rule.
+/// A type other than the plain hit draws its stock model (the hooks' renamed one under a Fleet Operations hook), or
+/// under a hook the craft's key for that type when it has one; the plain hit keeps its own rule. A name not in the
+/// list draws the craft's `ShieldDown` model in Roots, else the plain hit.
 #[test]
 fn a_shield_type_draws_its_stock_model_or_the_crafts_key_under_a_hook() {
     let mut unit = UnitDef::new("fixture", "craft");
-    unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("ShieldAdd = \"MyAdd.sod\"\nShieldHit = \"MyHit\"".into())).unwrap());
+    unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("ShieldAdd = \"MyAdd.sod\"\nShieldHit = \"MyHit\"\nShieldDown = \"MyDown\"".into())).unwrap());
+    let bare = UnitDef::new("bare", "craft");
     for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        assert_eq!(type_model(profile, Some(&unit), 1.0, 2).as_deref(), Some("myadd"), "{profile:?}");
-        assert_eq!(type_model(profile, Some(&unit), 1.0, 3).as_deref(), Some(SHIELD_TYPES[3]), "{profile:?}");
-        assert_eq!(type_model(profile, Some(&unit), 1.0, 0).as_deref(), Some("myhit"), "{profile:?}");
+        assert_eq!(type_model(profile, Some(&unit), 1.0, Some(2)).as_deref(), Some("myadd"), "{profile:?}");
+        assert_eq!(type_model(profile, Some(&unit), 1.0, Some(3)).as_deref(), Some(FLEET_OPS_SHIELD_TYPES[3]), "{profile:?}");
+        assert_eq!(type_model(profile, Some(&unit), 1.0, Some(0)).as_deref(), Some("myhit"), "{profile:?}");
+        // An unknown name without the craft's key: the plain hit (the default cap).
+        assert_eq!(type_model(profile, Some(&bare), 1.0, None), None, "{profile:?}");
     }
-    assert_eq!(type_model(Profile::Sta2Classic, Some(&unit), 1.0, 2).as_deref(), Some(SHIELD_TYPES[2]));
-    assert_eq!(type_model(Profile::Sta2Classic, Some(&unit), 1.0, 7).as_deref(), Some("weclairlink1"));
-    assert_eq!(type_model(Profile::Sta2Classic, Some(&unit), 1.0, 0), None);
+    assert_eq!(type_model(Profile::Fo4, Some(&unit), 1.0, None).as_deref(), Some("mydown"));
+    for profile in [Profile::Fo3, Profile::FleetOps4] {
+        assert_eq!(type_model(profile, Some(&unit), 1.0, None).as_deref(), Some("myhit"), "{profile:?}");
+    }
+    assert_eq!(type_model(Profile::Sta2Classic, Some(&unit), 1.0, Some(2)).as_deref(), Some(SHIELD_TYPES[2]));
+    assert_eq!(type_model(Profile::Sta2Classic, Some(&unit), 1.0, Some(7)).as_deref(), Some("weclairlink1"));
+    assert_eq!(type_model(Profile::Sta2Classic, Some(&unit), 1.0, Some(0)), None);
+    assert_eq!(type_model(Profile::Sta2Classic, Some(&unit), 1.0, None), None);
 }
 
 #[test]
@@ -1372,7 +1400,7 @@ fn a_cap_mesh_without_the_colour_fails_the_shield_cap_scene() {
 }
 
 #[test]
-fn roots_scales_the_shield_drawing_by_a_crafts_non_zero_shield_scale() {
+fn roots_scales_the_shield_collision_by_a_crafts_non_zero_shield_scale() {
     let with = |text: &str| {
         let mut unit = UnitDef::new("fixture", "craft");
         let text = text.to_owned();
@@ -1380,14 +1408,14 @@ fn roots_scales_the_shield_drawing_by_a_crafts_non_zero_shield_scale() {
         unit
     };
     let (big, zero, none) = (with("shieldScale = 1.5"), with("shieldScale = 0"), with("maxShields = 10"));
-    assert_eq!(shield_draw_scale(Profile::Fo4, Some(&big)), 1.5);
-    // Zero (the Roots default) and an absent key leave the drawing as it is.
-    assert_eq!(shield_draw_scale(Profile::Fo4, Some(&zero)), 1.0);
-    assert_eq!(shield_draw_scale(Profile::Fo4, Some(&none)), 1.0);
-    assert_eq!(shield_draw_scale(Profile::Fo4, None), 1.0);
+    assert_eq!(shield_collision_scale(Profile::Fo4, Some(&big)), 1.5);
+    // Zero (the Roots default) and an absent key leave the ellipsoid as it is.
+    assert_eq!(shield_collision_scale(Profile::Fo4, Some(&zero)), 1.0);
+    assert_eq!(shield_collision_scale(Profile::Fo4, Some(&none)), 1.0);
+    assert_eq!(shield_collision_scale(Profile::Fo4, None), 1.0);
     // No other game reads the key.
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
-        assert_eq!(shield_draw_scale(profile, Some(&big)), 1.0, "{profile:?}");
+        assert_eq!(shield_collision_scale(profile, Some(&big)), 1.0, "{profile:?}");
     }
 }
 
@@ -1442,34 +1470,23 @@ fn simultaneous_hits_face_their_own_contact_on_the_first_frame() {
 fn the_fleet_ops_hooks_double_the_cap_as_their_rescale_switch_says() {
     use sta_content::Profile;
     use sta_content::rules::ShotCfg;
-    let with = |text: &str| {
-        let mut unit = UnitDef::new("fixture", "craft");
-        let text = text.to_owned();
-        unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some(text.clone())).unwrap());
-        unit
-    };
-    let (plain, big) = (with("maxShields = 10"), with("shieldScale = 1.5"));
     let rescale = |on: Option<bool>| ShotCfg { shield_effect_rescale: on, ..ShotCfg::default() };
-    for (profile, on, want_plain, want_big) in [
-        // Armada I, Armada II and Native: no doubling, no `shieldScale`, whatever the switch.
-        (Profile::Sta1Classic, Some(true), 1.0, 1.0),
-        (Profile::Sta2Classic, Some(true), 1.0, 1.0),
-        (Profile::Native, Some(true), 1.0, 1.0),
-        // FO 3.x: always doubled; no `shieldScale`.
-        (Profile::Fo3, None, 2.0, 2.0),
-        (Profile::Fo3, Some(false), 2.0, 2.0),
-        // FO 4: doubled only by the switch; no `shieldScale`.
-        (Profile::FleetOps4, Some(true), 2.0, 2.0),
-        (Profile::FleetOps4, Some(false), 1.0, 1.0),
-        (Profile::FleetOps4, None, 1.0, 1.0),
-        // Roots: the switch's doubling, then the craft's `shieldScale` on top.
-        (Profile::Fo4, Some(true), 2.0, 3.0),
-        (Profile::Fo4, Some(false), 1.0, 1.5),
-        (Profile::Fo4, None, 1.0, 1.5),
+    for (profile, on, want) in [
+        // Armada I, Armada II and Native: no doubling, whatever the switch.
+        (Profile::Sta1Classic, Some(true), 1.0),
+        (Profile::Sta2Classic, Some(true), 1.0),
+        (Profile::Native, Some(true), 1.0),
+        // FO 3.x: always doubled.
+        (Profile::Fo3, None, 2.0),
+        (Profile::Fo3, Some(false), 2.0),
+        // FO 4 and Roots: doubled only by the switch; Roots' `shieldScale` does not size the cap.
+        (Profile::FleetOps4, Some(true), 2.0),
+        (Profile::FleetOps4, Some(false), 1.0),
+        (Profile::FleetOps4, None, 1.0),
+        (Profile::Fo4, Some(true), 2.0),
+        (Profile::Fo4, Some(false), 1.0),
+        (Profile::Fo4, None, 1.0),
     ] {
-        let cfg = rescale(on);
-        assert_eq!(cap_scale(profile, &cfg, Some(&plain)), want_plain, "{profile:?} {on:?} plain");
-        assert_eq!(cap_scale(profile, &cfg, Some(&big)), want_big, "{profile:?} {on:?} shieldScale 1.5");
-        assert_eq!(cap_scale(profile, &cfg, None), want_plain, "{profile:?} {on:?} no definition");
+        assert_eq!(cap_scale(profile, &rescale(on)), want, "{profile:?} {on:?}");
     }
 }

@@ -60,7 +60,7 @@ slot (D12).
 | Sparks of a damaged ship system | the craft ODF's `<system>SparkTime` and `<system>TargetHardpoints` | [Sparks of damaged systems](#sparks-of-damaged-systems) |
 | Sparks along a station or ship while it is built | the built object's ODF: `weldingSpriteName`, `weldingRadius`, `weldingSpeed`, `weldingAnimSpeed`, `constructionChunks` | [Build sparks](#build-sparks) |
 | A craft's own shields-down model (Fleet Operations profiles) | the craft ODF's `ShieldDown` | [Shields down and shield size](#shields-down-and-shield-size) |
-| The size of a craft's shield drawing (Roots profile) | the craft ODF's `shieldScale` | [Shields down and shield size](#shields-down-and-shield-size) |
+| The size of a craft's shield where shots meet it (Roots profile) | the craft ODF's `shieldScale` | [Shields down and shield size](#shields-down-and-shield-size) |
 | A commando team's model on its target, and its fall | the ordnance ODF's `stayDuration`, `fallDuration`, `fallRate`, `rotationRate` | [Special-weapon models](#special-weapon-models) |
 | How fast a nanite shot rolls | the ordnance ODF's `rollRate` | [Special-weapon models](#special-weapon-models) |
 | Which shield effect an ordnance's hits draw | the ordnance ODF's `shieldGeometryName`; (Fleet Operations) the craft ODF's `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `ShieldSpecial4` | [Special-weapon models](#special-weapon-models) |
@@ -190,10 +190,12 @@ the default model is drawn. Armada I and Armada II do not read the key.
 ShieldDown = "sample_shields_down"
 ```
 
-In the Roots profile a non-zero `shieldScale` scales the craft's shield hit and
-shields-down drawing about the shield's centre; 0, the default, leaves them as
-they are. Its other Roots effects (the volume shots hit, the selection ring) are
-not applied yet. No other profile reads it.
+In the Roots profile a non-zero `shieldScale` multiplies the radii of the
+craft's shield where shots meet it: a beam ends on that larger shield, about the
+same centre, while the shield hit and the shields-down drawing keep the craft's
+own size; 0, the default, changes nothing. Its other Roots effects (the volume
+projectiles hit, the selection ring) are not applied yet. No other profile reads
+it.
 
 ### Special-weapon waves
 
@@ -365,12 +367,17 @@ spin speeds up. STA64 turns the bolt's rays by that roll. Other ordnance
 classes ignore `rollRate`.
 
 An ordnance's `shieldGeometryName` picks which of the game's built-in shield
-effects its hits draw on a shielded target, by the exact name of the effect's
-model; without the key, the plain shield hit. Armada I has two such effects,
-the other games eight. Under the Fleet Operations profiles the struck craft's
-own key for that effect (`ShieldDown`, `ShieldAdd`, `ShieldSub`,
-`ShieldSpecial1` to `ShieldSpecial4`) names the model instead, when it has
-one. A name that is not one of the game's effects draws the plain hit.
+effects its hits draw on a shielded target, by the name of the effect's model in
+any letter case; without the key, the plain shield hit. Armada I has seven such
+effects, the other games eight. The Fleet Operations profiles rename the first
+four (the plain hit, shields down, add and subtract) after their own models, so
+there those names pick them and the original ones do not. Under the Fleet
+Operations profiles the struck craft's own key for that effect (`ShieldDown`,
+`ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `ShieldSpecial4`) names the model
+instead, when it has one. A name that is not one of the game's effects draws the
+struck craft's `ShieldDown` model in the Roots profile when it has one, and
+otherwise the plain hit (the original games fail there). The Native profile
+compares the name exactly.
 
 A shipyard whose ODF sets `buildAnimation = 1` moves its whole model with its
 building. In Armada II and Fleet Operations the model goes to its last key while

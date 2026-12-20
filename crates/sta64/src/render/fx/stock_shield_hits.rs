@@ -21,17 +21,18 @@
 //!   reverse of a stock-drawn shot's flight direction; for a shot with no stock drawing, from the target
 //!   toward the shooter (INTERIM, not established).
 //! - **Armada I's single pool** counts as the shields, though the view holds it as hull: [`a1_pool_up`], [`a1_flash`].
-//! - **The model** comes from the mounted files. Fleet Operations 4 and Roots choose the unit's
+//! - **The model** comes from the mounted files. Every Fleet Operations hook build chooses the unit's
 //!   `ShieldHitCritical` at or below 20 percent and `ShieldHit` above it. Their generic cap is
-//!   `shield_hit`. Stock uses `xshldx01`. Caps use the finest available mesh detail and additive blending.
+//!   `shield_hit`, the hooks' name for the engine's first type ([`shield_types`]). Stock uses `xshldx01`. Caps use the finest available mesh detail and additive blending.
 //! - **Frame** (read from the executable, static; the scale measured to about 2 percent): the target's
 //!   transform, then the shield ellipsoid's axes divided by the model's database radius, then the rotation
 //!   that turns the cap's pole toward the hit on the ellipsoid's unit sphere. The database radius is the
 //!   largest vertex distance from the centre of the model's bounding box ([`database_radius`]). This places
 //!   authored cap art slightly outside the model-fitted ellipsoid. The reconstructed ring sits on the same
 //!   ellipsoid where the beam ends. The roll about the pole
-//!   is not established (the shortest turn from the pole is taken, INTERIM). Roots then scales the frame by the
-//!   craft's non-zero `shieldScale` ([`shield_draw_scale`]; read from the executable, static). The Fleet
+//!   is not established (the shortest turn from the pole is taken, INTERIM). Roots' `shieldScale` does not scale the
+//!   cap of a craft drawn at its own size: it moves where a beam ends ([`shield_collision_scale`]), and the cap's
+//!   pole follows that end radially (read from the executable, static). The Fleet
 //!   Operations hooks also double the cap: FO 3.x always, FO 4 and Roots when `SHIELD_EFFECT_RESCALE` is 1
 //!   (`ShotCfg::shield_hit_scale`; read from the executable, static).
 //! - **Colour** (read from the executable, static; the gain measured): unlit, texel times [`GAIN`] times
@@ -53,8 +54,11 @@
 //!   start at cell 0 (measured on shot sheets at one window size; the same evaluator for model-material flipbooks: read from the executable, static; the rule is [`flipbook_rect`]'s). A cap lives `shieldDuration` seconds ([`DEFAULT_DURATION`] without the key),
 //!   a hard cut on the game clock in the original (measured). The reconstructed ring uses the hit's
 //!   own age within this lifetime, fading as it reaches the rim.
-//! - **Type.** An ordnance's `shieldGeometryName` picks the shield-effect type its hits draw, by exact name from the
-//!   engine's list (Armada I two types, the Armada II family eight; [`shield_type`]); without the key, the plain hit.
+//! - **Type.** An ordnance's `shieldGeometryName` picks the shield-effect type its hits draw, by name from the
+//!   engine's list, letter case aside (Armada I every type but the last, the Armada II family eight, the Fleet
+//!   Operations hooks with the first four renamed; [`shield_type`]); without the key, the plain hit. A name not in the
+//!   list draws the target craft's `ShieldDown` model in Roots, else the plain hit (a deliberate deviation from the
+//!   original's read outside its table).
 //!   A type other than the plain hit draws that type's stock model, under a Fleet Operations hook the target craft's
 //!   key for the type (`ShieldDown`, `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `4`) when it has one (read from
 //!   the executables and hooks, static). Colour and life are the plain hit's; a model that cannot be loaded as a cap
@@ -87,12 +91,7 @@ use crate::sim_link::{ContentRes, SimLink, SimMsg};
 /// The shield-hit model STA64 looks up when an ordnance names no other type (no data key names this one; read from
 /// the executable, static). A mod's mounted files may replace it.
 pub const DEFAULT_MODEL: &str = "xshldx01";
-const FLEET_OPS_MODEL: &str = "shield_hit";
 const FLEET_OPS_HIT_KEYS: [&str; 2] = ["ShieldHit", "ShieldHitCritical"];
-
-fn uses_fleet_ops_caps(profile: Profile) -> bool {
-    matches!(profile, Profile::FleetOps4 | Profile::Fo4)
-}
 
 /// Every FO hook build picks a craft's `ShieldHit` / `ShieldHitCritical` model by the shield level
 /// (read from the hooks, static); the default cap stays per game.
@@ -100,8 +99,9 @@ fn reads_cap_keys(profile: Profile) -> bool {
     profile.has_fo_hook()
 }
 
+/// The plain hit's model: the first entry of the game's type list ([`shield_types`]).
 fn default_cap_model(profile: Profile) -> &'static str {
-    if uses_fleet_ops_caps(profile) { FLEET_OPS_MODEL } else { DEFAULT_MODEL }
+    shield_types(profile)[0]
 }
 
 fn cap_model_name(def: &UnitDef, key: &str) -> Option<String> {
@@ -110,8 +110,8 @@ fn cap_model_name(def: &UnitDef, key: &str) -> Option<String> {
 }
 
 /// The engine's shield-effect types after the plain hit (index 0, [`DEFAULT_MODEL`]), by their stock model names
-/// (lookup names: an ordnance's `shieldGeometryName` picks a type by its exact name; read from the executables, static).
-/// Armada I knows the first two (hit, shields down), the Armada II family all eight.
+/// (lookup names: an ordnance's `shieldGeometryName` picks a type by name; read from the executables, static).
+/// Armada I knows every type but the last, the Armada II family all eight.
 const SHIELD_TYPES: [&str; 8] = [
     DEFAULT_MODEL,
     super::stock_shields_down::MODEL,
@@ -123,36 +123,81 @@ const SHIELD_TYPES: [&str; 8] = [
     "WEclairlink1",
 ];
 
+/// The same list under every Fleet Operations hook (FO 3.x, FO 4, Roots): the hooks rename the first four types in
+/// the engine's table, so these names pick them and load their models, and the stock names of those four are no
+/// longer types (read from the hooks, static).
+const FLEET_OPS_SHIELD_TYPES: [&str; 8] = [
+    "shield_hit",
+    super::stock_shields_down::FLEET_OPS_MODEL,
+    "shield_add",
+    "shield_sub",
+    "wcorbrfr",
+    "wshldrmd",
+    "wmanhiem",
+    "WEclairlink1",
+];
+
+/// The game's shield-effect types by name: Armada I every stock type but the last, stock Armada II and Native the
+/// stock eight, the Fleet Operations hooks their renamed list (read from the executables and hooks, static).
+fn shield_types(profile: Profile) -> &'static [&'static str] {
+    match profile {
+        Profile::Sta1Classic => &SHIELD_TYPES[..SHIELD_TYPES.len() - 1],
+        _ if profile.has_fo_hook() => &FLEET_OPS_SHIELD_TYPES,
+        _ => &SHIELD_TYPES,
+    }
+}
+
 /// The craft key each type after the plain hit takes its model from under a Fleet Operations hook (read from the
 /// hooks, static); the plain hit's are [`FLEET_OPS_HIT_KEYS`].
 const FLEET_OPS_TYPE_KEYS: [&str; 7] = ["ShieldDown", "ShieldAdd", "ShieldSub", "ShieldSpecial1", "ShieldSpecial2", "ShieldSpecial3", "ShieldSpecial4"];
 
-/// The shield-effect type an ordnance's hits draw: the index of its `shieldGeometryName` in the game's type list, 0
-/// (the plain hit) without the key. A name not in the list is the plain hit too (INTERIM: the stock engine has no
-/// type for it and fails; Fleet Operations not traced).
-pub fn shield_type(profile: Profile, def: &WeaponDef) -> usize {
-    let known = if profile == Profile::Sta1Classic { 2 } else { SHIELD_TYPES.len() };
-    def.look.shield_geometry.as_deref().and_then(|name| SHIELD_TYPES[..known].iter().position(|t| *t == name)).unwrap_or(0)
+/// The shield-effect type an ordnance's hits draw: the index of its `shieldGeometryName` in the game's type list
+/// ([`shield_types`]), 0 (the plain hit) without the key, `None` for a name not in the list. Armada I and the Armada II
+/// family compare the name without regard to letter case (read from the executables, static); Native compares it
+/// exactly.
+pub fn shield_type(profile: Profile, def: &WeaponDef) -> Option<usize> {
+    let legacy = profile == Profile::Sta1Classic || profile.is_armada2();
+    let same = |t: &str, name: &str| if legacy { t.eq_ignore_ascii_case(name) } else { t == name };
+    match def.look.shield_geometry.as_deref() {
+        None => Some(0),
+        Some(name) => shield_types(profile).iter().position(|t| same(t, name)),
+    }
+}
+
+/// Whether a name not in the type list draws the target craft's `ShieldDown` model: Roots' hook takes that key for such
+/// a type (read from the hooks, static). Elsewhere, and on a craft without the key, the original reads outside its
+/// type table (expected to fail, a bench question); STA64 draws the plain hit there instead, a deliberate deviation.
+fn unknown_type_draws_shield_down(profile: Profile) -> bool {
+    profile == Profile::Fo4
 }
 
 /// The model of a hit of shield-effect type `ty` on a craft of `def` (`None`: the default cap): the plain hit's per
 /// [`impact_model`]; another type's the craft's key for it under a Fleet Operations hook, else the type's stock model.
-fn type_model(profile: Profile, def: Option<&UnitDef>, fraction: f32, ty: usize) -> Option<String> {
+/// A name not in the list ([`shield_type`] `None`) draws per [`unknown_type_draws_shield_down`].
+fn type_model(profile: Profile, def: Option<&UnitDef>, fraction: f32, ty: Option<usize>) -> Option<String> {
+    let Some(ty) = ty else {
+        let down = unknown_type_draws_shield_down(profile).then(|| def.and_then(|d| cap_model_name(d, FLEET_OPS_TYPE_KEYS[0]))).flatten();
+        return down.or_else(|| impact_model(profile, def, fraction));
+    };
     if ty == 0 {
         return impact_model(profile, def, fraction);
     }
     let own = reads_cap_keys(profile).then(|| def.and_then(|d| cap_model_name(d, FLEET_OPS_TYPE_KEYS[ty - 1]))).flatten();
-    Some(own.unwrap_or_else(|| SHIELD_TYPES[ty].to_ascii_lowercase()))
+    Some(own.unwrap_or_else(|| shield_types(profile)[ty].to_ascii_lowercase()))
 }
 
 /// Every model a type other than the plain hit may draw, for the ordnance in `db`: the stock model of each type the
 /// ordnance name, and under a Fleet Operations hook every craft's key for those types.
 fn type_models(db: &ContentDb) -> BTreeSet<String> {
     let profile = db.profile();
-    let types: BTreeSet<usize> = db.weapons().map(|w| shield_type(profile, w)).filter(|t| *t > 0).collect();
-    let mut names: BTreeSet<String> = types.iter().map(|t| SHIELD_TYPES[*t].to_ascii_lowercase()).collect();
+    let named: Vec<Option<usize>> = db.weapons().filter(|w| w.look.shield_geometry.is_some()).map(|w| shield_type(profile, w)).collect();
+    let types: BTreeSet<usize> = named.iter().flatten().copied().filter(|t| *t > 0).collect();
+    let mut names: BTreeSet<String> = types.iter().map(|t| shield_types(profile)[*t].to_ascii_lowercase()).collect();
     if reads_cap_keys(profile) {
         names.extend(db.units().flat_map(|unit| types.iter().filter_map(|t| cap_model_name(unit, FLEET_OPS_TYPE_KEYS[t - 1]))));
+    }
+    if unknown_type_draws_shield_down(profile) && named.contains(&None) {
+        names.extend(db.units().filter_map(|unit| cap_model_name(unit, FLEET_OPS_TYPE_KEYS[0])));
     }
     names
 }
@@ -167,12 +212,15 @@ fn impact_model(profile: Profile, def: Option<&UnitDef>, fraction: f32) -> Optio
     cap_model_name(def?, key)
 }
 
-/// The extra scale Roots gives a craft's shield drawing: its `shieldScale` when non-zero, on all three axes about the
-/// shield's centre, after the entity's own scale (read from the executable, static: the Roots engine reads the key into
-/// the class slot stock used for `upBuffer`, default 0, and its shield draw multiplies by it when non-zero). The draw
-/// also tests an object flag that is not decoded; STA64 applies the scale to every craft (INTERIM). No other game reads
-/// the key: 1 there.
-pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
+/// The factor Roots puts on the radii of a craft's shield ellipsoid where a shot meets it: its `shieldScale` when
+/// non-zero, about the shield's centre (read from the executable, static: the Roots engine reads the key into the class
+/// slot stock used for `upBuffer`, default 0; its ordnance collision tests and places the hit on the ellipsoid with the
+/// radii times the key, so a beam ends there). The cap itself and the shields-down drawing keep the craft's own
+/// ellipsoid: the shield draw multiplies by the key only for an object drawn at a scale of its own, which a craft is
+/// only when the strategic camera enlarges a small one or a wormhole queue, a colony ship's or an evolver's construction
+/// effect scales it, which STA64 does not do yet (#2304). No other game reads the key:
+/// 1 there.
+pub fn shield_collision_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
     if profile != Profile::Fo4 {
         return 1.0;
     }
@@ -183,10 +231,9 @@ pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
 }
 
 /// Everything a cap's frame is multiplied by after the ellipsoid fit: the Fleet Operations hooks' doubling
-/// ([`ShotCfg::shield_hit_scale`](sta_content::rules::ShotCfg::shield_hit_scale)) times Roots' per-craft
-/// [`shield_draw_scale`].
-pub fn cap_scale(profile: Profile, shots: &sta_content::rules::ShotCfg, def: Option<&UnitDef>) -> f32 {
-    shots.shield_hit_scale(profile) * shield_draw_scale(profile, def)
+/// ([`ShotCfg::shield_hit_scale`](sta_content::rules::ShotCfg::shield_hit_scale)).
+pub fn cap_scale(profile: Profile, shots: &sta_content::rules::ShotCfg) -> f32 {
+    shots.shield_hit_scale(profile)
 }
 
 /// A cap's life in seconds when the ordnance has no `shieldDuration` (read from the executable, static).
@@ -762,8 +809,7 @@ pub(super) fn update_caps(
         // A craft in warp: the cap stretches with the hull along its motion (read from the executable, static; INTERIM:
         // the hull's uniform stretch).
         let (mut frame, turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
-        let def = link.curr().unit(cap.target).and_then(|u| content.0.unit(u.def));
-        frame.scale *= cap_scale(content.0.profile(), &content.0.rules().shots, def);
+        frame.scale *= cap_scale(content.0.profile(), &content.0.rules().shots);
         *tf = frame;
         if let Some(CapVisual(child)) = visual
             && let Ok(mut t) = turns.get_mut(*child)

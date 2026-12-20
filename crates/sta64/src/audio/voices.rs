@@ -186,7 +186,8 @@ fn shield_pool(db: &sta_content::ContentDb, def: &UnitDef, u: &sta_sim::UnitView
 /// has none. It counts the other live units within a square on the map plane (not a circle) whose half-side is the
 /// larger of the unit's scan range times its team's sensor upgrade and its longest regular weapon range (special
 /// weapons do not count): the enemy ones, their summed `attackPower`, and the summed `attackPower` of the friendly
-/// ones; neutral units do not count, nor does a unit that is decloaking. It counts the units the local player's team
+/// ones; neutral units do not count, nor does a unit that is decloaking or fully phase cloaked ([`phase_cloaked`]). It
+/// counts the units the local player's team
 /// sees. The scan range is the one the sensors use now (a nebula's or a disabled sensor's override), as the fog's.
 /// The voice state keeps it between assessments (`assess_combat`).
 ///
@@ -247,7 +248,7 @@ pub fn combat_situation(
         // A decloaking unit is skipped unless the team sees cloaked units; STA64's Armada II family has no team-wide
         // sight of cloaked units, so it is always skipped there.
         let decloaking = view.cloak_of(u.id).is_some_and(|row| row.phase == sta_sim::view::CloakPhase::Disengaging);
-        if u.id == id || !alive || decloaking || !matches!(kind, sta_sim::world::EntityKind::Craft | sta_sim::world::EntityKind::Station) {
+        if u.id == id || !alive || decloaking || phase_cloaked(db, view, u, d) || !matches!(kind, sta_sim::world::EntityKind::Craft | sta_sim::world::EntityKind::Station) {
             continue;
         }
         let p = u.pos.to_f32();
@@ -280,6 +281,14 @@ pub fn combat_situation(
     tracked.sort_unstable();
     tracked.dedup();
     Some((c, tracked))
+}
+
+/// Whether `u` is fully phase cloaked: the combat assessment skips such a unit, friend or enemy, before it counts
+/// anything (read from the executable and hooks, static: the object flag it tests is set while the engine's phase
+/// cloaking device, or a Fleet Operations cloak with `phaseCloak`, holds the unit fully cloaked; the cloak's `phased`).
+fn phase_cloaked(db: &sta_content::ContentDb, view: &sta_sim::WorldView, u: &sta_sim::UnitView, d: &UnitDef) -> bool {
+    view.cloak_of(u.id).is_some_and(|row| row.phase == sta_sim::view::CloakPhase::Cloaked)
+        && sta_sim::specials::cloak_def(db, d).is_some_and(|c| c.phased)
 }
 
 /// A unit's last combat assessment: when it was made (game clock), what it found and the units it tracks.
@@ -1607,6 +1616,44 @@ mod tests {
         assert_eq!(enemies(&view), Some(1), "seen");
         view.cloak_rows = vec![sta_sim::view::CloakRow { id: EntityId(10), phase: sta_sim::view::CloakPhase::Disengaging, left: 5, total: 10 }];
         assert_eq!(enemies(&view), Some(0), "decloaking");
+    }
+
+    #[test]
+    fn a_fully_phase_cloaked_unit_is_not_counted() {
+        use sta_sim::WorldSource;
+        // The enemy carries a stock phase cloak, a plain one, or a Fleet Operations cloak with or without `phaseCloak`;
+        // only a phasing cloak, fully engaged, takes it out of the count.
+        let fleet = |phase: bool| sta_content::def::FleetCloak { initial: false, phase, disable_shields: false, shield_delay: 0, disable_weapons: false, drain: sta_sim::Fixed::ZERO };
+        for (class, fleet_cloak, cloaked, counted) in [
+            ("phasecloakdevice", None, true, 0),
+            ("phasecloakdevice", None, false, 1),
+            ("cloakingdevice", None, true, 1),
+            ("cloakingdeviceimp", Some(fleet(true)), true, 0),
+            ("cloakingdeviceimp", Some(fleet(false)), true, 1),
+        ] {
+            let base = db_with(Profile::Fo4, flees);
+            let mut veil = sta_content::WeaponDef::new("veil", class, sta_content::WeaponKind::Beam);
+            veil.fleet_cloak = fleet_cloak;
+            let mut b = ContentDb::builder().profile(Profile::Fo4).weapon(veil);
+            for w in base.weapons().cloned() {
+                b = b.weapon(w);
+            }
+            for mut u in base.units().cloned() {
+                if u.odf == "warbird" {
+                    u.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("veil"), node: String::new(), arc: None });
+                }
+                b = b.unit(u);
+            }
+            let db = b.build().unwrap();
+            let source = ScriptedSource::from_json5(&world_of(&[("warbird", 1, (100, 0), 0, None)]), &db).unwrap();
+            let mut view = (*source.view()).clone();
+            if cloaked {
+                view.cloak_rows = vec![sta_sim::view::CloakRow { id: EntityId(10), phase: sta_sim::view::CloakPhase::Cloaked, left: 0, total: 10 }];
+            }
+            let found = combat_situation(&db, &view, &sta_sim::ship_upgrades::ShipUpgrades::default(), PlayerId(0), EntityId(1));
+            let phase = fleet_cloak.map(|c| c.phase);
+            assert_eq!(found.map(|(c, _)| c.enemies), Some(counted), "{class} {phase:?} cloaked {cloaked}");
+        }
     }
 
     #[test]

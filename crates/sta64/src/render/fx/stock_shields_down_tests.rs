@@ -485,8 +485,9 @@ fn install_the_shields_down_model_resolves_with_its_textures_and_flipbooks() {
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
-    let Some((path, model)) = crate::render::fx::mining_beam::load_named_model(&vfs, MODEL, "test") else {
-        panic!("the shields-down model {MODEL} is not in the install at {root}");
+    let default = default_model(sta_content::Profile::detect(&vfs));
+    let Some((path, model)) = crate::render::fx::mining_beam::load_named_model(&vfs, default, "test") else {
+        panic!("the shields-down model {default} is not in the install at {root}");
     };
     eprintln!("the shields-down model resolved to {path}");
     let geo = band_geometry(&model).expect("the model has bands");
@@ -568,4 +569,15 @@ fn a_crafts_own_model_draws_when_the_mount_lacks_the_default() {
     assert_eq!(bands(&app, with), count);
     assert_eq!(bands(&app, without), 0);
     assert!(app.world().get::<BandsAttached>(without).is_some());
+}
+
+/// Every Fleet Operations hook renames the engine's shields-down model; the other profiles keep the stock one.
+#[test]
+fn the_default_shields_down_model_is_the_hooks_renamed_one_under_fleet_operations() {
+    for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        assert_eq!(default_model(profile), FLEET_OPS_MODEL, "{profile:?}");
+    }
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Sta1Classic, sta_content::Profile::Native] {
+        assert_eq!(default_model(profile), MODEL, "{profile:?}");
+    }
 }
