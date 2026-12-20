@@ -435,6 +435,8 @@ fn host(
 /// Is the window cursor over a HUD panel?
 #[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 fn pointer(
+    editing: Option<Res<crate::editor::Editing>>,
+    radar: Query<&bevy::ui::RelativeCursorPosition, With<RadarRoot>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     scale: Res<UiScale>,
     layout: Res<HudLayoutRes>,
@@ -444,6 +446,11 @@ fn pointer(
     avatar: Res<avatar::ChoiceState>,
     mut out: ResMut<HudPointer>,
 ) {
+    if editing.is_some() {
+        let over = radar.iter().any(|r| r.cursor_over());
+        if out.0 != over { out.0 = over; }
+        return;
+    }
     let over = avatar.is_open() || window.and_then(|w| w.cursor_position()).is_some_and(|c| {
         let p = c / scale.0.max(1e-3);
         if status.fallback_card().is_some_and(|r| r.contains(p)) { true }
