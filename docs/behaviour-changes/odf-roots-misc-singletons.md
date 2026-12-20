@@ -1,4 +1,4 @@
-# PR #0000: ODF one-off keys per game (rollRate, particleArt, initialDistance, offSound)
+# PR #2246: ODF one-off keys per game (rollRate, particleArt, initialDistance, offSound, m_maxResource, techFile#)
 
 Evidence grade for every row: read from the executables, static (the Fleet Operations engines run the stock routines; the Roots engine leaves them unchanged; the Fleet Operations hooks add no reader).
 
