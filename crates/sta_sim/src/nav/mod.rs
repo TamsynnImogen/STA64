@@ -9,10 +9,16 @@
 //!   hidden `trigger_blocking` map barriers. Armada I stamps stationary fields into the planner
 //!   with an impassable square surrounded by a higher-cost shoulder. An asteroid belt marks its
 //!   path once at the configured width and cost. Station ownership does not affect
-//!   routing. A freighter can route into its assigned berth. A cell is blocked when its centre is closer than the
-//!   solid's radius plus the craft's body radius, SIM-21's own contact
-//!   distance (the body rounded up to whole units, so craft of one size share
-//!   a grid).
+//!   routing. A freighter can route into its assigned berth. A cell is blocked when its centre is
+//!   within the craft's clearance of the solid: its body radius (rounded up to whole units, so
+//!   craft of one size share a grid) plus SIM-21's contact margin
+//!   ([`clearance_margin`](crate::avoid::clearance_margin)), the room at which steering
+//!   detours, so a way the planner admits is one steering flies.
+//!   A station blocks its footprint (model box and side buffers) and the shape collision pushes
+//!   craft off (its shield outline in the Armada II family, its circle in Armada I and Native),
+//!   both from the one list collision reads, so routes never lead where collision stops a craft.
+//!   The originals plan round the footprint alone, without the mover's size: STA64's own
+//!   improvement, every profile.
 //!   A unit whose ODF says `addToPlanner = 0` (stock Armada II's orbital
 //!   stations and the Species 8472 mine) is left out of planning, as the
 //!   original never adds it to its planners (read from the executable,
@@ -76,8 +82,10 @@
 //! (whatever the goal's own nebula costs: a goal in one nebula does not open
 //! the others, #1502), is given an aim point: the farthest
 //! cell along its path it can fly to in a straight line costing no more
-//! than the path to it. The leg test is exact geometry, so a craft whose way
-//! is clear never builds a grid. The path is the descent of a cost-to-go
+//! than the path to it, whose leg also keeps the clearance from every solid
+//! exactly (the cells alone would let a leg cut a cell's corner inside a
+//! solid's reach). The leg test is exact geometry on each solid's own shape,
+//! so a craft whose way is clear never builds a grid. The path is the descent of a cost-to-go
 //! field computed from the goal cell (Dijkstra over 8-connected cells,
 //! integer costs, ties to the lower index), so it is a pure function of the
 //! unit's position, the target and the world, and a snapshot restored
@@ -115,7 +123,7 @@ use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
 use crate::movement::gravity::GravityWells;
-use crate::spatial::Solid;
+use crate::spatial::{Shape, Solid};
 use crate::world::EntityKind;
 use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec, ceil_units, floor_units};
 
@@ -311,6 +319,19 @@ pub(crate) fn segment_near(a: Vec3, b: Vec3, c: Vec3, r: Fixed) -> bool {
     }
 }
 
+/// Whether the leg `a` to `b` comes within `clearance` of `shape`, exactly (touching does
+/// not count): the planner's blocked-leg test, on the shape itself.
+fn leg_touches(a: Vec3, b: Vec3, shape: &Shape, clearance: Fixed) -> bool {
+    use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
+    let (c, r) = shape_circle(shape);
+    let reach = r + clearance;
+    // Far from the leg's box: clear without the exact arithmetic.
+    if c.x + reach < a.x.min(b.x) || c.x - reach > a.x.max(b.x) || c.z + reach < a.z.min(b.z) || c.z - reach > a.z.max(b.z) {
+        return false;
+    }
+    !keeps_clear(a, shape, clearance) || !leg_keeps_clear(a, b, shape, clearance)
+}
+
 /// A shape as a circle: a sphere's own, a box's bounding one.
 fn circle(shape: &Solid) -> (Vec3, Fixed) {
     match *shape {
@@ -332,11 +353,30 @@ fn circle(shape: &Solid) -> (Vec3, Fixed) {
     }
 }
 
-/// Whether `p` lies in `shape` (XZ).
+/// Whether `p` lies in `solid` (XZ).
 fn inside(p: Vec3, shape: &Solid) -> bool {
     match *shape {
         Solid::Sphere { centre, radius } => within(p, centre, radius),
         Solid::Box { min, max } => p.x >= min.x && p.x <= max.x && p.z >= min.z && p.z <= max.z,
+    }
+}
+
+/// Whether `p` lies in `shape` (XZ).
+fn inside_shape(p: Vec3, shape: &Shape) -> bool {
+    match shape {
+        Shape::Solid(solid) => inside(p, solid),
+        Shape::Ellipse(e) => e.unit(p).is_some_and(|(x, z)| {
+            let square = |v: i64| u128::from(v.unsigned_abs()) * u128::from(v.unsigned_abs());
+            square(x) + square(z) <= 1u128 << 64
+        }),
+    }
+}
+
+/// A shape's bounding circle: an ellipse's, else [`circle`].
+fn shape_circle(shape: &Shape) -> (Vec3, Fixed) {
+    match shape {
+        Shape::Solid(solid) => circle(solid),
+        Shape::Ellipse(e) => (e.centre, e.bounding_radius()),
     }
 }
 
@@ -387,11 +427,11 @@ impl KeepOut {
     }
 }
 
-pub(crate) struct ScoutTerrain(Vec<Solid>);
+pub(crate) struct ScoutTerrain(Vec<Shape>);
 
 impl ScoutTerrain {
     pub(crate) fn allows(&self, pos: Vec3) -> bool {
-        !self.0.iter().any(|shape| inside(pos, shape))
+        !self.0.iter().any(|shape| inside_shape(pos, shape))
     }
 }
 
@@ -415,10 +455,10 @@ impl Sim {
         let default = cell_cost(rules.default_cost, &rules).max(1);
         let plan = self.nebula_plan(&rules);
         let (solids, black_holes) = self.planner_obstacles(&rules);
-        ScoutTerrain(solids.into_iter().map(|o| o.solid).chain(
+        ScoutTerrain(solids.iter().map(crate::avoid::Obstacle::shape).chain(
             plan.hazards.iter().chain(&black_holes)
                 .filter(|hazard| hazard.cost == BLOCKED || hazard.cost > default)
-                .map(|hazard| hazard.shape),
+                .map(|hazard| Shape::Solid(hazard.shape)),
         ).collect())
     }
 
@@ -533,19 +573,21 @@ impl Sim {
         let p = u.pos;
         let db = self.content.as_deref();
         let dock = self.economy.collision_dock_of(u.id);
-        let solids: Vec<Solid> = obstacles
+        let solids: Vec<Shape> = obstacles
             .iter()
             .filter(|o| o.blocks(u.id, dock))
-            .map(|o| o.solid)
+            .map(crate::avoid::Obstacle::shape)
             .collect();
+        // The body and SIM-21's contact margin, as the grid blocks cells (`Spec::clearance`).
+        let clearance = body + crate::avoid::clearance_margin();
         let mut goal = t;
         for s in &solids {
-            let (c, r) = circle(s);
+            let (c, r) = shape_circle(s);
             let r = r + body;
             if (goal.x - c.x).abs() > r || (goal.z - c.z).abs() > r {
                 continue;
             }
-            let (dx, dz) = crate::spatial::push_from_solid(goal, body, s);
+            let (dx, dz) = crate::spatial::push_from_shape(goal, body, s);
             goal.x = goal.x + dx;
             goal.z = goal.z + dz;
         }
@@ -567,9 +609,10 @@ impl Sim {
                 .map(|(centre, radius)| Hazard { shape: Solid::Sphere { centre, radius }, cost: field_cost }));
         }
         let blocked = solids.iter().any(|s| {
-            let (c, r) = circle(s);
-            let own = matches!(s, Solid::Sphere { .. }) && within(t, c, r + body);
-            !own && segment_near(p, goal, c, r + body)
+            // A round solid the target lies in (as SIM-21 sees it) is the target's own: SIM-21
+            // flies to its edge. A box never is.
+            let own = !matches!(s, Shape::Solid(Solid::Box { .. })) && !crate::boundary::contact::keeps_clear(t, s, clearance);
+            !own && leg_touches(p, goal, s, clearance)
         }) || nebulae.blocks(p, goal, body, default_cost) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);
             (f.cost == BLOCKED || f.cost > default_cost) && segment_near(p, goal, c, r)
@@ -817,10 +860,14 @@ fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>
     for s in &spec.solids {
         let r = spec.reach(s);
         match *s {
-            Solid::Sphere { centre, .. } => {
+            Shape::Solid(Solid::Sphere { centre, .. }) => {
                 add(centre.x - r, centre.z - r, centre.x + r, centre.z + r)
             }
-            Solid::Box { min, max } => add(min.x - r, min.z - r, max.x + r, max.z + r),
+            Shape::Solid(Solid::Box { min, max }) => add(min.x - r, min.z - r, max.x + r, max.z + r),
+            Shape::Ellipse(e) => {
+                let r = e.bounding_radius() + r;
+                add(e.centre.x - r, e.centre.z - r, e.centre.x + r, e.centre.z + r)
+            }
         }
     }
     for h in &spec.hazards.own {
@@ -851,6 +898,8 @@ fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>
 /// `lead`: how far ahead an aim point must be (the smooth model hands a
 /// course over to its next waypoint within `pathLeadDistance` of a target).
 fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed) -> Plan {
+    // The exact leg test reads this tick's solids: a cached grid may hold where they were.
+    let solids = Spec { solids: spec.solids.clone(), hazards: Hazards::default(), area: None, ..spec };
     let (id, grid) = cache.grid(spec);
     let Some(start) = grid.entry(p) else {
         return Plan::Keep;
@@ -907,7 +956,8 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     let mut k = start;
     let mut first = None;
     let mut beyond = None;
-    let mut aim = None;
+    // The cells the straight leg reaches at no more than the path's cost, nearest first.
+    let mut straight = Vec::new();
     for _ in 0..LOOK {
         let Some(n) = grid.descend(&field, k) else {
             break;
@@ -924,12 +974,16 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
             .is_some_and(|line| line <= path.saturating_add(slack))
         {
             if !within(p, c, near) || k == goal {
-                aim = Some(c);
+                straight.push(c);
             }
-        } else if aim.is_some() {
+        } else if !straight.is_empty() {
             break;
         }
     }
+    // The farthest of them whose leg also keeps the clearance from every solid exactly
+    // (the cells alone let a leg cut a corner); the nearest when none does. Usually the
+    // farthest passes, so this costs one exact test per routed craft.
+    let aim = straight.iter().rev().find(|&&c| solids.leg_keeps_clear(p, c)).or(straight.first()).copied();
     // No cell is both clear in a straight line and beyond the arrival
     // radius: fly to the first path cell that is beyond it (SIM-21 steers
     // round what grazes the leg), never to one a craft at rest would count
@@ -943,6 +997,8 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
 /// Walk the cost-to-go field from `p` to `goal` and return the string-pulled
 /// sequence of turn waypoints ending at `final_dest` (SIM-79, ADR 0011 G5).
 fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: Vec3) -> Vec<Vec3> {
+    // The exact leg test reads this tick's solids: a cached grid may hold where they were.
+    let solids = Spec { solids: spec.solids.clone(), hazards: Hazards::default(), area: None, ..spec };
     let (id, grid) = cache.grid(spec);
     let Some(start) = grid.entry(p) else {
         return vec![final_dest];
@@ -987,6 +1043,7 @@ fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: V
         if grid
             .line_cost(cur_pos, c)
             .is_some_and(|line| line <= path.saturating_add(slack))
+            && solids.leg_keeps_clear(cur_pos, c)
         {
             last_clear = Some((next, c));
             k = next;

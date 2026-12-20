@@ -32,7 +32,8 @@ fn straightening_respects_blocked_corners_between_samples() {
         solids: vec![Solid::Box {
             min: v(60, 10),
             max: v(90, 40),
-        }],
+        }
+        .into()],
         hazards: Default::default(),
         area: None,
     });
@@ -789,7 +790,7 @@ fn creep_spec(solid: crate::spatial::Solid) -> super::grid::Spec {
         height: 1,
         default_cost: 1,
         body: Fixed::from_int(50),
-        solids: vec![solid, crate::spatial::Solid::Sphere { centre: v(500, 500), radius: Fixed::from_int(80) }],
+        solids: vec![solid.into(), crate::spatial::Solid::Sphere { centre: v(500, 500), radius: Fixed::from_int(80) }.into()],
         hazards: Default::default(),
         area: None,
     };
@@ -863,7 +864,7 @@ fn a_solid_drifting_inside_a_fixed_one_does_not_build_every_tick() {
     use crate::spatial::Solid;
     let spec = |step: i64| {
         let mut s = creep_spec(sphere_at(Fixed::from_int(2000) + Fixed::from_bits(step * 214_748_365), Fixed::from_int(2000)));
-        s.solids.push(Solid::Sphere { centre: v(2060, 2000), radius: Fixed::from_int(400) });
+        s.solids.push(Solid::Sphere { centre: v(2060, 2000), radius: Fixed::from_int(400) }.into());
         super::frame(&mut s, v(0, 0), v(4000, 4000));
         s
     };
@@ -894,7 +895,7 @@ fn a_changed_frame_body_hazard_area_cost_or_solid_count_builds() {
         ("default cost", Box::new(|s| s.default_cost = 3)),
         ("hazard", Box::new(|s| s.hazards.own.push(Hazard { shape: Solid::Sphere { centre: v(1000, 1000), radius: Fixed::from_int(200) }, cost: 50 }))),
         ("area", Box::new(|s| s.area = Some(Area { min: (Fixed::from_int(100), Fixed::from_int(100)), max: (Fixed::from_int(3900), Fixed::from_int(3900)), outside: 9 }))),
-        ("solid count", Box::new(|s| s.solids.push(Solid::Sphere { centre: v(3000, 3000), radius: Fixed::from_int(60) }))),
+        ("solid count", Box::new(|s| s.solids.push(Solid::Sphere { centre: v(3000, 3000), radius: Fixed::from_int(60) }.into()))),
     ];
     for (what, change) in variants {
         let mut s = base();
@@ -1080,4 +1081,179 @@ fn a_nebula_whose_life_timer_runs_out_leaves_the_plan() {
     assert!(sim.nebula_plan(&rules).hazards.is_empty(), "{:?}", sim.nebula_plan(&rules).hazards);
     let closest = fly_across(&mut sim, v(0, 1500));
     assert!(closest < 10.0, "still went round the expired nebula: {closest} from its centre");
+}
+
+// Stations as they collide. An invented station at (0, 1500): model circle 200, footprint box
+// 200 x 200 round its origin, and (with `shield`) a shield outline of radius 260 round it,
+// reaching past the box on every side. A field of 300 at (650, 1500) leaves a gap of 250 beside
+// the box but of 90 beside the outline: room for the cruiser's body (75) and SIM-21's margin by
+// the box, none by the outline.
+
+fn station_gap_content(profile: sta_content::Profile, shield: bool) -> Arc<ContentDb> {
+    let base = content(None);
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_station" {
+            u.radius = Fixed::from_int(200);
+            u.scale = Fixed::ONE;
+            u.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+                min: Vec3::from_f32([-100.0, -50.0, -100.0]),
+                max: Vec3::from_f32([100.0, 50.0, 100.0]),
+            });
+            u.shield_geometry = shield.then(|| sta_content::def::ShieldGeometry {
+                centre: Vec3::ZERO,
+                axes: Vec3::from_f32([260.0, 80.0, 260.0]),
+            });
+        }
+        b = b.unit(u);
+    }
+    // The station-rotation module's switch (on under Roots at launch): the footprint is then
+    // what collision pushes a shieldless station's visitors off.
+    let rotates = profile == sta_content::Profile::Fo4;
+    Arc::new(b.build().unwrap().with_rules(Rules::default().with_a2fo_station_rotation(rotates)))
+}
+
+/// A cruiser flown from (225, 0), the middle of the box's gap, to (225, 3000): every X it had
+/// while abreast of the station, and where it ended.
+fn through_the_station_gap(db: Arc<ContentDb>) -> (Vec<f64>, Vec3) {
+    let mut sim = sim_with(vec![sphere(RegionKind::AsteroidField, "fx_asteroids", 650, 1500, 300)], db);
+    let key = sim.content().unwrap().key("fx_station").unwrap();
+    sim.spawn_def(key, PlayerId(2), v(0, 1500), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let ship = put(&mut sim, "fx_cruiser", v(225, 0));
+    go(&mut sim, ship, v(225, 3000));
+    let mut abreast = Vec::new();
+    for _ in 0..4000 {
+        sim.step(&[]);
+        let p = sim.unit(ship).unwrap().pos;
+        if (p.z - Fixed::from_int(1500)).abs() < Fixed::from_int(50) {
+            abreast.push(p.x.to_f32() as f64);
+        }
+    }
+    (abreast, sim.unit(ship).unwrap().pos)
+}
+
+/// Stock Armada II: the planner blocks the shield outline the craft collides with as well as
+/// the footprint, so it refuses the gap the outline closes and goes round instead of planning
+/// into it and being held there.
+#[test]
+fn a_gap_the_collision_shape_closes_is_refused_and_flown_round() {
+    let (abreast, end) = through_the_station_gap(station_gap_content(sta_content::Profile::Sta2Classic, true));
+    assert!(!abreast.is_empty());
+    assert!(abreast.iter().all(|&x| !(-260.0 - 75.0..=950.0 + 75.0).contains(&x)), "went through the gap: {abreast:?}");
+    assert!(gap(end, v(225, 3000)) < 25.0, "ended at {:?}", end.to_f32());
+}
+
+/// Where the footprint is the collision shape (the station-rotation module on, a model without
+/// a shield), the union is the footprint: the gap beside the box is open and flown through.
+#[test]
+fn matching_shapes_leave_the_gap_open() {
+    let (abreast, end) = through_the_station_gap(station_gap_content(sta_content::Profile::Fo4, false));
+    assert!(!abreast.is_empty());
+    assert!(abreast.iter().all(|&x| x > 100.0 + 75.0 && x < 350.0 - 75.0), "left the gap: {abreast:?}");
+    assert!(gap(end, v(225, 3000)) < 25.0, "ended at {:?}", end.to_f32());
+}
+
+/// The blocked-leg test reads a box as itself, not as its bounding circle: a leg that passes a
+/// long footprint well clear of its face plans nothing.
+#[test]
+fn a_leg_clear_of_a_long_box_is_not_planned() {
+    let base = station_gap_content(sta_content::Profile::Fo4, false);
+    let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_station" {
+            u.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+                min: Vec3::from_f32([-600.0, -50.0, -60.0]),
+                max: Vec3::from_f32([600.0, 50.0, 60.0]),
+            });
+        }
+        b = b.unit(u);
+    }
+    let mut sim = sim_with(Vec::new(), Arc::new(b.build().unwrap().with_rules(Rules::default().with_a2fo_station_rotation(true))));
+    let key = sim.content().unwrap().key("fx_station").unwrap();
+    sim.spawn_def(key, PlayerId(2), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    // 140 from the face, 200 from the centre line: inside the box's bounding circle.
+    let ship = put(&mut sim, "fx_cruiser", v(-800, 200));
+    go(&mut sim, ship, v(800, 200));
+    for _ in 0..30 {
+        sim.step(&[]);
+    }
+    assert!(sim.unit(ship).unwrap().pos.x > Fixed::from_int(-800), "never moved");
+    assert_eq!(sim.nav.builds, 0, "planned a clear leg");
+}
+
+/// How far a leg between two neighbouring free cells may still pass inside the clearance at a
+/// corner: the grid's own path, which string pulling falls back to when no straight leg keeps
+/// clear, steps diagonally round a corner a little inside it.
+const GRID_CORNER: f64 = 2.0;
+
+/// String pulling never hands a craft a leg that cuts into a solid's clearance: round a box,
+/// from starts all round it (clear of it) to goals beyond it, each aim's leg keeps the body and SIM-21's
+/// margin from the box (sampled), less [`GRID_CORNER`]. The grid alone lets a leg pass through
+/// a free cell whose centre is just outside the clearance, up to half the cell's diagonal nearer.
+#[test]
+#[allow(clippy::disallowed_methods)] // platform maths only place the starts and measure the legs
+fn a_straightened_leg_keeps_its_clearance_round_a_corner() {
+    use super::grid::Spec;
+    use crate::spatial::Solid;
+    // Faces 47 from the nearest cell centres outside them (cells of 50): those cells are free,
+    // and their far halves lie well inside the clearance.
+    let (min, max) = (v(1022, 1022), v(1428, 1178));
+    let body = Fixed::from_int(40);
+    let clearance = 40.0 + crate::avoid::clearance_margin().to_f32() as f64;
+    let distance = |x: f64, z: f64| {
+        let dx = (1022.0 - x).max(x - 1428.0).max(0.0);
+        let dz = (1022.0 - z).max(z - 1178.0).max(0.0);
+        (dx * dx + dz * dz).sqrt()
+    };
+    let at = |angle: f64, r: f64| Vec3 {
+        x: Fixed::from_f64(1225.0 + r * angle.cos()),
+        y: Fixed::ZERO,
+        z: Fixed::from_f64(1100.0 + r * angle.sin()),
+    };
+    let mut cache = super::Cache::default();
+    let (mut checked, mut cut) = (0, Vec::new());
+    for k in 0..144 {
+        let angle = k as f64 * std::f64::consts::TAU / 144.0;
+        for r in [250.0, 285.0, 330.0] {
+            for turn in [150.0f64, 180.0, 210.0] {
+                let (p, t) = (at(angle, r), at(angle + turn.to_radians(), 600.0));
+                // A start already within the clearance leaves it as SIM-21 pushes it out.
+                if distance(p.x.to_f32() as f64, p.z.to_f32() as f64) < clearance {
+                    continue;
+                }
+                let mut spec = Spec {
+                    origin: (0, 0),
+                    cell: 50,
+                    width: 1,
+                    height: 1,
+                    default_cost: 100,
+                    body,
+                    solids: vec![Solid::Box { min, max }.into()],
+                    hazards: Default::default(),
+                    area: None,
+                };
+                super::frame(&mut spec, p, t);
+                let super::Plan::Aim(a) = super::plan(&mut cache, spec, p, t, Fixed::ZERO, Fixed::ZERO) else { continue };
+                let (px, pz, ax, az) = (p.x.to_f32() as f64, p.z.to_f32() as f64, a.x.to_f32() as f64, a.z.to_f32() as f64);
+                let nearest = (0..=400)
+                    .map(|s| s as f64 / 400.0)
+                    .map(|f| distance(px + (ax - px) * f, pz + (az - pz) * f))
+                    .fold(f64::MAX, f64::min);
+                if nearest < clearance - GRID_CORNER {
+                    cut.push((k, r, turn, nearest));
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 200, "only {checked} aims");
+    assert!(cut.is_empty(), "{} of {checked} legs cut the clearance: {:?}", cut.len(), &cut[..cut.len().min(5)]);
 }

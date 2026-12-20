@@ -82,7 +82,8 @@ type Lift = (EntityId, Fixed);
 const MARGIN: i32 = 12;
 
 /// The room beyond a craft's body at which a leg counts as touching a solid: steering detours
-/// round what a leg passes within it. Half of [`MARGIN`].
+/// round what a leg passes within it, and the planner (SIM-23) blocks cells and legs within it,
+/// so a way the planner admits is one steering flies straight. Half of [`MARGIN`].
 pub(crate) fn clearance_margin() -> Fixed {
     Fixed::from_int(MARGIN / 2)
 }
@@ -212,17 +213,21 @@ impl Sim {
                 _ => false,
             };
             if solid {
-                // Stock construction clearance is reserved by the planner, not a
-                // larger collision hull. Tows must still approach the starbase.
-                // The planner holds the footprint without `footprintBuffer`: that
-                // padding only blocks the station grid (read from the executable, static).
-                let shape = if planning {
-                    let bounds = crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading);
-                    Shape::Solid(bounds.map_or(Solid::Sphere { centre: e.pos, radius }, |site| footprint_box(site, e.pos, radius)))
-                } else {
-                    collision_shape(db, e, d)
-                };
-                out.push(Obstacle::of(shape, Some(e.id), e.kind == EntityKind::Station));
+                let collision = collision_shape(db, e, d);
+                // The planner also blocks the station's footprint (its model box and side
+                // buffers, without `footprintBuffer`, which only blocks the station grid; read
+                // from the executable, static): stock construction clearance is reserved there,
+                // not by a larger collision hull, so tows still reach the starbase. It blocks
+                // the footprint and the collision shape together, so it never routes a craft
+                // where collision would stop it.
+                let footprint = planning
+                    .then(|| crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading))
+                    .flatten()
+                    .map(|site| Shape::Solid(footprint_box(site, e.pos, radius)));
+                let station = e.kind == EntityKind::Station;
+                for shape in footprint.into_iter().filter(|f| *f != collision).chain([collision]) {
+                    out.push(Obstacle::of(shape, Some(e.id), station));
+                }
             }
         }
         out
@@ -701,7 +706,8 @@ fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, gro
 /// The shape collision pushes craft off a solid unit `e` (definition `d`): an Armada II family
 /// station's shield outline (module notes), else a station's footprint box where the
 /// station-rotation module is on (also for a model without a readable shield), else the body
-/// circle, three quarters of the model radius.
+/// circle, three quarters of the model radius. The planner blocks the same shape
+/// ([`Sim::obstacles_with_planner_bounds`]), so the two cannot disagree.
 pub(crate) fn collision_shape(db: &sta_content::ContentDb, e: &crate::world::Entity, d: &sta_content::UnitDef) -> Shape {
     let radius = three_quarters(d.radius);
     let outline = (e.kind == EntityKind::Station && db.profile().is_armada2())

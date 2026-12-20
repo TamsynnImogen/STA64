@@ -132,9 +132,14 @@ around every nebula and takes no speed fraction from the ODF.
 A negative `footPrintBuffer` is used as written: it narrows the box the map
 edge and the station grid test, and the station blocks no grid space of its own.
 The side buffers default to 0, except `southBuffer` under the Roots profile,
-whose engine default is a small positive number. Route planning uses the box
-with side buffers. Ships can still close to the physical hull, for example
-when towing a flag to a starbase. Setting `addToPlanner = 0` also removes
+whose engine default is a small positive number. Route planning blocks the box
+with side buffers together with the shape ships collide with (the shield outline
+in Armada II and the Fleet Operations profiles, see
+[station collision](../flight/#station-collision)),
+both widened by the planning ship's size and a small margin, so a route never
+leads through a gap the ship cannot fly. The originals plan round the box alone
+and ignore the ship's size; STA64 widens this in every profile. Ships can still
+close to the physical hull, for example when towing a flag to a starbase. Setting `addToPlanner = 0` also removes
 the obstacle from route planning.
 
 The box stays aligned with the map in stock Armada II and Fleet Operations,
