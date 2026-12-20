@@ -11,7 +11,7 @@
 # The two early betas use local IDs in the Armada II range. The 3 PR uses
 # the 3.0.0 asset target, and the 3.0.5a hotfix uses the 3.0.5 asset target.
 # Asset targets can be shared by related releases. The GOG variant IDs end
-# in 01, leaving 10200 and 20100 for their retail counterparts. Those GOG
+# in 01; the retail counterparts use 10200 and 20100. Those GOG and retail
 # numbers are asset labels and do not encode additional game patches.
 
 [profile_ranges]
@@ -24,12 +24,26 @@ janb        = { first = 50000, last = 59999 }
 native      = { first = 60000 }
 
 [[release]]
+name = "Star Trek Armada (retail)"
+version = "1.2"
+asset_version = 10200
+profile = "sta1classic"
+assignment = "local"
+
+[[release]]
 name = "Star Trek Armada (GOG)"
 version = "1.2"
 asset_version = 10201
 profile = "sta1classic"
 assignment = "local"
 gog_product_id = 1582325353
+
+[[release]]
+name = "Star Trek Armada II (retail)"
+version = "1.1"
+asset_version = 20100
+profile = "sta2classic"
+assignment = "local"
 
 [[release]]
 name = "Star Trek Armada II (GOG)"
@@ -115,6 +129,13 @@ version = "3.2.7"
 asset_version = 30207
 profile = "fo3"
 assignment = "convention"
+
+[[release]]
+name = "Fleet Ops 4.0 (Evolution)"
+version = "4.0"
+asset_version = 40000
+profile = "fleetops4"
+assignment = "shipped"
 
 # The bundled 4.0Z package ships with the Jan_B engine target.
 [[release]]
