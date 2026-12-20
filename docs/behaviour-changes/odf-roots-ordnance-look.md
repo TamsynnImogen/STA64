@@ -1,4 +1,4 @@
-# PR #PRNUM: ordnance look, light and sound keys per game
+# PR #2345: ordnance look, light and sound keys per game
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet Operations engines and
 Roots' engine run the same routines, and their hooks leave them alone, read from the hooks, static). Armada I and

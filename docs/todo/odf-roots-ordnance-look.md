@@ -1,4 +1,4 @@
-# Ordnance look, light and sound keys per game (PR #PRNUM)
+# Ordnance look, light and sound keys per game (PR #2345)
 
 ## Needs your check
 
