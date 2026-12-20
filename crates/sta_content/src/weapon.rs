@@ -54,6 +54,36 @@ pub const TORPEDO_CLASSES: &[&str] = &["photontorpedo", "polerontorpedo", "shiel
 /// The ordnance class of a mining beam (freighters' and orbital stations').
 pub const MINING_BEAM_CLASS: &str = "minebm";
 
+/// The ordnance classes the Armada II engine draws as a model beam: the `shotGeometry` model at the firing hardpoint,
+/// +z toward the beam's end, scaled `(radiusScale, radiusScale, length / lengthScale)` (read from the executable,
+/// static; the same in FO 3.x, FO 4 and Roots, whose hooks do not touch the drawing). The mining beam, the tractor beam,
+/// the holding beam and the hologram generator's ordnance.
+pub const MODEL_BEAM_CLASSES: &[&str] = &[MINING_BEAM_CLASS, "tractor_bm", "holding_bm", "hologenerator"];
+
+/// A model beam's `lengthScale` when its ordnance leaves the key out: the class default, the same for every model beam
+/// class in the Armada II family (read from the executable, static).
+pub const MODEL_BEAM_DEFAULT_LENGTH_SCALE: f64 = 5.0;
+
+/// A model beam's `radiusScale` when its ordnance leaves the key out (read from the executable, static; as
+/// [`MODEL_BEAM_DEFAULT_LENGTH_SCALE`]).
+pub const MODEL_BEAM_DEFAULT_RADIUS_SCALE: f64 = 2.5;
+
+/// The drawn size of a model beam ([`MODEL_BEAM_CLASSES`]): its ordnance's `radiusScale` and `lengthScale`. The Armada
+/// II family draws all four classes so and takes the class defaults for an absent key; Armada I and Native draw the
+/// mining beam only, and take one (Armada I's class defaults were not read). A value of zero or below falls back the
+/// same way (INTERIM: the engine applies it unchecked, and what that draws is not established; no shipped ordnance
+/// sets one). `family`: the Armada II family's rules apply (not Armada I compatible content).
+fn model_beam_scale(o: &mut Reader<'_>, class: Option<&str>, family: bool) -> Option<crate::def::ShotScale> {
+    let class = class.filter(|c| MODEL_BEAM_CLASSES.contains(c))?;
+    if !family && class != MINING_BEAM_CLASS {
+        return None;
+    }
+    let (radius, length) = if family { (MODEL_BEAM_DEFAULT_RADIUS_SCALE, MODEL_BEAM_DEFAULT_LENGTH_SCALE) } else { (1.0, 1.0) };
+    let radius = o.num("radiusScale").filter(|v| *v > 0.0).unwrap_or(radius);
+    let length = o.num("lengthScale").filter(|v| *v > 0.0).unwrap_or(length);
+    Some(crate::def::ShotScale { radius: Fixed::from_f64(radius), length: Fixed::from_f64(length) })
+}
+
 /// Roots sends the yield straight to the bank only for an explicitly zero
 /// mining-beam sprite duration (static, #1786). Missing and invalid keys stay absent.
 pub(crate) fn direct_mining_credit(profile: crate::Profile, weapon: &WeaponDef) -> bool {
@@ -847,14 +877,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                 if ord_class.as_deref() == Some(MINING_BEAM_CLASS) {
                     d.duration = o.ticks("lifespan");
                     d.endless_mining_beam = o.num("lifespan").is_none();
-                    // Its drawn size: `radiusScale` (default 1) and `lengthScale` (a length divisor; 1 if
-                    // absent or not positive) of the ordnance, read from data.
-                    let radius = o.num("radiusScale").filter(|v| *v > 0.0).unwrap_or(1.0);
-                    let length = o.num("lengthScale").filter(|v| *v > 0.0).unwrap_or(1.0);
-                    d.shot_scale = Some(crate::def::ShotScale { radius: Fixed::from_f64(radius), length: Fixed::from_f64(length) });
                 }
             }
         }
+        d.shot_scale = model_beam_scale(&mut o, ord_class.as_deref(), a2);
     } else if !matches!(own.as_str(), "wormholegen" | "separatingweapon" | "fusingweapon" | "selfdestruct")
         && (kind != WeaponKind::Beam || odf.raw("range").is_some() && d.range > Fixed::ZERO && d.effect_ticks == 0 && d.energy_cost == Fixed::ZERO)
     {
@@ -1527,6 +1553,31 @@ mod tests {
         assert_eq!(bare.shot_scale.map(|s| (s.radius, s.length)), Some((Fixed::ONE, Fixed::ONE)));
         let (t, _) = with_ordnance(w, "classLabel = \"photontorpedo\"\nradiusScale = 2.5\nlengthScale = 5\n");
         assert_eq!(t.shot_scale, None);
+    }
+
+    /// The Armada II family draws the tractor, holding and hologram generator ordnance as model beams too, and an absent
+    /// or non-positive scale takes the class default there; Armada I and Native keep the mining beam only, at one.
+    #[test]
+    fn model_beams_take_their_class_defaults_in_the_armada_two_family() {
+        let w = "classLabel = \"cannon\"\nordName = \"o\"\n";
+        let scale = |profile: crate::Profile, ord: &str| {
+            let o = sta_odf::resolve("o", &mut |_| Some(ord.to_owned())).unwrap();
+            let l = sta_odf::resolve("w", &mut |_| Some(w.to_owned())).unwrap();
+            weapon_def_for_profile("w", &l, Some(&o), profile, false, &mut Vec::new()).0.shot_scale.map(|s| (f64::from(s.radius.to_f32()), f64::from(s.length.to_f32())))
+        };
+        let family = [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4];
+        for class in MODEL_BEAM_CLASSES {
+            for profile in family {
+                assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\n")), Some((MODEL_BEAM_DEFAULT_RADIUS_SCALE, MODEL_BEAM_DEFAULT_LENGTH_SCALE)), "{class} {profile:?}");
+                assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\nradiusScale = 0\nlengthScale = -2\n")), Some((MODEL_BEAM_DEFAULT_RADIUS_SCALE, MODEL_BEAM_DEFAULT_LENGTH_SCALE)), "{class} {profile:?}");
+                assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\nradiusScale = 3\nlengthScale = 4\n")), Some((3.0, 4.0)), "{class} {profile:?}");
+            }
+            for profile in [crate::Profile::Sta1Classic, crate::Profile::Native] {
+                let want = (*class == MINING_BEAM_CLASS).then_some((1.0, 1.0));
+                assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\n")), want, "{class} {profile:?}");
+            }
+        }
+        assert_eq!(scale(crate::Profile::Fo4, "classLabel = \"phaser\"\nradiusScale = 3\n"), None);
     }
 
     #[test]
