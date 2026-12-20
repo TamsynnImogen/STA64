@@ -1,4 +1,4 @@
-# Hit roll and fire arcs per game (PR #NNNN, part of #883)
+# Hit roll and fire arcs per game (PR #2243, part of #883)
 
 ## Needs your check
 

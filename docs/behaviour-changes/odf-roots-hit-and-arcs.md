@@ -1,4 +1,4 @@
-# PR #NNNN: Hit roll and fire arcs per game
+# PR #2243: Hit roll and fire arcs per game
 
 Evidence grade: read from the executable, static (stock Armada II, the Fleet Operations 3.x and 4 engines and hooks, the Roots executable).
 
