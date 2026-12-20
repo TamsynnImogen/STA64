@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use sta_core::{Fixed, Vec3};
 
-use crate::spatial::Solid;
+use crate::spatial::{Shape, Solid};
 
 /// A cell cost meaning "cannot enter".
 pub(crate) const BLOCKED: u32 = 0;
@@ -99,7 +99,7 @@ pub(crate) struct Spec {
     pub default_cost: u32,
     /// The craft's body radius.
     pub body: Fixed,
-    pub solids: Vec<Solid>,
+    pub solids: Vec<Shape>,
     pub hazards: Hazards,
     pub area: Option<Area>,
 }
@@ -159,15 +159,56 @@ fn extent(shape: &Solid, grow: Fixed) -> (i64, i64, i64, i64) {
     }
 }
 
+/// The XZ extent of `shape` grown by its reach `grow`, in Fixed bits: an ellipse by its
+/// bounding circle.
+fn shape_extent(shape: &Shape, grow: Fixed) -> (i64, i64, i64, i64) {
+    match shape {
+        Shape::Solid(s) => extent(s, grow),
+        Shape::Ellipse(e) => extent(&Solid::Sphere { centre: e.centre, radius: e.bounding_radius() }, e.bounding_radius() + grow),
+    }
+}
+
 impl Spec {
+    /// The body and SIM-21's contact margin ([`crate::avoid::clearance_margin`]): how far
+    /// beyond a solid a craft's centre must stay.
+    pub(crate) fn clearance(&self) -> Fixed {
+        self.body + crate::avoid::clearance_margin()
+    }
+
     /// How far round `solid` a cell centre is blocked: the solid's radius
-    /// plus the body (SIM-21's own contact distance) for a sphere, the body
-    /// from the faces for a box.
-    pub(crate) fn reach(&self, solid: &Solid) -> Fixed {
+    /// plus the clearance for a sphere, the clearance from the faces for a
+    /// box, and for an ellipse the clearance beyond its outline along the line from its centre.
+    pub(crate) fn reach(&self, solid: &Shape) -> Fixed {
         match *solid {
-            Solid::Sphere { radius, .. } => radius + self.body,
-            Solid::Box { .. } => self.body,
+            Shape::Solid(Solid::Sphere { radius, .. }) => radius + self.clearance(),
+            Shape::Solid(Solid::Box { .. }) | Shape::Ellipse(_) => self.clearance(),
         }
+    }
+
+    /// Whether the cell centre at Fixed bits `(x, z)` is blocked by `solid` (reach `r`).
+    fn covers(solid: &Shape, r: Fixed, x: i64, z: i64) -> bool {
+        match solid {
+            Shape::Solid(s) => distance2(x, z, s) < sq(r.to_bits() as i128),
+            // The contact region collision, the leg tests and the goal push share
+            // ([`crate::spatial::clear_of_ellipse`]), not the outline grown on both axes.
+            Shape::Ellipse(e) => !crate::spatial::clear_of_ellipse(Vec3 { x: Fixed::from_bits(x), y: Fixed::ZERO, z: Fixed::from_bits(z) }, r, e),
+        }
+    }
+
+    /// Whether the leg `a` to `b` keeps the clearance from every solid it starts clear of:
+    /// the exact test string pulling adds to the per-cell one, which lets a leg cut the
+    /// corner of a passable cell up to half its diagonal inside a solid's reach.
+    pub(crate) fn leg_keeps_clear(&self, a: Vec3, b: Vec3) -> bool {
+        use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
+        let clearance = self.clearance();
+        let (lo_x, hi_x) = (a.x.to_bits().min(b.x.to_bits()), a.x.to_bits().max(b.x.to_bits()));
+        let (lo_z, hi_z) = (a.z.to_bits().min(b.z.to_bits()), a.z.to_bits().max(b.z.to_bits()));
+        self.solids.iter().all(|s| {
+            let (x0, z0, x1, z1) = shape_extent(s, self.reach(s));
+            hi_x < x0 || lo_x > x1 || hi_z < z0 || lo_z > z1
+                || !keeps_clear(a, s, clearance)
+                || leg_keeps_clear(a, b, s, clearance)
+        })
     }
 
     /// The hazard shape's own reach: its radius (spheres) or zero (boxes).
@@ -269,14 +310,13 @@ impl Grid {
             .collect();
         for s in &spec.solids {
             let r = spec.reach(s);
-            let (x0, z0, x1, z1) = extent(s, r);
+            let (x0, z0, x1, z1) = shape_extent(s, r);
             let (i0, i1) = spec.range(x0, x1, spec.origin.0, spec.width);
             let (j0, j1) = spec.range(z0, z1, spec.origin.1, spec.height);
-            let r2 = sq(r.to_bits() as i128);
             for j in j0..=j1 {
                 for i in i0..=i1 {
                     let (x, z) = spec.centre_bits(i, j);
-                    if distance2(x, z, s) < r2 {
+                    if Spec::covers(s, r, x, z) {
                         cost[(j * w + i) as usize] = BLOCKED;
                     }
                 }
@@ -310,15 +350,14 @@ impl Grid {
                 continue;
             }
             let (ra, rb) = (spec.reach(a), spec.reach(b));
-            let (ea, eb) = (extent(a, ra), extent(b, rb));
+            let (ea, eb) = (shape_extent(a, ra), shape_extent(b, rb));
             let (x0, z0, x1, z1) = (ea.0.min(eb.0), ea.1.min(eb.1), ea.2.max(eb.2), ea.3.max(eb.3));
             let (i0, i1) = spec.range(x0, x1, spec.origin.0, spec.width);
             let (j0, j1) = spec.range(z0, z1, spec.origin.1, spec.height);
-            let (r2a, r2b) = (sq(ra.to_bits() as i128), sq(rb.to_bits() as i128));
             for j in j0..=j1 {
                 for i in i0..=i1 {
                     let (x, z) = spec.centre_bits(i, j);
-                    if (distance2(x, z, a) < r2a) != (distance2(x, z, b) < r2b) {
+                    if Spec::covers(a, ra, x, z) != Spec::covers(b, rb, x, z) {
                         return false;
                     }
                 }

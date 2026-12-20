@@ -169,6 +169,40 @@ fn visible(origin: Vec3, target: Vec3, shape: &Shape, radius: Fixed) -> bool {
     checked().unwrap_or(false)
 }
 
+/// Whether `point` keeps `reach` from `shape`: no nearer than a sphere's radius plus `reach`,
+/// outside an ellipse grown by `reach`, at least `reach` from a box (the box grown with round
+/// corners, as the planner blocks it). Touching keeps clear.
+pub(crate) fn keeps_clear(point: Vec3, shape: &Shape, reach: Fixed) -> bool {
+    match shape {
+        Shape::Solid(Solid::Box { min, max }) => {
+            let axis = |v: Fixed, lo: Fixed, hi: Fixed| (raw(lo) - raw(v)).max(raw(v) - raw(hi)).max(0).unsigned_abs();
+            let (dx, dz) = (axis(point.x, min.x, max.x), axis(point.z, min.z, max.z));
+            let reach = raw(reach).max(0).unsigned_abs();
+            dx * dx + dz * dz >= reach * reach
+        }
+        _ => clear(point, shape, reach),
+    }
+}
+
+/// Whether the leg from `a`, which keeps clear of `shape` ([`keeps_clear`]), to `b` keeps
+/// `reach` from it all along. Exact; `false` where the arithmetic would overflow.
+pub(crate) fn leg_keeps_clear(a: Vec3, b: Vec3, shape: &Shape, reach: Fixed) -> bool {
+    if !keeps_clear(b, shape, reach) {
+        return false;
+    }
+    match *shape {
+        // The nearest pair of a leg and a box is an end of the leg (both clear) or a corner of
+        // the box, unless the leg crosses the box itself.
+        Shape::Solid(Solid::Box { min, max }) => {
+            let raw_box = Shape::Solid(Solid::Box { min, max });
+            let corner = |x: Fixed, z: Fixed| leg_clear_of_circle((raw(a.x), raw(a.z)), (raw(b.x), raw(b.z)), (raw(x), raw(z)), raw(reach)).unwrap_or(false);
+            visible(a, b, &raw_box, Fixed::ZERO)
+                && corner(min.x, min.z) && corner(min.x, max.z) && corner(max.x, min.z) && corner(max.x, max.z)
+        }
+        _ => visible(a, b, shape, reach),
+    }
+}
+
 /// Stop a movement leg at its first obstacle contact. Existing overlaps are
 /// handled by separation, which also lets ships leave a spawn or berth.
 pub(crate) fn stop_at_solid(origin: Vec3, target: Vec3, solid: &Shape, radius: Fixed) -> Option<Vec3> {

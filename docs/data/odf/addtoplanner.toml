@@ -7,6 +7,6 @@ purpose = "Whether the craft leaves a footprint that pathing plans around"
 
 [support]
 status = "yes"
-note = "Armada II family: 0 leaves the unit out of path planning. No effect in Armada I, which has no such key."
+note = "Armada II family: 0 leaves the unit's footprint out of path planning, as in the original. STA64 still plans round the shape the unit collides with (in every profile), so a route never leads through what collision stops. No effect in Armada I, which has no such key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

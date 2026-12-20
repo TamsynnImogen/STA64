@@ -43,8 +43,8 @@
 //! line. A station without a readable model keeps the circle below, or the footprint box
 //! where the station-rotation module is on ([`collision_shape`]); Armada I and Native keep the
 //! circle. Steering goes round the outline grown by the body on both semi-axes, which holds the
-//! contact region (tested and detoured where that outline is a unit circle); the planner keeps
-//! planning round the footprint box (SIM-23).
+//! contact region (tested and detoured where that outline is a unit circle); the planner
+//! (SIM-23) blocks the footprint box together with the same collision shape.
 //!
 //! # Steering
 //!
@@ -82,7 +82,8 @@ type Lift = (EntityId, Fixed);
 const MARGIN: i32 = 12;
 
 /// The room beyond a craft's body at which a leg counts as touching a solid: steering detours
-/// round what a leg passes within it. Half of [`MARGIN`].
+/// round what a leg passes within it, and the planner (SIM-23) blocks cells and legs within it,
+/// so a way the planner admits is one steering flies straight. Half of [`MARGIN`].
 pub(crate) fn clearance_margin() -> Fixed {
     Fixed::from_int(MARGIN / 2)
 }
@@ -101,8 +102,8 @@ fn three_quarters(r: Fixed) -> Fixed {
 
 /// An obstacle, with its source actor when it comes from a map object.
 pub(crate) struct Obstacle {
-    /// Its shape for the planner and for steering: for a station with a shield outline
-    /// (`ellipse`), that outline's bounding circle.
+    /// Its shape; for a station with a shield outline (`ellipse`), that outline's bounding
+    /// circle, for quick rejects only (the planner, steering and collision read [`Obstacle::shape`]).
     pub(crate) solid: Solid,
     /// The station's shield outline, which collision uses instead of `solid`.
     pub(crate) ellipse: Option<Ellipse>,
@@ -212,17 +213,21 @@ impl Sim {
                 _ => false,
             };
             if solid {
-                // Stock construction clearance is reserved by the planner, not a
-                // larger collision hull. Tows must still approach the starbase.
-                // The planner holds the footprint without `footprintBuffer`: that
-                // padding only blocks the station grid (read from the executable, static).
-                let shape = if planning {
-                    let bounds = crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading);
-                    Shape::Solid(bounds.map_or(Solid::Sphere { centre: e.pos, radius }, |site| footprint_box(site, e.pos, radius)))
-                } else {
-                    collision_shape(db, e, d)
-                };
-                out.push(Obstacle::of(shape, Some(e.id), e.kind == EntityKind::Station));
+                let collision = collision_shape(db, e, d);
+                // The planner also blocks the station's footprint (its model box and side
+                // buffers, without `footprintBuffer`, which only blocks the station grid; read
+                // from the executable, static): stock construction clearance is reserved there,
+                // not by a larger collision hull, so tows still reach the starbase. It blocks
+                // the footprint and the collision shape together, so it never routes a craft
+                // where collision would stop it.
+                let footprint = (planning && d.stats.add_to_planner != Some(false))
+                    .then(|| crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading))
+                    .flatten()
+                    .map(|site| Shape::Solid(footprint_box(site, e.pos, radius)));
+                let station = e.kind == EntityKind::Station;
+                for shape in footprint.into_iter().filter(|f| *f != collision).chain([collision]) {
+                    out.push(Obstacle::of(shape, Some(e.id), station));
+                }
             }
         }
         out
@@ -383,8 +388,16 @@ impl Sim {
                     continue;
                 }
                 let on_leg = match o.ellipse {
-                    // A station's shield outline is tested as itself, grown as a circle is.
-                    Some(ellipse) => leg_hits_ellipse(p, t, &ellipse.grown(grow)),
+                    // A station's shield outline: the outline grown as a circle is (an exact test
+                    // of a region holding the contact one), then, from a craft clear of it, the
+                    // contact region itself. A target outside the contact region but inside the
+                    // grown outline, off its axes (where a target in the station is pushed out
+                    // to), is flown to rather than detoured round for ever.
+                    Some(ellipse) => leg_hits_ellipse(p, t, &ellipse.grown(grow)) && {
+                        let shape = Shape::Ellipse(ellipse);
+                        use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
+                        !keeps_clear(p, &shape, grow) || !leg_keeps_clear(p, t, &shape, grow)
+                    },
                     None => {
                         let (qx, qz) = (cx - ux * s, cz - uz * s);
                         (qx * qx + qz * qz).sqrt() < reach
@@ -701,7 +714,8 @@ fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, gro
 /// The shape collision pushes craft off a solid unit `e` (definition `d`): an Armada II family
 /// station's shield outline (module notes), else a station's footprint box where the
 /// station-rotation module is on (also for a model without a readable shield), else the body
-/// circle, three quarters of the model radius.
+/// circle, three quarters of the model radius. The planner blocks the same shape
+/// ([`Sim::obstacles_with_planner_bounds`]), so the two cannot disagree.
 pub(crate) fn collision_shape(db: &sta_content::ContentDb, e: &crate::world::Entity, d: &sta_content::UnitDef) -> Shape {
     let radius = three_quarters(d.radius);
     let outline = (e.kind == EntityKind::Station && db.profile().is_armada2())
