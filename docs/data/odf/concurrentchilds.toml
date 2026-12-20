@@ -6,7 +6,7 @@ kind = "int"
 purpose = "Maximum number of units this weapon may have alive at once"
 
 [support]
-status = "partial"
-note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). STA64's loader matches the reader (name, type, default); the consumer rule in the original was not traced, so no Fleet Operations grade is given."
+status = "yes"
+note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). Consumer (read from the hooks, static): above zero, the weapon keeps that many child slots; a slot frees when its child is gone or no longer on the owner's team; with every slot taken the weapon does nothing, mode 0 builds at most as many groups as slots are free, and each result takes the first free slot. STA64 does the same."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

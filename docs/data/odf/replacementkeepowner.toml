@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Original vessel is kept rather than deleted on replacement"
 
 [support]
-status = "partial"
-note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). STA64's loader matches the reader (name, type, default); the consumer rule in the original was not traced, so no Fleet Operations grade is given."
+status = "yes"
+note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). Consumer (read from the hooks, static): without it the source is removed without a death after the replacements are built, and shots aimed at it go on to the last result when that is a craft; with it the source stays. The 3.x hook ties `replacementInstantCycle` to it: without it an instant activation whose slots all fail is tried again every tick. STA64 does the same."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -413,6 +413,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         let level = odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
         let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
         let required_xp = r.fixed("nextRankXP");
+        d.next_rank_class = r.text("nextRankClass").map(|name| stem(&name))
+            .filter(|name| !name.is_empty() && name != "null");
         let promotion = r.text("nextRankClass").map(|name| stem(&name))
             .filter(|name| level > 0 && required_xp > Fixed::ZERO && !name.is_empty() && name != "null")
             .map(|odf| PromotionDef {

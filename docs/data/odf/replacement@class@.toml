@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Candidate replacement class; first index is group, second is choice"
 
 [support]
-status = "partial"
-note = "Read by the replace weapon loader in all three Fleet Operations hooks: groups are read from zero while the first class of the group exists, classes while the next index exists; an unresolvable name leaves the slot empty. No reader in Armada I or stock Armada II (string check). STA64's loader matches the reader; the consumer was not traced, so no Fleet Operations grade is given."
+status = "yes"
+note = "Read by the replace weapon loader in all three Fleet Operations hooks: groups are read from zero while the first class of the group exists, classes while the next index exists; an unresolvable name leaves the slot empty. No reader in Armada I or stock Armada II (string check). Consumer (read from the hooks, static, every hook build alike): mode 0 takes one class per group, in file order, at most as many groups as `concurrentChilds` has free slots; modes 1 and 2 take the first group whose condition matches; a group of one class takes it, a larger one draws by weight; an empty slot, or with `ignoreSameClass` the source's own class, fails that slot, and the activation goes ahead when at least one slot is admitted. STA64 does the same."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

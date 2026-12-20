@@ -7,6 +7,6 @@ purpose = "Cursor selection state after replacement: like original, selected or 
 
 [support]
 status = "partial"
-note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). STA64's loader matches the reader (name, type, default); the consumer rule in the original was not traced, so no Fleet Operations grade is given."
+note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). Consumer (read from the hooks, static): 1 selects every result, 2 none, any other value each result when the source was selected; the first result joins the source's numbered group unless the value is 2 (4.0 and Roots). STA64 hands the selection to the first result unless the value is 2 and moves no group (#2300)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
