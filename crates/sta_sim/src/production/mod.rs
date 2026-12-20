@@ -949,7 +949,7 @@ impl Production {
                         let mut attachment = None;
                         // External research pods finish directly in an attachment slot.
                         let out = match builder {
-                            Some(b) if research::external_pod(b, d) => {
+                            Some(b) if research::external_pod(db, b, d) => {
                                 let Some(pod) = self.completed_slot(db, units, yard, b, d) else {
                                     refund(eco, db, units, owner, def);
                                     if self.queues.get(yard).is_some_and(Vec::is_empty) {

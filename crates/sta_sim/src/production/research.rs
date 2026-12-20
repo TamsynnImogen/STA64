@@ -24,7 +24,10 @@ pub(super) struct PodSlot {
 
 pub(crate) type ResearchRec = Vec<(EntityId, EntityId, u32)>;
 
-pub(super) fn external_pod(station: &UnitDef, product: &UnitDef) -> bool {
+pub(super) fn external_pod(db: &ContentDb, station: &UnitDef, product: &UnitDef) -> bool {
+    if product.class.0 == "shipyard" {
+        return station.hosts_yards(db.profile());
+    }
     (!station.research_slots.is_empty() || (station.class.0 == "research" && product.system_upgrade.is_some()))
         && product.class.0 == "pod"
         && !product.research_station_upgrade
@@ -71,7 +74,7 @@ impl Production {
         let ai = ai_seats.contains(&owner);
         for grant in def.stats.provided_research.iter().filter(|grant| ai || !grant.ai_only) {
             let Some(product) = db.key(&grant.item).and_then(|key| db.unit(key)) else { continue };
-            if !external_pod(def, product) {
+            if !external_pod(db, def, product) {
                 continue;
             }
             let Some(slot) = self.completed_slot(db, units, station, def, product).filter(|slot| slot.replacing.is_none()) else {
@@ -148,7 +151,7 @@ impl Production {
         product: &UnitDef,
     ) -> Option<PodSlot> {
         let slots = self.research_slots(units, station, def);
-        if slots.contains(&Some(product.key)) {
+        if product.class.0 != "shipyard" && slots.contains(&Some(product.key)) {
             return None;
         }
         if !def.research_build.is_empty() && product.system_upgrade.is_some() {
@@ -179,18 +182,18 @@ impl Production {
             let Some((_, replacing)) = row else { return Some(ResearchBlock::Prerequisite) };
             replacement = replacing.is_some();
         }
-        if !external_pod(def, product) {
+        if !external_pod(db, def, product) {
             return None;
         }
         let mut slots = self.research_slots(units, station, def);
-        if slots.contains(&Some(product.key)) {
+        if product.class.0 != "shipyard" && slots.contains(&Some(product.key)) {
             return Some(ResearchBlock::AlreadyResearched);
         }
         for item in self.queues.get(station).into_iter().flatten() {
-            if item.def == product.key {
+            if product.class.0 != "shipyard" && item.def == product.key {
                 return Some(ResearchBlock::Queued);
             }
-            if let Some(queued) = db.unit(item.def).filter(|d| external_pod(def, d))
+            if let Some(queued) = db.unit(item.def).filter(|d| external_pod(db, def, d))
                 && self.completed_slot(db, units, station, def, queued).is_none_or(|slot| slot.replacing.is_none())
                 && let Some(slot) = free_slot(db, def, &slots, queued)
             {
@@ -261,11 +264,18 @@ impl Production {
     }
 
     pub(crate) fn transfer_research_pods(
-        &self,
+        &mut self,
         units: &mut Entities,
         station: EntityId,
         to: PlayerId,
     ) {
+        // A separately captured yard can no longer consume a socket on
+        // the enemy root. Save validation requires same-owner links.
+        if let Some(link) = self.research.get(station)
+            && units.get(link.station).is_some_and(|root| root.owner != to)
+        {
+            self.research.remove(station);
+        }
         for (id, _) in self
             .research
             .iter()
@@ -317,7 +327,7 @@ impl Production {
                 let product = db.unit(pod.def)?;
                 let slot = slot as usize;
                 (pod.owner == host.owner
-                    && external_pod(def, product)
+                    && external_pod(db, def, product)
                     && slot < def.research_slots.len()
                     && slot_accepts(db, def, slot, product)
                     && occupied.insert((station, slot)))

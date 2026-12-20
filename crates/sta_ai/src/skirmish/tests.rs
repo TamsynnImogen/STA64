@@ -1607,6 +1607,15 @@ fn a_yard_orders_no_craft_the_team_crew_cannot_cover() {
 
 #[test]
 fn research_uses_another_station_when_the_last_pod_slot_is_reserved_or_filled() {
+    check_last_socket(sta_content::Profile::Sta1Classic, "pod");
+}
+
+#[test]
+fn attached_yards_reserve_the_last_socket_before_the_next_ai_order() {
+    check_last_socket(sta_content::Profile::FleetOps4, "shipyard");
+}
+
+fn check_last_socket(profile: sta_content::Profile, first: &str) {
     use sta_content::{RepairAttachment, ResearchSlot, UnitDef};
     let mut station = UnitDef::new("lab", "research");
     station.hull = Fixed::from_int(100);
@@ -1620,12 +1629,12 @@ fn research_uses_another_station_when_the_last_pod_slot_is_reserved_or_filled() 
         }),
     });
     let pod = |name: &str| {
-        let mut unit = UnitDef::new(name, "pod");
+        let mut unit = UnitDef::new(name, if name == "first" { first } else { "pod" });
         unit.hull = Fixed::from_int(10);
         unit.build.ticks = 12;
         unit
     };
-    let db = ContentDb::builder().profile(sta_content::Profile::Sta1Classic)
+    let db = ContentDb::builder().profile(profile)
         .unit(station).unit(pod("first")).unit(pod("second")).build().unwrap();
     let setup = setup(17, db);
     let key = |name| setup.content.key(name).unwrap();

@@ -11,6 +11,7 @@ use sta_core::{EntityId, Fixed, PlayerId};
 /// preparation and consumption. This plan is neither persisted nor cloned.
 pub(crate) struct TransferPlan {
     builder: EntityId,
+    attached_yards: Vec<EntityId>,
     refund: Option<(PlayerId, [Fixed; RESOURCES])>,
     crew_refund: Option<(PlayerId, Fixed)>,
     /// `Some` in the Armada II family: the crew capacity the refund clamps to, taken before the
@@ -33,6 +34,7 @@ impl Production {
         }
         let mut plan = TransferPlan {
             builder: id,
+            attached_yards: Vec::new(),
             refund: None,
             crew_refund: None,
             crew_capacity: None,
@@ -88,8 +90,28 @@ impl Production {
             }
             plan.children.push(child);
         }
+        self.check_transfer_queue(db, eco, unit, &mut plan, &mut balance)?;
+        // Attached yards are producers in their own right. Validate the
+        // entire complex against one pre-transfer balance before mutating it.
+        for (child, link) in self.research.iter() {
+            if link.station != id { continue; }
+            let yard = units.get(child)?;
+            if !db?.unit(yard.def).is_some_and(|u| u.class.0 == "shipyard") { continue; }
+            if yard.owner != unit.owner { return None; }
+            self.check_transfer_queue(db, eco, yard, &mut plan, &mut balance)?;
+            plan.attached_yards.push(child);
+        }
+        Some(plan)
+    }
+
+    fn check_transfer_queue(
+        &self, db: Option<&ContentDb>, eco: &Economy, unit: &Entity,
+        plan: &mut TransferPlan, balance: &mut [Fixed; RESOURCES],
+    ) -> Option<()> {
+        let id = unit.id;
+        let armada2 = db.is_some_and(|db| db.profile().is_armada2());
         let Some(queue) = self.queues.get(id) else {
-            return Some(plan);
+            return Some(());
         };
         if unit.kind != EntityKind::Station && !db?.unit(unit.def).is_some_and(EntityKind::producer_def) {
             return None;
@@ -123,7 +145,7 @@ impl Production {
                 // Preserve the unstarted stage's explicit paid-receipt rule.
                 true
             };
-            plan.credit(&mut balance, unit.owner, &eco.scaled_cost(unit.owner, &def.build.cost), refundable)?;
+            plan.credit(balance, unit.owner, &eco.scaled_cost(unit.owner, &def.build.cost), refundable)?;
             // The Armada II family gives back each refunded job's `crewCost` with the other costs;
             // Armada I only its officer quarters' crew.
             let crew = if armada2 { def.crew } else { super::officer_upgrades::crew_cost(def) };
@@ -131,11 +153,15 @@ impl Production {
                 plan.owe_crew(unit.owner, crew)?;
             }
         }
-        Some(plan)
+        Some(())
     }
 
     pub(crate) fn finish_transfer(&mut self, eco: &mut Economy, plan: TransferPlan) -> Vec<EntityId> {
         self.queues.remove(plan.builder);
+        for yard in plan.attached_yards {
+            self.queues.remove(yard);
+            self.clear_builder_rally(yard);
+        }
         self.deploys.remove(plan.builder);
         for &child in &plan.children {
             self.welds.remove(child);

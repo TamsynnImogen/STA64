@@ -1,0 +1,11 @@
+classLabel = "research"
+unitName = "Field Yard"
+race = "terran"
+basename = "eubase"
+maxHealth = 4000
+rangeScan = 2400
+podHardpoints = "hp01" "hp11"
+buildItem0 = "tb_dock"
+pushBuildItem0 = "tb_dock"
+pushBuildItem1 = "tb_dock"
+selectPodsTogether = 1

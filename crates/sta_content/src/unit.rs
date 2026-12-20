@@ -2309,6 +2309,20 @@ maxRotationSpeed = 0.5
         }
     }
 
+    #[test]
+    fn select_attached_yards_is_an_explicit_research_root_option() {
+        use crate::Profile::*;
+        for profile in [Fo3, FleetOps4, Fo4, Native, Sta1Classic, Sta2Classic] {
+            for (class, setting) in [("research", ""), ("research", "0"), ("research", "true"),
+                ("research", "2"), ("research", "1"), ("shipyard", "1")] {
+                let unit = read_in(profile, &format!("classLabel = \"{class}\"\npodHardpoints = \"dock\"\nselectPodsTogether = {setting}\n"));
+                let supports = matches!(profile, Fo3 | FleetOps4 | Fo4 | Native) && class == "research";
+                assert_eq!(unit.hosts_yards(profile), supports);
+                assert_eq!(unit.selects_attached_yards(profile), supports && setting == "1");
+            }
+        }
+    }
+
     /// `buildItem#Provided`: research stations only, under a Fleet Operations hook (and Native);
     /// 1 grants to every owner, 2 to computer owners, other values nothing (invented names).
     #[test]

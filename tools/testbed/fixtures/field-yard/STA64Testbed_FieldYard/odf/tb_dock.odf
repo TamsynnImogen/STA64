@@ -1,0 +1,7 @@
+#include "tb_t_yard.odf"
+unitName = "Attached Yard"
+scaleSOD = 0.25
+buildTime = 0.2
+crewCost = 0
+dilithiumCost = 0
+latinumCost = 0

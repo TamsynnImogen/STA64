@@ -565,6 +565,45 @@ pub fn cancel_on_cutscene_start(
     }
 }
 
+/// Resolve an opted-in Field Yard only on a direct click. The simulation
+/// publishes the actual attachments in slot order, including after a load.
+/// Never infer membership from class, proximity or a numbered fleet.
+fn yard_complex(link: &SimLink, content: &ContentRes, id: EntityId) -> Option<Vec<EntityId>> {
+    let view = link.curr();
+    let db = &content.0;
+    let def = |id| db.unit(view.unit(id)?.def);
+    let clicked = def(id)?;
+    let root = if clicked.class.0 == "shipyard" {
+        view.producer_rows.iter().find(|r| r.pods.contains(&id))?.id
+    } else {
+        id
+    };
+    if !is_own(link, root) || !def(root)?.selects_attached_yards(db.profile()) { return None; }
+    let mut group = vec![root];
+    if let Some(row) = view.producer(root) {
+        for &child in &row.pods {
+            if is_own(link, child) && def(child).is_some_and(|u| u.class.0 == "shipyard") {
+                push_unique(&mut group, child);
+            }
+        }
+    }
+    Some(group)
+}
+
+/// The extension has a 30-handle group limit even if STA64 permits a
+/// larger ordinary selection. Never truncate a complex to fit.
+fn toggle_complex(sel: &mut Vec<EntityId>, group: &[EntityId], add: bool, max: MaxSelection) -> bool {
+    if add && group.iter().all(|id| sel.contains(id)) {
+        sel.retain(|id| !group.contains(id));
+        return true;
+    }
+    if sel.len() + group.iter().filter(|id| !sel.contains(id)).count() > max.get().min(30) {
+        return false;
+    }
+    for &id in group { push_unique(sel, id); }
+    true
+}
+
 /// Mouse: click, shift-click, box, double click.
 #[allow(clippy::too_many_arguments)]
 pub fn select(
@@ -653,6 +692,11 @@ pub fn select(
             // Inspection only: alone, and not with Shift.
             if !add {
                 sel = vec![id];
+            }
+        } else if let Some(group) = content.and_then(|c| yard_complex(&link, c, id)) {
+            // Ordinary stations cannot join a ship selection.
+            if sel.iter().any(|&other| ship(other)) || !toggle_complex(&mut sel, &group, add, *max) {
+                return;
             }
         } else if double {
             // Same def, so all ships or all stations; never mixed with the old selection.
@@ -1269,6 +1313,60 @@ mod tests {
         press(&mut app, KeyCode::ShiftLeft);
         drag(&mut app, (50.0, 50.0), (350.0, 150.0));
         assert_eq!(sel(&app), [A, B]);
+    }
+
+    #[test]
+    fn field_yard_click_uses_live_owned_attachments_and_shift_toggles_the_complex() {
+        use sta_content::{Profile, ResearchSlot, UnitDef};
+        use sta_sim::view::ProducerRow;
+        let mut app = app();
+        let mut root = UnitDef::new("root", "research");
+        root.raw = sta_odf::resolve("root.odf", &mut |name| Some(if name == "root.odf" {
+            "#include \"base.odf\"".into()
+        } else { "selectPodsTogether = 1".into() })).unwrap().into();
+        root.research_slots.push(ResearchSlot { node: "marker".into(), reserved_for: None, pose: None });
+        assert!(!root.selects_attached_yards(Profile::Sta1Classic));
+        let db = ContentDb::builder().profile(Profile::FleetOps4)
+            .unit(root).unit(UnitDef::new("yard", "shipyard")).unit(UnitDef::new("science", "pod")).build().unwrap();
+        let k = |name| db.key(name).unwrap().0;
+        let mut units = vec![
+            unit(1, k("root"), 0, 100., 100.), unit(2, k("yard"), 0, 300., 100.),
+            unit(3, k("science"), 0, 500., 100.), unit(4, k("yard"), 1, 100., 300.),
+            unit(5, k("yard"), 0, 5000., 100.), unit(7, k("root"), 0, 200., 200.),
+            unit(8, k("yard"), 0, 600., 300.),
+        ];
+        units[4].flags = UnitFlags::SELECTABLE | UnitFlags::DYING;
+        let view = Arc::new(WorldView { units, producer_rows: vec![
+            ProducerRow { id: A, pods: vec![B, C, E, EntityId(5), EntityId(99)], ..default() },
+            ProducerRow { id: Y1, pods: vec![Y2], ..default() },
+        ], ..default() });
+        app.insert_resource(ContentRes(Arc::new(db)));
+        app.insert_resource(SimLink::new(Box::new(Frozen(view)), Box::new(LocalRouter::new()), PlayerId(0)));
+        click(&mut app, 300., 100.);
+        assert_eq!(sel(&app), [A, B]);
+        click(&mut app, 100., 100.);
+        assert_eq!(sel(&app), [A, B]);
+        press(&mut app, KeyCode::ShiftLeft);
+        click(&mut app, 200., 200.);
+        assert_eq!(sel(&app), [A, B, Y1, Y2]);
+        click(&mut app, 300., 100.);
+        assert_eq!(sel(&app), [Y1, Y2]);
+        click(&mut app, 600., 300.);
+        assert!(sel(&app).is_empty());
+    }
+
+    #[test]
+    fn field_yard_selection_admits_every_member_or_none() {
+        for (cap, used) in [(40, 29), (17, 16)] {
+            let mut selected: Vec<_> = (1..=used).map(EntityId).collect();
+            let original = selected.clone();
+            let group = [EntityId(90), EntityId(91)];
+            assert!(!toggle_complex(&mut selected, &group, true, MaxSelection::new(cap)));
+            assert_eq!(selected, original);
+            selected.pop();
+            assert!(toggle_complex(&mut selected, &group, true, MaxSelection::new(cap)));
+            assert!(selected.ends_with(&group));
+        }
     }
 
     #[test]
