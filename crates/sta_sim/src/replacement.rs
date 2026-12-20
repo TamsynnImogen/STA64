@@ -1053,9 +1053,15 @@ mod tests {
         use sta_content::Profile::{FleetOps4, Fo3, Fo4, Native};
         let odf = "replacement0Class0Position = \"50,0,0\"\n";
         for profile in [Fo3, FleetOps4, Fo4] {
-            for (mode, label, next) in [(3, Some("replace_result"), None), (4, None, Some("replace_result"))] {
+            // (mode, map label, class `label`, nextrankClass)
+            for (mode, label, class_label, next) in [
+                (3, Some("replace_result"), None, None), (3, None, Some("replace_result"), None), (4, None, None, Some("replace_result")),
+            ] {
                 let (mut sim, _, old, new) = capped_fixture_with(Some(profile), &format!("replacementMode = {mode}\n{odf}"), false,
-                    "replace_base 0\nreplace_result 0\n", |base| base.next_rank_class = next.map(str::to_owned));
+                    "replace_base 0\nreplace_result 0\n", |base| {
+                        base.next_rank_class = next.map(str::to_owned);
+                        base.stats.label = class_label.map(str::to_owned);
+                    });
                 sim.spawn_def(new, OWNER, Vec3::ZERO, HEADING).unwrap();
                 let source = sim.spawn_def(old, OWNER, Vec3 { x: Fixed::from_int(500), ..Vec3::ZERO }, HEADING).unwrap();
                 if let Some(label) = label { sim.labels.insert(source, label.into()); }

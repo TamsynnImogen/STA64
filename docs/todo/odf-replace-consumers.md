@@ -1,9 +1,5 @@
 # Replace-weapon key readers under the Fleet Operations hooks (#2302)
 
-## Needs your check
-
-- [?] `replacementMode` 3 and 4 (bench #1772): a label that names no class, or a class without `nextrankClass`, crashes the original (read from the hooks, static: the class is used without a check); STA64 builds nothing.
-
 ## Follow-ups
 
 - [ ] Instant triggers (`replacementInstantPlayer`, `replacementInstantAI`, `replacementInstantDerelict`) are tested every tick against the current owner in the hooks; STA64 decides when the object appears. `replacementInstantDelay` and `replacementInstantCycle` count only while the trigger holds (#2300).
@@ -13,3 +9,4 @@
 - [ ] `replacementFindOpenSpot` uses the engine's open-spot search; STA64 its own ring search (#2300).
 - [ ] `warpIn` / `warpInSpeed` flight (off-map start, no team or hits in flight, arrival re-check, source stop) and `replacement#Class#Position` under warp-in (#2300).
 - [ ] `selectMode`: selection of every result and numbered-group membership (#2300).
+- [ ] Replacement aim point: the hooks use the weapon's target point only when it is not the zero vector, and take any target object; STA64 uses a zero target point as given and refuses a target with no hull left (#2300).

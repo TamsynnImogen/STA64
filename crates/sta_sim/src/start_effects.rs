@@ -273,6 +273,7 @@ impl Sim {
             // The 3.x hook gates the instant activation by `replacementInstantCycle` only with
             // `replacementKeepOwner`; without it the weapon tries again every tick until a slot is
             // admitted (read from the hook, static). The 4.x and Roots hooks wait a cycle.
+            // A slot that never becomes admissible keeps one row per tick, as the hook tries each tick.
             if !fired && db.profile() == sta_content::Profile::Fo3 && !r.options.keep_owner && self.units.contains(id) {
                 self.start_effects.add(Row { at: self.clock.saturating_add(1), id, act: Act::ReplaceCycle(hardpoint) });
                 return;
