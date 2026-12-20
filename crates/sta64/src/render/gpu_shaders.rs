@@ -130,6 +130,7 @@ fn rock_planet_and_nebula_pipelines_build() {
                     relief: None,
                     clouds: None,
                     city: None,
+                    bump: None, light: None, emission: None, specular: None,
                     alpha: AlphaMode::Opaque,
                 })),
             ));

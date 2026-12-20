@@ -1,0 +1,5 @@
+key = "STA64_groundLight"
+
+[support]
+status = "yes"
+note = "STA64 extension. Multiplicative light map stem for planet ground hemispheres 1 and 2 in Stock and Refit."

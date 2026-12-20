@@ -45,6 +45,9 @@ const WOBBLE_CAP: f32 = PI * 0.25;
 pub struct PlanetKeys {
     pub ground_texture: String,
     pub atmosphere_texture: String,
+    /// Optional STA64 ground maps, in shader order. Each stem names two
+    /// hemispheres using the same numbering as groundTextureName.
+    pub ground_maps: [String; 4],
     pub ground_distance: f32,
     pub relative_atmosphere_speed: f32,
     pub turbulence: f32,
@@ -54,6 +57,8 @@ impl PlanetKeys {
     pub fn from_odf(odf: &sta_odf::Odf) -> Self {
         let name = |key: &str, default: &str| odf.str(key).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(default).to_owned();
         PlanetKeys {
+            ground_maps: ["STA64_groundBump", "STA64_groundLight", "STA64_groundEmissive", "STA64_groundSpecular"]
+                .map(|key| name(key, "")),
             ground_texture: name("groundTextureName", DEFAULT_GROUND_TEXTURE),
             atmosphere_texture: name("atmosphereTextureName", DEFAULT_ATMOSPHERE_TEXTURE),
             ground_distance: odf.f32("groundDistance").filter(|g| g.is_finite()).unwrap_or(DEFAULT_GROUND_DISTANCE),
@@ -65,6 +70,7 @@ impl PlanetKeys {
     /// A body with no class to read (no install mounted): the engine's cloud texture alone.
     pub fn clouds_only() -> Self {
         PlanetKeys {
+            ground_maps: Default::default(),
             ground_texture: DEFAULT_GROUND_TEXTURE.to_owned(),
             atmosphere_texture: DEFAULT_ATMOSPHERE_TEXTURE.to_owned(),
             ground_distance: -100.0,
@@ -267,4 +273,16 @@ mod tests {
         assert_eq!(parse_tint(&odf("[R]\natmosphereTint = 0.5, 0.25, 1\n")), Some([0.5, 0.25, 1.0]));
         assert_eq!(parse_tint(&odf("[R]\nname = \"x\"\n")), None);
     }
+}
+
+#[test]
+fn optional_ground_stems_are_independent_of_clouds_and_diffuse() {
+    let odf = sta_odf::resolve("planet", &mut |_| Some(
+        "groundTextureName = rock\natmosphereTextureName = clouds\nSTA64_groundBump = terrain\nSTA64_groundLight = shade\nSTA64_groundEmissive = lava\nSTA64_groundSpecular = ice".into()
+    )).unwrap();
+    let keys = PlanetKeys::from_odf(&odf);
+    assert_eq!(keys.ground_texture, "rock");
+    assert_eq!(keys.atmosphere_texture, "clouds");
+    assert_eq!(keys.ground_maps, ["terrain", "shade", "lava", "ice"]);
+    assert!(PlanetKeys::clouds_only().ground_maps.iter().all(String::is_empty));
 }

@@ -1,0 +1,5 @@
+key = "STA64_groundBump"
+
+[support]
+status = "yes"
+note = "STA64 extension. Height or Direct3D normal map stem for planet ground hemispheres 1 and 2 in Stock and Refit."
