@@ -1,7 +1,8 @@
 //! Restricted fire arcs in the Armada II family (stock, Fleet Operations 3.x and 4, Roots): a
 //! weapon with `restrictFireArc` fires only at targets inside `fireArc` of its shooter's bow,
-//! tested from the shooter's centre and strictly (in 3-D for a unit with no movement control,
-//! with the axis pitched toward the target for one that moves, INTERIM); Roots turns the arc to the rear when
+//! tested from the shooter's centre and strictly (in 3-D: about world +z for a unit with no
+//! movement control, about the hull's pitched facing for a craft with a pitch servo; with the
+//! axis pitched toward the target for other units that move, INTERIM); Roots turns the arc to the rear when
 //! `fireEventID` names an event other than the events table's first. Armada I keeps its flat
 //! bow wedge, Native its own switch. Read from the executables, static. Invented values.
 
@@ -18,6 +19,8 @@ const A2_FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::Fl
 /// The ship's physics file: a usual one, none (no movement control in the Armada II
 /// engines), or one with a positive `combatSpeed` and no `impulseSpeed` (a control, no speed).
 const MOVES: Option<&str> = Some("impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\n");
+/// As `MOVES`, with a pitch servo (every shipped smooth physics file has one).
+const PITCHES: Option<&str> = Some("impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\npitchOmega = 1\npitchAlpha = 1\n");
 const STILL: Option<&str> = None;
 const CONTROLLED_STILL: Option<&str> = Some("impulseSpeed = 0\ncombatSpeed = 40\n");
 /// A positive `combatSpeed` far below the simulation's number resolution: still a control.
@@ -87,8 +90,8 @@ fn restricted_weapons_fire_only_inside_their_arc() {
         assert!(fires(&db, AHEAD, NORTH), "{profile:?}");
         assert!(!fires(&db, ASTERN, NORTH), "{profile:?}");
         assert!(!fires(&db, BESIDE, NORTH), "{profile:?}");
-        // INTERIM: a craft that moves has its axis pitched toward the target, so a target above
-        // the bow is inside, even close by; the bearing still limits it.
+        // INTERIM: a craft that moves with no pitch servo has its axis pitched toward the target,
+        // so a target above the bow is inside, even close by; the bearing still limits it.
         assert!(fires(&db, ABOVE, NORTH), "{profile:?}");
         assert!(fires(&db, OVERHEAD, NORTH), "{profile:?}");
         assert!(!fires(&db, [200.0, 300.0, 346.0], NORTH), "{profile:?}");
@@ -160,4 +163,23 @@ fn units_with_no_movement_control_take_their_arc_about_world_z() {
     let db = content(Profile::Native, "", STILL);
     assert!(fires(&db, [400.0, 0.0, 0.0], east));
     assert!(!fires(&db, AHEAD, east));
+}
+
+/// A craft with a pitch servo takes the full 3-D test about its hull's facing: level at rest, so a
+/// target well above the bow is outside the arc (the engines' facing is the pitched model axis;
+/// read from the executable, static).
+#[test]
+fn a_craft_with_a_pitch_servo_tests_its_hull_facing() {
+    for profile in A2_FAMILY {
+        let db = content(profile, "", PITCHES);
+        assert!(fires(&db, AHEAD, NORTH), "{profile:?}");
+        assert!(fires(&db, [0.0, 100.0, 400.0], NORTH), "{profile:?}: 14 degrees up");
+        assert!(!fires(&db, ABOVE, NORTH), "{profile:?}");
+        assert!(!fires(&db, OVERHEAD, NORTH), "{profile:?}");
+        assert!(!fires(&db, BESIDE, NORTH), "{profile:?}");
+    }
+    // Roots' rear flag: the same about the stern.
+    let db = content(Profile::Fo4, "fireEventID = \"Second\"\n", PITCHES);
+    assert!(fires(&db, ASTERN, NORTH));
+    assert!(!fires(&db, [0.0, 300.0, -300.0], NORTH));
 }

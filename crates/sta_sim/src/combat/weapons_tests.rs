@@ -281,6 +281,62 @@ fn cone_maths() {
     assert!(!in_pitched_cone(AHEAD, half, o, v(10, 5, 0)));
     assert!(!in_pitched_cone(AHEAD, pi, o, o));
     assert!(!in_pitched_cone(AHEAD, arc(Fixed::from_int(2)), o, v(0, 50, 0)), "a closed arc stays closed");
+    // A level hull is the plain cone; a hull pitched 45 degrees up looks at the target above the
+    // bow and no longer at the one level ahead; pitched down, at the one below.
+    let up = Fixed::from_f64(std::f64::consts::FRAC_PI_4);
+    for to in [v(0, 0, 10), v(6, 0, 10), v(7, 0, 10), v(0, 10, 10), v(0, 5, 10)] {
+        assert_eq!(in_hull_cone(AHEAD, Fixed::ZERO, narrow, o, to), in_cone(AHEAD, narrow, o, to), "{to:?}");
+    }
+    assert!(in_hull_cone(AHEAD, up, narrow, o, v(0, 10, 10)));
+    assert!(!in_hull_cone(AHEAD, up, narrow, o, v(0, 0, 10)));
+    assert!(in_hull_cone(AHEAD, -up, narrow, o, v(0, -10, 10)));
+    assert!(!in_hull_cone(AHEAD, -up, narrow, o, v(0, 10, 10)));
+    // The whole facing reversed (Roots' rear flag): heading and pitch both negated.
+    assert!(in_hull_cone((Fixed::ZERO, -Fixed::ONE), -up, narrow, o, v(0, -10, -10)));
+    assert!(!in_hull_cone(AHEAD, up, pi, o, o), "the centre is still dead astern");
+}
+
+/// The Armada II family's arc gate takes a craft's hull pitch where it has a pitch servo: the
+/// engines' smooth control answers the pitched model axis as its facing (read from the
+/// executable, static). Invented values.
+#[test]
+fn the_arc_gate_follows_the_hull_pitch() {
+    use crate::kinematics::attitude::Attitude;
+    let files = [
+        ("ship", "classLabel = \"craft\"\nmaxHealth = 500\nweapon1 = \"gun\"\nweaponHardPoints1 = \"hp01\"\nphysicsFile = \"ship_phys\"\n"),
+        ("ship_phys", "impulseSpeed = 50\ncombatSpeed = 40\npitchOmega = 1\npitchAlpha = 1\n"),
+        ("gun", "classLabel = \"cannon\"\nrange = 650\nrestrictFireArc = 1\nfireArc = 0.5\nordName = \"round\"\n"),
+        ("round", "classLabel = \"photontorpedo\"\ndamageBase = 1\n"),
+    ];
+    let names = files.iter().map(|(stem, _)| stem.to_string()).collect::<Vec<_>>();
+    for (profile, rear) in [(sta_content::Profile::Sta2Classic, false), (sta_content::Profile::Fo4, false), (sta_content::Profile::Fo4, true)] {
+        let gun = if rear { format!("{}fireEventID = \"Second\"\n", files[2].1) } else { files[2].1.to_owned() };
+        let (db, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &names, &mut |name, level| {
+            let stem = name.strip_suffix(".odf")?;
+            (level == 0).then_some(())?;
+            if stem == "gun" {
+                return Some(gun.clone());
+            }
+            files.iter().find(|(file, _)| *file == stem).map(|(_, body)| body.to_string())
+        }).unwrap();
+        let db = Arc::new(db.with_game_events(vec!["First".into(), "Second".into()]));
+        let def = db.unit(db.key("ship").unwrap()).unwrap();
+        let w = db.weapon(def.hardpoints[0].weapon.key).unwrap();
+        let arc = ArcGate::for_unit_mount(&db, def, w, def.hardpoints[0].arc.filter(|_| db.legacy_fire_arcs(def, w)));
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "test".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 1, content: db.clone(), map: Arc::new(sta_content::MapDef::empty()), players: vec![seat(0)], options: GameOptions::default(),
+        });
+        let id = sim.spawn_def(db.key("ship").unwrap(), PlayerId(0), v(1000, 0, 1000), AHEAD).unwrap();
+        let sign = if rear { -1 } else { 1 };
+        let (ahead, above) = (v(1000, 0, 1000 + 400 * sign), v(1000, 300 * sign, 1000 + 300 * sign));
+        let unit = sim.units.get_mut(id).unwrap();
+        assert!(arc.allows(unit, ahead), "{profile:?} rear {rear}: level hull, target on the axis");
+        assert!(!arc.allows(unit, above), "{profile:?} rear {rear}: level hull, target 45 degrees off");
+        unit.attitude = Some(Attitude { pitch: Fixed::from_f64(std::f64::consts::FRAC_PI_4), ..Attitude::default() });
+        assert!(!arc.allows(unit, ahead), "{profile:?} rear {rear}: pitched hull, the level target is off the axis");
+        assert!(arc.allows(unit, above), "{profile:?} rear {rear}: pitched hull looks at it");
+    }
 }
 
 #[test]

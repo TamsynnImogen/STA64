@@ -66,12 +66,21 @@ fn height(builder: &UnitDef) -> Fixed {
 
 /// Where `builder`'s product appears. Armada I puts it at the build node,
 /// height included, and it leaves towards a goal on the builder's own level
-/// (measured on the original). The other games are not measured and keep the
-/// builder's level.
+/// (measured on the original). The Armada II family builds it at the node's whole
+/// world position, height included (read from the executables and the Fleet
+/// Operations hooks, static; the hooks move only a construction rig's station), and
+/// STA64 leads it out level with the node (the original's exit leg follows the node's
+/// own axis, a follow-up). Native keeps the builder's level.
 pub(super) fn from_yard(db: &ContentDb, builder: &UnitDef, pos: Vec3, heading: (Fixed, Fixed)) -> Launch {
     let mut out = place(builder, pos, heading);
     if db.profile() == Profile::Sta1Classic {
         out.pos.y = out.pos.y + height(builder);
+    } else if db.profile().is_armada2() {
+        let height = height(builder);
+        out.pos.y = out.pos.y + height;
+        if let Some(exit) = &mut out.exit {
+            exit.y = exit.y + height;
+        }
     }
     out
 }
@@ -207,7 +216,23 @@ mod tests {
         };
         let a1 = of(Profile::Sta1Classic);
         assert_eq!((a1.pos.y, a1.exit.unwrap().y), (n(22), n(5)));
-        assert_eq!(of(Profile::Sta2Classic).pos.y, n(5));
+        assert_eq!(of(Profile::Native).pos.y, n(5));
+    }
+
+    /// The Armada II family builds the unit at the node's height, above or below the yard, and
+    /// leads it out at that height (read from the executables and hooks, static). Invented values.
+    #[test]
+    fn the_armada_ii_family_starts_at_the_node_height() {
+        let mut d = yard();
+        let at = Vec3 { x: n(30), y: n(5), z: n(-40) };
+        for (node, want) in [(-30, -25), (17, 22)] {
+            d.launch.as_mut().unwrap().height = n(node);
+            for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+                let db = ContentDb::builder().profile(profile).build().unwrap();
+                let out = from_yard(&db, &d, at, (n(0), n(1)));
+                assert_eq!((out.pos.y, out.exit.unwrap().y), (n(want), n(want)), "{profile:?} node {node}");
+            }
+        }
     }
 
     #[test]

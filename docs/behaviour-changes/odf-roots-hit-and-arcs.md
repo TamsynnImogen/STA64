@@ -1,0 +1,11 @@
+# PR #NNNN: Hit roll and fire arcs per game
+
+Evidence grade: read from the executable, static (stock Armada II, the Fleet Operations 3.x and 4 engines and hooks, the Roots executable).
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| `hitChance` / `stopToHitModifier` (shooter without a movement control) | Sta2Classic, Fo3, FleetOps4, Fo4 | A craft or station with no physics file, or no positive `combatSpeed`, rolled its shots with no shooter speed terms. | It always hits (after the target's own sure hits), in every Roots mode. | The engines divide its zero speed by its zero combat speed with no guard; the result reads as a hit. Station weapons with a `hitChance` below one now never miss in these profiles. |
+| `toHitStopModifier` / `stopToHitModifier` (control, no speed) | Sta2Classic, Fo3, FleetOps4, Fo4 | A unit whose physics file gives a positive `combatSpeed` but no top speed in STA64's resolution was always hit as a target and took no shooter terms. | Its speed share is zero: it is rolled with the full stop terms, as target and as shooter. | The engines divide by its combat speed, which is positive. |
+| hit roll speed share | Sta2Classic, Fo3, FleetOps4, Fo4 | Speed over `impulseSpeed` (with the team's engine upgrade). | Speed over `combatSpeed` (with the team's engine upgrade). | The engines divide by the movement control's combat speed. Equal where a physics file sets both alike. |
+| `restrictFireArc` / `fireArc` (pitched hull) | Sta2Classic, Fo3, FleetOps4, Fo4 | A craft that moves tested its arc about an axis pitched toward the target, so only the bearing counted. | A craft with a pitch servo tests the full three-dimensional angle about its hull's facing, pitch included; a level craft no longer reaches a target well above or below its bow. Units that move without a pitch servo keep the bearing-only interim. | The engines' smooth control answers the model's forward axis, pitch included, as the facing. |
+| `buildHardpoint` (launch height) | Sta2Classic, Fo3, FleetOps4, Fo4 | A built unit appeared at the yard's own level. | It appears at the build node's height, above or below the yard, and leads out at that height. | The engines build the unit at the node's whole world transform. |
