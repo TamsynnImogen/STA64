@@ -164,7 +164,8 @@ fn title_size(name: &str, scale: f32) -> f32 {
 /// Read from data.
 const ROOTS_PICTURE_ASPECT: f32 = 4.0 / 3.0;
 /// The Roots picture's own button panel, as fractions of the picture: left, top, width, height.
-/// Measured from a frame of the stock Roots main menu (evidence: measured).
+/// Measured from a frame of the stock Roots main menu (evidence: measured). Only the tests' reference
+/// for where the picture draws its panel: the column must stay inside it.
 #[cfg(test)]
 const ROOTS_PICTURE_PANEL: [f32; 4] = [0.375, 0.3625, 0.25, 0.3995];
 /// Cap height over font size of the sprite faces. Arranged.
@@ -443,7 +444,7 @@ pub(super) fn picture_rect(b: Vec2) -> Rect {
     Rect::new(left * b.x, top * b.y, (left + width) * b.x, (top + height) * b.y)
 }
 
-/// The Roots picture's panel inside the box `b`, px.
+/// The Roots picture's drawn panel inside the box `b`, px: the tests' reference for the column.
 #[cfg(test)]
 fn picture_panel(b: Vec2) -> Rect {
     let pic = picture_rect(b);
