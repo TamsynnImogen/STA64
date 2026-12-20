@@ -217,6 +217,14 @@ impl Placed {
 /// its map-linked pick ghost is rebuilt from the content definition.
 const PLANET_FALLBACK_RADIUS: f32 = 500.0;
 
+/// Both the map loader and the live editor size the procedural sphere
+/// from the source model, never from its gameplay collision radius.
+pub(crate) fn planet_radius(odf: &sta_odf::Odf, bounds: Option<([f32; 3], [f32; 3])>) -> f32 {
+    let scale = odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0);
+    bounds.map(|(lo, hi)| (Vec3::from(hi) - Vec3::from(lo)).max_element() * 0.5)
+        .unwrap_or(PLANET_FALLBACK_RADIUS) * scale
+}
+
 fn producer_pick_radius(def: &sta_content::UnitDef) -> f32 {
     let radius = def.radius.to_f32();
     if radius > 0.0 {
@@ -631,7 +639,7 @@ pub(crate) fn planet_under_the_layers(profile: sta_content::Profile, class: &str
 
 // The legacy engines choose procedural objects by class. Only Native
 // exposes a separate switch to omit the ordinary model.
-fn suppress_model(profile: sta_content::Profile, odf: &sta_odf::Odf) -> bool {
+pub(crate) fn suppress_model(profile: sta_content::Profile, odf: &sta_odf::Odf) -> bool {
     profile == sta_content::Profile::Native && odf.i64("dont_load_SOD").unwrap_or(0) != 0
 }
 
@@ -1735,13 +1743,8 @@ fn rebuild(
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("planet")) {
             // Planets are bodies the engine builds itself; the SOD's sphere only
             // gives the radius.
-            let scale = odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0);
-            let radius = catalogue
-                .model(&vfs.0, &def.model)
-                .and_then(|(_, m)| m.bounds())
-                .map(|(lo, hi)| (Vec3::from(hi) - Vec3::from(lo)).max_element() * 0.5)
-                .unwrap_or(PLANET_FALLBACK_RADIUS)
-                * scale;
+            let bounds = catalogue.model(&vfs.0, &def.model).and_then(|(_, m)| m.bounds());
+            let radius = planet_radius(odf, bounds);
             let keys = crate::render::planet_rules::PlanetKeys::from_odf(odf);
             let planet_tf = to_bevy(&Matrix34 { m: o.transform });
             let gate = sight_gate(&mut commands, root, &mut fog_regions, None, o, radius, gates_start_hidden);
