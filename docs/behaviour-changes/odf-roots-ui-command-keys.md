@@ -1,4 +1,4 @@
-# PR #0000: ODF: logo, label, hero, hotkey and preferred-select keys per game
+# PR #2242: ODF: logo, label, hero, hotkey and preferred-select keys per game
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
