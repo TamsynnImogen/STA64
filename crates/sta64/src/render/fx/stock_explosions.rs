@@ -348,10 +348,12 @@ pub fn cluster_quad() -> Mesh {
 pub struct ExplosionQueue(pub Vec<ExplosionRequest>);
 
 /// A beam's Fleet Operations hull explosion was built this frame (`stock_shots.rs`), for its sound.
-#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub struct BeamImpactBuilt {
     pub target: EntityId,
     pub weapon: ContentKey,
+    /// Where the explosion was built, in map space (the renderer mirrors Z), so its sound plays there.
+    pub at: sta_sim::Vec3,
 }
 
 /// One fireball. Tests key on `(unit, born)`, never on the Bevy `Entity`.

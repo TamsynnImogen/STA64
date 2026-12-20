@@ -195,7 +195,9 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
 /// static; every Fleet Operations engine keeps the routine): only where its shields could regenerate, so with
 /// the shield generator on, not destroyed and present, the craft not derelict and allowed to repair, its
 /// `shieldRate` above zero and its shields below their maximum. The same wait stands behind the empty-pool hold,
-/// the return after a shield-disabling nebula or a stock cloak, and a transporter's pulse.
+/// the return after a shield-disabling nebula or a stock cloak, and a transporter's pulse. A craft in stasis or
+/// with its shields held by a special counts as having its generator off (inferred: STA64 switches the
+/// regeneration off for both, the routine has no gate of its own for them).
 pub(crate) fn shield_delay_counts(u: &Entity, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, specials: &crate::specials::Specials, tick: Tick) -> bool {
     let Some(def) = db.unit(u.def) else { return false };
     let row = subsystems.get(u.id).unwrap_or_default();

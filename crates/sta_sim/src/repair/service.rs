@@ -56,10 +56,10 @@ use crate::world::{Entity, EntityKind, Fnv};
 
 /// Surface distance at which the head of a queue is serviced (ours).
 pub const DOCK_REACH: Fixed = Fixed::from_bits(30 << 32);
-/// Surface distance at which a waiting ship holds (ours).
 /// Seconds of shield regeneration (and, in the Armada II family, of the `shieldDelay` countdown) one second of yard or
 /// repair-beam repair runs (read from the executables, static).
 pub const SHIELD_REPAIR_PACE: Fixed = Fixed::from_bits(50 << 32);
+/// Surface distance at which a waiting ship holds (ours).
 pub const WAIT_REACH: Fixed = Fixed::from_bits(150 << 32);
 /// Roots (the Fo4 profile) lets a ship enter the queue 50 further out than stock
 /// (WORKPLAN SIM-40, from the Roots changelog; not measured): both reaches grow by it.

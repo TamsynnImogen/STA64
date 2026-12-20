@@ -539,9 +539,11 @@ impl HitShields {
         db: Option<&sta_content::ContentDb>,
         messages: &mut Messages<SimMsg>,
     ) {
-        // The view holds each pool after all of the tick's hits, and nothing refills a pool between the hits of a
-        // tick (the recharge comes first), so the pool right after a hit is the view's plus what the later hits of the
-        // tick took from it (read from the sim's order). Walked backwards, one pool at a time.
+        // The view holds each pool after all of the tick's hits, so the pool right after a hit is the view's plus
+        // what the later hits of the tick took from it (read from the sim's order). Walked backwards, one pool at a
+        // time. The recharge runs before the damage; a yard's or a repair beam's refill runs after it and is not
+        // taken out, so a craft under repair can read its shields as up after a hit that emptied them (INTERIM,
+        // docs/todo/odf-roots-shield-fx.md).
         let directional = |target: EntityId| db.and_then(|db| view.unit(target).and_then(|u| db.unit(u.def)).map(|d| db.unit_features(d).directional_shields)).unwrap_or(false);
         let mut later: Vec<(EntityId, u8, sta_sim::Fixed)> = Vec::new();
         let mut raised = vec![None; events.len()];

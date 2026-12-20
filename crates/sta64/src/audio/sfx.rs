@@ -384,7 +384,8 @@ fn run_sfx(
     let play_warp = super::warp_sfx::profile_plays(db.profile()) && crate::render::fx::warp_flash::stock_warp(profile.as_deref(), effects.as_deref());
     want.extend(st.warp.wanted(view, play_warp, &sees));
     for built in beam_impacts.read() {
-        let Some(&(at, _, owner)) = st.seen.get(&built.target) else { continue };
+        let Some(&(_, _, owner)) = st.seen.get(&built.target) else { continue };
+        let at = built.at;
         if !sees(built.target, owner) {
             continue;
         }

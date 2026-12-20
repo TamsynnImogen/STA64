@@ -1256,7 +1256,7 @@ pub(super) fn update_shots(
                         let frame = stock_flares::unit_frame(&link, id, alpha, shifted(&offsets, id));
                         request.follow = super::impacts::impact_follow(definition, id, frame.as_ref(), spot);
                         queue.0.push(request);
-                        built.write(super::stock_explosions::BeamImpactBuilt { target: id, weapon: s.weapon });
+                        built.write(super::stock_explosions::BeamImpactBuilt { target: id, weapon: s.weapon, at: sta_sim::Vec3::from_f32([spot.x, spot.y, -spot.z]) });
                     }
                 }
             }

@@ -4,7 +4,7 @@ Evidence grade for every row: read from the executables and the Fleet Operations
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
-| `shieldDelay` absent from the class chain | A2, FO 3.x, FO 4, Roots | STA64's fixed waits: 3 s after an emptying hit or a transporter pulse, 4 s in all after a nebula or stock cloak | no wait: regeneration on the next tick, the recorded value back on the first tick outside | the root craft class starts the key at zero |
+| `shieldDelay` absent from the class chain | A2, FO 3.x, FO 4, Roots | STA64's fixed waits: 3 s after an emptying hit or a transporter pulse, 4 s in all after a nebula or stock cloak | no wait: regeneration on the next tick, the recorded value back on the first tick outside | the root craft class starts the key at zero. Every shipped craft sets the key, so only mods and helper objects without it are affected |
 | `shieldDelay` wait while the shields cannot regenerate | A2, FO 3.x, FO 4, Roots | the wait ran on in game time | it stands still while the generator is off, the craft is derelict or may not repair, or its `shieldRate` is zero | one countdown, run only by the shield regeneration |
 | Hit at zero, or a transporter pulse, during a nebula or cloak return | A2, FO 3.x, FO 4, Roots | the return came at its own end | it waits for the craft's `shieldDelay` from that hit or pulse | the same countdown |
 | Nebula or cloak return of a derelict, or with the generator off when the wait ends | A2, FO 3.x, FO 4, Roots | the recorded value was dropped | a derelict keeps it until it may take it back; the return needs no working generator once the wait is over | the return is gated by the derelict flag only |
