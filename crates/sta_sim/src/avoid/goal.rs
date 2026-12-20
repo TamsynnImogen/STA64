@@ -33,8 +33,10 @@
 //! same in every Armada II family game): the obstacle search is the same, round the
 //! follower. While the leader is on its way the slot point is displaced once, each tick
 //! afresh (the slot point is recomputed from the leader every tick, so nothing persists).
-//! While the leader is idle (the original's stop command: arrived, no order) the follower is
-//! held instead: it gets no new steering that tick and keeps the target it last had.
+//! While the leader is idle (the original's stop command: arrived, no order;
+//! [`Sim::leader_idle`]) the follower is held instead: it gets no new steering that tick and
+//! keeps the target it last had. A follower flying its own solo point (STA64's G6 stuck
+//! recovery, not in the original) takes the plain-move rule on that point instead.
 
 use sta_core::{EntityId, Fixed, Vec3};
 
@@ -122,18 +124,30 @@ pub(crate) fn displaced(mover: Vec3, centre: Vec3, radius: Fixed, goal: Vec3) ->
 impl Sim {
     /// Whether `u` flies a target no other system aims for it (see the module notes).
     pub(crate) fn on_plain_move(&self, u: &crate::world::Entity) -> bool {
-        u.target.is_some()
-            && self.scripted.job(u.id).is_none()
-            && self.weapons.attack_of(u.id).is_none()
-            && !self.production.is_deploying(u.id)
-            && !self.production.is_welding(u.id)
-            && !self.economy.is_mining(u.id)
-            && self.economy.ship_attack(u.id).is_none()
-            && !self.economy.trading(u.id)
-            && self.economy.collision_dock_of(u.id).is_none()
-            && self.colonies.process(u.id).is_none()
-            && !self.repairs.guided(u.id)
-            && !self.wormhole_transit.in_transit(u.id)
+        u.target.is_some() && !self.has_own_job(u.id)
+    }
+
+    /// Whether `id` is on a job that aims it itself (attack, scripted order, mining, a
+    /// freighter's approach to mine a ship, trade, docking, colonizing, repair, construction,
+    /// wormhole transit) rather than on a plain move or idle.
+    pub(crate) fn has_own_job(&self, id: EntityId) -> bool {
+        self.scripted.job(id).is_some()
+            || self.weapons.attack_of(id).is_some()
+            || self.production.is_deploying(id)
+            || self.production.is_welding(id)
+            || self.economy.is_mining(id)
+            || self.economy.ship_attack(id).is_some()
+            || self.economy.trading(id)
+            || self.economy.collision_dock_of(id).is_some()
+            || self.colonies.process(id).is_some()
+            || self.repairs.guided(id)
+            || self.wormhole_transit.in_transit(id)
+    }
+
+    /// Whether a formation leader is on the original's stop command for the follow branch:
+    /// no target left and no job of its own (arrived, holds no order).
+    pub(crate) fn leader_idle(&self, id: EntityId) -> bool {
+        self.units.get(id).is_some_and(|u| u.target.is_none()) && !self.has_own_job(id)
     }
 
     /// The objects that may displace a goal this tick: stopped, alive craft, stations and
@@ -193,8 +207,13 @@ impl Sim {
             }
             let Some(goal) = u.target else { continue };
             let group = self.groups.of_entity(u.id);
-            // Formation followers take the follow branch on their slot point instead (module notes).
-            if group.is_some_and(|g| g.leader != u.id && g.mode == crate::command::MoveMode::Formation) {
+            // Formation followers steering at their slot take the follow branch on it instead
+            // (module notes); one flying its own solo point (STA64's G6) takes this rule.
+            if group.is_some_and(|g| {
+                g.leader != u.id
+                    && g.mode == crate::command::MoveMode::Formation
+                    && g.member(u.id).is_none_or(|m| m.state.solo_target.is_none())
+            }) {
                 continue;
             }
             let group = group.map(|g| g.id);
@@ -205,6 +224,8 @@ impl Sim {
             }
         }
         for (id, to) in moved {
+            // A solo follower's point is set again from its plan every tick: keep the result there.
+            self.groups.move_solo_target(id, to);
             self.set_target(id, Some(to));
         }
     }

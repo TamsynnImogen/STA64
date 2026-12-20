@@ -57,7 +57,9 @@ the two objects' full bounding radii added together.
   object's edge once, worked out afresh each tick from the leader. Once the
   leader has arrived and holds no order, the follower is held instead: it keeps
   the point it was flying to and gets no new steering while the slot point
-  stays inside the object.
+  stays inside the object. A leader on any job of its own (an attack, a
+  script order) still counts as on its way. A follower that has fallen far
+  behind and flies its own point back takes the plain move-goal rule on it.
 - A class with `is_starbase = 1`, and any moving station, never has its goal
   displaced.
 - A goal on the straight line from the craft through the object's centre is

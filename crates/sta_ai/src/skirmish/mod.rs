@@ -243,13 +243,12 @@ fn role_of(db: &ContentDb, key: ContentKey) -> Role {
 }
 
 /// The role an own unit plays for the planner (AI-05): as [`role_of`], except that the Roots
-/// engine (`Fo4`) leaves a warship that is no AI agent ([`roots_no_ai_agent`]) out of fleets and
-/// strategic goals (no wave, garrison or goal role). Every other profile ignores
-/// `collisionRadius` here (no original reads it for the AI).
+/// engine (`Fo4`) takes no own unit that is no AI agent ([`roots_no_ai_agent`]): whatever its
+/// kind, it plays no planner role (no fleet, wave, garrison, goal, building or mining job).
+/// Every other profile ignores `collisionRadius` here (no original reads it for the AI).
 fn fleet_role(db: &ContentDb, key: ContentKey) -> Role {
-    let role = role_of(db, key);
     let gated = db.profile() == sta_content::Profile::Fo4 && db.unit(key).is_some_and(roots_no_ai_agent);
-    if role == Role::Warship && gated { Role::Other } else { role }
+    if gated { Role::Other } else { role_of(db, key) }
 }
 
 /// Roots engine AI agent gate (read from the executable, static): an object the computer
@@ -259,6 +258,8 @@ fn fleet_role(db: &ContentDb, key: ContentKey) -> Role {
 /// others) excludes it. Without a positive value the engine tests the model's own radius;
 /// STA64 does not model that case (its radius is not the engine's to the bit).
 fn roots_no_ai_agent(def: &sta_content::UnitDef) -> bool {
+    // `to_f32` converts the fixed-point bits with one correctly rounded IEEE cast: the same on every
+    // platform, so the AI's choice (which feeds commands) stays in lockstep.
     def.stats.collision_radius.is_some_and(|r| r > Fixed::ZERO && r.to_f32().to_bits() & 0xff == 0)
 }
 

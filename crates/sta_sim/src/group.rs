@@ -458,6 +458,23 @@ impl Groups {
         takeover
     }
 
+    /// Tests: put follower `id` into solo mode (ADR 0011 G6) toward `to`.
+    #[cfg(test)]
+    pub(crate) fn force_solo_target(&mut self, id: EntityId, to: Vec3) {
+        if let Some(m) = self.groups.iter_mut().flat_map(|g| g.members.iter_mut()).find(|m| m.entity == id) {
+            m.state = FollowerState { solo_target: Some(to), ..FollowerState::default() };
+        }
+    }
+
+    /// Move the solo point of follower `id` (ADR 0011 G6) to `to`, if it flies one.
+    pub(crate) fn move_solo_target(&mut self, id: EntityId, to: Vec3) {
+        if let Some(m) = self.groups.iter_mut().flat_map(|g| g.members.iter_mut()).find(|m| m.entity == id)
+            && m.state.solo_target.is_some()
+        {
+            m.state.solo_target = Some(to);
+        }
+    }
+
     pub(crate) fn replace_member(&mut self, old: EntityId, new: EntityId, units: &Entities) {
         let Some(group) = self.groups.iter_mut().find(|g| g.contains(old)) else { return };
         let index = group.members.binary_search_by_key(&old, |member| member.entity).expect("member exists");

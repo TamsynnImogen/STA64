@@ -345,3 +345,36 @@ fn a_follower_slot_inside_a_parked_craft_is_held_while_the_leader_is_idle() {
         assert!(!held(profile, "tq_tag_one"), "{profile:?}: the follow branch is Armada II family only");
     }
 }
+
+/// The follow branch's stop test is the leader having no target and no job of its own: a
+/// leader on a job without a target (here a scripted order) does not hold its followers.
+#[test]
+fn a_leader_on_a_job_without_a_target_is_not_idle() {
+    let (mut sim, leader, follower) = formation(Profile::Sta2Classic, p3(400, 0, 0));
+    sim.unit_mut(leader).unwrap().target = None;
+    assert!(sim.leader_idle(leader));
+    sim.scripted = crate::orders::Scripted::from_rows(vec![(leader, crate::orders::Job::Guard { ward: follower })]).unwrap();
+    assert!(!sim.leader_idle(leader));
+    // A plain move is no job either.
+    sim.unit_mut(leader).unwrap().target = Some(p3(400, 0, 0));
+    assert!(!sim.leader_idle(leader));
+}
+
+/// A formation follower flying its own solo point (STA64's G6 stuck recovery) takes the
+/// plain-move rule on that point, and the result stays its solo point.
+#[test]
+fn a_solo_follower_point_inside_a_parked_craft_is_displaced_and_kept() {
+    for profile in DISPLACING {
+        let (mut sim, _, follower) = formation(profile, p3(400, 0, 0));
+        // Far behind its slot (beyond the distance at which it rejoins the formation).
+        let at = p3(-1200, 0, 80);
+        sim.unit_mut(follower).unwrap().pos = at;
+        let solo = Vec3 { x: at.x + n(300), ..at };
+        put(&mut sim, "tq_tag_one", Vec3 { z: solo.z + n(15), ..solo });
+        sim.groups.force_solo_target(follower, solo);
+        sim.step(&[]);
+        let kept = sim.group_of(follower).and_then(|g| g.member(follower)).and_then(|m| m.state.solo_target);
+        let kept = kept.expect("still flying its solo point");
+        assert!(dist(kept, solo) > 1.0, "{profile:?}: solo point not displaced: {kept:?}");
+    }
+}

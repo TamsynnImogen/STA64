@@ -1278,10 +1278,10 @@ fn fleet_roles_require_a_regular_attack_mount_and_keep_mining_priority() {
     assert_eq!(fleet_role(&game, game.key("fx_cruiser").unwrap()), Role::Warship);
 }
 
-/// AI-05, `collisionRadius`: the Roots engine (`Fo4`) takes no warship whose radius float has a
-/// zero low byte into fleets; every other profile ignores the key here.
+/// AI-05, `collisionRadius`: the Roots engine (`Fo4`) takes no own unit whose radius float has a
+/// zero low byte (no planner role); every other profile ignores the key here.
 #[test]
-fn roots_leaves_warships_whose_collision_radius_float_has_a_zero_low_byte_out_of_fleets() {
+fn roots_takes_no_unit_whose_collision_radius_float_has_a_zero_low_byte() {
     let fake = sta_content::fake::db();
     let with = |profile: sta_content::Profile, r: Option<f64>| {
         let mut b = ContentDb::builder().profile(profile).features(profile.features());
@@ -1317,8 +1317,26 @@ fn roots_leaves_warships_whose_collision_radius_float_has_a_zero_low_byte_out_of
         let db = with(profile, Some(4.0));
         assert_eq!(super::fleet_role(&db, db.key("fx_cruiser").unwrap()), Role::Warship, "{profile:?}");
     }
-    // The miner keeps its role whatever the key says (only warships are gated in STA64).
-    let db = with(Profile::Fo4, Some(4.0));
+    // Any kind the team would take is gated in Roots, a miner too; elsewhere it keeps its role.
+    let with_miner = |profile: Profile, r: Option<f64>| {
+        let mut b = ContentDb::builder().profile(profile).features(profile.features());
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in fake.units() {
+            let mut u = u.clone();
+            if u.odf == "fx_miner" {
+                u.stats.collision_radius = r.map(sta_sim::Fixed::from_f64);
+            }
+            b = b.unit(u);
+        }
+        b.build().unwrap()
+    };
+    let db = with_miner(Profile::Fo4, Some(4.0));
+    assert_eq!(super::fleet_role(&db, db.key("fx_miner").unwrap()), Role::Other);
+    let db = with_miner(Profile::Fo4, Some(2.1));
+    assert_eq!(super::fleet_role(&db, db.key("fx_miner").unwrap()), Role::Miner);
+    let db = with_miner(Profile::Sta2Classic, Some(4.0));
     assert_eq!(super::fleet_role(&db, db.key("fx_miner").unwrap()), Role::Miner);
 }
 
