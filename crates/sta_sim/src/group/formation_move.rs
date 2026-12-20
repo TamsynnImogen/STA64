@@ -111,6 +111,9 @@ impl Sim {
             return Vec::new();
         }
         let keep_out = self.formation_keep_out();
+        // `avoidanceClass` follow branch (Armada II family; `crate::avoid::goal`).
+        let goal_rule = self.follower_obstacles();
+        let leaders_idle: Vec<bool> = self.groups.groups.iter().map(|g| self.leader_idle(g.leader)).collect();
         let mut steered = Vec::new();
         let rules = self.group_rules();
         let content = self.content.as_deref();
@@ -119,7 +122,7 @@ impl Sim {
         let near_limit = rules.stuck_near_seconds.saturating_mul(TICK_HZ).max(1);
         let arrive_floor = crate::kinematics::arrive_distance();
 
-        for g in &mut self.groups.groups {
+        for (g, &leader_idle) in self.groups.groups.iter_mut().zip(&leaders_idle) {
             if g.mode != MoveMode::Formation {
                 continue;
             }
@@ -159,6 +162,18 @@ impl Sim {
                     k.clear_black_holes(point, leader_anchor, hull)
                 } else {
                     slot_point
+                };
+                // The follow branch, for a follower steering at its slot (a solo follower's
+                // point takes the plain-move rule in `crate::avoid::goal`).
+                let slot_point = match &goal_rule {
+                    Some((db, obstacles)) if m.state.solo_target.is_none() => {
+                        match crate::avoid::goal::follower_slot(db, obstacles, u, g.id, slot_point, leader_idle) {
+                            Some(point) => point,
+                            // Held: no new steering, the target it had stays.
+                            None => continue,
+                        }
+                    }
+                    _ => slot_point,
                 };
                 let dist = flat_dist_xz(u.pos, slot_point);
                 let arrive = u.stats.too_close_to_turn.max(arrive_floor);

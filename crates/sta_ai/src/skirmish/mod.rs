@@ -242,13 +242,28 @@ fn role_of(db: &ContentDb, key: ContentKey) -> Role {
     }
 }
 
-/// The role an own unit plays for the planner (AI-05): as [`role_of`], except that a
-/// warship whose ODF says `collisionRadius = 2` is left out of fleets and strategic goals
-/// (no wave, garrison or goal role). Rule from the Roots changelog, not measured.
+/// The role an own unit plays for the planner (AI-05): as [`role_of`], except that the Roots
+/// engine (`Fo4`) leaves a warship that is no AI agent ([`roots_no_ai_agent`]) out of fleets and
+/// strategic goals (no wave, garrison or goal role). A non-agent only loses squad membership
+/// (and an escort goal STA64 does not model in the Armada II family); building, mining and
+/// production come from the unit list, so other kinds keep their role. Every other profile
+/// ignores `collisionRadius` here (no original reads it for the AI).
 fn fleet_role(db: &ContentDb, key: ContentKey) -> Role {
     let role = role_of(db, key);
-    let small = db.unit(key).and_then(|d| d.stats.collision_radius) == Some(Fixed::from_int(2));
-    if role == Role::Warship && small { Role::Other } else { role }
+    let gated = db.profile() == sta_content::Profile::Fo4 && db.unit(key).is_some_and(roots_no_ai_agent);
+    if role == Role::Warship && gated { Role::Other } else { role }
+}
+
+/// Roots engine AI agent gate (read from the executable, static): an object the computer
+/// player's team would take becomes an AI agent only when the lowest byte of its radius, as a
+/// single-precision float, is non-zero; a positive `collisionRadius` is that radius. So any
+/// positive value whose float has a zero low byte (whole numbers, halves and quarters, among
+/// others) excludes it. Without a positive value the engine tests the model's own radius;
+/// STA64 does not model that case (its radius is not the engine's to the bit).
+fn roots_no_ai_agent(def: &sta_content::UnitDef) -> bool {
+    // `to_f32` converts the fixed-point bits with one correctly rounded IEEE cast: the same on every
+    // platform, so the AI's choice (which feeds commands) stays in lockstep.
+    def.stats.collision_radius.is_some_and(|r| r > Fixed::ZERO && r.to_f32().to_bits() & 0xff == 0)
 }
 
 fn is_station(db: &ContentDb, key: ContentKey) -> bool {
