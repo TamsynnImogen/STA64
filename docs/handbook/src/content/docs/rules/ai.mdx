@@ -29,6 +29,13 @@ coverage report does not cover AIPs. The table under Reference is the whole
 list of what is read.
 :::
 
+## File encoding for instant action
+
+Save plans and included headers as UTF-8, with or without a byte order
+mark. STA64 decodes each file separately before looking for directives
+such as `#include` and `#define`. When a file contains invalid UTF-8,
+STA64 reads it as Windows-1252. A UTF-8 plan can include a legacy header.
+
 ## Examples
 
 ### A custom plan on top of a base plan
