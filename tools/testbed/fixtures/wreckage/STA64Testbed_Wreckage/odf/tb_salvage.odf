@@ -1,0 +1,6 @@
+classLabel = "craft"
+unitName = "Abandoned hull"
+basename = "euscout"
+maxHealth = 40
+maxShields = 0
+crewCost = 0

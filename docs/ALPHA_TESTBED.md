@@ -6,6 +6,15 @@ distribute, and gives testers one map per group of systems so a report points
 at one area. Release target: **24 December 2026** (closed alpha, invited
 testers only). Packages TOOL-20..25 in [WORKPLAN.md](WORKPLAN.md).
 
+## Optional wreckage scenario (#2289)
+
+Copy `tools/testbed/fixtures/wreckage/STA64Testbed_Wreckage` next to the
+base and Fleet mods in an extracted testbed. Run the accompanying
+`wreckage.ini` scene with that child selected. The fragile scout should
+leave an unarmed neutral hull in its place. To compare ordinary destruction,
+set `wreckageChance = 0` in the loose child's `tb_fragile.odf`. This
+fixture reuses the parent models and leaves the signed bundle unchanged.
+
 ## Shape
 
 ```

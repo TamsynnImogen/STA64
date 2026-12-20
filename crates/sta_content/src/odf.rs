@@ -774,7 +774,34 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         {
             native.insert("directional_shields", true);
         }
+        if profile.is_armada2() && mod_overrides.get("wreckage").is_none() && odf.raw("wreckage").is_some() {
+            native.insert("wreckage", true);
+        }
         let (unit_features, _) = features_of(&file, odf, &native, &mut warnings);
+        if unit_features.wreckage && (profile.is_armada2() || profile == Profile::Native)
+            && let Some(raw) = odf.str("wreckage")
+            && odf.keys().any(|key| key.eq_ignore_ascii_case("wreckage"))
+        {
+            let target = stem(raw);
+            // The extension accepts a finite percentage including fractions.
+            // Reject malformed values instead of treating them as the default.
+            let chance = odf.str("wreckageChance").map_or(Some(100.0), |text| {
+                let value = text.trim();
+                if value.len() >= 64 { return None; }
+                value.parse::<f32>().ok().filter(|p| (0.0..=100.0).contains(p))
+            });
+            if !target.is_empty() {
+                match chance {
+                    None => warnings.push(Warning::new(&file, "invalid wreckageChance, expected 0..100")),
+                    Some(0.0) => {}
+                    Some(_) if !unit_names.contains(&target) => warnings.push(Warning::new(&file, format!("unknown wreckage class {target}"))),
+                    Some(p) => def.wreckage = Some(crate::Wreckage {
+                        target: DefRef::new(target),
+                        threshold: (f64::from(p) * 4_294_967_296.0 / 100.0).ceil() as u64,
+                    }),
+                }
+            }
+        }
         let (directional, mounted) = (unit_features.directional_shields, unit_features.turrets);
         // `backwardAccel` has no effect where the unit's `brake_accel` is off (stock Armada II
         // reads it and never uses it: read from the executable, static).

@@ -413,11 +413,34 @@ impl Sim {
         let researched = self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def))
             .is_some_and(|def| def.system_upgrade.is_some())
             || self.production.has_upgrade_pods(id, &self.units, self.content.as_deref());
+        let wreck = (cause == Removal::Exploded).then(|| self.wreckage_for(id)).flatten();
         let removed = self.remove_entity(id, Some((by, cause)));
+        if removed && let Some((key, pos, heading)) = wreck {
+            // Skip start orders and production callbacks for neutral debris.
+            self.spawn_unqueued_def(key, NEUTRAL, pos, heading);
+        }
         if removed && researched {
             self.refresh_ship_upgrades();
         }
         removed
+    }
+
+    /// Derive a draw from the synchronized state and the individual loss.
+    /// Simultaneous explosions get separate rolls without consuming any
+    /// movement, targeting or combat random numbers.
+    fn wreckage_for(&self, id: EntityId) -> Option<(ContentKey, Vec3, (Fixed, Fixed))> {
+        let db = self.content.as_deref()?;
+        let unit = self.units.get(id)?;
+        let def = db.unit(unit.def)?;
+        let rule = def.wreckage.as_ref()?;
+        if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
+            || unit.progress.is_some() || def.planet_role.is_some() || def.resource.is_some()
+        {
+            return None;
+        }
+        let seed = self.rng.0 ^ self.clock.rotate_left(32) ^ u64::from(id.0);
+        let draw = crate::Rng::new(seed).next_u64() >> 32;
+        (draw < rule.threshold).then_some((rule.target.key, unit.pos, unit.heading))
     }
 
     /// Whether the unit explodes over its latinum load, and whether that queued a blast.

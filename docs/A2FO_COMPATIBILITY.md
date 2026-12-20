@@ -154,6 +154,15 @@ Use the same map, faction and opening orders on the reference engine. Record
 reproducible differences separately from verification requests. Do not infer
 Jan_B's ODF key, accepted values or shield-layer commands from similar names.
 
+### Destruction replacements after the baseline
+
+Row 50 (#2289) is partially implemented. See `sta_sim/tests/wreckage.rs`
+for probability limits, inherited targets, cycle rejection, simultaneous
+losses, neutral pose, snapshot and replay. The destruction path skips plain
+removal, decommission and unfinished vessels. Intermediate probabilities
+use a deterministic STA64 draw per loss. The legacy seed sequence, visual
+comparison and original-engine eligibility still need testing.
+
 ### Classic installation checks
 
 See [#2306](https://github.com/TamsynnImogen/STA64/issues/2306). Compare a

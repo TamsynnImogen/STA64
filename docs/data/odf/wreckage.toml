@@ -6,6 +6,6 @@ kind = "string"
 purpose = "ODF spawned in place of a destroyed object (documented just before this slice, shown on p571)"
 
 [support]
-status = "no"
-ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+status = { A1 = "no", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "A2FOWreckage extension. On vessel explosion, spawn the configured neutral class at the lost vessel's pose. Missing chance defaults to 100 percent. Invalid chances and cycles are disabled. STA64 uses independent deterministic loss rolls. Original engine seed equivalence remains unverified."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

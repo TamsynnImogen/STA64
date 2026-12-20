@@ -1,0 +1,4 @@
+#include "tb_t_scout.odf"
+maxHealth = 5
+maxShields = 0
+wreckage = "tb_salvage"
