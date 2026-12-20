@@ -289,9 +289,49 @@ impl ArcGate {
 /// Which side of a target (heading `heading`, at `at`) `from` is on:
 /// 0 fore, 1 aft, 2 port, 3 starboard (the `Hit.facing` of S4).
 pub fn facing(heading: (Fixed, Fixed), at: Vec3, from: Vec3) -> u8 {
+    impact_sector(heading, at, from, None)
+}
+
+/// Select against the original capacities, never against current charge.
+/// An empty sector must still pass the hit through to the hull.
+pub(crate) fn shield_facing(target: &Entity, from: Vec3) -> u8 {
+    impact_sector(target.heading, target.pos, from, target.shields.facing_template.as_ref())
+}
+
+/// A homing shot can approach from a different sector than its attacker.
+/// Authored shields use the attacking unit when it still exists. Preserve
+/// the projectile's last position as the fallback after the attacker dies.
+fn projectile_facing(units: &Entities, target: &Entity, shot: &Shot) -> u8 {
+    let from = if target.shields.facing_template.is_some() {
+        units.get(shot.shooter).map_or(shot.pos, |attacker| attacker.pos)
+    } else {
+        shot.pos
+    };
+    shield_facing(target, from)
+}
+
+fn impact_sector(heading: (Fixed, Fixed), at: Vec3, from: Vec3, template: Option<&[Fixed; 4]>) -> u8 {
     let (dir, _) = flat(at, from);
     let fwd = dir.0 * heading.0 + dir.1 * heading.1;
     let side = dir.0 * heading.1 - dir.1 * heading.0;
+    if let Some(caps) = template {
+        match caps.map(|cap| cap > Fixed::ZERO) {
+            [true, true, false, false] => return u8::from(fwd < Fixed::ZERO),
+            [false, false, true, true] => return if side > Fixed::ZERO { 3 } else { 2 },
+            [front, rear, true, true] if front != rear => {
+                // The axial sector extends sixty degrees either side of its
+                // centre. Compare squared projections without trigonometry.
+                let axial = u128::from(fwd.to_bits().unsigned_abs());
+                let lateral = u128::from(side.to_bits().unsigned_abs());
+                let in_half = if front { fwd >= Fixed::ZERO } else { fwd <= Fixed::ZERO };
+                if in_half && lateral * lateral <= 3 * axial * axial {
+                    return u8::from(rear);
+                }
+                return if side > Fixed::ZERO { 3 } else { 2 };
+            }
+            _ => {}
+        }
+    }
     if fwd.abs() >= side.abs() {
         if fwd >= Fixed::ZERO { 0 } else { 1 }
     } else if side >= Fixed::ZERO {
@@ -299,6 +339,21 @@ pub fn facing(heading: (Fixed, Fixed), at: Vec3, from: Vec3) -> u8 {
     } else {
         2
     }
+}
+
+#[test]
+fn rotated_sector_edges_follow_local_axes_and_deterministic_ties() {
+    let face = |caps: [i32; 4], x, z| {
+        impact_sector((Fixed::ONE, Fixed::ZERO), Vec3::ZERO, Vec3::from_f32([x, 0., z]), Some(&caps.map(Fixed::from_int)))
+    };
+    let tri = [1, 0, 1, 1];
+    assert_eq!(face(tri, 100., -173.), 0);
+    assert_eq!(face(tri, 100., -174.), 3);
+    assert_eq!(face(tri, 100., 174.), 2);
+    assert_eq!(face(tri, -100., 0.), 2);
+    assert_eq!(face([0, 1, 1, 1], -100., 173.), 1);
+    assert_eq!(face([1, 1, 0, 0], 0., 100.), 0);
+    assert_eq!(face([0, 0, 1, 1], 100., 0.), 2);
 }
 
 /// Whether this weapon attacks units in regular combat. Point defence, special
@@ -1594,7 +1649,7 @@ impl Weapons {
                             target: s.target,
                             by: s.shooter,
                             weapon: s.weapon,
-                            facing: facing(t.heading, t.pos, s.pos),
+                            facing: projectile_facing(units, t, &s),
                             shield: Fixed::ZERO,
                             hull: s.damage * multiplier,
                             at: impact,
@@ -1609,7 +1664,7 @@ impl Weapons {
             let goal = Vec3 { x: t.pos.x + aim.x, y: t.pos.y + aim.y, z: t.pos.z + aim.z };
             let (dir, d) = flat(s.pos, goal);
             if d <= s.step {
-                let face = facing(t.heading, t.pos, s.pos);
+                let face = projectile_facing(units, t, &s);
                 let multiplier = if stock_upgrades && s.id > self.legacy_damage_through {
                     ordnance_damage_multiplier(units, &upgrades, s.shooter)
                 } else {
@@ -1670,7 +1725,7 @@ impl Weapons {
                 target: b.target,
                 by: b.shooter,
                 weapon: b.weapon,
-                facing: facing(t.heading, t.pos, start),
+                facing: shield_facing(t, if t.shields.facing_template.is_some() { s.pos } else { start }),
                 shield: Fixed::ZERO,
                 hull: damage,
                 at: end,
@@ -2075,7 +2130,7 @@ impl Weapons {
                             location: aim,
                         });
                     } else {
-                        let face = facing(t.heading, t.pos, u.pos);
+                        let face = shield_facing(t, u.pos);
                         let multiplier = if stock_upgrades { team_damage } else { Fixed::ONE };
                         if let Some(rule) = ImpactRule::for_hit(multiplier, aim) {
                             impact_rules.push((events.len(), rule));

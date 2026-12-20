@@ -328,3 +328,29 @@ fn authored_quad_and_scalar_ships_keep_independent_pools_through_spawn_and_resto
         assert_eq!(restored.snapshot(), bytes);
     }
 }
+
+#[test]
+fn active_shield_pools_share_unallocated_capacity_and_restore_the_same_layout() {
+    for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
+        for (mode, expected) in [
+            (1, [90, 30, 60, 60]),
+            (2, [90, 0, 75, 75]),
+            (3, [0, 30, 105, 105]),
+            (4, [90, 150, 0, 0]),
+            (5, [0, 0, 120, 120]),
+        ] {
+            let aft = if mode == 4 { 0 } else { 30 };
+            let body = format!("classLabel = \"craft\"\nmaxHealth = 500\nmaxShields = 240\ndirectionalShields = {mode}\nforwardShieldStrength = 90\naftShieldStrength = {aft}\n");
+            let (db, _) = sta_content::odf::load_with(profile, &Overrides::default(), &["ship".into()],
+                &mut |_, layer| (layer == 0).then(|| body.clone())).unwrap();
+            let db = Arc::new(db);
+            let sim = Sim::from_setup(&setup(db.clone(), vec![object("ship")]));
+            let view = sim.view();
+            let slots = view.units[0].shields;
+            assert_eq!(slots, expected.map(|cap| [n(cap); 2]), "{profile:?} mode {mode}");
+            let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+            assert_eq!(restored.view().units[0].shields, slots);
+            assert_eq!(restored.digest(), sim.digest());
+        }
+    }
+}

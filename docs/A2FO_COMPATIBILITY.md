@@ -49,6 +49,15 @@ Test names identify related coverage at the pinned revision. For missing
 features the named STA64 path is the closest integration point. For example,
 a test of ordinary interception cannot verify a custom firing cycle.
 
+## Shield sectors after the baseline (#2281)
+
+The authored capacity template now distinguishes quad, both three-sector
+layouts and both hemisphere layouts. Combat routes hits in target-local
+coordinates. Automatic strengths share the remainder, and damaged active
+pools share one recharge budget. The existing quad HUD needs separate
+layout work under #2223. Check interactions with special weapons and
+AI facing choices before grading the suite verified.
+
 ## Since the baseline
 
 | Rows | Status and evidence | Still to verify |

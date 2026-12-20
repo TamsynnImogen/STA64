@@ -971,7 +971,8 @@ pub struct UnitDef {
     /// A2FOWreckage class and chance, independent of fireball effects.
     pub wreckage: Option<Wreckage>,
     pub shields: ShieldDef,
-    /// A2FO quad shield capacities: forward, aft, port, starboard.
+    /// A2FO shield capacities in forward, aft, port and starboard order.
+    /// A zero in this template identifies an inactive direction.
     pub shield_facings: Option<[Fixed; 4]>,
     /// Draw this capacity as physical armour, without energy effects.
     pub shields_as_armour: bool,

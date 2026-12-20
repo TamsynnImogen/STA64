@@ -1061,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn mounted_quad_flags_agree_with_numeric_modes_and_respect_overrides() {
+    fn mounted_sector_flags_agree_with_numeric_modes_and_respect_overrides() {
         let data = Tmp::new();
         let load = |mode: &str, extra: &str, config: &str| {
             data.file("Data/Mods/quad/info.ini", &format!(
@@ -1089,7 +1089,19 @@ mod tests {
             assert_eq!(load(mode, "", ""), disabled, "{mode}");
             assert!(!load(mode, "Feature_directional_shields = 1", "").2);
         }
-        assert!(load("invalid", "Feature_directional_shields = 1", "").2);
+        for invalid in ["invalid", "2.5", "6", "-1"] {
+            let (active, _, warned) = load(invalid, "Feature_directional_shields = 1", "");
+            assert!(!active && warned, "{invalid}");
+        }
+        let mut digests = std::collections::BTreeSet::from([disabled.1, enabled.1]);
+        for mode in ["2", "3", "4", "5"] {
+            let (active, digest, warned) = load(mode, "", "");
+            assert!(active && !warned && digests.insert(digest), "{mode}");
+            assert_eq!(load(&format!("{mode}.0f"), "", "").1, digest);
+            assert_eq!(load(mode, "", "[modules]\nactive0=A2FODirectionalShields").1, digest);
+            assert!(!load(mode, "Feature_directional_shields = 0", "").0);
+            assert!(!load(mode, "", "[Features]\ndirectional_shields = off").0);
+        }
     }
 
     #[test]

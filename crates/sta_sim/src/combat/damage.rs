@@ -105,6 +105,37 @@ impl ZeroShieldHolds {
     }
 }
 
+/// Spend one authored recharge budget across depleted, unheld sectors.
+/// Redistribute a nearly full sector's surplus. Each pass exhausts the
+/// budget or fills at least one pool, so this takes at most four passes.
+fn recharge_facings(now: &mut [Fixed; 4], caps: [Fixed; 4], held: [bool; 4], rate: Fixed) {
+    let mut left = rate.to_bits();
+    while left > 0 {
+        let mut count = (0..4).filter(|&i| !held[i] && now[i] < caps[i]).count() as i64;
+        if count == 0 { break; }
+        let mut budget = left;
+        for i in 0..4 {
+            if held[i] || now[i] >= caps[i] { continue; }
+            let share = budget / count;
+            let gain = share.min((caps[i] - now[i]).to_bits());
+            now[i] = now[i] + Fixed::from_bits(gain);
+            left -= gain;
+            budget -= share;
+            count -= 1;
+        }
+    }
+}
+
+#[test]
+fn authored_recharge_shares_the_budget_and_redistributes_surplus() {
+    let caps = [10, 0, 10, 10].map(Fixed::from_int);
+    let mut now = [9, 0, 1, 1].map(Fixed::from_int);
+    recharge_facings(&mut now, caps, [false; 4], Fixed::from_int(9));
+    assert_eq!(now, [10, 0, 5, 5].map(Fixed::from_int));
+    recharge_facings(&mut now, caps, [false, false, true, false], Fixed::from_int(12));
+    assert_eq!(now, [10, 0, 5, 10].map(Fixed::from_int));
+}
+
 /// Recharge every unit's shields by its definition's rate.
 #[allow(clippy::too_many_arguments)] // separate system state borrowed by the tick
 pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, transports: &mut super::boarding::Transports, holds: &mut ZeroShieldHolds, tick: Tick, specials: &crate::specials::Specials) {
@@ -179,6 +210,10 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
                 // Guarded so a very large maximum cannot wrap.
                 u.hull[0] = if u.hull[1] - u.hull[0] <= rate { u.hull[1] } else { u.hull[0] + rate };
             }
+        }
+        if u.shields.facing_template.is_some() {
+            recharge_facings(&mut u.shields.now, caps, held, rate);
+            continue;
         }
         #[allow(clippy::needless_range_loop)] // `pool` addresses the parallel per-pool arrays
         for pool in 0..pools {

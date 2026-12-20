@@ -7,6 +7,6 @@ purpose = "Maximum shield capacity of the forward facing (0 or omitted = automat
 
 [support]
 status = "yes"
-note = "STA64 reads authored quad layouts natively for the Armada II family and Native. An explicit feature override takes precedence. No extension DLL or module list is needed. Other numbered layouts remain unsupported."
+note = "Armada II family and Native support modes 1 through 5. Only active sides receive explicit or automatic capacity. Inactive sides remain zero. An explicit feature override takes precedence. No extension DLL or module list is needed."
 ignored = ["A1"]
 verified = { A1 = "exe" }

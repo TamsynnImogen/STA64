@@ -768,9 +768,9 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         {
             native.insert("pay_on_queue", on);
         }
-        // Quad capacity is native to STA64. A legacy DLL list cannot veto an authored layout.
+        // Directional capacity is native to STA64. A legacy DLL list cannot veto an authored layout.
         if profile.is_armada2() && mod_overrides.get("directional_shields").is_none()
-            && crate::unit::shield_mode(odf) == Some(1)
+            && matches!(crate::unit::shield_mode(odf), Some(1..=5))
         {
             native.insert("directional_shields", true);
         }
