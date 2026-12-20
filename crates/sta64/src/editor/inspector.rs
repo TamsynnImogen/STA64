@@ -45,7 +45,7 @@ fn basis(object: &MapObject) -> Mat3 {
     Mat3::from_cols_array(&object.transform[..9].try_into().expect("three basis vectors"))
 }
 
-fn angles(object: Option<&MapObject>, heading: (Fixed, Fixed)) -> [f32; 3] {
+pub(super) fn angles(object: Option<&MapObject>, heading: (Fixed, Fixed)) -> [f32; 3] {
     if let Some(matrix) = object.map(basis)
         && matrix.is_finite() && matrix.determinant().abs() > 0.00001
     {
