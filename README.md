@@ -45,6 +45,11 @@ cargo test --workspace --exclude sta64   # fast, no Bevy
 cargo run -p sta64 -- --install-root "/path/to/Fleet Ops" --mod "Fleet Ops 4.0" [--view fdefiant]
 ```
 
+For Fleet Operations and Roots, `--install-root` accepts the game folder or
+its `Data` folder containing `Mods` or `info.ini`. If you omit the flag,
+STA64 starts from the folder containing its executable. Pass the mod folder
+name alone to `--mod`.
+
 `--map [<name>]` opens the map view instead (Left/Right steps through maps,
 WASD pans).
 

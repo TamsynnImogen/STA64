@@ -551,8 +551,7 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
             maps.push(MapEntry::new(map));
         }
     }
-    let data_dir = install_root.map(|r| if r.join("Data").is_dir() { r.join("Data") } else { r.to_path_buf() });
-    let (mods, notes) = data_dir.as_deref().map(ScreenData::mods_in).unwrap_or_default();
+    let (mods, notes) = install_root.map(ScreenData::mods_in).unwrap_or_default();
     for n in notes {
         debug!("mods: {n}");
     }

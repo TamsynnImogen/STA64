@@ -589,6 +589,12 @@ mod tests {
     /// a Classic-style mod whose event names the base game lacks must not stay silent.
     #[test]
     fn a_mod_switch_remounts_the_sound_tables() {
+        for direct_data in [false, true] {
+            check_sound_remount(direct_data);
+        }
+    }
+
+    fn check_sound_remount(direct_data: bool) {
         use crate::frontend::screens::ModChosen;
         let dir = std::env::temp_dir().join(format!("sta64-voices-remount-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -607,8 +613,9 @@ mod tests {
         let mut app = App::new();
         app.insert_non_send(Mixer::new(Box::new(null)));
         app.add_plugins(AudioPlugin::default());
-        app.insert_resource(crate::game::flow::FlowConfig { install_root: Some(dir.clone()) });
-        let mut base = BankResolver::mount(&dir, None).unwrap();
+        let root = if direct_data { &data } else { &dir };
+        app.insert_resource(crate::game::flow::FlowConfig { install_root: Some(root.clone()) });
+        let mut base = BankResolver::mount(root, None).unwrap();
         base.set_race(Some("federation"));
         app.insert_resource(Resolver(Box::new(base)));
         app.update();
@@ -670,16 +677,21 @@ mod tests {
         app.world_mut().write_message(ModChosen(None));
         app.update();
         let back: Vec<_> = race_list.iter().map(|r| live(&mut app, r)).collect();
+        // A resolver advances its variant roll across races. Restarting the reference
+        // for each race compares different clips if only some variants are available.
+        let mut expected_mod = fresh(Some(&modname));
         for (i, race) in race_list.iter().enumerate() {
-            let expected = count(&mut fresh(Some(&modname)), race);
+            let expected = count(&mut expected_mod, race);
             eprintln!("| {modname} | {race} | on base mount: {}/{} | after the switch: {}/{} | fresh mount: {}/{} | switched back: {}/{} |", before[i].0, before[i].1, after[i].0, after[i].1, expected.0, expected.1, back[i].0, back[i].1);
-            assert!(expected.0 > 0, "{race} has no voice that resolves on the {modname} mount");
-            assert_eq!(after[i].0, expected.0, "{race}: after the switch the live resolver reads the mod's tables");
+            // Skirmish slots can exist without any matching unit voice references.
+            if expected.1 > 0 {
+                assert!(expected.0 > 0, "{race} has no voice that resolves on the {modname} mount");
+            }
+            assert_eq!(after[i], expected, "{race}: after the switch the live resolver reads the mod's tables");
         }
-        // Switching back restores the base game's tables.
-        for (i, race) in race_list.iter().enumerate() {
-            assert_eq!(back[i], count(&mut fresh(None), race), "{race}: after switching back");
-        }
+        assert!(after.iter().any(|&(resolved, _)| resolved > 0), "no voices exercised on {modname}");
+        // A switch back must reproduce the original base sequence for every race.
+        assert_eq!(back, before, "switching back restores the base game's voice tables");
     }
 
     #[test]

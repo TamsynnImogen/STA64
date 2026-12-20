@@ -163,3 +163,45 @@ fn invalid_data_child_does_not_fall_back_and_existing_mod_errors_remain() {
         Err(VfsError::ParentCycle(_))
     ));
 }
+
+#[test]
+fn direct_data_mount_uses_the_same_mod_stack_as_the_install() {
+    let root = TempRoot::new();
+    root.write("Game Folder/dAtA/audio/base.wav", b"base");
+    root.write("Game Folder/dAtA/mOdS/Parent/info.ini", b"[mod]\nName=Parent\n");
+    root.write("Game Folder/dAtA/mOdS/Parent/audio/voice.wav", b"parent");
+    root.write("Game Folder/dAtA/mOdS/Child/info.ini", b"[mod]\nParentMod=Parent\n");
+    root.write("Game Folder/dAtA/mOdS/Child/audio/voice.wav", b"child");
+    let install = root.path().join("Game Folder");
+    let data = install.join("dAtA");
+    for active in [None, Some("child"), Some("Parent"), None] {
+        let expected = Vfs::mount_install(&install, active).unwrap();
+        let direct = Vfs::mount_install(&data, active).unwrap();
+        assert!(!direct.is_flat_install());
+        // Case-insensitive hosts can return different spellings of the same directory.
+        let layers = |vfs: &Vfs| {
+            vfs.layers().iter().map(|l| (l.name.clone(), fs::canonicalize(&l.root).unwrap())).collect::<Vec<_>>()
+        };
+        assert_eq!(layers(&direct), layers(&expected));
+        assert_eq!(read(&direct, "audio/base.wav"), b"base");
+        match active {
+            Some("child") => assert_eq!(read(&direct, "audio/voice.wav"), b"child"),
+            Some(_) => assert_eq!(read(&direct, "audio/voice.wav"), b"parent"),
+            None => assert!(direct.read("audio/voice.wav").is_none()),
+        }
+    }
+    assert!(matches!(Vfs::mount_install(&data, Some("absent")), Err(VfsError::ModNotFound(_))));
+}
+
+#[test]
+fn direct_data_requires_layout_evidence_and_does_not_mask_a_nested_install() {
+    let root = TempRoot::new();
+    root.write("Data/Mods", b"regular file");
+    let data = root.path().join("Data");
+    assert!(matches!(Vfs::mount_install(&data, None), Err(VfsError::NoDataDir(_))));
+    root.write("Data/info.ini", b"[mod]\n");
+    root.write("Data/test.txt", b"outer");
+    assert_eq!(read(&Vfs::mount_install(&data, None).unwrap(), "test.txt"), b"outer");
+    root.write("Data/Data/test.txt", b"inner");
+    assert_eq!(read(&Vfs::mount_install(&data, None).unwrap(), "test.txt"), b"inner");
+}

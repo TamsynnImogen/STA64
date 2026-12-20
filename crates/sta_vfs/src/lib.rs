@@ -209,6 +209,24 @@ pub struct Vfs {
     app_copies: Arc<Vec<(usize, PathBuf)>>,
 }
 
+/// Locate the data layer for mounting and mod discovery. An explicit child
+/// always wins, including a malformed one so the mount reports the error.
+/// Players also put the client directly in Fleet Operations' Data directory.
+/// Accept that layout only with evidence of a mod host, without searching
+/// ancestors or turning arbitrary directories into installs.
+pub fn install_data_dir(root: &Path) -> Option<PathBuf> {
+    find_child_ci(root, "Data").or_else(|| {
+        let path = std::path::absolute(root).ok()?;
+        if !path.file_name()?.eq_ignore_ascii_case("Data") {
+            return None;
+        }
+        let host = find_child_ci(root, "Mods").is_some_and(|p| p.is_dir())
+            || find_child_ci(root, "info.ini").is_some_and(|p| p.is_file());
+        // Even a launch from "." needs the host parent for profile detection and replays.
+        host.then_some(path)
+    })
+}
+
 impl Vfs {
     /// Mount a Data-based install or a recognized original flat Armada I/II root.
     ///
@@ -218,7 +236,7 @@ impl Vfs {
     /// or the original game's game_cfg.h and misc/gui_glob16x12.cfg files.
     /// A requested mod is never silently ignored by falling back to a flat root.
     pub fn mount_install(install_root: &Path, active_mod: Option<&str>) -> Result<Self, VfsError> {
-        let Some(data) = find_child_ci(install_root, "Data") else {
+        let Some(data) = install_data_dir(install_root) else {
             let flat_a1 = active_mod.is_none()
                 && fs::read_dir(install_root).is_ok_and(|entries| {
                     entries.flatten().any(|entry| {
