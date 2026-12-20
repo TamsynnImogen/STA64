@@ -925,6 +925,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.specials.probe_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.enemy_of_all.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.last_special_beneficial.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.replacements.pending_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1559,6 +1560,13 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: Roots' kept orders to use a replacement weapon
+        // (`replacement::Mount::pending`).
+        let (replacement_pending_rows, rest): (Vec<(EntityId, u32, crate::command::Target)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1913,8 +1921,10 @@ impl Sim {
         economy.restore_trade_display(trade_display, content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic), armada2)
             .ok_or_else(|| corrupt("invalid trade display state"))?;
         economy.restore_crew_traded(crew_traded_rows, armada2).ok_or_else(|| corrupt("crew trade rows"))?;
-        let replacements = crate::replacement::Replacements::restore(replacement_rec, &units, content.as_deref())
+        let mut replacements = crate::replacement::Replacements::restore(replacement_rec, &units, content.as_deref())
             .ok_or_else(|| corrupt("replacement weapon state"))?;
+        replacements.restore_pending(replacement_pending_rows, &units, content.as_deref())
+            .ok_or_else(|| corrupt("kept replacement weapon orders"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("Fleet Operations experience"))?;
         let mut fleet_ops4 = crate::fleet_ops4::State::restore(fleet_ops_rows, content.as_deref(), &units, clock)
@@ -2694,10 +2704,10 @@ mod tests {
         // players' resource plans, then the script's unset game speed, the invincible flags and the
         // converted Mine attacks, freight motions and `HardpointShift` nodes (four empty lists), and the
         // build-time modifier (one byte, 100), then the mining shots, the mining difficulty, the
-        // invalid-target marks, the probe torpedoes, the enemy-of-all flags and the last-special
-        // beneficial flags (six empty lists).
-        assert_eq!(body[body.len() - 7], 100);
-        let mut numbered = body[..body.len() - 24].to_vec();
+        // invalid-target marks, the probe torpedoes, the enemy-of-all flags, the last-special
+        // beneficial flags and the kept replacement weapon orders (seven empty lists).
+        assert_eq!(body[body.len() - 8], 100);
+        let mut numbered = body[..body.len() - 25].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
