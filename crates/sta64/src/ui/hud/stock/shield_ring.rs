@@ -1,4 +1,4 @@
-//! Quad shield graphics for an owned single selection. A presentation
+//! Directional shield graphics for an owned single selection. A presentation
 //! remap changes the source row, never combat facing or sensor visibility.
 use bevy::prelude::*;
 use bevy::picking::Pickable;
@@ -46,7 +46,58 @@ pub(in crate::ui::hud) struct Segment {
     palette: [Color; 3],
 }
 
-fn position(layout: &StockLayout, origin: Vec2, ring: R, builder: bool, odf: &sta_odf::Odf, slot: usize) -> Option<R> {
+/// Geometry follows the resolved capacity template, never the remaining
+/// charge. A depleted sector still has a track, an inactive one has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout { Quad, TriFront, TriRear, Longitudinal, Lateral }
+
+impl Layout {
+    fn of(caps: [Fixed; 4]) -> Self {
+        match caps.map(|n| n > Fixed::ZERO) {
+            [true, false, true, true] => Self::TriFront,
+            [false, true, true, true] => Self::TriRear,
+            [true, true, false, false] => Self::Longitudinal,
+            [false, false, true, true] => Self::Lateral,
+            _ => Self::Quad,
+        }
+    }
+
+    /// Screen order is north, east, south, west. Dimensions are expressed
+    /// on the extension's logical 128-pixel canvas before GUI scaling.
+    fn art(self, slot: usize) -> Option<(&'static str, [f32; 4], Mirror)> {
+        let side = slot % 2 == 1;
+        let plain = Mirror(false, false);
+        match self {
+            Self::Quad => Some((SPRITES[slot], [[26., 0., 76., 20.], [108., 26., 20., 76.],
+                [26., 108., 76., 20.], [0., 26., 20., 76.]][slot], plain)),
+            Self::TriFront | Self::TriRear => {
+                let rear = self == Self::TriRear;
+                if side {
+                    Some(("dsts", [if slot == 1 { 56. } else { 0. }, if rear { 0. } else { 48. }, 72., 80.], Mirror(slot == 1, rear)))
+                } else {
+                    ((slot == 2) == rear).then_some(("dstc", [10., if rear { 64. } else { 0. }, 108., 64.], Mirror(false, rear)))
+                }
+            }
+            Self::Longitudinal => (!side).then_some(("dsh", [0., 0., 128., 128.], Mirror(false, slot == 2))),
+            Self::Lateral => side.then_some(("dshs", [0., 0., 128., 128.], Mirror(slot == 1, false))),
+        }
+    }
+}
+
+/// The shared GUI painter may replace a sprite when the tint changes.
+/// Apply the orientation after painting, once per changed shield image.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui::hud) struct Mirror(bool, bool);
+
+pub(in crate::ui::hud) fn orient(mut images: Query<(&Mirror, &mut ImageNode), Changed<ImageNode>>) {
+    for (&Mirror(x, y), mut image) in &mut images {
+        if image.flip_x != x { image.flip_x = x; }
+        if image.flip_y != y { image.flip_y = y; }
+    }
+}
+
+fn position(layout: &StockLayout, origin: Vec2, ring: R, builder: bool, odf: &sta_odf::Odf, slot: usize, kind: Layout) -> Option<R> {
+    let (_, [x, y, w, h], _) = kind.art(slot)?;
     let name = FACES[[0, 3, 1, 2][slot]];
     let single = format!("infoSingleDirectionalShields{name}Area");
     let tall = format!("infoBuildDirectionalShields{name}Area");
@@ -60,7 +111,6 @@ fn position(layout: &StockLayout, origin: Vec2, ring: R, builder: bool, odf: &st
             ring.x + layout.scale_x * x, ring.y + layout.scale * y, layout.scale_x * w, layout.scale * h,
         ));
     }
-    let [x, y, w, h] = [[26., 0., 76., 20.], [108., 26., 20., 76.], [26., 108., 76., 20.], [0., 26., 20., 76.]][slot];
     Some(R::new(ring.x + x * ring.w / 128., ring.y + y * ring.h / 128., w * ring.w / 128., h * ring.h / 128.))
 }
 
@@ -88,19 +138,21 @@ fn inset(area: R, horizontal: bool, fraction: f32) -> Vec2 {
 
 pub(super) fn spawn(
     commands: &mut Commands, root: Entity, layout: &StockLayout, origin: Vec2, builder: bool,
-    id: EntityId, odf: &sta_odf::Odf,
+    id: EntityId, def: &sta_content::UnitDef,
 ) {
+    let Some(caps) = def.shield_facings else { return };
+    let kind = Layout::of(caps);
     let Some(ring) = chosen_rect(layout, origin, builder, "infoBuildDirectionalShieldsGraphicArea", "infoSingleDirectionalShieldsGraphicArea") else { return };
     let palette = [
         layout.colour("directionalShieldColor").unwrap_or(Color::srgb(0.1, 1.0, 0.1)),
         layout.colour("directionalShieldLowColor").unwrap_or(Color::srgb(1.0, 0.5, 0.0)),
         layout.colour("directionalShieldCriticalColor").unwrap_or(Color::srgb(1.0, 0.05, 0.02)),
     ];
-    let areas = std::array::from_fn(|slot| position(layout, origin, ring, builder, odf, slot));
+    let areas = std::array::from_fn(|slot| position(layout, origin, ring, builder, &def.raw, slot, kind));
     let mapping = destinations(areas);
     for (slot, index) in mapping.unwrap_or([0, 1, 2, 3]).into_iter().enumerate() {
         let Some(area) = areas[index] else { continue };
-        let sprite = SPRITES[slot];
+        let Some((sprite, _, mirror)) = kind.art(slot) else { continue };
         let mut track = GuiImage::new(sprite);
         track.color = Color::srgb(0.17, 0.17, 0.17);
         let track = commands.spawn((ChildOf(root), node(area), track, Pickable::IGNORE)).id();
@@ -108,6 +160,10 @@ pub(super) fn spawn(
         let fill = commands.spawn((
             ChildOf(clip), node(R::new(0., 0., area.w, area.h)), GuiImage::new(sprite), Pickable::IGNORE,
         )).id();
+        if mirror != Mirror(false, false) {
+            commands.entity(track).insert(mirror);
+            commands.entity(fill).insert(mirror);
+        }
         commands.entity(clip).insert(Segment { id, slot, original: [0, 3, 1, 2][index], track, remappable: mapping.is_some(), fill, area, palette });
     }
 }
@@ -173,9 +229,9 @@ mod tests {
         let odf = sta_odf::resolve("probe.odf", &mut |_| Some("forwardShieldPos = 4 6 16 8".into())).unwrap();
         let layout = StockLayout::new(&cfg, Vec2::new(800., 600.));
         let ring = R::new(20., 40., 256., 64.);
-        assert_eq!(position(&layout, Vec2::ZERO, ring, false, &odf, 0), Some(R::new(22., 43., 8., 4.)));
-        assert_eq!(position(&layout, Vec2::ZERO, ring, true, &odf, 0), None);
-        assert_eq!(position(&layout, Vec2::ZERO, ring, false, &odf, 2), Some(R::new(72., 94., 152., 10.)));
+        assert_eq!(position(&layout, Vec2::ZERO, ring, false, &odf, 0, Layout::Quad), Some(R::new(22., 43., 8., 4.)));
+        assert_eq!(position(&layout, Vec2::ZERO, ring, true, &odf, 0, Layout::Quad), None);
+        assert_eq!(position(&layout, Vec2::ZERO, ring, false, &odf, 2, Layout::Quad), Some(R::new(72., 94., 152., 10.)));
     }
 
     #[test]
@@ -193,6 +249,29 @@ mod tests {
     }
 
     #[test]
+    fn sector_geometry_uses_capacity_and_skips_inactive_overrides() {
+        let layout = StockLayout::new(&sta_content::gui_cfg::GuiLayout::default(), Vec2::new(800., 600.));
+        let odf = sta_odf::resolve("probe.odf", &mut |_| Some("aftShieldPos = 0 0 8 4".into())).unwrap();
+        let ring = R::new(4., 8., 256., 128.);
+        for (caps, count) in [
+            ([1, 1, 1, 1], 4), ([1, 0, 1, 1], 3), ([0, 1, 1, 1], 3),
+            ([1, 1, 0, 0], 2), ([0, 0, 1, 1], 2),
+        ] {
+            let kind = Layout::of(caps.map(Fixed::from_int));
+            let rects = std::array::from_fn(|i| position(&layout, Vec2::ZERO, ring, false, &odf, i, kind));
+            assert_eq!(rects.iter().flatten().count(), count);
+            if count < 4 { assert!(destinations(rects).is_none()); }
+            for (i, face) in [0, 3, 1, 2].into_iter().enumerate() {
+                assert_eq!(rects[i].is_some(), caps[face] > 0);
+            }
+            if kind == Layout::TriFront {
+                assert_eq!(rects[0], Some(R::new(24., 8., 216., 64.)));
+                assert_eq!(rects[1], Some(R::new(116., 56., 144., 80.)));
+            }
+        }
+    }
+
+    #[test]
     fn depletion_thresholds_and_empty_tracks() {
         let colors = [Color::WHITE, Color::srgb(1., 0.5, 0.), Color::srgb(1., 0., 0.)];
         let sample = |n, fixed| style([Fixed::from_int(n), Fixed::from_int(4)], colors, fixed);
@@ -203,3 +282,7 @@ mod tests {
         assert_eq!(style([Fixed::ZERO; 2], colors, false).0, 0.);
     }
 }
+
+#[cfg(test)]
+#[path = "shield_ring_gpu.rs"]
+mod gpu;

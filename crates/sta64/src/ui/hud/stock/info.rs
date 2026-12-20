@@ -890,7 +890,7 @@ fn spawn_single(
     let construction_rig = def.is_some_and(|def| def.class.0 == "constructionrig");
     identity::spawn(commands, root, layout, theme, origin, single, construction_rig);
     if single.own && let Some(def) = def && def.shield_facings.is_some() {
-        super::shield_ring::spawn(commands, root, layout, origin, builder, single.id, &def.raw);
+        super::shield_ring::spawn(commands, root, layout, origin, builder, single.id, def);
     }
     if single.own && let Some(values) = feed.view.ammunition.stores_for(single.id) {
         const AREAS: [&str; 3] = ["infoSinglePhotonTorpedoesTextArea", "infoSingleQuantumTorpedoesTextArea", "infoSingleShuttleCraftTextArea"];
