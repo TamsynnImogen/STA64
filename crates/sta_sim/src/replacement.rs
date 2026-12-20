@@ -245,6 +245,16 @@ impl Sim {
     /// construction admission or a weapon activation. The clean hook passes
     /// the current order, name, relative stats and group to its replacement.
     pub(crate) fn promote_vessel(&mut self, db: &ContentDb, id: EntityId, key: ContentKey) -> Option<EntityId> {
+        self.exchange_vessel(db, id, key, false)
+    }
+
+    /// A2FOODFVariants uses the ordinary replacement handoff. The captured
+    /// vessel retains its personnel and damage and pays no rank cost.
+    pub(crate) fn swap_owner_class(&mut self, db: &ContentDb, id: EntityId, key: ContentKey) -> Option<EntityId> {
+        self.exchange_vessel(db, id, key, true)
+    }
+
+    fn exchange_vessel(&mut self, db: &ContentDb, id: EntityId, key: ContentKey, capture: bool) -> Option<EntityId> {
         let source = self.units.get(id)?.clone();
         let next = db.unit(key)?;
         let kind = EntityKind::of_def(next);
@@ -282,10 +292,44 @@ impl Sim {
         let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         self.link_replacement(new, source.def, original);
         self.fleet_ops4.replace_carrier(id, new);
+        if capture {
+            self.carry_capture_state(db, &source, new, next);
+        }
         self.retire(id);
         self.events.push(SimEvent::Replaced { old: id, new, select: true });
         self.push_build_items(new);
         Some(new)
+    }
+
+    fn carry_capture_state(&mut self, db: &ContentDb, source: &Entity, new: EntityId, next: &sta_content::UnitDef) {
+        let old = source.id;
+        let before = db.unit(source.def).expect("live vessel");
+        let vessel = self.units.get_mut(new).expect("just exchanged");
+        if let (Some(crew), Some(now)) = (source.crew, &mut vessel.crew) {
+            now[0] = crew[0].min(now[1]);
+        }
+        vessel.flags.0 |= source.flags.0 & (UnitFlags::WEAPONS_OFF.0 | UnitFlags::ENGINES_OFF.0);
+        let key = vessel.def;
+        if let Some(label) = self.labels.get(old).cloned() { self.labels.insert(new, label); }
+        self.perception.remove(new);
+        if let Some(owner) = self.perception.get(old).copied() { self.perception.insert(new, owner); }
+        let xp = self.experience(old);
+        if xp != Fixed::ZERO { self.ranks.insert(new, xp); }
+        self.craft_systems.transfer(old, new);
+        if let Some(mut row) = self.subsystems.get(old) {
+            for (n, damage) in row.damage.iter_mut().enumerate() {
+                let from = before.system_hit_points[n];
+                let to = next.system_hit_points[n];
+                *damage = scaled([Fixed::from_bits(*damage), from], [Fixed::ZERO, to]).to_bits();
+            }
+            self.subsystems.edit(new, |state| *state = row);
+        }
+        self.weapons.ammunition.carry_stores(old, new, before, next);
+        self.weapons.retarget_replacement_shots(old, new);
+        if source.kind == EntityKind::Craft {
+            self.economy.carry_cargo(db, old, new, key);
+            self.specials.carry_cloak(db, &mut self.units, source, new);
+        }
     }
 
     /// `Edit::ScriptReplace`: the Fleet Operations hook's `ReplaceObject` (read from the hook and

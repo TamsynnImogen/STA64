@@ -82,6 +82,7 @@ impl Sim {
     pub fn place_start(&mut self, player: PlayerId, start: &StartPos, loadout: &sta_content::Loadout) {
         let places = start.spawn_points(loadout.units.len(), Fixed::from_int(START_SPACING));
         for (&key, (pos, heading)) in loadout.units.iter().zip(places) {
+            let key = self.content.as_deref().map_or(key, |db| self.owner_class(db, key, player));
             self.spawn_def(key, player, pos, heading);
         }
         self.economy.set_stock(player, loadout.stock);

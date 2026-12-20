@@ -1992,6 +1992,7 @@ impl Sim {
             relations,
             attrs,
             team_changes: Vec::new(),
+            owner_changes: Vec::new(),
             appearance_factions,
             colonies,
             transports,

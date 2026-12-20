@@ -215,6 +215,11 @@ impl Sim {
         self.recycles.remove_entity(id);
         self.switches.edit(id, |s| s.special_forces = false);
         if previous_owner != to {
+            if !planet && self.content.as_deref().is_some_and(sta_content::ContentDb::has_owner_variants)
+                && self.seat_race(previous_owner) != self.seat_race(to)
+            {
+                self.owner_changes.push(id);
+            }
             self.production.clear_officer_upgrades(id);
             self.reset_impulse(id);
             self.alerts.clear_hit(id);
@@ -223,6 +228,43 @@ impl Sim {
             self.team_changes.push(id);
         }
         true
+    }
+
+    /// A2FOODFVariants only exchanges live vessel classes of the same
+    /// kind. A texture-only suffix, a mine or a planet cannot trigger it.
+    pub(crate) fn owner_class(&self, db: &sta_content::ContentDb, key: sta_core::ContentKey, owner: PlayerId) -> sta_core::ContentKey {
+        if !db.has_owner_variants() { return key; }
+        let Some(race) = self.seat_race(owner) else { return key };
+        let target = db.owner_variant(key, race);
+        if target == key { return key; }
+        let vessel = |k| db.unit(k)
+            .filter(|d| d.planet_role.is_none() && d.resource.is_none() && d.a1_officer_upgrade_gain.is_none())
+            .map(EntityKind::of_def)
+            .filter(|kind| matches!(kind, EntityKind::Craft | EntityKind::Station));
+        if vessel(key).is_some_and(|kind| Some(kind) == vessel(target)) { target } else { key }
+    }
+
+    /// Boarding updates race and perceived owner after transfer. Wait for
+    /// the whole transaction so a second handover still sees the old id.
+    pub(crate) fn resolve_owner_changes(&mut self) {
+        if self.owner_changes.is_empty() { return; }
+        let db = self.content.clone().expect("only queued for mounted variants");
+        let mut changes = std::mem::take(&mut self.owner_changes);
+        for id in changes.drain(..) {
+            let Some(unit) = self.units.get(id) else { continue };
+            if unit.hull[0] <= Fixed::ZERO || unit.flags.contains(UnitFlags::DYING) || unit.progress.is_some()
+                || self.specials.temporarily_controlled_by(unit, self.clock).is_some()
+            {
+                continue;
+            }
+            let key = self.owner_class(&db, unit.def, unit.owner);
+            if unit.def != key && let Some(new) = self.swap_owner_class(&db, id, key) {
+                for pending in &mut self.team_changes {
+                    if *pending == id { *pending = new; }
+                }
+            }
+        }
+        self.owner_changes = changes;
     }
 
     /// SIM-29: after a completed change of team, every special of the unit

@@ -102,6 +102,7 @@ impl Sim {
                 placed.push(None);
                 continue;
             }
+            let key = sim.owner_class(&s.content, key, owner);
             let id = sim
                 .spawn_unqueued_def(key, owner, o.pos, o.heading)
                 .expect("key resolved to a unit");
