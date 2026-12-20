@@ -65,6 +65,16 @@ a test of ordinary interception cannot verify a custom firing cycle.
   fixtures, support files, and repeated snapshots. They are not counts of tests
   run. No binaries, source fragments, stock assets or game frames are needed here.
 
+## Launcher verification after #2301
+
+Row 32 (#2280) is implemented and awaits manual verification. The
+`launcher_debits` simulation test checks inherited cost, actual shots,
+visible stores, restoration after the first shot and replay on A2, FO3,
+FleetOps4, Roots and Native. A second positive cost leaves both stores
+unchanged on the four legacy hosts and spends both on Native. The
+`launcher_costs` content test also covers the standalone A1 parsing control.
+Provider timing and real HUD behaviour remain separate checks.
+
 ## Outstanding acceptance work
 
 | Area | Issues and required observations |
