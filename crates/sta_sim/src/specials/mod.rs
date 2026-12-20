@@ -568,7 +568,8 @@ impl Specials {
                 h.u64(id.0 as u64);
                 h.u64(u64::from(*on));
             }
-        }        self.hash_probes(h);
+        }
+        self.hash_probes(h);
     }
 
     pub(crate) fn to_rec(&self) -> SpecialsRec {

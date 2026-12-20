@@ -2,7 +2,7 @@ key = "detectCloak"
 
 [manual]
 engine = "A2"
-kind = "float"
+kind = "int"
 purpose = "Probe torpedo cloak-detection value; no effect in the stock engines"
 
 [support]

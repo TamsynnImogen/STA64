@@ -37,13 +37,14 @@ use crate::Warning;
 /// Ordnance classes that are drawn as a beam rather than flown.
 pub const BEAM_CLASSES: &[&str] = &["phaser", "utribeam", "unibeam", "pdlbeam", "holding_bm", "tractor_bm"];
 
-/// Ordnance classes of the torpedoes that fly under `ordnance_flight` (a seeking launch phase,
-/// then a straight run at the target; read from the executable, static). The plasma cannon and
-/// the chain pulsar share their control but have a flight of their own and are not covered.
 /// The probe torpedo's ordnance class.
 pub const PROBE_CLASS: &str = "probetorpedo";
 /// A probe's `rangeScan` when absent (read from the executable, static).
 const PROBE_SCAN_DEFAULT: f64 = 200.0;
+
+/// Ordnance classes of the torpedoes that fly under `ordnance_flight` (a seeking launch phase,
+/// then a straight run at the target; read from the executable, static). The plasma cannon and
+/// the chain pulsar share their control but have a flight of their own and are not covered.
 pub const TORPEDO_CLASSES: &[&str] = &["photontorpedo", "polerontorpedo", "shieldremovingtorpedo"];
 
 /// The ordnance class of a mining beam (freighters' and orbital stations').

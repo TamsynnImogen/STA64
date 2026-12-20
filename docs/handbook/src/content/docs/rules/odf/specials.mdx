@@ -467,16 +467,18 @@ startReturnTime = 1.5
 In Armada II and every Fleet Operations build an `areacannon` launcher that is
 not a special (`special = 0`) and whose ordnance has
 `classLabel = "probetorpedo"` fires probes. When its shot timer (`shotDelay`)
-allows, it picks every craft and station within its `range` (not the carrier
-itself, up to `maxTargets`, skipping enemies with `hitCondition = 1` and
-allies with `hitCondition = 2`) and fires one probe from the carrier at each.
+allows, it picks every craft and station within its `range` along each ground
+axis (a square around the carrier; not the carrier itself, up to `maxTargets`,
+skipping enemies with `hitCondition = 1` and allies with `hitCondition = 2`)
+and fires one probe from the carrier at each.
 With none in reach it fires one probe at a point `range` away.
 
 A probe flies at the ordnance's `shotSpeed`, turning toward the craft it was
-fired at, and stops for good once it reaches the point it was fired at (where
-that craft was at the time). With `shotSpeed = 0` it stays where it was fired.
+fired at while that craft lives and flying straight on once it is gone, and
+stops for good once it reaches the point it was fired at (where that craft was
+at the time). With `shotSpeed = 0` it stays where it was fired.
 From launch until its `lifeSpan` runs out (without `lifeSpan` it lasts for
-ever) it scans `rangeScan` around it (default 200) for its owner's team, as a
+ever) it scans `rangeScan` around it (absent: the engine's default) for its owner's team, as a
 ship's sensors do: allies who share sight see through it, and the ground it
 scans is explored. It does no damage and cannot be targeted. `periodScan` has
 no effect.

@@ -20,9 +20,13 @@ fn files(ordnance: &str) -> Vec<(&'static str, String)> {
 }
 
 fn sim(profile: Profile, ordnance: &str) -> (Sim, Arc<ContentDb>) {
+    sim_with(profile, ordnance, &sta_content::Overrides::default())
+}
+
+fn sim_with(profile: Profile, ordnance: &str, overrides: &sta_content::Overrides) -> (Sim, Arc<ContentDb>) {
     let files = files(ordnance);
     let stems: Vec<String> = ["host", "other", "launch"].map(String::from).to_vec();
-    let (db, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &stems, &mut |file, layer| {
+    let (db, _) = sta_content::odf::load_with(profile, overrides, &stems, &mut |file, layer| {
         let name = file.trim_end_matches(".odf");
         files.iter().find(|(stem, _)| layer == 0 && stem.eq_ignore_ascii_case(name)).map(|(_, text)| text.clone())
     })
@@ -150,4 +154,40 @@ fn the_probes_round_trip_through_a_snapshot() {
     let mut without = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
     without.specials.restore_probes(Vec::new(), None).unwrap();
     assert_ne!(without.digest(), sim.digest());
+}
+
+/// A probe launcher fires on its shot timer also where the content switches the weapons' shot timing off:
+/// probes without a life do not pile up one a tick.
+#[test]
+fn a_probe_launcher_keeps_its_timer_with_shot_timing_off() {
+    let mut overrides = sta_content::Overrides::default();
+    assert!(overrides.insert("weapon_shot_timing", false));
+    let (mut sim, db) = sim_with(Profile::Fo4, "rangeScan = 800\nshotSpeed = 0\n", &overrides);
+    assert!(!db.features().weapon_shot_timing);
+    sim.spawn_def(db.key("host").unwrap(), PlayerId(1), at(0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    steps(&mut sim, 30);
+    // One shot per `shotDelay` (three ticks) and one probe a shot, as nothing is in reach.
+    let fired = sim.specials.probes().len();
+    assert!((9..=11).contains(&fired), "{fired} probes");
+}
+
+/// A probe whose target craft is gone flies straight on along the last heading it had, past its point, and
+/// does not stop.
+#[test]
+fn a_probe_flies_on_when_its_target_is_gone() {
+    let (mut sim, host, other) = world(Profile::Sta2Classic, "rangeScan = 100\nlifeSpan = 30\nshotSpeed = 30\n");
+    steps(&mut sim, 10);
+    assert!(sim.despawn(host, None));
+    // The craft moves off the line, so the probes turn toward it.
+    sim.units.get_mut(other).unwrap().pos = Vec3 { x: Fixed::from_int(500), y: Fixed::ZERO, z: Fixed::from_int(300) };
+    steps(&mut sim, 1);
+    let turned: Vec<_> = sim.specials.probes().iter().filter(|p| p.target == other).map(|p| (p.at, p.heading)).collect();
+    assert!(!turned.is_empty() && turned.iter().all(|(_, h)| h.z > Fixed::ZERO));
+    assert!(sim.despawn(other, None));
+    steps(&mut sim, 3);
+    let after: Vec<_> = sim.specials.probes().iter().filter(|p| p.target == other).collect();
+    for ((was, heading), p) in turned.iter().zip(&after) {
+        assert_eq!(p.heading, *heading, "the last heading is kept");
+        assert!(!p.stopped && p.at.z > was.z, "it flies on: {:?} from {:?}", p.at, was);
+    }
 }

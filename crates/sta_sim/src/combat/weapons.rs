@@ -368,8 +368,18 @@ pub fn armed(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 /// measured: Armada I, point defence and specials, which keep their rules).
 pub const START_HOLD_TICKS: u64 = 2 * TICK_HZ as u64;
 
-/// The largest launcher range whose square the probe launcher's reach test takes ([`Weapons::fire_probes`]).
-const PROBE_REACH_LIMIT: i32 = 40_000;
+/// The probe launcher's reach test ([`Weapons::fire_probes`]): the centre distance `d` less both radii
+/// against the range squared, as the engine compares them (read from the executable, static). Worked in
+/// 128-bit integers, so no distance or range overflows.
+fn probe_reach(d: (Fixed, Fixed, Fixed), radii: Fixed, range: Fixed) -> bool {
+    // In 1/65536 of a unit: a square is in 2^-32 units.
+    let b = |v: Fixed| i128::from(v.to_bits() >> 16);
+    let distance_sq = b(d.0).pow(2) + b(d.1).pow(2) + b(d.2).pow(2);
+    // `range^2 + radii`, in 2^-16 units: the distance may not pass it.
+    let bound = b(range).pow(2) / 65_536 + b(radii);
+    // A bound past 2^44 units is beyond any distance on a map, and its square would not fit.
+    bound >= 0 && (bound >= 1 << 60 || distance_sq <= bound * bound)
+}
 
 /// A draw from the sim's RNG in [0, 1).
 pub(super) fn draw(rng: &mut Rng) -> Fixed {
@@ -1153,7 +1163,8 @@ impl Weapons {
         }
         let timed = |hp: &sta_content::Hardpoint| {
             db.weapon(hp.weapon.key)
-                .filter(|w| w.kind != WeaponKind::PointDefence && db.weapon_features(w).weapon_shot_timing)
+                // A probe launcher keeps its shot timer whatever the timing switch says: it fires only on it.
+                .filter(|w| w.kind != WeaponKind::PointDefence && (db.weapon_features(w).weapon_shot_timing || w.probe.is_some()))
         };
         if !def.hardpoints.iter().any(|hp| timed(hp).is_some()) {
             return;
@@ -1190,8 +1201,6 @@ impl Weapons {
             if self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) {
                 continue;
             }
-            // The range squared; a range past what the fixed point squares holds reaches everything.
-            let reach = (w.range < Fixed::from_int(PROBE_REACH_LIMIT)).then(|| w.range * w.range);
             let mut aims = Vec::new();
             for t in units.iter() {
                 if aims.len() as u32 >= probe.max_targets {
@@ -1216,7 +1225,7 @@ impl Weapons {
                 if dx.abs() > w.range || dz.abs() > w.range {
                     continue;
                 }
-                if reach.is_none_or(|reach| (dx * dx + dy * dy + dz * dz).sqrt() - radius(t) - radius(u) <= reach) {
+                if probe_reach((dx, dy, dz), radius(t) + radius(u), w.range) {
                     aims.push((t.pos, t.id));
                 }
             }

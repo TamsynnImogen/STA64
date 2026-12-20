@@ -3,9 +3,9 @@
 //!
 //! A non-special area launcher whose ordnance is a probe fires one probe at each craft it hits, from
 //! the launcher ([`crate::combat::weapons::Weapons`]; `sta_content::ProbeDef`). The probe flies at the
-//! ordnance's `shotSpeed`, turning toward its target craft while that lives, and stops for good once
-//! within a step of the point it was fired at: where the target was when it fired, so a probe after a
-//! craft that moved off may never stop. It scans `rangeScan` around where it is, from launch on, for its
+//! ordnance's `shotSpeed`, turning toward its target craft while that lives and flying straight on once
+//! it is gone, and stops for good once less than a step from the point it was fired at: where the
+//! target was when it fired, so a probe after a craft that moved off may never stop. It scans `rangeScan` around where it is, from launch on, for its
 //! owner's team as a craft's sensors do (live sight and explored ground alike), until its `lifeSpan`
 //! from launch runs out; without one it lasts for ever. It does no damage, never collides and nothing
 //! can target it. In Roots its scanner also sees cloaked craft when the ordnance sets `detectCloak`.
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
+use crate::combat::ordnance_motion::{difference, direction, length};
 use crate::world::{Entities, Fnv};
 
 /// One probe in the world.
@@ -30,6 +31,9 @@ pub(crate) struct Probe {
     pub(crate) goal: Vec3,
     /// The craft it turns toward; [`EntityId::NONE`] for a point.
     pub(crate) target: EntityId,
+    /// Its direction of flight, a unit vector (zero before it has one): toward its target craft while that
+    /// lives, else the last one it had.
+    pub(crate) heading: Vec3,
     /// It has reached its point and moves no more.
     pub(crate) stopped: bool,
     /// The tick it is gone on; `Tick::MAX` for none.
@@ -58,7 +62,10 @@ impl super::Specials {
     pub(crate) fn launch_probe(&mut self, db: &ContentDb, now: Tick, owner: PlayerId, weapon: ContentKey, at: Vec3, goal: Vec3, target: EntityId) {
         let Some(probe) = db.weapon(weapon).and_then(|w| w.probe) else { return };
         let expires = probe.life.map_or(Tick::MAX, |life| now.saturating_add(life));
-        self.probes.push(Probe { owner, weapon, at, goal, target, stopped: false, expires });
+        let towards = difference(goal, at);
+        let distance = length(towards);
+        let heading = if distance > Fixed::ZERO { direction(towards, distance) } else { Vec3::default() };
+        self.probes.push(Probe { owner, weapon, at, goal, target, heading, stopped: false, expires });
     }
 
     /// One tick of the probes: the expired ones go, the others fly on.
@@ -71,17 +78,19 @@ impl super::Specials {
                 return true;
             }
             let step = db.weapon(p.weapon).map_or(Fixed::ZERO, |w| w.shot_speed) / Fixed::from_int(TICK_HZ as i32);
-            if length(sub(p.goal, p.at)) <= step {
+            // It steers toward its target while that lives, else flies on as it was heading; then it moves, and
+            // stops on its point once less than a step from it.
+            if let Some(t) = units.get(p.target).filter(|t| t.hull[0] > Fixed::ZERO) {
+                let towards = difference(t.pos, p.at);
+                let distance = length(towards);
+                if distance > Fixed::ZERO {
+                    p.heading = direction(towards, distance);
+                }
+            }
+            p.at = Vec3 { x: p.at.x + p.heading.x * step, y: p.at.y + p.heading.y * step, z: p.at.z + p.heading.z * step };
+            if length(difference(p.goal, p.at)) < step {
                 p.at = p.goal;
                 p.stopped = true;
-                return true;
-            }
-            let aim = units.get(p.target).filter(|t| t.hull[0] > Fixed::ZERO).map_or(p.goal, |t| t.pos);
-            let d = sub(aim, p.at);
-            let distance = length(d);
-            if distance > Fixed::ZERO && step > Fixed::ZERO {
-                let f = step / distance;
-                p.at = Vec3 { x: p.at.x + d.x * f, y: p.at.y + d.y * f, z: p.at.z + d.z * f };
             }
             true
         });
@@ -112,6 +121,9 @@ impl super::Specials {
                 h.fixed(v);
             }
             h.u64(p.target.0 as u64);
+            for v in [p.heading.x, p.heading.y, p.heading.z] {
+                h.fixed(v);
+            }
             h.u64(u64::from(p.stopped));
             h.u64(p.expires);
         }
@@ -130,12 +142,4 @@ impl super::Specials {
         self.probes = rows;
         Some(())
     }
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
-}
-
-fn length(v: Vec3) -> Fixed {
-    (v.x * v.x + v.y * v.y + v.z * v.z).sqrt()
 }
