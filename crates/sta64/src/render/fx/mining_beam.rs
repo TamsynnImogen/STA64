@@ -1,11 +1,17 @@
-//! A mining beam drawn as the ordnance's own model (`shotGeometry`).
+//! A model beam drawn as the ordnance's own model (`shotGeometry`).
 //!
-//! The rule STA64 follows: the ordnance of class `minebm` names a model (`shotGeometry`); the beam
+//! The rule STA64 follows: the ordnance of a model beam class (the mining beam `minebm`, and in the Armada II family
+//! the tractor beam `tractor_bm`, the holding beam `holding_bm` and the hologram generator's `hologenerator`; one
+//! routine in stock Armada II, FO 3.x, FO 4 and Roots, untouched by the hooks) names a model (`shotGeometry`); the beam
 //! is that model with its origin on the firing point and its +z axis toward the target, scaled by
-//! `(radiusScale, radiusScale, length / lengthScale)` (ordnance keys), re-posed every frame. The
-//! shape is the model's own, so a beam is a cone where the model is one (grades: the keys and the
-//! model reference read from data; the scale rule read from the executable, static; the cone look
-//! stated by a player).
+//! `(radiusScale, radiusScale, length / lengthScale)` (ordnance keys; absent: the class defaults
+//! `sta_content::weapon::MODEL_BEAM_DEFAULT_RADIUS_SCALE` and `MODEL_BEAM_DEFAULT_LENGTH_SCALE` in the Armada II
+//! family, one elsewhere), re-posed every frame, with no grow, fade or spin of its own (the model's animation and
+//! blend are its own). The shape is the model's own, so a beam is a cone where the model is one (grades: the keys and
+//! the model reference read from data; the scale rule, the defaults and the classes read from the executable, static;
+//! the cone look stated by a player). The tractor beam ends on the target hardpoint its weapon picked in the original;
+//! STA64 ends every model beam at the target's centre (INTERIM). The tractor and holding beams show at full length for
+//! as long as they are on, the hologram generator's for its ordnance's `lifeSpan`.
 //!
 //! The beam's colour: a group's lighting-material `diffuse` multiplies its texture (`SpawnCtx::diffuse_tint`),
 //! as the unlit additive path otherwise drops it. The numbers are gamma-space values, as on the lit hull path,
@@ -28,6 +34,7 @@ use sta_content::weapon::MINING_BEAM_CLASS;
 use super::quad::FxQuadMaterial;
 use super::weapons::{FxKind, WeaponFx};
 use crate::render::model_scene::{self, PartCache, SpawnCtx};
+use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
 use crate::sim_link::ContentRes;
@@ -51,6 +58,14 @@ pub fn beam_transform(from: Vec3, to: Vec3, radius: f32, length: f32) -> Transfo
     tf
 }
 
+/// Whether `def`'s beam is drawn as its ordnance's model under `look`: a model beam class of the content's profile
+/// (`sta_content::weapon::MODEL_BEAM_CLASSES`, which [`sta_content::WeaponDef::shot_scale`] marks) whose ordnance names a
+/// model. The mining beam is drawn so under every look; the tractor, holding and hologram generator beams under the
+/// Stock look only (the Remaster look keeps its own cone and beam recipes for them).
+pub fn draws_model(look: RenderProfile, def: &sta_content::WeaponDef) -> bool {
+    def.shot_scale.is_some() && def.fx.is_some() && (def.class.0 == MINING_BEAM_CLASS || look == RenderProfile::Stock)
+}
+
 /// INTERIM (not established): a model that names no blend mode (the loader gives it `opaque`) is drawn
 /// additive, as a beam is. A model that names a blend on any group keeps every group as loaded, its
 /// unnamed groups too (opaque, unlit). Listed in TODO.md.
@@ -66,6 +81,14 @@ pub(super) fn additive_if_plain(nodes: &mut [sta_assets::model::Node]) {
                 g.blend = "additive".to_owned();
             }
         }
+    }
+}
+
+/// The look the shots are drawn in (as `stock_shots::StockShots::look`): the Remaster look's without the profile resources.
+pub(super) fn shot_look(profile: Option<&RenderProfile>, effects: Option<&ProfileEffects>) -> RenderProfile {
+    match (profile, effects) {
+        (Some(p), Some(e)) => e.implementation(*p, Effect::Shots),
+        _ => RenderProfile::Refit,
     }
 }
 
@@ -117,18 +140,22 @@ pub(super) fn attach_models(
     mut cache: ResMut<TextureCache>,
     mut parts: ResMut<PartCache>,
     mut models: Local<BeamModels>,
-    device: Option<Res<RenderDevice>>,
+    (device, profile, effects): (Option<Res<RenderDevice>>, Option<Res<RenderProfile>>, Option<Res<ProfileEffects>>),
 ) {
     let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
+    let look = shot_look(profile.as_deref(), effects.as_deref());
     for (e, fx) in new.iter().filter(|(_, f)| f.kind == FxKind::Beam) {
         let Some(def) = content.0.weapon(fx.weapon) else { continue };
-        let (true, Some(scale), Some(name)) = (def.class.0 == MINING_BEAM_CLASS, def.shot_scale, def.fx.as_deref()) else { continue };
+        if !draws_model(look, def) {
+            continue;
+        }
+        let (Some(scale), Some(name)) = (def.shot_scale, def.fx.as_deref()) else { continue };
         let key = name.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
         let found = models
             .0
             .entry(key.clone())
             .or_insert_with(|| {
-                load_named_model(&vfs.0, &key, "mining beam model").map(|(path, mut m)| {
+                load_named_model(&vfs.0, &key, "beam model").map(|(path, mut m)| {
                     additive_if_plain(&mut m.nodes);
                     (path, Arc::new(m))
                 })
@@ -286,6 +313,26 @@ mod tests {
         assert_ne!(tinted, vec![LinearRgba::new(0.2, 0.4, 1.0, 1.0)], "not read as linear values");
         let (_, plain) = spawn_authored(BEAM_UNLIT, false, [0.2, 0.4, 1.0]);
         assert_eq!(plain, vec![LinearRgba::WHITE]);
+    }
+
+    /// The mining beam is its model under every look; the other model beam classes under the Stock look only, and a
+    /// weapon without a model beam scale (another class, or a game that does not draw the class so) never.
+    #[test]
+    fn the_stock_look_draws_every_model_beam_class_and_the_remaster_look_the_mining_beam_only() {
+        let def = |class: &str, scaled: bool| {
+            let mut d = sta_content::WeaponDef::new("w", class, sta_content::WeaponKind::Beam);
+            d.fx = Some("beam.sod".into());
+            d.shot_scale = scaled.then_some(sta_content::def::ShotScale { radius: sta_sim::Fixed::ONE, length: sta_sim::Fixed::ONE });
+            d
+        };
+        for class in sta_content::weapon::MODEL_BEAM_CLASSES {
+            assert!(draws_model(RenderProfile::Stock, &def(class, true)), "{class}");
+            assert_eq!(draws_model(RenderProfile::Refit, &def(class, true)), *class == MINING_BEAM_CLASS, "{class}");
+            assert!(!draws_model(RenderProfile::Stock, &def(class, false)), "{class}");
+        }
+        let mut bare = def("tractor_bm", true);
+        bare.fx = None;
+        assert!(!draws_model(RenderProfile::Stock, &bare), "no model named");
     }
 
     #[test]

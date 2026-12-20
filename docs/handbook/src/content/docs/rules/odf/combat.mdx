@@ -203,7 +203,10 @@ impact, a self-destruct or a ring. The legacy profiles look up only the
 first 15 characters, including the extension. Keep the full filename within
 that limit; a longer name is cut and the cut name is looked up, so it
 silently finds nothing. Native uses the whole name. A missing file is silent. An omitted
-key inherits the parent class's value.
+key inherits the parent class's value. Under the Fleet Operations profiles a
+`rumbleexplode` explosion sounds the same way, once, on its first moment. STA64
+does not make the explosions of mines, the omega weapon or the latinum blast
+yet, so an `explSound` on those stays silent.
 
 Artillery ordnance (`classLabel = "artillery"`) fired at a location makes its
 `objectName` explosion where it lands, with `blastRadius`, in Armada I, Armada

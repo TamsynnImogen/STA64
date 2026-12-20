@@ -56,6 +56,51 @@ fn torpedo() -> WeaponDef {
 fn tractor() -> WeaponDef {
     weapon("w_tractor", "tractor_bm", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("beamspr") })
 }
+/// A hologram generator's ordnance: a projectile kind drawn as a model beam (`mining_beam`) for its two-second `lifeSpan`.
+fn hologen() -> WeaponDef {
+    let mut w = weapon("w_holo", "hologenerator", WeaponKind::Projectile, ShotLook { life_span: Some(2.0), ..look("torpspr") });
+    w.fx = Some("holobeam.sod".into());
+    w.shot_scale = Some(sta_content::def::ShotScale { radius: Fixed::from_int(2), length: Fixed::from_int(5) });
+    w
+}
+
+/// Under the Stock look the hologram generator's shot is a beam (its model, `mining_beam`) for its ordnance's
+/// `lifeSpan`, however its recipe is shaped; the Remaster look keeps today's drawing.
+#[test]
+fn under_stock_a_model_beam_class_is_a_beam_for_its_life_span() {
+    let setup = Setup::new(ShotCfg::default()).fire(4, "w_holo", 5);
+    let holo = setup.db.key("w_holo").unwrap().0;
+    let beams = |profile| {
+        let mut app = setup.app(Some(profile));
+        let mut lives = std::collections::BTreeSet::new();
+        for _ in 0..20 {
+            app.update();
+            let mut q = app.world_mut().query::<&super::super::weapons::WeaponFx>();
+            lives.extend(q.iter(app.world()).filter(|f| f.weapon.0 == holo && f.kind == super::super::weapons::FxKind::Beam).map(|f| f.life.to_bits()));
+        }
+        lives.into_iter().map(f32::from_bits).collect::<Vec<_>>()
+    };
+    assert_eq!(beams(RenderProfile::Stock), vec![2.0 * sta_sim::TICK_HZ as f32]);
+    assert!(beams(RenderProfile::Refit).iter().all(|l| *l != 2.0 * sta_sim::TICK_HZ as f32), "the Remaster look keeps today's drawing");
+}
+
+/// The Armada II family draws the repulsion field's shot as a pulse streak (its sprite, `Radius`, `Length`); Armada I
+/// and Native keep today's drawing.
+#[test]
+fn the_repulsion_field_shot_is_a_streak_in_the_armada_two_family_only() {
+    use sta_content::Profile;
+    let t = table();
+    let field = weapon("w_field", "rfield", WeaponKind::Projectile, ShotLook { length: Some(30.0), ..look("pulsespr") });
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let spec = stock_spec_in(RenderProfile::Stock, profile, &field, &t).unwrap_or_else(|| panic!("{profile:?}"));
+        assert_eq!((spec.path, spec.length), (ShotPath::Streak, 30.0), "{profile:?}");
+        assert_eq!(stock_spec_in(RenderProfile::Refit, profile, &field, &t), None, "{profile:?}");
+    }
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        assert_eq!(stock_spec_in(RenderProfile::Stock, profile, &field, &t), None, "{profile:?}");
+    }
+    assert!(!takes_team_colour("rfield"), "no colour of its own");
+}
 
 #[test]
 fn which_classes_take_the_stock_path_in_each_look() {
@@ -380,6 +425,7 @@ fn with_pulse(rules: ShotCfg, at_end: bool, flight: bool, pulse: WeaponDef) -> C
         Hardpoint { weapon: DefRef::new("w_torp"), node: "hp_torp".into(), arc: None },
         Hardpoint { weapon: DefRef::new("w_tractor"), node: "hp_tractor".into(), arc: None },
         Hardpoint { weapon: DefRef::new("w_art"), node: "hp_art".into(), arc: None },
+        Hardpoint { weapon: DefRef::new("w_holo"), node: "hp_holo".into(), arc: None },
     ];
     let mut target = UnitDef::new("t_target", "cruiser");
     // Every hit rolls engines, whose aim list names the node(s) a beam ends at.
@@ -428,6 +474,7 @@ fn with_pulse(rules: ShotCfg, at_end: bool, flight: bool, pulse: WeaponDef) -> C
         })
         .weapon(tractor())
         .weapon(weapon("w_art", "artillery", WeaponKind::Projectile, look("torpspr")))
+        .weapon(hologen())
         .unit(ship)
         .unit(target)
         .unit(UnitDef::new("t_planet", "planet"))
@@ -1329,7 +1376,7 @@ fn a_beneficial_beam_on_an_unshielded_target_draws_no_impact_flare() {
         let mut r = sta_content::Rules::default();
         r.shots = ShotCfg::default();
         let mut builder = ContentBuilder::default().profile(profile);
-        for w in ["w_phaser", "w_phaser_heal", "w_pulse", "w_torp", "w_tractor", "w_art"] {
+        for w in ["w_phaser", "w_phaser_heal", "w_pulse", "w_torp", "w_tractor", "w_art", "w_holo"] {
             builder = builder.weapon(db.weapon(db.key(w).unwrap()).unwrap().clone());
         }
         for u in ["t_ship", "t_target"] {

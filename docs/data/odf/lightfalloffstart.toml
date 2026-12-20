@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Distance where the glow begins to fade"
 
 [support]
-status = "partial"
-note = "Distance up to which the ordnance light (and, under the Fleet Operations hooks, an object's light) is full; engine default when absent. Drawn on the Stock hulls for the shots the Stock look draws, the special ordnance it tracks in flight and the black hole creator and flux wave; the rest of the special ordnance carries no light yet (see lightColor)."
+status = { A1 = "partial", A2 = "partial", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Distance up to which the ordnance light (and, under the Fleet Operations hooks, an object's light) is full; engine default when absent. Drawn on the Stock hulls for the shots the Stock look draws, the repulsion field's shot (Armada II family), the special ordnance it tracks in flight, the black hole creator and flux wave, and the Fleet Operations object lights; the rest of the special ordnance carries no light yet, and stock Armada II shows ordnance lights only at its higher detail levels (see lightColor)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

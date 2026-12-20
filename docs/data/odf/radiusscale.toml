@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Scale of the beam model radius, varying with target distance"
 
 [support]
-status = "partial"
-note = "Mining-beam model radius scale; absent or not positive counts as one. The engine's root default was not traced. Read in all five games."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+status = { A1 = "partial", A2 = "partial", FO3 = "partial", FO4 = "yes", Roots = "yes" }
+note = "Model beam cross-section scale: the mining beam, tractor beam, holding beam and hologram generator ordnance are drawn as their shotGeometry model from the firing point toward the target, scaled (radiusScale, radiusScale, length / lengthScale), in the Armada II family (one engine routine; the hooks leave it alone). Absent: the class default, the same for all four classes in the Armada II family (executable, static); Armada I and Native keep one (Armada I's class defaults were not read). A value of zero or below also takes the default (INTERIM: the engine applies it unchecked; no shipped data sets one). STA64 draws the mining beam's model in every look and the other three classes' under the Stock look. Gap: the other model beam classes (the Borg bore, the assimilation and resource extraction beams, the shield disruptor's beam) are not drawn as models yet; FO 4 and Roots data use none of them, so those two are graded yes. Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

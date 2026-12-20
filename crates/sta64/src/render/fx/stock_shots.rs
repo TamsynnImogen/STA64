@@ -9,7 +9,8 @@
 //! - **Which classes.** By ordnance class label: `phaser` and `warpcoreoverload` (Engine Overload, one beam per
 //!   target from its hits, `a1.rs`) are ribbons, `pphaser` a streak,
 //!   `photontorpedo`, `polerontorpedo`, `shieldremovingtorpedo`, `artillery`, `plasmacannon` and
-//!   `chainpulsar` sprites (read from the executable, static). Under the Fleet Operations hooks `unibeam` is drawn as
+//!   `chainpulsar` sprites (read from the executable, static); in the Armada II family the repulsion field's shot
+//!   (`rfield`) is a streak too ([`class_path_in`]). Under the Fleet Operations hooks `unibeam` is drawn as
 //!   `phaser`, flare included ([`drawing_class`]; read from the hooks, static), and the hooks' own torpedo class
 //!   (`unitorpedo`) is drawn by [`hook_spec`]: its sprite when `Sprite` names an entry of the table, else its
 //!   `shotGeometry` model at its own size facing its flight, sprite and emitter nodes included ([`pose_models`];
@@ -175,7 +176,24 @@ pub fn shot_spec(def: &WeaponDef, table: &SpriteTable) -> Option<ShotSpec> {
 
 /// [`shot_spec`], or why the class's shot keeps today's drawing.
 pub fn shot_spec_or_reason(def: &WeaponDef, table: &SpriteTable) -> Result<ShotSpec, &'static str> {
-    let path = class_path(drawing_class(def)).ok_or("its class has no stock drawing")?;
+    shot_spec_on(class_path(drawing_class(def)), def, table)
+}
+
+/// The ordnance class of the repulsion field's shot. The Armada II engine builds it on the pulse class and draws it in
+/// flight as a pulse streak, its `Sprite`, `Radius` (full width) and `Length` as a pulse's, no colour of its own, its
+/// light at the head (read from the executable, static; unchanged by FO 3.x, FO 4, Roots and their hooks). Armada I
+/// has the class too, but its drawing was not read there (Armada I keeps today's drawing).
+pub const REPULSION_FIELD_CLASS: &str = "rfield";
+
+/// [`class_path`] in the game `profile`: the Armada II family also draws the repulsion field's shot
+/// ([`REPULSION_FIELD_CLASS`]) as a streak.
+pub fn class_path_in(profile: sta_content::Profile, class: &str) -> Option<ShotPath> {
+    class_path(class).or_else(|| (profile.is_armada2() && class == REPULSION_FIELD_CLASS).then_some(ShotPath::Streak))
+}
+
+/// [`shot_spec_or_reason`] for a shot drawn on `path` (`None`: the class has no stock drawing).
+fn shot_spec_on(path: Option<ShotPath>, def: &WeaponDef, table: &SpriteTable) -> Result<ShotSpec, &'static str> {
+    let path = path.ok_or("its class has no stock drawing")?;
     let look = &def.look;
     let name = look.sprite.as_deref().ok_or("no Sprite key")?;
     let sprite = table.sprite(name).ok_or("its Sprite is in no sprite table")?;
@@ -208,7 +226,7 @@ pub fn stock_spec_in(look: RenderProfile, profile: sta_content::Profile, def: &W
     }
     match hook_spec(profile, def, table) {
         Some(spec) => spec.ok(),
-        None => shot_spec(def, table),
+        None => shot_spec_on(class_path_in(profile, drawing_class(def)), def, table).ok(),
     }
 }
 
