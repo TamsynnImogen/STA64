@@ -205,7 +205,7 @@ fn the_beam_grows_stands_and_retracts_without_a_fade() {
 }
 
 fn body(centre: Vec3) -> Body {
-    Body { centre, heading: Vec3::NEG_Z, a1_rotation: None, radius: 10.0, shield_hull: None, shields_up: false, planet: false, hardpoint: None }
+    Body { centre, heading: Vec3::NEG_Z, a1_rotation: None, radius: 10.0, shield_hull: None, shields_up: false, planet: false, hardpoint: None, shield_scale: 1.0 }
 }
 
 #[test]
@@ -244,6 +244,22 @@ fn a_beam_ends_on_the_shield_ellipsoid_while_shields_are_up_else_on_a_hardpoint_
     assert!(beam_end(start, &planet, false).distance(Vec3::new(0.0, 0.0, 50.0)) < 1e-4);
     // A muzzle inside the shield has nothing to cross.
     assert_eq!(beam_end(Vec3::new(0.0, 0.0, 1.0), &up, false), Vec3::new(0.0, 0.0, 1.0));
+}
+
+/// Roots' `shieldScale` (the body's `shield_scale`) moves a beam's end out to the ellipsoid with its radii times the key,
+/// about the same centre; 1 leaves it on the craft's own ellipsoid.
+#[test]
+fn a_beam_ends_on_the_ellipsoid_scaled_by_the_shield_scale() {
+    let (_, axes) = super::super::impacts::shield_axes(Vec3::NEG_Z, 10.0);
+    let up = Body { shields_up: true, ..body(Vec3::ZERO) };
+    let scaled = Body { shield_scale: 1.2, ..up.clone() };
+    let end = beam_end(Vec3::new(0.0, 0.0, 200.0), &scaled, false);
+    assert!(end.distance(Vec3::new(0.0, 0.0, axes.z * 1.2)) < 1e-3, "{end}");
+    let start = Vec3::new(120.0, 80.0, -60.0);
+    let (plain, big) = (beam_end(start, &up, false), beam_end(start, &scaled, false));
+    assert!(big.distance(plain * 1.2) < 1e-3, "{plain} {big}");
+    // Ignoring shields, the hull end does not move.
+    assert_eq!(beam_end(start, &scaled, true), Vec3::ZERO);
 }
 
 #[test]

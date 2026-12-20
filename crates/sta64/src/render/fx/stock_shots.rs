@@ -437,12 +437,15 @@ pub struct Body {
     pub planet: bool,
     /// The chosen hull hardpoint, where the model has it.
     pub hardpoint: Option<Vec3>,
+    /// The factor on the shield ellipsoid's radii where a beam ends on it: Roots' `shieldScale`, else 1
+    /// ([`super::stock_shield_hits::shield_collision_scale`]).
+    pub shield_scale: f32,
 }
 
 impl Body {
     /// A bare point (a shot at a place): the beam ends there.
     pub fn point(at: Vec3) -> Body {
-        Body { centre: at, heading: Vec3::NEG_Z, a1_rotation: None, radius: 0.0, shield_hull: None, shields_up: false, planet: false, hardpoint: None }
+        Body { centre: at, heading: Vec3::NEG_Z, a1_rotation: None, radius: 0.0, shield_hull: None, shields_up: false, planet: false, hardpoint: None, shield_scale: 1.0 }
     }
 
     pub(super) fn shield_frame(&self) -> (Vec3, Quat, Vec3) {
@@ -462,6 +465,7 @@ pub fn beam_end(start: Vec3, body: &Body, ignore_shield: bool) -> Vec3 {
     }
     if body.shields_up && !ignore_shield && body.radius > 0.0 {
         let (centre, rot, scale) = body.shield_frame();
+        let scale = scale * body.shield_scale;
         // On the line to the centre the hit is the ellipsoid's surface point in the direction of the start.
         let p = (rot.inverse() * (start - centre)) / scale;
         let n = p.length();
@@ -795,7 +799,8 @@ impl StockShots<'_, '_> {
         let hardpoint = hardpoint.and_then(|n| self.node_offset(id, n)).map(|o| centre + o);
         // Armada I's single pool is its shields (`a1_pool_up`): beams end on the ellipsoid and raise no flare.
         let shields_up = u.shields.iter().any(|s| s[0].to_f32() > 0.0) || self.content.as_ref().is_some_and(|c| stock_shield_hits::a1_pool_up(&c.0, link.curr(), u, 0.0));
-        Some(Body { centre, heading, a1_rotation, radius, shield_hull: shield_hull.copied(), shields_up, planet, hardpoint })
+        let shield_scale = self.content.as_ref().map_or(1.0, |c| stock_shield_hits::shield_collision_scale(c.0.profile(), c.0.unit(u.def)));
+        Some(Body { centre, heading, a1_rotation, radius, shield_hull: shield_hull.copied(), shields_up, planet, hardpoint, shield_scale })
     }
 
     pub(super) fn native_muzzle(&self, link: &SimLink, shooter: EntityId, slot: u8) -> Option<Vec3> {

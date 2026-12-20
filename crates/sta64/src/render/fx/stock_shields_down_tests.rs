@@ -485,8 +485,9 @@ fn install_the_shields_down_model_resolves_with_its_textures_and_flipbooks() {
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
-    let Some((path, model)) = crate::render::fx::mining_beam::load_named_model(&vfs, MODEL, "test") else {
-        panic!("the shields-down model {MODEL} is not in the install at {root}");
+    let default = default_model(sta_content::Profile::detect(&vfs));
+    let Some((path, model)) = crate::render::fx::mining_beam::load_named_model(&vfs, default, "test") else {
+        panic!("the shields-down model {default} is not in the install at {root}");
     };
     eprintln!("the shields-down model resolved to {path}");
     let geo = band_geometry(&model).expect("the model has bands");
