@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Station snaps to the grid when placed by a construction rig"
 
 [support]
-status = "no"
-note = "Read by the Fleet Operations 4.0 and Roots hooks only (snap of the site to a grid cell centre, ghost drawn cell by cell); not implemented: the grid size the snap uses is not established."
+status = "yes"
+note = "Read by the Fleet Operations 4.0 and Roots hooks only, on the built station's class (`true`, `false`, else a number other than zero; inherited; absent off). Every build order, a player's or a computer's, builds the station at the snapped site, and the placement test and the placement ghost use the same point: x and z are each divided by the station placement cell (`STATION_PLACEMENT_GRID_SIZE` from `RTS_CFG.h`, else the engine's own size), truncated toward zero, plus half a cell, times the cell, in world coordinates with the map corner at zero. Roots adds the half cell only while the low byte of the class's `freighterSize` (non-zero by default) is not zero, so a class that sets it to zero snaps to the cell corner. Executables and hooks, static. Orbital stations keep their orbit slot. Stock Armada II and the Fleet Operations 3.x hook have no reader; Armada I has no such key."
 ignored = ["A1", "A2", "FO3"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

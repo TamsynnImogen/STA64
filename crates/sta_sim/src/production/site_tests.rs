@@ -240,3 +240,32 @@ fn a_latinum_field_never_blocks_a_station_site() {
         assert_eq!(place(&db, "bare", v(0, 0), &[("rock", v(0, 0))]), Err(SiteError::Blocked), "{profile:?}");
     }
 }
+
+/// `footprintAligned` (Fleet Operations 4 and Roots): the site snaps to the placement grid's cell centre, x and z
+/// cut toward zero; Roots puts it on the cell's corner when the class's `freighterSize` low byte is zero. The header's
+/// cell size counts, else the engine's own. Other games and unset classes keep the point.
+#[test]
+fn a_footprint_aligned_station_snaps_its_site_to_the_placement_grid() {
+    let odfs = [
+        ("aligned", "classLabel = \"starbase\"\nfootprintAligned = true\n"),
+        ("corner", "classLabel = \"starbase\"\nfootprintAligned = 1\nfreighterSize = 256\n"),
+        ("free", "classLabel = \"starbase\"\nfootprintAligned = 0\n"),
+    ];
+    let point = |x: f64, z: f64| Vec3 { x: Fixed::from_f64(x), z: Fixed::from_f64(z), ..Vec3::ZERO };
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        let db = stations(profile, &odfs);
+        let at = |name: &str, p: Vec3| site::aligned(&db, db.key(name).unwrap(), p);
+        assert_eq!(at("aligned", point(130.0, -20.0)), point(125.0, 25.0), "{profile:?}: cut toward zero, half a cell on");
+        assert_eq!(at("free", point(130.0, -20.0)), point(130.0, -20.0), "{profile:?}");
+        let corner = if profile == Profile::Fo4 { point(100.0, 0.0) } else { point(125.0, 25.0) };
+        assert_eq!(at("corner", point(130.0, -20.0)), corner, "{profile:?}: the low byte of freighterSize");
+        let mut rules = db.rules().clone();
+        rules.cfg.station_placement_grid_size = Some(Fixed::from_int(64));
+        let db = db.with_rules(rules);
+        assert_eq!(site::aligned(&db, db.key("aligned").unwrap(), point(130.0, 90.0)), point(160.0, 96.0), "{profile:?}: the header's cell");
+    }
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
+        let db = stations(profile, &odfs);
+        assert_eq!(site::aligned(&db, db.key("aligned").unwrap(), point(130.0, -20.0)), point(130.0, -20.0), "{profile:?}: no such key");
+    }
+}

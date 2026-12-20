@@ -1032,6 +1032,9 @@ pub struct CfgRules {
     pub easy_mining_modifier: Option<Fixed>,
     /// `HARD_MINING_MODIFIER` (float): the same on the hard and hardcore levels.
     pub hard_mining_modifier: Option<Fixed>,
+    /// `STATION_PLACEMENT_GRID_SIZE` (float): the side of the engine's station placement cells, which a
+    /// `footprintAligned` station's build site snaps to ([`station_grid_size`](CfgRules::station_grid_size)).
+    pub station_placement_grid_size: Option<Fixed>,
 }
 
 impl CfgRules {
@@ -1044,6 +1047,12 @@ impl CfgRules {
     /// crew at a yard yet; this is the rate it will use.
     pub fn yard_crew_per_sec(&self) -> Fixed {
         self.base_crew_per_sec.unwrap_or(Fixed::from_int(Self::DEFAULT_CREW_PER_SEC)).max(Fixed::ZERO)
+    }
+
+    /// The side of the station placement cells: `STATION_PLACEMENT_GRID_SIZE`, else the engine's own
+    /// ([`DEFAULT_STATION_PLACEMENT_GRID_SIZE`](crate::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE)).
+    pub fn station_grid_size(&self) -> Fixed {
+        self.station_placement_grid_size.unwrap_or_else(|| Fixed::from_f64(crate::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE))
     }
 
     /// `EASY_MINING_MODIFIER` when the header does not set it: the engine's own value (read from
@@ -1069,7 +1078,7 @@ impl CfgRules {
     }
 
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 15] = [
+    pub const KEYS: [&'static str; 16] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -1085,11 +1094,12 @@ impl CfgRules {
         "cfgRESOURCE_THREAT_PENALTY_COEFFICIENT",
         "EASY_MINING_MODIFIER",
         "HARD_MINING_MODIFIER",
+        "STATION_PLACEMENT_GRID_SIZE",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 15] {
+    fn texts(&self) -> [String; 16] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -1108,6 +1118,7 @@ impl CfgRules {
             real(self.resource_threat_penalty_coefficient),
             real(self.easy_mining_modifier),
             real(self.hard_mining_modifier),
+            real(self.station_placement_grid_size),
         ]
     }
 
@@ -1134,6 +1145,7 @@ impl CfgRules {
         let resource_threat_penalty_coefficient = real("cfgRESOURCE_THREAT_PENALTY_COEFFICIENT");
         let easy_mining_modifier = real("EASY_MINING_MODIFIER");
         let hard_mining_modifier = real("HARD_MINING_MODIFIER");
+        let station_placement_grid_size = real("STATION_PLACEMENT_GRID_SIZE");
         let mut int = |key: &str| {
             cfg.raw(key)?;
             let v = cfg.i64(key).map(|v| v.clamp(-1_000_000_000, 1_000_000_000));
@@ -1160,6 +1172,7 @@ impl CfgRules {
             resource_threat_penalty_coefficient,
             easy_mining_modifier,
             hard_mining_modifier,
+            station_placement_grid_size,
         }
     }
 }
@@ -2939,6 +2952,7 @@ mod cfg_tests {
         rules.cfg.deconstruct_percent_time = Some(Fixed::ONE);
         rules.cfg.biomatter_recycle_fraction = Some(Fixed::ONE);
         rules.cfg.map_edge_buffer = Some(Fixed::from_int(100));
+        rules.cfg.station_placement_grid_size = Some(Fixed::from_int(64));
         rules.cfg.freighters_per_moon = Some(4);
         rules.cfg.resource_threat_penalty_coefficient = Some(Fixed::ONE);
         rules.cfg.easy_mining_modifier = Some(Fixed::from_int(3));

@@ -1125,6 +1125,8 @@ impl Sim {
                 &mut self.units, db, &mut self.economy, &mut self.events, &mut self.confinement, self.bounds, tech,
                 |id| self.specials.stasis(id, self.clock) || self.dying.contains(id),
                 |id| self.specials.repeat_build_active(db, id),
+                |id| self.specials.build_boost(db, id, self.clock),
+                self.clock,
             );
             for old in completed.replaced_pods {
                 self.retire(old);

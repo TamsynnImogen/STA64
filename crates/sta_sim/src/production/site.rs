@@ -234,6 +234,16 @@ pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixe
     Some(Obstacle { body: (!skipped).then_some(body), grid })
 }
 
+/// Where a station of `what` ordered at `at` is built: a `footprintAligned` class (Fleet Operations 4 and Roots)
+/// snaps x and z to the station placement grid ([`sta_content::UnitDef::aligned_site`]); every placer's order and
+/// the placement test take the snapped point (read from the hooks, static). Any other class keeps `at`.
+pub fn aligned(db: &ContentDb, what: ContentKey, at: Vec3) -> Vec3 {
+    let cell = db.rules().cfg.station_grid_size();
+    db.unit(what)
+        .and_then(|d| d.aligned_site(db.profile(), cell, at.x, at.z))
+        .map_or(at, |(x, z)| Vec3 { x, z, ..at })
+}
+
 /// A new site's footprints and the map-edge margin it keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Candidate {

@@ -32,6 +32,8 @@ sources:
   - crates/sta_content/src/race.rs
   - crates/sta_sim/src/team_pool.rs
   - crates/sta_content/src/strategic_map.rs
+  - crates/sta_sim/src/specials/stock.rs
+  - crates/sta_content/src/stock_special.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -374,6 +376,25 @@ metalRecyclingFraction = 0.5
   classLabel = "craft"
   ship = 1
   buildTime = 40
+  ```
+- **Build boost (Roots).** A `speed_boost` weapon with a negative
+  `speedModifier` speeds up building instead of flying. While the producer
+  that carries it has it switched on, each of its builds counts the factor's
+  size times over: `-2` builds twice as fast, `-3` three times.
+  This covers a yard's or evolver's queue and a construction ship's work at
+  its site, whatever is built; recycling is not sped up, and the ship's speed
+  does not change. Stations may carry and switch on a speed boost in every
+  Armada II family profile. Other profiles ignore a negative factor (no speed
+  change, no build boost). In single-player and skirmish games the original
+  also scales a computer player's build time by its difficulty; STA64 does not
+  yet.
+
+  ```ini
+  // mymod_yardboost.odf: switched on at a shipyard
+  classLabel = "speed_boost"
+  special = 1
+  specialEnergyCost = 4
+  speedModifier = -2
   ```
 - **Recycling fractions.** `dilithiumRecyclingFraction` and
   `metalRecyclingFraction` set what a yard pays back; absent or negative, the

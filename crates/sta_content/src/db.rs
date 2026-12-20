@@ -2846,6 +2846,10 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 if era == ContentEra::Current && db.profile.is_armada2() && u.footprint_buffer() != Fixed::ZERO {
                     out.push(DigestEntry::new(digest::key("station-footprint-buffer:", name), fixed_text(u.footprint_buffer())));
                 }
+                // The grid snap of the build site (the freighterSize it reads is digested on its own).
+                if era == ContentEra::Current && u.footprint_aligned(db.profile) {
+                    out.push(DigestEntry::new(digest::key("station-footprint-aligned:", name), "1".to_owned()));
+                }
                 let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
                 if era >= ContentEra::PreA1BeamHardpoints && db.profile == Profile::Sta1Classic && !u.a1_attack_paths.is_empty() {
                     let mut entry = Canon::new();

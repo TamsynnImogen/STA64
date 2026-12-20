@@ -1231,6 +1231,34 @@ mod tests {
         (d, w)
     }
 
+    /// Roots reads a `downBuffer` of exactly zero as "hit effects see full shields"; absent (the engine's non-zero default), any
+    /// other value, minus zero and every other game do not. Invented values.
+    #[test]
+    fn a_zero_down_buffer_shows_full_shields_to_roots_hit_effects() {
+        for profile in crate::Profile::ALL {
+            let def = |text: &str| unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new());
+            let zero = def("classLabel = \"craft\"\ndownBuffer = 0\n").hit_effects_see_full_shields(profile);
+            assert_eq!(zero, profile == crate::Profile::Fo4, "{profile:?}");
+            for text in ["classLabel = \"craft\"\n", "classLabel = \"craft\"\ndownBuffer = 300\n", "classLabel = \"craft\"\ndownBuffer = -0\n"] {
+                assert!(!def(text).hit_effects_see_full_shields(profile), "{profile:?}: {text}");
+            }
+        }
+    }
+
+    /// `footprintAligned` is read by the Fleet Operations 4 and Roots hooks only: `true`/`false`, else a number
+    /// other than zero. Invented values.
+    #[test]
+    fn footprint_aligned_is_read_by_the_fleet_operations_four_hooks_only() {
+        for profile in crate::Profile::ALL {
+            let def = |text: &str| unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new()).footprint_aligned(profile);
+            let hooked = matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4);
+            assert_eq!(def("classLabel = \"starbase\"\nfootprintAligned = TRUE\n"), hooked, "{profile:?}");
+            assert_eq!(def("classLabel = \"starbase\"\nfootprintAligned = 2\n"), hooked, "{profile:?}");
+            assert!(!def("classLabel = \"starbase\"\nfootprintAligned = false\n"), "{profile:?}");
+            assert!(!def("classLabel = \"starbase\"\n"), "{profile:?}");
+        }
+    }
+
     /// Every game's engine runs black holes with the same keys, the Fleet Operations engines included;
     /// Native has none. Invented values.
     #[test]

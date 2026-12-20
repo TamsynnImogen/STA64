@@ -536,6 +536,7 @@ impl HitShields {
         &mut self,
         events: Vec<SimEvent>,
         view: &WorldView,
+        db: Option<&sta_content::ContentDb>,
         messages: &mut Messages<SimMsg>,
     ) {
         for event in events {
@@ -545,14 +546,19 @@ impl HitShields {
             };
             let id = messages.write(SimMsg(event));
             if let Some((target, facing)) = hit {
-                self.0.push((id, Self::raised(view.unit(target), facing)));
+                self.0.push((id, Self::raised(db, view.unit(target), facing)));
             }
         }
     }
 
-    pub(crate) fn raised(unit: Option<&sta_sim::UnitView>, facing: u8) -> bool {
-        unit.and_then(|u| u.shields.get(usize::from(facing)))
-            .is_some_and(|s| s[0] > sta_sim::Fixed::ZERO)
+    /// Whether the hit's impact counts the target's shields as up: the hit side's shields above zero after the
+    /// hit, or a Roots class whose hit effects see full shields
+    /// ([`sta_content::UnitDef::hit_effects_see_full_shields`]).
+    pub(crate) fn raised(db: Option<&sta_content::ContentDb>, unit: Option<&sta_sim::UnitView>, facing: u8) -> bool {
+        unit.is_some_and(|u| {
+            u.shields.get(usize::from(facing)).is_some_and(|s| s[0] > sta_sim::Fixed::ZERO)
+                || db.is_some_and(|db| db.unit(u.def).is_some_and(|d| d.hit_effects_see_full_shields(db.profile())))
+        })
     }
 
     pub(crate) fn get(&self, id: MessageId<SimMsg>) -> Option<bool> {
@@ -778,7 +784,7 @@ fn step_sim(
         if remap_replaced_selection(&mut selection, &events, link.real_curr(), link.player()) {
             selection_changed.write(SelectionChanged);
         }
-        hit_shields.publish(events, link.real_curr(), &mut out);
+        hit_shields.publish(events, link.real_curr(), content.as_deref().map(|c| &*c.0), &mut out);
     }
     // The session's game speed is lockstep state (a script's and the player's writes alike);
     // every peer paces its clock by it, so every peer's turns run at the same wall pace. A
@@ -926,17 +932,18 @@ mod tests {
         let mut samples = HitShields::default();
         let mut messages = Messages::default();
         let mut cursor = messages.get_cursor();
-        samples.publish(vec![hit.clone()], &view, &mut messages);
+        samples.publish(vec![hit.clone()], &view, None, &mut messages);
         view.tick += 1;
         view.units[0].shields[2][0] = Fixed::ZERO;
         samples.publish(
             vec![SimEvent::Spawned { id: EntityId(4) }, hit.clone()],
             &view,
+            None,
             &mut messages,
         );
         view.tick += 1;
         view.units[0].shields[2][0] = Fixed::from_int(2);
-        samples.publish(vec![hit], &view, &mut messages);
+        samples.publish(vec![hit], &view, None, &mut messages);
         let levels: Vec<_> = cursor
             .read_with_id(&messages)
             .map(|(_, id)| samples.get(id))

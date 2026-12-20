@@ -159,12 +159,13 @@ fn footprint_material(color: Color) -> StandardMaterial {
     }
 }
 
-/// Display-only cell spacing from the mounted header, including mod inheritance
-/// (D11). Missing or invalid data uses the stock header's 50-unit spacing.
-fn footprint_cell_size(cfg: Option<&sta_assets::cfg_h::CfgH>) -> f32 {
-    cfg.and_then(|c| c.f32("STATION_PLACEMENT_GRID_SIZE"))
+/// Display cell spacing: the content's station placement cell (`STATION_PLACEMENT_GRID_SIZE`, mod inheritance
+/// included, D11; else the engine's own), the cell a `footprintAligned` site snaps to. A size that is not positive
+/// draws the engine's own.
+fn footprint_cell_size(cfg: &sta_content::CfgRules) -> f32 {
+    Some(cfg.station_grid_size().to_f32())
         .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(50.0)
+        .unwrap_or(sta_content::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE as f32)
 }
 
 fn footprint_shape(radius: f32, cell_size: f32) -> (u32, f32) {
@@ -208,14 +209,7 @@ pub(crate) fn sync_footprints(
         return;
     };
     let Some(mut meshes) = meshes else { return };
-    let read_spacing = || {
-        footprint_cell_size(
-            mounted
-                .as_ref()
-                .and_then(|m| sta_content::layered::cfg_h(&m.0, "RTS_CFG.h"))
-                .as_ref(),
-        )
-    };
+    let read_spacing = || footprint_cell_size(&db.rules().cfg);
     if assets.is_none() {
         let Some(mut materials) = materials else {
             return;
@@ -537,14 +531,13 @@ mod tests {
 
     #[test]
     fn grid_spacing_uses_header_and_extreme_content_keeps_its_extent() {
-        use sta_assets::cfg_h::CfgH;
-        let cfg = CfgH::parse("float STATION_PLACEMENT_GRID_SIZE = 25.0;\n");
-        assert_eq!(footprint_cell_size(Some(&cfg)), 25.0);
+        let cell = |text: &str| footprint_cell_size(&sta_content::Rules::from_header(text).0.cfg);
+        let default = sta_content::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE as f32;
+        assert_eq!(cell("float STATION_PLACEMENT_GRID_SIZE = 25.0;\n"), 25.0);
         for value in ["0", "-5", "nan", "inf", "nonsense"] {
-            let cfg = CfgH::parse(&format!("float STATION_PLACEMENT_GRID_SIZE = {value};\n"));
-            assert_eq!(footprint_cell_size(Some(&cfg)), 50.0);
+            assert_eq!(cell(&format!("float STATION_PLACEMENT_GRID_SIZE = {value};\n")), default, "{value}");
         }
-        assert_eq!(footprint_cell_size(None), 50.0);
+        assert_eq!(cell(""), default);
         assert_eq!(footprint_shape(100.0, 25.0), (8, 25.0));
         let (cells, spacing) = footprint_shape(100_000.0, 25.0);
         assert_eq!(cells, 128);

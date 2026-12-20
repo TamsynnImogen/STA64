@@ -265,6 +265,15 @@ fn ticks_of(db: &ContentDb, def: ContentKey, factor: Option<f32>) -> u64 {
     db.unit(def).map_or(1, |d| d.build.ticks_with(factor))
 }
 
+/// The build ticks one sim tick adds to a job: one, or with Roots' build boost ([`crate::Specials::build_boost`])
+/// the factor's magnitude, spread over ticks so that a run of boosted ticks adds the factor times its length, give or
+/// take one tick (STA64's tick rounding of the engine's scaled time step). `clock` is the tick being stepped.
+fn build_steps(boost: Option<Fixed>, clock: sta_core::Tick) -> u64 {
+    let Some(factor) = boost.filter(|f| *f > Fixed::ZERO) else { return 1 };
+    let at = |tick: u64| (i128::from(factor.to_bits()) * i128::from(tick) / i128::from(Fixed::ONE.to_bits())) as u64;
+    at(clock.saturating_add(1)).saturating_sub(at(clock))
+}
+
 /// A queued job's build time in ticks: the time it took when it started, else its item's.
 fn job_ticks(db: &ContentDb, job: &Item, factor: Option<f32>) -> u64 {
     job.ticks.unwrap_or_else(|| ticks_of(db, job.def, factor))
@@ -606,7 +615,7 @@ impl Production {
                         Err(_) => return false,
                     }
                 } else {
-                    at
+                    site::aligned(db, what, at)
                 };
                 let obstacles = units
                     .iter()
@@ -774,6 +783,8 @@ impl Production {
         tech: crate::tech::BuildContext<'_>,
         paused: impl Fn(EntityId) -> bool,
         repeat_active: impl Fn(EntityId) -> bool,
+        boost: impl Fn(EntityId) -> Option<Fixed>,
+        clock: sta_core::Tick,
     ) -> Completions {
         let mut completed = Completions::default();
         if self.is_empty() {
@@ -789,7 +800,7 @@ impl Production {
             }
             let w = self.welds.get_mut(id).expect("listed");
             if paused(w.builder) { continue; }
-            w.done += 1;
+            w.done = w.done.saturating_add(build_steps(boost(w.builder), clock));
             let (done, ticks, builder) = (w.done, w.ticks, w.builder);
             let Some(s) = units.get_mut(id) else { continue };
             if done >= ticks {
@@ -831,7 +842,7 @@ impl Production {
             if let Some(head) = q.first_mut()
                 && head.started
             {
-                head.done = head.done.saturating_add(1);
+                head.done = head.done.saturating_add(build_steps(boost(yard), clock));
                 let delay = portal.map_or(0, sta_content::UnitDef::wormhole_open_ticks);
                 if head.done >= job_ticks(db, head, factor).saturating_add(delay) {
                     // Static hook evidence (#1681). Capacity includes the completing head.
@@ -1220,6 +1231,8 @@ mod queue_limit_tests;
 mod push_build_tests;
 #[cfg(test)]
 mod build_time_tests;
+#[cfg(test)]
+mod build_boost_tests;
 #[cfg(test)]
 mod provided_tests;
 

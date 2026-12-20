@@ -1112,7 +1112,7 @@ impl SkirmishController {
         let Some(map) = self.cfg.map.as_ref().filter(|_| {
             db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2()
         }) else {
-            return Some((self.sites_used, self.site(self.sites_used)));
+            return Some((self.sites_used, site::aligned(db, what, self.site(self.sites_used))));
         };
         let visible = view.visibility.iter().find(|(player, _)| *player == self.cfg.player);
         let known = || view.units.iter()
@@ -1134,7 +1134,8 @@ impl SkirmishController {
         // Try the next rings in the same order as the planner's old candidates.
         // Leave the cursor in place if everything is blocked so moving units can clear a site.
         let mut candidates = (self.sites_used..self.sites_used.saturating_add(60)).filter_map(|n| {
-            let at = self.site(n);
+            // A `footprintAligned` station is tested and reserved at the snapped point, as the hooks test it.
+            let at = site::aligned(db, what, self.site(n));
             site::check_candidate(Some(&map.bounds), site::candidate(db, what, at, site::FORWARD), obstacles.iter().copied())
                 .is_ok().then_some((n, at))
         });

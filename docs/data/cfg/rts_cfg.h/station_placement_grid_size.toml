@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "STATION_PLACEMENT_GRID_SIZE"
+status = { A2 = "partial", FO3 = "partial", FO4 = "yes", Roots = "yes" }
+note = "Side of the engine's station placement cells (the engine's own size when the header leaves it out). Fleet Operations 4 and Roots: a `footprintAligned` station's build site snaps to these cells (sta_sim production/site.rs, `site::aligned`), and the placement ghost draws its grid at this size; there it is applied. Stock Armada II and Fleet Operations 3.x have no snap; their only use is the placement grid's blocked cells, which every Armada II family engine quantises to these cells while STA64 tests exact rectangles (whether that changes any site is a bench question in docs/todo/odf-station-buffers-1768.md). Executables and hooks, static."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -160,6 +160,18 @@ fn a_neutral_impact_tint_preserves_the_mounted_art_even_at_low_shields() {
     }
 }
 
+/// Roots: a class with `downBuffer` exactly zero has its shields read as full by the hook, so it never shows its
+/// critical cap; the other Fleet Operations games keep the shield level. Invented values.
+#[test]
+fn a_roots_class_with_zero_down_buffer_never_shows_the_critical_cap() {
+    let mut unit = UnitDef::new("fixture", "craft");
+    unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("ShieldHit = \"Normal\"\nShieldHitCritical = \"Critical\"\ndownBuffer = 0\n".into())).unwrap());
+    assert_eq!(impact_model(Profile::Fo4, Some(&unit), 0.01).as_deref(), Some("normal"));
+    for profile in [Profile::FleetOps4, Profile::Fo3] {
+        assert_eq!(impact_model(profile, Some(&unit), 0.01).as_deref(), Some("critical"), "{profile:?}");
+    }
+}
+
 #[test]
 fn fleet_operations_selects_the_authored_critical_cap_at_or_below_twenty_percent() {
     let mut unit = UnitDef::new("fixture", "craft");
