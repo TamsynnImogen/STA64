@@ -124,6 +124,17 @@ still emits the normal timeline for investigation.
 | 20–23 Dec | — | Buffer, fixes from a dry run |
 | 24 Dec | — | Closed alpha out |
 
+### Numbered interception (#2294)
+
+Copy `tools/testbed/fixtures/interception/STA64Testbed_Interception` beside
+the generated base and Defence mods. Mount the new child with the scene
+`tools/testbed/fixtures/interception/interception.ini`. It inherits the PD
+laser, uses automatic point defence without the energy toggle, and fires
+four incoming torpedoes at a single defending mount. Look for a three-tick
+first interval, then six ticks until the salvo ends. A second salvo after
+one second of ready idle time should start the short interval again.
+Remove the numbered lines and reset fields for the plain-delay control.
+
 ### Optional launcher comparison (#2280)
 
 The [magazine fixture](../tools/testbed/fixtures/ammunition) is a loose

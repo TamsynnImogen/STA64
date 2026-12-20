@@ -1,0 +1,5 @@
+#include "tb_h_frigate.odf"
+weapon1 = "tb_torp"
+weapon2 = "tb_torp"
+weapon3 = "tb_torp"
+weapon4 = "tb_torp"

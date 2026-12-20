@@ -2354,6 +2354,8 @@ pub struct WeaponDamageControls {
     pub hull: Lookup,
 }
 
+/// Per-mount reload sequence for CannonImp and extension point defence.
+/// The first delay follows the first shot, and idle time starts after reload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CannonCycleDef {
     pub delays: Vec<Tick>,

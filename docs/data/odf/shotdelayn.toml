@@ -6,7 +6,7 @@ kind = "float;array"
 purpose = "Per-success firing delay cycle, N 0..63"
 
 [support]
-status = "yes"
-note = "Numbered shot delays exist only in the Fleet Operations hooks. The Evolution and Roots hooks run them as a cycle on the cannon class; the 3.x hook fires at the first numbered delay as a fixed delay. Native keeps the cycle."
-ignored = ["A1", "A2"]
+status = { A2 = "partial", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Fleet Operations hooks read numbered cannon delays. Evolution and Roots cycle, 3.x uses the first delay. The native point defence extension also supports contiguous shotDelay0 through shotDelay63 on Armada II family data. Invalid cycles revert to the plain delay. Original timer comparison pending."
+ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

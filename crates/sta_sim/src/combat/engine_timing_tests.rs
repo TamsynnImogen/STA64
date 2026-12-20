@@ -723,3 +723,41 @@ fn point_defence_without_toggle_stays_on_when_ordered_again() {
     }
     assert_eq!(off, [false]);
 }
+
+#[test]
+fn numbered_pd_gates_saturation_and_restores_mid_reload_for_both_classes() {
+    use sta_content::Profile;
+    for (profile, ordnance) in [(Profile::Native, false), (Profile::Fo4, true), (Profile::FleetOps4, true)] {
+        let fixture = pd_db(true, ordnance);
+        let mut builder = ContentDb::builder().profile(profile).features(fixture.features().clone());
+        for unit in fixture.units() {
+            builder = builder.unit(unit.clone());
+        }
+        for mut weapon in fixture.weapons().cloned() {
+            if weapon.odf == "fx_pd" {
+                weapon.cannon_cycle = Some(sta_content::def::CannonCycleDef {
+                    delays: vec![3, 6], repeat_at: 1, ready_idle_reset: 5,
+                });
+            }
+            builder = builder.weapon(weapon);
+        }
+        let (mut sim, boats, station) = pd_scene(builder.build().unwrap(), 5);
+        let (first, _) = run(&mut sim, boats, station, 0, 45);
+        assert_eq!(first, [43], "{profile:?}");
+        let mut copy = Sim::from_snapshot(&sim.snapshot(), sim.content().cloned()).unwrap();
+        let energy = sim.specials.energy_of(station).unwrap();
+        let mut later = Vec::new();
+        for tick in 45..65 {
+            let events = sim.step(&[]).events;
+            copy.step(&[]);
+            assert_eq!(sim.digest(), copy.digest(), "{profile:?} tick {tick}");
+            for event in events {
+                if matches!(event, SimEvent::Fired { shooter, hardpoint: 1, .. } if shooter == station) {
+                    later.push(tick);
+                }
+            }
+        }
+        assert_eq!(later, [46, 52, 58], "{profile:?}");
+        assert!(sim.specials.energy_of(station).unwrap() < energy);
+    }
+}

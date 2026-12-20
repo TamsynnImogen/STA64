@@ -1,0 +1,5 @@
+#include "tb_pd.odf"
+shotDelay0 = 0.1
+shotDelay1 = 0.2
+saveFireCyclePoint = 1
+shotCycleResetTime = 1

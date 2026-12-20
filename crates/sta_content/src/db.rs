@@ -2579,13 +2579,15 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             .fixed("boarding_rate", rule.boarding_rate).flag("boarding_subtract", rule.boarding_subtract)));
     }
     let features = db.weapon_features(w);
-    if alpha_parity && db.profile() == Profile::FleetOps4 {
-        if let Some(cycle) = &w.cannon_cycle {
-            c.raw("cannon_cycle", &group(Canon::new()
-                .list("delays", cycle.delays.iter().map(ToString::to_string))
-                .int("repeat_at", cycle.repeat_at as i128)
-                .int("ready_idle_reset", cycle.ready_idle_reset)));
-        }
+    let fo4 = alpha_parity && db.profile() == Profile::FleetOps4;
+    let intercepts = era == ContentEra::Current && w.kind == crate::WeaponKind::PointDefence && features.point_defense_cycles;
+    if (fo4 || intercepts) && let Some(cycle) = &w.cannon_cycle {
+        c.raw("cannon_cycle", &group(Canon::new()
+            .list("delays", cycle.delays.iter().map(ToString::to_string))
+            .int("repeat_at", cycle.repeat_at as i128)
+            .int("ready_idle_reset", cycle.ready_idle_reset)));
+    }
+    if fo4 {
         if let Some(name) = &w.ordnance_name {
             c.text("ordnance_name", name);
         }

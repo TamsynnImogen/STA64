@@ -88,6 +88,15 @@ a test of ordinary interception cannot verify a custom firing cycle.
   fixtures, support files, and repeated snapshots. They are not counts of tests
   run. No binaries, source fragments, stock assets or game frames are needed here.
 
+### Numbered point defence after the baseline (#2294)
+
+Row 45 now has a native path for both point defence classes. A numbered
+policy advances on a committed shot, keeps its own per-mount index and
+resets after the configured ready interval. Plain weapons keep their stock
+profile behaviour. Compare disabled time, zero-delay saturation, reload
+modifiers and misses with the original before grading it verified.
+The synthetic Defence child exercises repeated attacks.
+
 ## Launcher verification after #2301
 
 Row 32 (#2280) is implemented and awaits manual verification. The
