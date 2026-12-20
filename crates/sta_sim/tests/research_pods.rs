@@ -336,3 +336,83 @@ fn upgrade_research_replaces_the_matching_system_and_retains_its_prerequisites()
     assert_eq!(restored.unit(ship).unwrap().stats.max_speed, n(125));
     assert_eq!(restored.digest(), sim.digest());
 }
+
+/// Two instances of the same yard may occupy different sockets. Their
+/// queues remain independent while the root owns the physical links.
+#[test]
+fn attached_yards_reserve_slots_keep_queues_and_follow_the_root_across_saves() {
+    use sta_sim::command::Edit;
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let mut lab = UnitDef::new("lab", "research");
+        lab.hull = n(100);
+        lab.build.list.push(sta_content::DefRef::new("yard"));
+        lab.research_slots = [-120, 120].map(|x| ResearchSlot {
+            node: format!("dock{x}"), reserved_for: None,
+            pose: Some(RepairAttachment {
+                origin: at(x, 0, 0), axes: [at(1, 0, 0), at(0, 1, 0), at(0, 0, 1)],
+            }),
+        }).to_vec();
+        let mut yard = UnitDef::new("yard", "shipyard");
+        yard.hull = n(60);
+        let mut features = profile.features();
+        features.pay_on_queue = true;
+        yard.features = Some(features);
+        yard.build.ticks = 3;
+        yard.build.list.push(sta_content::DefRef::new("boat"));
+        let mut boat = UnitDef::new("boat", "craft");
+        boat.hull = n(15);
+        boat.build.ticks = 40;
+        boat.build.cost = vec![n(12)];
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(lab).unit(yard).unit(boat).build().unwrap());
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 17, map: Arc::new(MapDef::empty()), content: db.clone(),
+            players: [0, 1].map(|id| PlayerSetup {
+                id: PlayerId(id), team: TeamId(id), race: "synthetic".into(), control: Control::Human,
+            }).to_vec(), options: GameOptions::default(),
+        });
+        let root = sim.spawn_def(key(&sim, "lab"), PlayerId(0), at(500, 0, 500), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let owner = PlayerId(0);
+        sim.step(&[Command {
+            player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Cargo(owner, 0, n(60))),
+        }]);
+        let funds = |sim: &Sim| sim.view().player(owner).unwrap().resources[0];
+        let initial = funds(&sim);
+        assert!(build(&mut sim, root, "yard", 1));
+        assert!(build(&mut sim, root, "yard", 2));
+        assert!(!build(&mut sim, root, "yard", 3));
+        for _ in 0..12 { sim.step(&[]); }
+        let ids = sim.view().producer(root).unwrap().pods.clone();
+        assert_eq!(ids.len(), 2, "{profile:?}");
+        assert_eq!(sim.unit(ids[0]).unwrap().pos, at(380, 0, 500));
+        assert_eq!(sim.unit(ids[1]).unwrap().pos, at(620, 0, 500));
+        for (seq, &id) in ids.iter().enumerate() {
+            assert!(build(&mut sim, id, "boat", seq as u32 + 4));
+            assert_eq!(sim.view().producer(id).unwrap().queue, [key(&sim, "boat")]);
+        }
+        let mut peer = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+        for _ in 0..50 {
+            assert_eq!(peer.step(&[]).view.digest, sim.step(&[]).view.digest);
+        }
+        assert_eq!(sim.view().units.iter().filter(|u| u.def == key(&sim, "boat")).count(), 2);
+        assert!(build(&mut sim, ids[0], "boat", 6));
+        assert!(build(&mut sim, ids[1], "boat", 7));
+        assert_eq!(funds(&sim), initial - n(48));
+        let transfer = |seq, id, owner| Command {
+            player: PlayerId::SCRIPT, seq, kind: CommandKind::Edit(Edit::Team(id, PlayerId(owner))),
+        };
+        sim.step(&[transfer(8, root, 1)]);
+        // Both prepaid jobs refund to the previous owner, once each.
+        assert_eq!(funds(&sim), initial - n(24));
+        for &id in &ids {
+            assert_eq!(sim.unit(id).unwrap().owner, PlayerId(1));
+            assert!(sim.view().producer(id).is_none_or(|row| row.queue.is_empty()));
+        }
+        sim.step(&[transfer(9, ids[1], 0)]);
+        assert_eq!(sim.view().producer(root).unwrap().pods, [ids[0]]);
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(sim.digest(), loaded.digest());
+        assert!(loaded.despawn(root, None));
+        assert!(loaded.unit(ids[0]).is_none());
+        assert!(loaded.unit(ids[1]).is_some());
+    }
+}

@@ -128,7 +128,7 @@ impl Production {
                             (out.pos, out.heading)
                         });
                     let (pos, heading) = if let Some(builder_def) = db.unit(unit.def)
-                        && let Some(product) = db.unit(job.def).filter(|d| research::external_pod(builder_def, d))
+                        && let Some(product) = db.unit(job.def).filter(|d| research::external_pod(db, builder_def, d))
                     {
                         let slot = self.completed_slot(db, units, builder, builder_def, product)?;
                         let (pos, heading, axes) = research::pose(unit, builder_def, slot.slot)?;

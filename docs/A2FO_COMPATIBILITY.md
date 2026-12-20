@@ -20,6 +20,24 @@ with `STA64_GPU_TESTS=1` and optionally set `STA64_GPU_OUT` to a directory
 for the four synthetic panels. The fixture tests the HUD independently
 of simulation loading and requires no game install.
 
+## Field Yards after the baseline
+
+Row 69 (#2295), A2FOSquadrons, is partial. The guide's Configuration boundary
+(p. 564) and the extension's FOtestPodSelection scenario describe a research
+root with selectable shipyard children. An effective `selectPodsTogether = 1`
+enables clicks from either end and whole-group Shift toggles. The flag is off
+by default. The simulator attaches yards independently of this input option.
+Each child consumes a usable `podHardpoints` socket and retains its queue.
+The live relation survives snapshots without a new save field.
+
+FO3, FO4, Roots and Native have automated coverage in
+`sta_sim/tests/research_pods.rs` and `sta_content/src/unit.rs`.
+See `sta_ai/src/skirmish/tests.rs` for socket admission and
+`sta64/src/input/select.rs` for same-owner filtering and atomic limits.
+Stock A1/A2 keep their existing behaviour. Compare a real Field Yard and the
+[synthetic scenario](ALPHA_TESTBED.md#field-yards-2295) before grading parity.
+Squadron membership, repair and costs are separate (#2283).
+
 ## Capture variants after the baseline
 
 Row 16 (#2291) is partially implemented. The mounted A2-family database

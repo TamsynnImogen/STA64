@@ -1415,6 +1415,19 @@ pub const DEFAULT_STATION_PLACEMENT_GRID_SIZE: f64 = 50.0;
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
 
 impl UnitDef {
+    /// Fleet Operations field yards use research hardpoints for independently
+    /// usable shipyards. Attachment exists even with group selection off.
+    pub fn hosts_yards(&self, profile: crate::Profile) -> bool {
+        self.class.0 == "research" && !self.research_slots.is_empty()
+            && (profile.has_fo_hook() || profile == crate::Profile::Native)
+    }
+
+    /// The extension accepts only the effective literal 1. Selection is
+    /// local input policy, never a reason to change production or its digest.
+    pub fn selects_attached_yards(&self, profile: crate::Profile) -> bool {
+        self.hosts_yards(profile) && self.raw.str("selectPodsTogether") == Some("1")
+    }
+
     /// Whether the class is placed below the grid (`moveBelowCombatArea`). Absent, only the black hole
     /// class sets it; moons, wormholes, latinum and every other class do not (read from the executable,
     /// static). `distanceBelowGrid` alone never counts: Roots uses a positive value as an AI tag.

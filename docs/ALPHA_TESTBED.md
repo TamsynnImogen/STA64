@@ -177,3 +177,14 @@ First run without a stock shell. Then copy the generated
 distinct. Missing and empty settings should match each other, with no
 geometry on the first run and the Frigate on the second. Cancellation
 must clear the preview in both runs.
+
+### Field Yards (#2295)
+
+Place `tools/testbed/fixtures/field-yard/STA64Testbed_FieldYard` beside
+`STA64Testbed` and load the child's sibling `field.ini`. Two research
+stations each auto-queue two copies of the same yard using the parent's
+starbase hardpoints. Click a root or a dock to select three objects.
+Shift-click the second group to select six, then toggle either group off.
+On a staged copy set `selectPodsTogether = 0` to check independent selection.
+The docks should remain attached. Check the individual queues in a game
+with production enabled, including after a save and reload.
