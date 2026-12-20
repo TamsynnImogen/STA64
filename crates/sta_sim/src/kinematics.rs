@@ -343,8 +343,9 @@ fn steer_at(model: Model, u: &mut Unit, leg: Leg, v: Fixed, shift: Fixed) {
         _ => borg::travel_dir(u),
     };
     let (from, goal) = (u.pos, u.target);
-    // A craft with a pitch servo moves along the pitched nose it starts the tick with, its
-    // servo running as at impulse speed, in every warp phase (read from the executable, static).
+    // A craft with a pitch servo moves along its pitched nose with its servo running, in every
+    // warp phase (read from the executable, static). As at impulse speed STA64 moves it along
+    // the nose the tick starts with, one tick behind the original (which uses the new nose).
     let pitched = model == Model::Smooth && attitude::pitches(u);
     let (level, rise) = if pitched { attitude::cos_sin(smooth::pitch_of(u)) } else { (Fixed::ONE, Fixed::ZERO) };
     u.speed = u.speed.min(u.stats.max_speed);
@@ -421,10 +422,14 @@ pub(crate) fn step_shaped(model: Model, u: &mut Unit, leg: Leg, plan: Option<Pla
         _ => {
             let shift = leave_step(warp, u, now, radius, false);
             let heading = borg::travel_dir(u);
+            // The exit's forward push goes along the pitched nose of a pitching craft too.
+            let pitched = model == Model::Smooth && borg::params(u).is_none() && attitude::pitches(u);
+            let (level, rise) = if pitched { attitude::cos_sin(smooth::pitch_of(u)) } else { (Fixed::ONE, Fixed::ZERO) };
             let plan = Plan { warp: false, warp_out: false, ..plan.unwrap_or_default() };
             step_planned(model, u, leg, plan);
-            u.pos.x = u.pos.x + heading.0 * shift;
-            u.pos.z = u.pos.z + heading.1 * shift;
+            u.pos.x = u.pos.x + heading.0 * shift * level;
+            u.pos.y = u.pos.y + shift * rise;
+            u.pos.z = u.pos.z + heading.1 * shift * level;
         }
     }
 }
@@ -503,9 +508,9 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
 }
 
 /// A straight tick (no yaw) of a smooth craft with a pitch servo on a warp leg: it moves along
-/// the pitched nose it starts the tick with while its pitch servo aims at its goal (the idle
-/// rule without one), as in every phase of the original's warp (read from the executable,
-/// static).
+/// its pitched nose while its pitch servo aims at its goal (the idle rule without one), as in
+/// every phase of the original's warp (read from the executable, static). STA64 takes the
+/// nose the tick starts with, one tick behind the original, as at impulse speed.
 fn straight_pitched(u: &mut Unit, dt: Fixed) {
     let (level, rise) = attitude::cos_sin(smooth::pitch_of(u));
     let lim = smooth::limits(u, None, None);
@@ -1289,7 +1294,11 @@ mod smooth {
             true
         };
         let height_ok = (aim.y - u.pos.y).abs() <= st.too_close_to_turn;
-        let close = height_ok && (to_final <= st.too_close_to_turn || inside_circle);
+        // The close test measures the final point in three dimensions for a pitched craft, as
+        // its arrival does (read from the executable, static): a point within reach on the
+        // plane but farther in height is still steered to.
+        let near_final = if attitude::pitches(u) { to_final_3d } else { to_final };
+        let close = height_ok && (near_final <= st.too_close_to_turn || inside_circle);
 
         // Speed by distance along the nose, or full speed.
         // A pitched craft measures it along its pitched nose to the chase point on the line to

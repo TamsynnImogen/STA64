@@ -9,4 +9,4 @@ purpose = "Smooth physics: amount of roll while turning"
 status = "yes"
 note = "Smooth control: the craft banks into its turns by the value divided by 20 times the step's yaw change per second, in radians, fading to nothing at 45 degrees of pitch; a negative value banks out of the turn. The bank moves nothing but tilts the simulation's model nodes (firing nodes, torpedo origins, hit locations) with the drawn model. Absent: 0 (no bank), STA64's own value for an undefined one. Armada I and the Borg control do not read it. Read from the executables, static; the same in every Armada II family game."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

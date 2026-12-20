@@ -390,3 +390,65 @@ fn the_asked_speed_counts_the_climb() {
     assert!(near(smooth::requested_speed_3d(true, up, up, cs), product), "hooks: with the height term");
     assert!(near(smooth::requested_speed_3d(true, level, up, cs), 100.0 * cos.to_f32() as f64), "hooks: level nose drops it");
 }
+
+/// A point close on the plane and in height, but out of reach in three dimensions and behind
+/// the nose, is still steered to: the close test measures it in three dimensions as the arrival
+/// does, so the craft turns, reaches it and arrives instead of stopping for good.
+#[test]
+fn a_point_behind_and_above_is_reached() {
+    let goal = Vec3 { x: Fixed::ZERO, y: f(35.0), z: f(-30.0) };
+    let mut u = craft(pitched(PitchServo { omega: f(1.0), alpha: f(1.0), ..servo() }, 0.0));
+    // A tight turning circle, so the point never falls inside it on the way.
+    u.stats.turn_omega = f(1.0);
+    u.target = Some(goal);
+    tick(&mut u);
+    assert!(u.omega != Fixed::ZERO, "steers toward the point");
+    for _ in 0..(60 * TICK_HZ) {
+        tick(&mut u);
+        if u.target.is_none() {
+            break;
+        }
+    }
+    assert!(u.target.is_none(), "arrived");
+    let off = Vec3 { x: u.pos.x - goal.x, y: u.pos.y - goal.y, z: u.pos.z - goal.z };
+    assert!((off.x * off.x + off.y * off.y + off.z * off.z).sqrt() < f(40.0), "within tooCloseToTurn");
+}
+
+/// The smooth step asks a pitched craft for the chase pace along the three-dimensional chase
+/// direction: a steep chase point ahead of a level nose asks little, so the craft brakes, where
+/// a craft without a pitch servo keeps its cruise speed.
+#[test]
+fn the_step_asks_a_pitched_craft_for_the_climbing_pace() {
+    let aim = Vec3 { x: Fixed::ZERO, y: f(300.0), z: f(10.0) };
+    let queued = [Vec3 { x: Fixed::ZERO, y: f(300.0), z: f(2000.0) }];
+    let run = |attitude| {
+        let mut u = craft(attitude);
+        u.speed = f(80.0);
+        u.target = Some(aim);
+        step(Model::Smooth, &mut u, Leg { queued: &queued, ..Leg::default() });
+        u.speed
+    };
+    let level = run(None);
+    let pitched = run(pitched(servo(), 0.0));
+    assert!(pitched < level, "pitched {} vs level {}", pitched.to_f32(), level.to_f32());
+}
+
+/// The forward push of a warp exit goes along the pitched nose.
+#[test]
+fn the_warp_exit_push_follows_the_pitched_nose() {
+    use crate::movement::approach::Warp;
+    let mut u = craft(pitched(servo(), 0.0));
+    u.stats.warp_speed = f(400.0);
+    u.speed = f(400.0);
+    u.attitude = Some(Attitude { pitch: f(0.5), ..Attitude::default() });
+    u.target = Some(Vec3 { x: Fixed::ZERO, y: f(2000.0), z: f(4000.0) });
+    let mut warp = Warp::default();
+    let before = u.pos;
+    step_shaped(Model::Smooth, &mut u, Leg::default(), None, &mut warp, 0, f(200.0));
+    let (dy, dz) = (u.pos.y - before.y, u.pos.z - before.z);
+    assert!(dz > f(80.0) / Fixed::from_int(TICK_HZ as i32) * Fixed::from_int(2), "the push is there: {}", dz.to_f32());
+    // The impulse tick and the push both go along the nose the tick starts with.
+    let (cos, sin) = attitude::cos_sin(f(0.5));
+    let ratio = (dy / dz - sin / cos).abs();
+    assert!(ratio < f(0.001), "climbs along the nose: {}", (dy / dz).to_f32());
+}

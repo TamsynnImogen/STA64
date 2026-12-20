@@ -9,4 +9,4 @@ purpose = "Smooth physics: squares the damping curve when turning (values over 1
 status = "yes"
 note = "Smooth physics (Armada II family): a Boolean, read as true or false (any case), else the whole-number prefix of the text, non-zero for true; so a fraction below one reads false and 1.5 reads true. True squares the damping share inside turnControlAngle. Read from the executables, static; the same in every Armada II family game. Armada I has no such key."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

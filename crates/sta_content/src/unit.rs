@@ -72,6 +72,8 @@ pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, 
     let mut r = Reader { odf: ph, file, warnings: &mut *warnings };
     let mut m = movement_from_keys(|key| match key {
         "impulseSpeed" if combat_ok => Some(r.num(key).unwrap_or(A2_ROOT_IMPULSE_SPEED)),
+        // A Boolean, read below with the engines' Boolean rule.
+        "turnControlSquared" => None,
         _ => r.num(key),
     }, false);
     // `tooCloseForWarp` and `headingCloseEnoughForWarp` are ignored on purpose: the Armada II
@@ -1835,7 +1837,10 @@ maxRotationSpeed = 0.5
         let read = |value: &str| {
             let ph = odf(&format!("physics = \"smooth\"\ncombatSpeed = 10\nimpulseSpeed = 20\nturnControlSquared = {value}\n"))
                 .with_value_rules(sta_odf::ValueRules::Classic);
-            a2_movement(Some(&ph), None, "p.odf", &mut Vec::new()).turn_control_squared
+            let mut w = Vec::new();
+            let squared = a2_movement(Some(&ph), None, "p.odf", &mut w).turn_control_squared;
+            assert!(w.is_empty(), "{value}: {w:?}");
+            squared
         };
         for (value, squared) in [("0.5", false), ("1.5", true), ("2", true), ("-1", true), ("0", false), ("TRUE", true), ("false", false)] {
             assert_eq!(read(value), squared, "{value}");
