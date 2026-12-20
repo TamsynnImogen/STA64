@@ -145,7 +145,12 @@ fn shots_at(s: &mut Scene, shooter: EntityId, target: EntityId, ticks: u32, comm
 
 #[test]
 fn the_view_carries_what_the_target_tests_read() {
-    for profile in ARMADA_TWO {
+    // Stock Armada II has no combat situation to read them: its view stays empty.
+    let mut s = scene(Profile::Sta2Classic, hold(true, None), false);
+    let target = s.target;
+    s.sim.subsystems.edit(target, |r| r.derelict = true);
+    assert_eq!(s.sim.view().target_tests, crate::view::TargetTestsView::default(), "stock Armada II");
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let mut s = scene(profile, hold(true, None), false);
         let target = s.target;
         let empty = s.sim.view().target_tests.clone();

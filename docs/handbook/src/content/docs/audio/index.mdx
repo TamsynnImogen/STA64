@@ -198,10 +198,10 @@ the enemies within a circle of that reach that it could pick as a target, the
 best target, the nearest and the one with the most shields, once among all of
 them and once among those not marked invalid as a target for your side (a class
 with `invalidAsTarget`, an enemy your side is beaming to, or one an invalidating
-ordnance holds). It cannot pick a derelict unless it is on a search and destroy,
-a unit a mission script barred as a target for your side, any enemy when its
-class sets `canOnlyAttackPlanets`, or a unit in a nebula that hides its contents
-while it is outside one. Ties go to the first unit in STA64's order. A line in between reads the last assessment, so an
+ordnance holds). It cannot pick a derelict unless it is on a search and destroy
+or its race is one the engine exempts, a unit a mission script barred as a
+target for your side, any enemy when its class sets `canOnlyAttackPlanets`, or
+a unit in a nebula with `hideContents` while it is outside one. Ties go to the first unit in STA64's order. A line in between reads the last assessment, so an
 enemy that has just arrived, or one that has just died elsewhere in the square,
 may still count as it did. A unit without any weapon never picks a variant. Selecting it says the
 easy, normal or hard line by the enemies' total `attackPower` against the

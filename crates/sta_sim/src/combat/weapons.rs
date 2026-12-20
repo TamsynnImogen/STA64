@@ -1253,6 +1253,11 @@ impl Weapons {
         self.hidden = ids;
     }
 
+    /// The units inside a hiding nebula this step (ascending).
+    pub(crate) fn hidden(&self) -> &[EntityId] {
+        &self.hidden
+    }
+
     /// Whether a hiding nebula keeps `shooter` from firing at `target`: the
     /// target is inside one and the shooter is not (see `nebula`).
     pub(crate) fn screened(&self, shooter: EntityId, target: EntityId) -> bool {

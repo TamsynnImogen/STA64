@@ -115,10 +115,20 @@ fn a_craft_without_the_combat_bit_refuses_the_four_attack_orders() {
         s.sim.step(&[order(ME, Order::Stop { units: vec![me] })]);
         s.sim.step(&[order(ME, Order::SearchAndDestroy { units: vec![me] })]);
         assert_eq!(matches!(job(&s), Some(Job::SearchAndDestroy)), takes, "search and destroy, {caster}");
-        assert_eq!(crate::WorldSource::view(&s.sim).target_tests.is_searching(me), takes, "the view, {caster}");
         // Orders that are not those four stay open to it: a move, and an attack without a target.
         s.sim.step(&[order(ME, Order::AttackAny { units: vec![me] })]);
         assert!(matches!(job(&s), Some(Job::AttackAny)), "{caster}");
+    }
+}
+
+#[test]
+fn the_fleet_operations_view_lists_a_craft_on_search_and_destroy() {
+    for (profile, listed) in [(Profile::Sta2Classic, false), (Profile::Fo4, true)] {
+        let mut s = scene(profile, "st_caster", |_| {});
+        let me = s.me;
+        s.sim.step(&[order(ME, Order::SearchAndDestroy { units: vec![me] })]);
+        assert!(matches!(job(&s), Some(Job::SearchAndDestroy)), "{profile:?}: the order");
+        assert_eq!(crate::WorldSource::view(&s.sim).target_tests.is_searching(me), listed, "{profile:?}: the view");
     }
 }
 

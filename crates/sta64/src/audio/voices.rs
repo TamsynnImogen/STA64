@@ -2018,6 +2018,7 @@ mod tests {
             assert_eq!(found(&marked(1)), Some((2, vec![EntityId(10), EntityId(11)])), "{profile:?}: marked for the team");
             assert_eq!(found(&marked(2)), Some((2, vec![EntityId(10)])), "{profile:?}: marked for another team");
             assert_eq!(found(&boarded(0)), Some((2, vec![EntityId(10), EntityId(11)])), "{profile:?}: own transporter");
+            assert_eq!(found(&boarded(2)), Some((2, vec![EntityId(10)])), "{profile:?}: another team's transporter");
         }
         // A class invalid as a target is marked for every team under the Fleet Operations hooks.
         let decoy = [("decoy", 1, (100, 0), 0, None), ("warbird", 1, (0, 150), 0, None)];

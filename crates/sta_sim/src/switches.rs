@@ -96,6 +96,11 @@ impl SwitchTable {
         }
     }
 
+    /// The units with a seat barred from picking them (`AllowAsTarget`), with the barred seats' bits, ascending id.
+    pub(crate) fn barred_rows(&self) -> Vec<(EntityId, u32)> {
+        self.rows.iter().filter(|(_, s)| s.not_target_of != 0).map(|(id, s)| (id, s.not_target_of)).collect()
+    }
+
     /// Seat `by` may not pick `id` automatically.
     pub(crate) fn blocked_for(&self, id: EntityId, by: PlayerId) -> bool {
         by.0 < 32 && self.rows.get(id).is_some_and(|s| s.not_target_of & (1 << by.0) != 0)

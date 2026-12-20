@@ -125,8 +125,18 @@ fn an_ordered_attack_from_outside_never_hits_a_unit_in_a_hiding_nebula() {
         attack(&mut sim, 1, shooter, hidden);
         assert_eq!(hits(&mut sim, shooter, hidden, 90), 0, "{profile:?}");
         assert_eq!(sim.weapons.attack_of(shooter), Some(hidden), "{profile:?}: the order stays");
-        // The view lists the unit inside the hiding nebula, not the one outside.
-        assert_eq!(sim.view().target_tests.nebula_hidden, [hidden], "{profile:?}: the view");
+    }
+}
+
+#[test]
+fn the_fleet_operations_view_lists_the_units_in_a_hiding_nebula() {
+    for (profile, listed) in [(Profile::Sta2Classic, false), (Profile::Fo4, true)] {
+        let mut sim = game(profile, vec![neb("e_hide", v(1025, 1025))], [Control::Human, Control::Remote]);
+        let hidden = put(&mut sim, "e_target", 2, v(1025, 1025));
+        put(&mut sim, "e_post", 1, v(1325, 1025));
+        sim.step(&[]);
+        let expected: &[EntityId] = if listed { &[hidden] } else { &[] };
+        assert_eq!(sim.view().target_tests.nebula_hidden, expected, "{profile:?}");
     }
 }
 
