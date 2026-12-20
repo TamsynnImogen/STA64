@@ -8,3 +8,7 @@
 
 - [ ] Moving asteroid fields: the way ahead of a field is judged at the craft's present speed and a ring a body wider, not at its acceleration; a craft speeding up may still be refused a way ahead that would have cleared.
 - [ ] Moving asteroid fields: a way round is checked only to its tangent point and a ring's width past it; the flight on from there to the point is estimated straight, so a second belt beyond is found only on a later tick.
+- [ ] Route planner: the string pulling in the waypoint list a formation leader's route is captured as (`plan_points`) still allows only an open-space cell of extra cost on its first segment; give it the own-cell allowance too.
+- [ ] Moving asteroid fields: each judged craft checks every way round every field in range against every field, about four times the square of the fields near it per tick; a big belt could cache the fields in range per craft.
+- [ ] Moving asteroid fields: steering pushes the aim point on along the course (a second's flight, the path lead, the warp distance), which can lie beyond the span the way was checked for; the next tick judges afresh from where the craft is.
+- [ ] Route planner: add a unit test for the own-cell allowance in string pulling (an aim beyond a costly band from inside it), and one that a path round a nebula still never cuts through it.

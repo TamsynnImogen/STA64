@@ -336,10 +336,11 @@ fn judge_at(pos: Vec3, target: Vec3, fields: &[MovingField]) -> Way {
     judge(&craft, Fixed::from_int(12), fields, None).way
 }
 
-/// As [`judge_at`], for a craft already at its cruise speed.
+/// As [`judge_at`], for a craft already at its cruise speed on its course.
 fn judge_cruising(pos: Vec3, target: Vec3, fields: &[MovingField]) -> Way {
     let turn = || Fixed::ONE;
-    let craft = Craft { pos, target, speed: Fixed::from_int(140), moving: Fixed::from_int(140), body: Fixed::from_int(75), heading: (Fixed::ZERO, Fixed::ONE), turn_rate: &turn };
+    let heading = super::unit((target.x - pos.x, target.z - pos.z)).unwrap().1;
+    let craft = Craft { pos, target, speed: Fixed::from_int(140), moving: Fixed::from_int(140), body: Fixed::from_int(75), heading, turn_rate: &turn };
     judge(&craft, Fixed::from_int(12), fields, None).way
 }
 
@@ -476,7 +477,7 @@ fn a_craft_in_front_of_a_belts_head_passes_ahead_of_it() {
     // turn, going behind the belt a long way back down it.
     let p = v(250, -500);
     match judge_cruising(p, v(250, 1500), &train()) {
-        Way::Clear => {}
+        Way::Clear => panic!("flies straight on into the belt's head"),
         Way::Pass(aim) => assert!(aim.x > Fixed::from_int(250), "swung back to the belt's rear: {aim:?}"),
         Way::Wait => panic!("waits in front of the belt"),
     }
@@ -492,7 +493,7 @@ fn a_craft_ahead_of_a_field_moving_its_way_does_not_swing_to_its_rear() {
     let reach = Fixed::from_int(220 + 75 + 6);
     assert!(super::meets(p, dir, Fixed::from_int(140), Fixed::from_int(20), &f, reach).is_some(), "the straight course meets the field");
     match judge_cruising(p, t, &[f]) {
-        Way::Clear => {}
+        Way::Clear => panic!("flies straight on into the field"),
         Way::Pass(aim) => {
             assert!(aim.x > p.x, "turned back behind the field: {aim:?}");
             assert!(nearest_on_the_way(p, aim, &f) >= 220.0 + BODY, "the way ahead runs into the field");
@@ -577,4 +578,96 @@ fn an_armada_one_craft_in_front_of_a_belts_head_crosses_ahead_of_it() {
     assert!(arrived <= open + 60, "took {arrived} ticks against {open} on an open course");
     assert!(aside < 400.0, "strayed {aside} from the course");
     assert!(lowest >= 0.9 * 140.0, "slowed to {lowest}");
+}
+
+/// The whole flight from `p` by `aim` to `target` at 140 a second: how near it comes to `f`
+/// (moving on at its velocity).
+fn nearest_to_the_point(p: Vec3, aim: Vec3, target: Vec3, f: &MovingField) -> f64 {
+    let s = Fixed::from_int(140);
+    let (first, _) = super::unit((aim.x - p.x, aim.z - p.z)).unwrap();
+    let late = first / s;
+    let moved = MovingField { centre: Vec3 { x: f.centre.x + f.velocity.0 * late, y: Fixed::ZERO, z: f.centre.z + f.velocity.1 * late }, ..*f };
+    nearest_on_the_way(p, aim, f).min(nearest_on_the_way(aim, target, &moved))
+}
+
+#[test]
+fn a_field_coming_head_on_slightly_off_the_line_is_gone_round_from_rest() {
+    // A craft at rest, a field coming straight down its course a little to either side: it goes
+    // round the fixed side, never straight on.
+    for off in [-30, 30] {
+        let f = MovingField { centre: v(off, 1000), radius: Fixed::from_int(220), velocity: (Fixed::ZERO, Fixed::from_int(-60)) };
+        let way = judge_at(v(0, -1000), v(0, 1500), &[f]);
+        assert!(matches!(way, Way::Pass(_)), "offset {off}: {way:?}");
+    }
+}
+
+#[test]
+fn a_craft_with_no_way_past_and_no_safe_wait_never_flies_straight_on() {
+    // A field far faster than the craft, about to run over it: no way round and no safe wait.
+    let fast = MovingField { centre: v(-900, -900), radius: Fixed::from_int(220), velocity: (Fixed::from_int(400), Fixed::ZERO) };
+    let way = judge_cruising(v(0, -1000), v(0, 1500), &[fast]);
+    assert!(matches!(way, Way::Pass(_)), "{way:?}");
+}
+
+#[test]
+fn a_way_round_a_field_beside_the_course_does_not_lead_into_the_one_ahead() {
+    // A small field just beside the course near the craft, the field it would meet further on.
+    let (p, t) = (v(0, 0), v(0, 2500));
+    let beside = MovingField { centre: v(170, 300), radius: Fixed::from_int(60), velocity: (Fixed::from_int(-5), Fixed::ZERO) };
+    let ahead = moving(-500, 1000, 220, 60);
+    assert_eq!(judge_cruising(p, t, &[beside]), Way::Clear, "the small field alone is off the course");
+    let Way::Pass(aim) = judge_cruising(p, t, &[beside, ahead]) else { panic!("no pass") };
+    // The leg to the aim keeps clear of the field ahead; the straight line on from there to the
+    // point (judged afresh each tick in flight) at least never crosses the field itself.
+    let leg = nearest_on_the_way(p, aim, &ahead);
+    assert!(leg >= 220.0 + BODY, "the leg to {aim:?} runs into the field ahead ({leg})");
+    let near = nearest_to_the_point(p, aim, t, &ahead);
+    assert!(near >= 220.0, "the way by {aim:?} leads through the field ahead ({near})");
+}
+
+#[test]
+fn a_follower_never_takes_its_leaders_side_ahead_of_its_own_field_unchecked() {
+    // Fields faster than the craft, about to run over it: whichever side the leader went, the
+    // follower does not head off unchecked in front of its own field.
+    let turn = || Fixed::ONE;
+    let p = v(0, -1000);
+    let craft = Craft { pos: p, target: v(0, 1500), speed: Fixed::from_int(140), moving: Fixed::from_int(140), body: Fixed::from_int(75), heading: (Fixed::ZERO, Fixed::ONE), turn_rate: &turn };
+    let fast = MovingField { centre: v(-900, -900), radius: Fixed::from_int(220), velocity: (Fixed::from_int(400), Fixed::ZERO) };
+    for sign in [Fixed::ONE, -Fixed::ONE] {
+        let j = judge(&craft, Fixed::from_int(12), &[fast], Some((sign, fast.velocity)));
+        if let Way::Pass(aim) = j.way {
+            assert!(aim.x <= p.x, "side {sign:?}: heads in front of the field at {aim:?}");
+        }
+    }
+}
+
+#[test]
+fn an_armada_one_craft_crossing_ahead_of_a_belts_head_keeps_to_that_side() {
+    // Judged afresh each tick as it flies, the craft never swings from ahead of the head to
+    // behind it, or back.
+    let _g = crate::kinematics::a1::seam::set(crate::kinematics::a1_tests::params());
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+    let xs = [-1150, -850, -550, -250];
+    let map = belt_map(0, 60, 220, &xs, Vec::new());
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: armada_one(), players: vec![seat], options: GameOptions::default() });
+    let (from, to) = (v(650, -1500), v(650, 1500));
+    let ship = put(&mut s, from);
+    go(&mut s, &[ship], to);
+    let model = crate::kinematics::Model::for_content(s.content().unwrap());
+    let mut sides = Vec::new();
+    for _ in 0..900 {
+        s.step(&[]);
+        let u = s.unit(ship).unwrap().clone();
+        if gap(u.pos, to) < 200.0 {
+            break;
+        }
+        let turn = || crate::kinematics::cruise_turn_rate(s.content().map(|c| &**c), &u, model);
+        let craft = Craft { pos: u.pos, target: to, speed: u.stats.max_speed, moving: u.speed, body: s.body_radius(u.def), heading: u.heading, turn_rate: &turn };
+        let j = judge(&craft, Fixed::from_int(12), &s.moving_fields(), None);
+        if let Way::Pass(_) = j.way {
+            sides.push(j.side);
+        }
+    }
+    assert!(!sides.is_empty(), "never passed");
+    assert!(sides.iter().all(|&x| x == sides[0]), "switched sides: {sides:?}");
 }

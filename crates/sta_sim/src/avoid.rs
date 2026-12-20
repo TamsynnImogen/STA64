@@ -331,10 +331,13 @@ impl Sim {
                     moving::Way::Pass(aim) => {
                         // At least a second's flight on, and beyond where the flight model would
                         // read the aim point as the end of the order: braking onto it (or, Native,
-                        // stopping on it), or (Armada I) dropping out of warp. Past the tangent
-                        // point the course stays clear of the field gone round.
+                        // stopping on it), or (Armada I) dropping out of warp where the order is
+                        // long enough to warp at all. Past the tangent point the course stays
+                        // clear of the field gone round.
                         let st = unit.stats;
-                        let lead = far.max(st.max_speed).max(if flows { st.path_lead.max(st.too_close_for_warp) } else { Fixed::ZERO });
+                        let warps = crate::combat::ordnance_motion::length(crate::combat::ordnance_motion::difference(real, p)) >= st.too_close_for_warp;
+                        let warp = if warps { st.too_close_for_warp } else { Fixed::ZERO };
+                        let lead = far.max(st.max_speed).max(if flows { st.path_lead.max(warp) } else { Fixed::ZERO });
                         let aim = away_from(p, aim, lead);
                         if volume.is_none_or(|v| crate::boundary::contact::legal_target(&v, p, aim, ur, &solids)) {
                             if t == real {
