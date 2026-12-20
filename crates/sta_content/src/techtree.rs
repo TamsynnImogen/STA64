@@ -836,35 +836,53 @@ impl TechTree {
 
 // ---------------------------------------------------------------- .tt
 
-/// Drops `//` comments and `/* */` blocks (a `//` wins over a `/*` inside it,
-/// as in `//***[ BORG ]***`), keeping line breaks.
+/// Remove TT comments in source order, keeping line numbers for diagnostics.
+/// A hash starts a line comment even after a prerequisite (guide p. 85).
+/// Only a leading include directive and its delimited path need special care.
 fn strip_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while !rest.is_empty() {
-        let line = rest.find("//");
-        let block = rest.find("/*");
-        match (line, block) {
-            (Some(l), b) if b.is_none_or(|b| l < b) => {
-                out.push_str(&rest[..l]);
-                rest = rest[l..].find('\n').map_or("", |n| &rest[l + n..]);
-            }
-            (_, Some(b)) => {
-                out.push_str(&rest[..b]);
-                out.push(' ');
-                match rest[b + 2..].find("*/") {
-                    Some(j) => {
-                        // Keep the block's line breaks so line counts hold.
-                        out.push_str(&"\n".repeat(rest[b..b + 2 + j].matches('\n').count()));
-                        rest = &rest[b + 2 + j + 2..];
-                    }
-                    None => return out,
+    let mut block = false;
+    for line in text.split_inclusive('\n') {
+        let start = out.len();
+        let mut include = false;
+        let mut chars = line.trim_end_matches('\n').chars();
+        while let Some(c) = chars.next() {
+            if block {
+                if c == '*' && chars.as_str().starts_with('/') {
+                    chars.next();
+                    block = false;
                 }
+                continue;
             }
-            _ => {
-                out.push_str(rest);
-                break;
+            match c {
+                '/' if chars.as_str().starts_with('/') => break,
+                '/' if chars.as_str().starts_with('*') => {
+                    chars.next();
+                    block = true;
+                    out.push(' ');
+                }
+                '#' => {
+                    if !out[start..].trim().is_empty() || !chars.as_str().trim_start()
+                        .strip_prefix("include").is_some_and(|tail| tail.starts_with(|c: char| c.is_whitespace() || matches!(c, '"' | '<')))
+                    {
+                        break;
+                    }
+                    include = true;
+                    out.push('#');
+                }
+                '"' | '<' if include => {
+                    let end = if c == '<' { '>' } else { '"' };
+                    out.push(c);
+                    for ch in chars.by_ref() {
+                        out.push(ch);
+                        if ch == end { break; }
+                    }
+                }
+                _ => out.push(c),
             }
+        }
+        if line.ends_with('\n') {
+            out.push('\n');
         }
     }
     out
@@ -1513,6 +1531,20 @@ mod tests {
         };
         assert!(query(""));
         assert!(!query(r#"customEval="1 and 2""#));
+    }
+
+    #[test]
+    fn hashes_in_include_names_survive_but_comments_cannot_start_blocks() {
+        let source = "# included names are comments\n# include <a#b.tt> # /*\n#include\"b#c.tt\" // /*\nbase 0/*#*/#end";
+        let (tree, warnings) = TechTree::load("tech1.tt", &mut |file| match file {
+            "tech1.tt" => Some(source.into()),
+            "a#b.tt" => Some("yard 1 base\n".into()),
+            "b#c.tt" => Some("ship 1 yard\n".into()),
+            _ => None,
+        });
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(tree.len(), 3);
+        assert_eq!(tree.source("base").unwrap().line, 4);
     }
 
     #[test]

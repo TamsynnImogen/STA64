@@ -219,3 +219,13 @@ duplicate-parent warning. The effective products on each side are scout,
 destroyer and miner, in that order. Neither the label nor the extra cruiser
 is orderable. This scenario checks the resolved roster, independent of
 nested HUD navigation.
+
+### Text technology overrides (#2356)
+
+Place `tools/testbed/fixtures/technology/STA64Testbed_TextTree` beside
+the extracted STA64Testbed. Use the child with the default text tree.
+Check ordinary inherited ships first. The Titan requires both the second
+yard and research. Inspect the builder menu with each prerequisite
+separately and then with both. Remove only the trailing hash comments
+and the whole comment line in the loose child and compare a fresh mount.
+Availability and the content digest should agree.

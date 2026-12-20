@@ -127,3 +127,42 @@ fn a_malformed_include_leaves_no_partial_default_tree() {
     assert!(warnings.iter().any(|w| w.file == "broken.xml" && w.message.contains("malformed xml")), "{warnings:?}");
     assert!(warnings.iter().any(|w| w.message.contains("not gated")), "{warnings:?}");
 }
+
+#[test]
+fn commented_prerequisites_gate_player_and_ai_identically_to_plain_text() {
+    let plain = layer("plain-rows", &[("techtree/tech1.tt", "fbase 0\nfyard 1 fbase\nfcruiser 2 fbase fyard\n")], true);
+    let annotated = layer("hash-rows", &[("techtree/tech1.tt",
+        "fbase 0#start\r\nfyard 1 fbase # build at home\r\nfcruiser 2 fbase fyard # includes a fake.odf\r\n")], true);
+    for profile in Profile::ALL {
+        let read = |dir: &Path| {
+            let mut vfs = Vfs::default();
+            vfs.push_dir("fixture".into(), dir.to_owned()).unwrap();
+            let (index, _) = OdfIndex::build(&vfs);
+            ContentDb::load_as(&vfs, profile, &index).unwrap().0
+        };
+        let db = read(&annotated);
+        let tree = db.tech_tree().unwrap();
+        assert_eq!(tree.prerequisites("fcruiser"), ["fbase", "fyard"], "{profile:?}");
+        let reference = read(&plain);
+        // A profile can omit an unavailable option or show it disabled.
+        assert_eq!(start_options(&db), start_options(&reference), "{profile:?}");
+        let base = Owned::new("unitedfederation").with("fbase", 1);
+        assert!(!tree.availability_for_builder(&db, "fcruiser", "fbase", &base, false).is_available());
+        assert!(!tree.allows_ai_build(&db, "fcruiser", "fbase", &base, None));
+        let ready = base.with("fyard", 1);
+        assert!(tree.allows_ai_build(&db, "fcruiser", "fbase", &ready, None));
+        assert!(tree.availability_for_builder(&db, "fcruiser", "fbase", &ready, false).is_available());
+        assert_eq!(db.digest(), reference.digest(), "{profile:?}");
+    }
+}
+
+#[test]
+fn commented_self_include_keeps_parent_and_child_rows() {
+    let child = layer("hash-child", &[("techtree/tech1.tt",
+        include_str!("../../../tools/testbed/fixtures/technology/STA64Testbed_TextTree/techtree/tech1.tt"))], false);
+    let parent = layer("hash-parent", &[("techtree/tech1.tt", "fbase 0\nfyard 1 fbase\n")], true);
+    let (db, warnings) = load(&[("child", &child), ("parent", &parent)]);
+    let tree = db.tech_tree().unwrap();
+    assert!(tree.entry("fyard").is_some(), "{warnings:?}");
+    assert_eq!(tree.prerequisites("tb_t_titan"), ["tb_t_yard2", "tb_t_research"]);
+}
