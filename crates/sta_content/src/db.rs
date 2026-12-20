@@ -377,8 +377,17 @@ impl ContentDb {
     pub fn load_as(vfs: &sta_vfs::Vfs, profile: Profile, index: &OdfIndex) -> Result<(ContentDb, Vec<Warning>)> {
         let (mut db, mut warnings) = crate::odf::load(vfs, profile, index)?;
         let extension_damage = profile.is_armada2() && crate::profile::a2fo_module_selected(vfs, "A2FOWeaponDamageControls");
+        let intercept_timer = profile.is_armada2() && crate::profile::a2fo_module_selected(vfs, "A2FOPointDefenseCycles");
         for (_, def) in &mut db.defs {
             let Def::Weapon(weapon) = def else { continue };
+            // The extension gates target search even without numbered delays
+            // (guide pp. 543–544). Use the resolved scalar, including the weapon
+            // class default. Unextended stock and Roots retain their own timers.
+            if intercept_timer && weapon.kind == crate::WeaponKind::PointDefence && weapon.cannon_cycle.is_none() {
+                weapon.cannon_cycle = Some(crate::def::CannonCycleDef {
+                    delays: vec![weapon.refire], repeat_at: 0, ready_idle_reset: 0,
+                });
+            }
             let enabled = if profile == Profile::Native {
                 weapon.features.as_ref().unwrap_or(&db.features).weapon_damage_controls
             } else {

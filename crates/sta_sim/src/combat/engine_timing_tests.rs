@@ -761,3 +761,39 @@ fn numbered_pd_gates_saturation_and_restores_mid_reload_for_both_classes() {
         assert!(sim.specials.energy_of(station).unwrap() < energy);
     }
 }
+
+#[test]
+fn scalar_interception_gates_both_classes_under_saturation() {
+    use sta_content::{OdfIndex, Profile};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/testbed/fixtures/interception/STA64Testbed_ScalarPD");
+    let mut vfs = sta_vfs::Vfs::default();
+    vfs.push_dir("patrol".into(), path).unwrap();
+    let (index, _) = OdfIndex::build(&vfs);
+    for (profile, name) in [
+        (Profile::Sta2Classic, "tb_pd_cycle"),
+        (Profile::Fo4, "tb_pd_cycle"),
+        (Profile::FleetOps4, "tb_pd_screen"),
+    ] {
+        let (loaded, _) = ContentDb::load_as(&vfs, profile, &index).unwrap();
+        let gun = loaded.weapon(loaded.key(name).unwrap()).unwrap();
+        assert_eq!(gun.ordnance_defence, name == "tb_pd_screen");
+        // Keep the existing scene's range, ammo and energy controls. Use the
+        // loose mod's resolved class and reload policy for this mount.
+        let fixture = pd_db(profile == Profile::Fo4, gun.ordnance_defence);
+        let mut builder = ContentDb::builder().profile(profile).features(fixture.features().clone());
+        for unit in fixture.units() {
+            builder = builder.unit(unit.clone());
+        }
+        for mut weapon in fixture.weapons().cloned() {
+            if weapon.odf == "fx_pd" {
+                weapon.refire = gun.refire;
+                weapon.cannon_cycle.clone_from(&gun.cannon_cycle);
+            }
+            builder = builder.weapon(weapon);
+        }
+        let (mut sim, boats, station) = pd_scene(builder.build().unwrap(), 5);
+        let (fires, _) = run(&mut sim, boats, station, 0, 53);
+        assert_eq!(fires, [43, 46, 49, 52], "{profile:?}");
+    }
+}

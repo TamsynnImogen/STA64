@@ -1,0 +1,6 @@
+classLabel = "pointdefenselaser"
+wpnName = "Patrol laser"
+range = 400
+shotDelay = 0.1
+toggle = 1
+ordName = "tb_pd_ord"
