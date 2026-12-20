@@ -1,4 +1,4 @@
-# PR #0000: Specials: the probe torpedo per game
+# PR #2253: Specials: the probe torpedo per game
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
