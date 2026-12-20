@@ -307,6 +307,7 @@ pub fn facing(heading: (Fixed, Fixed), at: Vec3, from: Vec3) -> u8 {
 pub fn attacks_units(w: &sta_content::WeaponDef) -> bool {
     let tool = matches!(w.class.0.as_str(), "minebm" | "tractor_bm");
     w.kind != WeaponKind::PointDefence
+        && w.probe.is_none()
         && w.resupply_filter.is_none()
         && w.base.special != Some(true)
         && !crate::specials::is_special(w)
@@ -366,6 +367,19 @@ pub fn armed(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 /// sets it, and the engine code that holds fire was not found (not
 /// measured: Armada I, point defence and specials, which keep their rules).
 pub const START_HOLD_TICKS: u64 = 2 * TICK_HZ as u64;
+
+/// The probe launcher's reach test ([`Weapons::fire_probes`]): the centre distance `d` less both radii
+/// against the range squared, as the engine compares them (read from the executable, static). Worked in
+/// 128-bit integers, so no distance or range overflows.
+fn probe_reach(d: (Fixed, Fixed, Fixed), radii: Fixed, range: Fixed) -> bool {
+    // In 1/65536 of a unit: a square is in 2^-32 units.
+    let b = |v: Fixed| i128::from(v.to_bits() >> 16);
+    let distance_sq = b(d.0).pow(2) + b(d.1).pow(2) + b(d.2).pow(2);
+    // `range^2 + radii`, in 2^-16 units: the distance may not pass it.
+    let bound = b(range).pow(2) / 65_536 + b(radii);
+    // A bound past 2^44 units is beyond any distance on a map, and its square would not fit.
+    bound >= 0 && (bound >= 1 << 60 || distance_sq <= bound * bound)
+}
 
 /// A draw from the sim's RNG in [0, 1).
 pub(super) fn draw(rng: &mut Rng) -> Fixed {
@@ -1149,7 +1163,8 @@ impl Weapons {
         }
         let timed = |hp: &sta_content::Hardpoint| {
             db.weapon(hp.weapon.key)
-                .filter(|w| w.kind != WeaponKind::PointDefence && db.weapon_features(w).weapon_shot_timing)
+                // A probe launcher keeps its shot timer whatever the timing switch says: it fires only on it.
+                .filter(|w| w.kind != WeaponKind::PointDefence && (db.weapon_features(w).weapon_shot_timing || w.probe.is_some()))
         };
         if !def.hardpoints.iter().any(|hp| timed(hp).is_some()) {
             return;
@@ -1162,6 +1177,73 @@ impl Weapons {
             })) })
             .collect();
         self.mounts.insert(id, ready);
+    }
+
+    /// The probe launchers of `u` (Armada II family; [`crate::specials::probe`]): each ready one hits every craft
+    /// and station in its reach but `u` itself, up to its `maxTargets` and past its `hitCondition`, and puts a probe
+    /// at `u` aimed at each; with none it fires one probe at a point its range away. A launcher is ready on its shot
+    /// timer, as any weapon's; a unit that is dying, has its weapons off or is held fires none. The reach test is
+    /// the engine's: the centre distance less both radii against the range squared (read from the executable,
+    /// static; the Fleet Operations hooks leave the reach and the probe alone).
+    #[allow(clippy::too_many_arguments)]
+    fn fire_probes(&mut self, tick: u64, db: &ContentDb, units: &Entities, u: &Entity, def: &sta_content::UnitDef,
+        teams: crate::relations::Diplomacy<'_>, specials: &mut Specials, rng: &mut Rng)
+    {
+        if u.flags.contains(UnitFlags::WEAPONS_OFF) || u.flags.contains(UnitFlags::DYING) || u.is_unfinished()
+            || self.held.binary_search(&u.id).is_ok() || specials.stasis(u.id, tick)
+        {
+            return;
+        }
+        self.init_mounts(tick, db, u.id, def, rng);
+        for (i, hp) in def.hardpoints.iter().enumerate() {
+            let Some(w) = db.weapon(hp.weapon.key) else { continue };
+            let Some(probe) = w.probe else { continue };
+            if self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) {
+                continue;
+            }
+            let mut aims = Vec::new();
+            for t in units.iter() {
+                if aims.len() as u32 >= probe.max_targets {
+                    break;
+                }
+                if t.id == u.id || !matches!(t.kind, EntityKind::Craft | EntityKind::Station) || t.hull[0] <= Fixed::ZERO
+                    || t.flags.contains(UnitFlags::DYING)
+                {
+                    continue;
+                }
+                // `hitCondition` 1 skips enemies and 2 allies, as in every area launcher; the hooks add further
+                // modes, which STA64 does not tell apart yet and lets every craft through (INTERIM: a probe that
+                // does not move scans the same ground whichever craft it was aimed at).
+                let relation = teams.view(u.owner, t.owner);
+                if probe.hit_condition == 1 && relation == crate::view::Relation::Enemy
+                    || probe.hit_condition == 2 && relation == crate::view::Relation::Ally
+                {
+                    continue;
+                }
+                let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
+                let (dx, dy, dz) = (t.pos.x - u.pos.x, t.pos.y - u.pos.y, t.pos.z - u.pos.z);
+                if dx.abs() > w.range || dz.abs() > w.range {
+                    continue;
+                }
+                if probe_reach((dx, dy, dz), radius(t) + radius(u), w.range) {
+                    aims.push((t.pos, t.id));
+                }
+            }
+            if aims.is_empty() {
+                // A point the launcher's range away, in a direction drawn from the sim's RNG on the ground plane
+                // (INTERIM: the original's draw is not traced).
+                let (x, z) = (draw(rng) * Fixed::from_int(2) - Fixed::ONE, draw(rng) * Fixed::from_int(2) - Fixed::ONE);
+                let length = (x * x + z * z).sqrt();
+                let (x, z) = if length > Fixed::ZERO { (x / length, z / length) } else { (Fixed::ONE, Fixed::ZERO) };
+                aims.push((Vec3 { x: u.pos.x + x * w.range, y: u.pos.y, z: u.pos.z + z * w.range }, EntityId::NONE));
+            }
+            for (goal, target) in aims {
+                specials.launch_probe(db, tick, u.owner, w.key, u.pos, goal, target);
+            }
+            if let Some(m) = self.mounts.get_mut(u.id) {
+                m[i].ready = tick.saturating_add(shot_reload(true, w, Fixed::ONE, rng));
+            }
+        }
     }
 
     pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {
@@ -1557,6 +1639,9 @@ impl Weapons {
         for u in units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             let area_hazard = super::a1_area_cannon::is_area_hazard(db, def);
+            if db.profile().is_armada2() && def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.probe.is_some())) {
+                self.fire_probes(tick, db, units, u, def, teams, specials, rng);
+            }
             if def.hardpoints.is_empty() || (def.class.0 == "u_ball_obj" && !area_hazard) {
                 continue;
             }

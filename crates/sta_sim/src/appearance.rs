@@ -45,6 +45,18 @@ pub struct AppearanceView {
     /// ([`crate::script_draw`]).
     #[serde(default)]
     pub seat_colours: Vec<(PlayerId, [Fixed; 3])>,
+    /// The live probe torpedoes' scanners, in launch order: what each lets its owner's team see, for the fog
+    /// ([`crate::specials::probe`]).
+    #[serde(default)]
+    pub probe_scans: Vec<ProbeScanRow>,
+}
+
+/// A live probe torpedo's scanner: its owner, where it is and how far it sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeScanRow {
+    pub owner: PlayerId,
+    pub at: sta_core::Vec3,
+    pub range: Fixed,
 }
 
 /// A computer override that has hit: the firer, the target, the weapon and the tick of the hit.
@@ -149,6 +161,8 @@ impl Sim {
             attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
                 .map(|flight| (unit.id, [flight.pitch, flight.bank]))
                 .or_else(|| unit.attitude.map(|a| (unit.id, [a.pitch, a.roll])))).collect(),
+            probe_scans: self.specials.probe_eyes(self.content.as_deref()).into_iter()
+                .map(|eye| ProbeScanRow { owner: eye.owner, at: eye.pos, range: eye.range }).collect(),
             script_scales: self.script_draw.scale_rows(),
             seat_colours: self.script_draw.colour_rows(),
         }

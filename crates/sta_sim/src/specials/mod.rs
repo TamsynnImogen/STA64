@@ -58,6 +58,7 @@ pub(crate) mod a1;
 mod a2;
 mod a1_support;
 pub(crate) mod automatic;
+pub(crate) mod probe;
 pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
 pub use a1::researched_in_view as a1_weapon_researched;
 pub(crate) use a1::pd_enabled;
@@ -279,6 +280,8 @@ pub struct Specials {
     crew_delay: Vec<(EntityId, Fixed)>,
     pub(crate) a1: a1::State,
     pub(crate) a2: a2::State,
+    /// The live probe torpedoes, in launch order ([`probe`]); saved as a record of their own.
+    probes: Vec<probe::Probe>,
 }
 
 /// The Fleet Operations cloak's pending requests and recloak timers (snapshot format 122).
@@ -361,7 +364,7 @@ impl Specials {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty()
+        self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty() && self.probes.is_empty()
     }
 
     pub fn energy_of(&self, id: EntityId) -> Option<Fixed> {
@@ -566,6 +569,7 @@ impl Specials {
                 h.u64(u64::from(*on));
             }
         }
+        self.hash_probes(h);
     }
 
     pub(crate) fn to_rec(&self) -> SpecialsRec {
@@ -595,6 +599,7 @@ impl Specials {
             crew_delay: Vec::new(),
             a1: a1::State::from_rec(r.a1)?,
             a2: r.a2,
+            probes: Vec::new(),
         })
     }
 
@@ -1398,3 +1403,5 @@ mod a1_tests;
 
 #[cfg(test)]
 mod a2_tests;
+#[cfg(test)]
+mod probe_tests;

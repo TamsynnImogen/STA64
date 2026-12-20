@@ -37,6 +37,11 @@ use crate::Warning;
 /// Ordnance classes that are drawn as a beam rather than flown.
 pub const BEAM_CLASSES: &[&str] = &["phaser", "utribeam", "unibeam", "pdlbeam", "holding_bm", "tractor_bm"];
 
+/// The probe torpedo's ordnance class.
+pub const PROBE_CLASS: &str = "probetorpedo";
+/// A probe's `rangeScan` when absent (read from the executable, static).
+const PROBE_SCAN_DEFAULT: f64 = 200.0;
+
 /// Ordnance classes of the torpedoes that fly under `ordnance_flight` (a seeking launch phase,
 /// then a straight run at the target; read from the executable, static). The plasma cannon and
 /// the chain pulsar share their control but have a flight of their own and are not covered.
@@ -610,6 +615,27 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.base.ignore_valid_as_target = None;
     }
     d.area_launcher = is_area_launcher(&own);
+    // The probe torpedo is an engine class in every Armada II family game: a non-special area launcher fires one
+    // at each target it hits; it scans `rangeScan` around it for `lifeSpan`. Only Roots copies `detectCloak`
+    // into its scanner (read from the executables, static).
+    if profile.is_armada2() && own == "areacannon" && d.base.special != Some(true)
+        && ord_class.as_deref() == Some(PROBE_CLASS)
+        && let Some(ord) = ordnance
+    {
+        let (scan, life, sees_cloaked) = {
+            let mut o = Reader { odf: ord, file: &file, warnings: &mut *r.warnings };
+            // `detectCloak` is an integer: its whole part counts.
+            let sees_cloaked = profile == crate::Profile::Fo4 && ord.i64("detectCloak").is_some_and(|v| v != 0);
+            let scan = o.num("rangeScan").unwrap_or(PROBE_SCAN_DEFAULT).max(0.0);
+            let life = o.num("lifeSpan").map(|seconds| sta_core::seconds_to_ticks(seconds.max(0.0)));
+            (Fixed::from_f64(scan.min(1.0e6)), life, sees_cloaked)
+        };
+        d.probe = Some(crate::def::ProbeDef {
+            scan, life, sees_cloaked,
+            max_targets: r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32),
+            hit_condition: r.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32),
+        });
+    }
     if profile == crate::Profile::Sta1Classic && own == "areacannon" {
         use crate::def::{A1AreaCannon, A1AreaRelation};
         // The launcher defaults to 20 hits and no stance filter (static).
@@ -2536,5 +2562,36 @@ mod look_tests {
                 assert_eq!(special.duration, sta_core::seconds_to_ticks(seconds), "{profile:?}");
             }
         }
+    }
+
+    fn probe_in(profile: crate::Profile, launcher: &str, ordnance: &str) -> Option<crate::def::ProbeDef> {
+        let w = sta_odf::resolve("w", &mut |_| Some(format!("classLabel = \"areacannon\"\nordName = \"o\"\nrange = 400\n{launcher}"))).unwrap();
+        let o = sta_odf::resolve("o", &mut |_| Some(format!("classLabel = \"probetorpedo\"\n{ordnance}"))).unwrap();
+        weapon_def_for_profile("w", &w, Some(&o), profile, false, &mut Vec::new()).0.probe
+    }
+
+    /// The probe torpedo behind a non-special area launcher, in every Armada II family game: its scan reach, its
+    /// life (none: for ever) and the launcher's target cap and filter; `detectCloak` counts in Roots only.
+    #[test]
+    fn an_area_launcher_fires_probes_in_the_armada_two_family() {
+        let ord = "rangeScan = 650\nlifeSpan = 3\ndetectCloak = 1\n";
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let probe = probe_in(profile, "maxTargets = 2\nhitCondition = 1\n", ord).expect("a probe launcher");
+            assert_eq!(probe.scan, Fixed::from_int(650), "{profile:?}");
+            assert_eq!(probe.life, Some(sta_core::seconds_to_ticks(3.0)), "{profile:?}");
+            assert_eq!((probe.max_targets, probe.hit_condition), (2, 1), "{profile:?}");
+            assert_eq!(probe.sees_cloaked, profile == crate::Profile::Fo4, "{profile:?}");
+        }
+        let defaults = probe_in(crate::Profile::Fo4, "", "").unwrap();
+        assert_eq!((defaults.scan, defaults.life, defaults.sees_cloaked), (Fixed::from_int(200), None, false));
+        assert_eq!(defaults.max_targets, AREA_LAUNCHER_TARGETS);
+        // Armada I, Native, a special launcher and another launcher class fire no probe.
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Native] {
+            assert_eq!(probe_in(profile, "", ord), None, "{profile:?}");
+        }
+        assert_eq!(probe_in(crate::Profile::Fo4, "special = 1\n", ord), None);
+        let w = sta_odf::resolve("w", &mut |_| Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned())).unwrap();
+        let o = sta_odf::resolve("o", &mut |_| Some("classLabel = \"probetorpedo\"\n".to_owned())).unwrap();
+        assert_eq!(weapon_def_for_profile("w", &w, Some(&o), crate::Profile::Fo4, false, &mut Vec::new()).0.probe, None);
     }
 }

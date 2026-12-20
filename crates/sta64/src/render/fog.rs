@@ -439,7 +439,8 @@ pub fn view_upgrades(db: &ContentDb, view: &WorldView) -> sta_sim::ship_upgrades
 
 /// The discs `(x, z, radius)` that `player`'s team sees through: each of its units
 /// that has a sensor (`UnitDef::sensor`, or [`DEFAULT_SENSOR`] for units with no
-/// definition; not projectiles, which the view marks by not being selectable).
+/// definition; not projectiles, which the view marks by not being selectable), and
+/// each of its live probe torpedoes' scanners.
 pub fn sensor_discs(view: &WorldView, player: PlayerId, content: Option<&ContentDb>) -> Vec<(f32, f32, f32)> {
     let Some(me) = view.player(player) else { return Vec::new() };
     // Sight is shared between mutual allies only (SIM-63: the world view's
@@ -468,6 +469,10 @@ pub fn sensor_discs(view: &WorldView, player: PlayerId, content: Option<&Content
             let r = r * upgrades.as_ref().map_or(1.0, |upgrades| upgrades.sensor_multiplier(u.owner).to_f32());
             (r > 0.0).then(|| (u.pos.x.to_f32(), u.pos.z.to_f32(), r))
         })
+        // A live probe torpedo's scanner sees for its owner's team as a sensor does (`sta_sim::specials::probe`).
+        .chain(view.appearance.probe_scans.iter()
+            .filter(|scan| view.player(scan.owner).is_some_and(|o| ally(me, o.id) && ally(o, player)))
+            .map(|scan| (scan.at.x.to_f32(), scan.at.z.to_f32(), scan.range.to_f32())))
         .collect()
 }
 
@@ -962,6 +967,28 @@ mod tests {
         let mut g = grid();
         g.observe(&view(vec![unit(1, 2, 0, 0)]), PlayerId(1), None);
         assert_eq!(g.counts(), (0, 0));
+    }
+
+    /// A live probe torpedo's scanner clears its owner's fog, and an ally's, but not an enemy's.
+    #[test]
+    fn a_probe_scan_clears_the_fog_of_its_owners_team() {
+        let mut v = view(vec![]);
+        v.appearance.probe_scans = vec![sta_sim::appearance::ProbeScanRow { owner: PlayerId(1), at: sta_core::Vec3 { x: fx(2000), y: fx(0), z: fx(0) }, range: fx(500) }];
+        let mut mine = grid();
+        mine.observe(&v, PlayerId(1), None);
+        assert!(mine.visible_at(2000.0, 0.0) && mine.visible_at(2400.0, 0.0) && !mine.visible_at(2600.0, 0.0));
+        // The memory takes the sight in on the next update, as for a sensor.
+        v.appearance.probe_scans.clear();
+        mine.observe(&v, PlayerId(1), None);
+        assert!(!mine.visible_at(2000.0, 0.0) && mine.explored_at(2000.0, 0.0));
+        v.appearance.probe_scans = vec![sta_sim::appearance::ProbeScanRow { owner: PlayerId(1), at: sta_core::Vec3 { x: fx(2000), y: fx(0), z: fx(0) }, range: fx(500) }];
+        let mut theirs = grid();
+        theirs.observe(&v, PlayerId(2), None);
+        assert_eq!(theirs.counts(), (0, 0));
+        v.players[1].team = TeamId(1);
+        let mut ally = grid();
+        ally.observe(&v, PlayerId(2), None);
+        assert!(ally.visible_at(2000.0, 0.0));
     }
 
     #[test]

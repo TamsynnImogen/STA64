@@ -922,6 +922,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.economy.beam_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.mining_difficulty_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.invalid_targets.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.specials.probe_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1536,6 +1537,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the live probe torpedoes.
+        let (probe_rows, rest): (Vec<crate::specials::probe::Probe>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1819,6 +1826,7 @@ impl Sim {
         specials.restore_fleet_cloak(fleet_cloak_rows).ok_or_else(|| corrupt("Fleet Operations cloak rows"))?;
         specials.restore_max(energy_max_rows).ok_or_else(|| corrupt("special energy maximum rows"))?;
         specials.restore_invincible(invincible_rows).ok_or_else(|| corrupt("invincible flag rows"))?;
+        specials.restore_probes(probe_rows, content.as_deref()).ok_or_else(|| corrupt("probe torpedoes"))?;
         specials.a1.restore_mines(stock_mine_rows, content.as_deref(), clock)
             .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
@@ -2656,10 +2664,10 @@ mod tests {
         // scales and seat colours (two lists), the remembered drop-off stations and the computer
         // players' resource plans, then the script's unset game speed, the invincible flags and the
         // converted Mine attacks, freight motions and `HardpointShift` nodes (four empty lists), and the
-        // build-time modifier (one byte, 100), then the mining shots, the mining difficulty and the
-        // invalid-target marks (three empty lists).
-        assert_eq!(body[body.len() - 4], 100);
-        let mut numbered = body[..body.len() - 21].to_vec();
+        // build-time modifier (one byte, 100), then the mining shots, the mining difficulty, the
+        // invalid-target marks and the probe torpedoes (four empty lists).
+        assert_eq!(body[body.len() - 5], 100);
+        let mut numbered = body[..body.len() - 22].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
