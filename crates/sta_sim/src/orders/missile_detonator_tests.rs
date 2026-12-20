@@ -542,7 +542,7 @@ fn the_ram_keeps_to_the_ordered_target_after_a_beneficial_pick() {
             let ordered = spawn(&mut sim, "target", 1, 2000);
             let other = spawn(&mut sim, "target", 1, -2000);
             sim.weapons.set_attack(missile, ordered);
-            sim.weapons.set_beneficial_picks(vec![(missile, other)]);
+            sim.weapons.set_beneficial_picks(vec![(missile, Some(other))]);
             sim.steer_attackers(&sim.gravity_wells(), &[]);
             let goal = sim.unit(missile).unwrap().target.unwrap();
             assert_eq!(goal.x > Fixed::ZERO, controller, "{profile:?} controller {controller}");
