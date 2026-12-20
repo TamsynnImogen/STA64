@@ -423,6 +423,39 @@ pub(crate) fn weapon_def_with_a1(name: &str, odf: &Odf, ordnance: Option<&Odf>, 
     weapon_def_for_profile(name, odf, ordnance, crate::Profile::Native, a1, warnings)
 }
 
+/// Authored point defence cycles are all-or-nothing. In particular, a
+/// hole must not turn the prefix before it into a rapid repeating burst.
+/// Keep weapons without numbered fields on their existing profile path.
+fn interception_cycle(odf: &Odf) -> Result<Option<crate::def::CannonCycleDef>, ()> {
+    let mut delays = Vec::new();
+    let mut seen = 0u64;
+    let number = |key: &str| {
+        let text = odf.str(key).ok_or(())?.trim().trim_end_matches(';').trim();
+        let value = text.parse::<f64>().map_err(|_| ())?;
+        if value.is_finite() && value >= 0.0 { Ok(value) } else { Err(()) }
+    };
+    for key in odf.keys() {
+        let Some(prefix) = key.get(..9) else { continue };
+        if !prefix.eq_ignore_ascii_case("shotDelay") { continue; }
+        let suffix = &key[9..];
+        if suffix.is_empty() || !suffix.as_bytes()[0].is_ascii_digit() { continue; }
+        let index = suffix.parse::<usize>().map_err(|_| ())?;
+        if index >= 64 || seen & (1 << index) != 0 { return Err(()); }
+        seen |= 1 << index;
+        delays.resize(delays.len().max(index + 1), 0);
+        delays[index] = sta_core::seconds_to_ticks(number(key)?);
+    }
+    if delays.is_empty() { return Ok(None); }
+    if seen.count_ones() as usize != delays.len() { return Err(()); }
+    let optional = |key: &str| if odf.raw(key).is_some() { number(key) } else { Ok(0.0) };
+    let repeat = optional("saveFireCyclePoint")?;
+    if repeat.fract() != 0.0 || repeat >= delays.len() as f64 { return Err(()); }
+    Ok(Some(crate::def::CannonCycleDef {
+        delays, repeat_at: repeat as usize,
+        ready_idle_reset: sta_core::seconds_to_ticks(optional("shotCycleResetTime")?),
+    }))
+}
+
 pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> (WeaponDef, Option<FireArc>) {
     let a1 = profile == crate::Profile::Sta1Classic || a1_compat;
     let a2 = profile.is_armada2() && !a1_compat;
@@ -473,6 +506,19 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             None => absent_delay,
         }
     };
+    if kind == WeaponKind::PointDefence && !a1 {
+        match interception_cycle(odf) {
+            Ok(cycle) => d.cannon_cycle = cycle,
+            Err(()) => {
+                r.warnings.push(Warning::new(r.file, "invalid point defence cycle, using plain shotDelay"));
+                // Never use a stray numbered entry as the fallback.
+                if odf.raw("shotDelay").is_none() { d.refire = absent_delay; }
+                d.cannon_cycle = Some(crate::def::CannonCycleDef {
+                    delays: vec![d.refire], repeat_at: 0, ready_idle_reset: 0,
+                });
+            }
+        }
+    }
     d.fire_sound = r.text("fireSound");
     let cloak_class = CLOAK_CLASSES.contains(&own.as_str());
     d.effect_ticks = match r.num("effectTimer") {
@@ -1810,6 +1856,44 @@ mod tests {
                     let want = profile == Fo4 && zero;
                     assert_eq!(read(profile, class, step), want, "{profile:?} {class} {step:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn numbered_interception_policy_is_inherited_bounded_and_all_or_nothing() {
+        use crate::Profile;
+        for class in ["PointDefenseLaser", "OrdnanceDefenseWeapon"] {
+            let parse = |profile, fields: &str| {
+                let root = format!("#include \"base.odf\"\n{fields}\n");
+                let base = format!("[WeaponClass]\nclassLabel = \"{class}\"\nshotDelay = 2\nshotDelay0 = 0.1\n");
+                let odf = sta_odf::resolve("child", &mut |name| {
+                    Some(if name.starts_with("base") { base.clone() } else { root.clone() })
+                }).unwrap();
+                let mut warnings = vec![];
+                let gun = weapon_def_for_profile("child", &odf, None, profile, false, &mut warnings).0;
+                (gun.cannon_cycle, warnings)
+            };
+            for profile in Profile::ALL {
+                let (cycle, _) = parse(profile, "shotDelay1 = 0.2\nsaveFireCyclePoint = 1\nshotCycleResetTime = 3");
+                if profile == Profile::Sta1Classic {
+                    assert!(cycle.is_none());
+                    continue;
+                }
+                let cycle = cycle.unwrap();
+                assert_eq!((cycle.delays, cycle.repeat_at, cycle.ready_idle_reset), (vec![3, 6], 1, 90));
+            }
+            let fields = (1..64).map(|i| format!("shotDelay{i} = 0\n")).collect::<String>();
+            let (cycle, _) = parse(Profile::Fo4, &fields);
+            assert_eq!(cycle.unwrap().delays.len(), 64);
+            for bad in [
+                "shotDelay2 = 1", "shotDelay64 = 1", "shotDelay1 = NaN", "shotDelay1 = -1",
+                "shotDelay1 = 1x", "saveFireCyclePoint = 1", "saveFireCyclePoint = 0.5",
+                "shotCycleResetTime = -0.5", "shotCycleResetTime = inf",
+            ] {
+                let (fallback, warnings) = parse(Profile::Fo4, bad);
+                assert_eq!(fallback.unwrap().delays, [60], "{bad}");
+                assert!(!warnings.is_empty(), "{bad}");
             }
         }
     }

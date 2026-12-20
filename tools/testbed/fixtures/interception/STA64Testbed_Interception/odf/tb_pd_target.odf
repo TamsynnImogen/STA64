@@ -1,0 +1,3 @@
+#include "tb_t_scout.odf"
+maxHealth = 50000
+weapon1 = "tb_pd_cycle"

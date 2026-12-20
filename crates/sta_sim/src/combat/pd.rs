@@ -62,11 +62,33 @@
 use sta_content::{ContentDb, WeaponKind};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
-use super::weapons::{Shot, draw, flat};
+use super::weapons::{CannonProgress, Shot, draw, flat};
 use crate::Rng;
 use crate::event::{SimEvent, Target};
 use crate::specials::Specials;
 use crate::world::{Entities, Fnv, Table};
+
+type Progress = std::collections::BTreeMap<(EntityId, u8), CannonProgress>;
+
+/// Borrow the shared, snapshotted weapon state. Do not create a row until
+/// the mount actually fires. The ordinary PD cooldown and debt rules still
+/// apply to mounts without a numbered policy.
+struct Cycle<'a> {
+    tick: u64,
+    key: (EntityId, u8),
+    def: &'a sta_content::def::CannonCycleDef,
+    progress: &'a mut Progress,
+}
+
+impl Cycle<'_> {
+    fn fired(&mut self, mount: &mut Mount) {
+        let progress = self.progress.entry(self.key).or_default();
+        let delay = progress.next_delay(self.tick, self.def);
+        mount.ready = self.tick.saturating_add(delay);
+        progress.reset_at = (self.def.ready_idle_reset > 0)
+            .then(|| mount.ready.saturating_add(self.def.ready_idle_reset));
+    }
+}
 
 /// One PD hardpoint: the first tick it may cycle again (legacy model), and
 /// the energy model's switch and timer.
@@ -265,6 +287,7 @@ impl Pd {
         specials: &mut Specials,
         subsystems: &super::damage::Subsystems,
         ammunition: &mut super::ammunition::Ammunition,
+        progress: &mut Progress,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
     ) {
@@ -305,17 +328,19 @@ impl Pd {
                 if !feats.point_defense_cycles && !a1 {
                     continue;
                 }
+                let cycle = w.cannon_cycle.as_ref().filter(|def| def.repeat_at < def.delays.len())
+                    .map(|def| Cycle { tick, key: (u.id, i as u8), def, progress: &mut *progress });
                 let arc = super::weapons::ArcGate::for_mount(db, w, None);
                 if db.profile() == sta_content::Profile::FleetOps4 && w.ordnance_defence && feats.pd_energy {
                     if let Some(mounts) = self.ready.get_mut(u.id) {
-                        Self::fleet_ops_scan(&mut mounts[i], i as u8, w, u, db, units, teams, shots, specials, arc,
+                        Self::fleet_ops_scan(&mut mounts[i], cycle, i as u8, w, u, db, units, teams, shots, specials, arc,
                             |weapon| ammunition.spend(u, def, weapon.ammunition_cost), rng, events);
                     }
                     continue;
                 }
                 if feats.pd_energy || a1 {
                     self.energy_cycle(
-                        u.id, i, w, feats.pd_debt_timer || a1, db.profile().is_armada2(),
+                        u.id, i, w, cycle, feats.pd_debt_timer || a1, db.profile().is_armada2(),
                         u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
                     );
                     continue;
@@ -346,7 +371,11 @@ impl Pd {
                     self.ready.insert(u.id, vec![Mount::default(); def.hardpoints.len()]);
                 }
                 if let Some(r) = self.ready.get_mut(u.id) {
-                    r[i].ready = tick + w.refire.max(1);
+                    if let Some(mut cycle) = cycle {
+                        cycle.fired(&mut r[i]);
+                    } else {
+                        r[i].ready = tick + w.refire.max(1);
+                    }
                 }
                 events.push(SimEvent::Fired {
                     shooter: u.id,
@@ -361,6 +390,7 @@ impl Pd {
     #[allow(clippy::too_many_arguments)]
     fn fleet_ops_scan(
         mount: &mut Mount,
+        mut cycle: Option<Cycle<'_>>,
         hardpoint: u8,
         weapon: &sta_content::WeaponDef,
         unit: &crate::world::Entity,
@@ -380,6 +410,7 @@ impl Pd {
         let empty = drain_energy(unit.id, weapon.energy_cost, specials);
         mount.missed.retain(|id| shots.binary_search_by_key(id, |shot| shot.id).is_ok());
         shots.retain(|shot| {
+            if cycle.as_ref().is_some_and(|c| c.tick < mount.ready) { return true; }
             let Some(target) = units.get(shot.target) else { return true };
             let Some(projectile) = db.weapon(shot.weapon) else { return true };
             if !teams.confirmed_ally(unit.owner, target.owner)
@@ -400,6 +431,9 @@ impl Pd {
             let chance = weapon.base.hit_chance.as_ref().map_or(Fixed::ONE, |lookup| {
                 super::hit_roll::row(lookup, ordnance).unwrap_or(lookup.base)
             });
+            // A fired attempt can miss. Skipped candidates and failed
+            // ammunition debits never reach this point.
+            if let Some(cycle) = &mut cycle { cycle.fired(mount); }
             if draw(rng) > chance {
                 mount.missed.insert(index, shot.id);
                 events.push(SimEvent::WeaponFireSound { shooter: unit.id, weapon: weapon.key });
@@ -457,6 +491,7 @@ impl Pd {
         id: EntityId,
         i: usize,
         w: &sta_content::WeaponDef,
+        mut cycle: Option<Cycle<'_>>,
         debt: bool,
         covers_allies: bool,
         u: &crate::world::Entity,
@@ -476,19 +511,24 @@ impl Pd {
         // Energy first: the drain is per second whether or not there is
         // anything to shoot.
         let empty = drain_energy(id, w.energy_cost, specials);
-        if w.ordnance_defence {
+        if cycle.is_none() && w.ordnance_defence {
             m.timer = (m.timer - Fixed::ONE).max(Fixed::ZERO);
-        } else if debt {
+        } else if cycle.is_none() && debt {
             m.timer = m.timer - Fixed::ONE;
         }
         let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
         let fixed_reload = w.ordnance_defence || a1;
         let shot_delay = Fixed::from_int(w.refire.min(i32::MAX as u64) as i32);
-        while (!a1 || !empty) && (!(debt || fixed_reload) || m.timer <= Fixed::ZERO) {
+        while (!a1 || !empty) && cycle.as_ref().map_or_else(
+            || !(debt || fixed_reload) || m.timer <= Fixed::ZERO,
+            |c| c.tick >= m.ready,
+        ) {
             let Some(k) = Self::nearest(u, w, covers_allies, units, teams, shots, arc) else { break };
             if !spend() { break; }
             let s = shots.remove(k);
-            if fixed_reload {
+            if let Some(cycle) = &mut cycle {
+                cycle.fired(m);
+            } else if fixed_reload {
                 m.timer = shot_delay;
             } else if debt {
                 // + 0 to 5 % jitter from the sim's RNG.
@@ -568,7 +608,7 @@ fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
     pd.ready.insert(id, vec![Mount { on: true, ..Default::default() }]);
     let mut events = Vec::new();
     let scan = |pd: &mut Pd, shots: &mut Vec<Shot>, events: &mut Vec<SimEvent>| {
-        Pd::fleet_ops_scan(&mut pd.ready.get_mut(id).unwrap()[0], 0, weapon, unit, &db, &sim.units,
+        Pd::fleet_ops_scan(&mut pd.ready.get_mut(id).unwrap()[0], None, 0, weapon, unit, &db, &sim.units,
             crate::relations::Diplomacy::plain(&[]), shots, &mut Specials::default(), Default::default(), |_| true, &mut Rng::new(7), events);
     };
     scan(&mut pd, &mut shots, &mut events);
@@ -579,4 +619,20 @@ fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
     events.clear();
     scan(&mut restored, &mut shots, &mut events);
     assert!(events.is_empty());
+}
+
+#[test]
+fn ready_idle_starts_after_reload_and_each_mount_has_its_own_cycle() {
+    let mut progress = Progress::new();
+    let def = sta_content::def::CannonCycleDef { delays: vec![3, 7], repeat_at: 1, ready_idle_reset: 5 };
+    let mut fire = |tick, slot| {
+        let mut mount = Mount::default();
+        Cycle { tick, key: (EntityId(1), slot), def: &def, progress: &mut progress }.fired(&mut mount);
+        mount.ready
+    };
+    assert_eq!(fire(1, 0), 4);
+    assert_eq!(fire(4, 0), 11);
+    assert_eq!(fire(4, 1), 7);
+    assert_eq!(fire(15, 0), 22); // four ticks idle, still repeating
+    assert_eq!(fire(27, 0), 30); // five ticks idle, back to slot zero
 }

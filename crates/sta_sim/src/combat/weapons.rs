@@ -502,7 +502,7 @@ struct Mount {
     ready: u64,
 }
 
-/// Fleet Operations 4 CannonImp state. The idle timer starts when the
+/// CannonImp and numbered point defence state. The idle timer starts when the
 /// reload reaches zero (read from the executable, static).
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub(crate) struct CannonProgress {
@@ -512,11 +512,17 @@ pub(crate) struct CannonProgress {
 
 impl CannonProgress {
     fn shot(&mut self, tick: u64, cycle: &sta_content::def::CannonCycleDef, jitter: bool, factor: Fixed, rng: &mut Rng) -> u64 {
+        reload_delay(self.next_delay(tick, cycle), jitter, factor, rng)
+    }
+
+    /// Only call for a committed shot. Each weapon class applies its own
+    /// timer policy to the returned base delay.
+    pub(super) fn next_delay(&mut self, tick: u64, cycle: &sta_content::def::CannonCycleDef) -> u64 {
         if self.reset_at.is_some_and(|reset| tick >= reset) {
             self.next = 0;
         }
         let index = self.next as usize;
-        let delay = reload_delay(cycle.delays[index], jitter, factor, rng);
+        let delay = cycle.delays[index];
         self.next = u32::try_from(if index + 1 < cycle.delays.len() { index + 1 } else { cycle.repeat_at }).expect("ODF index");
         delay
     }
@@ -544,7 +550,12 @@ pub(crate) type ShiftNodesRec = Vec<((EntityId, u8), (ContentKey, u16))>;
 fn fleet_ops_cycle<'a>(db: &ContentDb, weapon: &'a sta_content::WeaponDef) -> Option<&'a sta_content::def::CannonCycleDef> {
     use sta_content::Profile;
     weapon.cannon_cycle.as_ref().filter(|cycle| {
-        matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4 | Profile::Native) && cycle.repeat_at < cycle.delays.len()
+        let supported = if weapon.kind == WeaponKind::PointDefence {
+            db.weapon_features(weapon).point_defense_cycles
+        } else {
+            matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4 | Profile::Native)
+        };
+        supported && cycle.repeat_at < cycle.delays.len()
     })
 }
 
@@ -1561,7 +1572,7 @@ impl Weapons {
         self.shift_nodes.retain(|&(id, _), _| units.contains(id));
 
         self.pd
-            .step(tick, units, db, teams, &mut self.shots, specials, subsystems, &mut self.ammunition, rng, events);
+            .step(tick, units, db, teams, &mut self.shots, specials, subsystems, &mut self.ammunition, &mut self.cannon_cycles, rng, events);
 
         // Shots in flight home on the target's current position.
         let mut flying = Vec::with_capacity(self.shots.len());
