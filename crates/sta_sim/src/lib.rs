@@ -186,7 +186,8 @@ pub struct Sim {
     pub rng: Rng,
     /// Every entity, ascending id (the name is the legacy one).
     pub units: Entities,
-    /// Map labels of the entities that have one (missions find them by it).
+    /// The labels of the entities that have one: the map's, a script's, or else the class `label`
+    /// every constructed object takes (missions find them by it).
     pub labels: Table<String>,
     /// The names the craft carry from their class's `possibleCraftNames`, drawn from `rng` (in
     /// the digest and the snapshot once any exists).
@@ -1141,6 +1142,7 @@ impl Sim {
                 self.default_alert(id);
                 self.register_fleet_cloak(id);
                 self.register_fleet_perception(id);
+                self.take_class_label(id);
             }
             // Apply producer settings after the class defaults.
             self.inherit_builder_ai(from, completed.free_units);

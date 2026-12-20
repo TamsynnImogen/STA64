@@ -101,7 +101,7 @@ nothing is drawn if the box hits no hull.
 | `damageThreshold` | damage interval; default 0.1 |
 | `damageDecalPreview` | a preview switch for damage decals (meaning not checked beyond its name) |
 | `hullScorchN`, `sensorsScorchN`, `enginesScorchN`, `weaponsScorchN`, `lifeSupportScorchN`, `shieldGeneratorScorchN` | sparse; entry N appears at N damage intervals |
-| `logoDecalN`, `logoFileNames` | permanent logo; the image row is chosen like the craft name. The Armada I and Armada II profiles ignore `logoFileNames`, as those engines do; `logoDecalNText` still draws there |
+| `logoDecalN`, `logoFileNames` | permanent logo; the image row is chosen like the craft name. The Armada I and Armada II profiles ignore `logoFileNames`, as those engines do; `logoDecalNText` still draws there. The Fleet Operations engines read `logoFileNames` but never draw it on a model, so without `logoDecalN` keys it shows nothing in any profile |
 | `logoDecalNText = "registry"` | draw text from `possibleCraftRegistry` instead of an image |
 | `logoDecalNFont`, `logoDecalNColor` | an installed sprite font (a small font by default) and an RGB or RGBA byte tuple |
 | `Suffix`, `ColourKey`, `FlipU` | image controls with their legacy meaning |

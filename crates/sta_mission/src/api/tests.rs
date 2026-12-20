@@ -1591,3 +1591,32 @@ mod world_names;
 mod sim_reads;
 mod draw_calls;
 mod map_nebulae;
+
+/// A unit the script did not make (a yard's product, a bench spawn) joins the label table with its
+/// class `label`, so `findOne` finds it; map units keep their own labels (read from the
+/// executables, static; invented names).
+#[test]
+fn a_unit_made_after_the_start_is_found_by_its_class_label() {
+    let fake = sta_content::fake::db();
+    let mut b = sta_content::ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    for w in fake.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for mut u in fake.units().cloned() {
+        if u.odf == "fx_frigate" {
+            u.stats.label = Some("built_one".into());
+        }
+        b = b.unit(u);
+    }
+    let content = Arc::new(b.build().unwrap());
+    let mut g = game_in("", false, content.clone());
+    let id = g.sim.units.next_id();
+    let spawn = Edit::Spawn { odf: content.key("fx_frigate").unwrap(), player: PlayerId(0), pos: v(500, 500), heading: (Fixed::ZERO, Fixed::ONE) };
+    let o = g.sim.step(&[sta_sim::command::Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(spawn) }]);
+    g.view = o.view;
+    g.events = o.events;
+    g.run(2);
+    assert!(g.rt.labels().contains(&(id, "built_one".to_owned())), "{:?}", g.rt.labels());
+    assert_eq!(g.rt.eval::<Option<u32>>("return EntityFinder():findOne('built_one').id").unwrap(), Some(id.0));
+    assert!(g.rt.labels().contains(&(EntityId(3), "wing".to_owned())), "a map label stays");
+}

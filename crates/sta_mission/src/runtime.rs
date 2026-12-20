@@ -877,6 +877,7 @@ impl Controller for MissionRuntime {
             c.seen.extend(ids);
             api::note_replacements(&mut c);
             api::note_built(&mut c);
+            api::note_class_labels(&mut c);
             local_seat = c.seat;
         }
         for event in events {

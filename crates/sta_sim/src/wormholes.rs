@@ -234,9 +234,10 @@ impl Sim {
             .units
             .iter()
             .filter(|e| !e.flags.contains(UnitFlags::DYING) && db.unit(e.def).is_some_and(|d| d.class.0.eq_ignore_ascii_case(WORMHOLE_CLASS)))
-            // The Armada II family pairs only the gates the map made, which are the labelled
-            // entities (a script's gate has no sim label); a map gate with no label is not
-            // counted (none of the stock, Roots and mod maps has one).
+            // The Armada II family pairs only the gates the map made, taken here as the labelled
+            // entities: a script's gate has no label of its own unless its class sets one (see
+            // docs/todo/odf-roots-ui-command-keys.md); a map gate with no label is not counted
+            // (none of the stock, Roots and mod maps has one).
             .filter(|e| self.labels.get(e.id).is_some() && !temporary.gate_ends().any(|id| id == e.id))
             .map(|e| e.id)
             .collect();

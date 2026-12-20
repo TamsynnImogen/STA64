@@ -225,7 +225,23 @@ impl Sim {
         self.register_fleet_cloak(id);
         self.register_fleet_perception(id);
         self.cloak_spawned_unit(id);
+        self.take_class_label(id);
         Some(id)
+    }
+
+    /// Give a new object its class `label` when the class sets one and nothing gave the object a
+    /// label of its own: every object the engine constructs takes it, whatever made it (a map, a
+    /// script, a yard, a constructor, a replacement); a map's or a script's own label then replaces
+    /// it (read from the executables, static, Armada I and the Armada II family; Roots' label code
+    /// is unchanged). An object whose class sets none gets no label: STA64 keeps out the engine's
+    /// generated name.
+    pub(crate) fn take_class_label(&mut self, id: EntityId) {
+        if self.labels.get(id).is_some() {
+            return;
+        }
+        let Some(db) = self.content.as_deref() else { return };
+        let Some(label) = self.units.get(id).and_then(|unit| db.unit(unit.def)).and_then(|def| def.stats.label.clone()) else { return };
+        self.labels.insert(id, label);
     }
 
     /// Give a new craft the content's default autonomy (SIM-36, D9).
@@ -864,6 +880,53 @@ mod tests {
         let mut labels: Vec<_> = sim.labels.iter().map(|(_, l)| l.as_str()).collect();
         labels.sort_unstable();
         assert_eq!(labels, ["FixtureHero", "Own"]);
+    }
+
+    /// An object a yard builds takes its class `label`, as a map object or a script spawn does; a
+    /// class without one gives the built object no label (read from the executables, static, every
+    /// game; invented names).
+    #[test]
+    fn a_built_object_takes_its_class_label() {
+        let fake = sta_content::fake::db();
+        let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+        for w in fake.weapons().cloned() {
+            b = b.weapon(w);
+        }
+        for mut u in fake.units().cloned() {
+            if u.odf == "fx_frigate" {
+                u.stats.label = Some("FixtureBuilt".into());
+            }
+            b = b.unit(u);
+        }
+        let content = Arc::new(b.build().unwrap());
+        let mut sim = Sim::from_setup(&GameSetup { content: content.clone(), ..setup(MapDef::empty()) });
+        let key = |odf: &str| content.key(odf).unwrap();
+        let bench = |seq, e| cmd(PlayerId::BENCH, seq, CommandKind::Edit(e));
+        let spawned = sim.units.next_id();
+        sim.step(&[spawn(0, &content, "fx_frigate", 0, v(900, 0, 0))]);
+        assert_eq!(sim.labels.get(spawned).map(String::as_str), Some("FixtureBuilt"), "a spawned object takes it too");
+        let yard = sim.units.next_id();
+        sim.step(&[
+            spawn(1, &content, "fx_yard", 0, v(0, 0, 0)),
+            bench(2, Edit::Cargo(PlayerId(0), 0, Fixed::from_int(50_000))),
+            bench(3, Edit::Cargo(PlayerId(0), 1, Fixed::from_int(50_000))),
+        ]);
+        assert!(sim.unit(yard).is_some());
+        assert!(sim.labels.get(yard).is_none(), "a class without a label gives none");
+        let mut built = Vec::new();
+        for (seq, what) in [(4, "fx_frigate"), (5, "fx_cruiser")] {
+            let order = Order::Build { builder: yard, what: key(what), at: None };
+            sim.step(&[cmd(PlayerId(0), seq, CommandKind::Order(order))]);
+            for _ in 0..3000 {
+                if let Some(id) = sim.step(&[]).events.iter().find_map(|e| match e { SimEvent::Built { id, .. } => Some(*id), _ => None }) {
+                    built.push(id);
+                    break;
+                }
+            }
+        }
+        assert_eq!(built.len(), 2, "both built");
+        assert_eq!(sim.labels.get(built[0]).map(String::as_str), Some("FixtureBuilt"));
+        assert_eq!(sim.labels.get(built[1]), None);
     }
 
     fn spawn(seq: u32, db: &ContentDb, odf: &str, player: u8, pos: Vec3) -> Command {
