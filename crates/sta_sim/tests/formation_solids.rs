@@ -136,6 +136,8 @@ fn a_formation_files_through_a_narrow_gap_behind_its_leader_and_re_forms() {
             let p = sim.unit(id).unwrap().pos;
             if (p.z - fx(gap_z)).abs() < fx(30) {
                 assert!(p.x.abs() < fx(half), "{id:?} passed outside the gap at {:?}", p.to_f32());
+                // Filing behind the leader, no follower overtakes it in the gap.
+                assert!(id == leader || sim.unit(leader).unwrap().pos.z > p.z, "{id:?} overtook the leader in the gap");
                 through[k] = true;
             }
         }

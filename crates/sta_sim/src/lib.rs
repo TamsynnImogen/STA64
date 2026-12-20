@@ -1015,10 +1015,11 @@ impl Sim {
         self.apply_formation_solo_targets();
         // Before routing: the displaced goal replaces the order's own (Armada II family).
         self.displace_move_goals();
-        let mut routed = self.route_orders(&gravity_wells, &plans);
-        let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed);
-        routed.extend(followers);
+        // The collision solids of this tick: routing and steering change targets, not solids.
         let obstacles = self.obstacles();
+        let mut routed = self.route_orders(&gravity_wells, &plans);
+        let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed, &obstacles);
+        routed.extend(followers);
         let held = self.steer_around(&obstacles, &speed_caps, &plans);
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including
@@ -1030,6 +1031,8 @@ impl Sim {
             plans.sort_by_key(|p| p.0);
         }
         self.step_kinematics(&plans, &speed_caps, &obstacles);
+        // ADR 0011 G5: the followers filing behind their leader were read by the pace caps.
+        self.nav.end_formation_trail();
         self.step_mine_arrays();
         self.drift_dying();
         self.restore_targets(held);

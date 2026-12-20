@@ -64,7 +64,8 @@ impl Sim {
             .map_or(Vec3::ZERO, |m| m.offset);
 
         let keep_out = self.formation_keep_out();
-        let lanes = crate::group::solids::Lanes::of(self);
+        let obstacles = self.obstacles();
+        let lanes = crate::group::solids::Lanes::new(&obstacles);
         let mut out = Vec::with_capacity(members.len());
         for m in members {
             if m.entity == leader {
@@ -98,7 +99,7 @@ impl Sim {
                 };
                 // ADR 0011 G5, the solids rule: a point on the way into a solid is left out too.
                 let into_solid = |p: Vec3| {
-                    i != last && lanes.as_ref().zip(self.units.get(m.entity)).is_some_and(|(l, u)| l.keeps_out(self, m.entity, self.body_radius(u.def), p, pt))
+                    i != last && lanes.as_ref().zip(self.units.get(m.entity)).is_some_and(|(l, u)| l.keeps_out(self.economy.collision_dock_of(m.entity), m.entity, self.body_radius(u.def), p, pt))
                 };
                 if let Some(k) = &keep_out && i != last {
                     if !k.keeps_out(shifted, pt) {

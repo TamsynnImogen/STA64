@@ -1,0 +1,185 @@
+//! ADR 0011 G5, the solids rule: the leg test, the leader's exemptions, forward slots, the pace
+//! of filing followers and a leader grazing one side of a gap. Authored data only (the fake
+//! content and synthetic craft built in code; no game files, ADR 0003).
+
+use std::sync::Arc;
+
+use sta_content::{ContentDb, MapDef, MoveStats, Profile, Region, RegionKind, RegionShape, Rules, UnitDef};
+use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
+
+use super::{Lanes, Lead, Slot, Trail, leg_near};
+use crate::avoid::Obstacle;
+use crate::command::{Command, CommandKind, MoveMode, Order};
+use crate::group::pace::PaceCap;
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::spatial::Solid;
+use crate::{Sim, SimEvent, WorldSource};
+
+fn fx(n: i32) -> Fixed {
+    Fixed::from_int(n)
+}
+
+fn v(x: i32, z: i32) -> Vec3 {
+    Vec3 { x: fx(x), y: Fixed::ZERO, z: fx(z) }
+}
+
+fn sphere(x: i32, z: i32, r: i32, source: Option<EntityId>) -> Obstacle {
+    Obstacle { solid: Solid::Sphere { centre: v(x, z), radius: fx(r) }, source, station: false }
+}
+
+#[test]
+fn a_leg_meets_a_box_grown_by_the_clearance_with_square_corners() {
+    let b = Solid::Box { min: v(0, 0), max: v(100, 100) };
+    let ten = fx(10);
+    assert!(leg_near(v(-50, 50), v(150, 50), &b, ten), "through the box");
+    assert!(leg_near(v(-50, 109), v(150, 109), &b, ten), "beside a face, within the clearance");
+    assert!(!leg_near(v(-50, 115), v(150, 115), &b, ten), "beside a face, clear of it");
+    assert!(!leg_near(v(-50, 300), v(150, 300), &b, ten), "far off");
+    assert!(!leg_near(v(-50, 50), v(-20, 50), &b, ten), "ends short of the box");
+    // 11.3 from the corner, outside the true rounded clearance: the square corner counts it.
+    assert!(leg_near(v(98, 118), v(118, 98), &b, ten), "conservative at a corner");
+}
+
+/// A leader inside a solid (the station it leaves) or at its own berth leaves that solid out of
+/// its followers' test; one that merely passes close to a solid does not.
+#[test]
+fn only_the_leaders_berth_and_a_solid_it_is_inside_are_left_to_it() {
+    let berth = EntityId(77);
+    let obstacles = [sphere(0, 0, 100, None), sphere(400, 0, 100, Some(berth)), sphere(-400, 0, 100, None)];
+    let lanes = Lanes::new(&obstacles).expect("solids");
+    assert_eq!(lanes.exempt(v(50, 0), None), [0], "inside the first");
+    assert_eq!(lanes.exempt(v(0, 105), None), Vec::<usize>::new(), "grazing the first counts");
+    assert_eq!(lanes.exempt(v(0, 105), Some(berth)), [1], "its berth");
+
+    // A gap of two solids at x = -130 and 130. The leader passes 10 from the left solid's edge
+    // (within its body of 20, not inside it); its follower's slot, 60 to its left, lies in that
+    // solid. The grazed solid is not left to the leader, so the follower files in.
+    let gap = [sphere(-130, 600, 100, None), sphere(130, 600, 100, None)];
+    let lanes = Lanes::new(&gap).unwrap();
+    let lead = |pos: Vec3| Lead { id: EntityId(1), pos, exempt: lanes.exempt(pos, None), anchor: Vec3 { z: fx(3000), ..pos }, last_leg: true };
+    let slot = |leader: Vec3, dx: i32| Slot {
+        follower: EntityId(2),
+        pos: Vec3 { x: leader.x + fx(dx), ..leader },
+        dock: None,
+        body: fx(20),
+        lead: fx(150),
+        offset: v(dx, 0),
+        point: Vec3 { x: leader.x + fx(dx), z: fx(3000), ..leader },
+    };
+    let grazing = v(-20, 600);
+    assert!(lanes.follow(&lead(grazing), &slot(grazing, -60)).is_some(), "the grazed solid still counts");
+    // A leader inside the right solid leaves it to itself: nothing else is in its follower's lane.
+    let inside = v(120, 560);
+    assert!(lanes.follow(&lead(inside), &slot(inside, 60)).is_none());
+}
+
+/// A follower whose slot is ahead of the leader keeps its place ahead of it in the file; one
+/// level with the leader or behind it takes its place behind.
+#[test]
+fn a_forward_slot_files_ahead_of_the_leader() {
+    let gap = [sphere(-160, 300, 100, None), sphere(160, 300, 100, None)];
+    let lanes = Lanes::new(&gap).unwrap();
+    let leader = v(0, 0);
+    let lead = Lead { id: EntityId(1), pos: leader, exempt: Vec::new(), anchor: v(0, 3000), last_leg: true };
+    let slot = |offset: Vec3| Slot { follower: EntityId(2), pos: offset, dock: None, body: fx(20), lead: fx(150), offset, point: v(0, 3000) };
+    let (aim, ahead) = lanes.follow(&lead, &slot(v(60, 80))).expect("the forward slot's lane meets a solid");
+    assert_eq!(ahead.point, v(0, 100), "its slot's distance ahead of the leader");
+    assert!(aim.z > fx(80), "it steers forward, not back past the leader");
+    let (_, level) = lanes.follow(&lead, &slot(v(80, 0))).expect("the level slot's lane meets a solid");
+    assert_eq!(level.point, v(0, -80), "its slot's distance behind the leader");
+}
+
+/// A filing follower level with or ahead of its place is held to the leader's current speed
+/// times G7's factor, so it never overtakes the leader; one behind its place is not capped.
+#[test]
+fn a_filing_follower_ahead_of_its_place_is_paced_and_one_behind_is_not() {
+    let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(Profile::Sta2Classic, None));
+    let key = sim.content.as_deref().unwrap().key("st_destroy").unwrap();
+    let ahead_of = (Fixed::ZERO, Fixed::ONE);
+    let leader = sim.spawn_def(key, PlayerId(1), v(0, 1000), ahead_of).unwrap();
+    let follower = sim.spawn_def(key, PlayerId(1), v(0, 900), ahead_of).unwrap();
+    let speed = fx(100);
+    sim.units.get_mut(leader).unwrap().speed = speed;
+    let place = |z: i32| Trail { follower, leader, point: v(0, z), dir: ahead_of };
+    let cap = |sim: &Sim| {
+        let mut out = Vec::new();
+        sim.trail_pace(&mut out);
+        out.into_iter().find(|(id, _)| *id == follower).map(|(_, c)| c)
+    };
+    sim.nav.formation_trail = vec![place(900)];
+    match cap(&sim) {
+        Some(PaceCap::MaxSpeeds { impulse: Some(s), warp: None }) => assert!((s - speed).abs() < fx(1), "on its place: the leader's speed ({s:?})"),
+        other => panic!("on its place it is paced: {other:?}"),
+    }
+    sim.nav.formation_trail = vec![place(850)];
+    match cap(&sim) {
+        Some(PaceCap::MaxSpeeds { impulse: Some(s), warp: None }) => assert!(s < speed && s >= speed * Fixed::from_f64(0.2), "ahead: slower than the leader ({s:?})"),
+        other => panic!("ahead of its place it is paced: {other:?}"),
+    }
+    sim.nav.formation_trail = vec![place(950)];
+    assert_eq!(cap(&sim), None, "behind its place: not capped");
+}
+
+fn gap_db() -> Arc<ContentDb> {
+    let base = sta_content::fake::db_with_formations();
+    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        b = b.unit(u.clone());
+    }
+    let mut big = UnitDef::new("fx_big", "craft");
+    big.race = "fx".into();
+    big.movement = MoveStats::from_f32(160.0, 1.5, 1.5, 1.2, 0.3);
+    big.hull = fx(300);
+    big.radius = fx(260);
+    big.stats.ship_type = Some("b".into());
+    Arc::new(b.unit(big).build().unwrap().with_formations(base.formations().clone()).with_rules(Rules::default()))
+}
+
+/// The gap of the integration test (two fields, 40 wider than one body of 195), with the group
+/// started 30 off its centre, so the leader passes close to one field. No member is held at a
+/// field, and no follower switches between filing and its slot more than twice (once in, once
+/// out): the grazed field does not switch the rule off and on.
+#[test]
+fn a_leader_grazing_one_side_of_a_gap_does_not_make_its_followers_flicker() {
+    let (half, r) = (215, 200);
+    let field = |x: i32| Region { kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Sphere { centre: v(x, 1500), radius: fx(r) } };
+    let mut map = MapDef::empty();
+    map.regions = vec![field(-(half + r)), field(half + r)];
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 17, map: Arc::new(map), content: gap_db(), players: vec![seat], options: GameOptions::default() });
+    let key = sim.content.as_deref().unwrap().key("fx_big").unwrap();
+    let ids: Vec<EntityId> = [-510, 30, 570].iter().map(|&x| sim.spawn_def(key, PlayerId(0), v(x, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
+    let order = Order::Move { units: ids.clone(), to: v(30, 5000), queue: false, mode: Some(MoveMode::Formation) };
+    sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }]);
+    let leader = sim.groups.of_entity(ids[0]).expect("group").leader;
+    let mut blocked = 0;
+    let mut filing = [false; 3];
+    let mut switches = [0; 3];
+    let mut filed = [false; 3];
+    for _ in 0..3000 {
+        let out = sim.step(&[]);
+        blocked += out.events.iter().filter(|e| matches!(e, SimEvent::OrderBlocked { .. })).count();
+        for (k, &id) in ids.iter().enumerate() {
+            let now = sim.nav.last_formation_trail.iter().any(|t| t.follower == id);
+            if now != filing[k] {
+                switches[k] += 1;
+                filing[k] = now;
+            }
+            filed[k] |= now;
+        }
+        if ids.iter().all(|&id| sim.units.get(id).unwrap().target.is_none()) {
+            break;
+        }
+    }
+    assert_eq!(blocked, 0, "a member was held at a field");
+    for (k, &id) in ids.iter().enumerate() {
+        if id != leader {
+            assert!(filed[k], "{id:?} filed through the gap");
+        }
+        assert!(switches[k] <= 2, "{id:?} switched between filing and its slot {} times", switches[k]);
+        assert!(sim.units.get(id).unwrap().target.is_none(), "{id:?} arrived");
+    }
+}
