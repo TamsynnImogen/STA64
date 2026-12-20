@@ -525,6 +525,38 @@ pub struct SimEntities(pub BTreeMap<EntityId, Entity>);
 #[derive(Message, Debug, Clone)]
 pub struct SimMsg(pub SimEvent);
 
+/// What the listener could hear immediately before removal. A frame may
+/// advance several ticks, so the final pair of views can both lack the unit.
+/// Keep only the removal samples for this frame, never entire world views.
+#[derive(Resource, Default)]
+pub(crate) struct DeathSounds(pub std::collections::HashMap<EntityId, DeathSample>);
+
+pub(crate) struct DeathSample {
+    pub pos: SimVec3,
+    pub def: sta_sim::ContentKey,
+    pub visible: bool,
+    pub cloaked: bool,
+}
+
+impl DeathSounds {
+    fn record(&mut self, before: &WorldView, events: &[SimEvent], local: Option<PlayerId>) {
+        for event in events {
+            let SimEvent::Destroyed { id, .. } = event else { continue };
+            let Some(unit) = before.unit(*id) else { continue };
+            // Same ascending player and unit lists as WorldView::visible_to,
+            // without constructing a list of every visible unit per casualty.
+            let visible = local.is_none_or(|p| p == unit.owner || before.visibility.is_empty()
+                || before.visibility.binary_search_by_key(&p, |v| v.0).is_ok_and(|i| before.visibility[i].1.binary_search(id).is_ok()));
+            self.0.insert(*id, DeathSample {
+                pos: unit.pos,
+                def: unit.def,
+                visible,
+                cloaked: unit.flags.contains(sta_sim::view::UnitFlags::CLOAKED),
+            });
+        }
+    }
+}
+
 /// Each rendered hit needs the struck facing from the tick that emitted it.
 /// IDs distinguish repeated hits on the same target in one render frame.
 /// Keep just the answer, never a history of world views or simulation state.
@@ -752,6 +784,7 @@ impl Plugin for SimLinkPlugin {
             .add_message::<StopScriptSound>()
             .add_message::<FadeScriptSound>()
             .init_resource::<HitShields>()
+            .init_resource::<DeathSounds>()
             .init_resource::<AnimClock>()
             .init_resource::<CommandQueue>()
             .init_resource::<Selection>()
@@ -775,6 +808,8 @@ fn step_sim(
     mut queue: ResMut<CommandQueue>,
     mut out: ResMut<Messages<SimMsg>>,
     mut hit_shields: ResMut<HitShields>,
+    mut deaths: ResMut<DeathSounds>,
+    local: Option<Res<crate::render::units::LocalPlayer>>,
     mut selection: ResMut<Selection>,
     mut selection_changed: MessageWriter<SelectionChanged>,
     mut groups: Option<ResMut<crate::input::select::ControlGroups>>,
@@ -785,6 +820,7 @@ fn step_sim(
         link.submit(kind);
     }
     hit_shields.0.clear();
+    deaths.0.clear();
     let due = clock.begin_frame(time.delta_secs_f64());
     for _ in 0..due {
         // A stall (lockstep waiting for a peer) holds anim time at alpha 1.
@@ -810,6 +846,7 @@ fn step_sim(
         if remapped || selected {
             selection_changed.write(SelectionChanged);
         }
+        deaths.record(link.prev(), &events, local.as_deref().and_then(|l| l.0));
         hit_shields.publish(events, link.real_curr(), content.as_deref().map(|c| &*c.0), &mut out);
     }
     // The session's game speed is lockstep state (a script's and the player's writes alike);

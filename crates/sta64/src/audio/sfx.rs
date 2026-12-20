@@ -214,10 +214,11 @@ fn run_sfx(
     cfg: Res<SfxConfig>,
     cam: Query<&GlobalTransform, crate::map::MainCamera>,
     mut msgs: MessageReader<SimMsg>,
-    (mut mining, mut beam_impacts, hit_shields): (
+    (mut mining, mut beam_impacts, hit_shields, deaths): (
         MessageReader<crate::render::mining::MiningShot>,
         MessageReader<crate::render::fx::stock_explosions::BeamImpactBuilt>,
         Option<Res<crate::sim_link::HitShields>>,
+        Option<Res<crate::sim_link::DeathSounds>>,
     ),
     mut st: ResMut<SfxState>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
@@ -337,19 +338,26 @@ fn run_sfx(
                 }
             }
             SimEvent::Destroyed { id, by, cause } if !matches!(cause, sta_sim::Removal::BlackHole { .. }) => {
-                let Some(&(pos, def, owner)) = st.seen.get(id) else { continue };
-                let blast = db.unit(def).and_then(|u| crate::render::fx::stock_explosions::self_destruct_radius(db, link.prev(), u, *id, *by));
-                let self_destructed = blast.is_some();
-                if let Some(u) = db.unit(def)
-                    && sees(*id, owner)
-                    && let Some(x) = db.self_destruct_explosion_of(u).filter(|_| self_destructed).or_else(|| db.explosion_of(u))
-                    && let Some((delay, name)) = ring_sound(db, x, blast.unwrap_or_else(|| u.radius.to_f32()))
-                {
+                // Destroyed enemies have already left the current visibility list.
+                // A hidden removal must never borrow an older sighting (#1791).
+                let (pos, def) = if let Some(sample) = deaths.as_ref().and_then(|d| d.0.get(id)) {
+                    if !sample.visible && (!reveal || sample.cloaked) { continue; }
+                    (sample.pos, sample.def)
+                } else {
+                    let Some(&(pos, def, owner)) = st.seen.get(id) else { continue };
+                    if !sees(*id, owner) { continue; }
+                    (pos, def)
+                };
+                let Some(unit) = db.unit(def) else { continue };
+                let blast = crate::render::fx::stock_explosions::self_destruct_radius(db, link.prev(), unit, *id, *by);
+                let explosion = db.self_destruct_explosion_of(unit).filter(|_| blast.is_some()).or_else(|| db.explosion_of(unit));
+                if let Some((delay, name)) = explosion.and_then(|x| ring_sound(db, x, blast.unwrap_or_else(|| unit.radius.to_f32()))) {
                     rings.push((delay, name, pos));
                 }
-                if let Some(name) = db.unit(def).and_then(|u| death_sound(db, u, self_destructed))
-                    && sees(*id, owner)
-                {
+                let cue = death_sound(db, unit, blast.is_some());
+                debug!("destruction id={id:?} unit={} by={by:?} cause={cause:?} self_destruct={} fireball={:?} explSound={cue:?}",
+                    unit.odf, blast.is_some(), unit.fx.explosion);
+                if let Some(name) = cue {
                     want.push((name, pos));
                 }
             }
@@ -470,6 +478,10 @@ mod tests {
     fn scene_in(db: sta_content::ContentDb, timeline: &str, local: Option<PlayerId>) -> (App, CallLog) {
         let text = timeline.replace("BEAM", &db.key("fx_beam").unwrap().0.to_string()).replace("TORP", &db.key("fx_torpedo").unwrap().0.to_string());
         let source = ScriptedSource::from_json5(&text, &db).unwrap();
+        scene_from(db, source, local)
+    }
+
+    fn scene_from(db: sta_content::ContentDb, source: impl sta_sim::WorldSource + 'static, local: Option<PlayerId>) -> (App, CallLog) {
         let (null, log) = NullAudio::new();
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
@@ -497,6 +509,54 @@ mod tests {
             }
         }
         all
+    }
+
+    /// The opponent leaves the view on tick eight. Its final visible tick
+    /// matters even when both ticks fall in a single rendered frame.
+    struct FoggedDeath(ScriptedSource, sta_sim::Tick);
+
+    impl sta_sim::WorldSource for FoggedDeath {
+        fn step(&mut self, commands: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+            let mut out = self.0.step(commands);
+            out.view = self.view();
+            out
+        }
+
+        fn view(&self) -> Arc<sta_sim::WorldView> {
+            let mut view = self.0.view();
+            let mut ids = vec![EntityId(1)];
+            if view.tick <= self.1 && view.unit(EntityId(2)).is_some() {
+                ids.push(EntityId(2));
+            }
+            Arc::make_mut(&mut view).visibility = vec![(PlayerId(0), ids)];
+            view
+        }
+    }
+
+    #[test]
+    fn enemy_explosions_need_sight_at_removal_for_ships_and_stations() {
+        for target in ["fx_frigate", "fx_station"] {
+            for last_seen in [0, 6, 7] {
+                let db = sta_content::fake::db();
+                let mut builder = sta_content::ContentDb::builder().features(db.features().clone());
+                for w in db.weapons() { builder = builder.weapon(w.clone()); }
+                for u in db.units() {
+                    let mut u = u.clone();
+                    if u.odf == target { u.sounds.explode = Some("blast.wav".into()); }
+                    builder = builder.unit(u);
+                }
+                let db = builder.build().unwrap();
+                let text = FIRING.replace("fx_frigate", target).replace("BEAM", "0").replace("TORP", "1");
+                let source = FoggedDeath(ScriptedSource::from_json5(&text, &db).unwrap(), last_seen);
+                let (mut app, log) = scene_from(db, source, Some(PlayerId(0)));
+                app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(200)));
+                let blasts: Vec<_> = run(&mut app, &log, 12).into_iter().filter(|p| p.0 == "blast.wav").collect();
+                assert_eq!(blasts.len(), usize::from(last_seen == 7), "{target}, last seen {last_seen}");
+                if let Some(blast) = blasts.first() {
+                    assert_eq!(blast.2, Some([0.0, 0.0, 600.0]));
+                }
+            }
+        }
     }
 
     #[test]
