@@ -4,7 +4,8 @@
 //! - Each armed entity has one mount per hardpoint of its definition. A mount
 //!   fires when its weapon is ready, the target is alive, inside the weapon's
 //!   range and inside the hardpoint's arc ([`in_arc`]; in the Armada II family the engines'
-//!   strict test, [`in_cone`], pitched toward the target for units that move,
+//!   strict test, [`in_cone`], about the hull's pitched facing for a craft with a pitch servo
+//!   ([`in_hull_cone`]) and pitched toward the target for other units that move,
 //!   [`in_pitched_cone`] (INTERIM); artillery fire at a point ignores it there).
 //!   In a seated game the target must also be in the shooter's team's current
 //!   sensor visibility; an allied spotter can supply that vision.
@@ -148,22 +149,36 @@ pub fn in_arc(heading: (Fixed, Fixed), arc: Option<FireArc>, from: Vec3, to: Vec
 /// Exact integer maths on the raw bits: the dot product and the scaled threshold are compared
 /// in 128 bits, the length is an integer square root, so every platform agrees.
 pub fn in_cone(facing: (Fixed, Fixed), arc: FireArc, from: Vec3, to: Vec3) -> bool {
-    cone(facing, arc, from, to, false)
+    cone(facing, (Fixed::ONE, Fixed::ZERO), arc, from, to, false)
+}
+
+/// [`in_cone`] about the facing of a hull pitched by `pitch` radians (nose up positive): the
+/// axis is `(facing.x cos pitch, sin pitch, facing.z cos pitch)`. The engines' smooth control
+/// answers the model's forward axis, pitch included, as its facing (read from the executable,
+/// static).
+pub fn in_hull_cone(facing: (Fixed, Fixed), pitch: Fixed, arc: FireArc, from: Vec3, to: Vec3) -> bool {
+    cone(facing, crate::kinematics::attitude::cos_sin(pitch), arc, from, to, false)
 }
 
 /// [`in_cone`] with the axis pitched toward the target's height, so only the bearing on the
-/// map plane counts; a target straight above or below is on the axis. INTERIM: the engines
-/// pitch a moving craft's facing as it turns to its target (its facing vector includes the
-/// hull's pitch; read from the executable, static), and STA64 craft stay level, so a strict
-/// level cone would never reach a target well above or below the bow at close range.
+/// map plane counts; a target straight above or below is on the axis. INTERIM, for a unit that
+/// moves but has no pitch servo (a Borg control, or a physics file without `pitchOmega`, which no
+/// shipped file leaves out): the engines' facing includes the hull's pitch (read from the
+/// executable, static), and such a unit in STA64 has none, so a strict level cone would never
+/// reach a target well above or below the bow at close range.
 pub fn in_pitched_cone(facing: (Fixed, Fixed), arc: FireArc, from: Vec3, to: Vec3) -> bool {
-    cone(facing, arc, from, to, true)
+    cone(facing, (Fixed::ONE, Fixed::ZERO), arc, from, to, true)
 }
 
-fn cone(facing: (Fixed, Fixed), arc: FireArc, from: Vec3, to: Vec3, pitched: bool) -> bool {
+/// `pitch`: the cosine and sine of the hull's pitch. `pitched`: the interim bearing-only test.
+fn cone(facing: (Fixed, Fixed), pitch: (Fixed, Fixed), arc: FireArc, from: Vec3, to: Vec3, pitched: bool) -> bool {
     let right = (facing.1, -facing.0);
-    let ax = arc.dir.0 * right.0 + arc.dir.1 * facing.0;
-    let az = arc.dir.0 * right.1 + arc.dir.1 * facing.1;
+    let (level, climb) = pitch;
+    // The arc's direction in the hull's frame: x along the level starboard axis, z along the
+    // pitched bow.
+    let ax = arc.dir.0 * right.0 + arc.dir.1 * facing.0 * level;
+    let ay = arc.dir.1 * climb;
+    let az = arc.dir.0 * right.1 + arc.dir.1 * facing.1 * level;
     let d = |p: Fixed, q: Fixed| i128::from(q.to_bits()) - i128::from(p.to_bits());
     let (dx, dy, dz) = (d(from.x, to.x), d(from.y, to.y), d(from.z, to.z));
     let dy = if pitched {
@@ -181,7 +196,7 @@ fn cone(facing: (Fixed, Fixed), arc: FireArc, from: Vec3, to: Vec3, pitched: boo
     if length == 0 {
         return arc.min_dot < -Fixed::ONE;
     }
-    let dot = i128::from(ax.to_bits()) * dx + i128::from(az.to_bits()) * dz;
+    let dot = i128::from(ax.to_bits()) * dx + i128::from(ay.to_bits()) * dy + i128::from(az.to_bits()) * dz;
     dot > i128::from(arc.min_dot.to_bits()) * length
 }
 
@@ -197,7 +212,8 @@ pub(super) struct ArcGate {
     rear: bool,
     /// The Armada II family, a unit the engines give no movement control: its arc is about the
     /// world's +z axis, whatever its heading, in full 3-D (that control answers the fixed axis
-    /// as its facing; read from the executable, static). Units with a control take the
+    /// as its facing; read from the executable, static). Units with a control take their
+    /// hull's pitched facing where they have a pitch servo ([`in_hull_cone`]), else the
     /// pitched cone ([`in_pitched_cone`], INTERIM).
     world_axis: bool,
 }
@@ -246,9 +262,13 @@ impl ArcGate {
         match self.legacy {
             Some(arc) if self.cone => {
                 let facing = if self.world_axis { (Fixed::ZERO, Fixed::ONE) } else { owner.heading };
+                // Roots' rear flag negates the whole facing vector, its pitch included.
                 let facing = if self.rear { (-facing.0, -facing.1) } else { facing };
                 if self.world_axis {
                     in_cone(facing, arc, owner.pos, target)
+                } else if crate::kinematics::attitude::pitches(owner) {
+                    let pitch = owner.attitude.map_or(Fixed::ZERO, |a| a.pitch);
+                    in_hull_cone(facing, if self.rear { -pitch } else { pitch }, arc, owner.pos, target)
                 } else {
                     in_pitched_cone(facing, arc, owner.pos, target)
                 }

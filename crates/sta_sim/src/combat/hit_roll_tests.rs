@@ -296,12 +296,23 @@ fn variance_rows_and_cloak_enable_are_digested_only_under_their_switch() {
 }
 
 /// The fake content under `profile`, with that profile's own switch table, `weapon` applied to
-/// every weapon.
+/// every weapon. The station stands for one without a physics file: no movement control.
 fn in_profile(profile: sta_content::Profile, weapon: impl Fn(&mut WeaponDef)) -> ContentDb {
+    in_profile_with(profile, weapon, |u| {
+        if u.odf == "fx_station" {
+            u.movement_control = false;
+        }
+    })
+}
+
+/// [`in_profile`] with `unit` applied to every unit instead of the station's default.
+fn in_profile_with(profile: sta_content::Profile, weapon: impl Fn(&mut WeaponDef), unit: impl Fn(&mut sta_content::UnitDef)) -> ContentDb {
     let fake = sta_content::fake::db();
     let mut b = ContentDb::builder().profile(profile).features(profile.features());
     for u in fake.units() {
-        b = b.unit(u.clone());
+        let mut u = u.clone();
+        unit(&mut u);
+        b = b.unit(u);
     }
     for w in fake.weapons() {
         let mut w = w.clone();
@@ -520,5 +531,117 @@ fn armada_one_and_native_keep_no_hit_roll_for_crippled_targets() {
             assert!(plain.0 > 3 && plain.1 > 3, "{profile:?} {how:?}: {plain:?}");
             assert_eq!(plain, keyed, "{profile:?} {how:?}");
         }
+    }
+}
+
+const A2_FAMILY: [sta_content::Profile; 4] =
+    [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4];
+
+/// The cruiser standing still: no top speed, with or without a movement control.
+fn still_cruiser(control: bool) -> impl Fn(&mut sta_content::UnitDef) {
+    move |u| {
+        if u.odf == "fx_cruiser" {
+            u.movement = sta_content::MoveStats::STATIC;
+            u.movement_control = control;
+        }
+    }
+}
+
+/// Armada II family: a shooter the engines give no movement control always hits (their zero
+/// over zero), in every Roots mode; the target's own sure hits are unchanged.
+#[test]
+fn a_shooter_with_no_movement_control_always_hits() {
+    for profile in A2_FAMILY {
+        for mode in [0, 1, 2] {
+            let db = in_profile_with(profile, zero_chance(mode), still_cruiser(false));
+            let (fired, hits, ..) = fight(db, "fx_frigate", TICKS);
+            assert!(fired > 3 && fired - hits <= 2, "{profile:?} mode {mode}: {fired} shots, {hits} hits");
+        }
+        // The same shooter with a control is rolled.
+        let db = in_profile_with(profile, zero_chance(0), still_cruiser(true));
+        let (fired, hits, ..) = fight(db, "fx_frigate", TICKS);
+        assert!(fired > 3, "{profile:?}: {fired} shots");
+        assert_eq!(hits, 0, "{profile:?}: a shooter with a control is rolled");
+    }
+    // Outside the family the rule stays: no top speed, no shooter terms, rolled.
+    let native = db_with(|f| f.weapon_hit_roll = true, zero_chance(0), still_cruiser(false));
+    assert_eq!(native.profile(), sta_content::Profile::Native);
+    let (fired, hits, ..) = fight(native, "fx_frigate", TICKS);
+    assert!(fired > 3, "Native: {fired} shots");
+    assert_eq!(hits, 0, "Native: rolled");
+}
+
+/// Armada II family: a shooter with a movement control and no speed, however small its combat
+/// speed, has a speed share of zero, so it takes its full stop modifier.
+#[test]
+fn a_shooter_with_a_control_and_no_speed_takes_its_stop_modifier() {
+    for profile in A2_FAMILY {
+        let stop = |w: &mut WeaponDef| {
+            zero_chance(0)(w);
+            w.base.to_hit.stop_to_hit = Some(Fixed::from_int(2));
+            w.base.to_hit.impulse_to_hit = Some(Fixed::from_int(-5));
+        };
+        let (fired, hits, ..) = fight(in_profile_with(profile, stop, still_cruiser(true)), "fx_frigate", TICKS);
+        assert!(fired > 3 && fired - hits <= 2, "{profile:?}: {fired} shots, {hits} hits");
+    }
+}
+
+/// Armada II family: a target with a movement control and no speed is rolled with its full stop
+/// modifier; one without a control is always hit (Roots modes 1 and 2: rolled as stopped).
+#[test]
+fn a_target_with_a_control_and_no_speed_is_rolled_as_stopped() {
+    for profile in A2_FAMILY {
+        let controlled = |u: &mut sta_content::UnitDef| {
+            if u.odf == "fx_station" {
+                u.movement_control = true;
+            }
+        };
+        let (fired, hits, ..) = fight(in_profile_with(profile, zero_chance(0), controlled), "fx_station", TICKS);
+        assert!(fired > 3, "{profile:?}: {fired} shots");
+        assert_eq!(hits, 0, "{profile:?}: rolled at a zero chance");
+        let stop = |w: &mut WeaponDef| {
+            zero_chance(0)(w);
+            w.base.to_hit.to_hit_stop = Some(Fixed::from_int(2));
+        };
+        // Compared with a sure chance: some profiles lose shots to the station's defences.
+        let sure = fight(in_profile_with(profile, |w| w.base.hit_chance = Some(table(1.0, &[])), controlled), "fx_station", TICKS);
+        assert!(sure.1 > 3, "{profile:?}: {} hits at a sure chance", sure.1);
+        let (fired, hits, ..) = fight(in_profile_with(profile, stop, controlled), "fx_station", TICKS);
+        assert_eq!((fired, hits), (sure.0, sure.1), "{profile:?}: the full stop term");
+        // Without a control: always hit.
+        let (fired, hits, ..) = fight(in_profile(profile, zero_chance(0)), "fx_station", TICKS);
+        assert_eq!((fired, hits), (sure.0, sure.1), "{profile:?}: no control");
+    }
+}
+
+/// Armada II family: the speed share divides by the combat speed (with the team's engine
+/// upgrade), not by the impulse speed; elsewhere by the impulse speed. Invented values.
+#[test]
+fn the_speed_share_divides_by_the_combat_speed() {
+    use sta_content::Profile;
+    let weapon = |w: &mut WeaponDef| {
+        w.base.hit_chance = Some(table(0.0, &[]));
+        w.base.to_hit.to_hit_impulse = Some(Fixed::ONE);
+    };
+    let fast = |u: &mut sta_content::UnitDef| {
+        if u.odf == "fx_frigate" {
+            u.movement.max_speed = Fixed::from_int(40);
+            u.movement.combat_speed = Fixed::from_int(80);
+            u.movement_control = true;
+        }
+    };
+    for (profile, want) in [(Profile::Sta2Classic, 0.5), (Profile::Fo4, 0.5), (Profile::Native, 1.0)] {
+        let db = in_profile_with(profile, weapon, fast);
+        let pos = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::ZERO };
+        let at = |odf: &str| {
+            let def = db.unit(db.key(odf).unwrap()).unwrap();
+            crate::world::Entity::from_def(def, db.features(), PlayerId(1), pos, (Fixed::ZERO, Fixed::ONE))
+        };
+        let shooter = at("fx_cruiser");
+        let mut target = at("fx_frigate");
+        target.speed = Fixed::from_int(40);
+        let w = db.weapons().next().unwrap();
+        let chance = super::hit_roll::hit_chance(&db, w, &shooter, &target, super::hit_roll::TargetState::default());
+        assert_eq!(chance, Some(Fixed::from_f64(want)), "{profile:?}");
     }
 }

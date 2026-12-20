@@ -13,6 +13,7 @@ sources:
   - crates/sta_sim/src/economy/recycle.rs
   - crates/sta_content/src/build_time.rs
   - crates/sta_sim/src/production/mod.rs
+  - crates/sta_sim/src/production/launch.rs
   - crates/sta_sim/src/specials/a1.rs
   - crates/sta_sim/src/setup.rs
   - crates/sta_sim/src/economy/freight_rules.rs
@@ -86,12 +87,14 @@ Each profile reads the freighter and economy keys its original game reads:
   another resource empties the hold) or stops with its load. While the
   remembered station is being destroyed a full freighter still heads for it. Armada I and Native have no such rule.
 - **Build point** (Armada II family). A yard's new unit appears at the model
-  node `buildHardpoint` names, facing along that node's forward axis. If you
+  node `buildHardpoint` names, at that node's height above or below the yard,
+  facing along the node's forward axis. If you
   omit the key, the game tries a fixed default node of the model first. When
   that node is missing from the model, or the key is empty, the unit appears
   ahead of the yard along its forward axis, at a distance proportional to the
   model's bounding radius, not at its centre. Armada I and Native have no such
-  rule: a missing node puts the unit at the yard's centre.
+  rule: a missing node puts the unit at the yard's centre (Native also keeps it
+  at the yard's level).
 - **Armada I freight.** Only a `mining` station takes dilithium.
   It has a positive default transfer rate. Set `dilithiumTransferRate = 0`
   to disable unloading. A freighter keeps its load while no processor is

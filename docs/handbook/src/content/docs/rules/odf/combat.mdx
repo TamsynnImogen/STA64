@@ -86,12 +86,13 @@ A weapon with `restrictFireArc = 1` fires only at targets within `fireArc`
 radians of the bow, either side. Under the Armada II, Fleet Operations and Roots
 profiles this holds whatever the arc switch says, as in the original games:
 
-- The angle is measured from the ship's centre to the target's centre. A
-  target exactly on the edge is outside. For a unit that moves, the arc tilts
-  toward the target's height, so only the bearing counts (interim: STA64 ships
-  do not pitch toward their targets as the original's do). A unit that never
-  moves measures the angle in three dimensions, so a target well above or below
-  it can be outside.
+- The angle is measured in three dimensions from the ship's centre to the
+  target's centre, about the bow as the hull points: a ship pitched nose up
+  while it climbs aims its arc up with it, a level ship cannot reach a target
+  well above or below its bow. A target exactly on the edge is outside. A unit
+  that moves but has no pitch servo (a Borg flight control, or a physics file
+  without `pitchOmega`) tilts its arc toward the target's height instead, so only
+  the bearing counts (interim).
 - A weapon that leaves `fireArc` out gets the original engine's own narrow
   default arc, not an open one. A `fireArc` of 0 or less never fires; one above
   pi fires all round.
@@ -101,7 +102,7 @@ profiles this holds whatever the arc switch says, as in the original games:
   is absent, zero or less) has its arc about the map's forward axis, whatever
   way it was placed.
 - Roots only: when `fireEventID` names an event of the events table other than
-  its first, the arc is about the stern instead of the bow.
+  its first, the arc is about the stern instead of the bow, pitch included.
 
 Armada I has no `fireArc` and uses its fixed, level bow wedge. Native keeps an
 open arc when `fireArc` is absent.
@@ -445,6 +446,15 @@ engines are offline instead, and a target that cannot move as a stopped one; a
 mode below 2 lets a negative `rangeFactor` of a weapon enhancer on the shooter
 raise the chance by its size, and subtracts sensor interference; 2 or more
 apply neither. In Roots a chance of one or more always hits.
+
+The speed terms use the craft's speed as a share of its top speed. A craft
+with a physics file whose `combatSpeed` is positive (however small) but that
+stands still has a share of zero, so the stop terms apply in full. A craft or
+station with no physics file, or one whose `combatSpeed` is absent, zero or
+less, gives the original engine a zero divided by zero there, which counts as a
+hit: such a shooter always hits, and such a target is always hit (in Roots
+with `hitChanceMod` 1 or 2 it is rolled as a stopped target). A station you
+want to miss sometimes needs a physics file with a positive `combatSpeed`.
 
 Impact explosions (`explosionHit`, `explosionShieldHit`) come only from beam
 hits and photon or Uni torpedo hits. The shield one is shown while the target

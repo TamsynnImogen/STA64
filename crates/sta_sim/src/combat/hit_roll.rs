@@ -12,23 +12,33 @@
 //!
 //! where `hitChance(target)` is the `hitChance` row for the target's ODF, else
 //! the key's own value, else 1; `s` and `t` are the shooter's and the target's
-//! speed as a fraction of their top speed, capped at 1. A shooter or target
-//! with no top speed contributes neither of its two terms. A sensor-interference
+//! speed as a fraction of their top speed, capped at 1 (in the Armada II family the
+//! top speed is `combatSpeed` times the team's engine upgrade). A sensor-interference
 //! aura on the target lowers the chance by its fraction.
 //!
 //! Before the roll, in this order, a target is always hit, with no draw, when it
 //! is not a craft or station, when its engines are offline (no engine system,
 //! engines destroyed, switched off by a script or held by a timed disable), or
 //! when it is a derelict (read from the executable, static; the same routine in
-//! stock Armada II, Fleet Operations 3 and 4). A target with no top speed is
-//! always hit too (our reading of the original's division by a zero combat
-//! speed, not measured).
+//! stock Armada II, Fleet Operations 3 and 4).
+//!
+//! **No movement control.** The engines divide a craft's speed by its movement control's
+//! combat speed with no guard. A craft the engines give no control (no physics file, or no
+//! positive `combatSpeed`, [`sta_content::UnitDef::movement_control`]) never moves, so its share
+//! is zero over zero: a quiet NaN, which makes the chance NaN, and the final comparison counts
+//! an unordered result as a hit. So such a shooter always hits, and such a target is always
+//! hit (read from the executables and the Fleet Operations hooks, static: nothing in them
+//! unmasks the floating-point invalid-operation exception). A craft with a control and no
+//! speed, however small its combat speed, has a share of zero and takes the full stop terms.
+//! Outside the Armada II family a shooter or target with no top speed contributes neither of
+//! its two terms, and such a target is always hit.
 //!
 //! **Roots** (`hitChanceMod` on the weapon, absent 0): Roots' executable keeps
 //! this roll with these changes (read from the executable, static). A derelict is
 //! checked first and always hit in every mode; with mode 1 or 2 a target whose
-//! engines are offline is rolled instead of always hit, and a craft or station
-//! that cannot move is rolled as a stopped target. With a mode below 2 a negative
+//! engines are offline is rolled instead of always hit, and a target with no
+//! movement control is rolled as a stopped target. A shooter with no movement
+//! control always hits in every mode. With a mode below 2 a negative
 //! `rangeFactor` of the shooter's weapon enhancer raises the chance by its
 //! magnitude; with mode 2 or more neither that nor the sensor interference
 //! applies. A chance of one or more hits without a draw.
@@ -86,10 +96,30 @@ pub(super) fn row(table: &Lookup, odf: &str) -> Option<Fixed> {
         .last()
 }
 
-/// Speed as a fraction of top speed, capped at 1; `None` for a unit with no top speed.
-fn speed_fraction(u: &Entity) -> Option<Fixed> {
-    let top = u.stats.max_speed;
-    (top > Fixed::ZERO).then(|| (u.speed.abs() / top).min(Fixed::ONE))
+/// Speed as a fraction of top speed, capped at 1. In the Armada II family the top speed is the
+/// combat speed with the team's engine upgrade (the engines' movement control value; read from
+/// the executable, static), elsewhere the impulse speed. `None`: in the Armada II family, a craft
+/// or station the engines give no movement control and that stands still (the engines' zero over
+/// zero, see the module notes); elsewhere a unit with no top speed. In the Armada II family a
+/// unit with a control and no combat speed in the simulation's resolution has a share of zero,
+/// or one while it moves anyway.
+fn speed_fraction(db: &ContentDb, u: &Entity) -> Option<Fixed> {
+    let speed = u.speed.abs();
+    if !db.profile().is_armada2() {
+        let top = u.stats.max_speed;
+        return (top > Fixed::ZERO).then(|| (speed / top).min(Fixed::ONE));
+    }
+    let top = u.stats.combat_speed;
+    let control = db.unit(u.def).is_none_or(|d| d.movement_control);
+    if !control && speed == Fixed::ZERO {
+        return None;
+    }
+    Some(match (control && top > Fixed::ZERO, speed > Fixed::ZERO) {
+        (true, _) => (speed / top).min(Fixed::ONE),
+        // A positive speed over a zero divisor: past the cap.
+        (false, true) => Fixed::ONE,
+        (false, false) => Fixed::ZERO,
+    })
 }
 
 /// Roots' `hitChanceMod` of `weapon`, or `None` outside the Roots profile.
@@ -127,9 +157,9 @@ pub fn hit_chance(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: 
     if state.derelict || (!state.engines_online && !rolls_offline) {
         return None;
     }
-    // Roots: with `hitChanceMod` 1 or 2 a craft or station that cannot move is rolled, as a
+    // Roots: with `hitChanceMod` 1 or 2 a target with no movement control is rolled, as a
     // stopped target, instead of always hit (read from the executable, static).
-    let t = match speed_fraction(target) {
+    let t = match speed_fraction(db, target) {
         Some(t) => t,
         None if rolls_offline => Fixed::ZERO,
         None => return None,
@@ -138,8 +168,15 @@ pub fn hit_chance(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: 
     let target_odf = db.unit(target.def).map_or("", |d| d.odf.as_str());
     let mut chance = base.hit_chance.as_ref().map_or(Fixed::ONE, |l| row(l, target_odf).unwrap_or(l.base));
     let term = |m: Option<Fixed>, share: Fixed| m.unwrap_or(Fixed::ZERO) * share;
-    if let Some(s) = speed_fraction(shooter) {
-        chance = chance + term(base.to_hit.impulse_to_hit, s) + term(base.to_hit.stop_to_hit, Fixed::ONE - s);
+    // The engines give a shooter that is not a craft no terms (read from the executable, static).
+    let craft_shooter = matches!(shooter.kind, EntityKind::Craft | EntityKind::Station);
+    match speed_fraction(db, shooter) {
+        Some(s) if craft_shooter || !db.profile().is_armada2() => {
+            chance = chance + term(base.to_hit.impulse_to_hit, s) + term(base.to_hit.stop_to_hit, Fixed::ONE - s);
+        }
+        // Armada II family: a shooter with no movement control always hits (see the module notes).
+        None if craft_shooter && db.profile().is_armada2() => return None,
+        _ => {}
     }
     chance = chance + term(base.to_hit.to_hit_impulse, t) + term(base.to_hit.to_hit_stop, Fixed::ONE - t);
     Some(chance)
