@@ -256,6 +256,18 @@ pub(crate) fn atan2(y: Fixed, x: Fixed) -> Fixed {
     if y < Fixed::ZERO { -a } else { a }
 }
 
+/// A craft's turn rate at cruise speed under `model`, radians per second (zero when it has none):
+/// an estimate for weighing courses ([`crate::avoid::moving`]), never used to fly.
+pub(crate) fn cruise_turn_rate(db: Option<&sta_content::ContentDb>, u: &Unit, model: Model) -> Fixed {
+    match model {
+        Model::Native => u.stats.turn_omega,
+        Model::Smooth => smooth::limits(u, Some(u.stats.max_speed), None).omega_full,
+        Model::A1 => db
+            .and_then(|db| a1::params(db, u.def))
+            .map_or(Fixed::ZERO, |p| a1::full_turn_rate(&p.play, p.play.impulse_speed)),
+    }
+}
+
 /// Smallest share of cruise speed a unit keeps while turning toward a target
 /// it is not facing (native model).
 pub(crate) const MIN_ALIGN: f64 = 0.1;

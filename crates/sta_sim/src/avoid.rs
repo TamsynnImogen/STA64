@@ -37,6 +37,9 @@
 //! within its deploy reach of that point.
 //!
 //! Boxes are steered round as their bounding circle.
+//!
+//! Moving asteroid fields are not in the solids: a craft passes behind them or waits for them
+//! ([`moving`]).
 
 use sta_core::{EntityId, Fixed, Vec3};
 
@@ -126,7 +129,8 @@ impl Sim {
 
     pub(crate) fn obstacles_with_planner_bounds(&self, planning: bool) -> Vec<Obstacle> {
         // A moving asteroid field still pushes units out. The separate planner footprint follows
-        // the authored track, so this list only describes the stationary physical obstacles.
+        // the authored track, and steering goes round the live fields on its own (`moving`), so
+        // this list only describes the stationary physical obstacles.
         let mut out: Vec<Obstacle> = crate::regions::solids_where(&self.regions, |i| !self.belts.moving(i))
             .into_iter()
             .map(|solid| Obstacle {
@@ -182,16 +186,22 @@ impl Sim {
     /// Move targets out of solids and aim craft whose way is blocked round
     /// the blocker. Returns the real targets to put back after kinematics.
     pub(crate) fn steer_around(&mut self, obstacles: &[Obstacle]) -> Vec<(EntityId, Vec3)> {
-        if obstacles.is_empty() {
+        let moving = self.moving_fields();
+        if obstacles.is_empty() && moving.is_empty() {
             return Vec::new();
         }
         let radii: Vec<Fixed> = self.units.iter().map(|u| self.body_radius(u.def)).collect();
         let margin = Fixed::from_int(MARGIN);
         let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
+        let turn_rates: Vec<Fixed> = if moving.is_empty() {
+            Vec::new()
+        } else {
+            self.units.iter().map(|u| crate::kinematics::cruise_turn_rate(self.content.as_deref(), u, model)).collect()
+        };
         let flows = model.flows_through_waypoints();
         let mut held = Vec::new();
         let mut blocked = Vec::new();
-        for (u, &ur) in self.units.iter_mut().zip(&radii) {
+        for (index, (u, &ur)) in self.units.iter_mut().zip(&radii).enumerate() {
             if !u.mobile() || (u.kind != EntityKind::Craft && !u.mobile_station) {
                 continue;
             }
@@ -242,6 +252,30 @@ impl Sim {
                 }
                 u.target = Some(t);
                 held.push((u.id, real));
+            }
+            // Past the moving asteroid fields first (`moving`); the static solids then on that leg.
+            if !moving.is_empty() {
+                let craft = moving::Craft { pos: p, target: t, speed: u.stats.max_speed, body: ur, heading: u.heading, turn_rate: turn_rates[index] };
+                match moving::judge(&craft, margin, &moving) {
+                    moving::Way::Clear => {}
+                    moving::Way::Wait => {
+                        if t == real {
+                            held.push((u.id, real));
+                        }
+                        u.target = None;
+                        continue;
+                    }
+                    moving::Way::Pass(aim) => {
+                        let aim = away_from(p, aim, far);
+                        if volume.is_none_or(|v| crate::boundary::contact::legal_target(&v, p, aim, ur, &solids)) {
+                            if t == real {
+                                held.push((u.id, real));
+                            }
+                            t = aim;
+                            u.target = Some(t);
+                        }
+                    }
+                }
             }
             // The first solid on the straight leg.
             let (lx, lz) = (t.x - p.x, t.z - p.z);
@@ -682,6 +716,7 @@ fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fi
 }
 
 pub(crate) mod goal;
+pub(crate) mod moving;
 #[cfg(test)]
 mod goal_tests;
 #[cfg(test)]
