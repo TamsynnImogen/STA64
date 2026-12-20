@@ -464,6 +464,9 @@ pub struct BuildDef {
     pub officers: Fixed,
     /// What this unit can build, in button order.
     pub list: Vec<DefRef>,
+    /// An authored submenu restricts orders to its resolved children and
+    /// ordinary siblings, even if every child failed reference resolution.
+    pub has_submenus: bool,
     /// STA64_queueLimit: total station jobs, including the active head.
     /// None selects the profile default; Some(0) disables new admissions.
     pub queue_limit: Option<u32>,

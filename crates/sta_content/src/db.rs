@@ -1522,10 +1522,15 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
     // under SIM-73's target-mask switch, below); the rest is typed only.
-    let crate::BuildDef { cost: _, ticks: _, officers: _, list: _, queue_limit: _, availability: _, seconds_bits: _, setup_scale: _ } = &u.build;
+    let crate::BuildDef { cost: _, ticks: _, officers: _, list: _, has_submenus: _, queue_limit: _, availability: _, seconds_bits: _, setup_scale: _ } = &u.build;
     let name = |r: &crate::DefRef| quoted(&r.odf.to_ascii_lowercase());
     let m = &u.movement;
     let mut c = Canon::new();
+    // Nonempty rosters already contribute their effective product names.
+    // An empty submenu differs from a producer with no admission filter.
+    if u.build.has_submenus && u.build.list.is_empty() {
+        c.flag("empty_submenu_roster", true);
+    }
     // Only when off, so units with a control keep their digest.
     if !u.movement_control {
         c.flag("no_movement_control", true);

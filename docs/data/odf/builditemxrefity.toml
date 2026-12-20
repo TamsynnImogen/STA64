@@ -6,6 +6,6 @@ kind = "string;array"
 purpose = "Makes buildItemX a presentation-only submenu parent with child Y"
 
 [support]
-status = "no"
-ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+status = { A1 = "no", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "A2FOHybridBuild extension. Shipyards and starbases offer real children in the effective production list. The parent uses its profile slot limit and child indices range from 0 to 56. Nested navigation and hybrid method selection remain open."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
