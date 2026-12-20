@@ -651,7 +651,10 @@ fn tools(
     delete |= keys.just_pressed(KeyCode::Delete);
     let index_for = |id| ids.as_ref().and_then(|ids| ids.0.get(&id).copied())
         .filter(|&index| document.as_ref().is_some_and(|doc| doc.object(index).is_some()));
-    if buttons.just_pressed(MouseButton::Left) {
+    // A panel press must leave the widget tree alive until release. Writing
+    // even None into Editing marks it changed and panel::draw rebuilds every
+    // button, so picking cannot match release to the original press.
+    if buttons.just_pressed(MouseButton::Left) && !over_panel {
         editing.gesture = None;
         if let Some(aim) = world_aim {
             let target = unit_under_where(aim.cursor, aim.ray, &targets, |id| {
@@ -685,7 +688,7 @@ fn tools(
     {
         gesture.update(world_aim, bounds.as_deref());
     }
-    if buttons.just_released(MouseButton::Left) && let Some(gesture) = editing.gesture.take() {
+    if buttons.just_released(MouseButton::Left) && editing.gesture.is_some() && let Some(gesture) = editing.gesture.take() {
         if gesture.dragging {
             editing.last_click = None;
             if selection.0.first() == Some(&gesture.id) {

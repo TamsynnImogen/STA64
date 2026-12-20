@@ -95,6 +95,25 @@ pub(super) fn mouse(app: &mut App, pressed: bool) {
 }
 
 #[test]
+fn panel_keeps_map_properties_alive_until_primary_release() {
+    let (mut app, _) = app();
+    let map = sta_bzn::Map { version: 3013, ..default() };
+    let bytes = sta_bzn::write::write(&map).unwrap();
+    app.insert_resource(Document::new("bzn/test.bzn".into(), bytes, map).unwrap());
+    app.insert_resource(crate::ui::hud::HudPointer(true));
+    hotkey(&mut app);
+    app.update();
+    let world = app.world_mut();
+    let button = world.query::<(Entity, &panel::Act)>().iter(world)
+        .find(|(_, act)| matches!(act, panel::Act::MapSettings)).unwrap().0;
+    mouse(&mut app, true);
+    assert!(app.world().get::<panel::Act>(button).is_some(), "lost the pressed button");
+    app.world_mut().write_message(ButtonClicked(button));
+    mouse(&mut app, false);
+    assert!(app.world().resource::<Editing>().map_settings);
+}
+
+#[test]
 fn ctrl_e_pauses_and_resumes_the_same_local_world() {
     let (mut app, id) = app();
     let tick = app.world().resource::<SimLink>().curr().tick;
