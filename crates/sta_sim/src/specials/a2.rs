@@ -925,6 +925,21 @@ impl Sim {
         } else {
             target
         };
+        // Armada II family: an active `toggle` special that needs a target, ordered at a target
+        // again (the same one or another), is switched off. The engine's switch-off and the new
+        // shot land in the same weapon update and cancel out, so with the target in reach the
+        // order ends there, counted as fired; out of reach the craft closes in and fires anew on
+        // arrival (the special-attack handler and the weapon's trigger; read from the
+        // executable, static). Native keeps refusing the order while the special runs.
+        if db.profile().is_armada2() && w.toggle && rule.target != A2Target::Immediate && target != Target::None
+            && (self.specials.a2.channel_running(id, slot) || self.specials.a2.federation.runs(id, slot))
+        {
+            self.specials.a2.channels.retain(|c| (c.source, c.slot) != (id, slot));
+            let _ = self.cancel_federation(id, slot, Target::None);
+            if self.a2_special_in_reach(db, id, slot, target) {
+                return Some(true);
+            }
+        }
         if let Some(result) = self.cancel_federation(id, slot, target) {
             return Some(result);
         }

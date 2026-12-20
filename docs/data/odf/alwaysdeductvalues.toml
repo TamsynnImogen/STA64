@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Cannon fire cycle that fires nothing still charges energy and costs, plays the fire voice and resets the cooldown"
 
 [support]
-status = "no"
-note = "Fleet Operations hooks, `cannonimp` only (read from the hooks, static): a fire cycle that made no shot still charges the weapon's energy and resource costs, plays the fire voice and resets the cooldown when the key is set. Not implemented: which STA64 costs the hook's charge maps onto is not traced yet (docs/todo/odf-roots-g3-specials.md). Shipped Roots data sets the key only to its default."
+status = { FO3 = "no", FO4 = "no", Roots = "yes" }
+note = "Fleet Operations hooks, `cannonimp` only (read from the hooks, static): a fire cycle that made no shot still charges the weapon's energy and resource costs, plays the fire voice and resets the cooldown when the key is set. Not implemented: which STA64 costs the hook's charge maps onto is not traced yet (docs/todo/odf-roots-g3-specials.md). Shipped Roots data sets the key only to its default, so no Roots fire cycle takes the path and Roots plays as the original; a Roots mod that sets it meets the same gap (#1958)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

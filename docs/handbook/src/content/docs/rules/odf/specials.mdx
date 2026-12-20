@@ -183,8 +183,8 @@ weapon changes what the craft is doing, by keys of the weapon:
   leaves its order alone (a cloak stops a craft that is in an attack state).
 - `beneficial` (absent: off). While a special ordered at a unit waits to fire,
   the craft's regular weapons take that unit as their target only when the
-  special is not beneficial and the unit is visible to the craft's owner;
-  otherwise they fire at the enemy they would pick when idle, or at nothing.
+  special is not beneficial, the unit is visible to the craft's owner and no
+  planet lies across the line to it; otherwise they fire at the enemy they would pick when idle, or at nothing.
   So a beneficial special never turns its craft's guns on the ally it helps,
   and a craft closing in on the target of any other special fires only at
   that target: other enemies in reach are left alone until it is in reach
@@ -206,6 +206,12 @@ on, and it goes off only when its special energy runs out; a regeneration,
 speed boost or area effect goes off on a second order because its class forces
 the key. A self-destruct countdown is the exception: its class leaves `toggle`
 off, yet a second order cancels the countdown.
+
+An active toggled special that needs a target (a tractor or holding beam, a
+hologram), ordered at a target again, goes off as well, whether the target is
+the same or another: with the target in reach the order ends there; out of
+reach the craft closes in and switches the special on at the new target when it
+arrives (Armada II family).
 
 ```ini title="myshield_pd.odf (weapon)"
 classLabel = "ordnancedefenseweapon"

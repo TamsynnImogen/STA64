@@ -56,8 +56,11 @@ fn db(profile: Profile, help: WeaponDef, allied_gun: bool) -> ContentDb {
         u.sensor = n(2000);
         u
     };
+    let mut planet = UnitDef::new("fx_world", "planet");
+    planet.planet_role = Some(sta_content::PlanetRole::Producer);
+    planet.radius = n(25);
     ContentDb::builder().profile(profile).features(profile.features())
-        .weapon(gun).weapon(help)
+        .weapon(gun).weapon(help).unit(planet)
         .unit(ship("fx_caster", &["fx_gun", "fx_help"])).unit(ship("fx_other", &[]))
         .build().unwrap()
 }
@@ -78,11 +81,12 @@ fn sim(db: ContentDb, computer: bool) -> Sim {
 /// when asked, a second enemy nearer; the special ordered at `aim` ("friend" or "enemy"). Whom the
 /// caster's regular weapons fired at in five seconds, while the special is still held.
 fn regular_targets(profile: Profile, help: WeaponDef, computer: bool, allied_gun: bool, aim: &str) -> (Vec<EntityId>, [EntityId; 3]) {
-    regular_targets_at(profile, help, computer, allied_gun, aim, false)
+    regular_targets_at(profile, help, computer, allied_gun, aim, false, false)
 }
 
-/// [`regular_targets`], the caster first set to green alert when `green`.
-fn regular_targets_at(profile: Profile, help: WeaponDef, computer: bool, allied_gun: bool, aim: &str, green: bool) -> (Vec<EntityId>, [EntityId; 3]) {
+/// [`regular_targets`], the caster first set to green alert when `green`, a planet across the
+/// line to the enemy when `planet`.
+fn regular_targets_at(profile: Profile, help: WeaponDef, computer: bool, allied_gun: bool, aim: &str, green: bool, planet: bool) -> (Vec<EntityId>, [EntityId; 3]) {
     let mut sim = sim(db(profile, help, allied_gun), computer);
     let db = Arc::clone(sim.content.as_ref().unwrap());
     let (caster_def, other) = (db.key("fx_caster").unwrap(), db.key("fx_other").unwrap());
@@ -96,6 +100,9 @@ fn regular_targets_at(profile: Profile, help: WeaponDef, computer: bool, allied_
         u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
     }
     sim.units.get_mut(enemy).unwrap().shields.now[0] = n(50);
+    if planet {
+        sim.spawn_def(db.key("fx_world").unwrap(), crate::world::NEUTRAL, at(150, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    }
     if green {
         let alert = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Alert { units: vec![caster], level: crate::command::AlertState::Green }) };
         WorldSource::step(&mut sim, &[alert]);
@@ -171,7 +178,19 @@ fn a_special_that_is_not_beneficial_turns_the_regular_weapons_on_its_target() {
 #[test]
 fn a_craft_holding_fire_does_not_fire_at_its_special_target() {
     for profile in [Profile::Sta2Classic, Profile::Fo4] {
-        let (fired, _) = regular_targets_at(profile, special(A2Effect::SensorJammer, false), false, false, "enemy", true);
+        let (fired, _) = regular_targets_at(profile, special(A2Effect::SensorJammer, false), false, false, "enemy", true, false);
         assert!(fired.is_empty(), "{profile:?}: {fired:?}");
+    }
+}
+
+/// A planet across the line from the caster to its special's target keeps the regular weapons
+/// off that target: they pick as an idle craft does (the engine's blocked-path test in the
+/// commanded-special target rule; read from the executable, static).
+#[test]
+fn a_planet_across_the_line_keeps_the_regular_weapons_off_the_special_target() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (fired, [_, enemy, bait]) = regular_targets_at(profile, special(A2Effect::SensorJammer, false), false, false, "enemy", false, true);
+        assert!(!fired.contains(&enemy), "{profile:?}: {fired:?}");
+        assert_eq!(fired.first(), Some(&bait), "{profile:?}: the idle rule's pick");
     }
 }
