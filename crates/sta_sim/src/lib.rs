@@ -802,6 +802,12 @@ impl Sim {
                     if db.features().special_order_approach && self.units.get(id).is_some_and(|u| u.owner == c.player) {
                         self.scripted.drop_special_attack(id);
                     }
+                    // A special order on an object to a `missileDetonator` craft becomes that weapon's
+                    // order, as an attack order does (`orders::missile_detonator`).
+                    if let command::Target::Entity(t) = *target && orders::missile_detonator::converts_special_order(&db, &self.units, c.player, id, t) {
+                        accepted |= self.take_detonator_order(&db, c.player, id, t);
+                        continue;
+                    }
                     if cease_fire && !self.units.get(id).and_then(|unit| db.unit(unit.def))
                         .and_then(|def| specials::specials_of(&db, def).nth(usize::from(*slot)))
                         .is_some_and(|(_, weapon)| weapon.fleet_policy.override_cease_fire)
@@ -1046,6 +1052,11 @@ impl Sim {
             self.step_automatic_specials(&db, &hidden, &nebula_holds.held);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
             held.extend(self.scripted.holding_fire());
+            // The missile controller's ram fires no regular weapon but a regular detonator
+            // (`orders::missile_detonator`).
+            let (missiles, sole) = self.missile_controller_fire(&db);
+            held.extend(missiles);
+            self.weapons.fire_only(sole);
             self.weapons.set_attack_points(self.scripted.attack_points());
             held.extend(self.beam_colony_orders(&db));
             if self.stock_a2_wormholes() {
@@ -1073,6 +1084,7 @@ impl Sim {
             self.reflect_special_hits(&db, from, &mut impact_rules);
             self.record_engagement(from);
             self.record_enemy_hits(from);
+            self.follow_regular_detonator_shots(&db, from);
             self.finish_invalid_marks(&db, from);
             // An attack whose target is gone leaves no course behind (SIM-36).
             for id in self.weapons.take_ended() {

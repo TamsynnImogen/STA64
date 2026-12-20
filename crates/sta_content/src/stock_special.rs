@@ -699,7 +699,10 @@ pub(crate) fn parse(
                     .saturating_add(shrink),
             ));
         }
-        ("toggleweapon", Some("blackholecreator")) => {
+        // The black hole is the ordnance's: a cannon that launches one opens it as the toggle does (the
+        // Armada II family builds every launcher's ordnance from its class; read from the executables,
+        // static). Armada I keeps the toggle alone.
+        ("toggleweapon", Some("blackholecreator")) | ("cannon", Some("blackholecreator")) if class == "toggleweapon" || !a1 => {
             // Growth and shrink rates and full-size hold are read from data.
             let growth = phase_ticks(&mut ord, "expansionTime", EXPANSION_SECONDS);
             let shrink = phase_ticks(&mut ord, "retractionTime", RETRACTION_SECONDS);

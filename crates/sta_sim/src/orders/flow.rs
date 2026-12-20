@@ -66,9 +66,25 @@ impl Sim {
             return;
         }
         let Some(unit) = self.units.get(id) else { return };
-        let (owner, hull) = (unit.owner, unit.hull[0]);
         let Some(def) = db.unit(unit.def) else { return };
         let Some((_, kind, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return };
+        let w = w.clone();
+        let fires = matches!(kind, SpecialKind::Cloak | SpecialKind::A2(_));
+        self.follow_commanded_weapon(db, (player, seq), id, &w, fires.then_some(kind == SpecialKind::Cloak), target, warp_left, mark);
+    }
+
+    /// What follows a shot of the weapon an order commanded, a special in its slot or a regular
+    /// `missileDetonator` weapon (see the module docs). `cloak`: `Some` when the shot takes a
+    /// follow-up, `true` for a cloak; `None` for a kind that fires nothing (the mark still
+    /// applies). `mark`: the shot marks its target invalid.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn follow_commanded_weapon(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, w: &sta_content::WeaponDef, cloak: Option<bool>, target: Target, warp_left: bool, mark: bool) {
+        if !db.profile().is_armada2() {
+            return;
+        }
+        let Some(unit) = self.units.get(id) else { return };
+        let (owner, hull) = (unit.owner, unit.hull[0]);
+        let Some(refused) = db.unit(unit.def).map(|def| def.combat_orders_refused) else { return };
         // The cast marks its target invalid for the caster's team (`combat::invalid_target`).
         if let Target::Entity(t) = target
             && mark
@@ -80,7 +96,8 @@ impl Sim {
         // (the hook's ram process is not traced).
         let toggle = matches!(w.a2_special.map(|s| s.effect), Some(A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_)));
         let ram = w.a2_special.is_some_and(|s| s.effect.is_ram());
-        if toggle || ram ||!matches!(kind, SpecialKind::Cloak | SpecialKind::A2(_)) || hull <= sta_core::Fixed::ZERO {
+        let Some(cloak) = cloak else { return };
+        if toggle || ram || hull <= sta_core::Fixed::ZERO {
             return;
         }
         let order = |this: &mut Sim, order: Order| {
@@ -109,12 +126,12 @@ impl Sim {
                 // holds the specials too: there is no regular-weapon test (read from the
                 // executable, static). Only the Armada II family gets here: the function returns
                 // at the top for Armada I and Native, which keep their specials as they were.
-                None if !def.combat_orders_refused => {
+                None if !refused => {
                     order(self, Order::AttackAny { units: vec![id] });
                 }
                 None => {}
             }
-        } else if !stopped && (need_target || kind == SpecialKind::Cloak && self.in_attack_state(id)) {
+        } else if !stopped && (need_target || cloak && self.in_attack_state(id)) {
             order(self, Order::Stop { units: vec![id] });
         }
     }

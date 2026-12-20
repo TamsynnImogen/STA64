@@ -1180,6 +1180,10 @@ fn creation_default(odf: &Odf, key: &str, file: &str, warnings: &mut Vec<Warning
 /// 32-bit float (read from the executable, static).
 pub const ROOTS_OFFICER_CAP_SENTINEL: f32 = 0.12345;
 
+/// Rule: the `aiName` by which the Armada II family attaches its missile controller to a craft;
+/// the lookup compares it case sensitively (read from the executables, static).
+const MISSILE_CONTROLLER: &str = "MissileProcess";
+
 /// The CON-55 stat keys of a unit ODF. A value that does not parse warns and stays unset.
 fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::UnitStatsDef {
     let mut r = Reader { odf, file, warnings };
@@ -1228,6 +1232,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         docking_speed_factor: signed(&mut r, "dockingSpeedFactor"),
         decommission_value: whole(&mut r, "decommissionValue"),
         ai_name: name(&mut r, "aiName"),
+        missile_controller: odf.quoted("aiName") == Some(MISSILE_CONTROLLER),
         officer_cap_bonus: None,
         race_icon_at_full_queue: false,
     }
@@ -1794,6 +1799,15 @@ maxRotationSpeed = 0.5
         assert_eq!((s.built_by_evolution, s.built_by_ships), (Some(true), Some(false)));
         assert_eq!((s.health_rate, s.percent_nebula_warn), (Some(Fixed::from_f64(0.2f32 as f64)), Some(Fixed::from_f64(0.5))));
         assert_eq!((s.docking_speed_factor, s.decommission_value, s.ai_name.as_deref()), (Some(Fixed::from_f64(0.25)), Some(40), Some("fed_destroyer")));
+    }
+
+    /// The missile controller is attached by its `aiName` written exactly: the engine's lookup is case sensitive.
+    #[test]
+    fn the_missile_controller_is_named_case_sensitively() {
+        for (name, controller) in [(MISSILE_CONTROLLER.to_owned(), true), (MISSILE_CONTROLLER.to_ascii_lowercase(), false), ("craftbrain".to_owned(), false)] {
+            let (d, _) = unit(&format!("classLabel = \"craft\"\naiName = \"{name}\"\n"));
+            assert_eq!(d.stats.missile_controller, controller, "{name}");
+        }
     }
 
     #[test]

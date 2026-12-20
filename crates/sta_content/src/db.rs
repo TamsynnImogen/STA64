@@ -2056,6 +2056,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // Armada I has no such key.
     if db.profile() != Profile::Sta1Classic && let Some(weapon) = &u.stats.missile_detonator {
         c.text("missile_detonator", weapon);
+        if u.stats.missile_controller && db.profile().is_armada2() {
+            c.flag("missile_controller", true);
+        }
     }
     if db.a1_officers() {
         if let Some(base) = u.a1_base_officers {

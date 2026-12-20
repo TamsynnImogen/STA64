@@ -2460,6 +2460,20 @@ mod look_tests {
         }
     }
 
+    /// The black hole belongs to the ordnance: a special cannon launching one opens it as the toggle does in the
+    /// Armada II family (Armada I keeps the toggle alone).
+    #[test]
+    fn a_cannon_launching_a_black_hole_casts_it_outside_armada_one() {
+        use crate::stock_special::StockSpecial;
+        let ordnance = sta_odf::resolve("o", &mut |_| Some("classLabel = \"blackholecreator\"\nRadius = 20\n".to_owned())).unwrap();
+        let launcher = sta_odf::resolve("w", &mut |_| Some("classLabel = \"cannon\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n".to_owned())).unwrap();
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let rule = weapon_def_for_profile("w", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0.a2_special;
+            let hole = rule.is_some_and(|r| matches!(r.effect, A2Effect::Stock(StockSpecial::Singularity { .. })));
+            assert_eq!(hole, profile != crate::Profile::Sta1Classic, "{profile:?}");
+        }
+    }
+
     /// #1989: the reach starts at `Radius` x `initialScale` (default 0.1), the model scale is read, and only the
     /// Armada II family reads `centerEffectOnTarget`.
     #[test]

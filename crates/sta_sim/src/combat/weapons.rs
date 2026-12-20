@@ -680,6 +680,10 @@ pub struct Weapons {
     /// construction ship flying to its site or building). Set by the sim
     /// before each step from production state; not state of its own.
     held: Vec<EntityId>,
+    /// Craft that fire one weapon alone this tick, with that weapon (a missile controller whose
+    /// detonator is a regular weapon, `orders::missile_detonator`). Ascending id. Set by the sim
+    /// before each step; not state of its own.
+    sole: Vec<(EntityId, ContentKey)>,
     /// Current direct point orders, supplied by the scripted order step.
     attack_points: Vec<(EntityId, Vec3)>,
     /// Units inside a hiding nebula this tick (`hideContents`), ascending: only
@@ -750,6 +754,7 @@ impl Weapons {
             legacy_damage_through: 0,
             pd: Pd::from_rec(r.pd)?,
             held: Vec::new(),
+            sole: Vec::new(),
             attack_points: Vec::new(),
             hidden: Vec::new(),
             ended: Vec::new(),
@@ -1167,6 +1172,10 @@ impl Weapons {
         ids.sort();
         ids.dedup();
         self.held = ids;
+    }
+
+    pub(crate) fn fire_only(&mut self, rows: Vec<(EntityId, ContentKey)>) {
+        self.sole = rows;
     }
 
     pub(crate) fn set_attack_points(&mut self, points: Vec<(EntityId, Vec3)>) {
@@ -1743,6 +1752,11 @@ impl Weapons {
                 let cooling = if temporary { !specials.fleet_extra_ready(u.id, key, tick) }
                     else { self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) };
                 let Some(w) = db.weapon(key) else { continue };
+                let sole = self.sole.binary_search_by_key(&u.id, |row| row.0).ok().map(|n| self.sole[n].1);
+                if sole.is_some_and(|only| only != key) {
+                    continue;
+                }
+                let sole = sole.is_some();
                 let hardpoint_arc = hardpoint_arc.filter(|_| db.legacy_fire_arcs(def, w));
                 if turret.is_none() && cooling {
                     continue;
@@ -1823,6 +1837,13 @@ impl Weapons {
                 });
                 let target = if point_aim.is_some() {
                     None
+                } else if sole {
+                    // The missile controller fires its regular detonator at the order's target
+                    // alone, once the bounding-sphere gap is below the range (`orders::missile_detonator`).
+                    self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
+                        target.hull[0] > Fixed::ZERO && !target.flags.contains(UnitFlags::DYING)
+                            && crate::orders::missile_detonator::sphere_gap(db, u, target) < w.range
+                            && arc.allows(u, target.pos))
                 } else if resupply {
                     self.ammunition.marker_target(u.id, i as u8).and_then(|target| units.get(target))
                         .filter(|target| flat(u.pos, target.pos).1 <= w.range && arc.allows(u, target.pos))

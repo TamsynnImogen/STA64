@@ -49,6 +49,7 @@ use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
 use crate::command::AttackMode;
 use crate::kinematics::Plan;
+use crate::orders::missile_detonator::{self, MissileCourse};
 use crate::movement::gravity::GravityWells;
 use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
@@ -652,17 +653,22 @@ impl Sim {
             // After a beneficial special the craft may close on another enemy than its order's
             // target (`Sim::beneficial_picks`).
             // With no target left (`None`), it closes on the ordered target's centre, with no
-            // buffer and no turn to face it.
-            let pick = self.weapons.beneficial_pick(id);
+            // buffer and no turn to face it. The missile controller's ram keeps to the order's
+            // target, as it consults no target choice (`orders::missile_detonator`).
+            let pick = if self.runs_missile_controller(&db, id) { None } else { self.weapons.beneficial_pick(id) };
             let centre_goal = pick == Some(None);
             let tid = pick.flatten().unwrap_or(tid);
             if self.scripted.a1_special_detouring(id) || db.profile() == sta_content::Profile::Sta2Classic && self.wormhole_transit.in_transit(id) {
                 continue;
             }
             let (Some(u), Some(t)) = (self.units.get(id), self.units.get(tid)) else { continue };
+            // The missile controller steers by its own rule and never asks what its team sees
+            // (`orders::missile_detonator`).
+            let missile = db.unit(u.def).filter(|d| missile_detonator::missile_controller(&db, d))
+                .map(|_| missile_detonator::missile_course(&db, u, t, self.weapons_system_off(id)));
             let cloaked = !seats && t.flags.contains(crate::view::UnitFlags::CLOAKED) && !dip.confirmed_ally(t.owner, u.owner);
             let visible = !seats || seen.iter().find(|(p, _)| *p == u.owner).is_some_and(|(_, ids)| ids.binary_search(&tid).is_ok());
-            if cloaked || !visible {
+            if (cloaked || !visible) && missile.is_none() {
                 let last = u.target.or_else(|| (!self.directors_cut).then_some(t.pos));
                 let craft = u.kind == EntityKind::Craft && u.mobile();
                 self.approach_warp.stop(id, craft && u.speed > u.stats.max_speed);
@@ -675,6 +681,16 @@ impl Sim {
                 continue;
             }
             if u.kind != EntityKind::Craft || !u.mobile() || t.hull[1] <= Fixed::ZERO || self.production.is_welding(id) || self.production.is_deploying(id) || self.economy.is_mining(id) {
+                continue;
+            }
+            if let Some(course @ (MissileCourse::Ram(_) | MissileCourse::Coast)) = missile {
+                self.approach_warp.stop(id, u.speed > u.stats.max_speed);
+                self.units.get_mut(id).expect("attacker exists").target = match course {
+                    MissileCourse::Ram(aim) => Some(aim),
+                    _ => None,
+                };
+                // The ram holds impulse speed onto the centre and never brakes for it.
+                plans.push((id, Plan { pursue: matches!(course, MissileCourse::Ram(_)), ..Plan::default() }));
                 continue;
             }
             let Some(def) = db.unit(u.def) else { continue };
@@ -733,7 +749,18 @@ impl Sim {
             let closer = a1_band.map_or(d > w - buffer - r_t || out_of_reach || blocked, |(distance, range)| {
                 distance > range - Fixed::from_int(50)
             });
-            let goal = if closer {
+            // The missile controller always moves to its own goal. The commanded special-weapon task
+            // of another detonator craft closes on a target's centre, a planet's edge as any attack
+            // does (Armada II family, read from the executables, static).
+            let closer = closer || missile.is_some();
+            let to_centre = db.profile().is_armada2() && !missile_detonator::is_planet(&db, t)
+                && missile_detonator::detonator(&db, def).is_some();
+            let missile_warp = matches!(missile, Some(MissileCourse::Move { warp: true, .. }));
+            let goal = if let Some(MissileCourse::Move { goal, .. }) = missile {
+                Some(goal)
+            } else if closer && to_centre {
+                Some(t.pos)
+            } else if closer {
                 let off = if centre_goal { Fixed::ZERO } else { r_t + r_own + goal_gap() };
                 let (ux, uz) = if centre == Fixed::ZERO { (Fixed::ZERO, Fixed::ZERO) } else { (dx / centre, dz / centre) };
                 Some(Vec3 { x: t.pos.x + ux * off, y: t.pos.y, z: t.pos.z + uz * off })
@@ -765,7 +792,7 @@ impl Sim {
             let mut warp = self.approach_warp.contains(id);
             if let Some(g) = goal {
                 let (to_goal, aligned) = warp_leg(u, g);
-                if !far && t.speed < combat && (f.attack_combat_speed || d < w) {
+                if missile.is_none() && !far && t.speed < combat && (f.attack_combat_speed || d < w) {
                     plan.cap = Some(combat);
                 }
                 // `warp_shape`: the heading is tested to enter warp, not to stay at it (read
@@ -774,7 +801,7 @@ impl Sim {
                 let can = self.warp_allowed() && vw > vi && vi > crate::speed_override::HELD_SPEED && plan.cap.is_none() && on_line
                     && to_goal >= warp_lead(vw, vi, r_own) && !gravity.suppresses(u.pos, r_own) && self.warp_gates_pass(u, caps);
                 let still_braking = phase == Some(WARP_OUT) && (u.speed > vi || self.approach_warp.ramp(id).is_some());
-                warp = if warp { can } else { can && far && up_to_warp_speed(u) && !still_braking };
+                warp = if warp { can } else { can && (far || missile_warp) && up_to_warp_speed(u) && !still_braking };
                 // LUA-31: a keyed craft's warp speed below impulse caps the aligned far leg.
                 if plan.cap.is_none() && far && aligned && u.stats.too_close_for_warp > Fixed::ZERO && to_goal > u.stats.too_close_for_warp {
                     plan.cap = crate::warp_override::slow_leg(vw, vi);
@@ -783,7 +810,7 @@ impl Sim {
                 warp = false;
             }
             plan.warp = warp;
-            plan.wants_warp = goal.is_some() && far && vw > vi;
+            plan.wants_warp = goal.is_some() && (far || missile_warp) && vw > vi;
             let limit = plan.cap.unwrap_or(vi);
             if shape {
                 self.approach_warp.decide(id, warp);
