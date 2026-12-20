@@ -15,20 +15,21 @@ const SPRITES: [&str; 4] = ["dsf", "dsr", "dsb", "dsl"];
 
 #[derive(Clone, Copy)]
 pub(in crate::ui::hud) struct Policy {
-    source: [usize; 4],
+    source: Option<[usize; 4]>,
     fixed_size: bool,
 }
 
 impl Policy {
     fn read(cfg: Option<&CfgH>) -> Self {
-        let mut source = [0, 3, 1, 2];
+        let mut configured = false;
         let mut order = [usize::MAX; 4];
         for (face, name) in FACES.iter().enumerate() {
-            let slot = cfg.and_then(|c| c.i64(&format!("directionalShield{name}Position")))
-                .unwrap_or([0, 2, 3, 1][face]);
+            let slot = cfg.and_then(|c| c.i64(&format!("directionalShield{name}Position")));
+            configured |= slot.is_some();
+            let slot = slot.unwrap_or([0, 2, 3, 1][face]);
             if let Some(row) = order.get_mut(slot as usize) { *row = face; }
         }
-        if !order.contains(&usize::MAX) { source = order; }
+        let source = (configured && !order.contains(&usize::MAX)).then_some(order);
         Self { source, fixed_size: cfg.and_then(|c| c.i64("directionalShieldDisplayMode")) == Some(2) }
     }
 }
@@ -37,6 +38,9 @@ impl Policy {
 pub(in crate::ui::hud) struct Segment {
     id: EntityId,
     slot: usize,
+    original: usize,
+    track: Entity,
+    remappable: bool,
     fill: Entity,
     area: R,
     palette: [Color; 3],
@@ -60,6 +64,28 @@ fn position(layout: &StockLayout, origin: Vec2, ring: R, builder: bool, odf: &st
     Some(R::new(ring.x + x * ring.w / 128., ring.y + y * ring.h / 128., w * ring.w / 128., h * ring.h / 128.))
 }
 
+/// ODF rectangles can already be rotated. Identify the physical destinations
+/// before applying ART_CFG, retaining authored faces on incomplete layouts.
+fn destinations(areas: [Option<R>; 4]) -> Option<[usize; 4]> {
+    let [Some(a), Some(b), Some(c), Some(d)] = areas else { return None };
+    let rects = [a, b, c, d];
+    if rects.iter().filter(|r| r.w >= r.h).count() != 2 { return None; }
+    let mut slots = [0, 1, 2, 3];
+    slots.sort_by(|&a, &b| {
+        let key = |r: R| if r.w >= r.h { (false, r.y + r.h * 0.5) } else { (true, r.x + r.w * 0.5) };
+        let (axis, centre) = key(rects[a]);
+        let (other, position) = key(rects[b]);
+        axis.cmp(&other).then_with(|| centre.total_cmp(&position))
+    });
+    Some([slots[0], slots[3], slots[1], slots[2]])
+}
+
+/// Clip both ends equally, leaving the underlying sprite at full scale.
+fn inset(area: R, horizontal: bool, fraction: f32) -> Vec2 {
+    let half = 0.5 * (1.0 - fraction);
+    if horizontal { Vec2::new(area.w * half, 0.) } else { Vec2::new(0., area.h * half) }
+}
+
 pub(super) fn spawn(
     commands: &mut Commands, root: Entity, layout: &StockLayout, origin: Vec2, builder: bool,
     id: EntityId, odf: &sta_odf::Odf,
@@ -70,16 +96,19 @@ pub(super) fn spawn(
         layout.colour("directionalShieldLowColor").unwrap_or(Color::srgb(1.0, 0.5, 0.0)),
         layout.colour("directionalShieldCriticalColor").unwrap_or(Color::srgb(1.0, 0.05, 0.02)),
     ];
-    for (slot, sprite) in SPRITES.into_iter().enumerate() {
-        let Some(area) = position(layout, origin, ring, builder, odf, slot) else { continue };
+    let areas = std::array::from_fn(|slot| position(layout, origin, ring, builder, odf, slot));
+    let mapping = destinations(areas);
+    for (slot, index) in mapping.unwrap_or([0, 1, 2, 3]).into_iter().enumerate() {
+        let Some(area) = areas[index] else { continue };
+        let sprite = SPRITES[slot];
         let mut track = GuiImage::new(sprite);
         track.color = Color::srgb(0.17, 0.17, 0.17);
-        commands.spawn((ChildOf(root), node(area), track, Pickable::IGNORE));
+        let track = commands.spawn((ChildOf(root), node(area), track, Pickable::IGNORE)).id();
         let clip = commands.spawn((ChildOf(root), Node { overflow: Overflow::clip(), ..node(area) }, Pickable::IGNORE)).id();
         let fill = commands.spawn((
             ChildOf(clip), node(R::new(0., 0., area.w, area.h)), GuiImage::new(sprite), Pickable::IGNORE,
         )).id();
-        commands.entity(clip).insert(Segment { id, slot, fill, area, palette });
+        commands.entity(clip).insert(Segment { id, slot, original: [0, 3, 1, 2][index], track, remappable: mapping.is_some(), fill, area, palette });
     }
 }
 
@@ -92,7 +121,7 @@ fn style([now, cap]: [Fixed; 2], palette: [Color; 3], fixed: bool) -> (f32, Colo
 
 pub(in crate::ui::hud) fn update(
     feed: Res<HudFeed>, mount: Option<Res<Mounted>>, mut policy: Local<Option<Policy>>,
-    mut segments: Query<(&Segment, &mut Node)>, mut images: Query<&mut GuiImage>,
+    segments: Query<(&Segment, Entity)>, mut nodes: Query<&mut Node>, mut images: Query<&mut GuiImage>,
 ) {
     if mount.as_ref().is_some_and(|m| m.is_changed()) { *policy = None; }
     if segments.is_empty() { return; }
@@ -100,14 +129,26 @@ pub(in crate::ui::hud) fn update(
         let cfg = mount.as_ref().and_then(|v| sta_content::layered::cfg_h(&v.0, "ART_CFG.h"));
         Policy::read(cfg.as_ref())
     });
-    for (arc, mut clip) in &mut segments {
+    for (arc, entity) in &segments {
         let Some(unit) = feed.view.unit(arc.id) else { continue };
-        let (fill, color) = style(unit.shields[settings.source[arc.slot]], arc.palette, settings.fixed_size);
-        if let Ok(mut image) = images.get_mut(arc.fill) && image.color != color { image.color = color; }
-        if arc.slot % 2 == 0 {
-            clip.width = Val::Px(arc.area.w * fill);
-        } else {
-            clip.height = Val::Px(arc.area.h * fill);
+        let face = settings.source.filter(|_| arc.remappable).map_or(arc.original, |m| m[arc.slot]);
+        let (fill, color) = style(unit.shields[face], arc.palette, settings.fixed_size);
+        let rgb = color.to_srgba();
+        let dim = Color::srgba(rgb.red * 0.16, rgb.green * 0.16, rgb.blue * 0.16, rgb.alpha);
+        for (id, tint) in [(arc.fill, color), (arc.track, dim)] {
+            if let Ok(mut image) = images.get_mut(id) && image.color != tint { image.color = tint; }
+        }
+        let pad = inset(arc.area, arc.slot.is_multiple_of(2), fill);
+        if let Ok([mut clip, mut sprite]) = nodes.get_many_mut([entity, arc.fill]) {
+            let w = Val::Px(arc.area.w - 2. * pad.x);
+            let h = Val::Px(arc.area.h - 2. * pad.y);
+            if clip.width == w && clip.height == h { continue; }
+            clip.width = w;
+            clip.height = h;
+            clip.left = Val::Px(arc.area.x + pad.x);
+            clip.top = Val::Px(arc.area.y + pad.y);
+            sprite.left = Val::Px(-pad.x);
+            sprite.top = Val::Px(-pad.y);
         }
     }
 }
@@ -119,9 +160,9 @@ mod tests {
     #[test]
     fn presentation_mapping_is_an_all_or_nothing_permutation() {
         let cfg = CfgH::parse("int directionalShieldForwardPosition=2;\nint directionalShieldAftPosition=0;");
-        assert_eq!(Policy::read(Some(&cfg)).source, [1, 3, 0, 2]);
+        assert_eq!(Policy::read(Some(&cfg)).source, Some([1, 3, 0, 2]));
         let bad = CfgH::parse("int directionalShieldForwardPosition=1;");
-        assert_eq!(Policy::read(Some(&bad)).source, [0, 3, 1, 2]);
+        assert_eq!(Policy::read(Some(&bad)).source, None);
     }
 
     #[test]
@@ -135,6 +176,20 @@ mod tests {
         assert_eq!(position(&layout, Vec2::ZERO, ring, false, &odf, 0), Some(R::new(22., 43., 8., 4.)));
         assert_eq!(position(&layout, Vec2::ZERO, ring, true, &odf, 0), None);
         assert_eq!(position(&layout, Vec2::ZERO, ring, false, &odf, 2), Some(R::new(72., 94., 152., 10.)));
+    }
+
+    #[test]
+    fn rotated_odf_rectangles_use_physical_slots_and_centre_the_fill() {
+        let left = R::new(0., 20., 10., 60.);
+        let top = R::new(20., 0., 60., 10.);
+        let right = R::new(90., 20., 10., 60.);
+        let bottom = R::new(20., 90., 60., 10.);
+        assert_eq!(destinations([left, top, right, bottom].map(Some)), Some([1, 2, 3, 0]));
+        assert_eq!(destinations([Some(left), None, Some(right), Some(bottom)]), None);
+        assert_eq!(destinations([Some(left); 4]), None);
+        assert_eq!(inset(left, false, 0.5), Vec2::new(0., 15.));
+        assert_eq!(inset(top, true, 0.25), Vec2::new(22.5, 0.));
+        assert_eq!(Policy::read(None).source, None);
     }
 
     #[test]
