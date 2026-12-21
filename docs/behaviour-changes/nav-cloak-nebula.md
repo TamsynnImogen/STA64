@@ -1,4 +1,4 @@
-# PR #0000: Pathfinding: cloaked ships keep out of nebulae that decloak them
+# PR #2454: Pathfinding: cloaked ships keep out of nebulae that decloak them
 
 Evidence grade: not measured (STA64's own planner rule).
 
