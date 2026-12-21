@@ -627,3 +627,74 @@ fn the_nearest_fallback_counts_height() {
     let pick = super::targeting::nearest(&db, u, Fixed::from_int(1000), sim.units.iter().filter(|e| e.id != s)).map(|e| e.id);
     assert_eq!(pick, Some(level));
 }
+
+const ARMADA_TWO: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// An idle shooter (id 1) at the origin, a weak target (id 2) in weapon reach and a strong one
+/// (id 3) out of reach but within the scan radius, `strong_height` off the plane; whom the shooter
+/// fired at within three seconds, and how far it moved.
+fn held_fire(profile: Profile, strong_height: i32) -> (Vec<EntityId>, Fixed) {
+    let defs = [("st_weak", Some(0.1)), ("st_strong", Some(5.0))];
+    let mut sim = approach_tests::sim(powered_db(profile, &defs));
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let s = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    // Weapon reach 400, scan radius 1200 (`approach_tests::db`).
+    for (name, z, y) in [("st_weak", 250, 0), ("st_strong", 1000, strong_height)] {
+        let id = sim.spawn_def(db.key(name).unwrap(), PlayerId(2), v(0, z), AHEAD).unwrap();
+        let t = sim.units.get_mut(id).unwrap();
+        t.pos.y = Fixed::from_int(y);
+        t.hull[0] = Fixed::from_int(500);
+        t.shields.now[0] = Fixed::from_int(500);
+        t.flags = t.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+    }
+    let fired = targets_of_shooter(&mut sim, Vec::new(), 30 * 3);
+    let p = sim.units.get(s).unwrap().pos;
+    (fired, (p.x * p.x + p.z * p.z).sqrt())
+}
+
+/// Armada II family: the best-scoring enemy within the scan radius is kept even out of weapon
+/// reach, so a better target just out of reach holds an idle craft's fire while a worse one sits
+/// in reach, and the craft stays where it is (read from the executable, stock and the Roots engine
+/// alike, static; not measured). Armada I and Native pick within weapon reach. Invented values.
+#[test]
+fn a_better_target_out_of_reach_holds_idle_fire_in_the_armada_two_family() {
+    for profile in ARMADA_TWO {
+        let (fired, moved) = held_fire(profile, 0);
+        assert!(fired.is_empty(), "{profile:?}: {fired:?}");
+        assert_eq!(moved, Fixed::ZERO, "{profile:?}");
+    }
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        assert_eq!(held_fire(profile, 0).0, [EntityId(2)], "{profile:?}");
+    }
+}
+
+/// Armada II family: target candidates are taken by the 3D centre distance, so the better target
+/// raised far enough off the plane leaves the scan radius and the craft fires at the one in reach
+/// (read from the executable, stock and the Roots engine alike, static). Invented values.
+#[test]
+fn target_candidates_are_scanned_in_three_dimensions_in_the_armada_two_family() {
+    for profile in ARMADA_TWO {
+        // Centre 1000 ahead on the plane, 800 up: about 1281 away, beyond the 1200 scan radius.
+        assert_eq!(held_fire(profile, 800).0, [EntityId(2)], "{profile:?}");
+    }
+}
+
+/// `best` and `nearest` test a scan reach in 3D in the Armada II family and on the map plane in
+/// Armada I and Native: a target 300 ahead and 300 up (about 424 away) is outside a 400 reach only
+/// in the former. Invented values.
+#[test]
+fn scan_reach_counts_height_in_the_armada_two_family_only() {
+    for profile in [Profile::Sta1Classic, Profile::Native, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = approach_tests::sim(powered_db(profile, &[("st_power", Some(1.0))]));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let s = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let t = sim.spawn_def(db.key("st_power").unwrap(), PlayerId(2), v(0, 300), AHEAD).unwrap();
+        sim.units.get_mut(t).unwrap().pos.y = Fixed::from_int(300);
+        let u = sim.units.get(s).unwrap();
+        let reach = Fixed::from_int(400);
+        let only = || sim.units.iter().filter(|e| e.id == t);
+        let expect = (!profile.is_armada2()).then_some(t);
+        assert_eq!(super::targeting::best(&db, u, reach, false, only()).map(|e| e.id), expect, "{profile:?}: best");
+        assert_eq!(super::targeting::nearest(&db, u, reach, only()).map(|e| e.id), expect, "{profile:?}: nearest");
+    }
+}

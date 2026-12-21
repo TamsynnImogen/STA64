@@ -17,8 +17,15 @@
 //! chosen. Equal scores fall to the engine's spatial-grid walk, which depends on
 //! map position: STA64 takes the nearer, then the lower id (not measured as a
 //! rule; the measured picks between equal candidates moved with the scene's
-//! position). The engine considers enemies out to its scan range and keeps the
-//! best one even out of weapon range (read, not measured): not followed here.
+//! position). In the Armada II family the candidates are the enemies within the
+//! scan radius, `rangeScan` or the longest regular weapon range if that is
+//! longer, by the 3D centre distance, and the best one is kept even out of
+//! weapon range: a better target just out of reach holds an idle or moving
+//! craft's fire while a worse one sits in reach (read from the executable,
+//! stock and the Roots engine alike, static; not measured). STA64 keeps the
+//! idle craft where it is; whether the original's idle manoeuvring turns or
+//! closes on that target is not established. Armada I and Native pick within
+//! weapon reach on the map plane.
 //!
 //! **Assist** (`idle_assist`). An idle craft with regular weapons, finding
 //! within its sensor range (`rangeScan`) itself or an ally hit in the last
@@ -175,8 +182,8 @@ pub(crate) fn score(db: &ContentDb, t: &Entity) -> Fixed {
 }
 
 /// The best target of `u` among `candidates` within `reach` (centre
-/// distance): highest score (above [`score_floor`] in the Armada II family), then nearer, then
-/// lower id.
+/// distance, [`scan_distance`]): highest score (above [`score_floor`] in the Armada II family),
+/// then nearer, then lower id.
 /// `fire`: `reach` is a weapon reach, tested as the weapons do
 /// ([`super::weapons::in_fire_reach`]); otherwise a scan distance, centre to centre.
 pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
@@ -184,8 +191,7 @@ pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, can
     let floor = db.profile().is_armada2();
     let mut out: Option<(Fixed, Fixed, &Entity)> = None;
     for t in candidates {
-        let (dx, dz) = (t.pos.x - u.pos.x, t.pos.z - u.pos.z);
-        let d = (dx * dx + dz * dz).sqrt();
+        let d = scan_distance(db, u, t);
         if if fire { !super::weapons::in_fire_reach(db, u, t, reach) } else { d > reach } {
             continue;
         }
@@ -213,13 +219,30 @@ pub(crate) fn nearest<'a>(db: &ContentDb, u: &Entity, reach: Fixed, candidates: 
     let radius = |t: &Entity| db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius.max(Fixed::ZERO));
     let own = radius(u);
     candidates
-        .filter(|t| {
-            let (dx, dz) = (t.pos.x - u.pos.x, t.pos.z - u.pos.z);
-            (dx * dx + dz * dz).sqrt() <= reach
-        })
+        .filter(|t| scan_distance(db, u, t) <= reach)
         .map(|t| (distance_3d(u.pos, t.pos) - own - radius(t), t))
         .min_by_key(|(d, t)| (*d, t.id))
         .map(|(_, t)| t)
+}
+
+/// The centre distance from `u` to `t` that [`best`] and [`nearest`] test a scan reach against.
+/// Armada II family: in 3D, as the engine takes its target candidates (read from the executable,
+/// stock and the Roots engine alike, static). Armada I (paused) and Native: on the map plane.
+fn scan_distance(db: &ContentDb, u: &Entity, t: &Entity) -> Fixed {
+    if db.profile().is_armada2() {
+        distance_3d(u.pos, t.pos)
+    } else {
+        let (dx, dz) = (t.pos.x - u.pos.x, t.pos.z - u.pos.z);
+        (dx * dx + dz * dz).sqrt()
+    }
+}
+
+/// The scan radius of an idle or moving craft's automatic fire target in the Armada II family:
+/// `rangeScan`, or the longest regular weapon range `reach` when that is longer (read from the
+/// executable, stock and the Roots engine alike, static). STA64 models no sensor upgrade, so
+/// `rangeScan` is the ODF value.
+pub(crate) fn scan_radius(def: &sta_content::UnitDef, reach: Fixed) -> Fixed {
+    def.sensor.max(reach)
 }
 
 /// The centre distance from `a` to `b` in 3D, squared in a wide integer so far points cannot wrap.

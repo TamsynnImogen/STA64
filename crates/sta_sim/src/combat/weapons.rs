@@ -2385,16 +2385,19 @@ impl Weapons {
         let returns = |t: &Entity| opportunity != Opportunity::Attackers || self.fires_at(db, t, u, alerts);
         // SIM-36 `target_score`: one target per craft, the best-scoring enemy
         // within its longest regular weapon range; this weapon fires at it
-        // when it can (see `targeting`).
-        if db.unit(u.def).is_some_and(|d| db.unit_features(d).target_score) {
-            let reach = db.unit(u.def).and_then(|d| crate::movement::approach::attack_range(db, d)).unwrap_or(range);
+        // when it can (see `targeting`). Armada II family: the best-scoring enemy within the
+        // scan radius, kept even out of reach, so a better target just out of reach holds fire
+        // while a worse one sits in reach (read from the executable, static; not measured).
+        if let Some(def) = db.unit(u.def).filter(|d| db.unit_features(d).target_score) {
+            let reach = crate::movement::approach::attack_range(db, def).unwrap_or(range);
+            let (reach, fire) = if db.profile().is_armada2() { (super::targeting::scan_radius(def, reach), false) } else { (reach, true) };
             let best = match *scored {
                 Some((r, best)) if r == reach => best.and_then(|id| units.get(id)),
                 _ => {
                     // Armada II family: a candidate behind a planet (from the unit's centre) is
                     // passed over before the best is chosen (read from the executable, static).
                     let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t) && !invalid(t) && !planets.block(u.pos, t.pos, t.id));
-                    let best = super::targeting::best(db, u, reach, true, candidates);
+                    let best = super::targeting::best(db, u, reach, fire, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));
                     best
                 }
