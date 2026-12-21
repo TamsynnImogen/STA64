@@ -62,7 +62,8 @@ fn app_with(profile: Profile, look: RenderProfile, vanish: u64) -> App {
     let unit = |id: u32, x: i32| format!("{{ id: {id}, def: \"t_ship\", owner: 0, hull: 100, rails: [{{ at: 0, pos: {{ x: {x}, y: 0, z: 0 }} }}] }},");
     let text = format!("{{ units: [{}{}{}], events: [] }}", unit(1, 0), unit(2, 100).replace("t_ship", "t_other"), unit(3, 200).replace("t_ship", "t_yard"));
     let source = Script(ScriptedSource::from_json5(&text, &db).unwrap(), vanish);
-    let radii = GlowRadii([(db.key("t_ship").unwrap(), Some(12.0)), (db.key("t_other").unwrap(), Some(12.0)), (db.key("t_yard").unwrap(), Some(40.0))].into_iter().collect());
+    let sphere = |radius| Some(ModelSphere { centre: Vec3::ZERO, radius });
+    let radii = GlowRadii([(db.key("t_ship").unwrap(), sphere(12.0)), (db.key("t_other").unwrap(), sphere(12.0)), (db.key("t_yard").unwrap(), sphere(40.0))].into_iter().collect());
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
@@ -312,4 +313,183 @@ fn a_cleared_slot_does_not_glow_a_unit_that_reuses_the_id() {
     app.world_mut().resource_mut::<TransporterSlots>().clear();
     app.update();
     assert_eq!(units(&mut app), Vec::<u32>::new(), "the unit with the same id starts without a glow");
+}
+
+fn model_with_nodes(nodes: Vec<sta_assets::model::Node>) -> sta_assets::model::Model {
+    sta_assets::model::Model {
+        format: sta_assets::model::SourceFormat::Sod,
+        version: 1.93,
+        materials: Vec::new(),
+        nodes,
+        channels: Vec::new(),
+        flipbooks: Vec::new(),
+        warnings: Vec::new(),
+        pbr: None,
+    }
+}
+
+fn mat_translate(tx: f32, ty: f32, tz: f32) -> sta_assets::a2fmt::Matrix34 {
+    sta_assets::a2fmt::Matrix34 {
+        m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, tx, ty, tz],
+    }
+}
+
+fn mesh_node(name: &str, positions: Vec<[f32; 3]>) -> sta_assets::model::Node {
+    sta_assets::model::Node {
+        name: name.into(),
+        parent: None,
+        children: Vec::new(),
+        transform: sta_assets::a2fmt::Matrix34::IDENTITY,
+        kind: sta_assets::model::NodeKind::Mesh(sta_assets::model::Mesh {
+            positions,
+            uvs: Vec::new(),
+            groups: Vec::new(),
+            two_sided: false,
+        }),
+    }
+}
+
+#[test]
+fn engine_model_sphere_mesh_only_matches_bounding_box_centre_and_radius() {
+    let m = model_with_nodes(vec![mesh_node(
+        "hull",
+        vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 8.0]],
+    )]);
+    let s = engine_model_sphere(&m, None, 2.0).unwrap();
+    // Scaled points span [0..20, 0..12, 0..16], midpoint (10, 6, 8); farthest corner distance sqrt(10^2+6^2+8^2) = sqrt(200).
+    assert!((s.centre - Vec3::new(10.0, 6.0, 8.0)).length() < 1e-4, "centre={:?}", s.centre);
+    assert!((s.radius - 200.0f32.sqrt()).abs() < 1e-4, "radius={}", s.radius);
+}
+
+#[test]
+fn engine_model_sphere_counts_billboard_and_oriented_sprite_nodes_outside_mesh() {
+    use sta_assets::a2fmt::Matrix34;
+    use sta_assets::model::{Node, NodeKind};
+
+    let table = SpriteTable::parse(
+        b"sprite_table\n\
+          @sprite_node glowb sp const (5,4) (1,1,1) billboard\n\
+          @sprite_node glowo sp const (20,10) (1,1,1)\n",
+    );
+
+    // 1. Billboard sprite node outside a unit mesh, with scaleSOD = 2:
+    //    node translation (10, 0, 0) scales to (20, 0, 0), while billboard half-extents (5, 4) stay unscaled.
+    let m_bb = model_with_nodes(vec![
+        mesh_node("hull", vec![[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+        Node {
+            name: "glowb_1".into(),
+            parent: None,
+            children: Vec::new(),
+            transform: mat_translate(10.0, 0.0, 0.0),
+            kind: NodeKind::Sprite,
+        },
+    ]);
+    let s_bb = engine_model_sphere(&m_bb, Some(&table), 2.0).unwrap();
+    // Points: mesh [-2, 2] on x; billboard [15..25] on x, [-4..4] on y -> AABB x: [-2, 25], y: [-4, 4], z: [0, 0].
+    // Midpoint = (11.5, 0, 0); farthest point (25, 4, 0) -> dist = hypot(13.5, 4.0).
+    assert!((s_bb.centre - Vec3::new(11.5, 0.0, 0.0)).length() < 1e-4, "bb centre={:?}", s_bb.centre);
+    assert!((s_bb.radius - 13.5f32.hypot(4.0)).abs() < 1e-4, "bb radius={}", s_bb.radius);
+
+    // 2. Oriented sprite node rotated 90 deg around Y (local X -> +Z) at origin, with scaleSOD = 2:
+    //    local half-extents (10, 5, 0) rotate to (0, ±5, ±10) and scale to (0, ±10, ±20).
+    let m_ori = model_with_nodes(vec![
+        mesh_node("hull", vec![[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+        Node {
+            name: "glowo".into(),
+            parent: None,
+            children: Vec::new(),
+            transform: Matrix34 { m: [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+            kind: NodeKind::Sprite,
+        },
+    ]);
+    let s_ori = engine_model_sphere(&m_ori, Some(&table), 2.0).unwrap();
+    // Midpoint (0, 0, 0); farthest corner (0, 10, 20) -> hypot(10, 20).
+    assert!(s_ori.centre.length() < 1e-4, "ori centre={:?}", s_ori.centre);
+    assert!((s_ori.radius - 10.0f32.hypot(20.0)).abs() < 1e-4, "ori radius={}", s_ori.radius);
+}
+
+#[test]
+fn engine_model_sphere_counts_cloud_emitter_boxes_and_ignores_spray_and_beam() {
+    use sta_assets::a2fmt::Matrix34;
+    use sta_assets::model::{Node, NodeKind};
+
+    let table = SpriteTable::parse(
+        b"sprite_table\n\
+          @emitter cld\n\
+          type=cloud\n\
+          cloud_radius=15\n\
+          @end_emitter\n\
+          @emitter spr\n\
+          type=spray\n\
+          cloud_radius=999\n\
+          @end_emitter\n\
+          @emitter bm\n\
+          type=beam\n\
+          cloud_radius=999\n\
+          @end_emitter\n",
+    );
+
+    let m = model_with_nodes(vec![
+        mesh_node("hull", vec![[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+        Node {
+            name: "e_cloud".into(),
+            parent: None,
+            children: Vec::new(),
+            transform: mat_translate(10.0, 0.0, 0.0),
+            kind: NodeKind::Emitter("cld".into()),
+        },
+        Node {
+            name: "e_spray".into(),
+            parent: None,
+            children: Vec::new(),
+            transform: Matrix34::IDENTITY,
+            kind: NodeKind::Emitter("spr".into()),
+        },
+        Node {
+            name: "e_beam".into(),
+            parent: None,
+            children: Vec::new(),
+            transform: Matrix34::IDENTITY,
+            kind: NodeKind::Emitter("bm".into()),
+        },
+    ]);
+
+    let s = engine_model_sphere(&m, Some(&table), 1.0).unwrap();
+    // Cloud corners at (-5, -15, -15) and (25, 15, 15); mesh [-1, 1] lies inside that AABB.
+    // Midpoint = (10, 0, 0); farthest distance = sqrt(15^2 * 3).
+    assert!((s.centre - Vec3::new(10.0, 0.0, 0.0)).length() < 1e-4, "centre={:?}", s.centre);
+    assert!((s.radius - (15.0f32 * 15.0 * 3.0).sqrt()).abs() < 1e-4, "radius={}", s.radius);
+}
+
+#[test]
+fn off_centre_sphere_is_added_unrotated_regardless_of_unit_rotation() {
+    let db = content(Profile::Sta2Classic);
+    // Two transporting ships at different headings (unit 1 facing +Z, unit 2 facing +X) sharing the same off-centre sphere.
+    let text = "{ units: [\
+        { id: 1, def: \"t_ship\", owner: 0, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 }, heading: [0.0, 1.0] }] },\
+        { id: 2, def: \"t_other\", owner: 0, hull: 100, rails: [{ at: 0, pos: { x: 100, y: 0, z: 0 }, heading: [1.0, 0.0] }] }\
+    ], events: [] }";
+    let source = Script(ScriptedSource::from_json5(text, &db).unwrap(), u64::MAX);
+    let off = ModelSphere { centre: Vec3::new(6.0, 3.0, 4.0), radius: 15.0 };
+    let radii = GlowRadii([(db.key("t_ship").unwrap(), Some(off)), (db.key("t_other").unwrap(), Some(off))].into_iter().collect());
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
+        .add_plugins(SimLinkPlugin)
+        .insert_resource(ContentRes(Arc::new(db)))
+        .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0)))
+        .insert_resource(RenderProfile::Stock)
+        .add_plugins(crate::render::fx::weapons::WeaponFxPlugin);
+    app.insert_resource(radii);
+    configure_sets(&mut app);
+
+    run_to(&mut app, 10);
+    let mut poses: Vec<_> = app.world_mut().query::<(&TransportGlow, &PoseSprite)>().iter(app.world()).map(|(g, p)| (g.unit.0, p.at, p.half)).collect();
+    poses.sort_by_key(|p| p.0);
+    // Unrotated offset in Bevy space: to_bevy([6, 3, 4]) = (6, 3, -4); no camera -> +Y * 15.
+    assert_eq!(poses.len(), 2);
+    assert!((poses[0].1 - Vec3::new(6.0, 18.0, -4.0)).length() < 1e-4, "unit 1 at={:?}", poses[0].1);
+    assert!((poses[1].1 - Vec3::new(106.0, 18.0, -4.0)).length() < 1e-4, "unit 2 at={:?}", poses[1].1);
+    assert_eq!(poses[0].2, 15.0);
+    assert_eq!(poses[1].2, 15.0);
 }

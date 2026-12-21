@@ -24,6 +24,7 @@ sources:
   - crates/sta64/src/render/fx/scaled_ordnance.rs
   - crates/sta64/src/clock.rs
   - crates/sta64/src/render/fx/stock_shots.rs
+  - crates/sta64/src/render/fx/stock_transport.rs
   - crates/sta64/src/render/fx/mining_beam.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta64/src/render/planet.rs
@@ -601,6 +602,17 @@ Use black for no emission or no reflection. These three maps use sRGB colours.
 A missing map leaves that effect at its usual setting for the affected half.
 Clouds, colony lights and Refit surface recipes keep their own materials.
 These keys are STA64 extensions. The original games do not require them.
+
+### Transport glow
+
+In the Stock look, while a transport runs, a screen-aligned square glows on both
+the carrier and the target: in the Armada II family, the carrier's race's
+`transportSprite` (or the engine's default sprite when absent); in Armada I,
+its fixed transport sprite. In the Armada II family, the glow's half size and
+eye offset are the model's bounding sphere radius after `scaleSOD` — counting
+every mesh vertex, every sprite node's quad corners (billboard and oriented)
+and every cloud emitter's box — and the square is centred at the object's place
+plus that sphere's centre, unrotated.
 
 ## Reference
 
