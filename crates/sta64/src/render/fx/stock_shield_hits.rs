@@ -35,6 +35,9 @@
 //!   pole follows that end radially (read from the executable, static). The Fleet
 //!   Operations hooks also double the cap: FO 3.x always, FO 4 and Roots when `SHIELD_EFFECT_RESCALE` is 1
 //!   (`ShotCfg::shield_hit_scale`; read from the executable, static).
+//! - **Authored directional shields** (#2423): ordinary hits follow the impacted
+//!   sector. The effect ends when the sector empties, even while another sector
+//!   remains charged. See `shield_sectors` for the resolved-weapon rule.
 //! - **Colour** (read from the executable, static; the gain measured): unlit, texel times [`GAIN`] times
 //!   (1 - f, f, 0), where f is the shield fraction. Fleet Operations 4 and Roots use the mounted
 //!   texture without a damage tint when `SHIELD_EFFECT_DAMAGE_COLORED` differs from 1.
@@ -82,6 +85,7 @@ use sta_sim::specials::StatusKind;
 use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
 use super::impacts::facing_dir;
+use super::shield_sectors::Sector;
 use super::stock_shots::{ShotParams, ShotPath, StockShot, StockShotMaterial, StockShots, update_shots};
 use super::weapons::{point, shifted};
 use crate::app::GameSet;
@@ -551,7 +555,7 @@ pub enum CapOrigin {
     /// A stock-drawn beam, fired at this tick: one cap per beam; its pole follows the beam's end while it lives.
     Beam { fired: Tick },
     /// A `Hit` event: at the event, the pole fixed.
-    Event,
+    Event { facing: u8 },
 }
 
 /// A cap to make, from the two places that decide it (the beam's arrival in `stock_shots.rs`, the hit event here).
@@ -572,14 +576,34 @@ pub struct CapRequest {
 #[derive(Resource, Default, Debug)]
 pub struct ShieldCapQueue(pub Vec<CapRequest>);
 
-/// What each beam's `Hit` left of the shield before its damage: `(shooter, weapon, target, tick, f)`.
+/// Damage can precede arrival. Preserve the sector even for a hull hit
+/// through a gap. The other charged sectors must not light up that gap.
+#[derive(Debug)]
+struct BeamHit {
+    shooter: EntityId,
+    weapon: ContentKey,
+    target: EntityId,
+    tick: Tick,
+    before: Option<f32>,
+    sector: Option<Sector>,
+    /// Damage arrived before the graphic. Do not start the old hit if the
+    /// shield regenerates during the beam's travel.
+    depleted: bool,
+}
+
 #[derive(Resource, Default, Debug)]
-pub struct BeamFractions(pub Vec<(EntityId, ContentKey, EntityId, Tick, f32)>);
+pub struct BeamFractions(Vec<BeamHit>);
 
 impl BeamFractions {
-    /// The level recorded for the beam fired at `fired`: the nearest record of its shooter, weapon and target.
+    fn hit(&self, shooter: EntityId, weapon: ContentKey, target: EntityId, fired: Tick) -> Option<&BeamHit> {
+        self.0.iter()
+            .filter(|r| r.shooter == shooter && r.weapon == weapon && r.target == target && r.tick.abs_diff(fired) <= FRACTION_SLACK)
+            .min_by_key(|r| r.tick.abs_diff(fired))
+    }
+
+    /// The level recorded for a beam that the shield absorbed.
     pub fn before(&self, shooter: EntityId, weapon: ContentKey, target: EntityId, fired: Tick) -> Option<f32> {
-        self.0.iter().filter(|r| r.0 == shooter && r.1 == weapon && r.2 == target && r.3.abs_diff(fired) <= FRACTION_SLACK).min_by_key(|r| r.3.abs_diff(fired)).map(|r| r.4)
+        self.hit(shooter, weapon, target, fired).and_then(|r| r.before)
     }
 }
 
@@ -591,6 +615,8 @@ pub struct ShieldCap {
     pub weapon: ContentKey,
     /// A stock beam's fire tick while its end moves the pole.
     pub follows: Option<Tick>,
+    /// Ordinary directional impacts track the struck pool after beam detachment too.
+    sector: Option<Sector>,
     /// Game time it began, in ticks.
     pub born: f64,
     /// Ticks it lives.
@@ -637,7 +663,7 @@ pub(super) fn collect_hits(
 ) {
     let tick = clock.tick();
     let alpha = clock.alpha();
-    fractions.0.retain(|r| r.3 + FRACTION_KEEP > tick);
+    fractions.0.retain(|r| r.tick + FRACTION_KEEP > tick);
     let mut used: BTreeSet<Entity> = BTreeSet::new();
     let hits: Vec<&SimEvent> = msgs.read().map(|m| &m.0).filter(|e| matches!(e, SimEvent::Hit { .. })).collect();
     // What every hit of this batch (one sim tick when the game runs at its speed) took from each pool: in the original
@@ -668,7 +694,10 @@ pub(super) fn collect_hits(
         }
         let a1 = content.0.unit(unit.def).is_some_and(|d| content.0.unit_features(d).a1_compat);
         let flash = a1_flash(&content.0, link.curr(), unit, *weapon, hull.to_f32());
-        if absorbed <= 0.0 && !flash {
+        let absorbed_hit = absorbed > 0.0 || flash;
+        let timeline = ctx.stock_path(def) == Some(ShotPath::Ribbon) && ctx.phaser_timeline(def);
+        let sector = timeline.then(|| Sector::hit(&content.0, link.curr(), *target, *by, *weapon, *facing)).flatten();
+        if !absorbed_hit && sector.is_none() {
             continue;
         }
         let Some(body) = ctx.body(&link, *target, alpha, &offsets, None) else { continue };
@@ -676,7 +705,7 @@ pub(super) fn collect_hits(
             continue;
         }
         let [now, max] = unit.shields[usize::from(*facing).min(3)].map(|v| v.to_f32());
-        if ctx.stock_path(def) == Some(ShotPath::Ribbon) && ctx.phaser_timeline(def) {
+        if timeline {
             // Made when the beam reaches its target (`stock_shots.rs`; a special ribbon off the phaser's timeline raises
             // none on arrival, so its hits make their caps here as a shot's do). Under `beam_damage_at_end` this hit comes at the
             // end of the beam's life, long after the cap took its level from the view (`spawn_caps`): nothing to record
@@ -691,7 +720,11 @@ pub(super) fn collect_hits(
             } else {
                 beam_fraction_before(now, taken[&(*target, (*facing).min(3))], max)
             };
-            fractions.0.push((*by, *weapon, *target, tick, before));
+            fractions.0.push(BeamHit {
+                shooter: *by, weapon: *weapon, target: *target, tick,
+                before: absorbed_hit.then_some(before), sector,
+                depleted: sector.is_some_and(|s| s.fraction(unit).is_none()),
+            });
             continue;
         }
         // The side the shot came from: the reverse of a stock-drawn shot's flight, else toward the shooter (INTERIM).
@@ -714,7 +747,7 @@ pub(super) fn collect_hits(
             weapon: *weapon,
             dir: dir_toward(rot, axes, toward),
             born: clock.now() * TICK_HZ as f64,
-            origin: CapOrigin::Event,
+            origin: CapOrigin::Event { facing: *facing },
             fraction: Some(if flash { view_fraction(unit, true) } else { shield_fraction(now, max) }),
         });
     }
@@ -730,14 +763,30 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
         let Some(def) = content.0.weapon(r.weapon) else { continue };
         let at_end = sta_sim::combat::weapons::lands_at_end(content.0.profile(), content.0.features(), def);
         let a1 = link.curr().unit(r.target).and_then(|u| content.0.unit(u.def)).is_some_and(|d| content.0.unit_features(d).a1_compat);
-        let f = r
-            .fraction
+        let record = match r.origin {
+            CapOrigin::Beam { fired } if !at_end => fractions.hit(r.shooter, r.weapon, r.target, fired),
+            _ => None,
+        };
+        if record.is_some_and(|hit| hit.depleted) {
+            continue;
+        }
+        let sector = match r.origin {
+            CapOrigin::Event { facing } => Sector::hit(&content.0, link.curr(), r.target, r.shooter, r.weapon, facing),
+            CapOrigin::Beam { .. } if at_end => Sector::incoming(&content.0, link.real_curr(), r.target, r.shooter, r.weapon),
+            CapOrigin::Beam { .. } => record.and_then(|hit| hit.sector),
+        };
+        let current = if let Some(side) = sector {
+            let Some(level) = link.curr().unit(r.target).and_then(|u| side.fraction(u)) else { continue };
+            Some(level)
+        } else {
+            None
+        };
+        let f = current.or(r.fraction)
             .or_else(|| match r.origin {
                 // Under `beam_damage_at_end` the sim has not applied the beam's damage when the cap is made: the pool of
                 // the side the hit will land on, as the view shows it now, is the level before it (#1068).
                 CapOrigin::Beam { .. } if at_end && !a1 => beam_side_fraction(link.real_curr(), r.shooter, r.target),
-                CapOrigin::Beam { fired } if !at_end => fractions.before(r.shooter, r.weapon, r.target, fired),
-                CapOrigin::Beam { .. } | CapOrigin::Event => None,
+                CapOrigin::Beam { .. } | CapOrigin::Event { .. } => record.and_then(|hit| hit.before),
             })
             // No record of the beam's hit (it was not delivered): the pool as the view shows it.
             .unwrap_or_else(|| {
@@ -751,8 +800,9 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
                 weapon: r.weapon,
                 follows: match r.origin {
                     CapOrigin::Beam { fired } => Some(fired),
-                    CapOrigin::Event => None,
+                    CapOrigin::Event { .. } => None,
                 },
+                sector,
                 born: r.born,
                 life: cap_life_ticks(def),
                 model: type_model(content.0.profile(), target, f, shield_type(content.0.profile(), def)),
@@ -795,12 +845,20 @@ pub(super) fn update_caps(
             continue;
         };
         let (centre, rot, axes) = body.shield_frame();
+        if let Some(side) = cap.sector {
+            let Some(level) = link.curr().unit(cap.target).and_then(|u| side.fraction(u)) else {
+                cmds.entity(e).try_despawn();
+                continue;
+            };
+            cap.fraction = level;
+            cap.colour = impact_colour(content.0.rules().shots.shield_damage_tint(content.0.profile()), level);
+        }
         if let Some(fired) = cap.follows {
             let beam = shots.iter().find(|s| s.path == ShotPath::Ribbon && s.shooter == cap.shooter && s.weapon == cap.weapon && s.fired == fired && s.target == Target::Entity(cap.target));
             if let Some(b) = beam {
                 cap.dir = dir_toward(rot, axes, b.beam_end_now() - centre);
                 let view = link.real_curr();
-                if content.0.profile() == sta_content::Profile::Sta2Classic
+                if cap.sector.is_none() && content.0.profile() == sta_content::Profile::Sta2Classic
                     && view.beams_at(cap.shooter, cap.weapon, cap.target).next().is_some()
                     && let Some(target) = view.unit(cap.target)
                 {

@@ -334,7 +334,9 @@ pub(super) fn spawn_impacts(
         link.curr().unit(id).or_else(|| link.prev().unit(id))
             .and_then(|unit| content.0.unit(unit.def)).is_some_and(|def| def.shields_as_armour)
     });
+    let mut last = None;
     for (SimMsg(ev), id) in msgs.read_with_id() {
+        let previous = last.replace(ev);
         match ev {
             SimEvent::GroundImpact { weapon, at } => {
                 let Some(db) = content.as_ref().map(|c| &*c.0) else { continue };
@@ -391,7 +393,13 @@ pub(super) fn spawn_impacts(
                     b.strength = shield::strength(shield.to_f32());
                     b.held = held;
                     b.seed = Vec3::splat(rand(*target, tick, 0, 20));
-                    cmds.spawn((b, a, t));
+                    let sector = content.as_ref().zip(link.as_ref()).and_then(|(c, link)| {
+                        super::shield_sectors::Sector::hit(&c.0, link.curr(), *target, *by, *weapon, *facing)
+                    });
+                    let mut impact = cmds.spawn((b, a, t));
+                    if let Some(sector) = sector {
+                        impact.insert(sector);
+                    }
                 }
                 // The hit that flashes the shield instead (`a1_flash`) leaves no spark. A unit gone with this hit is
                 // judged as it was before it.
@@ -452,9 +460,13 @@ pub(super) fn spawn_impacts(
                     }
                 }
             }
-            // Under the Stock look nothing is drawn for shields going down yet (the lasting bands wait for the
-            // sim's zero-shield hold, #1101): the Refit shell is not the original's (#1041).
+            // Stock handles the same event with its lasting bands in stock_shields_down.
             SimEvent::ShieldsDown { id, facing } if shell && !is_armour(*id) => {
+                if content.as_ref().zip(link.as_ref()).is_some_and(|(c, link)| {
+                    super::shield_sectors::paired_down(previous, &c.0, link.curr(), *id, *facing)
+                }) {
+                    continue;
+                }
                 let known = seen.0.get(id).copied();
                 if known.is_none() && fog.is_some() {
                     continue;
@@ -736,15 +748,15 @@ fn update_impacts(
     clock: Res<AnimClock>,
     seen: Res<Seen>,
     link: Res<SimLink>,
-    mut q: Query<(Entity, &mut ImpactFx, &mut Transform, &mut FxAlpha)>,
+    mut q: Query<(Entity, &mut ImpactFx, &mut Transform, &mut FxAlpha, Option<&super::shield_sectors::Sector>)>,
     camera: Query<&GlobalTransform, crate::map::MainCamera>,
 ) {
     let alpha = clock.alpha();
     let eye = camera.single().ok().map(|c| c.translation());
-    for (e, mut fx, mut tf, mut a) in &mut q {
+    for (e, mut fx, mut tf, mut a, sector) in &mut q {
         let age = age_secs(&clock, &fx);
         let ticks_age = age * TICK_HZ as f32 + fx.delay;
-        if ticks_age >= fx.life {
+        if ticks_age >= fx.life || sector.is_some_and(|s| link.curr().unit(fx.unit).and_then(|u| s.fraction(u)).is_none()) {
             cmds.entity(e).try_despawn();
             continue;
         }

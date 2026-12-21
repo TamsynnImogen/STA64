@@ -629,7 +629,11 @@ impl Shielded {
         }
         for u in v.units.iter_mut().filter(|u| u.id.0 >= 2) {
             let pool = self.pool_change.filter(|&(tick, _)| v.tick >= tick).map_or(self.pool, |(_, pool)| pool);
-            let pools = self.sides.unwrap_or([pool; 4]);
+            // With per-side starting levels, pool_change only changes the fore sector.
+            let mut pools = self.sides.unwrap_or([pool; 4]);
+            if self.pool_change.is_some_and(|(tick, _)| v.tick >= tick) {
+                pools[0] = pool;
+            }
             u.shields = pools.map(|p| [Fixed::from_int(p[0]), Fixed::from_int(p[1])]);
         }
         for u in v.units.iter_mut().filter(|u| u.id.0 >= 2) {
@@ -724,6 +728,167 @@ impl Scene {
         configure_sets(&mut app);
         app
     }
+}
+
+fn sector_scene(authored: bool, at_end: bool) -> Scene {
+    let mut target = UnitDef::new("t_target", "cruiser");
+    if authored {
+        target.shield_facings = Some([Fixed::from_int(100); 4]);
+        target.shields.max = Fixed::from_int(400);
+    }
+    let mut special = weapon("w_bubble", "photontorpedo", WeaponKind::Projectile, look("torpspr"));
+    special.look.shield_geometry = Some(SHIELD_TYPES[4].into());
+    let mut beam = phaser(2);
+    if at_end {
+        beam.duration = 30;
+    }
+    let mut scene = Scene::new(2);
+    let mut features = sta_content::Features::default();
+    features.shield_zero_hold = true;
+    features.directional_shields = true;
+    features.beam_damage_at_end = at_end;
+    scene.db = ContentBuilder::default()
+        .profile(Profile::Sta2Classic)
+        .features(features)
+        .weapon(beam)
+        .weapon(weapon("w_torp", "photontorpedo", WeaponKind::Projectile, look("torpspr")))
+        .weapon(special)
+        .unit(UnitDef::new("t_ship", "cruiser"))
+        .unit(target)
+        .build()
+        .unwrap();
+    if at_end {
+        scene.held = Some((4, 34));
+    }
+    scene
+}
+
+fn down_count(app: &mut App) -> usize {
+    app.world_mut().query::<&crate::render::fx::stock_shields_down::ShieldsDown>().iter(app.world()).count()
+}
+
+fn tick_to(app: &mut App, tick: u64) {
+    for _ in 0..=tick + 4 {
+        if app.world().resource::<SimLink>().curr().tick >= tick {
+            return;
+        }
+        app.update();
+    }
+    panic!("did not reach tick {tick}");
+}
+
+#[test]
+fn sector_depletion_stops_old_and_new_plain_hits_and_only_the_paired_collapse() {
+    for look in [RenderProfile::Stock, RenderProfile::Refit] {
+        let mut scene = sector_scene(true, false).hit(4, "w_torp", 15, 0).hit(7, "w_torp", 85, 0);
+        scene.sides = Some([[85, 100], [100, 100], [60, 100], [100, 100]]);
+        scene.pool_change = Some((7, [0, 100]));
+        scene.events.push((7, "ShieldsDown: { id: 2, facing: 0 }".into()));
+        let mut app = scene.app(Some(look));
+        tick_to(&mut app, 5);
+        assert_eq!(caps(&mut app).len() + shells(&mut app), 1, "{look:?} partial");
+        tick_to(&mut app, 8);
+        assert_eq!((caps(&mut app).len(), shells(&mut app), down_count(&mut app)), (0, 0, 0), "{look:?} empty fore");
+        scene.events.push((10, "ShieldsDown: { id: 2, facing: 0 }".into()));
+        let mut app = scene.app(Some(look));
+        tick_to(&mut app, 11);
+        assert_eq!(down_count(&mut app) + shells(&mut app), 1, "{look:?} standalone down");
+    }
+}
+
+#[test]
+fn sector_rule_preserves_ordinary_collapse_other_arcs_and_special_models() {
+    for (authored, weapon, want_down) in [(false, "w_torp", 1), (true, "w_bubble", 0)] {
+        let mut scene = sector_scene(authored, false).hit(4, weapon, 20, 0);
+        scene.sides = Some([[0, 100], [100, 100], [75, 100], [100, 100]]);
+        scene.events.push((4, "ShieldsDown: { id: 2, facing: 0 }".into()));
+        let mut app = scene.app(Some(RenderProfile::Stock));
+        tick_to(&mut app, 5);
+        let hits = caps(&mut app);
+        assert_eq!(hits.len(), 1, "{weapon}");
+        if authored {
+            assert_eq!(hits[0].model.as_deref(), Some(SHIELD_TYPES[4]));
+        }
+        assert_eq!(down_count(&mut app), want_down, "{weapon}");
+    }
+    let mut scene = sector_scene(true, false).hit(4, "w_torp", 25, 0).hit(5, "w_torp", 20, 0);
+    scene.events[0].1 = scene.events[0].1.replace("facing: 0", "facing: 2");
+    scene.sides = Some([[0, 100], [100, 100], [75, 100], [100, 100]]);
+    scene.events.push((5, "ShieldsDown: { id: 2, facing: 0 }".into()));
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    tick_to(&mut app, 6);
+    assert_eq!(caps(&mut app).iter().map(|c| c.fraction).collect::<Vec<_>>(), [0.75]);
+    assert_eq!(down_count(&mut app), 0);
+}
+
+#[test]
+fn sector_beams_follow_the_hit_arc_and_cannot_revive_an_empty_one() {
+    // The hit names the fore sector even though the firer is currently aft.
+    for absorbed in [0, 25] {
+        let mut scene = sector_scene(true, false).fire(4, "w_phaser").hit(4, "w_phaser", absorbed, 15);
+        scene.sides = Some([[0, 100], [100, 100], [60, 100], [100, 100]]);
+        assert_eq!(caps_and_flares(&scene).0, 0, "absorbed {absorbed}");
+        scene.pool_change = Some((8, [50, 100]));
+        assert_eq!(caps_and_flares(&scene).0, 0, "recharged before arrival, absorbed {absorbed}");
+    }
+    let mut scene = sector_scene(true, false).fire(4, "w_phaser").hit(4, "w_phaser", 25, 0);
+    scene.sides = Some([[75, 100], [100, 100], [60, 100], [100, 100]]);
+    scene.pool_change = Some((18, [90, 100]));
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    tick_to(&mut app, 14);
+    assert_eq!(caps(&mut app)[0].fraction, 0.75);
+    tick_to(&mut app, 20);
+    assert_eq!(caps(&mut app)[0].fraction, 0.9);
+    // A beam that has yet to deliver its damage sees the current aft pool.
+    let mut scene = sector_scene(true, true).fire(4, "w_phaser");
+    scene.sides = Some([[100, 100], [30, 100], [90, 100], [80, 100]]);
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    tick_to(&mut app, 14);
+    assert_eq!(caps(&mut app)[0].fraction, 0.3);
+}
+
+#[test]
+fn sector_regeneration_allows_a_fresh_impact_without_resurrecting_an_old_one() {
+    let mut scene = sector_scene(true, false).hit(4, "w_torp", 25, 0).hit(10, "w_torp", 10, 0);
+    scene.events.insert(1, (4, "ShieldsDown: { id: 2, facing: 0 }".into()));
+    scene.sides = Some([[0, 100], [100, 100], [100, 100], [100, 100]]);
+    scene.pool_change = Some((7, [40, 100]));
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    tick_to(&mut app, 8);
+    assert_eq!((caps(&mut app).len(), down_count(&mut app)), (0, 0));
+    tick_to(&mut app, 11);
+    assert_eq!(caps(&mut app).iter().map(|c| c.fraction).collect::<Vec<_>>(), [0.4]);
+}
+
+#[test]
+fn sector_rule_requires_a_matching_weapon_hit_and_keeps_an_unrelated_down_event() {
+    for (by, down_side) in [(71, 0), (1, 1)] {
+        let mut scene = sector_scene(true, false).hit(4, "w_torp", 20, 0);
+        scene.events[0].1 = scene.events[0].1.replace("by: 1", &format!("by: {by}"));
+        scene.events.push((4, format!("ShieldsDown: {{ id: 2, facing: {down_side} }}")));
+        scene.sides = Some([[0, 100], [0, 100], [50, 100], [100, 100]]);
+        let mut app = scene.app(Some(RenderProfile::Stock));
+        tick_to(&mut app, 6);
+        assert_eq!(down_count(&mut app), 1);
+        assert_eq!(caps(&mut app).len(), usize::from(by == 71));
+    }
+}
+
+#[test]
+fn sector_stock_fallback_stops_its_ripple_when_a_full_sector_drains() {
+    let mut scene = sector_scene(true, false).hit(4, "w_torp", 5, 0).hit(8, "w_torp", 100, 0);
+    scene.sides = Some([[100, 100]; 4]);
+    scene.pool_change = Some((8, [0, 100]));
+    scene.events.push((8, "ShieldsDown: { id: 2, facing: 0 }".into()));
+    let mut app = scene.app(Some(RenderProfile::Stock));
+    app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+        .init_resource::<crate::render::textures::TextureCache>()
+        .init_resource::<Assets<Image>>();
+    tick_to(&mut app, 6);
+    assert!(app.world().resource::<CapLoadState>().unavailable());
+    assert_eq!(shells(&mut app), 1);
+    tick_to(&mut app, 9);
+    assert_eq!((shells(&mut app), down_count(&mut app)), (0, 0));
 }
 
 fn caps(app: &mut App) -> Vec<ShieldCap> {
@@ -1080,7 +1245,7 @@ fn stock_uses_the_procedural_ripple_when_the_mount_has_no_cap() {
 }
 
 #[test]
-fn shields_going_down_draws_nothing_under_stock_yet_and_the_shell_under_refit() {
+fn shields_going_down_draws_the_procedural_shell_only_under_refit() {
     let down = |profile| {
         let mut scene = Scene::new(1);
         scene.events.push((10, "ShieldsDown: { id: 2, facing: 1 }".into()));
@@ -1238,7 +1403,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
         target: EntityId(2),
         shooter: EntityId(1),
         weapon: ContentKey(1),
-        follows: None,
+        follows: None, sector: None,
         born: 0.0,
         life,
         model: None,
@@ -1453,7 +1618,7 @@ fn simultaneous_hits_face_their_own_contact_on_the_first_frame() {
     let impacts = [Vec3::X, Vec3::NEG_Y, Vec3::Z].map(|dir| {
         let id = app.world_mut().spawn(ShieldCap {
             target: EntityId(4), shooter: EntityId(3), weapon: ContentKey(2),
-            follows: None, born: 0.0, life: 10.0, model: None,
+            follows: None, sector: None, born: 0.0, life: 10.0, model: None,
             fraction: 0.3, colour: Vec3::ONE, dir, shown: true,
         }).id();
         (id, dir)

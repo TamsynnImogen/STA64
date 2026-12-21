@@ -21,6 +21,9 @@
 //!   definition's features lack `shield_zero_hold`: without the hold the pool is above zero on the next tick and the
 //!   effect would flicker for one frame (the narrowest reading; INTERIM, the original's rule for such profiles is
 //!   not established).
+//! - **Authored directional shields**: a resolved weapon that empties a sector
+//!   suppresses the paired collapse, as in A2FOExtensions. A separate disable
+//!   or a down event without that damage pair keeps the ordinary behaviour.
 //! - **One effect per craft**, started by the first `ShieldsDown` event for the craft and ended when none of its pools
 //!   is at zero (a craft under the hold has one pool in the original; a second simultaneous effect would add brightness
 //!   nobody measured). For a mod with directional pools this is INTERIM: what the original draws per pool is not
@@ -261,9 +264,11 @@ pub(super) fn track(
             _ => cmds.entity(e).try_despawn(),
         }
     }
+    let mut last = None;
     for SimMsg(ev) in msgs.read() {
+        let previous = last.replace(ev);
         let SimEvent::ShieldsDown { id, facing } = ev else { continue };
-        if !stock || have.contains(id) {
+        if !stock || have.contains(id) || super::shield_sectors::paired_down(previous, &content.0, link.curr(), *id, *facing) {
             continue;
         }
         let Some(unit) = link.curr().unit(*id) else { continue };
