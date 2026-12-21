@@ -478,8 +478,9 @@ impl TechTree {
     /// the same addon priority as the root. Other includes resolve beside
     /// the including file, then under `techtree/`, then by bare name; a file
     /// that includes its own name inherits the copy in the layer below (D11),
-    /// and an include cycle or malformed XML refuses the whole tree. `None`
-    /// means no such tree is mounted.
+    /// and an include cycle refuses the whole tree. Malformed XML is fatal
+    /// except for the later hook's interrupted object rule (see #2444).
+    /// `None` means no such tree is mounted.
     pub fn from_vfs(vfs: &sta_vfs::Vfs, stem: &str) -> crate::Result<Option<(TechTree, Vec<Warning>)>> {
         Self::from_vfs_for_profile(vfs, stem, Profile::detect(vfs))
     }
@@ -1035,6 +1036,9 @@ impl Node {
 struct Xml<'a> {
     s: &'a str,
     i: usize,
+    /// An unclosed ODF value on a direct object of the tree, not a
+    /// general XML recovery switch.
+    unclosed_object: bool,
 }
 
 type XmlResult<T> = std::result::Result<T, String>;
@@ -1143,19 +1147,19 @@ impl<'a> Xml<'a> {
         Ok((key, value))
     }
 
-    fn element(&mut self) -> XmlResult<Node> {
+    fn element(&mut self, node: &mut Node, depth: usize) -> XmlResult<()> {
         if !self.rest().starts_with('<') {
             return self.err("expected an element");
         }
         self.i += 1;
-        let mut node = Node { name: self.name()?, ..Default::default() };
+        node.name = self.name()?;
         let mut previous = self.i;
         loop {
             self.skip_ws();
             let r = self.rest();
             if r.starts_with("/>") {
                 self.i += 2;
-                return Ok(node);
+                return Ok(());
             }
             if r.starts_with('>') {
                 self.i += 1;
@@ -1173,6 +1177,9 @@ impl<'a> Xml<'a> {
                         && let Some((_, nested)) = self.s[previous..start].rsplit_once('<')
                         && nested.contains('=')
                     {
+                        self.unclosed_object = depth == 1 && node.name.eq_ignore_ascii_case("object")
+                            && key.eq_ignore_ascii_case("ODF")
+                            && nested.split_whitespace().next().is_some_and(|tag| tag.eq_ignore_ascii_case("requirement"));
                         self.i = previous;
                         return self.err(&format!("check the closing quote of attribute {key} on <{}> before '<'", node.name));
                     }
@@ -1198,7 +1205,7 @@ impl<'a> Xml<'a> {
                     return self.err("malformed closing tag");
                 }
                 self.i += 1;
-                return Ok(node);
+                return Ok(());
             }
             if r.starts_with("<![CDATA[") {
                 let Some(e) = r.find("]]>") else { return self.err("unterminated CDATA") };
@@ -1207,7 +1214,10 @@ impl<'a> Xml<'a> {
             } else if r.starts_with("<!--") || r.starts_with("<?") {
                 self.skip_misc()?;
             } else {
-                node.children.push(self.element()?);
+                // Publish a child only after its entire subtree closed.
+                let mut child = Node::default();
+                self.element(&mut child, depth + 1)?;
+                node.children.push(child);
             }
         }
     }
@@ -1252,15 +1262,24 @@ fn character_reference(name: &str) -> Option<char> {
     }
 }
 
-fn parse_document(text: &str) -> XmlResult<Node> {
-    let mut x = Xml { s: text.trim_start_matches('\u{feff}'), i: 0 };
+fn parse_document(text: &str, rules: ReaderRules, included: bool) -> XmlResult<(Node, Option<String>)> {
+    let mut x = Xml { s: text.trim_start_matches('\u{feff}'), i: 0, unclosed_object: false };
     x.skip_misc()?;
-    let root = x.element()?;
+    let mut root = Node::default();
+    if let Err(error) = x.element(&mut root, 0) {
+        // A broken object stops this file. Earlier objects still gate
+        // construction and the caller continues after its include
+        // (later hook, measured with both content versions, #2444).
+        if rules.fo4_xml && x.unclosed_object && root.name == "techtree" && (included || !root.children.is_empty()) {
+            return Ok((root, Some(error)));
+        }
+        return Err(error);
+    }
     x.skip_misc()?;
     if !x.rest().is_empty() {
         return x.err("content after the root element");
     }
-    Ok(root)
+    Ok((root, None))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1270,7 +1289,7 @@ fn parse_xml(
     failure: &mut Option<ContentError>,
     rules: ReaderRules,
 ) {
-    let root = match parse_document(text) {
+    let (root, interruption) = match parse_document(text, rules, stack.len() > 1) {
         Ok(r) => r,
         Err(e) => {
             let warning = Warning::new(name, format!("malformed xml: {e}"));
@@ -1279,6 +1298,9 @@ fn parse_xml(
             return;
         }
     };
+    if let Some(error) = interruption {
+        warnings.push(Warning::new(name, format!("stopped reading this file at {error}. Only complete earlier entries apply")));
+    }
     if root.name != "techtree" {
         let warning = Warning::new(name, format!("root element is <{}>, not <techtree>", root.name));
         failure.get_or_insert_with(|| ContentError::MalformedTechTree(warning.clone()));
@@ -1819,17 +1841,17 @@ mod tests {
                 String::new(),
             ] {
                 let text = format!("<techtree>\r\n<object ODF={quote}sample{tail}");
-                let err = parse_document(&text).expect_err("missing closing quote");
+                let err = parse_document(&text, ReaderRules::default(), false).expect_err("missing closing quote");
                 assert!(err.contains("line 2:") && err.contains("ODF") && err.contains("<object>"), "{err}");
                 assert!(!err.contains("sample") && !err.contains("first"), "{err}");
             }
         }
-        let error = parse_document(r#"<object a="a<b" missing/>"#).unwrap_err();
+        let error = parse_document(r#"<object a="a<b" missing/>"#, ReaderRules::default(), false).unwrap_err();
         assert!(error.contains("attribute missing has no value"), "{error}");
-        let doc = parse_document(r#"<object a="a<b" b='x<y'/>"#).unwrap();
+        let (doc, _) = parse_document(r#"<object a="a<b" b='x<y'/>"#, ReaderRules::default(), false).unwrap();
         assert_eq!(doc.attr("a"), Some("a<b"));
         assert_eq!(doc.attr("b"), Some("x<y"));
-        let doc = parse_document(r#"<object a="a&lt;b&quot;c" b='x&#60;y&apos;z'/>"#).unwrap();
+        let (doc, _) = parse_document(r#"<object a="a&lt;b&quot;c" b='x&#60;y&apos;z'/>"#, ReaderRules::default(), false).unwrap();
         assert_eq!(doc.attr("a"), Some("a<b\"c"));
         assert_eq!(doc.attr("b"), Some("x<y'z"));
     }

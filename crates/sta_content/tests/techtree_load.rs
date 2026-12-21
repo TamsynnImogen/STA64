@@ -149,10 +149,18 @@ fn bad_xml_attribute_identifies_the_source_and_preserves_the_actual_rules() {
         let select = || db.with_map_tech_tree(&vfs, "valid.tt").0.expect("valid alternate");
         let active = select();
         let (next, w) = active.with_map_tech_tree(&vfs, "outer.xml");
-        assert!(next.is_none());
-        assert_eq!(w[0].file, "outer.xml");
-        for part in ["tech1.xml", "line 2:", "ODF", "current tree stays"] {
-            assert!(w[0].message.contains(part), "{w:?}");
+        if profile == Profile::Fo3 {
+            assert!(next.is_none());
+            assert_eq!(w[0].file, "outer.xml");
+            for part in ["tech1.xml", "line 2:", "ODF", "current tree stays"] {
+                assert!(w[0].message.contains(part), "{w:?}");
+            }
+        } else {
+            let kept = next.expect("the caller had a complete rule before its include");
+            assert_eq!(kept.tech_tree().unwrap().len(), 1);
+            assert!(kept.tech_tree().unwrap().entry("fcruiser").is_some());
+            assert!(w.iter().any(|w| w.file == "tech1.xml" && w.message.contains("line 2:")
+                && w.message.contains("stopped")), "{w:?}");
         }
         assert_ne!(db.digest(), active.digest());
         assert_eq!(active.digest(), select().digest());
@@ -161,6 +169,56 @@ fn bad_xml_attribute_identifies_the_source_and_preserves_the_actual_rules() {
         for (owned, allowed) in [(base.clone(), false), (base.with("fyard", 1), true)] {
             assert_eq!(tree.availability_for_builder(&active, "fcruiser", "fbase", &owned, false).is_available(), allowed);
             assert_eq!(tree.allows_ai_build(&active, "fcruiser", "fbase", &owned, None), allowed);
+        }
+    }
+}
+
+#[test]
+fn hook_keeps_complete_rules_before_an_unclosed_xml_object_attribute() {
+    let complete = "<object ODF='fbase'/><object ODF='fyard'><requirement><obj>fbase</obj></requirement></object>";
+    let broken = "<object ODF='fcruiser>\n<requirement race='test'/></object>";
+    let later = "<object ODF='fcruiser'/>";
+    let root = layer("prefix", &[
+        ("techtree/tech1.xml", &format!("<techtree>{complete}\n{broken}\n{later}</techtree>")),
+        ("techtree/expected.xml", &format!("<techtree>{complete}</techtree>")),
+        ("techtree/part.xml", &format!("<techtree>{complete}\n{broken}</techtree>")),
+        ("techtree/outer.xml", &format!("<techtree><include File='part.xml'/>{later}</techtree>")),
+        ("techtree/whole.xml", &format!("<techtree>{complete}{later}</techtree>")),
+        ("techtree/wrong.xml", &format!("<techtree>{complete}<object ODF='fcruiser'></techtree>")),
+        ("techtree/nested.xml", &format!("<techtree>{complete}<object ODF='fcruiser'><requirement race='test>\n<obj id='x'/></requirement></object></techtree>")),
+    ], true);
+    let mut vfs = Vfs::default();
+    vfs.push_dir("fixture".into(), root).unwrap();
+    let (index, _) = OdfIndex::build(&vfs);
+    for profile in Profile::ALL {
+        let (db, warnings) = ContentDb::load_as(&vfs, profile, &index).unwrap();
+        if !matches!(profile, Profile::FleetOps4 | Profile::Fo4) {
+            assert!(db.tech_tree().is_none(), "{profile:?}");
+            continue;
+        }
+        let tree = db.tech_tree().expect("complete rules in this document");
+        assert!(warnings.iter().any(|w| w.file == "tech1.xml" && w.message.contains("line 2:")
+            && w.message.contains("ODF") && w.message.contains("stopped")), "{warnings:?}");
+        let owning = Owned::new("test").with("fbase", 1);
+        for (item, stock, permitted) in [
+            ("fyard", Owned::new("test"), false),
+            ("fyard", owning.clone(), true),
+            ("fcruiser", owning.clone(), false),
+        ] {
+            assert_eq!(tree.availability_for_builder(&db, item, "fbase", &stock, false).is_available(), permitted);
+            assert_eq!(tree.allows_ai_build(&db, item, "fbase", &stock, None), permitted);
+        }
+        let select = |file| db.with_map_tech_tree(&vfs, file).0.expect("well-formed reference tree");
+        assert_eq!(db.digest(), select("expected.xml").digest());
+        let (outer, w) = db.with_map_tech_tree(&vfs, "outer.xml");
+        let outer = outer.expect("resume the including file");
+        assert!(w.iter().any(|w| w.file == "part.xml" && w.message.contains("stopped")), "{w:?}");
+        assert_eq!(outer.digest(), select("whole.xml").digest());
+        assert_ne!(db.digest(), outer.digest());
+        assert!(outer.tech_tree().unwrap().allows_ai_build(&outer, "fcruiser", "fbase", &owning, None));
+        for file in ["wrong.xml", "nested.xml"] {
+            let (next, w) = db.with_map_tech_tree(&vfs, file);
+            assert!(next.is_none() && w[0].message.contains("current tree stays"), "{profile:?} {file}: {w:?}");
         }
     }
 }

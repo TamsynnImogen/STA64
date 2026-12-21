@@ -112,9 +112,17 @@ the line just before that tag. Use `&lt;` for a literal opening angle
 bracket. When the error is in an included file, the warning identifies
 that file as well as the requested tree.
 
-STA64 skips an unreadable replacement and tells you whether an earlier
-tree remains active. If the initial tree failed too, no technology tree
-is active. Select a valid alternate level to apply its rules.
+In Fleet Operations 4 and Roots, an unclosed `ODF` quote on a top-level
+`object` can run into the next `requirement` attribute. If this happens,
+STA64 warns and uses the complete entries before that object. It skips
+the interrupted object and the rest of that file. An including tree
+continues after the include. Check any missing late-game choices against
+the warning's file and line.
+
+If the replacement has no usable entries or fails to load, STA64 tells
+you whether an earlier tree remains active. If the initial tree failed
+too, no technology tree is active. Select a valid alternate level to
+apply its rules.
 
 Each object is one element with requirements as children. This form adds
 capacity limits and race tests. The tags and attributes below are all STA64
