@@ -31,6 +31,7 @@ struct PlanetParams {
     surf_misc: vec4<f32>,     // x: the relief's strength; y: 1 with clouds
     tint_shift: vec4<f32>,    // Stock: the cloud shell's light times (1 + rgb), the race tint less white
     ground_maps: vec4<f32>,   // bump, light, emission, specular
+    ground_glow: vec4<f32>,   // x: 1 when the ground texture's alpha is self-lit (STA64_groundAlphaGlow)
     rot0: vec4<f32>,          // the body's rotation: columns taking its own frame to the world (all zero: none)
     rot1: vec4<f32>,
     rot2: vec4<f32>,
@@ -141,9 +142,20 @@ fn ground_normal(i: FragIn) -> vec3<f32> {
     return normalize(m);
 }
 
-fn ground_colour(i: FragIn, diffuse: vec3<f32>, glint: vec3<f32>, fallback: f32) -> vec3<f32> {
+// `diffuse` is the lit texture (linear). With the alpha glow on, the texture shows unlit by its alpha `glow.a`
+// (`glow.rgb` its linear colour): after the light map, which acts on the lit part only, and before the emission.
+// `display`: the Stock look mixes the stored (display) values.
+fn ground_colour(i: FragIn, diffuse: vec3<f32>, glint: vec3<f32>, fallback: f32, glow: vec4<f32>, display: bool) -> vec3<f32> {
     var c = diffuse;
     if p.ground_maps.y > 0.5 { c *= textureSample(light_tex, tex_sampler, i.uv).rgb; }
+    if p.ground_glow.x > 0.5 {
+        if display {
+            let g = vec3<f32>(1.0 / 2.2);
+            c = pow(mix(pow(max(c, vec3<f32>(0.0)), g), pow(max(glow.rgb, vec3<f32>(0.0)), g), glow.a), vec3<f32>(2.2));
+        } else {
+            c = mix(c, glow.rgb, glow.a);
+        }
+    }
     if p.ground_maps.z > 0.5 { c += textureSample(emission_tex, tex_sampler, i.uv).rgb; }
     if p.ground_maps.w > 0.5 { return c + glint * textureSample(specular_tex, tex_sampler, i.uv).rgb; }
     return c + glint * fallback;
@@ -154,7 +166,7 @@ fn ground(i: FragIn) -> vec4<f32> {
     let t = textureSample(tex, tex_sampler, i.uv);
     // Water is taken to be where the ground is bluer than it is red or green.
     let wet = saturate((t.b - max(t.r, t.g)) * 8.0 + 0.15) * saturate(1.2 - dot(t.rgb, vec3<f32>(0.333)) * 1.5);
-    let c = ground_colour(i, t.rgb * lit(s), s.spec * p.shine.x, wet) + s.glow;
+    let c = ground_colour(i, t.rgb * lit(s), s.spec * p.shine.x, wet, t, false) + s.glow;
     return vec4<f32>(max(c, vec3<f32>(0.0)) * p.shine.w, 1.0);
 }
 
@@ -405,12 +417,12 @@ fn stock(i: FragIn) -> vec4<f32> {
     let l = min(stock_light_sum(n) * (vec3<f32>(1.0) + p.tint_shift.rgb), vec3<f32>(1.0));
     let t = textureSample(tex, tex_sampler, i.uv);
     let shown = pow(max(t.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) * l;
-    if p.mode.z < 0.5 && any(p.ground_maps > vec4<f32>(0.5)) {
+    if p.mode.z < 0.5 && (any(p.ground_maps > vec4<f32>(0.5)) || p.ground_glow.x > 0.5) {
         var glint = vec3<f32>(0.0);
         if p.ground_maps.w > 0.5 {
             glint = shade_n(i.world_position.xyz, n, 1.0).spec * p.shine.x;
         }
-        let c = ground_colour(i, pow(shown, vec3<f32>(2.2)), glint, 0.0);
+        let c = ground_colour(i, pow(shown, vec3<f32>(2.2)), glint, 0.0, t, true);
         return vec4<f32>(c * p.shine.w, t.a);
     }
     // shine.w is 1 in sight; a planet out of sight is dimmed by it (#1146).

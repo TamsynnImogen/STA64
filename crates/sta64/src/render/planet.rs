@@ -76,6 +76,9 @@ pub struct PlanetParams {
     /// Exactly the maps resolved for this hemisphere. Missing textures
     /// disable their stage instead of sampling a white fallback.
     pub ground_maps: Vec4,
+    /// x: 1 when this hemisphere's own texture has an alpha channel and `STA64_groundAlphaGlow` is on: the alpha is
+    /// how much of the texture shows unlit. yzw unused.
+    pub ground_glow: Vec4,
     /// The body's rotation, as the columns of the matrix that takes its own frame to the world (xyz; w unused). All
     /// zero (a body no `update` has reached) means no rotation: the shader checks.
     pub rot0: Vec4,
@@ -237,6 +240,24 @@ fn mean_colour(loader: &Loader, name: &str) -> Option<[f32; 3]> {
     Some(s.map(|v| (v / n / 255.0) as f32))
 }
 
+/// Whether the ground texture `name` carries an alpha channel; `None` when its format cannot be checked on the CPU.
+fn texture_has_alpha(loader: &Loader, name: &str) -> Option<bool> {
+    let (path, fmt) = sta_assets::find_texture(loader.vfs, name)?;
+    sta_assets::decode_rgba(loader.vfs, &path, fmt).ok().map(|img| img.has_alpha)
+}
+
+/// One warning per texture: with `STA64_groundAlphaGlow` on, a ground texture without alpha would read as alpha 1
+/// and light the whole hemisphere, so it does not glow.
+fn warn_no_alpha_glow(name: &str, why: &str) {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let key = name.to_ascii_lowercase();
+    if !seen.contains(&key) {
+        warn!("STA64_groundAlphaGlow: ground texture {name} {why}; it does not glow");
+        seen.push(key);
+    }
+}
+
 /// The haze colour: half the ground's own hue, half a sky blue, times the strength.
 fn haze_colour(ground: [f32; 3]) -> Vec4 {
     let sky = [0.40, 0.62, 1.00];
@@ -325,9 +346,17 @@ pub fn spawn(
             let name = format!("{ground}{}", h + 1);
             let tex = loader.colour(&name, false);
             if tex.is_none() {
-                missing.push(name);
+                missing.push(name.clone());
             }
             let mut flags = Vec4::ZERO;
+            let mut glow = Vec4::ZERO;
+            if keys.ground_alpha_glow && tex.is_some() {
+                match texture_has_alpha(loader, &name) {
+                    Some(true) => glow.x = 1.0,
+                    Some(false) => warn_no_alpha_glow(&name, "has no alpha channel"),
+                    None => warn_no_alpha_glow(&name, "is in a format whose alpha channel cannot be checked (use TGA or DDS)"),
+                }
+            }
             let [bump, light, emission, specular] = std::array::from_fn(|slot| {
                 let stem = &keys.ground_maps[slot];
                 if stem.is_empty() || tex.is_none() {
@@ -343,7 +372,7 @@ pub fn spawn(
                 image
             });
             let m = materials.add(PlanetMaterial {
-                params: PlanetParams { mode: Vec4::ZERO, ground_maps: flags, ..params },
+                params: PlanetParams { mode: Vec4::ZERO, ground_maps: flags, ground_glow: glow, ..params },
                 texture: tex,
                 albedo: None,
                 relief: None,
@@ -1944,5 +1973,57 @@ mod tests {
         }
         assert!(outward > 0 && inward == 0, "inward {inward}, outward {outward}");
         const { assert!(super::CITY_RADIUS > 1.0) };
+    }
+
+    // ---- STA64_groundAlphaGlow: which hemispheres may glow ----
+
+    /// A 24-bit TGA of our own: no alpha channel.
+    fn tga24(w: u16, h: u16, rgb: &[u8]) -> Vec<u8> {
+        let mut out = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        out.extend([w as u8, (w >> 8) as u8, h as u8, (h >> 8) as u8, 24, 0x20]);
+        for px in rgb.chunks_exact(3) {
+            out.extend([px[2], px[1], px[0]]);
+        }
+        out
+    }
+
+    /// The glow flag each hemisphere's material carries after `spawn`, for a ground whose first half has an alpha
+    /// channel and whose second half has none.
+    fn glow_flags(key_on: bool) -> Vec<f32> {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("sta64-groundglow-{key_on}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("textures")).unwrap();
+        std::fs::write(dir.join("textures/Glowy1.tga"), tga(2, 2, &[10, 20, 30, 128].repeat(4))).unwrap();
+        std::fs::write(dir.join("textures/Glowy2.tga"), tga24(2, 2, &[10, 20, 30].repeat(4))).unwrap();
+        let mut vfs = sta_vfs::Vfs::default();
+        vfs.push_dir("test".into(), dir).unwrap();
+        let mut world = World::new();
+        world.insert_resource(Assets::<Image>::default());
+        world.insert_resource(Assets::<Mesh>::default());
+        world.insert_resource(Assets::<PlanetMaterial>::default());
+        let parent = world.spawn_empty().id();
+        let odf = sta_odf::resolve("p", &mut |_| Some(format!("groundTextureName = Glowy\ngroundDistance = 3\nSTA64_groundAlphaGlow = {}", key_on as u8))).unwrap();
+        let mut keys = PlanetKeys::from_odf(&odf);
+        keys.atmosphere_texture = String::new();
+        let mut cache = crate::render::textures::TextureCache::default();
+        let mut images = Assets::<Image>::default();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<PlanetMaterial>::default();
+        let mut loader = crate::render::textures::Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: bevy::image::CompressedImageFormats::NONE };
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &world);
+        spawn(&mut commands, &mut meshes, &mut materials, &mut loader, &keys, 10.0, None, parent);
+        materials.iter().filter(|(_, m)| m.params.mode.x == 0.0 && m.params.mode.z == 0.0 && m.texture.is_some()).map(|(_, m)| m.params.ground_glow.x).collect()
+    }
+
+    /// With the key on, only a half whose own texture has an alpha channel glows: a texture without one reads as
+    /// alpha 1 and would light the whole planet. With the key off nothing does.
+    #[test]
+    fn ground_alpha_glow_only_for_a_texture_with_alpha() {
+        let mut on = glow_flags(true);
+        on.sort_by(f32::total_cmp);
+        assert_eq!(on, [0.0, 1.0], "one half with alpha glows, the half without does not");
+        assert_eq!(glow_flags(false), [0.0, 0.0], "key off: nothing glows");
     }
 }

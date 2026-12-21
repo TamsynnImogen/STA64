@@ -277,8 +277,13 @@ fn check_ground_maps(app: &mut App, profile: RenderProfile, target: &Handle<Imag
         let mut m = mat.get_mut(handle).unwrap();
         [m.texture, m.bump, m.light, m.emission, m.specular] = handles;
     }
-    let mut capture = |name: &str, flags| {
-        app.world_mut().resource_mut::<Assets<PlanetMaterial>>().get_mut(handle).unwrap().params.ground_maps = flags;
+    let capture = |app: &mut App, name: &str, flags: Vec4, glow: f32| {
+        {
+            let mut mat = app.world_mut().resource_mut::<Assets<PlanetMaterial>>();
+            let params = &mut mat.get_mut(handle).unwrap().params;
+            params.ground_maps = flags;
+            params.ground_glow = Vec4::new(glow, 0.0, 0.0, 0.0);
+        }
         for _ in 0..6 { app.update(); }
         let image = shoot(app, target);
         if let Ok(dir) = std::env::var("STA64_GPU_OUT") {
@@ -287,13 +292,47 @@ fn check_ground_maps(app: &mut App, profile: RenderProfile, target: &Handle<Imag
         }
         image
     };
-    let base = capture("base", Vec4::ZERO);
-    let bump = capture("bump", Vec4::X);
+    let base = capture(app, "base", Vec4::ZERO, 0.0);
+    let bump = capture(app, "bump", Vec4::X, 0.0);
     assert!(base.pixels().zip(bump.pixels()).filter(|(a,b)| a != b).count() > 100);
-    assert!(mean(&capture("light", Vec4::Y)) < mean(&base) - 5.0);
-    assert!(mean(&capture("emission", Vec4::Z)) > mean(&base) + 5.0);
-    assert!(mean(&capture("specular", Vec4::W)) > mean(&base));
-    assert_eq!(base, capture("restored", Vec4::ZERO));
+    assert!(mean(&capture(app, "light", Vec4::Y, 0.0)) < mean(&base) - 5.0);
+    assert!(mean(&capture(app, "emission", Vec4::Z, 0.0)) > mean(&base) + 5.0);
+    assert!(mean(&capture(app, "specular", Vec4::W, 0.0)) > mean(&base));
+    assert_eq!(base, capture(app, "restored", Vec4::ZERO, 0.0));
+
+    // The alpha glow (STA64_groundAlphaGlow): the same texture with alpha 0, one half and 1, the light turned to the
+    // far side so the camera sees the unlit hemisphere. The alpha is the share of the texture shown unlit.
+    let alpha_textures = [0u8, 128, 255].map(|a| {
+        let px = sta_assets::Rgba { width: 2, height: 2, has_alpha: true, pixels: [100, 100, 100, a].repeat(4) };
+        app.world_mut().resource_mut::<Assets<Image>>().add(crate::render::textures::upload(&[px], true))
+    });
+    let set_texture = |app: &mut App, t: &Handle<Image>| {
+        app.world_mut().resource_mut::<Assets<PlanetMaterial>>().get_mut(handle).unwrap().texture = Some(t.clone());
+    };
+    let lit_side = |app: &mut App| {
+        let mut q = app.world_mut().query_filtered::<&mut Transform, With<DirectionalLight>>();
+        for mut t in q.iter_mut(app.world_mut()) { *t = Transform::IDENTITY.looking_to(Vec3::Z, Vec3::Y); }
+    };
+    // By day the glow with alpha 0 is the ordinary frame, whatever the texture's alpha.
+    set_texture(app, &alpha_textures[0]);
+    let day_off = capture(app, "alpha-day-off", Vec4::ZERO, 0.0);
+    assert_eq!(day_off, capture(app, "alpha-day-0", Vec4::ZERO, 1.0), "alpha 0 is lit as always");
+    lit_side(app);
+    let night_off = capture(app, "alpha-night-off", Vec4::ZERO, 0.0);
+    assert!(mean(&night_off) < mean(&day_off) - 5.0, "the camera now sees the unlit side");
+    let night: Vec<_> = alpha_textures.iter().enumerate().map(|(i, t)| { set_texture(app, t); capture(app, &format!("alpha-night-{i}"), Vec4::ZERO, 1.0) }).collect();
+    assert_eq!(night[0], night_off, "alpha 0: nothing glows");
+    assert!(mean(&night[1]) > mean(&night[0]) + 5.0 && mean(&night[2]) > mean(&night[1]) + 5.0, "more alpha, more glow: {} {} {}", mean(&night[0]), mean(&night[1]), mean(&night[2]));
+    // With the key off the texture's alpha changes nothing in the colour (the Stock look writes the texture's alpha
+    // into the capture's own alpha channel, which an opaque target ignores, so only the colour is compared).
+    set_texture(app, &alpha_textures[2]);
+    let key_off = capture(app, "alpha-night-key-off", Vec4::ZERO, 0.0);
+    let colour = |img: &image::RgbaImage| img.pixels().map(|p| [p.0[0], p.0[1], p.0[2]]).collect::<Vec<_>>();
+    assert_eq!(colour(&night_off), colour(&key_off), "key off: as before");
+    // The light map acts on the lit part only; the emission adds on top of the glow.
+    let glow = capture(app, "alpha-night-full", Vec4::ZERO, 1.0);
+    assert_eq!(glow, capture(app, "alpha-night-light", Vec4::Y, 1.0), "the light map leaves the self-lit part alone");
+    assert!(mean(&capture(app, "alpha-night-emission", Vec4::Z, 1.0)) > mean(&glow) + 5.0, "the emission adds to the glow");
 }
 
 #[test]
