@@ -181,6 +181,12 @@ pub enum SimEvent {
     /// the selection; with `group` the first result joins `old`'s numbered groups. Selection and
     /// groups are the client's. Not hashed. Appended to preserve event tags.
     ReplacementSelect { old: EntityId, results: Vec<EntityId>, always: bool, group: bool },
+    /// Right after the [`SimEvent::Destroyed`] of a craft or station: whose it was, where it was
+    /// and its maximum shields then. The Armada II family computer players log every such loss on
+    /// their strategic maps, weighed by those shields (read from the executable, static); the
+    /// unit is gone from the view that comes with this event. Not hashed. Appended to preserve
+    /// event tags.
+    Lost { id: EntityId, owner: PlayerId, at: Vec3, max_shields: Fixed },
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.

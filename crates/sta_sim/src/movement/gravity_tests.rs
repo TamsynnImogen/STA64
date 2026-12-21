@@ -375,7 +375,7 @@ fn armada_two_black_holes_capture_in_the_horizontal_horizon_and_pull_in_three_di
     immortal.flags = immortal.flags.with(UnitFlags::IMMORTAL, true);
 
     assert_eq!(sim.step_black_holes(), vec![PlayerId(1)]);
-    assert!(matches!(sim.events.last(), Some(SimEvent::Destroyed {
+    assert!(matches!(sim.events.iter().rev().find(|e| !matches!(e, SimEvent::Lost { .. })), Some(SimEvent::Destroyed {
         id, by: None, cause: Removal::BlackHole { centre: Vec3::ZERO },
     }) if *id == captured));
     assert!(sim.unit(captured).is_none());

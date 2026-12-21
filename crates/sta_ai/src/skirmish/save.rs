@@ -7,8 +7,9 @@ use super::{
     BTreeMap, BTreeSet, Command, ContentKey, Controller, ControllerState, EntityId, OrderKey, PlanCursor, ResourcePlan,
     Sent, SimEvent, SkirmishController, Think, Tick, Vec3, Wave, WorldView, distress,
 };
+use super::strategic_map::StrategicMap;
 
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -58,6 +59,7 @@ impl Controller for SkirmishController {
         data.extend(postcard::to_allocvec(&self.scout_draws).ok()?);
         data.extend(postcard::to_allocvec(&self.plan_sent).ok()?);
         data.extend(postcard::to_allocvec(&self.plan_cursor).ok()?);
+        data.extend(postcard::to_allocvec(&self.strategic).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
@@ -96,6 +98,22 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI plan cursor: {err}"))?
         };
+        // Version 7 adds the strategic map. It is saved, not rebuilt: its loss log and explored
+        // ground carry history the view no longer shows, and its layers answer between passes.
+        // Earlier states start the map afresh.
+        let (strategic, tail): (Option<StrategicMap>, _) = if stored.version < 7 {
+            (self.strategic.clone(), tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI strategic map: {err}"))?
+        };
+        let layout_fits = match (&strategic, &self.strategic) {
+            (None, None) => true,
+            (Some(saved), Some(fresh)) => saved.same_layout(fresh),
+            _ => false,
+        };
+        if !layout_fits {
+            return Err("skirmish AI strategic map does not fit this match's map and settings".into());
+        }
         if node_defs.keys().any(|id| !state.nodes.contains_key(id)) {
             return Err("invalid skirmish AI node definitions".into());
         }
@@ -122,6 +140,7 @@ impl Controller for SkirmishController {
         self.scout_draws = scout_draws;
         self.plan_sent = plan_sent;
         self.plan_cursor = plan_cursor;
+        self.strategic = strategic;
         self.mining = state.mining;
         self.waves = state.waves;
         self.wave_size = state.wave_size;

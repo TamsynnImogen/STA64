@@ -6,6 +6,7 @@ sources:
   - crates/sta_content/src/aip.rs
   - crates/sta_ai/src/skirmish/params.rs
   - crates/sta_ai/src/skirmish/plan.rs
+  - crates/sta_ai/src/skirmish/strategic_map.rs
   - crates/sta_content/src/strategic_map.rs
   - crates/sta_ai/src/skirmish/mod.rs
   - crates/sta_ai/src/skirmish/a2_support.rs
@@ -154,9 +155,46 @@ The strategic map config file in the AI folder sets five cell widths
 (`threat_map_resolution`, `death_map_resolution`, `empire_map_resolution`,
 `exploration_map_resolution`, `goal_map_resolution`) and the threat spread
 pair. An entry the file lacks reads as -1, as the engines' parser gives it.
-`enemy_empire_map_resolution` is read by no engine. Only the threat entries
-change the game today (the freighter node choice); the strategic map that
-uses the rest is still to come.
+`enemy_empire_map_resolution` is read by no engine. The threat entries also
+feed the freighter node choice.
+
+### The strategic map (Armada II family)
+
+Each computer seat keeps a strategic map: grids of cells at those widths over
+the map, rows from the top of the map (largest z) and columns from its left
+(smallest x). The goals that will read it (where to attack, defend, explore)
+are still to come, so the map changes no orders yet. On its team's slot of
+every `recompute_strategy_period` the map is rebuilt from every unit on the
+map, seen or not, as the originals do:
+
+- **Threat**: each unit of a seat that is not an ally, the neutral owner
+  included, adds its maximum hull times its class's `attackPower` to its cell.
+  In Fleet Operations 3.x, 4.0 and Roots it adds its maximum hull plus maximum
+  shields, times `attackPower`. Then the threat spreads `relaxation_cycles`
+  times: a cell above the engine's floor offers its four side neighbours its
+  value times `relaxation_coefficient`, and its corners that divided by the
+  engine's diagonal constant; a neighbour keeps the larger value (spread never
+  adds up), and one left below the floor is set to zero.
+- **Worth**: each unit of a seat that is not an ally (the neutral owner not
+  included) adds its class's `intrinsicValue` to its cell, and counts as a
+  craft unless its class is a starbase.
+- **Stations**: the seat's own starbases and the others' are counted per
+  cell, with the distance in cells to the nearest of each.
+- Fleet Operations 3.x, 4.0 and Roots leave out of the threat, worth and enemy
+  station counts any unit that is cloaking, cloaked or decloaking, and any
+  unit whose class sets `IamGameToTheDeathCondition = 0`.
+- **Losses**: when a craft or station is lost, its maximum shields are taken
+  from its cell if it was the seat's or an ally's, and added if it was an
+  enemy's. Each pass moves every cell toward zero by the plan's
+  `danger_diminishment`.
+- **Explored ground**: the cell under each of the seat's and its allies'
+  craft is marked explored, and stays so.
+- Resource objects with anything left are counted per cell, whoever owns
+  them.
+
+A settings entry below 1 (a missing one reads as -1) gives the seat no
+strategic map in STA64; the originals would build a broken grid. The map is
+kept in saved games.
 
 Other facts:
 

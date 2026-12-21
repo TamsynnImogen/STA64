@@ -71,6 +71,7 @@
 mod a2_support;
 mod params;
 pub mod plan;
+pub mod strategic_map;
 mod pd;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -485,6 +486,8 @@ pub struct SkirmishController {
     plan_sent: Option<ResourcePlan>,
     /// Where the resource plan's cursor may stand (saved from state version 6).
     plan_cursor: PlanCursor,
+    /// Armada II family: the seat's strategic map (saved from state version 7).
+    strategic: Option<strategic_map::StrategicMap>,
 }
 
 /// Economy plans a resource plan's cursor may sit on one row it could build, with no unit of it
@@ -538,6 +541,7 @@ impl SkirmishController {
         // stream another seed's stream shifted by a draw.
         let rng = mix(cfg.seed) ^ mix(u64::from(cfg.player.0) + 1);
         let wave_size = cfg.params.min_attack.max(1);
+        let strategic = Self::new_strategic_map(&cfg);
         SkirmishController {
             cfg,
             instant_action: false,
@@ -563,6 +567,7 @@ impl SkirmishController {
             scout_draws: BTreeMap::new(),
             plan_sent: None,
             plan_cursor: PlanCursor::default(),
+            strategic,
         }
     }
 
@@ -1487,6 +1492,7 @@ impl SkirmishController {
     /// [`Controller::think`] with the mode a mission script chose for the seat.
     pub fn think_as(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>, mode: Think) {
         self.absorb(view.tick, events);
+        self.observe_strategic_map(view, events);
         let Some(me) = view.player(self.cfg.player) else { return };
         let regular = view.tick.is_multiple_of(self.period) || mode == Think::FullNow;
         let strategy = mode != Think::UnitsOnly && self.a1_strategy_due(view.clock);
