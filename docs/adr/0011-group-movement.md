@@ -139,7 +139,7 @@ Who chooses, and how:
 ### The route
 
 **G5. One route per group: only the leader plans.**
-The leader plans with SIM-23's planner as it is, on the grid of the largest
+The leader plans with SIM-23's planner (as G15 amends its costs), on the grid of the largest
 body radius in the group, so the route is one every member can fly. That grid
 choice is STA64's; the originals plan without the mover's size.
 
