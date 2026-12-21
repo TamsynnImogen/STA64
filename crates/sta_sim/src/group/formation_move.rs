@@ -9,7 +9,8 @@
 //! instead; and a follower whose leg to its slot point passes a hazard nebula
 //! its slot is not in plans that leg. On the leader's last leg slots stay where
 //! they are: a destination slot in a nebula is flown into, as stock Armada I's
-//! group move does (measured).
+//! group move does (measured). A follower whose slot lane meets a solid the leader is clear of
+//! files in behind the leader instead (ADR 0011 G5, the solids rule; `crate::group::solids`).
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
@@ -17,6 +18,7 @@ use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
 use crate::Sim;
 use crate::command::MoveMode;
 use crate::group::a1::is_a1_profile;
+use crate::group::solids::{Lanes, Lead, Slot};
 use crate::group::{FollowerState, dist_sq_xz, rotate_offset};
 
 /// Whether `db` runs in-transit formation following (Armada II family,
@@ -105,12 +107,32 @@ impl Sim {
     /// follower. Runs after `nav::route_orders` and before `avoid::steer_around`.
     /// Returns the slot points the planner replaced with aim points this tick, to put back
     /// after kinematics (`wells`: this tick's warp-suppression fields; `routed`: the real
-    /// targets `nav::route_orders` replaced this tick).
-    pub(crate) fn update_and_steer_formation_followers(&mut self, wells: &crate::movement::gravity::GravityWells, routed: &[(EntityId, Vec3)]) -> Vec<(EntityId, Vec3)> {
+    /// targets `nav::route_orders` replaced this tick; `obstacles`: this tick's collision
+    /// solids, for ADR 0011 G5's solids rule).
+    pub(crate) fn update_and_steer_formation_followers(&mut self, wells: &crate::movement::gravity::GravityWells, routed: &[(EntityId, Vec3)], obstacles: &[crate::avoid::Obstacle]) -> Vec<(EntityId, Vec3)> {
+        self.nav.formation_trail.clear();
         if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
             return Vec::new();
         }
         let keep_out = self.formation_keep_out();
+        // ADR 0011 G5, the solids rule (`crate::group::solids`): only while a formation group's
+        // leader has somewhere to go. Bodies and berths are looked up before the groups are
+        // borrowed for writing.
+        let moving = |g: &crate::group::Group| g.mode == MoveMode::Formation && self.units.get(g.leader).is_some_and(|u| u.target.is_some());
+        let lanes = self.groups.groups.iter().any(moving).then(|| Lanes::new(obstacles)).flatten();
+        let mut bodies: Vec<(EntityId, Fixed, Option<EntityId>)> = Vec::new();
+        if lanes.is_some() {
+            for g in self.groups.groups.iter().filter(|g| moving(g)) {
+                for m in &g.members {
+                    if let Some(u) = self.units.get(m.entity) {
+                        bodies.push((m.entity, self.body_radius(u.def), self.economy.collision_dock_of(m.entity)));
+                    }
+                }
+            }
+            bodies.sort_unstable_by_key(|b| b.0);
+        }
+        let body_of = |id: EntityId| bodies.binary_search_by_key(&id, |b| b.0).map_or((Fixed::ZERO, None), |i| (bodies[i].1, bodies[i].2));
+        let mut trail = Vec::new();
         // `avoidanceClass` follow branch (Armada II family; `crate::avoid::goal`).
         let goal_rule = self.follower_obstacles();
         let leaders_idle: Vec<bool> = self.groups.groups.iter().map(|g| self.leader_idle(g.leader)).collect();
@@ -136,7 +158,19 @@ impl Sim {
                 leader.heading
             };
             let leader_offset = g.leader_member().offset;
-            let in_transit = keep_out.is_some() && routed.iter().any(|(id, _)| *id == g.leader);
+            let leader_routed = routed.iter().any(|(id, _)| *id == g.leader);
+            let in_transit = keep_out.is_some() && leader_routed;
+            let leader_moving = leader.target.is_some();
+            let lead = Lead {
+                id: g.leader,
+                pos: leader.pos,
+                exempt: match &lanes {
+                    Some(lanes) if leader_moving => lanes.exempt(leader.pos, body_of(g.leader).1),
+                    _ => Vec::new(),
+                },
+                anchor: leader_anchor,
+                last_leg: !leader_routed,
+            };
 
             for m in &mut g.members {
                 if m.entity == g.leader {
@@ -162,6 +196,29 @@ impl Sim {
                     k.clear_black_holes(point, leader_anchor, hull)
                 } else {
                     slot_point
+                };
+                // ADR 0011 G5, the solids rule: file in behind the leader while the slot is blocked.
+                let slot_point = match lanes.as_ref().filter(|_| leader_moving && m.state.solo_target.is_none()) {
+                    Some(lanes) => {
+                        let (body, dock) = body_of(m.entity);
+                        let slot = Slot {
+                            follower: m.entity,
+                            pos: u.pos,
+                            dock,
+                            body,
+                            lead: u.stats.path_lead.max(arrive_floor),
+                            offset: rot,
+                            point: slot_point,
+                        };
+                        match lanes.follow(&lead, &slot) {
+                            Some((aim, t)) => {
+                                trail.push(t);
+                                aim
+                            }
+                            None => slot_point,
+                        }
+                    }
+                    None => slot_point,
                 };
                 // The follow branch, for a follower steering at its slot (a solo follower's
                 // point takes the plain-move rule in `crate::avoid::goal`).
@@ -230,7 +287,10 @@ impl Sim {
                 }
             }
         }
-        if keep_out.is_none() && !is_a1 {
+        trail.sort_unstable_by_key(|t| t.follower);
+        let filing = !trail.is_empty();
+        self.nav.formation_trail = trail;
+        if keep_out.is_none() && !is_a1 && !filing {
             return Vec::new();
         }
         steered.sort_unstable();

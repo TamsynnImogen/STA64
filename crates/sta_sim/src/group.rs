@@ -46,6 +46,7 @@ pub mod a1;
 pub mod formation_move;
 pub mod group_move;
 pub mod pace;
+pub(crate) mod solids;
 
 use std::collections::BTreeSet;
 

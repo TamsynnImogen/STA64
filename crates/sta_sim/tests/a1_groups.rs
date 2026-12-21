@@ -275,3 +275,43 @@ fn a_destination_slot_in_a_hazard_nebula_is_flown_into() {
     let end = sim.unit(fast).unwrap().pos;
     assert!(dist_xz(end, centre) < radius as f32, "the follower's slot is inside; it ended at {:?}", end.to_f32());
 }
+
+/// ADR 0011 G5: the solids rule leaves the hazard nebula rule (#1543) as it is. The nine craft
+/// of the test above pass the same nebula with a solid on the map, well off their way: in both
+/// move modes no member enters the nebula, and each flies exactly as without the solid.
+#[test]
+fn the_nebula_rule_is_unchanged_with_a_solid_on_the_map() {
+    let db = a1_db_with("float FORMATION_SPACING = 200.0;\n", &[hazard_nebula()]);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let (centre, radius) = (v(0, 1500), 200);
+    let nebula = Region { kind: RegionKind::Nebula, odf: "fx_hazard".into(), shape: RegionShape::Sphere { centre, radius: fx(radius) } };
+    let field = Region { kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Box { min: v(4000, 1400), max: v(4200, 1600) } };
+    for mode in [MoveMode::Group, MoveMode::Formation] {
+        let run = |regions: Vec<Region>| {
+            let mut sim = sim_on(Arc::clone(&db), regions);
+            let mut ids = Vec::new();
+            for row in -1..=1 {
+                for col in -1..=1 {
+                    let odf = if (row, col) == (0, 0) { "fx_a1_slow" } else { "fx_a1_fast" };
+                    ids.push(spawn(&mut sim, odf, v(col * 200, row * 200), ahead));
+                }
+            }
+            sim.step(&[mv(0, &ids, v(0, 3200), Some(mode))]);
+            let mut track = Vec::new();
+            let mut closest = f32::MAX;
+            for _ in 0..3000 {
+                sim.step(&[]);
+                for &id in &ids {
+                    let p = sim.unit(id).unwrap().pos;
+                    closest = closest.min(dist_xz(p, centre));
+                    track.push(p);
+                }
+            }
+            (closest, track)
+        };
+        let (closest, with_field) = run(vec![nebula.clone(), field.clone()]);
+        assert!(closest > radius as f32, "{mode:?}: a member entered the nebula ({closest} from its centre)");
+        let (_, without) = run(vec![nebula.clone()]);
+        assert!(with_field == without, "{mode:?}: a solid off the way changed the group's flight");
+    }
+}

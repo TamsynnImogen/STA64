@@ -172,6 +172,14 @@ pub(crate) struct Cache {
     builds: u64,
     /// The planner's view of the map's nebulae.
     nebula_plan: Option<Arc<nebulae::NebulaPlan>>,
+    /// ADR 0011 G5, the solids rule: the formation followers filing behind their leader this
+    /// tick. Written by the followers' steering, read by the pace caps and emptied after
+    /// kinematics in the same step, so it never outlives a tick; not in the digest or the
+    /// snapshot.
+    pub(crate) formation_trail: Vec<crate::group::solids::Trail>,
+    /// The last tick's [`Cache::formation_trail`], for the tests.
+    #[cfg(test)]
+    pub(crate) last_formation_trail: Vec<crate::group::solids::Trail>,
     /// The sensor pass's memo (#1017). It lives here because this is the sim's one store of
     /// memos that is outside the digest and the snapshot and is built empty on load; it has
     /// nothing to do with path planning.
@@ -182,6 +190,19 @@ pub(crate) struct Cache {
     /// 2 nebula, kept while any nebula covers the craft (`Sim::nebula_voices`). Only a voice
     /// depends on it, so a load that starts it empty can say the entry voice once more.
     pub(crate) nebula_latch: Vec<sta_core::EntityId>,
+}
+
+impl Cache {
+    /// Empty this tick's filing followers once the pace caps have read them (ADR 0011 G5).
+    pub(crate) fn end_formation_trail(&mut self) {
+        let trail = std::mem::take(&mut self.formation_trail);
+        #[cfg(test)]
+        {
+            self.last_formation_trail = trail;
+        }
+        #[cfg(not(test))]
+        drop(trail);
+    }
 }
 
 impl std::fmt::Debug for Cache {
@@ -956,7 +977,8 @@ impl Sim {
 
     /// ADR 0011 G5: of the formation-move followers steering at their slot points this tick
     /// (`followers`), those whose leg to it passes a hazard nebula plan that leg as any craft
-    /// does (#1543). Armada I followers also route around solid obstacles. Returns the slot
+    /// does (#1543), and so do those filing behind their leader past a solid (the solids rule).
+    /// Armada I followers also route around solid obstacles. Returns the slot
     /// points to put back after kinematics.
     pub(crate) fn route_formation_followers(&mut self, wells: &GravityWells, followers: &[EntityId]) -> Vec<(EntityId, Vec3)> {
         if followers.is_empty() {
@@ -1035,7 +1057,11 @@ impl Sim {
                 self.group_max_body_radius(id)
                     .unwrap_or_else(|| self.body_radius(u.def)),
             );
-            if followers.is_some() && !armada_one && !nebulae.blocks(p, t, body, default_cost) {
+            // ADR 0011 G5, the solids rule: a follower filing behind its leader plans its way onto
+            // the leader's track when a solid stands between (`unit_nav_spec` finds the leg clear
+            // otherwise).
+            let filing = followers.is_some() && self.nav.formation_trail.binary_search_by_key(&id, |t| t.follower).is_ok();
+            if followers.is_some() && !armada_one && !filing && !nebulae.blocks(p, t, body, default_cost) {
                 continue;
             }
             let approach = plans.binary_search_by_key(&id, |p| p.0).ok().map(|i| plans[i].1);
