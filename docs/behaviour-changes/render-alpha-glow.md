@@ -1,4 +1,4 @@
-# PR #0: Render: alpha lightmaps glow on the meshes and at the strength the original uses
+# PR #2458: Render: alpha lightmaps glow on the meshes and at the strength the original uses
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
