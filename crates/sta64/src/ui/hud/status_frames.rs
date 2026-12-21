@@ -389,12 +389,13 @@ fn installed_status_queue_and_cargo_render_and_clear() {
             assert_eq!(shape.selected, if stage == 0 { BUILDER } else { FREIGHTER });
             assert!(shape.stock);
             let origin = layout.info_origin(variant);
-            assert_eq!(shape.progress, layout.at(origin, "infoProgressBar"));
+            let progress = layout.at(origin, "infoProgressBar");
             assert_eq!(
                 shape.cargo_bar,
                 layout.at(origin, "infoSingleDilithiumBarArea")
             );
             if stage == 0 {
+                assert_eq!(shape.progress, progress);
                 let slots: Vec<_> = (0..10)
                     .filter_map(|i| {
                         layout
@@ -408,6 +409,15 @@ fn installed_status_queue_and_cargo_render_and_clear() {
                 );
                 assert_eq!(shape.queue.len(), 3);
             } else {
+                // A tall yard bar can fall outside the compact freighter panel.
+                // Only the in-panel geometry can be reused on the smaller card.
+                let panel = layout.info_area(variant).expect("compact panel");
+                let inside = progress.filter(|r| {
+                    r.x >= panel.x && r.y >= panel.y
+                        && r.right() <= panel.right() && r.bottom() <= panel.bottom()
+                });
+                assert_eq!(shape.progress, inside);
+                assert!(shape.queue.is_empty(), "yard queue survived a selection change");
                 assert!(
                     shape.cargo_bar.is_some() || shape.lcars_card.is_some(),
                     "cargo has neither native nor fallback geometry"
@@ -458,6 +468,9 @@ fn installed_status_queue_and_cargo_render_and_clear() {
             }));
         }
         if (2..=4).contains(&stage) {
+            let world = app.world_mut();
+            let mut bars = world.query::<&LiveValue>();
+            assert!(!bars.iter(world).any(|kind| matches!(kind, LiveValue::QueueProgress(..))));
             cargo_widths.push(bar_width(&mut app, |kind| {
                 matches!(kind, LiveValue::Cargo(_))
             }));

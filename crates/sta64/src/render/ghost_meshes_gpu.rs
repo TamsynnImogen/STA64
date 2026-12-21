@@ -61,8 +61,6 @@ fn scene() -> (App, Handle<Image>) {
 
 /// The frame, or `None` without a hardware adapter.
 fn capture(mut app: App, target: &Handle<Image>, name: &str) -> Option<image::RgbaImage> {
-    app.finish();
-    app.cleanup();
     for _ in 0..12 {
         app.update();
     }
@@ -122,13 +120,22 @@ fn gate(app: &mut App, gated: bool, out: Option<f32>) -> Option<Entity> {
     Some(gate)
 }
 
-fn hull_frame(gated: bool, out: Option<f32>) -> Option<image::RgbaImage> {
+/// Both hull cases bind the shared GPU buffers installed by HullPlugin::finish.
+fn hull_scene() -> (App, Handle<Image>) {
     let (mut app, target) = scene();
     app.add_plugins(HullPlugin);
+    app.finish();
+    app.cleanup();
+    (app, target)
+}
+
+fn hull_frame(gated: bool, out: Option<f32>) -> Option<image::RgbaImage> {
+    let (mut app, target) = hull_scene();
     app.insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 100.0, ..default() });
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Sphere::new(1.0).mesh().ico(4).unwrap());
     let source = StandardMaterial { base_color: Color::srgb(0.8, 0.8, 0.8), ..default() };
-    let material = app.world_mut().resource_mut::<Assets<HullMaterial>>().add(hull_material(&source, &HullPart::default(), &HullView::default()));
+    let view = app.world().resource::<HullView>().clone();
+    let material = app.world_mut().resource_mut::<Assets<HullMaterial>>().add(hull_material(&source, &HullPart::default(), &view));
     let g = gate(&mut app, gated, out);
     let mut part = app.world_mut().spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
     if let Some(g) = g {
@@ -157,8 +164,7 @@ fn a_hull_mesh_out_of_sight_is_dimmed_by_its_tag_and_in_sight_is_as_before_on_gp
 /// A red sphere drawn as a team group (`team`) or not, under a gate out of sight with no dimming of its light (factor
 /// 1), the view carrying the ghost team factor `factor`.
 fn team_hull_frame(team: bool, factor: Option<f32>) -> Option<image::RgbaImage> {
-    let (mut app, target) = scene();
-    app.add_plugins(HullPlugin);
+    let (mut app, target) = hull_scene();
     app.world_mut().resource_mut::<HullView>().set_ghost_team(factor);
     app.insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 100.0, ..default() });
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Sphere::new(1.0).mesh().ico(4).unwrap());
@@ -214,6 +220,8 @@ fn rock_frame(gated: bool, out: Option<f32>, keys: Option<sta_content::GhostLigh
     if let Some(g) = g {
         part.insert(ChildOf(g));
     }
+    app.finish();
+    app.cleanup();
     capture(app, &target, &format!("rock-{gated}-{out:?}-{}", keys.is_some()))
 }
 
