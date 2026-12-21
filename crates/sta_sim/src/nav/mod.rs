@@ -785,6 +785,29 @@ impl Sim {
         }
     }
 
+    /// Whether a planning pass over `movers` has nothing to plan round: no hazard, solid, black
+    /// hole, planet field or stuck-order keep-out, and no nebula that switches cloaks off or no
+    /// mover routed cloaked ([`Sim::routes_cloaked`]).
+    fn flat_planning(&self, nebulae: &nebulae::NebulaPlan, obstacles: &[crate::avoid::Obstacle], black_holes: &[Hazard], wells: &GravityWells, movers: &[EntityId]) -> bool {
+        nebulae.hazards.is_empty()
+            && obstacles.is_empty()
+            && black_holes.is_empty()
+            && wells.planet_fields().is_empty()
+            && !self.watchdog.any_keep_out()
+            && (nebulae.cloak_off().is_empty() || !movers.iter().any(|&id| self.routes_cloaked(id)))
+    }
+
+    /// [`Sim::flat_planning`] for every craft with an order now.
+    #[cfg(test)]
+    pub(crate) fn plans_flat(&mut self) -> bool {
+        let rules = self.pathing_rules();
+        let nebulae = self.nebula_plan(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let wells = self.gravity_wells();
+        let movers: Vec<EntityId> = self.units.iter().filter(|u| u.target.is_some()).map(|u| u.id).collect();
+        self.flat_planning(&nebulae, &obstacles, &black_holes, &wells, &movers)
+    }
+
     /// Whether `id`'s route keeps out of the nebulae that switch cloaks off, as danger (ADR 0011,
     /// "Cloaked craft keep out of nebulae that decloak them"; STA64's own rule, every profile):
     /// it is cloaked or engaging its cloak, or, in a movement group, some member is, so the
@@ -973,7 +996,7 @@ impl Sim {
         let wells = self.gravity_wells();
         let db = self.content.as_deref();
         let (obstacles, black_holes) = self.planner_obstacles(&rules);
-        if nebulae.is_empty() && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() {
+        if nebulae.hazards.is_empty() && (!cloaked || nebulae.cloak_off().is_empty()) && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() {
             return vec![leader_dest];
         }
         let routing = db.map(|db| db.rules().warp_routing()).unwrap_or_default();
@@ -1059,7 +1082,19 @@ impl Sim {
         }
         let nebulae = self.nebula_plan(&rules);
         let (obstacles, black_holes) = self.planner_obstacles(&rules);
-        if nebulae.is_empty() && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() && !self.watchdog.any_keep_out() {
+        let movers: Vec<EntityId> = match followers {
+            Some(ids) => ids.to_vec(),
+            None => self
+                .units
+                .iter()
+                .filter(|u| (u.kind == EntityKind::Craft || u.mobile_station) && u.mobile() && u.target.is_some())
+                .map(|u| u.id)
+                .collect(),
+        };
+        // Only a craft routed cloaked sees the nebulae that switch cloaks off: while none is, the
+        // planner is as on a map without them.
+        let cloak_off = !nebulae.cloak_off().is_empty();
+        if self.flat_planning(&nebulae, &obstacles, &black_holes, wells, &movers) {
             if watch {
                 self.watch_flat(Some(cell));
             }
@@ -1071,15 +1106,6 @@ impl Sim {
         let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
         let flows = model.flows_through_waypoints();
         let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
-        let movers: Vec<EntityId> = match followers {
-            Some(ids) => ids.to_vec(),
-            None => self
-                .units
-                .iter()
-                .filter(|u| (u.kind == EntityKind::Craft || u.mobile_station) && u.mobile() && u.target.is_some())
-                .map(|u| u.id)
-                .collect(),
-        };
         let mut held = Vec::new();
         for id in movers {
             // ADR 0011 G5: in a formation move only the leader plans (unless a
@@ -1101,7 +1127,7 @@ impl Sim {
             // the leader's track when a solid stands between (`unit_nav_spec` finds the leg clear
             // otherwise).
             let filing = followers.is_some() && self.nav.formation_trail.binary_search_by_key(&id, |t| t.follower).is_ok();
-            let cloaked = self.routes_cloaked(id);
+            let cloaked = cloak_off && self.routes_cloaked(id);
             if followers.is_some() && !armada_one && !filing && !nebulae.blocks(p, t, body, default_cost, cloaked) {
                 continue;
             }

@@ -137,7 +137,7 @@ impl Sim {
         let goal_rule = self.follower_obstacles();
         let leaders_idle: Vec<bool> = self.groups.groups.iter().map(|g| self.leader_idle(g.leader)).collect();
         // A group routed cloaked keeps its slots out of the nebulae that switch cloaks off too.
-        let cloaked: Vec<bool> = self.groups.groups.iter().map(|g| self.routes_cloaked(g.leader)).collect();
+        let cloaked: Vec<bool> = self.groups.groups.iter().map(|g| keep_out.is_some() && self.any_cloaked(g.members.iter().map(|m| m.entity))).collect();
         let mut steered = Vec::new();
         let rules = self.group_rules();
         let content = self.content.as_deref();

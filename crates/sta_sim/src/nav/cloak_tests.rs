@@ -98,39 +98,72 @@ fn a_cloaked_craft_goes_round_a_nebula_that_decloaks_it_where_an_uncloaked_one_f
     }
 }
 
-/// Walled in by nebulae that decloak it, a cloaked craft still goes: across by the shortest
-/// stretch, as for any danger.
+/// Walled in by nebulae that decloak it, a cloaked craft still goes, through as little of them
+/// as it can: the wall is two deep on the straight line and one deep beside it, so the cloaked
+/// craft goes out beside and spends less time inside than the uncloaked one, which crosses
+/// straight (the nebula costs it nothing). A phase cloak, which these nebulae do not drop in
+/// these profiles, so the craft stays cloaked, and routed so, all the way.
 #[test]
 fn a_cloaked_craft_with_no_way_round_crosses_by_the_shortest_stretch() {
-    let ring: Vec<Region> = [
+    let ring = [
         (1300, 0), (1126, 650), (650, 1126), (0, 1300), (-650, 1126), (-1126, 650),
         (-1300, 0), (-1126, -650), (-650, -1126), (0, -1300), (650, -1126), (1126, -650),
-    ]
-    .iter()
-    .map(|&(x, z)| shroud(x, z))
-    .collect();
+    ];
+    let outer = [(0, 2000), (600, 1908), (-600, 1908)];
+    let centres: Vec<Vec3> = ring.iter().chain(&outer).map(|&(x, z)| v(x, z)).collect();
+    let wall: Vec<Region> = ring.iter().chain(&outer).map(|&(x, z)| shroud(x, z)).collect();
     for profile in [Profile::Sta2Classic, Profile::Fo4] {
         let run = |cloaked: bool| {
-            let mut sim = sim_with(ring.clone(), content(profile));
-            let ship = put(&mut sim, "fx_cloaker_plain", v(0, 0));
+            let mut sim = sim_with(wall.clone(), content(profile));
+            let ship = put(&mut sim, "fx_cloaker_phase", v(0, 0));
             if cloaked {
                 cloak(&mut sim, ship);
             }
             go(&mut sim, vec![ship], v(0, 3000), None);
-            let mut ticks = 0;
+            let (mut ticks, mut inside) = (0, 0);
             while sim.unit(ship).unwrap().target.is_some() && ticks < 9000 {
                 sim.step(&[]);
                 ticks += 1;
+                let p = sim.unit(ship).unwrap().pos;
+                if centres.iter().any(|&c| gap(p, c) < 400.0) {
+                    inside += 1;
+                }
             }
             let end = sim.unit(ship).unwrap().pos;
             assert!(gap(end, v(0, 3000)) < 20.0, "{profile:?} cloaked {cloaked}: ended at {end:?}");
-            ticks
+            inside
         };
-        // Out through the ring towards the goal, not round inside it: barely slower than the
-        // uncloaked craft, which crosses straight.
         let (open, walled) = (run(false), run(true));
-        assert!(walled * 4 <= open * 5, "{profile:?}: cloaked {walled} ticks, uncloaked {open}");
+        assert!(walled > 0, "{profile:?}: no way round, yet it never went in");
+        assert!(walled < open, "{profile:?}: cloaked {walled} ticks inside, uncloaked {open}");
     }
+}
+
+/// While no craft is cloaked, a nebula that switches cloaks off changes nothing: the planner
+/// takes its flat pass as on a map without it, and a craft flies and is watched as there.
+#[test]
+fn a_nebula_that_decloaks_changes_nothing_for_uncloaked_craft() {
+    let run = |regions: Vec<Region>| {
+        let mut sim = sim_with(regions, content(Profile::Sta2Classic));
+        let a = put(&mut sim, "fx_cloaker_plain", v(-60, 0));
+        let b = put(&mut sim, "fx_cruiser", v(200, 0));
+        go(&mut sim, vec![a, b], v(0, 3000), Some(MoveMode::Formation));
+        assert!(sim.plans_flat());
+        let mut seen = Vec::new();
+        for _ in 0..900 {
+            sim.step(&[]);
+            seen.push([a, b].map(|id| (sim.unit(id).unwrap().pos, sim.watchdog.row(id))));
+        }
+        seen
+    };
+    assert_eq!(run(Vec::new()), run(vec![shroud(0, 1500)]));
+    // Cloaking one makes the pass plan.
+    let mut sim = sim_with(vec![shroud(0, 1500)], content(Profile::Sta2Classic));
+    let a = put(&mut sim, "fx_cloaker_plain", v(0, 0));
+    go(&mut sim, vec![a], v(0, 3000), None);
+    assert!(sim.plans_flat());
+    cloak(&mut sim, a);
+    assert!(!sim.plans_flat());
 }
 
 /// A goal inside such a nebula is an order to go there: it is reached, entered by the shortest
