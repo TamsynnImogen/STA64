@@ -1611,7 +1611,7 @@ const ROOTS_SCRAMBLER_SKIP_CLASSES: [i32; 2] = [123, 124];
 
 /// Roots: the `hitChanceMod` value that makes a ranged affector switch itself off when nobody near it is
 /// under attack (read from the executable, static).
-const AURA_AUTO_OFF_MODE: i32 = 3;
+pub(crate) const AURA_AUTO_OFF_MODE: i32 = 3;
 
 /// Roots: seconds without an attack on the affector's owner or on an ally in its scanner range after
 /// which that affector switches itself off (read from the executable, static).

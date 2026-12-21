@@ -2643,6 +2643,7 @@ fn a_repeated_order_switches_off_by_the_toggle_key() {
 #[test]
 fn a_roots_auto_off_aura_switches_off_when_nobody_near_is_attacked() {
     use sta_content::stock_special::{Aura, StockSpecial};
+    use super::a2::AURA_AUTO_OFF_MODE as MODE;
     const INTERVAL: u64 = 30;
     // Whether the aura is still on after a few intervals, with `hit` stamped at the cast.
     let on_after = |profile: Profile, mode: i32, hit: Option<i32>| {
@@ -2658,11 +2659,13 @@ fn a_roots_auto_off_aura_switches_off_when_nobody_near_is_attacked() {
         let booster = spawn(&mut sim, "booster", 0, 0);
         let near = spawn(&mut sim, "plain", 0, 150);
         let far = spawn(&mut sim, "plain", 0, 900);
+        let enemy = spawn(&mut sim, "plain", 1, -150);
         sim.step(&[cast(0, booster, 0, Target::None)]);
         assert_eq!(sim.specials.a2.toggles_of(booster), 1, "{profile:?} {mode}: switched on");
         match hit {
             Some(0) => sim.alerts.stamp(booster, sim.clock),
             Some(150) => sim.alerts.stamp(near, sim.clock),
+            Some(-150) => sim.alerts.stamp(enemy, sim.clock),
             Some(_) => sim.alerts.stamp(far, sim.clock),
             None => {}
         }
@@ -2671,13 +2674,14 @@ fn a_roots_auto_off_aura_switches_off_when_nobody_near_is_attacked() {
         }
         sim.specials.a2.toggles_of(booster) == 1
     };
-    assert!(!on_after(Profile::Fo4, 3, None), "quiet: off");
-    assert!(on_after(Profile::Fo4, 3, Some(0)), "owner attacked: on");
-    assert!(on_after(Profile::Fo4, 3, Some(150)), "ally in scanner range attacked: on");
-    assert!(!on_after(Profile::Fo4, 3, Some(900)), "ally beyond scanner range attacked: off");
+    assert!(!on_after(Profile::Fo4, MODE, None), "quiet: off");
+    assert!(on_after(Profile::Fo4, MODE, Some(0)), "owner attacked: on");
+    assert!(on_after(Profile::Fo4, MODE, Some(150)), "ally in scanner range attacked: on");
+    assert!(!on_after(Profile::Fo4, MODE, Some(900)), "ally beyond scanner range attacked: off");
+    assert!(!on_after(Profile::Fo4, MODE, Some(-150)), "only an enemy in the scanner square attacked: off");
     assert!(on_after(Profile::Fo4, 0, None), "another mode: on");
-    assert!(on_after(Profile::Sta2Classic, 3, None), "stock: on");
-    assert!(on_after(Profile::FleetOps4, 3, None), "Fleet Operations 4.0: on");
+    assert!(on_after(Profile::Sta2Classic, MODE, None), "stock: on");
+    assert!(on_after(Profile::FleetOps4, MODE, None), "Fleet Operations 4.0: on");
 }
 
 /// #2387: the off comes in the first check window before the second pulse, not before, and survives a save.
@@ -2686,7 +2690,7 @@ fn a_roots_auto_off_aura_runs_one_interval_and_saves_its_timer() {
     use sta_content::stock_special::{Aura, StockSpecial};
     let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 30 }), A2Target::Immediate, false);
     aura.energy_cost = Fixed::ZERO;
-    aura.base.hit_chance_mode = 3;
+    aura.base.hit_chance_mode = super::a2::AURA_AUTO_OFF_MODE;
     let db = ContentDb::builder().profile(Profile::Fo4).unit(ship("booster", &["aura"])).weapon(aura).build().unwrap();
     let mut sim = setup(db);
     let booster = spawn(&mut sim, "booster", 0, 0);
@@ -2723,6 +2727,7 @@ fn a_roots_holding_beam_party_arrives_after_its_flight() {
         if sim.view().unit(target).unwrap().crew.unwrap()[0] < fixed(40) {
             return 0;
         }
+        assert_eq!(sim.transports().incoming(target), 1, "{profile:?}: the party is in flight when saved");
         let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
         for _ in 0..60 {
             let (a, b) = (sim.step(&[]), restored.step(&[]));
