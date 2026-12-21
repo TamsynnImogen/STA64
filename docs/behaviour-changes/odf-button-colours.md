@@ -1,4 +1,4 @@
-# PR #NN: Button colours reach the dialogs and the Roots recharge fill
+# PR #2407: Button colours reach the dialogs and the Roots recharge fill
 
 Evidence grade: read from the executable, static (button defaults and value scan); read from the Roots hook, static (recharge fill; Evolution inferred).
 

@@ -1,4 +1,4 @@
-# Button face colours: engine defaults and the recharge fill (PR #NN)
+# Button face colours: engine defaults and the recharge fill (PR #2407)
 
 ## Needs your check
 
