@@ -201,11 +201,22 @@ pub fn star_entries(
     Some(entries)
 }
 
-/// The detail row of `ART_CFG.h` the starfield reads (`DETAIL_<n>_STARFIELD_*`): the counts, sizes and
-/// distances in every game (Armada I's counts included). The engines read the row of the current
-/// detail level; STA64 has no detail setting that selects among the rows yet, so the middle one
-/// stands in (INTERIM, as for the other `ART_CFG.h` reads).
+/// The default detail row of `ART_CFG.h` the starfield reads (`DETAIL_<n>_STARFIELD_*`): the
+/// middle row (2). In the Armada II family, [`star_detail_level`] maps the player's
+/// `graphics_detail` setting (`0` = low, `1` / `None` = medium/default, `2` = high) to the
+/// lowest, middle and highest `ART_CFG.h` rows (`0`, `2`, `4`); Armada I and Native keep this
+/// middle row.
 pub const STAR_DETAIL_LEVEL: u8 = 2;
+
+/// Map the player's `graphics_detail` setting (`0` = low, `1` / `None` = medium/default, `2` = high)
+/// to the `ART_CFG.h` starfield detail row (`0`, `2`, `4`).
+pub fn star_detail_level(graphics_detail: Option<u8>) -> u8 {
+    match graphics_detail {
+        Some(0) => 0,
+        Some(2) => STAR_DETAIL_ROWS,
+        _ => STAR_DETAIL_LEVEL,
+    }
+}
 
 /// The size and distance rows of the three layers, in [`STAR_PREFIXES`] order.
 ///
@@ -284,14 +295,19 @@ pub fn counted(entries: Vec<(String, u32, f32)>, rule: Option<StarCountRule>) ->
     entries.into_iter().zip(rule.apply(&counts)).map(|((n, _, s), c)| (n, c, s)).collect()
 }
 
-/// The entries a Stock-look sky draws. Armada I draws each layer's `ART_CFG.h` count as it is
-/// (read from the executable, static); the Armada II family cuts the ODF's counts by the detail
-/// row ([`StarCountRule`]).
-pub fn stock_counts(profile: sta_content::Profile, entries: Vec<(String, u32, f32)>, cfg: Option<&sta_assets::cfg_h::CfgH>) -> Vec<(String, u32, f32)> {
+/// The entries a Stock-look sky draws at detail row `level`. Armada I draws each layer's
+/// `ART_CFG.h` count as it is (read from the executable, static); the Armada II family cuts the
+/// ODF's counts by the chosen detail row ([`StarCountRule`]).
+pub fn stock_counts(
+    profile: sta_content::Profile,
+    entries: Vec<(String, u32, f32)>,
+    cfg: Option<&sta_assets::cfg_h::CfgH>,
+    level: u8,
+) -> Vec<(String, u32, f32)> {
     if profile == sta_content::Profile::Sta1Classic {
         return entries;
     }
-    counted(entries, StarCountRule::from_cfg(cfg, STAR_DETAIL_LEVEL))
+    counted(entries, StarCountRule::from_cfg(cfg, level))
 }
 
 /// The layer (index into [`STAR_PREFIXES`]) an entry's sprite name belongs to.
@@ -724,11 +740,63 @@ mod tests {
             "int DETAIL_2_STARFIELD_MIN_STAR_COUNT = 10;\nint DETAIL_2_STARFIELD_MAX_STAR_COUNT = 20;\nfloat DETAIL_2_STARFIELD_STAR_COUNT_SCALE = 1.0;\n",
         );
         let entries = vec![("bstar.0".to_owned(), 90, 1.0), ("cstar.0".to_owned(), 10, 1.0)];
-        let a2 = stock_counts(sta_content::Profile::Sta2Classic, entries.clone(), Some(&cfg));
+        let a2 = stock_counts(sta_content::Profile::Sta2Classic, entries.clone(), Some(&cfg), STAR_DETAIL_LEVEL);
         assert_eq!(a2.iter().map(|e| e.1).collect::<Vec<_>>(), [18, 2]);
-        let a1 = stock_counts(sta_content::Profile::Sta1Classic, entries.clone(), Some(&cfg));
+        let a1 = stock_counts(sta_content::Profile::Sta1Classic, entries.clone(), Some(&cfg), STAR_DETAIL_LEVEL);
         assert_eq!(a1, entries, "Armada I: one `.0` representation per layer, counts and scale untouched");
         assert!(a1.iter().all(|e| e.0.ends_with(".0") && e.2 == 1.0));
+    }
+
+    #[test]
+    fn star_detail_level_maps_graphics_detail_to_art_cfg_rows() {
+        assert_eq!(star_detail_level(Some(0)), 0);
+        assert_eq!(star_detail_level(Some(1)), 2);
+        assert_eq!(star_detail_level(None), 2);
+        assert_eq!(star_detail_level(Some(2)), 4);
+        assert_eq!(star_detail_level(Some(9)), 2);
+    }
+
+    #[test]
+    fn stock_counts_and_sizes_follow_the_detail_row_in_armada2_family() {
+        let cfg = sta_assets::cfg_h::CfgH::parse(
+            "int DETAIL_0_STARFIELD_MIN_STAR_COUNT = 5;\n\
+             int DETAIL_0_STARFIELD_MAX_STAR_COUNT = 10;\n\
+             float DETAIL_0_STARFIELD_STAR_COUNT_SCALE = 0.25;\n\
+             float DETAIL_0_STARFIELD_BACKGROUND_STAR_MAX_SIZE = 12.0;\n\
+             int DETAIL_2_STARFIELD_MIN_STAR_COUNT = 20;\n\
+             int DETAIL_2_STARFIELD_MAX_STAR_COUNT = 40;\n\
+             float DETAIL_2_STARFIELD_STAR_COUNT_SCALE = 0.5;\n\
+             float DETAIL_2_STARFIELD_BACKGROUND_STAR_MAX_SIZE = 24.0;\n\
+             int DETAIL_4_STARFIELD_MIN_STAR_COUNT = 60;\n\
+             int DETAIL_4_STARFIELD_MAX_STAR_COUNT = 100;\n\
+             float DETAIL_4_STARFIELD_STAR_COUNT_SCALE = 1.0;\n\
+             float DETAIL_4_STARFIELD_BACKGROUND_STAR_MAX_SIZE = 36.0;\n\
+             int cfgSTARFIELD_NUM_BSTAR = 2;\n",
+        );
+        let odf = star_odf("bstar.0 = 60\nbstar.0.scale = 0.5\nbstar.1 = 20\nbstar.1.scale = 1.5\nbstar.2 = 999\nbstar.2.scale = 3.0\n");
+        for profile in [
+            sta_content::Profile::Sta2Classic,
+            sta_content::Profile::Fo3,
+            sta_content::Profile::FleetOps4,
+            sta_content::Profile::Fo4,
+        ] {
+            let entries = star_entries(profile, Some(&odf), Some(&cfg)).unwrap();
+            // Index limit = 2: bstar.0 and bstar.1 kept with their scales; bstar.2 excluded.
+            assert_eq!(entries, vec![("bstar.0".to_owned(), 60, 0.5), ("bstar.1".to_owned(), 20, 1.5)], "{profile:?}");
+            let low = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(0)));
+            let med = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(None));
+            let high = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(2)));
+            // Total 80: low clamps to max 10 (7.5 -> 8, 2.5 -> 3); med scales by 0.5 -> 40 (30, 10); high scales by 1.0 -> 80 (60, 20).
+            assert_eq!(low.iter().map(|e| e.1).collect::<Vec<_>>(), [8, 3], "{profile:?} low");
+            assert_eq!(med.iter().map(|e| e.1).collect::<Vec<_>>(), [30, 10], "{profile:?} med");
+            assert_eq!(high.iter().map(|e| e.1).collect::<Vec<_>>(), [60, 20], "{profile:?} high");
+            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(0)))[0].size, 12.0);
+            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(None))[0].size, 24.0);
+            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(2)))[0].size, 36.0);
+        }
+        // Armada I leaves its counts untouched regardless of detail row.
+        let a1_entries = vec![("bstar.0".to_owned(), 60, 1.0)];
+        assert_eq!(stock_counts(sta_content::Profile::Sta1Classic, a1_entries.clone(), Some(&cfg), 0), a1_entries);
     }
 
     #[test]
