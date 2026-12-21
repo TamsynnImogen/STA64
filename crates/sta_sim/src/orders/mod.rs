@@ -444,6 +444,7 @@ impl Sim {
         }
         match order {
             Order::Patrol { points, .. } => {
+                let points: Vec<Vec3> = points.iter().map(|&p| self.clamp_move_goal(p)).collect();
                 if points.len() < 2 {
                     // A one-point path is a plain move there: the order has
                     // nothing to loop over.
@@ -485,18 +486,20 @@ impl Sim {
                 }
             }
             Order::AttackPoint { at, .. } | Order::TacticalAttackPoint { at, .. } => {
+                let at = self.clamp_move_goal(*at);
                 let job = if matches!(order, Order::TacticalAttackPoint { .. }) {
-                    Job::TacticalAttackPoint { at: *at }
+                    Job::TacticalAttackPoint { at }
                 } else {
-                    Job::AttackPoint { at: *at }
+                    Job::AttackPoint { at }
                 };
                 for &id in &ids {
-                    self.set_target(id, Some(*at));
+                    self.set_target(id, Some(at));
                     self.scripted.rows.insert(id, job.clone());
                 }
             }
             // Not queued (the queued one was appended above): the course is replaced.
             Order::MoveWarp { to, .. } => {
+                let to = self.clamp_move_goal(*to);
                 let mut warp_ids = ids.clone();
                 warp_ids.sort();
                 warp_ids.dedup();
@@ -517,8 +520,9 @@ impl Sim {
                     }
                     self.scripted.rows.insert(id, Job::Warp);
                 }
-                let routes = self.plan_group_move(&warp_ids, *to, false, None);
+                let routes = self.plan_group_move(&warp_ids, to, false, None);
                 for (id, pts) in routes {
+                    let pts: Vec<Vec3> = pts.into_iter().map(|p| self.clamp_move_goal(p)).collect();
                     if let Some(&first) = pts.first() {
                         self.set_target(id, Some(first));
                         self.movement.set_waypoints(id, pts[1..].to_vec());
@@ -561,6 +565,7 @@ impl Sim {
     /// and aligned enough, the ones queued before it included. A craft that has another
     /// scripted order keeps it and flies the appended leg as a plain one.
     fn append_warp_move(&mut self, player: PlayerId, ids: &[EntityId], to: Vec3) {
+        let to = self.clamp_move_goal(to);
         self.replace_job_for_queued_move(player, ids);
         for &id in ids {
             // As every re-issued order: the stuck-order watch starts afresh, so what it

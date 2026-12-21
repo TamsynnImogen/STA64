@@ -900,7 +900,13 @@ impl Production {
                 let (owner, mobile) = (s.owner, s.orderable());
                 self.welds.remove(id);
                 if mobile {
-                    let target = self.rallies.destination(builder, owner, units);
+                    let target = self.rallies.destination(builder, owner, units).map(|mut p| {
+                        if db.profile().is_armada2() {
+                            let (floor, ceiling) = db.rules().overview.combat_height_band();
+                            p.y = p.y.clamp(floor, ceiling);
+                        }
+                        p
+                    });
                     units.get_mut(id).expect("completed weld").target = target;
                 }
                 events.push(SimEvent::Built { builder, id });
@@ -975,16 +981,24 @@ impl Production {
                             unit.stats.max_speed = Fixed::ZERO;
                         }
                         if unit.orderable() && !evolves {
+                            let clamp_y = |mut p: Vec3| {
+                                if db.profile().is_armada2() {
+                                    let (floor, ceiling) = db.rules().overview.combat_height_band();
+                                    p.y = p.y.clamp(floor, ceiling);
+                                }
+                                p
+                            };
                             let rally = self.rallies.destination(yard, owner, units).or_else(|| {
                                 let a2 = db.profile().is_armada2();
                                 builder.filter(|_| a2)
                                     .and_then(|b| launch::default_rally(b, pos, out.heading, bounds))
-                            });
-                            if let Some(exit) = out.exit.filter(|_| portal.is_some()) {
+                            }).map(clamp_y);
+                            let exit = out.exit.map(clamp_y);
+                            if let Some(exit) = exit.filter(|_| portal.is_some()) {
                                 unit.target = Some(exit);
                                 follow = rally.filter(|&rally| rally != exit);
                             } else {
-                                unit.target = rally.or(out.exit);
+                                unit.target = rally.or(exit);
                             }
                         }
                         let guide = db.profile() != sta_content::Profile::Native && portal.is_none()

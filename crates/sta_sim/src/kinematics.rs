@@ -532,12 +532,13 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
     if u.target.is_none()
         && let Some(p) = plan.face
     {
-        face(model, u, p, dt, leg.combat_band);
+        face(model, u, p, dt);
         return;
     }
     let impulse = u.stats.max_speed;
     u.stats.max_speed = cap;
-    step(model, u, Leg { pursue: plan.pursue, ..leg });
+    let combat_band = if plan.pursue { None } else { leg.combat_band };
+    step(model, u, Leg { pursue: plan.pursue, combat_band, ..leg });
     u.stats.max_speed = impulse;
 }
 
@@ -557,7 +558,7 @@ fn straight_pitched(u: &mut Unit, dt: Fixed, combat_band: Option<(Fixed, Fixed)>
 
 /// Brake to rest while turning to face `p` (an attacker in range turns its
 /// nose to the target, SIM-36: read from the executable, static).
-fn face(model: Model, u: &mut Unit, p: Vec3, dt: Fixed, combat_band: Option<(Fixed, Fixed)>) {
+fn face(model: Model, u: &mut Unit, p: Vec3, dt: Fixed) {
     let (dx, dz) = (p.x - u.pos.x, p.z - u.pos.z);
     let d = (dx * dx + dz * dz).sqrt();
     let (cross, dot) = if d == Fixed::ZERO {
@@ -572,8 +573,8 @@ fn face(model: Model, u: &mut Unit, p: Vec3, dt: Fixed, combat_band: Option<(Fix
         Model::Smooth if let Some(b) = borg::params(u).copied() => borg::step(u, &b, Leg::default()),
         // The facing servo sets the pitch goal too: the target's elevation from the craft's
         // centre (an attacker standing to shoot steers its whole direction to the target; read
-        // from the executable, static).
-        Model::Smooth => smooth::face(u, err, atan2(bound_vertical_aim(u.pos.y, p.y - u.pos.y, combat_band), d), dt),
+        // from the executable, static; the combat height bound does not apply here).
+        Model::Smooth => smooth::face(u, err, atan2(p.y - u.pos.y, d), dt),
         Model::Native | Model::A1 => {
             let st = u.stats;
             let accel = st.forward_accel * st.max_speed;

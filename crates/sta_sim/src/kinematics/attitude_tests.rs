@@ -298,7 +298,7 @@ fn facing_a_target_pitches_toward_it() {
         let mut u = craft(pitched(servo(), 0.0));
         let target = Vec3 { x: Fixed::ZERO, y: Fixed::from_int(height), z: Fixed::from_int(300) };
         for _ in 0..400 {
-            face(Model::Smooth, &mut u, target, dt, None);
+            face(Model::Smooth, &mut u, target, dt);
         }
         // 45 degrees toward the target, within the servo's settling.
         let want = std::f64::consts::FRAC_PI_4 * if up { 1.0 } else { -1.0 };
@@ -307,7 +307,7 @@ fn facing_a_target_pitches_toward_it() {
     // A target on the craft's level: the nose stays level.
     let mut u = craft(pitched(servo(), 0.0));
     for _ in 0..100 {
-        face(Model::Smooth, &mut u, Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(300) }, dt, None);
+        face(Model::Smooth, &mut u, Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(300) }, dt);
     }
     assert!(pitch(&u).abs() < 1e-6, "pitch {}", pitch(&u));
 }
@@ -453,55 +453,135 @@ fn the_warp_exit_push_follows_the_pitched_nose() {
     assert!(ratio < f(0.001), "climbs along the nose: {}", (dy / dz).to_f32());
 }
 
-/// Armada II family (#2258; read from the executables, static): a smooth-control craft above
-/// `SHIP_COMBAT_CEILING` aiming up, or below `SHIP_COMBAT_FLOOR` aiming down, has its vertical
-/// aim zeroed so it flies level; inside the band (or outside aiming back in) it pitches normally.
+/// Direct boundary test for [`bound_vertical_aim`] (#2258): strictly outside the band aiming
+/// further away zeroes `dy`; exact boundary (`y == ceiling` / `y == floor`), `dy == 0`, inside the
+/// band, aiming back in, or `None` band keep `dy`.
+#[test]
+fn bound_vertical_aim_boundary_cases() {
+    let band = Some((f(-20.0), f(60.0)));
+    // Strictly above ceiling aiming up -> 0; aiming down or level -> unchanged.
+    assert_eq!(bound_vertical_aim(f(61.0), f(10.0), band), Fixed::ZERO);
+    assert_eq!(bound_vertical_aim(f(61.0), f(-10.0), band), f(-10.0));
+    assert_eq!(bound_vertical_aim(f(61.0), Fixed::ZERO, band), Fixed::ZERO);
+    // Exact ceiling aiming up -> unchanged (strict >).
+    assert_eq!(bound_vertical_aim(f(60.0), f(10.0), band), f(10.0));
+    // Strictly below floor aiming down -> 0; aiming up or level -> unchanged.
+    assert_eq!(bound_vertical_aim(f(-21.0), f(-10.0), band), Fixed::ZERO);
+    assert_eq!(bound_vertical_aim(f(-21.0), f(10.0), band), f(10.0));
+    assert_eq!(bound_vertical_aim(f(-21.0), Fixed::ZERO, band), Fixed::ZERO);
+    // Exact floor aiming down -> unchanged (strict <).
+    assert_eq!(bound_vertical_aim(f(-20.0), f(-10.0), band), f(-10.0));
+    // Inside band or absent band -> unchanged.
+    assert_eq!(bound_vertical_aim(f(10.0), f(50.0), band), f(50.0));
+    assert_eq!(bound_vertical_aim(f(100.0), f(50.0), None), f(50.0));
+}
+
+/// Armada II family (#2258; read from the Armada II executable, static; FO3/FO4/Roots derived):
+/// a smooth-control craft above `SHIP_COMBAT_CEILING` aiming up, or below `SHIP_COMBAT_FLOOR`
+/// aiming down, has its vertical aim zeroed so it flies level; inside the band (or outside aiming
+/// back in) it pitches normally. `pursue` legs (missiles) stay unbounded, while warp legs apply
+/// the bound.
 #[test]
 fn combat_height_bounds_level_the_pitch_aim_outside_the_band() {
+    let band = Some((f(-20.0), f(60.0)));
+    let run = |start_y: f64, goal_y: f64| -> (f64, f64) {
+        let mut u = craft(pitched(servo(), 0.0));
+        u.pos.y = f(start_y);
+        u.target = Some(Vec3 { x: Fixed::ZERO, y: f(goal_y), z: f(2000.0) });
+        for _ in 0..(2 * TICK_HZ) {
+            step(Model::Smooth, &mut u, Leg { combat_band: band, ..Leg::default() });
+        }
+        (pitch(&u), u.pos.y.to_f32() as f64)
+    };
+
+    // Above ceiling (70 > 60) aiming higher (300): pitch aim is levelled, stays level.
+    let (p_up, y_up) = run(70.0, 300.0);
+    assert!(p_up.abs() < 1e-4 && (y_up - 70.0).abs() < 1e-3, "above ceiling aiming up: pitch={p_up}, y={y_up}");
+
+    // Below floor (-30 < -20) aiming lower (-300): pitch aim is levelled, stays level.
+    let (p_dn, y_dn) = run(-30.0, -300.0);
+    assert!(p_dn.abs() < 1e-4 && (y_dn - -30.0).abs() < 1e-3, "below floor aiming down: pitch={p_dn}, y={y_dn}");
+
+    // Inside the band (10 in [-20, 60]) aiming up (200) or down (-200): pitches normally.
+    let (p_in_up, y_in_up) = run(10.0, 200.0);
+    assert!(p_in_up > 0.01 && y_in_up > 10.5, "inside band aiming up: pitch={p_in_up}, y={y_in_up}");
+    let (p_in_dn, y_in_dn) = run(10.0, -200.0);
+    assert!(p_in_dn < -0.01 && y_in_dn < 9.5, "inside band aiming down: pitch={p_in_dn}, y={y_in_dn}");
+
+    // Above ceiling (70 > 60) aiming DOWN into the band (-100): still pitches down.
+    let (p_back_dn, y_back_dn) = run(70.0, -100.0);
+    assert!(p_back_dn < -0.01 && y_back_dn < 69.5, "above ceiling aiming down: pitch={p_back_dn}, y={y_back_dn}");
+
+    // Below floor (-30 < -20) aiming UP into the band (100): still pitches up.
+    let (p_back_up, y_back_up) = run(-30.0, 100.0);
+    assert!(p_back_up > 0.01 && y_back_up > -29.5, "below floor aiming up: pitch={p_back_up}, y={y_back_up}");
+
+    // A `pursue` leg (missiles) ignores the combat height band even above ceiling aiming up.
+    let mut missile = craft(pitched(servo(), 0.0));
+    missile.pos.y = f(70.0);
+    missile.target = Some(Vec3 { x: Fixed::ZERO, y: f(300.0), z: f(2000.0) });
+    for _ in 0..(2 * TICK_HZ) {
+        step_planned(
+            Model::Smooth,
+            &mut missile,
+            Leg { combat_band: band, ..Leg::default() },
+            Plan { pursue: true, ..Plan::default() },
+        );
+    }
+    assert!(pitch(&missile) > 0.01 && missile.pos.y > f(70.5), "pursue stays unbounded: pitch={}, y={}", pitch(&missile), missile.pos.y.to_f32());
+
+    // A warp leg above the ceiling aiming up levels its pitch aim too.
+    let mut warper = craft(pitched(servo(), 0.0));
+    warper.pos.y = f(70.0);
+    warper.speed = f(400.0);
+    warper.stats.warp_speed = f(400.0);
+    warper.target = Some(Vec3 { x: Fixed::ZERO, y: f(300.0), z: f(4000.0) });
+    for _ in 0..TICK_HZ {
+        step_planned(
+            Model::Smooth,
+            &mut warper,
+            Leg { combat_band: band, ..Leg::default() },
+            Plan { warp: true, ..Plan::default() },
+        );
+    }
+    assert!(pitch(&warper).abs() < 1e-4 && (warper.pos.y.to_f32() as f64 - 70.0).abs() < 1e-3, "warp above ceiling aiming up levels out");
+}
+
+/// Armada II family (#2258): move goals are clamped to `[SHIP_COMBAT_FLOOR, SHIP_COMBAT_CEILING]`,
+/// so a smooth-control craft ordered above the ceiling or below the floor arrives at the clamped
+/// height without circling or raising `OrderAbandoned`.
+#[test]
+fn move_goal_above_ceiling_clamps_and_arrives_without_abandon() {
     let header = "float SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\n";
     let (rules, _) = sta_content::Rules::from_header(header);
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let base = db(profile);
         let content = Arc::new((*base).clone().with_rules(rules.clone()));
-
-        let run = |start_y: f64, goal_y: f64| -> (f64, f64) {
+        for (goal_y, want_y) in [(300.0, 60.0), (-300.0, -20.0)] {
             let mut sim = approach_tests::sim_with(Arc::clone(&content));
             let ship = sim
-                .spawn_def(content.key("st_glider").unwrap(), PlayerId(1), Vec3 { x: Fixed::ZERO, y: f(start_y), z: Fixed::ZERO }, NORTH)
+                .spawn_def(content.key("st_glider").unwrap(), PlayerId(1), Vec3 { x: Fixed::ZERO, y: f(10.0), z: Fixed::ZERO }, NORTH)
                 .unwrap();
-            sim.step(&[order(Order::Move {
+            let mut abandoned = false;
+            let out = sim.step(&[order(Order::Move {
                 units: vec![ship],
-                to: Vec3 { x: Fixed::ZERO, y: f(goal_y), z: f(2000.0) },
+                to: Vec3 { x: Fixed::ZERO, y: f(goal_y), z: f(400.0) },
                 queue: false,
                 mode: None,
             })]);
-            for _ in 0..(2 * TICK_HZ) {
-                WorldSource::step(&mut sim, &[]);
+            abandoned |= out.events.iter().any(|e| matches!(e, crate::SimEvent::OrderAbandoned { .. }));
+            assert_eq!(sim.unit(ship).unwrap().target.unwrap().y, f(want_y), "{profile:?}: goal y clamped to {want_y}");
+            for _ in 0..(40 * TICK_HZ) {
+                let step_out = WorldSource::step(&mut sim, &[]);
+                abandoned |= step_out.events.iter().any(|e| matches!(e, crate::SimEvent::OrderAbandoned { .. }));
+                if sim.unit(ship).unwrap().target.is_none() {
+                    break;
+                }
             }
             let u = sim.unit(ship).unwrap();
-            (pitch(u), u.pos.y.to_f32() as f64)
-        };
-
-        // Above ceiling (70 > 60) aiming higher (300): pitch aim is levelled, stays level.
-        let (p_up, y_up) = run(70.0, 300.0);
-        assert!(p_up.abs() < 1e-4 && (y_up - 70.0).abs() < 1e-3, "{profile:?}: above ceiling aiming up: pitch={p_up}, y={y_up}");
-
-        // Below floor (-30 < -20) aiming lower (-300): pitch aim is levelled, stays level.
-        let (p_dn, y_dn) = run(-30.0, -300.0);
-        assert!(p_dn.abs() < 1e-4 && (y_dn - -30.0).abs() < 1e-3, "{profile:?}: below floor aiming down: pitch={p_dn}, y={y_dn}");
-
-        // Inside the band (10 in [-20, 60]) aiming up (200) or down (-200): pitches normally.
-        let (p_in_up, y_in_up) = run(10.0, 200.0);
-        assert!(p_in_up > 0.01 && y_in_up > 10.5, "{profile:?}: inside band aiming up: pitch={p_in_up}, y={y_in_up}");
-        let (p_in_dn, y_in_dn) = run(10.0, -200.0);
-        assert!(p_in_dn < -0.01 && y_in_dn < 9.5, "{profile:?}: inside band aiming down: pitch={p_in_dn}, y={y_in_dn}");
-
-        // Above ceiling (70 > 60) aiming DOWN into the band (-100): still pitches down.
-        let (p_back_dn, y_back_dn) = run(70.0, -100.0);
-        assert!(p_back_dn < -0.01 && y_back_dn < 69.5, "{profile:?}: above ceiling aiming down: pitch={p_back_dn}, y={y_back_dn}");
-
-        // Below floor (-30 < -20) aiming UP into the band (100): still pitches up.
-        let (p_back_up, y_back_up) = run(-30.0, 100.0);
-        assert!(p_back_up > 0.01 && y_back_up > -29.5, "{profile:?}: below floor aiming up: pitch={p_back_up}, y={y_back_up}");
+            assert!(!abandoned, "{profile:?} goal_y={goal_y}: must not abandon order");
+            assert!(u.target.is_none(), "{profile:?} goal_y={goal_y}: arrived");
+            assert!((u.pos.y.to_f32() as f64 - want_y).abs() < 35.0, "{profile:?}: arrived near clamped height {want_y}, got {}", u.pos.y.to_f32());
+        }
     }
 }

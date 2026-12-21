@@ -246,10 +246,22 @@ impl Sim {
         }
     }
 
+    /// Clamp a move goal or path point's height to the Armada II family combat height band (#2258;
+    /// read from the Armada II executable, static; FO3/FO4/Roots derived).
+    pub(crate) fn clamp_move_goal(&self, mut p: Vec3) -> Vec3 {
+        if let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) {
+            let (floor, ceiling) = db.rules().overview.combat_height_band();
+            p.y = p.y.clamp(floor, ceiling);
+        }
+        p
+    }
+
     fn move_group(&mut self, ids: &[EntityId], to: Vec3, queue: bool, mode: Option<crate::command::MoveMode>) {
         // SIM-76..SIM-79 (ADR 0011 G1-G5): build movement group(s) and compute each craft's route.
+        let to = self.clamp_move_goal(to);
         let routes = self.plan_group_move(ids, to, queue, mode);
         for (id, pts) in routes {
+            let pts: Vec<Vec3> = pts.into_iter().map(|p| self.clamp_move_goal(p)).collect();
             let Some(&first) = pts.first() else { continue };
             // An attacking craft is busy: a queued leg waits for the attack (SIM-36).
             let idle = self.unit(id).is_some_and(|u| u.target.is_none()) && self.weapons.attack_of(id).is_none();

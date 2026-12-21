@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "SHIP_COMBAT_CEILING"
 status = "yes"
-note = "Highest height of the combat camera band; highest height of a lifted order point; smooth-control craft above this height aiming up have their pitch aim levelled."
+note = "Highest height of the combat camera band and lifted order points; in the Armada II family, move goals are clamped to this height and smooth-control craft above it aiming up have their pitch aim levelled (plain map depth; shallow/deep variants not modelled yet, #2258)."
