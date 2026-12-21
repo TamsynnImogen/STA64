@@ -514,9 +514,15 @@ refuses the player's order.
 ## Whom a craft fires at on its own
 
 A craft without an attack order picks one target for all its regular weapons:
-the visible enemy in its weapon reach with the highest score, worked out from
-the candidate's `attackPower` (absent: the parent's value, else the craft
-class's built-in value):
+the visible enemy with the highest score, worked out from the candidate's
+`attackPower` (absent: the parent's value, else the craft class's built-in
+value). In every Armada II profile the candidates are the enemies within its
+scan radius, `rangeScan` or its longest weapon range if that is longer,
+counted from centre to centre in 3D (height included). The best of them is
+kept even when it is out of weapon reach: the craft then holds its fire and
+stays where it is, even while a lower-scoring enemy sits in reach. Under
+Armada I and Native rules only enemies in weapon reach are candidates. The
+score:
 
 - Stock Armada II: `attackPower` divided by the candidate's current shields,
   or `attackPower` alone while its shields are below one point. A dangerous
