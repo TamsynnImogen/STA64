@@ -1,3 +1,4 @@
-# Follow-ups from `nebulaType` 4 and 6
+# Follow-ups from `nebulaType` 6 placement block and 4/5 documentation
 
-- [ ] AI flee location (Armada II family): once the strategic AI planner's threat map exists, compare the nearest `nebulaType = 4` nebula and shipyard against the least-threatened strategic-map cell when choosing a flee destination, and wire the same flee destination into scouting craft under threat.
+- [ ] `nebulaType` 4 (Armada II family): AI scout flee under attack (the scouting routine is the only reachable caller; the idle-craft flee branch is unreachable dead code) and strategic threat-map comparison belong to AI scouting and the strategic planner, not yet modelled in STA64.
+- [ ] `nebulaType` 6 (Armada II family): trace/measure the real nebula object bounding-sphere radius and shape tested by the placement object layer; STA64 currently uses the region's `effectRadius` bounding square as an interim stand-in.

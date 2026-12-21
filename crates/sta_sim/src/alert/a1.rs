@@ -169,15 +169,12 @@ impl Sim {
         self.approach_warp.end(id);
     }
 
-    /// Send every idle green craft under threat to its shipyard (or, for an AI seat, a closer
-    /// refuge nebula: by ODF lookup name in Armada I, by `nebulaType = 4` in the Armada II family).
+    /// Send every idle green craft under threat to its shipyard.
     pub(crate) fn step_green_flee(&mut self) {
-        let Some(db) = self.content.clone() else { return };
-        let a1 = db.profile() == sta_content::Profile::Sta1Classic;
-        let a2 = db.profile().is_armada2();
-        if !a1 && !a2 {
+        if !self.armada1() {
             return;
         }
+        let Some(db) = self.content.clone() else { return };
         let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         let threatened: Vec<&Entity> = self
@@ -199,36 +196,16 @@ impl Sim {
             (cell(from - reach)..=cell(from + reach)).contains(&cell(at))
         };
         // A nebula a mission removed has left the original's nebula list (read from the executable, static).
-        let a1_refuge = a1.then(|| {
-            self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).find_map(|(_, r)| match r.shape {
-                sta_content::RegionShape::Sphere { centre, .. } if r.odf.eq_ignore_ascii_case(AI_REFUGE_NEBULA) => Some(centre),
-                _ => None,
-            })
-        }).flatten();
-        let a2_refuges: Vec<Vec3> = if a2 {
-            self.regions
-                .iter()
-                .enumerate()
-                .filter(|(i, r)| {
-                    r.kind == sta_content::RegionKind::Nebula
-                        && !self.region_states.is_removed(*i as u32)
-                        && db.key(&r.odf).and_then(|k| db.unit(k)).and_then(|d| d.nebula_effects).is_some_and(|e| e.role() == sta_content::NebulaKind::Refuge)
-                })
-                .filter_map(|(_, r)| match r.shape {
-                    sta_content::RegionShape::Sphere { centre, .. } => Some(centre),
-                    _ => None,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let refuge = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).find_map(|(_, r)| match r.shape {
+            sta_content::RegionShape::Sphere { centre, .. } if r.odf.eq_ignore_ascii_case(AI_REFUGE_NEBULA) => Some(centre),
+            _ => None,
+        });
         let mut moves: Vec<(PlayerId, EntityId, Vec3)> = Vec::new();
         for u in self.units.iter() {
             let idle = u.kind == EntityKind::Craft
                 && self.alerts.state(u.id) == AlertState::Green
                 && dip.is_seat(u.owner)
                 && !u.flags.contains(UnitFlags::DYING)
-                && !(a2 && self.switches.get(u.id).special_forces)
                 && u.target.is_none()
                 && self.weapons.attack_of(u.id).is_none()
                 && self.scripted.job(u.id).is_none()
@@ -266,11 +243,6 @@ impl Sim {
                 let out = (radius(yard) + radius(u)) * Fixed::from_int(6) / Fixed::from_int(5);
                 Vec3 { x: yard.pos.x + dx * out, y: u.pos.y, z: yard.pos.z + dz * out }
             });
-            let refuge = if a1 {
-                a1_refuge
-            } else {
-                a2_refuges.iter().copied().min_by_key(|&c| crate::combat::weapons::flat(u.pos, c).1)
-            };
             let nebula = refuge.filter(|&n| {
                 self.ai_seats.contains(&u.owner)
                     && beside.is_none_or(|b| crate::combat::weapons::flat(u.pos, n).1 < crate::combat::weapons::flat(u.pos, b).1)

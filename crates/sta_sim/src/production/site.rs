@@ -361,7 +361,9 @@ const NEBULA_SQUARE_HALF_SIDE: Fixed = Fixed::from_bits(3 << 31);
 /// through the station grid when its class registers it in the planners (`addToPathPlanner`,
 /// default 1) without `canWeBuildInHere`, blocking a square of half side 1.5 × `effectRadius`
 /// padded by another `effectRadius`. The object layer passes over nebulae unless
-/// `nebulaType == 6`, which blocks by its bounding sphere even when the grid allows building.
+/// `nebulaType == 6`, which blocks in the object layer even when the grid allows building
+/// (interim stand-in: STA64 uses the region's `effectRadius` bounding square; the original
+/// tests position ± the nebula object's bounding-sphere radius, which is not yet traced).
 /// Armada I (not measured) and Native keep STA64's rule: the region's bounding square blocks
 /// like an object.
 pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<Obstacle> {
