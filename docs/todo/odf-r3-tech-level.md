@@ -3,8 +3,8 @@
 ## Follow-ups
 
 - [ ] Tech level, Armada I: choosing the super start-unit mode in the lobby also sets a fixed tech level (executable, static); the tech-level control and the start-unit mode (#1961) must keep that pairing.
-- [ ] Tech level, FleetOps4: the Evolution install carries two tech-level ODFs with different level lists; check that the mount resolves the one the Evolution build opens before the control offers levels above 0 (#1961).
-- [ ] Tech level: whether the original's list hides levels whose tech-level ODF has no entry is not established (bench, #1772); STA64 falls back to the default tree for such a level.
+- [x] #1961 Evolution offers all six slots. The fixed list lookup respects directory order and same-directory overrides. The earlier-host launch check is in fix-1961-technology-selection.
+- [x] #1772 The original Evolution and Roots menus retain six choices even where the current list supplies fewer filenames. A missing entry falls back to the default tree on the measured host.
 - [ ] Tech level: what the Evolution and Roots map-options tech-tree list does (does it override the tech level's file?) is not established (bench, #1772).
 - [ ] `buildItem#Provided`: an item that is not a research pod of the station (no free attachment slot, or not a pod) is not granted; the hooks create the pod whatever the slots. Check the shipped data for such slots.
 - [ ] `buildItem#Provided`: a research station placed finished on the map grants nothing in STA64; whether the original runs the final-build callback for placed stations is not established (bench, #1772).

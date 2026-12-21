@@ -178,6 +178,12 @@ fn capture_with_data(
             } else {
                 assert!(steppers.is_empty());
             }
+            let tech = bounds(Slot::AdvancedTechLevel);
+            for (slot, rect) in &regions {
+                if matches!(slot, Slot::AdvancedSpeed | Slot::AdvancedResources | Slot::AdvancedOfficers | Slot::AdvancedBuildTime) {
+                    assert!(rect.intersect(tech).is_empty(), "{name}: tech level overlaps {slot:?}");
+                }
+            }
         }
     } else if screen == Screen::Main {
         // A short active-mod name has fewer gold glyph pixels than the old fixed title.

@@ -17,15 +17,9 @@ const LABELS: [&str; 8] = [
     "tech_level_seven",
 ];
 
-pub(super) fn count(profile: Profile) -> u32 {
-    // Evolution has competing level lists. Keep its initial level until the
-    // original's lookup precedence is verified (#1961).
-    if profile == Profile::FleetOps4 {
-        1
-    } else {
-        sta_content::tech_level::tech_levels(profile)
-    }
-}
+// The original hook menu includes every slot, even one with no
+// corresponding file entry (measured, #1961).
+pub(super) use sta_content::tech_level::tech_levels as count;
 
 pub(super) fn caption(profile: Profile, level: u32, strings: Option<&Strings>) -> String {
     let offset = usize::from(profile == Profile::Sta1Classic);
@@ -61,12 +55,12 @@ mod tests {
         assert!(caption(Profile::Sta1Classic, 0, Some(&strings)).ends_with("Quartz"));
         assert!(caption(Profile::Sta1Classic, 6, Some(&strings)).ends_with("Jade"));
         assert!(caption(Profile::Native, 2, Some(&strings)).ends_with('2'));
-        assert_eq!(count(Profile::FleetOps4), 1);
         assert_eq!(count(Profile::Sta1Classic), 7);
         for p in [
             Profile::Native,
             Profile::Sta2Classic,
             Profile::Fo3,
+            Profile::FleetOps4,
             Profile::Fo4,
         ] {
             assert_eq!(count(p), 6);

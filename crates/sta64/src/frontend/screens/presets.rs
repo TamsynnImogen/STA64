@@ -441,6 +441,23 @@ mod tests {
     }
 
     #[test]
+    fn evolution_tech_level_in_presets_uses_the_six_menu_slots() {
+        let mut data = with_race();
+        data.content = std::sync::Arc::new(sta_content::ContentDb::builder()
+            .profile(sta_content::Profile::FleetOps4).build().unwrap());
+        let mut draft = SetupDraft::new(&data);
+        let file = path("evolution-levels");
+        draft.options.tech_level = 5;
+        save_at(&file, &draft, &data).unwrap();
+        let loaded = load_at(&file, &data).unwrap();
+        assert_eq!(loaded.options.tech_level, 5);
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace("tech_level=5", "tech_level=6")).unwrap();
+        assert!(load_at(&file, &data).unwrap_err().contains("tech level"));
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn build_time_presets_respect_profile_and_step_and_default_old_files() {
         let mut data = with_race();
         let file = path("build-time");

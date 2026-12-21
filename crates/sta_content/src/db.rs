@@ -759,8 +759,10 @@ impl ContentDb {
     }
 
     /// The database gated by the tech tree a map names with its header key
-    /// `techTreeFilename` (a file name, `.tt` or `.xml`, looked up by stem as
-    /// [`TechTree::find`] does): `Some` when that swaps the tree. An empty name,
+    /// `techTreeFilename` (also used for a match's selected tech level).
+    /// The Evolution and Roots hooks select the named format. Other
+    /// profiles use [`TechTree::find`] by stem. Returns `Some` when that
+    /// swaps the tree. An empty name,
     /// `none`, or the tree already in use gives `None` (keep this database). A
     /// tree the mount lacks, that fails to load or that has no entries gives
     /// `None` and a warning saying whether a tree remains active.
@@ -768,15 +770,26 @@ impl ContentDb {
     /// game plays with the tree its map names.
     pub fn with_map_tech_tree(&self, vfs: &sta_vfs::Vfs, name: &str) -> (Option<ContentDb>, Vec<Warning>) {
         let name = name.trim();
-        let file_stem = |n: &str| {
+        // The 4.x hooks dispatch on the requested extension, even when the
+        // other format is mounted with the same stem (measured, #1961).
+        let exact = matches!(self.profile, Profile::FleetOps4 | Profile::Fo4);
+        let key = |n: &str| {
             let n = n.trim().rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
-            n.strip_suffix(".tt").or_else(|| n.strip_suffix(".xml")).map(str::to_owned).unwrap_or(n)
+            if exact { n } else { n.strip_suffix(".tt").or_else(|| n.strip_suffix(".xml")).map(str::to_owned).unwrap_or(n) }
         };
-        let stem = file_stem(name);
-        if stem.is_empty() || stem == "none" || self.tech.as_ref().is_some_and(|t| file_stem(&t.name) == stem) {
+        let file = key(name);
+        if file.is_empty() || file == "none" || self.tech.as_ref().is_some_and(|t| key(&t.name) == file) {
             return (None, Vec::new());
         }
-        match TechTree::from_vfs_for_profile(vfs, &stem, self.profile) {
+        let result = if exact {
+            if !file.ends_with(".tt") && !file.ends_with(".xml") {
+                return (None, vec![Warning::new(name, "expected a .tt or .xml tech tree filename; the current tree stays")]);
+            }
+            TechTree::from_vfs_file(vfs, &file, self.profile)
+        } else {
+            TechTree::from_vfs_for_profile(vfs, &file, self.profile)
+        };
+        match result {
             Ok(Some((tree, w))) if !tree.is_empty() || (self.rules.a2fo_module_technology() && tree.has_module_technologies()) => {
                 (Some(self.clone().with_tech_tree(tree)), w)
             }

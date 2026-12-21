@@ -34,15 +34,30 @@ Which tree a game plays with depends on the game, as in the originals:
   `none`, which keeps the current tree.
 - Every other game (instant action, a network game) plays with the tree of its
   tech level, whatever the map names. The engine's tech-level ODF names one
-  file per level (`techFile0`, `techFile1`, ...). Without an entry for the level
-  the engine's default tree is used; in the Evolution and Roots profiles the
-  `RTS_CFG.h` default tree key comes first when it is set. A mod changes the
-  trees per level by shipping its own copy of that ODF.
+  file per level (`techFile0`, `techFile1`, ...). A mod can supply its own
+  level list. A missing or empty entry uses the default tree. In the Evolution
+  and Roots profiles, `TECHTREE_DEFAULT_FILE` in `RTS_CFG.h` can name that
+  default. A semicolon after a quoted filename ends the statement.
+
+When more than one level list is mounted in Evolution or Roots, the
+directory takes priority. The addon directory wins over the miscellaneous
+ODFs, which win over system ODFs. Within a directory the child mod wins.
+With `A2FOFeaturePack` active, the recursive index gives the mod priority.
+This ordering applies to the level list.
+
+In Evolution and Roots, include the extension when selecting a tree by
+filename. If `spring.tt` and `spring.xml` both exist, `techFile1 = "spring.tt"`
+selects the text tree even if the XML tree is already active. A missing
+file or an unsupported extension produces a warning and leaves the current
+rules in effect.
 
 In Instant Action, open Advanced and cycle the tech level. Saved presets
-remember the choice. Older presets start at level 0. The mounted labels
-supply the names, with a numeric fallback. Evolution stays at level 0 until
-the lookup order of its competing lists is verified.
+remember the choice. Older presets start at level 0. Armada I has seven
+slots. The Armada II family, including Evolution and Roots, has six.
+The mounted labels supply the names, with a numeric fallback. A slot can
+still appear when there is no entry for it. Check the corresponding
+`techFile` entry and the default before assuming that two different
+labels give the player different build options.
 
 In multiplayer the host chooses the level. Each player resolves the tree
 locally before Ready. A different rules digest blocks readiness (D10).

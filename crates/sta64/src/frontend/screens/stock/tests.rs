@@ -385,6 +385,28 @@ fn both_advanced_layouts_cycle_cancel_and_commit_the_tech_level() {
 }
 
 #[test]
+fn evolution_tech_level_cycles_every_slot_in_both_layouts() {
+    for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+        let mut data = four_races();
+        data.content = Arc::new(sta_content::ContentDb::builder()
+            .profile(sta_content::Profile::FleetOps4).build().unwrap());
+        let mut app = app_with(data, None, 1.0);
+        app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+        go(&mut app, Screen::Setup);
+        press(&mut app, Act::Goto(Screen::Advanced));
+        for level in [1, 2, 3, 4, 5, 0, 1] {
+            press(&mut app, Act::CycleTechLevel);
+            assert_eq!(app.world().resource::<SetupDraft>().options.tech_level, level);
+        }
+        press(&mut app, Act::CloseAdvanced(true));
+        press(&mut app, Act::Goto(Screen::Advanced));
+        press(&mut app, Act::CycleTechLevel);
+        press(&mut app, Act::CloseAdvanced(false));
+        assert_eq!(app.world().resource::<SetupDraft>().options.tech_level, 1);
+    }
+}
+
+#[test]
 fn directors_cut_advanced_is_profile_gated_and_cancel_restores_the_choice() {
     for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
         let mut data = four_races();

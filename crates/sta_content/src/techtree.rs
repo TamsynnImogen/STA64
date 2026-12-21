@@ -489,9 +489,24 @@ impl TechTree {
         vfs: &sta_vfs::Vfs, stem: &str, profile: Profile,
     ) -> crate::Result<Option<(TechTree, Vec<Warning>)>> {
         let Some(path) = Self::find_for_profile(vfs, stem, profile) else { return Ok(None) };
+        Self::from_vfs_path(vfs, &path, profile)
+    }
+
+    /// A map or tech level explicitly selected a file. Resolve only that
+    /// filename, keeping the regular layered include rules.
+    pub(crate) fn from_vfs_file(
+        vfs: &sta_vfs::Vfs, file: &str, profile: Profile,
+    ) -> crate::Result<Option<(TechTree, Vec<Warning>)>> {
+        let Some((_, path, _)) = Self::source_copy(vfs, profile, "techtree/", file, 0) else { return Ok(None) };
+        Self::from_vfs_path(vfs, &path, profile)
+    }
+
+    fn from_vfs_path(
+        vfs: &sta_vfs::Vfs, path: &str, profile: Profile,
+    ) -> crate::Result<Option<(TechTree, Vec<Warning>)>> {
         let (dir, name) = match path.rsplit_once('/') {
             Some((d, n)) => (format!("{d}/"), n.to_owned()),
-            None => (String::new(), path.clone()),
+            None => (String::new(), path.to_owned()),
         };
         let mut load = |n: &str, version: usize| {
             let base = n.rsplit(['/', '\\']).next()?;

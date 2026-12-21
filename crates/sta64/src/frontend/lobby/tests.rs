@@ -788,6 +788,24 @@ fn the_main_menu_opens_the_multiplayer_screen() {
 }
 
 #[test]
+fn evolution_tech_level_can_be_set_by_the_host_and_reaches_the_guest() {
+    let r = relay();
+    let mut d = data();
+    d.content = Arc::new(sta_content::ContentDb::builder()
+        .profile(sta_content::Profile::FleetOps4).build().unwrap());
+    let (mut h, mut g) = (app_with(d.clone(), None, 1.0), app_with(d, None, 1.0));
+    host_through_screens(&mut h, &r, "Host", "");
+    pump_apps(&mut [&mut h], "host lobby", |a| in_screen(a[0], Screen::Lobby));
+    join_through_screens(&mut g, &r, "Guest", &session_of(&h).code().to_string(), "");
+    pump_apps(&mut [&mut h, &mut g], "guest lobby", |a| in_screen(a[1], Screen::Lobby));
+    assert!(act_entity(&mut g, MpAct::CycleTechLevel).is_none());
+    press(&mut h, MpAct::CycleTechLevel);
+    pump_apps(&mut [&mut h, &mut g], "tech level reaches guest", |a| {
+        session_of(a[1]).view().options.tech_level == 1
+    });
+}
+
+#[test]
 fn two_apps_host_join_choose_launch_and_play_in_step() {
     let r = relay();
     let (mut h, mut g) = (app(), app());
