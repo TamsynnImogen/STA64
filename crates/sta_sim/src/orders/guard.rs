@@ -19,14 +19,14 @@
 //! - When the order is given, the guard stores an offset ([`Job::Guard`]): the direction from
 //!   the ward to the guard, as long as the larger of a multiple of the two radii and the
 //!   rules file's `FORMATION_SPACING`. It is never re-expressed afterwards.
-//! - Its enemy, every tick: the ward's attacker when the ward took an enemy hit within the
-//!   last second, else what an idle craft would pick in its weapon reach. It fires at that
+//! - Its enemy, every tick: the ward's attacker when the ward took an enemy hit within
+//!   [`ATTACKER_WINDOW`], else what an idle craft would pick in its weapon reach. It fires at that
 //!   enemy without an attack order, so it never chases it.
-//! - The far point lies beside the ward, a fixed margin past the two radii, toward the guard
+//! - The far point lies beside the ward, [`FAR_MARGIN`] past the two radii, toward the guard
 //!   (no enemy) or toward the enemy.
-//! - A station ward with no enemy (not an orbital mining station) is circled at three times
-//!   that distance, as a colony ship circles its planet.
-//! - Otherwise a guard farther than the planning distance from the far point flies there by
+//! - A station ward with no enemy (not an orbital mining station) is circled at
+//!   [`CIRCLE_FACTOR`] times that distance, as a colony ship circles its planet.
+//! - Otherwise a guard farther than [`PLANNING_DISTANCE`] from the far point flies there by
 //!   the path planner. Nearer, with an enemy, it only turns toward it. Nearer, with no enemy,
 //!   it keeps station: the stored world-frame offset is read as right, up and forward
 //!   components in the ward's facing frame, so the station turns with the ward's heading and
@@ -39,7 +39,7 @@
 //!
 //! Not modelled: an AI fleet's guard flying its formation slot, the ward's wormhole transit,
 //! the guard's own fleet orientation, special weapons. INTERIM (STA64's own): the ward's
-//! attacker is the nearest enemy whose order or guard fire targets the ward (STA64 keeps no
+//! attacker is the nearest enemy aiming at or ordered to attack the ward (STA64 keeps no
 //! last-attacker record); the guard flies at its own speed (the original scales it from the
 //! ward's speed as formation followers do), and turns toward an enemy at its own turn rate.
 //! The Fleet Operations hooks look a ward that is no live craft up again in the engine's
@@ -85,10 +85,13 @@ pub const A1_SPACING: i32 = 100;
 const OFFSET_RADII: Fixed = Fixed::from_bits(5 << 30);
 /// Armada II family: the far point lies this far past the two radii from the ward's centre,
 /// units (read from the executable, static).
-const FAR_MARGIN: i32 = 50;
+pub(crate) const FAR_MARGIN: i32 = 50;
 /// Armada II family: a station ward is circled at this many times the far point's distance
 /// (read from the executable, static).
-const CIRCLE_FACTOR: i32 = 3;
+pub(crate) const CIRCLE_FACTOR: i32 = 3;
+/// Armada II family: the ward's attacker counts while the ward's last enemy hit is younger
+/// than this, ticks: one second (read from the executable, static).
+const ATTACKER_WINDOW: u64 = TICK_HZ as u64;
 /// Armada II family: the original's move-to-object planning distance, a constant in the
 /// executable, units: farther than this from the far point the guard flies there by the path
 /// planner (read from the executable, static).
@@ -238,13 +241,14 @@ impl Sim {
         }
         let derelicts = targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
         let ok = |t: &Entity| targeting::candidate(db, u, t, dip, &self.perception, seen, None, derelicts) && !self.marked_for(u, t);
-        let hit = self.alerts.since_hit(w.id, self.clock).is_some_and(|age| age < u64::from(TICK_HZ));
+        let hit = self.alerts.since_hit(w.id, self.clock).is_some_and(|age| age < ATTACKER_WINDOW);
         if hit {
-            // INTERIM: STA64 keeps no last-attacker record; the nearest enemy whose order or
-            // guard fire targets the ward stands in for it.
+            // INTERIM: STA64 keeps no last-attacker record; the nearest enemy aiming at the ward
+            // or ordered to attack it stands in for it. Saved state only (a fire target of the
+            // previous tick is not saved, so a loaded sim would pick otherwise).
             let attacker = self.units.iter()
                 .filter(|t| matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.id != w.id)
-                .filter(|t| self.weapons.current_target(t.id) == Some(w.id) && ok(t))
+                .filter(|t| (self.alerts.aim_of(t.id) == Some(w.id) || self.weapons.attack_of(t.id) == Some(w.id)) && ok(t))
                 .min_by_key(|t| (flat(w.pos, t.pos), t.id));
             if let Some(t) = attacker {
                 return Some(t.id);

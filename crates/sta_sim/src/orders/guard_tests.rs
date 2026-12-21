@@ -42,7 +42,11 @@ fn run(sim: &mut Sim, first: Vec<Command>, ticks: u32) -> Vec<SimEvent> {
 
 /// A guard (`st_seer`, seat 1), its ward (`st_target`, seat 1) and the sim.
 fn pair() -> (Sim, std::sync::Arc<sta_content::ContentDb>, EntityId, EntityId) {
-    let sim = approach_tests::sim(approach_tests::db(Profile::Sta2Classic, Some(1100)));
+    pair_in(Profile::Sta2Classic)
+}
+
+fn pair_in(profile: Profile) -> (Sim, std::sync::Arc<sta_content::ContentDb>, EntityId, EntityId) {
+    let sim = approach_tests::sim(approach_tests::db(profile, Some(1100)));
     let db = std::sync::Arc::clone(sim.content.as_ref().unwrap());
     let mut sim = sim;
     let ward = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
@@ -81,6 +85,21 @@ fn a_guard_takes_the_wards_attacker_and_goes_back_when_it_is_dead() {
     assert!(ev.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == guard)), "the guard never fired");
     assert!(sim.weapons.attack_of(guard).is_none_or(|t| t == foe));
     // Kill the attacker: the guard drops the fight and returns to the ward.
+    run(&mut sim, vec![Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Kill(foe)) }], 60 * HZ);
+    assert!(sim.weapons.attack_of(guard).is_none());
+    assert!(flat(pos(&sim, guard), pos(&sim, ward)) < n(400));
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { .. })));
+}
+
+/// Native keeps STA64's authored guard: it answers an attacker from across the ward through an
+/// ordinary attack order and goes back to its station.
+#[test]
+fn a_native_guard_attacks_the_wards_attacker_and_goes_back_when_it_is_dead() {
+    let (mut sim, db, guard, ward) = pair_in(Profile::Native);
+    let foe = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(2), v(0, 900), AHEAD).unwrap();
+    run(&mut sim, vec![order(1, 0, Order::Guard { units: vec![guard], ward })], 2);
+    let ev = run(&mut sim, vec![order(2, 0, Order::Attack { units: vec![foe], target: ward })], 40 * HZ);
+    assert!(ev.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == guard)), "the guard never fired");
     run(&mut sim, vec![Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Kill(foe)) }], 60 * HZ);
     assert!(sim.weapons.attack_of(guard).is_none());
     assert!(flat(pos(&sim, guard), pos(&sim, ward)) < n(400));

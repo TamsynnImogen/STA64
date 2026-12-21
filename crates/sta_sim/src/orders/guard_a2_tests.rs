@@ -8,6 +8,7 @@ use sta_content::{ContentDb, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
 use super::Job;
+use super::guard::{CIRCLE_FACTOR, FAR_MARGIN};
 use crate::command::{Command, CommandKind, Order};
 use crate::movement::approach_tests;
 use crate::world::EntityKind;
@@ -54,7 +55,11 @@ fn scene(profile: Profile) -> (Sim, Arc<ContentDb>) {
     station.radius = n(60);
     station.hull = n(100_000);
     station.sensor = n(6000);
-    let db = Arc::new(builder.unit(station).build().unwrap());
+    let mut orbital = UnitDef::new("st_orbital", "p_mining");
+    orbital.radius = n(60);
+    orbital.hull = n(100_000);
+    orbital.sensor = n(6000);
+    let db = Arc::new(builder.unit(station).unit(orbital).build().unwrap());
     (approach_tests::sim_with(Arc::clone(&db)), db)
 }
 
@@ -96,7 +101,7 @@ fn a_station_ward_with_no_enemy_is_circled() {
     let guard = spawn(&mut sim, &db, "st_target", 1, v(400, 0));
     run(&mut sim, vec![order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward: base })], 10 * HZ);
     // Three times the far point's distance (the two radii and the margin).
-    let circle = n(3 * (12 + 60 + 50));
+    let circle = n(CIRCLE_FACTOR * (12 + 60 + FAR_MARGIN));
     let (mut north, mut south, mut west) = (false, false, false);
     for _ in 0..(90 * HZ) {
         run(&mut sim, vec![], 1);
@@ -118,7 +123,7 @@ fn a_far_guard_paths_to_the_far_point_beside_the_ward() {
     let guard = spawn(&mut sim, &db, "st_target", 1, v(3000, 0));
     run(&mut sim, vec![order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward })], 1);
     // The two radii and the margin from the ward's centre, toward the guard.
-    assert_eq!(sim.unit(guard).unwrap().target, Some(v(12 + 12 + 50, 0)));
+    assert_eq!(sim.unit(guard).unwrap().target, Some(v(12 + 12 + FAR_MARGIN, 0)));
     run(&mut sim, vec![], 10 * HZ);
     assert!(pos(&sim, guard).x < n(2500), "the guard did not fly in: {:?}", pos(&sim, guard));
 }
@@ -161,4 +166,94 @@ fn roots_drops_the_guard_of_a_ward_out_of_sight_and_stock_keeps_it() {
         assert_eq!(matches!(sim.scripted.job(guard), Some(Job::Guard { .. })), kept, "{profile:?}");
         assert!(matches!(sim.scripted.job(mate), Some(Job::Guard { .. })), "{profile:?}: a ward in sight is kept");
     }
+}
+
+#[test]
+fn a_restored_sim_picks_the_same_attacker_as_the_continuous_one() {
+    // The enemy guard fires at our ward through its guard fire, which is no saved state: the
+    // attacker our guard picks must come from saved state alone, or a loaded sim diverges.
+    let (mut sim, db) = scene(Profile::Sta2Classic);
+    let ward = spawn(&mut sim, &db, "st_target", 1, v(0, 0));
+    let guard = spawn(&mut sim, &db, "st_destroy", 1, v(-400, 0));
+    let their_ward = spawn(&mut sim, &db, "st_target", 2, v(450, 0));
+    let their_guard = spawn(&mut sim, &db, "st_seer", 2, v(350, 0));
+    run(&mut sim, vec![
+        order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward }),
+        order(PlayerId(2), 0, Order::Guard { units: vec![their_guard], ward: their_ward }),
+    ], 1);
+    let mut hit = false;
+    for _ in 0..(15 * HZ) {
+        run(&mut sim, vec![], 1);
+        hit |= sim.alerts.since_hit(ward, sim.clock).is_some();
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        let mut ahead = sim.clone();
+        for _ in 0..3 {
+            assert_eq!(WorldSource::step(&mut ahead, &[]).view.digest, WorldSource::step(&mut loaded, &[]).view.digest, "diverged after a load at tick {}", sim.clock);
+        }
+    }
+    assert!(hit, "the enemy guard never hit the ward");
+}
+
+#[test]
+fn the_wards_attacker_out_of_reach_is_faced_not_chased_and_a_far_guard_flies_toward_it() {
+    let (mut sim, db) = scene(Profile::Sta2Classic);
+    let ward = spawn(&mut sim, &db, "st_target", 1, v(0, 0));
+    let guard = spawn(&mut sim, &db, "st_destroy", 1, v(250, 0));
+    // The attacker comes from the far side of the ward, out of the guard's reach.
+    let foe = spawn(&mut sim, &db, "st_seer", 2, v(-900, 0));
+    run(&mut sim, vec![order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward })], 5 * HZ);
+    let settled = pos(&sim, guard);
+    run(&mut sim, vec![order(PlayerId(2), 0, Order::Attack { units: vec![foe], target: ward })], 1);
+    let mut faced = false;
+    for _ in 0..(20 * HZ) {
+        run(&mut sim, vec![], 1);
+        faced |= sim.guard_face_plans().iter().any(|(id, plan)| *id == guard && plan.face == Some(pos(&sim, foe)));
+        assert!(sim.weapons.attack_of(guard).is_none(), "the guard took an attack order");
+    }
+    assert!(faced, "the guard never turned toward the attacker");
+    assert!(sim.alerts.since_hit(ward, sim.clock).is_some(), "the foe never hit the ward");
+    assert!(flat(pos(&sim, guard), settled) < n(60), "the guard left its place: {:?}", pos(&sim, guard));
+    assert!(flat(pos(&sim, guard), pos(&sim, foe)) > n(400), "the attacker came into reach");
+    // Beyond the planning distance from the far point the guard flies to the point beside the
+    // ward toward the enemy. Wait for a fresh hit, then move the guard far away.
+    for _ in 0..(10 * HZ) {
+        if sim.alerts.since_hit(ward, sim.clock).is_some_and(|age| age <= 10) {
+            break;
+        }
+        run(&mut sim, vec![], 1);
+    }
+    assert!(sim.alerts.since_hit(ward, sim.clock).is_some_and(|age| age <= 10), "no fresh hit");
+    sim.unit_mut(guard).unwrap().pos = v(3000, 0);
+    let (w, f) = (pos(&sim, ward), pos(&sim, foe));
+    run(&mut sim, vec![], 1);
+    use crate::combat::ordnance_motion::{difference, direction, length};
+    let d = difference(f, w);
+    let dir = direction(d, length(d));
+    let reach = n(12 + 12 + FAR_MARGIN);
+    let far = Vec3 { x: w.x + dir.x * reach, y: w.y + dir.y * reach, z: w.z + dir.z * reach };
+    assert_eq!(sim.unit(guard).unwrap().target, Some(far));
+    assert!(sim.weapons.attack_of(guard).is_none());
+}
+
+#[test]
+fn the_station_is_anchored_on_a_moving_wards_goal() {
+    let (mut sim, db) = scene(Profile::Sta2Classic);
+    let ward = spawn(&mut sim, &db, "st_target", 1, v(0, 0));
+    let guard = spawn(&mut sim, &db, "st_target", 1, v(250, 0));
+    run(&mut sim, vec![order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward })], 1);
+    run(&mut sim, vec![order(PlayerId(1), 1, Order::Move { units: vec![ward], to: v(0, 3000), queue: false, mode: None })], 2);
+    // The ward faces +z: the station is the offset beside its goal, not beside the ward.
+    assert_eq!(sim.unit(guard).unwrap().target, Some(Vec3 { x: spacing(&sim), y: Fixed::ZERO, z: n(3000) }));
+}
+
+#[test]
+fn an_orbital_mining_station_ward_is_not_circled() {
+    let (mut sim, db) = scene(Profile::Sta2Classic);
+    let base = spawn(&mut sim, &db, "st_orbital", 1, v(0, 0));
+    assert_eq!(sim.unit(base).unwrap().kind, EntityKind::Station);
+    let guard = spawn(&mut sim, &db, "st_target", 1, v(400, 0));
+    run(&mut sim, vec![order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward: base })], 1);
+    // It keeps station on its own side, not a point on the circle ahead of it.
+    let s = (Fixed::from_bits(5 << 30) * n(72)).max(sim.group_rules().formation_spacing);
+    assert_eq!(sim.unit(guard).unwrap().target, Some(Vec3 { x: s, y: Fixed::ZERO, z: Fixed::ZERO }));
 }
