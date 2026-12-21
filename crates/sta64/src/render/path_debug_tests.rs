@@ -86,7 +86,7 @@ fn segments_draw_every_part_of_the_picture() {
     // Three circles of ROUND segments at least: the decision ring, the field, its ghost, the keep-out.
     assert!(full.len() > 4 * ROUND, "{}", full.len());
     let text = panel_text(&PathDebug { units: vec![unit], map: None });
-    assert_eq!(text, "#1 route 2 pts | fields PASS ccw 1 near 1 met | watch 3.0/60s replanned keep-out");
+    assert_eq!(text, "#1 route 2 pts | fields PASS ccw 1 weighed 1 met | watch 3.0/60s replanned keep-out");
 }
 
 /// A live sim with one craft ordered across the map, behind a link, with the debug mode on.

@@ -915,17 +915,18 @@ debug mode (off at the start of a match, on in the bare map view); with it on,
 **Shift+F11** shows or hides the craft layer (on at first) and **Ctrl+F11** the
 map layer (off at first).
 
-- **Craft layer**, for the selected craft only (nothing selected, nothing
-  drawn; a selected enemy's route shows too, also in a skirmish): the order's target (white cross) and queued legs (grey); the planned
-  route (cyan, a tick at each turn point); the planner's aim (magenta) and
-  steering's aim (yellow, with the line steered along); a ring round the craft
-  in the moving-field judge's colour (green clear, yellow pass, red wait) with an
-  arc arrow for the side it goes round; each field judged (orange, red where the
-  straight course meets it), its ghost where it will be when the craft gets
-  there, and its ring's tangent points; the stuck-order watch's keep-out (red);
-  a line to a follower's formation leader (blue). A panel on the right lists the
-  decision, the side, the fields near and met, and the watch's seconds without
-  progress against its replan (or give-up) time.
+- **Craft layer**, for the selected craft only (nothing selected, nothing drawn;
+  a selected enemy's route shows too, also in a skirmish): the order's target
+  (white cross) and queued legs (grey); the planned route (cyan, a tick at each
+  turn point); the planner's aim (magenta) and steering's aim (yellow, with the
+  line steered along); a ring round the craft in the moving-field judge's colour
+  (green clear, yellow pass, red wait) with an arc arrow for the side it goes
+  round; each field the judge weighs (orange, red where the straight course
+  meets it), its ghost where it will be when the craft gets there, and its
+  ring's tangent points; the stuck-order watch's keep-out (red); a line to a
+  follower's formation leader (blue). A panel on the right lists the decision,
+  the side, the fields weighed and met, and the watch's seconds without progress
+  against its replan (or give-up) time.
 - **Map layer:** what the planner plans round: station outlines, footprint
   boxes and static solids (white); costed hazards such as nebulae (orange,
   brighter for dearer, red where impassable; the panel lists the costs as a

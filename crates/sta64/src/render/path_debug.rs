@@ -9,7 +9,7 @@
 //!   (cyan, a tick at each turn point), the planner's aim (magenta) and steering's aim (yellow,
 //!   with the line the craft steers along), a ring round the craft in the moving-field judge's
 //!   colour (green clear, yellow pass, red wait) with an arc arrow for the side it goes round,
-//!   each field judged (orange, red where the straight course meets it) with its ghost where it
+//!   each field the judge weighs (orange, red where the straight course meets it) with its ghost where it
 //!   will be when the craft gets there and the ring's tangent points, the stuck-order watch's
 //!   keep-out disc (red), and a line to a follower's formation leader (blue). A text panel on the
 //!   right lists each craft's decision, side, fields, and the watch's time without progress.
@@ -160,7 +160,7 @@ pub fn panel_text(p: &PathDebug) -> String {
             };
             let side = if m.side > 0 { "ccw" } else { "cw" };
             let met = m.fields.iter().filter(|f| f.met.is_some()).count();
-            line.push_str(&format!(" | fields {decision} {side} {} near {met} met{}", m.fields.len(), if m.may_wait { " may-wait" } else { "" }));
+            line.push_str(&format!(" | fields {decision} {side} {} weighed {met} met{}", m.fields.len(), if m.may_wait { " may-wait" } else { "" }));
         }
         if let Some(w) = u.watch {
             line.push_str(&format!(" | watch {:.1}/{:.0}s{}", w.stalled.to_f32(), if w.replanned { w.give_up_after.to_f32() } else { w.replan_after.to_f32() }, if w.replanned { " replanned" } else { "" }));
