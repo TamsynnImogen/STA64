@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] Combat situation (Fo3, FleetOps4, Fo4): when `warpIn` gets its fly-in state (#2329), skip a replacement result that is still flying in, friend or enemy, as the original does (no team and the phase flag until its arrival check; read from the hooks, static).
+- [x] Combat situation (Fo3, FleetOps4, Fo4): a replacement result still flying in is skipped, friend or enemy, as the original does (no team and the phase flag until its arrival check; read from the hooks, static). Done by #2329: in flight it belongs to the neutral owner, which the combat situation counts neither as friend nor as enemy.

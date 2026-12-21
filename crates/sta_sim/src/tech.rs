@@ -373,13 +373,25 @@ pub(crate) fn replacement_allowed(
     source: EntityId, what: ContentKey, ignore_tech: bool, ignore_cap: bool,
     keep_source: bool, reverse_tech: bool,
 ) -> (bool, bool) {
-    let Some(tree) = db.tech_tree() else { return (true, true) };
+    if db.tech_tree().is_none() { return (true, true) };
     let Some(b) = sim.units.get(source) else { return (false, false) };
-    let race = db.unit(b.def).map_or("", |d| d.race.as_str());
+    replacement_allowed_for(db, sim, b.owner, b.def, (!keep_source).then_some(source), what, ignore_tech, ignore_cap, reverse_tech)
+}
+
+/// [`replacement_allowed`] for `owner`, with `builder` as the class asking and `exclude` left out
+/// of the census: the test a warping-in replacement result takes on arrival
+/// ([`crate::warp_in`]), when its source may be gone.
+#[allow(clippy::too_many_arguments)] // the replacement inputs, kept as separate seams
+pub(crate) fn replacement_allowed_for(
+    db: &ContentDb, sim: &crate::Sim, owner: PlayerId, builder: ContentKey, exclude: Option<EntityId>,
+    what: ContentKey, ignore_tech: bool, ignore_cap: bool, reverse_tech: bool,
+) -> (bool, bool) {
+    let Some(tree) = db.tech_tree() else { return (true, true) };
+    let race = db.unit(builder).map_or("", |d| d.race.as_str());
     let Some(name) = db.name(what) else { return (false, false) };
-    let Some(builder) = db.name(b.def) else { return (false, false) };
-    let state = Owned::in_sim(db, sim, b.owner, race).excluding((!keep_source).then_some(source));
-    let ai = sim.ai_seats.contains(&b.owner);
+    let Some(builder) = db.name(builder) else { return (false, false) };
+    let state = Owned::in_sim(db, sim, owner, race).excluding(exclude);
+    let ai = sim.ai_seats.contains(&owner);
     let capacity = ignore_cap || tree.capacity_available_for(db, name, &state, ai);
     let tech = ignore_tech || if reverse_tech || ignore_cap {
         tree.availability_for_builder_without_capacity(db, name, builder, &state, ai).is_available()

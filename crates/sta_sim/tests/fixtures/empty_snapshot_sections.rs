@@ -75,6 +75,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the units hostile to every other class
     0, // the crafts whose last commanded special was beneficial
     0, // the kept orders to use a replacement weapon
+    0, // the replacement results warping in
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

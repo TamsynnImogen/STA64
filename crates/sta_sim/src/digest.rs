@@ -67,7 +67,7 @@ fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
         tick: _, clock: _, rng: _, units: _, labels: _, craft_names: _, players: _, ai_seats: _, script_order: _, mine_cast: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _, a1_hero_flags: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, a1_maneuvers: _, a1_exploration: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, owner_changes: _, appearance_factions: _, approach_warp: _, engagement: _, invalid_targets: _, enemy_of_all: _, last_special_beneficial: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _, mine_arrays: _, script_objects: _, craft_systems: _, script_draw: _, game_speed_setting: _,
+        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, warp_ins: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, owner_changes: _, appearance_factions: _, approach_warp: _, engagement: _, invalid_targets: _, enemy_of_all: _, last_special_beneficial: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _, mine_arrays: _, script_objects: _, craft_systems: _, script_draw: _, game_speed_setting: _,
     } = s;
 }
 
@@ -155,6 +155,9 @@ impl Sim {
         }
         if !self.replacements.is_empty() {
             self.replacements.hash_into(&mut h);
+        }
+        if !self.warp_ins.is_empty() {
+            self.warp_ins.hash_into(&mut h);
         }
         self.ranks.hash_into(&mut h);
         self.fleet_ops4.hash_into(&mut h);
@@ -414,6 +417,9 @@ impl Sim {
                 }
                 if !self.replacements.is_empty() {
                     row(None, "replacement weapons (hash)", block("replaceweapon", &|h| self.replacements.hash_into(h)));
+                }
+                if !self.warp_ins.is_empty() {
+                    row(None, "replacement results warping in (hash)", block("warp_in", &|h| self.warp_ins.hash_into(h)));
                 }
             }
             "movement" => {

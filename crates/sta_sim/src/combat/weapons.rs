@@ -526,7 +526,7 @@ pub fn lands_at_end(profile: sta_content::Profile, features: &sta_content::Featu
 ///   Armada I uses the current muzzle and selected target nodes if available.
 /// - The target is phased (`Specials::phased`, the state in which `damage` applies no
 ///   hit): a target that phases during the beam's life and comes back before its end
-///   takes nothing.
+///   takes nothing. The same for a unit ordnance passes through (`Specials::passes_ordnance`).
 ///
 /// Deliberately not tested, the beam still lands (measured, once each): the shooter's
 /// weapons switched off since, a move order to it, the start of its cloak; the target
@@ -548,7 +548,7 @@ fn beam_holds<'a>(db: &ContentDb, units: &'a Entities, specials: &Specials, b: &
     } else {
         flat(start, end).1
     };
-    (distance <= b.range * Fixed::from_int(BEAM_BREAK_RANGE_FACTOR) && !specials.phased(db, t)).then_some((s, t))
+    (distance <= b.range * Fixed::from_int(BEAM_BREAK_RANGE_FACTOR) && !specials.phased(db, t) && !specials.passes_ordnance(t.id)).then_some((s, t))
 }
 
 /// One hardpoint's firing state: the first tick its weapon may fire again.

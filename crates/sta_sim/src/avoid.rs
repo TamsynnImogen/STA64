@@ -64,6 +64,10 @@
 //!
 //! Moving asteroid fields are not in the solids: a craft passes behind them or waits for them
 //! ([`moving`]).
+//!
+//! A Fleet Operations replacement result warping in ([`crate::warp_in`]) has no collision
+//! avoidance (read from the hooks, static): it is neither steered nor separated, and other craft
+//! are not separated from it.
 
 use sta_core::{EntityId, Fixed, Vec3};
 
@@ -249,7 +253,8 @@ impl Sim {
         let mut held = Vec::new();
         let mut blocked = Vec::new();
         for (index, (u, &ur)) in self.units.iter_mut().zip(&radii).enumerate() {
-            if !u.mobile() || (u.kind != EntityKind::Craft && !u.mobile_station) {
+            // A replacement result warping in steers round nothing (`crate::warp_in`).
+            if !u.mobile() || (u.kind != EntityKind::Craft && !u.mobile_station) || self.warp_ins.contains(u.id) {
                 continue;
             }
             let Some(real) = u.target else { continue };
@@ -524,7 +529,8 @@ impl Sim {
             .units
             .iter()
             // #1481: a craft in a wormhole's queue flies its spline; it neither pushes nor is pushed.
-            .filter(|u| u.kind == EntityKind::Craft && !self.wormhole_transit.in_transit(u.id))
+            // Nor does a replacement result warping in, which has no collision avoidance (`crate::warp_in`).
+            .filter(|u| u.kind == EntityKind::Craft && !self.wormhole_transit.in_transit(u.id) && !self.warp_ins.contains(u.id))
             .map(|u| Body {
                 id: u.id,
                 pos: u.pos,

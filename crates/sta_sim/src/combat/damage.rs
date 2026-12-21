@@ -410,6 +410,7 @@ pub(crate) fn apply(
                 && (damage > Fixed::ZERO || db.weapon(weapon).is_none_or(|w| !crate::specials::is_special(w)))
                 && !specials.stasis(target, tick)
                 && !specials.phased(db, t)
+                && !specials.passes_ordnance(target)
                 && !specials.invincible(Some(db), t, tick)
         }) {
             let pool = if t.shields.directional {

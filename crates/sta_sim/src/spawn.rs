@@ -530,6 +530,7 @@ impl Sim {
         }
         self.start_effects.remove(id);
         self.replacements.remove(id);
+        self.warp_ins.remove(id);
         self.specials.a1.remove_entity(id);
         self.specials.a2.remove_entity(id);
         self.remove_federation_entity(id);

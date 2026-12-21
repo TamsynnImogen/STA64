@@ -64,6 +64,8 @@ mod below_grid_tests;
 #[cfg(test)]
 mod warp_override_tests;
 #[cfg(test)]
+mod warp_in_tests;
+#[cfg(test)]
 mod speed_override_tests;
 mod perception;
 pub mod relations;
@@ -106,6 +108,7 @@ pub mod spawn;
 pub mod start;
 mod start_effects;
 mod replacement;
+mod warp_in;
 mod ranks;
 mod fleet_ops4;
 pub mod attrs;
@@ -280,6 +283,8 @@ pub struct Sim {
     /// Pending start-helper lifecycle steps (SIM-28); in the digest once any exist.
     start_effects: start_effects::StartEffects,
     replacements: replacement::Replacements,
+    /// Replacement results warping in from off the map (`warpIn`); in the digest once any exists.
+    warp_ins: warp_in::WarpIns,
     ranks: ranks::RankProgress,
     fleet_ops4: fleet_ops4::State,
     /// Move orders that make no progress (stuck detector): in snapshots, not in the digest.
@@ -419,6 +424,7 @@ impl Sim {
             alerts: Default::default(),
             start_effects: Default::default(),
             replacements: Default::default(),
+            warp_ins: Default::default(),
             ranks: Default::default(),
             fleet_ops4: Default::default(),
             watchdog: Default::default(),
@@ -970,6 +976,7 @@ impl Sim {
             self.step_a1_timers(&db);
         }
         self.step_replacement_holds();
+        self.step_warp_ins();
         self.step_start_effects();
         self.refresh_ship_upgrades();
         self.hold_welding_builders();
@@ -1073,6 +1080,7 @@ impl Sim {
             // The engine clears the invalid-target marks here, after its command processing and
             // before its ordnance update (`combat::invalid_target`).
             self.begin_invalid_marks(&db, &hidden);
+            self.specials.set_ordnance_pass(self.warp_ins.ids());
             let mut lost = self.step_a2_specials(&db);
             lost.extend(died);
             lost.extend(fallen_into_wells);
@@ -1557,6 +1565,9 @@ impl Sim {
         }
         if !self.replacements.is_empty() {
             self.replacements.hash_into(&mut h);
+        }
+        if !self.warp_ins.is_empty() {
+            self.warp_ins.hash_into(&mut h);
         }
         self.ranks.hash_into(&mut h);
         self.fleet_ops4.hash_into(&mut h);
