@@ -23,20 +23,26 @@
 //!   to its planners (read from the executable, static); the planner still blocks its
 //!   collision shape, so a route never leads through what collision stops (STA64's own rule,
 //!   every profile). A black hole with it is left out of planning.
-//! - **Nebulae** ([`RegionKind::Nebula`], from `nebula_obj` map objects) cost
-//!   their ODF's `pathing_cost` per cell
-//!   ([`NebulaPathing`](sta_content::NebulaPathing), hashed with the
-//!   content), on the scale where open space is `DEFAULT_TERRAIN_VALUE`
-//!   (100; stock Armada II: Mutara 400, Metreon and radioactive 2000,
-//!   Cerulean 800, fluidic 10000, Metaphasic 2, which is *cheaper* than open
-//!   space; Fleet Operations' Tetrion 90000). A nebula ODF without the key
-//!   (or one the content does not know) costs open space in the Armada II
-//!   family, whose engines never read `NEBULAE_PATHING_COST`; in the other
-//!   profiles it costs `NEBULAE_PATHING_COST` (198 in Armada). A cost of
-//!   `IMPASSABLE_TERRAIN` (-1) blocks. `addToPathPlanner = 0` (the generated
-//!   nebula of Armada II's nebula-generation special) leaves it out. The
-//!   radius planned round is the region's times
-//!   `NEBULAE_PATHING_SAFETY_COEFFICIENT` (1.8). Nebulae are planned where their
+//! - **Nebulae** ([`RegionKind::Nebula`], from `nebula_obj` map objects) are costed by time
+//!   and lasting damage (ADR 0011 G15, every profile), on the scale where open space is
+//!   `DEFAULT_TERRAIN_VALUE` (100):
+//!   - one that leaves lasting damage (`damageValue` other than zero, `disableCrew`) costs far
+//!     more than any way round ([`DANGER`]) over its radius times
+//!     `NEBULAE_PATHING_SAFETY_COEFFICIENT` (1.8), so it is entered only when the goal lies in it
+//!     or no way round exists;
+//!   - any other costs open space times the time a cell takes inside against outside, at the
+//!     speed the craft flies there (its profile's nebula slowdown, at warp where it cruises at
+//!     warp, [`Sim::costing`]), over its own radius: one that does not slow costs open space
+//!     and is not planned round;
+//!   - its ODF's `pathing_cost` ([`NebulaPathing`](sta_content::NebulaPathing), hashed with the
+//!     content) applies as declared only where it is `IMPASSABLE_TERRAIN` (-1, blocks), where
+//!     the class sets `pathingCostAuthoritative = 1`, or for a class whose effects the content
+//!     does not know; then as before: a class without the key costs open space in the Armada II
+//!     family, whose engines never read `NEBULAE_PATHING_COST`, and `NEBULAE_PATHING_COST` (198
+//!     in Armada) in the other profiles, over its radius times the safety coefficient.
+//!
+//!   `addToPathPlanner = 0` (the generated nebula of Armada II's nebula-generation special) leaves
+//!   it out. Nebulae are planned where their
 //!   effects act (`regions::state`): a removed one (by a mission or its `lifeTimer`) is
 //!   no longer planned round; one moved and then removed stays planned round at both
 //!   places it still acts. The original's planner cost is set once and not withdrawn
@@ -82,7 +88,8 @@
 //! (whatever the goal's own nebula costs: a goal in one nebula does not open
 //! the others, #1502), is given an aim point: the farthest
 //! cell along its path it can fly to in a straight line costing no more
-//! than the path to it, whose leg also keeps the clearance from every solid
+//! than the path to it with the time that path's bends lose ([`Costing`]: a
+//! bend is kept only where it saves time), whose leg also keeps the clearance from every solid
 //! exactly (the cells alone would let a leg cut a cell's corner inside a
 //! solid's reach). The leg test is exact geometry on each solid's own shape,
 //! so a craft whose way is clear never builds a grid. The path is the descent of a cost-to-go
@@ -165,6 +172,14 @@ pub(crate) struct Cache {
     builds: u64,
     /// The planner's view of the map's nebulae.
     nebula_plan: Option<Arc<nebulae::NebulaPlan>>,
+    /// ADR 0011 G5, the solids rule: the formation followers filing behind their leader this
+    /// tick. Written by the followers' steering, read by the pace caps and emptied after
+    /// kinematics in the same step, so it never outlives a tick; not in the digest or the
+    /// snapshot.
+    pub(crate) formation_trail: Vec<crate::group::solids::Trail>,
+    /// The last tick's [`Cache::formation_trail`], for the tests.
+    #[cfg(test)]
+    pub(crate) last_formation_trail: Vec<crate::group::solids::Trail>,
     /// The sensor pass's memo (#1017). It lives here because this is the sim's one store of
     /// memos that is outside the digest and the snapshot and is built empty on load; it has
     /// nothing to do with path planning.
@@ -175,6 +190,19 @@ pub(crate) struct Cache {
     /// 2 nebula, kept while any nebula covers the craft (`Sim::nebula_voices`). Only a voice
     /// depends on it, so a load that starts it empty can say the entry voice once more.
     pub(crate) nebula_latch: Vec<sta_core::EntityId>,
+}
+
+impl Cache {
+    /// Empty this tick's filing followers once the pace caps have read them (ADR 0011 G5).
+    pub(crate) fn end_formation_trail(&mut self) {
+        let trail = std::mem::take(&mut self.formation_trail);
+        #[cfg(test)]
+        {
+            self.last_formation_trail = trail;
+        }
+        #[cfg(not(test))]
+        drop(trail);
+    }
 }
 
 impl std::fmt::Debug for Cache {
@@ -444,8 +472,183 @@ impl ScoutTerrain {
 
 /// A nebula: as planned round, and its own extent (where "inside" begins).
 struct Nebula {
+    /// As every craft's grid has it, but for a [`NebulaRule::Time`] nebula whose slowdown
+    /// depends on the craft's own speeds ([`NebulaRule::speed_dependent`]): that one is costed
+    /// for the craft (`NebulaPlan::hazards_for`).
     hazard: Hazard,
     core: Solid,
+    rule: NebulaRule,
+}
+
+/// How the planner costs a nebula (ADR 0011, "Routes are costed by time").
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum NebulaRule {
+    /// The class's `pathing_cost` as declared: one that blocks, one the class makes
+    /// authoritative (`pathingCostAuthoritative`), or a class whose effects are not known.
+    Declared,
+    /// Lasting damage (hull or crew): kept out of unless the order cannot be done otherwise.
+    Danger,
+    /// Everything comes back on leaving: it costs only the time it adds, by these effects.
+    Time(sta_content::NebulaEffects),
+}
+
+impl NebulaRule {
+    /// Whether the slowdown depends on more than the speed fractions: an absolute speed limit
+    /// (Armada I `craft_speed_limit`), or the Armada II family's cap at a fraction of impulse,
+    /// which a craft at warp flies too.
+    fn speed_dependent(&self) -> bool {
+        matches!(self, NebulaRule::Time(e) if e.speed_limit.is_some() || e.max_speed_fraction.is_some())
+    }
+}
+
+/// The rule for a nebula of these effects: lasting damage is a danger, anything else costs time.
+///
+/// - Hull damage (`damageValue`, any non-zero value hurts) and crew loss (`disableCrew`, life
+///   support off) do not come back on leaving: danger.
+/// - `disableShields` is harmless in every profile: the shields come back at the strength they had
+///   on entering, in Armada I on the first tick outside and in the Armada II family after the
+///   generator's short wait, without a recharge from zero (`nebula::shields`; read from the
+///   executables, static, and measured on Armada I and stock Armada II).
+/// - Weapons, sensors and cloak off, hiding, and a slowdown are back on leaving: harmless.
+///   Regeneration and repair are no reason to go in.
+fn nebula_rule(effects: Option<&sta_content::NebulaEffects>, pathing: Option<sta_content::NebulaPathing>, declared: u32) -> NebulaRule {
+    match effects {
+        _ if declared == BLOCKED || pathing.is_some_and(|p| p.cost_authoritative) => NebulaRule::Declared,
+        None => NebulaRule::Declared,
+        Some(e) if e.damage != Fixed::ZERO || e.disable_crew => NebulaRule::Danger,
+        Some(e) => NebulaRule::Time(*e),
+    }
+}
+
+/// How dear a dangerous nebula's cell is against open space: dearer than any way round on the
+/// largest grid (`MAX_SIDE` cells a side), so a way round is always taken where one exists.
+const DANGER: i64 = 4 * MAX_SIDE * MAX_SIDE;
+
+/// The speeds a craft is costed at: its impulse and warp speeds and whether it cruises at warp
+/// on this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Speeds {
+    pub impulse: Fixed,
+    pub warp: Fixed,
+    pub at_warp: bool,
+}
+
+impl Speeds {
+    /// The speed the craft cruises at outside every nebula.
+    fn cruise(&self) -> Fixed {
+        if self.at_warp { self.warp.max(self.impulse) } else { self.impulse }
+    }
+}
+
+/// A cell cost for the rule and the craft: the declared cost, the danger cost, or open space
+/// times the time a cell takes inside against outside (`speeds`; `None` costs by the speed
+/// fractions alone, as for a craft with no absolute caps).
+fn rule_cost(rule: &NebulaRule, declared: u32, default: u32, profile: sta_content::Profile, speeds: Option<Speeds>) -> u32 {
+    match rule {
+        NebulaRule::Declared => declared,
+        NebulaRule::Danger => (i64::from(default.max(1)) * DANGER).clamp(1, MAX_COST) as u32,
+        NebulaRule::Time(e) => {
+            let one = Fixed::from_int(1);
+            let (outside, inside) = match speeds {
+                Some(s) => {
+                    let (impulse, warp) = crate::nebula::capped_speeds(profile, s.impulse, s.warp, std::iter::once(e));
+                    let inside = if s.at_warp { warp.max(impulse) } else { impulse };
+                    (s.cruise(), inside)
+                }
+                // A craft at unit speed with neither cap reaching it: the fractions alone.
+                None => {
+                    let fraction = match e.max_speed_fraction {
+                        Some(f) => f,
+                        None if profile == sta_content::Profile::Sta1Classic => e.speed_coefficient,
+                        None => one,
+                    };
+                    (one, fraction.min(one))
+                }
+            };
+            slowed(default, outside, inside)
+        }
+    }
+}
+
+/// Open space's cost `default` times `outside / inside` (rounded up), at least `default`; a craft
+/// that cannot move inside pays the most.
+fn slowed(default: u32, outside: Fixed, inside: Fixed) -> u32 {
+    let (out, ins) = (i128::from(outside.to_bits().max(0)), i128::from(inside.to_bits().max(0)));
+    if ins == 0 {
+        return MAX_COST as u32;
+    }
+    let cost = (i128::from(default.max(1)) * out + ins - 1) / ins;
+    cost.clamp(i128::from(default.max(1)), MAX_COST as i128) as u32
+}
+
+/// What a craft's route is timed by: its speeds, and the seconds a 45-degree bend of its path
+/// loses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Costing {
+    pub speeds: Speeds,
+    /// Seconds lost per 45 degrees of turn: the turn at the craft's cruise turn rate, times the
+    /// share of its speed it gives up while turning.
+    pub bend: Fixed,
+}
+
+impl Costing {
+    /// A craft that is timed by nothing but the cells: unit speeds, no bend cost.
+    #[cfg(test)]
+    pub(crate) fn none() -> Costing {
+        Costing { speeds: Speeds { impulse: Fixed::ONE, warp: Fixed::ZERO, at_warp: false }, bend: Fixed::ZERO }
+    }
+
+    /// A bend's cost on `grid` in its field's units (`ORTHOGONAL` times a cell's cost per cell
+    /// width): the cost of open space for the seconds it loses, at the cruise speed.
+    fn bend_cost(&self, spec: &Spec) -> u64 {
+        let cruise = i128::from(self.speeds.cruise().to_bits().max(0));
+        let bend = i128::from(self.bend.to_bits().max(0));
+        let cell = i128::from(spec.cell.max(1)) << 64;
+        let cost = i128::from(grid::ORTHOGONAL) * i128::from(spec.default_cost.max(1)) * cruise * bend / cell;
+        cost.clamp(0, i128::from(u32::MAX)) as u64
+    }
+}
+
+/// How many 45-degree steps lie between two grid moves (0 to 4).
+fn eighths(a: (i64, i64), b: (i64, i64)) -> u64 {
+    let at = |(i, j): (i64, i64)| -> i64 {
+        match (i.signum(), j.signum()) {
+            (1, 0) => 0,
+            (1, 1) => 1,
+            (0, 1) => 2,
+            (-1, 1) => 3,
+            (-1, 0) => 4,
+            (-1, -1) => 5,
+            (0, -1) => 6,
+            _ => 7,
+        }
+    };
+    let d = (at(a) - at(b)).rem_euclid(8);
+    d.min(8 - d) as u64
+}
+
+/// The bends along a grid path: the cost of the turn from the move into `k` to the move out of
+/// it, accumulated by [`Bends::step`].
+struct Bends {
+    per_eighth: u64,
+    last: Option<(i64, i64)>,
+    total: u64,
+}
+
+impl Bends {
+    fn new(per_eighth: u64) -> Bends {
+        Bends { per_eighth, last: None, total: 0 }
+    }
+
+    /// The path moves from `from` to `to`.
+    fn step(&mut self, grid: &Grid, from: u32, to: u32) {
+        let ((a, b), (c, d)) = (grid.coords(from), grid.coords(to));
+        let dir = (c - a, d - b);
+        if let Some(last) = self.last {
+            self.total = self.total.saturating_add(eighths(last, dir).saturating_mul(self.per_eighth));
+        }
+        self.last = Some(dir);
+    }
 }
 
 impl Sim {
@@ -479,11 +682,11 @@ impl Sim {
     fn nebulae(&self, rules: &PathingRules) -> Vec<Nebula> {
         let default = cell_cost(rules.default_cost, rules);
         let db = self.content.as_deref();
+        let profile = db.map_or(sta_content::Profile::Native, |db| db.profile());
         let mut out = Vec::new();
         for (i, r) in self.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Nebula) {
-            let data = db
-                .and_then(|db| db.key(&r.odf).and_then(|k| db.unit(k)))
-                .and_then(|d| d.nebula_pathing);
+            let def = db.and_then(|db| db.key(&r.odf).and_then(|k| db.unit(k)));
+            let data = def.and_then(|d| d.nebula_pathing);
             if data.is_some_and(|n| !n.planned) {
                 continue;
             }
@@ -494,21 +697,27 @@ impl Sim {
             } else {
                 rules.nebula_cost
             };
-            let cost = cell_cost(data.and_then(|n| n.cost).unwrap_or(absent), rules);
-            if cost == default {
+            let declared = cell_cost(data.and_then(|n| n.cost).unwrap_or(absent), rules);
+            let effects = def.and_then(|d| d.nebula_effects.as_ref());
+            let rule = nebula_rule(effects, data, declared);
+            let cost = rule_cost(&rule, declared, default, profile, None);
+            if cost == default && !rule.speed_dependent() {
                 continue;
             }
             match r.shape {
                 RegionShape::Sphere { centre, radius } => {
                     let index = u32::try_from(i).unwrap_or(u32::MAX);
-                    let effects = db.and_then(|db| db.key(&r.odf).and_then(|k| db.unit(k))).is_some_and(|d| d.nebula_effects.is_some());
-                    if !effects && self.region_states.is_removed(index) {
+                    if effects.is_none() && self.region_states.is_removed(index) {
                         continue;
                     }
+                    // A harmless nebula costs time only where it acts, its own extent; one planned
+                    // round keeps the safety coefficient's margin.
+                    let planned = if matches!(rule, NebulaRule::Time(_)) { radius } else { radius * rules.nebula_safety };
                     for (centre, _) in self.region_states.cover(index, centre) {
                         out.push(Nebula {
-                            hazard: Hazard { shape: Solid::Sphere { centre, radius: radius * rules.nebula_safety }, cost },
+                            hazard: Hazard { shape: Solid::Sphere { centre, radius: planned }, cost },
                             core: Solid::Sphere { centre, radius },
+                            rule,
                         });
                     }
                 }
@@ -516,6 +725,7 @@ impl Sim {
                 RegionShape::Box { min, max } => out.push(Nebula {
                     hazard: Hazard { shape: Solid::Box { min, max }, cost },
                     core: Solid::Box { min, max },
+                    rule,
                 }),
                 _ => continue,
             }
@@ -561,6 +771,47 @@ impl Sim {
         }
     }
 
+    /// How `u`'s route to `t` is timed ([`Costing`]). `wants_warp`: its order asks for warp (the
+    /// Armada II family's warp moves and approaches); `a1_no_warp`: an Armada I approach that asks
+    /// for impulse.
+    ///
+    /// An Armada I craft cruises at warp where its order allows it and the end of its course is
+    /// at least `tooCloseForWarp` away, as the flight model and the moving-field judge have it.
+    /// While turning further than `headingCloseEnoughForWarp` it asks for impulse, so a bend
+    /// loses the share of its speed above impulse (measured, `kinematics::a1`). The other models
+    /// are taken to lose half their speed in a bend (STA64's own estimate, INTERIM).
+    pub(crate) fn costing(&self, u: &crate::world::Entity, t: Vec3, wants_warp: bool, a1_no_warp: bool) -> Costing {
+        use crate::combat::ordnance_motion::{difference, length};
+        use crate::kinematics::Model;
+        let db = self.content.as_deref();
+        let model = db.map_or(Model::Native, Model::for_content);
+        let (impulse, warp) = (u.stats.max_speed, u.stats.warp_speed);
+        let at_warp = if model == Model::A1 {
+            warp > Fixed::ZERO && !a1_no_warp && {
+                let end = self.movement.course(u.id).and_then(|c| c.waypoints.last().copied()).unwrap_or(t);
+                length(difference(end, u.pos)) >= u.stats.too_close_for_warp
+            }
+        } else {
+            wants_warp && warp > impulse
+        };
+        let speeds = Speeds { impulse, warp, at_warp };
+        let cruise = speeds.cruise();
+        let omega = crate::kinematics::cruise_turn_rate(db, u, model);
+        let bend = if omega <= Fixed::ZERO || cruise <= Fixed::ZERO {
+            Fixed::ZERO
+        } else {
+            let eighth = crate::kinematics::pi() / Fixed::from_int(4);
+            let kept = if model == Model::A1 {
+                let band = u.stats.heading_close_for_warp * crate::kinematics::pi() / Fixed::from_int(180);
+                if at_warp && band < eighth { impulse.min(cruise) / cruise } else { Fixed::ONE }
+            } else {
+                Fixed::ONE / Fixed::from_int(2)
+            };
+            ((Fixed::ONE - kept) * eighth / omega).max(Fixed::ZERO)
+        };
+        Costing { speeds, bend }
+    }
+
     /// Shared setup for `route_orders` and `capture_leader_route`: returns the
     /// framed `Spec` and pushed `goal` when the straight leg from `u.pos` to
     /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field.
@@ -571,6 +822,7 @@ impl Sim {
         t: Vec3,
         body: Fixed,
         wants_warp: bool,
+        speeds: Speeds,
         rules: &PathingRules,
         nebulae: &nebulae::NebulaPlan,
         obstacles: &[crate::avoid::Obstacle],
@@ -654,7 +906,7 @@ impl Sim {
             default_cost,
             body,
             solids,
-            hazards: Hazards { shared: Arc::clone(&nebulae.hazards), own: fields },
+            hazards: Hazards { shared: nebulae.hazards_for(speeds, default_cost), own: fields },
             area,
         };
         frame_with(&mut spec, p, goal, nebulae.extent);
@@ -691,11 +943,13 @@ impl Sim {
         let resolution = ceil_units(rules.resolution).max(1);
         let p = u.pos;
         let body = whole(max_body);
+        let costing = self.costing(u, leader_dest, wants_warp, false);
         let Some((spec, goal)) = self.unit_nav_spec(
             u,
             leader_dest,
             body,
             wants_warp,
+            costing.speeds,
             &rules,
             &nebulae,
             &obstacles,
@@ -708,7 +962,7 @@ impl Sim {
         ) else {
             return vec![leader_dest];
         };
-        plan_points(&mut self.nav, spec, p, goal, leader_dest)
+        plan_points(&mut self.nav, spec, p, goal, leader_dest, costing)
     }
 
     /// Give every craft whose way is blocked an aim point along its path, or
@@ -723,7 +977,8 @@ impl Sim {
 
     /// ADR 0011 G5: of the formation-move followers steering at their slot points this tick
     /// (`followers`), those whose leg to it passes a hazard nebula plan that leg as any craft
-    /// does (#1543). Armada I followers also route around solid obstacles. Returns the slot
+    /// does (#1543), and so do those filing behind their leader past a solid (the solids rule).
+    /// Armada I followers also route around solid obstacles. Returns the slot
     /// points to put back after kinematics.
     pub(crate) fn route_formation_followers(&mut self, wells: &GravityWells, followers: &[EntityId]) -> Vec<(EntityId, Vec3)> {
         if followers.is_empty() {
@@ -802,12 +1057,18 @@ impl Sim {
                 self.group_max_body_radius(id)
                     .unwrap_or_else(|| self.body_radius(u.def)),
             );
-            if followers.is_some() && !armada_one && !nebulae.blocks(p, t, body, default_cost) {
+            // ADR 0011 G5, the solids rule: a follower filing behind its leader plans its way onto
+            // the leader's track when a solid stands between (`unit_nav_spec` finds the leg clear
+            // otherwise).
+            let filing = followers.is_some() && self.nav.formation_trail.binary_search_by_key(&id, |t| t.follower).is_ok();
+            if followers.is_some() && !armada_one && !filing && !nebulae.blocks(p, t, body, default_cost) {
                 continue;
             }
+            let approach = plans.binary_search_by_key(&id, |p| p.0).ok().map(|i| plans[i].1);
             let wants_warp = self.scripted.is_warp(id)
                 || self.approach_warp.contains(id)
-                || plans.binary_search_by_key(&id, |p| p.0).is_ok_and(|i| plans[i].1.wants_warp);
+                || approach.is_some_and(|a| a.wants_warp);
+            let costing = self.costing(u, t, wants_warp, approach.is_some_and(|a| a.a1_no_warp));
             // A stuck-order replan's keep-out is planned round like a blocking field.
             let keep_out = if watch { self.watchdog.keep_out(id) } else { None };
             let own_fields: Vec<Hazard> = match keep_out {
@@ -820,6 +1081,7 @@ impl Sim {
                 t,
                 body,
                 wants_warp,
+                costing.speeds,
                 &rules,
                 &nebulae,
                 &obstacles,
@@ -869,7 +1131,7 @@ impl Sim {
                 arrive
             };
             let mut left = None;
-            let plan = plan(&mut self.nav, spec, p, goal, reach, lead, &mut left);
+            let plan = plan(&mut self.nav, spec, p, goal, reach, lead, costing, &mut left);
             if watch {
                 let aim = match plan {
                     Plan::Aim(a) => a,
@@ -962,7 +1224,8 @@ fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>
 ///
 /// `left` is set to the way left along the path, in units of open space, when the path
 /// is searched (the stuck-order watch's measure).
-fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed, left: &mut Option<Fixed>) -> Plan {
+#[allow(clippy::too_many_arguments)]
+fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed, costing: Costing, left: &mut Option<Fixed>) -> Plan {
     // The exact leg test reads this tick's solids (`spec`): a cached grid may hold where they were.
     let (id, grid) = cache.grid_for(&spec);
     let Some(start) = grid.entry(p) else {
@@ -1009,9 +1272,9 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
         return Plan::Keep;
     }
     // String pulling: the farthest cell along the path the unit can fly to
-    // in a straight line costing no more than the path does to get there
-    // (plus a cell of the unit's own cell's cost, open space at least, for
-    // its offset in that cell). A path that must cross a nebula may cut
+    // in a straight line costing no more than the path does to get there,
+    // with the time that path's bends lose (ADR 0011 G15), plus a cell of the
+    // unit's own cell's cost, open space at least, for its offset in that cell. A path that must cross a nebula may cut
     // across it; one that goes round never cuts through it. Cells nearer
     // than half a cell (or the lead) are passed over, so kinematics never
     // arrives on an aim point.
@@ -1022,19 +1285,22 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     let mut k = start;
     let mut first = None;
     let mut beyond = None;
+    // The bends the path makes on the way, which a straight leg does not.
+    let mut bends = Bends::new(costing.bend_cost(&grid.spec));
     // The cells the straight leg reaches at no more than the path's cost, nearest first.
     let (mut straight, mut count) = ([Vec3::ZERO; LOOK], 0);
     for _ in 0..LOOK {
         let Some(n) = grid.descend(&field, k) else {
             break;
         };
+        bends.step(&grid, k, n);
         k = n;
         let c = grid.centre(k, t.y);
         first.get_or_insert(c);
         if !within(p, c, near) {
             beyond.get_or_insert(c);
         }
-        let path = base.saturating_sub(field.dist(k));
+        let path = base.saturating_sub(field.dist(k)).saturating_add(bends.total);
         if grid
             .line_cost(p, c)
             .is_some_and(|line| line <= path.saturating_add(slack))
@@ -1080,7 +1346,7 @@ fn way_left(cost: u64, cell: i64, default_cost: u32) -> Fixed {
 
 /// Walk the cost-to-go field from `p` to `goal` and return the string-pulled
 /// sequence of turn waypoints ending at `final_dest` (SIM-79, ADR 0011 G5).
-fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: Vec3) -> Vec<Vec3> {
+fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: Vec3, costing: Costing) -> Vec<Vec3> {
     // The exact leg test reads this tick's solids (`spec`): a cached grid may hold where they were.
     let (id, grid) = cache.grid_for(&spec);
     let Some(start) = grid.entry(p) else {
@@ -1109,6 +1375,9 @@ fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: V
         return vec![final_dest];
     }
     let slack = grid::ORTHOGONAL * grid.spec.default_cost as u64;
+    let per_bend = costing.bend_cost(&grid.spec);
+    // The bends of the path since the last turn point, which a straight leg does not make.
+    let mut bends = Bends::new(per_bend);
     let mut points = Vec::new();
     let mut cur_pos = p;
     let mut cur_cell = start;
@@ -1122,23 +1391,28 @@ fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: V
             break;
         };
         let c = grid.centre(next, final_dest.y);
-        let path = field.dist(cur_cell).saturating_sub(field.dist(next));
+        let mut ahead = Bends { per_eighth: per_bend, last: bends.last, total: bends.total };
+        ahead.step(&grid, k, next);
+        let path = field.dist(cur_cell).saturating_sub(field.dist(next)).saturating_add(ahead.total);
         if grid
             .line_cost(cur_pos, c)
             .is_some_and(|line| line <= path.saturating_add(slack))
             && spec.leg_keeps_clear(cur_pos, c)
         {
             last_clear = Some((next, c));
+            bends = ahead;
             k = next;
         } else if let Some((ck, cc)) = last_clear.take() {
             points.push(cc);
             cur_pos = cc;
             cur_cell = ck;
+            bends = Bends::new(per_bend);
         } else {
             points.push(c);
             cur_pos = c;
             cur_cell = next;
             k = next;
+            bends = Bends::new(per_bend);
         }
     }
     // The last leg, to the destination itself, keeps the clearance too: else the route goes by
@@ -1156,3 +1430,5 @@ fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: V
 mod tests;
 #[cfg(test)]
 mod warp_routing_tests;
+#[cfg(test)]
+mod time_tests;

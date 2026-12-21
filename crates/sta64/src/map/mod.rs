@@ -1557,6 +1557,8 @@ fn rebuild(
     let mut missing: Vec<String> = Vec::new();
     let mut map_lights = Vec::new();
     let mut nebulae = 0usize;
+    // Every map nebula, however it is drawn (an Armada I nebula is drawn without a gas volume).
+    let mut nebula_objects = 0usize;
     let mut units = 0usize;
     // Cache each class's recipe lookup, including misses, together with its radius and centres.
     // With each centre's map region (#1485: a mission may move or remove it).
@@ -1598,6 +1600,9 @@ fn rebuild(
         // The map region a nebula is (#1485), for the drawing to follow what a mission does to it.
         let mut nebula_light: Option<Entity> = None;
         let mut nebula_start: Option<Quat> = None;
+        if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
+            nebula_objects += 1;
+        }
         let region = if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
             crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, sta_content::RegionKind::Nebula, &o.odf, o.transform[9], o.transform[11])
         } else {
@@ -2088,7 +2093,7 @@ fn rebuild(
     missing.sort();
     missing.dedup();
     let mut info = format!(
-        "{header}\n{}  v{}  {}\nsize {:.0} x {:.0}   {}   tech tree {}   scripts {:?}\nsky {}   starfield {}\n{} objects: {} drawn ({} ships under the sim, {} planets, {} asteroid rocks, {} nebulae as {} gas fields), {} editor markers ({} lights), {} without a model, {} without an ODF   {} triangles",
+        "{header}\n{}  v{}  {}\nsize {:.0} x {:.0}   {}   tech tree {}   scripts {:?}\nsky {}   starfield {}\n{} objects: {} drawn ({} ships under the sim, {} planets, {} asteroid rocks, {} nebulae ({} as {} gas fields)), {} editor markers ({} lights), {} without a model, {} without an ODF   {} triangles",
         map.description,
         map.version,
         if map.binary { "binary" } else { "text" },
@@ -2104,6 +2109,7 @@ fn rebuild(
         units,
         planets,
         rocks,
+        nebula_objects,
         nebulae,
         classes,
         hidden,

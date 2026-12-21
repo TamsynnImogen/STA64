@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-11-27
 - **Deciders:** Cedric stated the guidelines in "Context" on 2026-11-27 and
-  approves G1 to G14. G3 and G12 read existing game and mod data under
+  approves G1 to G14 (G15 added by amendment, see there). G3 and G12 read existing game and mod data under
   [ADR 0004](0004-modding-v1.md) D1, D9 and D10 and add no mod-facing file or
   key; if they are read as modding decisions, Tammy approves them too.
   Accepted when the approvers approve the PR that merges this file; not
@@ -139,7 +139,7 @@ Who chooses, and how:
 ### The route
 
 **G5. One route per group: only the leader plans.**
-The leader plans with SIM-23's planner as it is, on the grid of the largest
+The leader plans with SIM-23's planner (as G15 amends its costs), on the grid of the largest
 body radius in the group, so the route is one every member can fly. That grid
 choice is STA64's; the originals plan without the mover's size.
 
@@ -175,6 +175,98 @@ out is STA64's own, so that no member flies through. The formation move near a
 nebula is not measured. The leader's own route stays as SIM-23 has it:
 re-derived each tick from the cost field and not stored, so a station built
 across the way is planned round at once.
+
+Solids (amended; approved by Cedric, 2026-12-20). The leader's route is one
+its largest member can fly, but a member's offset can put its body into a
+solid the leader passes beside: an asteroid field, a station or a planet at
+the side of a narrow gap. Then, in a formation move, the member follows the
+leader's track instead of its slot:
+
+- *Formation move.* While the leader has a move order, a follower whose slot
+  beside the leader, carried a short way along the leader's leg, or whose way
+  back to that slot comes within its body radius of a solid (the shape
+  collision pushes it off: a station's shield outline where it has one)
+  steers at a point
+  on the leader's leg a little ahead of itself. Left to the leader are only
+  its own berth and a solid it is inside (the station it is leaving); a
+  solid the leader merely passes close to still counts. The follower is
+  paced to its place in the file, on the leader's leg at its slot's
+  distance: behind the leader, or ahead of it for a slot ahead of the
+  leader. Level with or ahead of that place it is held to the leader's
+  current speed times G7's factor; behind it, it is not capped. This pace
+  replaces the follower's own for that tick in every profile, in Armada I in
+  place of the follower cap of G7's Armada I rule. So the members file
+  through behind the leader. A follower whose leg to its point crosses a
+  solid plans the leg itself, as for a hazard nebula, so it reaches the
+  leader's track instead of being held at the solid. Nothing is stored; the
+  rule is judged each tick, and the follower returns to its slot as soon as
+  the lane and its way back are clear.
+- *Group move.* Only points on the way are left out: a shifted point on the
+  way (not the last one) within a member's body radius of a solid that the
+  leader's matching point is clear of is left out, as one in a hazard nebula
+  is, and the follower's own planning connects the points either side of
+  it. A straight leg past a narrow gap can still split the group; that is a
+  follow-up.
+- *The destination.* As for nebulae, a slot at the destination is not moved:
+  a member whose destination slot touches a solid flies to it as before.
+
+The rule applies in every profile, the native one included: it is a
+guaranteed improvement (no player of the originals relies on followers being
+held against a solid) and keeps the group together, which the guidelines
+rank above each member's own best route. The leader's clearance is not
+widened to the formation's width (open question 4). The originals plan
+without the mover's size and leave followers to their steering (read from
+the executables, static); the rule is STA64's own and not measured (G14).
+
+**G15. Routes are costed by time; a nebula's danger by lasting damage.**
+*Amendment (fix/path-time-cost; the intent approved by Cedric on 2026-12-21, the
+wording on the PR).* "When I order a ship somewhere, it goes there in the most
+straightforward manner." The planner's grid and its straightening weigh the time
+a route takes, not its length or a cost written for the original's planner. In
+every profile, by default:
+
+- *Time.* A cell costs open space times the craft's cruise speed outside over
+  the speed it flies inside: a nebula's slowdown as each profile applies it
+  (Armada I's `craft_speed_coefficient` and `craft_speed_limit`, the Armada II
+  family's `craft_max_speed_fraction`), at warp where the craft cruises at warp.
+  A nebula that does not slow costs open space.
+- *Bends.* Straightening keeps a bend only where it saves time. A straight leg
+  is taken where it costs no more than the grid path to the same cell plus the
+  time that path's bends lose: per 45 degrees, the turn at the craft's cruise
+  turn rate times the share of its speed given up while turning (Armada I at
+  warp: the share above impulse, as its flight model drops to impulse in a turn
+  wider than `headingCloseEnoughForWarp`; the other models: half, STA64's
+  estimate, interim).
+- *Danger.* A nebula is dangerous when it leaves damage the craft does not get
+  back on leaving: hull damage (`damageValue`) or crew loss (`disableCrew`).
+  Its planned area (its radius times `NEBULAE_PATHING_SAFETY_COEFFICIENT`) costs
+  far more than any way round, so a route enters it only when the goal is inside
+  or no way round exists.
+- *Harmless.* Weapons, sensors or cloak off, hiding, and a slowdown are back on
+  leaving: such a nebula costs only the time it adds, and only where it acts
+  (its own radius). Shields off is harmless in every profile: the shields come
+  back at the strength they had on entering, without a recharge from zero
+  (Armada I on the first tick outside, the Armada II family after the
+  generator's short wait; read from the executables, static, and measured on
+  Armada I and stock Armada II).
+- *The data's own cost.* A class's `pathing_cost` no longer steers routes,
+  except a cost of `IMPASSABLE_TERRAIN`, which still blocks, and a class
+  without known effects, which keeps it. A mod that wants its declared cost
+  sets `pathingCostAuthoritative = 1` in the nebula's ODF (STA64's own key,
+  ignored by the originals, ADR 0004 D3).
+- *Moving asteroid fields.* The planner no longer costs an Armada I belt's
+  track (`ASTEROID_BELT_PATHING_COST`), except a cost of `IMPASSABLE_TERRAIN`,
+  which still makes the track a wall: steering judges the moving fields where
+  they are (pass behind or wait), and the track costs no time where no field
+  is. Stationary fields keep their blocked square and its shoulder, and
+  nebulae left behind where a mission moved and removed them stay planned
+  round where their effect still acts.
+
+Groups keep G5: the leader times the route for the group with its own speeds
+and turn rate, not the slowest member's that G7 holds the group's pace to (the
+route's shape, not its pace; interim), on the grid of the largest body, and G5's hazard-nebula rules apply to the nebulae this rule still
+costs above open space. Like G5's planner, nothing is stored; the route is
+re-derived each tick.
 
 **G6. A follower that cannot hold its slot plans for itself, then returns.**
 Armada II family: a follower more than 1000 from its slot point with under 100
@@ -283,7 +375,8 @@ cohesion decision: the engine runs the same warp code for the player's
 formation groups, which STA64 deliberately does not copy.
 
 **G14. Evidence.**
-Every rule above is read statically or inferred; none is measured. Each
+Every rule above is read statically or inferred, except G5's solids rule
+(amended 2026-12-20), which is STA64's own; none is measured. Each
 implementing package states its rule's grade in code comments. TOOL-26 and
 TOOL-27 measure the rules per game. A measured value replaces a static one of
 the same shape without an amendment; a rule of a different shape is an
@@ -309,6 +402,11 @@ on one side and arrives in formation.
   Cedric on 2026-11-27 (open question 1).
 - **Armada II's rules for every profile.** Rejected by Cedric: each base game
   flies as itself.
+- **Widen the leader's clearance to the formation's width** (open
+  question 4). Keeps every slot clear of solids, but refuses gaps a column of
+  the group's members can fly and sends the whole group the long way round.
+  Rejected by Cedric on 2026-12-20; G5's solids rule files the members
+  through instead.
 - **Keep per-ship planning and add hysteresis.** Stops ships changing sides
   mid-route, but gives neither formations in transit nor a common pace.
   Rejected.
@@ -347,7 +445,13 @@ on one side and arrives in formation.
    "continues" as a stated improvement (G9)?
 3. Does Armada I get the stuck-follower fallback (G6)?
 4. Should the group's route allow for the formation's width, not only for its
-   largest craft (G5)?
+   largest craft (G5)? **Decided 2026-12-20 (Cedric):** no. The leader keeps
+   planning for its largest craft, so a group still takes a gap a column of
+   its members can fly. In a formation move, members whose slots would put
+   them into a solid follow the leader's track there and return to their
+   slots after it (G5, "Solids"). In a group move only points on the way are
+   left out; a straight leg past a narrow gap can still split the group
+   (follow-up).
 
 Raised by the first implementing package (CON-59, #1306) for the deciders;
 the decisions above are unchanged:

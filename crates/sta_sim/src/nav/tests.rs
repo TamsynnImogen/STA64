@@ -9,7 +9,7 @@ use crate::command::{Command, CommandKind, Order};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
 
-fn v(x: i32, z: i32) -> Vec3 {
+pub(super) fn v(x: i32, z: i32) -> Vec3 {
     Vec3 {
         x: Fixed::from_int(x),
         y: Fixed::ZERO,
@@ -57,7 +57,7 @@ fn straightening_respects_blocked_corners_between_samples() {
 }
 
 /// A `nebula_obj` definition from ODF text, as the content loader makes one.
-fn nebula(odf: &str, text: &str) -> UnitDef {
+pub(super) fn nebula(odf: &str, text: &str) -> UnitDef {
     let text = format!("classLabel = \"nebula_obj\"\nunitName = \"{odf}\"\n{text}");
     let stems = [odf.to_owned()];
     let (db, _) = sta_content::odf::load_with(
@@ -77,13 +77,13 @@ fn nebula(odf: &str, text: &str) -> UnitDef {
 }
 
 /// Fake content with bodies (cruiser 75, moon 300, as SIM-21's tests) and
-/// nebulae: `fx_mutara` (`pathing_cost = 400`), `fx_tachyon` (100, open
-/// space), `fx_generated` (10000 but `addToPathPlanner = 0`).
+/// nebulae: `fx_toxic` (a declared cost, and damage: a danger, kept out of), `fx_tachyon`
+/// (100, open space), `fx_generated` (10000 but `addToPathPlanner = 0`).
 fn content(pathing: Option<PathingRules>) -> Arc<ContentDb> {
     content_as(sta_content::fake::db().profile(), pathing, Vec::new())
 }
 
-fn content_as(profile: sta_content::Profile, pathing: Option<PathingRules>, extra: Vec<UnitDef>) -> Arc<ContentDb> {
+pub(super) fn content_as(profile: sta_content::Profile, pathing: Option<PathingRules>, extra: Vec<UnitDef>) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let mut b = ContentDb::builder()
         .profile(profile)
@@ -102,8 +102,8 @@ fn content_as(profile: sta_content::Profile, pathing: Option<PathingRules>, extr
     }
     b = b
         .unit(nebula(
-            "fx_mutara",
-            "effectRadius = 400\npathing_cost = 400\n",
+            "fx_toxic",
+            "effectRadius = 400\npathing_cost = 700\ndamageValue = 5\n",
         ))
         .unit(nebula(
             "fx_tachyon",
@@ -123,7 +123,7 @@ fn content_as(profile: sta_content::Profile, pathing: Option<PathingRules>, extr
     })
 }
 
-fn sim_with(regions: Vec<Region>, db: Arc<ContentDb>) -> Sim {
+pub(super) fn sim_with(regions: Vec<Region>, db: Arc<ContentDb>) -> Sim {
     let mut map = MapDef::empty();
     map.regions = regions;
     let seat = |id| PlayerSetup {
@@ -168,7 +168,7 @@ fn armada_one_black_hole_path_cost_controls_the_planner_layer() {
 }
 
 #[test]
-fn armada_one_asteroids_route_around_the_authored_path_and_stationary_footprints() {
+fn armada_one_asteroids_route_around_stationary_footprints_and_not_the_belt_track() {
     use super::{grid::BLOCKED, inside};
     use sta_content::{AsteroidBelt, BeltPath, MoveStats, Profile};
 
@@ -196,14 +196,13 @@ fn armada_one_asteroids_route_around_the_authored_path_and_stationary_footprints
     assert!(!covers(v(2076, 0), BLOCKED));
     assert!(covers(v(2200, 200), 3 * rules.default_cost as u32), "the shoulder adds formation spacing");
     assert!(!covers(v(2201, 0), 3 * rules.default_cost as u32));
-    assert!(covers(v(75, 0), 1800), "the absolute path has the truncated authored cost");
-    assert!(!covers(v(1600, -400), 1800), "the field's live offset is outside its planned path");
+    // ADR 0011 G15: the belt's track is not costed; steering judges its moving fields.
+    assert!(!plan.hazards.iter().any(|h| h.cost == 1800), "the belt's track is left out of planning");
 
     let craft = sim.spawn_def(db.key("patrol").unwrap(), PlayerId(1), v(-800, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
     let to = v(800, 0);
     let route = sim.capture_leader_route(craft, to, Fixed::ZERO, false);
-    assert_eq!(route.last(), Some(&to));
-    assert!(route.iter().any(|p| p.z.abs() > Fixed::from_int(400)), "{route:?}");
+    assert_eq!(route, vec![to], "straight across the belt's track");
     sim.belts.step(&mut sim.regions);
     sim.belts.step(&mut sim.regions);
     assert!(Arc::ptr_eq(&plan, &sim.nebula_plan(&rules)), "moving the field leaves the planned lane in place");
@@ -219,17 +218,50 @@ fn armada_one_asteroids_route_around_the_authored_path_and_stationary_footprints
     assert!(Sim::from_snapshot(&snapshot, Some(db)).is_ok(), "a saved game can resume with the updated planner");
 }
 
+#[test]
+fn armada_one_belt_track_declared_impassable_is_a_wall() {
+    use super::{grid::BLOCKED, inside};
+    use sta_content::{AsteroidBelt, BeltPath, MoveStats, Profile};
+
+    let (rules, warnings) = Rules::from_header("float ASTEROID_BELT_PATHING_COST = -1;\nfloat ASTEROID_BELT_PATHING_DISTANCE = 150;\n");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let mut craft = UnitDef::new("patrol", "scout");
+    craft.movement = MoveStats::from_f32(30.0, 1.0, 1.0, 1.0, 1.0);
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic).unit(craft).build().unwrap().with_rules(rules));
+    let field = Region {
+        kind: RegionKind::AsteroidField,
+        odf: "field".to_owned(),
+        shape: RegionShape::Sphere { centre: v(1600, 0), radius: Fixed::from_int(500) },
+    };
+    let mut sim = sim_with(vec![field], db.clone());
+    sim.belts = crate::belts::Belts::of_map(
+        &[BeltPath::new(vec![v(0, -400), v(0, 400)], Fixed::ONE)],
+        &[AsteroidBelt { region: 0, path: 0, offset: v(1600, 0), t: Fixed::ZERO }],
+        &sim.regions,
+    );
+
+    let rules = sim.pathing_rules();
+    let plan = sim.nebula_plan(&rules);
+    assert!(plan.hazards.iter().any(|h| h.cost == BLOCKED && inside(v(0, 300), &h.shape)), "the declared wall blocks the track");
+
+    let craft = sim.spawn_def(db.key("patrol").unwrap(), PlayerId(1), v(-800, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let to = v(800, 0);
+    let route = sim.capture_leader_route(craft, to, Fixed::ZERO, false);
+    assert_eq!(route.last(), Some(&to));
+    assert!(route.iter().any(|p| p.z.abs() > Fixed::from_int(400)), "round the wall: {route:?}");
+}
+
 fn sim(regions: Vec<Region>) -> Sim {
     sim_with(regions, content(None))
 }
 
-fn put(sim: &mut Sim, odf: &str, at: Vec3) -> EntityId {
+pub(super) fn put(sim: &mut Sim, odf: &str, at: Vec3) -> EntityId {
     let key = sim.content().unwrap().key(odf).unwrap();
     sim.spawn_def(key, PlayerId(1), at, (Fixed::ZERO, Fixed::ONE))
         .unwrap()
 }
 
-fn go(sim: &mut Sim, id: EntityId, to: Vec3) {
+pub(super) fn go(sim: &mut Sim, id: EntityId, to: Vec3) {
     sim.step(&[Command {
         player: PlayerId(1),
         seq: 0,
@@ -242,12 +274,12 @@ fn go(sim: &mut Sim, id: EntityId, to: Vec3) {
     }]);
 }
 
-fn gap(a: Vec3, b: Vec3) -> f64 {
+pub(super) fn gap(a: Vec3, b: Vec3) -> f64 {
     let (dx, dz) = (a.x - b.x, a.z - b.z);
     (dx * dx + dz * dz).sqrt().to_f32() as f64
 }
 
-fn sphere(kind: RegionKind, odf: &str, x: i32, z: i32, r: i32) -> Region {
+pub(super) fn sphere(kind: RegionKind, odf: &str, x: i32, z: i32, r: i32) -> Region {
     Region {
         kind,
         odf: odf.into(),
@@ -280,7 +312,7 @@ fn cross(
 #[test]
 fn a_ship_routes_round_a_hazard_nebula_and_arrives() {
     let (closest, sim, ship) = cross(
-        vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)],
+        vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400)],
         content(None),
         v(0, 1500),
         3000,
@@ -308,19 +340,15 @@ fn an_unknown_nebula_costs_the_rules_default() {
     assert!(closest > 400.0, "{closest}");
 }
 
-/// A nebula ODF without `pathing_cost` costs open space (`DEFAULT_TERRAIN_VALUE`) in the Armada II
-/// family, whose engines never read `NEBULAE_PATHING_COST` (read from the executable, static);
-/// Native keeps that header default for it.
+/// A nebula ODF without `pathing_cost`, lasting damage or a slowdown costs open space in every
+/// profile (ADR 0011 G15). The Armada II family's engines never read `NEBULAE_PATHING_COST` for it
+/// (read from the executable, static); before G15 Native kept that header default.
 #[test]
-fn a_nebula_without_a_pathing_cost_is_open_space_in_the_armada_two_family() {
+fn a_nebula_without_a_pathing_cost_damage_or_slowdown_is_open_space() {
     use sta_content::Profile;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
         let (closest, _, _) = cross(vec![sphere(RegionKind::Nebula, "fx_plain", 0, 1500, 400)], content_as(profile, None, vec![nebula("fx_plain", "effectRadius = 400\n")]), v(0, 1500), 3000);
-        if profile.is_armada2() {
-            assert!(closest < 1.0, "{profile:?}: {closest}");
-        } else {
-            assert!(closest > 400.0, "{profile:?}: {closest}");
-        }
+        assert!(closest < 1.0, "{profile:?}: {closest}");
     }
 }
 
@@ -344,7 +372,7 @@ fn the_rules_switch_planning_off_and_set_the_costs() {
         ..Default::default()
     };
     let (closest, _, _) = cross(
-        vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)],
+        vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400)],
         content(Some(off)),
         v(0, 1500),
         3000,
@@ -456,7 +484,7 @@ fn a_leg_with_nothing_on_it_is_untouched() {
     let run = |pathing: Option<PathingRules>| {
         let mut out = Vec::new();
         let mut sim = sim_with(
-            vec![sphere(RegionKind::Nebula, "fx_mutara", 3000, 1500, 400)],
+            vec![sphere(RegionKind::Nebula, "fx_toxic", 3000, 1500, 400)],
             content(pathing),
         );
         put(&mut sim, "fx_moon", v(-3000, 1500));
@@ -480,7 +508,7 @@ fn a_leg_with_nothing_on_it_is_untouched() {
 fn a_snapshot_mid_route_continues_on_the_same_route() {
     let db = content(None);
     let mut a = sim_with(
-        vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)],
+        vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400)],
         db.clone(),
     );
     let ship = put(&mut a, "fx_cruiser", v(0, 0));
@@ -500,13 +528,13 @@ fn a_snapshot_mid_route_continues_on_the_same_route() {
 #[test]
 fn the_route_digest_is_pinned() {
     let (_, sim, _) = cross(
-        vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)],
+        vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400)],
         content(None),
         v(0, 1500),
         1500,
     );
     let (_, again, _) = cross(
-        vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)],
+        vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400)],
         content(None),
         v(0, 1500),
         1500,
@@ -517,15 +545,17 @@ fn the_route_digest_is_pinned() {
 
 /// SIM-75 moved it (nebula effects entered the sim state); the route keeps the
 /// ship out of the nebula, so the speed rule does not touch it. The nebula's
-/// `damageVariance` entering the content hash moved it again (#1785).
-const ROUTE_DIGEST: u64 = 0x2bc3_30dc_2d4a_b217;
+/// `damageVariance` entering the content hash moved it again (#1785). ADR 0011 G15 moved it again:
+/// the test nebula now hurts the hull (its `damageValue` enters the content hash) and is planned
+/// round at the danger cost.
+const ROUTE_DIGEST: u64 = 0x6baf_519f_0f55_9b80;
 
 #[test]
 fn a_group_crossing_a_nebula_keeps_out_of_it() {
     // Thirty cruisers in a line, each ordered straight across a big Mutara
     // nebula to its own point: thirty goals, one grid, cached fields.
     let centre = v(0, 2500);
-    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 2500, 800)]);
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 2500, 800)]);
     let ships: Vec<_> = (0..30)
         .map(|k| put(&mut sim, "fx_cruiser", v(-1450 + k * 100, 0)))
         .collect();
@@ -559,7 +589,7 @@ fn a_group_crossing_a_nebula_keeps_out_of_it() {
 #[test]
 fn a_goal_in_one_nebula_does_not_open_another_of_the_same_cost() {
     let (near, far) = (v(0, 1500), v(0, 3000));
-    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400), sphere(RegionKind::Nebula, "fx_mutara", 0, 3000, 400)]);
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400), sphere(RegionKind::Nebula, "fx_toxic", 0, 3000, 400)]);
     let ship = put(&mut sim, "fx_cruiser", v(0, 0));
     go(&mut sim, ship, far);
     let mut closest = f64::MAX;
@@ -577,7 +607,7 @@ fn a_goal_in_one_nebula_does_not_open_another_of_the_same_cost() {
 #[test]
 fn an_attack_approach_goes_round_a_nebula_on_the_way_to_an_enemy_in_another() {
     let near = v(900, 0);
-    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 900, 0, 300), sphere(RegionKind::Nebula, "fx_mutara", 2300, 0, 600)]);
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_toxic", 900, 0, 300), sphere(RegionKind::Nebula, "fx_toxic", 2300, 0, 600)]);
     let ship = put(&mut sim, "fx_cruiser", v(0, 0));
     let key = sim.content().unwrap().key("fx_cruiser").unwrap();
     let enemy = sim.spawn_def(key, PlayerId(2), v(2000, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
@@ -599,7 +629,7 @@ fn a_goal_in_a_nebulas_safety_halo_is_still_reached_round_it() {
     // (0, 2150) is 650 from the centre: outside the nebula (400), inside
     // the halo planned round (720). The way there must not cut the nebula.
     let centre = v(0, 1500);
-    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)]);
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400)]);
     let ship = put(&mut sim, "fx_cruiser", v(0, 0));
     go(&mut sim, ship, v(0, 2150));
     let mut closest = f64::MAX;
@@ -659,7 +689,7 @@ fn a_craft_wedged_in_a_pocket_keeps_its_order() {
 fn a_cold_cache_every_tick_runs_the_same_digests() {
     let db = content(None);
     let regions = vec![
-        sphere(RegionKind::Nebula, "fx_mutara", 0, 2500, 800),
+        sphere(RegionKind::Nebula, "fx_toxic", 0, 2500, 800),
         sphere(RegionKind::AsteroidField, "fx_asteroids", 2500, 2500, 400),
     ];
     let mut warm = sim_with(regions, db.clone());
@@ -910,7 +940,7 @@ fn a_changed_frame_body_hazard_area_cost_or_solid_count_builds() {
 
 /// `cross` with a `PathPlanning` edit sent first (LUA-41).
 fn cross_with_planning(pathing: Option<PathingRules>, planning: bool) -> f64 {
-    let mut sim = sim_with(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)], content(pathing));
+    let mut sim = sim_with(vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400)], content(pathing));
     let c = Command {
         player: PlayerId::SCRIPT,
         seq: 0,
@@ -1009,7 +1039,7 @@ fn fly_across(sim: &mut Sim, centre: Vec3) -> f64 {
 /// go round it.
 #[test]
 fn a_removed_nebula_no_longer_shapes_the_route() {
-    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)]);
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400)]);
     edit_nebula(&mut sim, crate::command::RegionEdit::Remove(0));
     let closest = fly_across(&mut sim, v(0, 1500));
     assert!(closest < 10.0, "still went round the removed nebula: {closest} from its centre");
@@ -1018,7 +1048,7 @@ fn a_removed_nebula_no_longer_shapes_the_route() {
 /// The plan is kept from tick to tick; removing a nebula builds it again, without it.
 #[test]
 fn removing_a_nebula_rebuilds_the_plan() {
-    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)]);
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400)]);
     let rules = sim.pathing_rules();
     let plan = sim.nebula_plan(&rules);
     assert_eq!(plan.hazards.len(), 1);
@@ -1034,7 +1064,7 @@ fn removing_a_nebula_rebuilds_the_plan() {
 #[test]
 fn the_leftovers_of_a_moved_then_removed_nebula_are_still_planned_round() {
     // Placed off the course, drawn on it, then removed: the leftover on the course is the drawn one.
-    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 3000, 1500, 400)]);
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_toxic", 3000, 1500, 400)]);
     edit_nebula(&mut sim, crate::command::RegionEdit::Move(0, v(0, 1500)));
     let rules = sim.pathing_rules();
     assert_eq!(sim.nebula_plan(&rules).hazards.len(), 1, "a move leaves the effect, and the plan, at the map position");
@@ -1049,7 +1079,7 @@ fn the_leftovers_of_a_moved_then_removed_nebula_are_still_planned_round() {
 /// A move changes only where the nebula is drawn: the plan, at the map position, is kept.
 #[test]
 fn moving_a_nebula_keeps_the_plan() {
-    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_mutara", 0, 1500, 400)]);
+    let mut sim = sim(vec![sphere(RegionKind::Nebula, "fx_toxic", 0, 1500, 400)]);
     let rules = sim.pathing_rules();
     let plan = sim.nebula_plan(&rules);
     edit_nebula(&mut sim, crate::command::RegionEdit::Move(0, v(2000, 1500)));
@@ -1075,7 +1105,7 @@ fn a_nebula_without_effects_leaves_nothing_to_plan_round_when_removed() {
 /// A nebula whose `lifeTimer` runs out leaves the plan as a mission's removal takes it.
 #[test]
 fn a_nebula_whose_life_timer_runs_out_leaves_the_plan() {
-    let fading = nebula("fx_fading", "effectRadius = 400\npathing_cost = 400\nlifeTimer = 2\n");
+    let fading = nebula("fx_fading", "effectRadius = 400\npathing_cost = 400\ndamageValue = 5\nlifeTimer = 2\n");
     let mut sim = sim_with(vec![sphere(RegionKind::Nebula, "fx_fading", 0, 1500, 400)], content_as(sta_content::fake::db().profile(), None, vec![fading]));
     let rules = sim.pathing_rules();
     assert_eq!(sim.nebula_plan(&rules).hazards.len(), 1);
@@ -1246,7 +1276,7 @@ fn a_straightened_leg_keeps_its_clearance_round_a_corner() {
                     area: None,
                 };
                 super::frame(&mut spec, p, t);
-                let super::Plan::Aim(a) = super::plan(&mut cache, spec, p, t, Fixed::ZERO, Fixed::ZERO, &mut None) else { continue };
+                let super::Plan::Aim(a) = super::plan(&mut cache, spec, p, t, Fixed::ZERO, Fixed::ZERO, super::Costing::none(), &mut None) else { continue };
                 let (px, pz, ax, az) = (p.x.to_f32() as f64, p.z.to_f32() as f64, a.x.to_f32() as f64, a.z.to_f32() as f64);
                 let nearest = (0..=400)
                     .map(|s| s as f64 / 400.0)
@@ -1329,7 +1359,7 @@ fn a_leader_route_keeps_its_clearance_round_a_corner() {
                 area: None,
             };
             super::frame(&mut spec, p, t);
-            let points = super::plan_points(&mut cache, spec, p, t, t);
+            let points = super::plan_points(&mut cache, spec, p, t, t, super::Costing::none());
             let mut from = p;
             for &to in &points {
                 let (ax, az, bx, bz) = (from.x.to_f32() as f64, from.z.to_f32() as f64, to.x.to_f32() as f64, to.z.to_f32() as f64);

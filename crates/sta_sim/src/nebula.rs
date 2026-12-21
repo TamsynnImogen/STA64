@@ -316,13 +316,21 @@ fn dt() -> Fixed {
 /// when they leave it as it is.
 fn speed_caps(db: &ContentDb, u: &Entity, keys: &[ContentKey]) -> Option<(Fixed, Fixed)> {
     let (impulse, warp) = (u.stats.max_speed, u.stats.warp_speed);
+    let (new_impulse, new_warp) = capped_speeds(db.profile(), impulse, warp, keys.iter().filter_map(|k| effects(db, *k)));
+    (new_impulse < impulse || new_warp < warp).then_some((new_impulse.min(impulse), new_warp.min(warp)))
+}
+
+/// A craft's `(impulse, warp)` speeds inside the nebula kinds `kinds`, from its own `impulse` and
+/// `warp`: what [`Sim::nebula_speed_caps`] flies, and what the route planner costs a nebula by
+/// (`nav`). Never above the craft's own speeds.
+pub(crate) fn capped_speeds<'a>(profile: Profile, impulse: Fixed, warp: Fixed, kinds: impl Iterator<Item = &'a NebulaEffects>) -> (Fixed, Fixed) {
     let mut fraction = Fixed::ONE;
     let mut cap = impulse.max(warp);
     // Interim, not measured: Armada I keeps the coefficient rule; the Armada
     // II family ignores the coefficient and the limit (measured on stock
     // Armada II 1.1 only; the other family profiles by engine family, Native by choice).
-    let coefficient_rule = db.profile() == Profile::Sta1Classic;
-    for e in keys.iter().filter_map(|k| effects(db, *k)) {
+    let coefficient_rule = profile == Profile::Sta1Classic;
+    for e in kinds {
         match e.max_speed_fraction {
             Some(f) => {
                 cap = cap.min(impulse * f);
@@ -340,7 +348,7 @@ fn speed_caps(db: &ContentDb, u: &Entity, keys: &[ContentKey]) -> Option<(Fixed,
     let floor = crate::speed_override::HELD_SPEED;
     let new_impulse = (impulse * fraction).min(cap).max(floor);
     let new_warp = (warp * fraction).min(cap).max(Fixed::ZERO);
-    (new_impulse < impulse || new_warp < warp).then_some((new_impulse.min(impulse), new_warp.min(warp)))
+    (new_impulse.min(impulse), new_warp.min(warp))
 }
 
 fn effects(db: &ContentDb, key: ContentKey) -> Option<&NebulaEffects> {

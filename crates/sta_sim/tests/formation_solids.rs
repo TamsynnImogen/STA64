@@ -1,0 +1,217 @@
+//! ADR 0011 G5, the solids rule: formation followers whose slot would put their body into a
+//! solid follow the leader's track instead and return to their slot once it is clear.
+//!
+//! Authored data only (`fake::db_with_formations()` and synthetic units built in code; no game
+//! files, ADR 0003). The rule is STA64's own, not measured.
+
+use std::sync::Arc;
+
+use sta_content::{ContentDb, MapDef, MoveStats, Profile, Region, RegionKind, RegionShape, Rules, UnitDef};
+use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
+use sta_sim::command::{Command, CommandKind, MoveMode, Order};
+use sta_sim::group::rotate_offset;
+use sta_sim::movement::FORM_LINE;
+use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use sta_sim::{Sim, SimEvent, WorldSource};
+
+fn fx(n: i32) -> Fixed {
+    Fixed::from_int(n)
+}
+
+fn v(x: i32, z: i32) -> Vec3 {
+    Vec3 { x: fx(x), y: Fixed::ZERO, z: fx(z) }
+}
+
+fn dist_xz(a: Vec3, b: Vec3) -> f32 {
+    let dx = a.x - b.x;
+    let dz = a.z - b.z;
+    (dx * dx + dz * dz).sqrt().to_f32()
+}
+
+fn seat(id: u8) -> PlayerSetup {
+    PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human }
+}
+
+/// Armada II content: a craft of `radius` (body three quarters of it) and a planet (radius 300,
+/// solid 225).
+fn db(radius: i32) -> Arc<ContentDb> {
+    let base = sta_content::fake::db_with_formations();
+    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_moon" {
+            u.radius = fx(300);
+        }
+        b = b.unit(u);
+    }
+    let mut light = UnitDef::new("fx_light", "craft");
+    light.race = "fx".into();
+    light.movement = MoveStats::from_f32(160.0, 1.5, 1.5, 1.2, 0.3);
+    light.hull = fx(300);
+    light.radius = fx(radius);
+    light.stats.ship_type = Some("b".into());
+    let db = b.unit(light).build().expect("builds").with_formations(base.formations().clone()).with_rules(Rules::default());
+    Arc::new(db)
+}
+
+fn sim(radius: i32, regions: Vec<Region>) -> Sim {
+    let mut map = MapDef::empty();
+    map.regions = regions;
+    Sim::from_setup(&GameSetup {
+        seed: 17,
+        map: Arc::new(map),
+        content: db(radius),
+        players: vec![seat(0), seat(1)],
+        options: GameOptions::default(),
+    })
+}
+
+fn order(seq: u32, o: Order) -> Command {
+    Command { player: PlayerId(0), seq, kind: CommandKind::Order(o) }
+}
+
+fn spawn(sim: &mut Sim, odf: &str, player: u8, pos: Vec3) -> EntityId {
+    let key = sim.content().expect("content").key(odf).expect("unit defined");
+    sim.spawn_def(key, PlayerId(player), pos, (Fixed::ZERO, Fixed::ONE)).expect("spawns")
+}
+
+/// Three craft `spacing` apart across the way, ordered in `mode` from z = 0 to z = 5000 (with
+/// `kind`, a SIM-02 formation, or the content's formation when `None`).
+fn three(sim: &mut Sim, spacing: i32, mode: MoveMode, kind: Option<u8>) -> [EntityId; 3] {
+    let ids = [spawn(sim, "fx_light", 0, v(-spacing, 0)), spawn(sim, "fx_light", 0, v(0, 0)), spawn(sim, "fx_light", 0, v(spacing, 0))];
+    let mut cmds = Vec::new();
+    if let Some(kind) = kind {
+        cmds.push(order(0, Order::Formation { units: ids.to_vec(), kind }));
+    }
+    cmds.push(order(1, Order::Move { units: ids.to_vec(), to: v(0, 5000), queue: false, mode: Some(mode) }));
+    sim.step(&cmds);
+    ids
+}
+
+/// An asteroid field of `radius` at `(x, z)`.
+fn field(x: i32, z: i32, radius: i32) -> Region {
+    Region { kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Sphere { centre: v(x, z), radius: fx(radius) } }
+}
+
+/// Each follower's distance across the leader's heading from its live slot (the leader's
+/// position plus its rotated offset).
+fn cross_errors(sim: &Sim, ids: &[EntityId]) -> Vec<f32> {
+    let g = sim.group_of(ids[0]).expect("group").clone();
+    let leader = sim.unit(g.leader).unwrap();
+    let (hx, hz) = (leader.heading.0.to_f32(), leader.heading.1.to_f32());
+    ids.iter()
+        .filter(|&&id| id != g.leader)
+        .map(|&id| {
+            let rot = rotate_offset(g.offset_from_leader(id).unwrap(), leader.heading);
+            let p = sim.unit(id).unwrap().pos;
+            let (dx, dz) = ((p.x - leader.pos.x - rot.x).to_f32(), (p.z - leader.pos.z - rot.z).to_f32());
+            (dx * hz - dz * hx).abs()
+        })
+        .collect()
+}
+
+/// Two asteroid fields leave a gap 40 wider than a large craft's body (body 195) on the line
+/// of flight: the leader plans for its largest member and flies straight through, but the
+/// slots to either side lie in the fields. Every member files through the gap on the leader's
+/// track (none goes round the outside of a field, which splits the group), none is held at a
+/// field (no blocked order), and the formation re-forms beyond the gap: each follower closes on
+/// its slot's line and ends in its slot.
+#[test]
+fn a_formation_files_through_a_narrow_gap_behind_its_leader_and_re_forms() {
+    let (gap_z, half, r) = (1500, 215, 200);
+    let mut sim = sim(260, vec![field(-(half + r), gap_z, r), field(half + r, gap_z, r)]);
+    let ids = three(&mut sim, 540, MoveMode::Formation, None);
+    let g = sim.group_of(ids[0]).expect("group").clone();
+    let leader = g.leader;
+    let mut blocked = 0;
+    let mut through = [false; 3];
+    let (mut exit, mut across): (Option<Vec<f32>>, Option<Vec<f32>>) = (None, None);
+    for _ in 0..3000 {
+        let out = sim.step(&[]);
+        blocked += out.events.iter().filter(|e| matches!(e, SimEvent::OrderBlocked { .. })).count();
+        for (k, &id) in ids.iter().enumerate() {
+            let p = sim.unit(id).unwrap().pos;
+            if (p.z - fx(gap_z)).abs() < fx(30) {
+                assert!(p.x.abs() < fx(half), "{id:?} passed outside the gap at {:?}", p.to_f32());
+                // Filing behind the leader, no follower overtakes it in the gap.
+                assert!(id == leader || sim.unit(leader).unwrap().pos.z > p.z, "{id:?} overtook the leader in the gap");
+                through[k] = true;
+            }
+        }
+        // Beyond the gap each follower steers at its slot again and closes on its slot's line:
+        // slowly, as its slot point lies at the far destination, and along the line it catches
+        // up only on arrival, flying at the leader's speed.
+        let lz = sim.unit(leader).unwrap().pos.z;
+        if lz > fx(2400) && exit.is_none() {
+            exit = Some(cross_errors(&sim, &ids));
+        }
+        if lz > fx(4200) && across.is_none() {
+            across = Some(cross_errors(&sim, &ids));
+        }
+        if ids.iter().all(|&id| sim.unit(id).unwrap().target.is_none()) {
+            break;
+        }
+    }
+    assert_eq!(blocked, 0, "a member was held at a field");
+    assert_eq!(through, [true; 3], "every member passes through the gap");
+    let (exit, across) = (exit.expect("the leader passed the gap"), across.expect("the leader neared the end"));
+    for (a, b) in across.iter().zip(&exit) {
+        assert!(*a + 50.0 < *b, "the followers close on their slots' lines beyond the gap: {exit:?} -> {across:?}");
+    }
+    // Re-formed: every member ends at the leader's position plus its offset (within 20: the
+    // leader's last turn swings the offsets a little).
+    let lu = sim.unit(leader).unwrap();
+    for &id in &ids {
+        let u = sim.unit(id).unwrap();
+        assert!(u.target.is_none(), "{id:?} did not arrive, at {:?}", u.pos.to_f32());
+        let rot = rotate_offset(g.offset_from_leader(id).unwrap(), lu.heading);
+        let slot = Vec3 { x: lu.pos.x + rot.x, y: lu.pos.y, z: lu.pos.z + rot.z };
+        assert!(dist_xz(u.pos, slot) < 20.0, "{id:?} ended off its slot {:?}, at {:?}", slot.to_f32(), u.pos.to_f32());
+    }
+}
+
+/// A group move past a planet: the leader's route turns round it, and a follower on the planet's
+/// side would have its shifted turning point inside the planet. That point is left out: no
+/// point on a follower's way puts its body into the planet.
+#[test]
+fn a_group_moves_points_on_the_way_stay_out_of_solids() {
+    let mut sim = sim(60, Vec::new());
+    let planet = spawn(&mut sim, "fx_moon", 1, v(0, 1500));
+    let centre = sim.unit(planet).unwrap().pos;
+    let ids = three(&mut sim, 140, MoveMode::Group, None);
+    let leader = sim.group_of(ids[0]).expect("group").leader;
+    let mut turns = 0;
+    for &id in ids.iter().filter(|&&id| id != leader) {
+        let mut way: Vec<Vec3> = sim.unit(id).and_then(|u| u.target).into_iter().collect();
+        way.extend(sim.course(id).map(|c| c.waypoints.clone()).unwrap_or_default());
+        way.pop();
+        turns += way.len();
+        for p in way {
+            let d = dist_xz(p, centre);
+            assert!(d >= 225.0 + 45.0, "{id:?} has a point on its way in the planet: {:?}", p.to_f32());
+        }
+    }
+    assert!(turns > 0, "the followers' routes turn round the planet");
+}
+
+/// Fields well clear of every slot lane change nothing: tick for tick the formation flies as it
+/// does in open space.
+#[test]
+fn the_open_space_formation_is_unchanged() {
+    for mode in [MoveMode::Formation, MoveMode::Group] {
+        let mut open = sim(25, Vec::new());
+        let ids = three(&mut open, 60, mode, Some(FORM_LINE));
+        let mut beside = sim(25, vec![field(-1500, 2000, 200), field(1500, 2000, 200)]);
+        let ids_beside = three(&mut beside, 60, mode, Some(FORM_LINE));
+        for tick in 0..1500 {
+            open.step(&[]);
+            beside.step(&[]);
+            for (&a, &b) in ids.iter().zip(&ids_beside) {
+                assert_eq!(open.unit(a).unwrap().pos, beside.unit(b).unwrap().pos, "{mode:?}: tick {tick}");
+            }
+        }
+    }
+}

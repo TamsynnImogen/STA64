@@ -9,6 +9,8 @@
 //! (SIM-23) then takes it round that nebula, rather than aiming into, and flying
 //! through, a nebula the leader's route passes beside. The last point, the
 //! follower's slot at the destination, is left where it is, in a nebula or not.
+//! A point on the way that would put the follower's body into a solid the leader's point is
+//! clear of is left out the same way (ADR 0011 G5, the solids rule; `crate::group::solids`).
 //!
 //! Evidence: read from the executable, static, not measured (TOOL-26). Measured
 //! on stock Armada I: an outer column passing beside a hazard nebula at most
@@ -62,6 +64,8 @@ impl Sim {
             .map_or(Vec3::ZERO, |m| m.offset);
 
         let keep_out = self.formation_keep_out();
+        let obstacles = self.obstacles();
+        let lanes = crate::group::solids::Lanes::new(&obstacles);
         let mut out = Vec::with_capacity(members.len());
         for m in members {
             if m.entity == leader {
@@ -93,12 +97,19 @@ impl Sim {
                     y: pt.y + rot.y,
                     z: pt.z + rot.z,
                 };
+                // ADR 0011 G5, the solids rule: a point on the way into a solid is left out too.
+                let into_solid = |p: Vec3| {
+                    i != last && lanes.as_ref().zip(self.units.get(m.entity)).is_some_and(|(l, u)| l.keeps_out(self.economy.collision_dock_of(m.entity), m.entity, self.body_radius(u.def), p, pt))
+                };
                 if let Some(k) = &keep_out && i != last {
                     if !k.keeps_out(shifted, pt) {
                         let hull = self.units.get(m.entity).map_or(Fixed::ZERO, |u| self.full_radius(u.def));
-                        follower_pts.push(k.clear_black_holes(shifted, pt, hull));
+                        let point = k.clear_black_holes(shifted, pt, hull);
+                        if !into_solid(point) {
+                            follower_pts.push(point);
+                        }
                     }
-                } else {
+                } else if !into_solid(shifted) {
                     follower_pts.push(shifted);
                 }
                 prev = pt;

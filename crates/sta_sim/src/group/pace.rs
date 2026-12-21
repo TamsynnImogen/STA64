@@ -20,7 +20,7 @@ pub(crate) enum PaceCap {
 }
 
 impl Sim {
-    fn is_group_member_warping(&self, u: &crate::Entity) -> bool {
+    pub(crate) fn is_group_member_warping(&self, u: &crate::Entity) -> bool {
         (self.warp_allowed() && self.scripted.is_warp(u.id) && u.stats.warp_speed > u.stats.max_speed)
             || self.approach_warp.contains(u.id)
     }
@@ -57,7 +57,9 @@ impl Sim {
             return Vec::new();
         }
         if is_a1_profile(self.content.as_deref()) {
-            return self.a1_group_pace_caps(nebula_caps);
+            let mut out = self.a1_group_pace_caps(nebula_caps);
+            self.trail_pace(&mut out);
+            return out;
         }
         let rules = self.group_rules();
         let slowdown = rules.leader_slowdown.max(Fixed::ZERO);
@@ -140,7 +142,7 @@ impl Sim {
                 }
             }
         }
-        out.sort_by_key(|(id, _)| *id);
+        self.trail_pace(&mut out);
         out
     }
 }

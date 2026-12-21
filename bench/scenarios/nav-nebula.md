@@ -3,11 +3,11 @@
 Tier: 1
 Scene: nav-nebula Seed=3
 
-The map has one authored hazard nebula (`fx_route_hazard`, with
-`pathing_cost = 1700`), a sphere of 400 units at
+The map has one authored hazard nebula (`fx_route_hazard`, which hurts the
+hull with `damageValue`), a sphere of 400 units at
 (0,0,1500). A ship at the origin (body 75) is ordered to (0,0,3000),
-straight through it. The path planner (SIM-23) costs the nebula's cells at
-its `pathing_cost` against open space's 100, so the ship routes round it and
+straight through it. The path planner (SIM-23) keeps out of a nebula that
+leaves lasting damage (ADR 0011 G15), so the ship routes round it and
 arrives without its body ever touching the nebula.
 
 1. Scene "goto ship 0 0 3000"
