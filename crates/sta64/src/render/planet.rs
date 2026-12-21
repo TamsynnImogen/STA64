@@ -240,10 +240,12 @@ fn mean_colour(loader: &Loader, name: &str) -> Option<[f32; 3]> {
     Some(s.map(|v| (v / n / 255.0) as f32))
 }
 
-/// Whether the ground texture `name` carries an alpha channel; `None` when its format cannot be checked on the CPU.
+/// Whether the ground texture `name` carries an alpha channel that says anything: one that is 255 everywhere reads
+/// like no channel (it would light the whole half), as a DXT1 texture does. `None` when its format cannot be checked
+/// on the CPU.
 fn texture_has_alpha(loader: &Loader, name: &str) -> Option<bool> {
     let (path, fmt) = sta_assets::find_texture(loader.vfs, name)?;
-    sta_assets::decode_rgba(loader.vfs, &path, fmt).ok().map(|img| img.has_alpha)
+    sta_assets::decode_rgba(loader.vfs, &path, fmt).ok().map(|img| img.has_alpha && img.pixels.chunks_exact(4).any(|p| p[3] != 255))
 }
 
 /// One warning per texture: with `STA64_groundAlphaGlow` on, a ground texture without alpha would read as alpha 1
@@ -353,7 +355,7 @@ pub fn spawn(
             if keys.ground_alpha_glow && tex.is_some() {
                 match texture_has_alpha(loader, &name) {
                     Some(true) => glow.x = 1.0,
-                    Some(false) => warn_no_alpha_glow(&name, "has no alpha channel"),
+                    Some(false) => warn_no_alpha_glow(&name, "has no alpha channel, or one that is opaque everywhere"),
                     None => warn_no_alpha_glow(&name, "is in a format whose alpha channel cannot be checked (use TGA or DDS)"),
                 }
             }
@@ -1989,13 +1991,13 @@ mod tests {
 
     /// The glow flag each hemisphere's material carries after `spawn`, for a ground whose first half has an alpha
     /// channel and whose second half has none.
-    fn glow_flags(key_on: bool) -> Vec<f32> {
+    fn glow_flags(key_on: bool, first: &[u8], second: Vec<u8>) -> Vec<f32> {
         use super::*;
-        let dir = std::env::temp_dir().join(format!("sta64-groundglow-{key_on}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sta64-groundglow-{key_on}-{}-{}", first[3], std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("textures")).unwrap();
-        std::fs::write(dir.join("textures/Glowy1.tga"), tga(2, 2, &[10, 20, 30, 128].repeat(4))).unwrap();
-        std::fs::write(dir.join("textures/Glowy2.tga"), tga24(2, 2, &[10, 20, 30].repeat(4))).unwrap();
+        std::fs::write(dir.join("textures/Glowy1.tga"), tga(2, 2, &first.repeat(4))).unwrap();
+        std::fs::write(dir.join("textures/Glowy2.tga"), second).unwrap();
         let mut vfs = sta_vfs::Vfs::default();
         vfs.push_dir("test".into(), dir).unwrap();
         let mut world = World::new();
@@ -2021,9 +2023,12 @@ mod tests {
     /// alpha 1 and would light the whole planet. With the key off nothing does.
     #[test]
     fn ground_alpha_glow_only_for_a_texture_with_alpha() {
-        let mut on = glow_flags(true);
+        let no_alpha = || tga24(2, 2, &[10, 20, 30].repeat(4));
+        let mut on = glow_flags(true, &[10, 20, 30, 128], no_alpha());
         on.sort_by(f32::total_cmp);
         assert_eq!(on, [0.0, 1.0], "one half with alpha glows, the half without does not");
-        assert_eq!(glow_flags(false), [0.0, 0.0], "key off: nothing glows");
+        assert_eq!(glow_flags(false, &[10, 20, 30, 128], no_alpha()), [0.0, 0.0], "key off: nothing glows");
+        // A 32-bit texture whose alpha is 255 everywhere says nothing: it does not glow either.
+        assert_eq!(glow_flags(true, &[10, 20, 30, 255], tga(2, 2, &[10, 20, 30, 255].repeat(4))), [0.0, 0.0]);
     }
 }

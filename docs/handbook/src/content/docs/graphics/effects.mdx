@@ -613,8 +613,9 @@ between. It works in Stock and Refit, on the day and the night side.
   soft edges; DXT1 alpha is on or off only. A half whose texture has no alpha
   channel does not glow (it would read as alpha 1 and light the whole planet,
   night side included) and the game logs one warning naming the texture. A
-  32-bit TGA whose alpha is white everywhere does have an alpha channel and
-  lights the whole half: leave the key off, or paint the alpha, for such a half.
+  32-bit texture whose alpha is white (255) everywhere counts as having no
+  alpha channel, as a DXT1 texture does: it does not glow and logs the same
+  warning, so a half you have not painted yet keeps its night side.
   Other formats cannot be checked and do not glow either.
 - `STA64_groundLight` acts on the lit part only. `STA64_groundEmissive` still
   adds on top of the glow, and so do the highlight and Refit's haze.
