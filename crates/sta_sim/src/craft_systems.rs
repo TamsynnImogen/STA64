@@ -61,7 +61,7 @@ impl CraftSystems {
         self.0.is_empty()
     }
 
-    fn edit(&mut self, id: EntityId, f: impl FnOnce(&mut Row)) {
+    pub(crate) fn edit(&mut self, id: EntityId, f: impl FnOnce(&mut Row)) {
         let mut row = self.0.remove(&id).unwrap_or_default();
         f(&mut row);
         if row != Row::default() {
@@ -114,7 +114,7 @@ impl CraftSystems {
 }
 
 impl Sim {
-    fn system_switched_off(&self, id: EntityId, n: usize) -> bool {
+    pub(crate) fn system_switched_off(&self, id: EntityId, n: usize) -> bool {
         let Some(u) = self.units.get(id) else { return false };
         match SYSTEMS[n] {
             Subsystem::Engines => u.flags.contains(UnitFlags::ENGINES_OFF),
@@ -124,7 +124,7 @@ impl Sim {
     }
 
     /// The switch alone, raw: no engine stop, no emptied shields.
-    fn set_system_switch(&mut self, id: EntityId, n: usize, off: bool) {
+    pub(crate) fn set_system_switch(&mut self, id: EntityId, n: usize, off: bool) {
         match SYSTEMS[n] {
             Subsystem::Engines => { self.set_flag(id, UnitFlags::ENGINES_OFF, off); }
             Subsystem::Weapons => { self.set_flag(id, UnitFlags::WEAPONS_OFF, off); }
@@ -173,7 +173,7 @@ impl Sim {
     /// System `n`'s hit points, the maximum a script wrote (else the class's) and the class's
     /// full points: `[now, maximum, full]`. The class's points are the game's own (the content
     /// load applies each game's minimal system and bonus to `system_hit_points`, #2122).
-    fn system_points(&self, id: EntityId, n: usize) -> Option<[Fixed; 3]> {
+    pub(crate) fn system_points(&self, id: EntityId, n: usize) -> Option<[Fixed; 3]> {
         let u = self.units.get(id)?;
         let def = self.content.as_deref()?.unit(u.def)?;
         let full = def.system_hit_points[n];

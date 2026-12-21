@@ -709,6 +709,43 @@ impl Specials {
         });
     }
 
+    /// `transferStats` under the Fleet Operations hooks: the timed disables running on `old`'s
+    /// systems run on `new` for the time they have left, for each system in `present` (bit `n` in
+    /// [`crate::combat::damage::system`] order; the hooks copy a system's disable timer only onto
+    /// a system the new craft has; read from the hooks, static).
+    pub(crate) fn copy_timed_disables(&mut self, old: EntityId, new: EntityId, present: u8, now: Tick) {
+        let copies: Vec<Effect> = self.a2.effects.iter()
+            .filter(|e| e.target == old && e.until > now && matches!(e.status,
+                Status::Disable(sub) if present & (1 << crate::combat::damage::system(sub)) != 0))
+            .map(|e| Effect { target: new, ..*e })
+            .collect();
+        for effect in copies {
+            self.a2.record_effect(effect);
+        }
+    }
+
+    /// `transferStats` under the Fleet Operations hooks: a slowing effect on `old` is copied onto
+    /// `new` with the time it has left, and the new craft's speed limit is the old one's in
+    /// proportion to the two classes' speeds (read from the hooks, static). STA64's slow is a share
+    /// of the class's own speed, so the same share gives that proportion.
+    pub(crate) fn copy_slow(&mut self, old: EntityId, new: EntityId, now: Tick) {
+        let copies: Vec<Effect> = self.a2.effects.iter()
+            .filter(|e| e.target == old && e.until > now && matches!(e.status, Status::Stock(stock::Status::Slow(_))))
+            .map(|e| Effect { target: new, ..*e })
+            .collect();
+        if copies.is_empty() {
+            return;
+        }
+        self.a2.effects.retain(|e| e.target != new || !matches!(e.status, Status::Stock(stock::Status::Slow(_))));
+        self.a2.effects.extend(copies);
+    }
+
+    /// A gravity slow of `id` to `fraction` of its speed (tests).
+    #[cfg(test)]
+    pub(crate) fn slow_for_test(&mut self, id: EntityId, fraction: Fixed) {
+        self.a2.effects.push(Effect { target: id, source: id, weapon: ContentKey(0), status: Status::Stock(stock::Status::Slow(fraction)), until: Tick::MAX });
+    }
+
     /// A timed disable of `sub` on `id` until `until` (tests).
     #[cfg(test)]
     pub(crate) fn hold_a2_for_test(&mut self, id: EntityId, sub: Subsystem, until: Tick) {

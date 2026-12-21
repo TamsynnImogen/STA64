@@ -5,6 +5,7 @@ status: works
 sources:
   - crates/sta_content/src/build_availability.rs
   - crates/sta_content/src/launch.rs
+  - crates/sta_content/src/model_sphere.rs
   - crates/sta_content/src/resources.rs
   - crates/sta_content/src/freight.rs
   - crates/sta_sim/src/economy/mod.rs
@@ -98,7 +99,11 @@ Each profile reads the freighter and economy keys its original game reads:
   omit the key, the game tries a fixed default node of the model first. When
   that node is missing from the model, or the key is empty, the unit appears
   ahead of the yard along its forward axis, at a distance proportional to the
-  model's bounding radius, not at its centre. Armada I and Native have no such
+  model's bounding radius, not at its centre. The new ship then flies straight
+  along the node's forward axis, climbing or diving with it, until it is a
+  little more than the two units' radii past the node, and only then turns to
+  its rally point. The default rally point sits at the height of the yard
+  model's centre, not its origin. Armada I and Native have no such
   rule: a missing node puts the unit at the yard's centre (Native also keeps it
   at the yard's level).
 - **Armada I freight.** Only a `mining` station takes dilithium.
