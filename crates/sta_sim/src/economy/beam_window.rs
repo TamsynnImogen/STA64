@@ -15,7 +15,7 @@
 //! least one); the delay before the original's beam first hits and the frame its life runs out on
 //! are not measured. A shot still alive when the freighter stops working the node (a stop, a move,
 //! a full hold, the trip to the dock) keeps mining from the freighter's node for the rest of its
-//! `lifeSpan` (matching `MiningBeam::Simulate`, read from the Armada II and Roots executables,
+//! `lifeSpan` (read from the Armada II and Roots executables,
 //! static; FO3/FO4 derived), ending early only if the freighter or node is gone or the freighter
 //! switches to another resource. The shot delay is the weapon's own, without the crew and effect
 //! factors of combat weapons (the shipped mining weapons turn the crew factor off). Shots without
