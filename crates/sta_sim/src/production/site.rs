@@ -19,7 +19,9 @@
 //!   lies strictly inside the map shrunk by `RTS_CFG.h`'s `MAP_EDGE_BUFFER`;
 //! - the station grid: that grown footprint does not overlap another
 //!   station's footprint grown by its own `footprintBuffer`, for stations
-//!   whose buffer is above 0 and that `addToPlanner` does not leave out;
+//!   whose buffer is above 0 and that `addToPlanner` does not leave out.
+//!   Both boxes count in whole cells of `STATION_PLACEMENT_GRID_SIZE` from
+//!   the map's minimum corner ([`StationGrid`]);
 //! - other objects: the footprint without `footprintBuffer` does not overlap
 //!   another object. An `is_starbase` class is not such an object at the
 //!   default map depth, the only one STA64 has; it blocks through the grid.
@@ -257,12 +259,66 @@ pub struct Candidate {
     /// `Some`: the Armada II family's edge rule, strictly inside the map shrunk
     /// by this margin. `None`: STA64's rule, inside the map or on its edge.
     pub edge_margin: Option<Fixed>,
+    /// `Some`: the Armada II family's station grid cell side; the grid layer
+    /// compares whole cells ([`StationGrid`]). `None`: exact rectangles.
+    pub grid_cell: Option<Fixed>,
 }
 
 impl Candidate {
     /// A plain footprint under STA64's own edge rule.
     pub fn plain(body: Bounds) -> Self {
-        Self { body, clearance: body, edge_margin: None }
+        Self { body, clearance: body, edge_margin: None, grid_cell: None }
+    }
+}
+
+/// The Armada II family's station placement grid (read from the executable, static; every Armada II
+/// family engine): cells of side `STATION_PLACEMENT_GRID_SIZE` counted from the map's minimum x and z
+/// corner, as many per axis as whole cells fit in the map. A box covers the cells from the one holding its
+/// minimum corner to the one holding its maximum corner, both included: each corner's offset from the map
+/// corner is divided by the cell side and cut toward zero, then clamped to the grid (below 0 to the first
+/// cell, past the end to the last). A box whose maximum cell comes before its minimum one covers none.
+/// Placed stations block the cells of their grown box; a site is refused when its grown box covers a
+/// blocked cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StationGrid {
+    origin: (Fixed, Fixed),
+    cell: Fixed,
+    count: (i64, i64),
+}
+
+impl StationGrid {
+    /// The grid of a map spanning `lo..hi` with cells of side `cell`; `None` when `cell` is not positive.
+    pub fn new(lo: Vec3, hi: Vec3, cell: Fixed) -> Option<Self> {
+        if cell <= Fixed::ZERO {
+            return None;
+        }
+        let whole = |span: Fixed| (i128::from(span.to_bits()) / i128::from(cell.to_bits())) as i64;
+        Some(Self {
+            origin: (lo.x, lo.z),
+            cell,
+            count: (whole(subtract(hi.x, lo.x)), whole(subtract(hi.z, lo.z))),
+        })
+    }
+
+    fn index(&self, at: Fixed, origin: Fixed, count: i64) -> i64 {
+        // Integer division cuts toward zero, as the engine's conversion does.
+        let i = (i128::from(subtract(at, origin).to_bits()) / i128::from(self.cell.to_bits())) as i64;
+        i.max(0).min(count.max(1) - 1)
+    }
+
+    /// The cells `b` covers, `((x0, x1), (z0, z1))`, both ends included.
+    pub fn cells(&self, b: Bounds) -> ((i64, i64), (i64, i64)) {
+        let x = |v| self.index(v, self.origin.0, self.count.0);
+        let z = |v| self.index(v, self.origin.1, self.count.1);
+        ((x(b.min.0), x(b.max.0)), (z(b.min.1), z(b.max.1)))
+    }
+
+    /// Whether `a` and `b` cover a common cell.
+    pub fn shares_cell(&self, a: Bounds, b: Bounds) -> bool {
+        let (ax, az) = self.cells(a);
+        let (bx, bz) = self.cells(b);
+        let meet = |(a0, a1): (i64, i64), (b0, b1): (i64, i64)| a0.max(b0) <= a1.min(b1);
+        meet(ax, bx) && meet(az, bz)
     }
 }
 
@@ -273,6 +329,11 @@ pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fi
         clearance: station_clearance(db, what, at, heading),
         edge_margin: db.profile().is_armada2()
             .then(|| db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO).max(Fixed::ZERO)),
+        grid_cell: db.profile().is_armada2().then(|| {
+            Some(db.rules().cfg.station_grid_size())
+                .filter(|cell| *cell > Fixed::ZERO)
+                .unwrap_or_else(|| Fixed::from_f64(sta_content::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE))
+        }),
     }
 }
 
@@ -328,8 +389,8 @@ pub fn station_blocks_approach(from: Vec3, to: Vec3, station: Vec3, station_radi
     crate::nav::segment_near(from, to, station, radius)
 }
 
-/// Shared rectangle intersection test. The grid's outer border is clipped to
-/// these exact bounds; cell spacing is presentation only.
+/// Shared rectangle intersection test under STA64's own rule: exact
+/// rectangles, no station grid.
 pub fn check_bounds(
     bounds: Option<&(Vec3, Vec3)>,
     candidate: Bounds,
@@ -339,6 +400,10 @@ pub fn check_bounds(
 }
 
 /// The three placement layers: the map edge, the station grid and other objects.
+/// The grid layer counts whole cells when the candidate has a grid cell and the
+/// map is bounded (its minimum corner is the grid's origin); without a map (an
+/// orbital site, which the engine does not test against the grid) it compares
+/// exact rectangles.
 pub fn check_candidate(
     bounds: Option<&(Vec3, Vec3)>,
     candidate: Candidate,
@@ -355,9 +420,13 @@ pub fn check_candidate(
             return Err(SiteError::OffMap);
         }
     }
+    let grid = bounds.zip(candidate.grid_cell).and_then(|((lo, hi), cell)| StationGrid::new(*lo, *hi, cell));
+    let grid_blocks = |g: Bounds| match grid {
+        Some(grid) => grid.shares_cell(candidate.clearance, g),
+        None => candidate.clearance.overlaps(g),
+    };
     if others.into_iter().any(|other| {
-        other.body.is_some_and(|b| candidate.body.overlaps(b))
-            || other.grid.is_some_and(|g| candidate.clearance.overlaps(g))
+        other.body.is_some_and(|b| candidate.body.overlaps(b)) || other.grid.is_some_and(grid_blocks)
     }) {
         return Err(SiteError::Blocked);
     }
