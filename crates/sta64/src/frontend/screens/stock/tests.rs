@@ -520,6 +520,44 @@ fn build_time_steps_are_bounded_and_survive_the_advanced_dialog_and_launch() {
 }
 
 #[test]
+fn the_hook_switch_controls_visibility_and_the_selected_value_reaches_the_match() {
+    use sta_assets::cfg_h::CfgH;
+    use sta_content::Profile::*;
+
+    for profile in [Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+        for value in [None, Some(0), Some(1), Some(2)] {
+            let cfg = value.map(|v| CfgH::parse(&format!("int GAME_OPTIONS_WARP = {v};\n")));
+            let mut data = four_races();
+            data.content = warp_content(profile, None);
+            data.show_warp = ScreenData::warp_control(profile, cfg.as_ref());
+            let visible = profile == Sta2Classic ||
+                (matches!(profile, Fo3 | FleetOps4 | Fo4) && matches!(value, None | Some(1)));
+            assert_eq!(data.warp_offered(), visible, "{profile:?} {value:?}");
+            assert!(data.content.rules().warp_enabled());
+            for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+                let mut app = app_with(data.clone(), None, 1.0);
+                app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+                go(&mut app, Screen::Setup);
+                press(&mut app, Act::Goto(Screen::Advanced));
+                let count = app.world_mut().query::<&Act>().iter(app.world()).filter(|a| **a == Act::ToggleWarp).count();
+                assert_eq!(count, usize::from(visible), "{profile:?} {value:?}");
+                if visible {
+                    press(&mut app, Act::ToggleWarp);
+                    press(&mut app, Act::CloseAdvanced(false));
+                    assert!(app.world().resource::<SetupDraft>().options.allow_warp);
+                    press(&mut app, Act::Goto(Screen::Advanced));
+                    press(&mut app, Act::ToggleWarp);
+                }
+                press(&mut app, Act::CloseAdvanced(true));
+                let start = app.world().resource::<SetupDraft>().to_setup(&data).expect("skirmish");
+                assert_eq!(start.options.allow_warp, !visible);
+                assert_eq!(sta_sim::Sim::from_setup_with_warnings(&start).0.match_warp_off(), visible);
+            }
+        }
+    }
+}
+
+#[test]
 fn warp_allowed_is_offered_only_where_the_content_has_it_and_cancel_and_default_follow_the_draft() {
     for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
         let mut data = four_races();

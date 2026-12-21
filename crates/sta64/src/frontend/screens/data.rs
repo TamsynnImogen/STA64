@@ -134,6 +134,9 @@ pub struct ScreenData {
     /// The mounted shell's officer selector. Hiding it does not remove the
     /// simulation's officer limit or change an agreed match option.
     pub show_officer_limit: bool,
+    /// Shell visibility only. A hidden control leaves the match default
+    /// enabled and has no authority over a setting agreed by peers.
+    pub show_warp: bool,
     pub maps: Vec<MapEntry>,
     pub mods: Vec<ModEntry>,
     /// What the mod select screen calls the plain install (its folder's name);
@@ -146,9 +149,21 @@ pub struct ScreenData {
 
 impl ScreenData {
     /// The hook tests for exactly one. Default on per the guide (p. 114).
-    /// This is presentation only, like the row labels (ADR 0004 D10).
+    /// These are presentation controls, like the row labels (ADR 0004 D10).
+    fn hook_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, name: &str) -> bool {
+        !profile.has_fo_hook() || cfg.and_then(|h| h.i64(name)).unwrap_or(1) == 1
+    }
+
     pub(crate) fn officer_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> bool {
-        !profile.has_fo_hook() || cfg.and_then(|h| h.i64("GAME_OPTIONS_OFFICERS")).unwrap_or(1) == 1
+        Self::hook_control(profile, cfg, "GAME_OPTIONS_OFFICERS")
+    }
+
+    pub(crate) fn warp_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> bool {
+        Self::hook_control(profile, cfg, sta_content::rules::WARP_KEY)
+    }
+
+    pub(crate) fn warp_offered(&self) -> bool {
+        self.show_warp && GameOptions::warp_offered(&self.content)
     }
 
     /// Races in the mounted install's skirmish setup order.
@@ -243,6 +258,7 @@ impl ScreenData {
             races: Arc::new(sta_content::Races::default()),
             colours: TeamColours::default(),
             show_officer_limit: true,
+            show_warp: true,
             maps: vec![MapEntry::new(two), MapEntry::new(four)],
             mods: vec![m("fx_balance", "Balance Pack", "Rebalances every ship.", None), m("fx_ships", "Extra Ships", "Adds a cruiser.", Some("fx_balance"))],
         }

@@ -151,8 +151,14 @@ fn capture_with_data(
                 assert!(launch.max.x <= bounds(Slot::SetupLoad).min.x);
             }
         } else {
-            let expected = app.world().resource::<ScreenData>().show_officer_limit;
-            assert_eq!(regions.iter().any(|(slot, _)| *slot == Slot::AdvancedOfficers), expected);
+            let data = app.world().resource::<ScreenData>();
+            let expected = data.warp_offered();
+            assert_eq!(regions.iter().any(|(slot, _)| *slot == Slot::AdvancedOfficers), data.show_officer_limit);
+            let warp = app.world_mut().query::<&Act>().iter(app.world()).filter(|a| **a == Act::ToggleWarp).count();
+            assert_eq!(warp, usize::from(expected), "{name}: Warp controls");
+            if expected {
+                bounds(Slot::AdvancedDirectorsCut);
+            }
             let steppers = app.world_mut().query::<(&Act, &ComputedNode, &bevy::ui::UiGlobalTransform)>()
                 .iter(app.world()).filter(|(a, ..)| matches!(a, Act::SetBuildTime(_)))
                 .map(|(_, n, t)| Rect::from_center_size(t.translation, n.size())).collect::<Vec<_>>();

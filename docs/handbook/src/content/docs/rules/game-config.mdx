@@ -67,6 +67,18 @@ to show the selector. The limit still comes from the selected
 `MP_OFFICER_LIMIT` entry. Hiding the control leaves that rule in force.
 Armada I and stock Armada II ignore the visibility switch.
 
+### Show or hide the Warp choice
+
+On Fleet Operations profiles, set `GAME_OPTIONS_WARP` to `1` or omit it to
+show the control in Advanced. Other tested values (`0` and `2`) hide it.
+STA64 uses the same visibility rule in the lobby. Stock Armada II offers the
+choice regardless of that field. Armada I has a separate cruise model.
+
+The match starts with Warp allowed by default. Turning it off at setup
+prevents warp for the match, even if a mission later enables it. Leaving it
+on still respects mission restrictions and each ship's capabilities. Hiding
+the control leaves the default in force.
+
 ### See which of your keys are ignored
 
 ```sh

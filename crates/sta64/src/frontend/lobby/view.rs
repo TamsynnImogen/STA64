@@ -491,7 +491,7 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
     // The same slot as Director's Cut (different profiles, never together). Where the content offers the option the
     // host sets it while the room is open; a joiner sees the host's choice and cannot change it. STA64's own, INTERIM:
     // offered here as in the skirmish, in the slot of Director's Cut.
-    if sta_sim::setup::GameOptions::warp_offered(&ctx.data.content) {
+    if ctx.data.warp_offered() {
         let (key, fallback) = crate::frontend::screens::view::warp_label(view.options.allow_warp);
         act_button(p, ctx, MSlot::DirectorsCut, &cap(ctx, key, fallback), MpAct::ToggleWarp, host && open);
     }

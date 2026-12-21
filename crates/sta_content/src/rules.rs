@@ -680,10 +680,9 @@ impl PopulationRules {
     }
 }
 
-/// The header name STA64 once read as a content-level warp switch (#1102). No profile reads it
-/// (#1382): Armada I, Armada II and Roots have no such name, and the Fleet Operations hooks read
-/// it into a value nothing uses (executables and hooks, static). It labels the digest entry of a
-/// switch set in code ([`Rules::with_warp`]).
+/// Fleet Operations uses this header name for the menu visibility switch (#2421).
+/// The simulation retains its existing digest label for content built with
+/// [`Rules::with_warp`]. Reading this name from a header cannot disable flight.
 pub const WARP_KEY: &str = "GAME_OPTIONS_WARP";
 
 /// Whether content has warp: yes, for every profile; only content built in code may switch it
@@ -2654,11 +2653,11 @@ mod group_tests {
 mod approach_tests {
     use super::*;
 
-    /// [`WARP_KEY`] (#1102, #1382): no profile reads it, so a header that sets it to zero leaves
-    /// warp on, warns nothing and digests like a header without it. Content built in code may still
-    /// switch warp off, and that is digested.
+    /// [`WARP_KEY`] is a shell control (#2421). Changing its visibility
+    /// leaves warp on and the rules digest unchanged. Content built in
+    /// code may still switch warp off, and that is digested.
     #[test]
-    fn the_warp_header_name_is_not_read() {
+    fn warp_menu_visibility_is_independent_of_the_content_rule() {
         let digest = |r: &Rules| crate::digest::ContentDigest::from_entries(r.digest_entries());
         let key = format!("RTS_CFG.h:{WARP_KEY}");
         let (none, w) = Rules::from_header("int SOMETHING_ELSE = 3;\n");
