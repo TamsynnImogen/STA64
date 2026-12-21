@@ -1671,3 +1671,63 @@ fn check_last_socket(profile: sta_content::Profile, first: &str) {
     let b = lab(&mut loaded, 1400.);
     assert_eq!(plan(&mut ai, &mut loaded, &events).0, [(b, key("second"))]);
 }
+
+/// The AI build step of the Armada II family (computer players only): a craft class with
+/// `shipIsBuiltByShips` goes down the station path, so a builder that places it builds it and no
+/// yard queues it; `shipIsBuiltByEvolution` is tested first and makes the AI ignore
+/// `shipIsBuiltByShips`, so the yard orders the class as usual. Armada I reads neither key.
+#[test]
+fn built_by_ships_craft_go_to_a_builder_unless_built_by_evolution() {
+    let builds = |profile: Profile, flags: &str| {
+        let fake = sta_content::fake::db();
+        let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+        for weapon in fake.weapons() { b = b.weapon(weapon.clone()); }
+        for mut unit in fake.units().cloned() {
+            if unit.odf == "fx_cruiser" {
+                unit.stats.built_by_ships = Some(flags.contains("ships"));
+                unit.stats.built_by_evolution = Some(flags.contains("evolution"));
+            }
+            b = b.unit(unit);
+        }
+        let mut rig = sta_content::UnitDef::new("fx_rig", "craft");
+        rig.race = "fx".into();
+        rig.class.0 = "constructionrig".into();
+        rig.build.list = vec![DefRef::new("fx_cruiser")];
+        let db = Arc::new(b.unit(rig).build().unwrap());
+        let key = |name| db.key(name).unwrap();
+        let mut cfg = SkirmishConfig {
+            player: P0, race: "fx".into(), content: Arc::clone(&db), home: Vec3::ZERO,
+            enemy_starts: Vec::new(), nodes: Vec::new(), map: None, seed: 1, params: Params::default(),
+        };
+        cfg.params.miners = 0;
+        cfg.params.build_list = vec![BuildItem { unit: "fx_cruiser".into(), count: Fixed::ONE, base: None, max: None, tech_level: None }];
+        let me = PlayerView {
+            crew: None, id: P0, team: TeamId(0), resources: vec![Fixed::from_int(10_000); 4],
+            officers: [Fixed::ZERO; 2], eliminated: false, relations: Vec::new(),
+        };
+        let unit = |id, def| sta_sim::view::UnitView {
+            id: EntityId(id), def, owner: P0, pos: Vec3::ZERO,
+            heading: (Fixed::ONE, Fixed::ZERO), speed: Fixed::ZERO,
+            hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+            crew: None, energy: None, autonomy: None,
+            flags: sta_sim::view::UnitFlags::SELECTABLE, progress: None,
+        };
+        let units = vec![unit(1, key("fx_station")), unit(2, key("fx_yard")), unit(3, key("fx_rig"))];
+        let mut ai = SkirmishController::new(cfg);
+        let mut out = Vec::new();
+        ai.plan(&WorldView { units, ..WorldView::default() }, &me, &mut out, true);
+        let cruiser = key("fx_cruiser");
+        out.iter().filter_map(|c| match &c.kind {
+            CommandKind::Order(Order::Build { builder, what, at }) if *what == cruiser => Some((*builder, at.is_some())),
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    let (yard, rig) = ([(EntityId(2), false)], [(EntityId(3), true)]);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(builds(profile, ""), yard, "{profile:?}: an ordinary craft is queued at the yard");
+        assert_eq!(builds(profile, "ships"), rig, "{profile:?}: built by ships, placed by the rig");
+        assert_eq!(builds(profile, "ships evolution"), yard, "{profile:?}: evolution overrides ships");
+        assert_eq!(builds(profile, "evolution"), yard, "{profile:?}: evolution alone changes nothing");
+    }
+    assert_eq!(builds(Profile::Sta1Classic, "ships"), builds(Profile::Sta1Classic, ""), "Armada I reads neither key");
+}

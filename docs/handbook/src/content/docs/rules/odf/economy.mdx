@@ -334,6 +334,14 @@ reflector's shield effect and sound. Each completed product goes to the back of
 the queue unpaid. A queue that was full just before completion has no
 room for that copy. A yard that evolves or is used up cannot repeat.
 
+Computer players in Armada II and the Fleet Operations profiles read two more
+craft keys when they choose how to build a class. With `shipIsBuiltByShips = 1`
+the computer player builds the craft the way it builds a station: a
+construction ship that lists it places it at a site, and no yard queues it.
+`shipIsBuiltByEvolution = 1` is tested first and makes the computer player
+ignore `shipIsBuiltByShips`, so the class is ordered from a yard as usual. A
+human player's builds read neither key, and Armada I has neither.
+
 At the head of a deferred queue the yard rechecks technology and capacity.
 If either fails it drops that entry and tries the next one. If resources,
 crew or officers run short it waits without charging or skipping ahead.

@@ -69,7 +69,7 @@ pub(crate) fn instant_action_plans(
         } else {
             warnings.push(Warning::new(&path, "not found"));
         }
-        let unchecked = if !a1 && aip.int("checkTechnologyAvailable") == Some(0) {
+        let unchecked = if !a1 && aip.skips_technology_check() {
             aip.build_list("the_build_list").into_iter().flatten()
                 .map(|row| crate::techtree::stem(&row.unit))
                 .filter(|name| !name.is_empty())
@@ -191,6 +191,14 @@ impl Aip {
 
     pub fn int(&self, name: &str) -> Option<i64> {
         self.var(name)?.value.as_int()
+    }
+
+    /// The Armada II family's `checkTechnologyAvailable`: a plan whose value is 0 lets its computer
+    /// player build without the tech-tree test. A plan that does not set it keeps the engine's
+    /// initial value, which is 0, so it skips the test too (read from the executable, static; every
+    /// file is loaded into a freshly initialised plan).
+    pub fn skips_technology_check(&self) -> bool {
+        self.int("checkTechnologyAvailable").unwrap_or(0) == 0
     }
 
     pub fn fixed(&self, name: &str) -> Option<Fixed> {
@@ -797,8 +805,10 @@ struct Way_Better_Build_List_Element
         write("odf/other.odf", "classLabel = \"craft\"\n");
         write("techtree/tech1.tt", "yard.odf 0\n");
         let load_db = |tech_switch: i32| {
+            // A negative switch leaves the line out.
+            let line = if tech_switch < 0 { String::new() } else { format!("int checkTechnologyAvailable = {tech_switch};\n") };
             write("AI/AIPs/Blue_Instant_Action_Build_List.aip", &format!(
-                "#include \"AIPDEF.h\"\nint checkTechnologyAvailable = {tech_switch};\n\
+                "#include \"AIPDEF.h\"\n{line}\
                  Build_List_Element the_build_list[MAX_ELEMENTS] = {{ \"Opening.ODF\", 1 }};\n"
             ));
             let mut vfs = sta_vfs::Vfs::default();
@@ -821,6 +831,11 @@ struct Way_Better_Build_List_Element
         assert!(!allows(&unchecked, "opening", None));
         assert!(!allows(&unchecked, "opening", Some("red")));
         assert!(!allows(&unchecked, "other", Some("blue")));
+        // A plan that does not set the switch keeps the engine's initial 0: it skips the test too.
+        let unset = load_db(-1);
+        assert!(unset.instant_action_aip("BLUE").unwrap().skips_technology_check());
+        assert!(allows(&unset, "opening", Some("blue")));
+        assert_eq!(unset.hash(), unchecked.hash());
     }
 
     /// A cap file with `affectsAI = 0` refuses its classes to AI players also where an

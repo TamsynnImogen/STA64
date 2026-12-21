@@ -233,14 +233,15 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 
 impl Sim {
     /// The 4.x and Roots hooks also admit a replacement without their tech test when its owner is a
-    /// computer player whose current plan sets `checkTechnologyAvailable` to 0 (read from the hooks,
-    /// static). STA64 takes the seat race's Instant Action plan as that plan (interim: a plan the
-    /// computer player switches to later is not followed).
+    /// computer player whose current plan sets `checkTechnologyAvailable` to 0, or does not set it
+    /// (the plan's initial value is 0; read from the hooks and the executable, static). STA64 takes
+    /// the seat race's Instant Action plan as that plan (interim: a plan the computer player switches
+    /// to later is not followed).
     fn ai_skips_tech(&self, db: &ContentDb, id: EntityId) -> bool {
         let Some(owner) = self.units.get(id).map(|u| u.owner) else { return false };
         self.ai_seats.contains(&owner)
             && self.seat_race(owner).and_then(|race| db.instant_action_aip(race))
-                .is_some_and(|aip| aip.int("checkTechnologyAvailable") == Some(0))
+                .is_some_and(sta_content::Aip::skips_technology_check)
     }
 
     /// The Fleet Operations hooks' weapon-state copy, run by a replacement weapon, a rank-up and
@@ -1329,18 +1330,22 @@ CrewCost = -30
     }
 
     /// The 4.x and Roots hooks admit a computer player's replacement without the tech test when its plan sets
-    /// `checkTechnologyAvailable` to 0 (before: the test always ran).
+    /// `checkTechnologyAvailable` to 0 or leaves it out (before: the test always ran, and a plan without the
+    /// line kept it).
     #[test]
     fn a_computer_plan_without_the_tech_check_skips_the_four_x_admission_test() {
         use sta_content::Profile::{FleetOps4, Fo4};
         const AI: PlayerId = PlayerId(2);
+        // A negative check leaves the line out of the plan.
         for (profile, check, owner, fires) in [
             (Fo4, 0, AI, true), (FleetOps4, 0, AI, true), (Fo4, 1, AI, false), (Fo4, 0, OWNER, false),
+            (Fo4, -1, AI, true), (FleetOps4, -1, AI, true), (Fo4, -1, OWNER, false),
         ] {
             let (_, db, old, new) = capped_fixture_in(
                 Some(profile), "replacementKeepOwner = 1\n", false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
             );
-            let aip = sta_content::Aip::parse("plan.aip", &format!("int checkTechnologyAvailable = {check};\n")).0;
+            let line = if check < 0 { String::new() } else { format!("int checkTechnologyAvailable = {check};\n") };
+            let aip = sta_content::Aip::parse("plan.aip", &format!("{line}int unrelated = 1;\n")).0;
             let db = Arc::new((*db).clone().with_instant_action_aip("test", aip));
             let mut sim = Sim::from_setup(&GameSetup {
                 seed: 7, content: db, map: Arc::new(MapDef::empty()),

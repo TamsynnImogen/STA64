@@ -270,6 +270,17 @@ fn is_station(db: &ContentDb, key: ContentKey) -> bool {
     db.unit(key).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Station)
 }
 
+/// Whether the computer player builds a craft class the way it builds stations, by a builder that
+/// places it, instead of queueing it at a producer. The Armada II family engines' AI build step
+/// (read from the executable, static; Roots keeps the routine) tests `shipIsBuiltByEvolution` first:
+/// with it, `shipIsBuiltByShips` is ignored and the class is ordered from a producer as usual;
+/// without it, `shipIsBuiltByShips` sends the class down the station path. Player builds read
+/// neither key. Armada I has neither.
+fn ai_builds_like_station(db: &ContentDb, key: ContentKey) -> bool {
+    db.profile() != Profile::Sta1Classic
+        && db.unit(key).is_some_and(|u| u.stats.built_by_evolution != Some(true) && u.stats.built_by_ships == Some(true))
+}
+
 fn cost_sum(db: &ContentDb, key: ContentKey) -> Fixed {
     db.unit(key).map_or(Fixed::ZERO, |d| d.build.cost.iter().fold(Fixed::ZERO, |a, &c| a + c))
 }
@@ -1010,7 +1021,7 @@ impl SkirmishController {
                 continue;
             }
             let opts: Vec<_> = buildable(y.def).into_iter()
-                .filter(|&k| !needs_site(y.def, k) && has_pod_space(&db, view, y, k))
+                .filter(|&k| !needs_site(y.def, k) && !ai_builds_like_station(&db, k) && has_pod_space(&db, view, y, k))
                 .collect();
             let miners = count_role(&total, Role::Miner);
             let armies = count_role(&total, Role::Warship);
@@ -1077,7 +1088,7 @@ impl SkirmishController {
                 .filter_map(|row| db.key(&sta_content::techtree::stem(&row.unit)))
                 .find(|&k| {
                     opts.contains(&k)
-                        && is_station(&db, k)
+                        && (is_station(&db, k) || ai_builds_like_station(&db, k))
                         && list_limits.get(&k).is_some_and(|&lim| list_count(&total, k) < lim)
                         // An orbital station needs a free planet orbit (SIM-62).
                         && (!db.unit(k).is_some_and(sta_sim::production::orbit::is_orbital) || orbit_site(&taken, r.pos).is_some())

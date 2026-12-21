@@ -1504,6 +1504,15 @@ impl UnitDef {
         profile == crate::Profile::Fo4 && self.raw.f32("downBuffer").is_some_and(|v| v.to_bits() == 0)
     }
 
+    /// Roots: whether a unit of this class that dies faster than the moving threshold takes the moving
+    /// (drifting) death length. Roots' executable tests the class `southBuffer` there: exactly zero
+    /// selects the standing length, anything else (minus zero included: the test is on the raw bits) the
+    /// moving one; absent, the class keeps Roots' non-zero default, so the moving length (read from the
+    /// executable, static). Only the Roots dying phase reads it (`sta_sim::combat::dying`).
+    pub fn drifts_when_dying(&self) -> bool {
+        self.raw.f32("southBuffer").is_none_or(|v| v.to_bits() != 0)
+    }
+
     /// `footprintAligned`: whether a station built of this class snaps its site to the station placement
     /// grid ([`Self::aligned_site`]). Only the Fleet Operations 4 and Roots hooks read it, on the built
     /// class: `true` or `false`, else a number other than zero; absent, off (read from the hooks, static).
