@@ -16,10 +16,15 @@
 //!   hooks): the carrier's race's `transportSprite` on both ends, the target's race playing no part, and
 //!   [`DEFAULT_TRANSPORT_SPRITE`] for a race that names none (read from the executable, static). Either way with the
 //!   table's own flipbook and blend (read from data).
-//! - **Size and place**: a screen-aligned square whose half size is the model's database radius (the largest vertex
-//!   distance from the centre of its bounds; measured in Armada I), about the unit, moved that far toward the eye
-//!   (read from the executable, static, in both families; that the Armada II engine's bounding radius is the same
-//!   database radius is not measured).
+//! - **Size and place**: a screen-aligned square whose half size is the model's bounding radius, moved that far
+//!   toward the eye (read from the executable, static, in both families). In Armada I, the database radius is the
+//!   largest mesh vertex distance from the centre of its bounds (measured in Armada I), centred on the drawn body.
+//!   In the Armada II family (read from the Armada II executable, static; FO3/FO4/Roots derived; #2335), the model
+//!   bounding sphere is computed after the ODF's `scaleSOD` over every mesh vertex, every sprite node's quad corners
+//!   (billboard: node translation `± (w, h, 0)` unrotated and unscaled; oriented: `(±w/2, ±h/2, 0)` transformed by
+//!   the scaled node matrix), and every cloud emitter's box corners (`(-r, -r, -r)` and `(+r, +r, +r)` transformed by
+//!   the scaled node matrix; spray and beam emitters add no points), and the glow is centred at the object's place
+//!   plus that sphere's centre, unrotated.
 //! - **Visibility**: only while the unit is drawn.
 //! - **One slot per object** (#1700; read from the executable, static, in both families): the glow is one effect slot
 //!   on the object ([`TransporterSlots`]), shared by a script's transporter-effect request and the ordinary
@@ -32,6 +37,8 @@
 //! - **Whose race**: the carrier's current race (a script's set-race row, else its definition's).
 
 use bevy::prelude::*;
+use sta_assets::a2fmt::spr::{EmitterType, SpriteTable};
+use sta_assets::model::{Model, NodeKind};
 use sta_content::race::DEFAULT_TRANSPORT_SPRITE;
 use sta_content::{ContentDb, ContentKey, Profile};
 use sta_sim::EntityId;
@@ -40,6 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::stock_shield_hits::database_radius;
 use super::stock_shots::{PoseSprite, StockShots};
 use crate::clock::AnimClock;
+use crate::render::units::to_bevy;
 use crate::sim_link::{ContentRes, SimLink};
 
 /// The transport effect's sprite (a lookup name of the original; read from the executable, static). A mod's sprite
@@ -123,10 +131,94 @@ impl TransporterSlots {
     }
 }
 
-/// The effect's half size per unit definition, in world units: the database radius times the definition's scale.
+/// A model's bounding sphere in left-handed model space (after `scaleSOD`), used to size and centre
+/// the transport glow (#2335).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModelSphere {
+    /// Sphere centre in left-handed model space (added unrotated to the object's world position).
+    pub centre: Vec3,
+    /// Bounding radius in world units (also the glow billboard's half size and eye offset).
+    pub radius: f32,
+}
+
+/// Compute the Armada II family's model bounding sphere after `scale` (`scaleSOD`, defaulting to
+/// `1.0` when non-positive; read from the Armada II executable, static; FO3/FO4/Roots derived; #2335).
+///
+/// Accumulates:
+/// - every mesh vertex transformed by its node's scaled model matrix;
+/// - every sprite node whose `@sprite_node` definition exists in `tables`:
+///   - billboard: the node's scaled translation `± (w, h, 0)` (unrotated, `(w, h)` unscaled);
+///   - oriented: the four local corners `(±w/2, ±h/2, 0)` transformed by the node's scaled model matrix;
+/// - every cloud emitter whose `@emitter` definition exists in `tables`: `(-r, -r, -r)` and
+///   `(+r, +r, +r)` (where `r` is `cloud_radius`) transformed by the node's scaled model matrix.
+///   Spray and beam emitters contribute no points.
+///
+/// The sphere centre is the midpoint of the accumulated points' AABB; the radius is the maximum
+/// Euclidean distance of any accumulated point from that centre.
+pub fn engine_model_sphere(model: &Model, tables: Option<&SpriteTable>, scale: f32) -> Option<ModelSphere> {
+    let s = if scale > 0.0 { scale } else { 1.0 };
+    let mut pts = Vec::new();
+    for (i, node) in model.nodes.iter().enumerate() {
+        let w = model.model_transform(i);
+        match &node.kind {
+            NodeKind::Mesh(m) => {
+                for p in &m.positions {
+                    pts.push(Vec3::from(w.transform_point(*p)) * s);
+                }
+            }
+            NodeKind::Sprite => {
+                if let Some(def) = tables.and_then(|t| t.sprite_node(node.sprite_node_id())) {
+                    if def.billboard {
+                        let t = Vec3::from(w.translation()) * s;
+                        let (hw, hh) = (def.size[0], def.size[1]);
+                        pts.push(Vec3::new(t.x - hw, t.y - hh, t.z));
+                        pts.push(Vec3::new(t.x + hw, t.y - hh, t.z));
+                        pts.push(Vec3::new(t.x + hw, t.y + hh, t.z));
+                        pts.push(Vec3::new(t.x - hw, t.y + hh, t.z));
+                    } else {
+                        let (hw, hh) = (def.size[0] * 0.5, def.size[1] * 0.5);
+                        for [cx, cy] in [[hw, -hh], [hw, hh], [-hw, hh], [-hw, -hh]] {
+                            pts.push(Vec3::from(w.transform_point([cx, cy, 0.0])) * s);
+                        }
+                    }
+                }
+            }
+            NodeKind::Emitter(id) => {
+                if let Some(em) = tables.and_then(|t| t.emitter(id))
+                    && em.emitter_type == EmitterType::Cloud
+                {
+                    let r = em.cloud_radius;
+                    pts.push(Vec3::from(w.transform_point([-r, -r, -r])) * s);
+                    pts.push(Vec3::from(w.transform_point([r, r, r])) * s);
+                }
+            }
+            _ => {}
+        }
+    }
+    let first = *pts.first()?;
+    let (mut min, mut max) = (first, first);
+    for &p in &pts[1..] {
+        min = min.min(p);
+        max = max.max(p);
+    }
+    let centre = (min + max) * 0.5;
+    let r2 = pts.iter().fold(0.0f32, |acc, &p| acc.max((p - centre).length_squared()));
+    Some(ModelSphere { centre, radius: r2.sqrt() })
+}
+
+/// Place the transport glow billboard from the unit's world position (Bevy space), its model
+/// bounding sphere (added unrotated), and the camera position.
+pub fn glow_pose(body_centre: Vec3, sphere: ModelSphere, eye: Option<Vec3>, sprite: &str) -> PoseSprite {
+    let centre = body_centre + to_bevy(sphere.centre.to_array());
+    let half = sphere.radius;
+    let toward = eye.and_then(|eye| (eye - centre).try_normalize()).unwrap_or(Vec3::Y);
+    PoseSprite { sprite: sprite.to_owned(), at: centre + toward * half, half, anim: None }
+}
+
+/// The effect's bounding sphere per unit definition, in world units (after `scaleSOD`).
 /// `None`: the definition has no model in the mounted files.
 #[derive(Resource, Default)]
-pub struct GlowRadii(pub BTreeMap<ContentKey, Option<f32>>);
+pub struct GlowRadii(pub BTreeMap<ContentKey, Option<ModelSphere>>);
 
 /// Keep one [`TransportGlow`] with its posed sprite on every drawn unit that takes part in a running transport.
 #[allow(clippy::too_many_arguments)]
@@ -181,16 +273,21 @@ pub(super) fn update(
             return None;
         }
         let key = view.unit(id)?.def;
-        let half = (*radii.0.entry(key).or_insert_with(|| {
+        let sphere = (*radii.0.entry(key).or_insert_with(|| {
             let (vfs, def) = (vfs.as_ref()?, content.0.unit(key)?);
             let (path, format) = sta_assets::find_model(&vfs.0, &def.model)?;
             let model = sta_assets::load_model(&vfs.0, &path, format).ok()?;
             let scale = def.scale.to_f32();
-            Some(database_radius(&model)? * if scale > 0.0 { scale } else { 1.0 })
+            match family {
+                Some(Family::ArmadaTwo) => engine_model_sphere(&model, ctx.sprite_table(), scale),
+                _ => Some(ModelSphere {
+                    centre: Vec3::ZERO,
+                    radius: database_radius(&model)? * if scale > 0.0 { scale } else { 1.0 },
+                }),
+            }
         }))?;
-        let centre = ctx.body(&link, id, alpha, &offsets, None)?.centre;
-        let toward = eye.and_then(|eye| (eye - centre).try_normalize()).unwrap_or(Vec3::Y);
-        Some(PoseSprite { sprite: sprite.to_owned(), at: centre + toward * half, half, anim: None })
+        let body_centre = ctx.body(&link, id, alpha, &offsets, None)?.centre;
+        Some(glow_pose(body_centre, sphere, eye, sprite))
     };
     for (e, glow, mut pose) in &mut live {
         match wanted.remove(&glow.unit).and_then(|sprite| pose_of(glow.unit, &sprite)) {

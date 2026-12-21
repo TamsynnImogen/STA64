@@ -962,6 +962,10 @@ impl StockShots<'_, '_> {
         self.tables.as_ref().and_then(|t| t.0.sprite(sprite)).is_some_and(|s| spr_anim::sprite_blend(&s.material) == SpriteBlend::Add)
     }
 
+    pub(super) fn sprite_table(&self) -> Option<&SpriteTable> {
+        self.tables.as_deref().map(|t| &*t.0)
+    }
+
     pub(super) fn body(&self, link: &SimLink, id: EntityId, alpha: f32, offsets: &Option<Res<crate::render::mining::VisualOffsets>>, hardpoint: Option<Entity>) -> Option<Body> {
         let u = link.curr().unit(id)?;
         let centre = point(link, id, alpha)? + shifted(offsets, id);
