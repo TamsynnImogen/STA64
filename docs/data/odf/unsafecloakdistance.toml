@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Required distance from hostiles before cloaking; reported non-functional"
 
 [support]
-status = "partial"
-note = "No effect in Armada I, II and Fleet Operations 3.x and 4.0 (executable, static). In Roots a stock cloaking device (cloakingdevice, phasecloakdevice) with a nonzero value drops the shields from the engage to the end of the decloak and returns them after the short off-time plus shieldDelay; zero keeps them up (executable, static). Absent, the class default applies, which is nonzero, so the shields drop (read from the executable, static); STA64 reads an absent key as zero and keeps them up: to fix. Every Roots stock cloaking device sets the key (read from data), so only a mod meets this. STA64: sta_content weapon.rs (cloak_keeps_shields), nebula/shields.rs a2_cloak_shields. Tracked: items: odf-roots-system-keys.md #883."
+status = "yes"
+note = "No effect in Armada I, II and Fleet Operations 3.x and 4.0 (executable, static). In Roots a stock cloaking device (cloakingdevice, phasecloakdevice) with a nonzero value drops the shields from the engage to the end of the decloak and returns them after the short off-time plus shieldDelay; zero keeps them up (executable, static). Absent, the class default applies, which is nonzero, so the shields drop (read from the executable, static); STA64 uses the same default. STA64: sta_content weapon.rs (cloak_keeps_shields), nebula/shields.rs a2_cloak_shields. Tracked: items: odf-roots-system-keys.md #883."
 ignored = ["A1", "A2", "FO3", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

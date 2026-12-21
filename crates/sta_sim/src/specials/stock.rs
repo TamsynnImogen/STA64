@@ -708,7 +708,9 @@ impl Sim {
                     } else {
                         Status::Boost(slot)
                     }),
-                    until: Tick::MAX,
+                    // An aura that may switch itself off runs one pulse period at a time; the first pulse
+                    // is at once.
+                    until: aura_auto_off(db, weapon).map_or(Tick::MAX, |(period, _)| self.clock.saturating_add(period)),
                 });
             }
             StockSpecial::Repulsion {
@@ -1431,8 +1433,13 @@ impl Sim {
                             return false;
                         };
                         *energy = (*energy - rate).max(Fixed::ZERO);
-                        return *energy > Fixed::ZERO;
+                        if *energy == Fixed::ZERO {
+                            return false;
+                        }
                     }
+                }
+                if let Some(timing) = aura_auto_off(db, w) {
+                    return self.aura_pulse_check(db, effect, timing);
                 }
             }
             Status::Drones => {
@@ -1601,6 +1608,73 @@ const SINGULARITY_MAP_MARGIN: i32 = 100;
 /// the other profiles skip nobody (they read the key for obstacle avoidance only).
 const ROOTS_ENHANCER_SKIP_CLASSES: [i32; 2] = [124, 125];
 const ROOTS_SCRAMBLER_SKIP_CLASSES: [i32; 2] = [123, 124];
+
+/// Roots: the `hitChanceMod` value that makes a ranged affector switch itself off when nobody near it is
+/// under attack (read from the executable, static).
+pub(crate) const AURA_AUTO_OFF_MODE: i32 = 3;
+
+/// Roots: seconds without an attack on the affector's owner or on an ally in its scanner range after
+/// which that affector switches itself off (read from the executable, static).
+const AURA_AUTO_OFF_QUIET_SECONDS: f64 = 10.0;
+
+/// Roots: the pulse timer value under which the affector runs its check. While the timer is below it
+/// the timer runs down at twice the rate, and each update checks until it runs out (read from the
+/// executable, static).
+pub(crate) const AURA_AUTO_OFF_WINDOW_SECONDS: f64 = 0.25;
+
+/// Roots' auto-off aura: its pulse period and its check window, in ticks, or `None` for an aura that
+/// stays on. Only Roots has the rule, for an affector whose `hitChanceMod` is [`AURA_AUTO_OFF_MODE`]
+/// (read from the executable, static); the other games run the stock affector, which never checks.
+/// The timer, set to `timeBetween` at each pulse, runs at the normal rate down to the window and at
+/// twice the rate through it, so a period is the interval less half the window, and the last half
+/// window of each period is checked.
+pub(super) fn aura_auto_off(db: &ContentDb, w: &WeaponDef) -> Option<(Tick, Tick)> {
+    match w.a2_special.map(|rule| rule.effect) {
+        Some(A2Effect::Stock(StockSpecial::Aura { interval, .. }))
+            if db.profile() == Profile::Fo4 && w.base.hit_chance_mode == AURA_AUTO_OFF_MODE =>
+        {
+            let window = interval.min(sta_core::seconds_to_ticks(AURA_AUTO_OFF_WINDOW_SECONDS)) / 2;
+            Some((interval.saturating_sub(window).max(1), window.max(1)))
+        }
+        _ => None,
+    }
+}
+
+impl Sim {
+    /// Roots' auto-off aura ([`aura_auto_off`]): its row's `until` is its next pulse. In the check
+    /// window before it, the aura switches off at once unless its owner, or an allied craft that is
+    /// not dying and whose centre lies in the square of half-width the owner's scanner range round it,
+    /// was attacked by an enemy within [`AURA_AUTO_OFF_QUIET_SECONDS`]; at the pulse it runs on for
+    /// another period (read from the executable, static). Returns whether it stays on.
+    fn aura_pulse_check(&mut self, db: &ContentDb, effect: Effect, (period, window): (Tick, Tick)) -> bool {
+        let left = effect.until.saturating_sub(self.clock);
+        if left > window {
+            return true;
+        }
+        let Some(owner) = self.units.get(effect.target) else {
+            return false;
+        };
+        let quiet = sta_core::seconds_to_ticks(AURA_AUTO_OFF_QUIET_SECONDS);
+        let attacked = |e: &Entity| self.alerts.since_hit(e.id, self.clock).is_some_and(|age| age < quiet);
+        let reach = crate::sensors::range_override(owner, Some(db), &self.subsystems, &self.specials, self.clock)
+            .unwrap_or_else(|| crate::sensors::range(owner, Some(db)));
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        let busy = attacked(owner)
+            || self.units.iter().any(|e| {
+                e.id != owner.id
+                    && e.kind == EntityKind::Craft
+                    && !e.flags.contains(UnitFlags::DYING)
+                    && dip.confirmed_ally(owner.owner, e.owner)
+                    && (e.pos.x - owner.pos.x).abs() <= reach
+                    && (e.pos.z - owner.pos.z).abs() <= reach
+                    && attacked(e)
+            });
+        if busy && left == 1 && let Some(row) = self.specials.a2.effects.iter_mut().find(|e| **e == effect) {
+            row.until = row.until.saturating_add(period);
+        }
+        busy
+    }
+}
 
 /// Whether `aura` passes over `target` for its `avoidanceClass` tag (Roots only).
 fn aura_skips(db: &ContentDb, target: &Entity, aura: Aura) -> bool {
