@@ -22,6 +22,8 @@ mod federation;
 pub use federation::galaxy_separation_product;
 #[path = "stock.rs"]
 mod stock;
+#[cfg(test)]
+pub(super) use {channel::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS, stock::AURA_AUTO_OFF_WINDOW_SECONDS};
 #[path = "field_time.rs"]
 mod field_time;
 #[path = "fleet_ops4.rs"]

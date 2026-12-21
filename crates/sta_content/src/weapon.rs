@@ -147,6 +147,11 @@ impl ToggleClass {
 /// parameter default for the cloak classes (read from the executable, static).
 const CLOAK_EFFECT_TIMER_DEFAULT: f64 = 10.0;
 
+/// `unsafeCloakDistance` of a stock cloaking device whose ODF sets none: the device class's
+/// constructor default, unchanged in Roots (read from the executable, static). Nonzero, so a
+/// Roots device without the key drops the shields while cloaking.
+const UNSAFE_CLOAK_DISTANCE_DEFAULT: f64 = 400.0;
+
 /// Armada I's restricted fire arc: a horizontal wedge about the bow bounded by
 /// `forward ± slope x right`, so a half-angle of `atan(slope)`, about 30 degrees. A fixed
 /// engine value, not read from data; Armada I has no `fireArc` key (read from the
@@ -566,10 +571,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         && CLOAK_CLASSES.contains(&own.as_str())
         && odf.raw("stepSize").and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v.to_bits() == 0);
     // Roots' stock devices drop the shields only with a nonzero `unsafeCloakDistance` (read from the
-    // executable, static); no other engine reads the key.
+    // executable, static); no other engine reads the key. Absent, the device's class default applies.
     d.cloak_keeps_shields = profile == crate::Profile::Fo4
         && STOCK_CLOAK_CLASSES.contains(&own.as_str())
-        && r.num("unsafeCloakDistance").unwrap_or(0.0) == 0.0;
+        && r.num("unsafeCloakDistance").unwrap_or(UNSAFE_CLOAK_DISTANCE_DEFAULT) == 0.0;
     // `STA64_duration`: seconds the weapon stays active, for kinds whose ordnance
     // gives none (point defence). Overrides the ordnance's `lifespan`.
     let own_duration = r.num("STA64_duration").filter(|s| *s >= 0.0).map(sta_core::seconds_to_ticks);
@@ -1892,7 +1897,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_roots_stock_cloak_without_an_unsafe_distance_keeps_the_shields() {
+    fn only_a_roots_stock_cloak_with_a_zero_unsafe_distance_keeps_the_shields() {
         use crate::Profile::*;
         let read = |profile, class: &str, distance: Option<&str>| {
             let text = format!("[WeaponClass]\nclassLabel = \"{class}\"\n{}", distance.map_or(String::new(), |d| format!("unsafeCloakDistance = {d}\n")));
@@ -1902,7 +1907,8 @@ mod tests {
         for profile in [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4] {
             for class in ["cloakingdevice", "phasecloakdevice", "cloakingdeviceimp"] {
                 let stock = class != "cloakingdeviceimp";
-                for (distance, zero) in [(Some("0"), true), (None, true), (Some("7"), false)] {
+                // Absent reads the class default, which is nonzero: the shields drop.
+                for (distance, zero) in [(Some("0"), true), (None, false), (Some("7"), false)] {
                     assert_eq!(read(profile, class, distance), profile == Fo4 && stock && zero, "{profile:?} {class} {distance:?}");
                 }
             }
@@ -2764,6 +2770,25 @@ mod look_tests {
             .0.a2_special.map(|s| s.effect);
         assert_eq!(effect(crate::Profile::Sta2Classic), Some(A2Effect::PlasmaOverload { mount: 1, delay: sta_core::seconds_to_ticks(3.0) }));
         assert_eq!(effect(crate::Profile::Sta1Classic), Some(A2Effect::Plasma));
+    }
+
+    /// #2387: the repulsion field's push belongs to its ordnance, so a plain launcher firing it pushes as a
+    /// cannon does, flying to its target first.
+    #[test]
+    fn any_launcher_class_firing_a_repulsion_field_pushes() {
+        use crate::stock_special::StockSpecial;
+        let ordnance = sta_odf::resolve("o", &mut |_| Some("classLabel = \"rfield\"\nrepulsionForce = 7\n".to_owned())).unwrap();
+        for class in ["cannon", "launcher"] {
+            let launch = sta_odf::resolve("w", &mut |_| Some(
+                format!("classLabel = \"{class}\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n")
+            )).unwrap();
+            for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+                let special = weapon_def_for_profile("w", &launch, Some(&ordnance), profile, false, &mut Vec::new())
+                    .0.a2_special.unwrap_or_else(|| panic!("{class} {profile:?}"));
+                assert_eq!(special.effect, A2Effect::Stock(StockSpecial::Repulsion { force: Fixed::from_int(7), cone_cos: None }), "{class} {profile:?}");
+                assert_eq!(special.projectile, class == "launcher", "{class} {profile:?}");
+            }
+        }
     }
 
     /// A commando team's `timeDelay` becomes the special's duration, in Armada I and the Armada II family.

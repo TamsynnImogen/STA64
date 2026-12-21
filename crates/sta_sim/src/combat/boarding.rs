@@ -380,7 +380,8 @@ impl Transports {
         }
     }
 
-    fn send(&mut self, mut party: Party) {
+    /// Queue a party in flight; it arrives at its `arrive` tick ([`crate::Sim::step_transports`]).
+    pub(crate) fn send(&mut self, mut party: Party) {
         party.seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
         let at = self.parties.partition_point(|p| (p.arrive, p.seq) <= (party.arrive, party.seq));
