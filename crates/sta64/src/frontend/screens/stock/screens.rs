@@ -17,7 +17,7 @@ use crate::frontend::screens::preview::AuthoredPreview;
 use crate::frontend::screens::view::{self, Ctx, MapList, ScreenRoot, SettingSlider, SettingToggle};
 use crate::frontend::screens::{Act, Col, OptionsPage, Screen, SettingKey};
 use crate::ui::i18n::{tr, trf};
-use crate::ui::theme::{UiButton, WidgetState, disabled_button, dropdown, kit_button, kit_text, label, slider_focusable, tab_bar, tab_panel};
+use crate::ui::theme::{UiButton, WidgetState, disabled_button, dropdown, kit_button, kit_button_inset, kit_text, label, slider_focusable, tab_bar, tab_panel};
 
 /// A control placed by the layout: which slot, so tests and systems find it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +152,9 @@ fn act_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act
     if ctx.armada_i() {
         theme.caps_buttons = false;
     }
-    put(p, slot, r, (CaptionBox, kit_button(&theme, text, r.width()), act));
+    // The map picker and the hook's Advanced button have a square on the left.
+    let leading = if slot == Slot::Advanced && ctx.fleet_ops() { r.height() } else { 0.0 };
+    put(p, slot, r, (CaptionBox, kit_button_inset(&theme, text, r.width(), leading), act));
 }
 
 fn compact_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act) {
@@ -162,7 +164,8 @@ fn compact_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act:
         theme.caps_buttons = false;
     }
     theme.text_size = theme.micro_size;
-    put(p, slot, r, (CaptionBox, kit_button(&theme, text, r.width()), act));
+    let leading = if slot == Slot::SelectMap && (ctx.armada_ii() || ctx.fleet_ops()) { r.height() } else { 0.0 };
+    put(p, slot, r, (CaptionBox, kit_button_inset(&theme, text, r.width(), leading), act));
 }
 
 fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
@@ -537,7 +540,17 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     if ctx.fleet_ops() {
         put(p, Slot::SetupTitle, title, (kit_text(t, t.caps(&cap(ctx, "game_setup", "Game setup"), t.caps_titles), title_size, t.title), crate::frontend::shell_art::ShellFallbackFrame));
         for (slot, text) in [(Slot::HeadControl, tr("Player")), (Slot::HeadSide, tr("Side")), (Slot::HeadTeam, tr("Team"))] {
-            put(p, slot, position(ctx, b, slot), (label(t, &text), crate::frontend::shell_art::ShellFallbackFrame));
+            let r = position(ctx, b, slot);
+            put(p, slot, r, (
+                crate::frontend::shell_art::ShellFallbackFrame,
+                crate::frontend::shell_art::SetupHeading,
+                CaptionBox,
+                Node {
+                    width: Val::Px(r.width()), height: Val::Px(r.height()),
+                    align_items: AlignItems::Center, ..default()
+                },
+                children![kit_text(t, text, t.micro_size, t.text)],
+            ));
         }
     } else {
         put(p, Slot::SetupTitle, title, kit_text(t, t.caps(&cap(ctx, "game_setup", "Game setup"), t.caps_titles), title_size, t.title));

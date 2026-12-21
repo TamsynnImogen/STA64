@@ -361,7 +361,7 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
 
 /// Fleet Operations 4:3 shell regions in 800x600 normalized coordinates (exact 2/3 of Roots'
 /// 1200x900 canvas and 1:1 with FO 3.x / FO 4's 800x600 canvas; executable, static + measured).
-pub(super) fn fleet_ops_region(slot: Slot) -> Region {
+pub(crate) fn fleet_ops_region(slot: Slot) -> Region {
     let seat_y = |i: usize| 75.0 + 20.0 * i as f32;
     match slot {
         Slot::SetupTitle => m(32.0, 28.0, 240.0, 24.0),

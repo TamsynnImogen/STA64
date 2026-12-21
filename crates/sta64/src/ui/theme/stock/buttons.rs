@@ -30,7 +30,14 @@ fn label(theme: &Theme, s: &str) -> impl Bundle {
 
 /// A button whose label reads on the active skin's pill.
 pub fn kit_button(theme: &Theme, s: &str, w: f32) -> impl Bundle {
-    (UiButton, WidgetState::Normal, pill(theme, w), BackgroundColor(theme.button), children![label(theme, s)])
+    kit_button_inset(theme, s, w, 0.0)
+}
+
+/// Leave room for leading artwork without changing the full button hit area.
+pub(crate) fn kit_button_inset(theme: &Theme, s: &str, w: f32, leading: f32) -> impl Bundle {
+    let mut node = pill(theme, w);
+    node.padding.left = Val::Px(theme.button_h * 0.5 + leading);
+    (UiButton, WidgetState::Normal, node, BackgroundColor(theme.button), children![label(theme, s)])
 }
 
 /// A toggle whose label reads on the active skin's pill.

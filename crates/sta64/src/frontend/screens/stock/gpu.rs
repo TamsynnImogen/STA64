@@ -135,6 +135,17 @@ fn capture_with_data(
         }
         if screen == Screen::Setup {
             let launch = bounds(Slot::Launch);
+            if !matches!(profile, sta_content::Profile::Sta1Classic | sta_content::Profile::Native) {
+                let map = bounds(Slot::SelectMap);
+                let mut controls = app.world_mut().query::<(&Act, &Children)>();
+                let (_, children) = controls.iter(app.world()).find(|(a, _)| **a == Act::PickMap).unwrap();
+                let text = children[0];
+                let centre = app.world().get::<bevy::ui::UiGlobalTransform>(text).unwrap().translation;
+                let width = app.world().get::<ComputedNode>(text).unwrap().size().x
+                    * app.world().get::<UiTransform>(text).unwrap().scale.x;
+                assert!(centre.x - width / 2.0 >= map.min.x + map.height() - 1.0,
+                    "{name}: the label overlaps the map icon");
+            }
             if profile == sta_content::Profile::Sta2Classic {
                 assert!(bounds(Slot::SetupBack).max.x <= launch.min.x);
                 assert!(launch.max.x <= bounds(Slot::SetupLoad).min.x);

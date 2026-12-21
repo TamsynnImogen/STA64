@@ -43,6 +43,7 @@ use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 
 pub use buttons::{KitLabel, kit_button, kit_toggle};
+pub(crate) use buttons::kit_button_inset;
 pub use checkbox::{Checkbox, CheckboxChanged, checkbox};
 pub(crate) use dropdown::DropdownSkin;
 pub use dropdown::{Dropdown, DropdownChanged, DropdownOption, DropdownPopup, MAX_ROWS, dropdown, popup_of, popup_place};
