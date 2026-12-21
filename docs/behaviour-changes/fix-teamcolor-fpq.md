@@ -1,4 +1,4 @@
-# PR #NN: Content: team colours load from packed ODF archives (Roots red seat)
+# PR #2437: Content: team colours load from packed ODF archives (Roots red seat)
 
 Evidence grade: read from data (the archives store each entry's folders from the data root, and the installs pack the team colour table in `ODF.fpq`); the original's archive lookup goes by base name (read from the archive format).
 
