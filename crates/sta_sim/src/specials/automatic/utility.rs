@@ -1,7 +1,7 @@
 //! Native combat utility for the stock special weapon classes.
 
 use sta_content::{A1SpecialKind, A2Effect, A2Target, ContentDb, Profile, WeaponDef};
-use sta_content::stock_special::StockSpecial;
+use sta_content::stock_special::{FieldKind, StockSpecial};
 use sta_core::{Fixed, TICK_HZ, Vec3};
 
 use crate::command::{Subsystem, Target};
@@ -36,6 +36,54 @@ fn intrinsic_value(db: &ContentDb, unit: &Entity) -> Fixed {
 
 fn attack_power(db: &ContentDb, unit: &Entity) -> Fixed {
     db.unit(unit.def).and_then(|def| def.attack_power).unwrap_or(Fixed::from_f64(0.5))
+}
+
+/// The growing-field cannon's location score: it needs at least this many assessed enemies (read from the
+/// executable, static).
+const CROWD_FIELD_MIN_ENEMIES: usize = 3;
+
+/// The growing-field cannon's location score per point of the assessed enemies' summed `attackPower` (read
+/// from the executable, static).
+const CROWD_FIELD_POWER_WEIGHT: f64 = 0.1;
+
+/// Armada II family: the computer's special-weapon choice scores a point-target weapon with
+/// `AItargetLocation` set without a unit target and fires it at a position (read from the
+/// executable, static; no hook or Roots change). The weapon itself first asks that the nearest
+/// assessed enemy, surface to surface, is within its `range`, unless it targets allied craft. Then
+/// its effect scores the situation; the effects that score such a shot set the position to the
+/// mean position of the assessed enemies. Effects without a location score here are never chosen
+/// this way: one other point effect's is zero in the original; the others are not traced (TODO).
+fn location_utility(db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect) -> Option<(Fixed, Target)> {
+    if !db.profile().is_armada2() || weapon.base.targets.ai_location != Some(true) || combat.enemies.is_empty() {
+        return None;
+    }
+    if weapon.base.targets.allied_craft != Some(true) {
+        let [_, _, closest] = combat.enemy_candidates(db);
+        let own_radius = db.unit(combat.caster.def).map_or(Fixed::ZERO, |def| def.radius);
+        let surface = closest.map(|enemy| {
+            distance(combat.caster.pos, enemy.pos) - own_radius - db.unit(enemy.def).map_or(Fixed::ZERO, |def| def.radius)
+        });
+        if surface.is_none_or(|surface| surface > weapon.range) {
+            return None;
+        }
+    }
+    let score = match effect {
+        // INTERIM: the original adds a random draw below a quarter to this score; STA64 leaves it out.
+        A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Ultritium, .. }) if combat.enemies.len() >= CROWD_FIELD_MIN_ENEMIES => {
+            combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit)) * Fixed::from_f64(CROWD_FIELD_POWER_WEIGHT)
+        }
+        _ => return None,
+    };
+    Some((score, Target::Point(enemy_centre(&combat.enemies))))
+}
+
+/// The mean position of `units` (not empty).
+fn enemy_centre(units: &[&Entity]) -> Vec3 {
+    let n = Fixed::from_int(units.len() as i32);
+    let sum = units.iter().fold((Fixed::ZERO, Fixed::ZERO, Fixed::ZERO), |(x, y, z), unit| {
+        (x + unit.pos.x, y + unit.pos.y, z + unit.pos.z)
+    });
+    Vec3 { x: sum.0 / n, y: sum.1 / n, z: sum.2 / n }
 }
 
 pub(super) struct Situation<'a> {
@@ -141,6 +189,9 @@ impl Sim {
         let (energy, max_energy) = self.special_energy(db, caster);
         if rule.target == A2Target::Immediate {
             return self.immediate_utility(db, combat, weapon, rule.effect, energy).map(|score| (score, Target::None));
+        }
+        if rule.target == A2Target::Point {
+            return location_utility(db, combat, weapon, rule.effect);
         }
         if rule.target != A2Target::Entity {
             return None;

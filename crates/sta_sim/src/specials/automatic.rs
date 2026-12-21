@@ -72,8 +72,11 @@ pub(crate) struct Teams(BTreeMap<PlayerId, Team>);
 #[derive(Serialize, Deserialize, Default)]
 pub(crate) struct Record(Vec<(PlayerId, Team)>);
 
+/// Armada I and the whole Armada II family: the Fleet Operations hooks and Roots leave the
+/// computer's special-weapon choice as stock Armada II has it (read from the executables and the
+/// hooks, static). Native has no such rule.
 fn supported(db: &ContentDb) -> bool {
-    matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic)
+    db.profile() == Profile::Sta1Classic || db.profile().is_armada2()
 }
 
 fn valid_seat(seat: PlayerId) -> bool {
@@ -299,7 +302,7 @@ impl Sim {
                 self.consume_automatic(db, owner, cast);
             }
         }
-        let armada_two = db.profile() == Profile::Sta2Classic;
+        let armada_two = db.profile().is_armada2();
         let immediate = |sim: &Sim, unit: &Entity, def: &UnitDef, team: Team| {
             team.multiple || def.stats.always_use_special_weapons == Some(true) || armada_two && !sim.computer_seat(unit.owner)
         };

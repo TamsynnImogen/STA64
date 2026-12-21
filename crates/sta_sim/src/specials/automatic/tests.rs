@@ -36,7 +36,7 @@ fn scene_with_weapon(profile: Profile, control: Control, bypass: bool, effect: A
     user.hull = Fixed::from_int(1000);
     user.sensor = Fixed::from_int(1000);
     user.special_energy_max = Fixed::from_int(100);
-    if profile == Profile::Sta2Classic {
+    if profile.is_armada2() {
         user.shields.max = Fixed::from_int(1000);
     }
     user.stats.always_use_special_weapons = Some(bypass);
@@ -45,8 +45,11 @@ fn scene_with_weapon(profile: Profile, control: Control, bypass: bool, effect: A
     enemy.hull = user.hull;
     enemy.sensor = user.sensor;
     enemy.shields = user.shields;
+    // The object a field-creating special places.
+    let mut field = UnitDef::new("field_fixture", "ionstorm_obj");
+    field.special_hazard = Some(sta_content::stock_special::Hazard { radius: Fixed::from_int(50), damage: Fixed::ONE, lifetime: 5, storm: None });
     let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
-        .weapon(weapon).unit(user).unit(enemy).build().unwrap());
+        .weapon(weapon).unit(user).unit(enemy).unit(field).build().unwrap());
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 905,
         content: db.clone(),
@@ -239,4 +242,96 @@ fn automatic_specials_pass_over_a_marked_enemy_unless_the_weapon_ignores_the_mar
         sim.invalid_targets.mark_now(foe, PlayerId(1));
         assert!(casts(&sim.step(&[])).contains(&first), "{profile:?}");
     }
+}
+
+/// The Fleet Operations hooks and Roots keep the stock Armada II choice: their computer craft use
+/// their specials too.
+#[test]
+fn the_hook_games_choose_specials_as_stock_armada_two() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, _, casters, _) = scene(profile, Control::Ai("skirmish".into()), true);
+        assert_eq!(casts(&sim.step(&[])), casters, "{profile:?}");
+        let (mut sim, _, [_, wounded], _) = scene(profile, Control::Ai("skirmish".into()), false);
+        sim.units.get_mut(wounded).unwrap().hull[0] = Fixed::from_int(150);
+        for _ in 0..=DEFAULT_READY + 1 {
+            assert!(casts(&sim.step(&[])).is_empty(), "{profile:?}");
+        }
+        assert_eq!(casts(&sim.step(&[])), [wounded], "{profile:?}");
+    }
+    let (mut sim, _, _, _) = scene(Profile::Native, Control::Ai("skirmish".into()), true);
+    assert!(casts(&sim.step(&[])).is_empty());
+}
+
+/// A field launcher with `AItargetLocation` as `flagged` says.
+fn located(flagged: Option<bool>) -> impl FnOnce(&mut WeaponDef) {
+    move |w| {
+        w.base.targets.ai_location = flagged;
+        w.stock_object = Some("field_fixture".into());
+    }
+}
+
+fn crowd_field_cannon() -> A2Effect {
+    A2Effect::Stock(sta_content::stock_special::StockSpecial::Field {
+        kind: sta_content::stock_special::FieldKind::Ultritium, growth: 10, shrink: 0, scale: Fixed::ONE,
+    })
+}
+
+/// Three enemies around the single foe of [`scene`], all owned by seat 1.
+fn crowd(sim: &mut Sim, db: &ContentDb, first: EntityId, at: [[f32; 2]; 2]) -> Vec<EntityId> {
+    let key = db.key("target").unwrap();
+    let mut foes = vec![first];
+    for [x, z] in at {
+        foes.push(sim.spawn_def(key, PlayerId(1), Vec3::from_f32([x, 0.0, z]), (Fixed::ZERO, Fixed::ONE)).unwrap());
+    }
+    foes
+}
+
+fn point_casts(out: &TickOutput) -> Vec<(EntityId, Vec3)> {
+    out.events.iter().filter_map(|event| match event {
+        SimEvent::Fired { shooter, target: Target::Point(at), .. } => Some((*shooter, *at)),
+        _ => None,
+    }).collect()
+}
+
+/// Armada II family: a point-target special with `AItargetLocation` is scored without a unit target
+/// and cast at the mean position of the assessed enemies; without the key the computer never casts it.
+#[test]
+fn a_location_special_is_cast_at_the_mean_enemy_position() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for flagged in [None, Some(true)] {
+            let (mut sim, db, [first, second], foe) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, crowd_field_cannon(), A2Target::Point,
+                located(flagged),
+            );
+            let foes = crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]]);
+            let n = Fixed::from_int(foes.len() as i32);
+            let sum = foes.iter().map(|id| sim.units.get(*id).unwrap().pos)
+                .fold(Vec3::ZERO, |a, b| Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+            let centre = Vec3 { x: sum.x / n, y: sum.y / n, z: sum.z / n };
+            let cast = point_casts(&sim.step(&[]));
+            let expected = if flagged.is_some() { vec![(first, centre), (second, centre)] } else { vec![] };
+            assert_eq!(cast, expected, "{profile:?} AItargetLocation {flagged:?}");
+        }
+    }
+}
+
+/// The location score needs at least three assessed enemies, and the nearest of them within the
+/// weapon's range, surface to surface.
+#[test]
+fn a_location_special_waits_for_a_crowd_within_reach() {
+    let (mut sim, db, _, foe) = scene_with_weapon(
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, crowd_field_cannon(), A2Target::Point, located(Some(true)),
+    );
+    crowd(&mut sim, &db, foe, [[0.0, 260.0], [0.0, 280.0]]);
+    let (mut few, _, _, _) = scene_with_weapon(
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, crowd_field_cannon(), A2Target::Point, located(Some(true)),
+    );
+    assert!(point_casts(&few.step(&[])).is_empty(), "one enemy");
+    let (mut far, db, _, foe) = scene_with_weapon(
+        Profile::Sta2Classic, Control::Ai("skirmish".into()), true, crowd_field_cannon(), A2Target::Point,
+        |w| { located(Some(true))(w); w.range = Fixed::from_int(150); },
+    );
+    crowd(&mut far, &db, foe, [[0.0, 260.0], [0.0, 280.0]]);
+    assert!(point_casts(&far.step(&[])).is_empty(), "nearest enemy out of reach");
+    assert_eq!(point_casts(&sim.step(&[])).len(), 2);
 }

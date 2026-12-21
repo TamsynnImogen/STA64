@@ -3010,6 +3010,10 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                     out.push(DigestEntry::new(digest::key("stock-station-box:", name),
                         Canon::new().list("margins", u.station_placement_margins(db.profile).map(fixed_text)).finish()));
                 }
+                // Roots: the attack pattern the buffer slots pick for computer and neutral ships.
+                if era == ContentEra::Current && let Some(pattern) = u.buffer_attack_pattern(db.profile) {
+                    out.push(DigestEntry::new(digest::key("buffer-attack-pattern:", name), format!("{pattern:?}")));
+                }
                 // The site clearance from the map edge and other stations' clearance.
                 if era == ContentEra::Current && db.profile.is_armada2() && u.footprint_buffer() != Fixed::ZERO {
                     out.push(DigestEntry::new(digest::key("station-footprint-buffer:", name), fixed_text(u.footprint_buffer())));

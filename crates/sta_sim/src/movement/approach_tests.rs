@@ -473,3 +473,87 @@ fn roots_leaves_a_range_skip_button_slot_weapon_out_of_the_engagement_range() {
         assert_eq!(range("rs_only"), (!roots).then_some(n(900)), "{profile:?}: every weapon skipped, no range");
     }
 }
+
+/// A Roots craft class whose buffer slots carry `keys`, attacking from seat 1 under `control`.
+fn buffered(profile: Profile, keys: &str, control: Control) -> (Sim, EntityId, EntityId) {
+    let base = db(profile, Some(1100));
+    let text = format!("classLabel = \"craft\"\n{keys}");
+    let ship = UnitDef {
+        odf: "st_buffered".into(),
+        raw: Arc::new(sta_odf::resolve("st_buffered", &mut |_| Some(text.clone())).unwrap()),
+        ..base.unit(base.key("st_seer").unwrap()).unwrap().clone()
+    };
+    let gun = base.weapons().find(|w| w.odf == ship.hardpoints[0].weapon.odf).unwrap().clone();
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .weapon(gun).unit(ship).unit(base.unit(base.key("st_target").unwrap()).unwrap().clone())
+        .build().unwrap();
+    let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "st".into(), control };
+    let db = Arc::new(db);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 5,
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: db.clone(),
+        players: vec![seat(1, control), seat(2, Control::Idle)],
+        options: GameOptions::default(),
+    });
+    let ship = sim.spawn_def(db.key("st_buffered").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let target = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(140, 220), AHEAD).unwrap();
+    (sim, ship, target)
+}
+
+fn pattern(sim: &Sim, id: EntityId) -> Option<crate::command::AttackMode> {
+    let db = sim.content.clone().unwrap();
+    let unit = sim.units.get(id).unwrap();
+    sim.dogfight_pattern(&db, unit, db.unit(unit.def).unwrap())
+}
+
+#[test]
+fn roots_computer_craft_take_their_dogfight_pattern_from_the_buffer_slots() {
+    use crate::command::AttackMode;
+    let ai = || Control::Ai("skirmish".into());
+    for (keys, expected) in [
+        ("", None),
+        ("northBuffer = 1\n", Some(AttackMode::Circle)),
+        ("westBuffer = 1\n", Some(AttackMode::Cloverleaf)),
+        ("eastBuffer = 1\n", Some(AttackMode::FlyBy)),
+        // The later test wins: east over west over north.
+        ("northBuffer = 1\nwestBuffer = 1\n", Some(AttackMode::Cloverleaf)),
+        ("northBuffer = 1\nwestBuffer = 1\neastBuffer = 2\n", Some(AttackMode::FlyBy)),
+        // The test is on the raw bits: minus zero counts, zero does not.
+        ("northBuffer = -0\n", Some(AttackMode::Circle)),
+        ("northBuffer = 0\n", None),
+    ] {
+        let (sim, ship, _) = buffered(Profile::Fo4, keys, ai());
+        assert_eq!(pattern(&sim, ship), expected, "{keys:?}");
+    }
+    // A human seat's craft keeps the default; an explicit order wins over the slots.
+    let (sim, ship, _) = buffered(Profile::Fo4, "northBuffer = 1\n", Control::Human);
+    assert_eq!(pattern(&sim, ship), None);
+    let (mut sim, ship, _) = buffered(Profile::Fo4, "northBuffer = 1\n", ai());
+    sim.attack_modes.insert(ship, AttackMode::FlyBy);
+    assert_eq!(pattern(&sim, ship), Some(AttackMode::FlyBy));
+    // Every other game reads the slots for station placement only.
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let (sim, ship, _) = buffered(profile, "northBuffer = 1\n", ai());
+        assert_eq!(pattern(&sim, ship), None, "{profile:?}");
+    }
+}
+
+#[test]
+fn a_roots_computer_craft_flies_its_buffer_pattern_like_an_ordered_one() {
+    use crate::command::AttackMode;
+    let aim = |keys: &str, ordered: Option<AttackMode>| {
+        let (mut sim, ship, target) = buffered(Profile::Fo4, keys, Control::Ai("skirmish".into()));
+        let cmd = |seq, order| Command { player: PlayerId(1), seq, kind: CommandKind::Order(order) };
+        let mut cmds = Vec::new();
+        if let Some(mode) = ordered {
+            cmds.push(cmd(1, Order::AttackMode { units: vec![ship], mode }));
+        }
+        cmds.push(cmd(2, Order::Attack { units: vec![ship], target }));
+        sim.step(&cmds);
+        sim.units.get(ship).unwrap().target
+    };
+    let circling = aim("northBuffer = 1\n", None);
+    assert_eq!(circling, aim("", Some(AttackMode::Circle)));
+    assert_ne!(circling, aim("", None));
+}
