@@ -176,6 +176,8 @@ pub struct Rules {
     custom_fire_arcs: Option<bool>,
     upgrade_pod_maximum_tier: Option<u32>,
     pub officer_limits: Vec<OfficerLimit>,
+    /// The mounted menu's choices. Only the resolved match values affect play.
+    pub a1_start_choices: crate::a1_start::Choices,
     starts: Vec<StartRule>,
     /// `RTS_CFG.h`'s path-planner block, when the header has any of its keys.
     pathing: Option<PathingRules>,
@@ -1445,6 +1447,8 @@ struct StartRule {
     crew: [Option<i64>; 2],
     /// `standardUnits`, as the race ODF lists them.
     units: Vec<String>,
+    /// Alternative lists affect peer agreement only on Armada I.
+    alternate: Option<[Vec<String>; 2]>,
 }
 
 impl Rules {
@@ -1992,7 +1996,7 @@ impl Rules {
     /// Read `RTS_CFG.h` as the layers inherit it (D11: a header may include its
     /// own name from the layer below, see [`crate::layered`]). An include
     /// cycle is an error.
-    pub(crate) fn load(vfs: &sta_vfs::Vfs, races: &Races) -> Result<(Self, Vec<Warning>), crate::ContentError> {
+    pub(crate) fn load(vfs: &sta_vfs::Vfs, races: &Races, profile: crate::Profile) -> Result<(Self, Vec<Warning>), crate::ContentError> {
         let resolved = crate::layered::resolve(vfs, "RTS_CFG.h", 0).map_err(|e| crate::ContentError::IncludeCycle(e.0))?.unwrap_or_default();
         let mut warnings = resolved.warnings;
         let (mut rules, parsed) = Self::from_header(&resolved.text);
@@ -2013,6 +2017,9 @@ impl Rules {
         }
         rules.upgrade_pod_maximum_tier = rules.upgrade_pod_maximum_tier.or(inherited.upgrade_pod_maximum_tier);
         rules.custom_fire_arcs = rules.custom_fire_arcs.or(inherited.custom_fire_arcs);
+        if profile == crate::Profile::Sta1Classic {
+            rules.a1_start_choices = crate::a1_start::Choices::from_labels(&crate::LabelMap::load(vfs), &mut warnings);
+        }
         rules.starts = races
             .iter()
             .map(|race| StartRule {
@@ -2023,6 +2030,8 @@ impl Rules {
                 lots: race.lots_stock.map(|n| n.clamp(0, 1_000_000_000)),
                 crew: [race.normal_crew, race.lots_crew].map(|v| v.map(|n| n.clamp(0, 1_000_000_000))),
                 units: race.standard_units.clone(),
+                alternate: (profile == crate::Profile::Sta1Classic)
+                    .then(|| [race.minimal_units.clone(), race.super_units.clone()]),
             })
             .collect();
         // Stems are ODF names, unique per install; lookups go stem first.
@@ -2336,16 +2345,22 @@ impl Rules {
         for s in &self.starts {
             let opt = |v: Option<i64>| v.map_or_else(|| "-".to_owned(), |v| v.to_string());
             let nums = |v: [i64; 4]| format!("[{}]", v.map(|n| n.to_string()).join(","));
-            let value = Canon::new()
-                .text("race", &s.race)
+            let mut value = Canon::new();
+            value.text("race", &s.race)
                 .raw("slot", &opt(s.slot))
                 .raw("normal", &nums(s.normal))
                 .raw("lots", &nums(s.lots))
                 .raw("crew", &opt(s.crew[0]))
                 .raw("lots_crew", &opt(s.crew[1]))
-                .list("units", s.units.iter().map(|u| quoted(&u.to_ascii_lowercase())))
-                .finish();
-            out.push(DigestEntry::new(crate::digest::key("race:", &s.stem), value));
+                .list("units", s.units.iter().map(|u| quoted(&u.to_ascii_lowercase())));
+            if let Some([minimal, super_side]) = &s.alternate {
+                for (key, list) in [("minimal", minimal), ("super", super_side)] {
+                    if !list.is_empty() {
+                        value.list(key, list.iter().map(|u| quoted(&u.to_ascii_lowercase())));
+                    }
+                }
+            }
+            out.push(DigestEntry::new(crate::digest::key("race:", &s.stem), value.finish()));
         }
         out
     }

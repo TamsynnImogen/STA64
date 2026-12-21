@@ -133,6 +133,25 @@ fn capture_with_data(
                 }
             }
         }
+        if profile == sta_content::Profile::Sta1Classic {
+            let fields = crate::frontend::a1_start::FIELDS;
+            let mut slots = if screen == Screen::Setup {
+                vec![Slot::Advanced, Slot::DefaultSettings, Slot::SaveSettings, Slot::LoadSettings, Slot::ArmadaOneTech]
+            } else {
+                vec![Slot::AdvancedSpeed, Slot::AdvancedTechLevel, Slot::AdvancedDirectorsCut, Slot::AdvancedClose]
+            };
+            slots.extend(fields.map(|field| if screen == Screen::Setup {
+                Slot::ArmadaOneStart(field)
+            } else {
+                Slot::AdvancedArmadaOneStart(field)
+            }));
+            for (i, &slot) in slots.iter().enumerate() {
+                let rect = bounds(slot);
+                for &other in &slots[..i] {
+                    assert!(rect.intersect(bounds(other)).is_empty(), "{name}: {slot:?} overlaps {other:?}");
+                }
+            }
+        }
         if screen == Screen::Setup {
             let launch = bounds(Slot::Launch);
             if !matches!(profile, sta_content::Profile::Sta1Classic | sta_content::Profile::Native) {
@@ -153,7 +172,8 @@ fn capture_with_data(
         } else {
             let data = app.world().resource::<ScreenData>();
             let expected = data.warp_offered();
-            assert_eq!(regions.iter().any(|(slot, _)| *slot == Slot::AdvancedOfficers), data.show_officer_limit);
+            assert_eq!(regions.iter().any(|(slot, _)| *slot == Slot::AdvancedOfficers),
+                data.show_officer_limit && profile != sta_content::Profile::Sta1Classic);
             let warp = app.world_mut().query::<&Act>().iter(app.world()).filter(|a| **a == Act::ToggleWarp).count();
             assert_eq!(warp, usize::from(expected), "{name}: Warp controls");
             if expected {

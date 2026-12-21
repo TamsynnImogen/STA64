@@ -102,7 +102,7 @@ fn race(name: &str, slot: i64) -> RaceDef {
         single_player_music: None,
         multiplayer_music: None, music_tracks: Vec::new(),
         standard_units: vec!["fx_yard".into(), "fx_cruiser".into(), "fx_cruiser".into(), "fx_frigate".into()],
-        minimal_units: Vec::new(),
+        minimal_units: Vec::new(), super_units: Vec::new(),
         stock: [5000, 0, 0, 0],
         lots_stock: [9000, 0, 0, 0],
         normal_crew: Some(200),

@@ -153,7 +153,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 108 adds the game setup's build-time modifier to `GameOptions`, which the lobby state and the
 /// start message carry.
 /// 109 adds the campaign difficulty to `GameOptions` (always unset in a network game).
-pub const PROTOCOL_VERSION: u16 = 109;
+/// 110 adds the Armada I fleet and independent resource choices to `GameOptions`.
+pub const PROTOCOL_VERSION: u16 = 110;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1283,6 +1284,9 @@ impl Message {
             Message::RulesRequest | Message::CatchUpDone | Message::Leave(_) => Ok(()),
             Message::Rules(p) => rules_part(p),
             Message::Lobby(l) => {
+                if !l.options.valid_start_stock() {
+                    return Err(ProtoError::Invalid("Armada I starting stock"));
+                }
                 short(&l.map.name, MAX_MAP_NAME_BYTES, "map name")?;
                 few(&l.seats, MAX_SEATS, "too many seats")?;
                 for s in &l.seats {
@@ -1292,6 +1296,9 @@ impl Message {
             }
             Message::SeatChoice(c) => short(&c.race, MAX_RACE_BYTES, "race"),
             Message::Start(s) => {
+                if !s.options.valid_start_stock() {
+                    return Err(ProtoError::Invalid("Armada I starting stock"));
+                }
                 short(&s.map.name, MAX_MAP_NAME_BYTES, "map name")?;
                 few(&s.seats, MAX_SEATS, "too many seats")?;
                 for x in &s.seats {
@@ -1987,6 +1994,10 @@ mod tests {
                 options.directors_cut = true;
                 options.tech_level = 2;
                 options.build_time_percent = 50;
+                options.armada_one_start = Some(sta_content::a1_start::Start {
+                    units: sta_content::StartingUnits::Super,
+                    stock: sta_content::a1_start::Stock { dilithium: 4700, crew: 7510, officers: 245 },
+                });
                 // not the default, so the golden pins the field (#1102)
                 options.allow_warp = false;
                 options.armada_one_diplomacy = Some(sta_sim::setup::ArmadaOneDiplomacy::Teams);
@@ -2371,13 +2382,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn armada_one_start_is_numeric_on_the_wire_and_rejects_invalid_balances() {
+        let mut start = start();
+        let Message::Start(decoded) = decode(&encode(&Message::Start(start.clone())).unwrap()).unwrap() else { panic!() };
+        let chosen = start.options.armada_one_start.as_mut().unwrap();
+        assert_eq!(decoded.game_options().armada_one_start, Some(*chosen));
+        chosen.stock.officers = -1;
+        assert!(matches!(Message::Start(start.clone()).validate(), Err(ProtoError::Invalid("Armada I starting stock"))));
+        let mut lobby = samples().into_iter().find_map(|msg| match msg {
+            Message::Lobby(l) => Some(l),
+            _ => None,
+        }).unwrap();
+        lobby.options = start.options;
+        assert!(matches!(Message::Lobby(lobby).validate(), Err(ProtoError::Invalid("Armada I starting stock"))));
+    }
+
     /// Pins the encoding of every sample. A change to any message, or to a
     /// sim type a message embeds (`Command`, `GameOptions`), fails here:
     /// bump `PROTOCOL_VERSION` and update the constant.
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 109);
+        assert_eq!(PROTOCOL_VERSION, 110);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2387,7 +2414,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xe69c_8548_53d8_e1f1;
+    const GOLDEN: u64 = 0x825b_ec6a_edeb_18fb;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

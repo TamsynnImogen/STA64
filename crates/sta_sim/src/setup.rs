@@ -99,6 +99,10 @@ pub struct GameOptions {
     /// yet.
     #[serde(default)]
     pub campaign_difficulty: Option<sta_content::Difficulty>,
+    /// Resolved Armada I skirmish choices. Absent for missions, older
+    /// journals and headless setups that request header defaults.
+    #[serde(default)]
+    pub armada_one_start: Option<sta_content::a1_start::Start>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,11 +122,16 @@ fn build_time_default() -> u16 {
 impl Default for GameOptions {
     fn default() -> Self {
         GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None,
-            tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT, campaign_difficulty: None }
+            tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT, campaign_difficulty: None, armada_one_start: None }
     }
 }
 
 impl GameOptions {
+    /// The host sends amounts, never indices into the guest's translation.
+    pub fn valid_start_stock(&self) -> bool {
+        self.armada_one_start.is_none_or(|start| start.stock.valid())
+    }
+
     /// A match can offer "warp allowed" only where this option counts and
     /// the content itself permits warp. A hook's menu can also hide it.
     /// That visibility setting must never reinterpret an agreed match.

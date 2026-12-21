@@ -451,7 +451,7 @@ impl ContentDb {
                 }
             }
         }
-        let (rules, rule_warnings) = crate::Rules::load(vfs, &races)?;
+        let (rules, rule_warnings) = crate::Rules::load(vfs, &races, profile)?;
         let rules = rules
             .with_normal_weapon_tech(matches!(profile, Profile::Fo4 | Profile::FleetOps4)
                 && crate::profile::a2fo_module_selected(vfs, "A2FONormalWeaponTech"))

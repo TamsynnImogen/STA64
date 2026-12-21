@@ -17,6 +17,7 @@
 mod a1_attack_paths;
 pub mod admirals_log;
 pub mod a1_physics;
+pub mod a1_start;
 pub mod ammunition;
 pub mod aip;
 pub mod build_availability;
@@ -183,7 +184,7 @@ pub use race::RaceOfficerText;
 pub use race::RaceRepair;
 pub use race::Races;
 pub use race::SeatRaceRule;
-pub use race::StartingResources;
+pub use race::{StartingResources, StartingUnits};
 pub use race::dominant_race;
 pub use map::{field_radius, DEFAULT_FIELD_RADIUS, NATIVE_FIELD_RADIUS};
 pub use map::{NEBULA_DRAW_RADIUS, nebula_draw_radius, nebula_radius};

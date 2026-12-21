@@ -448,6 +448,7 @@ impl SetupDraft {
     /// own team, with Random side until each match resolves it.
     pub fn new(data: &ScreenData) -> SetupDraft {
         let mut d = SetupDraft { map: 0, seed: 1, seats: Vec::new(), options: GameOptions::default(), speed: MatchSpeed::Normal, observing: false, fog: SetupFog::default(), random_placement: false, preview_visible: true, start_markers: SetupStartMarkers::All, colour: None, return_row: 0, advanced_backup: None };
+        d.options.armada_one_start = crate::frontend::a1_start::initial(&data.content);
         d.set_map(data, 0);
         d
     }
@@ -707,7 +708,7 @@ impl SetupDraft {
     }
 
     pub fn cycle_officer_limit(&mut self, data: &ScreenData) {
-        if !data.show_officer_limit { return; }
+        if !data.show_officer_limit || data.content.profile() == sta_content::Profile::Sta1Classic { return; }
         let count = data.content.rules().officer_limits.len();
         if count > 0 {
             self.options.officer_limit = ((self.options.officer_limit as usize + 1) % count) as u32;

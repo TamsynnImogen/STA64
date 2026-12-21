@@ -21,7 +21,8 @@ pub const MAGIC: [u8; 4] = *b"STAG";
 /// formats are frozen until the first alpha; the fingerprint refuses other builds' saves).
 /// Version 6: `GameOptions` gained the build-time modifier.
 /// Version 7: `GameOptions` gained the campaign difficulty.
-pub const CONTAINER_VERSION: u16 = 7;
+/// Version 8: `GameOptions` carries the Armada I starting fleet and resource choices.
+pub const CONTAINER_VERSION: u16 = 8;
 
 /// Largest header a file may declare. The encoded header is checked against it
 /// at save and at load, before any allocation sized by the file.

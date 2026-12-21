@@ -100,7 +100,7 @@ fn setup(profile: Profile, models: bool, only_static: bool) -> (GameSetup, Arc<R
         multiplayer_music: None,
         music_tracks: vec![],
         standard_units: units.iter().map(|name| (*name).to_owned()).collect(),
-        minimal_units: vec!["assembly".into()],
+        minimal_units: vec!["assembly".into()], super_units: Vec::new(),
         stock: [10; sta_content::race::RESOURCES],
         lots_stock: [25; sta_content::race::RESOURCES],
         normal_crew: None,

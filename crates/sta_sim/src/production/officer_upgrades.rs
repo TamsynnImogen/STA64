@@ -28,8 +28,17 @@ impl Production {
         if !db.a1_officers() {
             return configured;
         }
-        let baseline = configured.unwrap_or_else(|| Fixed::from_int(db.a1_starting_officers().unwrap_or(0)));
-        let mut cap = baseline.to_bits();
+        // Armada I's multiplier is one. An authored map total can be
+        // less than the initial station gain, including zero. In that
+        // case the base is negative and the floor belongs on the sum.
+        let base = if db.profile() == sta_content::Profile::Sta1Classic { eco.officer_base(owner) } else { configured };
+        let baseline = base.unwrap_or_else(|| Fixed::from_int(db.a1_starting_officers().unwrap_or(0)));
+        let gains = self.a1_station_gains(units, db, owner);
+        Some(Fixed::from_bits(baseline.to_bits().saturating_add(gains.to_bits()).max(0)))
+    }
+
+    pub(crate) fn a1_station_gains(&self, units: &Entities, db: &ContentDb, owner: PlayerId) -> Fixed {
+        let mut cap = 0i64;
         for unit in units.iter().filter(|u| u.owner == owner && finished(u) && !u.flags.contains(UnitFlags::DYING)) {
             let Some(base) = db.unit(unit.def).and_then(|d| d.a1_base_officers) else { continue };
             cap = cap.saturating_add(Fixed::from_int(base.gain).to_bits());
@@ -39,7 +48,7 @@ impl Production {
                 cap = cap.saturating_add(bonus);
             }
         }
-        Some(Fixed::from_bits(cap))
+        Fixed::from_bits(cap)
     }
 
     pub(super) fn officer_upgrade_view(&self, yard: &Entity, def: &UnitDef) -> Option<super::view::OfficerUpgradeView> {

@@ -649,11 +649,24 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         off_button(p, ctx, b, Slot::PreviewVisibility, &tr(visibility));
         off_button(p, ctx, b, Slot::StartMarkers, &tr(draft.start_markers.label()));
     }
-    let (key, fallback) = match draft.options.starting_resources {
-        StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-        StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-    };
-    compact_button(p, ctx, b, Slot::Resources, &cap(ctx, key, fallback), Act::CycleResources);
+    if let Some(rows) = crate::frontend::a1_start::rows(&ctx.data.content, &draft.options, ctx.strings) {
+        for row in rows {
+            let slot = Slot::ArmadaOneStart(row.field);
+            if row.enabled {
+                compact_button(p, ctx, b, slot, &row.caption, Act::ArmadaOneStart(row.field));
+            } else {
+                off_button(p, ctx, b, slot, &row.caption);
+            }
+        }
+        let tech = crate::frontend::tech_level::caption(ctx.data.content.profile(), draft.options.tech_level, ctx.strings);
+        compact_button(p, ctx, b, Slot::ArmadaOneTech, &tech, Act::CycleTechLevel);
+    } else {
+        let (key, fallback) = match draft.options.starting_resources {
+            StartingResources::Normal => ("sr_normal", "Resources: Normal"),
+            StartingResources::Lots => ("sr_lots", "Resources: Lots"),
+        };
+        compact_button(p, ctx, b, Slot::Resources, &cap(ctx, key, fallback), Act::CycleResources);
+    }
     compact_button(p, ctx, b, Slot::DefaultSettings, &tr("Default Settings"), Act::DefaultOptions);
     compact_button(p, ctx, b, Slot::SaveSettings, &tr("Save Settings"), Act::SaveSetup);
     compact_button(p, ctx, b, Slot::LoadSettings, &tr("Load Settings"), Act::LoadSetup);
@@ -731,12 +744,23 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     } else {
         put(p, Slot::AdvancedTitle, title, kit_text(t, t.caps(&tr("Advanced"), t.caps_titles), t.title_size, t.title));
     }
-    let (key, fallback) = match ctx.draft.options.starting_resources {
-        StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-        StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-    };
-    act_button(p, ctx, b, Slot::AdvancedResources, &cap(ctx, key, fallback), Act::CycleResources);
-    if ctx.data.show_officer_limit {
+    if let Some(rows) = crate::frontend::a1_start::rows(&ctx.data.content, &ctx.draft.options, ctx.strings) {
+        for row in rows {
+            let slot = Slot::AdvancedArmadaOneStart(row.field);
+            if row.enabled {
+                act_button(p, ctx, b, slot, &row.caption, Act::ArmadaOneStart(row.field));
+            } else {
+                off_button(p, ctx, b, slot, &row.caption);
+            }
+        }
+    } else {
+        let (key, fallback) = match ctx.draft.options.starting_resources {
+            StartingResources::Normal => ("sr_normal", "Resources: Normal"),
+            StartingResources::Lots => ("sr_lots", "Resources: Lots"),
+        };
+        act_button(p, ctx, b, Slot::AdvancedResources, &cap(ctx, key, fallback), Act::CycleResources);
+    }
+    if !ctx.armada_i() && ctx.data.show_officer_limit {
         match super::super::view::officer_caption(ctx) {
             Some(caption) => act_button(p, ctx, b, Slot::AdvancedOfficers, &caption, Act::CycleOfficerLimit),
             None => off_button(p, ctx, b, Slot::AdvancedOfficers, &tr("Officer limit unavailable")),
