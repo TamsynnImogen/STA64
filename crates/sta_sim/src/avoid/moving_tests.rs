@@ -671,3 +671,56 @@ fn an_armada_one_craft_crossing_ahead_of_a_belts_head_keeps_to_that_side() {
     assert!(!sides.is_empty(), "never passed");
     assert!(sides.iter().all(|&x| x == sides[0]), "switched sides: {sides:?}");
 }
+
+#[test]
+fn a_course_clear_only_at_the_crafts_present_higher_speed_is_not_flown_straight() {
+    // The craft flies at twice the speed it may keep (slowing to a cap): at its present speed it
+    // would cross before the field comes, at the speed allowed the field would be there.
+    let turn = || Fixed::ONE;
+    let (p, t) = (v(0, -1000), v(0, 1500));
+    let fast = Craft { pos: p, target: t, speed: Fixed::from_int(140), moving: Fixed::from_int(280), body: Fixed::from_int(75), heading: (Fixed::ZERO, Fixed::ONE), turn_rate: &turn };
+    let f = moving(-650, 0, 220, 60);
+    let reach = Fixed::from_int(220 + 75 + 6);
+    assert!(super::meets(p, (Fixed::ZERO, Fixed::ONE), Fixed::from_int(280), Fixed::from_int(20), &f, reach).is_none(), "clear at the higher speed");
+    let way = judge(&fast, Fixed::from_int(12), &[f], None).way;
+    assert_ne!(way, Way::Clear);
+}
+
+#[test]
+fn a_craft_at_rest_heading_along_a_way_ahead_takes_it_only_where_it_gets_clear() {
+    // Craft at rest at many places in front of a belt's head, each pointed along the way ahead it
+    // would take at cruise speed. Where it still goes ahead, flying that way while speeding up
+    // (from rest to cruise in two seconds) keeps clear of every field.
+    let turn = || Fixed::ONE;
+    let fields = train();
+    let mut ahead = 0;
+    for z in [-450, -350, -250] {
+        for x in (0..=450).step_by(25) {
+            let (p, t) = (v(x, z), v(x, 1500));
+            let Way::Pass(cruising) = judge_cruising(p, t, &fields) else { continue };
+            if cruising.x <= p.x {
+                continue;
+            }
+            let (_, heading) = super::unit((cruising.x - p.x, cruising.z - p.z)).unwrap();
+            let rest = Craft { pos: p, target: t, speed: Fixed::from_int(140), moving: Fixed::ZERO, body: Fixed::from_int(75), heading, turn_rate: &turn };
+            let Way::Pass(aim) = judge(&rest, Fixed::from_int(12), &fields, None).way else { continue };
+            if aim.x <= p.x {
+                continue;
+            }
+            ahead += 1;
+            let (len, dir) = super::unit((aim.x - p.x, aim.z - p.z)).unwrap();
+            let (len, dx, dz) = (len.to_f32() as f64, dir.0.to_f32() as f64, dir.1.to_f32() as f64);
+            for i in 0..=400 {
+                let time = (len / 140.0 + 1.0) * i as f64 / 400.0;
+                let flown = if time < 2.0 { 35.0 * time * time } else { 140.0 * (time - 1.0) };
+                let (px, pz) = (x as f64 + dx * flown, z as f64 + dz * flown);
+                for f in &fields {
+                    let (cx, cz) = (f.centre.x.to_f32() as f64 + 60.0 * time, 0.0);
+                    let square = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+                    assert!(square >= (220.0 + BODY) * (220.0 + BODY), "from rest at ({x}, {z}) ahead by {aim:?}: into a field after {time:.1} s");
+                }
+            }
+        }
+    }
+    assert!(ahead > 0, "never goes ahead from rest");
+}

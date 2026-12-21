@@ -12,3 +12,5 @@
 - [ ] Moving asteroid fields: each judged craft checks every way round every field in range against every field, about four times the square of the fields near it per tick; a big belt could cache the fields in range per craft.
 - [ ] Moving asteroid fields: steering pushes the aim point on along the course (a second's flight, the path lead, the warp distance), which can lie beyond the span the way was checked for; the next tick judges afresh from where the craft is.
 - [ ] Route planner: add a unit test for the own-cell allowance in string pulling (an aim beyond a costly band from inside it), and one that a path round a nebula still never cuts through it.
+- [ ] Moving asteroid fields: the tests for a craft with no way past and no safe wait, for a follower whose leader's side is ahead of its own field, and for a craft at rest pointed along a way ahead pass on the code before their fixes too; build cases that code fails.
+- [ ] Moving asteroid fields: add a sim test that an Armada I craft passing a field on an order shorter than its warp distance does not go to warp because of the pushed aim point.

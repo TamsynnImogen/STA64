@@ -23,9 +23,11 @@
 //!   the turns there and back at the craft's cruise turn rate.
 //! - **Behind first.** Behind a field (round its trailing side, opposite its motion) is the way a
 //!   player would take. Ahead of it goes round a ring a body wider (where the craft is outside
-//!   that) and counts when the craft is heading along it already ([`ALIGNED`]), or else is at
-//!   half its speed or more, the way clears at the speed it flies now after half the turn onto
-//!   it, and it arrives [`AHEAD`] seconds sooner than any other way. A field coming almost head-on
+//!   that) and counts only where the way clears at the speed the craft flies now, at least half
+//!   its speed, after half the turn onto it, and where it arrives [`AHEAD`] seconds sooner than
+//!   any other way. A craft heading along the way already ([`ALIGNED`]) has no turn to make and
+//!   no bias against it, and is judged at cruise speed less the time speeding up loses it (up to
+//!   [`SPEED_UP`] seconds from rest). A field coming almost head-on
 //!   along the course (or straight ahead of it, within [`HEAD_ON`]) is gone round anticlockwise,
 //!   so craft either side of its line do not split.
 //! - **Each tick afresh.** The craft swings back onto its leg as soon as its way is clear. Nothing
@@ -68,6 +70,9 @@ const AHEAD: i32 = 1;
 /// A craft heading within this angle (radians, about 15 degrees) of a way ahead of a field is on
 /// it already.
 const ALIGNED: f64 = 0.26;
+/// Seconds a craft heading along a way ahead loses on it speeding up from rest (in proportion
+/// below its cruise speed).
+const SPEED_UP: i32 = 1;
 
 /// A moving field as steering sees it.
 #[derive(Debug, Clone, Copy)]
@@ -333,13 +338,21 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     let half = margin / Fixed::from_int(2);
     let reach = |f: &MovingField| f.radius + craft.body + half;
     let ring = |f: &MovingField| f.radius + craft.body + margin;
-    // Straight on, where each field will be when the craft gets there (at the speed it flies now
-    // where that is more, Armada I warp for one).
-    let straight = s.max(craft.moving);
+    // Straight on, where each field will be when the craft gets there: at the speed allowed, and
+    // at the speed it flies now where that is more (Armada I warp, or slowing to a cap). Clear
+    // only if clear at both; the earlier meeting counts.
     let met: Vec<(Fixed, usize)> = fields
         .iter()
         .enumerate()
-        .filter_map(|(i, f)| Some((meets(p, dir, straight, (len / straight).min(most), f, reach(f))?, i)))
+        .filter_map(|(i, f)| {
+            let at = |speed: Fixed| meets(p, dir, speed, (len / speed).min(most), f, reach(f));
+            let faster = (craft.moving > s).then(|| at(craft.moving)).flatten();
+            let first = match (at(s), faster) {
+                (Some(a), Some(b)) => a.min(b),
+                (a, b) => a.or(b)?,
+            };
+            Some((first, i))
+        })
         .collect();
     let Some(&(first_met, hit)) = met.iter().min() else { return Judgement::clear() };
     let field = fields[hit];
@@ -427,19 +440,23 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
             let on = unit(rest).map_or(Fixed::ZERO, |(d, r)| d / s + turn(w, r));
             let onto = turn(craft.heading, w);
             let arrival = tau + on + onto;
-            // A craft heading along a way ahead already keeps to it (it speeds up along it, the
-            // wider ring covers that): no speed test and no bias, so it does not swing between
-            // the sides. Otherwise ahead of a field only at half speed or more, where the way
-            // clears at the speed the craft flies now, flown from where half the turn onto it
-            // takes the craft.
+            // Ahead of a field only where the way clears at the speed the craft flies now, flown
+            // from where half the turn onto it takes the craft, and only at half speed or more. A
+            // craft heading along the way already has no turn to make and no bias against it (so
+            // it does not swing between the sides); it is judged at cruise speed, late by the time
+            // speeding up loses it.
             let aligned = angle(craft.heading, wd) <= Fixed::from_f64(ALIGNED);
             let now = craft.moving.min(s);
             let quick = !ahead
-                || aligned
-                || now * Fixed::from_int(2) >= s && on_past * s <= most * now && {
-                    let late = onto / Fixed::from_int(2);
-                    let from = Vec3 { x: p.x + craft.heading.0 * now * late, z: p.z + craft.heading.1 * now * late, ..p };
-                    clear_from(from, wd, now, on_past * s / now, late)
+                || if aligned {
+                    // Speeding up loses it up to a second (at rest) on the way at cruise speed.
+                    clear_from(p, wd, s, on_past, (s - now) / s * Fixed::from_int(SPEED_UP))
+                } else {
+                    now * Fixed::from_int(2) >= s && on_past * s <= most * now && {
+                        let late = onto / Fixed::from_int(2);
+                        let from = Vec3 { x: p.x + craft.heading.0 * now * late, z: p.z + craft.heading.1 * now * late, ..p };
+                        clear_from(from, wd, now, on_past * s / now, late)
+                    }
                 };
             let preferred = arrival + if ahead && !aligned { Fixed::from_int(AHEAD) } else { Fixed::ZERO };
             let course = Course { aim, side: sign, velocity: vf, arrival: preferred };
