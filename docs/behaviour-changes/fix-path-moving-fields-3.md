@@ -1,4 +1,4 @@
-# PR #NN: Pathfinding: judge moving fields at the speed actually flown
+# PR #2390: Pathfinding: judge moving fields at the speed actually flown
 
 Evidence grade: STA64's own steering rule, not measured (two playtest recordings, 2026-12-21). That Armada I cruises at its warp speed where the order allows warp and the course end is at least `tooCloseForWarp` away is read from the executable, static (the flight model's existing rule).
 

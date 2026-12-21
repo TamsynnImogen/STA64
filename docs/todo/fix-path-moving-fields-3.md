@@ -1,4 +1,4 @@
-# Pathfinding: judge moving fields at the speed actually flown (PR #NN)
+# Pathfinding: judge moving fields at the speed actually flown (PR #2390)
 
 ## Needs your check
 
