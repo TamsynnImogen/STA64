@@ -70,6 +70,7 @@
 
 mod a2_support;
 mod params;
+pub mod goals;
 pub mod plan;
 pub mod strategic_map;
 mod pd;
@@ -488,6 +489,8 @@ pub struct SkirmishController {
     plan_cursor: PlanCursor,
     /// Armada II family: the seat's strategic map (saved from state version 7).
     strategic: Option<strategic_map::StrategicMap>,
+    /// Armada II family: the seat's goals, squads and pairings (saved from state version 8).
+    goals: Option<goals::Goals>,
 }
 
 /// Economy plans a resource plan's cursor may sit on one row it could build, with no unit of it
@@ -542,6 +545,7 @@ impl SkirmishController {
         let rng = mix(cfg.seed) ^ mix(u64::from(cfg.player.0) + 1);
         let wave_size = cfg.params.min_attack.max(1);
         let strategic = Self::new_strategic_map(&cfg);
+        let goals = strategic.as_ref().map(goals::Goals::new);
         SkirmishController {
             cfg,
             instant_action: false,
@@ -568,6 +572,7 @@ impl SkirmishController {
             plan_sent: None,
             plan_cursor: PlanCursor::default(),
             strategic,
+            goals,
         }
     }
 
@@ -1492,7 +1497,10 @@ impl SkirmishController {
     /// [`Controller::think`] with the mode a mission script chose for the seat.
     pub fn think_as(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>, mode: Think) {
         self.absorb(view.tick, events);
-        self.observe_strategic_map(view, events);
+        self.observe_planner(view, events);
+        if mode != Think::UnitsOnly {
+            self.run_goals(view);
+        }
         let Some(me) = view.player(self.cfg.player) else { return };
         let regular = view.tick.is_multiple_of(self.period) || mode == Think::FullNow;
         let strategy = mode != Think::UnitsOnly && self.a1_strategy_due(view.clock);
