@@ -582,7 +582,8 @@ none of these keys apply there.
 ### Optional planet ground maps
 
 STA64 can add detail to either ground hemisphere in Stock and Refit. Each
-optional planet ODF key takes a texture stem, just like `groundTextureName`.
+map key takes a texture stem, just like `groundTextureName`; the last key
+(`STA64_groundAlphaGlow`) is a switch, described below.
 
 ```ini
 groundTextureName = "Terra"
@@ -611,7 +612,9 @@ between. It works in Stock and Refit, on the day and the night side.
 - Both ground halves need an alpha channel. A 32-bit TGA or a DXT5 DDS gives
   soft edges; DXT1 alpha is on or off only. A half whose texture has no alpha
   channel does not glow (it would read as alpha 1 and light the whole planet,
-  night side included) and the game logs one warning naming the texture.
+  night side included) and the game logs one warning naming the texture. A
+  32-bit TGA whose alpha is white everywhere does have an alpha channel and
+  lights the whole half: leave the key off, or paint the alpha, for such a half.
   Other formats cannot be checked and do not glow either.
 - `STA64_groundLight` acts on the lit part only. `STA64_groundEmissive` still
   adds on top of the glow, and so do the highlight and Refit's haze.
