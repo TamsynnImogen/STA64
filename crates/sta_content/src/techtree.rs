@@ -1122,12 +1122,34 @@ impl<'a> Xml<'a> {
         Ok(r[..n].to_owned())
     }
 
+    fn attribute(&mut self, element: &str) -> XmlResult<(String, String)> {
+        let key = self.name()?;
+        self.skip_ws();
+        if !self.rest().starts_with('=') {
+            return self.err(&format!("attribute {key} has no value"));
+        }
+        self.i += 1;
+        self.skip_ws();
+        let q = match self.rest().chars().next() {
+            Some(c @ ('"' | '\'')) => c,
+            _ => return self.err(&format!("attribute {key} is not quoted")),
+        };
+        self.i += 1;
+        let Some(j) = self.rest().find(q) else {
+            return self.err(&format!("unterminated attribute {key} on <{element}>"));
+        };
+        let value = unescape(&self.rest()[..j]);
+        self.i += j + 1;
+        Ok((key, value))
+    }
+
     fn element(&mut self) -> XmlResult<Node> {
         if !self.rest().starts_with('<') {
             return self.err("expected an element");
         }
         self.i += 1;
         let mut node = Node { name: self.name()?, ..Default::default() };
+        let mut previous = self.i;
         loop {
             self.skip_ws();
             let r = self.rest();
@@ -1139,21 +1161,25 @@ impl<'a> Xml<'a> {
                 self.i += 1;
                 break;
             }
-            let key = self.name()?;
-            self.skip_ws();
-            if !self.rest().starts_with('=') {
-                return self.err(&format!("attribute {key} has no value"));
+            let start = self.i;
+            match self.attribute(&node.name) {
+                Ok(attr) => node.attrs.push(attr),
+                Err(error) => {
+                    // A literal '<' in a closed value is tolerated by the hook
+                    // (measured, #2444). Only revisit it after a parse error.
+                    // A missing quote can take the opening quote of a child
+                    // attribute, making its value look like the next key.
+                    if let Some((key, _)) = node.attrs.last()
+                        && let Some((_, nested)) = self.s[previous..start].rsplit_once('<')
+                        && nested.contains('=')
+                    {
+                        self.i = previous;
+                        return self.err(&format!("check the closing quote of attribute {key} on <{}> before '<'", node.name));
+                    }
+                    return Err(error);
+                }
             }
-            self.i += 1;
-            self.skip_ws();
-            let q = match self.rest().chars().next() {
-                Some(c @ ('"' | '\'')) => c,
-                _ => return self.err(&format!("attribute {key} is not quoted")),
-            };
-            self.i += 1;
-            let Some(j) = self.rest().find(q) else { return self.err("unterminated attribute") };
-            node.attrs.push((key, unescape(&self.rest()[..j])));
-            self.i += j + 1;
+            previous = start;
         }
         loop {
             let r = self.rest();
@@ -1783,6 +1809,29 @@ mod tests {
         let holdings = holdings.with("yard", 1);
         assert!(tree.availability("ship", &holdings).is_available());
         assert!(!tree.availability("ship", &holdings.with("ship", 1)).is_available());
+    }
+
+    #[test]
+    fn xml_attribute_cannot_swallow_the_following_tag() {
+        for quote in ['\'', '"'] {
+            for tail in [
+                format!(">\r\n<requirement race={quote}first{quote}/></object></techtree>"),
+                String::new(),
+            ] {
+                let text = format!("<techtree>\r\n<object ODF={quote}sample{tail}");
+                let err = parse_document(&text).expect_err("missing closing quote");
+                assert!(err.contains("line 2:") && err.contains("ODF") && err.contains("<object>"), "{err}");
+                assert!(!err.contains("sample") && !err.contains("first"), "{err}");
+            }
+        }
+        let error = parse_document(r#"<object a="a<b" missing/>"#).unwrap_err();
+        assert!(error.contains("attribute missing has no value"), "{error}");
+        let doc = parse_document(r#"<object a="a<b" b='x<y'/>"#).unwrap();
+        assert_eq!(doc.attr("a"), Some("a<b"));
+        assert_eq!(doc.attr("b"), Some("x<y"));
+        let doc = parse_document(r#"<object a="a&lt;b&quot;c" b='x&#60;y&apos;z'/>"#).unwrap();
+        assert_eq!(doc.attr("a"), Some("a<b\"c"));
+        assert_eq!(doc.attr("b"), Some("x<y'z"));
     }
 
     #[test]

@@ -743,7 +743,7 @@ impl ContentDb {
     /// [`TechTree::find`] does): `Some` when that swaps the tree. An empty name,
     /// `none`, or the tree already in use gives `None` (keep this database). A
     /// tree the mount lacks, that fails to load or that has no entries gives
-    /// `None` and a warning that the current tree stays (the caller logs it).
+    /// `None` and a warning saying whether a tree remains active.
     /// Read from the executable, static (Armada I and II): the
     /// game plays with the tree its map names.
     pub fn with_map_tech_tree(&self, vfs: &sta_vfs::Vfs, name: &str) -> (Option<ContentDb>, Vec<Warning>) {
@@ -761,12 +761,17 @@ impl ContentDb {
                 (Some(self.clone().with_tech_tree(tree)), w)
             }
             Ok(Some((_, mut w))) => {
-                w.push(Warning::new(name, "map tech tree has no entries; the current tree stays"));
+                w.push(self.tree_warning(name, "map tech tree has no entries"));
                 (None, w)
             }
-            Ok(None) => (None, vec![Warning::new(name, "map tech tree not found in the mount; the current tree stays")]),
-            Err(e) => (None, vec![Warning::new(name, format!("map tech tree unreadable ({e}); the current tree stays"))]),
+            Ok(None) => (None, vec![self.tree_warning(name, "map tech tree not found in the mount")]),
+            Err(e) => (None, vec![self.tree_warning(name, format_args!("map tech tree unreadable ({e})"))]),
         }
+    }
+
+    fn tree_warning(&self, name: &str, error: impl std::fmt::Display) -> Warning {
+        let state = if self.tech.is_some() { "the current tree stays" } else { "no tech tree is active" };
+        Warning::new(name, format!("{error} ({state})"))
     }
 
     /// [`Self::with_map_tech_tree`] for the map named `map` (a file stem under

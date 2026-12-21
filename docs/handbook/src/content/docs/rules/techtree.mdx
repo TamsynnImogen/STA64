@@ -106,6 +106,16 @@ files is an error.
 
 ### XML form
 
+If an attribute is missing its closing quote, the next tag can look like
+part of the value. Check the attribute named in the warning, including
+the line just before that tag. Use `&lt;` for a literal opening angle
+bracket. When the error is in an included file, the warning identifies
+that file as well as the requested tree.
+
+STA64 skips an unreadable replacement and tells you whether an earlier
+tree remains active. If the initial tree failed too, no technology tree
+is active. Select a valid alternate level to apply its rules.
+
 Each object is one element with requirements as children. This form adds
 capacity limits and race tests. The tags and attributes below are all STA64
 reads (names invented):
