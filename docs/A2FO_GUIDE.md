@@ -16,6 +16,17 @@ The current rows also include attached yards (#2346), submenu validation
 (#2348) and the hybrid research path (#2284). Rows 60 and 69 are partial.
 The shared queue and other hybrid methods remain outstanding.
 
+### Directional shield hover (#2223)
+
+Page 538 describes the short and verbose keys in `Dynamic_Localized_Strings.h`
+for each direction. The directional formatter in A2FOCraftIdentity appends
+current and maximum strength. The two selected shield bar keys on p. 505
+are independent. In `ui/hud/stock/shield_ring.rs` the entire track remains
+a hover target even at zero charge. A remapped track reads the same facing
+for its label and fill. Check both panel sizes with the original mod's
+sprites, especially where neighbouring rectangular areas overlap.
+This covers part of row 39. It leaves the grade partial.
+
 ## Additional checks
 
 Rows 90–92 split the in-game editor behaviour out of the identity and
