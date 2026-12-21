@@ -225,13 +225,13 @@ pub struct SpecialLook {
     pub fixed_end: bool,
     /// The beam ends on the target's hull node whatever the shields do (the class tests no shield).
     pub skips_shield: bool,
-    /// The beam's start is clipped to the shooter's own shield shape while its shields are up.
-    pub start_on_own_shield: bool,
+    /// The beam ends on the target's shield shape whatever its shields' level and the ordnance's `ignoreShield`.
+    pub end_on_shield: bool,
 }
 
 impl SpecialLook {
     const fn new(path: ShotPath, timeline: BeamTimeline) -> SpecialLook {
-        SpecialLook { path, timeline, colour: ShotColour::Sprite, fixed_end: false, skips_shield: false, start_on_own_shield: false }
+        SpecialLook { path, timeline, colour: ShotColour::Sprite, fixed_end: false, skips_shield: false, end_on_shield: false }
     }
 }
 
@@ -261,7 +261,8 @@ const OVERRIDE_CLASS: &str = "override";
 ///     when they fired), the colony beam (white; to the planet's sphere), the psionic disruption and the clairvoyant
 ///     link (to the target's hull node, no shield in the way; the special runs on after the ribbon is gone);
 ///   - full length while the toggled special runs: the accelerator cannon, the energy-shield converter (coloured from
-///     its target's shield fraction) and shield inversion (coloured from the shooter's own, both ends on the shields);
+///     its target's shield fraction) and shield inversion (coloured from the shooter's own, from the firing hardpoint
+///     to the target's shield shape whatever the shields do);
 /// - a pulse streak, as the pulse phaser's: the ion storm's and the nebula flux's shots and the repulsion field's;
 /// - a screen-aligned square of half size `Radius` while it flies: the override shot.
 pub fn special_look(profile: sta_content::Profile, class: &str) -> Option<SpecialLook> {
@@ -277,11 +278,23 @@ pub fn special_look(profile: sta_content::Profile, class: &str) -> Option<Specia
         PSIONIC_DISRUPTION_CLASS | CLAIRVOYANT_LINK_CLASS => SpecialLook { skips_shield: true, ..ribbon(Constant) },
         ACCELERATOR_CANNON_CLASS => ribbon(Toggled),
         ENERGY_SHIELD_CONVERTER_CLASS => SpecialLook { colour: ShotColour::TargetShields, ..ribbon(Toggled) },
-        SHIELD_INVERSION_CLASS => SpecialLook { colour: ShotColour::OwnerShields, start_on_own_shield: true, ..ribbon(Toggled) },
+        SHIELD_INVERSION_CLASS => SpecialLook { colour: ShotColour::OwnerShields, end_on_shield: true, ..ribbon(Toggled) },
         REPULSION_FIELD_CLASS | ION_STORM_CLASS | NEBULA_FLUX_CLASS => SpecialLook::new(ShotPath::Streak, Phaser),
         OVERRIDE_CLASS => SpecialLook::new(ShotPath::Sprite, Phaser),
         _ => return None,
     })
+}
+
+/// How many ticks a ribbon on `timeline` is drawn at most: a toggled beam for the weapon's `duration_ticks` (the
+/// sim's own cap on the special's channel), without one while its special runs (`sustained`) and else for its
+/// `life_span` seconds (INTERIM: a mod's launcher STA64 does not run as sustained); every other ribbon for its
+/// `life_span`. A sustained ribbon also ends the moment its special stops.
+pub fn ribbon_life(timeline: BeamTimeline, sustained: bool, duration_ticks: Tick, life_span: f32) -> f32 {
+    match timeline {
+        BeamTimeline::Toggled if duration_ticks > 0 => duration_ticks as f32,
+        BeamTimeline::Toggled if sustained => f32::MAX,
+        _ => (life_span * TICK_HZ as f32).max(1.0),
+    }
 }
 
 /// A special ribbon's colour from a shield fraction `s` (0 to 1): (1 - s, s, 0). The engine counts a pool whose
@@ -706,8 +719,8 @@ pub struct StockShot {
     colour_from: ShotColour,
     /// The beam ends where its target was at fire ([`SpecialLook::fixed_end`]).
     fixed_end: bool,
-    /// The beam's start is clipped to the shooter's shields ([`SpecialLook::start_on_own_shield`]).
-    start_on_own_shield: bool,
+    /// The beam ends on the target's shield shape ([`SpecialLook::end_on_shield`]).
+    end_on_shield: bool,
     /// The special slot of a sustained special beam: the beam ends the moment that special stops.
     sustained_slot: Option<u8>,
     pub geom: Geom,
@@ -1067,12 +1080,8 @@ impl StockShots<'_, '_> {
         };
         let per_tick = def.shot_speed.to_f32() / TICK_HZ as f32;
         let flight = if per_tick > 0.0 { (muzzle.distance(to) / per_tick).ceil().max(1.0) } else { 1.0 };
-        let life = match (spec.path, timeline) {
-            // A toggled beam stands while its special runs; without the special in the view (a mod's launcher STA64
-            // does not run as sustained) the weapon's own duration, else its `lifeSpan` (INTERIM).
-            (ShotPath::Ribbon, BeamTimeline::Toggled) if sustained_slot.is_some() => f32::MAX,
-            (ShotPath::Ribbon, BeamTimeline::Toggled) if def.duration > 0 => def.duration as f32,
-            (ShotPath::Ribbon, _) => (spec.life * TICK_HZ as f32).max(1.0),
+        let life = match spec.path {
+            ShotPath::Ribbon => ribbon_life(timeline, sustained_slot.is_some(), def.duration, spec.life),
             _ => flight,
         };
         let miss = content.0.rules().shots.beam_miss_lifetime.map(|m| m.to_f32() * TICK_HZ as f32);
@@ -1134,7 +1143,7 @@ impl StockShots<'_, '_> {
             sim_lost: false,
             colour_from: special.map_or(ShotColour::Sprite, |s| s.colour),
             fixed_end,
-            start_on_own_shield: special.is_some_and(|s| s.start_on_own_shield),
+            end_on_shield: special.is_some_and(|s| s.end_on_shield),
             sustained_slot: sustained_slot.filter(|_| ribbon && !phaser_timeline),
             geom: Geom::None,
             hidden_shooter: !self.client_draws(shooter),
@@ -1368,7 +1377,13 @@ pub(super) fn update_shots(
                     cmds.entity(e).try_despawn();
                     continue;
                 }
-                beam_end(start, &body, s.ignore_shield)
+                // Shield inversion ends on the target's shield shape every tick, whatever its shields' level and
+                // `ignoreShield` (read from the executable, static); its start stays on the firing hardpoint.
+                if s.end_on_shield {
+                    beam_end(start, &Body { shields_up: true, ..body }, false)
+                } else {
+                    beam_end(start, &body, s.ignore_shield)
+                }
             };
             if !lost {
                 s.last_end = end;
@@ -1445,15 +1460,6 @@ pub(super) fn update_shots(
                     }
                 }
             }
-            // Shield inversion starts its ribbon on the shooter's own shield shape while those shields are up (read
-            // from the executable, static).
-            let start = if s.start_on_own_shield
-                && let Some(own) = ctx.body(&link, s.shooter, alpha, &offsets, None)
-            {
-                beam_end(end, &own, false)
-            } else {
-                start
-            };
             // A ribbon coloured from a shield fraction follows it every frame (read from the executable, static); a
             // target that is no craft leaves the sprite's colour.
             let fraction_of = |id: EntityId| {

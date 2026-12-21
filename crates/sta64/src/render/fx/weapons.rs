@@ -409,10 +409,6 @@ pub(crate) fn spawn_fx(
                             beam.duration.max(1) as f32
                         } else if def.kind == WeaponKind::Beam || (def.duration > 0 && def.class.0 == sta_content::weapon::MINING_BEAM_CLASS) {
                             def.duration.max(1) as f32
-                        } else if model_beam && sustained_slot.is_some() {
-                            // A sustained model beam stands while its special runs, its `lifeSpan` never compared (read
-                            // from the executable, static): the special's end removes it (`update_fx`).
-                            f32::MAX
                         } else if let Some(life) = def.look.life_span.filter(|l| model_beam && *l > 0.0) {
                             // The hologram generator's beam shows for its ordnance's `lifeSpan` (read from the executable, static).
                             (life * TICK_HZ as f32).max(1.0)

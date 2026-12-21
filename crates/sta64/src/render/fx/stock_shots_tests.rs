@@ -500,11 +500,13 @@ struct Shielded {
     /// The views of the ticks (from, until) carry a flown torpedo of unit 1 at unit 2 (shot 1) at the place the path
     /// gives for the ticks since `from` (x, z), heading along the next place.
     flown: Vec<(u64, u64, u32, sta_sim::ContentKey, FlightPath)>,
+    /// The views of these ticks (from, until) show unit 1's special in slot 0 running.
+    special: Option<(u64, u64)>,
 }
 
 impl Shielded {
     fn patch(&self, view: Arc<WorldView>) -> Arc<WorldView> {
-        if !self.shields && self.held.is_none() && self.dying_from.is_none() && self.flown.is_empty() {
+        if !self.shields && self.held.is_none() && self.dying_from.is_none() && self.flown.is_empty() && self.special.is_none() {
             return view;
         }
         let mut v = (*view).clone();
@@ -541,6 +543,11 @@ impl Shielded {
         }
         rows.sort_by_key(|r| r.id);
         v.shot_rows = rows;
+        if let Some((from, until)) = self.special
+            && (from..until).contains(&v.tick)
+        {
+            v.a1_specials.active = vec![(EntityId(1), 0)];
+        }
         if let Some(from) = self.dying_from
             && v.tick >= from
         {
@@ -587,11 +594,13 @@ struct Setup {
     hits: Vec<(u64, &'static str)>,
     /// Unit 2's height.
     target_y: i32,
+    /// The ticks (from, until) unit 1's special in slot 0 runs.
+    special: Option<(u64, u64)>,
 }
 
 impl Setup {
     fn new(rules: ShotCfg) -> Setup {
-        Setup { db: content(rules), shields: false, shields_until: None, target_def: "t_target", target_z: 600, target_x: 0, target_until: None, shooter_until: None, events: Vec::new(), held: None, attachment: None, shooter_dying: None, flown: Vec::new(), hits: Vec::new(), target_y: 0 }
+        Setup { db: content(rules), shields: false, shields_until: None, target_def: "t_target", target_z: 600, target_x: 0, target_until: None, shooter_until: None, events: Vec::new(), held: None, attachment: None, shooter_dying: None, flown: Vec::new(), hits: Vec::new(), target_y: 0, special: None }
     }
     /// The content has `ordnance_flight` on (and the torpedo a life), and the views carry a flown torpedo on `path`
     /// from tick `from` until `until`.
@@ -662,7 +671,7 @@ impl Setup {
             .add_plugins(SimLinkPlugin)
             .insert_resource(ContentRes(Arc::new(self.db.clone())))
             .insert_resource(SpriteTables(Arc::new(table())))
-            .insert_resource(SimLink::new(Box::new(Shielded { inner, shields: self.shields, shields_until: self.shields_until, held: self.held.map(|(a, b)| (a, b, self.db.key("w_phaser").unwrap())), attachment: self.attachment, dying_from: self.shooter_dying, flown: self.flown.iter().map(|(a, b, id, p)| (*a, *b, *id, self.db.key("w_torp").unwrap(), *p)).collect() }), Box::new(LocalRouter::new()), PlayerId(0)));
+            .insert_resource(SimLink::new(Box::new(Shielded { inner, shields: self.shields, shields_until: self.shields_until, held: self.held.map(|(a, b)| (a, b, self.db.key("w_phaser").unwrap())), attachment: self.attachment, dying_from: self.shooter_dying, flown: self.flown.iter().map(|(a, b, id, p)| (*a, *b, *id, self.db.key("w_torp").unwrap(), *p)).collect(), special: self.special }), Box::new(LocalRouter::new()), PlayerId(0)));
         if let Some(p) = profile {
             app.insert_resource(p);
         }
@@ -1207,7 +1216,7 @@ fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() 
     hit.events.clear();
     let inner = ScriptedSource::from_json5(&src, &hit.db).unwrap();
     let mut app = hit.app(Some(RenderProfile::Stock));
-    *app.world_mut().resource_mut::<SimLink>() = SimLink::new(Box::new(Shielded { inner, shields: false, shields_until: None, held: None, attachment: None, dying_from: None, flown: Vec::new() }), Box::new(LocalRouter::new()), PlayerId(0));
+    *app.world_mut().resource_mut::<SimLink>() = SimLink::new(Box::new(Shielded { inner, shields: false, shields_until: None, held: None, attachment: None, dying_from: None, flown: Vec::new(), special: None }), Box::new(LocalRouter::new()), PlayerId(0));
     let mut after = Vec::new();
     for _ in 0..24 {
         app.update();
@@ -1867,7 +1876,7 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         sim_lost: false,
         colour_from: ShotColour::Sprite,
         fixed_end: false,
-        start_on_own_shield: false,
+        end_on_shield: false,
         sustained_slot: None,
         geom,
     }
@@ -2554,7 +2563,7 @@ fn special_weapon_ordnance_takes_its_own_drawing_in_the_armada_two_family() {
     let family = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
     type Case = (&'static str, ShotPath, Option<BeamTimeline>, ShotColour, bool, bool, bool);
     let cases: [Case; 16] = [
-        // class, path, ribbon timeline, colour, fixed end, no shield in the way, start on own shield
+        // class, path, ribbon timeline, colour, fixed end, no shield in the way, end on the target's shield shape
         ("remodulation", ShotPath::Ribbon, Some(Phaser), ShotColour::Sprite, false, false, false),
         ("psychonicblast", ShotPath::Ribbon, Some(Phaser), ShotColour::Sprite, false, false, false),
         ("utribeam", ShotPath::Ribbon, Some(Constant), ShotColour::Sprite, true, false, false),
@@ -2586,7 +2595,7 @@ fn special_weapon_ordnance_takes_its_own_drawing_in_the_armada_two_family() {
             if let Some(t) = timeline {
                 assert_eq!(look.timeline, t, "{class}");
             }
-            assert_eq!((look.colour, look.fixed_end, look.skips_shield, look.start_on_own_shield), (colour, fixed, skips, own), "{class}");
+            assert_eq!((look.colour, look.fixed_end, look.skips_shield, look.end_on_shield), (colour, fixed, skips, own), "{class}");
         }
         for profile in [Profile::Sta1Classic, Profile::Native] {
             assert_eq!(special_look(profile, class), None, "{class} {profile:?}");
@@ -2637,3 +2646,65 @@ fn a_shield_coloured_ribbon_runs_from_green_to_red_with_the_shield_fraction() {
     assert_eq!(shield_fraction_of(&[[10.0, 10.0], [0.0, 10.0], [0.0, 10.0], [10.0, 10.0]]), 0.5);
 }
 
+
+/// #2334: a toggled ribbon is drawn at most for its weapon's duration where it has one, else for as long as its
+/// special runs (a sustained one) or its `lifeSpan`; every other ribbon for its `lifeSpan`.
+#[test]
+fn a_toggled_ribbon_is_capped_by_its_weapons_duration() {
+    let hz = TICK_HZ as f32;
+    assert_eq!(ribbon_life(BeamTimeline::Toggled, true, 90, 2.0), 90.0, "capped: a channel recast on the same slot cannot keep it");
+    assert_eq!(ribbon_life(BeamTimeline::Toggled, true, 0, 2.0), f32::MAX);
+    assert_eq!(ribbon_life(BeamTimeline::Toggled, false, 0, 2.0), 2.0 * hz);
+    assert_eq!(ribbon_life(BeamTimeline::Constant, true, 90, 2.0), 2.0 * hz);
+    assert_eq!(ribbon_life(BeamTimeline::Phaser, false, 0, 1.0), hz);
+}
+
+/// Content with an invented energy-shield converter (a toggled, sustained special) on the shooter's first hardpoint,
+/// in a Fleet Operations game.
+fn converter_db() -> ContentDb {
+    let mut conv = weapon("w_conv", "esconverter", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("beamspr") });
+    conv.a2_special = Some(sta_content::A2SpecialDef {
+        target: sta_content::A2Target::Entity,
+        effect: sta_content::A2Effect::ShieldProjector(Fixed::ZERO),
+        duration: 0,
+        flight: 0,
+        max_targets: 1,
+        hit_condition: 0,
+        projectile: false,
+    });
+    let mut ship = UnitDef::new("t_ship", "cruiser");
+    ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("w_conv"), node: "hp_conv".into(), arc: None }];
+    ContentBuilder::default()
+        .profile(sta_content::Profile::Fo4)
+        .weapon(conv)
+        .unit(ship)
+        .unit(UnitDef::new("t_target", "cruiser"))
+        .build()
+        .unwrap()
+}
+
+/// The converter ribbon's colour and presence per frame: (tick, colour) while it is drawn.
+fn converter_run(setup: Setup) -> Vec<(u64, Vec3)> {
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    let mut seen = Vec::new();
+    for _ in 0..70 {
+        app.update();
+        let tick = app.world().resource::<AnimClock>().tick();
+        seen.extend(shots(&mut app).iter().map(|s| (tick, s.colour)));
+    }
+    seen
+}
+
+/// #2334: a toggled special ribbon stands while its special runs and ends the moment it stops or its shooter is
+/// gone; the energy-shield converter's colour follows its target's shield fraction (green at full, red at none).
+#[test]
+fn a_toggled_ribbon_follows_its_special_and_its_targets_shields() {
+    let base = || Setup { db: converter_db(), events: vec![(4, "w_conv", 0, 2)], special: Some((4, 40)), shields: true, shields_until: Some(20), ..Setup::new(ShotCfg::default()) };
+    let seen = converter_run(base());
+    assert!(seen.iter().any(|(t, c)| *t < 20 && *c == Vec3::new(0.0, 1.0, 0.0)), "green while the shields are full: {seen:?}");
+    assert!(seen.iter().any(|(t, c)| (24..38).contains(t) && *c == Vec3::new(1.0, 0.0, 0.0)), "red once they are gone: {seen:?}");
+    assert!(seen.iter().all(|(t, _)| *t <= 41), "ends with its special: {seen:?}");
+    assert!(seen.iter().any(|(t, _)| *t >= 36), "stands past its lifeSpan while the special runs: {seen:?}");
+    let gone = converter_run(Setup { shooter_until: Some(25), special: Some((4, 70)), ..base() });
+    assert!(!gone.is_empty() && gone.iter().all(|(t, _)| *t <= 26), "ends with its shooter: {gone:?}");
+}

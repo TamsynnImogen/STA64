@@ -341,8 +341,9 @@ frame, and uses `Radius` as a beam's full width, as for a phaser:
 - **Beams while the toggled special runs** (the accelerator cannon, the energy-shield converter, shield inversion):
   `lifeSpan` plays no part.
   - The energy-shield converter is coloured from its target's shields: green at full, red at none.
-  - Shield inversion is coloured from the firing ship's own shields, and starts on that
-    ship's shield shape while its shields are up.
+  - Shield inversion is coloured from the firing ship's own shields. It runs from the
+    firing hardpoint to the target's shield shape, whatever the target's shields or the
+    ordnance's `ignoreShield`.
 - **Pulse streaks** (the repulsion field, the ion storm and the nebula flux shots): drawn as a pulse phaser's
   shot, `Length` long.
 - **A sprite in flight** (the computer override shot): a camera-facing square of half size `Radius`.
