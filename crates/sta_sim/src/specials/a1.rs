@@ -116,8 +116,8 @@ pub struct SpecialView {
     /// right-click on a transwarp gate sensor array sends craft into (`context::context_order`).
     #[serde(default)]
     pub transwarp_entries: Vec<(EntityId, EntityId)>,
-    /// What the Armada I specials hold on each unit, for drawing (view only: derived from the holds, not saved or
-    /// digested), by unit then kind.
+    /// What the specials hold on each unit, for drawing (view only: derived from the holds and the Armada II family's
+    /// effects and channels, not saved or digested), by unit then kind.
     #[serde(default)]
     pub statuses: Vec<StatusView>,
 }
@@ -130,7 +130,8 @@ pub struct ScrambleView {
     pub weapon: ContentKey,
 }
 
-/// What an Armada I special holds on a unit.
+/// What a special holds on a unit, for drawing: the Armada I specials' holds, and the Armada II family's shield
+/// bubbles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum StatusKind {
     /// A Shield Disruptor hit: the shields are off.
@@ -143,6 +144,11 @@ pub enum StatusKind {
     Clone,
     /// The reflector is on, until switched off or out of energy.
     Reflector,
+    /// Armada II family: a shield remodulation's timed invulnerability, one row per unit for the oldest running
+    /// remodulation on it, until that one ends (the renderer's shield bubble; view only).
+    Remodulated,
+    /// Armada II family: the target of a running clairvoyant link (the renderer's shield bubble; view only).
+    ClairvoyantLink,
 }
 
 /// One unit's [`StatusKind`] and the tick it ends (`None`: while it is switched on).

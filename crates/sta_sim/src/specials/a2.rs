@@ -665,7 +665,22 @@ impl State {
             }));
             view.line_of_sight.sort_unstable();
             view.line_of_sight.dedup();
+            // A clairvoyant link's shield bubble shows on its target while the link runs (read from the executable,
+            // static).
+            view.statuses.extend(self.channels.iter().filter(|c| c.until > tick).filter(|c| {
+                db.weapon(c.weapon).and_then(|w| w.a2_special).is_some_and(|s| matches!(s.effect,
+                    A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::ClairvoyantLink, .. })))
+            }).map(|c| a1::StatusView { unit: c.target, kind: a1::StatusKind::ClairvoyantLink, until: None }));
         }
+        // A remodulation's shield bubble: the original starts it only when no other remodulation runs on the object
+        // and stops it with the effect that started it (read from the executable, static). Effects keep the order
+        // they were recorded in, so the first running one per target is the oldest.
+        let mut remodulated = std::collections::BTreeSet::new();
+        view.statuses.extend(self.effects.iter()
+            .filter(|e| e.status == Status::Remodulate && e.until > tick && remodulated.insert(e.target))
+            .map(|e| a1::StatusView { unit: e.target, kind: a1::StatusKind::Remodulated, until: Some(e.until) }));
+        view.statuses.sort_by_key(|s| (s.unit, s.kind));
+        view.statuses.dedup();
         view.active.sort_unstable();
     }
 }
