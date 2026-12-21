@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Faction logo bitmap, picked by the faction's name value"
 
 [support]
-status = "partial"
-note = "Race icon in a player button, looked up by the race ODF's name; drawn masked by the player colour. Keys whose prefix matches no race are never read. Classic looks only."
+status = { A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "yes" }
+note = "Race icon in a player button, looked up by the race ODF's name; drawn masked by the player colour. Keys whose prefix matches no race are never read. Classic looks only. Roots yes: a Roots install gets the Fleet Operations interface by default, whose classic log draws the icons; only STA64's own interface, which no install picks by default, leaves them out (STA64's look choice read from its code; the Remaster look no longer touches the log)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
