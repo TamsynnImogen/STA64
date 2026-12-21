@@ -225,6 +225,14 @@ fn death_sound(db: &sta_content::ContentDb, unit: &sta_content::UnitDef, self_de
     }
 }
 
+/// The shot, impact and death-sound inputs of `run_sfx`, grouped to stay under the system parameter limit.
+type SfxShotInputs<'w, 's> = (
+    MessageReader<'w, 's, crate::render::mining::MiningShot>,
+    MessageReader<'w, 's, crate::render::fx::stock_explosions::BeamImpactBuilt>,
+    Option<Res<'w, crate::sim_link::HitShields>>,
+    Option<Res<'w, crate::sim_link::DeathSounds>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn run_sfx(
     time: Option<Res<Time<Real>>>,
@@ -234,12 +242,7 @@ fn run_sfx(
     cfg: Res<SfxConfig>,
     cam: Query<&GlobalTransform, crate::map::MainCamera>,
     mut msgs: MessageReader<SimMsg>,
-    (mut mining, mut beam_impacts, hit_shields, deaths): (
-        MessageReader<crate::render::mining::MiningShot>,
-        MessageReader<crate::render::fx::stock_explosions::BeamImpactBuilt>,
-        Option<Res<crate::sim_link::HitShields>>,
-        Option<Res<crate::sim_link::DeathSounds>>,
-    ),
+    (mut mining, mut beam_impacts, hit_shields, deaths): SfxShotInputs,
     mut st: ResMut<SfxState>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     script_sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
