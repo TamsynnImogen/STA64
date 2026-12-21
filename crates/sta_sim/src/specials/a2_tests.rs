@@ -2616,6 +2616,53 @@ fn a_remodulation_holds_the_invincible_flag_and_clears_it_when_it_ends() {
     }
 }
 
+/// The view carries one remodulation row per target, for its shield bubble: the oldest running remodulation's end
+/// while it runs (a second one started meanwhile does not replace it), then the later one's, then none. Every Armada II
+/// family profile.
+#[test]
+fn a_remodulated_unit_has_one_view_row_for_its_oldest_remodulation() {
+    use crate::specials::StatusKind;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut short = special("remod", A2Effect::Remodulate, A2Target::Entity, false);
+        short.a2_special.as_mut().unwrap().duration = 20;
+        let mut long = special("remod2", A2Effect::Remodulate, A2Target::Entity, false);
+        long.a2_special.as_mut().unwrap().duration = 60;
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["remod", "remod2"])).unit(ship("target", &[])).weapon(short).weapon(long)
+            .build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 0, 50);
+        let rows = |out: &crate::TickOutput| -> Vec<Option<u64>> {
+            out.view.a1_specials.statuses.iter().filter(|s| s.unit == target && s.kind == StatusKind::Remodulated).map(|s| s.until).collect()
+        };
+        let mut first = None;
+        for _ in 0..8 {
+            let out = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            if let [until] = rows(&out)[..] {
+                first = until;
+                break;
+            }
+        }
+        let first = first.unwrap_or_else(|| panic!("{profile:?}: a remodulation row with its end"));
+        let mut second = None;
+        while sim.tick < first {
+            let out = sim.step(&[cast(0, caster, 1, Target::Entity(target))]);
+            if out.view.tick < first {
+                assert_eq!(rows(&out), [Some(first)], "{profile:?} tick {}: the oldest one's row only", out.view.tick);
+            } else {
+                second = Some(rows(&out));
+            }
+        }
+        let mut later = second.unwrap_or_else(|| rows(&sim.step(&[])));
+        assert!(matches!(later[..], [Some(until)] if until > first), "{profile:?}: the later one's row once the first ended: {later:?}");
+        for _ in 0..80 {
+            later = rows(&sim.step(&[]));
+        }
+        assert!(later.is_empty(), "{profile:?}: none once both ended");
+    }
+}
+
 /// A repeated untargeted order switches a running effect off by the weapon's `toggle` (classes such as the speed
 /// boost force it on when their ODF is read); a self-destruct countdown is cancelled either way (measured).
 #[test]

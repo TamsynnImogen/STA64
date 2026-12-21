@@ -64,8 +64,10 @@
 //!   the executables and hooks, static). Colour and life are the plain hit's; a model that cannot be loaded as a cap
 //!   draws the default cap (INTERIM).
 //! - **Not drawn here**: the shields-down bands (they wait for the sim's zero-shield hold, issue #1101), the
-//!   special weapons' own shield types (an effect raising the add or subtract type itself), the cloak rule, a beam's
-//!   refresh outside stock Armada II. A cap is drawn only while its target is visible.
+//!   types a special raises as a whole-shield bubble (reflector, remodulation, gemini, clairvoyant link:
+//!   `stock_bubbles.rs`, with the same per-craft model through [`special_type_model`]), the special weapons that raise
+//!   the add or subtract type themselves, the cloak rule, a beam's refresh outside stock Armada II. A cap is drawn
+//!   only while its target is visible.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -184,6 +186,13 @@ fn type_model(profile: Profile, def: Option<&UnitDef>, fraction: f32, ty: Option
     }
     let own = reads_cap_keys(profile).then(|| def.and_then(|d| cap_model_name(d, FLEET_OPS_TYPE_KEYS[ty - 1]))).flatten();
     Some(own.unwrap_or_else(|| shield_types(profile)[ty].to_ascii_lowercase()))
+}
+
+/// The model of shield-effect type `ty` (after the plain hit) on a craft of `def` as a special's bubble draws it
+/// (`stock_bubbles.rs`): under a Fleet Operations hook the craft's own key for the type, else the type's stock model, as
+/// an ordnance's hit of that type ([`type_model`]). `None` for the plain hit or a type the game does not have.
+pub(super) fn special_type_model(profile: Profile, def: Option<&UnitDef>, ty: usize) -> Option<String> {
+    (ty > 0 && ty < shield_types(profile).len()).then(|| type_model(profile, def, 1.0, Some(ty))).flatten()
 }
 
 /// Every model a type other than the plain hit may draw, for the ordnance in `db`: the stock model of each type the

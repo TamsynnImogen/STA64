@@ -205,6 +205,26 @@ fn psionic_and_clairvoyant_beams_never_end_on_distance() {
     }
 }
 
+/// A clairvoyant link's target carries a view row while the link runs, for its shield bubble; none once it ends.
+#[test]
+fn a_clairvoyant_links_target_has_a_view_row_while_the_link_runs() {
+    use crate::specials::StatusKind;
+    use sta_content::stock_special::Beam;
+    for profile in A2_PROFILES {
+        let (mut sim, caster, target) = stock_beam(profile, Beam::ClairvoyantLink);
+        let rows = |out: &crate::TickOutput| -> Vec<(EntityId, StatusKind)> {
+            out.view.a1_specials.statuses.iter().filter(|s| s.kind == StatusKind::ClairvoyantLink).map(|s| (s.unit, s.kind)).collect()
+        };
+        assert_eq!(rows(&sim.step(&[])), [(target, StatusKind::ClairvoyantLink)], "{profile:?}: on the target only");
+        assert!(!rows(&sim.step(&[])).iter().any(|r| r.0 == caster), "{profile:?}");
+        sim.specials.a2.channels.clear();
+        assert!(rows(&sim.step(&[])).is_empty(), "{profile:?}: the link ended");
+    }
+    // Another stock beam draws no link bubble.
+    let (mut sim, _, _) = stock_beam(Profile::Fo4, Beam::PsionicDisruption);
+    assert!(sim.step(&[]).view.a1_specials.statuses.iter().all(|s| s.kind != StatusKind::ClairvoyantLink));
+}
+
 /// A tractor of weapon range 300 and tow distance 50, cast at a target 200 away whose engines are off.
 fn tractor(profile: Profile) -> (Sim, EntityId, EntityId) {
     let mut beam = WeaponDef::new("tractor", "tractor_bm", WeaponKind::Beam);

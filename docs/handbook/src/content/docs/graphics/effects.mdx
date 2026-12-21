@@ -15,6 +15,7 @@ sources:
   - crates/sta64/src/render/construction.rs
   - crates/sta64/src/render/fx/stock_shields_down.rs
   - crates/sta64/src/render/fx/stock_shield_hits.rs
+  - crates/sta64/src/render/fx/stock_bubbles.rs
   - crates/sta64/src/render/nebula.rs
   - crates/sta64/src/render/stock/nebula_light.rs
   - crates/sta64/src/render/stock/object_lights.rs
@@ -66,7 +67,7 @@ slot (D12).
 | How a special weapon's ordnance looks in flight or as a beam (Armada II and Fleet Operations, Stock look) | the ordnance ODF's `Sprite`, `spriteDuration`, `Radius`, `Length`, `lifeSpan`, `travelTimeFraction` | [Special-weapon shots](#special-weapon-shots) |
 | A commando team's model on its target, and its fall | the ordnance ODF's `stayDuration`, `fallDuration`, `fallRate`, `rotationRate` | [Special-weapon models](#special-weapon-models) |
 | How fast a nanite shot rolls | the ordnance ODF's `rollRate` | [Special-weapon models](#special-weapon-models) |
-| Which shield effect an ordnance's hits draw | the ordnance ODF's `shieldGeometryName`; (Fleet Operations) the craft ODF's `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `ShieldSpecial4` | [Special-weapon models](#special-weapon-models) |
+| Which shield effect an ordnance's hits or a special's bubble draw | the ordnance ODF's `shieldGeometryName`; (Fleet Operations) the craft ODF's `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `ShieldSpecial4` | [Special-weapon models](#special-weapon-models) |
 | A shipyard's or starbase's model following its building | the shipyard or starbase ODF's `buildAnimation` | [Special-weapon models](#special-weapon-models) |
 | The moving light band on craft a weapon enhancer or sensor scrambler reaches | the enhancer weapon's `cycleColorRed`, `cycleColorGreen`, `cycleColorBlue`; Roots' `ART_CFG.h` entries | [Aura wave lights](#aura-wave-lights) |
 | A shot's light on nearby ships, and (Fleet Operations) an object's | the ordnance or object ODF's `lightColor`, `lightFalloffStart`, `lightFalloffRange` | [Shot and object lights](#shot-and-object-lights) |
@@ -435,13 +436,25 @@ there those names pick them and the original ones do not. Under the Fleet
 Operations profiles the struck craft's own key for that effect (`ShieldDown`,
 `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `ShieldSpecial4`) names the model
 instead, when it has one; the key counts only in the craft's own ODF text (an
-`#include` counts, a parent class does not pass it on). In the original the
-last four effects also come from the special weapon classes `reflectweapon`,
-`remodulation` (its timed invulnerability; the Fleet Operations profiles also
-give it for a few seconds to a craft captured by boarding), `manheimeffect` and
-`CvoyantLink`. STA64 does not draw the `remodulation` and `CvoyantLink` effects
-yet, and its `reflectweapon` and `manheimeffect` models do not take the craft's
-keys yet. A name that is not one of the game's effects draws the
+`#include` counts, a parent class does not pass it on). The last four effects
+also come from the special weapon classes, as a bubble over the craft's whole
+shield, untinted:
+
+- `reflectweapon` (`ShieldSpecial1`) on the reflecting craft while it is on. In
+  the Roots profile it shows only with a nonzero `reflectionRatio`.
+- `remodulation` (`ShieldSpecial2`) on its target while the timed
+  invulnerability lasts. A remodulation started while another runs on the same
+  craft shows none, and the bubble ends with the remodulation that started it.
+- `manheimeffect` (`ShieldSpecial3`) on the clone and the copied craft for a
+  moment.
+- `CvoyantLink` (`ShieldSpecial4`) on the linked craft while the link runs.
+
+Under the Fleet Operations profiles each bubble takes the craft's own key, as a
+hit does. Armada I's remodulation is not compared yet and draws no bubble. The
+Fleet Operations profiles also give the remodulation effect for a few seconds
+to a craft captured by boarding, and carry it over to the new vessel of a
+replacement. STA64 does not run that invulnerability yet, so it draws neither.
+A name that is not one of the game's effects draws the
 struck craft's `ShieldDown` model in the Roots profile when it has one, and
 otherwise the plain hit (the original games fail there). The Native profile
 compares the name exactly.
