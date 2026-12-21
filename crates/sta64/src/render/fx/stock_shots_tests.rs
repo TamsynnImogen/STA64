@@ -1865,6 +1865,10 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         unbound_fallback: false,
         end_height: None,
         sim_lost: false,
+        colour_from: ShotColour::Sprite,
+        fixed_end: false,
+        start_on_own_shield: false,
+        sustained_slot: None,
         geom,
     }
 }
@@ -2540,3 +2544,96 @@ fn a_hooked_beam_builds_its_hull_explosion_once_after_the_shields_drop_and_none_
     assert_eq!((born.len(), built.len()), (1, 1), "{born:?}");
     assert!(born[0] < 20, "born at {}", born[0]);
 }
+
+/// #2334: the Armada II family draws each special-weapon ordnance class from its `Sprite` as the engine does: which
+/// path, which timeline, which colour and which ends; Armada I and Native keep today's drawing. Invented sprites.
+#[test]
+fn special_weapon_ordnance_takes_its_own_drawing_in_the_armada_two_family() {
+    use sta_content::Profile;
+    use BeamTimeline::*;
+    let family = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+    type Case = (&'static str, ShotPath, Option<BeamTimeline>, ShotColour, bool, bool, bool);
+    let cases: [Case; 16] = [
+        // class, path, ribbon timeline, colour, fixed end, no shield in the way, start on own shield
+        ("remodulation", ShotPath::Ribbon, Some(Phaser), ShotColour::Sprite, false, false, false),
+        ("psychonicblast", ShotPath::Ribbon, Some(Phaser), ShotColour::Sprite, false, false, false),
+        ("utribeam", ShotPath::Ribbon, Some(Constant), ShotColour::Sprite, true, false, false),
+        ("pdlbeam", ShotPath::Ribbon, Some(Constant), ShotColour::Sprite, true, false, false),
+        ("colonybm", ShotPath::Ribbon, Some(Constant), ShotColour::Sprite, false, false, false),
+        ("psidisrupt", ShotPath::Ribbon, Some(Constant), ShotColour::Sprite, false, true, false),
+        ("cvoyantlink", ShotPath::Ribbon, Some(Constant), ShotColour::Sprite, false, true, false),
+        ("accelcannon", ShotPath::Ribbon, Some(Toggled), ShotColour::Sprite, false, false, false),
+        ("esconverter", ShotPath::Ribbon, Some(Toggled), ShotColour::TargetShields, false, false, false),
+        ("shieldinv", ShotPath::Ribbon, Some(Toggled), ShotColour::OwnerShields, false, false, true),
+        ("rfield", ShotPath::Streak, None, ShotColour::Sprite, false, false, false),
+        ("ionstorm_tp", ShotPath::Streak, None, ShotColour::Sprite, false, false, false),
+        ("nebulaflux", ShotPath::Streak, None, ShotColour::Sprite, false, false, false),
+        ("override", ShotPath::Sprite, None, ShotColour::Sprite, false, false, false),
+        // Already drawn by the common table: no special look of its own.
+        ("phaser", ShotPath::Ribbon, None, ShotColour::Sprite, false, false, false),
+        ("photontorpedo", ShotPath::Sprite, None, ShotColour::Sprite, false, false, false),
+    ];
+    for (class, path, timeline, colour, fixed, skips, own) in cases {
+        for profile in family {
+            assert_eq!(class_path_in(profile, class), Some(path), "{class} {profile:?}");
+            let look = special_look(profile, class);
+            if class_path(class).is_some() {
+                assert_eq!(look, None, "{class}");
+                continue;
+            }
+            let look = look.unwrap_or_else(|| panic!("{class} {profile:?}"));
+            assert_eq!(look.path, path, "{class}");
+            if let Some(t) = timeline {
+                assert_eq!(look.timeline, t, "{class}");
+            }
+            assert_eq!((look.colour, look.fixed_end, look.skips_shield, look.start_on_own_shield), (colour, fixed, skips, own), "{class}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(special_look(profile, class), None, "{class} {profile:?}");
+            assert_eq!(class_path_in(profile, class), class_path(class), "{class} {profile:?}");
+        }
+    }
+    for class in ["tractor_bm", "holding_bm", "minebm", "clairvoyance", "fedrepairteam", "somethingnew"] {
+        assert_eq!(special_look(Profile::Fo4, class), None, "{class}");
+    }
+}
+
+/// #2334: a special ribbon's sizes and times: `Radius` its full width; on the phaser's timeline `lifeSpan` with its
+/// grow and retract fraction, for `lifeSpan` with no grow or retract, and toggled with no `lifeSpan` needed. A pulse
+/// streak takes `Length`, the override shot `Radius` as its half size. Invented values.
+#[test]
+fn special_weapon_ordnance_reads_its_size_and_time_keys_by_timeline() {
+    use sta_content::Profile;
+    let t = table();
+    let spec = |class: &str, kind, look: ShotLook| stock_spec_in(RenderProfile::Stock, Profile::Fo4, &weapon("w", class, kind, look), &t);
+    let timed = ShotLook { life_span: Some(3.0), travel_time_fraction: Some(0.25), radius: Some(7.0), ..look("beamspr") };
+    let remod = spec("remodulation", WeaponKind::Projectile, timed.clone()).unwrap();
+    assert_eq!((remod.path, remod.radius, remod.life, remod.travel), (ShotPath::Ribbon, 7.0, 3.0, 0.25));
+    let ultritium = spec("utribeam", WeaponKind::Projectile, timed.clone()).unwrap();
+    assert_eq!((ultritium.path, ultritium.radius, ultritium.life, ultritium.travel), (ShotPath::Ribbon, 7.0, 3.0, 0.0));
+    assert_eq!(spec("utribeam", WeaponKind::Projectile, ShotLook { life_span: None, ..timed.clone() }), None, "a beam for its life needs one");
+    let converter = spec("esconverter", WeaponKind::Projectile, ShotLook { life_span: None, ..timed.clone() }).unwrap();
+    assert_eq!((converter.path, converter.radius, converter.life, converter.travel), (ShotPath::Ribbon, 7.0, 0.0, 0.0));
+    let storm = spec("ionstorm_tp", WeaponKind::Projectile, ShotLook { length: Some(12.0), ..look("pulsespr") }).unwrap();
+    assert_eq!((storm.path, storm.radius, storm.length), (ShotPath::Streak, 4.0, 12.0));
+    let override_shot = spec("override", WeaponKind::Projectile, look("torpspr")).unwrap();
+    assert_eq!((override_shot.path, override_shot.radius), (ShotPath::Sprite, 4.0));
+    // The Remaster look and a sprite the table lacks or does not add keep today's drawing.
+    assert_eq!(stock_spec_in(RenderProfile::Refit, Profile::Fo4, &weapon("w", "utribeam", WeaponKind::Projectile, timed.clone()), &t), None);
+    assert_eq!(spec("utribeam", WeaponKind::Projectile, ShotLook { sprite: Some("alphaspr".into()), ..timed }), None);
+}
+
+/// #2334: the energy-shield converter and shield inversion colour their ribbon (1 - s, s, 0) from a shield fraction:
+/// green at full shields, red at none; a pool whose maximum is below a hundredth counts as empty.
+#[test]
+fn a_shield_coloured_ribbon_runs_from_green_to_red_with_the_shield_fraction() {
+    assert_eq!(shield_colour(1.0), Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(shield_colour(0.0), Vec3::new(1.0, 0.0, 0.0));
+    assert_eq!(shield_colour(0.25), Vec3::new(0.75, 0.25, 0.0));
+    assert_eq!(shield_colour(2.0), Vec3::new(0.0, 1.0, 0.0));
+    let pool = |now: f32, max: f32| [[now, max]; 4];
+    assert_eq!(shield_fraction_of(&pool(50.0, 200.0)), 0.25);
+    assert_eq!(shield_fraction_of(&pool(0.001, 0.002)), 0.0);
+    assert_eq!(shield_fraction_of(&[[10.0, 10.0], [0.0, 10.0], [0.0, 10.0], [10.0, 10.0]]), 0.5);
+}
+

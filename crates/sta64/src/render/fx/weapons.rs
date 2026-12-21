@@ -238,6 +238,18 @@ fn load_recipes(vfs: Res<crate::viewer::Mounted>, mut recipes: ResMut<OrdnanceRe
     *recipes = OrdnanceRecipes::from_vfs(&vfs.0);
 }
 
+/// The special slot of a sustained special beam of `def` fired from mount `hardpoint`: the beam lasts while the
+/// special in that slot runs (`sta_sim::specials::a1_special_active`). `None` for every other weapon.
+pub(super) fn sustained_slot(db: &sta_content::ContentDb, link: &SimLink, def: &sta_content::WeaponDef, shooter: EntityId, hardpoint: u8) -> Option<u8> {
+    def.a2_special.filter(|s| s.effect.sustained_beam()).and_then(|_| {
+        let unit = link.curr().unit(shooter)?;
+        let craft = db.unit(unit.def)?;
+        sta_sim::specials::specials_indexed_in_view(db, craft, link.curr(), shooter)
+            .position(|(index, _, _)| index == usize::from(hardpoint))
+            .and_then(|slot| u8::try_from(slot).ok())
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_fx(
     mut cmds: Commands,
@@ -352,13 +364,7 @@ pub(crate) fn spawn_fx(
                 let from = from + muzzle.map_or(Vec3::ZERO, |(_, offset)| offset);
                 let recipe = recipe_for(def, &recipes);
                 let seed = shot_seed(*shooter, *weapon, clock.tick());
-                let sustained_slot = def.a2_special.filter(|s| s.effect.sustained_beam()).and_then(|_| {
-                    let unit = link.curr().unit(*shooter)?;
-                    let craft = content.0.unit(unit.def)?;
-                    sta_sim::specials::specials_indexed_in_view(&content.0, craft, link.curr(), *shooter)
-                        .position(|(index, _, _)| index == usize::from(*hardpoint))
-                        .and_then(|slot| u8::try_from(slot).ok())
-                });
+                let sustained_slot = sustained_slot(&content.0, &link, def, *shooter, *hardpoint);
                 let mk = |kind, life: f32, look: Look| WeaponFx {
                     kind,
                     shooter: *shooter,
@@ -403,6 +409,10 @@ pub(crate) fn spawn_fx(
                             beam.duration.max(1) as f32
                         } else if def.kind == WeaponKind::Beam || (def.duration > 0 && def.class.0 == sta_content::weapon::MINING_BEAM_CLASS) {
                             def.duration.max(1) as f32
+                        } else if model_beam && sustained_slot.is_some() {
+                            // A sustained model beam stands while its special runs, its `lifeSpan` never compared (read
+                            // from the executable, static): the special's end removes it (`update_fx`).
+                            f32::MAX
                         } else if let Some(life) = def.look.life_span.filter(|l| model_beam && *l > 0.0) {
                             // The hologram generator's beam shows for its ordnance's `lifeSpan` (read from the executable, static).
                             (life * TICK_HZ as f32).max(1.0)

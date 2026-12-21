@@ -57,8 +57,14 @@ pub const MINING_BEAM_CLASS: &str = "minebm";
 /// The ordnance classes the Armada II engine draws as a model beam: the `shotGeometry` model at the firing hardpoint,
 /// +z toward the beam's end, scaled `(radiusScale, radiusScale, length / lengthScale)` (read from the executable,
 /// static; the same in FO 3.x, FO 4 and Roots, whose hooks do not touch the drawing). The mining beam, the tractor beam,
-/// the holding beam and the hologram generator's ordnance.
-pub const MODEL_BEAM_CLASSES: &[&str] = &[MINING_BEAM_CLASS, "tractor_bm", "holding_bm", "hologenerator"];
+/// the holding beam and the hologram generator's ordnance; and (#2334) the Borg bore, the technology assimilation beam,
+/// the resource extraction beam and the shield disruptor's beam, which end on their target's centre. INTERIM: these
+/// four read both keys as the others do, but their class defaults were not read; the others' stand in (every shipped
+/// ordnance of these classes sets `radiusScale`).
+pub const MODEL_BEAM_CLASSES: &[&str] = &[
+    MINING_BEAM_CLASS, "tractor_bm", "holding_bm", "hologenerator",
+    "borgbore", "tech_assim_beam", "resourceextractionbeam", "shield_disruptor",
+];
 
 /// A model beam's `lengthScale` when its ordnance leaves the key out: the class default, the same for every model beam
 /// class in the Armada II family (read from the executable, static).
@@ -1615,6 +1621,24 @@ mod tests {
             }
         }
         assert_eq!(scale(crate::Profile::Fo4, "classLabel = \"phaser\"\nradiusScale = 3\n"), None);
+    }
+
+    /// #2334: the Borg bore, the technology assimilation, resource extraction and shield disruptor beams are model beams
+    /// in the Armada II family (their keys read, their scale applied), not in Armada I.
+    #[test]
+    fn the_other_toggled_model_beams_are_model_beams_in_the_armada_two_family() {
+        let w = "classLabel = \"toggleweapon\"\nordName = \"o\"\n";
+        let scale = |profile: crate::Profile, class: &str| {
+            let ord = format!("classLabel = \"{class}\"\nradiusScale = 3\nlengthScale = 4\n");
+            let o = sta_odf::resolve("o", &mut |_| Some(ord.clone())).unwrap();
+            let l = sta_odf::resolve("w", &mut |_| Some(w.to_owned())).unwrap();
+            weapon_def_for_profile("w", &l, Some(&o), profile, false, &mut Vec::new()).0.shot_scale.map(|s| (s.radius.to_f32(), s.length.to_f32()))
+        };
+        for class in ["borgbore", "tech_assim_beam", "resourceextractionbeam", "shield_disruptor"] {
+            assert_eq!(scale(crate::Profile::Fo4, class), Some((3.0, 4.0)), "{class}");
+            assert_eq!(scale(crate::Profile::Sta2Classic, class), Some((3.0, 4.0)), "{class}");
+            assert_eq!(scale(crate::Profile::Sta1Classic, class), None, "{class}");
+        }
     }
 
     #[test]

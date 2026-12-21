@@ -9,8 +9,9 @@
 //! - **Which classes.** By ordnance class label: `phaser` and `warpcoreoverload` (Engine Overload, one beam per
 //!   target from its hits, `a1.rs`) are ribbons, `pphaser` a streak,
 //!   `photontorpedo`, `polerontorpedo`, `shieldremovingtorpedo`, `artillery`, `plasmacannon` and
-//!   `chainpulsar` sprites (read from the executable, static); in the Armada II family the repulsion field's shot
-//!   (`rfield`) is a streak too ([`class_path_in`]). Under the Fleet Operations hooks `unibeam` is drawn as
+//!   `chainpulsar` sprites (read from the executable, static); in the Armada II family the special-weapon ordnance
+//!   the engine draws from its `Sprite` takes these paths too, each class with its own timeline, colour and ends
+//!   ([`special_look`], [`class_path_in`]; #2334). Under the Fleet Operations hooks `unibeam` is drawn as
 //!   `phaser`, flare included ([`drawing_class`]; read from the hooks, static), and the hooks' own torpedo class
 //!   (`unitorpedo`) is drawn by [`hook_spec`]: its sprite when `Sprite` names an entry of the table, else its
 //!   `shotGeometry` model at its own size facing its flight, sprite and emitter nodes included ([`pose_models`];
@@ -69,8 +70,8 @@
 //!   fire event, whatever the sim's timing; a target the shot killed on the fire tick is held at
 //!   its last place for the beam's life (INTERIM).
 //! - **Flares** are `stock_flares.rs`: under the Stock look a beam weapon whose ordnance carries
-//!   `flareSprite` gets its muzzle flare and a beam that lands on a hull its impact flare; STA64's own
-//!   muzzle flash stays only for point-defence shots, which have no stock drawing yet (INTERIM), and
+//!   `flareSprite` gets its muzzle flare and a beam on the phaser's timeline that lands on a hull its impact flare;
+//!   STA64's own muzzle flash stays only for point-defence shots without a stock drawing (Armada I; INTERIM), and
 //!   a weapon whose class has no muzzle flare gets none ([`has_muzzle_flare`]).
 //! - **Lights.** An ordnance that sets `lightColor` carries a point light at the shot's place while the shot is
 //!   drawn: a sprite's centre, a pulse's head, a beam's start (the ordnance's own place, the firing hardpoint; read
@@ -185,14 +186,126 @@ pub fn shot_spec_or_reason(def: &WeaponDef, table: &SpriteTable) -> Result<ShotS
 /// has the class too, but its drawing was not read there (Armada I keeps today's drawing).
 pub const REPULSION_FIELD_CLASS: &str = "rfield";
 
-/// [`class_path`] in the game `profile`: the Armada II family also draws the repulsion field's shot
-/// ([`REPULSION_FIELD_CLASS`]) as a streak.
+/// [`class_path`] in the game `profile`: the Armada II family also draws its special-weapon ordnance from its
+/// `Sprite` ([`special_look`]).
 pub fn class_path_in(profile: sta_content::Profile, class: &str) -> Option<ShotPath> {
-    class_path(class).or_else(|| (profile.is_armada2() && class == REPULSION_FIELD_CLASS).then_some(ShotPath::Streak))
+    class_path(class).or_else(|| special_look(profile, class).map(|s| s.path))
+}
+
+/// How long a beam drawn as a ribbon stands, and how its ends move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeamTimeline {
+    /// The phaser's: the end grows out over the first `travelTimeFraction` of `lifeSpan`, the start retracts over the
+    /// last.
+    Phaser,
+    /// Full length at once for `lifeSpan`, no grow, no retract, no fade; a special that ends sooner ends it at once.
+    Constant,
+    /// Full length at once for as long as the special runs (a toggled beam); `lifeSpan` plays no part.
+    Toggled,
+}
+
+/// What a special ribbon's colour follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShotColour {
+    /// The sprite's own colour: white (the class sets none).
+    Sprite,
+    /// (1 - s, s, 0) with s the target's shield fraction: green at full shields, red at none.
+    TargetShields,
+    /// The same from the shooter's shield fraction.
+    OwnerShields,
+}
+
+/// How the Armada II engine draws a special-weapon ordnance class from its `Sprite` ([`special_look`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpecialLook {
+    pub path: ShotPath,
+    pub timeline: BeamTimeline,
+    pub colour: ShotColour,
+    /// The beam ends where its target was when it was fired, not on the target as it moves.
+    pub fixed_end: bool,
+    /// The beam ends on the target's hull node whatever the shields do (the class tests no shield).
+    pub skips_shield: bool,
+    /// The beam's start is clipped to the shooter's own shield shape while its shields are up.
+    pub start_on_own_shield: bool,
+}
+
+impl SpecialLook {
+    const fn new(path: ShotPath, timeline: BeamTimeline) -> SpecialLook {
+        SpecialLook { path, timeline, colour: ShotColour::Sprite, fixed_end: false, skips_shield: false, start_on_own_shield: false }
+    }
+}
+
+// The Armada II engine's special-weapon ordnance class labels with a sprite drawing of their own (read from the
+// executable, static; the same code in FO 3.x, FO 4 and Roots, whose hooks patch none of it). Code constants only.
+const ULTRITIUM_BEAM_CLASS: &str = "utribeam";
+const POINT_DEFENCE_BEAM_CLASS: &str = "pdlbeam";
+const COLONY_BEAM_CLASS: &str = "colonybm";
+const PSIONIC_DISRUPTION_CLASS: &str = "psidisrupt";
+const CLAIRVOYANT_LINK_CLASS: &str = "cvoyantlink";
+const REMODULATION_CLASS: &str = "remodulation";
+const PSYCHONIC_BLAST_CLASS: &str = "psychonicblast";
+const ACCELERATOR_CANNON_CLASS: &str = "accelcannon";
+const ENERGY_SHIELD_CONVERTER_CLASS: &str = "esconverter";
+const SHIELD_INVERSION_CLASS: &str = "shieldinv";
+const ION_STORM_CLASS: &str = "ionstorm_tp";
+const NEBULA_FLUX_CLASS: &str = "nebulaflux";
+const OVERRIDE_CLASS: &str = "override";
+
+/// How the Armada II family draws special-weapon ordnance class `class` from its `Sprite`, or `None` (another class,
+/// or Armada I and Native, where these drawings were not read and today's drawing stays). Read from the executable,
+/// static; FO 3.x, FO 4 and Roots run the same drawing code and their hooks patch none of it:
+///
+/// - a ribbon of the sprite, `Radius` its full width, as the phaser's:
+///   - with the phaser's grow, full and retract timeline and its impact flare: remodulation, the psychonic blast;
+///   - full length for `lifeSpan`: the ultritium beam and the point-defence beam (both to the place their target had
+///     when they fired), the colony beam (white; to the planet's sphere), the psionic disruption and the clairvoyant
+///     link (to the target's hull node, no shield in the way; the special runs on after the ribbon is gone);
+///   - full length while the toggled special runs: the accelerator cannon, the energy-shield converter (coloured from
+///     its target's shield fraction) and shield inversion (coloured from the shooter's own, both ends on the shields);
+/// - a pulse streak, as the pulse phaser's: the ion storm's and the nebula flux's shots and the repulsion field's;
+/// - a screen-aligned square of half size `Radius` while it flies: the override shot.
+pub fn special_look(profile: sta_content::Profile, class: &str) -> Option<SpecialLook> {
+    use BeamTimeline::{Constant, Phaser, Toggled};
+    if !profile.is_armada2() {
+        return None;
+    }
+    let ribbon = |timeline| SpecialLook::new(ShotPath::Ribbon, timeline);
+    Some(match class {
+        REMODULATION_CLASS | PSYCHONIC_BLAST_CLASS => ribbon(Phaser),
+        ULTRITIUM_BEAM_CLASS | POINT_DEFENCE_BEAM_CLASS => SpecialLook { fixed_end: true, ..ribbon(Constant) },
+        COLONY_BEAM_CLASS => ribbon(Constant),
+        PSIONIC_DISRUPTION_CLASS | CLAIRVOYANT_LINK_CLASS => SpecialLook { skips_shield: true, ..ribbon(Constant) },
+        ACCELERATOR_CANNON_CLASS => ribbon(Toggled),
+        ENERGY_SHIELD_CONVERTER_CLASS => SpecialLook { colour: ShotColour::TargetShields, ..ribbon(Toggled) },
+        SHIELD_INVERSION_CLASS => SpecialLook { colour: ShotColour::OwnerShields, start_on_own_shield: true, ..ribbon(Toggled) },
+        REPULSION_FIELD_CLASS | ION_STORM_CLASS | NEBULA_FLUX_CLASS => SpecialLook::new(ShotPath::Streak, Phaser),
+        OVERRIDE_CLASS => SpecialLook::new(ShotPath::Sprite, Phaser),
+        _ => return None,
+    })
+}
+
+/// A special ribbon's colour from a shield fraction `s` (0 to 1): (1 - s, s, 0). The engine counts a pool whose
+/// maximum is below a hundredth as empty (read from the executable, static).
+pub fn shield_colour(s: f32) -> Vec3 {
+    let s = s.clamp(0.0, 1.0);
+    Vec3::new(1.0 - s, s, 0.0)
+}
+
+/// A unit's shield fraction for [`shield_colour`]: its pools' sum over their maximum (one pool shows in every facing
+/// without directional shields; INTERIM for directional shields, which the engine's fraction was not read for).
+pub fn shield_fraction_of(shields: &[[f32; 2]; 4]) -> f32 {
+    let (now, max) = shields.iter().fold((0.0, 0.0), |(n, m), [a, b]| (n + a, m + b));
+    if max < 0.01 { 0.0 } else { (now / max).clamp(0.0, 1.0) }
 }
 
 /// [`shot_spec_or_reason`] for a shot drawn on `path` (`None`: the class has no stock drawing).
 fn shot_spec_on(path: Option<ShotPath>, def: &WeaponDef, table: &SpriteTable) -> Result<ShotSpec, &'static str> {
+    shot_spec_timed(path, BeamTimeline::Phaser, def, table)
+}
+
+/// [`shot_spec_on`] for a ribbon on `timeline`: only the phaser's reads `travelTimeFraction`, and a toggled beam needs
+/// no `lifeSpan`.
+fn shot_spec_timed(path: Option<ShotPath>, timeline: BeamTimeline, def: &WeaponDef, table: &SpriteTable) -> Result<ShotSpec, &'static str> {
     let path = path.ok_or("its class has no stock drawing")?;
     let look = &def.look;
     let name = look.sprite.as_deref().ok_or("no Sprite key")?;
@@ -202,10 +315,14 @@ fn shot_spec_on(path: Option<ShotPath>, def: &WeaponDef, table: &SpriteTable) ->
     }
     let radius = look.radius.filter(|r| *r > 0.0).ok_or("no Radius key")?;
     let (length, life, travel) = match path {
+        ShotPath::Ribbon if timeline == BeamTimeline::Toggled => (0.0, look.life_span.filter(|l| *l > 0.0).unwrap_or(0.0), 0.0),
         ShotPath::Ribbon => (
             0.0,
             look.life_span.filter(|l| *l > 0.0).ok_or("no lifeSpan key")?,
-            look.travel_time_fraction.unwrap_or(sta_content::ShotLook::DEFAULT_TRAVEL_TIME_FRACTION).clamp(0.0, 1.0),
+            match timeline {
+                BeamTimeline::Phaser => look.travel_time_fraction.unwrap_or(sta_content::ShotLook::DEFAULT_TRAVEL_TIME_FRACTION).clamp(0.0, 1.0),
+                _ => 0.0,
+            },
         ),
         ShotPath::Streak => (look.length.filter(|l| *l > 0.0).ok_or("no Length key")?, 0.0, 0.0),
         ShotPath::Sprite | ShotPath::Model => (0.0, 0.0, 0.0),
@@ -226,7 +343,11 @@ pub fn stock_spec_in(look: RenderProfile, profile: sta_content::Profile, def: &W
     }
     match hook_spec(profile, def, table) {
         Some(spec) => spec.ok(),
-        None => shot_spec_on(class_path_in(profile, drawing_class(def)), def, table).ok(),
+        None => {
+            let class = drawing_class(def);
+            let timeline = special_look(profile, class).map_or(BeamTimeline::Phaser, |s| s.timeline);
+            shot_spec_timed(class_path_in(profile, class), timeline, def, table).ok()
+        }
     }
 }
 
@@ -581,6 +702,14 @@ pub struct StockShot {
     end_height: Option<f32>,
     /// The sim lost this beam mid-life (latched: a target that comes back does not resume it).
     sim_lost: bool,
+    /// What a special ribbon's colour follows ([`ShotColour`]).
+    colour_from: ShotColour,
+    /// The beam ends where its target was at fire ([`SpecialLook::fixed_end`]).
+    fixed_end: bool,
+    /// The beam's start is clipped to the shooter's shields ([`SpecialLook::start_on_own_shield`]).
+    start_on_own_shield: bool,
+    /// The special slot of a sustained special beam: the beam ends the moment that special stops.
+    sustained_slot: Option<u8>,
     pub geom: Geom,
 }
 
@@ -728,6 +857,12 @@ impl StockShots<'_, '_> {
         .map(|s| s.path)
     }
 
+    /// Whether `def`'s ribbon runs the phaser's timeline (every ribbon but the special ones [`special_look`] times
+    /// otherwise): only such a ribbon raises its impact flare or shield cap when it arrives.
+    pub(super) fn phaser_timeline(&self, def: &WeaponDef) -> bool {
+        self.content.as_deref().and_then(|c| special_look(c.0.profile(), drawing_class(def))).is_none_or(|s| s.timeline == BeamTimeline::Phaser)
+    }
+
     /// A beam of `def` under `beam_damage_at_end` (#1068): the sim keeps it in flight and applies its damage when
     /// its life ends (`sta_sim::combat::weapons::lands_at_end`). `false` under every other profile and for every
     /// other weapon: the drawing then reads the beam as it always did.
@@ -803,6 +938,12 @@ impl StockShots<'_, '_> {
         choose_cannon_muzzle(candidates, direction, previous)
     }
 
+    /// Whether a unit of `def` is a craft for a shield-fraction colour: not a planet (STA64's units are craft or
+    /// stations otherwise; INTERIM: the engine's object-kind flag is not mapped further).
+    pub(super) fn is_craft(&self, def: ContentKey) -> bool {
+        self.content.as_ref().and_then(|c| c.0.unit(def)).is_some_and(|d| !matches!(d.class.0.as_str(), "planet" | "planet_obj"))
+    }
+
     /// Whether a flare may name `sprite`: it is an additive sprite of the table (the drawing is additive).
     fn flare_sprite_usable(&self, sprite: &str) -> bool {
         self.tables.as_ref().and_then(|t| t.0.sprite(sprite)).is_some_and(|s| spr_anim::sprite_blend(&s.material) == SpriteBlend::Add)
@@ -849,6 +990,9 @@ impl StockShots<'_, '_> {
         let location = roll.location;
         let (Some(tables), Some(content)) = (self.tables.as_deref(), self.content.as_deref()) else { return false };
         let Some(spec) = stock_spec_in(self.look(), content.0.profile(), def, &tables.0) else { return false };
+        let special = special_look(content.0.profile(), drawing_class(def));
+        let timeline = special.map_or(BeamTimeline::Phaser, |s| s.timeline);
+        let sustained_slot = super::weapons::sustained_slot(&content.0, link, def, shooter, hardpoint);
         let alpha = clock.alpha();
         // A shot at nothing in particular has no end to reach: today's drawing.
         let (to, pinned) = match target {
@@ -923,7 +1067,14 @@ impl StockShots<'_, '_> {
         };
         let per_tick = def.shot_speed.to_f32() / TICK_HZ as f32;
         let flight = if per_tick > 0.0 { (muzzle.distance(to) / per_tick).ceil().max(1.0) } else { 1.0 };
-        let life = if spec.path == ShotPath::Ribbon { spec.life * TICK_HZ as f32 } else { flight };
+        let life = match (spec.path, timeline) {
+            // A toggled beam stands while its special runs; without the special in the view (a mod's launcher STA64
+            // does not run as sustained) the weapon's own duration, else its `lifeSpan` (INTERIM).
+            (ShotPath::Ribbon, BeamTimeline::Toggled) if sustained_slot.is_some() => f32::MAX,
+            (ShotPath::Ribbon, BeamTimeline::Toggled) if def.duration > 0 => def.duration as f32,
+            (ShotPath::Ribbon, _) => (spec.life * TICK_HZ as f32).max(1.0),
+            _ => flight,
+        };
         let miss = content.0.rules().shots.beam_miss_lifetime.map(|m| m.to_f32() * TICK_HZ as f32);
         let ribbon = spec.path == ShotPath::Ribbon;
         // A beam's flares (`stock_flares`): the muzzle flare of a class that carries `flareSprite`, the impact flare.
@@ -933,7 +1084,12 @@ impl StockShots<'_, '_> {
             .as_ref()
             .filter(|f| ribbon && has_muzzle_flare(drawing_class(def)) && self.flare_sprite_usable(&f.sprite))
             .map(|f| FlareSpec { sprite: f.sprite.to_ascii_lowercase(), half: spec.radius * f.radius_multiplier, life: stock_flares::muzzle_life(spec.life, spec.travel) * TICK_HZ as f32 });
-        let impact_flare = ribbon.then(|| stock_flares::impact_spec(def, spec.radius)).flatten().filter(|f| self.flare_sprite_usable(&f.sprite));
+        // Only the beams on the phaser's timeline raise an impact flare or a shield cap when they arrive (read from the
+        // executable, static): the other special ribbons arrive with nothing.
+        let phaser_timeline = timeline == BeamTimeline::Phaser;
+        let impact_flare = (ribbon && phaser_timeline).then(|| stock_flares::impact_spec(def, spec.radius)).flatten().filter(|f| self.flare_sprite_usable(&f.sprite));
+        // A beam that ends where its target was is drawn to that place, whatever the target does next.
+        let fixed_end = special.is_some_and(|s| s.fixed_end);
         let mut shot = cmds.spawn(StockShot {
             path: spec.path,
             shooter,
@@ -949,7 +1105,7 @@ impl StockShots<'_, '_> {
             origin: muzzle,
             travel: spec.travel,
             range: def.range.to_f32(),
-            ignore_shield: def.base.ignore_shield.unwrap_or(false),
+            ignore_shield: def.base.ignore_shield.unwrap_or(false) || special.is_some_and(|s| s.skips_shield),
             beneficial: def.base.beneficial == Some(true),
             miss,
             node,
@@ -959,14 +1115,14 @@ impl StockShots<'_, '_> {
             muzzle,
             per_tick,
             to,
-            last_body: pinned.then(|| Body::point(to)),
+            last_body: (pinned || fixed_end).then(|| Body::point(to)),
             last_end: to,
             shield_end: to,
-            pinned,
+            pinned: pinned || fixed_end,
             muzzle_flare,
             impact_flare,
-            arrived: false,
-            hook_explosion: spec.path == ShotPath::Ribbon && def.look.impact_duration.is_some() && def.hull_impact.is_some(),
+            arrived: !phaser_timeline,
+            hook_explosion: spec.path == ShotPath::Ribbon && phaser_timeline && def.look.impact_duration.is_some() && def.hull_impact.is_some(),
             flown: spec.path != ShotPath::Ribbon && sta_sim::combat::flight::flies(content.0.profile(), content.0.weapon_features(def), def),
             bound: None,
             start_distance: 0.0,
@@ -976,6 +1132,10 @@ impl StockShots<'_, '_> {
             unbound_fallback: false,
             end_height: None,
             sim_lost: false,
+            colour_from: special.map_or(ShotColour::Sprite, |s| s.colour),
+            fixed_end,
+            start_on_own_shield: special.is_some_and(|s| s.start_on_own_shield),
+            sustained_slot: sustained_slot.filter(|_| ribbon && !phaser_timeline),
             geom: Geom::None,
             hidden_shooter: !self.client_draws(shooter),
         });
@@ -1091,6 +1251,12 @@ pub(super) fn update_shots(
             cmds.entity(e).try_despawn();
             continue;
         }
+        // A special beam ends the moment its special stops (a toggled one is drawn for no longer; one drawn for its
+        // `lifeSpan` ends sooner when the special does; read from the executable, static).
+        if s.sustained_slot.is_some_and(|slot| !sta_sim::specials::a1_special_active(link.curr(), s.shooter, slot)) {
+            cmds.entity(e).try_despawn();
+            continue;
+        }
         // The owner gone ends a beam at once; a shot in flight flies on (the sim still delivers its hit).
         let start = if s.path == ShotPath::Ribbon {
             let Some(shooter_at) = point(&link, s.shooter, alpha) else {
@@ -1126,6 +1292,7 @@ pub(super) fn update_shots(
         }
         if s.path == ShotPath::Ribbon {
             let live = match s.target {
+                _ if s.fixed_end => None,
                 Target::Entity(id) => ctx.body(&link, id, alpha, &offsets, s.target_node).map(|mut body| {
                     if let Some((at, _)) = s.a1_attachment && link.curr().unit(id).is_some() {
                         body.hardpoint = Some(body.centre + beam_offset(at.target, &link, id, alpha));
@@ -1277,6 +1444,28 @@ pub(super) fn update_shots(
                         built.write(super::stock_explosions::BeamImpactBuilt { target: id, weapon: s.weapon, at: sta_sim::Vec3::from_f32([spot.x, spot.y, -spot.z]) });
                     }
                 }
+            }
+            // Shield inversion starts its ribbon on the shooter's own shield shape while those shields are up (read
+            // from the executable, static).
+            let start = if s.start_on_own_shield
+                && let Some(own) = ctx.body(&link, s.shooter, alpha, &offsets, None)
+            {
+                beam_end(end, &own, false)
+            } else {
+                start
+            };
+            // A ribbon coloured from a shield fraction follows it every frame (read from the executable, static); a
+            // target that is no craft leaves the sprite's colour.
+            let fraction_of = |id: EntityId| {
+                link.curr().unit(id).filter(|u| ctx.is_craft(u.def)).map(|u| shield_fraction_of(&u.shields.map(|[a, b]| [a.to_f32(), b.to_f32()])))
+            };
+            let fraction = match (s.colour_from, s.target) {
+                (ShotColour::TargetShields, Target::Entity(id)) => fraction_of(id),
+                (ShotColour::OwnerShields, _) => fraction_of(s.shooter),
+                _ => None,
+            };
+            if let Some(f) = fraction {
+                s.colour = shield_colour(f);
             }
             let (a, b) = beam_segment(start, end, age, s.life, s.travel);
             s.origin = start;
