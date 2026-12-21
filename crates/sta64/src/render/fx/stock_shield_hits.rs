@@ -667,8 +667,9 @@ pub(super) fn collect_hits(
             continue;
         }
         let [now, max] = unit.shields[usize::from(*facing).min(3)].map(|v| v.to_f32());
-        if ctx.stock_path(def) == Some(ShotPath::Ribbon) {
-            // Made when the beam reaches its target (`stock_shots.rs`). Under `beam_damage_at_end` this hit comes at the
+        if ctx.stock_path(def) == Some(ShotPath::Ribbon) && ctx.phaser_timeline(def) {
+            // Made when the beam reaches its target (`stock_shots.rs`; a special ribbon off the phaser's timeline raises
+            // none on arrival, so its hits make their caps here as a shot's do). Under `beam_damage_at_end` this hit comes at the
             // end of the beam's life, long after the cap took its level from the view (`spawn_caps`): nothing to record
             // (#1068). Otherwise its level is what this hit left plus what it took (INTERIM).
             if ctx.lands_at_end(def) {

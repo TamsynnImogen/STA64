@@ -63,6 +63,7 @@ slot (D12).
 | Sparks along a station or ship while it is built | the built object's ODF: `weldingSpriteName`, `weldingRadius`, `weldingSpeed`, `weldingAnimSpeed`, `constructionChunks` | [Build sparks](#build-sparks) |
 | A craft's own shields-down model (Fleet Operations profiles) | the craft ODF's `ShieldDown` | [Shields down and shield size](#shields-down-and-shield-size) |
 | The size of a craft's shield where shots meet it (Roots profile) | the craft ODF's `shieldScale` | [Shields down and shield size](#shields-down-and-shield-size) |
+| How a special weapon's ordnance looks in flight or as a beam (Armada II and Fleet Operations, Stock look) | the ordnance ODF's `Sprite`, `spriteDuration`, `Radius`, `Length`, `lifeSpan`, `travelTimeFraction` | [Special-weapon shots](#special-weapon-shots) |
 | A commando team's model on its target, and its fall | the ordnance ODF's `stayDuration`, `fallDuration`, `fallRate`, `rotationRate` | [Special-weapon models](#special-weapon-models) |
 | How fast a nanite shot rolls | the ordnance ODF's `rollRate` | [Special-weapon models](#special-weapon-models) |
 | Which shield effect an ordnance's hits draw | the ordnance ODF's `shieldGeometryName`; (Fleet Operations) the craft ODF's `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `ShieldSpecial4` | [Special-weapon models](#special-weapon-models) |
@@ -321,6 +322,39 @@ glow_falloff_range = 30.0
 
 The Remaster look keeps its own, brighter light from the same colour keys.
 
+### Special-weapon shots
+
+In Armada II and the Fleet Operations games, the Stock look draws most special-weapon
+ordnance from its `Sprite`, by its ordnance class (`classLabel`). It uses the sprite
+table's entry and flipbook (with the `spriteDuration` override), adds it to the
+frame, and uses `Radius` as a beam's full width, as for a phaser:
+
+- **Beams with a phaser's timeline** (shield remodulation, the psychonic blast): the beam grows
+  over the first `travelTimeFraction` of `lifeSpan` and retracts over the last. It
+  raises the phaser's impact flare on a hull, or a shield hit while shields are up.
+- **Beams for `lifeSpan`**, full length at once with no grow or fade:
+  - the ultritium beam and the point-defence beam end where their target was when they fired;
+  - the colony beam ends on the planet's surface;
+  - the psionic disruption and the clairvoyant link end on the target's hull point, with no shield in
+    the way. Their special runs on after the beam is gone, and a special that ends
+    sooner ends the beam at once.
+- **Beams while the toggled special runs** (the accelerator cannon, the energy-shield converter, shield inversion):
+  `lifeSpan` plays no part.
+  - The energy-shield converter is coloured from its target's shields: green at full, red at none.
+  - Shield inversion is coloured from the firing ship's own shields. It runs from the
+    firing hardpoint to the target's shield shape, whatever the target's shields or the
+    ordnance's `ignoreShield`.
+- **Pulse streaks** (the repulsion field, the ion storm and the nebula flux shots): drawn as a pulse phaser's
+  shot, `Length` long.
+- **A sprite in flight** (the computer override shot): a camera-facing square of half size `Radius`.
+
+None of these beams raises a muzzle flare, and only the beams with a phaser's
+timeline raise an impact flare or a shield hit when they arrive. A shot whose `Sprite` is
+missing, not in the sprite tables or not additive, or that lacks `Radius` (or
+`Length`, or `lifeSpan` where the drawing reads it), keeps the Remaster look's
+drawing. Armada I keeps that drawing for these classes too: its originals'
+drawing of them was not read. Mods may name any sprite of their own.
+
 ### Special-weapon models
 
 A commando team (ordnance class `klingoncommandoteam`) leaves its `shotGeometry`
@@ -571,7 +605,9 @@ These keys are STA64 extensions. The original games do not require them.
   decision, not a missing key.
 
 :::note[Unverified]
-Whether every special-weapon class is drawn by the ordnance recipe path under
-the Stock look was not checked class by class. The code states that classes the
-original engine has a drawing for use it.
+Under the Stock look, the special-weapon classes that the original engine draws from
+their `Sprite` are drawn that way in Armada II and the Fleet Operations games
+([Special-weapon shots](#special-weapon-shots)). The model beams and the in-flight
+models listed in the todo lines still use the recipe path. The Armada I classes were
+not checked class by class.
 :::
