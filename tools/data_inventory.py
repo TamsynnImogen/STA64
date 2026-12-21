@@ -481,6 +481,9 @@ def write(path: Path, lines):
 
 
 def main():
+    if sys.argv[1:2] == ["census"]:
+        from legacy_inventory.cli import main as census
+        return census(sys.argv[2:])
     ap = argparse.ArgumentParser()
     ap.add_argument("--game", action="append", required=True, help="NAME=root[,root...]")
     ap.add_argument("--scan", default=str(odf_data.SCAN), help="where to write the ODF key scan")
@@ -635,4 +638,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
