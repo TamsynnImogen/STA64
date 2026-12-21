@@ -26,6 +26,7 @@ use sta_sim::view::UnitFlags;
 use sta_sim::{ContentKey, EntityId, PlayerId, WorldView};
 
 use crate::app::GameSet;
+pub(crate) use crate::engine::presentation::drawn_units;
 use crate::clock::AnimClock;
 use crate::render::fx::impacts::ShieldHull;
 use crate::render::model_scene::{self, PartCache, SpawnCtx};
@@ -60,19 +61,6 @@ pub struct LocalPlayer(pub Option<PlayerId>);
 /// already every unit.
 pub fn cinematic_reveal(cine: Option<&crate::ui::presentation::CineractiveState>) -> bool {
     cine.is_some_and(|c| c.on)
-}
-
-/// The units the client draws, hears and outlines: every unit with no local player; what
-/// `visible_to(local)` lists; and, while `reveal` (a cineractive), also every unit that is not cloaked.
-pub fn drawn_units(view: &WorldView, local: Option<PlayerId>, reveal: bool) -> Vec<&sta_sim::UnitView> {
-    match local {
-        None => view.units.iter().collect(),
-        Some(p) if reveal => {
-            let seen: BTreeSet<EntityId> = view.visible_to(p).into_iter().map(|u| u.id).collect();
-            view.units.iter().filter(|u| seen.contains(&u.id) || !u.flags.contains(UnitFlags::CLOAKED)).collect()
-        }
-        Some(p) => view.visible_to(p),
-    }
 }
 
 /// The team colour the unit is drawn in, from its owner.
