@@ -176,8 +176,10 @@ fn footprint_shape(radius: f32, cell_size: f32) -> (u32, f32) {
 }
 
 /// Give visible ghosts a square placement grid, sharing meshes by cell count.
-/// Its extent encloses the current simulator footprint; this overlay does not
-/// introduce tile-based simulation occupancy or snap the accepted build site.
+/// Its extent encloses the current simulator footprint. The overlay neither
+/// snaps the accepted build site nor shows the cells of the station grid the
+/// sim tests ([`sta_sim::production::site::StationGrid`]), which run from the
+/// map's corner rather than the ghost's.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_footprints(
     mut commands: Commands,

@@ -290,3 +290,101 @@ fn a_footprint_aligned_station_snaps_its_site_to_the_placement_grid() {
         assert_eq!(site::aligned(&db, db.key("aligned").unwrap(), point(130.0, -20.0)), point(130.0, -20.0), "{profile:?}: no such key");
     }
 }
+
+/// Whether `what` facing `heading` may stand at `at` next to `others` already standing (each with its
+/// heading), on the map spanning `lo..hi`.
+fn place_on(db: &ContentDb, (lo, hi): (Vec3, Vec3), what: (&str, Vec3, u8), others: &[(&str, Vec3, u8)]) -> Result<(), SiteError> {
+    let others: Vec<Obstacle> = others
+        .iter()
+        .filter_map(|(name, pos, turns)| obstacle(db, db.key(name).unwrap(), *pos, site::cardinal_heading(*turns)))
+        .collect();
+    let (name, at, turns) = what;
+    check_candidate(Some(&(lo, hi)), candidate(db, db.key(name).unwrap(), at, site::cardinal_heading(turns)), others)
+}
+
+const MAP: (Vec3, Vec3) = (Vec3::ZERO, Vec3 { x: Fixed::from_int(2_000), y: Fixed::ZERO, z: Fixed::from_int(2_000) });
+
+/// The station grid counts whole cells of `STATION_PLACEMENT_GRID_SIZE` from the map's minimum corner, cut
+/// toward zero, both end cells included (read from the executable, static). Two grown boxes in one cell
+/// refuse each other below their exact distance.
+#[test]
+fn the_station_grid_counts_whole_cells_from_the_map_corner() {
+    let padded = yard(50);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = stations(profile, &[("padded", &padded)]);
+        let at = |x: i32| ("padded", v(x, 1_000), 0);
+        let placed = [("padded", v(1_000, 1_000), 0)];
+        // The placed station's grown box (900..1100) ends on a cell line: that cell counts.
+        assert_eq!(place(&db, "padded", v(1_200, 1_000), &[("padded", v(1_000, 1_000))]), Ok(()), "{profile:?}: exact");
+        assert_eq!(place_on(&db, MAP, at(1_200), &placed), Err(SiteError::Blocked), "{profile:?}: touching boxes share a cell");
+        assert_eq!(place_on(&db, MAP, at(1_249), &placed), Err(SiteError::Blocked), "{profile:?}: same cell");
+        assert_eq!(place_on(&db, MAP, at(1_250), &placed), Ok(()), "{profile:?}: next cell");
+        // A map corner 25 further on moves the cell lines with it.
+        let shifted = (v(25, 25), MAP.1);
+        assert_eq!(place_on(&db, shifted, at(1_224), &placed), Err(SiteError::Blocked), "{profile:?}");
+        assert_eq!(place_on(&db, shifted, at(1_225), &placed), Ok(()), "{profile:?}");
+        // The header's cell side counts.
+        let mut rules = db.rules().clone();
+        rules.cfg.station_placement_grid_size = Some(Fixed::from_int(64));
+        let db = db.with_rules(rules);
+        // 1100 lies in cell 17 (1088..1152): the new grown box must start at 1152.
+        assert_eq!(place_on(&db, MAP, at(1_251), &placed), Err(SiteError::Blocked), "{profile:?}: header cell");
+        assert_eq!(place_on(&db, MAP, at(1_252), &placed), Ok(()), "{profile:?}: header cell");
+    }
+}
+
+/// A negative `footprintBuffer` registers no grid cells, but the site's own shrunk box is still tested in
+/// cells; an inverted box tests the cell both its corners fall in, and none when they fall in different
+/// cells (read from the executable, static).
+#[test]
+fn a_negative_footprint_buffer_blocks_no_cells_but_tests_its_own() {
+    let (narrow, padded, inverted) = (yard(-20), yard(50), yard(-60));
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = stations(profile, &[("narrow", &narrow), ("padded", &padded), ("inverted", &inverted)]);
+        let placed = |name| [(name, v(1_000, 1_000), 0)];
+        // The padded box grown to 1000..1200 lies in the narrow station's cells: nothing blocks.
+        assert_eq!(place_on(&db, MAP, ("padded", v(1_100, 1_000), 0), &placed("narrow")), Ok(()), "{profile:?}");
+        // The narrow site's shrunk box (1105..1165) is clear of the padded grid (900..1100) but shares its cell 22.
+        assert_eq!(place(&db, "narrow", v(1_135, 1_000), &[("padded", v(1_000, 1_000))]), Ok(()), "{profile:?}: exact");
+        assert_eq!(place_on(&db, MAP, ("narrow", v(1_135, 1_000), 0), &placed("padded")), Err(SiteError::Blocked), "{profile:?}");
+        assert_eq!(place_on(&db, MAP, ("narrow", v(1_180, 1_000), 0), &placed("padded")), Ok(()), "{profile:?}");
+        // Inverted (corners at p + 10 and p - 10; z 1035 and 1015, both in cell 20): x both in cell 22 at
+        // 1115, in cells 22 and 21 at 1100.
+        assert_eq!(place_on(&db, MAP, ("inverted", v(1_115, 1_025), 0), &placed("padded")), Err(SiteError::Blocked), "{profile:?}");
+        assert_eq!(place_on(&db, MAP, ("inverted", v(1_100, 1_025), 0), &placed("padded")), Ok(()), "{profile:?}");
+    }
+}
+
+/// Roots (and any rotation-enabled game) turns the buffered box first; the grid then counts the cells of the
+/// turned box grown by `footprintBuffer`.
+#[test]
+fn a_rotated_station_counts_the_cells_of_its_turned_box() {
+    let text = "classLabel = \"shipyard\"\neastBuffer = 40\nfootprintBuffer = 10\n";
+    let padded = yard(50);
+    let db = rotating(stations(Profile::Fo4, &[("yard", text), ("padded", &padded)]));
+    let placed = [("padded", v(1_000, 1_000), 0)];
+    // Turned twice, the east buffer faces the placed station: the grown box starts at x - 100.
+    let others: Vec<Obstacle> = obstacle(&db, db.key("padded").unwrap(), v(1_000, 1_000), site::FORWARD).into_iter().collect();
+    let turned = candidate(&db, db.key("yard").unwrap(), v(1_240, 1_000), site::cardinal_heading(2));
+    assert_eq!(check_candidate(None, turned, others), Ok(()), "exact");
+    assert_eq!(place_on(&db, MAP, ("yard", v(1_240, 1_000), 2), &placed), Err(SiteError::Blocked));
+    assert_eq!(place_on(&db, MAP, ("yard", v(1_250, 1_000), 2), &placed), Ok(()));
+    // Unturned it starts at x - 60.
+    assert_eq!(place_on(&db, MAP, ("yard", v(1_240, 1_000), 0), &placed), Ok(()));
+    // Turned once the east buffer faces lower z: the grown box starts at z - 100; turned three times, at z - 60.
+    assert_eq!(place_on(&db, MAP, ("yard", v(1_000, 1_240), 1), &placed), Err(SiteError::Blocked));
+    assert_eq!(place_on(&db, MAP, ("yard", v(1_000, 1_250), 1), &placed), Ok(()));
+    assert_eq!(place_on(&db, MAP, ("yard", v(1_000, 1_240), 3), &placed), Ok(()));
+}
+
+/// Armada I and Native keep STA64's exact rectangles: no station grid cells.
+#[test]
+fn armada_one_and_native_keep_exact_rectangles() {
+    let padded = yard(50);
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let db = stations(profile, &[("padded", &padded)]);
+        let what = db.key("padded").unwrap();
+        assert_eq!(candidate(&db, what, v(1_000, 1_000), site::FORWARD).grid_cell, None, "{profile:?}");
+        assert_eq!(place_on(&db, MAP, ("padded", v(1_100, 1_000), 0), &[("padded", v(1_000, 1_000), 0)]), Ok(()), "{profile:?}");
+    }
+}

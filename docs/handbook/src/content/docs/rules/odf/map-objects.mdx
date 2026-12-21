@@ -112,10 +112,14 @@ Every game but Armada I tests a station site in three layers:
   `southBuffer`, `eastBuffer` and `northBuffer` on their sides and by
   `footPrintBuffer` on all four, must lie strictly inside the map shrunk by
   `RTS_CFG.h`'s `MAP_EDGE_BUFFER`. Without that entry there is no margin.
-- **Station grid.** The same widened box must not overlap another station's
-  box widened by that station's own `footPrintBuffer`. Only stations with a
-  `footPrintBuffer` above 0 count here, and `addToPlanner = 0` leaves a
-  station out.
+- **Station grid.** The same widened box must not share a grid cell with
+  another station's box widened by that station's own `footPrintBuffer`. Only
+  stations with a `footPrintBuffer` above 0 count here, and `addToPlanner = 0`
+  leaves a station out. The grid's square cells are `STATION_PLACEMENT_GRID_SIZE`
+  wide (`RTS_CFG.h`) and start at the map's lowest x and z corner. A box covers
+  every cell from the one holding its lower corner to the one holding its upper
+  corner, both included, so two boxes may be refused while still apart, and a
+  box that ends exactly on a cell line also covers the cell past it.
 - **Other objects.** The box with side buffers but without `footPrintBuffer`
   must not overlap another object. Starbases (`is_starbase = 1`) are passed
   over here: they keep others away through the grid only.
