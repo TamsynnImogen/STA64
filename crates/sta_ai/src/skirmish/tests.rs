@@ -921,6 +921,89 @@ fn empty_aip_builds_only_an_available_miner_station_prerequisite_once() {
     assert_eq!(rejected, 0);
 }
 
+/// A freighter available from the start need not have anywhere to unload (#2337).
+#[test]
+fn classic_empty_aip_supplies_one_working_receiver_for_unlocked_miners() {
+    let fake = sta_content::fake::db();
+    let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+    rig.race = "fx".into();
+    rig.hull = Fixed::from_int(100);
+    rig.movement = sta_content::MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 0.2);
+    rig.build.list = vec![DefRef::new("fx_idle"), DefRef::new("fx_receiver")];
+    let mut receiver = sta_content::UnitDef::new("fx_receiver", "mining");
+    receiver.race = "fx".into();
+    receiver.hull = Fixed::from_int(100);
+    receiver.build.ticks = 30;
+    receiver.build.cost = vec![Fixed::from_int(200)];
+    let mut idle = sta_content::UnitDef::new("fx_idle", "mining");
+    idle.race = "fx".into();
+    idle.build.cost = vec![Fixed::ONE];
+    idle.freight_transfer = Some([Fixed::ZERO; sta_content::resources::SLOTS]);
+    let mut builder = ContentDb::builder().profile(Profile::Sta1Classic).features(fake.features().clone());
+    for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
+    for unit in fake.units() { builder = builder.unit(unit.clone()); }
+    let game = setup(7, builder.unit(rig).unit(receiver).unit(idle).build().unwrap());
+    let key = |name| game.content.key(name).unwrap();
+    let mut sim = Sim::from_setup(&game);
+    start(&mut sim, &game);
+    let at = game.map.starts[0].pos;
+    let spawn = |name, dx| Command {
+        player: PlayerId::BENCH,
+        seq: 0,
+        kind: CommandKind::Edit(Edit::Spawn {
+            odf: key(name), player: P0, heading: (Fixed::ONE, Fixed::ZERO),
+            pos: Vec3 { x: at.x + Fixed::from_int(dx), ..at },
+        }),
+    };
+    sim.step(&[spawn("fx_miner", 100), spawn("fx_rig", 250), spawn("fx_rig", -250),
+        Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Cargo(P0, 0, Fixed::from_int(200))) }]);
+    let mut cfg = SkirmishConfig::from_setup(&game, P0).unwrap();
+    cfg.params.miners = 1;
+    // An explicit plan must still take precedence over the economic fallback.
+    let mut authored = cfg.clone();
+    authored.params.build_list.push(BuildItem {
+        unit: "fx_idle".into(), count: Fixed::ONE, base: None, max: None, tech_level: None,
+    });
+    let view = sim.view();
+    let mut planned = Vec::new();
+    SkirmishController::new(authored).plan(&view, view.player(P0).unwrap(), &mut planned, true);
+    assert!(!planned.iter().any(|c| matches!(c.kind,
+        CommandKind::Order(Order::Build { what, .. }) if what == key("fx_receiver"))));
+
+    let mut restored = false;
+    let mut ai = SkirmishController::new(cfg.clone());
+    let mut events = Vec::new();
+    let mut deployments = Vec::new();
+    let mut delivered = false;
+    for _ in 0..4500 {
+        let mut orders = Vec::new();
+        ai.think(&sim.view(), &events, &mut orders);
+        for c in &orders {
+            if let CommandKind::Order(Order::Build { what, at: Some(_), .. }) = c.kind {
+                deployments.push(what);
+            }
+        }
+        events = sim.step(&orders).events;
+        assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { player: P0, .. })));
+        if !restored && !deployments.is_empty() {
+            // Resume with a deployment pending. A second rig must not order a duplicate.
+            let saved = ai.save_state().unwrap();
+            ai = SkirmishController::new(cfg.clone());
+            ai.restore_state(&saved).unwrap();
+            let loaded = Sim::from_snapshot(&sim.snapshot(), Some(game.content.clone())).unwrap();
+            assert_eq!(loaded.digest(), sim.digest());
+            sim = loaded;
+            restored = true;
+        }
+        if events.iter().any(|e| matches!(e, SimEvent::Delivered { player: P0, .. })) {
+            delivered = true;
+            break;
+        }
+    }
+    assert_eq!(deployments, [key("fx_receiver")]);
+    assert!(delivered, "the completed station must actually accept the miner's cargo");
+}
+
 /// A rig can supply a shipyard once the station's miner economy is running.
 #[test]
 fn empty_aip_builds_one_armed_ship_producer_after_mining() {
