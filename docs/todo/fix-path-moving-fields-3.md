@@ -7,6 +7,8 @@
 ## Follow-ups
 
 - [ ] Moving asteroid fields: an Armada I craft is judged at warp whenever its order allows warp and its course is long enough, though the flight model warps only on legs aligned within `headingCloseForWarp`; a craft turning hard is judged faster than it flies for a moment.
-- [ ] Moving asteroid fields: a field behind the craft and slower along its course is never counted, even where it drifts across fast enough to clip the craft's margin from the side; judge such a field by its closest approach at the speed flown instead.
 - [ ] Moving asteroid fields: the test that a way round wraps only the fields it crosses passes on the code before its fix too; build a belt that code wraps.
 - [ ] Moving asteroid fields: no committed test replays a recorded game; add an invented fixture of a warp craft crossing two belt trains with several orders, checked for arrival time and no turning back.
+- [ ] Moving asteroid fields: the Armada I gravity slow is not applied to the judged warp, so a craft slowed by gravity is judged faster than it flies.
+- [ ] Moving asteroid fields: a nebula warp cap below the impulse cap is over-estimated (the judge takes the larger of the two); use the warp cap as it is where it is above zero.
+- [ ] Moving asteroid fields: where only ways back exist and waiting is safe but no field ever clears the line, the craft waits indefinitely and the watchdog always excuses it; allow ways back after some seconds, or stop excusing such a wait.

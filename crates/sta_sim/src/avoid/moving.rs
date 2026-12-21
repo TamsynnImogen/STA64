@@ -10,11 +10,14 @@
 //!   place on its path) and the craft as flying straight at the speed it will fly: its cruise
 //!   speed (Armada I: its warp, where its order warps and the end of its course is at least
 //!   `tooCloseForWarp` away) under its nebula, freighter, attack and group pace caps, and its
-//!   present speed too where that is more. They meet when, seen from the
+//!   present speed too where that is more; a craft slower now than that gets up to speed up to
+//!   [`SPEED_UP`] seconds late (at rest), and a field that meets it then or comes over where it
+//!   starts meanwhile meets it too. They meet when, seen from the
 //!   field, the craft's course comes within the field's radius plus the craft's body and half the
 //!   steering margin before the craft reaches its point (at most [`HORIZON`] ahead). A course no
 //!   field meets is flown straight on: a field that will have moved off it by then is no obstacle,
-//!   nor is one behind the craft moving along its course slower than the craft will fly.
+//!   nor is one behind the craft moving along its course slower than the craft flies now, where
+//!   it also passes clear of the craft's body (the margin is not kept from it).
 //! - **Ways round.** For every field in the way (met straight on, or crossed by a way round one
 //!   that is, and so on) near enough to matter, on either side: seen from that field,
 //!   the tangent to its ring (radius, body and margin), flown at the craft's speed; the aim point
@@ -362,22 +365,29 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     let ring = |f: &MovingField| f.radius + craft.body + margin;
     // Straight on, where each field will be when the craft gets there: at the speed allowed, and
     // at the speed it flies now where that is more (Armada I warp, or slowing to a cap). Clear
-    // only if clear at both; the earlier meeting counts.
+    // only if clear at both; the earlier meeting counts. A craft slower now than allowed gets up
+    // to speed late by up to [`SPEED_UP`] seconds (at rest), and no field may come over where it
+    // starts meanwhile: that meeting counts too.
+    let now = craft.moving.min(s);
+    let late = (s - now) / s * Fixed::from_int(SPEED_UP);
     let met: Vec<(Fixed, usize)> = fields
         .iter()
         .enumerate()
         .filter_map(|(i, f)| {
-            // A field behind the craft that moves along its course slower than it will fly is
-            // outrun: no reason to turn for it.
-            if dot((f.centre.x - p.x, f.centre.z - p.z), dir) < Fixed::ZERO && dot(f.velocity, dir) < s {
-                return None;
-            }
-            let at = |speed: Fixed| meets(p, dir, speed, (len / speed).min(most), f, reach(f));
+            // A field behind the craft that moves along its course slower than it flies now is
+            // outrun where it also passes clear of the craft's body: no reason to turn for it
+            // (the margin is not kept from it).
+            let outrun = dot((f.centre.x - p.x, f.centre.z - p.z), dir) < Fixed::ZERO && dot(f.velocity, dir) < now;
+            let r = if outrun { f.radius + craft.body } else { reach(f) };
+            let at = |speed: Fixed| meets(p, dir, speed, (len / speed).min(most), f, r);
             let faster = (craft.moving > s).then(|| at(craft.moving)).flatten();
-            let first = match (at(s), faster) {
-                (Some(a), Some(b)) => a.min(b),
-                (a, b) => a.or(b)?,
-            };
+            let slow = (late > Fixed::ZERO)
+                .then(|| {
+                    let g = MovingField { centre: Vec3 { x: f.centre.x + f.velocity.0 * late, z: f.centre.z + f.velocity.1 * late, ..f.centre }, ..*f };
+                    meets(p, dir, Fixed::ZERO, late, f, r).or_else(|| meets(p, dir, s, (len / s).min(most), &g, r).map(|t| t + late))
+                })
+                .flatten();
+            let first = [at(s), faster, slow].into_iter().flatten().min()?;
             Some((first, i))
         })
         .collect();
@@ -506,12 +516,10 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
             // it does not swing between the sides); it is judged at cruise speed, late by the time
             // speeding up loses it.
             let aligned = angle(craft.heading, wd) <= Fixed::from_f64(ALIGNED);
-            let now = craft.moving.min(s);
             let quick = !ahead
                 || if aligned {
                     // Speeding up loses it up to a second (at rest) on the way at cruise speed;
                     // meanwhile no field may come over where it starts.
-                    let late = (s - now) / s * Fixed::from_int(SPEED_UP);
                     fields.iter().all(|g| meets(p, wd, Fixed::ZERO, late, g, reach(g)).is_none()) && clear_from(p, wd, s, on_past, late)
                 } else {
                     now * Fixed::from_int(2) >= s && on_past * s <= most * now && {

@@ -747,6 +747,36 @@ fn a_field_behind_the_craft_and_slower_along_its_course_is_clear() {
     assert_eq!(judge_cruising(v(0, -1000), v(0, 1500), &[f]), Way::Clear);
 }
 
+/// The judgement for a craft judged at `speed` while it flies at `moving`, heading for its point.
+fn judge_flying(pos: Vec3, target: Vec3, speed: i32, moving: i32, fields: &[MovingField]) -> Way {
+    let turn = || Fixed::ONE;
+    let heading = super::unit((target.x - pos.x, target.z - pos.z)).unwrap().1;
+    let craft = Craft { pos, target, speed: Fixed::from_int(speed), moving: Fixed::from_int(moving), body: Fixed::from_int(75), heading, turn_rate: &turn };
+    judge(&craft, Fixed::from_int(12), fields, None).way
+}
+
+#[test]
+fn a_field_behind_that_would_still_reach_the_craft_is_not_clear() {
+    // At rest on a belt's line, ordered on along it: the field behind comes on faster than the
+    // craft flies now, and runs into it while it gets up to speed.
+    let f = moving(0, -1350, 220, 0);
+    let f = MovingField { velocity: (Fixed::ZERO, Fixed::from_int(80)), ..f };
+    assert_ne!(judge_flying(v(0, -1000), v(0, 1500), 140, 0, &[f]), Way::Clear);
+    // Under way, a field behind that is slower along the course but sweeps across it fast
+    // enough to cross the craft's body is not outrun either.
+    let f = MovingField { centre: v(-400, -1100), radius: Fixed::from_int(220), velocity: (Fixed::from_int(400), Fixed::from_int(50)) };
+    assert_ne!(judge_cruising(v(0, -1000), v(0, 1500), &[f]), Way::Clear);
+}
+
+#[test]
+fn a_craft_at_rest_is_judged_getting_up_to_speed() {
+    // Judged at a warp five times its impulse, but at rest: a field that crosses its line just
+    // after a craft already cruising would have gone by meets it while it gets up to speed.
+    let f = moving(-480, 600, 200, 100);
+    assert_eq!(judge_flying(v(0, 0), v(0, 3000), 500, 500, &[f]), Way::Clear, "the craft at speed passes first");
+    assert_ne!(judge_flying(v(0, 0), v(0, 3000), 500, 0, &[f]), Way::Clear);
+}
+
 #[test]
 fn a_way_round_wraps_only_the_fields_it_crosses() {
     // A belt of fields far apart: only the first crosses the course; the way goes round it, not
