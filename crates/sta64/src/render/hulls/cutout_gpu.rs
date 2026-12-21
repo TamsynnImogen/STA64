@@ -64,6 +64,10 @@ fn a_cut_out_part_shows_what_is_behind_it_under_a_depth_prepass() {
             .disable::<bevy::log::LogPlugin>(),
     );
     app.add_plugins(HullPlugin);
+    // HullPlugin::finish installs the shared light and fade buffers. The
+    // handles must be live when the two materials are created below.
+    app.finish();
+    app.cleanup();
     app.insert_resource(ClearColor(Color::BLACK));
     app.insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 100.0, ..default() });
     let mut img = Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb, None);
@@ -85,15 +89,13 @@ fn a_cut_out_part_shows_what_is_behind_it_under_a_depth_prepass() {
     app.world_mut().spawn((Mesh3d(plane), MeshMaterial3d(green), Transform::from_xyz(0.0, 0.0, -1.0)));
     // Two hull quads with the same texture: the upper one a cut-out part, the lower one not.
     let quad = app.world_mut().resource_mut::<Assets<Mesh>>().add(Rectangle::new(2.0, 1.0));
-    let view = HullView::default();
+    let view = app.world().resource::<HullView>().clone();
     let source = StandardMaterial { base_color: Color::WHITE, base_color_texture: Some(texture), cull_mode: None, double_sided: true, ..default() };
     for (y, alpha_mode) in [(0.6, AlphaMode::Mask(0.5)), (-0.6, AlphaMode::Opaque)] {
         let source = StandardMaterial { alpha_mode, ..source.clone() };
         let material = app.world_mut().resource_mut::<Assets<HullMaterial>>().add(hull_material(&source, &HullPart::default(), &view));
         app.world_mut().spawn((Mesh3d(quad.clone()), MeshMaterial3d(material), Transform::from_xyz(0.0, y, 0.0)));
     }
-    app.finish();
-    app.cleanup();
     for _ in 0..12 {
         app.update();
     }

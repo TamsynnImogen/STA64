@@ -5,7 +5,6 @@
 //! is drawn from its lit and its dark hemisphere under the Stock look and the Refit look. Frames are written only when
 //! `STA64_GPU_OUT` names a directory; nothing of the install is committed or kept.
 use super::*;
-use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
 use bevy::render::RenderPlugin;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
@@ -32,19 +31,14 @@ struct Scenario {
     planet: Option<sta_sim::EntityId>,
 }
 
-#[derive(Component)]
-struct Done;
-
 #[derive(Resource)]
 struct Target(Handle<Image>);
 
-#[allow(clippy::type_complexity)]
-fn retarget(mut commands: Commands, target: Res<Target>, mut cameras: Query<(Entity, &mut RenderTarget), (With<Camera3d>, Without<Done>)>) {
-    for (e, mut rt) in &mut cameras {
-        if matches!(*rt, RenderTarget::Window(_)) {
-            *rt = RenderTarget::from(target.0.clone());
-            commands.entity(e).insert(Done);
-        }
+/// The scale pass owns the camera target. Point both map cameras at the
+/// offscreen output before it computes the projection and image size.
+fn retarget(target: Res<Target>, mut cameras: Query<&mut crate::render::render_scale::SceneScaled, Added<Camera3d>>) {
+    for mut camera in &mut cameras {
+        camera.output = RenderTarget::from(target.0.clone());
     }
 }
 
@@ -165,6 +159,9 @@ fn colony_lights_frames_on_a_stock_map() {
         .add_plugins(crate::sim_link::SimLinkPlugin)
         .insert_resource(crate::render::sprites::SpriteTables(Arc::new(table)))
         .insert_resource(crate::viewer::TeamColours::load(&vfs))
+        // The map includes nebulae. With no local seat or fog pass their
+        // visibility lookup uses the empty region table from the fog plugin.
+        .init_resource::<crate::render::fog_objects::RegionSights>()
         .insert_resource(crate::map::MapSeat(None))
         .insert_resource(crate::map::CameraLimits::from_cfg(rts.as_ref()))
         .insert_resource(crate::viewer::Mounted(vfs))
@@ -176,8 +173,7 @@ fn colony_lights_frames_on_a_stock_map() {
         .add_plugins(crate::render::fx::FxMaterialsPlugin)
         .add_plugins(crate::render::hulls::HullPlugin)
         .add_plugins(crate::render::profile::ProfilePlugin);
-    let mut target = Image::new_target_texture(SIZE, SIZE, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
-    target.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    let target = Image::new_target_texture(SIZE, SIZE, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(target);
     app.insert_resource(Target(target.clone()))
         .add_systems(Update, (retarget, drive.after(crate::app::GameSet::SimLink)))
