@@ -211,16 +211,30 @@ impl Sim {
         self.dying.ends(id)
     }
 
-    /// Dying units, ships awaiting priority repair, and ships stuffed in a gate take no new orders.
+    /// Dying units, ships awaiting priority repair, ships stuffed in a gate and, in a classic
+    /// profile, units without a behaviour controller take no new orders.
+    ///
+    /// No controller ([`sta_content::UnitDef::orders_refused`]): the classic engines store the
+    /// order on the object, but only its controller carries orders out, so an object whose
+    /// `aiName` attached none never acts on one, whoever gave it (read from the executables,
+    /// static). Gifts change the owner, not the unit's orders, and production orders are left
+    /// as they were (their route through the controller is not traced).
     pub(crate) fn order_for_the_living(&self, order: &Order) -> Living {
-        if self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
+        let db = self.content.as_deref().filter(|db| db.profile() != sta_content::Profile::Native);
+        let controlled = db.is_some()
+            && !matches!(order, Order::GiftUnits { .. } | Order::Build { .. } | Order::BuildFacing { .. }
+                | Order::CancelBuild { .. } | Order::Rally { .. });
+        if !controlled && self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
             return Living::All;
         }
+        let no_controller = |id| controlled && db.is_some_and(|db| {
+            self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| def.orders_refused)
+        });
         // Roots lets Stop cancel a priority repair (engine changelog).
         let cancel_repair = matches!(order, Order::Stop { .. })
             && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
         let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id)
-            || (!cancel_repair && self.repairs.is_priority(id));
+            || (!cancel_repair && self.repairs.is_priority(id)) || no_controller(id);
         let mut order = order.clone();
         match actors(&mut order) {
             Actors::None => Living::All,

@@ -232,7 +232,8 @@ mod tests {
     fn scenario() -> GameSetup {
         let (parsed, _) = sta_content::odf::load_with(
             Profile::Sta1Classic, &Default::default(), &["scout".into()],
-            &mut |_, layer| (layer == 0).then(|| "classLabel = \"wingman\"\nunitName = \"Scout\"\nscout = 1\nmaxHealth = 100\nmaxCrew = 10".into()),
+            &mut |_, layer| (layer == 0).then(|| format!("classLabel = \"wingman\"\nunitName = \"Scout\"\nscout = 1\nmaxHealth = 100\nmaxCrew = 10\naiName = \"{}\"",
+                sta_content::Controller::Craft.ai_name())),
         ).unwrap();
         let mut unit = parsed.units().next().unwrap().clone();
         unit.movement = MoveStats::from_f32(40.0, 40.0, 4.0, 50.0, 1.0);

@@ -141,7 +141,7 @@ fn armada_one_empty_scrap_hold_rejects_mining_even_after_restore() {
             &Overrides::default(),
             &["carrier".into(), "source".into()],
             &mut |file, _| match file {
-                "carrier.odf" => Some(format!("classLabel = freighter\nmaxHealth = 79\n{body}")),
+                "carrier.odf" => Some(format!("classLabel = freighter\nmaxHealth = 79\naiName = \"{}\"\n{body}", sta_content::Controller::Craft.ai_name())),
                 "source.odf" => Some("classLabel = scrap\nresource = dilithium\n".into()),
                 _ => None,
             },

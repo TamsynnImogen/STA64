@@ -86,9 +86,11 @@ fn a_removal_builds_nothing() {
 /// `selfDestruct` explosion sets `blameTheExploder` to `blame`.
 fn ring_killer(profile: Profile, blame: u8) -> Option<(Option<EntityId>, EntityId)> {
     let sboom = format!("classLabel = \"fireballexplode\"\nshockwave = \"ring\"\nblameTheExploder = {blame}\n");
+    // Both craft run the general controller, so the self-destruct order is carried out.
+    let ai = sta_content::Controller::Craft.ai_name();
     let files: Vec<(&str, String)> = vec![
-        ("caster", "classLabel = \"wingman\"\nunitName = \"Caster\"\nmaxHealth = 500\nweapon1 = \"destruct\"\nselfDestruct = \"sboom\"\n".into()),
-        ("victim", "classLabel = \"wingman\"\nunitName = \"Victim\"\nmaxHealth = 5\nmaxShields = 0\n".into()),
+        ("caster", format!("classLabel = \"wingman\"\nunitName = \"Caster\"\naiName = \"{ai}\"\nmaxHealth = 500\nweapon1 = \"destruct\"\nselfDestruct = \"sboom\"\n")),
+        ("victim", format!("classLabel = \"wingman\"\nunitName = \"Victim\"\naiName = \"{ai}\"\nmaxHealth = 5\nmaxShields = 0\n")),
         ("destruct", "classLabel = \"selfdestruct\"\nwpnName = \"Destruct\"\nspecial = 1\nspecialEnergyCost = 0\nradius = 300\ntimer = 0.5\n".into()),
         ("sboom", sboom),
         ("ring", "classLabel = \"shockwavexplode\"\ndamageBase = 100000\nradiusFactor = 1\nrate = 200\n".into()),
