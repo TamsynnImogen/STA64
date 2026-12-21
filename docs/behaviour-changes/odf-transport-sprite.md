@@ -1,4 +1,4 @@
-# PR #0: Size and centre the Armada II family transport glow by the engine's model sphere
+# PR #2438: Size and centre the Armada II family transport glow by the engine's model sphere
 
 Evidence grade: read from the Armada II executable, static (FO3, FO4 and Roots derived).
 
