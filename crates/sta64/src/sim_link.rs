@@ -721,52 +721,15 @@ pub struct Selection(pub Vec<EntityId>);
 #[derive(Resource, Clone)]
 pub struct ContentRes(pub Arc<ContentDb>);
 
-/// Mixer bus a sound plays on (AUD-01).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Bus {
-    Music,
-    #[default]
-    Sfx,
-    Voice,
-    Ui,
-}
+// S8 keeps its public types and queues. Only this adapter needs to know
+// how the client delivers the requests to the mixer.
+pub use crate::engine::audio::{Bus, FadeScriptSound, PlayScriptSound, PlaySound, StopScriptSound, StopSounds};
 
-/// A request to play a sound by bare name, positioned in map space or not.
-#[derive(Message, Debug, Clone)]
-pub struct PlaySound {
-    pub name: String,
-    pub at: Option<SimVec3>,
-    pub bus: Bus,
-}
-
-/// A mission script's sound (`AudioMessage`, `PlayMusic`): its own stream, mixed with whatever else
-/// plays and stopped by its `id` alone ([`StopScriptSound`]), on the UI bus. The ids come from one
-/// counter for voice lines and music tracks.
-#[derive(Message, Debug, Clone)]
-pub struct PlayScriptSound {
-    pub id: u32,
-    pub name: String,
-}
-
-/// Stops the script stream `id` and nothing else (`StopAudioMessage`); a finished or unknown id is
-/// ignored.
-#[derive(Message, Debug, Clone, Copy)]
-pub struct StopScriptSound {
-    pub id: u32,
-}
-
-/// Fades the script stream `id` out over `secs` and then stops it (a finished or unknown id is ignored).
-#[derive(Message, Debug, Clone, Copy)]
-pub struct FadeScriptSound {
-    pub id: u32,
-    pub secs: f32,
-}
-
-/// A request to cut what plays on one bus (a mission's `Media:stopSounds()`).
-#[derive(Message, Debug, Clone, Copy)]
-pub struct StopSounds {
-    pub bus: Bus,
-}
+impl Message for PlaySound {}
+impl Message for PlayScriptSound {}
+impl Message for StopScriptSound {}
+impl Message for FadeScriptSound {}
+impl Message for StopSounds {}
 
 /// Steps the sim from the animation clock. Does nothing until a [`SimLink`]
 /// resource exists.

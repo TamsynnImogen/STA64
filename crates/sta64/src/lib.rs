@@ -9,6 +9,7 @@
 
 pub mod app;
 mod editor;
+mod engine;
 pub mod bench;
 pub mod clock;
 mod cheats;
