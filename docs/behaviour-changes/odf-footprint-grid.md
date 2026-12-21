@@ -1,4 +1,4 @@
-# PR #NNNN: station grid cells follow footprintBuffer
+# PR #2388: station grid cells follow footprintBuffer
 
 Evidence grade: read from the executable, static (stock Armada II; the Fleet Operations
 engines run the same routines, Roots changes only the box rotation before them).

@@ -1,4 +1,4 @@
-# Station grid cells follow footprintBuffer (#NNNN)
+# Station grid cells follow footprintBuffer (#2388)
 
 ## Needs your check
 
