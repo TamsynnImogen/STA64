@@ -25,7 +25,7 @@
 use sta_core::{Fixed, TICK_HZ};
 use sta_odf::Odf;
 
-use crate::def::{BorgFlight, BorgLinear, ClassLabel, DefRef, FlightControl, Hardpoint, MoveStats, PitchServo, ShieldDef, SmoothAttitude, UnitDef};
+use crate::def::{BorgFlight, BorgLinear, ClassLabel, Controller, DefRef, FlightControl, Hardpoint, MoveStats, PitchServo, ShieldDef, SmoothAttitude, UnitDef};
 use crate::odf::{numbered, stem, words, Reader};
 use crate::Warning;
 
@@ -494,13 +494,14 @@ pub(crate) fn unit_def_as(
             goods,
         });
     }
-    if let Some(process) = r.text("aiName") {
-        d.ferengi_role = match d.class.0.as_str() {
-            "cargo_ship" if process.eq_ignore_ascii_case("TraderProcess") => Some(crate::def::FerengiRole::Trader),
-            "scavenger" if process.eq_ignore_ascii_case("SalvageProcess") => Some(crate::def::FerengiRole::Scavenger),
-            _ => None,
-        };
-    }
+    d.controller = odf.quoted("aiName").and_then(|name| controller(name, profile, armada_one));
+    // The neutral trader and scavenger roles: the controller the name attaches, on the class
+    // STA64 runs that role for.
+    d.ferengi_role = match (d.class.0.as_str(), d.controller) {
+        ("cargo_ship", Some(Controller::Trader)) => Some(crate::def::FerengiRole::Trader),
+        ("scavenger", Some(Controller::Salvage)) => Some(crate::def::FerengiRole::Scavenger),
+        _ => None,
+    };
     if d.class.0 == "cargo_ship" {
         // The Armada II cargo_ship constructor initializes m_maxResource to 150.
         d.trade_cargo_capacity = Some(Fixed::from_f64(r.num("m_maxResource").unwrap_or(150.0).max(0.0)));
@@ -1015,6 +1016,10 @@ pub(crate) fn unit_def_as(
         // Native: STA64's own model reads no control class (`physics`).
         d.movement = movement(phys, &file, warnings);
     }
+    // Only objects STA64 gives orders to at all can refuse them: craft and stations (a map
+    // object's controller does nothing STA64 models).
+    let commandable = d.class.is_craft() || d.class.is_station() || d.movement.max_speed > Fixed::ZERO;
+    d.orders_refused = profile != crate::Profile::Native && commandable && d.controller.is_none();
     d
 }
 
@@ -1332,6 +1337,45 @@ pub const ROOTS_OFFICER_CAP_SENTINEL: f32 = 0.12345;
 /// Rule: the `aiName` by which the Armada II family attaches its missile controller to a craft;
 /// the lookup compares it case sensitively (read from the executables, static).
 const MISSILE_CONTROLLER: &str = "MissileProcess";
+
+/// Rule: the behaviour controllers the classic engines register under a fixed name, which an
+/// object's `aiName` selects when it is placed; the lookup compares names exactly, and an empty
+/// or unknown name attaches none (read from the executables, static). Armada I registers only
+/// the first three; the Armada II family all of [`A2_CONTROLLERS`].
+const A2_CONTROLLERS: [(&str, Controller); 9] = [
+    ("CraftProcess", Controller::Craft),
+    ("StarbaseProcess", Controller::Starbase),
+    ("SalvageProcess", Controller::Salvage),
+    ("ColonyShipProcess", Controller::ColonyShip),
+    ("TraderProcess", Controller::Trader),
+    ("RepairShipProcess", Controller::RepairShip),
+    ("CargoShipProcess", Controller::CargoShip),
+    ("MineProcess", Controller::Mine),
+    (MISSILE_CONTROLLER, Controller::Missile),
+];
+
+/// Rule: the fighter controller every Fleet Operations hook registers next to the engine's own
+/// (read from the hooks' symbol tables, static).
+const FIGHTER_CONTROLLER: &str = "FighterProcess";
+
+impl Controller {
+    /// The `aiName` that selects this controller, as the engines spell it.
+    pub fn ai_name(self) -> &'static str {
+        match self {
+            Controller::Fighter => FIGHTER_CONTROLLER,
+            c => A2_CONTROLLERS.iter().find(|(_, k)| *k == c).map(|(n, _)| *n).expect("every other controller is listed"),
+        }
+    }
+}
+
+/// The controller `name` (as written, without its quotes) selects under `profile`. STA64's own
+/// profile knows every name the classic games do.
+fn controller(name: &str, profile: crate::Profile, armada_one: bool) -> Option<Controller> {
+    let known = if armada_one { &A2_CONTROLLERS[..3] } else { &A2_CONTROLLERS[..] };
+    let fighter = (profile.has_fo_hook() || profile == crate::Profile::Native) && !armada_one;
+    known.iter().find(|(n, _)| *n == name).map(|&(_, c)| c)
+        .or_else(|| (fighter && name == FIGHTER_CONTROLLER).then_some(Controller::Fighter))
+}
 
 /// The CON-55 stat keys of a unit ODF. A value that does not parse warns and stays unset.
 fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::UnitStatsDef {
@@ -1829,6 +1873,22 @@ maxRotationSpeed = 0.5
         assert!(d.nebula_effects.is_none());
     }
 
+    /// An absent `attackPower` takes the parent ODF's value, a child's own value wins, in every game
+    /// (read from the executable and hooks, static). Invented values.
+    #[test]
+    fn attack_power_is_inherited_from_the_parent_odf() {
+        let parent = "classLabel = \"craft\"\nattackPower = 3\n";
+        let resolve = |child: &str| {
+            let child = child.to_owned();
+            sta_odf::resolve("c.odf", &mut |name| Some(if name.eq_ignore_ascii_case("c.odf") { child.clone() } else { parent.to_owned() })).unwrap()
+        };
+        for profile in crate::Profile::ALL {
+            let read = |text: &str| unit_def_for_profile("c", &resolve(text), None, None, profile, false, &mut Vec::new()).attack_power;
+            assert_eq!(read("#include \"p.odf\"\n"), Some(Fixed::from_int(3)), "{profile:?}");
+            assert_eq!(read("#include \"p.odf\"\nattackPower = 0.25\n"), Some(Fixed::from_f64(0.25)), "{profile:?}");
+        }
+    }
+
     /// `attackPower` keeps zero and negative values in the Armada II family (no engine clamps it;
     /// read from the executable, static); only STA64's magnitude bound applies. Armada I (paused)
     /// and Native keep the earlier floor of zero. Absent stays unset, so the sim's class default
@@ -1956,6 +2016,63 @@ maxRotationSpeed = 0.5
         for (name, controller) in [(MISSILE_CONTROLLER.to_owned(), true), (MISSILE_CONTROLLER.to_ascii_lowercase(), false), ("craftbrain".to_owned(), false)] {
             let (d, _) = unit(&format!("classLabel = \"craft\"\naiName = \"{name}\"\n"));
             assert_eq!(d.stats.missile_controller, controller, "{name}");
+        }
+    }
+
+    /// `aiName` selects the behaviour controller from the profile's registry, written exactly;
+    /// an empty, unknown or differently cased name selects none, and in a classic profile such
+    /// a unit refuses orders. Armada I registers only three controllers; the fighter controller
+    /// is the Fleet Operations hooks'.
+    #[test]
+    fn ai_name_selects_the_controller_from_the_profile_registry() {
+        use crate::Profile::*;
+        let read = |ai: Option<&str>, profile| {
+            let text = match ai {
+                Some(name) => format!("classLabel = \"craft\"\naiName = \"{name}\"\n"),
+                None => "classLabel = \"craft\"\n".to_owned(),
+            };
+            let d = unit_def_for_profile("ship", &odf(&text), None, None, profile, false, &mut Vec::new());
+            (d.controller, d.orders_refused)
+        };
+        for profile in [Sta2Classic, Fo3, FleetOps4, Fo4] {
+            for &(name, c) in &A2_CONTROLLERS {
+                assert_eq!(read(Some(name), profile), (Some(c), false), "{profile:?} {name}");
+                assert_eq!(read(Some(&name.to_ascii_lowercase()), profile), (None, true), "{profile:?} {name} lower case");
+            }
+            for absent in [None, Some(""), Some("st_no_such_controller")] {
+                assert_eq!(read(absent, profile), (None, true), "{profile:?} {absent:?}");
+            }
+        }
+        assert_eq!(read(Some(FIGHTER_CONTROLLER), Sta2Classic), (None, true));
+        for profile in [Fo3, FleetOps4, Fo4] {
+            assert_eq!(read(Some(FIGHTER_CONTROLLER), profile), (Some(Controller::Fighter), false), "{profile:?}");
+        }
+        for (i, &(name, c)) in A2_CONTROLLERS.iter().enumerate() {
+            let a1 = if i < 3 { (Some(c), false) } else { (None, true) };
+            assert_eq!(read(Some(name), Sta1Classic), a1, "Armada I {name}");
+        }
+        for &(name, c) in &A2_CONTROLLERS {
+            assert_eq!(c.ai_name(), name);
+        }
+        assert_eq!(Controller::Fighter.ai_name(), FIGHTER_CONTROLLER);
+        // A map object takes no orders anyway: it has nothing to refuse.
+        let moon = unit_def_for_profile("rock", &odf("classLabel = \"moon\"\n"), None, None, Sta2Classic, false, &mut Vec::new());
+        assert!(!moon.orders_refused);
+        // STA64's own profile knows the names but keeps orders without one.
+        assert_eq!(read(None, Native), (None, false));
+        assert_eq!(read(Some(FIGHTER_CONTROLLER), Native), (Some(Controller::Fighter), false));
+    }
+
+    /// The neutral trader and scavenger roles follow the controller, so their names are exact too.
+    #[test]
+    fn ferengi_roles_need_the_controller_written_exactly() {
+        use crate::def::FerengiRole::*;
+        let (trader, salvage) = (Controller::Trader.ai_name(), Controller::Salvage.ai_name());
+        for (class, name, role) in [("cargo_ship", trader.to_owned(), Some(Trader)), ("scavenger", salvage.to_owned(), Some(Scavenger)),
+            ("cargo_ship", trader.to_ascii_lowercase(), None), ("scavenger", salvage.to_ascii_uppercase(), None), ("craft", trader.to_owned(), None)] {
+            let text = format!("classLabel = \"{class}\"\naiName = \"{name}\"\n");
+            let d = unit_def_for_profile("ship", &odf(&text), None, None, crate::Profile::Sta2Classic, false, &mut Vec::new());
+            assert_eq!(d.ferengi_role, role, "{class} {name}");
         }
     }
 

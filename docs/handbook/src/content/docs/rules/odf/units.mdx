@@ -19,6 +19,8 @@ sources:
   - crates/sta_sim/src/craft_names.rs
   - crates/sta64/src/ui/hud/craft_names.rs
   - crates/sta64/src/ui/hud/model.rs
+  - crates/sta_sim/src/combat/dying.rs
+  - crates/sta_sim/src/world.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -122,6 +124,33 @@ Mods you adapt for STA64 should still load on their original engine. Add only
 keys the original engines ignore, or leave them out (D3).
 :::
 
+## Behaviour controllers (`aiName`)
+
+When the classic engines place an object, they look its `aiName` up in a fixed
+list of behaviour controllers and attach the one it names: the general craft
+controller, the starbase controller, and controllers for colony ships, traders,
+salvage craft, repair ships, cargo ships, mines and missiles. The name must be
+written exactly as the engine spells it; the lookup is case sensitive. Every
+Fleet Operations build adds a fighter controller. Armada I knows only the
+craft, starbase and salvage controllers.
+
+The controller is what carries out orders. A craft or station whose `aiName`
+is missing, empty, misspelt or unknown to the game gets no controller, so in
+STA64's classic profiles it takes no orders at all: not from the player, not
+from a computer player and not from a mission script. An order given to a
+group still reaches the group's other members. Gifts and build orders are not
+affected. STA64's own profile keeps orders for every craft and station. A mod
+unit takes the name of the install's own unit of the same kind.
+
+The neutral trader and scavenger roles also follow the controller: a
+`cargo_ship` with the trader controller trades, a `scavenger` with the salvage
+controller salvages.
+
+Not modelled yet: an object without a controller still fires on its own and
+can still be picked with select-all; which controller a station runs (the
+starbase and craft controllers differ only in how an idle unit picks a
+target); hidden helper objects that name a controller.
+
 ## Objects placed below the grid
 
 In the Armada II family a class with `moveBelowCombatArea` true is placed at
@@ -155,3 +184,23 @@ each by default. Set `HardpointCapacity` or `InteractionCapacity` on the
 numbered prefix to zero for unlimited visits. With `AvoidHost` enabled,
 the roaming distance starts outside the hull. Use `MinRadius`, `MaxRadius`
 and `HostClearance` to adjust the volume.
+
+## How long a unit takes to die
+
+A craft or station whose hull reaches zero stays in the world for a short
+dying phase and is then removed. Its length depends on how fast the unit was
+moving: faster than a fixed engine threshold gives the moving length, otherwise
+the standing length, and a hero (`isHero = 1`) that is not moving fast takes
+the hero length. Armada II and both Fleet Operations engines off Roots use the
+same lengths; Roots has shorter standing and moving lengths of its own.
+
+Roots also reads `southBuffer` on the dying unit's class here. A unit that dies
+moving fast takes the moving length only when its class `southBuffer` is not
+zero; with `southBuffer = 0` it takes the standing length, the quick death the
+Roots engine offers for ships. The test is on the exact value, so `-0` counts as
+set. Without the key the class keeps Roots' small non-zero default, so the
+moving length. The speed test comes first: a hero that dies moving fast follows
+the same `southBuffer` rule. No other game reads `southBuffer` for this; on a
+station it still widens the placement box (see
+[map objects](../map-objects/)).
+

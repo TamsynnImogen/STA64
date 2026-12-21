@@ -28,6 +28,7 @@ pub mod nebula;
 pub mod nebula_lowres;
 pub mod overlays;
 pub mod particles;
+pub mod path_debug;
 pub mod planet;
 pub mod planet_rules;
 pub mod post;

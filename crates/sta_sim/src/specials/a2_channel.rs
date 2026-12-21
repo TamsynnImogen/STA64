@@ -13,6 +13,11 @@ use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::Shields;
 
+/// Roots: seconds a holding beam's boarding party travels before it reaches its target. The
+/// holding beam hit hands this fixed value to the boarding party in the parameter the transporter
+/// fills with its action delay; the other games hand it zero (read from the executables, static).
+pub(crate) const ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS: f64 = 1.0;
+
 /// The borg bore's beam length: three-dimensional, start to end.
 fn bore_length(from: sta_core::Vec3, to: sta_core::Vec3) -> Fixed {
     use crate::combat::ordnance_motion::{difference, length};
@@ -115,19 +120,27 @@ impl Sim {
                         self.a2_lose_crew(channel.source, size);
                         // The holding beam delivers boarders directly. The
                         // normal transport shield gate is intentionally skipped.
-                        self.resolve_party(
-                            db,
-                            Party {
-                                arrive: self.clock,
-                                seq: 0,
-                                target: channel.target,
-                                size,
-                                strength,
-                                race,
-                                team: channel.owner,
-                                source: channel.source,
-                            },
-                        );
+                        // Roots gives the party a fixed flight; the other games none.
+                        let flight = if db.profile() == Profile::Fo4 {
+                            sta_core::seconds_to_ticks(ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS)
+                        } else {
+                            0
+                        };
+                        let party = Party {
+                            arrive: self.clock.saturating_add(flight),
+                            seq: 0,
+                            target: channel.target,
+                            size,
+                            strength,
+                            race,
+                            team: channel.owner,
+                            source: channel.source,
+                        };
+                        if flight == 0 {
+                            self.resolve_party(db, party);
+                        } else {
+                            self.transports.send(party);
+                        }
                     }
                     channel.next_pulse = self.clock.saturating_add(interval.max(1));
                 }

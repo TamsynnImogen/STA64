@@ -22,6 +22,8 @@ mod federation;
 pub use federation::galaxy_separation_product;
 #[path = "stock.rs"]
 mod stock;
+#[cfg(test)]
+pub(super) use {channel::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS, stock::AURA_AUTO_OFF_MODE, stock::AURA_AUTO_OFF_WINDOW_SECONDS};
 #[path = "field_time.rs"]
 mod field_time;
 #[path = "fleet_ops4.rs"]
@@ -295,6 +297,13 @@ pub fn a2_special_researched(view: &WorldView, db: &ContentDb, unit: EntityId, s
         .and_then(|def| weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit)))
         .is_some_and(|(_, weapon, _)| view.a1_specials.assimilated_for(unit).any(|key| key == weapon.key)
             || a1::researched_in_view(view, db, unit, weapon))
+}
+
+/// Ticks until the unit's Armada II family special at `slot` is ready again after its last use (zero when it is
+/// not waiting): what the Fleet Operations hooks' recharge fill measures against the weapon's `shotDelay`.
+pub fn a2_special_wait_left(view: &WorldView, unit: EntityId, slot: u8) -> Tick {
+    view.a1_specials.ready_at.binary_search_by_key(&(unit, slot), |r| (r.0, r.1))
+        .map_or(0, |i| view.a1_specials.ready_at[i].2.saturating_sub(view.clock))
 }
 
 /// Whether the selected ship can arm or activate this special now.
@@ -607,6 +616,8 @@ impl State {
                 .map(|r| (r.0, r.1)),
         );
         view.cooling.sort_unstable();
+        view.ready_at.extend(self.cooling.iter().filter(|r| r.2 > tick).copied());
+        view.ready_at.sort_unstable();
         view.active
             .extend(self.effects.iter().filter_map(|e| match e.status {
                 Status::Destruct(slot) | Status::Regenerate(slot) if e.until > tick => {
@@ -705,6 +716,44 @@ impl Specials {
             status: Status::Disable(Subsystem::Sensors),
             until: now.saturating_add(u64::from(TICK_HZ)),
         });
+    }
+
+    /// `transferStats` under the Fleet Operations hooks: the timed disables running on `old`'s
+    /// systems run on `new` for the time they have left (one `old` put on itself, such as a field
+    /// weapon's hold on its own caster, is `new`'s own), for each system in `present` (bit `n` in
+    /// [`crate::combat::damage::system`] order; the hooks copy a system's disable timer only onto
+    /// a system the new craft has; read from the hooks, static).
+    pub(crate) fn copy_timed_disables(&mut self, old: EntityId, new: EntityId, present: u8, now: Tick) {
+        let copies: Vec<Effect> = self.a2.effects.iter()
+            .filter(|e| e.target == old && e.until > now && matches!(e.status,
+                Status::Disable(sub) if present & (1 << crate::combat::damage::system(sub)) != 0))
+            .map(|e| Effect { target: new, source: if e.source == old { new } else { e.source }, ..*e })
+            .collect();
+        for effect in copies {
+            self.a2.record_effect(effect);
+        }
+    }
+
+    /// `transferStats` under the Fleet Operations hooks: a slowing effect on `old` is copied onto
+    /// `new` with the time it has left, and the new craft's speed limit is the old one's in
+    /// proportion to the two classes' speeds (read from the hooks, static). STA64's slow is a share
+    /// of the class's own speed, so the same share gives that proportion.
+    pub(crate) fn copy_slow(&mut self, old: EntityId, new: EntityId, now: Tick) {
+        let copies: Vec<Effect> = self.a2.effects.iter()
+            .filter(|e| e.target == old && e.until > now && matches!(e.status, Status::Stock(stock::Status::Slow(_))))
+            .map(|e| Effect { target: new, source: if e.source == old { new } else { e.source }, ..*e })
+            .collect();
+        if copies.is_empty() {
+            return;
+        }
+        self.a2.effects.retain(|e| e.target != new || !matches!(e.status, Status::Stock(stock::Status::Slow(_))));
+        self.a2.effects.extend(copies);
+    }
+
+    /// A gravity slow of `id` to `fraction` of its speed (tests).
+    #[cfg(test)]
+    pub(crate) fn slow_for_test(&mut self, id: EntityId, fraction: Fixed) {
+        self.a2.effects.push(Effect { target: id, source: id, weapon: ContentKey(0), status: Status::Stock(stock::Status::Slow(fraction)), until: Tick::MAX });
     }
 
     /// A timed disable of `sub` on `id` until `until` (tests).

@@ -233,14 +233,15 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 
 impl Sim {
     /// The 4.x and Roots hooks also admit a replacement without their tech test when its owner is a
-    /// computer player whose current plan sets `checkTechnologyAvailable` to 0 (read from the hooks,
-    /// static). STA64 takes the seat race's Instant Action plan as that plan (interim: a plan the
-    /// computer player switches to later is not followed).
+    /// computer player whose current plan sets `checkTechnologyAvailable` to 0, or does not set it
+    /// (the plan's initial value is 0; read from the hooks and the executable, static). STA64 takes
+    /// the seat race's Instant Action plan as that plan (interim: a plan the computer player switches
+    /// to later is not followed).
     fn ai_skips_tech(&self, db: &ContentDb, id: EntityId) -> bool {
         let Some(owner) = self.units.get(id).map(|u| u.owner) else { return false };
         self.ai_seats.contains(&owner)
             && self.seat_race(owner).and_then(|race| db.instant_action_aip(race))
-                .is_some_and(|aip| aip.int("checkTechnologyAvailable") == Some(0))
+                .is_some_and(sta_content::Aip::skips_technology_check)
     }
 
     /// The Fleet Operations hooks' weapon-state copy, run by a replacement weapon, a rank-up and
@@ -315,6 +316,67 @@ impl Sim {
         if let Some(energy) = energy && let Some(pool) = db.unit(unit.def).and_then(crate::specials::energy_def) {
             let transferred = scaled(energy, [pool.max, pool.max]);
             self.specials.set_energy(&self.units, db, new, transferred);
+        }
+    }
+
+    /// `transferStats` beyond the four fractions, under the Fleet Operations hooks (read from the
+    /// hooks, static; the 3.x, 4.x and Roots hooks alike unless marked):
+    /// - each system the new craft has takes the source's state: its health as a fraction of the
+    ///   source's maximum (left whole when the source's maximum is zero), whether it is online, its
+    ///   permanent-disable flag and its timed disable. A system the source lacks is offline there,
+    ///   so it arrives offline and the engine's step rule brings it back.
+    /// - a slowing effect on the source is copied onto a new craft ([`crate::specials::Specials::copy_slow`]).
+    /// - Roots only: a recrew the source has pending stays pending on the new unit.
+    ///
+    /// The hooks also merge the source's per-team visibility and seen masks into the new object's;
+    /// STA64 derives sight each tick and keeps no such mask for ships, so nothing is carried.
+    fn copy_replacement_systems(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
+        if !db.profile().has_fo_hook() {
+            return;
+        }
+        let vessel = |kind: EntityKind| matches!(kind, EntityKind::Craft | EntityKind::Station);
+        let Some(unit) = self.units.get(new).cloned() else { return };
+        if unit.kind == EntityKind::Craft {
+            self.specials.copy_slow(source.id, new, self.clock);
+        }
+        if !vessel(source.kind) || !vessel(unit.kind) {
+            return;
+        }
+        let Some(def) = db.unit(unit.def) else { return };
+        let full: [Fixed; 5] = def.system_hit_points;
+        let absent = def.systems_absent;
+        let old_row = self.subsystems.get(source.id).unwrap_or_default();
+        let old_permanent = self.craft_systems.get(source.id).permanent;
+        let mut present = 0u8;
+        for (n, full) in full.into_iter().enumerate() {
+            // The hooks copy onto a system only while the new craft has it online, which a new
+            // craft does for every system its class gives hit points.
+            if full <= Fixed::ZERO || absent & (1 << n) != 0 {
+                continue;
+            }
+            let bit = 1u8 << n;
+            present |= bit;
+            if let Some([now, max, _]) = self.system_points(source.id, n) && max > Fixed::ZERO {
+                let share = (now / max).clamp(Fixed::ZERO, Fixed::ONE);
+                let damage = (full - full * share).clamp(Fixed::ZERO, full);
+                self.subsystems.edit(new, |r| r.damage[n] = damage.to_bits());
+            }
+            let off = self.system_switched_off(source.id, n);
+            self.set_system_switch(new, n, off);
+            let permanent = old_permanent & bit;
+            let latched = old_row.destroyed(n) && self.subsystems.get(new).is_some_and(|r| r.damage[n] > 0);
+            self.subsystems.edit(new, |r| r.set_destroyed(n, latched));
+            // STA64 marks a system the step rule brings back; a destroyed one waits for repair and a
+            // permanently disabled one for its flag.
+            let returning = off && permanent == 0 && !latched;
+            self.craft_systems.edit(new, |r| {
+                r.permanent = (r.permanent & !bit) | permanent;
+                r.returning = if returning { r.returning | bit } else { r.returning & !bit };
+            });
+        }
+        self.specials.copy_timed_disables(source.id, new, present, self.clock);
+        if db.profile() == sta_content::Profile::Fo4 {
+            self.recrew.copy_pending(source.id, &unit, db);
         }
     }
 
@@ -775,6 +837,7 @@ impl Sim {
             }
             if options.transfer_stats {
                 self.copy_replacement_stats(db, &source, new, (!options.reset_energy).then_some([energy, energy_capacity]));
+                self.copy_replacement_systems(db, &source, new);
             }
             // `replacementResetSpecialEnergy` fills the new craft's pool after its spawn engage
             // (Roots) and the stat transfer, so the engage's cost is not kept (read from the hook,
@@ -922,7 +985,7 @@ impl Sim {
         use crate::orders::Job;
         let transport = self.transports.target_of(id);
         let command = match self.scripted.job(id) {
-            Some(Job::Guard { ward }) => CarriedOrder::Guard(*ward),
+            Some(Job::Guard { ward, .. }) => CarriedOrder::Guard(*ward),
             Some(Job::SearchAndDestroy) => CarriedOrder::SearchAndDestroy,
             Some(Job::Scout { .. } | Job::A1Scout(_)) => CarriedOrder::Scout,
             Some(Job::Patrol { points, .. }) if points.len() == 2 => CarriedOrder::Patrol(points[1]),
@@ -1026,6 +1089,14 @@ mod tests {
 
     /// [`fixture_class`] with `edit` applied to the source and the result class.
     fn fixture_class_with(profile: Option<sta_content::Profile>, class: &str, odf: &str, edit: impl Fn(&mut UnitDef)) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
+        fixture_built(profile, class, odf, edit, |builder| builder)
+    }
+
+    /// [`fixture_class_with`] with `extra` content added to the builder.
+    fn fixture_built(
+        profile: Option<sta_content::Profile>, class: &str, odf: &str, edit: impl Fn(&mut UnitDef),
+        extra: impl FnOnce(sta_content::ContentBuilder) -> sta_content::ContentBuilder,
+    ) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
         let mut base = UnitDef::new("replace_base", class);
         base.hull = Fixed::from_int(100);
         base.special_energy_max = Fixed::from_int(100);
@@ -1049,7 +1120,7 @@ mod tests {
         if let Some(profile) = profile {
             builder = builder.profile(profile).features(profile.features());
         }
-        let db = Arc::new(builder.unit(base).unit(result).weapon(weapon).build().unwrap());
+        let db = Arc::new(extra(builder.unit(base).unit(result).weapon(weapon)).build().unwrap());
         let old = db.key("replace_base").unwrap();
         let new = db.key("replace_result").unwrap();
         let sim = Sim::from_setup(&GameSetup {
@@ -1259,18 +1330,22 @@ CrewCost = -30
     }
 
     /// The 4.x and Roots hooks admit a computer player's replacement without the tech test when its plan sets
-    /// `checkTechnologyAvailable` to 0 (before: the test always ran).
+    /// `checkTechnologyAvailable` to 0 or leaves it out (before: the test always ran, and a plan without the
+    /// line kept it).
     #[test]
     fn a_computer_plan_without_the_tech_check_skips_the_four_x_admission_test() {
         use sta_content::Profile::{FleetOps4, Fo4};
         const AI: PlayerId = PlayerId(2);
+        // A negative check leaves the line out of the plan.
         for (profile, check, owner, fires) in [
             (Fo4, 0, AI, true), (FleetOps4, 0, AI, true), (Fo4, 1, AI, false), (Fo4, 0, OWNER, false),
+            (Fo4, -1, AI, true), (FleetOps4, -1, AI, true), (Fo4, -1, OWNER, false),
         ] {
             let (_, db, old, new) = capped_fixture_in(
                 Some(profile), "replacementKeepOwner = 1\n", false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
             );
-            let aip = sta_content::Aip::parse("plan.aip", &format!("int checkTechnologyAvailable = {check};\n")).0;
+            let line = if check < 0 { String::new() } else { format!("int checkTechnologyAvailable = {check};\n") };
+            let aip = sta_content::Aip::parse("plan.aip", &format!("{line}int unrelated = 1;\n")).0;
             let db = Arc::new((*db).clone().with_instant_action_aip("test", aip));
             let mut sim = Sim::from_setup(&GameSetup {
                 seed: 7, content: db, map: Arc::new(MapDef::empty()),
@@ -1599,7 +1674,7 @@ CrewCost = -30
             assert!(sim.apply_scripted(OWNER, &Order::Guard { units: vec![source], ward }));
             sim.step(&[use_weapon(source, Target::None)]);
             let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
-            assert_eq!(sim.scripted.job(result), Some(&crate::orders::Job::Guard { ward }), "{profile:?}");
+            assert!(matches!(sim.scripted.job(result), Some(&crate::orders::Job::Guard { ward: w, .. }) if w == ward), "{profile:?}");
 
             // A source with no order hands nothing on.
             let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "replacementMaintainOrders = 1\n", mobile);
@@ -2206,6 +2281,156 @@ CrewCost = -30
             assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old, odf: new_def }));
             assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old: new, odf: ContentKey(9_999) }));
             assert!(!sim.apply_edit(PlayerId::BENCH, &Edit::ScriptReplace { request: 6, old: new, odf: old_def }), "scripts only");
+        }
+    }
+
+    /// A manual activation of `source`'s replace weapon, stepped until the result exists.
+    fn replace_now(sim: &mut Sim, source: EntityId, new_def: ContentKey) -> Option<EntityId> {
+        sim.step(&[use_weapon(source, Target::None)]);
+        for _ in 0..200 {
+            if let Some(unit) = sim.units.iter().find(|u| u.def == new_def) {
+                return Some(unit.id);
+            }
+            sim.step(&[]);
+        }
+        None
+    }
+
+    /// Systems for the source (100 points each) and the result (40 each).
+    fn with_systems(def: &mut UnitDef) {
+        let points = if def.odf == "replace_base" { 100 } else { 40 };
+        def.system_hit_points = [Fixed::from_int(points); 5];
+    }
+
+    /// `transferStats` under every Fleet Operations hook: each system takes the source's health
+    /// as a share of the source's maximum (read from the hooks, static). Native, and the key off,
+    /// leave the new craft's systems whole.
+    #[test]
+    fn transfer_stats_carries_each_systems_health_share_under_the_hooks() {
+        let cases = HOOKS.into_iter().map(|p| (Some(p), "", 20)).chain([
+            (None, "", 0),
+            (Some(sta_content::Profile::Fo4), "transferStats = 0\n", 0),
+        ]);
+        for (profile, odf, want) in cases {
+            let (mut sim, _, old, new) = fixture_class_with(profile, "craft", odf, with_systems);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.subsystems.edit(source, |r| r.damage[0] = Fixed::from_int(50).to_bits());
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            // Passive repair mends a little of the source's damage before the activation.
+            let damage = Fixed::from_bits(sim.subsystems.get(made).map_or(0, |r| r.damage[0]));
+            let want = Fixed::from_int(want);
+            assert!(damage <= want && damage + Fixed::ONE > want, "{profile:?} {odf}: {damage:?}");
+        }
+    }
+
+    /// `transferStats` under the hooks: a system's online state, its permanent-disable flag, a
+    /// hit's destroyed latch and its timed disable carry over; a system switched off without the
+    /// flag comes back under the step rule (read from the hooks, static). Native carries none.
+    #[test]
+    fn transfer_stats_carries_system_states_and_timed_disables_under_the_hooks() {
+        use crate::command::Subsystem;
+        for profile in HOOKS.into_iter().map(Some).chain([None]) {
+            let hooked = profile.is_some();
+            let (mut sim, _, old, new) = fixture_class_with(profile, "craft", "", with_systems);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let until = sim.clock + 600;
+            // Engines destroyed by a hit (latched, half its points gone); shields permanently
+            // disabled; sensors switched off raw; life support under a timed disable.
+            sim.subsystems.edit(source, |r| { r.damage[0] = Fixed::from_int(50).to_bits(); r.set_destroyed(0, true); });
+            sim.set_system_switch(source, 0, true);
+            sim.set_system_switch(source, 2, true);
+            sim.craft_systems.edit(source, |r| r.permanent |= 1 << 2);
+            sim.set_system_switch(source, 4, true);
+            sim.specials.hold_a2_for_test(source, Subsystem::LifeSupport, until);
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            let row = sim.subsystems.get(made).unwrap_or_default();
+            let flags = sim.craft_systems.get(made);
+            assert_eq!(row.destroyed(0) && sim.system_switched_off(made, 0), hooked, "{profile:?}: engines destroyed");
+            assert_eq!(flags.permanent & (1 << 2) != 0 && sim.system_switched_off(made, 2), hooked, "{profile:?}: shields held");
+            assert_eq!(flags.returning & (1 << 4) != 0, hooked, "{profile:?}: sensors come back under the step rule");
+            assert_eq!(sim.specials.a2_held(made, Subsystem::LifeSupport, sim.clock), hooked, "{profile:?}: timed disable");
+            sim.step(&[]);
+            assert!(!sim.system_switched_off(made, 4), "{profile:?}: sensors back on");
+        }
+    }
+
+    /// A field weapon's hold on its own caster's engines while the cloud grows names the caster as
+    /// its source; the copy on a replacement names the new craft, so the effect stays valid and a
+    /// snapshot taken during the growth loads (the hold stays the new craft's own).
+    #[test]
+    fn a_replaced_casters_own_engine_hold_survives_a_snapshot() {
+        use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
+        use sta_content::{A2Effect, A2SpecialDef, A2Target};
+        let mut raise = WeaponDef::new("raise_gas", "raise_gas", WeaponKind::Beam);
+        raise.base.special = Some(true);
+        raise.range = Fixed::from_int(200);
+        raise.energy_cost = Fixed::from_int(10);
+        raise.refire = 4;
+        raise.a2_special = Some(A2SpecialDef {
+            effect: A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Nebula, growth: 300, shrink: 0, scale: Fixed::ONE }),
+            target: A2Target::Immediate, duration: 7, flight: 100, max_targets: 1, hit_condition: 0, projectile: false,
+        });
+        raise.stock_object = Some("gas_fixture".into());
+        let mut gas = crate::nebula::tests::nebula("gas_fixture", "");
+        gas.special_hazard = Some(Hazard { radius: Fixed::from_int(75), damage: Fixed::ZERO, lifetime: 400, storm: None });
+        for profile in HOOKS {
+            let (mut sim, db, old, new) = fixture_built(Some(profile), "craft", "", |d| {
+                // The hooks copy a timed disable onto a system the new craft has.
+                with_systems(d);
+                if d.odf == "replace_base" {
+                    d.hardpoints.push(Hardpoint { weapon: DefRef::new("raise_gas"), node: "hp01".into(), arc: None });
+                }
+            }, |b| b.weapon(raise.clone()).unit(gas.clone()));
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            // The field weapon is special 0; replace weapons count after the other specials.
+            let order = |slot| Command { player: OWNER, seq: 0, kind: CommandKind::Order(Order::Special { units: vec![source], slot, target: Target::None }) };
+            sim.step(&[order(0)]);
+            assert!(sim.specials.engines_held(source, sim.clock), "{profile:?}: the cast holds its caster");
+            sim.step(&[order(1)]);
+            let made = (0..200).find_map(|_| {
+                let found = sim.units.iter().find(|u| u.def == new).map(|u| u.id);
+                if found.is_none() { sim.step(&[]); }
+                found
+            }).expect("replaced");
+            assert!(!sim.units.contains(source), "{profile:?}: the source is gone");
+            assert!(sim.specials.engines_held(made, sim.clock), "{profile:?}: the hold carries over");
+            let loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).expect("the snapshot loads");
+            assert_eq!(loaded.digest(), sim.digest(), "{profile:?}");
+        }
+    }
+
+    /// `transferStats` under the hooks: a slow on the source is copied onto a new craft, the same
+    /// share of the new class's speed (read from the hooks, static). Native copies none.
+    #[test]
+    fn transfer_stats_copies_a_slow_onto_the_new_craft_under_the_hooks() {
+        let half = Fixed::from_f64(0.5);
+        for profile in HOOKS.into_iter().map(Some).chain([None]) {
+            let (mut sim, _, old, new) = fixture_in(profile, "");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.specials.slow_for_test(source, half);
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.specials.gravity_slow(made, sim.clock), profile.map(|_| half), "{profile:?}");
+        }
+    }
+
+    /// Roots `transferStats`: a recrew the source has pending is pending on the new unit; the
+    /// other hooks drop it (read from the hooks, static).
+    #[test]
+    fn roots_transfer_stats_keeps_a_pending_recrew() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for (profile, kept) in [(Fo4, true), (FleetOps4, false), (Fo3, false)] {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "starbase", "", |d| {
+                d.facility = Some(true);
+                d.has_crew = Some(true);
+                d.crew = Fixed::from_int(100);
+                d.maximum_crew = Some(Fixed::from_int(100));
+            });
+            sim.economy.set_personnel(OWNER, Some(Fixed::from_int(1_000)), None);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.units.get_mut(source).unwrap().crew = Some([Fixed::from_int(50), Fixed::from_int(100)]);
+            assert!(sim.order_recrew(OWNER, &[source], Some(true)), "{profile:?}: recrew ordered");
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.is_recrewing(made), kept, "{profile:?}");
         }
     }
 }

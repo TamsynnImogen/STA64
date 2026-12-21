@@ -9,6 +9,7 @@ sources:
   - crates/sta_sim/src/orders/a1_special_attack.rs
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_content/src/stock_special.rs
+  - crates/sta_content/src/weapon.rs
   - crates/sta64/src/ui/hud/stock/drift.rs
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/specials/stock.rs
@@ -70,6 +71,11 @@ Part of [ODF files](../). The key table is on that page.
   least two rays and a step of one degree or more (`rays - 1` not above
   `waveArc`): the original games never finish loading such a wave, and STA64
   warns and uses half of `waveArc`.
+- **Repulsion field** (`rfield` ordnance, every game). A craft it hits is
+  pushed away from the shooter by the ordnance's `repulsionForce`; stations are
+  not pushed. The push belongs to the ordnance, so any launcher class that fires
+  it pushes: a `cannon` hits at once, a `launcher` flies the ordnance to its
+  target first.
 - **Tractor beam** (every game). `targetRange` is read only by the holding,
   tech assimilation and tractor beam classes, and only the tractor beam uses
   it: each tick it pulls the target towards the owner, in three dimensions, by
@@ -77,6 +83,11 @@ Part of [ODF files](../). The key table is on that page.
   centres are more than a fixed multiple of the weapon's `range` apart (also
   in three dimensions). Without the key the tractor class's own tow distance
   applies, not zero. STA64 ignores the key on the other beams.
+- **Holding beam** (`holding_bm` ordnance, every game). The first boarding
+  pulse comes `boardingDelay` seconds after the beam takes hold, then one every
+  `boardingInterval` seconds; each sends a party of `boardingSize` crew from the
+  owner to the target. In `fo4` each party travels a short fixed time before it
+  boards, as a transporter's party does; the other profiles board on the pulse.
 - **Beam specials and distance** (Armada II family: tech assimilation, shield
   disruptor, resource extraction, accelerated plasma, psionic, clairvoyant and
   colony beams). `targetRange` has no effect on any of them. The tech
@@ -143,6 +154,8 @@ In the Armada II family (stock Armada II and every Fleet Operations build) a
 ship's special weapons share a list of seven button places. The engine fills it
 in weapon order from each weapon's `buttonSlot`:
 
+- a weapon without `special` set (absent counts as 0) gets no place, whatever
+  kind of special it is;
 - a slot of zero or below gives no button;
 - a slot from 1 to 6 takes that place when it is still free;
 - a slot that is taken, or 7 and above, takes the highest free place;
@@ -380,8 +393,9 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   regeneration. The value they had comes back in one step a short fixed time
   plus the ship's `shieldDelay` after the decloak (at once with a
   `shieldDelay` of zero), as after a shield-disabling nebula. In `fo4` only a
-  device with a nonzero `unsafeCloakDistance` does this; without the key, or
-  at zero, the shields stay up. The `cloakingdeviceimp` keeps its own
+  device with a nonzero `unsafeCloakDistance` does this; at zero the shields
+  stay up. Without the key the device's own default applies, which is not
+  zero, so the shields drop: write `unsafeCloakDistance = 0` to keep them. The `cloakingdeviceimp` keeps its own
   `disableShield` and `decloakShieldDelay`. `native` keeps the shields up.
 - Firing never decloaks a ship. An attack order does, in `sta2classic`, `fo3`,
   `fleetops4` and `fo4`: given to a fully cloaked ship it starts the disengage at
@@ -473,6 +487,13 @@ Roots also reads `avoidanceClass` as a tag for the two aura specials: in `fo4` a
 weapon enhancer's aura passes over an allied unit whose class is one of two
 tag values, and a sensor scrambler's aura over an allied unit of one of two
 others (one value is common to both). The cloak aura skips nobody.
+
+In `fo4` one value of the aura weapon's own `hitChanceMod` makes it switch
+itself off: shortly before each pulse (`timeBetween`) it checks whether its
+owner, or an allied craft whose centre lies in a square of half-width the
+owner's scanner range round it, was attacked by an enemy within a fixed time,
+and it switches off when none was. The other profiles keep it on until its
+owner switches it off or runs out of special energy.
 
 ## Shield remodulation and the engineering team
 

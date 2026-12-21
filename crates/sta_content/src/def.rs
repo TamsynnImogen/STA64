@@ -32,6 +32,19 @@ impl ClassLabel {
     pub fn new(label: &str) -> ClassLabel {
         ClassLabel(label.to_ascii_lowercase())
     }
+
+    /// The labels STA64 runs as craft whatever their movement (`sta_sim::EntityKind::of`).
+    /// SIM-30: `colony` is the colony ship, a craft in the original (RTTI `Colony` is a `Craft`).
+    pub fn is_craft(&self) -> bool {
+        matches!(self.0.as_str(), "craft" | "freighter" | "constructionrig" | "wingman" | "repairship" | "cargo_ship"
+            | "evolver" | "scavenger" | "fighter" | "colony")
+    }
+
+    /// The labels STA64 runs as stations (`sta_sim::EntityKind::of`).
+    pub fn is_station(&self) -> bool {
+        matches!(self.0.as_str(), "starbase" | "shipyard" | "buildyard" | "research" | "mining" | "p_mining"
+            | "sensor" | "trading_station")
+    }
 }
 
 /// Movement limits, from a craft's physics ODF (`physicsFile`).
@@ -357,6 +370,26 @@ pub struct RepairDef {
 pub enum FerengiRole {
     Trader,
     Scavenger,
+}
+
+/// The behaviour controller a classic engine attaches to a placed object by its `aiName`
+/// (read from the executables, static): it runs the object's orders and its idle routine.
+/// `crate::unit` resolves the name per profile; an empty or unknown name gives none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Controller {
+    /// The general craft controller.
+    Craft,
+    /// The starbase controller: the craft controller with its own idle routine.
+    Starbase,
+    ColonyShip,
+    Trader,
+    Salvage,
+    RepairShip,
+    CargoShip,
+    Mine,
+    Missile,
+    /// The Fleet Operations hooks' fighter controller.
+    Fighter,
 }
 
 /// Where a hardpoint can aim, relative to the unit's heading, without
@@ -950,6 +983,14 @@ pub struct UnitDef {
     /// search-and-destroy (read from the executable, static; Armada I has no such key). Read by
     /// `sta_sim`'s order admission; the default (false) admits them.
     pub combat_orders_refused: bool,
+    /// The behaviour controller `aiName` names under the content's profile (`None`: empty or
+    /// unknown). See [`Controller`].
+    pub controller: Option<Controller>,
+    /// A classic profile and no controller: the engine attaches nothing, so the object carries
+    /// out no order, from a player, a computer player or a mission script (read from the
+    /// executables, static). STA64's own profile keeps orders for every craft and station. Read
+    /// by `sta_sim`'s order admission; the default (false) admits them.
+    pub orders_refused: bool,
     /// The income keys of the resource node a planet names (`resource =`): mining
     /// rate, trickle, `isInfinite` and `amt<slot>` (CON-51). `None` when the node
     /// has none. Typed content only: the sim's use of it is SIM-72's.
@@ -1051,6 +1092,13 @@ pub struct UnitDef {
     /// Where finished units leave this builder; `None`: not read (the unit
     /// appears at the builder's centre, as before SIM-16).
     pub launch: Option<LaunchPoint>,
+    /// The Armada II family: the vertical part of the build node's forward axis (unit length in
+    /// three dimensions), which the new unit's exit leg follows; zero elsewhere, or with no node.
+    pub launch_rise: Fixed,
+    /// The Armada II family: the height of the model's class sphere centre above its origin, at
+    /// `ScaleSOD`, which the default rally point takes; zero elsewhere, or with no model. Set for
+    /// builders only.
+    pub sphere_centre_height: Fixed,
     /// `freighterName` of a mining station: the unit (lower-cased ODF name) that
     /// appears free when a construction rig finishes the station; `None`: no key
     /// or the engine's "Unknown" default. Not resolved against the database: a
@@ -1456,6 +1504,15 @@ impl UnitDef {
         profile == crate::Profile::Fo4 && self.raw.f32("downBuffer").is_some_and(|v| v.to_bits() == 0)
     }
 
+    /// Roots: whether a unit of this class that dies faster than the moving threshold takes the moving
+    /// (drifting) death length. Roots' executable tests the class `southBuffer` there: exactly zero
+    /// selects the standing length, anything else (minus zero included: the test is on the raw bits) the
+    /// moving one; absent, the class keeps Roots' non-zero default, so the moving length (read from the
+    /// executable, static). Only the Roots dying phase reads it (`sta_sim::combat::dying`).
+    pub fn drifts_when_dying(&self) -> bool {
+        self.raw.f32("southBuffer").is_none_or(|v| v.to_bits() != 0)
+    }
+
     /// `footprintAligned`: whether a station built of this class snaps its site to the station placement
     /// grid ([`Self::aligned_site`]). Only the Fleet Operations 4 and Roots hooks read it, on the built
     /// class: `true` or `false`, else a number other than zero; absent, off (read from the hooks, static).
@@ -1647,6 +1704,8 @@ impl UnitDef {
             ferengi_role: None,
             attack_modes_off: false,
             combat_orders_refused: false,
+            controller: None,
+            orders_refused: false,
             node_income: None,
             race: String::new(),
             model: String::new(),
@@ -1690,6 +1749,8 @@ impl UnitDef {
             shield_geometry: None,
             build: BuildDef::default(),
             launch: None,
+            launch_rise: Fixed::ZERO,
+            sphere_centre_height: Fixed::ZERO,
             free_unit: None,
             dock: None,
             transwarp_gate: None,
@@ -1967,6 +2028,11 @@ pub struct WeaponDef {
     pub energy_drain: Fixed,
     /// Special energy to trigger the weapon (`specialEnergyCost`).
     pub energy_cost: Fixed,
+    /// The special energy the Evolution and Roots hooks measure a special-weapon button's recharge fill against:
+    /// the weapon's own `specialEnergyCost` (zero when absent; the engine's weapon default) plus its ordnance's
+    /// `specialEnergyCost` when it has an ordnance (read from the Roots hook and the executable, static).
+    /// Presentation only: not digested.
+    pub recharge_need: Fixed,
     /// Armada I class parameters, also used by matching stock Armada II weapons.
     pub a1_special: Option<A1SpecialDef>,
     /// Typed Armada II special class parameters.
@@ -2775,6 +2841,7 @@ impl WeaponDef {
             effect_ticks: 0,
             energy_drain: Fixed::ZERO,
             energy_cost: Fixed::ZERO,
+            recharge_need: Fixed::ZERO,
             a1_special: None,
             a2_special: None,
             federation: None,

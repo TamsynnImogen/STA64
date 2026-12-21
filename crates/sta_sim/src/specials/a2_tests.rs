@@ -2636,3 +2636,131 @@ fn a_repeated_order_switches_off_by_the_toggle_key() {
     assert_eq!(run(true), (true, false), "toggle set: the second order switches it off");
     assert!(run(false).1, "toggle off: the second order leaves it running");
 }
+
+/// #2387: Roots' ranged affector with the auto-off `hitChanceMod` switches itself off at the end of a pulse
+/// interval when neither its owner nor an ally in its scanner range was attacked within the quiet time; a recent
+/// attack on either keeps it on. Stock Armada II, and Roots with another mode, keep it on.
+#[test]
+fn a_roots_auto_off_aura_switches_off_when_nobody_near_is_attacked() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    use super::a2::AURA_AUTO_OFF_MODE as MODE;
+    const INTERVAL: u64 = 30;
+    // Whether the aura is still on after a few intervals, with `hit` stamped at the cast.
+    let on_after = |profile: Profile, mode: i32, hit: Option<i32>| {
+        let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura {
+            effect: Aura::Weapons { damage: fixed(2), range: Fixed::ONE }, interval: INTERVAL,
+        }), A2Target::Immediate, false);
+        aura.energy_cost = Fixed::ZERO;
+        aura.range = fixed(300);
+        aura.base.hit_chance_mode = mode;
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("booster", &["aura"])).unit(ship("plain", &[])).weapon(aura).build().unwrap();
+        let mut sim = setup(db);
+        let booster = spawn(&mut sim, "booster", 0, 0);
+        let near = spawn(&mut sim, "plain", 0, 150);
+        let far = spawn(&mut sim, "plain", 0, 900);
+        let enemy = spawn(&mut sim, "plain", 1, -150);
+        sim.step(&[cast(0, booster, 0, Target::None)]);
+        assert_eq!(sim.specials.a2.toggles_of(booster), 1, "{profile:?} {mode}: switched on");
+        match hit {
+            Some(0) => sim.alerts.stamp(booster, sim.clock),
+            Some(150) => sim.alerts.stamp(near, sim.clock),
+            Some(-150) => sim.alerts.stamp(enemy, sim.clock),
+            Some(_) => sim.alerts.stamp(far, sim.clock),
+            None => {}
+        }
+        for _ in 0..3 * INTERVAL {
+            sim.step(&[]);
+        }
+        sim.specials.a2.toggles_of(booster) == 1
+    };
+    assert!(!on_after(Profile::Fo4, MODE, None), "quiet: off");
+    assert!(on_after(Profile::Fo4, MODE, Some(0)), "owner attacked: on");
+    assert!(on_after(Profile::Fo4, MODE, Some(150)), "ally in scanner range attacked: on");
+    assert!(!on_after(Profile::Fo4, MODE, Some(900)), "ally beyond scanner range attacked: off");
+    assert!(!on_after(Profile::Fo4, MODE, Some(-150)), "only an enemy in the scanner square attacked: off");
+    assert!(on_after(Profile::Fo4, 0, None), "another mode: on");
+    assert!(on_after(Profile::Sta2Classic, MODE, None), "stock: on");
+    assert!(on_after(Profile::FleetOps4, MODE, None), "Fleet Operations 4.0: on");
+}
+
+/// #2387: the off comes in the first check window before the second pulse, not before, and survives a save.
+#[test]
+fn a_roots_auto_off_aura_runs_one_interval_and_saves_its_timer() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 30 }), A2Target::Immediate, false);
+    aura.energy_cost = Fixed::ZERO;
+    aura.base.hit_chance_mode = super::a2::AURA_AUTO_OFF_MODE;
+    let db = ContentDb::builder().profile(Profile::Fo4).unit(ship("booster", &["aura"])).weapon(aura).build().unwrap();
+    let mut sim = setup(db);
+    let booster = spawn(&mut sim, "booster", 0, 0);
+    sim.step(&[cast(0, booster, 0, Target::None)]);
+    let cast_at = sim.clock;
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    let mut off_at = None;
+    for _ in 0..40 {
+        let (a, b) = (sim.step(&[]), restored.step(&[]));
+        assert_eq!(a.view.digest, b.view.digest);
+        if off_at.is_none() && sim.specials.a2.toggles_of(booster) == 0 {
+            off_at = Some(sim.clock);
+        }
+    }
+    // The timer runs out a half window early and the check runs through that last half window: the
+    // first quiet check is a full window before the interval ends.
+    let window = sta_core::seconds_to_ticks(super::a2::AURA_AUTO_OFF_WINDOW_SECONDS) / 2;
+    assert_eq!(off_at.map(|t| t - cast_at), Some(30 - 2 * window), "off in the first check window");
+}
+
+/// #2387: Roots' holding beam party travels a fixed time before it boards; the other games board on the pulse.
+#[test]
+fn a_roots_holding_beam_party_arrives_after_its_flight() {
+    // Ticks from the cast to the first crew loss on the target.
+    let boards_after = |profile: Profile| {
+        let holding = special("holding", A2Effect::HoldingBeam { delay: 0, interval: 1_000_000, party: fixed(4) }, A2Target::Entity, false);
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["holding"])).unit(ship("target", &[])).weapon(holding).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 75);
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        let cast_at = sim.clock;
+        if sim.view().unit(target).unwrap().crew.unwrap()[0] < fixed(40) {
+            return 0;
+        }
+        assert_eq!(sim.transports().incoming(target), 1, "{profile:?}: the party is in flight when saved");
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for _ in 0..60 {
+            let (a, b) = (sim.step(&[]), restored.step(&[]));
+            assert_eq!(a.view.digest, b.view.digest, "{profile:?}: the party in flight is saved");
+            if sim.view().unit(target).unwrap().crew.unwrap()[0] < fixed(40) {
+                return sim.clock - cast_at;
+            }
+        }
+        panic!("{profile:?}: never boarded");
+    };
+    let stock = boards_after(Profile::Sta2Classic);
+    assert_eq!(boards_after(Profile::FleetOps4), stock);
+    let flight = sta_core::seconds_to_ticks(super::a2::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS);
+    assert!(flight > 0);
+    assert_eq!(boards_after(Profile::Fo4), stock + flight, "the party's flight");
+}
+
+/// The view carries when a used special is ready again, for the Fleet Operations hooks' recharge fill.
+#[test]
+fn the_view_counts_down_a_used_specials_wait() {
+    let mut sim = world();
+    let db = sim.content.clone().unwrap();
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 0, 75);
+    assert!(sim.specials.set_energy(&sim.units, &db, target, fixed(170)));
+    assert_eq!(super::a2_special_wait_left(&sim.view(), caster, 2), 0);
+    sim.step(&[cast(0, caster, 2, Target::None)]);
+    let left = super::a2_special_wait_left(&sim.view(), caster, 2);
+    assert!((1..=4).contains(&left), "{left}");
+    sim.step(&[]);
+    assert_eq!(super::a2_special_wait_left(&sim.view(), caster, 2), left - 1);
+    for _ in 0..4 {
+        sim.step(&[]);
+    }
+    assert_eq!(super::a2_special_wait_left(&sim.view(), caster, 2), 0);
+}

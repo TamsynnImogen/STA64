@@ -206,17 +206,28 @@ pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, can
 
 /// The nearest of `candidates` within scan distance `reach` (centre to centre), then the lower
 /// id: in the Armada II family an attack without a commanded target falls back to it when no
-/// candidate beats the [`score_floor`] (read from the executable, static; the engine measures the nearest from
-/// surface to surface, STA64 from the centres).
-pub(crate) fn nearest<'a>(u: &Entity, reach: Fixed, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
+/// candidate beats the [`score_floor`]. Nearest is from surface to surface: the 3D centre
+/// distance less both bounding radii, so a large craft can be nearer than a small one whose
+/// centre is closer (read from the executable, stock and the Roots engine alike, static).
+pub(crate) fn nearest<'a>(db: &ContentDb, u: &Entity, reach: Fixed, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
+    let radius = |t: &Entity| db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius.max(Fixed::ZERO));
+    let own = radius(u);
     candidates
-        .map(|t| {
+        .filter(|t| {
             let (dx, dz) = (t.pos.x - u.pos.x, t.pos.z - u.pos.z);
-            ((dx * dx + dz * dz).sqrt(), t)
+            (dx * dx + dz * dz).sqrt() <= reach
         })
-        .filter(|(d, _)| *d <= reach)
+        .map(|t| (distance_3d(u.pos, t.pos) - own - radius(t), t))
         .min_by_key(|(d, t)| (*d, t.id))
         .map(|(_, t)| t)
+}
+
+/// The centre distance from `a` to `b` in 3D, squared in a wide integer so far points cannot wrap.
+fn distance_3d(a: sta_core::Vec3, b: sta_core::Vec3) -> Fixed {
+    let d = |p: Fixed, q: Fixed| i128::from(p.to_bits()) - i128::from(q.to_bits());
+    let (dx, dy, dz) = (d(a.x, b.x), d(a.y, b.y), d(a.z, b.z));
+    let sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)).saturating_add(dz.saturating_mul(dz)) >> 32;
+    Fixed::from_bits(sq.min(i128::from(i64::MAX)) as i64).sqrt()
 }
 
 /// The derelicts automatic target picks pass over. Armada I (`a1_compat`): a unit of a seat a

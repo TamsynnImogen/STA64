@@ -306,25 +306,7 @@ impl Sim {
                 let content = self.content.as_deref();
                 let turn = || crate::kinematics::cruise_turn_rate(content, unit, model);
                 let craft = moving::Craft { pos: p, target: t, speed: plan.speeds[index], moving: unit.speed, body: ur, heading: unit.heading, turn_rate: &turn };
-                let judged = match plan.leader(unit.id) {
-                    Some((leader, j)) if leader == unit.id => j,
-                    // A formation follower does as its leader: waits with it where waiting is safe
-                    // for it, or passes on its side.
-                    Some((_, j)) => match j.way {
-                        moving::Way::Wait if moving::safe_to_wait(&craft, margin, &plan.fields) => j,
-                        moving::Way::Wait | moving::Way::Pass(_) => moving::judge(&craft, margin, &plan.fields, Some((j.side, j.velocity))),
-                        // The leader's way is clear: a follower that can pass does, rather than
-                        // wait alone while the group goes on.
-                        moving::Way::Clear => {
-                            let mine = moving::judge(&craft, margin, &plan.fields, None);
-                            match (mine.way, mine.pass) {
-                                (moving::Way::Wait, Some(aim)) => moving::Judgement { way: moving::Way::Pass(aim), ..mine },
-                                _ => mine,
-                            }
-                        }
-                    },
-                    None => moving::judge(&craft, margin, &plan.fields, None),
-                };
+                let judged = plan.judge_member(unit.id, &craft, margin);
                 let wait = match judged.way {
                     moving::Way::Clear => false,
                     moving::Way::Wait => true,

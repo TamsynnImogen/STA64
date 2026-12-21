@@ -159,6 +159,11 @@ impl Watchdog {
         }
     }
 
+    /// The watch on `id`'s order, read-only (the path debug overlay shows it).
+    pub(crate) fn row(&self, id: EntityId) -> Option<Row> {
+        self.rows.get(id).copied()
+    }
+
     /// Whether some craft plans round a replan's keep-out.
     pub(crate) fn any_keep_out(&self) -> bool {
         self.keep_outs

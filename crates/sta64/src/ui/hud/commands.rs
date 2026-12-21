@@ -171,7 +171,8 @@ fn place_special(taken: &mut [bool; SPECIAL_LIST_LEN], slot: i64) -> Option<usiz
 
 /// The special-weapon list entry of each of a unit's specials (in [`specials_in_view`] order), in the Armada
 /// II family; `None` in Native and Armada I, whose palettes follow their own rules. The engine fills the list in
-/// weapon (hardpoint) order.
+/// weapon (hardpoint) order and skips a weapon whose `special` key is not set (absent reads as off), whatever kind of special it is (read
+/// from the executable and the hooks, static).
 pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &sta_sim::WorldView, id: EntityId) -> Option<Vec<Option<usize>>> {
     if !db.profile().is_armada2() {
         return None;
@@ -187,7 +188,7 @@ pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &st
     let mut listed: Vec<&sta_content::WeaponDef> = Vec::new();
     let placed: Vec<Option<usize>> = order.iter().map(|&n| {
         let weapon = specials[n].1;
-        if listed.iter().any(|w| same_mode(db, w, weapon)) {
+        if weapon.base.special != Some(true) || listed.iter().any(|w| same_mode(db, w, weapon)) {
             return None;
         }
         let entry = place_special(&mut taken, button_slot(weapon))?;
@@ -594,6 +595,7 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
                 duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
             });
             weapon.raw = Arc::new(sta_odf::resolve(&name, &mut |_| Some(slot.map_or(String::new(), |n| format!("buttonSlot = {n}\n")))).unwrap());
+            weapon.base.special = Some(true);
             ship.hardpoints.push(Hardpoint { weapon: DefRef::new(&name), node: String::new(), arc: None });
             build = build.weapon(weapon);
         }
@@ -622,6 +624,7 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
         let mut convert = WeaponDef::new("slot_convert", "resourceweapon", WeaponKind::Projectile);
         convert.resource = Some(sta_content::ResourceWeaponDef { add: [Fixed::ONE; 4], crew: Fixed::ZERO, one_time: false, always_player: false, always_ai: false });
         convert.raw = Arc::new(sta_odf::resolve("slot_convert", &mut |_| Some("buttonSlot = 3\n".into())).unwrap());
+        convert.base.special = Some(true);
         build = build.weapon(convert);
         for w in db.weapons().cloned() {
             build = build.weapon(w);
@@ -696,6 +699,42 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
         }
     }
 
+    #[test]
+    fn armada_two_family_lists_only_weapons_with_the_special_key() {
+        use sta_content::Profile;
+        // Weapon order: the `special` key absent, 0, `true` (the Armada II family engines take the word), 2 (any
+        // nonzero value); every one names place 2. Read through the content reader under the classic value rules.
+        let ships: [&[(&str, Option<&str>, i64)]; 1] = [&[
+            ("flag_absent", Some("flag_absent_shot"), 2), ("flag_zero", Some("flag_zero_shot"), 2),
+            ("flag_true", Some("flag_true_shot"), 2), ("flag_two", Some("flag_two_shot"), 2),
+        ]];
+        let flag = |w: &mut WeaponDef| {
+            let special = match w.odf.as_str() {
+                "flag_absent" => "",
+                "flag_zero" => "special = 0\n",
+                "flag_true" => "special = true\n",
+                _ => "special = 2\n",
+            };
+            let raw = sta_odf::resolve(&w.odf, &mut |_| Some(format!("{special}buttonSlot = 2\n"))).unwrap()
+                .with_value_rules(sta_odf::ValueRules::Classic);
+            w.base.special = sta_content::weapon::weapon_def(&w.odf, &raw, None, &mut Vec::new()).0.base.special;
+            w.raw = Arc::new(raw);
+        };
+        for profile in Profile::ALL {
+            let feed = mixed_feed_with(profile, &ships, &flag, &|_| {});
+            let keys: Vec<u8> = shared(&feed).specials.iter().map(|(key, _)| *key).collect();
+            if profile.is_armada2() {
+                // Only the two with the key set take places: the first finds place 2 free, the second the highest.
+                assert_eq!(keys, vec![2, 6], "{profile:?}");
+                let entries: Vec<_> = (0..4).map(|slot| selected_special_entry(&feed, slot)).collect();
+                assert_eq!(entries, vec![None, None, Some(2), Some(6)], "{profile:?}");
+            } else {
+                // Native and Armada I do not read the key for their buttons.
+                assert_eq!(keys.len(), 4, "{profile:?}");
+            }
+        }
+    }
+
     /// One selected own craft per entry of `ships`, each mounting the given specials (name, ordnance, `buttonSlot`),
     /// all of one weapon class. Invented names.
     fn mixed_feed(profile: sta_content::Profile, ships: &[&[(&str, Option<&str>, i64)]]) -> HudFeed {
@@ -725,6 +764,7 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
                         duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
                     });
                     weapon.raw = Arc::new(sta_odf::resolve(name, &mut |_| Some(format!("buttonSlot = {slot}\n"))).unwrap());
+                    weapon.base.special = Some(true);
                     adjust(&mut weapon);
                     build = build.weapon(weapon);
                 }

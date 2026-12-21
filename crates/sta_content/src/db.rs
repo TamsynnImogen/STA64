@@ -1546,10 +1546,10 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // `max_dilithium` and `max_<slot>` fields.
     let UnitDef {
         key: _, odf: _, class: _, ammunition: _, rank: _, modules: _, fighter: _, yard_vanish: _, yard_research: _, original_class: _, next_rank_class: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
-        a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _, combat_orders_refused: _,
+        a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _, combat_orders_refused: _, controller: _, orders_refused: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, weapon_for_ships: _, can_have_orbital_station: _, fleet_cap: _, required_allied_race: _, buildable_by_owner_race_only: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, movement_control: _, hull: _, self_destruct_blast: _, wreckage: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
-        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _, sphere_radius: _,
+        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, launch_rise: _, sphere_centre_height: _, radius: _, sphere_radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _, mining_resources: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, holds: _, mining_rate: _, transfer_rate: _, freight_transfer: _, freight_conversion: _, latinum_freighter: _, mine_array: _, destroyed_cost: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, skip_craft_separation: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, freighter_size: _, life: _, auto_expire: _, a1_infinite_moon: _, a1_scout: _,
@@ -1773,6 +1773,14 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     }
     if u.allows_station_motion() {
         c.flag("ship_motion", true);
+    }
+    // The build exit's rise and the rally's centre height, only when set, so content without them
+    // keeps its digest.
+    if u.launch_rise != Fixed::ZERO {
+        c.fixed("launch_rise", u.launch_rise);
+    }
+    if u.sphere_centre_height != Fixed::ZERO {
+        c.fixed("sphere_centre_height", u.sphere_centre_height);
     }
     if let Some(gate) = db.launch_wormhole(u) {
         c.text("launch_wormhole", &gate.odf)
@@ -2278,7 +2286,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         rear_arc_event: _, // Digested through `rear_arc`.
         endless_mining_beam: _, // Below, only when set (the sim reads it), as `cloak_keeps_shields`.
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
-        duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
+        duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, recharge_need: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).
         ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, ordnance_defence_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, probe: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, preserve_status: _, status_match: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, always_deduct_values: _, multi_ship: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
     } = w;
@@ -2903,7 +2911,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     // plan sets `checkTechnologyAvailable` to 0 (`sta_sim` replacement): a rule the sim reads, so digested.
     if era == ContentEra::Current && db.tech.is_some() && matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4) {
         for (race, plan) in db.instant_action.iter() {
-            if plan.aip.int("checkTechnologyAvailable") == Some(0) {
+            if plan.aip.skips_technology_check() {
                 out.push(DigestEntry::new(digest::key("ai:replacement-skips-tech:", race), "on"));
             }
         }
@@ -3019,6 +3027,12 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 {
                     out.push(DigestEntry::new(digest::key("hero-destruction:", name), "1"));
                 }
+                // Roots: a zero `southBuffer` gives a fast-dying unit the standing length (`sta_sim` dying).
+                if era == ContentEra::Current && db.profile == Profile::Fo4 && db.unit_features(u).dying_phase
+                    && !u.drifts_when_dying()
+                {
+                    out.push(DigestEntry::new(digest::key("standing-death:", name), "1"));
+                }
                 if let Some(facings) = u.shield_facings {
                     let mut entry = Canon::new();
                     entry.list("facings", facings.map(fixed_text));
@@ -3068,6 +3082,9 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 }
                 if era == ContentEra::Current && u.combat_orders_refused {
                     out.push(DigestEntry::new(digest::key("combat-orders-refused:", name), "1"));
+                }
+                if era == ContentEra::Current && u.orders_refused {
+                    out.push(DigestEntry::new(digest::key("orders-refused:", name), "1"));
                 }
                 if let Some(rate) = u.repair.recycle_exchange_rate {
                     out.push(DigestEntry::new(digest::key("resource-recycler:", name), fixed_text(rate)));

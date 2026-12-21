@@ -53,6 +53,16 @@ pub fn radius(sod: &Sod, scale: f32, shield_pad: f32, sprite_node: &mut dyn FnMu
     shield_radius(&points, &mesh, shield_pad)
 }
 
+/// The height of the class sphere's centre of `sod` at `scale` above the model origin: the centre
+/// of the points' axis-aligned box (module docs), on y; zero with no points. INTERIM: sprite nodes
+/// add no points here (the rally that reads it has no sprite table at hand).
+pub(crate) fn centre_height(sod: &Sod, scale: f32) -> f32 {
+    let (points, _) = points(sod, scale, &mut |_| None);
+    let lo = points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+    let hi = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+    if lo.is_finite() && hi.is_finite() { (lo + hi) / 2.0 } else { 0.0 }
+}
+
 /// The model's points (module docs) and, separately, its mesh vertices among them, placed and
 /// scaled the same way.
 fn points(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option<SpriteNodeSize>) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
@@ -193,6 +203,22 @@ mod tests {
             }
         }
         Sod { container: Container::Storm3D, version: 1.93, texture_materials: Vec::new(), lighting_materials: Vec::new(), nodes, channels: Vec::new(), anim_refs: Vec::new() }
+    }
+
+    /// The class sphere centre's height is the middle of the points' box at the model scale, and the
+    /// build node's rise the vertical part of its forward axis (read from the executable, static).
+    /// Invented model.
+    #[test]
+    fn the_centre_height_and_the_build_rise_follow_the_model() {
+        let mut up = node("hp01", Some(2), [0.0, 5.0, 0.0], mesh(&[]));
+        up.transform.m[3..9].copy_from_slice(&[0.0, 0.0, -1.0, 0.0, 1.0, 0.0]);
+        let model = sod(vec![node("hull", Some(2), [0.0; 3], mesh(&[[0.0, -10.0, 0.0], [4.0, 30.0, 0.0]])), up, node("base", None, [0.0; 3], mesh(&[]))]);
+        assert_eq!(centre_height(&model, 2.0), 20.0);
+        let yard = UnitDef::new("test_yard", "shipyard");
+        assert_eq!(crate::launch::build_rise(&yard, &model), Fixed::ONE);
+        let level = sod(vec![node("hp01", Some(1), [0.0; 3], mesh(&[])), node("base", None, [0.0; 3], mesh(&[]))]);
+        assert_eq!(crate::launch::build_rise(&yard, &level), Fixed::ZERO);
+        assert_eq!(centre_height(&level, 1.0), 0.0, "no points");
     }
 
     fn sprites(id: &str) -> Option<SpriteNodeSize> {

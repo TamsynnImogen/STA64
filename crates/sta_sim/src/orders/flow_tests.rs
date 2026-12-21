@@ -33,7 +33,7 @@ fn special(name: &str, effect: A2Effect, target: A2Target) -> WeaponDef {
 
 /// The approach scene plus `st_caster` (a pulse gun, then specials `zap` at an enemy, `heal` at an
 /// ally and `burst` on itself, slots 0 to 2), `st_mute` (the same without the COMBAT bit),
-/// `st_pure` (the specials without the gun), `st_miner` (`st_caster` as a freighter whose weapon
+/// `st_pure` (the specials without the gun), `st_idle` (`st_caster` without a behaviour controller), `st_miner` (`st_caster` as a freighter whose weapon
 /// for ships is `zap`) and `st_plain` (a target). `zap` is changed by `edit`.
 fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
     let base = approach_tests::db(profile, Some(1100));
@@ -46,6 +46,10 @@ fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
     let mut mute: UnitDef = caster.clone();
     mute.odf = "st_mute".into();
     mute.combat_orders_refused = true;
+    // No behaviour controller (`aiName` empty or unknown).
+    let mut idle: UnitDef = caster.clone();
+    idle.odf = "st_idle".into();
+    idle.orders_refused = true;
     // Specials only: no regular weapon.
     let mut pure: UnitDef = caster.clone();
     pure.odf = "st_pure".into();
@@ -66,7 +70,7 @@ fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
     ]) {
         b = b.weapon(w);
     }
-    for u in base.units().cloned().chain([caster, mute, pure, miner]) {
+    for u in base.units().cloned().chain([caster, mute, pure, miner, idle]) {
         b = b.unit(u);
     }
     Arc::new(b.build().unwrap().with_rules(base.rules().clone()))
@@ -118,6 +122,25 @@ fn a_craft_without_the_combat_bit_refuses_the_four_attack_orders() {
         // Orders that are not those four stay open to it: a move, and an attack without a target.
         s.sim.step(&[order(ME, Order::AttackAny { units: vec![me] })]);
         assert!(matches!(job(&s), Some(Job::AttackAny)), "{caster}");
+    }
+}
+
+/// No behaviour controller: in a classic profile the unit carries out no order, a player's, a
+/// computer player's or a script's; STA64's own profile keeps them. Another unit in the same
+/// order still takes it.
+#[test]
+fn a_unit_without_a_controller_takes_no_orders_in_a_classic_profile() {
+    for (profile, takes) in [(Profile::Sta2Classic, false), (Profile::Fo4, false), (Profile::Sta1Classic, false), (Profile::Native, true)] {
+        let mut s = scene(profile, "st_idle", |_| {});
+        let (me, enemy, friend) = (s.me, s.enemy, s.friend);
+        let to = v(0, -500);
+        let script = Command { player: ME, seq: 0, kind: CommandKind::ScriptOrder(Order::Move { units: vec![me], to, queue: false, mode: None }) };
+        assert_eq!(s.sim.apply(&script), takes, "{profile:?}: a script's move");
+        assert_eq!(s.sim.apply(&order(ME, Order::Attack { units: vec![me], target: enemy })), takes, "{profile:?}: an attack");
+        assert_eq!(attacking(&s) == Some(enemy), takes, "{profile:?}: attacking");
+        assert_eq!(s.sim.apply(&order(ME, Order::Stop { units: vec![me] })), takes, "{profile:?}: a stop");
+        // The order still reaches the unit that has a controller.
+        assert!(s.sim.apply(&order(ME, Order::Move { units: vec![me, friend], to, queue: false, mode: None })), "{profile:?}: a shared move");
     }
 }
 

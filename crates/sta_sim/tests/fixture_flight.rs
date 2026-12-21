@@ -58,7 +58,8 @@ fn legacy_children_inherit_flight_and_move_after_restore() {
     for size in HULLS {
         fs::write(odf.join(format!("tb_phys_{size}.odf")), "impulseSpeed = 111\nforwardAccel = 0.9\n").unwrap();
         fs::write(odf.join(format!("ship_{size}.odf")), format!(
-            "classLabel = constructionrig\nmaxHealth = 100\nphysicsFile = tb_phys_{size}\n"
+            "classLabel = constructionrig\nmaxHealth = 100\nphysicsFile = tb_phys_{size}\naiName = \"{}\"\n",
+            sta_content::Controller::Craft.ai_name()
         )).unwrap();
     }
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/testbed/fixtures");

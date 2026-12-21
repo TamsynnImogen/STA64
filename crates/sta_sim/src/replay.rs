@@ -913,12 +913,14 @@ mod tests {
     fn format_35_named_craft_with_special_energy_matches_the_original_digest() {
         // Synthetic format-35 recording (hash and digest re-pinned below). The energy row makes the
         // specials block non-empty even though this unit has no cloak.
-        let text = "classLabel=craft\ncombat=1\nmaxSpecialEnergy=137\nmaxHealth=81\npossibleCraftNames = \"Trial One\" \"Trial Two\"\n";
+        // With a behaviour controller, so the craft takes orders as the recording's did.
+        let text = format!("classLabel=craft\ncombat=1\nmaxSpecialEnergy=137\nmaxHealth=81\npossibleCraftNames = \"Trial One\" \"Trial Two\"\naiName = \"{}\"\n",
+            sta_content::Controller::Craft.ai_name());
         let (db, _) = sta_content::odf::load_with(
             sta_content::Profile::Fo4,
             &sta_content::Overrides::default(),
             &["fixture".into()],
-            &mut |name, layer| (layer == 0 && name == "fixture.odf").then(|| text.to_owned()),
+            &mut |name, layer| (layer == 0 && name == "fixture.odf").then(|| text.clone()),
         )
         .unwrap();
         let setup = GameSetup {
@@ -935,8 +937,9 @@ mod tests {
         // from before that change is not kept loadable, pre-alpha). Re-pinned when a craft without
         // `rangeScan` took the class's built-in sensor range (it enters the digest too), and when
         // the digest recorded a craft with no physics file as having no movement control (#2173),
-        // and when a craft without `buildTime` took the root template's five seconds.
-        replay.content_hash = 0x80d5_aa46_c1ef_df22;
+        // and when a craft without `buildTime` took the root template's five seconds, and when Roots
+        // took its dying phase (the switch enters the digest).
+        replay.content_hash = 0x770c_9a1e_a729_416a;
         let spawn = Command {
             player: PlayerId::BENCH,
             seq: 1,
@@ -947,7 +950,7 @@ mod tests {
                 heading: (Fixed::ZERO, Fixed::ONE),
             }),
         };
-        let digest = 12_854_230_215_390_294_064;
+        let digest = 707_997_980_339_880_634;
         replay.log_step(0, &[spawn], 1, digest, 1);
         let played = Replay::decode(&replay.encode())
             .unwrap()

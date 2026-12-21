@@ -5,6 +5,7 @@ status: works
 sources:
   - crates/sta_content/src/build_availability.rs
   - crates/sta_content/src/launch.rs
+  - crates/sta_content/src/model_sphere.rs
   - crates/sta_content/src/resources.rs
   - crates/sta_content/src/freight.rs
   - crates/sta_sim/src/economy/mod.rs
@@ -98,7 +99,13 @@ Each profile reads the freighter and economy keys its original game reads:
   omit the key, the game tries a fixed default node of the model first. When
   that node is missing from the model, or the key is empty, the unit appears
   ahead of the yard along its forward axis, at a distance proportional to the
-  model's bounding radius, not at its centre. Armada I and Native have no such
+  model's bounding radius, not at its centre. The new ship then flies straight
+  along the node's forward axis, climbing or diving with it, until it is a
+  little more than the two units' radii past the node, and only then turns to
+  its rally point. STA64 still moves an end point that lies over the yard's
+  outline further out ahead, so a ship from an upward node over the yard
+  climbs out at a slant. The default rally point sits at the height of the yard
+  model's centre, not its origin. Armada I and Native have no such
   rule: a missing node puts the unit at the yard's centre (Native also keeps it
   at the yard's level).
 - **Armada I freight.** Only a `mining` station takes dilithium.
@@ -327,6 +334,14 @@ reflector's shield effect and sound. Each completed product goes to the back of
 the queue unpaid. A queue that was full just before completion has no
 room for that copy. A yard that evolves or is used up cannot repeat.
 
+Computer players in Armada II and the Fleet Operations profiles read two more
+craft keys when they choose how to build a class. With `shipIsBuiltByShips = 1`
+the computer player builds the craft the way it builds a station: a
+construction ship that lists it places it at a site, and no yard queues it.
+`shipIsBuiltByEvolution = 1` is tested first and makes the computer player
+ignore `shipIsBuiltByShips`, so the class is ordered from a yard as usual. A
+human player's builds read neither key, and Armada I has neither.
+
 At the head of a deferred queue the yard rechecks technology and capacity.
 If either fails it drops that entry and tries the next one. If resources,
 crew or officers run short it waits without charging or skipping ahead.
@@ -478,7 +493,7 @@ methods and the shared hybrid queue are still pending.
 ## Scavengers on a map
 
 For Armada I, place a neutral craft with class label `scavenger`,
-`aiName` set to the engine's salvage controller name (as the install's own scavenger does) and a working tractor weapon.
+`aiName` set to the engine's salvage controller name, written exactly as the install's own scavenger writes it (the lookup is case sensitive), and a working tractor weapon.
 An empty map gets no automatic scavengers. An owned craft keeps its owner.
 The Armada II family also supports ambient dispatch when the mount supplies
 the recognised template and the session permits it. Trader visits are

@@ -353,7 +353,7 @@ fn a_leader_on_a_job_without_a_target_is_not_idle() {
     let (mut sim, leader, follower) = formation(Profile::Sta2Classic, p3(400, 0, 0));
     sim.unit_mut(leader).unwrap().target = None;
     assert!(sim.leader_idle(leader));
-    sim.scripted = crate::orders::Scripted::from_rows(vec![(leader, crate::orders::Job::Guard { ward: follower })]).unwrap();
+    sim.scripted = crate::orders::Scripted::from_rows(vec![(leader, crate::orders::Job::Guard { ward: follower, offset: Vec3::ZERO })]).unwrap();
     assert!(!sim.leader_idle(leader));
     // A plain move is no job either.
     sim.unit_mut(leader).unwrap().target = Some(p3(400, 0, 0));

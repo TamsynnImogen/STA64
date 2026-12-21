@@ -1,0 +1,63 @@
+//! The planner's view for the client's path debug overlay ([`crate::path_debug`]).
+//!
+//! Called only on a scratch copy of the sim: the planner's memos (`nebula_plan`, the grid cache)
+//! are filled on the copy, never on the running sim.
+
+use sta_core::{EntityId, Vec3};
+
+use super::{BLOCKED, cell_cost, ceil_units, plan_points, whole};
+use crate::Sim;
+use crate::path_debug::{PlannerHazard, PlannerMap};
+
+impl Sim {
+    /// The route `id` would plan now to its order's target, as `route_orders` plans it: the
+    /// string-pulled turn points ending at the target, or empty where its straight leg is clear
+    /// (or planning is off, or it has no target).
+    pub(crate) fn debug_route(&mut self, id: EntityId) -> Vec<Vec3> {
+        let rules = self.pathing_rules();
+        if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
+            return Vec::new();
+        }
+        let Some(u) = self.units.get(id).filter(|u| u.mobile()) else { return Vec::new() };
+        let Some(t) = u.target else { return Vec::new() };
+        // In a formation move only the leader plans (ADR 0011 G5).
+        if self.is_formation_follower_following(id) {
+            return Vec::new();
+        }
+        let nebulae = self.nebula_plan(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let wells = self.gravity_wells();
+        let Some(u) = self.units.get(id) else { return Vec::new() };
+        let routing = self.content.as_deref().map(|db| db.rules().warp_routing()).unwrap_or_default();
+        let default_cost = cell_cost(rules.default_cost, &rules).max(1);
+        let off_map = cell_cost(rules.off_map_cost, &rules);
+        let resolution = ceil_units(rules.resolution).max(1);
+        let body = whole(self.group_max_body_radius(id).unwrap_or_else(|| self.body_radius(u.def)));
+        let wants_warp = self.scripted.is_warp(id) || self.approach_warp.contains(id);
+        let mut fields = black_holes;
+        if let Some((centre, radius)) = self.watchdog.keep_out(id) {
+            fields.push(super::Hazard { shape: crate::spatial::Solid::Sphere { centre, radius }, cost: BLOCKED });
+        }
+        let Some((spec, goal)) = self.unit_nav_spec(u, t, body, wants_warp, &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
+            return Vec::new();
+        };
+        let p = u.pos;
+        plan_points(&mut self.nav, spec, p, goal, t)
+    }
+
+    /// What the planner plans round now: the solids (station outlines, footprint boxes, static
+    /// fields), the hazards with their cell cost (nebulae, asteroid footprints, black holes that
+    /// cost rather than block) and the open-space cost they compare with.
+    pub(crate) fn debug_planner_map(&mut self) -> PlannerMap {
+        let rules = self.pathing_rules();
+        let nebulae = self.nebula_plan(&rules);
+        let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let hazard = |h: &super::Hazard| PlannerHazard { shape: h.shape, cost: h.cost, blocked: h.cost == BLOCKED };
+        PlannerMap {
+            solids: obstacles.iter().map(crate::avoid::Obstacle::shape).collect(),
+            hazards: nebulae.hazards.iter().chain(&black_holes).map(hazard).collect(),
+            default_cost: cell_cost(rules.default_cost, &rules).max(1),
+            moving: self.moving_fields().into_iter().map(|f| (f.centre, f.radius, f.velocity)).collect(),
+        }
+    }
+}

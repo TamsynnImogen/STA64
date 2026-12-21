@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "AI may build it with construction rig workers"
 
 [support]
-status = "parsed"
-note = "Read into the unit's stats; no system uses it yet. Original rule (executable, static; STA64 differs): Computer players only: a craft class with `shipIsBuiltByShips` is built by a builder ship the way stations are, not queued at a yard (`shipIsBuiltByEvolution` is checked first). No player-side effect. A2 and FO; not in Armada I. STA64 parses it but the AI does not use it."
+status = "yes"
+note = "Computer players only (Armada II and the Fleet Operations profiles): a craft class with `shipIsBuiltByShips` goes down the station path, so a builder ship that lists it places it at a site and no yard queues it; `shipIsBuiltByEvolution` is checked first and overrides it. No player-side effect. Not in Armada I. FO 3.x, FO 4 and Roots keep the stock routine; the Fleet Operations hooks patch only its research-pod branch (executable and hooks, static)."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

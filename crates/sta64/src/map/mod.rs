@@ -2186,7 +2186,8 @@ fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Opti
     for mut t in &mut q {
         t.0 = format!(
             "STA64 {} map view\n{}\n\n{}\n\nleft click/drag select (Shift adds)  right click move  Space stop\n\
-             {camera}  Tab icons  middle-drag orbit  wheel zoom  F11 hide this",
+             {camera}  Tab icons  middle-drag orbit  wheel zoom  F11 hide this\n\
+             Shift+F11 selected craft's paths  Ctrl+F11 planner map",
             env!("CARGO_PKG_VERSION"),
             browser.mount_summary,
             browser.info
@@ -2210,7 +2211,8 @@ pub(crate) fn hud_toggle(
         *seeded = true;
         debug.0 = skirmish.is_none() && instant.is_none();
     }
-    if keys.just_pressed(KeyCode::F11) {
+    // Shift+F11 and Ctrl+F11 pick the path debug overlay's layers (`render::path_debug`).
+    if crate::render::path_debug::plain_f11(&keys) {
         debug.0 = !debug.0;
     }
     let want = if debug.0 && editor.is_none() { Visibility::Inherited } else { Visibility::Hidden };

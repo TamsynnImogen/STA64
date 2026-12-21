@@ -649,7 +649,9 @@ pub(crate) fn parse(
         }
         ("areacannon", Some("clairvoyance")) if !a1 => StockSpecial::Clairvoyance,
         ("cannon", Some("override")) => StockSpecial::ComputerOverride,
-        ("cannon", Some("rfield")) => StockSpecial::Repulsion {
+        // The push belongs to the repulsion field ordnance's hit, so any launcher class that fires it pushes:
+        // Roots fires it from a plain launcher (read from the executables, static).
+        (_, Some("rfield")) => StockSpecial::Repulsion {
             force: Fixed::from_f64(ord.num("repulsionForce").unwrap_or(10.0).max(0.0)),
             cone_cos: None,
         },

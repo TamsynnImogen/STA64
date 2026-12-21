@@ -81,6 +81,8 @@ pub use guard::can_guard;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod guard_a2_tests;
+#[cfg(test)]
 mod warp_gate_tests;
 #[cfg(test)]
 mod warp_switch_tests;
@@ -142,8 +144,9 @@ pub enum Job {
     AttackAny,
     AttackPoint { at: Vec3 },
     Warp,
-    /// Appended (LUA-39): see [`guard`](self::guard).
-    Guard { ward: EntityId },
+    /// Appended (LUA-39): see [`guard`](self::guard). `offset`: the station offset taken when
+    /// the order is given (Armada II family; read in the ward's facing frame every tick).
+    Guard { ward: EntityId, offset: Vec3 },
     /// Armada I Stand Down, until another task replaces it.
     StandDown,
     TacticalAttackPoint { at: Vec3 },
@@ -197,6 +200,10 @@ impl Sim {
 pub struct Scripted {
     rows: Table<Job>,
     special_attacks: Table<SpecialAttack>,
+    /// This tick's Armada II family guard decisions, made by [`Sim::step_scripted`] and read
+    /// by the weapons and the kinematics later in the same tick; not state of its own (never
+    /// saved or hashed, emptied at the start of every scripted step).
+    pub(crate) guard_tick: guard::GuardTick,
 }
 
 impl Scripted {
@@ -215,7 +222,7 @@ impl Scripted {
             self.special_attacks.insert(new, process);
         }
         for (_, job) in self.rows.iter_mut() {
-            if let Job::Guard { ward } = job && *ward == old {
+            if let Job::Guard { ward, .. } = job && *ward == old {
                 *ward = new;
             }
         }
@@ -251,7 +258,7 @@ impl Scripted {
     /// Every guard with its ward, ascending guard id.
     pub(crate) fn guards(&self) -> Vec<(EntityId, EntityId)> {
         self.rows.iter().filter_map(|(id, j)| match j {
-            Job::Guard { ward } => Some((id, *ward)),
+            Job::Guard { ward, .. } => Some((id, *ward)),
             _ => None,
         }).collect()
     }
@@ -271,7 +278,7 @@ impl Scripted {
         if !rows.iter().all(|(_, j)| sane(j)) {
             return None;
         }
-        Some(Scripted { rows: Table::from_rows(rows)?, special_attacks: Table::default() })
+        Some(Scripted { rows: Table::from_rows(rows)?, special_attacks: Table::default(), guard_tick: guard::GuardTick::default() })
     }
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         h.str("scripted-orders-v1");
@@ -325,9 +332,10 @@ impl Scripted {
                 }
                 Job::Warp => h.u64(6),
                 Job::StandDown => h.u64(8),
-                Job::Guard { ward } => {
+                Job::Guard { ward, offset } => {
                     h.u64(7);
                     h.u64(ward.0 as u64);
+                    v3(h, offset);
                 }
             }
         }
@@ -522,8 +530,9 @@ impl Sim {
                     self.order_alert(player, &ids, crate::command::AlertState::Red);
                 }
                 for &id in &ids {
+                    let offset = self.guard_offset(id, *ward);
                     self.set_target(id, None);
-                    self.scripted.rows.insert(id, Job::Guard { ward: *ward });
+                    self.scripted.rows.insert(id, Job::Guard { ward: *ward, offset });
                 }
             }
             _ => return false,
@@ -629,6 +638,7 @@ impl Sim {
         if native_scout {
             self.mark_a1_exploration();
         }
+        self.scripted.guard_tick = guard::GuardTick::default();
         if self.scripted.is_empty() {
             return;
         }
@@ -723,7 +733,7 @@ impl Sim {
                     // below the floor is no best.
                     let pick = current.or_else(|| {
                         targeting::best(&db, u, reach, false, self.units.iter().filter(|t| ok(t)))
-                            .or_else(|| db.profile().is_armada2().then(|| targeting::nearest(u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
+                            .or_else(|| db.profile().is_armada2().then(|| targeting::nearest(&db, u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
                             .map(|t| t.id)
                     });
                     // Armada II family: an enemy in reach that is left out only because it is marked
@@ -756,9 +766,9 @@ impl Sim {
                         }
                     }
                 }
-                Job::Guard { ward } => {
+                Job::Guard { ward, offset } => {
                     let seen = seats.then(|| visibility.iter().find(|(p, _)| *p == owner).map_or(&[][..], |(_, ids)| ids.as_slice()));
-                    self.step_guard(id, ward, &db, dip, seen);
+                    self.step_guard(id, ward, offset, &db, dip, seen);
                 }
                 Job::A1Scout(job) => {
                     let job = self.step_a1_scout(id, pos, owner, has_target, job);

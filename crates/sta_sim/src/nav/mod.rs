@@ -113,6 +113,7 @@
 //! STA64's implementation limits; no game file carries them.
 
 mod asteroids;
+mod debug;
 mod grid;
 mod nebulae;
 

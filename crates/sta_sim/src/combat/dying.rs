@@ -8,6 +8,11 @@
 //!   for craft moving faster than [`DYING_MOVING_SPEED`] or marked `isHero`. Removal comes
 //!   [`DYING_LATE_TICKS`] later (measured, repeated). Craft and stations share the rule
 //!   (read from the executable, static).
+//! - Roots (`Fo4`) keeps the routine with its own lengths, [`ROOTS_DYING_STANDING_TICKS`] and
+//!   [`ROOTS_DYING_MOVING_TICKS`] (the hero length is the stock one), and in the moving branch
+//!   takes the moving length only for a class whose `southBuffer` is not zero, else the standing
+//!   one (`UnitDef::drifts_when_dying`). The speed test comes first, so a fast hero takes the
+//!   moving branch's length (read from the executable, static; not measured).
 //! - Each further hit that lands during the phase does no damage (the hull is at zero, so
 //!   `damage::apply` sends it with a zero split) and takes [`DYING_HIT_STEP_TICKS`] off what
 //!   is left; a hit with less than that left removes the unit on the next tick (measured,
@@ -66,6 +71,13 @@ pub const DYING_HIT_STEP_TICKS: Tick = TICK_HZ as Tick / 2;
 /// A unit faster than this, in units per second, takes the long phase (read from the
 /// executable, static; both sides of it measured).
 pub const DYING_MOVING_SPEED: Fixed = Fixed::ONE;
+/// Phase length of a hero class at rest or slow, the same in every Armada II family engine,
+/// Roots included (read from the executables, static); stock's equals its moving length.
+pub const DYING_HERO_TICKS: Tick = 5 * TICK_HZ as Tick;
+/// Roots' standing length: two and a half seconds (read from the executable, static).
+pub const ROOTS_DYING_STANDING_TICKS: Tick = 5 * TICK_HZ as Tick / 2;
+/// Roots' moving length: four seconds (read from the executable, static).
+pub const ROOTS_DYING_MOVING_TICKS: Tick = 4 * TICK_HZ as Tick;
 
 /// One unit in its dying phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +154,20 @@ pub(crate) fn phase_ticks(speed: Fixed) -> Tick {
     length + DYING_LATE_TICKS
 }
 
+/// Roots' phase length plus the late ticks: the speed test first; past it the moving length only
+/// when the class drifts ([`sta_content::UnitDef::drifts_when_dying`]), else the standing one;
+/// below it the hero length for a hero, else the standing one (read from the executable, static).
+pub(crate) fn roots_phase_ticks(speed: Fixed, def: &sta_content::UnitDef) -> Tick {
+    let length = if speed.abs() > DYING_MOVING_SPEED {
+        if def.drifts_when_dying() { ROOTS_DYING_MOVING_TICKS } else { ROOTS_DYING_STANDING_TICKS }
+    } else if def.stats.is_hero == Some(true) {
+        DYING_HERO_TICKS
+    } else {
+        ROOTS_DYING_STANDING_TICKS
+    };
+    length + DYING_LATE_TICKS
+}
+
 /// What an order becomes once the dying units it names are taken out.
 pub(crate) enum Living {
     /// It names no dying unit.
@@ -211,16 +237,30 @@ impl Sim {
         self.dying.ends(id)
     }
 
-    /// Dying units, ships awaiting priority repair, and ships stuffed in a gate take no new orders.
+    /// Dying units, ships awaiting priority repair, ships stuffed in a gate and, in a classic
+    /// profile, units without a behaviour controller take no new orders.
+    ///
+    /// No controller ([`sta_content::UnitDef::orders_refused`]): the classic engines store the
+    /// order on the object, but only its controller carries orders out, so an object whose
+    /// `aiName` attached none never acts on one, whoever gave it (read from the executables,
+    /// static). Gifts change the owner, not the unit's orders, and production orders are left
+    /// as they were (their route through the controller is not traced).
     pub(crate) fn order_for_the_living(&self, order: &Order) -> Living {
-        if self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
+        let db = self.content.as_deref().filter(|db| db.profile() != sta_content::Profile::Native);
+        let controlled = db.is_some()
+            && !matches!(order, Order::GiftUnits { .. } | Order::Build { .. } | Order::BuildFacing { .. }
+                | Order::CancelBuild { .. } | Order::Rally { .. });
+        if !controlled && self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
             return Living::All;
         }
+        let no_controller = |id| controlled && db.is_some_and(|db| {
+            self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| def.orders_refused)
+        });
         // Roots lets Stop cancel a priority repair (engine changelog).
         let cancel_repair = matches!(order, Order::Stop { .. })
             && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
         let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id)
-            || (!cancel_repair && self.repairs.is_priority(id));
+            || (!cancel_repair && self.repairs.is_priority(id)) || no_controller(id);
         let mut order = order.clone();
         match actors(&mut order) {
             Actors::None => Living::All,
@@ -261,10 +301,12 @@ impl Sim {
             // FO engines, which keep the stock routine (read from the executable and the hook,
             // static); only Native, which has no stock phase, leaves it out.
             let profile = db.profile();
-            let duration = if (profile == sta_content::Profile::Sta1Classic || profile.is_armada2())
+            let duration = if profile == sta_content::Profile::Fo4 {
+                roots_phase_ticks(u.speed, def)
+            } else if (profile == sta_content::Profile::Sta1Classic || profile.is_armada2())
                 && def.stats.is_hero == Some(true)
             {
-                DYING_MOVING_TICKS + DYING_LATE_TICKS
+                DYING_HERO_TICKS + DYING_LATE_TICKS
             } else {
                 phase_ticks(u.speed)
             };

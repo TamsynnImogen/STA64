@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "AI may build it by evolving another object"
 
 [support]
-status = "parsed"
-note = "Read into the unit's stats; no system uses it yet. Original rule (executable, static; STA64 differs): Computer players only: for a craft class with `shipIsBuiltByEvolution`, the AI ignores `shipIsBuiltByShips` and orders it from a producer as usual (a class the engine already builds like a station still goes down the station-building path). No player-side effect; A2 family and FO. STA64 parses it, the AI does not use it."
+status = "yes"
+note = "Computer players only (Armada II and the Fleet Operations profiles): the AI build step tests this key first; with it, `shipIsBuiltByShips` is ignored and the class is ordered from a producer as usual. A class STA64's builders already place on a site still goes down the station path. No player-side effect. FO 3.x, FO 4 and Roots keep the stock routine; the Fleet Operations hooks patch only its research-pod branch (executable and hooks, static)."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -29,6 +29,8 @@ use crate::{Profile, Warning};
 /// The race's initial plan in Armada II Instant Action (read from the executable, static).
 const INSTANT_ACTION_SUFFIX: &str = "_instant_action_build_list.aip";
 const AIP_DIR: &str = "ai/aips/";
+/// The plan switch that turns the computer player's tech-tree test off when 0.
+const TECH_SWITCH: &str = "checkTechnologyAvailable";
 
 #[derive(Debug, Clone)]
 pub(crate) struct InstantActionPlan {
@@ -59,6 +61,17 @@ pub(crate) fn instant_action_plans(
     } else {
         (INSTANT_ACTION_SUFFIX, Aip::default())
     };
+    // The Armada II family engines also create every plan from newdefault.aip before its own file
+    // loads (read from the executable, static). STA64 takes only the tech-test switch from it: a plan
+    // without the line keeps newdefault.aip's value.
+    let tech_switch = if a1 { None } else {
+        let name = "newdefault.aip";
+        load(name).and_then(|text| {
+            let mut base = Aip::default();
+            apply(name, &text, &mut load, &mut base, &mut Vec::new(), &mut Vec::new());
+            base.var(TECH_SWITCH).cloned()
+        })
+    };
     vfs.list(AIP_DIR).into_iter().filter_map(|path| {
         let name = path.strip_prefix(AIP_DIR)?;
         let race = name.strip_suffix(suffix)?;
@@ -69,7 +82,10 @@ pub(crate) fn instant_action_plans(
         } else {
             warnings.push(Warning::new(&path, "not found"));
         }
-        let unchecked = if !a1 && aip.int("checkTechnologyAvailable") == Some(0) {
+        if let Some(var) = tech_switch.as_ref().filter(|_| aip.var(TECH_SWITCH).is_none()) {
+            aip.vars.insert(TECH_SWITCH.to_ascii_lowercase(), var.clone());
+        }
+        let unchecked = if !a1 && aip.skips_technology_check() {
             aip.build_list("the_build_list").into_iter().flatten()
                 .map(|row| crate::techtree::stem(&row.unit))
                 .filter(|name| !name.is_empty())
@@ -191,6 +207,15 @@ impl Aip {
 
     pub fn int(&self, name: &str) -> Option<i64> {
         self.var(name)?.value.as_int()
+    }
+
+    /// The Armada II family's `checkTechnologyAvailable`: a plan whose value is 0 lets its computer
+    /// player build without the tech-tree test. The engine creates every plan at 0 and loads
+    /// newdefault.aip into it before the plan's own file, so a plan without the line takes
+    /// newdefault.aip's value, else 0 (read from the executable, static). The Instant Action loader
+    /// copies newdefault.aip's value in; a plan that still has no line skips the test.
+    pub fn skips_technology_check(&self) -> bool {
+        self.int(TECH_SWITCH).unwrap_or(0) == 0
     }
 
     pub fn fixed(&self, name: &str) -> Option<Fixed> {
@@ -797,8 +822,10 @@ struct Way_Better_Build_List_Element
         write("odf/other.odf", "classLabel = \"craft\"\n");
         write("techtree/tech1.tt", "yard.odf 0\n");
         let load_db = |tech_switch: i32| {
+            // A negative switch leaves the line out.
+            let line = if tech_switch < 0 { String::new() } else { format!("int checkTechnologyAvailable = {tech_switch};\n") };
             write("AI/AIPs/Blue_Instant_Action_Build_List.aip", &format!(
-                "#include \"AIPDEF.h\"\nint checkTechnologyAvailable = {tech_switch};\n\
+                "#include \"AIPDEF.h\"\n{line}\
                  Build_List_Element the_build_list[MAX_ELEMENTS] = {{ \"Opening.ODF\", 1 }};\n"
             ));
             let mut vfs = sta_vfs::Vfs::default();
@@ -821,6 +848,21 @@ struct Way_Better_Build_List_Element
         assert!(!allows(&unchecked, "opening", None));
         assert!(!allows(&unchecked, "opening", Some("red")));
         assert!(!allows(&unchecked, "other", Some("blue")));
+        // A plan that does not set the switch keeps the engine's initial 0: it skips the test too.
+        let unset = load_db(-1);
+        assert!(unset.instant_action_aip("BLUE").unwrap().skips_technology_check());
+        assert!(allows(&unset, "opening", Some("blue")));
+        assert_eq!(unset.hash(), unchecked.hash());
+        // newdefault.aip is loaded into every plan first: a plan without the line takes its value,
+        // and a plan's own line still wins.
+        write("AI/AIPs/newdefault.aip", "int checkTechnologyAvailable = 1;\nint max_attack_force = 9;\n");
+        let inherited = load_db(-1);
+        assert!(!inherited.instant_action_aip("BLUE").unwrap().skips_technology_check());
+        assert!(!allows(&inherited, "opening", Some("blue")), "newdefault.aip keeps the tech test");
+        assert_eq!(inherited.instant_action_aip("BLUE").unwrap().int("max_attack_force"), None, "only the switch is taken");
+        assert!(allows(&load_db(0), "opening", Some("blue")), "the plan's own 0 wins");
+        write("AI/AIPs/newdefault.aip", "int max_attack_force = 9;\n");
+        assert!(allows(&load_db(-1), "opening", Some("blue")), "newdefault.aip without the line: 0");
     }
 
     /// A cap file with `affectsAI = 0` refuses its classes to AI players also where an

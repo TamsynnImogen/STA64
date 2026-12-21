@@ -124,7 +124,7 @@ impl Production {
                             if def.is_evolver() {
                                 return (unit.pos, unit.heading);
                             }
-                            let out = launch::from_yard(db, def, unit.pos, unit.heading);
+                            let out = launch::from_yard(db, def, db.unit(job.def).map_or(Fixed::ZERO, |d| d.radius), unit.pos, unit.heading);
                             (out.pos, out.heading)
                         });
                     let (pos, heading) = if let Some(builder_def) = db.unit(unit.def)

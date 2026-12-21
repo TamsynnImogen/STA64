@@ -763,8 +763,9 @@ pub struct Weapons {
     /// crew status, ascending id; absent means 1. Set by the sim before each step from
     /// the unit's race and crew; not state of its own.
     crew_delay: Vec<(EntityId, Fixed)>,
-    /// Armada I guards' fire targets this tick (`Sim::guard_fire_targets`): fired at whatever the
-    /// alert level and without an attack order, so without the approach. Ascending guard id. Set by
+    /// Guards' fire targets this tick (`Sim::guard_fire_targets`; Armada I and the Armada II
+    /// family): fired at whatever the alert level and without an attack order, so without the
+    /// approach. Ascending guard id. Set by
     /// the sim before each step from the guard orders, alerts and hits; not state of its own.
     guard_fire: Vec<(EntityId, EntityId)>,
     /// The regular weapons' target of each craft holding a commanded special
