@@ -251,7 +251,7 @@ fn nebula_type_6_blocks_station_placement_in_object_layer() {
                 builder = builder.unit(unit.clone());
             }
             let mut neb = sta_content::UnitDef::new("neb", "nebula_obj");
-            neb.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside: true });
+            neb.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside: true, cost_authoritative: false });
             neb.nebula_effects = Some(sta_content::NebulaEffects {
                 disable_weapons: false,
                 disable_shields: false,
