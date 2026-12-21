@@ -1,4 +1,4 @@
-# aiName chooses the behaviour controller (PR #NNNN)
+# aiName chooses the behaviour controller (PR #2402)
 
 ## Needs your check
 

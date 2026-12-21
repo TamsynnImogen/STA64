@@ -1,4 +1,4 @@
-# PR #NNNN: aiName chooses the behaviour controller
+# PR #2402: aiName chooses the behaviour controller
 
 Evidence grade: read from the executable, static (stock Armada II, the Roots engine byte-identical in these routines; the Fleet Operations engines run the stock routines; Armada I's list from its executable; the fighter controller from the Fleet Operations hooks).
 
