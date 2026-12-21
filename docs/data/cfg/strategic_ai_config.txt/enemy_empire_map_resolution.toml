@@ -1,0 +1,6 @@
+file = "strategic_AI_config.txt"
+entry = "enemy_empire_map_resolution"
+status = "no"
+note = "Present in the installed files but read by no Armada II family engine: the enemy station counts use empire_map_resolution (executable, static). STA64 ignores it too."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

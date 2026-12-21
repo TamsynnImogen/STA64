@@ -70,6 +70,7 @@
 
 mod a2_support;
 mod params;
+pub mod plan;
 mod pd;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -188,20 +189,22 @@ impl SkirmishConfig {
             nodes,
             map: Some(Arc::clone(&setup.map)),
             seed: setup.seed,
-            params: Params::default(),
+            params: Params::with_plan(plan::Plan::new(setup.content.base_plan())),
         })
     }
 
-    /// Tuned by an AIP (CON-14); see [`Params::from_aip`].
+    /// Tuned by an AIP (CON-14), laid over the content's base plan; see [`Params::from_aip_over`].
     pub fn with_aip(mut self, aip: &Aip) -> SkirmishConfig {
-        self.params = Params::from_aip(aip);
+        self.params = Params::from_aip_over(self.params.plan.restarted(), aip);
         self
     }
 
     fn for_instant_action(setup: &GameSetup, player: PlayerId) -> Option<Self> {
         let mut cfg = Self::from_setup(setup, player)?;
         if let Some(plan) = setup.content.instant_action_aip(&cfg.race) {
-            let mut params = Params::from_aip(plan);
+            // The race plan is laid over the base plan (Armada II family; read from the
+            // executable, static); see `Params` for which values follow the overlay yet.
+            let mut params = Params::from_aip_over(cfg.params.plan.clone(), plan);
             if setup.content.profile() == sta_content::Profile::Sta1Classic {
                 // In Armada I min_resource_force is the defence assigned to moon sites.
                 params.miners = cfg.params.miners;

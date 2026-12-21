@@ -1,6 +1,6 @@
 file = "strategic_AI_config.txt"
 entry = "relaxation_cycles"
 status = "partial"
-note = "How many times a computer team's threat map spreads, read from AI/strategic_AI_config.txt; the engine alternates two buffers, so each cycle merges into the map before the last. Used by the stock Armada II freighter node choice (economy/node_choice.rs). Absent: no spread (interim; the parser default was not read). Armada I: not read. Executable (static)."
+note = "How many times a computer team's threat map spreads, read from AI/strategic_AI_config.txt; the engine alternates two buffers, so each cycle merges into the map before the last. Used by the stock Armada II freighter node choice (economy/node_choice.rs). Absent: the engine's config parser gives -1, which spreads nothing (executable, static); STA64 spreads nothing. The plan-file entry of the same name is stored but no map uses it. Armada I: not read. Executable (static)."
 ignored = ["A1"]
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
