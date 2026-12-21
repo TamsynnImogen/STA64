@@ -564,6 +564,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     // Operations cloak, which derives from it) drains while cloaked (read from the executable, static).
     d.energy_drain = if own == "cloakingdevice" { Fixed::ZERO } else { r.fixed("energyDrainRate") };
     d.energy_cost = r.fixed("specialEnergyCost");
+    let own_energy_cost = d.energy_cost;
     // Roots' object constructor engages a cloaking device whose `stepSize` raw bits are zero; an absent key is
     // the default 0.1. It finds the device by a type test the Fleet Operations cloak class passes too, since the
     // Roots hook derives that class from the stock device (read from the executable and the hook, static).
@@ -1022,6 +1023,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             d.energy_cost = o.fixed("specialEnergyCost");
         }
     }
+    // The hooks' recharge fill adds the ordnance's cost to the weapon's own, whatever the class (read from the
+    // Roots hook, static). Warnings for the ordnance key are not repeated here.
+    let ordnance_cost = ordnance.map_or(Fixed::ZERO, |ord| Reader { odf: ord, file: &file, warnings: &mut Vec::new() }.fixed("specialEnergyCost"));
+    d.recharge_need = own_energy_cost + ordnance_cost;
     (d, arc)
 }
 
@@ -1424,6 +1429,17 @@ mod tests {
         let mut warnings = Vec::new();
         let def = weapon_def("w", &w, Some(&o), &mut warnings).0;
         (def, warnings)
+    }
+
+    /// The hooks' recharge fill measures against the weapon's own cost plus its ordnance's, whichever of the two
+    /// the special's readiness takes.
+    #[test]
+    fn the_recharge_need_adds_the_ordnance_cost_to_the_weapons_own() {
+        let both = with_ordnance("classLabel = \"launcher\"\nspecial = 1\nspecialEnergyCost = 30\n", "specialEnergyCost = 20\n").0;
+        assert_eq!(both.recharge_need, Fixed::from_int(50));
+        let ordnance_only = with_ordnance("classLabel = \"launcher\"\nspecial = 1\n", "specialEnergyCost = 20\n").0;
+        assert_eq!(ordnance_only.recharge_need, Fixed::from_int(20));
+        assert_eq!(parse("classLabel = \"launcher\"\nspecial = 1\nspecialEnergyCost = 30\n").recharge_need, Fixed::from_int(30));
     }
 
     fn sounds_in(profile: crate::Profile, weapon: &str, ordnance: &str) -> crate::def::WeaponSounds {

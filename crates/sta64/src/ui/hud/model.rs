@@ -1207,11 +1207,19 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
             let label = weapon.map_or("Replace", |w| w.raw.str("wpnName").unwrap_or(&w.odf));
             let mut b = button(cell, &tr(label), act, &tooltip_key(label));
             if matches!(kind, sta_sim::specials::SpecialKind::A1(_) | sta_sim::specials::SpecialKind::A2(_)) {
+                // Fleet Operations 4 and Roots keep a special that is only recharging enabled and fill it by its
+                // recharge (`recharge_fill`).
                 b.look = if feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)| match kind {
                     sta_sim::specials::SpecialKind::A1(_) => sta_sim::specials::a1_special_ready(&feed.view, db, id, slot),
                     sta_sim::specials::SpecialKind::A2(_) => sta_sim::specials::a2_special_ready(&feed.view, db, id, slot),
                     _ => false,
-                })) { Look::Ready } else { Look::Locked };
+                })) || super::recharge_fill::special_fill(feed, *slot).is_some()
+                    && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)| match kind {
+                        // Research still greys the button out in the original (its giver test checks it).
+                        sta_sim::specials::SpecialKind::A1(_) => sta_sim::specials::a1_special_researched(&feed.view, db, id, slot),
+                        sta_sim::specials::SpecialKind::A2(_) => sta_sim::specials::a2_special_researched(&feed.view, db, id, slot),
+                        _ => false,
+                    })) { Look::Ready } else { Look::Locked };
             }
             b
         };
@@ -1818,6 +1826,45 @@ mod tests {
         assert_eq!(specials(true, false), 0, "hidden while the technology is missing");
         assert_eq!(specials(true, true), 1, "shown once it is available");
         assert_eq!(specials(false, false), 1, "without the key the button stays (greyed)");
+    }
+
+    /// Fleet Operations 4 and Roots keep a researched special that is short of energy enabled, with its recharge
+    /// fill, on a ship or a station; research still greys it out, and the other profiles lock it. Invented names.
+    #[test]
+    fn a_recharging_special_stays_enabled_in_fo4_and_roots_once_researched() {
+        let look = |profile: sta_content::Profile, class: &str, researched: bool| {
+            let mut holder = UnitDef::new("special_holder", class);
+            holder.special_energy_max = Fixed::from_int(10);
+            let mut weapon = WeaponDef::new("charged_special", "myotron", WeaponKind::Projectile);
+            weapon.a2_special = Some(A2SpecialDef {
+                target: A2Target::Immediate, effect: A2Effect::RestoreShields(Fixed::ONE),
+                duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+            });
+            weapon.base.special = Some(true);
+            weapon.energy_cost = Fixed::from_int(8);
+            weapon.recharge_need = Fixed::from_int(8);
+            weapon.raw = Arc::new(sta_odf::resolve("charged_special", &mut |_| Some("buttonSlot = 1\n".to_owned())).unwrap());
+            holder.hardpoints.push(Hardpoint { weapon: DefRef::new("charged_special"), node: String::new(), arc: None });
+            let db = ContentDb::builder().profile(profile).weapon(weapon).unit(holder).unit(UnitDef::new("gate_station", "starbase"))
+                .tech_tree(TechTree::parse("t.tt", "special_holder 0\ngate_station 0\ncharged_special 1 gate_station\n").0)
+                .build().unwrap();
+            let mut holder = unit(&db, 1, "special_holder", 1, 100.0, None);
+            holder.energy = Some([Fixed::from_int(2), Fixed::from_int(10)]);
+            let mut units = vec![holder];
+            if researched {
+                units.push(unit(&db, 2, "gate_station", 1, 100.0, None));
+            }
+            let f = feed(db, units, &[1]);
+            let fill = super::super::recharge_fill::special_fill(&f, 1);
+            let look = grid_with_capacity(&f, Page::Top, usize::MAX).into_iter()
+                .find(|b| matches!(b.act, Act::Special(_) | Act::Target(TargetMode::Special(_)))).map(|b| b.look);
+            (look, fill)
+        };
+        use sta_content::Profile::{Fo4, Sta2Classic};
+        assert_eq!(look(Fo4, "craft", true), (Some(Look::Ready), Some(0.25)), "researched, short of energy: enabled with its fill");
+        assert_eq!(look(Fo4, "starbase", true), (Some(Look::Ready), Some(0.25)), "a station takes the fill too");
+        assert_eq!(look(Fo4, "craft", false).0, Some(Look::Locked), "not researched: greyed out");
+        assert_eq!(look(Sta2Classic, "craft", true), (Some(Look::Locked), None), "stock Armada II: no fill, locked");
     }
 
     #[test]

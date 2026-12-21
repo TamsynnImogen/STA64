@@ -299,6 +299,13 @@ pub fn a2_special_researched(view: &WorldView, db: &ContentDb, unit: EntityId, s
             || a1::researched_in_view(view, db, unit, weapon))
 }
 
+/// Ticks until the unit's Armada II family special at `slot` is ready again after its last use (zero when it is
+/// not waiting): what the Fleet Operations hooks' recharge fill measures against the weapon's `shotDelay`.
+pub fn a2_special_wait_left(view: &WorldView, unit: EntityId, slot: u8) -> Tick {
+    view.a1_specials.ready_at.binary_search_by_key(&(unit, slot), |r| (r.0, r.1))
+        .map_or(0, |i| view.a1_specials.ready_at[i].2.saturating_sub(view.clock))
+}
+
 /// Whether the selected ship can arm or activate this special now.
 pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
     let Some(u) = view.unit(unit) else {
@@ -609,6 +616,8 @@ impl State {
                 .map(|r| (r.0, r.1)),
         );
         view.cooling.sort_unstable();
+        view.ready_at.extend(self.cooling.iter().filter(|r| r.2 > tick).copied());
+        view.ready_at.sort_unstable();
         view.active
             .extend(self.effects.iter().filter_map(|e| match e.status {
                 Status::Destruct(slot) | Status::Regenerate(slot) if e.until > tick => {

@@ -43,6 +43,7 @@ pub(in crate::ui) mod officer_text;
 pub mod commands;
 pub mod button_border;
 pub mod button_face;
+pub(crate) mod recharge_fill;
 mod panels;
 mod portrait;
 pub(in crate::ui) mod readouts;
@@ -216,7 +217,7 @@ impl Plugin for HudPlugin {
                         status_gpu::refresh,
                         status_gpu::update_values,
                     ).chain(),
-                    (avatar::refresh, stock::active).chain(),
+                    (avatar::refresh, stock::active, recharge_fill::update).chain(),
                     (stock::navigate, stock::buttons::press, stock::buttons::apply_more).chain().run_if(avatar::closed).run_if(crate::editor::play_mode),
                     panels::update_values.before(super::theme::WidgetPaint),
                     (avatar::press, host).chain().run_if(crate::editor::play_mode),

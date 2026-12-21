@@ -663,6 +663,7 @@ fn spawn_button(
         state,
         colors,
         crate::ui::hud::button_face::StandardFace,
+        crate::ui::gui_sprites::RechargeFill::default(),
         GuiActive(active),
         tip,
         GuiButton {

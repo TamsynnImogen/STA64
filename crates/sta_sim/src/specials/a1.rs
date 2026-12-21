@@ -80,6 +80,10 @@ pub(super) struct Record {
 pub struct SpecialView {
     pub active: Vec<(EntityId, u8)>,
     pub cooling: Vec<(EntityId, u8)>,
+    /// The tick each cooling Armada II family special is ready again, by unit and slot (the rows of
+    /// [`Self::cooling`] with their end; view only, for the Fleet Operations hooks' recharge fill).
+    #[serde(default)]
+    pub ready_at: Vec<(EntityId, u8, Tick)>,
     pub stasis: Vec<EntityId>,
     pub copies: Vec<EntityId>,
     pub effects: Vec<EffectView>,
@@ -611,6 +615,7 @@ impl State {
                 .filter(|r| r.2 > now)
                 .map(|r| (r.0, r.1))
                 .collect(),
+            ready_at: self.ready.iter().filter(|r| r.2 > now).copied().collect(),
             stasis: self
                 .holds
                 .iter()
