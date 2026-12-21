@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgSOUND_LOADING_MUSIC"
+status = { A1 = "no", A2 = "no", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Guide p. 113. A nonempty filename overrides the menu playlist in AppState::Loading. Original defaults, looping and transitions await comparison under #2377."
