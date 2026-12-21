@@ -1,4 +1,4 @@
-# Special-weapon ordnance sprites (PR #NNNN)
+# Special-weapon ordnance sprites (PR #2412)
 
 ## Needs your check
 

@@ -1,4 +1,4 @@
-# PR #NNNN: ODF: special-weapon ordnance draws its sprite as the original
+# PR #2412: ODF: special-weapon ordnance draws its sprite as the original
 
 Evidence grade: read from the executable, static (stock Armada II; the same code in FO 3.x, FO 4 and Roots, whose hooks patch none of it); not measured.
 
