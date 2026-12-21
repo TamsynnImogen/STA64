@@ -7,5 +7,6 @@ purpose = "Whether this craft's destruction counts toward ending the game"
 
 [support]
 status = "yes"
+note = "Fleet Operations hooks (3.x, 4, Roots): besides the end-of-game rule, the computer player's strategic map leaves its units out of the threat, worth and enemy station counts (the own station count keeps them; executable and hooks, static). Absent: the parent's value, else 1. STA64 applies both rules (sta_ai skirmish/strategic_map.rs for the map). Stock Armada II and Armada I do not read it."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

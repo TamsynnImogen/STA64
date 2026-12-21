@@ -555,6 +555,9 @@ impl Sim {
         self.remove_wormhole_actor(id);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });
+            if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) {
+                self.events.push(SimEvent::Lost { id, owner: removed.owner, at: removed.pos, max_shields: removed.shields.max });
+            }
         }
         true
     }
@@ -1200,8 +1203,10 @@ mod tests {
             &mut sim,
             &[kill(0, 2), spawn(1, &db, "fx_miner", 0, v(0, 0, 100))],
         );
+        // The `Lost` after each `Destroyed` is checked in `request_tests`.
+        let unlost = |events: &[SimEvent]| events.iter().filter(|e| !matches!(e, SimEvent::Lost { .. })).cloned().collect::<Vec<_>>();
         assert_eq!(
-            out.events,
+            unlost(&out.events),
             [
                 SimEvent::Destroyed {
                     id: EntityId(2),
@@ -1215,7 +1220,7 @@ mod tests {
             &[kill(0, 1), spawn(1, &db, "fx_miner", 0, v(0, 0, 200))],
         );
         assert_eq!(
-            out.events,
+            unlost(&out.events),
             [
                 SimEvent::Destroyed {
                     id: EntityId(1),

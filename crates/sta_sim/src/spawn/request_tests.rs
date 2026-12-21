@@ -242,3 +242,17 @@ fn new_variants_append_wire_tags_and_round_trip_without_moving_old_tags() {
     assert_eq!(bytes, [12, 42, 7]);
     assert_eq!(postcard::from_bytes::<SimEvent>(&bytes).unwrap(), receipt);
 }
+
+/// A lost craft's `Lost` follows its `Destroyed` and names its owner, where it was and its maximum
+/// shields (the computer players' loss log reads it).
+#[test]
+fn a_lost_craft_reports_owner_place_and_maximum_shields_after_its_destruction() {
+    let mut sim = scene();
+    let spawn = ordinary(&request(&sim, 1, 1, 300));
+    sim.step(&[spawn]);
+    let id = sim.view().units.iter().find(|u| u.owner == PlayerId(0)).unwrap().id;
+    let max_shields = sim.content().unwrap().unit(sim.content().unwrap().key("fx_cruiser").unwrap()).unwrap().shields.max;
+    let out = sim.step(&[Command { player: PlayerId::SCRIPT, seq: 2, kind: CommandKind::Edit(Edit::Kill(id)) }]);
+    let destroyed = out.events.iter().position(|e| matches!(e, SimEvent::Destroyed { id: d, .. } if *d == id)).unwrap();
+    assert_eq!(out.events.get(destroyed + 1), Some(&SimEvent::Lost { id, owner: PlayerId(0), at: position(300), max_shields }));
+}

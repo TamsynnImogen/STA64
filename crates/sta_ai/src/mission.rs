@@ -420,6 +420,9 @@ impl Controller for ScriptedAi {
                 (true, false) => Think::Full,
             };
             self.ai.think_as(view, events, out, mode);
+        } else {
+            // The engines keep every team's strategic map from the start, before any plan loads.
+            self.ai.observe_strategic_map(view, events);
         }
         self.ai.answer_distress(view, events, out);
     }
