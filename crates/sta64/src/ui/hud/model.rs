@@ -1207,11 +1207,13 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
             let label = weapon.map_or("Replace", |w| w.raw.str("wpnName").unwrap_or(&w.odf));
             let mut b = button(cell, &tr(label), act, &tooltip_key(label));
             if matches!(kind, sta_sim::specials::SpecialKind::A1(_) | sta_sim::specials::SpecialKind::A2(_)) {
+                // Fleet Operations 4 and Roots keep a special that is only recharging enabled and fill it by its
+                // recharge (`recharge_fill`).
                 b.look = if feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)| match kind {
                     sta_sim::specials::SpecialKind::A1(_) => sta_sim::specials::a1_special_ready(&feed.view, db, id, slot),
                     sta_sim::specials::SpecialKind::A2(_) => sta_sim::specials::a2_special_ready(&feed.view, db, id, slot),
                     _ => false,
-                })) { Look::Ready } else { Look::Locked };
+                })) || super::recharge_fill::special_fill(feed, *slot).is_some() { Look::Ready } else { Look::Locked };
             }
             b
         };

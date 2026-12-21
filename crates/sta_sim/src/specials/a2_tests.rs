@@ -2744,3 +2744,23 @@ fn a_roots_holding_beam_party_arrives_after_its_flight() {
     assert!(flight > 0);
     assert_eq!(boards_after(Profile::Fo4), stock + flight, "the party's flight");
 }
+
+/// The view carries when a used special is ready again, for the Fleet Operations hooks' recharge fill.
+#[test]
+fn the_view_counts_down_a_used_specials_wait() {
+    let mut sim = world();
+    let db = sim.content.clone().unwrap();
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 0, 75);
+    assert!(sim.specials.set_energy(&sim.units, &db, target, fixed(170)));
+    assert_eq!(super::a2_special_wait_left(&sim.view(), caster, 2), 0);
+    sim.step(&[cast(0, caster, 2, Target::None)]);
+    let left = super::a2_special_wait_left(&sim.view(), caster, 2);
+    assert!((1..=4).contains(&left), "{left}");
+    sim.step(&[]);
+    assert_eq!(super::a2_special_wait_left(&sim.view(), caster, 2), left - 1);
+    for _ in 0..4 {
+        sim.step(&[]);
+    }
+    assert_eq!(super::a2_special_wait_left(&sim.view(), caster, 2), 0);
+}

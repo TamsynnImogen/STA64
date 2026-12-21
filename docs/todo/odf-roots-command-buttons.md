@@ -7,4 +7,4 @@
 ## Follow-ups
 
 - [x] `buttonSlot`, every Armada II family profile: selection union, same-mode entries, the palette window that never shows the list's first place, the active and mixed button states (#2341). The possible gate and the hotkey target stay open in docs/todo/odf-roots-special-buttons.md and docs/todo/odf-roots-palette-union.md.
-- [ ] Button face colours, FO4 and Roots: the recharge wipe on special-weapon buttons when one craft is selected (#2342).
+- [x] Button face colours, FO4 and Roots: the recharge wipe on special-weapon buttons when one craft is selected (#2342).

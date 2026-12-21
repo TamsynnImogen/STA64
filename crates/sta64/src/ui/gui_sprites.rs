@@ -22,6 +22,8 @@ type PageKey = (String, Option<[u8; 3]>, GuiImageSampling, TintKey);
 type PageImage = (Handle<Image>, UVec2);
 type ArtKey = (Vec<String>, usize, GuiImageSource, bool, GuiImageSampling, TintKey);
 type ResolvedArt = Option<(Handle<Image>, Rect)>;
+/// Decoded page pixels by lower-case texture name and key colour.
+type CpuPages = HashMap<(String, Option<[u8; 3]>), Option<std::sync::Arc<sta_assets::Rgba>>>;
 
 #[derive(Resource, Default)]
 pub struct GuiSkin {
@@ -41,6 +43,10 @@ pub struct GuiSprites {
     /// executable, static).
     race_first: bool,
     pages: HashMap<PageKey, Option<PageImage>>,
+    /// Decoded, colour-keyed page pixels on the CPU, by texture and key colour: only the recharge fill reads them.
+    cpu_pages: CpuPages,
+    /// Counts the reloads of the tables, so a recharge composite built from older art is built again.
+    generation: u32,
     resolved: HashMap<ArtKey, ResolvedArt>,
     loaded: bool,
 }
@@ -108,6 +114,120 @@ pub(crate) fn display_multiply(rgba: &mut [u8], k: [f32; 3]) {
             *c = (*c as f32 * k + 0.5).floor().clamp(0.0, 255.0) as u8;
         }
     }
+}
+
+/// A special weapon's recharge fill on its button (the Evolution and Roots hooks, `ui::hud::recharge_fill`): the
+/// fraction of a turn drawn at the full state colour, the rest of the face at half of it; `None` draws the face
+/// whole. Only a button with a [`DisplayTint`] that is not disabled takes it.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct RechargeFill(pub Option<f32>);
+
+/// The recharge composite a button shows, and what it was built from.
+#[derive(Component)]
+pub(crate) struct RechargeArt {
+    handle: Handle<Image>,
+    rect: Rect,
+    key: (Vec<String>, TintKey, u32, u32),
+}
+
+/// Whether the face point at `(u, v)` (0..1 across the face, `v` down) lies in a recharge sweep of fraction `f`:
+/// the sweep starts at the top centre and turns towards the left (counterclockwise on screen) about the face's
+/// centre, its angle taken in the face's own proportions. The hooks draw it as a triangle fan through the centre,
+/// the edge midpoints and the corners, the last point placed on the edge at the exact angle (read from the Roots
+/// hook, static).
+pub(crate) fn in_sweep(u: f32, v: f32, f: f32) -> bool {
+    let (dx, dy) = (u - 0.5, v - 0.5);
+    let mut angle = (-dx).atan2(-dy);
+    if angle < 0.0 {
+        angle += std::f32::consts::TAU;
+    }
+    angle < f * std::f32::consts::TAU
+}
+
+/// A face's RGBA8 pixels (`w` by `h`) multiplied in display values by `k` inside the recharge sweep of fraction
+/// `f` and by half of `k` outside it.
+pub(crate) fn sweep_composite(rgba: &mut [u8], w: u32, h: u32, k: [f32; 3], f: f32) {
+    let half = k.map(|c| c * 0.5);
+    for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i as u32 % w.max(1)) as f32, (i as u32 / w.max(1)) as f32);
+        let inside = in_sweep((x + 0.5) / w as f32, (y + 0.5) / h.max(1) as f32, f);
+        display_multiply(px, if inside { k } else { half });
+    }
+}
+
+/// The page pixels of a sprite on the CPU, colour key applied (as [`page_tinted`] reads them).
+fn cpu_page(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<std::sync::Arc<sta_assets::Rgba>> {
+    let key_colour = match sprite.skip {
+        Skip::Colour(c) => Some(c),
+        Skip::Unset | Skip::Off => None,
+    };
+    let key = (sprite.texture.to_ascii_lowercase(), key_colour);
+    if let Some(found) = cache.cpu_pages.get(&key) {
+        return found.clone();
+    }
+    let found = (|| {
+        let (path, format) = sta_assets::find_texture(vfs, &sprite.texture)?;
+        let mut rgba = sta_assets::decode_rgba(vfs, &path, format).ok()?;
+        if let Some(colour) = key_colour {
+            for px in rgba.pixels.chunks_exact_mut(4) {
+                if px[..3] == colour {
+                    px[3] = 0;
+                }
+            }
+        }
+        (rgba.width > 0 && rgba.height > 0).then(|| std::sync::Arc::new(rgba))
+    })();
+    cache.cpu_pages.insert(key, found.clone());
+    found
+}
+
+/// The recharge composite of a button's art at fraction `f` and factors `k`, rebuilt only when one of them or the
+/// art changes. `None` where the art cannot be read on the CPU (the face then draws whole).
+#[allow(clippy::too_many_arguments)]
+fn recharge_art(
+    entity: Entity,
+    names: &[String],
+    k: [f32; 3],
+    f: f32,
+    held: Option<&RechargeArt>,
+    vfs: &sta_vfs::Vfs,
+    cache: &mut GuiSprites,
+    images: &mut Assets<Image>,
+    commands: &mut Commands,
+) -> Option<(Handle<Image>, Rect)> {
+    let key = (names.to_vec(), tint_key(k), f.to_bits(), cache.generation);
+    if let Some(held) = held.filter(|h| h.key == key) {
+        return Some((held.handle.clone(), held.rect));
+    }
+    let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first);
+    let (page, rect) = candidates.iter().find_map(|sprite| {
+        let page = cpu_page(sprite, vfs, cache)?;
+        let rect = crop(sprite, UVec2::new(page.width, page.height))?;
+        Some((page, rect))
+    })?;
+    let (x0, y0) = (rect.min.x.round() as u32, rect.min.y.round() as u32);
+    let (w, h) = ((rect.width().round() as u32).max(1), (rect.height().round() as u32).max(1));
+    if x0 + w > page.width || y0 + h > page.height {
+        return None;
+    }
+    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+    for y in y0..y0 + h {
+        let row = ((y * page.width + x0) * 4) as usize;
+        pixels.extend_from_slice(&page.pixels[row..row + (w * 4) as usize]);
+    }
+    sweep_composite(&mut pixels, w, h, k, f);
+    let mut image = Image::new(
+        Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = GuiImageSampling::Nearest.sampler();
+    let handle = images.add(image);
+    let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
+    commands.entity(entity).insert(RechargeArt { handle: handle.clone(), rect, key });
+    Some((handle, rect))
 }
 
 fn tint_key(k: [f32; 3]) -> TintKey {
@@ -442,6 +562,7 @@ pub fn paint(
             Option<&Children>,
             Option<&mut BackgroundColor>,
             Option<&DisplayTint>,
+            (Option<&RechargeFill>, Option<&RechargeArt>),
         ),
         (With<UiButton>, Without<GuiImage>),
     >,
@@ -452,7 +573,7 @@ pub fn paint(
     mut labels: Query<&mut Visibility, With<GuiButtonLabel>>,
 ) {
     let (Some(mut sprites), Some(mut images)) = (sprites, images) else {
-        for (entity, _, _, _, _, image, children, _, _) in &mut buttons {
+        for (entity, _, _, _, _, image, children, _, _, _) in &mut buttons {
             if image.is_some() {
                 commands.entity(entity).remove::<ImageNode>();
             }
@@ -487,6 +608,8 @@ pub fn paint(
         || sprites.selected_path != selected_path;
     if reload {
         sprites.pages.clear();
+        sprites.cpu_pages.clear();
+        sprites.generation = sprites.generation.wrapping_add(1);
         sprites.resolved.clear();
         sprites.selected_path = selected_path.clone();
         sprites.race_first = race_first;
@@ -503,17 +626,23 @@ pub fn paint(
         .unwrap_or_else(CompressedImageFormats::empty);
     if !has_sources {
         sprites.pages.clear();
+        sprites.cpu_pages.clear();
+        sprites.generation = sprites.generation.wrapping_add(1);
         sprites.resolved.clear();
         sprites.selected = None;
         sprites.global = None;
         sprites.loaded = false;
     }
-    for (entity, button, state, colors, active, image, children, background, display_tint) in &mut buttons {
+    for (entity, button, state, colors, active, image, children, background, display_tint, (fill, held)) in &mut buttons {
         // A display-space tint draws a pre-multiplied copy with a white tint; where that copy cannot be
         // built, the plain picture keeps the generic tint.
         let factors = display_tint.map(|t| t.factors(*state, active.is_some_and(|a| a.0)));
+        let fill = fill.and_then(|f| f.0).filter(|_| *state != WidgetState::Disabled);
         let mut copy = None;
-        if has_sources && let Some(k) = factors {
+        if has_sources && let (Some(k), Some(f)) = (factors, fill) {
+            copy = recharge_art(entity, &button.names, k, f, held, &mounted.as_ref().unwrap().0, &mut sprites, &mut images, &mut commands);
+        }
+        if copy.is_none() && has_sources && let Some(k) = factors {
             copy = art_tinted(&button.names, 0, GuiImageSource::Gui, false, GuiImageSampling::Nearest, None,
                 &mounted.as_ref().unwrap().0, &mut sprites, &mut images, formats, Some(k));
         }
@@ -643,6 +772,33 @@ mod tests {
         assert_eq!(unit, [1, 2, 3, 4]);
     }
 
+    /// The sweep starts at the top centre and turns counterclockwise on screen: through the left edge at a
+    /// quarter, the bottom at a half, the right edge at three quarters.
+    #[test]
+    fn the_recharge_sweep_turns_from_the_top_towards_the_left() {
+        let (top_left, bottom_left, bottom_right, top_right) = ((0.25, 0.25), (0.25, 0.75), (0.75, 0.75), (0.75, 0.25));
+        let inside = |(u, v): (f32, f32), f| in_sweep(u, v, f);
+        assert!(inside(top_left, 0.25) && !inside(bottom_left, 0.25) && !inside(top_right, 0.25));
+        assert!(inside(bottom_left, 0.5) && !inside(bottom_right, 0.5));
+        assert!(inside(bottom_right, 0.75) && !inside(top_right, 0.75));
+        assert!(inside(top_right, 0.99));
+        assert!(!inside(top_left, 0.0) && !inside(top_right, 0.0));
+        // The angle is the face's own: on a wide face the top-left corner is still an eighth of a turn.
+        assert!(inside((0.01, 0.01), 0.126) && !inside((0.01, 0.01), 0.124));
+    }
+
+    /// Outside the sweep the face is at half its colour, inside at the full colour.
+    #[test]
+    fn the_recharge_composite_draws_half_colour_outside_the_sweep() {
+        // A 2 by 2 white face, alpha kept: at a quarter turn only the top-left texel is in the sweep.
+        let mut px = [200u8, 200, 200, 255].repeat(4);
+        sweep_composite(&mut px, 2, 2, [1.0, 0.5, 1.0], 0.25);
+        assert_eq!(&px[0..4], &[200, 100, 200, 255]);
+        for texel in px[4..].chunks_exact(4) {
+            assert_eq!(texel, &[100, 50, 100, 255]);
+        }
+    }
+
     #[test]
     fn a_display_tint_button_draws_a_premultiplied_copy_by_state_in_the_original_order_and_no_other_button_changes() {
         let root = std::env::temp_dir().join(format!("sta64-display-tint-{}", std::process::id()));
@@ -703,6 +859,63 @@ mod tests {
         app.world_mut().entity_mut(tinted).insert(GuiActive(false));
         app.update();
         assert_eq!(pixel(&app, tinted), (vec![150, 50, 0], Color::WHITE), "disabled: multiplied by its colour");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A button with a recharge fill shows the face at half its state colour with the sweep at the full colour; a
+    /// disabled one, or one without a fill, draws the face whole.
+    #[test]
+    fn a_recharge_fill_draws_the_sweep_over_a_half_colour_face() {
+        let root = std::env::temp_dir().join(format!("sta64-recharge-fill-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("Data");
+        fs::create_dir_all(data.join("sprites")).unwrap();
+        fs::create_dir_all(data.join("textures/rgb")).unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"face face 0 0 2 2\n").unwrap();
+        let mut tga = vec![0u8; 18];
+        tga[2] = 2;
+        tga[12] = 2;
+        tga[14] = 2;
+        tga[16] = 24;
+        // Bottom-up rows of blue, green, red.
+        for _ in 0..4 {
+            tga.extend_from_slice(&[40, 100, 200]);
+        }
+        fs::write(data.join("textures/rgb/face.tga"), tga).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<GuiSprites>()
+            .insert_resource(GuiSkin { table: None, ..default() })
+            .insert_resource(Mounted(vfs))
+            .add_systems(Update, paint);
+        let tint = DisplayTint { normal: [1.0; 3], hovered: [1.0; 3], pressed: [1.0; 3], active: [1.0; 3], disabled: [0.5; 3] };
+        let button = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["face".into()], keep_label: false },
+            Node::default(), BackgroundColor(Color::WHITE), tint, RechargeFill(Some(0.25)))).id();
+        let texels = |app: &App| {
+            let node = app.world().get::<ImageNode>(button).unwrap();
+            let image = app.world().resource::<Assets<Image>>().get(&node.image).unwrap();
+            let data = image.data.as_ref().unwrap();
+            let rect = node.rect.unwrap();
+            let width = image.texture_descriptor.size.width as usize;
+            let at = |x: usize, y: usize| data[(y * width + x) * 4..][..3].to_vec();
+            let (x0, y0) = (rect.min.x as usize, rect.min.y as usize);
+            [at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1)]
+        };
+        app.update();
+        let (full, half) = (vec![200, 100, 40], vec![100, 50, 20]);
+        assert_eq!(texels(&app), [full.clone(), half.clone(), half.clone(), half.clone()], "a quarter turn: the top-left texel");
+        app.world_mut().get_mut::<RechargeFill>(button).unwrap().0 = Some(0.5);
+        app.update();
+        assert_eq!(texels(&app), [full.clone(), half.clone(), full.clone(), half.clone()], "half a turn: the left column");
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Disabled;
+        app.update();
+        assert_eq!(texels(&app), [half.clone(), half.clone(), half.clone(), half.clone()], "disabled: the whole face in its own colour");
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Normal;
+        app.world_mut().get_mut::<RechargeFill>(button).unwrap().0 = None;
+        app.update();
+        assert_eq!(texels(&app), [full.clone(), full.clone(), full.clone(), full], "no fill: the whole face");
         let _ = fs::remove_dir_all(&root);
     }
 
