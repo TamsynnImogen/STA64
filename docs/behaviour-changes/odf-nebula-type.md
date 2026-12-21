@@ -1,4 +1,4 @@
-# PR #0: `nebulaType` 4 (AI refuge) and 6 (station placement object layer)
+# PR #2424: `nebulaType` 4 (AI refuge) and 6 (station placement object layer)
 
 Evidence grade: read from the executable, static.
 
