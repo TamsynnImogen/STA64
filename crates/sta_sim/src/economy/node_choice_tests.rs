@@ -465,7 +465,7 @@ fn threat_setup(profile: Profile, map: Option<sta_content::StrategicMap>, freigh
 }
 
 fn strategic_map() -> sta_content::StrategicMap {
-    sta_content::StrategicMap { threat_map_resolution: Some(640), relaxation_coefficient: Some(Fixed::from_f64(0.75)), relaxation_cycles: Some(3) }
+    sta_content::StrategicMap { threat_map_resolution: Some(640), relaxation_coefficient: Some(Fixed::from_f64(0.75)), relaxation_cycles: Some(3), ..Default::default() }
 }
 
 #[test]

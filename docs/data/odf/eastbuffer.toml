@@ -7,6 +7,6 @@ purpose = "Per-direction adjustment of the footprint buffer on the east side"
 
 [support]
 status = { A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "partial" }
-note = "Armada II family: widens the station box on its model-local east side for every placement layer and route planning. Stock Armada II and Fleet Operations keep the box fixed; Roots and A2FOExtensions rotate it with the station. Roots also reads the slot on ships to pick an AI dogfight pattern (not implemented, see #916)."
+note = "Armada II family: widens the station box on its model-local east side for every placement layer and route planning. Stock Armada II and Fleet Operations keep the box fixed; Roots and A2FOExtensions rotate it with the station. Roots also reads it on ships, with northBuffer and westBuffer, to pick a dogfight pattern for craft the computer controls and for any craft of the neutral team: when no manoeuvre is set, each non-zero slot overrides the default pattern, north a circle, west a cloverleaf, east a fly-by, the last of them winning (executable, static; not implemented, #2050)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+file = "strategic_AI_config.txt"
+entry = "death_map_resolution"
+status = "parsed"
+note = "Width in world units of a cell of the death differential (lost craft weighed by their shields) on a computer team's strategic map, read from the top-most layer's file. Absent: the engine's config parser gives -1, stored unchecked (executable, static). STA64 reads it into the computer player's plan model (sta_ai skirmish/plan.rs) for the strategic map, which is not modelled yet (#2050); host-side only, so not in the content digest. Armada I: its own file, not traced."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

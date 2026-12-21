@@ -29,6 +29,10 @@ use crate::{Profile, Warning};
 /// The race's initial plan in Armada II Instant Action (read from the executable, static).
 const INSTANT_ACTION_SUFFIX: &str = "_instant_action_build_list.aip";
 const AIP_DIR: &str = "ai/aips/";
+/// The plan file every engine loads first: Armada I into each team before the race's list, the
+/// Armada II family under every plan file it caches and into every team's own plan (a fixed
+/// lookup name; read from the executables, static).
+const BASE_PLAN: &str = "newdefault.aip";
 /// The plan switch that turns the computer player's tech-tree test off when 0.
 const TECH_SWITCH: &str = "checkTechnologyAvailable";
 
@@ -38,46 +42,57 @@ pub(crate) struct InstantActionPlan {
     pub unchecked: BTreeSet<String>,
 }
 
-pub(crate) fn instant_action_plans(
-    vfs: &sta_vfs::Vfs, profile: Profile, warnings: &mut Vec<Warning>,
-) -> BTreeMap<String, InstantActionPlan> {
+/// A plan file and what it includes, by name: the plan folder first, then the mount's root.
+fn plan_reader(vfs: &sta_vfs::Vfs) -> impl FnMut(&str) -> Option<String> + '_ {
     let read = |path: &str| {
         let bytes = vfs.read(path)?.ok()?;
         // Decode each file before recognizing directives. A UTF-8 signature
         // must not hide the first include or a definition in its header.
         Some(crate::strings::decode_text(&bytes))
     };
-    let mut load = |name: &str| read(&format!("{AIP_DIR}{name}")).or_else(|| read(name));
+    move |name: &str| read(&format!("{AIP_DIR}{name}")).or_else(|| read(name))
+}
+
+/// The Armada II family's base plan: the engines lay it under every plan file and load it into
+/// every team's own plan before anything else (read from the executable, static). `None` when
+/// the mount has none; the plan model then starts from the engine's initial values alone.
+pub(crate) fn base_plan(vfs: &sta_vfs::Vfs, warnings: &mut Vec<Warning>) -> Option<Aip> {
+    let mut load = plan_reader(vfs);
+    let text = load(BASE_PLAN)?;
+    let mut aip = Aip { name: format!("{AIP_DIR}{BASE_PLAN}"), ..Aip::default() };
+    apply(BASE_PLAN, &text, &mut load, &mut aip, &mut Vec::new(), warnings);
+    Some(aip)
+}
+
+/// The races' Instant Action plans. `base` is the Armada II family's base plan
+/// ([`base_plan`]); Armada I loads its own base into every race list here.
+pub(crate) fn instant_action_plans(
+    vfs: &sta_vfs::Vfs, profile: Profile, base: Option<&Aip>, warnings: &mut Vec<Warning>,
+) -> BTreeMap<String, InstantActionPlan> {
+    let mut load = plan_reader(vfs);
     let a1 = profile == Profile::Sta1Classic;
-    // Armada I initializes every team to the build posture, loads newdefault.aip and then
+    // Armada I initializes every team to the build posture, loads the base plan and then
     // loads the race's build list over it (AI constructor and team setup in Armada.exe).
     let (suffix, defaults) = if a1 {
         let mut aip = Aip::default();
-        let name = "newdefault.aip";
-        if let Some(text) = load(name) {
-            apply(name, &text, &mut load, &mut aip, &mut Vec::new(), warnings);
+        if let Some(text) = load(BASE_PLAN) {
+            apply(BASE_PLAN, &text, &mut load, &mut aip, &mut Vec::new(), warnings);
         }
         ("_build_list.aip", aip)
     } else {
         (INSTANT_ACTION_SUFFIX, Aip::default())
     };
-    // The Armada II family engines also create every plan from newdefault.aip before its own file
-    // loads (read from the executable, static). STA64 takes only the tech-test switch from it: a plan
-    // without the line keeps newdefault.aip's value.
-    let tech_switch = if a1 { None } else {
-        let name = "newdefault.aip";
-        load(name).and_then(|text| {
-            let mut base = Aip::default();
-            apply(name, &text, &mut load, &mut base, &mut Vec::new(), &mut Vec::new());
-            base.var(TECH_SWITCH).cloned()
-        })
-    };
+    // The Armada II family engines also create every plan from the base plan before its own file
+    // loads (read from the executable, static). The race plan here keeps only its own lines plus the
+    // tech-test switch, which the content seam needs; the computer player lays the rest of the
+    // base plan under it (`sta_ai`'s plan model).
+    let tech_switch = if a1 { None } else { base.and_then(|base| base.var(TECH_SWITCH).cloned()) };
     vfs.list(AIP_DIR).into_iter().filter_map(|path| {
         let name = path.strip_prefix(AIP_DIR)?;
         let race = name.strip_suffix(suffix)?;
         if race.contains('/') || race.is_empty() { return None; }
         let mut aip = Aip { name: path.clone(), ..defaults.clone() };
-        if let Some(text) = read(&path) {
+        if let Some(text) = load(&path) {
             apply(&path, &text, &mut load, &mut aip, &mut Vec::new(), warnings);
         } else {
             warnings.push(Warning::new(&path, "not found"));
@@ -860,6 +875,9 @@ struct Way_Better_Build_List_Element
         assert!(!inherited.instant_action_aip("BLUE").unwrap().skips_technology_check());
         assert!(!allows(&inherited, "opening", Some("blue")), "newdefault.aip keeps the tech test");
         assert_eq!(inherited.instant_action_aip("BLUE").unwrap().int("max_attack_force"), None, "only the switch is taken");
+        assert_eq!(inherited.base_plan().unwrap().int("max_attack_force"), Some(9), "the base plan is kept whole for the planner");
+        assert!(unset.base_plan().is_none(), "no base plan in the mount");
+        assert_eq!(inherited.hash(), load_db(1).hash(), "the base plan is host-side: not digested");
         assert!(allows(&load_db(0), "opening", Some("blue")), "the plan's own 0 wins");
         write("AI/AIPs/newdefault.aip", "int max_attack_force = 9;\n");
         assert!(allows(&load_db(-1), "opening", Some("blue")), "newdefault.aip without the line: 0");
