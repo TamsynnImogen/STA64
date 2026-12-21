@@ -1,4 +1,4 @@
-# Computer player plan model and strategic config, Armada II family (PR #0)
+# Computer player plan model and strategic config, Armada II family (PR #2451)
 
 ## Follow-ups
 

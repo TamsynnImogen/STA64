@@ -1,4 +1,4 @@
-# PR #0: computer player plan model and strategic config (Armada II family)
+# PR #2451: computer player plan model and strategic config (Armada II family)
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet
 Operations builds and Roots run the plan routines unchanged).
