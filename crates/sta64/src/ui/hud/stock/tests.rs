@@ -3010,6 +3010,7 @@ fn a_replacement_weapon_that_starts_toggled_on_has_its_button_lit() {
         let raw = sta_odf::resolve("ui_swap", &mut |_| Some("classLabel = replaceweapon\nreplacement0class0 = fx_frigate\n".to_owned())).unwrap();
         let mut swap = sta_content::WeaponDef::new("ui_swap", "replaceweapon", sta_content::WeaponKind::Beam);
         swap.replace = sta_content::lifecycle::replace_def(&raw);
+        swap.base.special = Some(true);
         swap.starts_toggled_on = on;
         builder = builder.weapon(swap);
         for unit in fake.units() {

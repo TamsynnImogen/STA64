@@ -1760,6 +1760,7 @@ mod tests {
                 "buttonSlot = {}\nwpnName = \"Special {index}\"\ntooltip = \"Ability tip\"\nverboseTooltip = \"Ability detail\"\n",
                 if index == 7 { -1 } else { index as i64 + 1 },
             ))).unwrap());
+            weapon.base.special = Some(true);
             ship.hardpoints.push(Hardpoint { weapon: DefRef::new(&name), node: String::new(), arc: None });
             build = build.weapon(weapon);
         }
@@ -1801,6 +1802,7 @@ mod tests {
             });
             weapon.fleet_policy.hide_without_tech = hide;
             weapon.raw = Arc::new(sta_odf::resolve("gated_special", &mut |_| Some("buttonSlot = 1\n".to_owned())).unwrap());
+            weapon.base.special = Some(true);
             ship.hardpoints.push(Hardpoint { weapon: DefRef::new("gated_special"), node: String::new(), arc: None });
             let db = build.weapon(weapon).unit(ship).unit(UnitDef::new("gate_station", "starbase"))
                 .tech_tree(TechTree::parse("t.tt", "special_ship 0\ngate_station 0\ngated_special 1 gate_station\n").0)

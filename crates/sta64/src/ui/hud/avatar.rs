@@ -343,6 +343,7 @@ mod tests {
                 duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
             });
             weapon.raw = Arc::new(sta_odf::resolve(&name, &mut |_| Some(format!("buttonSlot = {slot}\n"))).unwrap());
+            weapon.base.special = Some(true);
             unit.hardpoints.push(Hardpoint { weapon: DefRef::new(&name), node: String::new(), arc: None });
             build = build.weapon(weapon);
         }
