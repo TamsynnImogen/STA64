@@ -499,9 +499,12 @@ impl OverviewCfg {
         }
     }
 
-    /// The lowest and highest height of a lifted order point: the header's combat floor and ceiling, each the
-    /// executable's default (0 and 80) where the header sets none (INTERIM: the Armada I defaults, the Armada II
-    /// ones were not read; the match's map-depth option, which swaps in other keys, is not modelled).
+    /// The lowest and highest height of a lifted order point: the header's combat floor and ceiling.
+    /// The client order-point clamp keeps its own Armada I-era default (0 and 80) where the header
+    /// omits them (INTERIM), while the simulation's [`Self::combat_height_band`] uses the Armada II
+    /// executable defaults when the keys are absent so client order lifting and simulation goal
+    /// clamping do not conflate the two profiles (the match's map-depth option, which swaps in other
+    /// keys, is not modelled).
     pub fn height_bounds(&self) -> (f32, f32) {
         let floor = self.combat_floor.map_or(0.0, Fixed::to_f32);
         let ceiling = self.combat_ceiling.map_or(80.0, Fixed::to_f32);

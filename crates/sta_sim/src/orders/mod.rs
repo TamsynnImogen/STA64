@@ -486,14 +486,13 @@ impl Sim {
                 }
             }
             Order::AttackPoint { at, .. } | Order::TacticalAttackPoint { at, .. } => {
-                let at = self.clamp_move_goal(*at);
                 let job = if matches!(order, Order::TacticalAttackPoint { .. }) {
-                    Job::TacticalAttackPoint { at }
+                    Job::TacticalAttackPoint { at: *at }
                 } else {
-                    Job::AttackPoint { at }
+                    Job::AttackPoint { at: *at }
                 };
                 for &id in &ids {
-                    self.set_target(id, Some(at));
+                    self.set_target(id, Some(*at));
                     self.scripted.rows.insert(id, job.clone());
                 }
             }
