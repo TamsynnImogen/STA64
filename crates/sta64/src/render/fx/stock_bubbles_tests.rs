@@ -71,12 +71,24 @@ fn a_bubble_draws_its_types_stock_model_or_the_units_own_key_under_a_hook() {
 struct Script {
     inner: ScriptedSource,
     weapon: sta_sim::ContentKey,
+    /// A script pauses the world over ticks 62..72: the clock holds, and the status rows (written on the clock) show
+    /// their ends on the view's tick, later by the ticks paused so far, as `sta_sim`'s `to_view_time` does.
+    paused: bool,
+}
+
+/// The ticks the script's pause has held the clock by view tick `t`.
+const PAUSE: std::ops::Range<Tick> = 62..72;
+fn paused_by(t: Tick) -> Tick {
+    t.clamp(PAUSE.start, PAUSE.end) - PAUSE.start
 }
 
 impl Script {
     fn patch(&self, view: Arc<WorldView>) -> Arc<WorldView> {
         let mut v = (*view).clone();
-        let t: Tick = v.tick;
+        let offset = if self.paused { paused_by(v.tick) } else { 0 };
+        v.clock = v.tick - offset;
+        // The rows below are written on the clock.
+        let t: Tick = v.clock;
         let mut statuses = Vec::new();
         if (5..20).contains(&t) {
             statuses.push(StatusView { unit: EntityId(1), kind: StatusKind::Reflector, until: None });
@@ -102,6 +114,11 @@ impl Script {
             v.units.retain(|u| u.id != EntityId(4));
             let flight = |id, target| EffectView { id, owner: PlayerId(0), weapon: self.weapon, at: sta_sim::Vec3::ZERO, target: Some(EntityId(target)), radius: None };
             v.a1_specials.effects = vec![flight(1, 2), flight(2, 3)];
+        }
+        for row in &mut statuses {
+            if let Some(until) = &mut row.until {
+                *until += offset;
+            }
         }
         v.a1_specials.statuses = statuses;
         if (10..15).contains(&t) {
@@ -129,11 +146,15 @@ fn app(profile: RenderProfile) -> App {
 }
 
 fn app_in(profile: RenderProfile, game: Profile) -> App {
+    app_with(profile, game, false)
+}
+
+fn app_with(profile: RenderProfile, game: Profile, paused: bool) -> App {
     let db = content_in(game);
     let unit = |id: u32, x: i32| format!("{{ id: {id}, def: \"t_ship\", owner: 0, hull: 100, rails: [{{ at: 0, pos: {{ x: {x}, y: 0, z: 0 }} }}] }},");
     let text = format!("{{ units: [{}{}{}{}], events: [] }}", unit(1, 0), unit(2, 500), unit(3, 2000), unit(4, 505));
     let inner = ScriptedSource::from_json5(&text, &db).unwrap();
-    let source = Script { inner, weapon: db.key("w_gem").unwrap() };
+    let source = Script { inner, weapon: db.key("w_gem").unwrap(), paused };
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
@@ -280,5 +301,16 @@ fn bubbles_take_the_units_own_model_under_a_hook() {
     for kind in [BubbleKind::Remodulation, BubbleKind::ClairvoyantLink] {
         let mut app = app_in(RenderProfile::Stock, Profile::Sta1Classic);
         assert!(timeline(&mut app, kind, 100).iter().all(|t| t.1.is_empty()), "{kind:?}");
+    }
+}
+
+/// A script's pause holds the remodulation bubble with the clock: a remodulation running on the clock over 60..70,
+/// with the world paused over ticks 62..72, shows until tick 80, and the later one (clock 90..95) over ticks 100..105.
+#[test]
+fn a_script_pause_holds_the_remodulation_bubble() {
+    let mut app = app_with(RenderProfile::Stock, Profile::Fo4, true);
+    for (tick, units, _) in timeline(&mut app, BubbleKind::Remodulation, 110) {
+        let want: &[u32] = if (60..80).contains(&tick) || (100..105).contains(&tick) { &[2] } else { &[] };
+        assert_eq!(units, want, "tick {tick}");
     }
 }

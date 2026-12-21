@@ -94,9 +94,10 @@ pub struct SpecialBubble {
     pub model: String,
     /// The anim time (seconds) it ends at; `None` while the special lasts.
     pub until: Option<f64>,
-    /// The sim tick it ends at, whatever the special's row says later: a remodulation's bubble ends with the effect
-    /// that started it.
-    pub until_tick: Option<Tick>,
+    /// The game clock tick (`WorldView::clock`) it ends at, whatever the special's row says later: a remodulation's
+    /// bubble ends with the effect that started it. On the clock, not the view's tick, so a script's pause, which
+    /// holds the clock and moves the rows' ends later, holds the bubble too.
+    pub until_clock: Option<Tick>,
     /// Its unit is visible and not cloaked: only then it is drawn.
     pub shown: bool,
 }
@@ -146,7 +147,7 @@ pub(super) fn track(
             && match b.kind {
                 BubbleKind::Reflector => reflecting.contains(&b.unit),
                 BubbleKind::Gemini => b.until.is_some_and(|t| now < t),
-                BubbleKind::Remodulation => remodulated.contains_key(&b.unit) && b.until_tick.is_none_or(|t| curr.tick < t),
+                BubbleKind::Remodulation => remodulated.contains_key(&b.unit) && b.until_clock.is_none_or(|t| curr.clock < t),
                 BubbleKind::ClairvoyantLink => linked.contains(&b.unit),
             };
         if keep {
@@ -159,11 +160,11 @@ pub(super) fn track(
         return;
     }
     let profile = content.0.profile();
-    let mut start = |unit: EntityId, kind: BubbleKind, until: Option<f64>, until_tick: Option<Tick>| {
+    let mut start = |unit: EntityId, kind: BubbleKind, until: Option<f64>, until_clock: Option<Tick>| {
         let def = curr.unit(unit).and_then(|u| content.0.unit(u.def));
         let Some(model) = bubble_model(profile, def, kind) else { return };
         if have.insert((unit, kind)) {
-            cmds.spawn((SpecialBubble { unit, kind, model, until, until_tick, shown: false }, Transform::IDENTITY, Visibility::Hidden));
+            cmds.spawn((SpecialBubble { unit, kind, model, until, until_clock, shown: false }, Transform::IDENTITY, Visibility::Hidden));
         }
     };
     for unit in reflecting {
@@ -176,9 +177,11 @@ pub(super) fn track(
     // the row after the first one ended starts none. The first view has no previous one: every row is new there.
     let first_view = prev.tick >= curr.tick;
     let before = units_with(&prev.a1_specials.statuses, StatusKind::Remodulated);
+    // The rows' ends are on the view's tick: back on the clock, less the ticks scripts have paused the world so far.
+    let paused_for = curr.tick.saturating_sub(curr.clock);
     for (unit, until) in remodulated {
         if first_view || !before.contains(&unit) {
-            start(unit, BubbleKind::Remodulation, None, until);
+            start(unit, BubbleKind::Remodulation, None, until.map(|t| t.saturating_sub(paused_for)));
         }
     }
     // A view of a later tick only: the first view has no previous one to tell new clones by.
