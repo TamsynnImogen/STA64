@@ -587,7 +587,12 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
     // texture's alpha out: the engine's `default` and `opaque` materials never alpha-test, and its bump path
     // turns the test off on every pass (read from the executable, static; stock Armada II 1.1, the engine
     // Fleet Operations 3.x runs unchanged there). Elsewhere the alpha is self-illumination or unused.
-    let cut = matches!(m.alpha_mode, AlphaMode::Mask(_));
+    // A2FOExtensions feeds its configured SOD height companion into that same DOT3
+    // path (guide p. 511). The declaration alone is insufficient. A missing map or
+    // failed tangent generation leaves the original cutout active. Keep one flag
+    // for depth, colour and bloom so their silhouettes cannot disagree.
+    let mapped_dot3 = part.mapped_bump && bump && !view.armada_one;
+    let cut = matches!(m.alpha_mode, AlphaMode::Mask(_)) && !mapped_dot3;
     let mut params = HullParams {
         amb: Vec3::from(amb).extend(if part.self_illum { SELF_ILLUM } else { 0.0 }),
         misc: Vec4::new(1.0, spec, pow, sun),
@@ -988,6 +993,32 @@ mod tests {
         assert!(matches!(cut.alpha_mode(), AlphaMode::Mask(_)));
         let plain = hull_material(&standard(), &HullPart::default(), &view);
         assert!(matches!(plain.alpha_mode(), AlphaMode::Opaque));
+    }
+
+    #[test]
+    fn mapped_sod_bump_uses_solid_coverage_only_with_a_usable_normal() {
+        for stock in [false, true] {
+            let mut view = HullView::default();
+            view.set_stock(stock);
+            let mut source = StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..standard() };
+            let part = HullPart { mapped_bump: true, self_illum: true, ..default() };
+            let missing = hull_material(&source, &part, &view);
+            assert!(matches!(missing.alpha_mode(), AlphaMode::Mask(_)));
+            source.normal_map_texture = Some(Handle::default());
+            let relief = hull_material(&source, &part, &view);
+            assert!(matches!(relief.alpha_mode(), AlphaMode::Opaque));
+            assert_eq!(relief.params.cut.x, 0.0);
+            assert!(relief.params.cut.y > 0.0);
+            assert_eq!(relief.params.amb.w, missing.params.amb.w, "preserve the lighting mask");
+            let plain = hull_material(&source, &HullPart::default(), &view);
+            assert!(matches!(plain.alpha_mode(), AlphaMode::Mask(_)), "normal alone cannot identify the extension path");
+            view.set_armada_one(true);
+            assert!(matches!(hull_material(&source, &part, &view).alpha_mode(), AlphaMode::Mask(_)));
+            for alpha_mode in [AlphaMode::Blend, AlphaMode::Add] {
+                source.alpha_mode = alpha_mode;
+                assert!(!takes_hull_look(&source, &part));
+            }
+        }
     }
 
     /// The path `embedded_asset!` registers must be the one the material asks for.
@@ -1406,6 +1437,27 @@ mod gpu {
             *app.world_mut().resource_mut::<Assets<HullMaterial>>().get_mut(&handle).unwrap() = relief;
             let raised = take(&mut app, "mapped-stock-bump");
             assert!(compare(&s_base, &raised).0 > 0.5, "the height ramp should affect Stock lighting");
+            // Same zero-alpha diffuse on two materials. Only the extension relief
+            // path should retain the surface, including its depth coverage.
+            let transparent = sta_assets::Rgba {
+                width: 2, height: 2, has_alpha: true, pixels: [200, 200, 200, 0].repeat(4),
+            };
+            let diffuse = app.world_mut().resource_mut::<Assets<Image>>().add(
+                crate::render::textures::upload(&sta_assets::pixels::generate_mips(&transparent), true),
+            );
+            let cutout = StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), base_color_texture: Some(diffuse), ..bumped };
+            for (mapped_bump, name) in [(false, "masked-flat"), (true, "masked-relief")] {
+                let part = HullPart { mapped_bump, ..default() };
+                let material = super::hull_material(&cutout, &part, app.world().resource::<super::HullView>());
+                *app.world_mut().resource_mut::<Assets<HullMaterial>>().get_mut(&handle).unwrap() = material;
+                let frame = take(&mut app, name);
+                let (_, _, _, visible, reference, _) = compare(&frame, &raised);
+                if mapped_bump {
+                    assert!(visible > reference / 2, "missing relief surface ({visible}/{reference})");
+                } else {
+                    assert!(visible < reference / 10, "ordinary cutout filled in ({visible}/{reference})");
+                }
+            }
             *app.world_mut().resource_mut::<Assets<HullMaterial>>().get_mut(&handle).unwrap() = original;
             set(&mut app, Some(white.clone()), None);
             let s_lit = take(&mut app, "mapped-stock-white");
