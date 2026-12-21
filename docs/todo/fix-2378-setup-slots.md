@@ -7,4 +7,4 @@
 
 ## Follow-ups
 
-- [ ] #2378 Measure repeated slots on the independent 4.0 hook. Keep the network player limit and invalid slot ranges separate from the skirmish picker rule.
+- [ ] #2378 Measure multiplayer limits separately. The skirmish collision comparisons do not establish the network limit or the treatment of gaps.
