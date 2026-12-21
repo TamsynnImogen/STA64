@@ -6,13 +6,13 @@
 //! The buckets only ever skip a nebula the exact test would refuse: every answer is the one a
 //! scan of all of them gives.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use sta_content::{ContentDb, Region};
 use sta_core::Vec3;
 
 use super::grid::{BLOCKED, Hazard, ceil_units, floor_units};
-use super::{Nebula, circle, inside, segment_near};
+use super::{Nebula, Speeds, circle, inside, segment_near};
 use crate::regions::state::{RegionState, RegionStates};
 use crate::spatial::Solid;
 
@@ -34,14 +34,57 @@ pub(crate) struct NebulaPlan {
     pub(super) extent: Option<Extent>,
     /// `None`: every test scans all nebulae.
     buckets: Option<Buckets>,
+    /// Whether some nebula's time cost depends on a craft's own speeds
+    /// ([`NebulaRule::speed_dependent`](super::NebulaRule::speed_dependent)).
+    speed_dependent: bool,
+    /// `hazards` as costed for craft of given speeds ([`NebulaPlan::hazards_for`]), most recent
+    /// first; equal lists share one allocation, so craft of different speeds whose costs agree
+    /// share their grids. A memo: every answer is the one a fresh build gives.
+    for_speeds: Mutex<Vec<(Speeds, Arc<[Hazard]>)>>,
 }
+
+/// How many speed sets [`NebulaPlan::hazards_for`] keeps.
+const SPEED_SETS: usize = 16;
 
 impl NebulaPlan {
     pub(super) fn new<'a>(content: Option<Arc<ContentDb>>, regions: impl Iterator<Item = &'a Region>, states: &RegionStates, nebulae: Vec<Nebula>, asteroids: Vec<Hazard>) -> NebulaPlan {
         let hazards: Arc<[Hazard]> = nebulae.iter().map(|n| n.hazard).chain(asteroids).collect();
         let extent = hazards.iter().map(hazard_extent).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
         let buckets = Buckets::new(&nebulae);
-        NebulaPlan { content, regions: regions.cloned().collect(), removed: removed(states).collect(), nebulae, hazards, extent, buckets }
+        let speed_dependent = nebulae.iter().any(|n| n.rule.speed_dependent());
+        NebulaPlan { content, regions: regions.cloned().collect(), removed: removed(states).collect(), nebulae, hazards, extent, buckets, speed_dependent, for_speeds: Mutex::new(Vec::new()) }
+    }
+
+    /// The hazards as a craft flying at `speeds` pays them: [`NebulaPlan::hazards`] but for the
+    /// nebulae whose time cost depends on its speeds, costed for it (open space `default`).
+    pub(super) fn hazards_for(&self, speeds: Speeds, default: u32) -> Arc<[Hazard]> {
+        if !self.speed_dependent {
+            return Arc::clone(&self.hazards);
+        }
+        let mut memo = self.for_speeds.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(i) = memo.iter().position(|(s, _)| *s == speeds) {
+            let e = memo.remove(i);
+            memo.insert(0, e.clone());
+            return e.1;
+        }
+        let profile = self.content.as_deref().map_or(sta_content::Profile::Native, |db| db.profile());
+        let built: Vec<Hazard> = self
+            .nebulae
+            .iter()
+            .map(|n| match n.rule {
+                rule @ super::NebulaRule::Time(_) if rule.speed_dependent() => Hazard { cost: super::rule_cost(&rule, n.hazard.cost, default, profile, Some(speeds)), ..n.hazard },
+                _ => n.hazard,
+            })
+            .chain(self.asteroids().iter().copied())
+            .collect();
+        let shared = if *built == *self.hazards {
+            Arc::clone(&self.hazards)
+        } else {
+            memo.iter().find(|(_, h)| **h == *built).map_or_else(|| built.into(), |(_, h)| Arc::clone(h))
+        };
+        memo.insert(0, (speeds, Arc::clone(&shared)));
+        memo.truncate(SPEED_SETS);
+        shared
     }
 
     pub(super) fn holds<'a>(&self, content: Option<&Arc<ContentDb>>, regions: impl Iterator<Item = &'a Region>, states: &RegionStates) -> bool {
@@ -249,7 +292,7 @@ mod tests {
                     Solid::Sphere { centre, radius } => Solid::Sphere { centre, radius: radius * Fixed::from_bits(7730941133) },
                     b => b,
                 };
-                Nebula { hazard: Hazard { shape, cost }, core }
+                Nebula { hazard: Hazard { shape, cost }, core, rule: super::super::NebulaRule::Declared }
             })
             .collect();
         NebulaPlan::new(None, std::iter::empty(), &RegionStates::default(), nebulae, Vec::new())

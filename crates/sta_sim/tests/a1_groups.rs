@@ -214,7 +214,7 @@ fn formations_relative_to_ship_one_warns_once_and_keeps_unrotated_behaviour() {
 /// An authored hazard nebula definition (`nebula_obj`, `pathing_cost` 2000), as the content
 /// loader makes one.
 fn hazard_nebula() -> UnitDef {
-    let text = "classLabel = \"nebula_obj\"\nunitName = \"fx_hazard\"\neffectRadius = 200\npathing_cost = 2000\n".to_owned();
+    let text = "classLabel = \"nebula_obj\"\nunitName = \"fx_hazard\"\neffectRadius = 200\npathing_cost = 2000\ndisableCrew = 1\n".to_owned();
     let stems = ["fx_hazard".to_owned()];
     let (db, _) = sta_content::odf::load_with(Default::default(), &Default::default(), &stems, &mut |_, version| (version == 0).then(|| text.clone())).unwrap();
     db.units().next().expect("a nebula_obj definition").clone()

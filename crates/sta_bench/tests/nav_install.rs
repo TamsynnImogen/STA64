@@ -1,7 +1,7 @@
 //! Install-gated check of SIM-23's planner on real data: the install's
 //! `RTS_CFG.h` PATHING block is read, and a ship ordered straight across the
-//! first isolated map nebula whose ODF `pathing_cost` exceeds open space flies round
-//! it and arrives.
+//! first isolated map nebula that leaves lasting damage (`damageValue` or `disableCrew`, ADR
+//! 0011 G15) flies round it and arrives.
 //!
 //! Gate: `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, empty mounts `Data/`
 //! alone; `STA64_TEST_MAP` names one map instead of searching). Skipped when
@@ -48,14 +48,16 @@ fn a_ship_routes_round_an_installed_hazard_nebula() {
     eprintln!("pathing rules: {rules:?}");
     assert!(rules.enabled, "USE_PATH_PLANNING is off in this install");
     let db = Arc::new(db);
-    let hazard = |odf: &str| {
+    // A nebula that leaves lasting damage (hull damage or crew loss) is planned round (ADR 0011
+    // G15); its `pathing_cost` no longer decides.
+    let danger = |odf: &str| {
         db.key(odf)
             .and_then(|k| db.unit(k))
-            .and_then(|d| d.raw.i64("pathing_cost"))
-            .unwrap_or(rules.nebula_cost)
+            .and_then(|d| d.nebula_effects)
+            .is_some_and(|e| e.damage != Fixed::ZERO || e.disable_crew)
     };
 
-    // The first map (by path) with a sphere nebula dearer than open space.
+    // The first map (by path) with a sphere nebula that leaves lasting damage.
     let mut found = None;
     let mut paths = vfs.list("bzn");
     paths.sort();
@@ -75,9 +77,8 @@ fn a_ship_routes_round_an_installed_hazard_nebula() {
             continue;
         };
         let map = MapDef::convert_bzn_in(&bzn, &db, &vfs, &index).map;
-        // An isolated one: inside a nebula field (Armada II's Borg missions
-        // are carpets of overlapping Mutara nebulae) the cheapest way across
-        // is through, and the planner rightly takes it.
+        // An isolated one: inside a field of overlapping nebulae the cheapest way
+        // across may be through, and the planner rightly takes it.
         let centres: Vec<Vec3> = map
             .regions
             .iter()
@@ -93,7 +94,7 @@ fn a_ship_routes_round_an_installed_hazard_nebula() {
         let nebula = map.regions.iter().find_map(|r| match r.shape {
             RegionShape::Sphere { centre, radius }
                 if r.kind == RegionKind::Nebula
-                    && hazard(&r.odf) > rules.default_cost
+                    && danger(&r.odf)
                     && centres
                         .iter()
                         .filter(|c| dist(**c, centre) < 4000.0)
@@ -115,8 +116,7 @@ fn a_ship_routes_round_an_installed_hazard_nebula() {
     };
 
     eprintln!(
-        "{path}: {odf} (pathing_cost {}) radius {} at {:?}",
-        hazard(&odf),
+        "{path}: {odf} (lasting damage) radius {} at {:?}",
         radius.to_f32(),
         centre.to_f32()
     );

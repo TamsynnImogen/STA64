@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "NEBULAE_PATHING_COST"
 status = "partial"
-note = "The planner cost of a nebula whose ODF sets no pathing_cost in STA64's Armada I and Native profiles. No Armada II engine reads it: there such a nebula costs open space (read from the executable, static)."
+note = "The planner cost of a nebula whose ODF sets no pathing_cost in STA64's Armada I and Native profiles, where the declared cost applies (IMPASSABLE_TERRAIN, pathingCostAuthoritative, or a class whose effects are not known; otherwise its effects set the cost, ADR 0011 G15). No Armada II engine reads it: there such a nebula costs open space (read from the executable, static)."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

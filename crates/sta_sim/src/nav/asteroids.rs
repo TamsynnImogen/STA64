@@ -1,4 +1,10 @@
-//! Armada I's planner stamps square footprints for asteroid fields and their paths.
+//! Armada I's planner stamps square footprints for stationary asteroid fields.
+//!
+//! The original also stamps the track of every belt's moving fields at
+//! `ASTEROID_BELT_PATHING_COST`. STA64 leaves the track out (ADR 0011, "Routes are costed by
+//! time"): a track costs no time where no field is, and the fields themselves are judged where
+//! they are by steering ([`crate::avoid::moving`]), so the track would count them twice. A cost of
+//! `IMPASSABLE_TERRAIN` is a declared wall, as on a nebula: the track is stamped blocked.
 
 use sta_content::{PathingRules, Region, RegionKind, RegionShape};
 use sta_core::{Fixed, Vec3};
@@ -37,7 +43,6 @@ impl Sim {
         let rules = db.rules().a1_asteroid_pathing();
         let half = rules.width / Fixed::from_int(2);
         let formation = db.rules().group_rules(db.profile()).formation_spacing;
-        let belt_cost = cell_cost(rules.belt_cost, pathing);
         let shoulder_cost = cell_cost(pathing.default_cost.saturating_mul(3), pathing);
         let mut hazards = Vec::new();
         for region in self.static_asteroid_fields() {
@@ -46,24 +51,27 @@ impl Sim {
                 hazards.push(stamp(centre, half, BLOCKED));
             }
         }
-        let step = Fixed::from_f64(f64::from(0.01f32));
-        for path in &self.belts.paths {
-            if path.points.is_empty() {
-                continue;
-            }
-            let end = Fixed::from_int(path.points.len().saturating_sub(1) as i32);
-            let mut last = None;
-            let mut t = Fixed::ZERO;
-            loop {
-                let centre = path.at(t);
-                if last.is_none_or(|prev| length(difference(centre, prev)) > half) {
-                    hazards.push(stamp(centre, half, belt_cost));
-                    last = Some(centre);
+        // A declared wall: the whole track blocks, as the original stamps it.
+        if cell_cost(rules.belt_cost, pathing) == BLOCKED {
+            let step = Fixed::from_f64(f64::from(0.01f32));
+            for path in &self.belts.paths {
+                if path.points.is_empty() {
+                    continue;
                 }
-                if t >= end {
-                    break;
+                let end = Fixed::from_int(path.points.len().saturating_sub(1) as i32);
+                let mut last = None;
+                let mut t = Fixed::ZERO;
+                loop {
+                    let centre = path.at(t);
+                    if last.is_none_or(|prev| length(difference(centre, prev)) > half) {
+                        hazards.push(stamp(centre, half, BLOCKED));
+                        last = Some(centre);
+                    }
+                    if t >= end {
+                        break;
+                    }
+                    t = (t + step).min(end);
                 }
-                t = (t + step).min(end);
             }
         }
         hazards

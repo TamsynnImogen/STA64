@@ -208,7 +208,7 @@ fn objects_above_or_below_the_footprint_still_block() {
 fn beside_nebula(profile: Profile, planned: bool, build_inside: bool, d: i32) -> Result<(), SiteError> {
     let base = stations(profile, &[("bare", &yard(0))]);
     let mut nebula = sta_content::UnitDef::new("neb", "nebula_obj");
-    nebula.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned, build_inside });
+    nebula.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned, build_inside, cost_authoritative: false });
     let mut builder = ContentDb::builder().profile(profile).unit(nebula);
     for unit in base.units() {
         builder = builder.unit(unit.clone());
@@ -251,7 +251,7 @@ fn nebula_type_6_blocks_station_placement_in_object_layer() {
                 builder = builder.unit(unit.clone());
             }
             let mut neb = sta_content::UnitDef::new("neb", "nebula_obj");
-            neb.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside: true });
+            neb.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside: true, cost_authoritative: false });
             neb.nebula_effects = Some(sta_content::NebulaEffects {
                 disable_weapons: false,
                 disable_shields: false,

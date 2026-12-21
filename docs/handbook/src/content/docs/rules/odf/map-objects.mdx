@@ -15,6 +15,7 @@ sources:
   - crates/sta_sim/src/avoid/moving.rs
   - crates/sta_sim/src/belts.rs
   - crates/sta_sim/src/nav/grid.rs
+  - crates/sta_sim/src/nav/asteroids.rs
   - crates/sta_sim/src/boundary/contact.rs
   - crates/sta64/src/render/asteroid_field.rs
   - crates/sta_sim/src/wormholes.rs
@@ -94,6 +95,27 @@ Part of [ODF files](../). The key table is on that page.
   the unseen leftovers of a moved one. For example, a
   `lifeTimer = 120` nebula clears two minutes into the match. The timer stops
   while the game is paused and follows the game speed.
+- **Routes through nebulae** (every game). STA64 times a route instead of
+  reading `pathing_cost`. A nebula that leaves lasting damage (`damageValue`
+  other than 0, or `disableCrew = 1`) is kept out of, with the margin of
+  `NEBULAE_PATHING_SAFETY_COEFFICIENT`, unless the destination is inside it or
+  there is no way round. Any other nebula costs only the time it adds where it
+  acts: none when it does not slow (shields, weapons, sensors and cloak come back
+  on leaving), and the slowdown of `craft_speed_coefficient` or
+  `craft_speed_limit` (Armada I) or `craft_max_speed_fraction` (Armada II
+  family) when it does. A route keeps a bend only when it saves time, so a ship
+  crosses a nebula that does not slow it in a straight line. `pathing_cost` is
+  still read where it blocks (`-1`, `IMPASSABLE_TERRAIN`), and a nebula class
+  whose effects STA64 does not know (none of its effect keys is read) keeps its
+  declared cost. To make the planner
+  use the declared cost as the originals do, add `pathingCostAuthoritative = 1`
+  to the nebula's ODF; the original games ignore that key. For example, a
+  nebula class with `disableWeapons = 1`, `craft_speed_coefficient = 1.0` and
+  `pathing_cost = 900` is flown straight through; with
+  `pathingCostAuthoritative = 1` as well, routes go round it as in the original.
+  The tracks of Armada I's moving asteroid belts cost nothing to cross: ships
+  steer round the moving fields themselves. An `ASTEROID_BELT_PATHING_COST` of
+  `IMPASSABLE_TERRAIN` (or `-1`) still makes the track a wall.
 - **Latinum objects in Roots.** Under the Roots profile an object of class
   `latinum` (a latinum nebula or a debris field) with `lifeTimer` above 0 is
   removed that many seconds after it appears. The other games give the class
@@ -134,7 +156,7 @@ is wider than the nebula looks. With `canWeBuildInHere = 1` or `addToPathPlanner
 stations may be built inside it. Armada I does not read `canWeBuildInHere`; there
 the nebula's bounding square blocks building, which is STA64's own rule. Armada I
 has no `addToPathPlanner` or `craft_max_speed_fraction` either: its profile plans
-around every nebula and takes no speed fraction from the ODF.
+every nebula and takes no speed fraction from the ODF.
 
 `footPrintBuffer` defaults to 0, except on a starbase, which has a larger engine default.
 A negative `footPrintBuffer` is used as written: it narrows the box the map

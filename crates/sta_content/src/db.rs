@@ -1635,6 +1635,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
             if n.build_inside {
                 g.flag("build_inside", true);
             }
+            if n.cost_authoritative {
+                g.flag("cost_authoritative", true);
+            }
             group(&mut g)
         }))
         .flag("avoid_me", u.avoid_me)

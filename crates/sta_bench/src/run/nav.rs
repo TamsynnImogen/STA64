@@ -22,11 +22,12 @@ fn sphere(kind: RegionKind, odf: &str, x: i32, z: i32, r: i32) -> Region {
     }
 }
 
-/// An authored hazard nebula with a pathing cost above open space (100).
+/// An authored hazard nebula: it hurts the hull (`damageValue`), so the planner keeps out of it
+/// (ADR 0011 G15); its pathing cost above open space (100) is no longer what steers routes.
 /// Loaded through the ODF content path used for an install's nebulae.
 pub(super) fn route_hazard() -> UnitDef {
     const ODF: &str =
-        "classLabel = \"nebula_obj\"\nunitName = \"Route Hazard\"\npathing_cost = 1700\n";
+        "classLabel = \"nebula_obj\"\nunitName = \"Route Hazard\"\npathing_cost = 1700\ndamageValue = 5\n";
     let stems = ["fx_route_hazard".to_owned()];
     let (db, warnings) = sta_content::odf::load_with(
         Profile::default(),

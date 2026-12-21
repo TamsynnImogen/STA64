@@ -55,8 +55,8 @@
 //!   ahead of its own field); it never flies straight on into a field. When
 //!   the leader's way is clear, a follower that can pass does rather than wait alone.
 //!
-//! The push out of a field ([`crate::regions`]) is unchanged; the route planner keeps the belt's
-//! authored track and does not see the fields' live places.
+//! The push out of a field ([`crate::regions`]) is unchanged. The route planner neither sees the
+//! fields' live places nor costs the belt's track (`nav::asteroids`): this judge alone weighs them.
 
 use sta_core::{EntityId, Fixed, Vec3};
 

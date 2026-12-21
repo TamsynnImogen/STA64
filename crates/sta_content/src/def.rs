@@ -1359,8 +1359,15 @@ pub struct UnitStatsDef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NebulaPathing {
     /// `pathing_cost`, on the scale of `RTS_CFG.h`'s `DEFAULT_TERRAIN_VALUE`;
-    /// `None`: not set, `NEBULAE_PATHING_COST` applies.
+    /// `None`: not set, `NEBULAE_PATHING_COST` applies. STA64's planner reads it only for a
+    /// nebula whose class has no known effects, one that blocks (`IMPASSABLE_TERRAIN`), or one
+    /// with [`NebulaPathing::cost_authoritative`]; otherwise it costs the nebula by its effects
+    /// (`sta_sim::nav`).
     pub cost: Option<i64>,
+    /// `pathingCostAuthoritative` (STA64's own key, default 0; the originals ignore it): 1 makes
+    /// `pathing_cost` the nebula's route cost as declared, instead of the cost STA64 works out
+    /// from its effects (the time it adds, or avoidance for lasting damage).
+    pub cost_authoritative: bool,
     /// `addToPathPlanner` (default 1): 0 leaves the nebula out of planning.
     pub planned: bool,
     /// `canWeBuildInHere` (default 0, Armada II family): 1 registers the nebula in the

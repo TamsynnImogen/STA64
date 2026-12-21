@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-11-27
 - **Deciders:** Cedric stated the guidelines in "Context" on 2026-11-27 and
-  approves G1 to G14. G3 and G12 read existing game and mod data under
+  approves G1 to G14 (G15 added by amendment, see there). G3 and G12 read existing game and mod data under
   [ADR 0004](0004-modding-v1.md) D1, D9 and D10 and add no mod-facing file or
   key; if they are read as modding decisions, Tammy approves them too.
   Accepted when the approvers approve the PR that merges this file; not
@@ -139,7 +139,7 @@ Who chooses, and how:
 ### The route
 
 **G5. One route per group: only the leader plans.**
-The leader plans with SIM-23's planner as it is, on the grid of the largest
+The leader plans with SIM-23's planner (as G15 amends its costs), on the grid of the largest
 body radius in the group, so the route is one every member can fly. That grid
 choice is STA64's; the originals plan without the mover's size.
 
@@ -175,6 +175,56 @@ out is STA64's own, so that no member flies through. The formation move near a
 nebula is not measured. The leader's own route stays as SIM-23 has it:
 re-derived each tick from the cost field and not stored, so a station built
 across the way is planned round at once.
+
+**G15. Routes are costed by time; a nebula's danger by lasting damage.**
+*Amendment (fix/path-time-cost; the intent approved by Cedric on 2026-12-21, the
+wording on the PR).* "When I order a ship somewhere, it goes there in the most
+straightforward manner." The planner's grid and its straightening weigh the time
+a route takes, not its length or a cost written for the original's planner. In
+every profile, by default:
+
+- *Time.* A cell costs open space times the craft's cruise speed outside over
+  the speed it flies inside: a nebula's slowdown as each profile applies it
+  (Armada I's `craft_speed_coefficient` and `craft_speed_limit`, the Armada II
+  family's `craft_max_speed_fraction`), at warp where the craft cruises at warp.
+  A nebula that does not slow costs open space.
+- *Bends.* Straightening keeps a bend only where it saves time. A straight leg
+  is taken where it costs no more than the grid path to the same cell plus the
+  time that path's bends lose: per 45 degrees, the turn at the craft's cruise
+  turn rate times the share of its speed given up while turning (Armada I at
+  warp: the share above impulse, as its flight model drops to impulse in a turn
+  wider than `headingCloseEnoughForWarp`; the other models: half, STA64's
+  estimate, interim).
+- *Danger.* A nebula is dangerous when it leaves damage the craft does not get
+  back on leaving: hull damage (`damageValue`) or crew loss (`disableCrew`).
+  Its planned area (its radius times `NEBULAE_PATHING_SAFETY_COEFFICIENT`) costs
+  far more than any way round, so a route enters it only when the goal is inside
+  or no way round exists.
+- *Harmless.* Weapons, sensors or cloak off, hiding, and a slowdown are back on
+  leaving: such a nebula costs only the time it adds, and only where it acts
+  (its own radius). Shields off is harmless in every profile: the shields come
+  back at the strength they had on entering, without a recharge from zero
+  (Armada I on the first tick outside, the Armada II family after the
+  generator's short wait; read from the executables, static, and measured on
+  Armada I and stock Armada II).
+- *The data's own cost.* A class's `pathing_cost` no longer steers routes,
+  except a cost of `IMPASSABLE_TERRAIN`, which still blocks, and a class
+  without known effects, which keeps it. A mod that wants its declared cost
+  sets `pathingCostAuthoritative = 1` in the nebula's ODF (STA64's own key,
+  ignored by the originals, ADR 0004 D3).
+- *Moving asteroid fields.* The planner no longer costs an Armada I belt's
+  track (`ASTEROID_BELT_PATHING_COST`), except a cost of `IMPASSABLE_TERRAIN`,
+  which still makes the track a wall: steering judges the moving fields where
+  they are (pass behind or wait), and the track costs no time where no field
+  is. Stationary fields keep their blocked square and its shoulder, and
+  nebulae left behind where a mission moved and removed them stay planned
+  round where their effect still acts.
+
+Groups keep G5: the leader times the route for the group with its own speeds
+and turn rate, not the slowest member's that G7 holds the group's pace to (the
+route's shape, not its pace; interim), on the grid of the largest body, and G5's hazard-nebula rules apply to the nebulae this rule still
+costs above open space. Like G5's planner, nothing is stored; the route is
+re-derived each tick.
 
 **G6. A follower that cannot hold its slot plans for itself, then returns.**
 Armada II family: a follower more than 1000 from its slot point with under 100
