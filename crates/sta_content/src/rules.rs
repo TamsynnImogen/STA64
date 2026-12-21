@@ -499,12 +499,29 @@ impl OverviewCfg {
         }
     }
 
-    /// The lowest and highest height of a lifted order point: the header's combat floor and ceiling, each the
-    /// executable's default (0 and 80) where the header sets none (INTERIM: the Armada I defaults, the Armada II
-    /// ones were not read; the match's map-depth option, which swaps in other keys, is not modelled).
+    /// The lowest and highest height of a lifted order point: the header's combat floor and ceiling.
+    /// The client order-point clamp keeps its own Armada I-era default (0 and 80) where the header
+    /// omits them (INTERIM), while the simulation's [`Self::combat_height_band`] uses the Armada II
+    /// executable defaults when the keys are absent so client order lifting and simulation goal
+    /// clamping do not conflate the two profiles (the match's map-depth option, which swaps in other
+    /// keys, is not modelled).
     pub fn height_bounds(&self) -> (f32, f32) {
         let floor = self.combat_floor.map_or(0.0, Fixed::to_f32);
         let ceiling = self.combat_ceiling.map_or(80.0, Fixed::to_f32);
+        (floor.min(ceiling), floor.max(ceiling))
+    }
+
+    /// The Armada II family combat height band `(floor, ceiling)` in fixed point (`SHIP_COMBAT_FLOOR`
+    /// and `SHIP_COMBAT_CEILING`, using the Armada II executable's plain defaults where absent;
+    /// read from the Armada II executable, static; FO3/FO4/Roots derived; map-depth option variants
+    /// not modelled yet).
+    pub fn combat_height_band(&self) -> (Fixed, Fixed) {
+        // Armada II executable plain defaults when RTS_CFG.h omits the keys (read from the
+        // Armada II executable, static; FO3/FO4/Roots derived).
+        const A2_DEFAULT_COMBAT_FLOOR: i32 = -1250;
+        const A2_DEFAULT_COMBAT_CEILING: i32 = 1250;
+        let floor = self.combat_floor.unwrap_or(Fixed::from_int(A2_DEFAULT_COMBAT_FLOOR));
+        let ceiling = self.combat_ceiling.unwrap_or(Fixed::from_int(A2_DEFAULT_COMBAT_CEILING));
         (floor.min(ceiling), floor.max(ceiling))
     }
 

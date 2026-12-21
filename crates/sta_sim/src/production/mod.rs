@@ -900,7 +900,7 @@ impl Production {
                 let (owner, mobile) = (s.owner, s.orderable());
                 self.welds.remove(id);
                 if mobile {
-                    let target = self.rallies.destination(builder, owner, units);
+                    let target = self.rallies.destination(builder, owner, units).map(|p| clamp_combat_y(db, p));
                     units.get_mut(id).expect("completed weld").target = target;
                 }
                 events.push(SimEvent::Built { builder, id });
@@ -979,12 +979,13 @@ impl Production {
                                 let a2 = db.profile().is_armada2();
                                 builder.filter(|_| a2)
                                     .and_then(|b| launch::default_rally(b, pos, out.heading, bounds))
-                            });
-                            if let Some(exit) = out.exit.filter(|_| portal.is_some()) {
+                            }).map(|p| clamp_combat_y(db, p));
+                            let exit = out.exit.map(|p| clamp_combat_y(db, p));
+                            if let Some(exit) = exit.filter(|_| portal.is_some()) {
                                 unit.target = Some(exit);
                                 follow = rally.filter(|&rally| rally != exit);
                             } else {
-                                unit.target = rally.or(out.exit);
+                                unit.target = rally.or(exit);
                             }
                         }
                         let guide = db.profile() != sta_content::Profile::Native && portal.is_none()
@@ -1312,6 +1313,15 @@ impl Production {
         }
         Some(p)
     }
+}
+
+/// Clamp a newly built unit's exit or rally height to the Armada II family combat height band (#2258).
+fn clamp_combat_y(db: &ContentDb, mut p: Vec3) -> Vec3 {
+    if db.profile().is_armada2() {
+        let (floor, ceiling) = db.rules().overview.combat_height_band();
+        p.y = p.y.clamp(floor, ceiling);
+    }
+    p
 }
 
 #[cfg(test)]
