@@ -1,4 +1,4 @@
-# Debug: pathfinding overlay in F11 debug mode (PR #NN)
+# Debug: pathfinding overlay in F11 debug mode (PR #2391)
 
 ## Needs your check
 
