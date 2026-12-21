@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "TECHTREE_DEFAULT_FILE"
+status = "yes"
+note = "Default filename for a missing or empty techFile# entry in the Evolution and Roots profiles. The hook uses the quoted value without its statement terminator (measured on a later host with 40000 content, guide p. 113). An explicit level entry takes priority. STA64 includes the resolved rules in the match digest."
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "bench" }

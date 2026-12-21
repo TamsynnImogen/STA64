@@ -36,6 +36,10 @@ fn mount(name: &str) -> (Tmp, Vfs) {
         <object ODF="race_gate" race="other"><requirement race="test"><obj>yard</obj></requirement></object>
         <object ODF="ghost_gate"><requirement><obj>yard</obj><obj>no_such_class</obj></requirement></object>
         </techtree>"#);
+    w("Data/techtree/parallel.xml", r#"<techtree><object ODF="ship"/></techtree>"#);
+    w("Data/techtree/parallel.tt", "ship.odf -1\n");
+    w("Data/techtree/one.xml", r#"<techtree><object ODF="ship"/></techtree>"#);
+    w("Data/techtree/two.tt", "ship.odf 0\n");
     w("Data/Mods/M/info.ini", "[mod]\n");
     let vfs = Vfs::mount_install(&d, Some("M")).unwrap();
     (Tmp(d), vfs)
@@ -62,6 +66,36 @@ fn the_named_tree_replaces_the_default_and_moves_the_digest() {
     assert!(db.tech_tree().unwrap().entry("big").unwrap().withheld);
     assert!(db.tech_tree().unwrap().is_text());
     assert_ne!(&before, db.digest());
+}
+
+#[test]
+fn the_hook_uses_the_extension_even_when_the_other_tree_is_already_active() {
+    let (_t, vfs) = mount("extensions");
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        let db = ContentDb::builder().profile(profile).unit(UnitDef::new("ship", "craft")).build().unwrap();
+        let load = |db: &ContentDb, file| {
+            let (next, warnings) = db.with_map_tech_tree(&vfs, file);
+            assert!(warnings.is_empty(), "{file}: {warnings:?}");
+            next.unwrap()
+        };
+        let xml = load(&db, "parallel.xml");
+        let text = load(&xml, "TECHTREE\\PARALLEL.TT");
+        let state = Owned::new("test");
+        assert!(xml.tech_tree().unwrap().availability("ship", &state).is_available());
+        assert!(text.tech_tree().unwrap().is_text());
+        assert_eq!(text.tech_tree().unwrap().availability("ship", &state), Availability::Withheld);
+        assert_ne!(text.digest(), xml.digest());
+        assert_eq!(load(&text, "parallel.xml").digest(), xml.digest());
+        let (none, warnings) = text.with_map_tech_tree(&vfs, "parallel.TT");
+        assert!(none.is_none() && warnings.is_empty());
+
+        for file in ["one.tt", "two.xml", "parallel", "parallel.dat"] {
+            let (none, warnings) = db.with_map_tech_tree(&vfs, file);
+            assert!(none.is_none(), "{profile:?}: {file}");
+            assert_eq!(warnings.len(), 1, "{file}: {warnings:?}");
+            assert_eq!(warnings[0].file, file);
+        }
+    }
 }
 
 #[test]
