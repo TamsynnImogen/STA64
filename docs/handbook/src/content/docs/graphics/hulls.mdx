@@ -14,6 +14,7 @@ sources:
   - crates/sta64/src/render/decals/mod.rs
   - crates/sta64/src/ui/hud/craft_names.rs
   - crates/sta64/src/viewer/mod.rs
+  - crates/sta_content/src/team_palette.rs
 adr:
   - "0004 D1"
   - "0004 D2"
@@ -161,7 +162,9 @@ switch. Dock and yard repair exists (`crates/sta_sim/src/repair`). See
 ### Team colours
 
 Hulls, marks and the set-up screen's swatches take their colours from the
-install's team colour ODF. As in the originals, the file is read by entry
+install's team colour ODF, loose in `odf/other/` or `odf/system/`, or packed
+in `ODF.fpq` (a packed file has the path it is stored under, and a loose copy
+at that path replaces it). As in the originals, the file is read by entry
 name, not by line: each game looks up a fixed list of names built into its
 engine (one list for Armada I, one for Armada II, and the Fleet Operations
 hooks' own list of numbered seat colours followed by a few race entries).

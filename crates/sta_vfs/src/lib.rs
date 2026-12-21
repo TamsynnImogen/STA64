@@ -12,7 +12,10 @@
 //! when no Data child or selected mod is present.
 //!
 //! Each layer is a directory plus any `*.fpq` and Armada I `*.zfs` archives at
-//! its root. An archive named `odf.fpq` is mounted under `odf/`. ZFS archives
+//! its root. An FPQ entry keeps the path stored in the archive when that path
+//! starts with the archive's name (`ODF.fpq`'s `odf/system/x.odf`, the same key
+//! as the loose file); an entry without that folder is mounted under it
+//! (`ODF.fpq`'s `x.odf` is `odf/x.odf`). ZFS archives
 //! have no folders; their entries mount where Armada II keeps each type:
 //! `.odf` under `odf/`, `.tt` under `techtree/`, anything else at the root.
 //! STA64's own `*.sta` archives (`docs/STA_ARCHIVE.md`) mount at the layer's
@@ -195,6 +198,20 @@ pub fn normalize(path: &str) -> String {
     path.replace('\\', "/")
         .trim_start_matches('/')
         .to_ascii_lowercase()
+}
+
+/// The virtual path of an FPQ entry `rel` in the archive named `stem` (lower case, no extension). Fleet
+/// Operations and Roots archives store each entry's folders from the data root (`ODF.fpq` holds
+/// `odf/system/x.odf`), which is where FPQEdit unpacks it and where its loose twin sits, so the entry keeps
+/// that path and a loose copy overrides it on the same key. An entry stored without the archive's own
+/// folder is mounted under it (`x.odf` in `ODF.fpq` is `odf/x.odf`). The original's archive lookup goes by
+/// the entry's base name, not its folders (read from the archive format).
+fn fpq_key(stem: &str, rel: &str) -> String {
+    let rel = normalize(rel);
+    match rel.split_once('/') {
+        Some((top, _)) if top == stem => rel,
+        _ => normalize(&format!("{stem}/{rel}")),
+    }
 }
 
 /// Mounted lookup tables and archive handles are shareable with background readers.
@@ -384,7 +401,7 @@ impl Vfs {
                     path: path.clone(),
                     source,
                 })?;
-                let key = normalize(&format!("{stem}/{rel}"));
+                let key = fpq_key(&stem, &rel);
                 // Loose files were indexed first and keep priority.
                 map.entry(key).or_insert(Source::Packed { archive, entry });
             }
@@ -760,6 +777,42 @@ mod tests {
     fn write(p: PathBuf, s: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, s).unwrap();
+    }
+
+    /// An FPQ entry stored with its folders from the data root has the key of its loose twin, so a loose
+    /// file overrides it and a fixed path reaches it; an entry stored without the archive's folder is
+    /// mounted under it. A parent layer's packed file stays below a child layer's loose one.
+    #[test]
+    fn fpq_entries_mount_at_their_stored_path_below_loose_files() {
+        let fpq = |files: &[(&str, &[u8])]| {
+            let files: Vec<(String, Vec<u8>)> = files.iter().map(|(p, b)| (p.to_string(), b.to_vec())).collect();
+            sta_fpq::write::write(2, &files, sta_fpq::write::Compression::None).unwrap()
+        };
+        let root = tmp("fpq");
+        fs::write(
+            root.join("ODF.fpq"),
+            fpq(&[("odf/system/table.odf", b"packed table"), ("odf/system/over.odf", b"packed over"), ("flat.odf", b"packed flat")]),
+        )
+        .unwrap();
+        write(root.join("odf/system/over.odf"), "loose over");
+        let mut vfs = Vfs::default();
+        vfs.push_dir("Data".into(), root.clone()).unwrap();
+        assert_eq!(vfs.read("odf/system/table.odf").unwrap().unwrap(), b"packed table", "the stored path, once");
+        assert!(vfs.read("odf/odf/system/table.odf").is_none(), "no doubled archive folder");
+        assert_eq!(vfs.read("odf/flat.odf").unwrap().unwrap(), b"packed flat", "a flat entry under the archive's folder");
+        assert_eq!(vfs.read("odf/system/over.odf").unwrap().unwrap(), b"loose over", "loose over packed");
+        assert_eq!(vfs.resolve_all("odf/system/over.odf").len(), 1, "one key per file in a layer");
+        assert!(matches!(vfs.resolve("odf/system/table.odf"), Some((0, Source::Packed { archive: 0, .. }))));
+        assert_eq!(vfs.list("odf"), ["odf/flat.odf", "odf/system/over.odf", "odf/system/table.odf"]);
+
+        let child = tmp("fpq_child");
+        write(child.join("odf/system/table.odf"), "child table");
+        let mut layered = Vfs::default();
+        layered.push_dir("Child".into(), child.clone()).unwrap();
+        layered.push_dir("Data".into(), root.clone()).unwrap();
+        assert_eq!(layered.read("odf/system/table.odf").unwrap().unwrap(), b"child table", "the child layer first");
+        assert_eq!(layered.resolve_all("odf/system/table.odf").len(), 2);
+        let _ = (fs::remove_dir_all(root), fs::remove_dir_all(child));
     }
 
     #[test]

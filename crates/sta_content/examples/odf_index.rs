@@ -79,11 +79,7 @@ fn main() {
     }
 }
 
-/// Path below `odf/`, ignoring the VFS's archive-stem prefix (`odf/odf/...`).
+/// Path below `odf/`.
 fn odf_rel(path: &str) -> &str {
-    let mut rel = path;
-    while let Some(r) = rel.strip_prefix("odf/") {
-        rel = r;
-    }
-    rel
+    path.strip_prefix("odf/").unwrap_or(path)
 }

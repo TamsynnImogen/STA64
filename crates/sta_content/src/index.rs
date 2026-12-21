@@ -57,16 +57,9 @@ pub struct OdfIndex {
 /// Armada II's and Fleet Operations' own ODF folders (directly under `odf/`).
 const BUILT_IN: [&str; 7] = ["commands", "other", "ships", "special_weapons", "stations", "weapons", "system"];
 
-/// Path below `odf/`. FPQ entries are mounted under the archive's stem, so
-/// `Data/ODF.fpq`'s `odf/system/x.odf` appears as `odf/odf/system/x.odf`; both
-/// spellings are the same file to the game (the loose copy overrides the
-/// packed one), so they compare equal here.
+/// Path below `odf/` (the VFS mounts an FPQ entry at its stored path, the same key as its loose twin).
 fn odf_rel(path: &str) -> &str {
-    let mut rel = path;
-    while let Some(r) = rel.strip_prefix("odf/") {
-        rel = r;
-    }
-    rel
+    path.strip_prefix("odf/").unwrap_or(path)
 }
 
 /// Within-root rank: 0 `addon/`, 1 built-in folder, 2 any other folder.
@@ -125,7 +118,7 @@ impl OdfIndex {
             for ((_, rank, packed, _), e) in &all {
                 let paths = by_layer.entry(e.layer).or_default();
                 let patched = *packed && paths.first().is_some_and(|p| folder_rank(p) == 0) && *rank > 0;
-                if !patched && !paths.iter().any(|p| odf_rel(p) == odf_rel(&e.path)) {
+                if !patched && !paths.contains(&e.path.as_str()) {
                     paths.push(&e.path);
                 }
             }
@@ -349,12 +342,10 @@ mod tests {
     fn folder_ranks() {
         assert_eq!(folder_rank("addon/x.odf"), 0);
         assert_eq!(folder_rank("odf/system/x.odf"), 1);
-        assert_eq!(folder_rank("odf/odf/system/x.odf"), 1); // Data/ODF.fpq
         assert_eq!(folder_rank("odf/special_weapons/x.odf"), 1);
         assert_eq!(folder_rank("odf/weapons/phasers/x.odf"), 1);
         assert_eq!(folder_rank("odf/system_system/x.odf"), 2);
         assert_eq!(folder_rank("odf/x.odf"), 2);
         assert_eq!(stem_key("odf\\Ships\\Fed.ODF"), "fed");
-        assert_eq!(odf_rel("odf/odf/system/x.odf"), odf_rel("odf/system/x.odf"));
     }
 }

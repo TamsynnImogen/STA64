@@ -75,7 +75,7 @@ The trust store is `--trust <file>`, else `$STA64_TRUST`, else
 | Extension | Lineage | Mounted |
 |---|---|---|
 | `.sta` | STA64 | At the layer's root, paths as written |
-| `.fpq` | Fleet Operations (v1, v2) | At the layer's root; an archive named like a folder (for example `odf.fpq`) mounts under that folder |
+| `.fpq` | Fleet Operations (v1, v2) | At the layer's root. Each file keeps the path it is stored under (`ODF.fpq`'s `odf/system/x.odf` is `odf/system/x.odf`, where a loose copy replaces it); a file stored without the archive's folder mounts under that folder (`x.odf` in `ODF.fpq` is `odf/x.odf`) |
 | `.zfs` | Armada I | No folders: `.odf` under `odf/`, `.tt` under `techtree/`, the rest at the root |
 
 Inside one layer: loose files, then `.sta`, then `.fpq`, then `.zfs`. The first
