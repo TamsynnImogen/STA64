@@ -1010,6 +1010,34 @@ impl SkirmishController {
                     o.role == Role::Rig && o.finished && buildable(o.def).iter().any(|k| miner_prereqs.contains(k) && total.get(k).copied().unwrap_or(0) == 0)
                 }));
 
+        // A Classic starbase can build a freighter without accepting its
+        // cargo. With no authored build list, fund one usable drop-off before
+        // yards spend the opening stock. Count pending jobs and unfinished
+        // stations too. A locked or unplaceable receiver must not stall play.
+        let receives_dilithium = |key| db.unit(key).is_some_and(|d| {
+            d.receives_freight_in(db.profile())
+                && d.freight_transfer.is_none_or(|rates| rates[sta_content::resources::DILITHIUM] > Fixed::ZERO)
+        });
+        if db.profile() == Profile::Sta1Classic && rows.is_empty()
+            && (!self.nodes.is_empty() || !self.cfg.nodes.is_empty())
+            && !total.keys().copied().any(receives_dilithium)
+            && own.iter().any(|o| o.role == Role::Miner && o.finished
+                && db.unit(o.def).is_some_and(|d| d.can_mine_resource(sta_content::resources::DILITHIUM)))
+        {
+            for r in own.iter().filter(|o| o.role == Role::Rig && o.finished && !o.welding) {
+                if self.rig_jobs.contains_key(&r.id) || self.queued.contains_key(&r.id) { continue; }
+                let Some(what) = buildable(r.def).into_iter()
+                    .filter(|&k| needs_site(r.def, k) && receives_dilithium(k) && affordable(k, &reserve))
+                    .min_by_key(|&k| (cost_sum(&db, k), k)) else { continue };
+                let Some((n, at)) = self.construction_site(view, r.id, what) else { continue };
+                self.sites_used = n + 1;
+                spend(what, &mut reserve);
+                *total.entry(what).or_default() += 1;
+                self.deploy_station(tick, out, r.id, what, at);
+                break;
+            }
+        }
+
         // Yards, ascending id.
         for y in own.iter().filter(|o| matches!(o.role, Role::Yard | Role::Evolver) && o.finished) {
             if y.role == Role::Evolver
@@ -1140,9 +1168,13 @@ impl SkirmishController {
             };
             spend(what, &mut reserve);
             *total.entry(what).or_default() += 1;
-            self.issue(tick, out, vec![r.id], Order::Build { builder: r.id, what, at: Some(at) }, None, Some(r.id));
-            self.rig_jobs.insert(r.id, (what, tick, at));
+            self.deploy_station(tick, out, r.id, what, at);
         }
+    }
+
+    fn deploy_station(&mut self, tick: Tick, out: &mut Vec<Command>, builder: EntityId, what: ContentKey, at: Vec3) {
+        self.issue(tick, out, vec![builder], Order::Build { builder, what, at: Some(at) }, None, Some(builder));
+        self.rig_jobs.insert(builder, (what, tick, at));
     }
 
     fn construction_site(&self, view: &WorldView, builder: EntityId, what: ContentKey) -> Option<(usize, Vec3)> {
