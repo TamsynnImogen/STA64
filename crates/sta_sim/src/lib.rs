@@ -82,6 +82,7 @@ mod regions;
 pub use regions::RegionState;
 mod watchdog;
 pub mod orders;
+pub mod path_debug;
 #[cfg(test)]
 #[path = "orders/tests.rs"]
 mod orders_tests;
@@ -1768,6 +1769,10 @@ impl WorldSource for Sim {
 
     fn system_view(&self) -> Vec<combat::damage::SystemView> {
         Sim::system_view(self)
+    }
+
+    fn path_debug(&self, ids: &[EntityId], map: bool) -> Option<path_debug::PathDebug> {
+        Some(Sim::path_debug(self, ids, map))
     }
 
     fn movement_plan(&self, id: EntityId) -> Option<(Option<Vec3>, &[Vec3])> {

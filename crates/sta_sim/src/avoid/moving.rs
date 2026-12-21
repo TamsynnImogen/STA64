@@ -156,6 +156,30 @@ impl Plan {
         let j = self.decisions.binary_search_by_key(&leader, |d| d.0).ok().map(|i| self.decisions[i].1)?;
         Some((leader, j))
     }
+
+    /// The judgement for `id` flying as `craft`: a formation leader's own, a follower's after its
+    /// leader's, anyone else's for itself.
+    pub(super) fn judge_member(&self, id: EntityId, craft: &Craft, margin: Fixed) -> Judgement {
+        match self.leader(id) {
+            Some((leader, j)) if leader == id => j,
+            // A formation follower does as its leader: waits with it where waiting is safe
+            // for it, or passes on its side.
+            Some((_, j)) => match j.way {
+                Way::Wait if safe_to_wait(craft, margin, &self.fields) => j,
+                Way::Wait | Way::Pass(_) => judge(craft, margin, &self.fields, Some((j.side, j.velocity))),
+                // The leader's way is clear: a follower that can pass does, rather than
+                // wait alone while the group goes on.
+                Way::Clear => {
+                    let mine = judge(craft, margin, &self.fields, None);
+                    match (mine.way, mine.pass) {
+                        (Way::Wait, Some(aim)) => Judgement { way: Way::Pass(aim), ..mine },
+                        _ => mine,
+                    }
+                }
+            },
+            None => judge(craft, margin, &self.fields, None),
+        }
+    }
 }
 
 impl Sim {
@@ -338,31 +362,24 @@ pub(super) fn safe_to_wait(craft: &Craft, margin: Fixed, fields: &[MovingField])
     })
 }
 
-/// A way past the fields: the aim point, the side it goes round its field, that field's velocity,
-/// and its estimated arrival (with the bias against going ahead).
-#[derive(Clone, Copy)]
-struct Course {
-    aim: Vec3,
-    side: Fixed,
-    velocity: V2,
-    arrival: Fixed,
+/// Whether `f` is near enough to matter to a craft at `p` flying at `s` for `horizon` seconds,
+/// with `ring` the ring it would go round.
+fn weighed(p: Vec3, s: Fixed, horizon: Fixed, f: &MovingField, ring: Fixed) -> bool {
+    let drift = unit(f.velocity).map_or(Fixed::ZERO, |(d, _)| d);
+    let bound = (ring + (s + drift) * horizon).min(Fixed::from_int(LIMIT));
+    (f.centre.x - p.x).abs() <= bound && (f.centre.z - p.z).abs() <= bound
 }
 
-/// The craft's way past the moving `fields` this tick; `margin` is the steering margin. `side`
-/// is a formation leader's side and the velocity of the field it goes round: a follower whose
-/// first field moves the same way goes round that side, and then waits only where waiting is safe
-/// and no pass exists, otherwise heads for the tangent point.
-pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: Option<(Fixed, (Fixed, Fixed))>) -> Judgement {
+/// When `craft`'s straight course meets each field it meets, as [`judge`] counts it: `(seconds,
+/// field index)`, in field order; empty where the craft has no speed or no way to go.
+fn meetings(craft: &Craft, margin: Fixed, fields: &[MovingField]) -> Vec<(Fixed, usize)> {
     let (p, t, s) = (craft.pos, craft.target, craft.speed);
-    if s <= Fixed::ZERO || fields.is_empty() {
-        return Judgement::clear();
+    if s <= Fixed::ZERO {
+        return Vec::new();
     }
-    let Some((len, dir)) = unit((t.x - p.x, t.z - p.z)) else { return Judgement::clear() };
+    let Some((len, dir)) = unit((t.x - p.x, t.z - p.z)) else { return Vec::new() };
     let most = Fixed::from_int(HORIZON);
-    let horizon = (len / s).min(most);
-    let half = margin / Fixed::from_int(2);
-    let reach = |f: &MovingField| f.radius + craft.body + half;
-    let ring = |f: &MovingField| f.radius + craft.body + margin;
+    let reach = |f: &MovingField| f.radius + craft.body + margin / Fixed::from_int(2);
     // Straight on, where each field will be when the craft gets there: at the speed allowed, and
     // at the speed it flies now where that is more (Armada I warp, or slowing to a cap). Clear
     // only if clear at both; the earlier meeting counts. A craft slower now than allowed gets up
@@ -391,7 +408,115 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
             Some((first, i))
         })
         .collect();
+    met
+}
+
+/// The craft's way round field `f` along `e` (seen from the field) for `l`, at speed `s`: the time
+/// to the tangent point, its velocity `vf + k e`, that velocity's direction and the speed `k`
+/// seen from the field.
+fn solve(f: &MovingField, e: V2, l: Fixed, s: Fixed) -> Option<(Fixed, V2, V2, Fixed)> {
+    let vf = f.velocity;
+    let drift = unit(vf).map_or(Fixed::ZERO, |(d, _)| d);
+    let ve = dot(vf, e);
+    let disc = ve * ve - drift * drift + s * s;
+    if disc <= Fixed::ZERO {
+        return None;
+    }
+    let k = -ve + disc.sqrt();
+    if k < s / Fixed::from_int(SLOW_PASS) {
+        return None;
+    }
+    let w = (vf.0 + e.0 * k, vf.1 + e.1 * k);
+    Some(((l / k).min(Fixed::from_int(HORIZON)), w, unit(w)?.1, k))
+}
+
+/// The fields in the way of `craft`, given its straight-on `met`ings (non-empty): those met, and
+/// those a way round one of them runs into, and so on. Ways go round these only, so a way never
+/// wraps round a belt's fields its course does not cross.
+fn in_way(craft: &Craft, margin: Fixed, fields: &[MovingField], met: &[(Fixed, usize)]) -> Vec<bool> {
+    let (p, s) = (craft.pos, craft.speed);
+    let most = Fixed::from_int(HORIZON);
+    let reach = |f: &MovingField| f.radius + craft.body + margin / Fixed::from_int(2);
+    let ring = |f: &MovingField| f.radius + craft.body + margin;
+    let mut in_way = vec![false; fields.len()];
+    let Some(&(first_met, hit)) = met.iter().min() else { return in_way };
+    // As in `judge`: every way stays clear at least until the first meeting straight on.
+    let past_first = first_met + ring(&fields[hit]) / s;
+    let mut grown: Vec<usize> = met.iter().map(|&(_, i)| i).collect();
+    for &i in &grown {
+        in_way[i] = true;
+    }
+    while let Some(i) = grown.pop() {
+        let f = &fields[i];
+        let r = ring(f);
+        for sign in [Fixed::ONE, -Fixed::ONE] {
+            let Some((e, l)) = tangent(p, f.centre, r, sign) else { continue };
+            let Some((tau, _, wd, k)) = solve(f, e, l, s) else { continue };
+            let on_past = (tau + r / k).max(past_first).min(most);
+            for (j, g) in fields.iter().enumerate() {
+                if !in_way[j] && meets(p, wd, s, on_past, g, reach(g)).is_some() {
+                    in_way[j] = true;
+                    grown.push(j);
+                }
+            }
+        }
+    }
+    in_way
+}
+
+/// The fields [`judge`] weighs for `craft` (for the path debug overlay): in the way and near
+/// enough to matter, with when its straight course meets each, in field order. Empty where the
+/// judge finds the way clear without weighing any.
+fn judged(craft: &Craft, margin: Fixed, fields: &[MovingField]) -> Vec<(usize, Option<Fixed>)> {
+    let (p, t, s) = (craft.pos, craft.target, craft.speed);
+    let met = meetings(craft, margin, fields);
+    let Some(&(_, hit)) = met.iter().min() else { return Vec::new() };
+    if unit(fields[hit].velocity).is_none() {
+        return Vec::new();
+    }
+    let Some((len, _)) = unit((t.x - p.x, t.z - p.z)) else { return Vec::new() };
+    let horizon = (len / s).min(Fixed::from_int(HORIZON));
+    let in_way = in_way(craft, margin, fields, &met);
+    fields
+        .iter()
+        .enumerate()
+        .filter(|&(i, f)| in_way[i] && weighed(p, s, horizon, f, f.radius + craft.body + margin))
+        .map(|(i, _)| (i, met.iter().find(|m| m.1 == i).map(|m| m.0)))
+        .collect()
+}
+
+/// A way past the fields: the aim point, the side it goes round its field, that field's velocity,
+/// and its estimated arrival (with the bias against going ahead).
+#[derive(Clone, Copy)]
+struct Course {
+    aim: Vec3,
+    side: Fixed,
+    velocity: V2,
+    arrival: Fixed,
+}
+
+/// The craft's way past the moving `fields` this tick; `margin` is the steering margin. `side`
+/// is a formation leader's side and the velocity of the field it goes round: a follower whose
+/// first field moves the same way goes round that side, and then waits only where waiting is safe
+/// and no pass exists, otherwise heads for the tangent point.
+pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: Option<(Fixed, (Fixed, Fixed))>) -> Judgement {
+    let (p, t, s) = (craft.pos, craft.target, craft.speed);
+    if s <= Fixed::ZERO || fields.is_empty() {
+        return Judgement::clear();
+    }
+    let Some((len, dir)) = unit((t.x - p.x, t.z - p.z)) else { return Judgement::clear() };
+    let most = Fixed::from_int(HORIZON);
+    let horizon = (len / s).min(most);
+    let half = margin / Fixed::from_int(2);
+    let reach = |f: &MovingField| f.radius + craft.body + half;
+    let ring = |f: &MovingField| f.radius + craft.body + margin;
+    // Straight on: when the course meets each field (see `meetings`).
+    let met = meetings(craft, margin, fields);
     let Some(&(first_met, hit)) = met.iter().min() else { return Judgement::clear() };
+    // Its speed now, and how late speeding up to the speed allowed makes it (up to [`SPEED_UP`]
+    // seconds from rest).
+    let now = craft.moving.min(s);
+    let late = (s - now) / s * Fixed::from_int(SPEED_UP);
     let field = fields[hit];
     let v = field.velocity;
     let Some((_, along)) = unit(v) else { return Judgement::clear() };
@@ -414,49 +539,10 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     // Every way must stay clear at least until the craft would have met the first field straight
     // on, so a way round a field beside the course does not lead into the one ahead of it.
     let past_first = first_met + ring(&fields[hit]) / s;
-    // The craft's way round field `f` along `e` (seen from the field) for `l`: the time to the
-    // tangent point, its velocity `vf + k e` and the speed `k` seen from the field.
-    let solve = |f: &MovingField, e: V2, l: Fixed| {
-        let vf = f.velocity;
-        let drift = unit(vf).map_or(Fixed::ZERO, |(d, _)| d);
-        let ve = dot(vf, e);
-        let disc = ve * ve - drift * drift + s * s;
-        if disc <= Fixed::ZERO {
-            return None;
-        }
-        let k = -ve + disc.sqrt();
-        if k < s / Fixed::from_int(SLOW_PASS) {
-            return None;
-        }
-        let w = (vf.0 + e.0 * k, vf.1 + e.1 * k);
-        Some(((l / k).min(most), w, unit(w)?.1, k))
-    };
-    // The fields in the way: those met straight on, and those a way round one of them runs into,
-    // and so on. Ways go round these only, so a way never wraps round a belt's fields its course
-    // does not cross.
-    let mut in_way = vec![false; fields.len()];
-    let mut grown: Vec<usize> = met.iter().map(|&(_, i)| i).collect();
-    for &i in &grown {
-        in_way[i] = true;
-    }
-    while let Some(i) = grown.pop() {
-        let f = &fields[i];
-        let r = ring(f);
-        for sign in [Fixed::ONE, -Fixed::ONE] {
-            let Some((e, l)) = tangent(p, f.centre, r, sign) else { continue };
-            let Some((tau, _, wd, k)) = solve(f, e, l) else { continue };
-            let on_past = (tau + r / k).max(past_first).min(most);
-            for (j, g) in fields.iter().enumerate() {
-                if !in_way[j] && meets(p, wd, s, on_past, g, reach(g)).is_some() {
-                    in_way[j] = true;
-                    grown.push(j);
-                }
-            }
-        }
-    }
+    let in_way = in_way(craft, margin, fields, &met);
+    let solve = |f: &MovingField, e: V2, l: Fixed| solve(f, e, l, s);
     // The behind side of the field met first, where it has one.
     let mut hit_behind = None;
-    let limit = Fixed::from_int(LIMIT);
     // Every way round a field near enough to matter: on either side, seen from the field, the
     // tangent to its ring, flown at the craft's speed.
     let mut best: Option<Course> = None;
@@ -468,8 +554,7 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
         let vf = f.velocity;
         let drift = unit(vf).map_or(Fixed::ZERO, |(d, _)| d);
         let r = ring(f);
-        let bound = (r + (s + drift) * horizon).min(limit);
-        if !in_way[i] || (f.centre.x - p.x).abs() > bound || (f.centre.z - p.z).abs() > bound {
+        if !in_way[i] || !weighed(p, s, horizon, f, r) {
             continue;
         }
         let plus = tangent(p, f.centre, r, Fixed::ONE);
@@ -597,6 +682,9 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     };
     Judgement { way, side: sign, velocity, may_wait, pass }
 }
+
+#[path = "moving_debug.rs"]
+mod debug;
 
 #[cfg(test)]
 #[path = "moving_tests.rs"]

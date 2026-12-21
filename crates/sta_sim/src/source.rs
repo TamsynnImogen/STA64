@@ -81,6 +81,13 @@ pub trait WorldSource: Send {
         None
     }
 
+    /// The path debug picture of `ids` (and the planner's obstacles when `map`) for the client's
+    /// F11 overlay, worked out without changing the world ([`crate::path_debug`]). A remote or
+    /// recorded view has no planner to ask.
+    fn path_debug(&self, _ids: &[crate::EntityId], _map: bool) -> Option<crate::path_debug::PathDebug> {
+        None
+    }
+
     fn supports_placement_edits(&self) -> bool {
         false
     }
