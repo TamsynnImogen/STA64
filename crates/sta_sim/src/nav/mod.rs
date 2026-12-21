@@ -750,18 +750,28 @@ impl Sim {
     fn route(&mut self, wells: &GravityWells, plans: &[(EntityId, crate::kinematics::Plan)], followers: Option<&[EntityId]>) -> Vec<(EntityId, Vec3)> {
         let rules = self.pathing_rules();
         // LUA-41: `PathPlanning(b)` overrides the cfg key `USE_PATH_PLANNING`.
+        // The stuck-order watch's measure of the way left (`watchdog`): every planning pass
+        // but the formation followers' notes it for the craft it sees.
+        let watch = followers.is_none();
+        let resolution = ceil_units(rules.resolution).max(1);
+        let cell = Fixed::from_int(resolution.min(i32::MAX as i64) as i32);
         if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
+            if watch {
+                self.watch_flat(None);
+            }
             return Vec::new();
         }
         let nebulae = self.nebula_plan(&rules);
         let (obstacles, black_holes) = self.planner_obstacles(&rules);
-        if nebulae.hazards.is_empty() && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() {
+        if nebulae.hazards.is_empty() && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() && !self.watchdog.any_keep_out() {
+            if watch {
+                self.watch_flat(Some(cell));
+            }
             return Vec::new();
         }
         let routing = self.content.as_deref().map(|db| db.rules().warp_routing()).unwrap_or_default();
         let default_cost = cell_cost(rules.default_cost, &rules).max(1);
         let off_map = cell_cost(rules.off_map_cost, &rules);
-        let resolution = ceil_units(rules.resolution).max(1);
         let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
         let flows = model.flows_through_waypoints();
         let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
@@ -797,7 +807,14 @@ impl Sim {
             let wants_warp = self.scripted.is_warp(id)
                 || self.approach_warp.contains(id)
                 || plans.binary_search_by_key(&id, |p| p.0).is_ok_and(|i| plans[i].1.wants_warp);
-            let Some((spec, goal)) = self.unit_nav_spec(
+            // A stuck-order replan's keep-out is planned round like a blocking field.
+            let keep_out = if watch { self.watchdog.keep_out(id) } else { None };
+            let own_fields: Vec<Hazard> = match keep_out {
+                Some((centre, radius)) => black_holes.iter().cloned().chain(std::iter::once(Hazard { shape: Solid::Sphere { centre, radius }, cost: BLOCKED })).collect(),
+                None => Vec::new(),
+            };
+            let fields = if keep_out.is_some() { &own_fields } else { &black_holes };
+            let spec_with = |fields: &[Hazard]| self.unit_nav_spec(
                 u,
                 t,
                 body,
@@ -805,13 +822,29 @@ impl Sim {
                 &rules,
                 &nebulae,
                 &obstacles,
-                &black_holes,
+                fields,
                 wells,
                 &routing,
                 default_cost,
                 off_map,
                 resolution,
-            ) else {
+            );
+            let mut planned = spec_with(fields);
+            // A keep-out that cuts the goal off where the plain grid does not would close the
+            // only way: it is dropped, and the craft plans as before.
+            if keep_out.is_some() {
+                let plain = spec_with(&black_holes);
+                let open = |cache: &mut Cache, nav: &Option<(Spec, Vec3)>| nav.as_ref().is_none_or(|(s, g)| reachable(cache, s, p, *g));
+                if !open(&mut self.nav, &planned) && open(&mut self.nav, &plain) {
+                    self.watchdog.drop_keep_out(id);
+                    planned = plain;
+                }
+            }
+            let Some((spec, goal)) = planned else {
+                if watch {
+                    let way = crate::watchdog::flat_way(p, t);
+                    self.watch_progress(id, t, way, t, body, Some(cell));
+                }
                 continue;
             };
             let reach = crate::production::deploy_reach(&u.stats, model);
@@ -834,7 +867,16 @@ impl Sim {
             } else {
                 arrive
             };
-            let plan = plan(&mut self.nav, spec, p, goal, reach, lead);
+            let mut left = None;
+            let plan = plan(&mut self.nav, spec, p, goal, reach, lead, &mut left);
+            if watch {
+                let aim = match plan {
+                    Plan::Aim(a) => a,
+                    Plan::Keep | Plan::Stop => t,
+                };
+                let way = left.unwrap_or_else(|| crate::watchdog::flat_way(p, t));
+                self.watch_progress(id, t, way, aim, body, Some(cell));
+            }
             let Some(u) = self.units.get_mut(id) else {
                 continue;
             };
@@ -916,7 +958,10 @@ fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>
 /// The plan for a unit at `p` with goal `t`, on the grid `spec` builds.
 /// `lead`: how far ahead an aim point must be (the smooth model hands a
 /// course over to its next waypoint within `pathLeadDistance` of a target).
-fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed) -> Plan {
+///
+/// `left` is set to the way left along the path, in units of open space, when the path
+/// is searched (the stuck-order watch's measure).
+fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed, left: &mut Option<Fixed>) -> Plan {
     // The exact leg test reads this tick's solids (`spec`): a cached grid may hold where they were.
     let (id, grid) = cache.grid_for(&spec);
     let Some(start) = grid.entry(p) else {
@@ -964,13 +1009,15 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     }
     // String pulling: the farthest cell along the path the unit can fly to
     // in a straight line costing no more than the path does to get there
-    // (plus a cell of open space for the unit's offset in its own cell). A
-    // path that must cross a nebula may cut across it; one that goes round
-    // never cuts through it. Cells nearer than half a cell (or the lead)
-    // are passed over, so kinematics never arrives on an aim point.
+    // (plus a cell of the unit's own cell's cost, open space at least, for
+    // its offset in that cell). A path that must cross a nebula may cut
+    // across it; one that goes round never cuts through it. Cells nearer
+    // than half a cell (or the lead) are passed over, so kinematics never
+    // arrives on an aim point.
     let near = (cell / Fixed::from_int(2)).max(lead);
     let base = field.dist(start);
-    let slack = grid::ORTHOGONAL * grid.spec.default_cost as u64;
+    *left = Some(way_left(base, grid.spec.cell, grid.spec.default_cost));
+    let slack = grid::ORTHOGONAL * u64::from(grid.cost(start).max(grid.spec.default_cost));
     let mut k = start;
     let mut first = None;
     let mut beyond = None;
@@ -1012,6 +1059,22 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
         Some(a) => Plan::Aim(a),
         None => Plan::Keep,
     }
+}
+
+/// Whether the goal `t` lies in the component of `p`'s cell on the grid `spec` builds (true
+/// when `p` has no cell to plan from, or sits in a pocket the planner leaves to SIM-21).
+fn reachable(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
+    let (_, grid) = cache.grid_for(spec);
+    let Some(start) = grid.entry(p) else { return true };
+    let Some(component) = grid.component(start) else { return true };
+    grid.size(component) < POCKET || grid.component(grid.cell_of(t)) == Some(component)
+}
+
+/// A cost to go as units of open space: `cost` over a step's cost per unit.
+fn way_left(cost: u64, cell: i64, default_cost: u32) -> Fixed {
+    let per_cell = grid::ORTHOGONAL as u128 * default_cost.max(1) as u128;
+    let bits = ((cost as u128) << 32).saturating_mul(cell.max(1) as u128) / per_cell;
+    Fixed::from_bits(bits.min(i64::MAX as u128 / 2) as i64)
 }
 
 /// Walk the cost-to-go field from `p` to `goal` and return the string-pulled

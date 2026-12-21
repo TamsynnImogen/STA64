@@ -758,7 +758,7 @@ fn a_craft_at_rest_beside_an_impassable_nebula_does_not_cut_its_corner() {
 }
 
 /// A slow craft's way round a long wall of blocking fields takes longer than
-/// the stuck-order watch's two minutes standing still, and never gets nearer
+/// both of the stuck-order watch's windows, and never gets nearer
 /// the goal on the way: it keeps flying, and the order ends by arrival, not by
 /// the watch.
 #[test]
@@ -779,7 +779,7 @@ fn a_slow_craft_flying_round_a_long_wall_is_not_cut_off() {
     let end = sim.unit(ship).unwrap().pos;
     assert_eq!(blocked, 0, "the order was ended as blocked after {ticks} ticks at {end:?}");
     assert!(gap(end, v(0, 1500)) < 150.0, "ended at {end:?} after {ticks} ticks");
-    assert!(ticks > 3600, "the detour should outlast two minutes ({ticks} ticks)");
+    assert!(ticks > 3600, "the detour should outlast both windows ({ticks} ticks)");
 }
 
 fn creep_spec(solid: crate::spatial::Solid) -> super::grid::Spec {
@@ -1246,7 +1246,7 @@ fn a_straightened_leg_keeps_its_clearance_round_a_corner() {
                     area: None,
                 };
                 super::frame(&mut spec, p, t);
-                let super::Plan::Aim(a) = super::plan(&mut cache, spec, p, t, Fixed::ZERO, Fixed::ZERO) else { continue };
+                let super::Plan::Aim(a) = super::plan(&mut cache, spec, p, t, Fixed::ZERO, Fixed::ZERO, &mut None) else { continue };
                 let (px, pz, ax, az) = (p.x.to_f32() as f64, p.z.to_f32() as f64, a.x.to_f32() as f64, a.z.to_f32() as f64);
                 let nearest = (0..=400)
                     .map(|s| s as f64 / 400.0)

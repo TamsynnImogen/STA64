@@ -1794,7 +1794,7 @@ impl Sim {
         }) {
             return Err(corrupt("autonomy entity"));
         }
-        if watch_rows.iter().any(|(_, r)| r.since > clock || r.anchored > clock || r.born > clock) {
+        if watch_rows.iter().any(|(_, r)| r.since > clock || r.replanned > clock || r.born > clock) {
             return Err(SnapshotError::Corrupt("order watch row from the future".into()));
         }
         let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows).ok_or_else(|| corrupt("order watch rows"))?;

@@ -1,74 +1,110 @@
-//! Move orders that make no progress (a stuck detector).
+//! Move orders that make no progress (the stuck-order watch).
 //!
 //! Steering, the path planner and the kinematics models each end an order
 //! they can serve; this is the safety net under all of them. A craft with a
-//! move target keeps a row and an order ends, with its target and queued legs
-//! cleared (as a Stop does) and [`SimEvent::OrderAbandoned`] raised ([`SimEvent::OrderBlocked`]
-//! too unless it already was), on any of three counts:
+//! move target keeps a row, and the watch works in game time on how much way
+//! is left to the goal:
 //!
-//! - **still**: the craft has not moved [`GAIN`] units from where it was for
-//!   [`STILL`] ticks (two minutes): walled in, held by SIM-22, or a deadlock
-//!   between the models;
-//! - **going round**: the craft has moved but come no [`GAIN`] units nearer
-//!   than its best for as long as it takes to fly [`TRAVEL`] units at its
-//!   own top speed (never less than [`STILL`]): an orbit round a destination
-//!   it cannot reach, or a detour that never ends. [`TRAVEL`] is above the
-//!   longest wall of blocking fields in the stock Fleet Operations and Roots
-//!   maps (36 000 units, `nirvana2`: measured from the maps' objects), so a
-//!   craft flying round a whole wall is not cut off;
-//! - **overdue**: however it creeps nearer, an order lives at most twice the
-//!   flight time of its first distance plus [`TRAVEL`] at top speed.
+//! - **The way left** is measured each tick by the planner
+//!   ([`Sim::route_orders`]): the cost to go along the planned route, in
+//!   units of open space, for a craft whose straight leg is blocked; the flat
+//!   distance for one whose leg is clear. A craft following a long detour
+//!   gets nearer along its route although it may get no nearer in a straight
+//!   line, so a detour of any length is progress.
+//! - **Progress** is a new least way left, [`PROGRESS`] units (a quarter of
+//!   what the craft flies in [`REPLAN`] at top speed when that is less)
+//!   below the last one. Pacing back and forth across a cell border is not
+//!   progress: only a new least counts.
+//! - **Replan**: after [`REPLAN`] (20 s) with no progress the craft's route
+//!   is planned again round a keep-out just ahead of it, on the way it was
+//!   trying to go (STA64's planner holds no route of its own, so another
+//!   route needs another obstacle). The planner then takes the other side or
+//!   another route; one replan per order. A keep-out that would cut the goal
+//!   off where the plain route does not is dropped (it would close the only
+//!   way), and the craft keeps its route.
+//! - **End**: after a further [`GIVE_UP`] (40 s) with no progress the order
+//!   ends, with its target and queued legs cleared (as a Stop does) and
+//!   [`SimEvent::OrderAbandoned`] raised ([`SimEvent::OrderBlocked`] too
+//!   unless it already was). A craft the planner never measured ends after
+//!   both windows together.
 //!
-//! A new target restarts the row, so a craft chasing a moving target or
-//! flying queued legs never trips it; so does every move, stop or formation
-//! order, even to the same point. Welding builders and deploying rigs are not
-//! watched. Systems that re-aim a craft every tick (attack approach, mining)
-//! have their target cleared like any other and may raise the event again
-//! after another interval.
+//! **Exemptions.** A craft that legitimately waits keeps its order: a tick it
+//! is excused ([`Sim::excused_from_watch`], or [`Watchdog::excuse`] for a
+//! pass that holds a craft back later in the tick, as the wait for a moving field does) counts
+//! as progress. A new
+//! target restarts the row, so a craft chasing a moving target, a formation
+//! follower on its moving slot and a craft flying queued legs never trip it;
+//! so does every move, stop or formation order, even to the same point.
+//! Welding builders, deploying rigs and held craft are not watched. Systems
+//! that re-aim a craft every tick (attack approach, mining) have their target
+//! cleared like any other and may raise the event again after another
+//! interval.
 //!
-//! The rule is STA64's own (the originals' data has no key for it, and no
-//! original-game measurement of how a stuck craft ends was made: not
+//! The original Armada II replans when a unit stops gaining ground for a
+//! while, and stops it when no plan is found (read from the executable,
+//! static). STA64's windows are its own tuning, longer for slow and large
+//! craft that turn and gather speed slowly.
+//! No original-game measurement of how a stuck craft ends was made (not
 //! measured).
 //!
 //! The rows are bookkeeping that follows from the orders and positions, so
 //! they are in snapshots (a restored sim must time out on the same tick) but
 //! not in the digest: a divergence shows in positions long before.
+//!
+//! Cost per tick: one row update per watched craft (a table lookup and a few
+//! compares); the way left of a planned craft is read from the cost field the
+//! planner has already searched (one lookup); a keep-out makes that craft
+//! plan on its own grid until its order ends.
 
 use serde::{Deserialize, Serialize};
 use sta_core::{EntityId, Fixed, Vec3};
 
+use crate::group::formation_move::flat_dist_xz;
 use crate::world::{EntityKind, Table};
 use crate::{Sim, SimEvent, TICK_HZ};
 
-/// Ticks a craft may stand still on a live move order: two minutes.
-const STILL: u64 = 120 * TICK_HZ as u64;
-/// Units of flight without getting nearer that a craft is given.
-const TRAVEL: u64 = 40_000;
-/// Units that count as moved, or as nearer than the best so far.
+/// Ticks with no progress before the route is planned again: 20 s.
+pub(crate) const REPLAN: u64 = 20 * TICK_HZ as u64;
+/// Ticks with no progress after the replan before the order ends: 40 s.
+pub(crate) const GIVE_UP: u64 = 40 * TICK_HZ as u64;
+/// Units nearer than the least way left so far that count as progress: the margin the
+/// Armada II planner asks of a unit before it replans (read from the executable, static).
+const PROGRESS: i32 = 100;
+/// The least threshold, for the slowest craft.
 const GAIN: i32 = 8;
+/// The least radius of a replan's keep-out (the craft's body comes on top): wide enough to
+/// close a gap a craft was pinned in, so the planner takes another.
+const KEEP_OUT: i32 = 400;
+/// `best` before the way left was first measured.
+const UNSET: Fixed = Fixed::from_bits(i64::MAX);
 
-/// One craft's watch on its current move order.
+/// One craft's watch on its current move order. (The field order is the
+/// snapshot record's.)
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Row {
     /// The order's target; another one starts a new row.
     pub target: Vec3,
-    /// The nearest the craft has been to it (`distance`).
+    /// The least way left so far ([`UNSET`] until measured, and after a replan).
     pub best: Fixed,
-    /// The tick that set `best`.
+    /// The tick of the last progress (or excuse, or replan).
     pub since: u64,
     /// `OrderBlocked` was already raised for this order.
     pub reported: bool,
-    /// Where the craft last moved [`GAIN`] units from, and the tick it got there.
-    pub anchor: Vec3,
-    pub anchored: u64,
-    /// The distance when the order began, and the tick: the order's overall deadline.
-    pub start: Fixed,
+    /// The centre of the replan's keep-out.
+    pub keep_out: Vec3,
+    /// The tick of the replan; 0 before it (no order replans on tick 0).
+    pub replanned: u64,
+    /// The keep-out's radius, the craft's body included (zero: none).
+    pub keep_out_radius: Fixed,
+    /// The tick the order began.
     pub born: u64,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Watchdog {
     rows: Table<Row>,
+    /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
+    keep_outs: bool,
 }
 
 /// An overflow-free stand-in for the flat distance: the larger offset plus
@@ -76,6 +112,17 @@ pub(crate) struct Watchdog {
 fn distance(a: Vec3, b: Vec3) -> Fixed {
     let (dx, dz) = ((a.x - b.x).abs(), (a.z - b.z).abs());
     dx.max(dz) + dx.min(dz) / Fixed::from_int(2)
+}
+
+/// The way left for a craft whose straight leg is clear.
+pub(crate) fn flat_way(pos: Vec3, target: Vec3) -> Fixed {
+    distance(pos, target)
+}
+
+/// What counts as progress for a craft of top speed `speed` (units per second).
+fn threshold(speed: Fixed) -> Fixed {
+    let quarter = speed * Fixed::from_int((REPLAN / TICK_HZ as u64 / 4) as i32);
+    quarter.clamp(Fixed::from_int(GAIN), Fixed::from_int(PROGRESS))
 }
 
 impl Watchdog {
@@ -88,7 +135,8 @@ impl Watchdog {
     }
 
     pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>) -> Option<Watchdog> {
-        Some(Watchdog { rows: Table::from_rows(rows)? })
+        let keep_outs = rows.iter().any(|(_, r)| r.keep_out_radius > Fixed::ZERO);
+        Some(Watchdog { rows: Table::from_rows(rows)?, keep_outs })
     }
 
     /// Mark the order of `id` as reported; true when it was not before.
@@ -102,9 +150,102 @@ impl Watchdog {
             _ => false,
         }
     }
+
+    /// `id` waits legitimately this tick (held back by a pass that runs after the planner,
+    /// such as waiting for a moving field to pass): the tick counts as progress.
+    pub(crate) fn excuse(&mut self, id: EntityId, tick: u64) {
+        if let Some(r) = self.rows.get_mut(id) {
+            r.since = tick;
+        }
+    }
+
+    /// Whether some craft plans round a replan's keep-out.
+    pub(crate) fn any_keep_out(&self) -> bool {
+        self.keep_outs
+    }
+
+    /// The keep-out `id` plans round, as a centre and a radius (its body included).
+    pub(crate) fn keep_out(&self, id: EntityId) -> Option<(Vec3, Fixed)> {
+        if !self.keep_outs {
+            return None;
+        }
+        self.rows.get(id).filter(|r| r.keep_out_radius > Fixed::ZERO).map(|r| (r.keep_out, r.keep_out_radius))
+    }
+
+    /// Note the way left for `id` flying to `target` at top speed `speed`. True when the
+    /// craft has made no progress for [`REPLAN`] and has not replanned yet.
+    fn progress(&mut self, id: EntityId, target: Vec3, way: Fixed, speed: Fixed, tick: u64) -> bool {
+        let Some(r) = self.rows.get_mut(id).filter(|r| r.target == target) else {
+            return false;
+        };
+        if r.best == UNSET {
+            r.best = way;
+        } else if way + threshold(speed) <= r.best {
+            r.best = way;
+            r.since = tick;
+        }
+        r.replanned == 0 && tick.saturating_sub(r.since) >= REPLAN
+    }
+
+    fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<(Vec3, Fixed)>) {
+        if let Some(r) = self.rows.get_mut(id) {
+            r.replanned = tick.max(1);
+            r.best = UNSET;
+            r.since = tick;
+            if let Some((c, radius)) = keep_out {
+                r.keep_out = c;
+                r.keep_out_radius = radius;
+                self.keep_outs = true;
+            }
+        }
+    }
+
+    /// Drop the keep-out of `id` (it would close the only way to the goal); the replan stands.
+    pub(crate) fn drop_keep_out(&mut self, id: EntityId) {
+        if let Some(r) = self.rows.get_mut(id) {
+            r.keep_out_radius = Fixed::ZERO;
+        }
+        self.refresh_keep_outs();
+    }
+
+    fn refresh_keep_outs(&mut self) {
+        self.keep_outs = self.rows.iter().any(|(_, r)| r.keep_out_radius > Fixed::ZERO);
+    }
 }
 
 impl Sim {
+    /// Whether `id` waits legitimately this tick, so the watch counts the tick as progress.
+    pub(crate) fn excused_from_watch(&self, id: EntityId) -> bool {
+        // A formation follower steers at its slot, which follows the leader; the leader is
+        // watched (group cohesion first).
+        self.is_formation_follower_following(id)
+            // A group leader paced by a held member waits with it (its followers are watched
+            // on their own, or follow it).
+            || self.groups.of_entity(id).is_some_and(|g| g.leader == id && g.min_cruise_speed <= crate::speed_override::HELD_SPEED)
+            // A ship in a repair yard's line waits its turn; one on the dock motion is guided.
+            || self.repairs.yard_of(id).is_some()
+            || self.repairs.guided(id)
+            // Engines held by a special, or in stasis.
+            || self.specials.engines_held(id, self.clock)
+    }
+
+    /// The top speed the watch judges `id` by: its own, or its group's pace when slower.
+    fn watch_speed(&self, u: &crate::world::Entity) -> Fixed {
+        let pace = self.groups.of_entity(u.id).map_or(u.stats.max_speed, |g| g.min_cruise_speed);
+        u.stats.max_speed.min(pace)
+    }
+
+    /// The craft whose top speed a cap holds at [`HELD_SPEED`](crate::speed_override::HELD_SPEED)
+    /// or below this tick (`caps`: impulse and warp caps by id, as kinematics takes them; a
+    /// nebula that stops engines, a cargo load) wait: the tick counts as progress.
+    pub(crate) fn excuse_capped(&mut self, caps: &[(EntityId, (Fixed, Fixed))]) {
+        for &(id, (impulse, _)) in caps {
+            if impulse <= crate::speed_override::HELD_SPEED {
+                self.watchdog.excuse(id, self.clock);
+            }
+        }
+    }
+
     /// Start of every tick: update the rows and end the orders that timed out.
     pub(crate) fn watch_orders(&mut self) {
         let tick = self.clock;
@@ -117,35 +258,20 @@ impl Sim {
                 self.watchdog.remove(id);
                 continue;
             };
-            let here = distance(u.pos, target);
-            let fresh = Row { target, best: here, since: tick, reported: false, anchor: u.pos, anchored: tick, start: here, born: tick };
-            let (pos, speed) = (u.pos, u.stats.max_speed);
+            let excused = self.excused_from_watch(id);
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
                 _ => {
+                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick };
                     self.watchdog.rows.insert(id, fresh);
                     continue;
                 }
             };
-            if distance(pos, row.anchor) >= Fixed::from_int(GAIN) {
-                row.anchor = pos;
-                row.anchored = tick;
-            }
-            // Ticks to fly TRAVEL units at top speed (speed > 0: mobile).
-            let travel = ((TRAVEL as u128) << 32) * TICK_HZ as u128 / (speed.to_bits().max(1) as u128);
-            let going_round = travel.min(u64::MAX as u128) as u64;
-            // However it creeps nearer, an order lives at most twice the time
-            // to fly its first distance plus TRAVEL at top speed.
-            let deadline = ((row.start.to_bits().max(0) as u128 + ((TRAVEL as u128) << 32)) * 2 * TICK_HZ as u128
-                / (speed.to_bits().max(1) as u128)).min(u64::MAX as u128) as u64;
-            let overdue = tick.saturating_sub(row.born) >= deadline.max(STILL);
-            if here + Fixed::from_int(GAIN) <= row.best && !overdue {
-                row.best = here;
+            if excused {
                 row.since = tick;
-            } else if overdue
-                || tick.saturating_sub(row.anchored) >= STILL
-                || tick.saturating_sub(row.since) >= going_round.max(STILL)
-            {
+            }
+            let idle = tick.saturating_sub(row.since);
+            if (row.replanned != 0 && idle >= GIVE_UP) || idle >= REPLAN + GIVE_UP {
                 ended.push((id, row.reported));
             }
         }
@@ -166,5 +292,59 @@ impl Sim {
                 self.events.push(SimEvent::OrderBlocked { id });
             }
         }
+        // A row that held a keep-out may have gone (a new target, an ended order).
+        self.watchdog.refresh_keep_outs();
+    }
+
+    /// The planner's measure for `id` flying to `target` this tick: `way` left, `aim` the
+    /// point it flies to (its aim point, or the target), `body` its planning body radius and
+    /// `cell` the planner's resolution (`None`: the planner is off, so a replan has nothing
+    /// to plan round). Replans the craft when it has made no progress for [`REPLAN`].
+    pub(crate) fn watch_progress(&mut self, id: EntityId, target: Vec3, way: Fixed, aim: Vec3, body: Fixed, cell: Option<Fixed>) {
+        let Some(u) = self.units.get(id) else { return };
+        let (pos, speed) = (u.pos, self.watch_speed(u));
+        if !self.watchdog.progress(id, target, way, speed, self.clock) {
+            return;
+        }
+        let keep_out = cell.and_then(|cell| keep_out(pos, aim, target, body, cell));
+        self.watchdog.replan(id, self.clock, keep_out);
     }
 }
+
+impl Sim {
+    /// [`Sim::watch_progress`] for every watched craft by its flat distance, when the planner
+    /// has nothing to plan round this tick (`cell`: `None` when the planner is off).
+    pub(crate) fn watch_flat(&mut self, cell: Option<Fixed>) {
+        let ids: Vec<EntityId> = self.watchdog.rows.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            if self.excused_from_watch(id) {
+                continue;
+            }
+            let Some(u) = self.units.get(id) else { continue };
+            let Some(t) = u.target else { continue };
+            let body = self.body_radius(u.def);
+            self.watch_progress(id, t, flat_way(u.pos, t), t, body, cell);
+        }
+    }
+}
+
+/// The keep-out a craft at `pos` with body `body`, stuck on its way to `aim`, plans round:
+/// a disc of twice its body (at least [`KEEP_OUT`]) beyond its body, two cells ahead of it, so
+/// its own cell stays open. None when the disc would cover the target (the craft is stuck
+/// beside its goal: no other route ends there) or the craft has no heading to go by.
+fn keep_out(pos: Vec3, aim: Vec3, target: Vec3, body: Fixed, cell: Fixed) -> Option<(Vec3, Fixed)> {
+    let two = Fixed::from_int(2);
+    let dir = |to: Vec3| {
+        let len = flat_dist_xz(pos, to);
+        (len > Fixed::ONE).then(|| ((to.x - pos.x) / len, (to.z - pos.z) / len))
+    };
+    let (ux, uz) = dir(aim).or_else(|| dir(target))?;
+    let radius = (body * two).max(Fixed::from_int(KEEP_OUT)) + body;
+    let reach = radius + cell * two;
+    let centre = Vec3 { x: pos.x + ux * reach, y: pos.y, z: pos.z + uz * reach };
+    (flat_dist_xz(centre, target) > radius + cell).then_some((centre, radius))
+}
+
+#[cfg(test)]
+#[path = "watchdog_tests.rs"]
+mod tests;

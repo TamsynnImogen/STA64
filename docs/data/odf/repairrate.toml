@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Repair speed of the repair unit"
 
 [support]
-status = { A2 = "yes", FO3 = "yes", FO4 = "partial", Roots = "partial" }
-note = "Repair ship class, float, nonzero default when absent. Armada I has no such key (string check). The Fleet Operations 4.0 and Roots hooks re-create the reader with the same default chain; their rule was not traced further. STA64 reads absent as zero (dormant)."
+status = { A2 = "yes", FO3 = "yes", FO4 = "partial", Roots = "yes" }
+note = "Repair ship class, float, nonzero default when absent. Armada I has no such key (string check). The Fleet Operations 4.0 and Roots hooks re-create the reader with the same default chain, and their repair tick scales a yard's hull and system work by it, and a yard's shield work too with repairsShields (read from the hooks, static); STA64 does the same, but reads an absent key as zero (dormant). Roots yes, since no Roots data reaches the absent default: the one Roots repair ship sets the key in its own file (read from data)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

@@ -591,7 +591,8 @@ fn resources_and_timers_mid_mining() {
 }
 
 /// A craft walled in by four fields with an order it cannot fly: the stuck
-/// detector's counters run for two minutes and then end the order.
+/// detector's counters run through the replan window and the second window,
+/// then end the order.
 fn walled() -> Scenario {
     let mut sim = world(3, vec![field(380, 0, 300), field(-380, 0, 300), field(0, 380, 300), field(0, -380, 300)], Control::Idle);
     let s = mine(&mut sim, "fx_cruiser", 0, 0);
@@ -604,15 +605,16 @@ fn walled() -> Scenario {
 fn the_stuck_order_watchdog_counters() {
     let outs = probe(walled);
     let ended = first_event(&outs, "an abandoned order", |e| matches!(e, SimEvent::OrderAbandoned { .. }));
-    let mut saves = vec![1, 100, 1800, 3000];
+    // 601: just past the replan window (20 s); 1200: inside the second window (40 s).
+    let mut saves = vec![1, 100, 601, 1200, 1800, 3000];
     saves.extend(around(ended, 4200));
     saves.push((ended + 50).min(4200));
     saves.sort_unstable();
     saves.dedup();
     let r = check(walled(), &saves, 2);
     // The counters (`watchdog::Row`) are not readable through the public API
-    // or the view, so liveness is shown by position: the saves cover the whole
-    // two-minute window (a craft still holding a move order, the order alive)
+    // or the view, so liveness is shown by position: the saves cover both
+    // windows (a craft still holding a move order, the order alive)
     // and the ones after the abandon; the craft is alive all along.
     let early = saves.iter().filter(|&&n| n < ended).count();
     assert!(early >= 3, "only {early} saves fall inside the stuck window");

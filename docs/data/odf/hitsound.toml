@@ -6,6 +6,6 @@ kind = "string"
 purpose = "Sound played on impact (extension required)"
 
 [support]
-status = "yes"
-note = "The special ordnance classes play it at what they hit, in every game; a plain ordnance hit does not."
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+status = "partial"
+note = "Ordnance, guide p. 276 (file with extension, default Null). Static evidence established playback for specials. The guide is broader. FO phasers and photons now use the inherited cue before synthetic fallback, pending in-game comparison (#2376). Other ordinary classes retain prior behaviour."
+verified = { A1 = "exe", A2 = "exe" }
