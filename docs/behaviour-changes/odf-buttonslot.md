@@ -1,4 +1,4 @@
-# PR #0: ODF: buttonSlot places special-weapon buttons as the original
+# PR #2403: ODF: buttonSlot places special-weapon buttons as the original
 
 Evidence grade: read from the executable and the hooks, static.
 

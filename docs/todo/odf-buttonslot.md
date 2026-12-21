@@ -1,4 +1,4 @@
-# buttonSlot: special-weapon button places as the original (PR #0)
+# buttonSlot: special-weapon button places as the original (PR #2403)
 
 ## Needs your check
 
