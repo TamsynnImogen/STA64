@@ -1,4 +1,4 @@
-# Computer player strategic map, Armada II family (PR #0)
+# Computer player strategic map, Armada II family (PR #2456)
 
 ## Follow-ups
 

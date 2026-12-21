@@ -1,4 +1,4 @@
-# PR #0: computer player strategic map of threat, value and losses (Armada II family)
+# PR #2456: computer player strategic map of threat, value and losses (Armada II family)
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet
 Operations hooks for the threat weight and the unit filter).
