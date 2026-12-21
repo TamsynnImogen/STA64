@@ -422,11 +422,21 @@ fn a_header_with_other_seats_teams_or_options_is_refused() {
     assert!(matches!(loads(&id), Err(SaveError::Invalid(_))));
 }
 
-/// The match option "warp allowed" (#1102) under the profile it counts for: a save keeps it,
+/// The match option "warp allowed" (#1102) in an Armada II family match. A save keeps it,
 /// and a header that says the other thing than the snapshot is refused.
 #[test]
 fn a_save_keeps_the_warp_option_and_a_header_that_disagrees_is_refused() {
-    let content = Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap());
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        check_saved_warp(profile);
+    }
+    // Under a profile without the option the field cannot affect a match.
+    let ignored = forged(|h, _| h.options.allow_warp = false);
+    assert!(loads(&ignored).is_ok_and(|l| !l.sim.match_warp_off()));
+}
+
+fn check_saved_warp(profile: sta_content::Profile) {
+    let content = Arc::new(ContentDb::builder().profile(profile).build().unwrap());
     let map = Arc::new(sta_content::MapDef::empty());
     let game = |allow_warp: bool| {
         let setup = GameSetup {
@@ -457,9 +467,6 @@ fn a_save_keeps_the_warp_option_and_a_header_that_disagrees_is_refused() {
         let lied = forge(&bytes, |h, _| h.options.allow_warp = !allow);
         assert!(matches!(load(&lied), Err(SaveError::Invalid(why)) if why.contains("warp option")), "option {allow}");
     }
-    // under a profile the option does not count for, the field is ignored and does not refuse
-    let ignored = forged(|h, _| h.options.allow_warp = false);
-    assert!(loads(&ignored).is_ok_and(|l| !l.sim.match_warp_off()));
 }
 
 /// A save keeps the game setup's build-time modifier in its header and its snapshot; a header

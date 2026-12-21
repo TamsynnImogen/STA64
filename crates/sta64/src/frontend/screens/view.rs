@@ -451,13 +451,10 @@ pub(crate) fn warp_label(on: bool) -> (&'static str, &'static str) {
     if on { (WARP_ON_KEY, WARP_ON_FALLBACK) } else { (WARP_OFF_KEY, WARP_OFF_FALLBACK) }
 }
 
-/// The caption of the "warp allowed" control, or `None` where the content does not offer the option (anything but
-/// the stock Armada II profile with content that has warp: `GameOptions::warp_offered`). STA64's own, INTERIM: it is
-/// offered in the skirmish as in the lobby (whether the original offers it outside a network match is not
-/// established), the control sits in the slot of Director's Cut (the two belong to different profiles, so they never
-/// show together), and the default is on.
+/// The original skirmish offers a default-on choice. The hook can hide it.
+/// STA64 shares the slot with Director's Cut, which is exclusive to Armada I.
 pub(crate) fn warp_caption(ctx: &Ctx) -> Option<String> {
-    sta_sim::setup::GameOptions::warp_offered(&ctx.data.content).then(|| {
+    ctx.data.warp_offered().then(|| {
         let (key, fallback) = warp_label(ctx.draft.options.allow_warp);
         ctx.strings.and_then(|s| s.native_label(key)).filter(|s| !s.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
     })

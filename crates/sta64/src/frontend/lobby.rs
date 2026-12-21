@@ -1888,7 +1888,7 @@ pub fn on_buttons(
                 }
             }
             MpAct::ToggleDiplomacy => {}
-            MpAct::ToggleWarp if sta_sim::setup::GameOptions::warp_offered(&data.content) => {
+            MpAct::ToggleWarp if data.warp_offered() => {
                 if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
                     let mut o = s.view().options;
                     o.allow_warp = !o.allow_warp;

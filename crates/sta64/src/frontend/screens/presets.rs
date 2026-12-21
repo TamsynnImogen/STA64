@@ -192,7 +192,7 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
     // The match option "warp allowed" (#1102): a preset made before the option has no key and loads it on; where the
     // content does not offer it the saved value is ignored (the option stays on), but an invalid value is still refused.
     let allow_warp = fields.get("allow_warp").map_or(Ok(true), |value| boolean(value, "allow_warp"))?;
-    draft.options.allow_warp = allow_warp || !sta_sim::setup::GameOptions::warp_offered(&data.content);
+    draft.options.allow_warp = allow_warp || !data.warp_offered();
     draft.colour = match get("colour")? {
         "default" => None,
         value => Some(number(value, "colour")?),
@@ -479,6 +479,13 @@ mod tests {
         assert!(text.contains("allow_warp=false\n"));
         assert!(!load_at(&file, &data).unwrap().options.allow_warp, "round trip with the option off");
         assert!(load_at(&file, &other).unwrap().options.allow_warp, "ignored where it is not offered");
+        for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut hook = data.clone();
+            hook.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+            assert!(!load_at(&file, &hook).unwrap().options.allow_warp, "{profile:?}");
+            hook.show_warp = false;
+            assert!(load_at(&file, &hook).unwrap().options.allow_warp, "no hidden preset veto");
+        }
         // a preset from before the option, and one with a key an older build does not know
         std::fs::write(&file, text.replace("allow_warp=false\n", "")).unwrap();
         assert!(load_at(&file, &data).unwrap().options.allow_warp, "no key: on");

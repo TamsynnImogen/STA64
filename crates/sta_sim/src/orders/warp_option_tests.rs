@@ -1,5 +1,5 @@
 //! The match option "warp allowed" (#1102): with `GameOptions::allow_warp` off no craft warps in
-//! a stock Armada II match, and a script cannot turn warp back on. On the approach scene's ships
+//! an Armada II family match, and a script cannot turn warp back on. On the approach scene's ships
 //! (`approach_tests::db`); nothing here is game data.
 
 use std::sync::Arc;
@@ -90,12 +90,12 @@ fn warps_only_with_the_option(what: &str, order: impl Fn(&mut Sim, EntityId) -> 
 }
 
 #[test]
-fn the_default_is_on_and_only_stock_armada_ii_content_with_warp_is_offered_the_option() {
+fn the_default_is_on_and_the_armada_ii_family_supports_the_option() {
     assert!(GameOptions::default().allow_warp, "warp is allowed unless the players switch it off");
-    assert!(GameOptions::warp_offered(&db(Profile::Sta2Classic, true)));
-    assert!(!GameOptions::warp_offered(&db(Profile::Sta2Classic, false)), "content without warp: nothing to choose");
-    for profile in [Profile::Native, Profile::Fo4, Profile::Fo3, Profile::Sta1Classic] {
-        assert!(!GameOptions::warp_offered(&db(profile, true)), "{profile:?}");
+    for profile in Profile::ALL {
+        let supported = matches!(profile, Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4);
+        assert_eq!(GameOptions::warp_offered(&db(profile, true)), supported, "{profile:?}");
+        assert!(!GameOptions::warp_offered(&db(profile, false)), "{profile:?}: content veto");
     }
     // a form of the options written before the field existed reads as on
     let old: GameOptions = json5::from_str(r#"{ starting_resources: "Normal", officer_limit: 0, directors_cut: false }"#).expect("the options without the field");
@@ -104,15 +104,17 @@ fn the_default_is_on_and_only_stock_armada_ii_content_with_warp_is_offered_the_o
     assert!(!off.allow_warp && !off.directors_cut);
 }
 
-/// The view carries the option, derived each tick, so a client can keep its offer honest: off only in a stock
-/// Armada II match that has it off, and never outside the profile the option counts for.
+/// The client only withholds warp orders for profiles that use the match option.
 #[test]
 fn the_view_shows_the_match_option_where_it_counts() {
-    for (profile, allow, shown_off) in [(Profile::Sta2Classic, true, false), (Profile::Sta2Classic, false, true), (Profile::Fo4, false, false), (Profile::Native, false, false)] {
+    for profile in Profile::ALL {
         let db = db(profile, true);
-        let sim = game(&db, allow);
-        assert_eq!(sim.view().attrs.match_warp_off, shown_off, "{profile:?} allow_warp {allow}");
-        assert_eq!(sim.view().attrs.match_warp_off, sim.match_warp_off());
+        for allow in [false, true] {
+            let sim = game(&db, allow);
+            let shown_off = !allow && !matches!(profile, Profile::Native | Profile::Sta1Classic);
+            assert_eq!(sim.view().attrs.match_warp_off, shown_off, "{profile:?} allow_warp {allow}");
+            assert_eq!(sim.view().attrs.match_warp_off, sim.match_warp_off());
+        }
     }
 }
 
@@ -185,11 +187,32 @@ fn the_digest_is_unchanged_with_the_option_on_and_differs_with_it_off() {
     assert_eq!(game(&db, false).section_digests().differing(&game(&db, true).section_digests()), ["movement"]);
 }
 
-/// The option counts under stock Armada II only: every other profile ignores it, as the other
-/// per-game option is ignored outside its game.
+#[test]
+fn hook_matches_keep_the_veto_through_mission_switches_movement_and_snapshot_restore() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = db(profile, true);
+        for (allow, mission) in [(false, true), (true, false), (true, true)] {
+            let mut sim = game(&db, allow);
+            let ship = spawn(&mut sim, "st_seer", 1, v(0, 0));
+            sim.step(&[Command {
+                player: PlayerId::SCRIPT, seq: 0,
+                kind: CommandKind::Edit(Edit::MissionSwitch(MissionSwitch::AllowWarp, mission)),
+            }]);
+            let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+            assert_eq!(loaded.match_warp_off(), !allow, "{profile:?}");
+            assert_eq!(loaded.digest(), sim.digest());
+            let impulse = loaded.unit(ship).unwrap().stats.max_speed;
+            let (warped, speed, distance) = fly(&mut loaded, vec![warp_move(ship)], ship);
+            assert_eq!(warped, allow && mission, "{profile:?}, match {allow}, mission {mission}");
+            assert_eq!(speed > impulse, allow && mission, "{profile:?}");
+            assert!(distance > n(500), "{profile:?}: order still executes");
+        }
+    }
+}
+
 #[test]
 fn other_profiles_ignore_the_option() {
-    for profile in [Profile::Native, Profile::Fo4, Profile::Fo3, Profile::Sta1Classic] {
+    for profile in [Profile::Native, Profile::Sta1Classic] {
         let db = db(profile, true);
         let run = |allow: bool| {
             let mut sim = game(&db, allow);
@@ -232,7 +255,7 @@ fn a_snapshot_keeps_the_option_and_one_from_before_it_loads_with_warp_allowed() 
     let mut reserved = current.clone();
     reserved[4..6].copy_from_slice(&57u16.to_le_bytes());
     assert_eq!(Sim::from_snapshot(&reserved, Some(Arc::clone(&db))).err(), Some(SnapshotError::FormatVersion { found: 57 }));
-    let other = self::db(Profile::Fo4, true);
+    let other = self::db(Profile::Sta1Classic, true);
     let forged = chain::with(&game(&other, true).snapshot(), chain::WARP_ALLOWED, vec![0]);
     match Sim::from_snapshot(&forged, Some(other)) {
         Err(SnapshotError::Corrupt(why)) => assert!(why.contains("warp option"), "{why}"),
@@ -242,7 +265,13 @@ fn a_snapshot_keeps_the_option_and_one_from_before_it_loads_with_warp_allowed() 
 
 #[test]
 fn a_replay_records_the_option_and_plays_back_from_supported_formats() {
-    let db = db(Profile::Sta2Classic, true);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        check_warp_replay(profile);
+    }
+}
+
+fn check_warp_replay(profile: Profile) {
+    let db = db(profile, true);
     let record = |allow: bool| {
         let mut rec = Recorder::with_interval(&setup(&db, options(allow)), 5);
         let mut s = None;

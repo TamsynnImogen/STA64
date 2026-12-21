@@ -577,7 +577,8 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
     let colours = TeamColours::load_for(vfs, db.profile());
     let base_version = ScreenData::version_in(vfs);
     let show_officer_limit = ScreenData::officer_control(db.profile(), cfg.as_ref());
-    Ok(FrontEndData { screens: ScreenData { content: db, races, colours, show_officer_limit, maps, mods, base_name: install_root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned()), base_version }, scene, menu_music })
+    let show_warp = ScreenData::warp_control(db.profile(), cfg.as_ref());
+    Ok(FrontEndData { screens: ScreenData { content: db, races, colours, show_officer_limit, show_warp, maps, mods, base_name: install_root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned()), base_version }, scene, menu_music })
 }
 
 type RemountIntro<'w> = (

@@ -858,9 +858,15 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
 
 #[test]
 fn the_host_sets_warp_and_build_time_while_the_room_is_open_and_the_joiner_only_sees_them() {
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::FleetOps4] {
+        host_warp_and_build_time(profile);
+    }
+}
+
+fn host_warp_and_build_time(profile: sta_content::Profile) {
     let r = relay();
     let mut d = data();
-    d.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap());
+    d.content = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
     let (mut h, mut g) = (app_with(d.clone(), None, 1.0), app_with(d, None, 1.0));
     host_through_screens(&mut h, &r, "Picard", "");
     pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
@@ -890,6 +896,19 @@ fn the_host_sets_warp_and_build_time_while_the_room_is_open_and_the_joiner_only_
     let (mh, mg) = (h.world_mut().resource_mut::<NetLaunch>().0.take().unwrap(), g.world_mut().resource_mut::<NetLaunch>().0.take().unwrap());
     assert!(!mh.start.options.allow_warp && !mg.start.options.allow_warp);
     assert_eq!((mh.start.options.build_time_percent, mg.start.options.build_time_percent), (95, 95));
+}
+
+#[test]
+fn the_host_cannot_toggle_a_hidden_hook_warp_control() {
+    let r = relay();
+    let mut d = data();
+    d.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+    d.show_warp = false;
+    let mut h = app_with(d, None, 1.0);
+    host_through_screens(&mut h, &r, "Picard", "");
+    pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
+    assert!(act_entity(&mut h, MpAct::ToggleWarp).is_none() && !has_text(&mut h, "Warp:"));
+    assert!(session_of(&h).view().options.allow_warp);
 }
 
 #[test]
