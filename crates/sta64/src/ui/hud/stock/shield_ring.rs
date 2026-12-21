@@ -203,9 +203,10 @@ fn style([now, cap]: [Fixed; 2], palette: [Color; 3], fixed: bool) -> (f32, Colo
 }
 
 pub(in crate::ui::hud) fn update(
-    feed: Res<HudFeed>, mount: Option<Res<Mounted>>, mut policy: Local<Option<Policy>>,
+    feed: Res<HudFeed>, (mount, strings): (Option<Res<Mounted>>, Option<Res<Strings>>),
+    mut policy: Local<Option<Policy>>,
     segments: Query<(&Segment, Entity)>, mut nodes: Query<&mut Node>, mut images: Query<&mut GuiImage>,
-    strings: Option<Res<Strings>>, mut tips: Query<(&mut ShieldHint, &mut Tooltip)>,
+    mut tips: Query<(&mut ShieldHint, &mut Tooltip)>,
 ) {
     if mount.as_ref().is_some_and(|m| m.is_changed()) { *policy = None; }
     if segments.is_empty() { return; }
