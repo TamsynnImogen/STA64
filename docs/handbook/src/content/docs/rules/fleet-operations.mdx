@@ -56,7 +56,7 @@ apply in all three Fleet Operations profiles and in none of the classic ones
 | Resource gifts to an ally | race ODF: `allowGiveDilithium`, `allowGiveMetal`, `allowGiveCrew`, and for the second and fourth resource `allowGiveLatinum` / `allowGiveBiomatter` (4.0, Roots) or `allowGiveTritan` / `allowGiveSupply` (3.x) | 4.0 and Roots: every resource may be given unless the race sets its key to `0`. 3.x: the same, except the first resource, which stays off unless the race sets `allowGiveDilithium = 1`. A race file written for one build's spelling does nothing in the other |
 | Ship gifts | unit ODF: `giveIsAllowed` | all three |
 | Communications menu (gifts, vessel log) | none | opens in all three |
-| Allied repair at a yard | shipyard ODF: `alliedRepairUpgrade` names a buildable object | once the yard has built that object, a confirmed ally may repair there, and the yard cannot build it again. All three |
+| Allied repair at a yard | shipyard ODF: `alliedRepairUpgrade` names a buildable object | once the yard has built that object, a confirmed ally may repair there, and the yard cannot build it again; an AI-owned ally yard whose class names the key admits confirmed allies without building it. All three |
 | Which yard a repair order picks | shipyard ODF: `repairFacility` | without a named yard, a ship goes to the yard with the lowest travel time plus a penalty per ship already queued there: 2 seconds per ship in all three (the hooks replace the stock routine). Stock Armada II (`sta2classic`) adds 5 seconds per ship and takes only the ship's own yards, not a team mate's; Armada I takes the nearest own or allied yard |
 | Ship-upgrade pods | pod ODF: `isShipUpgrade`, `upgradeSystem`, `upgradeLevel`, `upgradeMultiplier` | 3.x: a shield pod of any level raises shield capacity and a weapon pod of any level raises weapon damage. 4.0 and Roots keep the stock Armada II split: level 2 raises shield absorption or weapon damage, level 3 shield capacity or the reload rate |
 | Single-use build yard | `classLabel = "buildyard"`, `moduleConf`, `vanishEffect` | the yard launches its product and then removes itself; its module menu comes from `moduleConf`. The stock HUD uses each valid `module#ButtonRect` independently. Slots without a usable rectangle stay in the command grid. The yard resolves `module#ButtonTooltip` through your string table and shows the value as written if there is no match. The first visible ASCII character of `module#Type` identifies the type. Digits and punctuation also count in `buildItem#Code`. For example, `7typeAllowed = 1` permits one module of type `7`. Zero or absent sets no limit and a negative value blocks the type. The hooks build the yard on the shipyard class, so like a shipyard it takes ships for repair and decommissioning unless `repairFacility` or `decommissionFacility` is `0`, and reads `pushBuildItem#` and `alliedRepairUpgrade`. All three |
@@ -104,13 +104,11 @@ allowGiveCrew = 0
 The same race under 4.0 or Roots would only need `allowGiveCrew = 0`.
 
 Not yet per build: the gift ratios (`giveToOtherRace…Ratio`) are not read in
-any profile; an AI-owned ally yard whose class names an `alliedRepairUpgrade`
-admits allies without the upgrade in the original, which STA64 does not do yet;
-the shield-impact tint and size are not yet set per build; `alwaysDeductValues`
-and `forceAudioVisual` are not read yet. In 3.x, a special weapon with
-`showOnlyIfHasTech = 1` has no button at all while the team lacks its
-technology (without the key the button shows greyed); Fleet Operations 4 and
-Roots do not read the key.
+any profile; the shield-impact tint and size are not yet set per build;
+`alwaysDeductValues` and `forceAudioVisual` are not read yet. In 3.x, a special
+weapon with `showOnlyIfHasTech = 1` has no button at all while the team lacks
+its technology (without the key the button shows greyed); Fleet Operations 4
+and Roots do not read the key.
 
 A drain written for STA64 and the originals alike, with invented names:
 

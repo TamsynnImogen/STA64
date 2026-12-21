@@ -335,6 +335,115 @@ fn every_fo_hook_admits_an_allys_upgraded_yard() {
     }
 }
 
+/// Every FO hook build admits a confirmed ally at an AI-owned yard whose class names an
+/// `alliedRepairUpgrade`, even before the upgrade is built (read from the hooks, static).
+#[test]
+fn ai_owned_ally_yard_with_upgrade_key_admits_allies_before_upgrade_in_fo_hooks() {
+    use crate::command::Edit;
+    use crate::view::Relation;
+    use sta_content::Profile;
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for control in [Control::Ai(String::new()), Control::RemoteAi(String::new())] {
+            let db = db_on(Some(profile), |u| if u.odf == "fx_yard" { u.repair.allied_upgrade = Some("fx_cruiser".into()) });
+            let players = vec![
+                PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: control.clone() },
+                PlayerSetup { id: PlayerId(2), team: TeamId(2), race: "fx".into(), control: Control::Human },
+            ];
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db), players, options: GameOptions::default(),
+            });
+            let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, -600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let rel = |from: u8, to: u8| Command { player: PlayerId::SCRIPT, seq: 0,
+                kind: CommandKind::Edit(Edit::SetRelation { from: PlayerId(from), to: PlayerId(to), relation: Relation::Ally }) };
+            sim.step(&[rel(1, 2), rel(2, 1)]);
+            let mut w = W { sim, yard, ship };
+            w.damage(ship);
+            assert!(crate::context::repair_yard_for(&db, &w.sim.view(), PlayerId(2), yard), "{profile:?} {control:?}: client view");
+            let c = Command { player: PlayerId(2), seq: 9, kind: CommandKind::Order(Order::Repair { units: vec![ship], yard: Some(yard) }) };
+            w.sim.step(&[c]);
+            assert_eq!(w.sim.repairs().yard_of(ship), Some(yard), "{profile:?} {control:?}: sim");
+        }
+        // Without `alliedRepairUpgrade` on the yard class, an AI-owned ally yard is still refused.
+        let db = db_on(Some(profile), |_| {});
+        let players = vec![
+            PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Ai(String::new()) },
+            PlayerSetup { id: PlayerId(2), team: TeamId(2), race: "fx".into(), control: Control::Human },
+        ];
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db), players, options: GameOptions::default(),
+        });
+        let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, -600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let rel = |from: u8, to: u8| Command { player: PlayerId::SCRIPT, seq: 0,
+            kind: CommandKind::Edit(Edit::SetRelation { from: PlayerId(from), to: PlayerId(to), relation: Relation::Ally }) };
+        sim.step(&[rel(1, 2), rel(2, 1)]);
+        let mut w = W { sim, yard, ship };
+        w.damage(ship);
+        assert!(!crate::context::repair_yard_for(&db, &w.sim.view(), PlayerId(2), yard), "{profile:?}: no key");
+        let c = Command { player: PlayerId(2), seq: 9, kind: CommandKind::Order(Order::Repair { units: vec![ship], yard: Some(yard) }) };
+        w.sim.step(&[c]);
+        assert_eq!(w.sim.repairs().yard_of(ship), None, "{profile:?}: no key");
+    }
+}
+
+/// A human-owned ally yard with `alliedRepairUpgrade` does not admit allies before the upgrade is
+/// built (read from the hooks, static).
+#[test]
+fn human_owned_ally_yard_with_upgrade_key_requires_upgrade_in_fo_hooks() {
+    use crate::command::Edit;
+    use crate::view::Relation;
+    use sta_content::Profile;
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = db_on(Some(profile), |u| if u.odf == "fx_yard" { u.repair.allied_upgrade = Some("fx_cruiser".into()) });
+        let players = vec![
+            PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Human },
+            PlayerSetup { id: PlayerId(2), team: TeamId(2), race: "fx".into(), control: Control::Human },
+        ];
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db), players, options: GameOptions::default(),
+        });
+        let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, -600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let rel = |from: u8, to: u8| Command { player: PlayerId::SCRIPT, seq: 0,
+            kind: CommandKind::Edit(Edit::SetRelation { from: PlayerId(from), to: PlayerId(to), relation: Relation::Ally }) };
+        sim.step(&[rel(1, 2), rel(2, 1)]);
+        let mut w = W { sim, yard, ship };
+        w.damage(ship);
+        assert!(!crate::context::repair_yard_for(&db, &w.sim.view(), PlayerId(2), yard), "{profile:?}: client view");
+        let c = Command { player: PlayerId(2), seq: 9, kind: CommandKind::Order(Order::Repair { units: vec![ship], yard: Some(yard) }) };
+        w.sim.step(&[c]);
+        assert_eq!(w.sim.repairs().yard_of(ship), None, "{profile:?}: sim");
+    }
+}
+
+/// Stock Armada II ignores `alliedRepairUpgrade` and never admits an ally's yard, even when
+/// AI-owned (read from the executable, static).
+#[test]
+fn stock_a2_never_admits_ai_owned_ally_yard() {
+    use crate::command::Edit;
+    use crate::view::Relation;
+    use sta_content::Profile;
+    let db = db_on(Some(Profile::Sta2Classic), |u| if u.odf == "fx_yard" { u.repair.allied_upgrade = Some("fx_cruiser".into()) });
+    let players = vec![
+        PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Ai(String::new()) },
+        PlayerSetup { id: PlayerId(2), team: TeamId(2), race: "fx".into(), control: Control::Human },
+    ];
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db), players, options: GameOptions::default(),
+    });
+    let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, -600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let rel = |from: u8, to: u8| Command { player: PlayerId::SCRIPT, seq: 0,
+        kind: CommandKind::Edit(Edit::SetRelation { from: PlayerId(from), to: PlayerId(to), relation: Relation::Ally }) };
+    sim.step(&[rel(1, 2), rel(2, 1)]);
+    let mut w = W { sim, yard, ship };
+    w.damage(ship);
+    let c = Command { player: PlayerId(2), seq: 9, kind: CommandKind::Order(Order::Repair { units: vec![ship], yard: Some(yard) }) };
+    w.sim.step(&[c]);
+    assert_eq!(w.sim.repairs().yard_of(ship), None);
+}
+
 #[test]
 fn stock_armada_two_repairs_only_at_the_ships_own_yards() {
     use sta_content::Profile;

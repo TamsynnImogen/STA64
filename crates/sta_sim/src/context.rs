@@ -155,7 +155,8 @@ pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, targe
         let friendly = match db.profile() {
             sta_content::Profile::Sta1Classic => mutual(),
             profile if profile.has_fo_hook() => yard.owner == player || mutual()
-                && view.allied_repair_yards.binary_search(&target).is_ok(),
+                && (view.allied_repair_yards.binary_search(&target).is_ok()
+                    || (def.repair.allied_upgrade.is_some() && view.ai_seats.contains(&yard.owner))),
             _ => yard.owner == player || matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
         };
         friendly && yard.hull[0] > Fixed::ZERO && !yard.flags.contains(UnitFlags::DYING)
