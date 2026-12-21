@@ -2396,7 +2396,11 @@ impl Weapons {
                 _ => {
                     // Armada II family: a candidate behind a planet (from the unit's centre) is
                     // passed over before the best is chosen (read from the executable, static).
-                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t) && !invalid(t) && !planets.block(u.pos, t.pos, t.id));
+                    // The ordered target stays a candidate there (Roots, closing on it out of
+                    // reach): when it scores best, the fire is held (read from the executable,
+                    // static). Armada I and Native leave it out.
+                    let left_out = |t: &Entity| !db.profile().is_armada2() && Some(t.id) == ordered;
+                    let candidates = units.iter().filter(|t| !left_out(t) && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t) && !invalid(t) && !planets.block(u.pos, t.pos, t.id));
                     let best = super::targeting::best(db, u, reach, fire, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));
                     best

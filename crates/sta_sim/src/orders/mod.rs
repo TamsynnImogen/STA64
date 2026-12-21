@@ -732,7 +732,9 @@ impl Sim {
                     let derelicts = targeting::Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
                     // A target marked invalid for the craft's team is no pick (`combat::invalid_target`).
                     let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t);
-                    let current = self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| ok(t) && flat(pos, t.pos) <= reach).map(|t| t.id);
+                    // The current target is kept within the same scan reach the picks test (3D in the
+                    // Armada II family, `targeting::scan_distance`).
+                    let current = self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| ok(t) && targeting::scan_distance(&db, u, t) <= reach).map(|t| t.id);
                     // The best-scoring candidate, else (Armada II family) the nearest: a score at or
                     // below the floor is no best.
                     let pick = current.or_else(|| {
@@ -746,7 +748,7 @@ impl Sim {
                     // enemy once the mark is gone (read from the executable, static). A search and
                     // destroy moves on instead (the hunt passes marked enemies over and roams).
                     let held_back = pick.is_none() && db.profile().is_armada2() && !matches!(job, Job::SearchAndDestroy) && self.units.iter().any(|t| {
-                        self.marked_for(u, t) && flat(pos, t.pos) <= reach
+                        self.marked_for(u, t) && targeting::scan_distance(&db, u, t) <= reach
                             && targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
                     });
                     match pick {

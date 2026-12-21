@@ -698,3 +698,63 @@ fn scan_reach_counts_height_in_the_armada_two_family_only() {
         assert_eq!(super::targeting::nearest(&db, u, reach, only()).map(|e| e.id), expect, "{profile:?}: nearest");
     }
 }
+
+/// Roots, an attack order closing on its target out of reach: the engine fires at its table's
+/// best-scoring enemy and the table keeps the ordered target, so a best-scoring ordered target out
+/// of reach holds the fire while a weaker enemy sits in reach (read from the executable, static).
+/// An ordered target that scores lower leaves the fire to the one in reach. Invented values.
+#[test]
+fn roots_holds_opportunity_fire_while_a_best_scoring_ordered_target_is_out_of_reach() {
+    let defs = [("st_weak", Some(0.1)), ("st_strong", Some(5.0)), ("st_faint", Some(0.01))];
+    for (ordered, fires) in [("st_strong", false), ("st_faint", true)] {
+        let mut sim = approach_tests::sim(powered_db(Profile::Fo4, &defs));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let s = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let mut ids = Vec::new();
+        for (name, z) in [("st_weak", 250), (ordered, 1000)] {
+            let id = sim.spawn_def(db.key(name).unwrap(), PlayerId(2), v(0, z), AHEAD).unwrap();
+            let t = sim.units.get_mut(id).unwrap();
+            t.hull[0] = Fixed::from_int(500);
+            t.shields.now[0] = Fixed::from_int(500);
+            t.flags = t.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+            ids.push(id);
+        }
+        // The shooter's engines are off, so the ordered target stays out of reach.
+        let shooter = sim.units.get_mut(s).unwrap();
+        shooter.flags = shooter.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+        let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![s], target: ids[1] }) };
+        let fired = targets_of_shooter(&mut sim, vec![order], 30 * 6);
+        assert_eq!(fired, if fires { vec![ids[0]] } else { vec![] }, "ordered {ordered}");
+    }
+}
+
+/// An attack without a commanded target keeps its current target within the same scan reach the
+/// picks test: in the Armada II family the 3D centre distance, so a target raised out of it is
+/// dropped for one in reach. Invented values.
+#[test]
+fn an_attack_without_a_target_keeps_its_target_within_the_scan_reach_in_three_dimensions() {
+    for profile in ARMADA_TWO {
+        let defs = [("st_weak", Some(0.1)), ("st_strong", Some(5.0))];
+        let mut sim = approach_tests::sim(powered_db(profile, &defs));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let s = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let mut ids = Vec::new();
+        for (name, z) in [("st_weak", -300), ("st_strong", 1100)] {
+            let id = sim.spawn_def(db.key(name).unwrap(), PlayerId(2), v(0, z), AHEAD).unwrap();
+            let t = sim.units.get_mut(id).unwrap();
+            t.hull[0] = Fixed::from_int(500);
+            t.shields.now[0] = Fixed::from_int(500);
+            t.flags = t.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+            ids.push(id);
+        }
+        let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::AttackAny { units: vec![s] }) };
+        WorldSource::step(&mut sim, &[order]);
+        WorldSource::step(&mut sim, &[]);
+        assert_eq!(sim.weapons.attack_of(s), Some(ids[1]), "{profile:?}: the better target first");
+        // Raised 800 off the plane: still 1100 away on the plane, about 1360 in 3D, past the 1200 reach.
+        sim.units.get_mut(ids[1]).unwrap().pos.y = Fixed::from_int(800);
+        WorldSource::step(&mut sim, &[]);
+        WorldSource::step(&mut sim, &[]);
+        assert_eq!(sim.weapons.attack_of(s), Some(ids[0]), "{profile:?}");
+    }
+}

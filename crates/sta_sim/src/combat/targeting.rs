@@ -228,7 +228,7 @@ pub(crate) fn nearest<'a>(db: &ContentDb, u: &Entity, reach: Fixed, candidates: 
 /// The centre distance from `u` to `t` that [`best`] and [`nearest`] test a scan reach against.
 /// Armada II family: in 3D, as the engine takes its target candidates (read from the executable,
 /// stock and the Roots engine alike, static). Armada I (paused) and Native: on the map plane.
-fn scan_distance(db: &ContentDb, u: &Entity, t: &Entity) -> Fixed {
+pub(crate) fn scan_distance(db: &ContentDb, u: &Entity, t: &Entity) -> Fixed {
     if db.profile().is_armada2() {
         distance_3d(u.pos, t.pos)
     } else {
