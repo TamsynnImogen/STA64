@@ -153,9 +153,12 @@ pub struct WorldView {
     /// into `MapDef::regions`. Every other region stands where the map placed it.
     #[serde(default)]
     pub field_centres: Vec<(u32, Vec3)>,
-    /// Completed Fleet Operations 4 allied-repair upgrades, by yard id.
+    /// Completed Fleet Operations allied-repair upgrades, by yard id.
     #[serde(default)]
     pub allied_repair_yards: Vec<EntityId>,
+    /// Seats whose setup said `Control::Ai` or `Control::RemoteAi`, ascending id.
+    #[serde(default)]
+    pub ai_seats: Vec<PlayerId>,
     /// Producers a craft they built is still leaving through their build output (the way out the production node
     /// gives it), ascending id. A yard animated by its building holds its pose while this lasts. Derived; no state of
     /// its own.

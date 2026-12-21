@@ -9,7 +9,8 @@
 //!   `repairFacility = 1`, owned by: the ship's owner in Sta2Classic (stock
 //!   takes its own team object's yards only, S); the owner or a confirmed ally
 //!   in Armada I; the owner or a confirmed ally's yard opened by its
-//!   `alliedRepairUpgrade` in the FO profiles (H); the owner or a team mate in
+//!   `alliedRepairUpgrade` in the FO profiles (H; or an AI-owned ally yard
+//!   whose class names one, without the upgrade built); the owner or a team mate in
 //!   Native (ours).
 //! - *Ships (D).* A live craft that can move, owned by the ordering player
 //!   (any for scripts), whose ODF does not say `canShipyardRepair = 0`, and
@@ -379,7 +380,8 @@ impl Sim {
             let friendly = match db.profile() {
                 sta_content::Profile::Sta1Classic => diplomacy.confirmed_ally(owner, y.owner),
                 profile if profile.has_fo_hook() => y.owner == owner || diplomacy.confirmed_ally(owner, y.owner)
-                    && self.fleet_ops4.ally_yards.contains(&yard),
+                    && (self.fleet_ops4.ally_yards.contains(&yard)
+                        || (def.repair.allied_upgrade.is_some() && self.ai_seats.contains(&y.owner))),
                 // Stock Armada II takes the ship's own team object's yards only (read from the
                 // executable, static); a team-game ally's yard is not one.
                 sta_content::Profile::Sta2Classic => y.owner == owner,
