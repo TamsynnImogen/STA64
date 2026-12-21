@@ -21,6 +21,8 @@ thiserror.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+# Streaming metadata for the local legacy document inventory.
+serde_json.workspace = true
 # #2213's layer fixture packs `.fpq` archives.
 sta_fpq.workspace = true
 # The install tests resolve models the way the renderer does (`sta_assets::find_model`).
@@ -30,4 +32,8 @@ sta_testkit.workspace = true
 
 [[example]]
 name = "odf_references"
+test = true
+
+[[example]]
+name = "legacy_formats"
 test = true

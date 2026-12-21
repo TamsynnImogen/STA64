@@ -6018,6 +6018,7 @@ dependencies = [
  "a2fmt",
  "json5",
  "serde",
+ "serde_json",
  "sha2",
  "sta_assets",
  "sta_bzn",
