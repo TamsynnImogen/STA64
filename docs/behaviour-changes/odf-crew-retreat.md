@@ -1,4 +1,4 @@
-# PR #0: AI craft retreat to repair (`retreatStrength`, `crewRetreatRatio`, `crewRedStatus`)
+# PR #2420: AI craft retreat to repair (`retreatStrength`, `crewRetreatRatio`, `crewRedStatus`)
 
 Evidence grade: read from the executable, static.
 
