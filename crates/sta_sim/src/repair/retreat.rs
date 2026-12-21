@@ -9,7 +9,8 @@
 //! - Measure: shield ratio in Armada I and stock Armada II; under the Fleet Operations hooks,
 //!   shield ratio when maximum shields exceed maximum hull, otherwise hull ratio.
 //! - Fallback: under the Fleet Operations hooks, if no eligible repair yard is available (or
-//!   `canShipyardRepair = 0`), the craft warps to its team's rally point (start position).
+//!   `canShipyardRepair = 0`), the craft warps to the team's start position. Interim: what sets the
+//!   original's point is not established (bench), so the start position is STA64's stand-in.
 //! - Skips starbases, special-forces craft, immobile/dying/unfinished craft, and craft already
 //!   queued for repair. Armada I applies to AI-owned craft only until bench-confirmed.
 
@@ -33,7 +34,8 @@ const CREW_POOL_MIN: Fixed = Fixed::from_int(100);
 /// Default `crewRedStatus` (0.25) when the race ODF omits it (read from the executables, static).
 const DEFAULT_CREW_RED: Fixed = Fixed::from_bits(1 << 30);
 
-/// Arrival margin around the AI team's rally point so an FO craft already there does not re-issue warp.
+/// Arrival margin around the stand-in point so an FO craft already there does not re-issue the warp
+/// (STA64's own choice, not read from the original).
 const RALLY_ARRIVED_RANGE: Fixed = Fixed::from_int(200);
 
 fn fixed_ratio(num: Fixed, den: Fixed) -> Fixed {
