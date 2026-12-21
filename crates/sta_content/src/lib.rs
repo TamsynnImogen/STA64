@@ -87,6 +87,7 @@ pub use db::DEFAULT_TECH_TREE;
 pub use def::ROOTS_SOUTH_BUFFER;
 pub use def::STARBASE_FOOTPRINT_BUFFER;
 pub use def::A1BaseOfficers;
+pub use def::Controller;
 pub use def::A1SpecialDef;
 pub use def::A1SpecialKind;
 pub use def::ProvidedResearch;

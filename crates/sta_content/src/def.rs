@@ -32,6 +32,19 @@ impl ClassLabel {
     pub fn new(label: &str) -> ClassLabel {
         ClassLabel(label.to_ascii_lowercase())
     }
+
+    /// The labels STA64 runs as craft whatever their movement (`sta_sim::EntityKind::of`).
+    /// SIM-30: `colony` is the colony ship, a craft in the original (RTTI `Colony` is a `Craft`).
+    pub fn is_craft(&self) -> bool {
+        matches!(self.0.as_str(), "craft" | "freighter" | "constructionrig" | "wingman" | "repairship" | "cargo_ship"
+            | "evolver" | "scavenger" | "fighter" | "colony")
+    }
+
+    /// The labels STA64 runs as stations (`sta_sim::EntityKind::of`).
+    pub fn is_station(&self) -> bool {
+        matches!(self.0.as_str(), "starbase" | "shipyard" | "buildyard" | "research" | "mining" | "p_mining"
+            | "sensor" | "trading_station")
+    }
 }
 
 /// Movement limits, from a craft's physics ODF (`physicsFile`).
@@ -357,6 +370,26 @@ pub struct RepairDef {
 pub enum FerengiRole {
     Trader,
     Scavenger,
+}
+
+/// The behaviour controller a classic engine attaches to a placed object by its `aiName`
+/// (read from the executables, static): it runs the object's orders and its idle routine.
+/// `crate::unit` resolves the name per profile; an empty or unknown name gives none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Controller {
+    /// The general craft controller.
+    Craft,
+    /// The starbase controller: the craft controller with its own idle routine.
+    Starbase,
+    ColonyShip,
+    Trader,
+    Salvage,
+    RepairShip,
+    CargoShip,
+    Mine,
+    Missile,
+    /// The Fleet Operations hooks' fighter controller.
+    Fighter,
 }
 
 /// Where a hardpoint can aim, relative to the unit's heading, without
@@ -950,6 +983,14 @@ pub struct UnitDef {
     /// search-and-destroy (read from the executable, static; Armada I has no such key). Read by
     /// `sta_sim`'s order admission; the default (false) admits them.
     pub combat_orders_refused: bool,
+    /// The behaviour controller `aiName` names under the content's profile (`None`: empty or
+    /// unknown). See [`Controller`].
+    pub controller: Option<Controller>,
+    /// A classic profile and no controller: the engine attaches nothing, so the object carries
+    /// out no order, from a player, a computer player or a mission script (read from the
+    /// executables, static). STA64's own profile keeps orders for every craft and station. Read
+    /// by `sta_sim`'s order admission; the default (false) admits them.
+    pub orders_refused: bool,
     /// The income keys of the resource node a planet names (`resource =`): mining
     /// rate, trickle, `isInfinite` and `amt<slot>` (CON-51). `None` when the node
     /// has none. Typed content only: the sim's use of it is SIM-72's.
@@ -1647,6 +1688,8 @@ impl UnitDef {
             ferengi_role: None,
             attack_modes_off: false,
             combat_orders_refused: false,
+            controller: None,
+            orders_refused: false,
             node_income: None,
             race: String::new(),
             model: String::new(),
