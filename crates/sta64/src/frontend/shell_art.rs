@@ -475,28 +475,30 @@ fn apply_shell_key(rgba: &mut Rgba) -> bool {
 
 /// Fleet Operations normally paints the column names into the picture.
 /// Some skins leave the row empty. Only draw native headings when both
-/// interior cells are flat to within one colour step (8-bit rounding).
+/// interior cells have less than 2:1 contrast even between their lightest
+/// and darkest pixels. This conservative native threshold also covers a
+/// dim star field or a shaded bar. Preserve ambiguous or translucent art.
 /// The team cell is at the frame edge, so it can include the border.
 /// This is a presentation fallback, evaluated only when mounting the image.
 fn blank_setup_headings(rgba: &Rgba) -> bool {
+    use bevy::color::Luminance;
     let size = Vec2::new(rgba.width as f32, rgba.height as f32);
     [Slot::HeadControl, Slot::HeadSide].into_iter().all(|slot| {
         let r = crate::frontend::screens::stock::layout::fleet_ops_region(slot).px(size);
         let min = r.min.ceil().as_uvec2();
         let max = r.max.floor().as_uvec2();
         if !min.cmplt(max).all() { return false; }
-        let mut low = [255; 4];
-        let mut high = [0; 4];
+        let (mut low, mut high) = (1.0_f32, 0.0_f32);
         for y in min.y..max.y {
             let start = (y as usize * rgba.width as usize + min.x as usize) * 4;
             let end = start + (max.x - min.x) as usize * 4;
             let Some(row) = rgba.pixels.get(start..end) else { return false };
             for pixel in row.chunks_exact(4) {
-                for i in 0..4 {
-                    low[i] = low[i].min(pixel[i]);
-                    high[i] = high[i].max(pixel[i]);
-                    if high[i] - low[i] > 1 { return false; }
-                }
+                if pixel[3] != 255 { return false; }
+                let luma = Color::srgb_u8(pixel[0], pixel[1], pixel[2]).luminance();
+                low = low.min(luma);
+                high = high.max(luma);
+                if high + 0.05 >= 2.0 * (low + 0.05) { return false; }
             }
         }
         true
@@ -1426,8 +1428,13 @@ mod tests {
         let mut image = sta_assets::Rgba {
             width: 800, height: 600, has_alpha: false, pixels: [24, 9, 10, 255].repeat(800 * 600),
         };
-        image.pixels[4 * (60 * 800 + 60)] += 1;
         assert!(super::blank_setup_headings(&image));
+        let first = 4 * (60 * 800 + 60);
+        image.pixels[first..first + 3].copy_from_slice(&[32, 30, 36]);
+        assert!(super::blank_setup_headings(&image));
+        image.pixels[first + 3] = 0;
+        assert!(!super::blank_setup_headings(&image));
+        image.pixels[first + 3] = 255;
         for x in [60, 170] {
             let i = 4 * (60 * 800 + x);
             image.pixels[i] = 250;
