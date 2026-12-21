@@ -629,7 +629,9 @@ fn read_layer_info(layer: &sta_vfs::Layer) -> Option<(PathBuf, Vec<u8>)> {
 
 /// A built-in A2FO module follows the most specific active list and all
 /// required/rejected entries. An installed core supplies legacy load-all mode.
-pub(crate) fn a2fo_module_selected(vfs: &Vfs, name: &str) -> bool {
+/// Selection expresses policy only. It does not prove that a native consumer
+/// is present or that any code ran. The inventory uses this same decision.
+pub fn a2fo_module_selected(vfs: &Vfs, name: &str) -> bool {
     let mut active = None;
     let (mut required, mut rejected) = (false, false);
     let unmounted_data = host_data_dir(vfs).filter(|&data| !vfs.layers().iter().any(|layer| layer.root == data));

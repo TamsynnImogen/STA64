@@ -218,6 +218,40 @@ fn records(data: &[u8], mut at: usize) -> Result<Vec<Rec<'_>>, BznError> {
     Ok(out)
 }
 
+/// Location and framing of one record in an Armada binary map. The offset
+/// points to the record's type tag. Size excludes the eight-byte header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordHeader {
+    pub kind: u32,
+    pub offset: usize,
+    pub size: usize,
+}
+
+/// Inspect record framing without interpreting a payload. Text and SOL maps
+/// have no such layout. Unknown tags are useful to local compatibility tools
+/// even when the map reader finds no object associated with one of them.
+pub fn record_layout(data: &[u8]) -> Result<impl Iterator<Item = RecordHeader> + '_, BznError> {
+    let a1_tag = a1::has_header_marker(data);
+    let mut offset = if a1_tag {
+        let header = a1::inspect_header(data)?;
+        header.binary_save.then_some(header.metadata_offset)
+    } else if data.starts_with(b"version") && !sol::is_sol(data)
+        && text_value(data, b"BinaryMode [1] =").is_some_and(|v| v.eq_ignore_ascii_case("true"))
+    {
+        binary_start(data)
+    } else {
+        None
+    }.ok_or(BznError::NotBzn)?;
+    Ok(records(data, offset)?.into_iter().map(move |record| {
+        // Match a1::body. The three bytes above an A1 tag are not part
+        // of its type. Later map readers compare the whole word.
+        let kind = if a1_tag { record.kind & 255 } else { record.kind };
+        let header = RecordHeader { kind, offset, size: record.data.len() };
+        offset += 8 + header.size;
+        header
+    }))
+}
+
 /// Where the records of a binary map start: after the first `true` of the header and the line break.
 fn binary_start(data: &[u8]) -> Option<usize> {
     let start = data.windows(4).position(|w| w == b"true").map(|i| i + 4)?;
