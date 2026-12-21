@@ -37,6 +37,10 @@
 //! [`Sim::leader_idle`]) the follower is held instead: it gets no new steering that tick and
 //! keeps the target it last had. A follower flying its own solo point (STA64's G6 stuck
 //! recovery, not in the original) takes the plain-move rule on that point instead.
+//!
+//! A guard keeping station beside its ward ([`guard_station`]) takes the same follow branch
+//! on its station point, the ward standing in for the leader (read from the executable,
+//! static; `crate::orders::guard`).
 
 use sta_core::{EntityId, Fixed, Vec3};
 
@@ -242,13 +246,39 @@ pub(crate) fn follower_slot(
     slot: Vec3,
     leader_idle: bool,
 ) -> Option<Vec3> {
-    let Some(d) = db.unit(u.def) else { return Some(slot) };
+    follow_branch(db, obstacles, u, Some(group), slot, leader_idle)
+}
+
+/// The same follow branch for a guard keeping station on its ward (`crate::orders::guard`):
+/// the original's guard runs its station point through the routine formation followers use
+/// (read from the executable, static). `station`: the station point; `ward_idle`: the ward
+/// has no order left (the hold case). `None`: hold, the guard keeps its current target.
+pub(crate) fn guard_station(
+    db: &sta_content::ContentDb,
+    obstacles: &[GoalObstacle],
+    u: &crate::world::Entity,
+    group: Option<crate::group::GroupId>,
+    station: Vec3,
+    ward_idle: bool,
+) -> Option<Vec3> {
+    follow_branch(db, obstacles, u, group, station, ward_idle)
+}
+
+fn follow_branch(
+    db: &sta_content::ContentDb,
+    obstacles: &[GoalObstacle],
+    u: &crate::world::Entity,
+    group: Option<crate::group::GroupId>,
+    point: Vec3,
+    followed_idle: bool,
+) -> Option<Vec3> {
+    let Some(d) = db.unit(u.def) else { return Some(point) };
     if u.kind != EntityKind::Craft || u.mobile_station || d.is_starbase {
-        return Some(slot);
+        return Some(point);
     }
-    match first_hit(obstacles, u.id, u.pos, d.radius, Some(group), slot) {
-        None => Some(slot),
-        Some(_) if leader_idle => None,
-        Some((centre, reach)) => Some(displaced(u.pos, centre, reach, slot).unwrap_or(slot)),
+    match first_hit(obstacles, u.id, u.pos, d.radius, group, point) {
+        None => Some(point),
+        Some(_) if followed_idle => None,
+        Some((centre, reach)) => Some(displaced(u.pos, centre, reach, point).unwrap_or(point)),
     }
 }

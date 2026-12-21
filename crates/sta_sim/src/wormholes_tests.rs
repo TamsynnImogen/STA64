@@ -819,7 +819,7 @@ fn a_follower_takes_its_leaders_gate_whatever_the_travel_switch_and_follows_agai
     assert!(through, "the follower went through");
     let at = pos(&sim, b);
     assert!((at.0 - 5000.0).abs() < 500.0 && (at.1 - 5000.0).abs() < 500.0, "beside its leader on the far side: {at:?}");
-    assert!(matches!(sim.scripted.job(b), Some(crate::orders::Job::Guard { ward }) if *ward == a), "follows again");
+    assert!(matches!(sim.scripted.job(b), Some(crate::orders::Job::Guard { ward, .. }) if *ward == a), "follows again");
 }
 
 /// Seat 1's `a` is ordered to a point beyond the second gate. Whether it went through a gate and

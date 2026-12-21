@@ -4,28 +4,55 @@
 //! Rule (Armada II GUARD, command 23; read from the executable, static): the ward is the
 //! command's target object; the script call needs both objects to be live craft and tests
 //! no owner and no special-forces flag; its parameter and voice flag are not applied. The
-//! guard fires at the ward's attacker, else at targets of opportunity, keeps a station
-//! beside the ward and stops when the ward is no live craft. On Armada I a guard whose ward goes
-//! into a wormhole takes the same gate and guards again on the far side (the original's follow,
-//! #1481, `crate::wormholes`). Not modelled: fleet-leader formation, special weapons.
-//!
-//! STA64's reading (the numbers are authored, **not measured**): the order is
-//! [`Job::Guard`]. The craft keeps a station at `spacing` from the ward on the
-//! side it is on, `spacing` being twice the two radii (at least
-//! [`MIN_SPACING`]): it flies there when it is farther than one spacing from
-//! it and stops within half a spacing. An enemy craft that is attacking the
-//! ward and stands within the leash of the ward (the guard's attack range plus
-//! the spacing) is attacked through the ordinary attack order, so the
-//! approach closes in; the attack ends, and the craft goes back to its station,
-//! when that enemy dies, is not seen or leaves the leash. Anything else in
-//! range is left to the fire at targets of opportunity every moving or idle
-//! craft has. The order ends (the craft stops) when the ward is gone, dying or
-//! no craft. A player may guard an own or allied craft; scripts and the bench
-//! any craft. Self-guarding is refused.
+//! order ends (the craft stops) when the ward is gone, dying or no craft. A player may guard
+//! an own or allied craft; scripts and the bench any craft. Self-guarding is refused. On
+//! Armada I a guard whose ward goes into a wormhole takes the same gate and guards again on
+//! the far side (the original's follow, #1481, `crate::wormholes`).
 //!
 //! A ward may also be a station (#1474): the stock commands name ship and facility targets
 //! (read from data), and the original's test is its craft flag, which stations carry (read
 //! from the executable, static).
+//!
+//! **Armada II family** (stock Armada II, Fleet Operations 3.x, Evolution, Roots; read from
+//! the executable, static; [`Sim::step_guard_a2`]):
+//!
+//! - When the order is given, the guard stores an offset ([`Job::Guard`]): the direction from
+//!   the ward to the guard, as long as the larger of a multiple of the two radii and the
+//!   rules file's `FORMATION_SPACING`. It is never re-expressed afterwards.
+//! - Its enemy, every tick: the ward's attacker when the ward took an enemy hit within the
+//!   last second, else what an idle craft would pick in its weapon reach. It fires at that
+//!   enemy without an attack order, so it never chases it.
+//! - The far point lies beside the ward, a fixed margin past the two radii, toward the guard
+//!   (no enemy) or toward the enemy.
+//! - A station ward with no enemy (not an orbital mining station) is circled at three times
+//!   that distance, as a colony ship circles its planet.
+//! - Otherwise a guard farther than the planning distance from the far point flies there by
+//!   the path planner. Nearer, with an enemy, it only turns toward it. Nearer, with no enemy,
+//!   it keeps station: the stored world-frame offset is read as right, up and forward
+//!   components in the ward's facing frame, so the station turns with the ward's heading and
+//!   matches the side the guard stood on only while the ward faces the world's forward axis (a
+//!   quirk of the original). It is anchored on the ward's goal while the ward is on a move,
+//!   else on its position. That point takes the `avoidanceClass` follow
+//!   branch ([`crate::avoid::goal::guard_station`]): inside a stopped outsider it is displaced
+//!   while the ward moves and the guard is held (no new steering) while the ward is idle.
+//! - Roots only: the order is dropped when the ward is not in its team's sight.
+//!
+//! Not modelled: an AI fleet's guard flying its formation slot, the ward's wormhole transit,
+//! the guard's own fleet orientation, special weapons. INTERIM (STA64's own): the ward's
+//! attacker is the nearest enemy whose order or guard fire targets the ward (STA64 keeps no
+//! last-attacker record); the guard flies at its own speed (the original scales it from the
+//! ward's speed as formation followers do), and turns toward an enemy at its own turn rate.
+//! The Fleet Operations hooks look a ward that is no live craft up again in the engine's
+//! list of every craft, matching a field of their own; no writer of that field was found
+//! (read from the executable, static), so STA64 has no such fallback.
+//!
+//! **Native** keeps STA64's authored reading (the numbers are **not measured**): the craft
+//! keeps a station at `spacing` from the ward on the side it is on, `spacing` being twice
+//! the two radii (at least [`MIN_SPACING`]): it flies there when it is farther than one
+//! spacing from it and stops within half a spacing. An enemy craft that is attacking the
+//! ward and stands within the leash of the ward (the guard's attack range plus the spacing)
+//! is attacked through the ordinary attack order; the attack ends, and the craft goes back to
+//! its station, when that enemy dies, is not seen or leaves the leash.
 //!
 //! Armada I (`Sta1Classic`, #1474; measured on the original, the tick read from the
 //! executable, static): a player may guard an enemy's craft too. The guard never chases:
@@ -41,6 +68,7 @@ use sta_content::{ContentDb, ContentKey, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
 use super::{Job, db_radius, flat};
+use crate::combat::ordnance_motion::{difference, direction, length};
 use crate::combat::targeting;
 use crate::movement::approach;
 use crate::relations::Diplomacy;
@@ -52,6 +80,33 @@ use crate::Sim;
 pub const MIN_SPACING: i32 = 100;
 /// Armada I: how far from the ward's centre the guard keeps (measured on the original).
 pub const A1_SPACING: i32 = 100;
+/// Armada II family: the station offset's length is at least the two radii times this,
+/// 1.25 (read from the executable, static).
+const OFFSET_RADII: Fixed = Fixed::from_bits(5 << 30);
+/// Armada II family: the far point lies this far past the two radii from the ward's centre,
+/// units (read from the executable, static).
+const FAR_MARGIN: i32 = 50;
+/// Armada II family: a station ward is circled at this many times the far point's distance
+/// (read from the executable, static).
+const CIRCLE_FACTOR: i32 = 3;
+/// Armada II family: the original's move-to-object planning distance, a constant in the
+/// executable, units: farther than this from the far point the guard flies there by the path
+/// planner (read from the executable, static).
+const PLANNING_DISTANCE: i32 = 1000;
+/// The class label of the orbital mining station class, whose wards are not circled (the
+/// engine tests that class; read from the executable, static).
+const ORBITAL_MINING_CLASS: &str = "p_mining";
+
+/// Armada II family guard decisions of one tick ([`Sim::step_guard_a2`]), ascending guard id:
+/// read by the weapons and the kinematics later in the same tick.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct GuardTick {
+    /// Each guard's enemy, fired at without an attack order.
+    pub(crate) fire: Vec<(EntityId, EntityId)>,
+    /// Guards near their far point with an enemy: they only turn toward it.
+    pub(crate) face: Vec<(EntityId, EntityId)>,
+}
+
 /// Armada I: how far past [`A1_SPACING`] the guard may drift before it flies back, and how far
 /// its goal may lag the moving point before it is set again (STA64's own tolerance).
 const A1_SLACK: i32 = 2;
@@ -85,11 +140,136 @@ impl Sim {
 
     /// One tick of one guard (see the module docs). `seen`: what the guard's
     /// owner sees, as the other scripted orders take it.
-    pub(super) fn step_guard(&mut self, id: EntityId, ward: EntityId, db: &ContentDb, dip: Diplomacy<'_>, seen: Option<&[EntityId]>) {
+    pub(super) fn step_guard(&mut self, id: EntityId, ward: EntityId, offset: Vec3, db: &ContentDb, dip: Diplomacy<'_>, seen: Option<&[EntityId]>) {
         if self.armada1() {
             self.step_guard_a1(id, ward);
+        } else if db.profile().is_armada2() {
+            self.step_guard_a2(id, ward, offset, db, dip, seen);
+        } else {
+            self.step_guard_native(id, ward, db, dip, seen);
+        }
+    }
+
+    /// The station offset of a guard order given now (Armada II family, module docs): from the
+    /// ward toward the guard, as long as the larger of [`OFFSET_RADII`] times the two radii and
+    /// `FORMATION_SPACING`. Zero when either is gone or they share a centre.
+    pub(super) fn guard_offset(&self, id: EntityId, ward: EntityId) -> Vec3 {
+        let (Some(u), Some(w)) = (self.units.get(id), self.live_ward(ward)) else { return Vec3::ZERO };
+        let spacing = (OFFSET_RADII * (db_radius(self, u) + db_radius(self, w))).max(self.group_rules().formation_spacing);
+        let d = difference(u.pos, w.pos);
+        let len = length(d);
+        if len == Fixed::ZERO {
+            return Vec3::ZERO;
+        }
+        let unit = direction(d, len);
+        Vec3 { x: unit.x * spacing, y: unit.y * spacing, z: unit.z * spacing }
+    }
+
+    /// One tick of an Armada II family guard (module docs).
+    fn step_guard_a2(&mut self, id: EntityId, ward: EntityId, offset: Vec3, db: &ContentDb, dip: Diplomacy<'_>, seen: Option<&[EntityId]>) {
+        let Some(u) = self.units.get(id).cloned() else { return };
+        let Some(w) = self.live_ward(ward).cloned() else {
+            self.end_guard(id);
+            return;
+        };
+        // Roots: the engine drops the order when the ward is out of the guard's team's sight
+        // (read from the executable, static).
+        if db.profile() == Profile::Fo4 && dip.is_seat(u.owner) && seen.is_some_and(|ids| ids.binary_search(&ward).is_err()) {
+            self.end_guard(id);
             return;
         }
+        let enemy = self.guard_enemy(&u, &w, db, dip, seen);
+        if let Some(e) = enemy {
+            self.scripted.guard_tick.fire.push((id, e));
+        }
+        let enemy_pos = enemy.and_then(|e| self.units.get(e)).map(|e| e.pos);
+        let reach = db_radius(self, &u) + db_radius(self, &w) + Fixed::from_int(FAR_MARGIN);
+        let toward = difference(enemy_pos.unwrap_or(u.pos), w.pos);
+        let far = match length(toward) {
+            len if len == Fixed::ZERO => w.pos,
+            len => {
+                let dir = direction(toward, len);
+                Vec3 { x: w.pos.x + dir.x * reach, y: w.pos.y + dir.y * reach, z: w.pos.z + dir.z * reach }
+            }
+        };
+        let orbital = db.unit(w.def).is_some_and(|d| d.class.0 == ORBITAL_MINING_CLASS);
+        if enemy.is_none() && w.kind == EntityKind::Station && !orbital {
+            // Circled as a colony ship circles its planet (the same routine in the original).
+            let radius = reach * Fixed::from_int(CIRCLE_FACTOR);
+            if let Some(point) = crate::colony::orbit_point(w.pos, u.pos, radius, u.stats.too_close_to_turn) {
+                self.set_target(id, Some(point));
+            }
+            return;
+        }
+        if length(difference(u.pos, far)) > Fixed::from_int(PLANNING_DISTANCE) {
+            self.set_target(id, Some(far));
+            return;
+        }
+        if let Some(e) = enemy {
+            // Turn toward the enemy, no move (`orders::guard_face_plans`).
+            self.set_target(id, None);
+            self.scripted.guard_tick.face.push((id, e));
+            return;
+        }
+        // Keep station: the offset in the ward's facing frame, on the ward's goal while it moves.
+        let anchor = if self.on_plain_move(&w) { w.target.unwrap_or(w.pos) } else { w.pos };
+        let turned = crate::group::rotate_offset(offset, w.heading);
+        let station = Vec3 { x: anchor.x + turned.x, y: anchor.y + turned.y, z: anchor.z + turned.z };
+        let point = match self.follower_obstacles() {
+            Some((db, obstacles)) => {
+                let group = self.groups.of_entity(id).map(|g| g.id);
+                crate::avoid::goal::guard_station(&db, &obstacles, &u, group, station, self.leader_idle(ward))
+            }
+            None => Some(station),
+        };
+        // Held: no new steering, the target it had stays (the original ignores the result).
+        if let Some(point) = point {
+            self.set_target(id, Some(point));
+        }
+    }
+
+    /// The Armada II family guard's enemy (module docs): the ward's attacker when the ward took
+    /// an enemy hit within the last second, else the pick of an idle craft in its weapon reach.
+    /// `None` for an unarmed guard and for a unit of no seat.
+    fn guard_enemy(&self, u: &Entity, w: &Entity, db: &ContentDb, dip: Diplomacy<'_>, seen: Option<&[EntityId]>) -> Option<EntityId> {
+        let reach = approach::attack_range(db, db.unit(u.def)?)?;
+        if !dip.is_seat(u.owner) {
+            return None;
+        }
+        let derelicts = targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let ok = |t: &Entity| targeting::candidate(db, u, t, dip, &self.perception, seen, None, derelicts) && !self.marked_for(u, t);
+        let hit = self.alerts.since_hit(w.id, self.clock).is_some_and(|age| age < u64::from(TICK_HZ));
+        if hit {
+            // INTERIM: STA64 keeps no last-attacker record; the nearest enemy whose order or
+            // guard fire targets the ward stands in for it.
+            let attacker = self.units.iter()
+                .filter(|t| matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.id != w.id)
+                .filter(|t| self.weapons.current_target(t.id) == Some(w.id) && ok(t))
+                .min_by_key(|t| (flat(w.pos, t.pos), t.id));
+            if let Some(t) = attacker {
+                return Some(t.id);
+            }
+        }
+        if self.alerts.opportunity(u.id, self.clock, false) == crate::alert::Opportunity::No {
+            return None;
+        }
+        let candidates: Vec<&Entity> = self.units.iter().filter(|t| ok(t)).collect();
+        targeting::best(db, u, reach, false, candidates.iter().copied())
+            .or_else(|| targeting::nearest(u, reach, candidates.iter().copied()))
+            .map(|t| t.id)
+    }
+
+    /// The Armada II family guards turning toward their enemy this tick: braking, no target.
+    pub(crate) fn guard_face_plans(&self) -> Vec<(EntityId, crate::kinematics::Plan)> {
+        self.scripted.guard_tick.face.iter().filter_map(|&(id, enemy)| {
+            let u = self.units.get(id)?;
+            let e = self.units.get(enemy)?;
+            u.target.is_none().then(|| (id, crate::kinematics::Plan { face: Some(e.pos), ..Default::default() }))
+        }).collect()
+    }
+
+    /// One tick of a Native guard (module docs: STA64's authored station).
+    fn step_guard_native(&mut self, id: EntityId, ward: EntityId, db: &ContentDb, dip: Diplomacy<'_>, seen: Option<&[EntityId]>) {
         let Some(u) = self.units.get(id).cloned() else { return };
         let Some((wpos, wradius)) = self.live_ward(ward).map(|w| (w.pos, db_radius(self, w))) else {
             self.end_guard(id);
@@ -181,14 +361,18 @@ impl Sim {
     /// the guard aiming at, or ordered to attack, the ward; the nearest one) is within the
     /// guard's weapon reach. At any alert level and without moving (measured on the original:
     /// a guard at green fired at the ward's attacker; read from the executable, static).
+    /// Armada II family: this tick's guard enemies (`step_guard_a2`), fired at the same way.
     pub(crate) fn guard_fire_targets(&self) -> Vec<(EntityId, EntityId)> {
-        if self.scripted.is_empty() || !self.armada1() {
+        if !self.armada1() {
+            return self.scripted.guard_tick.fire.clone();
+        }
+        if self.scripted.is_empty() {
             return Vec::new();
         }
         let Some(db) = self.content.as_deref() else { return Vec::new() };
         let dip = Diplomacy::new(&self.players, &self.relations);
         self.scripted.rows.iter().filter_map(|(id, job)| {
-            let Job::Guard { ward } = *job else { return None };
+            let Job::Guard { ward, .. } = *job else { return None };
             let u = self.units.get(id)?;
             self.live_ward(ward)?;
             if self.alerts.since_hit(ward, self.clock).is_none_or(|age| age >= u64::from(TICK_HZ)) {

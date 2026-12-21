@@ -157,12 +157,17 @@ fn a_guard_row_survives_and_an_unknown_tag_or_a_cut_file_is_a_load_error() {
         }
         assert_eq!(loaded.snapshot(), bytes, "snapshot format {format}");
     }
-    // The guard's job tag is the second byte from the end of the scripted record; an unknown tag
+    // The guard's job tag comes right before its ward and station offset at the end of the
+    // scripted record (#2233 added the offset to the variant and kept its tag); an unknown tag
     // is what a build without guards would meet.
     let rows = sim.scripted.to_rows();
+    let Some((_, crate::orders::Job::Guard { ward, offset })) = rows.last().cloned() else { panic!("no guard row") };
+    assert_ne!(offset, Vec3::ZERO, "the offset is stored");
+    let back_rows = back.scripted.to_rows();
+    assert!(matches!(back_rows.last(), Some((_, crate::orders::Job::Guard { offset: o, .. })) if *o == offset), "the offset survives");
     let record = chain::enc(&ScriptedRec { version: 1, rows });
     let mut forged = record.clone();
-    let tag = forged.len() - 2;
+    let tag = forged.len() - chain::enc(&(ward, offset)).len() - 1;
     assert_eq!(forged[tag], 6, "Job::Guard is the seventh variant, tag 6");
     forged[tag] = 7;
     let bad = chain::with(&bytes, chain::SCRIPTED, forged);

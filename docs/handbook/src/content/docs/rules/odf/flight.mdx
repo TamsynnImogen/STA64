@@ -14,6 +14,7 @@ sources:
   - crates/sta_sim/src/boundary/contact.rs
   - crates/sta_sim/src/repair/dock.rs
   - crates/sta_sim/src/group/formation_move.rs
+  - crates/sta_sim/src/orders/guard.rs
   - crates/sta_sim/src/combat/fire_node.rs
 adr:
   - "0004 D1"
@@ -93,6 +94,40 @@ the two objects' full bounding radii added together.
   it is too (STA64's choice: the original's result is undefined there).
 
 Armada I and Native do not apply this rule.
+
+## Guard orders
+
+A guard order (the guard command, also given by mission scripts) keeps a craft
+beside its ward. In Armada II and the Fleet Operations profiles it follows the
+original:
+
+- When the order is given, the guard takes an offset from the ward toward where
+  it stands, as long as the larger of a multiple of the two bounding radii and
+  the rules file's `FORMATION_SPACING`.
+- Its enemy is the ward's attacker when the ward was hit very recently, else
+  what an idle craft would pick in its weapon reach. It fires at that enemy
+  without an attack order, so it never chases it.
+- A guard far from the point beside the ward (toward itself, or toward the
+  enemy) flies there by the path planner. Near it, with an enemy, it only turns
+  toward the enemy.
+- A station ward with no enemy is circled, wider than the point beside it, the
+  way a colony ship circles its planet. An orbital mining station is not
+  circled.
+- Otherwise the guard keeps station. The offset is read in the ward's own
+  facing frame, so the station turns with the ward. It matches the side the
+  guard stood on only while the ward faces the map's forward direction (a quirk
+  of the original, kept). While the ward is on a move, the station is placed
+  at the ward's goal, not at the ward.
+- The station point takes the formation follower's test above: inside a
+  stopped craft, station or planet, it is turned toward the object's edge while
+  the ward is on its way, and the guard is held (no new steering) while the
+  ward is idle.
+- Roots only: the order ends when the ward is out of the guard's team's sight.
+
+A guard flies at its own speed (the original matches it to the ward's speed,
+as for formation followers), and its attacker is the nearest enemy whose order
+targets the ward (STA64 keeps no record of who hit the ward last). Both are
+interim. Armada I keeps its own guard rule. Native keeps STA64's own station.
 
 ## Flight control of a physics file
 

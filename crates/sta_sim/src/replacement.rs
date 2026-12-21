@@ -922,7 +922,7 @@ impl Sim {
         use crate::orders::Job;
         let transport = self.transports.target_of(id);
         let command = match self.scripted.job(id) {
-            Some(Job::Guard { ward }) => CarriedOrder::Guard(*ward),
+            Some(Job::Guard { ward, .. }) => CarriedOrder::Guard(*ward),
             Some(Job::SearchAndDestroy) => CarriedOrder::SearchAndDestroy,
             Some(Job::Scout { .. } | Job::A1Scout(_)) => CarriedOrder::Scout,
             Some(Job::Patrol { points, .. }) if points.len() == 2 => CarriedOrder::Patrol(points[1]),
@@ -1599,7 +1599,7 @@ CrewCost = -30
             assert!(sim.apply_scripted(OWNER, &Order::Guard { units: vec![source], ward }));
             sim.step(&[use_weapon(source, Target::None)]);
             let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
-            assert_eq!(sim.scripted.job(result), Some(&crate::orders::Job::Guard { ward }), "{profile:?}");
+            assert!(matches!(sim.scripted.job(result), Some(&crate::orders::Job::Guard { ward: w, .. }) if w == ward), "{profile:?}");
 
             // A source with no order hands nothing on.
             let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "replacementMaintainOrders = 1\n", mobile);
