@@ -1,4 +1,4 @@
-# attackPower targets scanned in 3D and held out of reach (PR #0)
+# attackPower targets scanned in 3D and held out of reach (PR #2448)
 
 ## Needs your check
 

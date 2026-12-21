@@ -1,4 +1,4 @@
-# PR #0: ODF: attackPower targets scanned in 3D and held out of reach (Armada II family)
+# PR #2448: ODF: attackPower targets scanned in 3D and held out of reach (Armada II family)
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
