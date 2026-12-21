@@ -310,6 +310,7 @@ fn advanced_layout_in_every_window_and_scale() {
             Slot::AdvancedTechLevel,
             Slot::AdvancedOfficers,
             Slot::AdvancedSpeed,
+            Slot::AdvancedBuildTime,
             Slot::AdvancedDefault,
             Slot::AdvancedClose,
             Slot::AdvancedCancel,
@@ -412,6 +413,110 @@ fn warp_content(profile: sta_content::Profile, rule: Option<bool>) -> Arc<sta_co
     let db = sta_content::ContentDb::builder().profile(profile).build().unwrap();
     let rules = db.rules().clone().with_warp(rule);
     Arc::new(db.with_rules(rules))
+}
+
+#[test]
+fn a_localised_setup_caption_fits_its_own_box_without_scaling_its_control() {
+    let mut app = App::new();
+    app.add_systems(Update, fit_captions);
+    let panel = app.world_mut().spawn((Node::default(), CaptionBox::Plain)).id();
+    let caption = app.world_mut().spawn((
+        ChildOf(panel), Node::default(),
+        crate::ui::sprite_font::sprite_text("A long title", 17.0, Color::WHITE),
+    )).id();
+    app.world_mut().get_mut::<ComputedNode>(panel).unwrap().size = Vec2::new(160.0, 48.0);
+    for (width, height, fit) in [(320.0, 30.0, 0.5), (150.0, 60.0, 0.8), (120.0, 40.0, 1.0)] {
+        app.world_mut().get_mut::<ComputedNode>(caption).unwrap().size = Vec2::new(width, height);
+        app.update();
+        assert_eq!(app.world().get::<UiTransform>(caption).unwrap().scale, Vec2::splat(fit));
+        assert_eq!(app.world().get::<UiTransform>(panel).unwrap().scale, Vec2::ONE);
+    }
+    app.world_mut().entity_mut(panel).insert(CaptionBox::LeadingIcon);
+    {
+        let mut node = app.world_mut().get_mut::<ComputedNode>(panel).unwrap();
+        node.size = Vec2::new(120.0, 40.0);
+        node.inverse_scale_factor = 0.5;
+    }
+    app.update();
+    let label = app.world().get::<UiTransform>(caption).unwrap();
+    assert_eq!(label.scale, Vec2::splat(80.0 / 120.0));
+    assert_eq!(label.translation.x, Val::Px(10.0));
+    assert_eq!(app.world().get::<UiTransform>(panel).unwrap(), &UiTransform::IDENTITY);
+}
+
+#[test]
+fn the_officer_visibility_switch_hides_only_the_hook_selector_and_keeps_the_limit() {
+    use sta_content::Profile::*;
+    use sta_assets::cfg_h::CfgH;
+    for profile in [Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+        assert!(ScreenData::officer_control(profile, None));
+        for value in [0, 1, 2] {
+            let text = format!("int GAME_OPTIONS_OFFICERS = {value};\nint MP_OFFICER_LIST_SIZE = 2;\nOfficer MP_OFFICER_LIMIT[2] = {{ \"fx_low\", 20, \"fx_high\", 80 }};");
+            let visible = ScreenData::officer_control(profile, Some(&CfgH::parse(&text)));
+            assert_eq!(visible, value == 1 || matches!(profile, Sta1Classic | Sta2Classic | Native));
+            let (rules, warnings) = sta_content::Rules::from_header(&text);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let mut data = four_races();
+            data.show_officer_limit = visible;
+            data.content = Arc::new(warp_content(profile, None).as_ref().clone().with_rules(rules));
+            assert_eq!(data.content.rules().officer_limit(0), Some(20));
+            assert_eq!(data.content.rules().officer_limit(1), Some(80));
+            for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+                let mut app = app_with(data.clone(), None, 1.0);
+                app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+                go(&mut app, Screen::Advanced);
+                let has_control = app.world_mut().query::<&Act>().iter(app.world()).any(|a| *a == Act::CycleOfficerLimit);
+                assert_eq!(has_control, visible, "{profile:?} flag {value}");
+                app.world_mut().resource_mut::<SetupDraft>().cycle_officer_limit(&data);
+                assert_eq!(app.world().resource::<SetupDraft>().options.officer_limit, u32::from(visible));
+            }
+        }
+    }
+}
+
+#[test]
+fn build_time_steps_are_bounded_and_survive_the_advanced_dialog_and_launch() {
+    use sta_content::Profile::*;
+    for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+        for profile in [Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+            let mut data = four_races();
+            data.content = warp_content(profile, None);
+            let mut app = app_with(data.clone(), None, 1.0);
+            app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+            go(&mut app, Screen::Setup);
+            press(&mut app, Act::Goto(Screen::Advanced));
+            let choices = |app: &mut App| {
+                let mut values: Vec<_> = app.world_mut().query::<&Act>().iter(app.world())
+                    .filter_map(|a| if let Act::SetBuildTime(n) = a { Some(*n) } else { None })
+                    .collect();
+                values.sort_unstable();
+                values
+            };
+            let percent = |app: &App| app.world().resource::<SetupDraft>().options.build_time_percent;
+            if profile == Sta1Classic {
+                assert!(choices(&mut app).is_empty());
+                continue;
+            }
+            assert_eq!(choices(&mut app), [95, 105]);
+            press(&mut app, Act::SetBuildTime(95));
+            assert_eq!(percent(&app), 95);
+            press(&mut app, Act::CloseAdvanced(false));
+            assert_eq!(percent(&app), 100);
+            press(&mut app, Act::Goto(Screen::Advanced));
+            let high = if matches!(profile, Sta2Classic | Native) { 295 } else { 200 };
+            for (limit, available) in [(5, 10), (high, high - 5)] {
+                app.world_mut().resource_mut::<SetupDraft>().options.build_time_percent = limit;
+                settle(&mut app);
+                assert_eq!(choices(&mut app), [available]);
+            }
+            press(&mut app, Act::DefaultOptions);
+            assert_eq!(percent(&app), 100);
+            press(&mut app, Act::SetBuildTime(105));
+            press(&mut app, Act::CloseAdvanced(true));
+            let setup = app.world().resource::<SetupDraft>().to_setup(&data).unwrap();
+            assert_eq!(setup.options.build_time_counted(&setup.content), 105);
+        }
+    }
 }
 
 #[test]

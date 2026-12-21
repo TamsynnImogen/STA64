@@ -1846,6 +1846,13 @@ pub fn on_buttons(
                     s.set_options(o);
                 }
             }
+            MpAct::SetBuildTime(percent) => {
+                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
+                    let mut options = s.view().options;
+                    options.build_time_percent = sta_content::build_time::normalize(data.content.profile(), percent);
+                    s.set_options(options);
+                }
+            }
             MpAct::CycleTechLevel => {
                 if let Some(s) = mp.session.as_mut() {
                     let mut o = s.view().options;
@@ -1856,7 +1863,7 @@ pub fn on_buttons(
             }
             MpAct::CycleOfficers => {
                 let count = data.content.rules().officer_limits.len();
-                if let (Some(s), true) = (mp.session.as_mut(), count > 0) {
+                if let (Some(s), true) = (mp.session.as_mut(), data.show_officer_limit && count > 0) {
                     let mut o = s.view().options;
                     o.officer_limit = ((o.officer_limit as usize + 1) % count) as u32;
                     s.set_options(o);

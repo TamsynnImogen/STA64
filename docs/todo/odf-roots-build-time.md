@@ -6,7 +6,7 @@
 
 ## Follow-ups
 
-- [ ] Set-up screens for the build-time modifier: a slider (or cycle button) in Instant Action Advanced and the host's lobby, within `sta_content::build_time::range` per profile, a presets key `build_time_percent=`, strings, and tests as for the warp option (lobby sync, preset round trip, ignored where not offered). Until then the option keeps its default in play; saves, replays and the protocol already carry it.
+- [x] Set-up screens for the build-time modifier (#2421). Instant Action Advanced and the host lobby use the profile range, guests see the host value, and presets store `build_time_percent`.
 - [ ] TrekPhysics: `trekPhysicsFile` as a second movement set chosen by a match option (stock Armada II always offered; Evolution and Roots when `GAME_OPTIONS_PHYSICS` is absent or 1; the 3.x hook has no control), with its protocol, save and digest seam. Left out of this PR.
 - [x] Roots build boost: a producer carrying a speed-enhancer effect with a negative factor builds faster by its magnitude, and the speed-boost special skips the speed multiply for a negative `speedModifier` (today clamped to at least 1). #2113. (done in the build-time and station-placement PR: `Specials::build_boost`, applied to yard, evolver and rig builds; stations may switch the boost on)
 - [ ] Armada I: `allows_station_motion` reads `ship`, which Armada I has no reader for; gate it off in Sta1Classic.

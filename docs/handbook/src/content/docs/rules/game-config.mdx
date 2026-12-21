@@ -59,6 +59,14 @@ Each self-include takes the next copy down; if no copy is left the include is
 dropped. An include of another file name takes that file's top copy. A loop
 between different files is an error and is reported with the file chain.
 
+### Show or hide the officer selector
+
+For Fleet Operations profiles, set `GAME_OPTIONS_OFFICERS` to `0` to hide
+the selector in Advanced and the lobby. Set it to `1` or omit the field
+to show the selector. The limit still comes from the selected
+`MP_OFFICER_LIMIT` entry. Hiding the control leaves that rule in force.
+Armada I and stock Armada II ignore the visibility switch.
+
 ### See which of your keys are ignored
 
 ```sh

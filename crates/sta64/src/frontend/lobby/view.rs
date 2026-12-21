@@ -41,6 +41,7 @@ pub enum MpAct {
     PickMap,
     CycleResources,
     CycleTechLevel,
+    SetBuildTime(u16),
     CycleOfficers,
     ToggleDirectorsCut,
     ToggleDiplomacy,
@@ -452,18 +453,26 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
             host && open,
         );
     }
-    let officer = ctx.data.content.rules().officer_limits.get(view.options.officer_limit as usize).map(|choice| {
-        let caption = ctx
-            .strings
-            .and_then(|st| st.native_label(&choice.key))
-            .filter(|c| !c.trim().is_empty())
-            .or_else(|| (!choice.key.trim().is_empty()).then_some(choice.key.as_str()))
-            .map_or_else(|| tr("Officer limit unavailable"), str::to_owned);
-        format!("{caption}: {}", choice.value)
-    });
-    match officer {
-        Some(c) => act_button(p, ctx, MSlot::Officers, &c, MpAct::CycleOfficers, host && open),
-        None => act_button(p, ctx, MSlot::Officers, &tr("Officer limit unavailable"), MpAct::CycleOfficers, false),
+    let r = region(MSlot::BuildTime).px(ctx.b);
+    if let Some(control) = crate::frontend::build_time::control(
+        t, r.size(), profile, view.options.build_time_percent, host && open, MpAct::SetBuildTime,
+    ) {
+        put(p, MSlot::BuildTime, r, control);
+    }
+    if ctx.data.show_officer_limit {
+        let officer = ctx.data.content.rules().officer_limits.get(view.options.officer_limit as usize).map(|choice| {
+            let caption = ctx
+                .strings
+                .and_then(|st| st.native_label(&choice.key))
+                .filter(|c| !c.trim().is_empty())
+                .or_else(|| (!choice.key.trim().is_empty()).then_some(choice.key.as_str()))
+                .map_or_else(|| tr("Officer limit unavailable"), str::to_owned);
+            format!("{caption}: {}", choice.value)
+        });
+        match officer {
+            Some(c) => act_button(p, ctx, MSlot::Officers, &c, MpAct::CycleOfficers, host && open),
+            None => act_button(p, ctx, MSlot::Officers, &tr("Officer limit unavailable"), MpAct::CycleOfficers, false),
+        }
     }
     if ctx.data.content.profile() == sta_content::Profile::Sta1Classic {
         // Armada I label.map reverses the state key names: directors_on reads Off.

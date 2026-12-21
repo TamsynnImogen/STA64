@@ -209,7 +209,7 @@ impl Plugin for ScreensPlugin {
         }
         if !app.world().contains_resource::<ScreenData>() {
             let empty = sta_content::ContentDb::builder().build().expect("empty content");
-            app.insert_resource(ScreenData { content: std::sync::Arc::new(empty), races: std::sync::Arc::new(sta_content::Races::default()), colours: Default::default(), maps: Vec::new(), mods: Vec::new(), base_name: None, base_version: None });
+            app.insert_resource(ScreenData { content: std::sync::Arc::new(empty), races: std::sync::Arc::new(sta_content::Races::default()), colours: Default::default(), show_officer_limit: true, maps: Vec::new(), mods: Vec::new(), base_name: None, base_version: None });
         }
         if !app.world().contains_resource::<State<AppState>>() {
             app.init_state::<AppState>();
@@ -255,6 +255,10 @@ impl Plugin for ScreensPlugin {
                     .after(on_settings)
                     .run_if(in_state(AppState::FrontEnd)),
             )
+            .add_systems(Update, stock::fit_captions
+                .in_set(GameSet::Ui)
+                .after(rebuild)
+                .run_if(in_state(AppState::FrontEnd)))
             .add_systems(Update, stock::paint_main_menu
                 .in_set(GameSet::Ui)
                 .after(rebuild)
@@ -592,6 +596,9 @@ pub(crate) fn on_buttons(
                 draft.options.allow_warp = !draft.options.allow_warp;
             }
             Act::ToggleWarp => {}
+            Act::SetBuildTime(percent) => {
+                draft.options.build_time_percent = sta_content::build_time::normalize(data.content.profile(), percent);
+            }
             Act::CycleMatchSpeed => draft.speed = draft.speed.next(),
             Act::CycleFog => draft.fog = draft.fog.next(),
             Act::ToggleRandomPlacement => {

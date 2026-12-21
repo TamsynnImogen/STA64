@@ -56,6 +56,7 @@ pub enum Act {
     /// The match option "warp allowed" (#1102, #1402): shown only where the content offers it.
     ToggleWarp,
     CycleMatchSpeed,
+    SetBuildTime(u16),
     PickTeamColour(usize),
     RandomTeamColour,
     CloseAdvanced(bool),
@@ -287,6 +288,7 @@ fn setup(ctx: &Ctx) -> impl Bundle {
     let draft = ctx.draft.clone();
     let map = ctx.data.maps.get(draft.map).map(|m| (m.title().to_owned(), m.slots()));
     let can_launch = draft.to_setup(ctx.data).is_some();
+    let load_game = ctx.armada_ii();
     let race_labels: Vec<_> = draft.seats.iter().map(|seat| if seat.race == super::data::RANDOM_SIDE { tr("Random") } else { ctx.data.race_label(&seat.race, ctx.strings) }).collect();
     let control_choices = SeatControl::choices(draft.observing);
     let control_labels: Vec<String> = control_choices.iter().map(|control| control.label(ctx.strings)).collect();
@@ -360,6 +362,9 @@ fn setup(ctx: &Ctx) -> impl Bundle {
         });
         p.spawn((button(&t, &tr("Advanced"), 220.0), Act::Goto(Screen::Advanced)));
         p.spawn(row(t.gap)).with_children(|r| {
+            if load_game {
+                r.spawn((button(&t, &tr("Load game"), 220.0), crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load)));
+            }
             if can_launch {
                 r.spawn((button(&t, &tr("Launch"), 220.0), Act::Launch));
             } else {
@@ -398,6 +403,7 @@ fn advanced(ctx: &Ctx) -> impl Bundle {
     };
     let resources = ctx.strings.and_then(|s| s.native_label(resources.0))
         .filter(|s| !s.trim().is_empty()).map(str::to_owned).unwrap_or_else(|| tr(resources.1));
+    let show_officer = ctx.data.show_officer_limit;
     let officer = officer_caption(ctx);
     let directors = directors_caption(ctx);
     let warp = warp_caption(ctx);
@@ -406,12 +412,19 @@ fn advanced(ctx: &Ctx) -> impl Bundle {
         if let Some(caption) = &tech {
             p.spawn((button(&t, caption, 360.0), Act::CycleTechLevel));
         }
-        if let Some(caption) = &officer {
-            p.spawn((button(&t, caption, 360.0), Act::CycleOfficerLimit));
-        } else {
-            p.spawn(disabled_button(&t, &tr("Officer limit unavailable"), 360.0));
+        if show_officer {
+            if let Some(caption) = &officer {
+                p.spawn((button(&t, caption, 360.0), Act::CycleOfficerLimit));
+            } else {
+                p.spawn(disabled_button(&t, &tr("Officer limit unavailable"), 360.0));
+            }
         }
         p.spawn((button(&t, &speed, 360.0), Act::CycleMatchSpeed));
+        if let Some(control) = crate::frontend::build_time::control(
+            &t, Vec2::new(360.0, t.button_h), profile, draft.options.build_time_percent, true, Act::SetBuildTime,
+        ) {
+            p.spawn(control);
+        }
         if let Some(caption) = &directors {
             p.spawn((button(&t, caption, 360.0), Act::ToggleDirectorsCut));
         }

@@ -241,6 +241,8 @@ fn backdrop_stems_for(screen: Screen, style: ShellStyle) -> &'static [&'static s
 }
 
 struct BackdropImage {
+    /// Native headings are needed if both column strips are blank.
+    blank_setup_headings: bool,
     image: Handle<Image>,
     opacity: f32,
     /// Width over height of the picture, for fitting it to the screen's box.
@@ -297,6 +299,10 @@ pub(crate) struct ShellBackdropBars;
 /// Native framing for an art-aligned screen when its mounted backdrop is absent.
 #[derive(Component)]
 pub(crate) struct ShellFallbackFrame;
+
+/// The player table captions may be absent even when a setup backdrop is present.
+#[derive(Component)]
+pub(crate) struct SetupHeading;
 
 /// The Advanced dialog's frame, with its fill used when the artwork is absent.
 #[derive(Component)]
@@ -467,6 +473,38 @@ fn apply_shell_key(rgba: &mut Rgba) -> bool {
     keyed
 }
 
+/// Fleet Operations normally paints the column names into the picture.
+/// Some skins leave the row empty. Only draw native headings when both
+/// interior cells have less than 2:1 contrast even between their lightest
+/// and darkest pixels. This conservative native threshold also covers a
+/// dim star field or a shaded bar. Preserve ambiguous or translucent art.
+/// The team cell is at the frame edge, so it can include the border.
+/// This is a presentation fallback, evaluated only when mounting the image.
+fn blank_setup_headings(rgba: &Rgba) -> bool {
+    use bevy::color::Luminance;
+    let size = Vec2::new(rgba.width as f32, rgba.height as f32);
+    [Slot::HeadControl, Slot::HeadSide].into_iter().all(|slot| {
+        let r = crate::frontend::screens::stock::layout::fleet_ops_region(slot).px(size);
+        let min = r.min.ceil().as_uvec2();
+        let max = r.max.floor().as_uvec2();
+        if !min.cmplt(max).all() { return false; }
+        let (mut low, mut high) = (1.0_f32, 0.0_f32);
+        for y in min.y..max.y {
+            let start = (y as usize * rgba.width as usize + min.x as usize) * 4;
+            let end = start + (max.x - min.x) as usize * 4;
+            let Some(row) = rgba.pixels.get(start..end) else { return false };
+            for pixel in row.chunks_exact(4) {
+                if pixel[3] != 255 { return false; }
+                let luma = Color::srgb_u8(pixel[0], pixel[1], pixel[2]).luminance();
+                low = low.min(luma);
+                high = high.max(luma);
+                if high + 0.05 >= 2.0 * (low + 0.05) { return false; }
+            }
+        }
+        true
+    })
+}
+
 fn load_backdrop(vfs: &Vfs, stem: &str, overlay: bool, options_sound: bool, images: &mut Assets<Image>) -> Option<BackdropImage> {
     let (mut rgba, extension) = read(vfs, stem)?;
     let authored = rgba.has_alpha && rgba.pixels.chunks_exact(4).any(|pixel| pixel[3] != 255);
@@ -489,6 +527,7 @@ fn load_backdrop(vfs: &Vfs, stem: &str, overlay: bool, options_sound: bool, imag
     let opacity = backdrop_opacity(stem, authored, !overlay && native_panel, cutout);
     let aspect = rgba.width as f32 / rgba.height.max(1) as f32;
     Some(BackdropImage {
+        blank_setup_headings: overlay && stem == SETUP_PICTURE && blank_setup_headings(&rgba),
         image: upload(rgba, images),
         opacity,
         aspect,
@@ -797,7 +836,7 @@ pub(crate) fn sync_backdrop(
     boxes: Query<(), With<StockBoxNode>>,
     backdrops: Query<(Entity, &ShellBackdrop, &ImageNode, &ChildOf)>,
     bars: Query<Entity, With<ShellBackdropBars>>,
-    mut frames: Query<&mut Visibility, With<ShellFallbackFrame>>,
+    mut frames: Query<(&mut Visibility, Has<SetupHeading>), With<ShellFallbackFrame>>,
 ) {
     let screen = *screen.get();
     let resolved = backdrop_stems_for(screen, art.style)
@@ -823,9 +862,9 @@ pub(crate) fn sync_backdrop(
             commands.entity(id).despawn();
         }
     }
-    let fallback = if layer.is_some() { Visibility::Hidden } else { Visibility::Inherited };
-    for mut visible in &mut frames {
-        visible.set_if_neq(fallback);
+    for (mut visible, heading) in &mut frames {
+        let covered = layer.is_some_and(|image| !heading || !image.blank_setup_headings);
+        visible.set_if_neq(if covered { Visibility::Hidden } else { Visibility::Inherited });
     }
     if let (Some(parent), Some(layer), false) = (parent, layer, exists) {
         let (x, y, w, h) = if screen == Screen::MapSelect && boxes.contains(parent) {
@@ -1218,7 +1257,7 @@ fn native_panel(screen: Screen) -> bool {
 fn button_for(screen: Screen, slot: Option<Slot>) -> ShellButton {
     match slot {
         Some(Slot::SpBack | Slot::SetupBack | Slot::OptionsBack) => ShellButton::Left,
-        Some(Slot::SpLoad | Slot::Launch) => ShellButton::Right,
+        Some(Slot::SpLoad | Slot::SetupLoad | Slot::Launch) => ShellButton::Right,
         Some(Slot::Advanced) => ShellButton::Wide,
         _ => match screen {
             Screen::Main => ShellButton::Main,
@@ -1383,6 +1422,28 @@ mod tests {
     use super::{ADVANCED_PICTURE, MAIN_PICTURE, OPTIONS_PICTURE, STOCK_A2_MISSION_LIST_PICTURE, apply_shell_key, backdrop_opacity, decode};
     use image::{DynamicImage, ImageFormat, RgbImage, RgbaImage};
     use std::io::Cursor;
+
+    #[test]
+    fn keep_authored_column_names_but_fill_blank_bands() {
+        let mut image = sta_assets::Rgba {
+            width: 800, height: 600, has_alpha: false, pixels: [24, 9, 10, 255].repeat(800 * 600),
+        };
+        assert!(super::blank_setup_headings(&image));
+        let first = 4 * (60 * 800 + 60);
+        image.pixels[first..first + 3].copy_from_slice(&[32, 30, 36]);
+        assert!(super::blank_setup_headings(&image));
+        image.pixels[first + 3] = 0;
+        assert!(!super::blank_setup_headings(&image));
+        image.pixels[first + 3] = 255;
+        for x in [60, 170] {
+            let i = 4 * (60 * 800 + x);
+            image.pixels[i] = 250;
+            assert!(!super::blank_setup_headings(&image));
+            image.pixels[i] = 24;
+        }
+        image.pixels.clear();
+        assert!(!super::blank_setup_headings(&image));
+    }
 
     #[test]
     fn backdrops_are_opaque_and_panel_pictures_keep_their_blend() {

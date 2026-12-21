@@ -49,6 +49,7 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
         draft.start_markers.key()
     );
     text.push_str(&format!("tech_level={}\n", draft.options.tech_level));
+    text.push_str(&format!("build_time_percent={}\n", draft.options.build_time_percent));
     for (i, seat) in draft.seats.iter().enumerate() {
         let control = match seat.control {
             SeatControl::Human => "human",
@@ -174,6 +175,12 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
     if let Some(level) = fields.get("tech_level") {
         draft.options.tech_level = number(level, "tech_level")?;
     }
+    if let Some(value) = fields.get("build_time_percent") {
+        let percent = number(value, "build_time_percent")?;
+        if sta_sim::setup::GameOptions::build_time_offered(&data.content) {
+            draft.options.build_time_percent = percent;
+        }
+    }
     draft.options.starting_resources = match get("resources")? {
         "normal" => StartingResources::Normal,
         "lots" => StartingResources::Lots,
@@ -200,6 +207,9 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
 }
 
 fn validate(draft: &SetupDraft, data: &ScreenData) -> Result<(), String> {
+    if draft.options.build_time_percent != draft.options.build_time_counted(&data.content) {
+        return Err("Saved build_time_percent is outside the profile range or step".into());
+    }
     if draft.options.tech_level >= crate::frontend::tech_level::count(data.content.profile()) {
         return Err("Saved tech level is unavailable in the mounted content".into());
     }
@@ -356,6 +366,7 @@ mod tests {
         draft.speed = MatchSpeed::Fast;
         draft.options.starting_resources = StartingResources::Lots;
         draft.options.tech_level = 3;
+        draft.options.build_time_percent = 135;
         draft.colour = Some(0);
         draft.fog = SetupFog::ShroudOnly;
         draft.random_placement = true;
@@ -376,6 +387,57 @@ mod tests {
         assert!(loaded.random_placement);
         assert!(!loaded.preview_visible);
         assert_eq!(loaded.start_markers, SetupStartMarkers::None);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    fn with_race() -> ScreenData {
+        let mut data = ScreenData::fake();
+        data.races = std::sync::Arc::new(sta_content::Races::from_defs(vec![sta_content::RaceDef {
+            stem: "fx".into(),
+            name: "fx".into(),
+            display_key: None,
+            slot: Some(0),
+            interface: None,
+            interface_sprites: None, interface_sprites_override_global: false,
+            single_player_music: None,
+            multiplayer_music: None,
+            music_tracks: Vec::new(),
+            standard_units: Vec::new(),
+            minimal_units: Vec::new(),
+            stock: [0; 4],
+            lots_stock: [0; 4],
+            normal_crew: None,
+            lots_crew: None,
+        }]));
+        data
+    }
+
+    #[test]
+    fn build_time_presets_respect_profile_and_step_and_default_old_files() {
+        let mut data = with_race();
+        let file = path("build-time");
+        let mut draft = SetupDraft::new(&data);
+        draft.options.build_time_percent = 295;
+        save_at(&file, &draft, &data).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let key = "build_time_percent=295\n";
+        assert!(text.contains(key));
+        assert_eq!(load_at(&file, &data).unwrap().options.build_time_percent, 295);
+        for value in ["0", "101", "300", "many"] {
+            std::fs::write(&file, text.replace(key, &format!("build_time_percent={value}\n"))).unwrap();
+            assert!(load_at(&file, &data).unwrap_err().contains("build_time_percent"));
+        }
+        std::fs::write(&file, text.replace(key, "")).unwrap();
+        assert_eq!(load_at(&file, &data).unwrap().options.build_time_percent, 100);
+        std::fs::write(&file, &text).unwrap();
+        for profile in [sta_content::Profile::Fo4, sta_content::Profile::Sta1Classic] {
+            data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+            if profile == sta_content::Profile::Fo4 {
+                assert!(load_at(&file, &data).unwrap_err().contains("build_time_percent"));
+            } else {
+                assert_eq!(load_at(&file, &data).unwrap().options.build_time_percent, 100);
+            }
+        }
         std::fs::remove_file(file).unwrap();
     }
 
@@ -402,24 +464,7 @@ mod tests {
     #[test]
     fn a_preset_keeps_warp_allowed_where_it_is_offered_and_loads_it_on_otherwise() {
         let offered = |on: bool| {
-            let mut data = ScreenData::fake();
-            data.races = std::sync::Arc::new(sta_content::Races::from_defs(vec![sta_content::RaceDef {
-                stem: "fx".into(),
-                name: "fx".into(),
-                display_key: None,
-                slot: Some(0),
-                interface: None,
-                interface_sprites: None, interface_sprites_override_global: false,
-                single_player_music: None,
-                multiplayer_music: None,
-                music_tracks: Vec::new(),
-                standard_units: Vec::new(),
-                minimal_units: Vec::new(),
-                stock: [0; 4],
-                lots_stock: [0; 4],
-                normal_crew: None,
-                lots_crew: None,
-            }]));
+            let mut data = with_race();
             let db = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap();
             data.content = std::sync::Arc::new(if on { db } else { db.clone().with_rules(db.rules().clone().with_warp(Some(false))) });
             data

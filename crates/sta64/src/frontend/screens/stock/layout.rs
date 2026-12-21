@@ -154,12 +154,14 @@ pub enum Slot {
     RandomPlacement,
     Advanced,
     SetupBack,
+    SetupLoad,
     Launch,
     AdvancedTitle,
     AdvancedResources,
     AdvancedTechLevel,
     AdvancedOfficers,
     AdvancedSpeed,
+    AdvancedBuildTime,
     AdvancedDirectorsCut,
     AdvancedDefault,
     AdvancedCancel,
@@ -277,12 +279,13 @@ pub fn region(slot: Slot) -> Region {
         Slot::Advanced => a(483.0, 414.0, 280.0, 37.0),
         // The footer is anchored below both panels.
         Slot::SetupBack => e(11.0, 568.0, 192.0, 32.0),
-        Slot::Launch => e(616.0, 568.0, 172.0, 32.0),
+        Slot::Launch | Slot::SetupLoad => e(616.0, 568.0, 172.0, 32.0),
         Slot::AdvancedTitle => a(173.0, 98.0, 454.0, 40.0),
         Slot::AdvancedResources => a(173.0, 196.0, 215.0, 40.0),
         Slot::AdvancedTechLevel => a(173.0, 304.0, 454.0, 40.0),
         Slot::AdvancedOfficers => a(173.0, 250.0, 215.0, 40.0),
         Slot::AdvancedSpeed => a(412.0, 196.0, 215.0, 40.0),
+        Slot::AdvancedBuildTime => a(173.0, 356.0, 454.0, 40.0),
         Slot::AdvancedDirectorsCut => a(412.0, 250.0, 215.0, 40.0),
         Slot::AdvancedClose => a(173.0, 471.0, 130.0, 36.0),
         Slot::AdvancedCancel => a(335.0, 471.0, 130.0, 36.0),
@@ -314,25 +317,28 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
         Slot::SeatTeam(i) => a(365.0, seat_y(i), 70.0, 16.0),
         Slot::RandomColour => a(49.0, 272.0, 172.0, 18.0),
         Slot::Palette(i) => a(273.0 + i as f32 * 20.0, 273.0, 16.0, 16.0),
-        Slot::MapInfo => a(496.0, 52.0, 282.0, 24.0),
+        Slot::MapInfo => a(496.0, 52.0, 282.0, 46.0),
         Slot::Preview => m(627.0, 129.0, 155.0, 155.0),
         Slot::SelectMap => a(496.0, 114.0, 114.0, 22.0),
         Slot::PreviewVisibility => a(496.0, 145.0, 119.0, 22.0),
         Slot::StartMarkers => a(496.0, 176.0, 119.0, 22.0),
         Slot::Fog => a(496.0, 207.0, 119.0, 22.0),
         Slot::RandomPlacement => a(496.0, 238.0, 119.0, 22.0),
-        Slot::Resources => a(593.0, 335.0, 188.0, 24.0),
-        Slot::DefaultSettings => a(593.0, 370.0, 188.0, 24.0),
-        Slot::SaveSettings => a(593.0, 405.0, 188.0, 24.0),
-        Slot::LoadSettings => a(593.0, 440.0, 188.0, 24.0),
-        Slot::Advanced => a(607.0, 486.0, 160.0, 22.0),
+        Slot::Resources => m(400.0, 351.0, 166.0, 22.0),
+        Slot::DefaultSettings => m(393.0, 412.0, 172.0, 22.0),
+        Slot::SaveSettings => m(393.0, 438.0, 172.0, 22.0),
+        Slot::LoadSettings => m(393.0, 464.0, 172.0, 22.0),
+        Slot::Advanced => m(393.0, 526.0, 172.0, 22.0),
         Slot::SetupBack => a(11.0, 575.0, 150.0, 22.0),
-        Slot::Launch => a(616.0, 575.0, 172.0, 22.0),
+        // Armada II keeps Launch in the centre and Load on the right (measured).
+        Slot::Launch => m(314.0, 575.0, 172.0, 22.0),
+        Slot::SetupLoad => m(616.0, 575.0, 172.0, 22.0),
         Slot::AdvancedTitle => a(190.0, 97.0, 420.0, 26.0),
         Slot::AdvancedResources => a(175.0, 147.0, 203.0, 34.0),
         Slot::AdvancedTechLevel => a(175.0, 263.0, 450.0, 34.0),
         Slot::AdvancedOfficers => a(175.0, 205.0, 203.0, 34.0),
         Slot::AdvancedSpeed => a(422.0, 147.0, 203.0, 34.0),
+        Slot::AdvancedBuildTime => a(175.0, 321.0, 450.0, 34.0),
         Slot::AdvancedDirectorsCut => a(422.0, 205.0, 203.0, 34.0),
         Slot::AdvancedClose => a(170.0, 495.0, 125.0, 22.0),
         Slot::AdvancedCancel => a(337.5, 495.0, 125.0, 22.0),
@@ -355,7 +361,7 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
 
 /// Fleet Operations 4:3 shell regions in 800x600 normalized coordinates (exact 2/3 of Roots'
 /// 1200x900 canvas and 1:1 with FO 3.x / FO 4's 800x600 canvas; executable, static + measured).
-pub(super) fn fleet_ops_region(slot: Slot) -> Region {
+pub(crate) fn fleet_ops_region(slot: Slot) -> Region {
     let seat_y = |i: usize| 75.0 + 20.0 * i as f32;
     match slot {
         Slot::SetupTitle => m(32.0, 28.0, 240.0, 24.0),
@@ -368,7 +374,7 @@ pub(super) fn fleet_ops_region(slot: Slot) -> Region {
         Slot::SeatTeam(i) => m(357.0, seat_y(i), 74.0, 17.0),
         Slot::RandomColour => m(72.0, 282.0, 108.0, 18.0),
         Slot::Palette(i) => m(208.0 + i as f32 * 18.0, 283.0, 16.0, 16.0),
-        Slot::MapInfo => m(494.0, 58.0, 280.0, 22.0),
+        Slot::MapInfo => a(494.0, 58.0, 280.0, 46.0),
         Slot::Preview => m(623.0, 134.0, 158.0, 158.0),
         Slot::SelectMap => m(495.0, 138.0, 118.0, 20.0),
         Slot::PreviewVisibility => m(495.0, 164.0, 118.0, 20.0),
@@ -384,13 +390,15 @@ pub(super) fn fleet_ops_region(slot: Slot) -> Region {
         Slot::SetupBack => m(19.0, 578.0, 102.0, 18.0),
         // Launch stands centred in the footer on Fleet Operations.
         Slot::Launch => m(349.0, 578.0, 102.0, 18.0),
-        // TAdvancedOptionsForm (665x485 centred on 800x600).
+        // Keep each control below its own baked-in caption. The panel has a
+        // narrow choice column on the left and a slider column on the right.
         Slot::AdvancedTitle => e(78.0, 62.0, 240.0, 24.0),
-        Slot::AdvancedResources => e(145.0, 128.0, 185.0, 28.0),
-        Slot::AdvancedTechLevel => e(145.0, 254.0, 495.0, 28.0),
-        Slot::AdvancedOfficers => e(145.0, 170.0, 185.0, 28.0),
-        Slot::AdvancedSpeed => e(445.0, 128.0, 195.0, 28.0),
-        Slot::AdvancedDirectorsCut => e(145.0, 212.0, 185.0, 28.0),
+        Slot::AdvancedResources => a(137.0, 137.0, 225.0, 20.0),
+        Slot::AdvancedTechLevel => a(137.0, 206.0, 225.0, 20.0),
+        Slot::AdvancedOfficers => a(137.0, 241.0, 225.0, 20.0),
+        Slot::AdvancedSpeed => a(423.0, 142.0, 235.0, 23.0),
+        Slot::AdvancedBuildTime => a(423.0, 239.0, 235.0, 23.0),
+        Slot::AdvancedDirectorsCut => a(137.0, 275.0, 225.0, 20.0),
         Slot::AdvancedClose => e(86.0, 504.0, 102.0, 20.0),
         Slot::AdvancedCancel => e(349.0, 504.0, 102.0, 20.0),
         Slot::AdvancedDefault => e(612.0, 504.0, 102.0, 20.0),
@@ -475,6 +483,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn armada_ii_setup_keeps_launch_between_back_and_load_game() {
+        let at = |slot| armada_ii_region(slot).px(DESIGN);
+        let launch = at(Slot::Launch);
+        assert_eq!(launch.center().x, DESIGN.x / 2.0);
+        assert!(at(Slot::SetupBack).max.x < launch.min.x);
+        assert!(launch.max.x < at(Slot::SetupLoad).min.x);
+        assert!(at(Slot::SetupLoad).max.x <= DESIGN.x);
+    }
+
+    #[test]
     fn the_box_keeps_the_design_shape_between_4_3_and_16_9() {
         // (window, expected aspect)
         for (avail, want) in [
@@ -541,6 +559,7 @@ mod tests {
             Slot::AdvancedTechLevel,
             Slot::AdvancedOfficers,
             Slot::AdvancedSpeed,
+            Slot::AdvancedBuildTime,
             Slot::AdvancedDirectorsCut,
             Slot::AdvancedClose,
             Slot::AdvancedCancel,
@@ -565,7 +584,7 @@ mod tests {
             Slot::RandomColour, Slot::MapInfo, Slot::Preview, Slot::SelectMap,
             Slot::PreviewVisibility, Slot::StartMarkers, Slot::Fog, Slot::RandomPlacement,
             Slot::Resources, Slot::DefaultSettings, Slot::SaveSettings, Slot::LoadSettings,
-            Slot::Advanced, Slot::SetupBack, Slot::Launch,
+            Slot::Advanced, Slot::SetupBack, Slot::Launch, Slot::SetupLoad,
         ]).collect();
         for avail in [Vec2::new(800.0, 600.0), Vec2::new(1920.0, 1080.0), Vec2::new(2560.0, 1080.0)] {
             let canvas = art_box(fit_box(avail));

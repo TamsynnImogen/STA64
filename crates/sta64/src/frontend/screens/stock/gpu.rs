@@ -14,6 +14,13 @@ use crate::frontend::screens::{ActiveMod, OptionsPage, Screen, ScreenData, Scree
 use crate::ui::profile::{UiProfile, UiProfilePlugin};
 
 fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta_vfs::Vfs>, screen: Screen, shell_art: Option<sta_vfs::Vfs>) {
+    capture_with_data(size, name, mod_title, mounted, screen, shell_art, None);
+}
+
+fn capture_with_data(
+    size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta_vfs::Vfs>,
+    screen: Screen, shell_art: Option<sta_vfs::Vfs>, setup: Option<&ScreenData>,
+) {
     let ingame = name.starts_with("ingame");
     let check_shell_art = shell_art.is_some();
     let mut app = App::new();
@@ -25,11 +32,19 @@ fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta
         .disable::<bevy::log::LogPlugin>());
     configure_sets(&mut app);
     let scale = if name.contains("compact") { 1.0 } else { size.y as f32 / 1080.0 };
-    let mut data = ScreenData::fake();
+    // The fake database exercises Native, even with a classic backdrop and fonts.
+    let setup_profile = setup.map(|data| data.content.profile());
+    let mut data = setup.cloned().unwrap_or_else(ScreenData::fake);
     if let Some(title) = mod_title {
         data.mods[0].name = title.into();
     }
-    app.insert_resource(UiProfile::Armada2)
+    if setup.is_some() {
+        // Let ProfileSync choose both the profile and its theme from the mount.
+        app.insert_resource(crate::ui::i18n::Strings::load(mounted.as_ref().unwrap(), "english"));
+    } else {
+        app.insert_resource(UiProfile::Armada2);
+    }
+    app
         .insert_resource(UiScale(scale))
         .insert_resource(StockBox(layout::fit_box(Vec2::new(size.x as f32, size.y as f32) / scale)))
         .insert_resource(data)
@@ -94,6 +109,70 @@ fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta
             _ => unreachable!(),
         };
         assert_ne!(rgba.get_pixel(x, y), clear, "{name}: art should be visible over the camera");
+    } else if let Some(profile) = setup_profile {
+        use crate::frontend::screens::Act;
+        use layout::Slot;
+        let regions: Vec<_> = app.world_mut()
+            .query::<(&super::Placed, &ComputedNode, &bevy::ui::UiGlobalTransform)>()
+            .iter(app.world()).map(|(slot, node, transform)| {
+                (slot.0, Rect::from_center_size(transform.translation, node.size()))
+            }).collect();
+        let bounds = |slot| {
+            let rect = regions.iter().find(|(s, _)| *s == slot).expect("setup region").1;
+            assert!(rect.width() > 0.0 && rect.height() > 0.0 && rect.min.min_element() >= -1.0);
+            assert!(rect.max.cmple(size.as_vec2() + Vec2::ONE).all(), "{name}: {slot:?} clipped");
+            rect
+        };
+        let mut boxes = app.world_mut().query_filtered::<(&ComputedNode, &Children), With<super::CaptionBox>>();
+        for (area, children) in boxes.iter(app.world()) {
+            for child in children {
+                if let Some(label) = app.world().get::<ComputedNode>(*child) {
+                    let scale = app.world().get::<UiTransform>(*child).unwrap().scale;
+                    assert!((label.size() * scale).cmple(area.size() + Vec2::ONE).all(),
+                        "{name}: caption exceeds the control");
+                }
+            }
+        }
+        if screen == Screen::Setup {
+            let launch = bounds(Slot::Launch);
+            if !matches!(profile, sta_content::Profile::Sta1Classic | sta_content::Profile::Native) {
+                let map = bounds(Slot::SelectMap);
+                let mut controls = app.world_mut().query::<(&Act, &Children)>();
+                let (_, children) = controls.iter(app.world()).find(|(a, _)| **a == Act::PickMap).unwrap();
+                let text = children[0];
+                let centre = app.world().get::<bevy::ui::UiGlobalTransform>(text).unwrap().translation;
+                let width = app.world().get::<ComputedNode>(text).unwrap().size().x
+                    * app.world().get::<UiTransform>(text).unwrap().scale.x;
+                assert!(centre.x - width / 2.0 >= map.min.x + map.height() * 1.5 - 1.0,
+                    "{name}: the label overlaps the map icon");
+            }
+            if profile == sta_content::Profile::Sta2Classic {
+                assert!(bounds(Slot::SetupBack).max.x <= launch.min.x);
+                assert!(launch.max.x <= bounds(Slot::SetupLoad).min.x);
+            }
+        } else {
+            let expected = app.world().resource::<ScreenData>().show_officer_limit;
+            assert_eq!(regions.iter().any(|(slot, _)| *slot == Slot::AdvancedOfficers), expected);
+            let steppers = app.world_mut().query::<(&Act, &ComputedNode, &bevy::ui::UiGlobalTransform)>()
+                .iter(app.world()).filter(|(a, ..)| matches!(a, Act::SetBuildTime(_)))
+                .map(|(_, n, t)| Rect::from_center_size(t.translation, n.size())).collect::<Vec<_>>();
+            if sta_content::build_time::range(profile).is_some() {
+                let row = bounds(Slot::AdvancedBuildTime);
+                assert_eq!(steppers.len(), 2);
+                for button in steppers {
+                    assert!(button.width() > 0.0 && button.height() > 0.0);
+                    assert!(row.contains(button.center()), "{name}: {button:?} outside {row:?}");
+                }
+                for (slot, rect) in &regions {
+                    if matches!(slot, Slot::AdvancedSpeed | Slot::AdvancedResources | Slot::AdvancedTechLevel
+                        | Slot::AdvancedOfficers | Slot::AdvancedDirectorsCut | Slot::AdvancedDefault) {
+                        assert!(rect.intersect(row).is_empty(), "{name}: build time overlaps {slot:?}");
+                    }
+                }
+            } else {
+                assert!(steppers.is_empty());
+            }
+        }
     } else if screen == Screen::Main {
         // A short active-mod name has fewer gold glyph pixels than the old fixed title.
         assert!(gold > 800, "{name}: missing title/divider ({gold} gold pixels)");
@@ -144,7 +223,7 @@ fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta
     }
     if let Ok(dir) = std::env::var("STA64_UI_CAPTURE_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
-        let prefix = if check_shell_art { "shell-art" } else if screen == Screen::Main { "main-menu" } else { "graphics-options" };
+        let prefix = if check_shell_art { "shell-art" } else if setup_profile.is_some() { "instant-action" } else if screen == Screen::Main { "main-menu" } else { "graphics-options" };
         dynamic.save(std::path::Path::new(&dir).join(format!("{prefix}-{name}.png"))).unwrap();
     }
 }
@@ -210,5 +289,19 @@ fn armada_ii_art_blends_over_the_menu_camera_with_roots_mounted() {
         ("options-compact", Screen::Settings),
     ] {
         capture(UVec2::new(800, 600), name, None, Some(game.clone()), screen, Some(art.clone()));
+    }
+}
+
+#[test]
+fn mounted_setup_and_advanced_controls_fit_compact_and_wide_displays() {
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
+    let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) else { return };
+    let (game, _) = sta_content::profile::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
+    let mut catalogue = crate::map::Catalogue::default();
+    let data = crate::game::flow::front_end_data(&game, &mut catalogue, Some(&found.root)).unwrap().screens;
+    for (suffix, size) in [("compact", UVec2::new(800, 600)), ("wide", UVec2::new(1920, 1080))] {
+        for (name, screen) in [("setup", Screen::Setup), ("advanced", Screen::Advanced)] {
+            capture_with_data(size, &format!("{name}-{suffix}"), None, Some(game.clone()), screen, None, Some(&data));
+        }
     }
 }
