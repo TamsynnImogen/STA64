@@ -1033,3 +1033,90 @@ fn bloom_checkbox_shows_live_preset_and_reapplies_an_unchanged_saved_choice() {
     assert_eq!(app.world().resource::<Settings>().bloom, Some(true));
     assert!(app.world().resource::<PostFx>().bloom);
 }
+
+/// Map compatibility aliases can inherit a caption and a slot. Neither
+/// identifies the side selected in the other seat (#2378).
+#[test]
+fn matching_captions_keep_the_selected_race_keys_and_seats_distinct() {
+    let mut data = ScreenData::fake();
+    let mut parent = race("north", 0);
+    parent.display_key = Some("Northern Alliance".into());
+    let alias = RaceDef { name: "archive".into(), stem: "archive".into(), ..parent.clone() };
+    data.races = Arc::new(Races::from_defs(vec![parent, alias, race("south", 1)]));
+    let ids = data.races();
+    let mut app = app_with(data, None, 1.0);
+    go(&mut app, Screen::Setup);
+    for (human, computer) in [("north", "archive"), ("archive", "south"), ("south", "north")] {
+        for (row, id) in [human, computer].into_iter().enumerate() {
+            let field = dropdown_of(&mut app, row, Col::Race);
+            let index = ids.iter().position(|key| key == id).unwrap();
+            pick(&mut app, field, index + 1);
+        }
+        press(&mut app, Act::Launch);
+        let setup = app.world_mut().resource_mut::<Seen>().start.pop().unwrap();
+        assert_eq!(setup.players[0].race, human);
+        assert_eq!(setup.players[1].race, computer);
+    }
+}
+
+/// Exercise both seat controls through the actual mounted setup menu. Set
+/// STA64_TEST_INSTALL and optionally STA64_TEST_MOD and STA64_TEST_MAP.
+/// Requires a two-seat deathmatch with authored standard starting forces.
+#[test]
+#[ignore = "requires an installed skirmish catalogue with two playable sides"]
+fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
+    use sta_sim::WorldSource;
+
+    let found = crate::testsupport::install_with_mod(sta_testkit::Kind::Any).expect("set STA64_TEST_INSTALL");
+    let (vfs, _) = sta_content::profile::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
+    let mut catalogue = crate::map::Catalogue::default();
+    let mut data = crate::game::flow::front_end_data(&vfs, &mut catalogue, Some(&found.root)).unwrap().screens;
+    let requested = sta_testkit::var("STA64_TEST_MAP");
+    data.maps.retain(|m| m.slots() == 2 && m.def.objective == sta_content::MapObjective::ToTheDeath
+        && requested.as_ref().is_none_or(|key| m.def.name.eq_ignore_ascii_case(key)));
+    assert!(!data.maps.is_empty(), "no matching two-seat deathmatch");
+    let ids = data.races_for_map(0);
+    assert!(ids.len() >= 2);
+    let strings = crate::ui::i18n::Strings::load(&vfs, "english");
+    let labels: Vec<_> = ids.iter().map(|id| data.race_label(id, Some(&strings))).collect();
+    eprintln!("{}: {} sides, {} distinct captions", data.maps[0].def.name, ids.len(), labels.iter().collect::<std::collections::BTreeSet<_>>().len());
+    let mut app = app_with(data.clone(), None, 1.0);
+    app.insert_resource(strings);
+    go(&mut app, Screen::Setup);
+    for i in 0..ids.len() {
+        let choices = [i, (i + 1) % ids.len()];
+        for (row, &index) in choices.iter().enumerate() {
+            let field = dropdown_of(&mut app, row, Col::Race);
+            assert_eq!(app.world().get::<Dropdown>(field).unwrap().options[1..], labels);
+            pick(&mut app, field, index + 1);
+        }
+        for (row, &index) in choices.iter().enumerate() {
+            let field = dropdown_of(&mut app, row, Col::Race);
+            assert_eq!(app.world().get::<Dropdown>(field).unwrap().value(), Some(labels[index].as_str()));
+        }
+        press(&mut app, Act::Launch);
+        let setup = app.world_mut().resource_mut::<Seen>().start.pop().expect("setup sent");
+        assert!(matches!(setup.players[0].control, Control::Human));
+        assert!(matches!(setup.players[1].control, Control::Ai(_)));
+        let (sim, _) = sta_sim::Sim::from_setup_with_starts(&setup, &data.races);
+        let view = sim.view();
+        for (seat, index) in setup.players.iter().zip(choices) {
+            assert_eq!(seat.race, ids[index]);
+            let start = data.races.loadout_with_mode(&data.content, &ids[index], setup.options.starting_resources);
+            assert!(!start.units.is_empty(), "side {index} needs standard units");
+            let mut present: Vec<_> = view.units.iter().filter(|u| u.owner == seat.id).map(|u| u.def).collect();
+            for def in start.units {
+                let slot = present.iter().position(|&key| key == def).unwrap_or_else(|| panic!("missing start for side {index}"));
+                present.swap_remove(slot);
+            }
+        }
+    }
+    for row in 0..2 {
+        let field = dropdown_of(&mut app, row, Col::Race);
+        pick(&mut app, field, 0);
+    }
+    let draft = app.world().resource::<SetupDraft>();
+    let random = draft.to_setup(&data).unwrap();
+    assert!(random.players.iter().all(|player| ids.contains(&player.race)));
+    assert_eq!(random.players, draft.to_setup(&data).unwrap().players);
+}
