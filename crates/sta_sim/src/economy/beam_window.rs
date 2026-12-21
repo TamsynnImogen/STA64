@@ -13,11 +13,13 @@
 //!
 //! INTERIM, STA64's own: a shot mines from the tick it is fired for `lifeSpan` worth of ticks (at
 //! least one); the delay before the original's beam first hits and the frame its life runs out on
-//! are not measured. A shot still alive when the freighter stops working the node (a stop, a full
-//! hold, the trip to the dock) mines nothing more, where the original's beam would keep mining for
-//! the rest of its life. The shot delay is the weapon's own, without the crew and effect factors of
-//! combat weapons (the shipped mining weapons turn the crew factor off). Shots without a `lifeSpan`
-//! count up to [`MAX_LIVE`].
+//! are not measured. A shot still alive when the freighter stops working the node (a stop, a move,
+//! a full hold, the trip to the dock) keeps mining from the freighter's node for the rest of its
+//! `lifeSpan` (read from the Armada II and Roots executables,
+//! static; FO3/FO4 derived), ending early only if the freighter or node is gone or the freighter
+//! switches to another resource. The shot delay is the weapon's own, without the crew and effect
+//! factors of combat weapons (the shipped mining weapons turn the crew factor off). Shots without
+//! a `lifeSpan` count up to [`MAX_LIVE`].
 //!
 //! Difficulty (read from the executable, static; hooks and Roots derived): in a single-player
 //! campaign mission the human player's freighter and orbital yields are multiplied by
@@ -99,14 +101,33 @@ impl Economy {
         Some((clock.ends.len() as u64).min(MAX_LIVE))
     }
 
-    /// Drops what no longer matters before a step: shots that ended, the shots of a freighter that no
-    /// longer works its node (the weapon's delay stays), freighters that are gone, and clocks with no
-    /// live shot and a weapon that is ready (the same as no clock).
+    /// Number of still-live mining-beam shots for `id` on `res` at `tick`, without firing a new
+    /// shot. Used when a freighter has stopped working its node so shots already in flight finish
+    /// their `lifeSpan` (read from the Armada II and Roots executables, static; FO3/FO4 derived).
+    pub(super) fn live_beam_shots(&self, id: EntityId, res: u8, tick: Tick) -> u64 {
+        let Some(clock) = self.beams.get(&id).filter(|c| c.res == res) else {
+            return 0;
+        };
+        (clock.ends.iter().filter(|&&end| end > tick).count() as u64).min(MAX_LIVE)
+    }
+
+    /// Whether `id` currently has any live mining-beam shot.
+    pub(super) fn has_live_beam(&self, id: EntityId) -> bool {
+        self.beams.get(&id).is_some_and(|c| !c.ends.is_empty())
+    }
+
+    /// Drops what no longer matters before a step: shots that ended, shots whose freighter or
+    /// target node is gone or whose freighter switched to another resource, freighters that are
+    /// gone, and clocks with no live shot and a weapon that is ready (the same as no clock).
     pub(super) fn tidy_beams(&mut self, units: &Entities, tick: Tick) {
         let miners = &self.miners;
         self.beams.retain(|&id, clock| {
-            let working = miners.get(id).is_some_and(|m| m.phase == super::Phase::Mining);
-            clock.ends.retain(|&end| working && end > tick);
+            let live_target = miners.get(id).is_some_and(|m| {
+                m.res == clock.res
+                    && m.node != EntityId::NONE
+                    && units.get(m.node).is_some()
+            });
+            clock.ends.retain(|&end| live_target && end > tick);
             units.get(id).is_some() && (!clock.ends.is_empty() || clock.next_shot > tick)
         });
     }

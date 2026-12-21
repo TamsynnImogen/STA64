@@ -138,9 +138,10 @@ Each profile reads the freighter and economy keys its original game reads:
   gaps, and a longer one makes shots overlap and add up. A mining ordnance
   without `lifeSpan` keeps every shot alive while the freighter works the node.
   Orbital stations count their shots the same way. A freighter without a
-  mining beam mines every tick. In STA64 a shot stops mining when its
-  freighter stops working the node; in the originals it mines on for the rest
-  of its life (interim).
+  mining beam mines every tick. A shot already in flight keeps mining its
+  node for the rest of its `lifeSpan` after the freighter stops working the
+  node (stop, move or return to dock), ending early only if the freighter or
+  node is gone or the freighter switches to another resource.
 - **Campaign difficulty** (Armada II family). In a single-player campaign
   mission the human player's freighter and orbital income is multiplied by
   `RTS_CFG.h`'s `EASY_MINING_MODIFIER` on easy and `HARD_MINING_MODIFIER` on

@@ -317,10 +317,19 @@ fn roots_zero_sprite_duration_credits_the_selected_pool_once_and_survives_restor
                 seq: 2,
                 kind: CommandKind::Order(Order::Stop { units: vec![miner] }),
             }]);
+            // The live shot (duration 80) keeps crediting for the rest of its lifeSpan, then stops.
+            for _ in 0..80 {
+                s.step(&[]);
+            }
+            let settled_rem = remaining(s);
+            let settled_bal = balance(s);
+            assert!(settled_rem < after && settled_bal > initial);
+            assert_eq!(settled_bal - initial, after - settled_rem);
+            // Once the live shot expires, no new shot fires while stopped.
             for _ in 0..12 {
                 s.step(&[]);
             }
-            assert_eq!((remaining(s), balance(s)), (after, initial));
+            assert_eq!((remaining(s), balance(s)), (settled_rem, settled_bal));
             assert!(mine(s, 0, miner, node));
             for _ in 0..(12 * TICK_HZ) {
                 s.step(&[]);
