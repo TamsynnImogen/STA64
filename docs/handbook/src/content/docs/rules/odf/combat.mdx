@@ -498,7 +498,9 @@ class's built-in value):
 - Every Armada II profile: a score of -1 or less is never picked, so an idle
   or moving craft holds its fire at such a unit. An attack order from a script
   or the AI without a target still takes the nearest such unit when nothing
-  scores higher.
+  scores higher. Nearest counts from surface to surface (the centre distance
+  less both ships' bounding radii, height included), so a large station can be
+  nearer than a small ship whose centre is closer.
 
 The value is not clamped. `0` makes a unit the last choice among ordinary
 targets, and a negative value ranks it below even those; set it low enough

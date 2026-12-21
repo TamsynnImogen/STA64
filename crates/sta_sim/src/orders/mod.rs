@@ -733,7 +733,7 @@ impl Sim {
                     // below the floor is no best.
                     let pick = current.or_else(|| {
                         targeting::best(&db, u, reach, false, self.units.iter().filter(|t| ok(t)))
-                            .or_else(|| db.profile().is_armada2().then(|| targeting::nearest(u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
+                            .or_else(|| db.profile().is_armada2().then(|| targeting::nearest(&db, u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
                             .map(|t| t.id)
                     });
                     // Armada II family: an enemy in reach that is left out only because it is marked

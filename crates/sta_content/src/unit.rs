@@ -1873,6 +1873,22 @@ maxRotationSpeed = 0.5
         assert!(d.nebula_effects.is_none());
     }
 
+    /// An absent `attackPower` takes the parent ODF's value, a child's own value wins, in every game
+    /// (read from the executable and hooks, static). Invented values.
+    #[test]
+    fn attack_power_is_inherited_from_the_parent_odf() {
+        let parent = "classLabel = \"craft\"\nattackPower = 3\n";
+        let resolve = |child: &str| {
+            let child = child.to_owned();
+            sta_odf::resolve("c.odf", &mut |name| Some(if name.eq_ignore_ascii_case("c.odf") { child.clone() } else { parent.to_owned() })).unwrap()
+        };
+        for profile in crate::Profile::ALL {
+            let read = |text: &str| unit_def_for_profile("c", &resolve(text), None, None, profile, false, &mut Vec::new()).attack_power;
+            assert_eq!(read("#include \"p.odf\"\n"), Some(Fixed::from_int(3)), "{profile:?}");
+            assert_eq!(read("#include \"p.odf\"\nattackPower = 0.25\n"), Some(Fixed::from_f64(0.25)), "{profile:?}");
+        }
+    }
+
     /// `attackPower` keeps zero and negative values in the Armada II family (no engine clamps it;
     /// read from the executable, static); only STA64's magnitude bound applies. Armada I (paused)
     /// and Native keep the earlier floor of zero. Absent stays unset, so the sim's class default

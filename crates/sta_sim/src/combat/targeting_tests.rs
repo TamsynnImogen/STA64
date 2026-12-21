@@ -442,6 +442,11 @@ fn a_craft_with_only_a_colonising_weapon_does_not_fight() {
 
 /// The approach scene plus unarmed targets `name` with the `attackPower` given (authored data).
 fn powered_db(profile: Profile, targets: &[(&str, Option<f64>)]) -> ContentDb {
+    powered_db_with(profile, targets, |_, _| {})
+}
+
+/// [`powered_db`], each target def passed through `edit` with its name.
+fn powered_db_with(profile: Profile, targets: &[(&str, Option<f64>)], edit: impl Fn(&str, &mut UnitDef)) -> ContentDb {
     let base = approach_tests::db(profile, Some(1100));
     let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
     for w in base.weapons() {
@@ -456,6 +461,7 @@ fn powered_db(profile: Profile, targets: &[(&str, Option<f64>)]) -> ContentDb {
         t.attack_power = power.map(Fixed::from_f64);
         // Shields that hold what a test sets, without recharging.
         t.shields = sta_content::ShieldDef { max: Fixed::from_int(10_000), recharge: Fixed::ZERO };
+        edit(name, &mut t);
         b = b.unit(t);
     }
     b.build().expect("consistent").with_rules(base.rules().clone())
@@ -573,4 +579,51 @@ fn the_score_floor_is_the_armada_two_familys_only() {
         let floor = profile.is_armada2();
         assert_eq!(best, (!floor).then_some(t), "{profile:?}");
     }
+}
+
+/// The nearest fallback ranks from surface to surface: the 3D centre distance less both bounding
+/// radii (read from the executable, stock and the Roots engine alike, static). A large target
+/// whose centre is farther is nearer than a small one, in every Armada II profile, for an attack
+/// without a commanded target. Invented values.
+#[test]
+fn the_nearest_fallback_measures_from_surface_to_surface() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let defs = [("st_small", Some(-2.0)), ("st_large", Some(-2.0))];
+        let db = powered_db_with(profile, &defs, |name, d| {
+            d.radius = Fixed::from_int(if name == "st_large" { 300 } else { 10 });
+        });
+        let mut sim = approach_tests::sim(db);
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let s = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        // Centres 500 and 700 away; surfaces 490 and 400 away, less the shooter's radius.
+        let small = sim.spawn_def(db.key("st_small").unwrap(), PlayerId(2), v(0, 500), AHEAD).unwrap();
+        let large = sim.spawn_def(db.key("st_large").unwrap(), PlayerId(2), v(0, -700), AHEAD).unwrap();
+        for t in [small, large] {
+            // Both score at or below the floor (stock -2 / 1, the hooks -2 / (1 + 1)): no best.
+            let t = sim.units.get_mut(t).unwrap();
+            t.hull[0] = Fixed::ONE;
+            t.shields.now[0] = Fixed::ONE;
+            t.flags = t.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+        }
+        let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::AttackAny { units: vec![s] }) };
+        WorldSource::step(&mut sim, &[order]);
+        WorldSource::step(&mut sim, &[]);
+        assert_eq!(sim.weapons.attack_of(s), Some(large), "{profile:?}");
+    }
+}
+
+/// The surface distance is measured in 3D: a target raised off the plane is farther than its
+/// flat distance says. Invented values.
+#[test]
+fn the_nearest_fallback_counts_height() {
+    let db = powered_db(Profile::Fo4, &[("st_shunned", Some(-2.0))]);
+    let mut sim = approach_tests::sim(db);
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let s = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let raised = sim.spawn_def(db.key("st_shunned").unwrap(), PlayerId(2), v(0, 500), AHEAD).unwrap();
+    let level = sim.spawn_def(db.key("st_shunned").unwrap(), PlayerId(2), v(0, -550), AHEAD).unwrap();
+    sim.units.get_mut(raised).unwrap().pos.y = Fixed::from_int(300);
+    let u = sim.units.get(s).unwrap();
+    let pick = super::targeting::nearest(&db, u, Fixed::from_int(1000), sim.units.iter().filter(|e| e.id != s)).map(|e| e.id);
+    assert_eq!(pick, Some(level));
 }
