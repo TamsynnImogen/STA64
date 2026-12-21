@@ -3,8 +3,8 @@
 //! Rules (read from the Roots hook, static; the Evolution hook carries the same patch, inferred; the Fleet
 //! Operations 3.x hook has no such patch and stock Armada II draws none):
 //!
-//! - **When.** Exactly one object is selected, it is a craft that carries the button's weapon, and the button is
-//!   enabled (the active state included). No option turns it off.
+//! - **When.** Exactly one object is selected, it carries the engine's craft flag (ships and stations alike) and the
+//!   button's weapon, and the button is enabled (the active state included). No option turns it off.
 //! - **Fraction.** The need is the weapon's own special energy cost plus its ordnance's
 //!   ([`sta_content::WeaponDef::recharge_need`]). With less special energy than the need, the fraction is energy
 //!   over need. Otherwise it is the reload: one less the time left over the weapon class's `shotDelay` (a delay of
@@ -15,8 +15,9 @@
 //!   then a sweep at the full state colour over the fraction of a turn, from the top centre round towards the left
 //!   (counterclockwise on screen), in the face's own proportions ([`crate::ui::gui_sprites::RechargeFill`]).
 //!
-//! STA64 draws an enabled face where the button would otherwise be locked only by that recharge: the hook's fill
-//! needs an enabled button, so the original keeps a recharging special enabled (inferred from the hook).
+//! STA64 draws an enabled face where the button would otherwise be locked only by that recharge, as long as the
+//! weapon is researched: the original's button test checks research but not energy or reload (read from the
+//! executable and the Roots hook, static).
 
 use bevy::prelude::*;
 use sta_core::{Fixed, Tick};
@@ -58,7 +59,7 @@ pub(crate) fn applies(profile: sta_content::Profile) -> bool {
 }
 
 /// The recharge fill of the palette special `key`, `None` where none is drawn (another profile, not exactly one
-/// selected object, not a craft carrying the weapon, or a full fraction). The button's own enabled state is the
+/// selected object, not a ship or station carrying the weapon, or a full fraction). The button's own enabled state is the
 /// painter's test.
 pub(crate) fn special_fill(feed: &HudFeed, key: u8) -> Option<f32> {
     let db = feed.content.as_deref()?;
@@ -67,7 +68,8 @@ pub(crate) fn special_fill(feed: &HudFeed, key: u8) -> Option<f32> {
     }
     let [unit] = feed.selected_units()[..] else { return None };
     let def = feed.def(unit)?;
-    if !def.class.is_craft() {
+    // The engine's craft flag: stations carry it too (read from the Roots hook and the executable, static).
+    if !def.class.is_craft() && !def.class.is_station() {
         return None;
     }
     let special = super::commands::palette_specials(feed).into_iter().find(|s| s.key == key)?;
