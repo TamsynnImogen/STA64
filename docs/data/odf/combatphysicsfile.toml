@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Physics file swapped in on entering combat"
 
 [support]
-status = { A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "Armada II family: the second parameter set (the combat file's keys over the physics file). Borg craft read their spin keys from it in every mode, applied. Not yet: the switch to the whole second set (the linear Borg keys and the smooth keys) in dogfight manoeuvres other than stand-and-shoot, which STA64 does not have (AI lane, #2273). With the Fleet Operations and Roots data the combat files change no key of either set, so the switch has no visible effect there. Armada I has no reader."
+status = { A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "yes" }
+note = "Armada II family: the second parameter set (the combat file's keys over the physics file). Borg craft read their spin keys from it in every mode, applied. Not yet: the switch to the whole second set (the linear Borg keys and the smooth keys) in dogfight manoeuvres other than stand-and-shoot, which STA64 does not have (AI lane, #2273). With the Fleet Operations and Roots data the combat files change no key of either set, so the switch has no visible effect there. Roots yes, since no Roots data reaches the missing switch: every Roots combat file sets only a key outside both sets, so set 1 equals the physics file's set (read from data; the set loader read from the executable, static). A Roots mod whose combat file sets a key of either set meets the open point. Armada I has no reader."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Roll rate of the nanite effect"
 
 [support]
-status = "partial"
-note = "Nanite ordnance only (every game; absent, a built-in default): each game update adds rollRate x the update time to an angle and turns the shot by it. While the shot has a target its orientation is rebuilt every update first, so it spins steadily at rollRate radians a second; without one the turns add up and the spin speeds up (STA64 takes its sim tick as the update there, INTERIM). Drives the nanite bolt's ray turn. No other class reads it: set on a micro-organism ordnance it has no effect."
+status = { A1 = "partial", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "yes" }
+note = "Nanite ordnance only (every game; absent, a built-in default): each game update adds rollRate x the update time to an angle and turns the shot by it. While the shot has a target its orientation is rebuilt every update first, so it spins steadily at rollRate radians a second; without one the turns add up and the spin speeds up (STA64 takes its sim tick as the update there, INTERIM). Drives the nanite bolt's ray turn. No other class reads it: set on a micro-organism ordnance it has no effect. Roots yes, since no Roots data reaches the interim: Roots sets rollRate only on micro-organism ordnance and has no nanite ordnance (read from data). A Roots mod with nanite ordnance meets it."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
