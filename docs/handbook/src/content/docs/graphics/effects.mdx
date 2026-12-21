@@ -347,7 +347,8 @@ frame, and uses `Radius` as a beam's full width, as for a phaser:
   shot, `Length` long.
 - **A sprite in flight** (the computer override shot): a camera-facing square of half size `Radius`.
 
-These beams raise no impact flare and no muzzle flare. A shot whose `Sprite` is
+None of these beams raises a muzzle flare, and only the beams with a phaser's
+timeline raise an impact flare or a shield hit when they arrive. A shot whose `Sprite` is
 missing, not in the sprite tables or not additive, or that lacks `Radius` (or
 `Length`, or `lifeSpan` where the drawing reads it), keeps the Remaster look's
 drawing. Armada I keeps that drawing for these classes too: its originals'
