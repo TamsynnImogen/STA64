@@ -202,18 +202,16 @@ pub fn star_entries(
 }
 
 /// The default detail row of `ART_CFG.h` the starfield reads (`DETAIL_<n>_STARFIELD_*`): the
-/// middle row (2). In the Armada II family, [`star_detail_level`] maps the player's
-/// `graphics_detail` setting (`0` = low, `1` / `None` = medium/default, `2` = high) to the
-/// lowest, middle and highest `ART_CFG.h` rows (`0`, `2`, `4`); Armada I and Native keep this
-/// middle row.
+/// middle row (2). In the Armada II family, [`star_detail_level`] takes the player's
+/// five-step `graphics_detail` setting (`0..=4`, `None` = the middle step) as the `ART_CFG.h`
+/// row itself; Armada I and Native keep this middle row.
 pub const STAR_DETAIL_LEVEL: u8 = 2;
 
-/// Map the player's `graphics_detail` setting (`0` = low, `1` / `None` = medium/default, `2` = high)
-/// to the `ART_CFG.h` starfield detail row (`0`, `2`, `4`).
+/// Map the player's five-step `graphics_detail` setting to the `ART_CFG.h` starfield detail row:
+/// step `n` (`0..=4`) is row `n`; `None` and anything out of range are the middle row.
 pub fn star_detail_level(graphics_detail: Option<u8>) -> u8 {
     match graphics_detail {
-        Some(0) => 0,
-        Some(2) => STAR_DETAIL_ROWS,
+        Some(n) if n <= STAR_DETAIL_ROWS => n,
         _ => STAR_DETAIL_LEVEL,
     }
 }
@@ -749,10 +747,10 @@ mod tests {
 
     #[test]
     fn star_detail_level_maps_graphics_detail_to_art_cfg_rows() {
-        assert_eq!(star_detail_level(Some(0)), 0);
-        assert_eq!(star_detail_level(Some(1)), 2);
+        for step in 0..=4u8 {
+            assert_eq!(star_detail_level(Some(step)), step, "step {step} is row {step}");
+        }
         assert_eq!(star_detail_level(None), 2);
-        assert_eq!(star_detail_level(Some(2)), 4);
         assert_eq!(star_detail_level(Some(9)), 2);
     }
 

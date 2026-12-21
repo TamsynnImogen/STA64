@@ -82,9 +82,11 @@ fn apply(
         }
         if fresh || previous.map(|p| p.detail) != Some(choices.detail) {
             let detail = match choices.detail {
-                Some(0) => Some((12, 4)),
-                Some(1) => Some((0, 0)),
-                Some(2) => Some((32, 1)),
+                // The nebula only knows three levels: steps 0 and 1 are low, 2 the default, 3 and 4 high
+                // (the old low/default/high settings 0/1/2 are now steps 0/2/4 and keep their level).
+                Some(0 | 1) => Some((12, 4)),
+                Some(2) => Some((0, 0)),
+                Some(3 | 4) => Some((32, 1)),
                 Some(_) => None,
                 None if previous.is_some_and(|p| p.detail.is_some()) => Some((original.nebula_steps, original.nebula_scale)),
                 None => None,
@@ -171,9 +173,23 @@ mod tests {
     }
 
     #[test]
+    fn five_detail_steps_give_the_three_nebula_levels() {
+        // (steps, scale) per step; the old low/default/high (0/1/2) are now 0/2/4 and unchanged.
+        for (step, want) in [(0, (12, 4)), (1, (12, 4)), (2, (0, 0)), (3, (32, 1)), (4, (32, 1))] {
+            let mut app = app();
+            let seed = RenderQuality { msaa: 2, shadows: false, depth_prepass: false, nebula_steps: 20, nebula_scale: 2 };
+            app.insert_resource(seed);
+            app.world_mut().resource_mut::<Settings>().graphics_detail = Some(step);
+            app.update();
+            let q = app.world().resource::<RenderQuality>();
+            assert_eq!((q.nebula_steps, q.nebula_scale), want, "step {step}");
+        }
+    }
+
+    #[test]
     fn resources_arriving_after_settings_capture_their_own_baselines() {
         let mut app = app();
-        app.world_mut().resource_mut::<Settings>().graphics_detail = Some(2);
+        app.world_mut().resource_mut::<Settings>().graphics_detail = Some(4);
         app.world_mut().resource_mut::<Settings>().bloom = Some(false);
         app.update();
         let seed = RenderQuality { msaa: 1, shadows: false, depth_prepass: true, nebula_steps: 8, nebula_scale: 4 };

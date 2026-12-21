@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use super::{controls, graphics};
 use crate::frontend::shell_art::{OptionsDropdown, OptionsSlider, ShellButton};
 use crate::frontend::screens::view::{Ctx, SettingSlider, SettingToggle, WindowedMode};
-use crate::frontend::screens::{OptionsPage, SettingKey};
+use crate::frontend::screens::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, OptionsPage, SettingKey};
 use crate::sim_link::{Bus, PlaySound};
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{
@@ -39,7 +39,7 @@ fn slider(p: &mut Box<'_>, ctx: &Ctx, scale: f32, x: f32, y: f32, key: SettingKe
     let mut theme = ctx.theme.clone();
     theme.track_h = 14.0 * scale;
     let (max, step, default) = if key == SettingKey::GraphicsDetail {
-        (2.0, 1.0, 1.0)
+        (f32::from(GRAPHICS_DETAIL_MAX), 1.0, f32::from(GRAPHICS_DETAIL_DEFAULT))
     } else {
         (100.0, 5.0, 0.0)
     };
@@ -345,7 +345,7 @@ fn graphics(p: &mut Box<'_>, ctx: &Ctx, scale: f32) {
         p,
         scale,
         [440.0, 401.0, 230.0, 20.0],
-        label(t, &tr("Low / Default / High")),
+        label(t, &tr("Lowest / Low / Medium / High / Highest")),
     );
     if let Some(aa) = &info.post_aa {
         at(
