@@ -268,6 +268,24 @@ route's shape, not its pace; interim), on the grid of the largest body, and G5's
 costs above open space. Like G5's planner, nothing is stored; the route is
 re-derived each tick.
 
+*Cloaked craft keep out of nebulae that decloak them.* *Amendment
+(nav/cloak-nebula; approved by Cedric on 2026-12-21).* "A cloaked ship should
+never automatically plan to go through a nebula that decloaks it, unless
+ordered directly (or there is simply no other way)." For a craft that is
+cloaked or engaging its cloak when its route is planned, a nebula costed by
+time whose effects switch cloaks off (`disableCloak`) is costed as danger over
+its radius times `NEBULAE_PATHING_SAFETY_COEFFICIENT`: a way round is taken
+where one exists, otherwise the shortest crossing, and a goal inside it is
+still reached (entered by the shortest stretch). Every other craft costs it by
+time as above; a nebula whose declared cost applies keeps it. Groups keep one
+way: while any member is cloaked or engaging, the group's route, its slot
+points and every member's own planning follow the cloaked rule. As the route
+is re-derived each tick, a cloak engaged, dropped or forced off on the way
+changes it from the next tick. Every profile; STA64's own planner rule, not a
+measurement of the originals. Interim: a `MoveMode::Group` follower's shifted
+waypoints are captured when the order is given and are not captured again when
+a member's cloak changes on the way.
+
 **G6. A follower that cannot hold its slot plans for itself, then returns.**
 Armada II family: a follower more than 1000 from its slot point with under 100
 of progress in 8 s, or more than 500 from it with none in 16 s, plans its own
