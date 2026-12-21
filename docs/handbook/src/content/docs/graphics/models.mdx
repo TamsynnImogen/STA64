@@ -127,7 +127,8 @@ its lighting material, as in the original engine:
   uses a self-illuminating lighting material; then all its groups glow, `team`
   groups included. The glowing texel is the texture itself, with no light and
   no team colour, over the lit surface where alpha is 0, and the mesh draws
-  opaque whatever blend it names (no cutout, no blending). Armada I never glows.
+  opaque whatever blend it names (no cutout, no blending). Armada I ignores the mesh flag and the whole-mesh rule: only a group's own
+  self-illuminating lighting material glows there, on that group alone.
 - Otherwise, including `default` and `opaque`: the alpha is ignored and the
   mesh draws whole. To make holes in a hull, use `alphathreshold`.
 

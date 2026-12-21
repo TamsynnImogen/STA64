@@ -136,7 +136,7 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, _m: &StandardMat
     }
     // The glow is the texture at 1.0x (read from the Armada II 1.1 executable, static); Refit's brighter
     // factor stays out of the Stock look.
-    if part.self_illum {
+    if p.amb.w > 0.0 {
         p.amb.w = 1.0;
     }
     // No highlight in the Stock look, any install: the colour is zeroed (the data is still read); the shader's
@@ -173,7 +173,7 @@ mod tests {
     /// Stock draws the alpha lightmap at the texture's own strength; Refit keeps its brighter factor.
     #[test]
     fn the_glow_factor_is_one_in_stock_and_refits_own_otherwise() {
-        let part = HullPart { self_illum: true, ..default() };
+        let part = HullPart { mesh_glow: true, ..default() };
         let std = StandardMaterial::default();
         let refit = hull_material(&std, &part, &HullView::default());
         assert_eq!(refit.params.amb.w, 1.8);

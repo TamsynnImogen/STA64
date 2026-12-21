@@ -702,7 +702,7 @@ fn spawn_mesh(
         // `unlit_group` follows the group's own material, as before: a group that glows only through its
         // mesh keeps the lit Bevy material wherever the hull look is not drawn.
         let unlit_group = additive || lm.is_some_and(|m| m.self_illuminating) || ctx.unlit;
-        let self_illum = glow_mesh || lm.is_some_and(|m| m.self_illuminating);
+        let self_illum = lm.is_some_and(|m| m.self_illuminating);
         let base_color = if team {
             ctx.team
         } else if let (true, true, Some(m)) = (ctx.diffuse_tint, unlit_group, lm) {
@@ -780,6 +780,7 @@ fn spawn_mesh(
         };
         let hull = (native.is_none() && !ctx.unlit && (rock.is_none() || moon.is_some())).then_some(crate::render::hulls::HullPart {
             self_illum,
+            mesh_glow: glow_mesh,
             mapped_bump,
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
@@ -1053,6 +1054,11 @@ mod tests {
     /// A version 1.93 SOD written here (no game data): one lighting material that is not
     /// self-illuminating and, under a root, one single-triangle mesh per texture material named.
     fn sod_with_texture_materials(texture_materials: &[&str]) -> Vec<u8> {
+        sod_with_mesh_flags(texture_materials, 0)
+    }
+
+    /// A version 1.93 SOD of one mesh per texture material, each carrying the given mesh flags.
+    fn sod_with_mesh_flags(texture_materials: &[&str], mesh_flags: u32) -> Vec<u8> {
         fn s(d: &mut Vec<u8>, t: &str) {
             d.extend_from_slice(&(t.len() as u16).to_le_bytes());
             d.extend_from_slice(t.as_bytes());
@@ -1084,7 +1090,7 @@ mod tests {
             s(&mut d, "root");
             identity(&mut d);
             s(&mut d, material);
-            d.extend_from_slice(&0u32.to_le_bytes()); // mesh flags (4 would make the mesh glow)
+            d.extend_from_slice(&mesh_flags.to_le_bytes()); // mesh flags (4 makes the mesh glow)
             d.extend_from_slice(&1u32.to_le_bytes()); // one texture
             s(&mut d, "skin");
             d.extend_from_slice(&0u32.to_le_bytes());
@@ -1194,9 +1200,21 @@ mod tests {
         }
         queue.apply(&mut world);
         let mut q = world.query::<(&crate::render::appearance::ModelPart, &crate::render::hulls::HullPart)>();
-        let mut out: Vec<_> = q.iter(&world).map(|(p, h)| (p.group, h.self_illum, materials.get(&p.base).unwrap().alpha_mode)).collect();
+        let mut out: Vec<_> = q.iter(&world).map(|(p, h)| (p.group, h.mesh_glow, materials.get(&p.base).unwrap().alpha_mode)).collect();
         out.sort_by_key(|o| o.0);
         out
+    }
+
+    /// The glow flag is read from the file's bytes into the model.
+    #[test]
+    fn a_written_glow_flag_reaches_the_model() {
+        for (flags, glows) in [(4, true), (0, false), (2, false)] {
+            let sod = sta_assets::a2fmt::sod::Sod::parse(&sod_with_mesh_flags(&["default"], flags)).unwrap();
+            let model = Model::from_sod(&sod);
+            let mesh = model.nodes.iter().find_map(|n| n.mesh()).unwrap();
+            assert_eq!(mesh.flags, flags);
+            assert_eq!(model.mesh_glows(mesh), glows, "flags {flags}");
+        }
     }
 
     /// A mesh glows whole (team groups too, drawn opaque) when its flag or any group's material says so.
@@ -1280,7 +1298,8 @@ mod tests {
                     assert_eq!(params.tint.w > 0.0, painted);
                     assert_eq!(params.mdif.w > 0.0, painted && a1);
                     // The painted group's material glows, so the whole mesh does (the plain group too).
-                    assert!(params.amb.w > 0.0);
+                    // (Armada I draws no mesh glow: only the painted group's own material glows there.)
+                    assert_eq!(params.amb.w > 0.0, painted || !a1);
                 }
             }
         }

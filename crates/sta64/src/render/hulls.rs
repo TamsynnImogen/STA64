@@ -142,6 +142,9 @@ pub struct HullPart {
     /// The group's mesh glows (`Model::mesh_glows`): the diffuse texture's alpha marks the
     /// lit-from-within texels, on every group of the mesh.
     pub self_illum: bool,
+    /// The group's mesh glows (`Model::mesh_glows`: the mesh flag or any group's material). Not drawn
+    /// under Armada I, whose engine refuses the SOD versions that carry the flag (read from the executable, static).
+    pub mesh_glow: bool,
     /// The group's SOD lighting material, for the Stock profile (`render/stock/hulls.rs`).
     pub stock: Option<crate::render::stock::hulls::StockLight>,
     /// The group is a team face the original draws with the team colour in place of its material's
@@ -595,7 +598,7 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
     let mapped_dot3 = part.mapped_bump && bump && !view.armada_one;
     let cut = matches!(m.alpha_mode, AlphaMode::Mask(_)) && !mapped_dot3;
     let mut params = HullParams {
-        amb: Vec3::from(amb).extend(if part.self_illum { SELF_ILLUM } else { 0.0 }),
+        amb: Vec3::from(amb).extend(if part.self_illum || (part.mesh_glow && !view.armada_one) { SELF_ILLUM } else { 0.0 }),
         misc: Vec4::new(1.0, spec, pow, sun),
         rim: Vec3::from(rim).extend(RIM_POW),
         cut: Vec4::new(if cut { 1.0 } else { 0.0 }, if bump { BUMP } else { 0.0 }, KNEE, 0.0),
@@ -1061,6 +1064,13 @@ mod tests {
         assert_eq!(bumped.params.cut.y, BUMP);
         let glow = hull_material(&standard(), &HullPart { self_illum: true, ..default() }, &view);
         assert_eq!(glow.params.amb.w, SELF_ILLUM);
+        // The mesh's glow (flag or another group's material) does not reach Armada I; a group's own material does.
+        let mut a1 = HullView::default();
+        a1.set_armada_one(true);
+        let by_mesh = HullPart { mesh_glow: true, ..default() };
+        assert_eq!(hull_material(&standard(), &by_mesh, &view).params.amb.w, SELF_ILLUM);
+        assert_eq!(hull_material(&standard(), &by_mesh, &a1).params.amb.w, 0.0);
+        assert_eq!(hull_material(&standard(), &HullPart { self_illum: true, mesh_glow: true, ..default() }, &a1).params.amb.w, SELF_ILLUM);
         assert_eq!(glow.params.cut.x, 0.0);
         let open = hull_material(&StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..standard() }, &HullPart::default(), &view);
         assert_eq!(open.params.cut.x, 1.0);

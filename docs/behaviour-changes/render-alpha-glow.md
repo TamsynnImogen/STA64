@@ -7,4 +7,4 @@
 | Glow strength, Stock look | Sta2Classic, Fo3, FleetOps4, Fo4 | The texture drawn at 1.8x where alpha marks glow (Refit's value leaked into Stock) | 1.0x (executable, static) | The original adds the texture unscaled |
 | Blend of a glowing mesh | Sta2Classic, Fo3, FleetOps4, Fo4, Native | Authored `alpha`, `additive` or `alphathreshold` blends drew as authored | Drawn opaque, no cutout (executable, static) | The original swaps in its opaque glow material |
 | Refit look glow factor | any, Refit look | 1.8x | unchanged | Refit's own choice |
-| Armada I | Sta1Classic | no glow | unchanged: its SODs carry neither flag | executable, static |
+| Armada I | Sta1Classic | a self-illuminating group glows alone | unchanged for stock files (version 1.8 or older, neither flag); the mesh flag and the whole-mesh rule are ignored, only a group's own self-illuminating material glows | executable, static: the engine refuses the versions that carry the flag |
