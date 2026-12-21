@@ -707,6 +707,7 @@ mod tests {
                     uvs: vec![[0.0, 0.0]; 4],
                     groups,
                     two_sided: false,
+                    flags: 0,
                 }),
             }],
             channels: Vec::new(),
@@ -743,6 +744,7 @@ mod tests {
                     uvs: vec![[0.0, 0.0]; 4],
                     groups,
                     two_sided: false,
+                    flags: 0,
                 })
             },
         }

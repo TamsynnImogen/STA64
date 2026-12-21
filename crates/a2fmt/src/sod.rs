@@ -84,8 +84,8 @@ pub struct LightingMaterial {
     /// The lighting model, already corrected for files of version 1.4 and older
     /// (which store it one higher).
     pub model: u8,
-    /// Version 1.9+: the group is self-illuminating; any such group sets bit 2 of its
-    /// mesh's flags in the engine.
+    /// Version 1.9+: the group is self-illuminating; any such group sets the glow bit
+    /// (value 4) of its mesh's flags in the engine.
     pub self_illuminating: bool,
 }
 

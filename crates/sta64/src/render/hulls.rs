@@ -53,6 +53,7 @@ const BORG_SPEC: f32 = 0.15;
 const BORG_SPEC_POW: f32 = 64.0;
 const BORG_RIM: [f32; 3] = [0.06, 0.13, 0.03];
 const BORG_SUN: f32 = 0.8;
+/// The Refit look's glow factor; the Stock look draws the glow at 1.0 (`stock::hulls::apply_material`).
 const SELF_ILLUM: f32 = 1.8;
 const KNEE: f32 = 0.8;
 const BUMP: f32 = 1.0;
@@ -138,8 +139,8 @@ pub fn hull_triangles(mesh: &Mesh) -> Option<HullTriangles> {
 pub struct HullPart {
     /// An A2FOExtensions bump declaration enables relief in Stock as well as Refit.
     pub mapped_bump: bool,
-    /// The group's lighting material is self-illuminating: the texture's alpha marks
-    /// the lit-from-within texels.
+    /// The group's mesh glows (`Model::mesh_glows`): the diffuse texture's alpha marks the
+    /// lit-from-within texels, on every group of the mesh.
     pub self_illum: bool,
     /// The group's SOD lighting material, for the Stock profile (`render/stock/hulls.rs`).
     pub stock: Option<crate::render::stock::hulls::StockLight>,

@@ -134,6 +134,11 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, _m: &StandardMat
         p.mamb = Vec4::new(0.0, 0.0, 0.0, 2.0);
         p.mdif = Vec3::ONE.extend(1.0);
     }
+    // The glow is the texture at 1.0x (read from the Armada II 1.1 executable, static); Refit's brighter
+    // factor stays out of the Stock look.
+    if part.self_illum {
+        p.amb.w = 1.0;
+    }
     // No highlight in the Stock look, any install: the colour is zeroed (the data is still read); the shader's
     // specular term is untouched.
     p.mspc = Vec3::ZERO.extend(l.power.max(1.0));
@@ -163,6 +168,21 @@ mod tests {
 
     fn lit() -> StockLight {
         StockLight { ambient: [0.5; 3], diffuse: [0.9, 0.8, 0.7], specular: [0.2; 3], power: 40.0, model: 1 }
+    }
+
+    /// Stock draws the alpha lightmap at the texture's own strength; Refit keeps its brighter factor.
+    #[test]
+    fn the_glow_factor_is_one_in_stock_and_refits_own_otherwise() {
+        let part = HullPart { self_illum: true, ..default() };
+        let std = StandardMaterial::default();
+        let refit = hull_material(&std, &part, &HullView::default());
+        assert_eq!(refit.params.amb.w, 1.8);
+        let mut view = HullView::default();
+        view.set_stock(true);
+        assert_eq!(hull_material(&std, &part, &view).params.amb.w, 1.0);
+        assert_eq!(hull_material(&std, &HullPart::default(), &view).params.amb.w, 0.0, "no glow, no factor");
+        view.set_armada_one(true);
+        assert_eq!(hull_material(&std, &HullPart::default(), &view).params.amb.w, 0.0);
     }
 
     #[test]

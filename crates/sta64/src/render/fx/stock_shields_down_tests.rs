@@ -35,6 +35,7 @@ fn square(half: f32) -> ModelMesh {
         uvs,
         groups: vec![Group { material: "m".into(), blend: "additive".into(), maps: Maps { diffuse: Some("authored_sheet".into()), ..Default::default() }, faces: vec![[(0, 0), (1, 1), (2, 2)], [(0, 0), (2, 2), (3, 3)]] }],
         two_sided: true,
+        flags: 0,
     }
 }
 

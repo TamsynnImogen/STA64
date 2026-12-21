@@ -410,7 +410,7 @@ fn cap_mesh(rim: usize) -> ModelMesh {
     }
     let uvs = vec![[0.0, 0.0], [0.25, 0.0], [0.25, 0.25], [0.0, 0.25]];
     let faces = (0..rim).map(|k| [(0, 0), (1 + k as u32, 1), (1 + ((k + 1) % rim) as u32, 2)]).collect();
-    ModelMesh { positions, uvs, groups: vec![Group { material: "m".into(), blend: "additive".into(), maps: Maps { diffuse: Some("authored_cap".into()), ..Default::default() }, faces }], two_sided: true }
+    ModelMesh { positions, uvs, groups: vec![Group { material: "m".into(), blend: "additive".into(), maps: Maps { diffuse: Some("authored_cap".into()), ..Default::default() }, faces }], two_sided: true, flags: 0 }
 }
 
 fn node(name: &str, parent: Option<usize>, children: Vec<usize>, kind: NodeKind) -> Node {

@@ -281,6 +281,7 @@ mod tests {
                         faces: vec![[(0, 0), (1, 1), (2, 2)]],
                     }],
                     two_sided: false,
+                    flags: 0,
                 }),
             }],
             channels: Vec::new(),

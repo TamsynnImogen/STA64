@@ -1060,6 +1060,7 @@ pub fn load(input: &[u8]) -> Result<crate::model::Model, String> {
                     positions: n.mesh.vertices.iter().map(|v| v.map(finite)).collect(),
                     uvs: n.mesh.uvs.iter().map(|v| v.map(finite)).collect(),
                     two_sided: n.mesh.cull == 0,
+                    flags: 0,
                     groups: n
                         .mesh
                         .groups

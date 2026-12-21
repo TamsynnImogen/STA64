@@ -60,6 +60,7 @@ fn model(groups: Vec<Group>) -> Model {
                     uvs: vec![],
                     groups,
                     two_sided: false,
+                    flags: 0,
                 }),
             },
         ],

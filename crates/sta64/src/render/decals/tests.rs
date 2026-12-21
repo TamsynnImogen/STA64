@@ -105,6 +105,7 @@ fn model() -> Arc<Model> {
             ],
         }],
         two_sided: false,
+        flags: 0,
     };
     let node = |name: &str, parent: Option<usize>, children: Vec<usize>, kind: NodeKind| Node {
         name: name.into(),
