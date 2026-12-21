@@ -1,4 +1,4 @@
-# ShieldSpecial models for the special-weapon bubbles (PR #NNNN)
+# ShieldSpecial models for the special-weapon bubbles (PR #2413)
 
 ## Needs your check
 
