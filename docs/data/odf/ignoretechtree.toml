@@ -7,6 +7,6 @@ purpose = "Replacement ignores tech tree requirements"
 
 [support]
 status = "partial"
-note = "Fleet Operations 4.0 and Roots: a replacement slot is admitted without the tech test, which includes the capacity requirements, so the fleet cap is skipped too; the same happens without the key for a computer player whose active AI plan sets `checkTechnologyAvailable` to 0 or leaves it out (a plan starts with it at 0). STA64 takes the seat race's Instant Action plan as that plan (interim: a plan a mission loads later, and a mission switching the computer player off, are not followed). The 3.x hook has no reader and no tech test at all. Native keeps it as a tech-only bypass."
+note = "Fleet Operations 4.0 and Roots: a replacement slot is admitted without the tech test, which includes the capacity requirements, so the fleet cap is skipped too; the same happens without the key for a computer player whose active AI plan sets `checkTechnologyAvailable` to 0 or leaves it out (a plan starts from `newdefault.aip`, which sets no value in any reference install, else at 0; STA64 takes 0). STA64 takes the seat race's Instant Action plan as that plan (interim: a plan a mission loads later, and a mission switching the computer player off, are not followed). The 3.x hook has no reader and no tech test at all. Native keeps it as a tech-only bypass."
 ignored = ["A1", "A2", "FO3"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
