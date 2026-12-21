@@ -145,14 +145,55 @@ fn a_shot_of_no_life_mines_one_tick_and_one_without_a_life_span_never_ends() {
 }
 
 #[test]
-fn a_stopped_freighter_ends_its_shots_and_keeps_its_weapon_delay() {
-    let mut sim = game(content(Profile::Sta2Classic, Some(Beam { life: Some(DELAY * 2) }), |_| {}), Control::Human, None);
-    let miner = start(&mut sim, 0);
-    gained(&mut sim, miner, DELAY * 3);
-    let stop = Command { player: PlayerId(0), seq: 2, kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![miner] }) };
-    sim.step(&[stop]);
-    sim.step(&[]);
-    assert!(sim.economy.beam_rows().iter().all(|(_, _, _, ends)| ends.is_empty()), "{:?}", sim.economy.beam_rows());
+fn a_stopped_freighter_finishes_its_live_shots_without_firing_new_ones() {
+    for profile in A2_FAMILY {
+        let mut sim = game(content(profile, Some(Beam { life: Some(30) }), |_| {}), Control::Human, None);
+        let miner = start(&mut sim, 0);
+        // Step 10 ticks: one shot fired on tick 1 (ends at tick 31), 10 ticks mined so far.
+        let before_stop = gained(&mut sim, miner, 10);
+        assert!(near(before_stop, per_tick() * 10.0), "{profile:?}: before_stop={before_stop}");
+        let stop = Command { player: PlayerId(0), seq: 2, kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![miner] }) };
+        sim.step(&[stop]);
+        // The live shot stays alive and mines for its remaining 20 ticks (1 on the stop tick + 19 more),
+        // then stops; no second shot fires even after DELAY ticks.
+        let after_stop = gained(&mut sim, miner, DELAY * 2);
+        let total = before_stop + (cargo(&sim, miner) - before_stop);
+        assert!(near(total, per_tick() * 30.0), "{profile:?}: total={total} after_stop={after_stop}");
+        assert!(sim.economy.beam_rows().iter().all(|(_, _, _, ends)| ends.is_empty()), "{profile:?}: {:?}", sim.economy.beam_rows());
+    }
+}
+
+#[test]
+fn live_shots_stop_when_the_node_runs_dry_or_disappears() {
+    for profile in A2_FAMILY {
+        let mut db = content(profile, Some(Beam { life: Some(40) }), |_| {});
+        // Shrink the node pool to 3 units so it runs dry mid-shot (rate = 0.2/tick -> 15 ticks).
+        let mut builder = sta_content::ContentDb::builder().profile(profile).features(db.features().clone());
+        for unit in db.units() {
+            let mut u = unit.clone();
+            if u.odf == "fx_rock" {
+                u.node_income = Some(NodeIncome {
+                    mining_rate: Some(Fixed::from_int(RATE)),
+                    amounts: [Some(Fixed::from_int(3)), None, None, None],
+                    ..NodeIncome::default()
+                });
+            }
+            builder = builder.unit(u);
+        }
+        for w in db.weapons() {
+            builder = builder.weapon(w.clone());
+        }
+        db = builder.build().unwrap().with_rules(db.rules().clone());
+
+        let mut sim = game(db, Control::Human, None);
+        let miner = start(&mut sim, 0);
+        gained(&mut sim, miner, 5);
+        let stop = Command { player: PlayerId(0), seq: 2, kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![miner] }) };
+        sim.step(&[stop]);
+        gained(&mut sim, miner, 50);
+        // The live shot drains the remaining pool and stops at 3.0 without exceeding it.
+        assert!(near(cargo(&sim, miner), 3.0), "{profile:?}: cargo={}", cargo(&sim, miner));
+    }
 }
 
 #[test]

@@ -951,7 +951,8 @@ impl Economy {
             if let Some(mut m) = self.miners.get(id).copied() {
                 self.announce.push(id);
                 self.docks.remove(id);
-                if m.cargo > Fixed::ZERO || (keep_node && db.is_some_and(|db| keeps_node(db, units, &m))) {
+                let live_beam = self.has_live_beam(id);
+                if m.cargo > Fixed::ZERO || live_beam || (keep_node && db.is_some_and(|db| keeps_node(db, units, &m))) {
                     m.phase = Phase::Idle;
                     m.unloaded = Fixed::ZERO;
                     self.miners.insert(id, m);
@@ -1069,6 +1070,7 @@ impl Economy {
             let mut dock = None;
             // The work ended with no node to pick (not a record a script wrote).
             let mut ended = false;
+            let mut mined_this_tick = false;
             let Some((def, owner)) = units.get(id).map(|u| (u.def, u.owner)) else {
                 self.miners.remove(id);
                 self.docks.remove(id);
@@ -1247,6 +1249,7 @@ impl Economy {
                         if let Some(shots) = self.beam_shots(db, def, id, m.res, tick) {
                             rate = rate * Fixed::from_int(shots as i32);
                         }
+                        mined_this_tick = true;
                         let room = (capacity - m.cargo).max(Fixed::ZERO);
                         let (take, rest) = mine_step(node_trickle(db, node_def, infinite), infinite, left, rate, room);
                         // Use the resource actually selected from the node's pools.
@@ -1474,16 +1477,49 @@ impl Economy {
                     }
                 }
             }
+            // Armada II family (read from the Armada II and Roots executables, static; FO3/FO4
+            // derived): a mining beam already in flight keeps mining its node for the rest of its
+            // `lifeSpan` even after the freighter stops working the node (stop, move, or dock).
+            if !mined_this_tick && db.profile().is_armada2() {
+                let shots = self.live_beam_shots(id, m.res, tick);
+                if shots > 0
+                    && let Some(node_def) = units.get(m.node).map(|u| u.def)
+                {
+                    let capacity = capacity_for(db, def, m.res, cfg.capacity);
+                    let left = self.left_of(db, m.node, node_def, m.res);
+                    let infinite = self.is_infinite(db, m.node, node_def);
+                    let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
+                    let rate = mining_rate(db, &cfg, node_def, db.rules().race_mining_rate_modifier(race), self.difficulty_factor(owner))
+                        * Fixed::from_int(shots as i32);
+                    let room = (capacity - m.cargo).max(Fixed::ZERO);
+                    let (take, rest) = mine_step(node_trickle(db, node_def, infinite), infinite, left, rate, room);
+                    if db.profile() == sta_content::Profile::Fo4
+                        && let Some(unit) = db.unit(def)
+                        && let Some(i) =
+                            sta_content::weapon::mining_hardpoint(db, unit, usize::from(m.res))
+                        && let Some(beam) = db.weapon(unit.hardpoints[i].weapon.key)
+                        && db.direct_mining_credit(beam)
+                    {
+                        self.credit_stock(Some(db), owner, m.res, take);
+                    } else {
+                        m.cargo = m.cargo + take;
+                    }
+                    if let Some(rest) = rest {
+                        self.set_left(db, m.node, node_def, m.res, rest);
+                    }
+                }
+            }
             if m.phase != was || dock.is_some() {
                 events.push(SimEvent::MinerPhase { id, phase: m.phase.announced(), node: m.node, dock });
             }
             // An empty idle record goes, unless it holds the resource a script wrote (it has no
-            // node), or, in the Armada II family, the resource the freighter last carried
-            // ([`Economy::end_empty`]).
+            // node), has a live mining beam finishing its `lifeSpan`, or, in the Armada II family,
+            // holds the resource the freighter last carried ([`Economy::end_empty`]).
             // An empty idle record in that family also keeps its node while the node lives
             // ([`Economy::cancel_keeping_node`]).
             let empty_idle = m.phase == Phase::Idle && m.cargo == Fixed::ZERO;
-            let keeps_node = empty_idle && keeps_node(db, units, &m);
+            let live_beam = self.has_live_beam(id);
+            let keeps_node = empty_idle && (live_beam || keeps_node(db, units, &m));
             let carried = keeps_carried(db, def, m.res);
             if empty_idle && carried && !keeps_node {
                 m.node = EntityId::NONE;
