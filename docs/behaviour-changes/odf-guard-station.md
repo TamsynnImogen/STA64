@@ -1,4 +1,4 @@
-# PR #NNNN: ODF: guard orders keep station as in the original
+# PR #2389: ODF: guard orders keep station as in the original
 
 Evidence grade: read from the executable, static.
 
