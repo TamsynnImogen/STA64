@@ -1840,6 +1840,7 @@ mod tests {
                 target: A2Target::Immediate, effect: A2Effect::RestoreShields(Fixed::ONE),
                 duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
             });
+            weapon.base.special = Some(true);
             weapon.energy_cost = Fixed::from_int(8);
             weapon.recharge_need = Fixed::from_int(8);
             weapon.raw = Arc::new(sta_odf::resolve("charged_special", &mut |_| Some("buttonSlot = 1\n".to_owned())).unwrap());
