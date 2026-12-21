@@ -36,7 +36,7 @@
 //! lit as before: interim). See [`apply_material`].
 //!
 //! Data keys read: per SOD lighting material `ambient`, `diffuse`, `specular`, `power`,
-//! `self_illuminating`; the mesh's bump flag (relief with an extension declaration); the map's ambient colour (`GlobalAmbientLight`) and its `dlight`
+//! `self_illuminating`; the mesh's glow flag (value 4) and bump flag (relief with an extension declaration); the map's ambient colour (`GlobalAmbientLight`) and its `dlight`
 //! colours (the scene's directional lights).
 
 use bevy::prelude::*;
