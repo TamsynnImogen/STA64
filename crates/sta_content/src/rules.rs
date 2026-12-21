@@ -2279,6 +2279,14 @@ impl Rules {
             if !b.affected_by_psionic_insanity {
                 out.push(DigestEntry::new(crate::digest::key("race-insanity:", race), "affected=0"));
             }
+            // The AI craft retreat-to-repair rule reads both thresholds; only when non-default.
+            if b.retreat_strength != d.retreat_strength || b.crew_retreat_ratio != d.crew_retreat_ratio {
+                let value = Canon::new()
+                    .fixed("retreat_strength", b.retreat_strength)
+                    .fixed("crew_retreat_ratio", b.crew_retreat_ratio)
+                    .finish();
+                out.push(DigestEntry::new(crate::digest::key("race-retreat:", race), value));
+            }
         }
         // Only Armada I fills these, so the other profiles keep their hash.
         if !self.planet_crew_modifiers.is_empty() {

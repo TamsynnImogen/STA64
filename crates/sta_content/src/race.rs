@@ -192,8 +192,12 @@ pub struct RaceBoarding {
     /// `transportSprite`: the sprite shown on a transporting unit
     /// (presentation); `None` when absent, then [`DEFAULT_TRANSPORT_SPRITE`].
     pub transport_sprite: Option<String>,
-    /// `crewRetreatRatio`: the crew share below which the AI retreats a
-    /// unit (0.15; AI policy, AI-02's).
+    /// `retreatStrength`: the shield (or hull under FO hooks) fraction below
+    /// which an AI-controlled craft retreats to repair (0.25; read from the
+    /// executables, static).
+    pub retreat_strength: Fixed,
+    /// `crewRetreatRatio`: the crew share below which an AI-controlled craft
+    /// retreats to repair while attacking (0.15; read from the executables, static).
     pub crew_retreat_ratio: Fixed,
     /// `transportToEnemyOnHard` (false). Parsed only: the Armada II family engine reads
     /// it but nothing uses the value, so no profile acts on it (#2050; executable and hooks, static).
@@ -217,7 +221,8 @@ impl Default for RaceBoarding {
             can_commandeer: true,
             can_be_commandeered: true,
             transport_sprite: None,
-            // 0.15 as the ODF's f32 reads it, so a written 0.15 equals the default.
+            // 0.25 and 0.15 as the ODF's f32 reads them, so written defaults equal the defaults.
+            retreat_strength: Fixed::from_f64(f64::from(0.25f32)),
             crew_retreat_ratio: Fixed::from_f64(f64::from(0.15f32)),
             transport_to_enemy_on_hard: false,
             transport_to_friends_on_not_easy: true,
@@ -678,9 +683,9 @@ impl Races {
                     }
                     // SIM-46 P0: typed boarding keys; a bad value keeps the default.
                     {
-                        const KEYS: [&str; 8] = [
+                        const KEYS: [&str; 9] = [
                             "boardingstrength", "cancommandeer", "canbecommandeered", "transportsprite",
-                            "crewretreatratio", "transporttoenemyonhard", "transporttofriendsonnoteasy",
+                            "retreatstrength", "crewretreatratio", "transporttoenemyonhard", "transporttofriendsonnoteasy",
                             "affectedbypsionicinsanity",
                         ];
                         if KEYS.iter().any(|k| o.raw(k).is_some()) {
@@ -694,6 +699,7 @@ impl Races {
                                 can_commandeer: flag("cancommandeer", d.can_commandeer),
                                 can_be_commandeered: flag("canbecommandeered", d.can_be_commandeered),
                                 transport_sprite: text("transportsprite"),
+                                retreat_strength: real("retreatstrength", d.retreat_strength),
                                 crew_retreat_ratio: real("crewretreatratio", d.crew_retreat_ratio),
                                 transport_to_enemy_on_hard: flag("transporttoenemyonhard", d.transport_to_enemy_on_hard),
                                 transport_to_friends_on_not_easy: flag("transporttofriendsonnoteasy", d.transport_to_friends_on_not_easy),

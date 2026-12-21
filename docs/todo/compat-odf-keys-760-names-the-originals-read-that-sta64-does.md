@@ -37,7 +37,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2] toggle weapon (1): `needTarget` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [FO] uni ordnance (3): `drainCrewRate`, `drainHullRate`, `drainShieldRate`
 - [ ] [A1] race (1): `officerName`
-- [ ] [A1 A2] race (1): `retreatStrength`
+- [x] [A1 A2] race (1): `retreatStrength` (done in #2420)
 - [ ] [A2] race (2): `insufficientOfficersEvent`, `atmosphereTint`
 - [x] [A2] race (1): `canTrade`
 - [ ] [FO] race (1): `usesCrew`

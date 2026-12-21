@@ -26,6 +26,7 @@ sources:
   - crates/sta_sim/src/combat/damage.rs
   - crates/sta_sim/src/nebula/shields.rs
   - crates/sta_sim/src/repair/service.rs
+  - crates/sta_sim/src/repair/retreat.rs
   - crates/sta_sim/src/combat/boarding.rs
   - crates/sta64/src/sim_link.rs
   - crates/sta64/src/audio/sfx.rs
@@ -100,6 +101,19 @@ its race's `crewYellowStatus` share of its maximum crew a reload takes the race'
 `crewAffectsWeaponDelay = 0` on a weapon to keep its reload steady. The status keys are
 race file keys; the same keys in a ship ODF do nothing. A unit whose class has a
 `crewCost` of 0 is never slowed, whatever crew it carries.
+
+Computer-controlled craft also retreat to a repair yard by three race keys:
+while attacking, a craft retreats when recently hit by an enemy and its health
+measure falls below `retreatStrength` (shield share in Armada I and stock Armada
+II; under Fleet Operations and Roots, shield share when maximum shields exceed
+maximum hull and hull share otherwise), or when its crew share falls below
+`crewRetreatRatio` (for classes with positive crew cost and sufficient team crew
+reserve). While idle in Armada II, Fleet Operations and Roots, the same check
+runs without the recent-hit requirement and uses `crewRedStatus` in place of
+`crewRetreatRatio`. Starbases and special-forces craft are skipped. Under Fleet
+Operations and Roots, when no eligible repair yard is available, the craft warps
+to a point at its team's start instead (an interim stand-in: the point the original
+uses is not established yet).
 
 A weapon with `restrictFireArc = 1` fires only at targets within `fireArc`
 radians of the bow, either side. Under the Armada II, Fleet Operations and Roots

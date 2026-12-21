@@ -2,6 +2,7 @@
 
 pub mod dock;
 mod passive;
+mod retreat;
 pub mod service;
 pub mod ship;
 pub mod time;
@@ -15,6 +16,8 @@ pub use yard::{FLEET_OPS_QUEUE_WEIGHT, STOCK_QUEUE_WEIGHT, YardCandidate, select
 
 #[cfg(test)]
 mod passive_tests;
+#[cfg(test)]
+mod retreat_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]
