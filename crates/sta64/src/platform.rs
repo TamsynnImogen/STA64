@@ -1,6 +1,7 @@
 //! The few launch, storage and lifecycle boundaries that differ by platform.
 
 use bevy::prelude::*;
+use crate::engine::lifecycle::Lifecycle;
 use std::path::PathBuf;
 
 #[cfg(not(target_os = "android"))]
@@ -159,14 +160,11 @@ pub fn converted_missions_dir(install_root: &std::path::Path, active_mod: Option
 
 /// Absent on desktop, so ordinary desktop scheduling is unchanged.
 #[derive(Resource)]
-pub struct LifecycleGate {
-    active: bool,
-    skip_resume_frame: bool,
-}
+pub struct LifecycleGate(Lifecycle);
 
 impl LifecycleGate {
     pub fn is_foreground(&self) -> bool {
-        self.active && !self.skip_resume_frame
+        self.0 == Lifecycle::Running
     }
 }
 
@@ -191,10 +189,7 @@ pub mod lifecycle {
         fn build(&self, app: &mut App) {
             // WindowPlugin normally registers this; also supports headless tests.
             app.add_message::<AppLifecycle>()
-                .insert_resource(LifecycleGate {
-                    active: true,
-                    skip_resume_frame: false,
-                })
+                .insert_resource(LifecycleGate(Lifecycle::Running))
                 .configure_sets(
                     Update,
                     (
@@ -226,24 +221,16 @@ pub mod lifecycle {
         for message in messages.read() {
             match message {
                 AppLifecycle::Idle | AppLifecycle::WillSuspend | AppLifecycle::Suspended => {
-                    gate.active = false
+                    gate.0 = Lifecycle::Suspended;
                 }
-                AppLifecycle::WillResume => {
-                    gate.active = true;
-                    gate.skip_resume_frame = true;
-                }
-                AppLifecycle::Running => {
-                    if !gate.active {
-                        gate.skip_resume_frame = true;
-                    }
-                    gate.active = true;
-                }
+                AppLifecycle::WillResume => gate.0 = Lifecycle::Resuming,
+                AppLifecycle::Running => gate.0.running(),
             }
         }
     }
 
     fn finish_frame(mut gate: ResMut<LifecycleGate>) {
-        gate.skip_resume_frame = false;
+        gate.0.finish_frame();
     }
 
     fn clear_pending_widgets(world: &mut World) {

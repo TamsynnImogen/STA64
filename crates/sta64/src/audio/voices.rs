@@ -315,7 +315,7 @@ pub fn combat_situation(
             *slot = Some((v, id));
         }
     };
-    for u in crate::render::units::drawn_units(view, Some(me), false) {
+    for u in crate::engine::presentation::drawn_units(view, Some(me), false) {
         let Some(d) = db.unit(u.def) else { continue };
         let kind = sta_sim::world::EntityKind::of_def(d);
         let alive = u.hull[0] > sta_sim::Fixed::ZERO && !u.flags.contains(sta_sim::view::UnitFlags::DYING);

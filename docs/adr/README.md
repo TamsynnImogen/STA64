@@ -24,6 +24,7 @@ stated in AGENTS.md, "Decisions: ADRs and experiments".
 | [0015](0015-enforced-simulation-determinism.md) | Enforcing ADR 0002 mechanically: clippy rules per simulation crate, constants as `Fixed`, a mission golden scenario, E1 to E7 | proposed | 2026-12-17 |
 | [0016](0016-split-the-sta64-crate.md) | Splitting `sta64` into `sta64_core`, `sta64_render` and `sta64_ui` in measured stages, K1 to K9 | proposed | 2026-12-17 |
 | [0017](0017-simulation-state-and-profile-rules.md) | Simulation state in owned parts, per-profile rules resolved once, `sta_sim` crate split deferred, R1 to R12 | proposed | 2026-12-17 |
+| [0018](0018-client-engine-boundaries.md) | Client policy, Bevy adapters and incremental migration gates, B1 to B3 | proposed | 2026-12-21 |
 
 ADR 0007 was merged as `0001-ui-text-and-icons.md` by mistake (PR #663) and
 renumbered on 2026-11-14; its text is unchanged.
@@ -38,7 +39,7 @@ recorded" instead of supplying one.
 - **Numbers** are four digits, in order of decision date, never reused. A new
   ADR takes the next free number; check open pull requests for one already
   taken.
-- **Decision ids inside an ADR** (D1 to D13, N1 to N6, T1 to T8, H1 to H7, V1 to V10, G1 to G14, L1 to L3, P1 to P12, E1 to E7, K1 to K9, R1 to R12) are stable
+- **Decision ids inside an ADR** (D1 to D13, N1 to N6, T1 to T8, H1 to H7, V1 to V10, G1 to G14, L1 to L3, P1 to P12, E1 to E7, K1 to K9, R1 to R12, B1 to B3) are stable
   and are what issues, pull requests and code comments cite (`Implements D7`).
 - **Status** is one of: proposed, accepted, superseded by ADR NNNN. A proposed
   ADR binds nothing. Who has to approve is stated in the ADR; decisions on
