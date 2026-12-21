@@ -155,7 +155,7 @@ fn roots_south_buffer_zero_gives_a_moving_death_the_standing_length() {
         (hero, moving),
         (hero, standing),
     ]);
-    assert!(ROOTS_DYING_STANDING_TICKS < DYING_STANDING_TICKS && ROOTS_DYING_MOVING_TICKS < DYING_MOVING_TICKS);
+    const { assert!(ROOTS_DYING_STANDING_TICKS < DYING_STANDING_TICKS && ROOTS_DYING_MOVING_TICKS < DYING_MOVING_TICKS) };
 }
 
 /// Every other Armada II family profile keeps the stock lengths and reads no `southBuffer` here
