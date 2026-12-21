@@ -431,13 +431,13 @@ fn the_speed_judged_is_the_one_allowed_now() {
     let mut s = sim(MapDef::empty());
     let id = put(&mut s, v(0, 0));
     let u = s.unit(id).unwrap().clone();
-    let full = super::allowed_speed(&u, &[], &[], &[]);
+    let full = super::allowed_speed(&u, false, &[], &[], &[]);
     assert_eq!(full, u.stats.max_speed);
-    assert_eq!(super::allowed_speed(&u, &[(id, (Fixed::from_int(50), Fixed::from_int(900)))], &[], &[]), Fixed::from_int(50), "nebula cap");
-    assert_eq!(super::allowed_speed(&u, &[], &[(id, Fixed::from_int(70))], &[]), Fixed::from_int(70), "combat speed");
-    assert_eq!(super::allowed_speed(&u, &[], &[], &[(id, PaceCap::A1FollowerSpeed(Fixed::from_int(30)))]), Fixed::from_int(30), "held to the leader");
+    assert_eq!(super::allowed_speed(&u, false, &[(id, (Fixed::from_int(50), Fixed::from_int(900)))], &[], &[]), Fixed::from_int(50), "nebula cap");
+    assert_eq!(super::allowed_speed(&u, false, &[], &[(id, Fixed::from_int(70))], &[]), Fixed::from_int(70), "combat speed");
+    assert_eq!(super::allowed_speed(&u, false, &[], &[], &[(id, PaceCap::A1FollowerSpeed(Fixed::from_int(30)))]), Fixed::from_int(30), "held to the leader");
     let share = Fixed::from_f64(0.9);
-    assert_eq!(super::allowed_speed(&u, &[], &[], &[(id, PaceCap::A1LeaderThrottle(share))]), full * share, "leader throttle");
+    assert_eq!(super::allowed_speed(&u, false, &[], &[], &[(id, PaceCap::A1LeaderThrottle(share))]), full * share, "leader throttle");
 }
 
 /// A belt of four overlapping fields moving +X at 60 a second whose head is at X -250.
@@ -723,4 +723,92 @@ fn a_craft_at_rest_heading_along_a_way_ahead_takes_it_only_where_it_gets_clear()
         }
     }
     assert!(ahead > 0, "never goes ahead from rest");
+}
+
+#[test]
+fn an_armada_one_craft_is_judged_at_the_warp_it_cruises_at_under_its_caps() {
+    let mut s = sim(MapDef::empty());
+    let id = put(&mut s, v(0, 0));
+    let mut u = s.unit(id).unwrap().clone();
+    u.stats.warp_speed = Fixed::from_int(500);
+    assert_eq!(super::allowed_speed(&u, true, &[], &[], &[]), Fixed::from_int(500), "at warp");
+    assert_eq!(super::allowed_speed(&u, false, &[], &[], &[]), u.stats.max_speed, "on impulse");
+    let nebula = [(id, (Fixed::from_int(50), Fixed::from_int(200)))];
+    assert_eq!(super::allowed_speed(&u, true, &nebula, &[], &[]), Fixed::from_int(200), "warp under a nebula's warp cap");
+    assert_eq!(super::allowed_speed(&u, false, &nebula, &[], &[]), Fixed::from_int(50), "impulse under its impulse cap");
+    assert_eq!(super::allowed_speed(&u, true, &[], &[(id, Fixed::from_int(70))], &[]), Fixed::from_int(70), "combat speed");
+}
+
+#[test]
+fn a_field_behind_the_craft_and_slower_along_its_course_is_clear() {
+    // Coming up from behind and across, but slower along the course than the craft: it is
+    // outrun, so no turning for it.
+    let f = MovingField { centre: v(-250, -1250), radius: Fixed::from_int(240), velocity: (Fixed::from_int(120), Fixed::from_int(100)) };
+    assert_eq!(judge_cruising(v(0, -1000), v(0, 1500), &[f]), Way::Clear);
+}
+
+#[test]
+fn a_way_round_wraps_only_the_fields_it_crosses() {
+    // A belt of fields far apart: only the first crosses the course; the way goes round it, not
+    // round the belt's tail.
+    let fields: Vec<MovingField> = [-400, -1400, -2400, -3400].iter().map(|&x| moving(x, 0, 220, 60)).collect();
+    let p = v(0, -1000);
+    let Way::Pass(aim) = judge_cruising(p, v(0, 1500), &fields) else { panic!("no pass") };
+    assert!(aim.x.to_f32() > -1000.0, "wraps the belt's tail: {aim:?}");
+    assert!(aim.z > p.z, "aims back: {aim:?}");
+}
+
+/// Armada I content whose cruiser flies impulse 20 and warp 100, warping on legs over 100.
+fn armada_one_warp() -> Arc<ContentDb> {
+    let base = armada_one();
+    let mut b = ContentDb::builder().profile(sta_content::Profile::Sta1Classic).features(sta_content::Profile::Sta1Classic.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_cruiser" {
+            u.movement.max_speed = Fixed::from_int(20);
+            u.movement.warp_speed = Fixed::from_int(100);
+            u.movement.too_close_for_warp = Fixed::from_int(100);
+            u.movement.heading_close_for_warp = Fixed::from_int(15);
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// An Armada I warp cruiser from `from` to `to` on `map`: the tick it arrives, and the most it
+/// lost of its progress toward the point at any time.
+fn a1_warp_flight(map: MapDef, from: Vec3, to: Vec3) -> (Option<u32>, f64) {
+    let _g = crate::kinematics::a1::seam::set(crate::kinematics::a1_tests::params());
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: armada_one_warp(), players: vec![seat], options: GameOptions::default() });
+    let ship = put(&mut s, from);
+    go(&mut s, &[ship], to);
+    let (mut nearest, mut lost) = (gap(from, to), 0.0f64);
+    for tick in 0..3000 {
+        s.step(&[]);
+        let at = s.unit(ship).unwrap().pos;
+        let left = gap(at, to);
+        nearest = nearest.min(left);
+        lost = lost.max(left - nearest);
+        if left < 150.0 {
+            return (Some(tick), lost);
+        }
+    }
+    (None, lost)
+}
+
+#[test]
+fn an_armada_one_craft_at_warp_outruns_a_field_coming_up_behind_it() {
+    // At warp the craft flies a long leg across a belt; a field of the belt comes up behind it
+    // and to its side, slower than the craft's warp but faster than its impulse. The craft flies
+    // on: no turning back, and it gets there in the time of an open course.
+    let (from, to) = (v(0, -200), v(2800, 900));
+    let (open, _) = a1_warp_flight(belt_map(150, 80, 200, &[-9000], Vec::new()), from, to);
+    let (arrived, lost) = a1_warp_flight(belt_map(150, 80, 200, &[-600], Vec::new()), from, to);
+    let (open, arrived) = (open.expect("arrives on the open course"), arrived.expect("arrives"));
+    assert!(lost < 20.0, "turned back: lost {lost:.0} of its way");
+    assert!(arrived <= open + 30, "took {arrived} ticks against {open} on an open course");
 }
