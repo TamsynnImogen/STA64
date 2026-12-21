@@ -213,14 +213,16 @@ every profile, by default:
   sets `pathingCostAuthoritative = 1` in the nebula's ODF (STA64's own key,
   ignored by the originals, ADR 0004 D3).
 - *Moving asteroid fields.* The planner no longer costs an Armada I belt's
-  track (`ASTEROID_BELT_PATHING_COST`): steering judges the moving fields where
+  track (`ASTEROID_BELT_PATHING_COST`), except a cost of `IMPASSABLE_TERRAIN`,
+  which still makes the track a wall: steering judges the moving fields where
   they are (pass behind or wait), and the track costs no time where no field
   is. Stationary fields keep their blocked square and its shoulder, and
   nebulae left behind where a mission moved and removed them stay planned
   round where their effect still acts.
 
-Groups keep G5: the leader times the route for the group, on the grid of the
-largest body, and G5's hazard-nebula rules apply to the nebulae this rule still
+Groups keep G5: the leader times the route for the group with its own speeds
+and turn rate, not the slowest member's that G7 holds the group's pace to (the
+route's shape, not its pace; interim), on the grid of the largest body, and G5's hazard-nebula rules apply to the nebulae this rule still
 costs above open space. Like G5's planner, nothing is stored; the route is
 re-derived each tick.
 

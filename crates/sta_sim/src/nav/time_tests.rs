@@ -6,7 +6,7 @@ use sta_content::{ContentDb, Profile, Region, RegionKind};
 use sta_core::{Fixed, Vec3};
 
 use super::tests::{content_as, gap, go, nebula, sim_with, sphere, v};
-use crate::WorldSource;
+use crate::{Sim, WorldSource};
 
 /// What a flight from `from` to `to` did.
 #[derive(Debug)]
@@ -152,7 +152,6 @@ fn a_capture_like_scatter_of_harmless_nebulae_is_flown_nearly_straight() {
     };
     let timed = fly(scene("fx_veil"), db.clone(), from, to, v(-30, 420), 9000);
     let declared = fly(scene("fx_veil_declared"), db.clone(), from, to, v(-30, 420), 9000);
-    eprintln!("capture-like scene: timed {timed:?}\ndeclared {declared:?}");
     for f in [&timed, &declared] {
         assert!(gap(f.end, to) < 20.0, "{f:?}");
         assert!(f.closest > 100.0, "into a damaging nebula: {f:?}");
@@ -203,4 +202,69 @@ fn a_bend_is_kept_only_where_it_saves_time() {
     assert_eq!(route(160, 1), vec![v(0, 3000)]);
     // Ten times slower inside: round it, bends or not.
     assert!(route(1000, 1).len() > 1, "{:?}", route(1000, 1));
+}
+
+/// A nebula that kills crew and does no hull damage leaves lasting damage too: it is gone round.
+#[test]
+fn a_crew_killing_nebula_is_a_danger() {
+    let db = content_as(Profile::Sta2Classic, None, vec![nebula("fx_drain", "effectRadius = 400\ndisableCrew = 1\n")]);
+    let round = fly(vec![sphere(RegionKind::Nebula, "fx_drain", 0, 1500, 400)], db, v(0, 0), v(0, 3000), v(0, 1500), 9000);
+    assert!(round.closest > 400.0, "entered: {round:?}");
+    assert!(gap(round.end, v(0, 3000)) < 20.0, "{round:?}");
+}
+
+/// A harmless nebula lying in front of a damaging one, its disc overlapping the damaging one's
+/// safety margin: the dearer cost holds in the overlap, so no leg of the route enters the margin.
+#[test]
+fn a_harmless_nebula_in_front_does_not_open_a_dangerous_ones_margin() {
+    let db = content_as(Profile::Sta2Classic, None, vec![
+        nebula("fx_haze", "effectRadius = 400\ndisableShields = 1\ncraft_max_speed_fraction = 0.8\n"),
+        nebula("fx_acid", "effectRadius = 300\ndamageValue = 10\n"),
+    ]);
+    let regions = vec![sphere(RegionKind::Nebula, "fx_haze", 0, 1300, 400), sphere(RegionKind::Nebula, "fx_acid", 0, 2000, 300)];
+    let mut sim = sim_with(regions, db);
+    let margin = Fixed::from_int(300) * sim.pathing_rules().nebula_safety;
+    assert!(margin > Fixed::from_int(400), "the margin reaches into the harmless disc");
+    let key = sim.content().unwrap().key("fx_cruiser").unwrap();
+    let ship = sim.spawn_def(key, sta_core::PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let to = v(0, 3500);
+    let route = sim.capture_leader_route(ship, to, Fixed::ZERO, false);
+    assert_eq!(route.last(), Some(&to));
+    // Sample every leg; allow one planner cell's rounding.
+    let keep = (margin - Fixed::from_int(100)).to_f32() as f64;
+    let mut at = v(0, 0);
+    for &next in &route {
+        for i in 0..=20 {
+            let s = Fixed::from_int(i) / Fixed::from_int(20);
+            let p = Vec3 { x: at.x + (next.x - at.x) * s, z: at.z + (next.z - at.z) * s, ..at };
+            assert!(gap(p, v(0, 2000)) > keep, "into the margin at {p:?}: {route:?}");
+        }
+        at = next;
+    }
+}
+
+/// Armada I at warp drops to impulse while turning further than `headingCloseEnoughForWarp`
+/// (below 45 degrees), so a bend costs the speed above impulse; with a wider band, or at impulse,
+/// it costs nothing.
+#[test]
+fn an_armada_one_bend_at_warp_costs_the_speed_above_impulse() {
+    let _g = crate::kinematics::a1::seam::set(crate::kinematics::a1_tests::params());
+    let db = content_as(Profile::Sta1Classic, None, Vec::new());
+    let mut sim = sim_with(Vec::new(), db);
+    let key = sim.content().unwrap().key("fx_cruiser").unwrap();
+    let ship = sim.spawn_def(key, sta_core::PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let far = v(0, 20000);
+    let costing = |sim: &mut Sim, band: i32| {
+        let u = sim.units.get_mut(ship).unwrap();
+        u.stats.warp_speed = u.stats.max_speed * Fixed::from_int(4);
+        u.stats.too_close_for_warp = Fixed::from_int(100);
+        u.stats.heading_close_for_warp = Fixed::from_int(band);
+        let u = sim.unit(ship).unwrap().clone();
+        (sim.costing(&u, far, true, false), sim.costing(&u, far, true, true))
+    };
+    let (warp, impulse) = costing(&mut sim, 30);
+    assert!(warp.speeds.at_warp && warp.bend > Fixed::ZERO, "{:?}", warp.bend);
+    assert!(!impulse.speeds.at_warp && impulse.bend == Fixed::ZERO);
+    let (wide, _) = costing(&mut sim, 60);
+    assert!(wide.speeds.at_warp && wide.bend == Fixed::ZERO, "a band of 45 degrees or more keeps warp in a bend");
 }

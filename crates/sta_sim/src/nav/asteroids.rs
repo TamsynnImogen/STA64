@@ -3,7 +3,8 @@
 //! The original also stamps the track of every belt's moving fields at
 //! `ASTEROID_BELT_PATHING_COST`. STA64 leaves the track out (ADR 0011, "Routes are costed by
 //! time"): a track costs no time where no field is, and the fields themselves are judged where
-//! they are by steering ([`crate::avoid::moving`]), so the track would count them twice.
+//! they are by steering ([`crate::avoid::moving`]), so the track would count them twice. A cost of
+//! `IMPASSABLE_TERRAIN` is a declared wall, as on a nebula: the track is stamped blocked.
 
 use sta_content::{PathingRules, Region, RegionKind, RegionShape};
 use sta_core::{Fixed, Vec3};
@@ -11,6 +12,7 @@ use sta_core::{Fixed, Vec3};
 use super::cell_cost;
 use super::grid::{BLOCKED, Hazard};
 use crate::Sim;
+use crate::combat::ordnance_motion::{difference, length};
 use crate::spatial::Solid;
 
 fn stamp(centre: Vec3, half: Fixed, cost: u32) -> Hazard {
@@ -47,6 +49,29 @@ impl Sim {
             if let RegionShape::Sphere { centre, .. } = region.shape {
                 hazards.push(stamp(centre, half + formation, shoulder_cost));
                 hazards.push(stamp(centre, half, BLOCKED));
+            }
+        }
+        // A declared wall: the whole track blocks, as the original stamps it.
+        if cell_cost(rules.belt_cost, pathing) == BLOCKED {
+            let step = Fixed::from_f64(f64::from(0.01f32));
+            for path in &self.belts.paths {
+                if path.points.is_empty() {
+                    continue;
+                }
+                let end = Fixed::from_int(path.points.len().saturating_sub(1) as i32);
+                let mut last = None;
+                let mut t = Fixed::ZERO;
+                loop {
+                    let centre = path.at(t);
+                    if last.is_none_or(|prev| length(difference(centre, prev)) > half) {
+                        hazards.push(stamp(centre, half, BLOCKED));
+                        last = Some(centre);
+                    }
+                    if t >= end {
+                        break;
+                    }
+                    t = (t + step).min(end);
+                }
             }
         }
         hazards
