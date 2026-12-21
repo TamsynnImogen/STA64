@@ -503,8 +503,15 @@ impl OverviewCfg {
     /// executable's default (0 and 80) where the header sets none (INTERIM: the Armada I defaults, the Armada II
     /// ones were not read; the match's map-depth option, which swaps in other keys, is not modelled).
     pub fn height_bounds(&self) -> (f32, f32) {
-        let floor = self.combat_floor.map_or(0.0, Fixed::to_f32);
-        let ceiling = self.combat_ceiling.map_or(80.0, Fixed::to_f32);
+        let (floor, ceiling) = self.combat_height_band();
+        (floor.to_f32(), ceiling.to_f32())
+    }
+
+    /// The combat height band `(floor, ceiling)` in fixed point (`SHIP_COMBAT_FLOOR` and
+    /// `SHIP_COMBAT_CEILING`, defaulting to 0 and 80 where absent; read from the executable, static).
+    pub fn combat_height_band(&self) -> (Fixed, Fixed) {
+        let floor = self.combat_floor.unwrap_or(Fixed::ZERO);
+        let ceiling = self.combat_ceiling.unwrap_or(Fixed::from_int(80));
         (floor.min(ceiling), floor.max(ceiling))
     }
 

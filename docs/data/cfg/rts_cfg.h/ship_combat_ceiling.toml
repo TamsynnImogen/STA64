@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "SHIP_COMBAT_CEILING"
 status = "yes"
-note = "Highest height of the combat camera band; highest height of a lifted order point."
+note = "Highest height of the combat camera band; highest height of a lifted order point; smooth-control craft above this height aiming up have their pitch aim levelled."

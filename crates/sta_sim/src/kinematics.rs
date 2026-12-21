@@ -161,6 +161,22 @@ pub struct Leg<'a> {
     /// onto the target nor arrives at it (the missile controller's ram,
     /// `orders::missile_detonator`). Smooth model only.
     pub pursue: bool,
+    /// Armada II family combat height band `(SHIP_COMBAT_FLOOR, SHIP_COMBAT_CEILING)` (#2258):
+    /// levels the vertical aim of a smooth-control craft above the ceiling aiming up or below the
+    /// floor aiming down (read from the executables, static).
+    pub combat_band: Option<(Fixed, Fixed)>,
+}
+
+/// Armada II family (#2258; read from the executables, static): a smooth-control craft above the
+/// combat ceiling aiming up, or below the combat floor aiming down, has the vertical component of
+/// its aim zeroed before the direction servo runs, so its pitch aim is level there.
+pub(crate) fn bound_vertical_aim(y: Fixed, dy: Fixed, band: Option<(Fixed, Fixed)>) -> Fixed {
+    let Some((floor, ceiling)) = band else { return dy };
+    if (y > ceiling && dy > Fixed::ZERO) || (y < floor && dy < Fixed::ZERO) {
+        Fixed::ZERO
+    } else {
+        dy
+    }
 }
 
 pub(crate) fn dt() -> Fixed {
@@ -475,7 +491,7 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
         attitude::bank(u, Fixed::ZERO);
         let flat = u.target.map(|t| flat_distance(u.pos, t));
         if model == Model::Smooth && !borg && attitude::pitches(u) {
-            straight_pitched(u, dt);
+            straight_pitched(u, dt, leg.combat_band);
             return;
         }
         if borg {
@@ -503,7 +519,7 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
         attitude::bank(u, Fixed::ZERO);
         let dir = borg::travel_dir(u);
         if model == Model::Smooth && borg::params(u).is_none() && attitude::pitches(u) {
-            straight_pitched(u, dt);
+            straight_pitched(u, dt, leg.combat_band);
         } else if borg::params(u).is_some() {
             u.pos.x = u.pos.x + dir.0 * u.speed * dt;
             u.pos.z = u.pos.z + dir.1 * u.speed * dt;
@@ -516,7 +532,7 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
     if u.target.is_none()
         && let Some(p) = plan.face
     {
-        face(model, u, p, dt);
+        face(model, u, p, dt, leg.combat_band);
         return;
     }
     let impulse = u.stats.max_speed;
@@ -529,10 +545,10 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
 /// its pitched nose while its pitch servo aims at its goal (the idle rule without one), as in
 /// every phase of the original's warp (read from the executable, static). STA64 takes the
 /// nose the tick starts with, one tick behind the original, as at impulse speed.
-fn straight_pitched(u: &mut Unit, dt: Fixed) {
+fn straight_pitched(u: &mut Unit, dt: Fixed, combat_band: Option<(Fixed, Fixed)>) {
     let (level, rise) = attitude::cos_sin(smooth::pitch_of(u));
     let lim = smooth::limits(u, None, None);
-    let goal = u.target.map(|t| atan2(t.y - u.pos.y, flat_distance(u.pos, t)));
+    let goal = u.target.map(|t| atan2(bound_vertical_aim(u.pos.y, t.y - u.pos.y, combat_band), flat_distance(u.pos, t)));
     attitude::servo(u, goal, lim.pitch.0, lim.pitch.1);
     let ds = u.speed * dt;
     let flat = ds * level;
@@ -541,7 +557,7 @@ fn straight_pitched(u: &mut Unit, dt: Fixed) {
 
 /// Brake to rest while turning to face `p` (an attacker in range turns its
 /// nose to the target, SIM-36: read from the executable, static).
-fn face(model: Model, u: &mut Unit, p: Vec3, dt: Fixed) {
+fn face(model: Model, u: &mut Unit, p: Vec3, dt: Fixed, combat_band: Option<(Fixed, Fixed)>) {
     let (dx, dz) = (p.x - u.pos.x, p.z - u.pos.z);
     let d = (dx * dx + dz * dz).sqrt();
     let (cross, dot) = if d == Fixed::ZERO {
@@ -557,7 +573,7 @@ fn face(model: Model, u: &mut Unit, p: Vec3, dt: Fixed) {
         // The facing servo sets the pitch goal too: the target's elevation from the craft's
         // centre (an attacker standing to shoot steers its whole direction to the target; read
         // from the executable, static).
-        Model::Smooth => smooth::face(u, err, atan2(p.y - u.pos.y, d), dt),
+        Model::Smooth => smooth::face(u, err, atan2(bound_vertical_aim(u.pos.y, p.y - u.pos.y, combat_band), d), dt),
         Model::Native | Model::A1 => {
             let st = u.stats;
             let accel = st.forward_accel * st.max_speed;
@@ -635,6 +651,7 @@ impl Sim {
         self.step_drifting_spin();
         let db = self.content.as_deref();
         let armada_one = db.is_some_and(|db| db.profile() == Profile::Sta1Classic);
+        let combat_band = db.filter(|db| db.profile().is_armada2()).map(|db| db.rules().overview.combat_height_band());
         // A dying unit drifts instead (#1100, `Sim::drift_dying`): it is not stepped here, and one
         // whose engines are off as well is not coasted twice.
         for u in self.units.iter_mut().filter(|u| !self.dying.contains(u.id)) {
@@ -786,12 +803,12 @@ impl Sim {
                 // `warp_shape`: a craft with a warp phase enters, flies and leaves by the shape.
                 (None, plan) if self.approach_warp.phase(u.id).is_some() && warp_shape(db, u) => {
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
-                    step_shaped(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false }, plan, &mut self.approach_warp, self.clock, radius);
+                    step_shaped(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, plan, &mut self.approach_warp, self.clock, radius);
                 }
-                (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false }, plan),
+                (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, plan),
                 // Out of warp with no attack left: the warp-out still runs.
-                (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false }, Plan::default()),
-                (None, None) => step(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false }),
+                (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }, Plan::default()),
+                (None, None) => step(model, u, Leg { queued, a1: None, turn_speed: None, impulse: Some(own.0), pursue: false, combat_band }),
             }
             (u.stats.max_speed, u.stats.warp_speed, u.stats.turn_omega, u.stats.combat_speed) = own;
             if crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy) {
@@ -1385,10 +1402,12 @@ mod smooth {
         let pitch = pitch_of(u);
         if attitude::pitches(u) {
             // The nose turns up or down toward the chase point, which lies on the line to the
-            // aim: its elevation is the aim's. Inside the too-close band no direction servo
-            // runs, so the pitch takes the idle rule as the yaw rate runs down (read from the
-            // executable, static).
-            let goal = (!close).then(|| atan2(aim.y - u.pos.y, flat));
+            // aim: its elevation is the aim's, levelled when above the combat ceiling aiming up
+            // or below the combat floor aiming down (#2258; read from the executables, static).
+            // Inside the too-close band no direction servo runs, so the pitch takes the idle rule
+            // as the yaw rate runs down.
+            let dy = bound_vertical_aim(u.pos.y, aim.y - u.pos.y, leg.combat_band);
+            let goal = (!close).then(|| atan2(dy, flat));
             attitude::servo(u, goal, lim.pitch.0, lim.pitch.1);
         } else {
             climb_line(u, aim, ds, flat, dt);
