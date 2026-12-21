@@ -710,14 +710,15 @@ impl Specials {
     }
 
     /// `transferStats` under the Fleet Operations hooks: the timed disables running on `old`'s
-    /// systems run on `new` for the time they have left, for each system in `present` (bit `n` in
+    /// systems run on `new` for the time they have left (one `old` put on itself, such as a field
+    /// weapon's hold on its own caster, is `new`'s own), for each system in `present` (bit `n` in
     /// [`crate::combat::damage::system`] order; the hooks copy a system's disable timer only onto
     /// a system the new craft has; read from the hooks, static).
     pub(crate) fn copy_timed_disables(&mut self, old: EntityId, new: EntityId, present: u8, now: Tick) {
         let copies: Vec<Effect> = self.a2.effects.iter()
             .filter(|e| e.target == old && e.until > now && matches!(e.status,
                 Status::Disable(sub) if present & (1 << crate::combat::damage::system(sub)) != 0))
-            .map(|e| Effect { target: new, ..*e })
+            .map(|e| Effect { target: new, source: if e.source == old { new } else { e.source }, ..*e })
             .collect();
         for effect in copies {
             self.a2.record_effect(effect);
@@ -731,7 +732,7 @@ impl Specials {
     pub(crate) fn copy_slow(&mut self, old: EntityId, new: EntityId, now: Tick) {
         let copies: Vec<Effect> = self.a2.effects.iter()
             .filter(|e| e.target == old && e.until > now && matches!(e.status, Status::Stock(stock::Status::Slow(_))))
-            .map(|e| Effect { target: new, ..*e })
+            .map(|e| Effect { target: new, source: if e.source == old { new } else { e.source }, ..*e })
             .collect();
         if copies.is_empty() {
             return;

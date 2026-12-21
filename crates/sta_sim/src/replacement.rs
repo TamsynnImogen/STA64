@@ -1088,6 +1088,14 @@ mod tests {
 
     /// [`fixture_class`] with `edit` applied to the source and the result class.
     fn fixture_class_with(profile: Option<sta_content::Profile>, class: &str, odf: &str, edit: impl Fn(&mut UnitDef)) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
+        fixture_built(profile, class, odf, edit, |builder| builder)
+    }
+
+    /// [`fixture_class_with`] with `extra` content added to the builder.
+    fn fixture_built(
+        profile: Option<sta_content::Profile>, class: &str, odf: &str, edit: impl Fn(&mut UnitDef),
+        extra: impl FnOnce(sta_content::ContentBuilder) -> sta_content::ContentBuilder,
+    ) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
         let mut base = UnitDef::new("replace_base", class);
         base.hull = Fixed::from_int(100);
         base.special_energy_max = Fixed::from_int(100);
@@ -1111,7 +1119,7 @@ mod tests {
         if let Some(profile) = profile {
             builder = builder.profile(profile).features(profile.features());
         }
-        let db = Arc::new(builder.unit(base).unit(result).weapon(weapon).build().unwrap());
+        let db = Arc::new(extra(builder.unit(base).unit(result).weapon(weapon)).build().unwrap());
         let old = db.key("replace_base").unwrap();
         let new = db.key("replace_result").unwrap();
         let sim = Sim::from_setup(&GameSetup {
@@ -2338,6 +2346,51 @@ CrewCost = -30
             assert_eq!(sim.specials.a2_held(made, Subsystem::LifeSupport, sim.clock), hooked, "{profile:?}: timed disable");
             sim.step(&[]);
             assert!(!sim.system_switched_off(made, 4), "{profile:?}: sensors back on");
+        }
+    }
+
+    /// A field weapon's hold on its own caster's engines while the cloud grows names the caster as
+    /// its source; the copy on a replacement names the new craft, so the effect stays valid and a
+    /// snapshot taken during the growth loads (the hold stays the new craft's own).
+    #[test]
+    fn a_replaced_casters_own_engine_hold_survives_a_snapshot() {
+        use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
+        use sta_content::{A2Effect, A2SpecialDef, A2Target};
+        let mut raise = WeaponDef::new("raise_gas", "raise_gas", WeaponKind::Beam);
+        raise.base.special = Some(true);
+        raise.range = Fixed::from_int(200);
+        raise.energy_cost = Fixed::from_int(10);
+        raise.refire = 4;
+        raise.a2_special = Some(A2SpecialDef {
+            effect: A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Nebula, growth: 300, shrink: 0, scale: Fixed::ONE }),
+            target: A2Target::Immediate, duration: 7, flight: 100, max_targets: 1, hit_condition: 0, projectile: false,
+        });
+        raise.stock_object = Some("gas_fixture".into());
+        let mut gas = crate::nebula::tests::nebula("gas_fixture", "");
+        gas.special_hazard = Some(Hazard { radius: Fixed::from_int(75), damage: Fixed::ZERO, lifetime: 400, storm: None });
+        for profile in HOOKS {
+            let (mut sim, db, old, new) = fixture_built(Some(profile), "craft", "", |d| {
+                // The hooks copy a timed disable onto a system the new craft has.
+                with_systems(d);
+                if d.odf == "replace_base" {
+                    d.hardpoints.push(Hardpoint { weapon: DefRef::new("raise_gas"), node: "hp01".into(), arc: None });
+                }
+            }, |b| b.weapon(raise.clone()).unit(gas.clone()));
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            // The field weapon is special 0; replace weapons count after the other specials.
+            let order = |slot| Command { player: OWNER, seq: 0, kind: CommandKind::Order(Order::Special { units: vec![source], slot, target: Target::None }) };
+            sim.step(&[order(0)]);
+            assert!(sim.specials.engines_held(source, sim.clock), "{profile:?}: the cast holds its caster");
+            sim.step(&[order(1)]);
+            let made = (0..200).find_map(|_| {
+                let found = sim.units.iter().find(|u| u.def == new).map(|u| u.id);
+                if found.is_none() { sim.step(&[]); }
+                found
+            }).expect("replaced");
+            assert!(!sim.units.contains(source), "{profile:?}: the source is gone");
+            assert!(sim.specials.engines_held(made, sim.clock), "{profile:?}: the hold carries over");
+            let loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).expect("the snapshot loads");
+            assert_eq!(loaded.digest(), sim.digest(), "{profile:?}");
         }
     }
 
