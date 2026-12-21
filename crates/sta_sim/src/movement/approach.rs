@@ -611,6 +611,22 @@ impl Sim {
         self.attack_modes.get(id).copied()
     }
 
+    /// The pattern `u` flies in combat: the one ordered for it; without one, under Roots, the one its
+    /// class's buffer slots pick ([`UnitDef::buffer_attack_pattern`]) for a computer-controlled craft
+    /// and for any craft of the neutral side (read from the executable, static).
+    pub(crate) fn dogfight_pattern(&self, db: &ContentDb, u: &Entity, def: &UnitDef) -> Option<AttackMode> {
+        self.attack_mode(u.id).or_else(|| {
+            if !(u.owner == crate::world::NEUTRAL || self.computer_seat(u.owner)) {
+                return None;
+            }
+            def.buffer_attack_pattern(db.profile()).map(|pattern| match pattern {
+                sta_content::BufferPattern::Circle => AttackMode::Circle,
+                sta_content::BufferPattern::Cloverleaf => AttackMode::Cloverleaf,
+                sta_content::BufferPattern::FlyBy => AttackMode::FlyBy,
+            })
+        })
+    }
+
     pub(crate) fn order_attack_mode(&mut self, player: sta_core::PlayerId, ids: &[EntityId], mode: AttackMode) -> bool {
         let Some(db) = self.content.as_deref() else { return false };
         let mut accepted = false;
@@ -824,7 +840,7 @@ impl Sim {
                 self.approach_warp.remove(id);
             }
             let goal = if !closer && phase.is_none() && combat > Fixed::ZERO {
-                self.attack_mode(id).map_or(goal, |mode| {
+                self.dogfight_pattern(&db, u, def).map_or(goal, |mode| {
                     plan.face = None;
                     plan.cap = Some(combat);
                     Some(if mode == AttackMode::Cloverleaf && db.profile() == sta_content::Profile::Sta2Classic {

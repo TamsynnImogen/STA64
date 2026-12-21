@@ -1,0 +1,21 @@
+# Computer special weapons in every Armada II game, location casts and Roots dogfight patterns (PR #2455)
+
+## Needs your check
+
+- [?] Fleet Operations 3.x, 4.0 and Roots skirmish: computer ships and stations now use their special weapons on their own, as in stock Armada II; compare how often and on what with the originals (#2050).
+- [?] Roots skirmish: a human player's ships and stations now fire their special weapons on their own from the start (Roots sets the default special-weapon autonomy high, and human units skip the team timer as in stock Armada II); compare with Roots, and Fleet Operations with autonomy raised (review of #2455).
+- [?] Roots skirmish: a computer ship whose class sets one of the east, west or north buffer slots flies its fly-by, cloverleaf or circle pattern in combat without an order; compare with Roots (#2050).
+
+## Follow-ups
+
+- [ ] `AItargetLocation`: only the field-creating cannon whose field grows has a location score. The other effects the computer may cast at a point have their own scores in the original, some with a different position (one falls back to a point it takes from its team's data when its conditions fail); read and add them per effect. Until then those weapons are never chosen by the computer (#2050).
+- [ ] `AItargetLocation`: the position is written into the shared combat assessment by the effects that score such a shot; an effect that does not write it leaves the last one written (or the starting value) in place. STA64 always uses the mean enemy position. Bug-compatible stale positions are not modelled (#2050).
+- [ ] `AItargetLocation`, interim: the field cannon's location score in the original adds a small random amount; STA64 leaves the draw out, so the score is deterministic without touching the simulation's random stream (#2050).
+- [ ] `AItargetLocation` on a weapon that needs a unit target but is not aimed at a point: the original casts it at the position as well; STA64's special order takes no point for such a weapon, so the computer does not cast it (#2050).
+- [ ] Fleet Operations hooks (3.x, 4.0, Roots) patch the computer's special-weapon routine in three places STA64 does not follow yet: the test that a special already in use stops the choice for that update is replaced by the hook's own test; an idle station's special-weapon call is removed; and the cease-fire override in the team's timing check. None of the three was read in detail (#2050).
+- [ ] Roots dogfight pattern: STA64's cloverleaf geometry from the engine (target size, scan range, map edge) is used only under stock Armada II; Roots, which runs the same engine routine, flies STA64's generic pattern steering. Confirm the Roots geometry and switch it over (#2050).
+- [ ] Roots dogfight pattern: STA64 counts idle computer seats as computer-controlled and the neutral side as the original's team zero; whether a human can play on that team (which would make the slots apply to a human's ships) is not established (#2050).
+- [ ] Clean-room naming: the two new location-score constants in `specials/automatic/utility.rs` and the field-effect helper in its tests are named after a stock weapon; rename them to descriptive words (for example `GROWING_FIELD_MIN_ENEMIES`, `growing_field`) in a change that builds. The field-kind variant they use and its digest text predate this PR (review of #2455).
+- [x] `AItargetLocation`: the planner research left the location point not established; the PR's rule (mean position of the assessed enemies, written by the scoring effect) and the growing-field cannon's score terms need their static evidence recorded with the planner measurements before the Roots and A2 status rises from partial (review of #2455). (done: evidence recorded in the private planner research notes)
+- [ ] Fleet Operations hooks: the idle station's special-weapon call they remove is the most visible of the three patches; until it is read, Fleet Operations and Roots stations with a special weapon choose it while idle as stock Armada II stations do (review of #2455).
+- [ ] Roots content digest: `buffer-attack-pattern:` is written for every class with a non-zero slot, stations included, though only ships fly the pattern; harmless, but limiting it to craft would keep station-only buffer edits out of the entry (review of #2455).

@@ -1464,6 +1464,14 @@ pub const STARBASE_FOOTPRINT_BUFFER: f64 = 100.0;
 /// and every other game default to 0 (read from the executable, static).
 pub const ROOTS_SOUTH_BUFFER: f64 = 0.1;
 
+/// An attack pattern a Roots class picks with its buffer slots ([`UnitDef::buffer_attack_pattern`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BufferPattern {
+    Circle,
+    Cloverleaf,
+    FlyBy,
+}
+
 /// The Fleet Operations hooks' `freighterSize` when a class chain does not set it (read from the hooks, static).
 pub const FO_HOOK_FREIGHTER_SIZE: i64 = 1;
 
@@ -1504,6 +1512,21 @@ impl UnitDef {
             let default = if key == "southBuffer" && profile == crate::Profile::Fo4 { ROOTS_SOUTH_BUFFER } else { 0.0 };
             Fixed::from_f64(self.raw.f32(key).filter(|v| v.is_finite()).map_or(default, f64::from))
         })
+    }
+
+    /// Roots: the attack pattern this class's buffer slots choose for a ship with none ordered that a
+    /// computer player controls or the neutral side owns. Each of `northBuffer` (circle), `westBuffer`
+    /// (cloverleaf) and `eastBuffer` (fly-by) whose raw value is not zero bits (minus zero counts)
+    /// overrides the default, in that order, so the later one wins (read from the executable,
+    /// static). `None` in every other game, which reads the slots for station placement only.
+    pub fn buffer_attack_pattern(&self, profile: crate::Profile) -> Option<BufferPattern> {
+        if profile != crate::Profile::Fo4 {
+            return None;
+        }
+        [("eastBuffer", BufferPattern::FlyBy), ("westBuffer", BufferPattern::Cloverleaf), ("northBuffer", BufferPattern::Circle)]
+            .into_iter()
+            .find(|&(key, _)| self.raw.f32(key).is_some_and(|value| value.to_bits() != 0))
+            .map(|(_, pattern)| pattern)
     }
 
     /// Roots: a class whose `downBuffer` is exactly zero has its shields read as full by the hook's hit effects

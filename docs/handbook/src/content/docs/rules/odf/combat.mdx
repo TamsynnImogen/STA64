@@ -34,6 +34,7 @@ sources:
   - crates/sta64/src/audio/sfx.rs
   - crates/sta_sim/src/combat/targeting.rs
   - crates/sta_sim/src/movement/approach.rs
+  - crates/sta_content/src/def.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/orders/missile_detonator.rs
   - crates/sta_content/src/stock_special.rs
@@ -46,6 +47,7 @@ sources:
   - crates/sta64/src/render/fx/impacts.rs
   - crates/sta_sim/src/combat/invalid_target.rs
   - crates/sta_sim/src/specials/automatic/utility.rs
+  - crates/sta_sim/src/specials/automatic.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -592,6 +594,58 @@ attacker attacks it like an order, marked or not.
 classLabel = "holding_bm"
 forceInvalidateTarget = 1
 lodShift = 250
+```
+
+## Special weapons a computer player chooses
+
+Ships and stations of a computer player choose and fire their special weapons
+on their own in Armada I and in every Armada II game: stock, Fleet Operations
+3.x and 4.0, and Roots, which keep the stock choice. One cast per team waits
+for the team's timer unless the class sets `alwaysUseSpecialWeapons = 1`.
+In the Armada II games the same choice runs for a human player's ships and stations whose
+special-weapon autonomy is raised, without the team's timer; a game whose
+`RTS_CFG.h` sets `CRAFT_DEFAULT_SPECIALWEAPON_AUTONOMY` above low starts every
+new unit that way.
+
+`AItargetLocation = 1` changes how the choice uses a special weapon aimed at a
+point (`targetLocation = 1`). The weapon is scored without a unit target and
+cast at a position: the mean position of the enemies the caster has assessed.
+Unless the weapon sets `targetAlliedCraft = 1`, the nearest of those enemies,
+surface to surface, must be within the weapon's `range` first. Without the key
+the computer does not cast such a weapon at all.
+
+```ini title="field_launcher.odf"
+classLabel = "cannon"
+needTarget = 1
+targetLocation = 1
+AItargetLocation = 1
+```
+
+Each effect scores the shot in its own way. STA64 scores one so far: a cannon
+whose ordnance creates a growing damaging field is cast when a minimum
+number of enemies are assessed, scored by their summed `attackPower`. Other point effects
+are not chosen by the computer yet.
+
+## Roots: attack patterns from the buffer slots
+
+Roots reads three of the station buffer keys on ships as well. A ship that has
+no attack pattern ordered, and belongs to a computer player or to the neutral
+side, flies the pattern its class sets:
+
+| key | pattern |
+|---|---|
+| `northBuffer` | circle |
+| `westBuffer` | cloverleaf |
+| `eastBuffer` | fly-by |
+
+Any value but zero counts, `-0` included. With several set, the later one in
+that order wins: `eastBuffer` over `westBuffer` over `northBuffer`. A pattern
+ordered by a player wins over the slots, and human players' ships keep the
+default. The other games read these keys for station placement only.
+
+```ini title="raider.odf"
+classLabel = "craft"
+westBuffer = 1
 ```
 
 ## Weapon delays, hit chance and impact explosions
