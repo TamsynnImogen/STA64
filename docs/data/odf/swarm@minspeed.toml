@@ -1,0 +1,12 @@
+key = "swarm#MinSpeed"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Lower movement speed in units per second. Default 6."
+
+[support]
+status = "yes"
+note = "A2FOSwarmSystem extension. Clamp to 0 through 100000. Choose speed again on each new leg."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

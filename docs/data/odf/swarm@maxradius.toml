@@ -1,0 +1,12 @@
+key = "swarm#MaxRadius"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Maximum roaming distance. Defaults to Radius."
+
+[support]
+status = "yes"
+note = "A2FOSwarmSystem extension. Clamp to the minimum through 100000. The roaming limit does not clip a hardpoint visit."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
