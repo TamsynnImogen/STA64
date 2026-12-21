@@ -7,5 +7,5 @@ purpose = "Marks the weapon as a player-triggered special weapon with a button"
 
 [support]
 status = "yes"
-note = "Whole number, stored as a flag when nonzero, zero when absent, in every game."
+note = "Whole number, stored as a flag when nonzero, zero when absent, in every game. Armada II family (stock A2, FO 3.x, FO 4, Roots; executable, static): a weapon gets a place in its craft's special-weapon button list only with the flag set (see `buttonSlot`); STA64: ui/hud/commands.rs (special_flag)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

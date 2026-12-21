@@ -154,6 +154,8 @@ In the Armada II family (stock Armada II and every Fleet Operations build) a
 ship's special weapons share a list of seven button places. The engine fills it
 in weapon order from each weapon's `buttonSlot`:
 
+- a weapon without `special` set (absent counts as 0) gets no place, whatever
+  kind of special it is;
 - a slot of zero or below gives no button;
 - a slot from 1 to 6 takes that place when it is still free;
 - a slot that is taken, or 7 and above, takes the highest free place;
