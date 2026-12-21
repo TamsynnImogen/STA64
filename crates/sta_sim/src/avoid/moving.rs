@@ -7,12 +7,19 @@
 //! before kinematics, a craft whose straight flight would meet a moving field is steered round it:
 //!
 //! - **Meeting.** Each field is taken as moving on at its present velocity (from the belt's saved
-//!   place on its path) and the craft as flying straight at its speed now allowed (cruise speed
-//!   under its nebula, freighter, attack and group pace caps). They meet when, seen from the
+//!   place on its path) and the craft as flying straight at the speed it will fly: its cruise
+//!   speed (Armada I: its warp, where its order warps and the end of its course is at least
+//!   `tooCloseForWarp` away) under its nebula, freighter, attack and group pace caps, and its
+//!   present speed too where that is more; a craft slower now than that gets up to speed up to
+//!   [`SPEED_UP`] seconds late (at rest), and a field that meets it then or comes over where it
+//!   starts meanwhile meets it too. They meet when, seen from the
 //!   field, the craft's course comes within the field's radius plus the craft's body and half the
 //!   steering margin before the craft reaches its point (at most [`HORIZON`] ahead). A course no
-//!   field meets is flown straight on: a field that will have moved off it by then is no obstacle.
-//! - **Ways round.** For every field near enough to matter, on either side: seen from that field,
+//!   field meets is flown straight on: a field that will have moved off it by then is no obstacle,
+//!   nor is one behind the craft moving along its course slower than the craft flies now, where
+//!   it also passes clear of the craft's body (the margin is not kept from it).
+//! - **Ways round.** For every field in the way (met straight on, or crossed by a way round one
+//!   that is, and so on) near enough to matter, on either side: seen from that field,
 //!   the tangent to its ring (radius, body and margin), flown at the craft's speed; the aim point
 //!   is where that course takes the craft. A way counts only where no field (each where it will
 //!   be) comes within reach on it, up to the tangent point and on past it for as long again as the
@@ -20,7 +27,9 @@
 //!   the notch between two fields close together is no way past, nor is a way round a field
 //!   beside the course that leads into the one ahead. The way with
 //!   the earliest estimated arrival is taken: the flight to the aim point and on to the point, plus
-//!   the turns there and back at the craft's cruise turn rate.
+//!   the turns there and back at the craft's cruise turn rate. A way whose aim point lies back
+//!   toward where the craft came from is no way past: it is taken only to escape a field about
+//!   to run over a craft that cannot stand.
 //! - **Behind first.** Behind a field (round its trailing side, opposite its motion) is the way a
 //!   player would take. Ahead of it goes round a ring a body wider (where the craft is outside
 //!   that) and counts only where the way clears at the speed the craft flies now, at least half
@@ -175,15 +184,28 @@ impl Sim {
         let pace = self.group_pace_caps(caps);
         let mut combat: Vec<(EntityId, Fixed)> = plans.iter().filter_map(|(id, p)| Some((*id, p.cap?))).collect();
         combat.sort_unstable();
-        let speeds: Vec<Fixed> = self.units.iter().map(|u| allowed_speed(u, caps, &combat, &pace)).collect();
         let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
+        let mut no_warp: Vec<EntityId> = plans.iter().filter(|(_, p)| p.a1_no_warp).map(|(id, _)| *id).collect();
+        no_warp.sort_unstable();
+        // Armada I cruises at warp where its order allows it and the end of its course is at
+        // least `tooCloseForWarp` away (the flight model's own test).
+        let warps = |u: &crate::Unit| {
+            model == crate::kinematics::Model::A1
+                && u.stats.warp_speed > Fixed::ZERO
+                && no_warp.binary_search(&u.id).is_err()
+                && self.movement.course(u.id).and_then(|c| c.waypoints.last().copied()).or(u.target).is_some_and(|end| {
+                    use crate::combat::ordnance_motion::{difference, length};
+                    length(difference(end, u.pos)) >= u.stats.too_close_for_warp
+                })
+        };
+        let speeds: Vec<Fixed> = self.units.iter().map(|u| allowed_speed(u, warps(u), caps, &combat, &pace)).collect();
         let mut leaders = Vec::new();
         let mut decisions = Vec::new();
         for g in self.groups.iter().filter(|g| g.mode == crate::command::MoveMode::Formation && g.members.len() >= 2) {
             let Some(u) = self.units.get(g.leader) else { continue };
             let Some(target) = u.target.filter(|_| u.mobile()) else { continue };
             let turn = || crate::kinematics::cruise_turn_rate(self.content.as_deref(), u, model);
-            let speed = allowed_speed(u, caps, &combat, &pace);
+            let speed = allowed_speed(u, warps(u), caps, &combat, &pace);
             let craft = Craft { pos: u.pos, target, speed, moving: u.speed, body: self.body_radius(u.def), heading: u.heading, turn_rate: &turn };
             decisions.push((g.leader, judge(&craft, margin, &fields, None)));
             // A follower flying a solo plan (G6) is on its own.
@@ -196,20 +218,23 @@ impl Sim {
     }
 }
 
-/// The speed `u` may fly now: its cruise speed under the tick's caps, its attack approach's cap
-/// (`combatSpeed`) and its group's pace.
-fn allowed_speed(u: &crate::Unit, caps: &[(EntityId, (Fixed, Fixed))], combat: &[(EntityId, Fixed)], pace: &[(EntityId, crate::group::pace::PaceCap)]) -> Fixed {
+/// The speed `u` will fly: its cruise speed (Armada I warp where it `warps`) under the tick's
+/// caps, its attack approach's cap (`combatSpeed`) and its group's pace.
+fn allowed_speed(u: &crate::Unit, warps: bool, caps: &[(EntityId, (Fixed, Fixed))], combat: &[(EntityId, Fixed)], pace: &[(EntityId, crate::group::pace::PaceCap)]) -> Fixed {
     use crate::group::pace::PaceCap;
-    let mut s = u.stats.max_speed;
+    let cruise = if warps { u.stats.warp_speed.max(u.stats.max_speed) } else { u.stats.max_speed };
+    let mut s = cruise;
     if let Ok(i) = caps.binary_search_by_key(&u.id, |c| c.0) {
-        s = s.min(caps[i].1.0);
+        // A nebula or freighter cap: on impulse, and on warp where the craft warps.
+        let (impulse, warp) = caps[i].1;
+        s = s.min(if warps { warp.max(impulse) } else { impulse });
     }
     if let Ok(i) = combat.binary_search_by_key(&u.id, |c| c.0) {
         s = s.min(combat[i].1);
     }
     if let Ok(i) = pace.binary_search_by_key(&u.id, |c| c.0) {
         s = match pace[i].1 {
-            PaceCap::A1LeaderThrottle(share) => s.min(u.stats.max_speed * share),
+            PaceCap::A1LeaderThrottle(share) => s.min(cruise * share),
             PaceCap::A1FollowerSpeed(cap) | PaceCap::MaxSpeeds { impulse: Some(cap), .. } => s.min(cap),
             PaceCap::MaxSpeeds { impulse: None, .. } => s,
         };
@@ -340,17 +365,29 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     let ring = |f: &MovingField| f.radius + craft.body + margin;
     // Straight on, where each field will be when the craft gets there: at the speed allowed, and
     // at the speed it flies now where that is more (Armada I warp, or slowing to a cap). Clear
-    // only if clear at both; the earlier meeting counts.
+    // only if clear at both; the earlier meeting counts. A craft slower now than allowed gets up
+    // to speed late by up to [`SPEED_UP`] seconds (at rest), and no field may come over where it
+    // starts meanwhile: that meeting counts too.
+    let now = craft.moving.min(s);
+    let late = (s - now) / s * Fixed::from_int(SPEED_UP);
     let met: Vec<(Fixed, usize)> = fields
         .iter()
         .enumerate()
         .filter_map(|(i, f)| {
-            let at = |speed: Fixed| meets(p, dir, speed, (len / speed).min(most), f, reach(f));
+            // A field behind the craft that moves along its course slower than it flies now is
+            // outrun where it also passes clear of the craft's body: no reason to turn for it
+            // (the margin is not kept from it).
+            let outrun = dot((f.centre.x - p.x, f.centre.z - p.z), dir) < Fixed::ZERO && dot(f.velocity, dir) < now;
+            let r = if outrun { f.radius + craft.body } else { reach(f) };
+            let at = |speed: Fixed| meets(p, dir, speed, (len / speed).min(most), f, r);
             let faster = (craft.moving > s).then(|| at(craft.moving)).flatten();
-            let first = match (at(s), faster) {
-                (Some(a), Some(b)) => a.min(b),
-                (a, b) => a.or(b)?,
-            };
+            let slow = (late > Fixed::ZERO)
+                .then(|| {
+                    let g = MovingField { centre: Vec3 { x: f.centre.x + f.velocity.0 * late, z: f.centre.z + f.velocity.1 * late, ..f.centre }, ..*f };
+                    meets(p, dir, Fixed::ZERO, late, f, r).or_else(|| meets(p, dir, s, (len / s).min(most), &g, r).map(|t| t + late))
+                })
+                .flatten();
+            let first = [at(s), faster, slow].into_iter().flatten().min()?;
             Some((first, i))
         })
         .collect();
@@ -377,6 +414,46 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     // Every way must stay clear at least until the craft would have met the first field straight
     // on, so a way round a field beside the course does not lead into the one ahead of it.
     let past_first = first_met + ring(&fields[hit]) / s;
+    // The craft's way round field `f` along `e` (seen from the field) for `l`: the time to the
+    // tangent point, its velocity `vf + k e` and the speed `k` seen from the field.
+    let solve = |f: &MovingField, e: V2, l: Fixed| {
+        let vf = f.velocity;
+        let drift = unit(vf).map_or(Fixed::ZERO, |(d, _)| d);
+        let ve = dot(vf, e);
+        let disc = ve * ve - drift * drift + s * s;
+        if disc <= Fixed::ZERO {
+            return None;
+        }
+        let k = -ve + disc.sqrt();
+        if k < s / Fixed::from_int(SLOW_PASS) {
+            return None;
+        }
+        let w = (vf.0 + e.0 * k, vf.1 + e.1 * k);
+        Some(((l / k).min(most), w, unit(w)?.1, k))
+    };
+    // The fields in the way: those met straight on, and those a way round one of them runs into,
+    // and so on. Ways go round these only, so a way never wraps round a belt's fields its course
+    // does not cross.
+    let mut in_way = vec![false; fields.len()];
+    let mut grown: Vec<usize> = met.iter().map(|&(_, i)| i).collect();
+    for &i in &grown {
+        in_way[i] = true;
+    }
+    while let Some(i) = grown.pop() {
+        let f = &fields[i];
+        let r = ring(f);
+        for sign in [Fixed::ONE, -Fixed::ONE] {
+            let Some((e, l)) = tangent(p, f.centre, r, sign) else { continue };
+            let Some((tau, _, wd, k)) = solve(f, e, l) else { continue };
+            let on_past = (tau + r / k).max(past_first).min(most);
+            for (j, g) in fields.iter().enumerate() {
+                if !in_way[j] && meets(p, wd, s, on_past, g, reach(g)).is_some() {
+                    in_way[j] = true;
+                    grown.push(j);
+                }
+            }
+        }
+    }
     // The behind side of the field met first, where it has one.
     let mut hit_behind = None;
     let limit = Fixed::from_int(LIMIT);
@@ -385,12 +462,14 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     let mut best: Option<Course> = None;
     // The best way that failed only the test for going ahead of a field.
     let mut slow_ahead: Option<Course> = None;
+    // The best checked way back toward where the craft came from: only an escape.
+    let mut back: Option<Course> = None;
     for (i, f) in fields.iter().enumerate() {
         let vf = f.velocity;
         let drift = unit(vf).map_or(Fixed::ZERO, |(d, _)| d);
         let r = ring(f);
         let bound = (r + (s + drift) * horizon).min(limit);
-        if (f.centre.x - p.x).abs() > bound || (f.centre.z - p.z).abs() > bound {
+        if !in_way[i] || (f.centre.x - p.x).abs() > bound || (f.centre.z - p.z).abs() > bound {
             continue;
         }
         let plus = tangent(p, f.centre, r, Fixed::ONE);
@@ -416,19 +495,7 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
             // The fixed head-on side is neither behind nor ahead.
             let ahead = !(head_on && i == hit) && behind.is_some_and(|b| b != sign);
             let Some((e, l)) = (if ahead { wide } else { way }) else { continue };
-            // The craft's velocity when, seen from the field, it flies along `e`: `vf + k e`.
-            let ve = dot(vf, e);
-            let disc = ve * ve - drift * drift + s * s;
-            if disc <= Fixed::ZERO {
-                continue;
-            }
-            let k = -ve + disc.sqrt();
-            if k < s / Fixed::from_int(SLOW_PASS) {
-                continue;
-            }
-            let tau = (l / k).min(most);
-            let w = (vf.0 + e.0 * k, vf.1 + e.1 * k);
-            let Some((_, wd)) = unit(w) else { continue };
+            let Some((tau, w, wd, k)) = solve(f, e, l) else { continue };
             // On past the tangent point for as long again as the ring is wide, so a notch between
             // two fields close together is no way past.
             let on_past = (tau + r / k).max(past_first).min(most);
@@ -436,6 +503,9 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
                 continue;
             }
             let aim = Vec3 { x: p.x + w.0 * tau, y: t.y, z: p.z + w.1 * tau };
+            // Never back: an aim behind the craft, seen toward its point, is no way past (only an
+            // escape where the craft can neither pass nor stand).
+            let backward = dot((aim.x - p.x, aim.z - p.z), dir) < Fixed::ZERO;
             let rest = (t.x - aim.x, t.z - aim.z);
             let on = unit(rest).map_or(Fixed::ZERO, |(d, r)| d / s + turn(w, r));
             let onto = turn(craft.heading, w);
@@ -446,11 +516,11 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
             // it does not swing between the sides); it is judged at cruise speed, late by the time
             // speeding up loses it.
             let aligned = angle(craft.heading, wd) <= Fixed::from_f64(ALIGNED);
-            let now = craft.moving.min(s);
             let quick = !ahead
                 || if aligned {
-                    // Speeding up loses it up to a second (at rest) on the way at cruise speed.
-                    clear_from(p, wd, s, on_past, (s - now) / s * Fixed::from_int(SPEED_UP))
+                    // Speeding up loses it up to a second (at rest) on the way at cruise speed;
+                    // meanwhile no field may come over where it starts.
+                    fields.iter().all(|g| meets(p, wd, Fixed::ZERO, late, g, reach(g)).is_none()) && clear_from(p, wd, s, on_past, late)
                 } else {
                     now * Fixed::from_int(2) >= s && on_past * s <= most * now && {
                         let late = onto / Fixed::from_int(2);
@@ -460,7 +530,16 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
                 };
             let preferred = arrival + if ahead && !aligned { Fixed::from_int(AHEAD) } else { Fixed::ZERO };
             let course = Course { aim, side: sign, velocity: vf, arrival: preferred };
-            let slot = if quick { &mut best } else { &mut slow_ahead };
+            let slot = if backward {
+                if !quick {
+                    continue;
+                }
+                &mut back
+            } else if quick {
+                &mut best
+            } else {
+                &mut slow_ahead
+            };
             if slot.is_none_or(|b: Course| preferred < b.arrival) {
                 *slot = Some(course);
             }
@@ -487,11 +566,12 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     let may_wait = safe && clear_in.is_some();
     let pass = best.map(|c| c.aim);
     let (sign, velocity) = best.or(slow_ahead).map_or((forced.or(hit_behind).unwrap_or(Fixed::ONE), v), |c| (c.side, c.velocity));
-    // No checked way and no safe wait: head for the tangent point on `sign`'s side of the field
-    // met first, unchecked, rather than fly straight on into it.
+    // No checked way: head for the tangent point on `sign`'s side of the field met first,
+    // unchecked, rather than fly straight on into it. A point back toward where the craft came
+    // from is taken only to escape a field about to run over it; where it could stand, it brakes.
     let tangent_point = |sign: Fixed| match tangent(p, field.centre, ring(&field), sign) {
-        Some((e, l)) => Way::Pass(Vec3 { x: p.x + e.0 * l, y: t.y, z: p.z + e.1 * l }),
-        None => Way::Wait,
+        Some((e, l)) if dot(e, dir) >= Fixed::ZERO || !safe => Way::Pass(Vec3 { x: p.x + e.0 * l, y: t.y, z: p.z + e.1 * l }),
+        _ => Way::Wait,
     };
     if let Some(sign) = forced {
         let way = match best {
@@ -499,16 +579,16 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
             None if safe => Way::Wait,
             // The leader's side is ahead of this follower's own field: it judges for itself.
             None if hit_behind.is_some_and(|b| b != sign) => return judge(craft, margin, fields, None),
-            None => tangent_point(sign),
+            None => back.filter(|c| c.side == sign).map_or_else(|| tangent_point(sign), |c| Way::Pass(c.aim)),
         };
         return Judgement { way, side: sign, velocity: v, may_wait: safe, pass };
     }
     let wait = clear_in.filter(|_| safe).map(|w| w + len / s + turn(craft.heading, dir));
     let way = match (best, wait) {
         (None, Some(_)) => Way::Wait,
-        // Never straight on into a field: the best way ahead that failed only for speed, or the
-        // tangent behind the field met first.
-        (None, None) => match slow_ahead {
+        // Never straight on into a field: a checked way back where it cannot stand, the best way
+        // ahead that failed only for speed, or the tangent behind the field met first.
+        (None, None) => match back.filter(|_| !safe).or(slow_ahead) {
             Some(c) => Way::Pass(c.aim),
             None => tangent_point(if head_on { Fixed::ONE } else { hit_behind.unwrap_or(Fixed::ONE) }),
         },
