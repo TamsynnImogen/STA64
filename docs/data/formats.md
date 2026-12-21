@@ -57,3 +57,19 @@ Only technology XML has a reader in this census. A file outside that
 directory needs independent identification. Similarly, an AIP identifier
 can come from its own header. A successful general header scan does not
 show that the AIP reader substituted the value.
+
+### Impact audio (#2376)
+
+Ordnance (pp. 276, 279) and Explosion (p. 326) cross from inherited ODFs
+to the sound bank. `sta_content/src/weapon.rs` retains the source assignment.
+`sta64/src/audio/sfx.rs` chooses the immediate cue and defers drawn beam
+explosion audio. `sta64/src/audio/mod.rs` resolves variants on the active
+mount. With debug logging, compare the requested name with the winning
+asset layer. The synthetic mixer tests cover shields, hull, special weapons
+and fallback across profiles. For a read-only decode check set
+`STA64_IMPACT_ROOT`, `STA64_IMPACT_MOD` and `STA64_IMPACT_LAUNCHERS`
+(comma-separated launcher stems with ordinary authored hit cues) and run
+`tools/agent-cargo test -p sta64 --lib installed_ordnance_cues -- --ignored --nocapture`.
+Original-engine timing and the collision of two authored cues still require
+audible comparison. The guide's 16-character explosion filename limit also
+needs reconciliation with the current 15-byte field before changing it.
