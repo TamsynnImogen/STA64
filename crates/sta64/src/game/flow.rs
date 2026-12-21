@@ -75,9 +75,12 @@ pub struct LeaveMatch;
 #[derive(Resource, Clone)]
 pub struct MenuSceneSource(pub MenuSceneConfig);
 
-/// The menu playlist, for `audio::MusicConfig::menu`.
+/// Mounted front-end cues. Loading can temporarily replace the shell playlist.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
-pub struct MenuMusic(pub Vec<String>);
+pub struct MenuMusic {
+    pub shell: Vec<String>,
+    pub loading: Option<String>,
+}
 
 /// Where the mount came from, for remounting with another mod.
 #[derive(Resource, Debug, Clone)]
@@ -473,10 +476,22 @@ fn show_match_ui(
     }
 }
 
-fn apply_menu_music(menu: Option<Res<MenuMusic>>, music: Option<ResMut<crate::audio::MusicConfig>>) {
+fn apply_menu_music(
+    state: Res<State<AppState>>,
+    menu: Option<Res<MenuMusic>>,
+    music: Option<ResMut<crate::audio::MusicConfig>>,
+) {
     let (Some(menu), Some(mut music)) = (menu, music) else { return };
-    if (menu.is_changed() || music.is_added()) && music.menu != menu.0 {
-        music.menu.clone_from(&menu.0);
+    if !(menu.is_changed() || music.is_added() || state.is_changed()) { return; }
+    // Loading shares the menu bus. Leave the shell track uninterrupted when
+    // the active profile supplies no separate cue, including stock A1 and A2.
+    let want = match (state.get(), &menu.loading) {
+        (AppState::Loading, Some(track)) => std::slice::from_ref(track),
+        _ => menu.shell.as_slice(),
+    };
+    if music.menu != want {
+        music.menu.clear();
+        music.menu.extend_from_slice(want);
     }
 }
 
@@ -488,7 +503,7 @@ fn apply_menu_music(menu: Option<Res<MenuMusic>>, music: Option<ResMut<crate::au
 pub(crate) struct FrontEndData {
     pub screens: ScreenData,
     pub scene: MenuSceneConfig,
-    pub menu_music: Vec<String>,
+    pub menu_music: MenuMusic,
 }
 
 /// The front end's playlist. The Fleet Operations hooks (FO 3.x, FO 4, Roots) play
@@ -496,16 +511,15 @@ pub(crate) struct FrontEndData {
 /// the value is read from data). Elsewhere, or when the key is absent or empty, the first
 /// playable race's single-player track as before (INTERIM: the Armada I and II executables'
 /// own menu track has not been read).
-pub(crate) fn menu_playlist(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, race_track: Option<String>) -> Vec<String> {
-    use sta_content::Profile;
-    let hook = matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4);
-    let shell = cfg
-        .filter(|_| hook)
-        .and_then(|c| c.raw("cfgSOUND_SHELL_MUSIC"))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    shell.or(race_track).into_iter().collect()
+pub(crate) fn menu_music(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, race_track: Option<String>) -> MenuMusic {
+    // Guide p. 113 distinguishes pre-launch music from the loading screen.
+    // A configured silent clip is still a valid override.
+    let track = |key| cfg.filter(|_| profile.has_fo_hook())
+        .and_then(|c| c.raw(key)).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    MenuMusic {
+        shell: track("cfgSOUND_SHELL_MUSIC").or(race_track).into_iter().collect(),
+        loading: track("cfgSOUND_LOADING_MUSIC"),
+    }
 }
 
 /// Whether a BZN belongs in the Instant Action map catalogue.
@@ -558,7 +572,7 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
     info!("front end: {} multiplayer maps of {}, {} mods, in {:.1?}", maps.len(), names.len(), mods.len(), t0.elapsed());
     let cfg = sta_content::layered::cfg_h(vfs, "RTS_CFG.h");
     let race_track = races.playable().into_iter().find_map(|r| r.single_player_music.clone());
-    let menu_music = menu_playlist(db.profile(), cfg.as_ref(), race_track);
+    let menu_music = menu_music(db.profile(), cfg.as_ref(), race_track);
     let scene = MenuSceneConfig::new(db.clone(), MenuMap::from_vfs(vfs, &db), MapDef::empty());
     let colours = TeamColours::load_for(vfs, db.profile());
     let base_version = ScreenData::version_in(vfs);
@@ -609,7 +623,7 @@ fn remount(
             commands.insert_resource(d.screens);
             commands.insert_resource(d.scene.clone());
             commands.insert_resource(MenuSceneSource(d.scene));
-            commands.insert_resource(MenuMusic(d.menu_music));
+            commands.insert_resource(d.menu_music);
             // The campaigns follow the mount (UI-25 / INT-M6).
             apply_campaigns(&mut commands, super::mission_host::load_campaigns(&vfs, Some(root), folder.as_deref()));
         }

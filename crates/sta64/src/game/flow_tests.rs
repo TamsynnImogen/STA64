@@ -473,7 +473,8 @@ fn check_menu_remount(direct_data: bool) {
     )
     .unwrap();
     std::fs::write(data.join("Menu/map.ini"), "[View.base_view]\nEye=0,0,400\n[Ship.base_ship]\nOdf=fcruiser\nAt=10,0,0\n").unwrap();
-    std::fs::write(mod_dir.join("info.ini"), "[Mod]\nName=Scene Mod\n").unwrap();
+    std::fs::write(mod_dir.join("info.ini"), "[Mod]\nName=Scene Mod\nAssetVersion=40000\n").unwrap();
+    std::fs::write(mod_dir.join("RTS_CFG.h"), "#define cfgSOUND_SHELL_MUSIC \"audio-test:130\"\n").unwrap();
     std::fs::create_dir_all(data.join("Mods/Native Mod")).unwrap();
     std::fs::write(data.join("Mods/Native Mod/info.ini"), "[Mod]\nName=Native Mod\nProfile=native\n").unwrap();
     std::fs::write(
@@ -482,7 +483,7 @@ fn check_menu_remount(direct_data: bool) {
     )
     .unwrap();
 
-    let (mut app, _) = app();
+    let (mut app, log) = app();
     let launch = if direct_data { &data } else { &root };
     let vfs = sta_vfs::Vfs::mount_install(launch, None).expect("synthetic base install mounts");
     let mut catalogue = crate::map::Catalogue::default();
@@ -513,6 +514,7 @@ fn check_menu_remount(direct_data: bool) {
     assert_eq!(app.world().resource::<ActiveMod>().0.as_deref(), Some("Scene Mod"));
     assert_eq!(app.world().resource::<SelectedMod>().0.as_deref(), Some("Scene Mod"));
     assert_eq!(app.world().resource::<MenuScene>().view(), "mod_view", "the mod's RefitScene menu map opens");
+    assert_eq!(plays(&log).last().map(String::as_str), Some("audio-test:130"));
     let mod_camera = camera(&mut app);
     let (mod_ship, mod_x) = ship(&app);
     assert_eq!(mod_x, sta_sim::Fixed::from_int(900));
@@ -527,6 +529,8 @@ fn check_menu_remount(direct_data: bool) {
     assert_eq!(app.world().resource::<MenuScene>().view(), "base_view", "the base install's direct menu map is restored");
     camera(&mut app);
     assert_eq!(ship(&app).1, base_x);
+    assert!(app.world().resource::<MusicConfig>().menu.is_empty(), "the base has no race or configured track");
+    assert!(!plays(&log).iter().any(|name| name == "audio-test:130"));
     assert!(app.world().get_entity(mod_camera).is_err());
     assert!(app.world().get_entity(mod_ship).is_err());
 
@@ -678,16 +682,43 @@ fn the_fleet_ops_hooks_play_the_headers_shell_music_on_the_menus() {
     let fo4 = CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"menu_theme.ogg\"\n#define cfgSOUND_LOADING_MUSIC \"load_theme.mp3\"\n");
     let other_mod = CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"alt_theme.wav\"\n");
     for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        assert_eq!(menu_playlist(profile, Some(&fo4), borg()), vec!["menu_theme.ogg".to_owned()], "{profile:?}");
-        assert_eq!(menu_playlist(profile, Some(&other_mod), borg()), vec!["alt_theme.wav".to_owned()], "{profile:?}");
+        assert_eq!(menu_music(profile, Some(&fo4), borg()).loading.as_deref(), Some("load_theme.mp3"));
+        assert_eq!(menu_music(profile, Some(&other_mod), borg()).loading, None);
+        assert_eq!(menu_music(profile, Some(&fo4), borg()).shell, vec!["menu_theme.ogg".to_owned()], "{profile:?}");
+        assert_eq!(menu_music(profile, Some(&other_mod), borg()).shell, vec!["alt_theme.wav".to_owned()], "{profile:?}");
         // Absent or empty key, or no header: the race track as before.
-        assert_eq!(menu_playlist(profile, Some(&CfgH::parse("")), borg()), vec!["race_theme.ogg".to_owned()]);
-        assert_eq!(menu_playlist(profile, Some(&CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"\"\n")), borg()), vec!["race_theme.ogg".to_owned()]);
-        assert_eq!(menu_playlist(profile, None, borg()), vec!["race_theme.ogg".to_owned()]);
+        assert_eq!(menu_music(profile, Some(&CfgH::parse("")), borg()).shell, vec!["race_theme.ogg".to_owned()]);
+        assert_eq!(menu_music(profile, Some(&CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"\"\n")), borg()).shell, vec!["race_theme.ogg".to_owned()]);
+        assert_eq!(menu_music(profile, None, borg()).shell, vec!["race_theme.ogg".to_owned()]);
     }
     // The key is a hook key: the stock executables and Native keep their rule.
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
-        assert_eq!(menu_playlist(profile, Some(&fo4), borg()), vec!["race_theme.ogg".to_owned()], "{profile:?}");
+        assert_eq!(menu_music(profile, Some(&fo4), borg()).loading, None);
+        assert_eq!(menu_music(profile, Some(&fo4), borg()).shell, vec!["race_theme.ogg".to_owned()], "{profile:?}");
     }
-    assert!(menu_playlist(Profile::Sta2Classic, None, None).is_empty());
+    assert!(menu_music(Profile::Sta2Classic, None, None).shell.is_empty());
+}
+
+#[test]
+fn authored_loading_track_plays_between_the_shell_and_the_match() {
+    let (mut app, log) = app();
+    let header = sta_assets::cfg_h::CfgH::parse(
+        "#define cfgSOUND_SHELL_MUSIC \"audio-test:110\"\n#define cfgSOUND_LOADING_MUSIC \"audio-test:120\"\n",
+    );
+    app.insert_resource(menu_music(sta_content::Profile::FleetOps4, Some(&header), None));
+    settle(&mut app, 4);
+    assert_eq!(plays(&log).first().map(String::as_str), Some("audio-test:110"));
+    press(&mut app, Act::Goto(Screen::Setup));
+    press(&mut app, Act::Launch);
+    assert_eq!(state(&app), AppState::Loading);
+    assert!(plays(&log).iter().any(|name| name == "audio-test:120"));
+    for _ in 0..200 {
+        if state(&app) == AppState::InGame { break; }
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::InGame);
+    assert!(plays(&log).iter().any(|name| name == "audio-test:200"));
+    app.world_mut().write_message(LeaveMatch);
+    settle(&mut app, 4);
+    assert_eq!(plays(&log).last().map(String::as_str), Some("audio-test:110"));
 }

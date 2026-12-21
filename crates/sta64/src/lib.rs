@@ -262,7 +262,7 @@ pub fn run(mut cfg: LaunchConfig) {
                 app.insert_resource(d.screens)
                     .insert_resource(game::flow::MenuSceneSource(d.scene.clone()))
                     .insert_resource(d.scene)
-                    .insert_resource(game::flow::MenuMusic(d.menu_music));
+                    .insert_resource(d.menu_music);
                 // UI-25 / INT-M6: the install's campaigns, for Single Player's cards.
                 let campaigns = if cfg.mission_render.is_some() {
                     bench::mission_render::campaigns(&vfs, cfg.install_root.as_deref(), cfg.active_mod.as_deref())

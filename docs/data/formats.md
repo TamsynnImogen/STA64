@@ -43,6 +43,20 @@ was measured. Do not infer runtime support from a materialised field.
 | [TT](techtree.md) 83–85 | Distinct entry in sta_content/techtree.rs | TechTree::from_vfs through availability_for_builder and allows_ai_build | Positive counts name prerequisites. Zero, -1 and -2 have distinct availability or dependency semantics. Check A1 addon priority after #2336 and trailing comments under #2356. |
 | [XML](techtree.md) 85–91 | Distinct tree entry under techtree/ | sta_content/techtree.rs into build_options and simulation capacity checks | Check parentInclude, mixed includes, alternative groups, signed capValue (default 1), countConstructions (default true) and translated labels. Test techtree_load and fleet_caps. Tooltip fields are parsed but the Stock failure message is generic (#2357). |
 
+### Menu and loading music from RTS_CFG.h (#2377)
+
+Guide p. 113 gives separate filenames for the shell and loading screen.
+On FO3, FO4 and Roots, `sta_content::layered::cfg_h` resolves the mounted
+header. `sta64/game/flow.rs` selects `cfgSOUND_SHELL_MUSIC` and temporarily
+uses `cfgSOUND_LOADING_MUSIC` while loading. The music director restarts
+after a successful mount change even when both layers use the same name.
+The flow tests exercise the menu, loading, match and return with a test
+mixer. Stock Armada and Native retain their existing selection.
+Both keys remain partial. With absent or empty values STA64 retains the
+race fallback for the shell and continues the menu playlist during loading.
+Compare the guide's implicit filenames and original playback before changing
+those fallbacks. A valid silent clip can win a mounted lookup.
+
 ## Discrepancies to retain in testing
 
 Page 85 describes a single effective repeated text entry. The per-game
