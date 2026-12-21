@@ -1762,9 +1762,36 @@ fn stock_hud_labels_are_sprite_text_and_never_scalable() {
     let labels: Vec<Entity> = world.query_filtered::<Entity, With<GuiButtonLabel>>().iter(world).collect();
     assert!(!labels.is_empty());
     for l in labels {
-        assert!(world.get::<SpriteText>(l).is_some(), "button label drawn in the sprite font");
-        assert!(world.get::<Text>(l).is_none());
+        assert_eq!(world.get::<Node>(l).unwrap().overflow, Overflow::clip());
+        let caption = world.get::<Children>(l).unwrap()[0];
+        assert!(world.get::<CellCaption>(caption).is_some());
+        assert!(world.get::<SpriteText>(caption).is_some(), "button label drawn in the sprite font");
+        assert!(world.get::<Text>(caption).is_none());
     }
+}
+
+#[test]
+fn stock_cell_fallback_fits_wrapped_and_wide_labels_and_recovers() {
+    let mut app = App::new();
+    app.add_systems(Update, fit_cell_captions);
+    let cell = app.world_mut().spawn(Node::default()).id();
+    let label = app.world_mut().spawn((CellCaption, Node::default(), ChildOf(cell))).id();
+    let set_size = |app: &mut App, id, size| {
+        app.world_mut().get_mut::<ComputedNode>(id).unwrap().size = size;
+    };
+    set_size(&mut app, cell, Vec2::new(80.0, 40.0));
+    for (size, scale) in [
+        (Vec2::new(80.0, 100.0), 0.4),
+        (Vec2::new(100.0, 20.0), 0.8),
+        (Vec2::new(40.0, 20.0), 1.0),
+    ] {
+        set_size(&mut app, label, size);
+        app.update();
+        assert_eq!(app.world().get::<UiTransform>(label).unwrap().scale, Vec2::splat(scale));
+    }
+    set_size(&mut app, cell, Vec2::new(20.0, 20.0));
+    app.update();
+    assert_eq!(app.world().get::<UiTransform>(label).unwrap().scale, Vec2::splat(0.5));
 }
 
 // UI-48: the button panel.
