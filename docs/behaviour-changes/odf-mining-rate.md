@@ -1,4 +1,4 @@
-# PR #0: Let live mining-beam shots finish their lifeSpan after a freighter stops working
+# PR #2449: Let live mining-beam shots finish their lifeSpan after a freighter stops working
 
 Evidence grade: read from the Armada II and Roots executables, static (FO3 and FO4 derived).
 
