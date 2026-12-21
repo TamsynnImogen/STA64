@@ -30,6 +30,7 @@ pub struct Placed(pub Slot);
 pub(crate) enum CaptionBox {
     Plain,
     LeadingIcon,
+    ArmadaOneButton,
 }
 
 pub(crate) fn fit_captions(
@@ -41,7 +42,7 @@ pub(crate) fn fit_captions(
         // Padding also changes the background's drawing area. Move only
         // the caption so the square in the mounted image stays in place.
         let leading = match style {
-            CaptionBox::Plain => 0.0,
+            CaptionBox::Plain | CaptionBox::ArmadaOneButton => 0.0,
             CaptionBox::LeadingIcon => space.y.min(space.x * 0.5),
         };
         space.x -= leading;
@@ -51,7 +52,14 @@ pub(crate) fn fit_captions(
             if !area.is_changed() && !run.is_changed() { continue; }
             let size = run.size();
             if size.min_element() <= 0.0 { continue; }
-            let fit = Vec2::splat((space / size).min_element().min(1.0));
+            // The Armada I button art has a bevel inside the content
+            // box. Keep a quarter of a line clear at each end so that
+            // the outer glyphs do not run into its dark edge.
+            let mut room = space;
+            if matches!(style, CaptionBox::ArmadaOneButton) {
+                room.x -= (size.y.min(room.y) * 0.5).min(room.x * 0.25);
+            }
+            let fit = Vec2::splat((room / size).min_element().min(1.0));
             if transform.scale != fit { transform.scale = fit; }
             if leading > 0.0 {
                 let x = Val::Px(leading * 0.5 * area.inverse_scale_factor());
@@ -168,6 +176,7 @@ fn act_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act
     }
     // The map picker and the hook's Advanced button have a square on the left.
     let style = if slot == Slot::Advanced && ctx.fleet_ops() { CaptionBox::LeadingIcon } else { CaptionBox::Plain };
+    let style = if ctx.armada_i() { CaptionBox::ArmadaOneButton } else { style };
     put(p, slot, r, (style, kit_button(&theme, text, r.width()), act));
 }
 
@@ -179,6 +188,7 @@ fn compact_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act:
     }
     theme.text_size = theme.micro_size;
     let style = if slot == Slot::SelectMap && (ctx.armada_ii() || ctx.fleet_ops()) { CaptionBox::LeadingIcon } else { CaptionBox::Plain };
+    let style = if ctx.armada_i() { CaptionBox::ArmadaOneButton } else { style };
     put(p, slot, r, (style, kit_button(&theme, text, r.width()), act));
 }
 
@@ -188,7 +198,8 @@ fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
     if ctx.armada_i() {
         theme.caps_buttons = false;
     }
-    put(p, slot, r, (CaptionBox::Plain, disabled_button(&theme, text, r.width())));
+    let style = if ctx.armada_i() { CaptionBox::ArmadaOneButton } else { CaptionBox::Plain };
+    put(p, slot, r, (style, disabled_button(&theme, text, r.width())));
 }
 
 /// Dark framed regions keep the setup's table and map readable over the menu scene.
@@ -658,7 +669,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
                 off_button(p, ctx, b, slot, &row.caption);
             }
         }
-        let tech = crate::frontend::tech_level::caption(ctx.data.content.profile(), draft.options.tech_level, ctx.strings);
+        let tech = crate::frontend::tech_level::armada_one_choice(draft.options.tech_level, ctx.strings);
         compact_button(p, ctx, b, Slot::ArmadaOneTech, &tech, Act::CycleTechLevel);
     } else {
         let (key, fallback) = match draft.options.starting_resources {

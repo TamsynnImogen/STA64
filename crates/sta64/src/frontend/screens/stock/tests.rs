@@ -497,7 +497,13 @@ fn a_localised_setup_caption_fits_its_own_box_without_scaling_its_control() {
         assert_eq!(app.world().get::<UiTransform>(caption).unwrap().scale, Vec2::splat(fit));
         assert_eq!(app.world().get::<UiTransform>(panel).unwrap().scale, Vec2::ONE);
     }
+    app.world_mut().entity_mut(panel).insert(CaptionBox::ArmadaOneButton);
+    app.world_mut().get_mut::<ComputedNode>(caption).unwrap().size = Vec2::new(160.0, 32.0);
+    app.update();
+    assert_eq!(app.world().get::<UiTransform>(caption).unwrap().scale, Vec2::splat(0.9));
+    assert_eq!(app.world().get::<UiTransform>(panel).unwrap().scale, Vec2::ONE);
     app.world_mut().entity_mut(panel).insert(CaptionBox::LeadingIcon);
+    app.world_mut().get_mut::<ComputedNode>(caption).unwrap().size = Vec2::new(120.0, 40.0);
     {
         let mut node = app.world_mut().get_mut::<ComputedNode>(panel).unwrap();
         node.size = Vec2::new(120.0, 40.0);

@@ -123,13 +123,19 @@ fn capture_with_data(
             assert!(rect.max.cmple(size.as_vec2() + Vec2::ONE).all(), "{name}: {slot:?} clipped");
             rect
         };
-        let mut boxes = app.world_mut().query_filtered::<(&ComputedNode, &Children), With<super::CaptionBox>>();
-        for (area, children) in boxes.iter(app.world()) {
+        let mut boxes = app.world_mut().query::<(&ComputedNode, &Children, &super::CaptionBox)>();
+        for (area, children, style) in boxes.iter(app.world()) {
             for child in children {
                 if let Some(label) = app.world().get::<ComputedNode>(*child) {
                     let scale = app.world().get::<UiTransform>(*child).unwrap().scale;
                     assert!((label.size() * scale).cmple(area.size() + Vec2::ONE).all(),
                         "{name}: caption exceeds the control");
+                    if matches!(style, super::CaptionBox::ArmadaOneButton) {
+                        let inner = area.content_box().size();
+                        let ink = label.size() * scale;
+                        assert!(ink.x + (ink.y * 0.5).min(inner.x * 0.25) <= inner.x + 1.0,
+                            "{name}: text touches the Armada I button bevel ({ink:?} in {inner:?})");
+                    }
                 }
             }
         }
