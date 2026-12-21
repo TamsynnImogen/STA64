@@ -12,8 +12,6 @@
 
 use std::sync::Arc;
 
-use sta_content::Warning;
-
 use super::RunConfig;
 use crate::parse::scene::{AllowMissing, SceneObject};
 
@@ -64,7 +62,8 @@ fn between<'a>(s: &'a str, after: &str, before: &str) -> Option<&'a str> {
 /// What the loader's warnings say about this unit's ODF, as `(kind, name)`:
 /// weapons it names that are not defined, and ordnance its weapons name that
 /// has no ODF.
-fn from_warnings(warnings: &[Warning], unit: &str, weapons: &[String]) -> Vec<(RefKind, String)> {
+fn from_warnings(cfg: &RunConfig, unit: &str, weapons: &[String]) -> Vec<(RefKind, String)> {
+    let warnings = &cfg.content_warnings;
     let mut out = Vec::new();
     let unit_file = format!("{unit}.odf");
     let mut named: Vec<String> = weapons.to_vec();
@@ -79,6 +78,15 @@ fn from_warnings(warnings: &[Warning], unit: &str, weapons: &[String]) -> Vec<(R
         if named.contains(&file)
             && let Some(name) = between(&w.message, "Ordnance ODF unavailable: ", ".odf")
         {
+            // Guide p. 255 (#2382): a ranged object affector can operate
+            // without a shot. Keep the unresolved reference in diagnostics,
+            // but check the inherited launcher class before refusing a scene.
+            if cfg.content.profile().is_armada2()
+                && cfg.content.key(&file).and_then(|key| cfg.content.weapon(key))
+                    .and_then(|w| w.raw.class_label()).is_some_and(|class| class.trim().eq_ignore_ascii_case("rangedobjectaffector"))
+            {
+                continue;
+            }
             out.push((RefKind::Ordnance, stem(name)));
         }
     }
@@ -96,7 +104,7 @@ pub fn check_object(cfg: &RunConfig, o: &SceneObject, scene_allow: AllowMissing)
         return Vec::new();
     };
     let weapons: Vec<String> = unit.hardpoints.iter().map(|h| stem(&h.weapon.odf)).collect();
-    let mut missing = from_warnings(&cfg.content_warnings, &stem(&unit.odf), &weapons);
+    let mut missing = from_warnings(cfg, &stem(&unit.odf), &weapons);
     if let Some(check) = &cfg.model_check {
         missing.extend(check(&unit.model));
     }

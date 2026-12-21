@@ -40,6 +40,59 @@ fn a_missing_weapon_ordnance_or_texture_refuses_the_scene() {
     assert!(!e.contains("other_gun"), "{e}");
 }
 
+/// Feed real inherited ODF warnings to the strict scene path. An area
+/// affector operates on the host without launching a separate shot (#2382).
+#[test]
+fn optional_affector_ordnance_does_not_relax_cannon_validation() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        for (class, present) in [("RangedObjectAffector", false), ("cannon", false), ("cannon", true), ("RangedObjectAffector", true)] {
+            let files = [
+                ("platform.odf", "classLabel = starbase\nunitName = \"Platform\"\nweapon1 = \"field\"\nweaponHardpoints1 = \"hp01\"\n".to_owned()),
+                ("field.odf", "#include \"parent.odf\"\naffectorType = 2\n".to_owned()),
+                ("parent.odf", format!("[WeaponClass]\nwpnName = \"field\"\nclassLabel = \"{class}\"\nordName = \"optional.odf\"\n")),
+                ("optional.odf", "classLabel = phaser\nhitSound = \"beam.wav\"\n".to_owned()),
+            ];
+            let stems = ["platform", "field"].map(str::to_owned);
+            let (db, warnings) = sta_content::odf::load_with(profile, &Default::default(), &stems, &mut |name, version| {
+                if version != 0 || (!present && name.eq_ignore_ascii_case("optional.odf")) { return None; }
+                files.iter().find(|(file, _)| file.eq_ignore_ascii_case(name)).map(|(_, body)| body.clone())
+            }).unwrap();
+            let field = db.weapon(db.key("field").unwrap()).unwrap();
+            assert_eq!(field.sounds.hit.as_deref(), present.then_some("beam.wav"));
+            let mut cfg = RunConfig::fake();
+            cfg.content = Arc::new(db);
+            cfg.content_warnings = warnings;
+            let scene = "[Scene]\nResources=none\n[Object.test]\nOdf=platform\n";
+            let result = build(cfg, scene);
+            if present || (profile.is_armada2() && class == "RangedObjectAffector") {
+                result.unwrap_or_else(|e| panic!("{profile:?} {class}: {e}"));
+            } else {
+                let Err(e) = result else { panic!("{profile:?} {class}: missing required ordnance accepted") };
+                assert!(e.contains("ordnance \"optional\" not found"), "{e}");
+            }
+        }
+    }
+}
+
+/// Read-only local verification with a scene and installation supplied by the tester.
+#[test]
+#[ignore = "requires STA64_SCENE_ROOT, STA64_SCENE_MOD and STA64_SCENE_FILE"]
+fn installed_strict_scene_builds_with_real_content_warnings() {
+    let root = std::path::PathBuf::from(std::env::var_os("STA64_SCENE_ROOT").unwrap());
+    let active = std::env::var("STA64_SCENE_MOD").unwrap();
+    let text = std::fs::read_to_string(std::env::var_os("STA64_SCENE_FILE").unwrap()).unwrap();
+    assert!(!text.to_ascii_lowercase().contains("allowmissing"));
+    let (vfs, _) = sta_content::profile::mount_install(&root, Some(&active)).unwrap();
+    let index = sta_content::OdfIndex::build(&vfs).0;
+    let (db, warnings) = sta_content::ContentDb::load(&vfs, &index).unwrap();
+    let mut cfg = RunConfig::fake();
+    cfg.aliases.clear();
+    cfg.content = Arc::new(db);
+    cfg.content_warnings = warnings;
+    build(cfg, &text).unwrap();
+}
+
 #[test]
 fn allow_missing_runs_the_same_scene() {
     let all = "[Scene]\nResources=none\nAllowMissing=weapons,ordnance\n[Object.a]\nOdf=fx_cruiser\n";
