@@ -237,6 +237,52 @@ fn a_nebula_blocks_the_station_grid_only_when_it_lets_no_one_build_inside() {
     assert_eq!(beside_nebula(Profile::Sta1Classic, true, false, 300), Ok(()));
 }
 
+/// Armada II family: `nebulaType = 6` blocks station placement in the object layer even when
+/// `canWeBuildInHere = 1`, whereas `nebulaType = 5` has no reader and does not (read from the
+/// executables, static).
+#[test]
+fn nebula_type_6_blocks_station_placement_in_object_layer() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (kind, expected) in [(6, Err(SiteError::Blocked)), (5, Ok(()))] {
+            let bare = yard(0);
+            let base = stations(profile, &[("bare", &bare)]);
+            let mut builder = ContentDb::builder().profile(profile);
+            for unit in base.units() {
+                builder = builder.unit(unit.clone());
+            }
+            let mut neb = sta_content::UnitDef::new("neb", "nebula_obj");
+            neb.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside: true });
+            neb.nebula_effects = Some(sta_content::NebulaEffects {
+                disable_weapons: false,
+                disable_shields: false,
+                disable_crew: false,
+                disable_sensors: false,
+                disable_cloak: false,
+                hide_contents: false,
+                damage: Fixed::ZERO,
+                damage_variance: Fixed::ZERO,
+                crew_loss: sta_content::OrdnanceCrewLoss::default(),
+                regen: Fixed::ZERO,
+                repair: Fixed::ZERO,
+                speed_coefficient: Fixed::ONE,
+                speed_limit: None,
+                max_speed_fraction: None,
+                kind,
+                expiry: None,
+            });
+            builder = builder.unit(neb);
+            let db = builder.build().unwrap();
+            let region = sta_content::Region {
+                kind: sta_content::RegionKind::Nebula,
+                odf: "neb".into(),
+                shape: sta_content::RegionShape::Sphere { centre: v(0, 0), radius: Fixed::from_int(100) },
+            };
+            let res = check_candidate(None, candidate(&db, db.key("bare").unwrap(), v(0, 0), site::FORWARD), site::region_obstacle(&db, &region));
+            assert_eq!(res, expected, "{profile:?} nebulaType={kind}");
+        }
+    }
+}
+
 /// A latinum field never blocks a station site, in any Armada II family game (its class reads
 /// no placement key and the object test skips it; read from the executables, static) and in
 /// Native. A moon of the same size still does. Armada I has no latinum class: there a def with

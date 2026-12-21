@@ -357,24 +357,35 @@ const NEBULA_SQUARE_HALF_SIDE: Fixed = Fixed::from_bits(3 << 31);
 
 /// `region` as an obstacle to a new site, or `None` when it blocks none.
 ///
-/// The Armada II family (read from the executable, static): a nebula blocks building only
-/// through the station grid, and only when its class registers it in the planners
-/// (`addToPathPlanner`, default 1) without `canWeBuildInHere`. It then blocks a square of half
-/// side 1.5 × `effectRadius` padded by another `effectRadius`. The object layer passes over
-/// nebulae. Armada I (not measured) and Native keep STA64's rule: the region's bounding square
-/// blocks like an object.
+/// The Armada II family (read from the executable, static): a nebula blocks building
+/// through the station grid when its class registers it in the planners (`addToPathPlanner`,
+/// default 1) without `canWeBuildInHere`, blocking a square of half side 1.5 × `effectRadius`
+/// padded by another `effectRadius`. The object layer passes over nebulae unless
+/// `nebulaType == 6`, which blocks by its bounding sphere even when the grid allows building.
+/// Armada I (not measured) and Native keep STA64's rule: the region's bounding square blocks
+/// like an object.
 pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<Obstacle> {
     let bounds = region_bounds(region)?;
     if region.kind != sta_content::RegionKind::Nebula || !db.profile().is_armada2() {
         return Some(bounds.into());
     }
     let sta_content::RegionShape::Sphere { centre, radius } = region.shape else { return Some(bounds.into()) };
-    let pathing = db.key(&region.odf).and_then(|key| db.unit(key)).and_then(|def| def.nebula_pathing);
-    if pathing.is_some_and(|p| !p.planned || p.build_inside) {
+    let def = db.key(&region.odf).and_then(|key| db.unit(key));
+    let body = def
+        .and_then(|d| d.nebula_effects)
+        .is_some_and(|e| e.role() == sta_content::NebulaKind::Blocking)
+        .then_some(bounds);
+    let pathing = def.and_then(|d| d.nebula_pathing);
+    let grid = if pathing.is_some_and(|p| !p.planned || p.build_inside) {
+        None
+    } else {
+        let half = radius * NEBULA_SQUARE_HALF_SIDE + radius;
+        Some(Bounds::centered(centre, half, half))
+    };
+    if body.is_none() && grid.is_none() {
         return None;
     }
-    let half = radius * NEBULA_SQUARE_HALF_SIDE + radius;
-    Some(Obstacle { body: None, grid: Some(Bounds::centered(centre, half, half)) })
+    Some(Obstacle { body, grid })
 }
 
 /// A straight deployment leg intersects a station's navigation body. A rig

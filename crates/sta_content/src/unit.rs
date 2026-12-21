@@ -1864,7 +1864,7 @@ maxRotationSpeed = 0.5
         assert_eq!(n.speed_limit, Some(Fixed::from_int(40)));
         assert_eq!(n.max_speed_fraction, Some(Fixed::from_f64(0.6f32 as f64)));
         assert_eq!(n.role(), crate::NebulaKind::Hiding);
-        for (value, role) in [(1, crate::NebulaKind::Danger), (2, crate::NebulaKind::Danger), (4, crate::NebulaKind::Refuge), (5, crate::NebulaKind::Plain), (-1, crate::NebulaKind::Plain)] {
+        for (value, role) in [(1, crate::NebulaKind::Danger), (2, crate::NebulaKind::Danger), (4, crate::NebulaKind::Refuge), (5, crate::NebulaKind::Plain), (6, crate::NebulaKind::Blocking), (-1, crate::NebulaKind::Plain)] {
             let (d, _) = unit(&format!("classLabel = \"nebula_obj\"\nnebulaType = {value}\n"));
             assert_eq!(d.nebula_effects.unwrap().role(), role, "nebulaType {value}");
         }
