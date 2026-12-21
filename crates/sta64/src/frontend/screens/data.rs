@@ -164,6 +164,19 @@ impl ScreenData {
         races
     }
 
+    /// Only a map-authored start may select a slotted alias outside the picker.
+    /// Never add that alias to the other seats or to the Random pool.
+    pub(super) fn seat_race<'a>(&'a self, map: usize, row: usize, id: &str, choices: &'a [String]) -> Option<&'a str> {
+        if let Some(name) = choices.iter().find(|r| r.eq_ignore_ascii_case(id)) {
+            return Some(name);
+        }
+        let map = self.maps.get(map)?;
+        let slot = map.playable_starts().get(row)?.slot;
+        let fixed = map.def.assault_start(slot)?.race.as_deref()?;
+        if !fixed.eq_ignore_ascii_case(id) { return None; }
+        Some(&self.races.get_playable(fixed)?.name)
+    }
+
     /// User-facing caption, separate from the canonical ID used by setup/simulation.
     pub fn race_label(&self, id: &str, strings: Option<&crate::ui::i18n::Strings>) -> String {
         if id.is_empty() { return crate::ui::i18n::tr("none"); }
@@ -448,10 +461,10 @@ impl SetupDraft {
             self.random_placement = false;
         }
         let races = data.races_for_map(self.map);
-        let restrict_sides = data.maps.get(self.map).is_some_and(|m| m.def.objective != sta_content::MapObjective::ToTheDeath);
+        // A map change may also release a locked alias into an ordinary skirmish.
         for seat in &mut self.seats {
             seat.team %= slots as u8;
-            if restrict_sides && !seat.race.is_empty() && !races.iter().any(|race| race.eq_ignore_ascii_case(&seat.race)) {
+            if !seat.race.is_empty() && !races.iter().any(|race| race.eq_ignore_ascii_case(&seat.race)) {
                 seat.race = RANDOM_SIDE.to_owned();
             }
         }
@@ -693,7 +706,9 @@ impl SetupDraft {
         let races = data.races_for_map(self.map);
         let human_count = self.seats.iter().filter(|s| s.control == SeatControl::Human).count();
         if starts.len() < 2 || starts.len() != self.seats.len() || human_count != usize::from(!self.observing)
-            || races.is_empty() || self.seats.iter().any(|s| s.race != RANDOM_SIDE && !races.iter().any(|r| r.eq_ignore_ascii_case(&s.race)))
+            || races.is_empty() || self.seats.iter().enumerate().any(|(row, s)| {
+                s.race != RANDOM_SIDE && data.seat_race(self.map, row, &s.race, &races).is_none()
+            })
         {
             return None;
         }

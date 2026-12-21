@@ -145,10 +145,8 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
         let race = if race == RANDOM_SIDE {
             race
         } else {
-            races
-                .iter()
-                .find(|r| r.eq_ignore_ascii_case(&race))
-                .cloned()
+            data.seat_race(map, i, &race, &races)
+                .map(str::to_owned)
                 .ok_or_else(|| {
                     format!("Saved race '{race}' is not available in the mounted content")
                 })?
@@ -241,9 +239,9 @@ fn validate(draft: &SetupDraft, data: &ScreenData) -> Result<(), String> {
     }
     let races = data.races_for_map(draft.map);
     if races.is_empty()
-        || draft.seats.iter().any(|s| {
+        || draft.seats.iter().enumerate().any(|(row, s)| {
             s.team as usize >= slots
-                || (s.race != RANDOM_SIDE && !races.iter().any(|r| r.eq_ignore_ascii_case(&s.race)))
+                || (s.race != RANDOM_SIDE && data.seat_race(draft.map, row, &s.race, &races).is_none())
         })
     {
         return Err("Saved race or team is not available for this map".into());
@@ -410,6 +408,36 @@ mod tests {
             lots_crew: None,
         }]));
         data
+    }
+
+    #[test]
+    fn assault_preset_preserves_a_locked_alias_without_offering_it_on_other_seats() {
+        use std::sync::Arc;
+
+        let mut data = with_race();
+        data.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+        let first = data.races.get("fx").unwrap().clone();
+        let alias = sta_content::RaceDef { name: "archive".into(), stem: "archive".into(), ..first.clone() };
+        data.races = Arc::new(sta_content::Races::from_defs(vec![first, alias]));
+        let slot = data.maps[0].playable_starts()[1].slot;
+        Arc::make_mut(&mut data.maps[0].def).objective = sta_content::MapObjective::Assault {
+            duration: sta_core::Fixed::from_int(10),
+            starts: vec![sta_content::AssaultStart { slot, team: None, race: Some("archive".into()) }],
+        };
+        let file = path("locked-alias");
+        let mut draft = SetupDraft::new(&data);
+        assert_eq!(draft.seats[1].race, "archive");
+        save_at(&file, &draft, &data).unwrap();
+        let mut loaded = load_at(&file, &data).unwrap();
+        std::fs::remove_file(file).unwrap();
+        let setup = loaded.to_setup(&data).unwrap();
+        assert_eq!(setup.players[0].race, "fx");
+        assert_eq!(setup.players[1].race, "archive");
+        draft.seats[0].race = "archive".into();
+        assert!(validate(&draft, &data).is_err());
+        loaded.set_map(&data, 1);
+        assert_eq!(loaded.seats[1].race, RANDOM_SIDE);
+        assert!(loaded.to_setup(&data).is_some());
     }
 
     #[test]

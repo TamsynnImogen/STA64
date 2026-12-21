@@ -587,9 +587,15 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         let control = control_choices.iter().position(|c| *c == seat.control).unwrap_or(0);
         let r = at(Slot::SeatControl(i));
         put(p, Slot::SeatControl(i), r, (dropdown(&field_theme, &control_refs, control, r.width()), SeatDrop { row: i, col: Col::Control }));
-        let side = races.iter().position(|id| id.eq_ignore_ascii_case(&seat.race)).map_or(0, |i| i + 1);
         let r = at(Slot::SeatSide(i));
-        put(p, Slot::SeatSide(i), r, (dropdown(&field_theme, &race_refs, side, r.width()), SeatDrop { row: i, col: Col::Race }));
+        let field = if let Some(race) = draft.assault_lock(ctx.data, i).and_then(|lock| lock.race.as_deref()) {
+            let caption = ctx.data.race_label(race, ctx.strings);
+            dropdown(&field_theme, &[&caption], 0, r.width())
+        } else {
+            let side = races.iter().position(|id| id.eq_ignore_ascii_case(&seat.race)).map_or(0, |i| i + 1);
+            dropdown(&field_theme, &race_refs, side, r.width())
+        };
+        put(p, Slot::SeatSide(i), r, (field, SeatDrop { row: i, col: Col::Race }));
         let r = at(Slot::SeatTeam(i));
         if seat.control == SeatControl::Human || draft.observer_row() == Some(i) {
             let mut choices = team_refs.clone();

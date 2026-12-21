@@ -1035,10 +1035,26 @@ impl Races {
         }
     }
 
-    /// The playable races in setup order (`instantactionslot`).
+    fn slotted(&self) -> Vec<&RaceDef> {
+        self.races.iter().filter(|r| r.slot.is_some_and(|slot| slot >= 0)).collect()
+    }
+
+    /// All slotted races, including compatibility aliases used by maps.
     pub fn playable(&self) -> Vec<&RaceDef> {
-        let mut v: Vec<&RaceDef> = self.races.iter().filter(|r| r.slot.is_some_and(|slot| slot >= 0)).collect();
-        v.sort_by_key(|r| (r.slot, r.stem.clone()));
+        let mut v = self.slotted();
+        v.sort_by_key(|r| (r.slot, &r.stem));
+        v
+    }
+
+    fn setup_choices(&self, profile: Profile) -> Vec<&RaceDef> {
+        if !profile.is_armada2() {
+            return self.playable();
+        }
+        // The picker gives a slot to the first declaration in races.odf (#2378).
+        // Stable sort before deduplication. A stem or caption is not a tiebreaker.
+        let mut v = self.slotted();
+        v.sort_by_key(|r| r.slot);
+        v.dedup_by_key(|r| r.slot);
         v
     }
 
@@ -1169,7 +1185,7 @@ pub fn default_loadout(db: &ContentDb, race: &str) -> Loadout {
 /// Only a bare database without a race catalogue may infer races from its units.
 pub fn skirmish_races(races: &Races, db: &ContentDb) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for r in races.playable() {
+    for r in races.setup_choices(db.profile()) {
         if !out.contains(&r.name) {
             out.push(r.name.clone());
         }
