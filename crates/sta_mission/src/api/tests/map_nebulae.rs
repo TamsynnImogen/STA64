@@ -23,7 +23,7 @@ fn sphere(x: i32, z: i32) -> RegionShape {
 /// sim with one craft of seat 0.
 fn world() -> (Sim, Arc<ContentDb>, Arc<MapDef>) {
     let mut haze = unit("m_haze", "nebula_obj");
-    haze.nebula_pathing = Some(NebulaPathing { cost: None, planned: true, build_inside: true });
+    haze.nebula_pathing = Some(NebulaPathing { cost: None, planned: true, build_inside: true, cost_authoritative: false });
     let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).unit(unit("m_skiff", "craft")).unit(haze).unit(unit("m_rocks", "asteroidfield")).build().unwrap());
     let mut map = MapDef::empty();
     map.regions = vec![

@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "ASTEROID_BELT_PATHING_COST"
-status = "yes"
-note = "Path planner terrain cost."
+status = "parsed"
+note = "Read, not applied. The original stamps an Armada I belt's track into its planner at this cost. STA64 leaves the track out of planning: steering judges the moving fields where they are, and the track costs no time where no field is (ADR 0011 G15)."

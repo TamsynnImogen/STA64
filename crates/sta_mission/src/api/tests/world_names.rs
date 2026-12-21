@@ -41,7 +41,7 @@ fn scene_with(owner_of_globe: PlayerId, written: bool) -> Scene {
     let mut storm = unit("w_storm", "ionstorm_obj");
     storm.special_hazard = Some(Hazard { radius: Fixed::from_int(50), damage: Fixed::ONE, lifetime: 90, storm: None });
     let mut cloud = unit("w_cloud", "nebula_obj");
-    cloud.nebula_pathing = Some(NebulaPathing { cost: None, planned: true, build_inside: true });
+    cloud.nebula_pathing = Some(NebulaPathing { cost: None, planned: true, build_inside: true, cost_authoritative: false });
     let mut hauler = unit("w_hauler", "freighter");
     hauler.race = "zeta".into();
     let mut b = ContentDb::builder().profile(Profile::Fo4);

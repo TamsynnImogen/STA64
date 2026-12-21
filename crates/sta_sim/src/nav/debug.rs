@@ -38,11 +38,12 @@ impl Sim {
         if let Some((centre, radius)) = self.watchdog.keep_out(id) {
             fields.push(super::Hazard { shape: crate::spatial::Solid::Sphere { centre, radius }, cost: BLOCKED });
         }
-        let Some((spec, goal)) = self.unit_nav_spec(u, t, body, wants_warp, &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
+        let costing = self.costing(u, t, wants_warp, false);
+        let Some((spec, goal)) = self.unit_nav_spec(u, t, body, wants_warp, costing.speeds, &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
             return Vec::new();
         };
         let p = u.pos;
-        plan_points(&mut self.nav, spec, p, goal, t)
+        plan_points(&mut self.nav, spec, p, goal, t, costing)
     }
 
     /// What the planner plans round now: the solids (station outlines, footprint boxes, static

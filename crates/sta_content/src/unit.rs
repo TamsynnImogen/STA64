@@ -913,6 +913,8 @@ pub(crate) fn unit_def_as(
     if d.class.0.eq_ignore_ascii_case("nebula_obj") {
         d.nebula_pathing = Some(crate::NebulaPathing {
             cost: r.num("pathing_cost").map(|v| v.round() as i64),
+            // STA64's own key, read in every profile; no original reads it (ADR 0004 D3).
+            cost_authoritative: r.num("pathingCostAuthoritative").is_some_and(|v| v != 0.0),
             // Armada I has no such key and plans every nebula (read from the executable, static).
             planned: profile == crate::Profile::Sta1Classic || r.num("addToPathPlanner").is_none_or(|v| v != 0.0),
             // Every Armada II engine reads it; Armada I has no reader (static). Native keeps
