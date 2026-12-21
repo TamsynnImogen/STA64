@@ -1,4 +1,4 @@
-# PR #0: Allied repair at AI-owned ally yards in Fleet Operations profiles
+# PR #2417: Allied repair at AI-owned ally yards in Fleet Operations profiles
 
 Evidence grade: read from the executable, static.
 
