@@ -810,6 +810,7 @@ type MapState<'w> = (
     crate::game::net_match::NetBuild<'w>,
     Option<Res<'w, crate::mcp::AuthorizedSeat>>,
     Option<Res<'w, crate::game::scene_launch::SceneLaunch>>,
+    Option<Res<'w, crate::frontend::screens::Settings>>,
 );
 
 /// The ambient light and the two map lights, as one system parameter.
@@ -1298,7 +1299,7 @@ fn rebuild(
     lighting: Lighting,
 ) {
     let (mut silhouettes, mut ambient, mut lights) = lighting;
-    let (mut particles, mut selection, mut queue, mut clock, mut limits, mut planet_materials, seat, skirmish_cfg, instant, mission_launch, profile, profile_effects, mut net, mcp_seat, scene_launch) = state;
+    let (mut particles, mut selection, mut queue, mut clock, mut limits, mut planet_materials, seat, skirmish_cfg, instant, mission_launch, profile, profile_effects, mut net, mcp_seat, scene_launch, settings) = state;
     let gas_volumes = crate::render::stock::nebula::volumetric(profile.as_deref(), profile_effects.as_deref());
     if !browser.dirty {
         return;
@@ -1944,8 +1945,13 @@ fn rebuild(
             let sizing = space::StarSizing::from_cfg(art_cfg.as_ref());
             space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, stars)
         } else {
-            let entries = space::stock_counts(content.profile(), entries, art_cfg.as_ref());
-            let layers = space::layer_sizings(art_cfg.as_ref(), space::STAR_DETAIL_LEVEL);
+            let detail_row = if content.profile().is_armada2() {
+                space::star_detail_level(settings.as_deref().and_then(|s| s.graphics_detail))
+            } else {
+                space::STAR_DETAIL_LEVEL
+            };
+            let entries = space::stock_counts(content.profile(), entries, art_cfg.as_ref(), detail_row);
+            let layers = space::layer_sizings(art_cfg.as_ref(), detail_row);
             // Render-only random numbers, seeded off the match seed the clock carries (no sim state).
             let seed = crate::clock::splitmix64(clock.seed() ^ 0x5741_3634);
             space::starfield_shell(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &layers, seed, stars)

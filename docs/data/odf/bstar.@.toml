@@ -6,7 +6,7 @@ kind = "int"
 purpose = "Number of stars of type X in the background layer"
 
 [support]
-status = "partial"
-note = "Armada II family: a star entry of the starfield ODF for each index below the ART_CFG.h limit; until #1725 every integer key of that ODF counted as one. Armada I reads no starfield ODF (its counts come from ART_CFG.h). STA64 draws the three layers with their own size and distance rows, the count rule and the world-fixed shell as the original. Not yet: the original takes the counts and sizes from the player's graphics detail setting (default the middle row), STA64 always from the middle row (starfield-rotation.md)."
+status = "yes"
+note = "Armada II family: a star entry of the starfield ODF for each index below the ART_CFG.h limit; until #1725 every integer key of that ODF counted as one. Armada I reads no starfield ODF (its counts come from ART_CFG.h). STA64 draws the three layers with their own size and distance rows, the count rule and the world-fixed shell as the original, selecting the ART_CFG.h detail row from the player's graphics_detail setting. The original has five detail rows and indexes them with its own detail level; STA64's setting has three steps, so low, medium/default and high pick rows 0, 2 and 4 (STA64's choice, not the original's mapping). Read when the map is built: a change applies from the next map load."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
