@@ -1,4 +1,4 @@
-# Pathfinding: routes are costed by time, nebula danger by lasting damage (PR #NNNN)
+# Pathfinding: routes are costed by time, nebula danger by lasting damage (PR #2418)
 
 ## Needs your check
 

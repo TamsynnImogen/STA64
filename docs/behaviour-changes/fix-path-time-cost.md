@@ -1,4 +1,4 @@
-# PR #NNNN: Pathfinding: routes are costed by time, nebula danger by lasting damage
+# PR #2418: Pathfinding: routes are costed by time, nebula danger by lasting damage
 
 Evidence grade: that shields come back at their entry strength on leaving a shields-off nebula is read from the executables, static, in every game (the Fleet Operations and Roots hooks keep the same record-once rule), and measured on Armada I and stock Armada II; that the original planner reads `pathing_cost` and stamps a belt's track is read from the executable, static. STA64's new rule: not measured (its own improvement, Cedric's decision 2026-12-21, ADR 0011 G15).
 
