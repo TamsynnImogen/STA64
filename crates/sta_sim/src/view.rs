@@ -159,6 +159,9 @@ pub struct WorldView {
     /// Seats whose setup said `Control::Ai` or `Control::RemoteAi`, ascending id.
     #[serde(default)]
     pub ai_seats: Vec<PlayerId>,
+    /// AI-seat craft currently executing a retreat warp (`Job::Warp`), ascending id. Derived; no state of its own.
+    #[serde(default)]
+    pub ai_retreating: Vec<EntityId>,
     /// Producers a craft they built is still leaving through their build output (the way out the production node
     /// gives it), ascending id. A yard animated by its building holds its pose while this lasts. Derived; no state of
     /// its own.
@@ -638,6 +641,11 @@ impl WorldView {
             .binary_search_by_key(&id, |r| r.unit)
             .ok()
             .is_some_and(|i| self.attrs.order_rows[i].repair == crate::attrs::RepairJob::GettingRepaired)
+    }
+
+    /// Whether the craft is currently queued for yard repair or executing an AI retreat warp.
+    pub fn is_retreating(&self, id: EntityId) -> bool {
+        self.is_getting_repaired(id) || self.ai_retreating.binary_search(&id).is_ok()
     }
 
     pub fn player(&self, id: PlayerId) -> Option<&PlayerView> {

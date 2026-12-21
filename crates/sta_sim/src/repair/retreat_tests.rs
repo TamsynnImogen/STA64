@@ -481,3 +481,24 @@ fn craft_with_live_scripted_order_is_skipped() {
     assert_eq!(sim.repairs().yard_of(ship), None, "live scripted job is not overridden");
     assert!(sim.scripted.job(ship).is_some(), "scripted job stays intact");
 }
+
+#[test]
+fn priority_repair_marker_clears_when_yard_is_lost_or_captured() {
+    let db = make_db(Profile::Fo4, RaceBoarding::default(), RaceRepair::default(), |_| {});
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim.unit_mut(ship).unwrap().hull[0] = Fixed::from_int(500);
+    sim.step(&[Command {
+        player: PlayerId(1),
+        seq: 1,
+        kind: CommandKind::Order(Order::PriorityRepair { units: vec![ship], yard: Some(yard) }),
+    }]);
+    assert!(sim.repairs().is_priority(ship));
+    assert!(sim.view().is_getting_repaired(ship));
+
+    // Destroying the yard clears both the queue entry and the priority marker.
+    sim.despawn(yard, None);
+    assert!(!sim.repairs().is_priority(ship), "priority marker cleared on yard loss");
+    assert!(!sim.view().is_getting_repaired(ship), "view no longer reports GettingRepaired");
+}

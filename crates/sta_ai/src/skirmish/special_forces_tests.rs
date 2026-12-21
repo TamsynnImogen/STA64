@@ -175,6 +175,167 @@ fn retreating_ai_craft_reaches_yard_while_skirmish_controller_runs() {
     assert!(reached_full, "retreating AI craft should reach the yard and finish repairing without flip-flopping");
 }
 
+#[test]
+fn fo_warp_fallback_craft_reaches_base_while_skirmish_controller_runs() {
+    use sta_content::{ContentDb, Profile, RaceBoarding};
+    let fake = sta_content::fake::db();
+    let rules = fake
+        .rules()
+        .clone()
+        .with_race_boarding(vec![("fx".into(), RaceBoarding { retreat_strength: Fixed::from_f64(0.50), ..RaceBoarding::default() })]);
+    let mut b = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        let mut u = u.clone();
+        match u.odf.as_str() {
+            "fx_station" => u.is_starbase = true,
+            "fx_cruiser" => {
+                u.hull = Fixed::from_int(1000);
+                u.shields.max = Fixed::from_int(200);
+                u.shields.recharge = Fixed::ZERO;
+                u.race = "fx".into();
+            }
+            _ => {}
+        }
+        b = b.unit(u);
+    }
+    let db = Arc::new(b.build().unwrap().with_rules(rules));
+    let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let setup = GameSetup {
+        seed: 5,
+        map: Arc::new(sta_content::fake::two_bases()),
+        content: Arc::clone(&db),
+        players: vec![seat(0, Control::Ai(super::SKIRMISH.into())), seat(1, Control::Idle)],
+        options: GameOptions::default(),
+    };
+    let mut sim = Sim::from_setup(&setup);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let base_pos = v(-1500, 0);
+    let _base = sim.spawn_def(db.key("fx_station").unwrap(), PlayerId(0), base_pos, ahead).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), v(0, 0), ahead).unwrap();
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(600, 0), ahead).unwrap();
+
+    // No repair yard exists: damage hull below 50% (FO measures hull when max_hull >= max_shields).
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Damage(ship, Fixed::from_int(800))) }]);
+    sim.step(&[]);
+    assert!(sim.view().is_retreating(ship), "view reports FO warp-fallback craft as retreating");
+
+    let mut ctl = Registry::builtin().create_for_seat(super::SKIRMISH, &setup, PlayerId(0)).unwrap();
+    let mut events = Vec::<SimEvent>::new();
+    let mut arrived = false;
+    for tick in 0..40 * u64::from(TICK_HZ) {
+        if tick % 15 == 0 {
+            let to = v(600, if (tick / 15) % 2 == 0 { 200 } else { -200 });
+            let _ = sim.step(&[Command {
+                player: PlayerId::SCRIPT,
+                seq: tick as u32 + 1,
+                kind: CommandKind::ScriptOrder(Order::Move { units: vec![enemy], to, queue: false, mode: None }),
+            }]);
+        }
+        let view = sim.view();
+        let retreating_now = view.is_retreating(ship);
+        let mut out = Vec::new();
+        ctl.think(&view, &events, &mut out);
+        if retreating_now {
+            for c in &out {
+                if let CommandKind::Order(o) = &c.kind {
+                    assert!(!units_of(o).contains(&ship), "AI must not order FO warp-retreating craft: {o:?}");
+                }
+            }
+        }
+        events = sim.step(&out).events;
+        if let Some(u) = sim.unit(ship) {
+            let dx = (u.pos.x - base_pos.x).abs();
+            let dz = (u.pos.z - base_pos.z).abs();
+            if dx < Fixed::from_int(200) && dz < Fixed::from_int(200) {
+                arrived = true;
+                break;
+            }
+        }
+    }
+    assert!(arrived, "FO warp-fallback craft should arrive near its base without flip-flopping");
+}
+
+#[test]
+fn attacking_ai_craft_under_fire_retreats_and_reaches_yard_while_skirmish_controller_runs() {
+    use sta_content::{ContentDb, Profile, RaceBoarding};
+    let fake = sta_content::fake::db();
+    let rules = fake
+        .rules()
+        .clone()
+        .with_race_boarding(vec![("fx".into(), RaceBoarding { retreat_strength: Fixed::from_f64(0.50), ..RaceBoarding::default() })]);
+    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        let mut u = u.clone();
+        match u.odf.as_str() {
+            "fx_yard" => u.repair.repair_facility = Some(true),
+            "fx_cruiser" => {
+                u.hull = Fixed::from_int(1000);
+                u.shields.max = Fixed::from_int(200);
+                u.shields.recharge = Fixed::from_f64(0.1);
+                u.stats.health_rate = Some(Fixed::from_int(2));
+                u.race = "fx".into();
+            }
+            _ => {}
+        }
+        b = b.unit(u);
+    }
+    let db = Arc::new(b.build().unwrap().with_rules(rules));
+    let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let setup = GameSetup {
+        seed: 5,
+        map: Arc::new(sta_content::fake::two_bases()),
+        content: Arc::clone(&db),
+        players: vec![seat(0, Control::Ai(super::SKIRMISH.into())), seat(1, Control::Idle)],
+        options: GameOptions::default(),
+    };
+    let mut sim = Sim::from_setup(&setup);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(0), v(0, 0), ahead).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), v(0, 600), ahead).unwrap();
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 750), ahead).unwrap();
+
+    // Order both craft to attack each other, and drop `ship`'s shields below 50% so the enemy's first hit triggers retreat.
+    sim.step(&[
+        Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: enemy }) },
+        Command { player: PlayerId::SCRIPT, seq: 2, kind: CommandKind::ScriptOrder(Order::Attack { units: vec![enemy], target: ship }) },
+        Command { player: PlayerId::SCRIPT, seq: 3, kind: CommandKind::Edit(Edit::ShieldPercent(ship, Fixed::from_f64(0.20))) },
+    ]);
+
+    let mut ctl = Registry::builtin().create_for_seat(super::SKIRMISH, &setup, PlayerId(0)).unwrap();
+    let mut events = Vec::<SimEvent>::new();
+    let mut queued_at_yard = false;
+    let mut reached_full = false;
+    for _ in 0..40 * u64::from(TICK_HZ) {
+        let view = sim.view();
+        let retreating_now = view.is_retreating(ship);
+        if sim.repairs().yard_of(ship) == Some(yard) {
+            queued_at_yard = true;
+        }
+        let mut out = Vec::new();
+        ctl.think(&view, &events, &mut out);
+        if retreating_now {
+            for c in &out {
+                if let CommandKind::Order(o) = &c.kind {
+                    assert!(!units_of(o).contains(&ship), "AI must not order attacking craft once retreating: {o:?}");
+                }
+            }
+        }
+        events = sim.step(&out).events;
+        if queued_at_yard && sim.unit(ship).is_some_and(|u| u.shields.now[0] >= u.shields.max && u.hull[0] >= u.hull[1]) {
+            reached_full = true;
+            break;
+        }
+    }
+    assert!(queued_at_yard, "attacking craft under fire should trigger retreat to yard");
+    assert!(reached_full, "attacking craft should reach the yard and finish repairing without flip-flopping");
+}
+
 /// Plan once from a hand-built view: its own yard plus `crafts` (def name, flagged), the AIP
 /// list asking for `count` of `want`; returns what the yard was told to build.
 fn builds(tree: Option<&str>, want: &str, count: i32, crafts: &[(&str, bool)]) -> Vec<sta_core::ContentKey> {

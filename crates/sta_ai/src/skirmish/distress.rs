@@ -84,7 +84,7 @@ impl SkirmishController {
                 unit.owner == seat && combat_ready(unit) && unit.speed == Fixed::ZERO
                     && !unit.flags.contains(UnitFlags::ENGINES_OFF)
                     && !view.is_special_forces(unit.id)
-                    && !view.is_getting_repaired(unit.id)
+                    && !view.is_retreating(unit.id)
                     && role_of(&self.cfg.content, unit.def) == Role::Warship
                     && !view.transport_rows.iter().any(|(source, _)| *source == unit.id)
                     && (unit.pos.x - struck.pos.x).abs() <= range

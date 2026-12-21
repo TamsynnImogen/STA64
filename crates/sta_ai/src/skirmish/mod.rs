@@ -797,7 +797,7 @@ impl SkirmishController {
             }
         }
         let ids: BTreeSet<EntityId> = own.iter().map(|o| o.id).collect();
-        let repairing: BTreeSet<EntityId> = own.iter().filter(|o| view.is_getting_repaired(o.id)).map(|o| o.id).collect();
+        let repairing: BTreeSet<EntityId> = own.iter().filter(|o| view.is_retreating(o.id)).map(|o| o.id).collect();
         self.orders.retain(|id, _| ids.contains(id) && !repairing.contains(id));
         let known = &self.nodes;
         // A no-node Mine order (Armada II family) stays while the freighter lives.
