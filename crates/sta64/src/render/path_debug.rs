@@ -160,7 +160,7 @@ pub fn panel_text(p: &PathDebug) -> String {
             };
             let side = if m.side > 0 { "ccw" } else { "cw" };
             let met = m.fields.iter().filter(|f| f.met.is_some()).count();
-            line.push_str(&format!(" | fields {decision} {side} {} judged {met} met{}", m.fields.len(), if m.may_wait { " may-wait" } else { "" }));
+            line.push_str(&format!(" | fields {decision} {side} {} near {met} met{}", m.fields.len(), if m.may_wait { " may-wait" } else { "" }));
         }
         if let Some(w) = u.watch {
             line.push_str(&format!(" | watch {:.1}/{:.0}s{}", w.stalled.to_f32(), if w.replanned { w.give_up_after.to_f32() } else { w.replan_after.to_f32() }, if w.replanned { " replanned" } else { "" }));

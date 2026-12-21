@@ -86,16 +86,21 @@ fn segments_draw_every_part_of_the_picture() {
     // Three circles of ROUND segments at least: the decision ring, the field, its ghost, the keep-out.
     assert!(full.len() > 4 * ROUND, "{}", full.len());
     let text = panel_text(&PathDebug { units: vec![unit], map: None });
-    assert_eq!(text, "#1 route 2 pts | fields PASS ccw 1 judged 1 met | watch 3.0/60s replanned keep-out");
+    assert_eq!(text, "#1 route 2 pts | fields PASS ccw 1 near 1 met | watch 3.0/60s replanned keep-out");
 }
 
 /// A live sim with one craft ordered across the map, behind a link, with the debug mode on.
-fn rig() -> (App, EntityId) {
+fn link() -> (SimLink, EntityId) {
     let mut sim = Sim::new(7);
     let id = sim.spawn(0, SimVec3::ZERO, (Fixed::ZERO, Fixed::ONE), MoveStats::from_f32(140., 100., 1., 1., 1.));
     let mut link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0));
     link.submit(CommandKind::Order(Order::Move { units: vec![id], to: v(0, 2000), queue: false, mode: None }));
     link.tick().unwrap();
+    (link, id)
+}
+
+fn rig() -> (App, EntityId) {
+    let (link, id) = link();
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(link)
@@ -124,7 +129,6 @@ fn panel_text_now(app: &mut App) -> Option<String> {
 #[test]
 fn the_overlay_follows_the_selection_and_its_layer_keys_and_rests_while_debug_is_off() {
     let (mut app, id) = rig();
-    let digest = app.world().resource::<SimLink>().curr().digest;
     app.update();
     app.update();
     let picture = app.world().resource::<PathDebugPicture>().picture.clone().expect("a picture of the selection");
@@ -145,7 +149,20 @@ fn the_overlay_follows_the_selection_and_its_layer_keys_and_rests_while_debug_is
     app.update();
     assert!(app.world().resource::<PathDebugPicture>().picture.is_none());
     assert_eq!(panel_text_now(&mut app), None);
-    assert_eq!(app.world().resource::<SimLink>().curr().digest, digest, "the overlay ticked nothing");
+}
+
+#[test]
+fn a_link_drawn_with_the_overlay_every_tick_keeps_the_digest_of_one_drawn_without() {
+    let (mut app, _) = rig();
+    let (mut plain, _) = link();
+    app.world_mut().resource_mut::<PathDebugLayers>().map = true;
+    for _ in 0..120 {
+        app.update();
+        assert!(app.world().resource::<PathDebugPicture>().picture.is_some());
+        app.world_mut().resource_mut::<SimLink>().tick().unwrap();
+        plain.tick().unwrap();
+        assert_eq!(app.world().resource::<SimLink>().curr().digest, plain.curr().digest);
+    }
 }
 
 #[test]

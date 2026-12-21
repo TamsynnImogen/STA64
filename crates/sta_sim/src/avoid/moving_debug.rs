@@ -116,8 +116,9 @@ mod tests {
         assert_eq!(n.ring, Fixed::from_int(262));
         // Each tangent point lies on the ring round the field's centre now.
         for tp in &n.tangents {
-            let d = ((tp.x - f.centre.x).to_f32().powi(2) + (tp.z - f.centre.z).to_f32().powi(2)).sqrt();
-            assert!((d - 262.0).abs() < 0.5, "{d}");
+            let (dx, dz) = (tp.x - f.centre.x, tp.z - f.centre.z);
+            let d = (dx * dx + dz * dz).sqrt();
+            assert!((d - Fixed::from_int(262)).abs() < Fixed::from_f64(0.5), "{d:?}");
         }
     }
 }

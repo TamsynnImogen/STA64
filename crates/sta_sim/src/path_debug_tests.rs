@@ -7,7 +7,7 @@ use sta_content::{AsteroidBelt, BeltPath, ContentDb, MapDef, Region, RegionKind,
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
 use super::MovingDecision;
-use crate::command::{Command, CommandKind, Order};
+use crate::command::{Command, CommandKind, MoveMode, Order};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
 
@@ -35,7 +35,8 @@ fn field(at: Vec3, radius: i32) -> Region {
 }
 
 /// A belt along X at Z 0 moving +X at 60 a second with fields of radius 220 starting at `xs`,
-/// and a static field of radius 300 at (2000, 0).
+/// a static field of radius 300 at (2000, 0), and a hazard nebula of radius 400 at (-3000, 0) (a
+/// class the content does not know: the rules' default nebula cost).
 fn map(xs: &[i32]) -> MapDef {
     let mut map = MapDef::empty();
     let points = (0..41).map(|i| v(-8000 + i * 400, 0)).collect();
@@ -45,6 +46,7 @@ fn map(xs: &[i32]) -> MapDef {
         map.regions.push(field(v(x, 0), 220));
     }
     map.regions.push(field(v(2000, 0), 300));
+    map.regions.push(Region { kind: RegionKind::Nebula, odf: "fx_nebula".into(), shape: RegionShape::Sphere { centre: v(-3000, 0), radius: Fixed::from_int(400) } });
     map
 }
 
@@ -75,19 +77,31 @@ fn scene() -> (Sim, [EntityId; 2]) {
 
 #[test]
 fn asking_for_the_picture_every_tick_changes_no_digest_and_no_snapshot() {
-    let (mut plain, ids) = scene();
-    let (mut asked, _) = scene();
+    // Two craft as above, and a formation of two crossing the nebula.
+    let wide = || {
+        let (mut s, [a, b]) = scene();
+        let pair = [put(&mut s, v(-3100, -1500)), put(&mut s, v(-2900, -1500))];
+        let kind = CommandKind::Order(Order::Move { units: pair.to_vec(), to: v(-3000, 1500), queue: false, mode: Some(MoveMode::Formation) });
+        s.step(&[Command { player: PlayerId(1), seq: 2, kind }]);
+        (s, [a, b, pair[0], pair[1]])
+    };
+    let (mut plain, ids) = wide();
+    let (mut asked, _) = wide();
+    let mut leaders = 0;
     let mut decisions = Vec::new();
     for _ in 0..600 {
         let before = asked.snapshot();
         let picture = WorldSource::path_debug(&asked, &ids, true).expect("a live sim answers");
         assert_eq!(asked.snapshot(), before, "the picture wrote to the sim");
         decisions.extend(picture.units.iter().filter_map(|u| u.moving.as_ref().map(|m| m.decision)));
+        leaders += picture.units.iter().filter(|u| u.leader.is_some()).count();
+        assert!(picture.map.as_ref().is_some_and(|m| m.hazards.iter().any(|h| matches!(h.shape, crate::spatial::Solid::Sphere { centre, .. } if centre == v(-3000, 0)))), "the nebula is planned round");
         let (p, q) = (plain.step(&[]), asked.step(&[]));
         assert_eq!(p.view.digest, q.view.digest, "diverged on tick {}", p.view.tick);
     }
     assert_eq!(plain.snapshot(), asked.snapshot());
     assert!(decisions.contains(&MovingDecision::Pass) || decisions.contains(&MovingDecision::Wait), "the judge was never seen deciding: {decisions:?}");
+    assert!(leaders > 0, "the formation follower was never seen with its leader");
 }
 
 #[test]

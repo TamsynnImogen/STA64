@@ -97,8 +97,10 @@ pub struct FieldNote {
 pub struct WatchNote {
     /// Seconds since the last progress (or excuse, or replan).
     pub stalled: Fixed,
-    /// Seconds without progress before the route is planned again, and before the order ends.
+    /// Seconds without progress before the route is planned again.
     pub replan_after: Fixed,
+    /// Seconds without progress after the replan before the order ends (the replan restarts the
+    /// count).
     pub give_up_after: Fixed,
     /// Whether it replanned already.
     pub replanned: bool,
@@ -151,6 +153,10 @@ impl Sim {
             u.route = s.debug_route(u.id);
         }
         let planner_map = map.then(|| s.debug_planner_map());
+        // The map layer alone needs none of the per-craft passes.
+        if units.is_empty() {
+            return PathDebug { units, map: planner_map };
+        }
         // The tick's speed caps, as `advance` gathers them.
         let inside = s.nebula_contents();
         let inside = s.nebula_effects_skip_phased(inside);
@@ -182,7 +188,7 @@ impl Sim {
         Some(WatchNote {
             stalled: seconds(self.clock.saturating_sub(r.since)),
             replan_after: seconds(crate::watchdog::REPLAN),
-            give_up_after: seconds(crate::watchdog::REPLAN + crate::watchdog::GIVE_UP),
+            give_up_after: seconds(crate::watchdog::GIVE_UP),
             replanned: r.replanned > 0,
             keep_out: (r.keep_out_radius > Fixed::ZERO).then_some((r.keep_out, r.keep_out_radius)),
         })

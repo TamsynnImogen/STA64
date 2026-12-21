@@ -335,3 +335,33 @@ fn a_ship_a_nebula_holds_still_is_never_ended() {
     assert_eq!(abandoned(&events), 0);
     assert!(sim.unit(ship).unwrap().target.is_some());
 }
+
+/// The path debug overlay's give-up time is the one the watch ends a replanned order at: the
+/// replan restarts the count, so a stall of [`GIVE_UP`] after it ends the order.
+#[test]
+fn the_path_debug_give_up_time_is_when_a_replanned_order_ends() {
+    let mut sim = plugged_wall(content(100, 120), 2400);
+    sim.mission_switches.path_planning = Some(false);
+    let ship = put(&mut sim, v(0, 0));
+    go(&mut sim, &[ship], v(0, 1500), None);
+    for _ in 0..crate::TICK_HZ {
+        sim.step(&[]);
+    }
+    // As a replan without a keep-out leaves the row.
+    let tick = sim.clock;
+    sim.watchdog.replan(ship, tick, None);
+    let mut last = None;
+    for _ in 0..4 * (REPLAN + GIVE_UP) {
+        if sim.unit(ship).and_then(|u| u.target).is_none() {
+            break;
+        }
+        last = sim.path_debug(&[ship], false).units[0].watch;
+        sim.step(&[]);
+    }
+    assert!(sim.unit(ship).unwrap().target.is_none(), "the order never ended");
+    let w = last.expect("watched until it ended");
+    assert!(w.replanned);
+    let tick = Fixed::ONE / Fixed::from_int(crate::TICK_HZ as i32);
+    let left = w.give_up_after - w.stalled;
+    assert!(left.abs() <= tick, "ended {left:?} s before the give-up time shown ({w:?})");
+}
