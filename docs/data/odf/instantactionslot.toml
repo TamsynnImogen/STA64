@@ -7,6 +7,6 @@ purpose = "Position of the faction in game-setup lists; negative hides it"
 
 [support]
 status = "yes"
-note = "Race position in the setup lists; a negative value hides the race. Armada I has no such key and STA64 does not read it there. Executable (static); Fleet Operations derived (the Roots engine passes it on when forcing a race)."
+note = "Race position in the setup lists; a negative value hides the race. Armada I has no such key and STA64 does not read it there. Stock Armada II, Fleet Operations 3.2.7, the 4.0.0.0 hook with 40000 content, and the Roots host at AssetVersion 40000 and 50000 keep the first declared faction when more than one requests the same slot. A distinct slot can repeat a caption. Measured in setup (#2378). Explicit map references still use the race ID. See the guide pp. 35 and 342. It warns of failure for repeated slots and gaps. The repeated slots tested here did load."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+verified = { A1 = "exe", A2 = "bench", FO3 = "bench", FO4 = "bench", Roots = "bench" }

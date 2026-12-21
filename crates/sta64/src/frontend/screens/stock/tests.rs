@@ -1164,9 +1164,57 @@ fn matching_captions_keep_the_selected_race_keys_and_seats_distinct() {
     }
 }
 
+#[test]
+fn a_shared_slot_is_one_choice_for_both_seats_and_random() {
+    let mut data = ScreenData::fake();
+    data.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::FleetOps4).build().unwrap());
+    let mut north = race("north", 1);
+    north.display_key = Some("Same".into());
+    let mut south = race("south", 0);
+    south.display_key = Some("Same".into());
+    data.races = Arc::new(Races::from_defs(vec![north, south, race("archive", 1)]));
+    assert_eq!(data.races(), ["south", "north"]);
+    let mut app = app_with(data.clone(), None, 1.0);
+    go(&mut app, Screen::Setup);
+    for row in 0..2 {
+        let field = dropdown_of(&mut app, row, Col::Race);
+        assert_eq!(app.world().get::<Dropdown>(field).unwrap().options[1..], ["Same", "Same"]);
+        pick(&mut app, field, 2 - row);
+    }
+    press(&mut app, Act::Launch);
+    let setup = app.world_mut().resource_mut::<Seen>().start.pop().unwrap();
+    assert_eq!(setup.players[0].race, "north");
+    assert_eq!(setup.players[1].race, "south");
+
+    let mut draft = SetupDraft::new(&data);
+    for seed in 0..64 {
+        draft.seed = seed;
+        let started = draft.to_setup(&data).unwrap();
+        assert!(started.players.iter().all(|p| matches!(p.race.as_str(), "north" | "south")));
+        assert_eq!(draft.to_setup(&data).unwrap().players, started.players);
+    }
+    draft.seats[1].race = "archive".into();
+    assert!(draft.to_setup(&data).is_none());
+
+    let slot = data.maps[0].playable_starts()[1].slot;
+    Arc::make_mut(&mut data.maps[0].def).objective = sta_content::MapObjective::Assault {
+        duration: sta_core::Fixed::from_int(10),
+        starts: vec![sta_content::AssaultStart { slot, team: None, race: Some("archive".into()) }],
+    };
+    let mut app = app_with(data, None, 1.0);
+    go(&mut app, Screen::Setup);
+    let fixed = dropdown_of(&mut app, 1, Col::Race);
+    assert_eq!(app.world().get::<Dropdown>(fixed).unwrap().options, ["archive"]);
+    press(&mut app, Act::Launch);
+    let setup = app.world_mut().resource_mut::<Seen>().start.pop().unwrap();
+    assert_eq!(setup.players[1].race, "archive");
+    assert_ne!(setup.players[0].race, "archive");
+}
+
 /// Exercise both seat controls through the actual mounted setup menu. Set
 /// STA64_TEST_INSTALL and optionally STA64_TEST_MOD and STA64_TEST_MAP.
-/// Requires a two-seat deathmatch with authored standard starting forces.
+/// Requires a deathmatch with authored standard starts. Defaults to a two-seat
+/// map. A larger named map still checks the first two seats.
 #[test]
 #[ignore = "requires an installed skirmish catalogue with two playable sides"]
 fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
@@ -1177,9 +1225,9 @@ fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
     let mut catalogue = crate::map::Catalogue::default();
     let mut data = crate::game::flow::front_end_data(&vfs, &mut catalogue, Some(&found.root)).unwrap().screens;
     let requested = sta_testkit::var("STA64_TEST_MAP");
-    data.maps.retain(|m| m.slots() == 2 && m.def.objective == sta_content::MapObjective::ToTheDeath
-        && requested.as_ref().is_none_or(|key| m.def.name.eq_ignore_ascii_case(key)));
-    assert!(!data.maps.is_empty(), "no matching two-seat deathmatch");
+    data.maps.retain(|m| m.slots() >= 2 && m.def.objective == sta_content::MapObjective::ToTheDeath
+        && requested.as_ref().map_or_else(|| m.slots() == 2, |key| m.def.name.eq_ignore_ascii_case(key)));
+    assert!(!data.maps.is_empty(), "no matching deathmatch");
     let ids = data.races_for_map(0);
     assert!(ids.len() >= 2);
     let strings = crate::ui::i18n::Strings::load(&vfs, "english");

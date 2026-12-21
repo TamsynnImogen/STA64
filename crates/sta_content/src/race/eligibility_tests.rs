@@ -237,3 +237,23 @@ fn multiplayer_map_types_filter_the_corresponding_races_in_the_armada_two_family
         }
     }
 }
+
+#[test]
+fn setup_uses_the_first_declaration_per_slot_but_maps_keep_the_alias() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = ContentDb::builder().profile(profile).build().unwrap();
+        for (first, last) in [("zulu", "alpha"), ("alpha", "zulu")] {
+            let list = format!("numberOfRaces=3\nrace0=other\nrace1={first}\nrace2={last}");
+            let (races, warnings) = load(profile, &[
+                ("races", &list),
+                ("other", "name=other\ninstantActionSlot=2\ndisplayKey=Shared"),
+                ("zulu", "name=zulu\ninstantActionSlot=0\ndisplayKey=Shared"),
+                ("alpha", "#include \"zulu.odf\"\nname=alpha\ndisplayKey=Alternate"),
+            ]);
+            assert!(warnings.is_empty(), "{profile:?} {warnings:?}");
+            assert_eq!(skirmish_races(&races, &db), [first, "other"], "{profile:?}");
+            assert_eq!(races.iter().nth(2).unwrap().name, last);
+            assert_eq!(races.get_playable(last).unwrap().slot, Some(0));
+        }
+    }
+}
