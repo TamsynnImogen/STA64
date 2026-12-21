@@ -239,6 +239,12 @@ impl SimLink {
     }
 
     /// The view before the last tick, as the client draws it (every unit shown while the fog is lifted).
+    /// The path debug picture of `ids` (and the planner's obstacles when `map`) for the F11
+    /// overlay, worked out without changing the game; `None` for a source with no planner.
+    pub(crate) fn path_debug(&mut self, ids: &[EntityId], map: bool) -> Option<sta_sim::path_debug::PathDebug> {
+        self.source.get().path_debug(ids, map)
+    }
+
     pub fn prev(&self) -> &Arc<WorldView> {
         self.lifted.as_ref().map_or(&self.prev, |l| &l.0)
     }

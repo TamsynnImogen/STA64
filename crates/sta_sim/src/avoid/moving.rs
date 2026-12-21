@@ -156,6 +156,30 @@ impl Plan {
         let j = self.decisions.binary_search_by_key(&leader, |d| d.0).ok().map(|i| self.decisions[i].1)?;
         Some((leader, j))
     }
+
+    /// The judgement for `id` flying as `craft`: a formation leader's own, a follower's after its
+    /// leader's, anyone else's for itself.
+    pub(super) fn judge_member(&self, id: EntityId, craft: &Craft, margin: Fixed) -> Judgement {
+        match self.leader(id) {
+            Some((leader, j)) if leader == id => j,
+            // A formation follower does as its leader: waits with it where waiting is safe
+            // for it, or passes on its side.
+            Some((_, j)) => match j.way {
+                Way::Wait if safe_to_wait(craft, margin, &self.fields) => j,
+                Way::Wait | Way::Pass(_) => judge(craft, margin, &self.fields, Some((j.side, j.velocity))),
+                // The leader's way is clear: a follower that can pass does, rather than
+                // wait alone while the group goes on.
+                Way::Clear => {
+                    let mine = judge(craft, margin, &self.fields, None);
+                    match (mine.way, mine.pass) {
+                        (Way::Wait, Some(aim)) => Judgement { way: Way::Pass(aim), ..mine },
+                        _ => mine,
+                    }
+                }
+            },
+            None => judge(craft, margin, &self.fields, None),
+        }
+    }
 }
 
 impl Sim {
@@ -338,6 +362,22 @@ pub(super) fn safe_to_wait(craft: &Craft, margin: Fixed, fields: &[MovingField])
     })
 }
 
+/// Whether `f` is near enough to matter to a craft at `p` flying at `s` for `horizon` seconds,
+/// with `ring` the ring it would go round.
+fn weighed(p: Vec3, s: Fixed, horizon: Fixed, f: &MovingField, ring: Fixed) -> bool {
+    let drift = unit(f.velocity).map_or(Fixed::ZERO, |(d, _)| d);
+    let bound = (ring + (s + drift) * horizon).min(Fixed::from_int(LIMIT));
+    (f.centre.x - p.x).abs() <= bound && (f.centre.z - p.z).abs() <= bound
+}
+
+/// The fields [`judge`] weighs for `craft` (for the path debug overlay): those near enough to
+/// matter, in field order.
+fn judge_fields_near<'a>(craft: &'a Craft, margin: Fixed, fields: &'a [MovingField]) -> impl Iterator<Item = &'a MovingField> + 'a {
+    let (p, t, s) = (craft.pos, craft.target, craft.speed);
+    let horizon = unit((t.x - p.x, t.z - p.z)).filter(|_| s > Fixed::ZERO).map(|(len, _)| (len / s).min(Fixed::from_int(HORIZON)));
+    fields.iter().filter(move |f| horizon.is_some_and(|h| weighed(p, s, h, f, f.radius + craft.body + margin)))
+}
+
 /// A way past the fields: the aim point, the side it goes round its field, that field's velocity,
 /// and its estimated arrival (with the bias against going ahead).
 #[derive(Clone, Copy)]
@@ -456,7 +496,6 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     }
     // The behind side of the field met first, where it has one.
     let mut hit_behind = None;
-    let limit = Fixed::from_int(LIMIT);
     // Every way round a field near enough to matter: on either side, seen from the field, the
     // tangent to its ring, flown at the craft's speed.
     let mut best: Option<Course> = None;
@@ -468,8 +507,7 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
         let vf = f.velocity;
         let drift = unit(vf).map_or(Fixed::ZERO, |(d, _)| d);
         let r = ring(f);
-        let bound = (r + (s + drift) * horizon).min(limit);
-        if !in_way[i] || (f.centre.x - p.x).abs() > bound || (f.centre.z - p.z).abs() > bound {
+        if !in_way[i] || !weighed(p, s, horizon, f, r) {
             continue;
         }
         let plus = tangent(p, f.centre, r, Fixed::ONE);
@@ -597,6 +635,9 @@ pub(super) fn judge(craft: &Craft, margin: Fixed, fields: &[MovingField], side: 
     };
     Judgement { way, side: sign, velocity, may_wait, pass }
 }
+
+#[path = "moving_debug.rs"]
+mod debug;
 
 #[cfg(test)]
 #[path = "moving_tests.rs"]

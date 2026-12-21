@@ -908,6 +908,36 @@ even when a snapshot in the same folder can be verified.
 5. Put the capture's tick, digest and the folder name in the issue, not the
    folder itself.
 
+## Path debug overlay (F11)
+
+For judging pathfinding by eye in a match or the map view. **F11** shows the
+debug mode (off at the start of a match, on in the bare map view); with it on,
+**Shift+F11** shows or hides the craft layer (on at first) and **Ctrl+F11** the
+map layer (off at first).
+
+- **Craft layer**, for the selected craft only (nothing selected, nothing
+  drawn): the order's target (white cross) and queued legs (grey); the planned
+  route (cyan, a tick at each turn point); the planner's aim (magenta) and
+  steering's aim (yellow, with the line steered along); a ring round the craft
+  in the moving-field judge's colour (green clear, yellow pass, red wait) with an
+  arc arrow for the side it goes round; each field judged (orange, red where the
+  straight course meets it), its ghost where it will be when the craft gets
+  there, and its ring's tangent points; the stuck-order watch's keep-out (red);
+  a line to a follower's formation leader (blue). A panel on the right lists the
+  decision, the side, the fields judged and met, and the watch's seconds without
+  progress against its replan (or give-up) time.
+- **Map layer:** what the planner plans round: station outlines, footprint
+  boxes and static solids (white); costed hazards such as nebulae (orange,
+  brighter for dearer, red where impassable; the panel lists the costs as a
+  multiple of open space); moving fields with an arrow of five seconds' motion.
+
+The picture is worked out on a scratch copy of the sim
+(`sta_sim::path_debug`), so the overlay changes no state, digest, snapshot or
+replay; with the debug mode off none of it runs. It leaves out the attack
+approach's speed caps and the passes that move a goal before routing. A remote
+or recorded source (a network peer, a view log) has no planner and draws
+nothing.
+
 ## Mission frames (`--mission-render`)
 
 Frames and presentation state of a campaign mission while its script plays, drawn by the whole

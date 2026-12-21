@@ -40,6 +40,8 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
         // The map's ships; the map view is always windowed, so not gated below.
         app.add_plugins(UnitsRenderPlugin);
         app.add_plugins(crate::render::overlays::OverlaysPlugin);
+        // The F11 debug mode's path overlay; idle while the debug mode is off.
+        app.add_plugins(crate::render::path_debug::PathDebugPlugin);
         app.add_plugins(crate::render::fx::FxMaterialsPlugin);
         app.add_plugins(crate::render::fx::weapons::WeaponFxPlugin);
         app.add_plugins(crate::render::fx::specials::SpecialsFxPlugin);
