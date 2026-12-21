@@ -6,7 +6,7 @@ use bevy::ecs::spawn::SpawnWith;
 use bevy::prelude::*;
 use sta_content::{Profile, build_time};
 
-use crate::ui::i18n::trf;
+use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{Theme, disabled_button, kit_button, kit_text};
 
 /// A bounded stepper, with a read-only view for guests. Rebuilding the screen
@@ -37,15 +37,26 @@ pub(super) fn control<A: Component>(
         },
         Children::spawn(SpawnWith(move |p: &mut ChildSpawner| {
             if editable && value > low {
-                p.spawn((kit_button(&t, "-", width), action(value - step)));
+                p.spawn((kit_button(&t, &tr("-"), width), action(value - step)));
             } else {
-                p.spawn(disabled_button(&t, "-", width));
+                p.spawn(disabled_button(&t, &tr("-"), width));
             }
-            p.spawn(kit_text(&t, caption, t.text_size, t.text));
+            p.spawn((
+                super::screens::stock::CaptionBox,
+                Node {
+                    width: Val::Px(size.x - 2.0 * width),
+                    height: Val::Px(size.y),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                children![kit_text(&t, caption, t.text_size, t.text)],
+            ));
             if editable && value < high {
-                p.spawn((kit_button(&t, "+", width), action(value + step)));
+                p.spawn((kit_button(&t, &tr("+"), width), action(value + step)));
             } else {
-                p.spawn(disabled_button(&t, "+", width));
+                p.spawn(disabled_button(&t, &tr("+"), width));
             }
         })),
     ))

@@ -416,6 +416,24 @@ fn warp_content(profile: sta_content::Profile, rule: Option<bool>) -> Arc<sta_co
 }
 
 #[test]
+fn a_localised_setup_caption_fits_its_own_box_without_scaling_its_control() {
+    let mut app = App::new();
+    app.add_systems(Update, fit_captions);
+    let panel = app.world_mut().spawn((Node::default(), CaptionBox)).id();
+    let caption = app.world_mut().spawn((
+        ChildOf(panel), Node::default(),
+        crate::ui::sprite_font::sprite_text("A long title", 17.0, Color::WHITE),
+    )).id();
+    app.world_mut().get_mut::<ComputedNode>(panel).unwrap().size = Vec2::new(160.0, 48.0);
+    for (width, height, fit) in [(320.0, 30.0, 0.5), (150.0, 60.0, 0.8), (120.0, 40.0, 1.0)] {
+        app.world_mut().get_mut::<ComputedNode>(caption).unwrap().size = Vec2::new(width, height);
+        app.update();
+        assert_eq!(app.world().get::<UiTransform>(caption).unwrap().scale, Vec2::splat(fit));
+        assert_eq!(app.world().get::<UiTransform>(panel).unwrap().scale, Vec2::ONE);
+    }
+}
+
+#[test]
 fn the_officer_visibility_switch_hides_only_the_hook_selector_and_keeps_the_limit() {
     use sta_content::Profile::*;
     use sta_assets::cfg_h::CfgH;

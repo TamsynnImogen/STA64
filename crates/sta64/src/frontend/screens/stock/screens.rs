@@ -23,6 +23,30 @@ use crate::ui::theme::{UiButton, WidgetState, disabled_button, dropdown, kit_but
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Placed(pub Slot);
 
+/// Fit the measured caption to the space left by its button or panel.
+/// Recompute after a font, translation or window change. The hit area,
+/// stock button art and any dropdown popup keep their original sizes.
+#[derive(Component)]
+pub(crate) struct CaptionBox;
+
+pub(crate) fn fit_captions(
+    boxes: Query<(Ref<ComputedNode>, &Children), With<CaptionBox>>,
+    mut captions: Query<(Ref<ComputedNode>, &mut UiTransform), With<crate::ui::sprite_font::SpriteText>>,
+) {
+    for (area, children) in &boxes {
+        let space = area.content_box().size();
+        if space.min_element() <= 0.0 { continue; }
+        for child in children {
+            let Ok((run, mut transform)) = captions.get_mut(*child) else { continue };
+            if !area.is_changed() && !run.is_changed() { continue; }
+            let size = run.size();
+            if size.min_element() <= 0.0 { continue; }
+            let fit = Vec2::splat((space / size).min_element().min(1.0));
+            if transform.scale != fit { transform.scale = fit; }
+        }
+    }
+}
+
 /// A seat's dropdown: which row and column of the setup table it is.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeatDrop {
@@ -128,7 +152,7 @@ fn act_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act
     if ctx.armada_i() {
         theme.caps_buttons = false;
     }
-    put(p, slot, r, (kit_button(&theme, text, r.width()), act));
+    put(p, slot, r, (CaptionBox, kit_button(&theme, text, r.width()), act));
 }
 
 fn compact_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act) {
@@ -138,7 +162,7 @@ fn compact_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act:
         theme.caps_buttons = false;
     }
     theme.text_size = theme.micro_size;
-    put(p, slot, r, (kit_button(&theme, text, r.width()), act));
+    put(p, slot, r, (CaptionBox, kit_button(&theme, text, r.width()), act));
 }
 
 fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
@@ -147,7 +171,7 @@ fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
     if ctx.armada_i() {
         theme.caps_buttons = false;
     }
-    put(p, slot, r, disabled_button(&theme, text, r.width()));
+    put(p, slot, r, (CaptionBox, disabled_button(&theme, text, r.width())));
 }
 
 /// Dark framed regions keep the setup's table and map readable over the menu scene.
@@ -476,6 +500,23 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     put(p, Slot::SpBack, back, (kit_button(&back_theme, &cap(ctx, "previous_menu", "Previous menu"), back.width()), Act::Goto(Screen::Main)));
 }
 
+fn map_caption(ctx: &Ctx, r: Rect) -> impl Bundle {
+    let caption = match ctx.data.maps.get(ctx.draft.map) {
+        Some(map) if art_sized(ctx) => trf("{0}\n{1} players", &[&map.title(), &map.slots()]),
+        Some(map) => trf("Map: {0}  ({1} players)", &[&map.title(), &map.slots()]),
+        None => tr("No maps found."),
+    };
+    (
+        CaptionBox, Pickable::IGNORE,
+        Node {
+            width: Val::Px(r.width()), height: Val::Px(r.height()),
+            justify_content: JustifyContent::Center, align_items: AlignItems::Center,
+            overflow: Overflow::clip(), ..default()
+        },
+        children![kit_text(ctx.theme, caption, ctx.theme.text_size, ctx.theme.text)],
+    )
+}
+
 fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     setup_frames(p, ctx, b);
     let t = ctx.theme;
@@ -537,10 +578,11 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     let random_label = cap(ctx, "random_color", "Random Color");
     let mut compact = at_height(t, if art_sized(ctx) { random.height() } else { t.button_h });
     compact.text_size = compact.micro_size;
+    compact.caps_buttons = false;
     if draft.colour_enabled() {
-        put(p, Slot::RandomColour, random, (kit_button(&compact, &random_label, random.width()), Act::RandomTeamColour));
+        put(p, Slot::RandomColour, random, (CaptionBox, kit_button(&compact, &random_label, random.width()), Act::RandomTeamColour));
     } else {
-        put(p, Slot::RandomColour, random, disabled_button(&compact, &random_label, random.width()));
+        put(p, Slot::RandomColour, random, (CaptionBox, disabled_button(&compact, &random_label, random.width())));
     }
     let selected = draft.active_swatch(ctx.data);
     for (i, colour) in ctx.data.colours.swatches().into_iter().enumerate() {
@@ -559,15 +601,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     // The map window: its labels above the preview, the preview, the settings beside it.
     let map = ctx.data.maps.get(draft.map);
     let info = position(ctx, b, Slot::MapInfo);
-    put(
-        p,
-        Slot::MapInfo,
-        info,
-        match map {
-            Some(m) => label(t, &trf("Map: {0}  ({1} players)", &[&m.title(), &m.slots()])),
-            None => label(t, &tr("No maps found.")),
-        },
-    );
+    put(p, Slot::MapInfo, info, map_caption(ctx, info));
     map_preview(p, ctx, b, true);
     if map.is_some() {
         compact_button(p, ctx, b, Slot::SelectMap, &cap(ctx, "select_map", "Select map"), Act::PickMap);
@@ -604,7 +638,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         let r = position(ctx, b, Slot::SetupLoad);
         let theme = at_height(t, r.height());
         put(p, Slot::SetupLoad, r, (
-            kit_button(&theme, &cap(ctx, "load_game", "Load game"), r.width()),
+            CaptionBox, kit_button(&theme, &cap(ctx, "load_game", "Load game"), r.width()),
             crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load),
         ));
     }
@@ -628,9 +662,15 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         static_label(p, scaled(27.0, 8.0, 430.0, 40.0), t, tr("Game setup"));
         static_label(p, scaled(42.0, 75.0, 390.0, 35.0), t, tr("Players"));
     }
-    if let Some(map) = ctx.data.maps.get(ctx.draft.map) {
-        static_label(p, position(ctx, b, Slot::MapInfo), t, trf("Map: {0}  ({1} players)", &[&map.title(), &map.slots()]));
-    }
+    let info = position(ctx, b, Slot::MapInfo);
+    p.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(info.min.x), top: Val::Px(info.min.y),
+            ..default()
+        },
+        children![map_caption(ctx, info)],
+    ));
     let adv_panel = if ctx.fleet_ops() {
         layout::FO_ADVANCED_PANEL
     } else if ctx.armada_i() {

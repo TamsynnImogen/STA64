@@ -255,6 +255,10 @@ impl Plugin for ScreensPlugin {
                     .after(on_settings)
                     .run_if(in_state(AppState::FrontEnd)),
             )
+            .add_systems(Update, stock::fit_captions
+                .in_set(GameSet::Ui)
+                .after(rebuild)
+                .run_if(in_state(AppState::FrontEnd)))
             .add_systems(Update, stock::paint_main_menu
                 .in_set(GameSet::Ui)
                 .after(rebuild)

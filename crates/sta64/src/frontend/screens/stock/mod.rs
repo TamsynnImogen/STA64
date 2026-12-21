@@ -33,6 +33,7 @@ mod tests;
 mod gpu;
 
 pub use layout::{Grade, Region, Slot};
+pub(crate) use screens::{CaptionBox, fit_captions};
 pub use screens::{Placed, SeatDrop, StockBoxNode, cap, options_body, preview_dots, race_ids, spawn};
 pub(crate) use main_menu::paint as paint_main_menu;
 pub(crate) use main_menu::PictureCard;

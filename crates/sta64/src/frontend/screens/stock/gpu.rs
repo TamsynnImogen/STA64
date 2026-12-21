@@ -123,6 +123,16 @@ fn capture_with_data(
             assert!(rect.max.cmple(size.as_vec2() + Vec2::ONE).all(), "{name}: {slot:?} clipped");
             rect
         };
+        let mut boxes = app.world_mut().query_filtered::<(&ComputedNode, &Children), With<super::CaptionBox>>();
+        for (area, children) in boxes.iter(app.world()) {
+            for child in children {
+                if let Some(label) = app.world().get::<ComputedNode>(*child) {
+                    let scale = app.world().get::<UiTransform>(*child).unwrap().scale;
+                    assert!((label.size() * scale).cmple(area.size() + Vec2::ONE).all(),
+                        "{name}: caption exceeds the control");
+                }
+            }
+        }
         if screen == Screen::Setup {
             let launch = bounds(Slot::Launch);
             if profile == sta_content::Profile::Sta2Classic {
