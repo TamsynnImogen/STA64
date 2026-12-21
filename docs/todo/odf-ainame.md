@@ -11,3 +11,6 @@
 - [ ] Station idle rules by controller rather than class label: the starbase controller differs from the craft controller only in its idle target choice; compare the two routines statically first (#2400).
 - [ ] Hidden helper objects of class `pod` that name a controller run it in the original, some with weapons; STA64 keeps them as inert props (#2400).
 - [ ] The trader and salvage controllers on classes other than the cargo ship and scavenger, and build or rally orders to a producer without a controller: not traced (#2400).
+- [ ] Command palette state for an object without a controller: not traced; STA64 still offers the unit's buttons and only refuses the order (#2400).
+- [ ] Setting-type orders (attack mode, autonomy, alert, cloak, decommission, recrew, crew transport) are refused with the rest for an object without a controller; whether the original routes each of them through the controller or sets it on the object directly is not traced (#2400).
+- [ ] The original stores an order on an object without a controller; STA64 drops it, so a mission script's command queries (current command, attack or stop mode) on such a unit read idle, where the original may report the stored order. Not traced (#2400).
