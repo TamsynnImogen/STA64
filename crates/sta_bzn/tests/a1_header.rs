@@ -144,3 +144,16 @@ fn installed_a1_headers_have_exact_metadata_offsets() {
     assert!(count > 0, "no A1 maps found");
     eprintln!("A1 headers inspected: {count}; body/corpus assertions are in a1_body");
 }
+
+#[test]
+fn the_layout_groups_a1_records_by_the_same_byte_as_the_reader() {
+    let mut bytes = header("\n", "2051", &"00".repeat(128), "true");
+    let first = bytes.len();
+    for kind in [0x5678_9a04_u32, 0x1234_5604_u32] {
+        bytes.extend(kind.to_le_bytes());
+        bytes.extend(4u32.to_le_bytes());
+        bytes.extend(0u32.to_le_bytes());
+    }
+    let tags: Vec<_> = sta_bzn::record_layout(&bytes).unwrap().map(|r| (r.kind, r.offset)).collect();
+    assert_eq!(tags, [(4, first), (4, first + 12)]);
+}

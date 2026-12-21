@@ -231,7 +231,8 @@ pub struct RecordHeader {
 /// have no such layout. Unknown tags are useful to local compatibility tools
 /// even when the map reader finds no object associated with one of them.
 pub fn record_layout(data: &[u8]) -> Result<impl Iterator<Item = RecordHeader> + '_, BznError> {
-    let mut offset = if a1::has_header_marker(data) {
+    let a1_tag = a1::has_header_marker(data);
+    let mut offset = if a1_tag {
         let header = a1::inspect_header(data)?;
         header.binary_save.then_some(header.metadata_offset)
     } else if data.starts_with(b"version") && !sol::is_sol(data)
@@ -242,7 +243,10 @@ pub fn record_layout(data: &[u8]) -> Result<impl Iterator<Item = RecordHeader> +
         None
     }.ok_or(BznError::NotBzn)?;
     Ok(records(data, offset)?.into_iter().map(move |record| {
-        let header = RecordHeader { kind: record.kind, offset, size: record.data.len() };
+        // Match a1::body. The three bytes above an A1 tag are not part
+        // of its type. Later map readers compare the whole word.
+        let kind = if a1_tag { record.kind & 255 } else { record.kind };
+        let header = RecordHeader { kind, offset, size: record.data.len() };
         offset += 8 + header.size;
         header
     }))
