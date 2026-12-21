@@ -51,9 +51,11 @@ Part of [ODF files](../). The key table is on that page.
   not. A craft that comes from a nebula of another type straight into a type
   `1` or `2` one is warned. `3` ends the drone swarms'
   damage over time on every craft inside it, as long as it stays in. `4` is
-  the refuge a fleeing computer player heads for; STA64 does not use it yet.
-  `5` and `6`, and any other value, do nothing. A craft with no owner, such as
-  a derelict, hears nothing.
+  the refuge an AI scout heads for when fleeing under attack; STA64 does not
+  model that yet. `6` blocks station placement in the object layer even when
+  `canWeBuildInHere = 1` (using the region's effect-radius bounding square as
+  an interim stand-in). `5`, and any other value, do nothing. A craft with no
+  owner, such as a derelict, hears nothing.
 - **Nebula warnings** (`percentNebulaWarn` on a craft class, Armada II family;
   the engine's built-in default when the class has none). While the craft is in a nebula with `disableCrew` and its crew
   is under this fraction of the maximum (and above zero), the computer warns

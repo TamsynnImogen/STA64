@@ -1426,23 +1426,26 @@ impl NebulaEffects {
             1 | 2 => NebulaKind::Danger,
             3 => NebulaKind::Hiding,
             4 => NebulaKind::Refuge,
+            6 => NebulaKind::Blocking,
             _ => NebulaKind::Plain,
         }
     }
 }
 
 /// The roles of `nebulaType` values the Armada II family's engine reads (read from the executable,
-/// static). Values 5 and 6 have no reader.
+/// static). Value 5 has no reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NebulaKind {
-    /// 0 and every value no code reads.
+    /// 0, 5, and every value no code reads.
     Plain,
     /// 1 and 2: a craft entering it hears the computer's warning.
     Danger,
     /// 3: a craft inside loses its timed damage effects.
     Hiding,
-    /// 4: a fleeing AI craft's refuge (read by the AI, not by the simulation).
+    /// 4: an AI scout's refuge when fleeing under attack (belongs to AI scouting / strategic planner; not yet wired).
     Refuge,
+    /// 6: blocks station placement in the object layer even with `canWeBuildInHere = 1`.
+    Blocking,
 }
 
 /// The Armada II family engines' `footprintBuffer` for an `is_starbase` class
