@@ -20,8 +20,9 @@ use crate::{Profile, Warning};
 const MAX_FILE_BYTES: usize = 1 << 20;
 
 /// Where the engine finds `teamcolor.odf` (the exe names the bare file; the stock
-/// A2 install and its mods carry it in `odf/other/`). Searched in this order, the
-/// topmost mod layer first within each path.
+/// A2 install and its mods carry it in `odf/other/`, Fleet Operations and Roots in
+/// `odf/system/` inside `ODF.fpq`). Searched in this order, the topmost mod layer
+/// first within each path. The client's drawing palette reads the same paths.
 pub const TEAMCOLOR_PATHS: [&str; 3] = ["odf/other/teamcolor.odf", "odf/system/teamcolor.odf", "odf/teamcolor.odf"];
 
 /// The lookup names the Armada II engine reads `teamcolor.odf` through: entry i of the colour table is the value
@@ -151,6 +152,39 @@ mod tests {
         let own = TeamPalette::from_entries(&entries, Profile::Native, None);
         assert_eq!(own.entry(1), Some([f(0.375), f(0.375), f(0.375)]), "file order");
         assert_eq!(own.entry(3), Some([f(0.0), f(1.0), f(0.0)]));
+    }
+
+    /// The Fleet Operations and Roots layout: the table sits in `odf/system/` inside `ODF.fpq`, and the mount
+    /// gives the packed entry the path of its loose twin.
+    #[test]
+    fn a_table_packed_in_the_odf_archive_is_read() {
+        let dir = std::env::temp_dir().join(format!("sta_content_teamcolor_packed_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = [("odf/system/teamcolor.odf".to_owned(), b"empty = 0.25 0.25 0.25\nmpcolor01 = 0.75 0.5 0.25\n".to_vec())];
+        std::fs::write(dir.join("ODF.fpq"), sta_fpq::write::write(2, &files, sta_fpq::write::Compression::None).unwrap()).unwrap();
+        let mut vfs = sta_vfs::Vfs::default();
+        vfs.push_dir("Data".into(), dir.clone()).unwrap();
+        let (palette, warnings) = TeamPalette::load(&vfs, Profile::Fo4);
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let f = |v: f64| Fixed::from_f64(v);
+        assert_eq!(palette.entry(1), Some([f(0.75), f(0.5), f(0.25)]));
+        assert!(!palette.digest_entries().is_empty(), "a loaded table is digested");
+    }
+
+    /// Install-gated (`STA64_TEST_ROOTS_INSTALL`; skipped without it): the Roots mount carries its table only
+    /// inside its ODF archive, and the first seat colour it names is a pale, unsaturated one.
+    #[test]
+    fn install_roots_table_is_read_from_its_archive() {
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+        let vfs = found.mount().expect("the install mounts");
+        let (palette, warnings) = TeamPalette::load(&vfs, Profile::detect(&vfs));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!palette.digest_entries().is_empty(), "the install's table is found");
+        let first = palette.entry(1).expect("the first seat entry").map(|c| c.to_f32());
+        let (lo, hi) = first.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &c| (lo.min(c), hi.max(c)));
+        assert!(lo > 0.7 && hi - lo < 0.05, "first seat colour {first:?} is not near white");
     }
 
     #[test]

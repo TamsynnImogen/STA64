@@ -30,10 +30,7 @@ pub struct Browser {
     pub info: String,
 }
 
-/// Where the engine finds `teamcolor.odf` (the exe names the bare file; the stock
-/// A2 install and its mods carry it in `odf/other/`). Searched in this order, the
-/// topmost mod layer first within each path.
-pub const TEAMCOLOR_PATHS: [&str; 3] = ["odf/other/teamcolor.odf", "odf/system/teamcolor.odf", "odf/teamcolor.odf"];
+use sta_content::team_palette::TEAMCOLOR_PATHS;
 
 /// STA64's own fallback palette, used when the install and its mods carry no team colour file. Authored
 /// here for readability, not taken from any game file: one neutral grey, then one entry per seat with the
