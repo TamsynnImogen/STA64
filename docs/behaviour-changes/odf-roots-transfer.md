@@ -1,4 +1,4 @@
-# PR #NNNN: ODF: Roots replace weapons carry subsystem state; build hardpoint remainder
+# PR #2405: ODF: Roots replace weapons carry subsystem state; build hardpoint remainder
 
 Evidence grade for every row: read from the executable or the Fleet Operations hooks, static.
 

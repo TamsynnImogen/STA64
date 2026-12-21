@@ -1,4 +1,4 @@
-# Replace weapon state transfer and build-point exit (#NNNN, part of #2300)
+# Replace weapon state transfer and build-point exit (#2405, part of #2300)
 
 ## Follow-ups
 
