@@ -633,3 +633,76 @@ fn a_ship_docks_where_the_yards_shield_outline_reaches_past_the_old_entry() {
     assert!(docked, "never docked: at {:?}", w.sim.unit(ship).unwrap().pos.to_f32());
     assert!(w.whole(ship), "not repaired");
 }
+
+/// A velocity-controlled ship can approach on a diagonal even when its nose
+/// points along the berth. Repair owns the motion through the output plane.
+/// Steering must start there with the outgoing motion, not the approach.
+#[test]
+fn a_repaired_ship_leaves_straight_from_either_approach_and_after_restore() {
+    use sta_content::{BorgFlight, BorgLinear, FlightControl, MoveStats, Profile};
+    use crate::command::Target;
+    use super::dock::DockMotion;
+
+    let n = Fixed::from_int;
+    let db = db_on(Some(Profile::Sta2Classic), |u| match u.odf.as_str() {
+        "fx_yard" => u.radius = n(120),
+        "fx_cruiser" => {
+            u.radius = n(30);
+            let linear = BorgLinear { braccel_control_stiffness: n(4), front_back_inertia: n(5), too_slow_to_turn: n(4) };
+            u.movement = MoveStats {
+                combat_speed: n(50), too_close_to_turn: n(40), path_lead: n(120),
+                control: FlightControl::Borg,
+                borg: Some(BorgFlight {
+                    sets: [linear; 2], max_rotation_speed: Fixed::from_f64(0.6),
+                    rotation_acceleration: n(2), rotation_stiffness: n(2),
+                }),
+                ..MoveStats::from_f32(80.0, 1.0, 1.0, 1.0, 1.0)
+            };
+        }
+        _ => {}
+    });
+    for (x, z) in [(0, 1), (1, 0)] {
+        for offset in [-300, 300] {
+            let mut w = world(Arc::clone(&db), -650);
+            let (ship, yard) = (w.ship, w.yard);
+            let at = |side: i32, ahead: i32| v(z * side + x * ahead, z * ahead - x * side);
+            w.sim.units.get_mut(yard).unwrap().heading = (n(x), n(z));
+            let u = w.sim.units.get_mut(ship).unwrap();
+            u.pos = at(offset, -650);
+            u.heading = (n(x), n(z));
+            u.hull[0] = n(900);
+            let rally = Order::Rally { builders: vec![yard], at: Target::Point(at(0, 1800)) };
+            let command = Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(rally) };
+            assert!(!rejected(&w.sim.step(&[command]).events));
+            assert!(!rejected(&w.order(vec![ship], Some(yard))));
+            let mut copy = None;
+            let mut docked = false;
+            for _ in 0..60 * TICK_HZ {
+                w.sim.step(&[]);
+                let motion = w.sim.repairs().dock_motions().iter().find(|m| m.0 == ship).map(|m| m.2);
+                docked |= motion == Some(DockMotion::Docked);
+                if motion == Some(DockMotion::Leaving) {
+                    copy = Some(Sim::from_snapshot(&w.sim.snapshot(), Some(Arc::clone(&db))).unwrap());
+                    break;
+                }
+            }
+            assert!(docked);
+            let mut copy = copy.expect("the repaired ship enters guided departure");
+            let side = |p: Vec3| p.x * n(z) - p.z * n(x);
+            let mut free_ticks = 0;
+            for _ in 0..10 * TICK_HZ {
+                let guided = w.sim.repairs().guided(ship);
+                let before = w.sim.unit(ship).unwrap().pos;
+                assert_eq!(w.sim.step(&[]).view.digest, copy.step(&[]).view.digest);
+                let u = w.sim.unit(ship).unwrap();
+                assert_eq!(side(u.pos), side(before), "approach {offset}, guided {guided}, free tick {free_ticks}");
+                if !guided {
+                    assert!(u.pos.x * n(x) + u.pos.z * n(z) > before.x * n(x) + before.z * n(z));
+                    free_ticks += 1;
+                    if free_ticks == 12 { break; }
+                }
+            }
+            assert_eq!(free_ticks, 12);
+        }
+    }
+}

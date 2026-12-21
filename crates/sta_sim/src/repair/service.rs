@@ -707,6 +707,11 @@ impl Sim {
             if let Some(frame) = &frame {
                 let u = self.units.get_mut(ship).expect("valid repair ship");
                 if !frame.depart(u) { continue; }
+                // The berth drove the departure. Resume free flight along that
+                // axis with a fresh control frame, clearing the approach vector
+                // held by craft that can move independently of their facing.
+                crate::kinematics::borg::carry(u, u.heading);
+                crate::kinematics::borg::hold_facing(u);
             }
             self.repairs.end(ship);
             let rally = frame.and_then(|_| self.production.repair_rally(db, &self.units, yard, self.bounds));
