@@ -150,23 +150,26 @@ Part of [ODF files](../). The key table is on that page.
 
 ## Special-weapon buttons
 
-In the Armada II family (stock Armada II and every Fleet Operations build) a
-ship's special weapons share a list of seven button places. The engine fills it
-in weapon order from each weapon's `buttonSlot`:
+Choose a positive `buttonSlot` for each special weapon. The profile determines
+how many places you can address on a single ship.
 
-- a weapon without `special` set (absent counts as 0) gets no place, whatever
-  kind of special it is;
-- a slot of zero or below gives no button;
-- a slot from 1 to 6 takes that place when it is still free;
-- a slot that is taken, or 7 and above, takes the highest free place;
-- with all seven places taken, the weapon has no button.
+| Profile | Preferred places | First value above the list |
+| --- | --- | --- |
+| Stock Armada II, Fleet Operations 3.x and Fleet Operations 4 | 1 to 6 | 7 |
+| Roots | 1 to 9 | 10 |
 
-Weapon order is hardpoint order: a weapon on an earlier hardpoint claims its
-place first, whatever kind of special it is. A weapon without `buttonSlot` has
-slot 1, the value of the base weapon template. The special buttons appear in
-place order after the commands. Class
-abilities such as colonizing, cloak detection or self-destruct reach the
-palette through their commands, not through the weapon's button.
+The engine fills the list in hardpoint order. Only weapons with `special`
+set can take a place. An absent `buttonSlot` inherits the weapon template's
+value, which defaults to 1. Zero or a negative value hides the button.
+
+The first weapon to request a free place gets it. A collision or a value
+above the range takes the highest free place. For example, on Roots,
+two distinct modes requesting place 8 get places 8 and 9 if both are
+free. Once the visible places fill, one more mode can take place 0.
+The palette hides that place. A full list accepts no further modes.
+
+Special buttons follow the commands in place order. Class abilities such
+as colonizing, cloak detection and self-destruct use their own commands.
 
 ```ini title="mypod_shield.odf (weapon)"
 special = 1
@@ -182,21 +185,17 @@ its own.
 
 The palette has its own special list, twelve places in stock Armada II and
 fifty-five in the Fleet Operations builds. It merges the lists of the selected
-ships into it, ship by ship in selection order: a weapon of a mode already
-there joins that button; otherwise it takes the same place when it is free,
-else the highest free place. The palette never shows its first place. A
-ship's seventh special falls back into its own list's first place and then
-into the palette's: it has no button in a single selection, or while the
-palette's first place is still free (with another ship merged first, it can
-find that place taken and move to the highest free one).
+ships into it in selection order. A weapon of a mode already present joins
+that button. A new mode keeps the same place when free, or takes the highest
+free place. A second ship can therefore bring a mode from its hidden place
+0 into view when the first ship already occupies place 0 in the selection.
 
-A press orders every selected ship that carries a weapon of the button's mode
-and may fire it now; each ship fires its own first weapon of that mode. When
-any of them has the weapon switched on, the press switches it off on those
-ships and the others take no order; with Shift held the press switches it on
-instead. A button is lit while its ships have the
-weapon on: stock Armada II lights it only when all of them have, the Fleet
-Operations builds when any has.
+A press orders every selected ship that carries the mode and can fire it now.
+Each ship fires its own first weapon of that mode. If any ship has the weapon
+switched on, a press switches it off on those ships and leaves the others
+alone. Hold Shift to switch it on instead. In stock Armada II all ships with
+the mode must have it on for the button to light up. In Fleet Operations
+one is enough.
 
 ```ini title="mylight_net.odf and myheavy_net.odf (weapons)"
 ; Same class and ordnance: one button in stock Armada II.

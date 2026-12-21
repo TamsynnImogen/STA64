@@ -3004,13 +3004,25 @@ fn installed_roots_bars_for_a_station_and_a_ship_follow_the_install_data() {
     });
     for (odf, expected) in [
         ("fbase", "RECREW,menu orders,TRANSPORT,BUILD,RALLY,menu ai,ACTIVATE BASTION,BUY DILITHIUM,BUY TRITANIUM,BUY SUPPLIES"),
-        ("flbattleship", "REPAIR,STOP,menu orders,TRANSPORT,FORMATIONS,menu ai"),
+        ("flbattleship", "REPAIR,STOP,menu orders,TRANSPORT,menu formations,menu ai"),
     ] {
         let Some(def) = db.key(odf) else { continue };
         let id = sim.spawn_def(def, player, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
         let feed = HudFeed { view: sim.view(), player, selected: vec![id], content: Some(db.clone()), ..default() };
         let bar: Vec<String> = buttons(&feed, Page::Top, &native).iter().map(|b| match &b.act {
-            Act::OpenNativeMenu(m) => format!("menu {}", native.menu_name(*m).unwrap_or("?")),
+            // Known openers deliberately have no text fallback. Check their
+            // action and authored icon instead of a label.
+            Act::OpenNativeMenu(m) => {
+                let name = native.menu_name(*m).expect("installed menu");
+                if name == "formations" {
+                    assert!(b.sprite_names.iter().any(|s| s == "b_form"));
+                }
+                format!("menu {name}")
+            }
+            Act::OpenBuild => {
+                assert!(b.sprite_names.iter().any(|s| s == "b_build"));
+                "BUILD".into()
+            }
             _ => b.label.clone(),
         }).collect();
         assert_eq!(bar.join(","), expected, "{odf}");

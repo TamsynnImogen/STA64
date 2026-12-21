@@ -142,10 +142,11 @@ fn button_specials(db: &ContentDb, def: &sta_content::UnitDef, view: &sta_sim::W
     specials
 }
 
-/// Entries in the Armada II family's special-weapon button list (stock A2, FO 3.x, FO 4, Roots): the engine
-/// sizes it at seven in every one of them; the FO hooks widen only the build list (read from the executables
-/// and hooks, static).
-pub(crate) const SPECIAL_LIST_LEN: usize = 7;
+/// The per-craft list is distinct from the larger, shared selection palette.
+/// The Armada II layout has seven places (static). On the Roots profile,
+/// mounted and authored panels show nine usable places and one hidden (#2432).
+const SPECIAL_LIST_LEN: usize = 7;
+const ROOTS_SPECIAL_LIST_LEN: usize = 10;
 
 /// A weapon's `buttonSlot` in the Armada II family: absent inherits the parent class, and the root weapon
 /// template sets 1 (read from the executable, static).
@@ -157,14 +158,14 @@ pub(crate) fn button_slot(weapon: &sta_content::WeaponDef) -> i64 {
 /// marks, as the Armada II family engine places it: a slot of zero or below gets no entry; otherwise the entry the
 /// slot names when it lies in the list and is still free, else the highest free entry; with every entry taken,
 /// none (read from the executable, static).
-fn place_special(taken: &mut [bool; SPECIAL_LIST_LEN], slot: i64) -> Option<usize> {
+fn place_special(taken: &mut [bool], slot: i64) -> Option<usize> {
     if slot <= 0 {
         return None;
     }
     let entry = usize::try_from(slot)
         .ok()
-        .filter(|&e| e < SPECIAL_LIST_LEN && !taken[e])
-        .or_else(|| (0..SPECIAL_LIST_LEN).rev().find(|&e| !taken[e]))?;
+        .filter(|&e| e < taken.len() && !taken[e])
+        .or_else(|| taken.iter().rposition(|&used| !used))?;
     taken[entry] = true;
     Some(entry)
 }
@@ -184,14 +185,19 @@ pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &st
     order.sort_by_key(|&n| specials[n].0);
     // A weapon of the same mode as one already in the list only joins that one's entry (read from the executable
     // and the hooks, static; [`same_mode`]).
-    let mut taken = [false; SPECIAL_LIST_LEN];
+    let mut occupied = [false; ROOTS_SPECIAL_LIST_LEN];
+    let taken = if db.profile() == sta_content::Profile::Fo4 {
+        &mut occupied[..]
+    } else {
+        &mut occupied[..SPECIAL_LIST_LEN]
+    };
     let mut listed: Vec<&sta_content::WeaponDef> = Vec::new();
     let placed: Vec<Option<usize>> = order.iter().map(|&n| {
         let weapon = specials[n].1;
         if weapon.base.special != Some(true) || listed.iter().any(|w| same_mode(db, w, weapon)) {
             return None;
         }
-        let entry = place_special(&mut taken, button_slot(weapon))?;
+        let entry = place_special(taken, button_slot(weapon))?;
         listed.push(weapon);
         Some(entry)
     }).collect();
@@ -202,7 +208,7 @@ pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &st
     Some(entries)
 }
 
-/// Places in the palette's own special-weapon list in the Armada II family, into which it merges the seven-entry
+/// Places in the palette's own special-weapon list in the Armada II family, into which it merges the individual
 /// list of each selected craft: twelve in the stock engine, fifty-five where a Fleet Operations hook builds the
 /// palette (read from the executables and the hooks, static).
 pub(crate) fn palette_list_len(profile: sta_content::Profile) -> usize {
@@ -637,9 +643,9 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
         feed.view = Arc::new(view);
         feed.content = Some(db);
         let entries: Vec<_> = (0..2).map(|slot| selected_special_entry(&feed, slot)).collect();
-        assert_eq!(entries, vec![Some(6), Some(3)]);
+        assert_eq!(entries, vec![Some(9), Some(3)]);
         // Keys are palette places in the Armada II family.
-        assert_eq!(shared(&feed).specials, vec![(3, SpecialKind::Resource), (6, SpecialKind::A2(sta_content::A2Target::Immediate))]);
+        assert_eq!(shared(&feed).specials, vec![(3, SpecialKind::Resource), (9, SpecialKind::A2(sta_content::A2Target::Immediate))]);
     }
 
     #[test]
@@ -672,7 +678,7 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
     }
 
     #[test]
-    fn armada_two_family_special_buttons_follow_the_seven_entry_list() {
+    fn armada_two_family_special_buttons_follow_the_profiles_list() {
         use sta_content::Profile;
         // Weapon order: slot 0, no key (root template 1), 3, 3 again, 312, -1.
         let slots = [Some(0), None, Some(3), Some(3), Some(312), Some(-1)];
@@ -680,23 +686,61 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             let feed = special_slots_feed(profile, &slots);
             let shown: Vec<u8> = shared(&feed).specials.iter().map(|(slot, _)| *slot).collect();
             if profile.is_armada2() {
-                // No button for slot 0 or -1; the others by list entry, which is the key: 1, 3, 5 (312), 6 (the
-                // second 3).
-                assert_eq!(shown, vec![1, 3, 5, 6], "{profile:?}");
+                // The duplicate and the oversized slot take the last two free places.
+                let last = if profile == Profile::Fo4 { 9 } else { 6 };
+                assert_eq!(shown, vec![1, 3, last - 1, last], "{profile:?}");
                 let entries: Vec<_> = (0..6).map(|slot| selected_special_entry(&feed, slot)).collect();
-                assert_eq!(entries, vec![None, Some(1), Some(3), Some(6), Some(5), None], "{profile:?}");
+                let last = usize::from(last);
+                assert_eq!(entries, vec![None, Some(1), Some(3), Some(last), Some(last - 1), None], "{profile:?}");
             } else {
                 // Native and Armada I keep their own rules: only slot -1 is hidden here, in weapon order.
                 assert_eq!(shown, vec![0, 1, 2, 3, 4], "{profile:?}");
                 assert_eq!(selected_special_entry(&feed, 1), None, "{profile:?}");
             }
         }
-        // Eight specials: in the Armada II family the eighth has no free entry, and the seventh falls back into
-        // the first place, which the palette never shows: six buttons.
+        // Once the named places fill, the final fallback is the hidden place zero.
         for profile in Profile::ALL {
-            let shown = shared(&special_slots_feed(profile, &[Some(1); 8])).specials.len();
-            assert_eq!(shown, if profile.is_armada2() { 6 } else { 8 }, "{profile:?}");
+            let feed = special_slots_feed(profile, &[Some(1); 11]);
+            let visible = match profile {
+                Profile::Fo4 => 9,
+                p if p.is_armada2() => 6,
+                _ => 11,
+            };
+            assert_eq!(shared(&feed).specials.len(), visible, "{profile:?}");
+            if profile.is_armada2() {
+                assert_eq!(selected_special_entry(&feed, visible as u8), Some(0));
+                assert_eq!(selected_special_entry(&feed, visible as u8 + 1), None);
+            }
         }
+    }
+
+    #[test]
+    fn roots_upper_places_keep_their_weapons_through_overflow_and_selection_merge() {
+        use sta_content::Profile;
+        let slots = [6, 7, 8, 2].map(Some);
+        let feed = special_slots_feed(Profile::Fo4, &slots);
+        let keys = |f: &HudFeed| shared(f).specials.iter().map(|(key, _)| *key).collect::<Vec<_>>();
+        assert_eq!(keys(&feed), [2, 6, 7, 8]);
+        for (key, slot) in [(2, 3), (6, 0), (7, 1), (8, 2)] {
+            assert_eq!(press(&feed, key), vec![(vec![EntityId(1)], slot)]);
+        }
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+            assert_eq!(keys(&special_slots_feed(profile, &slots)), [2, 4, 5, 6], "{profile:?}");
+        }
+
+        // Two high slots overflow in hardpoint order. The second ship's
+        // conflicting entry uses the selection list's own last place.
+        let ships: [&[(&str, Option<&str>, i64)]; 2] = [
+            &[("p", Some("p_shot"), 8), ("q", Some("q_shot"), 9),
+              ("r", Some("r_shot"), 10), ("s", Some("s_shot"), 11)],
+            &[("q", Some("q_shot"), 9), ("t", Some("t_shot"), 9)],
+        ];
+        let feed = mixed_feed(Profile::Fo4, &ships);
+        assert_eq!(keys(&feed), [6, 7, 8, 9, 54]);
+        assert_eq!(press(&feed, 6), vec![(vec![EntityId(1)], 3)]);
+        assert_eq!(press(&feed, 7), vec![(vec![EntityId(1)], 2)]);
+        assert_eq!(press(&feed, 9), vec![(vec![EntityId(2)], 0), (vec![EntityId(1)], 1)]);
+        assert_eq!(press(&feed, 54), vec![(vec![EntityId(2)], 1)]);
     }
 
     #[test]
@@ -725,9 +769,10 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             let keys: Vec<u8> = shared(&feed).specials.iter().map(|(key, _)| *key).collect();
             if profile.is_armada2() {
                 // Only the two with the key set take places: the first finds place 2 free, the second the highest.
-                assert_eq!(keys, vec![2, 6], "{profile:?}");
+                let last = if profile == Profile::Fo4 { 9 } else { 6 };
+                assert_eq!(keys, vec![2, last], "{profile:?}");
                 let entries: Vec<_> = (0..4).map(|slot| selected_special_entry(&feed, slot)).collect();
-                assert_eq!(entries, vec![None, None, Some(2), Some(6)], "{profile:?}");
+                assert_eq!(entries, vec![None, None, Some(2), Some(usize::from(last))], "{profile:?}");
             } else {
                 // Native and Armada I do not read the key for their buttons.
                 assert_eq!(keys.len(), 4, "{profile:?}");
