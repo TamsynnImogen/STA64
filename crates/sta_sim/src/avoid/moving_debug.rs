@@ -5,7 +5,7 @@
 
 use sta_core::{EntityId, Fixed, Vec3};
 
-use super::{Craft, HORIZON, MovingField, Way, dot, judge_fields_near, meets, tangent, unit};
+use super::{Craft, HORIZON, MovingField, Way, dot, judged, tangent, unit};
 use crate::Sim;
 use crate::path_debug::{FieldNote, MovingDecision, MovingNote};
 
@@ -38,9 +38,10 @@ impl Sim {
     }
 }
 
-/// Every field near enough for the judge to weigh for `craft`: where it is, where it will be when
-/// the craft gets there (when the straight course meets it, else at the closest approach), and the
-/// tangent points of its ring on either side.
+/// Every field the judge weighs for `craft` (in the way and near enough to matter): where it is,
+/// where it will be when the craft gets there (when the straight course meets it, as the judge
+/// counts the meeting, else at the closest approach), and the tangent points of its ring on
+/// either side.
 pub(crate) fn field_notes(craft: &Craft, margin: Fixed, fields: &[MovingField]) -> Vec<FieldNote> {
     let (p, t, s) = (craft.pos, craft.target, craft.speed);
     let Some((len, dir)) = unit((t.x - p.x, t.z - p.z)) else { return Vec::new() };
@@ -48,12 +49,11 @@ pub(crate) fn field_notes(craft: &Craft, margin: Fixed, fields: &[MovingField]) 
         return Vec::new();
     }
     let horizon = (len / s).min(Fixed::from_int(HORIZON));
-    let half = margin / Fixed::from_int(2);
-    judge_fields_near(craft, margin, fields)
-        .map(|f| {
-            let reach = f.radius + craft.body + half;
+    judged(craft, margin, fields)
+        .into_iter()
+        .map(|(i, met)| {
+            let f = &fields[i];
             let ring = f.radius + craft.body + margin;
-            let met = meets(p, dir, s, horizon, f, reach);
             let at = met.unwrap_or_else(|| closest_time(p, dir, s, horizon, f));
             let ghost = Vec3 { x: f.centre.x + f.velocity.0 * at, z: f.centre.z + f.velocity.1 * at, ..f.centre };
             let tangents = [Fixed::ONE, -Fixed::ONE]
@@ -121,4 +121,41 @@ mod tests {
             assert!((d - Fixed::from_int(262)).abs() < Fixed::from_f64(0.5), "{d:?}");
         }
     }
+
+    #[test]
+    fn field_notes_list_the_fields_the_judge_weighs_not_every_field_near() {
+        // Field A crosses the course; field B is near enough by distance but off to the side and
+        // moving away: the judge does not weigh it (it is not in the way), so the overlay must not
+        // list it either.
+        let turn = || Fixed::ZERO;
+        let (moving, speed) = (Fixed::from_int(100), Fixed::from_int(100));
+        let craft = Craft { pos: v(0, 0), target: v(0, 3000), speed, moving, body: Fixed::from_int(50), heading: (Fixed::ZERO, Fixed::ONE), turn_rate: &turn };
+        let a = MovingField { centre: v(-1000, 1000), radius: Fixed::from_int(200), velocity: (Fixed::from_int(100), Fixed::ZERO) };
+        let b = MovingField { centre: v(2500, 2000), radius: Fixed::from_int(200), velocity: (Fixed::from_int(100), Fixed::ZERO) };
+        let margin = Fixed::from_int(12);
+        let notes = field_notes(&craft, margin, &[a, b]);
+        assert_eq!(notes.iter().map(|n| n.centre).collect::<Vec<_>>(), vec![a.centre], "only the field in the way");
+        // B makes no difference to the judgement.
+        assert_eq!(super::super::judge(&craft, margin, &[a, b], None), super::super::judge(&craft, margin, &[a], None));
+    }
+
+    #[test]
+    fn field_notes_count_a_meeting_while_speeding_up_as_the_judge_does() {
+        // A craft at rest that may fly at 400: at that speed straight away it would clear the fast
+        // field coming from the left, but speeding up takes it a second, and the field comes over
+        // where it starts meanwhile. The judge counts that meeting (it does not go straight on),
+        // and so must the overlay.
+        let turn = || Fixed::ZERO;
+        let (moving, speed) = (Fixed::ZERO, Fixed::from_int(400));
+        let craft = Craft { pos: v(0, 0), target: v(0, 3000), speed, moving, body: Fixed::from_int(50), heading: (Fixed::ZERO, Fixed::ONE), turn_rate: &turn };
+        let f = MovingField { centre: v(-400, 0), radius: Fixed::from_int(100), velocity: (Fixed::from_int(300), Fixed::ZERO) };
+        let margin = Fixed::from_int(12);
+        let reach = f.radius + craft.body + margin / Fixed::from_int(2);
+        assert_eq!(super::super::meets(craft.pos, (Fixed::ZERO, Fixed::ONE), speed, Fixed::from_int(7), &f, reach), None, "at full speed at once it would not meet");
+        assert_ne!(super::super::judge(&craft, margin, &[f], None).way, Way::Clear);
+        let notes = field_notes(&craft, margin, &[f]);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].met.is_some(), "the overlay missed the meeting the judge counts");
+    }
 }
+
