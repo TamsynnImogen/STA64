@@ -108,7 +108,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     // loader types them; cfg keys count only once applied, so `TRANSPORTER_*` is still reported as ignored.
     "transporter", "assault", "boardingpartystrength", "disableshieldsontransport",
     "weldinganimspeed", "shielddelay", "eventtransport", "boardingstrength", "cancommandeer",
-    "canbecommandeered", "transportsprite", "crewretreatratio", "transporttoenemyonhard",
+    "canbecommandeered", "transportsprite", "retreatstrength", "crewretreatratio", "transporttoenemyonhard",
     "transporttofriendsonnoteasy",
     // Ship-system upgrade pods and resolved station chains.
     "isshipupgrade", "upgradelevel", "upgradesystem", "upgrademultiplier",

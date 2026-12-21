@@ -6,5 +6,6 @@ kind = "float"
 purpose = "Remaining crew fraction at which ships retreat"
 
 [support]
-status = "parsed"
-note = "Read into the race's boarding rules; nothing uses it yet."
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Read by Armada I and the Armada II family. While an AI-controlled craft attacks, it retreats to a repair yard (or warps to its team's rally point under Fleet Operations hooks when no eligible yard is available) when its crew fraction falls below this share, its class has a positive crew cost, and its team's crew pool exceeds the engine's minimum reserve. Skips starbases and special-forces craft. Armada I applies to AI-owned craft only until bench-confirmed."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

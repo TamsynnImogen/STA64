@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Crew fraction at which an object enters red status"
 
 [support]
-status = "partial"
-note = "Tier of the percentage readouts. Roots also picks the layout's systemIcon tier colours by it. Crew fraction at or below which the red tier applies: repair time factor, transporter stop level, colonisation start, reload and the computer player's idle repair. STA64 applies all but the computer player's idle repair, which belongs to the AI lane (#916). Executable (static); Fleet Operations derived."
+status = "yes"
+note = "Tier of the percentage readouts. Roots also picks the layout's systemIcon tier colours by it. Crew fraction at or below which the red tier applies: repair time factor, transporter stop level, colonisation start, reload, and (below this share, with sufficient team crew reserve) the computer player's idle repair in Armada II and Fleet Operations. Executable (static); Fleet Operations derived."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

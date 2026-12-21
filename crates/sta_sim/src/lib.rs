@@ -977,6 +977,7 @@ impl Sim {
         self.watch_orders();
         self.assist_idle();
         self.step_green_flee();
+        self.step_ai_retreat();
         self.step_scripted();
         self.step_fighters();
         self.step_ferengi();

@@ -146,13 +146,18 @@ fn race_keys_are_read_with_their_defaults() {
     assert_eq!(rules.race_boarding("Alpha"), a);
     assert_eq!(rules.race_boarding("beta"), b);
     assert_eq!(rules.race_boarding("gamma"), RaceBoarding::default());
-    // Digested when a read key differs from its default; the AI and presentation keys alone do not.
+    // Digested when a sim-read key differs from its default; presentation keys alone do not.
     assert_ne!(rules.digest_entries(), Rules::from_header("").0.digest_entries());
-    let only_ai = RaceBoarding { crew_retreat_ratio: Fixed::from_f64(0.5), transport_sprite: Some("s".into()), ..RaceBoarding::default() };
-    let ai = Rules::from_header("").0.with_race_boarding(vec![("x".into(), only_ai)]);
-    assert_eq!(ai.digest_entries(), Rules::from_header("").0.digest_entries());
+    let only_presentation = RaceBoarding { transport_sprite: Some("s".into()), ..RaceBoarding::default() };
+    let pres = Rules::from_header("").0.with_race_boarding(vec![("x".into(), only_presentation)]);
+    assert_eq!(pres.digest_entries(), Rules::from_header("").0.digest_entries());
+    let retreat = RaceBoarding { retreat_strength: Fixed::from_f64(0.4), ..RaceBoarding::default() };
+    assert_ne!(Rules::from_header("").0.with_race_boarding(vec![("x".into(), retreat)]).digest_entries(), Rules::from_header("").0.digest_entries());
+    let crew_retreat = RaceBoarding { crew_retreat_ratio: Fixed::from_f64(0.5), ..RaceBoarding::default() };
+    assert_ne!(Rules::from_header("").0.with_race_boarding(vec![("x".into(), crew_retreat)]).digest_entries(), Rules::from_header("").0.digest_entries());
     let d = RaceBoarding::default();
     assert_eq!((d.boarding_strength, d.can_commandeer, d.can_be_commandeered), (Fixed::ONE, true, true));
+    assert_eq!(d.retreat_strength, Fixed::from_f64(f64::from(0.25f32)));
     assert_eq!(d.crew_retreat_ratio, Fixed::from_f64(f64::from(0.15f32)));
     assert!(!d.transport_to_enemy_on_hard && d.transport_to_friends_on_not_easy);
 }
@@ -172,7 +177,7 @@ fn every_new_key_is_counted_as_read_by_the_coverage_list() {
     for k in [
         "transporter", "assault", "boardingPartyStrength", "disableShieldsOnTransport", "weldingAnimSpeed", "has_crew", "facility",
         "shieldDelay", "eventTransport", "boardingStrength", "canCommandeer", "canBeCommandeered", "transportSprite",
-        "crewRetreatRatio", "transportToEnemyOnHard", "transportToFriendsOnNotEasy",
+        "retreatStrength", "crewRetreatRatio", "transportToEnemyOnHard", "transportToFriendsOnNotEasy",
     ] {
         assert!(sta_content::coverage::READ_ODF_KEYS.contains(&k.to_ascii_lowercase().as_str()), "{k}");
     }
