@@ -1,4 +1,4 @@
-# Computer player goals and ship pairing, Armada II family (PR #NNNN)
+# Computer player goals and ship pairing, Armada II family (PR #2464)
 
 ## Follow-ups
 

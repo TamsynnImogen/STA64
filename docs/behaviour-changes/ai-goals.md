@@ -1,4 +1,4 @@
-# PR #NNNN: computer player goals, priorities and ship pairing (Armada II family)
+# PR #2464: computer player goals, priorities and ship pairing (Armada II family)
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet
 Operations hooks and Roots change no goal or scheduler routine).
