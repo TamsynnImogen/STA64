@@ -11,3 +11,4 @@ Evidence grade: read from the executable, static.
 | Guard order: station ward | Sta2Classic, Fo3, FleetOps4, Fo4 | Kept the authored station beside the station | With no enemy, circles the station (not an orbital mining station) as a colony ship circles its planet | The original circles a station ward |
 | Guard order: ward out of sight | Fo4 | The order went on | The order ends when the ward is out of the guard's team's sight | Roots' engine adds this check |
 | Mission Lua guard command | Sta2Classic, Fo3, FleetOps4, Fo4 | Scripts' guard orders flew STA64's authored station | They follow every row above | The script command gives the same order |
+| Skirmish AI guard orders | Sta2Classic, Fo3, FleetOps4, Fo4 | The skirmish AI gives guard orders only under Armada I | Unchanged: no AI guard order reaches the rows above | Listed so the AI is not missed: its Armada I guard rule is untouched |
