@@ -92,6 +92,89 @@ fn flagged_craft_get_no_orders_from_the_strategic_ai_and_unflagged_ones_do() {
     assert!(cruisers.iter().all(|c| !seen.contains(c)), "no order named a flagged craft: {seen:?}");
 }
 
+#[test]
+fn retreating_ai_craft_reaches_yard_while_skirmish_controller_runs() {
+    use sta_content::{ContentDb, Profile, RaceBoarding};
+    let fake = sta_content::fake::db();
+    let rules = fake
+        .rules()
+        .clone()
+        .with_race_boarding(vec![("fx".into(), RaceBoarding { retreat_strength: Fixed::from_f64(0.50), ..RaceBoarding::default() })]);
+    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        let mut u = u.clone();
+        match u.odf.as_str() {
+            "fx_yard" => u.repair.repair_facility = Some(true),
+            "fx_cruiser" => {
+                u.hull = Fixed::from_int(1000);
+                u.shields.max = Fixed::from_int(200);
+                u.shields.recharge = Fixed::from_f64(0.1);
+                u.stats.health_rate = Some(Fixed::from_int(2));
+                u.race = "fx".into();
+            }
+            _ => {}
+        }
+        b = b.unit(u);
+    }
+    let db = Arc::new(b.build().unwrap().with_rules(rules));
+    let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let setup = GameSetup {
+        seed: 5,
+        map: Arc::new(sta_content::fake::two_bases()),
+        content: Arc::clone(&db),
+        players: vec![seat(0, Control::Ai(super::SKIRMISH.into())), seat(1, Control::Idle)],
+        options: GameOptions::default(),
+    };
+    let mut sim = Sim::from_setup(&setup);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(0), v(0, 0), ahead).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), v(0, 600), ahead).unwrap();
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 1200), ahead).unwrap();
+    // Damage shields and hull below retreatStrength so idle repair queues the ship at `yard`.
+    sim.step(&[
+        Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::ShieldPercent(ship, Fixed::from_f64(0.10))) },
+        Command { player: PlayerId::SCRIPT, seq: 2, kind: CommandKind::Edit(Edit::Damage(ship, Fixed::from_int(300))) },
+    ]);
+    sim.step(&[]);
+    assert_eq!(sim.repairs().yard_of(ship), Some(yard), "sim queued the damaged AI craft at its yard");
+    assert!(sim.view().is_getting_repaired(ship), "view reports GettingRepaired");
+
+    let mut ctl = Registry::builtin().create_for_seat(super::SKIRMISH, &setup, PlayerId(0)).unwrap();
+    let mut events = Vec::<SimEvent>::new();
+    let mut reached_full = false;
+    for tick in 0..30 * u64::from(TICK_HZ) {
+        // Keep the enemy moving so `engage`/`go` would re-issue Move if the AI touched `ship`.
+        if tick % 15 == 0 {
+            let to = v(if (tick / 15) % 2 == 0 { 200 } else { -200 }, 1200);
+            let _ = sim.step(&[Command {
+                player: PlayerId::SCRIPT,
+                seq: tick as u32 + 1,
+                kind: CommandKind::ScriptOrder(Order::Move { units: vec![enemy], to, queue: false, mode: None }),
+            }]);
+        }
+        let view = sim.view();
+        let repairing_now = view.is_getting_repaired(ship);
+        let mut out = Vec::new();
+        ctl.think(&view, &events, &mut out);
+        if repairing_now {
+            for c in &out {
+                if let CommandKind::Order(o) = &c.kind {
+                    assert!(!units_of(o).contains(&ship), "AI must not order craft while queued for repair: {o:?}");
+                }
+            }
+        }
+        events = sim.step(&out).events;
+        if sim.unit(ship).is_some_and(|u| u.hull[0] >= u.hull[1] && u.shields.now[0] >= u.shields.max) {
+            reached_full = true;
+            break;
+        }
+    }
+    assert!(reached_full, "retreating AI craft should reach the yard and finish repairing without flip-flopping");
+}
+
 /// Plan once from a hand-built view: its own yard plus `crafts` (def name, flagged), the AIP
 /// list asking for `count` of `want`; returns what the yard was told to build.
 fn builds(tree: Option<&str>, want: &str, count: i32, crafts: &[(&str, bool)]) -> Vec<sta_core::ContentKey> {

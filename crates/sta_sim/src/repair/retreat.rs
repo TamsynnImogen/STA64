@@ -9,10 +9,12 @@
 //! - Measure: shield ratio in Armada I and stock Armada II; under the Fleet Operations hooks,
 //!   shield ratio when maximum shields exceed maximum hull, otherwise hull ratio.
 //! - Fallback: under the Fleet Operations hooks, if no eligible repair yard is available (or
-//!   `canShipyardRepair = 0`), the craft warps to the team's start position. Interim: what sets the
-//!   original's point is not established (bench), so the start position is STA64's stand-in.
-//! - Skips starbases, special-forces craft, immobile/dying/unfinished craft, and craft already
-//!   queued for repair. Armada I applies to AI-owned craft only until bench-confirmed.
+//!   `canShipyardRepair = 0`), the craft warps to the team's most recently founded finished base
+//!   (else the team's start position). Interim: what sets the original's point is not established
+//!   (bench #1772), so this is STA64's stand-in.
+//! - Skips starbases, special-forces craft, craft with a live scripted job (interim),
+//!   immobile/dying/unfinished craft, and craft already queued for repair. Armada I applies to
+//!   AI-owned craft only until bench-confirmed.
 
 use sta_content::Profile;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
@@ -94,6 +96,7 @@ impl Sim {
                 || !self.ai_seats.contains(&u.owner)
                 || self.repairs.yard_of(u.id).is_some()
                 || self.switches.get(u.id).special_forces
+                || self.scripted.job(u.id).is_some()
             {
                 continue;
             }
@@ -152,12 +155,28 @@ impl Sim {
             if self.apply_repair(owner, &[id], None, false) {
                 continue;
             }
-            if fo_hook
-                && let Some(rally) = self.starts.iter().find(|s| PlayerId(s.slot) == owner).map(|s| s.pos)
-                && self.units.get(id).is_some_and(|u| crate::combat::weapons::flat(u.pos, rally).1 > RALLY_ARRIVED_RANGE)
-            {
-                self.weapons.stop_attack(&self.units, owner, &[id]);
-                self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to: rally, queue: false });
+            if fo_hook {
+                // Interim stand-in: most recently founded finished starbase of the team, else its
+                // start position (bench #1772 for what sets the original's point).
+                let fallback = self
+                    .units
+                    .iter()
+                    .filter(|y| {
+                        y.owner == owner
+                            && y.kind == EntityKind::Station
+                            && !y.is_unfinished()
+                            && !y.flags.contains(UnitFlags::DYING)
+                            && db.unit(y.def).is_some_and(|d| d.is_starbase)
+                    })
+                    .max_by_key(|y| y.id)
+                    .map(|y| y.pos)
+                    .or_else(|| self.starts.iter().find(|s| PlayerId(s.slot) == owner).map(|s| s.pos));
+                if let Some(to) = fallback
+                    && self.units.get(id).is_some_and(|u| crate::combat::weapons::flat(u.pos, to).1 > RALLY_ARRIVED_RANGE)
+                    && self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false })
+                {
+                    self.weapons.stop_attack(&self.units, owner, &[id]);
+                }
             }
         }
     }

@@ -368,4 +368,116 @@ fn armada_one_ai_attacking_craft_retreats_on_shield_or_crew_branch() {
     order_attack(&mut sim, PlayerId(1), ship2, enemy);
     sim.step(&[]);
     assert_eq!(sim.repairs().yard_of(ship2), None, "A1 hit older than 1 s does not trigger");
+
+    // Crew branch in A1: crew below crewRetreatRatio and team pool > 100 triggers retreat.
+    let ship3 = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(400, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim.unit_mut(ship3).unwrap().crew = Some([Fixed::from_int(10), Fixed::from_int(100)]);
+    sim.economy.set_personnel(PlayerId(1), Some(Fixed::from_int(150)), None);
+    order_attack(&mut sim, PlayerId(1), ship3, enemy);
+    sim.step(&[]);
+    assert_eq!(sim.repairs().yard_of(ship3), Some(yard), "A1 AI attacking craft retreats on crew branch");
+}
+
+#[test]
+fn fo_can_shipyard_repair_false_falls_back_to_warp_even_with_a_yard_and_prefers_latest_base() {
+    let start_pos = v(-3000, -3000);
+    let starts = vec![StartPos { slot: 1, pos: start_pos, heading: (Fixed::ZERO, Fixed::ONE) }];
+    let db = make_db(
+        Profile::Fo4,
+        RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.15), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |u| {
+            if u.odf == "fx_cruiser" {
+                u.repair.can_shipyard_repair = Some(false);
+            } else if u.odf == "fx_station" {
+                u.is_starbase = true;
+            }
+        },
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), starts);
+    let _yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let _older_base = sim.spawn_def(db.key("fx_station").unwrap(), PlayerId(1), v(-1000, -1000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let latest_base_pos = v(-2000, 1500);
+    let _latest_base = sim.spawn_def(db.key("fx_station").unwrap(), PlayerId(1), latest_base_pos, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 2000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+
+    sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
+    sim.unit_mut(ship).unwrap().hull[0] = Fixed::from_int(200);
+    order_attack(&mut sim, PlayerId(1), ship, enemy);
+    stamp_hit(&mut sim, ship);
+    sim.step(&[]);
+
+    assert_eq!(sim.repairs().yard_of(ship), None, "canShipyardRepair = 0 refuses yard repair");
+    assert_eq!(sim.weapons.attack_of(ship), None, "attack cancelled when fallback warp accepted");
+    assert_eq!(sim.unit(ship).unwrap().target, Some(latest_base_pos), "warps to most recently founded base");
+}
+
+#[test]
+fn queued_craft_does_not_retrigger_and_zero_crew_class_skips_crew_branch() {
+    let db = make_db(
+        Profile::Sta2Classic,
+        RaceBoarding { retreat_strength: fx(0.10), crew_retreat_ratio: fx(0.50), ..RaceBoarding::default() },
+        RaceRepair { crew_red_status: Some(fx(0.50)), ..RaceRepair::default() },
+        |u| {
+            if u.odf == "fx_cruiser" {
+                u.crew = Fixed::ZERO;
+            }
+        },
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    let yard1 = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let yard2 = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 500), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 2000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+
+    // Class with crew cost 0 skips the crew branch even with low crew and large team pool.
+    sim.unit_mut(ship).unwrap().crew = Some([Fixed::from_int(1), Fixed::from_int(100)]);
+    sim.economy.set_personnel(PlayerId(1), Some(Fixed::from_int(500)), None);
+    order_attack(&mut sim, PlayerId(1), ship, enemy);
+    sim.step(&[]);
+    assert_eq!(sim.repairs().yard_of(ship), None, "crew cost 0 skips crew branch");
+
+    // Explicitly queue at the farther yard1, then drop shields and stamp hit: must NOT re-trigger to yard2.
+    sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
+    sim.step(&[Command {
+        player: PlayerId(1),
+        seq: 2,
+        kind: CommandKind::Order(Order::Repair { units: vec![ship], yard: Some(yard1) }),
+    }]);
+    assert_eq!(sim.repairs().yard_of(ship), Some(yard1));
+    assert_ne!(yard1, yard2);
+    stamp_hit(&mut sim, ship);
+    sim.step(&[]);
+    assert_eq!(sim.repairs().yard_of(ship), Some(yard1), "already-queued craft does not re-trigger");
+}
+
+#[test]
+fn craft_with_live_scripted_order_is_skipped() {
+    let db = make_db(
+        Profile::Sta2Classic,
+        RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.50), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |_| {},
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    let _yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 2000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+
+    // Give the craft a scripted Patrol job, then deplete shields and stamp a hit.
+    sim.step(&[Command {
+        player: PlayerId::SCRIPT,
+        seq: 1,
+        kind: CommandKind::ScriptOrder(Order::Patrol { units: vec![ship], points: vec![v(0, 600), v(0, 1200)] }),
+    }]);
+    assert!(sim.scripted.job(ship).is_some(), "scripted job is active");
+    sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
+    sim.unit_mut(ship).unwrap().crew = Some([Fixed::from_int(10), Fixed::from_int(100)]);
+    sim.economy.set_personnel(PlayerId(1), Some(Fixed::from_int(500)), None);
+    let _ = enemy;
+    stamp_hit(&mut sim, ship);
+    sim.step(&[]);
+    assert_eq!(sim.repairs().yard_of(ship), None, "live scripted job is not overridden");
+    assert!(sim.scripted.job(ship).is_some(), "scripted job stays intact");
 }

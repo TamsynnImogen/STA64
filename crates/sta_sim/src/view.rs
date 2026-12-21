@@ -631,6 +631,15 @@ impl WorldView {
         self.attrs.special_forces.binary_search(&id).is_ok()
     }
 
+    /// Whether the craft is currently queued for or undergoing yard repair (derived from `attrs.order_rows`).
+    pub fn is_getting_repaired(&self, id: EntityId) -> bool {
+        self.attrs
+            .order_rows
+            .binary_search_by_key(&id, |r| r.unit)
+            .ok()
+            .is_some_and(|i| self.attrs.order_rows[i].repair == crate::attrs::RepairJob::GettingRepaired)
+    }
+
     pub fn player(&self, id: PlayerId) -> Option<&PlayerView> {
         self.players.binary_search_by_key(&id, |p| p.id).ok().map(|i| &self.players[i])
     }
