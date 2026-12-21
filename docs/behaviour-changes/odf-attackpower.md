@@ -1,4 +1,4 @@
-# PR #NN: ODF: attackPower scores targets per game
+# PR #2404: ODF: attackPower scores targets per game
 
 Evidence grade: read from the executable (stock Armada II and the Roots engine, the same
 routine; the Fleet Operations hooks leave it alone), static.

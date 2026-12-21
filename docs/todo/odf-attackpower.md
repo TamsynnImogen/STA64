@@ -1,4 +1,4 @@
-# attackPower scores targets per game (#NN)
+# attackPower scores targets per game (#2404)
 
 ## Follow-ups
 
