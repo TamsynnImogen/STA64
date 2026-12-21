@@ -622,6 +622,29 @@ fn starts_toggled_on(feed: &HudFeed, id: sta_sim::EntityId, slot: u8) -> bool {
         .is_some_and(|(_, _, w)| w.starts_toggled_on)
 }
 
+/// Interim text shown when a stock palette sprite is unavailable (#2354).
+#[derive(Component)]
+pub(super) struct CellCaption;
+
+/// Sprite fonts, mixed scripts and the TTF fallback have different line
+/// heights. Fit the measured block, including wrapping, rather than counting
+/// characters. Both nodes use physical pixels before transforms. Clipping
+/// only the caption box protects the first layout without cropping button art.
+pub(super) fn fit_cell_captions(
+    mut labels: Query<(Ref<ComputedNode>, &ChildOf, &mut UiTransform), With<CellCaption>>,
+    boxes: Query<Ref<ComputedNode>>,
+) {
+    for (run, parent, mut transform) in &mut labels {
+        let Ok(area) = boxes.get(parent.parent()) else { continue };
+        if !run.is_changed() && !area.is_changed() { continue; }
+        let size = run.size();
+        if size.min_element() <= 0.0 || area.size().min_element() <= 0.0 { continue; }
+        let scale = (area.size() / size).min_element().min(1.0);
+        let fit = Vec2::splat(scale);
+        if transform.scale != fit { transform.scale = fit; }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_button(
     commands: &mut Commands,
@@ -679,13 +702,25 @@ fn spawn_button(
         ChildOf(parent),
         children![(
             GuiButtonLabel,
-            sprite_text_styled(
-                b.label.clone(),
-                (rect.h * 0.22).clamp(18.0, 22.0),
-                theme.text,
-                // STA64's fallback label (shown only where the sprite is missing), not in the original.
-                SpriteTextStyle::default().centered().wrapped(rect.w).stock_fallback(),
-            ),
+            Pickable::IGNORE,
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            children![(
+                CellCaption,
+                sprite_text_styled(
+                    b.label.clone(),
+                    (rect.h * 0.22).clamp(18.0, 22.0),
+                    theme.text,
+                    SpriteTextStyle::default().centered().centered_in_box().wrapped(rect.w).stock_fallback(),
+                ),
+            )],
         )],
     )).id();
     if let Some(name) = border {
