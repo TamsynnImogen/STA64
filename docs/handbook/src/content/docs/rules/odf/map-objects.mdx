@@ -116,8 +116,10 @@ Part of [ODF files](../). The key table is on that page.
   A ship that is cloaked or engaging its cloak treats a nebula with
   `disableCloak = 1` as it treats a damaging one: it goes round with the
   safety margin, enters it only when the destination is inside or there is no
-  way round, and a group with such a ship keeps out of it together. Uncloaked
-  ships cost it by time as above. This is STA64's own rule in every game; the
+  way round, and a group with such a ship keeps out of it together. A class
+  whose declared cost applies (`pathingCostAuthoritative = 1`, `-1`, or no known
+  effects) keeps that cost for cloaked ships too. Uncloaked ships cost it by
+  time as above. This is STA64's own rule in every game; the
   originals do not route by cloak.
   The tracks of Armada I's moving asteroid belts cost nothing to cross: ships
   steer round the moving fields themselves. An `ASTEROID_BELT_PATHING_COST` of
