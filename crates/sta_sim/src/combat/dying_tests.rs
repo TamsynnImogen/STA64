@@ -9,8 +9,8 @@ use sta_content::{ContentDb, Profile, UnitDef, WeaponKind};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
 use super::dying::{
-    phase_ticks, Dying, Row, DYING_HIT_STEP_TICKS, DYING_LATE_TICKS, DYING_MOVING_SPEED,
-    DYING_MOVING_TICKS, DYING_STANDING_TICKS,
+    phase_ticks, Dying, Row, DYING_HERO_TICKS, DYING_HIT_STEP_TICKS, DYING_LATE_TICKS, DYING_MOVING_SPEED,
+    DYING_MOVING_TICKS, DYING_STANDING_TICKS, ROOTS_DYING_MOVING_TICKS, ROOTS_DYING_STANDING_TICKS,
 };
 use crate::command::{Command, CommandKind, Edit, Order};
 use crate::event::SimEvent;
@@ -73,7 +73,7 @@ fn stock_heroes_use_the_long_death_phase_even_at_rest() {
 }
 
 /// FO 3 and FO 4 off Roots keep the stock dying phase (the hook runs the stock routines);
-/// Roots changes the death timer (not implemented) and removes the unit at once.
+/// Roots has its own lengths (see the Roots tests below).
 #[test]
 fn the_fleet_operations_profiles_off_roots_keep_the_stock_dying_phase() {
     for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
@@ -89,14 +89,92 @@ fn the_fleet_operations_profiles_off_roots_keep_the_stock_dying_phase() {
         let hit = g.kill_by_damage(ordinary);
         let hero_hit = g.kill_by_damage(hero);
         if profile == Profile::Fo4 {
-            assert_eq!(g.sim.dying_ends(ordinary), None, "Roots: no stock phase");
-            assert_eq!(g.sim.dying_ends(hero), None, "Roots: no stock phase");
+            assert_eq!(g.sim.dying_ends(ordinary), Some(hit + ROOTS_DYING_STANDING_TICKS + DYING_LATE_TICKS), "Roots");
+            assert_eq!(g.sim.dying_ends(hero), Some(hero_hit + DYING_HERO_TICKS + DYING_LATE_TICKS), "Roots");
         } else {
             assert_eq!(g.sim.dying_ends(ordinary), Some(hit + DYING_STANDING_TICKS + DYING_LATE_TICKS), "{profile:?}");
             // A hero takes the long phase even at rest, as in stock.
             assert_eq!(g.sim.dying_ends(hero), Some(hero_hit + DYING_MOVING_TICKS + DYING_LATE_TICKS), "{profile:?}");
             assert_eq!(g.until_removed(ordinary), hit + DYING_STANDING_TICKS + DYING_LATE_TICKS, "{profile:?}");
         }
+    }
+}
+
+/// Craft classes loaded from ODF text as the content loader reads them (`southBuffer`, `isHero`).
+fn load_crafts(profile: Profile, classes: &[(&str, &str)]) -> ContentDb {
+    let names: Vec<String> = classes.iter().map(|(name, _)| (*name).to_owned()).collect();
+    let (db, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &names, &mut |file, layer| {
+        let file = file.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+        let stem = file.strip_suffix(".odf")?;
+        let (_, text) = classes.iter().find(|(name, _)| *name == stem).filter(|_| layer == 0)?;
+        Some(format!("classLabel = craft\nmaxHealth = 80\n{text}"))
+    })
+    .unwrap();
+    db
+}
+
+/// The phase each class takes, killed at rest and killed moving faster than the threshold.
+fn phases(profile: Profile, classes: &[(&str, &str)]) -> Vec<(u64, u64)> {
+    let mut g = game(Arc::new(load_crafts(profile, classes)));
+    let fast = DYING_MOVING_SPEED + Fixed::ONE;
+    classes.iter().enumerate().map(|(i, (name, _))| {
+        let at_rest = g.put(name, 1, v(200 * i as i32, 0));
+        let moving = g.put(name, 1, v(200 * i as i32, 1000));
+        g.sim.units.get_mut(moving).unwrap().speed = fast;
+        let k = g.kill_by_damage(at_rest);
+        let rest = g.sim.dying_ends(at_rest).unwrap() - k;
+        g.sim.units.get_mut(moving).unwrap().speed = fast;
+        let k = g.kill_by_damage(moving);
+        (rest, g.sim.dying_ends(moving).unwrap() - k)
+    }).collect()
+}
+
+/// Roots: its own standing and moving lengths; a class whose `southBuffer` is zero takes the
+/// standing length when it dies moving, minus zero does not count as zero, and an absent key is
+/// Roots' non-zero default. The speed test comes before the hero test.
+#[test]
+fn roots_south_buffer_zero_gives_a_moving_death_the_standing_length() {
+    let (standing, moving, hero) = (
+        ROOTS_DYING_STANDING_TICKS + DYING_LATE_TICKS,
+        ROOTS_DYING_MOVING_TICKS + DYING_LATE_TICKS,
+        DYING_HERO_TICKS + DYING_LATE_TICKS,
+    );
+    let classes = [
+        ("absent", ""),
+        ("zero", "southBuffer = 0\n"),
+        ("minus_zero", "southBuffer = -0.0\n"),
+        ("placed", "southBuffer = 20\n"),
+        ("hero", "isHero = 1\n"),
+        ("hero_zero", "isHero = 1\nsouthBuffer = 0\n"),
+    ];
+    assert_eq!(phases(Profile::Fo4, &classes), [
+        (standing, moving),
+        (standing, standing),
+        (standing, moving),
+        (standing, moving),
+        (hero, moving),
+        (hero, standing),
+    ]);
+    const { assert!(ROOTS_DYING_STANDING_TICKS < DYING_STANDING_TICKS && ROOTS_DYING_MOVING_TICKS < DYING_MOVING_TICKS) };
+}
+
+/// Every other Armada II family profile keeps the stock lengths and reads no `southBuffer` here
+/// (Armada I has no such key; its lengths are covered above).
+#[test]
+fn the_south_buffer_death_switch_is_roots_only() {
+    let (standing, moving) = (DYING_STANDING_TICKS + DYING_LATE_TICKS, DYING_MOVING_TICKS + DYING_LATE_TICKS);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let got = phases(profile, &[("absent", ""), ("zero", "southBuffer = 0\n")]);
+        assert_eq!(got, [(standing, moving), (standing, moving)], "{profile:?}");
+    }
+}
+
+/// The switch is a rule the sim reads: in the Roots content digest, nowhere else.
+#[test]
+fn the_south_buffer_death_switch_moves_only_the_roots_digest() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let digest = |text: &str| load_crafts(profile, &[("ship", text)]).hash();
+        assert_eq!(digest("southBuffer = 0\n") != digest(""), profile == Profile::Fo4, "{profile:?}");
     }
 }
 

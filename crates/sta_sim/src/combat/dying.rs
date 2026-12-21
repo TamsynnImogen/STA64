@@ -8,6 +8,11 @@
 //!   for craft moving faster than [`DYING_MOVING_SPEED`] or marked `isHero`. Removal comes
 //!   [`DYING_LATE_TICKS`] later (measured, repeated). Craft and stations share the rule
 //!   (read from the executable, static).
+//! - Roots (`Fo4`) keeps the routine with its own lengths, [`ROOTS_DYING_STANDING_TICKS`] and
+//!   [`ROOTS_DYING_MOVING_TICKS`] (the hero length is the stock one), and in the moving branch
+//!   takes the moving length only for a class whose `southBuffer` is not zero, else the standing
+//!   one (`UnitDef::drifts_when_dying`). The speed test comes first, so a fast hero takes the
+//!   moving branch's length (read from the executable, static; not measured).
 //! - Each further hit that lands during the phase does no damage (the hull is at zero, so
 //!   `damage::apply` sends it with a zero split) and takes [`DYING_HIT_STEP_TICKS`] off what
 //!   is left; a hit with less than that left removes the unit on the next tick (measured,
@@ -66,6 +71,13 @@ pub const DYING_HIT_STEP_TICKS: Tick = TICK_HZ as Tick / 2;
 /// A unit faster than this, in units per second, takes the long phase (read from the
 /// executable, static; both sides of it measured).
 pub const DYING_MOVING_SPEED: Fixed = Fixed::ONE;
+/// Phase length of a hero class at rest or slow, the same in every Armada II family engine,
+/// Roots included (read from the executables, static); stock's equals its moving length.
+pub const DYING_HERO_TICKS: Tick = 5 * TICK_HZ as Tick;
+/// Roots' standing length: two and a half seconds (read from the executable, static).
+pub const ROOTS_DYING_STANDING_TICKS: Tick = 5 * TICK_HZ as Tick / 2;
+/// Roots' moving length: four seconds (read from the executable, static).
+pub const ROOTS_DYING_MOVING_TICKS: Tick = 4 * TICK_HZ as Tick;
 
 /// One unit in its dying phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +151,20 @@ impl Dying {
 /// Phase length plus the late ticks, by the unit's speed at hull zero.
 pub(crate) fn phase_ticks(speed: Fixed) -> Tick {
     let length = if speed.abs() > DYING_MOVING_SPEED { DYING_MOVING_TICKS } else { DYING_STANDING_TICKS };
+    length + DYING_LATE_TICKS
+}
+
+/// Roots' phase length plus the late ticks: the speed test first; past it the moving length only
+/// when the class drifts ([`sta_content::UnitDef::drifts_when_dying`]), else the standing one;
+/// below it the hero length for a hero, else the standing one (read from the executable, static).
+pub(crate) fn roots_phase_ticks(speed: Fixed, def: &sta_content::UnitDef) -> Tick {
+    let length = if speed.abs() > DYING_MOVING_SPEED {
+        if def.drifts_when_dying() { ROOTS_DYING_MOVING_TICKS } else { ROOTS_DYING_STANDING_TICKS }
+    } else if def.stats.is_hero == Some(true) {
+        DYING_HERO_TICKS
+    } else {
+        ROOTS_DYING_STANDING_TICKS
+    };
     length + DYING_LATE_TICKS
 }
 
@@ -275,10 +301,12 @@ impl Sim {
             // FO engines, which keep the stock routine (read from the executable and the hook,
             // static); only Native, which has no stock phase, leaves it out.
             let profile = db.profile();
-            let duration = if (profile == sta_content::Profile::Sta1Classic || profile.is_armada2())
+            let duration = if profile == sta_content::Profile::Fo4 {
+                roots_phase_ticks(u.speed, def)
+            } else if (profile == sta_content::Profile::Sta1Classic || profile.is_armada2())
                 && def.stats.is_hero == Some(true)
             {
-                DYING_MOVING_TICKS + DYING_LATE_TICKS
+                DYING_HERO_TICKS + DYING_LATE_TICKS
             } else {
                 phase_ticks(u.speed)
             };

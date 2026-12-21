@@ -2911,7 +2911,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     // plan sets `checkTechnologyAvailable` to 0 (`sta_sim` replacement): a rule the sim reads, so digested.
     if era == ContentEra::Current && db.tech.is_some() && matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4) {
         for (race, plan) in db.instant_action.iter() {
-            if plan.aip.int("checkTechnologyAvailable") == Some(0) {
+            if plan.aip.skips_technology_check() {
                 out.push(DigestEntry::new(digest::key("ai:replacement-skips-tech:", race), "on"));
             }
         }
@@ -3026,6 +3026,12 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                     && db.unit_features(u).dying_phase && u.stats.is_hero == Some(true)
                 {
                     out.push(DigestEntry::new(digest::key("hero-destruction:", name), "1"));
+                }
+                // Roots: a zero `southBuffer` gives a fast-dying unit the standing length (`sta_sim` dying).
+                if era == ContentEra::Current && db.profile == Profile::Fo4 && db.unit_features(u).dying_phase
+                    && !u.drifts_when_dying()
+                {
+                    out.push(DigestEntry::new(digest::key("standing-death:", name), "1"));
                 }
                 if let Some(facings) = u.shield_facings {
                     let mut entry = Canon::new();

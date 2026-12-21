@@ -184,3 +184,23 @@ each by default. Set `HardpointCapacity` or `InteractionCapacity` on the
 numbered prefix to zero for unlimited visits. With `AvoidHost` enabled,
 the roaming distance starts outside the hull. Use `MinRadius`, `MaxRadius`
 and `HostClearance` to adjust the volume.
+
+## How long a unit takes to die
+
+A craft or station whose hull reaches zero stays in the world for a short
+dying phase and is then removed. Its length depends on how fast the unit was
+moving: faster than a fixed engine threshold gives the moving length, otherwise
+the standing length, and a hero (`isHero = 1`) that is not moving fast takes
+the hero length. Armada II and both Fleet Operations engines off Roots use the
+same lengths; Roots has shorter standing and moving lengths of its own.
+
+Roots also reads `southBuffer` on the dying unit's class here. A unit that dies
+moving fast takes the moving length only when its class `southBuffer` is not
+zero; with `southBuffer = 0` it takes the standing length, the quick death the
+Roots engine offers for ships. The test is on the exact value, so `-0` counts as
+set. Without the key the class keeps Roots' small non-zero default, so the
+moving length. The speed test comes first: a hero that dies moving fast follows
+the same `southBuffer` rule. No other game reads `southBuffer` for this; on a
+station it still widens the placement box (see
+[map objects](../map-objects/)).
+
