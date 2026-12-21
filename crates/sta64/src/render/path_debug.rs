@@ -9,10 +9,11 @@
 //!   (cyan, a tick at each turn point), the planner's aim (magenta) and steering's aim (yellow,
 //!   with the line the craft steers along), a ring round the craft in the moving-field judge's
 //!   colour (green clear, yellow pass, red wait) with an arc arrow for the side it goes round,
-//!   each field the judge weighs (orange, red where the straight course meets it) with its ghost where it
-//!   will be when the craft gets there and the ring's tangent points, the stuck-order watch's
-//!   keep-out disc (red), and a line to a follower's formation leader (blue). A text panel on the
-//!   right lists each craft's decision, side, fields, and the watch's time without progress.
+//!   each field the judge weighs (orange, red where the straight course meets it) with its ghost
+//!   where it will be when the craft gets there and the ring's tangent points, the stuck-order
+//!   watch's keep-out disc (red), and a line to a follower's formation leader (blue). A text panel
+//!   on the right lists each craft's decision, side, fields, and the watch's time without
+//!   progress.
 //! - **Map layer:** station outlines, footprint boxes and static solids (white), costed hazards
 //!   (orange, brighter for dearer, red where impassable, costs in the panel), and the moving
 //!   fields with a velocity arrow (five seconds of motion).
