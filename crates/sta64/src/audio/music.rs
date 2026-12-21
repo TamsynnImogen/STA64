@@ -123,6 +123,8 @@ pub struct Director {
     cursors: [Cursor; 3],
     /// A cineractive is on: the ambient music is stopped and none starts (see [`Director::set_hold`]).
     hold: bool,
+    /// The current stream or failed lookup belongs to a previous menu or mount.
+    restart_menu: bool,
 }
 
 impl Director {
@@ -138,6 +140,7 @@ impl Director {
             retry_at: None,
             cursors: Default::default(),
             hold: false,
+            restart_menu: false,
         }
     }
 
@@ -163,7 +166,15 @@ impl Director {
         self.playing.as_ref().map(|p| p.name.as_str())
     }
 
+    fn invalidate_menu(&mut self) {
+        self.cursors[Mode::Menu as usize] = Cursor::default();
+        self.restart_menu = self.mode == Some(Mode::Menu);
+    }
+
     pub fn set_config(&mut self, cfg: MusicConfig) {
+        if self.cfg.menu != cfg.menu {
+            self.invalidate_menu();
+        }
         // A new play list starts at its first track.
         if self.cfg.calm != cfg.calm {
             self.cursors[Mode::Calm as usize] = Cursor::default();
@@ -228,7 +239,7 @@ impl Director {
         self.threat = (self.threat - self.cfg.threat_decay * dt).max(0.0);
         let mut out = Vec::new();
         let want = self.wanted();
-        let changed = want != self.mode;
+        let changed = std::mem::take(&mut self.restart_menu) || want != self.mode;
         if changed {
             if self.playing.take().is_some() {
                 out.push(Out::Stop);
@@ -326,10 +337,15 @@ fn context_from_state(state: Option<Res<State<AppState>>>, mut ctx: ResMut<Conte
 fn sync_director(
     ctx: Res<Context>,
     cfg: Res<MusicConfig>,
+    mounted: Option<Res<crate::viewer::Mounted>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
     mut st: ResMut<MusicState>,
 ) {
+    // A mod may supply different samples under exactly the same audio name.
+    if mounted.is_some_and(|v| v.is_changed() && !v.is_added()) {
+        st.director.invalidate_menu();
+    }
     if cfg.is_changed() {
         st.director.set_config(cfg.clone());
     }
@@ -415,6 +431,21 @@ mod tests {
 
     fn play(name: &str, mode: Mode) -> Out {
         Out::Play { name: name.into(), mode }
+    }
+
+    #[test]
+    fn replacing_menu_music_interrupts_the_previous_mount_and_its_retry() {
+        let mut director = Director::new(cfg());
+        director.set_context(Context::Menu);
+        assert_eq!(step(&mut director, 0.0), [play("menu1", Mode::Menu)]);
+        let mut next = cfg();
+        next.menu = list(&["bad"]);
+        director.set_config(next);
+        assert_eq!(step(&mut director, 0.1), [Out::Stop]);
+        director.set_config(cfg());
+        assert_eq!(step(&mut director, 0.1), [play("menu1", Mode::Menu)]);
+        director.set_config(cfg());
+        assert!(step(&mut director, 0.1).is_empty());
     }
 
     #[test]
@@ -638,6 +669,28 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn remount_restarts_a_same_named_menu_track_once_even_before_it_ends() {
+        use crate::viewer::Mounted;
+
+        let (mut app, log) = app(MusicConfig { menu: list(&["audio-test:100"]), ..default() }, Context::Silent);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+        app.insert_resource(Mounted(sta_vfs::Vfs::default()));
+        *app.world_mut().resource_mut::<Context>() = Context::Menu;
+        app.update();
+        assert_eq!(plays(&log), ["audio-test:100"]);
+        app.world_mut().resource_mut::<Mounted>().0 = sta_vfs::Vfs::default();
+        app.update();
+        app.update();
+        let calls: Vec<_> = log.drain().into_iter().filter(|c| matches!(c,
+            Call::StopBus { bus: Bus::Music } | Call::Play { bus: Bus::Music, .. }
+        )).collect();
+        assert_eq!(calls, [
+            Call::StopBus { bus: Bus::Music },
+            Call::Play { name: "audio-test:100".into(), bus: Bus::Music, at: None },
+        ]);
     }
 
     #[test]

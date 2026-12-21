@@ -148,7 +148,7 @@ impl Plugin for FlowPlugin {
                     drive_load.run_if(in_state(AppState::Loading)),
                     (leave_keys, on_leave).chain().run_if(in_state(AppState::InGame)),
                     show_match_ui.after(crate::ui::presentation::consume),
-                    apply_menu_music,
+                    apply_menu_music.after(remount),
                 )
                     .in_set(GameSet::Ui),
             );

@@ -266,8 +266,9 @@ impl Plugin for AudioPlugin {
             .init_resource::<Volumes>()
             .init_resource::<SoundMute>()
             .insert_resource(Resolver(Box::new(StubResolver::default())))
-            .add_message::<crate::frontend::screens::ModChosen>()
-            .add_systems(Update, remount_sound.in_set(GameSet::Audio).before(play_sounds))
+            .add_systems(Update, remount_sound.after(GameSet::Ui).before(GameSet::Audio)
+                .run_if(resource_exists_and_changed::<crate::viewer::Mounted>)
+                .run_if(not(resource_added::<crate::viewer::Mounted>)))
             .add_systems(Update, (sync_volumes, sync_distance_model, sync_listener, play_sounds, play_script_sounds, stop_sounds, stop_script_sounds, fade_script_sounds, audio_test_key).chain().in_set(GameSet::Audio));
         // Manual check: `sta64 --audio-test` plays a tone on each bus at startup, F9 repeats it.
         if tones {
@@ -276,14 +277,11 @@ impl Plugin for AudioPlugin {
     }
 }
 
-/// The front end's "use mod" remounts the install (`game::flow`); the sound tables follow. The
-/// resolver owns its own mount, so without this it keeps the events and files of the mount the
-/// game started with and every event name the new mod's ODFs give misses (the Classic mod's
-/// units went silent on a Roots start). The race the voices set is kept.
-fn remount_sound(mut chosen: MessageReader<crate::frontend::screens::ModChosen>, flow: Option<Res<crate::game::flow::FlowConfig>>, mut resolver: ResMut<Resolver>, mut commands: Commands) {
-    let Some(crate::frontend::screens::ModChosen(folder)) = chosen.read().last().cloned() else { return };
-    let Some(root) = flow.and_then(|f| f.install_root.clone()) else { return };
-    let Some(mut fresh) = BankResolver::mount(&root, folder.as_deref()) else { return };
+/// Follow the accepted mount before any music or effect resolves. A rejected
+/// menu choice never commits Mounted and must leave the current bank alone.
+/// Vfs clones share the layer indices and archive handles.
+fn remount_sound(mounted: Res<crate::viewer::Mounted>, mut resolver: ResMut<Resolver>, mut commands: Commands) {
+    let mut fresh = BankResolver::new(mounted.0.clone());
     fresh.race = resolver.0.race();
     commands.insert_resource(fresh.ui_sounds());
     resolver.0 = Box::new(fresh);
@@ -588,7 +586,7 @@ mod tests {
         w
     }
 
-    /// The front end's mod switch (`ModChosen`) moves the resolver to the new mount and back:
+    /// A committed front end mount moves the resolver to the new mount and back:
     /// a Classic-style mod whose event names the base game lacks must not stay silent.
     #[test]
     fn a_mod_switch_remounts_the_sound_tables() {
@@ -598,7 +596,7 @@ mod tests {
     }
 
     fn check_sound_remount(direct_data: bool) {
-        use crate::frontend::screens::ModChosen;
+        use crate::viewer::Mounted;
         let dir = std::env::temp_dir().join(format!("sta64-voices-remount-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let data = dir.join("Data");
@@ -617,7 +615,7 @@ mod tests {
         app.insert_non_send(Mixer::new(Box::new(null)));
         app.add_plugins(AudioPlugin::default());
         let root = if direct_data { &data } else { &dir };
-        app.insert_resource(crate::game::flow::FlowConfig { install_root: Some(root.clone()) });
+        app.insert_resource(Mounted(sta_content::profile::mount_install(root.as_path(), None).unwrap().0));
         let mut base = BankResolver::mount(root, None).unwrap();
         base.set_race(Some("federation"));
         app.insert_resource(Resolver(Box::new(base)));
@@ -625,12 +623,12 @@ mod tests {
         let frames = |app: &mut App, name: &str| app.world_mut().resource_mut::<Resolver>().0.resolve(name).map(|s| s.frames.len());
         assert_eq!((frames(&mut app, "BaseHail"), frames(&mut app, "ModHail")), (Some(3), None));
 
-        app.world_mut().write_message(ModChosen(Some("Plain Mod".into())));
+        app.insert_resource(Mounted(sta_content::profile::mount_install(root, Some("Plain Mod")).unwrap().0));
         app.update();
         assert_eq!((frames(&mut app, "BaseHail"), frames(&mut app, "ModHail")), (None, Some(5)), "the mod's tables after the switch");
         assert_eq!(app.world().resource::<Resolver>().0.race().as_deref(), Some("federation"), "the race the voices set survives");
 
-        app.world_mut().write_message(ModChosen(None));
+        app.insert_resource(Mounted(sta_content::profile::mount_install(root.as_path(), None).unwrap().0));
         app.update();
         assert_eq!((frames(&mut app, "BaseHail"), frames(&mut app, "ModHail")), (Some(3), None), "and back to the base game");
         std::fs::remove_dir_all(dir).ok();
@@ -642,7 +640,7 @@ mod tests {
     /// the live resolver as they do on a fresh mount of the same layers. Prints the table.
     #[test]
     fn real_install_voices_follow_the_front_end_mod_switch() {
-        use crate::frontend::screens::ModChosen;
+        use crate::viewer::Mounted;
         let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
         let root = found.root_string();
         let modname = found.active_mod.clone().unwrap_or_else(|| "STA2 Classic Mod".into());
@@ -667,17 +665,17 @@ mod tests {
         let mut app = App::new();
         app.insert_non_send(Mixer::new(Box::new(null)));
         app.add_plugins(AudioPlugin::default());
-        app.insert_resource(crate::game::flow::FlowConfig { install_root: Some(root.clone()) });
+        app.insert_resource(Mounted(sta_content::profile::mount_install(root.as_path(), None).unwrap().0));
         app.insert_resource(Resolver(Box::new(fresh(None))));
         app.update();
         let race_list = sta_content::race::skirmish_races(&races, &db);
         assert!(!race_list.is_empty());
         let live = |app: &mut App, race: &str| count(&mut *app.world_mut().resource_mut::<Resolver>().0, race);
         let before: Vec<_> = race_list.iter().map(|r| live(&mut app, r)).collect();
-        app.world_mut().write_message(ModChosen(Some(modname.clone())));
+        app.insert_resource(Mounted(sta_content::profile::mount_install(&root, Some(&modname)).unwrap().0));
         app.update();
         let after: Vec<_> = race_list.iter().map(|r| live(&mut app, r)).collect();
-        app.world_mut().write_message(ModChosen(None));
+        app.insert_resource(Mounted(sta_content::profile::mount_install(root.as_path(), None).unwrap().0));
         app.update();
         let back: Vec<_> = race_list.iter().map(|r| live(&mut app, r)).collect();
         // A resolver advances its variant roll across races. Restarting the reference
