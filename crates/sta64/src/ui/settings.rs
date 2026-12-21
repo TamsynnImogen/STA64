@@ -123,7 +123,10 @@ impl Stored {
             let ok = match name {
                 "version" => {
                     match value.parse::<u32>() {
-                        Ok(v) if v > VERSION => warnings.push(format!("written by a newer version ({v}); reading what is understood")),
+                        Ok(v) if v > VERSION => {
+                            file_version = v;
+                            warnings.push(format!("written by a newer version ({v}); reading what is understood"));
+                        }
                         Ok(v) => file_version = v,
                         Err(_) => warnings.push(format!("line {at}: version '{value}' is not a number")),
                     }
@@ -887,6 +890,9 @@ mod tests {
         }
         let (s, _) = Stored::parse("version = 2\ngraphics_detail = 3\n");
         assert_eq!(s.settings.graphics_detail, Some(3));
+        // A newer file is not migrated either.
+        let (s, w) = Stored::parse("version = 9\ngraphics_detail = 3\n");
+        assert_eq!((s.settings.graphics_detail, w.len()), (Some(3), 1));
         // 3 and 4 were never valid in version 1.
         let (s, w) = Stored::parse("version = 1\ngraphics_detail = 3\n");
         assert_eq!((s.settings.graphics_detail, w.len()), (None, 0));
