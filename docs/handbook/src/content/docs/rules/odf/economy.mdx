@@ -14,6 +14,7 @@ sources:
   - crates/sta_sim/src/economy/recycle.rs
   - crates/sta_content/src/unit.rs
   - crates/sta_content/src/build_time.rs
+  - crates/sta64/src/frontend/build_time.rs
   - crates/sta_sim/src/production/mod.rs
   - crates/sta_sim/src/replacement.rs
   - crates/sta_sim/src/production/transfer.rs
@@ -395,7 +396,9 @@ metalRecyclingFraction = 0.5
   profiles scale `recycleTime` (or build time times that share) for items with
   `ship = 1` or `trade_station = 1`, but not `evolve = 1`, as their hooks do.
   Armada I has no such modifier. Saves, replays and network games carry the
-  value. The set-up screens do not offer it yet.
+  value. Use the minus and plus buttons in Instant Action under **Advanced**
+  or in the host lobby. Guests see the host's choice. Instant Action saves
+  the percentage with the other setup settings. Older presets start at 100 percent.
 
   ```ini
   // mymod_frigate.odf: 40 seconds, 20 at a 50 percent modifier

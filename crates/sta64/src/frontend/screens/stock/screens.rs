@@ -600,6 +600,14 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     }
     act_button(p, ctx, b, Slot::Advanced, &tr("Advanced"), Act::Goto(Screen::Advanced));
 
+    if ctx.armada_ii() {
+        let r = position(ctx, b, Slot::SetupLoad);
+        let theme = at_height(t, r.height());
+        put(p, Slot::SetupLoad, r, (
+            kit_button(&theme, &cap(ctx, "load_game", "Load game"), r.width()),
+            crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load),
+        ));
+    }
     act_button(p, ctx, b, Slot::SetupBack, &cap(ctx, "previous_menu", "Previous menu"), Act::Goto(Screen::Main));
     if draft.to_setup(ctx.data).is_some() {
         act_button(p, ctx, b, Slot::Launch, &cap(ctx, "launch", "Launch"), Act::Launch);
@@ -655,9 +663,11 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         StartingResources::Lots => ("sr_lots", "Resources: Lots"),
     };
     act_button(p, ctx, b, Slot::AdvancedResources, &cap(ctx, key, fallback), Act::CycleResources);
-    match super::super::view::officer_caption(ctx) {
-        Some(caption) => act_button(p, ctx, b, Slot::AdvancedOfficers, &caption, Act::CycleOfficerLimit),
-        None => off_button(p, ctx, b, Slot::AdvancedOfficers, &tr("Officer limit unavailable")),
+    if ctx.data.show_officer_limit {
+        match super::super::view::officer_caption(ctx) {
+            Some(caption) => act_button(p, ctx, b, Slot::AdvancedOfficers, &caption, Act::CycleOfficerLimit),
+            None => off_button(p, ctx, b, Slot::AdvancedOfficers, &tr("Officer limit unavailable")),
+        }
     }
     let profile = ctx.data.content.profile();
     if crate::frontend::tech_level::count(profile) > 1 {
@@ -676,6 +686,12 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         );
     }
     act_button(p, ctx, b, Slot::AdvancedSpeed, &trf("Game speed: {0}", &[&ctx.draft.speed.label()]), Act::CycleMatchSpeed);
+    let r = position(ctx, b, Slot::AdvancedBuildTime);
+    if let Some(control) = crate::frontend::build_time::control(
+        t, r.size(), profile, ctx.draft.options.build_time_percent, true, Act::SetBuildTime,
+    ) {
+        put(p, Slot::AdvancedBuildTime, r, control);
+    }
     if let Some(caption) = super::super::view::directors_caption(ctx) {
         act_button(p, ctx, b, Slot::AdvancedDirectorsCut, &caption, Act::ToggleDirectorsCut);
     }

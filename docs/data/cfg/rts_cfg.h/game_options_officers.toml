@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "GAME_OPTIONS_OFFICERS"
+status = "yes"
+note = "Fleet Operations setup and lobby officer selector visibility. The hook checks for 1 (static). The guide gives the default as enabled. The underlying limits still apply when hidden."
+ignored = ["A1", "A2"]

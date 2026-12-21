@@ -4,6 +4,8 @@ description: Change global tuning in RTS_CFG.h and art settings in ART_CFG.h, wi
 status: partial
 sources:
   - crates/sta_content/src/rules.rs
+  - crates/sta64/src/frontend/screens/data.rs
+  - crates/sta64/src/game/flow.rs
   - crates/sta_content/src/race.rs
   - crates/sta_sim/src/spawn.rs
   - crates/sta_sim/src/alert.rs
@@ -57,6 +59,14 @@ layer below" (D11). Write only what you change:
 Each self-include takes the next copy down; if no copy is left the include is
 dropped. An include of another file name takes that file's top copy. A loop
 between different files is an error and is reported with the file chain.
+
+### Show or hide the officer selector
+
+For Fleet Operations profiles, set `GAME_OPTIONS_OFFICERS` to `0` to hide
+the selector in Advanced and the lobby. Set it to `1` or omit the field
+to show the selector. The limit still comes from the selected
+`MP_OFFICER_LIMIT` entry. Hiding the control leaves that rule in force.
+Armada I and stock Armada II ignore the visibility switch.
 
 ### See which of your keys are ignored
 

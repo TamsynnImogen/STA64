@@ -89,6 +89,32 @@ fn save_from_the_menu(app: &mut App, name: &str) {
 }
 
 #[test]
+fn armada_ii_setup_opens_load_and_returns_to_the_same_screen() {
+    use crate::frontend::screens::{ScreenData, SetupDraft};
+    let dir = temp_dir("setup-load");
+    for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+        let mut a = menu_app(&dir, true);
+        a.world_mut().resource_mut::<ScreenData>().content = Arc::new(
+            sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap(),
+        );
+        a.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+        settle(&mut a, 4);
+        click_where(&mut a, Act::Goto(Screen::Setup));
+        click_where(&mut a, Act::CycleResources);
+        let before = a.world().resource::<SetupDraft>().options.clone();
+        let button = a.world_mut().query_filtered::<Entity, With<OpenSaveButton>>().single(a.world()).unwrap();
+        click(a.world_mut(), button);
+        settle(&mut a, 3);
+        assert!(screen(&a).open && screen(&a).mode == SaveMode::Load);
+        click_where(&mut a, SaveAct::Back);
+        assert!(!screen(&a).open);
+        assert_eq!(*a.world().resource::<State<Screen>>().get(), Screen::Setup);
+        assert_eq!(a.world().resource::<SetupDraft>().options, before);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_save_made_from_the_in_game_menu_is_listed_with_its_description_and_loads_from_the_menu_and_from_the_front_end() {
     let dir = temp_dir("menu");
     let data = armed();

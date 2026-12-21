@@ -154,12 +154,14 @@ pub enum Slot {
     RandomPlacement,
     Advanced,
     SetupBack,
+    SetupLoad,
     Launch,
     AdvancedTitle,
     AdvancedResources,
     AdvancedTechLevel,
     AdvancedOfficers,
     AdvancedSpeed,
+    AdvancedBuildTime,
     AdvancedDirectorsCut,
     AdvancedDefault,
     AdvancedCancel,
@@ -277,12 +279,13 @@ pub fn region(slot: Slot) -> Region {
         Slot::Advanced => a(483.0, 414.0, 280.0, 37.0),
         // The footer is anchored below both panels.
         Slot::SetupBack => e(11.0, 568.0, 192.0, 32.0),
-        Slot::Launch => e(616.0, 568.0, 172.0, 32.0),
+        Slot::Launch | Slot::SetupLoad => e(616.0, 568.0, 172.0, 32.0),
         Slot::AdvancedTitle => a(173.0, 98.0, 454.0, 40.0),
         Slot::AdvancedResources => a(173.0, 196.0, 215.0, 40.0),
         Slot::AdvancedTechLevel => a(173.0, 304.0, 454.0, 40.0),
         Slot::AdvancedOfficers => a(173.0, 250.0, 215.0, 40.0),
         Slot::AdvancedSpeed => a(412.0, 196.0, 215.0, 40.0),
+        Slot::AdvancedBuildTime => a(173.0, 356.0, 454.0, 40.0),
         Slot::AdvancedDirectorsCut => a(412.0, 250.0, 215.0, 40.0),
         Slot::AdvancedClose => a(173.0, 471.0, 130.0, 36.0),
         Slot::AdvancedCancel => a(335.0, 471.0, 130.0, 36.0),
@@ -327,12 +330,15 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
         Slot::LoadSettings => a(593.0, 440.0, 188.0, 24.0),
         Slot::Advanced => a(607.0, 486.0, 160.0, 22.0),
         Slot::SetupBack => a(11.0, 575.0, 150.0, 22.0),
-        Slot::Launch => a(616.0, 575.0, 172.0, 22.0),
+        // Armada II keeps Launch in the centre and Load on the right (measured).
+        Slot::Launch => m(314.0, 575.0, 172.0, 22.0),
+        Slot::SetupLoad => m(616.0, 575.0, 172.0, 22.0),
         Slot::AdvancedTitle => a(190.0, 97.0, 420.0, 26.0),
         Slot::AdvancedResources => a(175.0, 147.0, 203.0, 34.0),
         Slot::AdvancedTechLevel => a(175.0, 263.0, 450.0, 34.0),
         Slot::AdvancedOfficers => a(175.0, 205.0, 203.0, 34.0),
         Slot::AdvancedSpeed => a(422.0, 147.0, 203.0, 34.0),
+        Slot::AdvancedBuildTime => a(175.0, 321.0, 450.0, 34.0),
         Slot::AdvancedDirectorsCut => a(422.0, 205.0, 203.0, 34.0),
         Slot::AdvancedClose => a(170.0, 495.0, 125.0, 22.0),
         Slot::AdvancedCancel => a(337.5, 495.0, 125.0, 22.0),
@@ -390,6 +396,7 @@ pub(super) fn fleet_ops_region(slot: Slot) -> Region {
         Slot::AdvancedTechLevel => e(145.0, 254.0, 495.0, 28.0),
         Slot::AdvancedOfficers => e(145.0, 170.0, 185.0, 28.0),
         Slot::AdvancedSpeed => e(445.0, 128.0, 195.0, 28.0),
+        Slot::AdvancedBuildTime => a(420.0, 170.0, 235.0, 28.0),
         Slot::AdvancedDirectorsCut => e(145.0, 212.0, 185.0, 28.0),
         Slot::AdvancedClose => e(86.0, 504.0, 102.0, 20.0),
         Slot::AdvancedCancel => e(349.0, 504.0, 102.0, 20.0),
@@ -475,6 +482,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn armada_ii_setup_keeps_launch_between_back_and_load_game() {
+        let at = |slot| armada_ii_region(slot).px(DESIGN);
+        let launch = at(Slot::Launch);
+        assert_eq!(launch.center().x, DESIGN.x / 2.0);
+        assert!(at(Slot::SetupBack).max.x < launch.min.x);
+        assert!(launch.max.x < at(Slot::SetupLoad).min.x);
+        assert!(at(Slot::SetupLoad).max.x <= DESIGN.x);
+    }
+
+    #[test]
     fn the_box_keeps_the_design_shape_between_4_3_and_16_9() {
         // (window, expected aspect)
         for (avail, want) in [
@@ -541,6 +558,7 @@ mod tests {
             Slot::AdvancedTechLevel,
             Slot::AdvancedOfficers,
             Slot::AdvancedSpeed,
+            Slot::AdvancedBuildTime,
             Slot::AdvancedDirectorsCut,
             Slot::AdvancedClose,
             Slot::AdvancedCancel,

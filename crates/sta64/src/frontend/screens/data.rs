@@ -131,6 +131,9 @@ pub struct ScreenData {
     pub content: Arc<ContentDb>,
     pub races: Arc<sta_content::Races>,
     pub colours: TeamColours,
+    /// The mounted shell's officer selector. Hiding it does not remove the
+    /// simulation's officer limit or change an agreed match option.
+    pub show_officer_limit: bool,
     pub maps: Vec<MapEntry>,
     pub mods: Vec<ModEntry>,
     /// What the mod select screen calls the plain install (its folder's name);
@@ -142,6 +145,12 @@ pub struct ScreenData {
 }
 
 impl ScreenData {
+    /// The hook tests for exactly one. Default on per the guide (p. 114).
+    /// This is presentation only, like the row labels (ADR 0004 D10).
+    pub(crate) fn officer_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> bool {
+        !profile.has_fo_hook() || cfg.and_then(|h| h.i64("GAME_OPTIONS_OFFICERS")).unwrap_or(1) == 1
+    }
+
     /// Races in the mounted install's skirmish setup order.
     pub fn races(&self) -> Vec<String> {
         sta_content::race::skirmish_races(&self.races, &self.content)
@@ -220,6 +229,7 @@ impl ScreenData {
             content: Arc::new(sta_content::fake::db()),
             races: Arc::new(sta_content::Races::default()),
             colours: TeamColours::default(),
+            show_officer_limit: true,
             maps: vec![MapEntry::new(two), MapEntry::new(four)],
             mods: vec![m("fx_balance", "Balance Pack", "Rebalances every ship.", None), m("fx_ships", "Extra Ships", "Adds a cruiser.", Some("fx_balance"))],
         }
@@ -668,6 +678,7 @@ impl SetupDraft {
     }
 
     pub fn cycle_officer_limit(&mut self, data: &ScreenData) {
+        if !data.show_officer_limit { return; }
         let count = data.content.rules().officer_limits.len();
         if count > 0 {
             self.options.officer_limit = ((self.options.officer_limit as usize + 1) % count) as u32;

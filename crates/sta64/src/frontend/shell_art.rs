@@ -1218,7 +1218,7 @@ fn native_panel(screen: Screen) -> bool {
 fn button_for(screen: Screen, slot: Option<Slot>) -> ShellButton {
     match slot {
         Some(Slot::SpBack | Slot::SetupBack | Slot::OptionsBack) => ShellButton::Left,
-        Some(Slot::SpLoad | Slot::Launch) => ShellButton::Right,
+        Some(Slot::SpLoad | Slot::SetupLoad | Slot::Launch) => ShellButton::Right,
         Some(Slot::Advanced) => ShellButton::Wide,
         _ => match screen {
             Screen::Main => ShellButton::Main,
