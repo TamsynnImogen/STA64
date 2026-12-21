@@ -6,7 +6,7 @@ kind = "vector"
 purpose = "Offset x,y,z of the replacement relative to the original"
 
 [support]
-status = "partial"
-note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). Consumer (read from the hooks, static): the offset is turned with the source's facing and added to the aim point: the target object's position, else the target point, else the source's own position; `replacementFindOpenSpot` then moves it. Modes 3 and 4 use no offset. STA64 does the same; under `warpIn` the hooks apply it to the off-map start and, in world axes, to the arrival point, which STA64 does not (#2329)."
+status = { FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). Consumer (read from the hooks, static): the offset is turned with the source's facing and added to the aim point: the target object's position, else the target point, else the source's own position; `replacementFindOpenSpot` then moves it. Modes 3 and 4 use no offset. Under `warpIn` the offset is turned with the off-map start's facing for the start, and added in world axes to the destination. STA64 does the same (#2329)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

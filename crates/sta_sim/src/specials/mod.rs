@@ -278,6 +278,10 @@ pub struct Specials {
     /// The crew reload factor of each slowed unit, ascending id (`Sim::crew_weapon_delays`). Set by
     /// the sim at the start of each tick; not state of its own (neither hashed nor saved).
     crew_delay: Vec<(EntityId, Fixed)>,
+    /// The units ordnance passes through, ascending id: the replacement results still warping in
+    /// ([`crate::warp_in`]). Set by the sim before each tick's combat; not state of its own
+    /// (neither hashed nor saved).
+    ordnance_pass: Vec<EntityId>,
     pub(crate) a1: a1::State,
     pub(crate) a2: a2::State,
     /// The live probe torpedoes, in launch order ([`probe`]); saved as a record of their own.
@@ -597,6 +601,7 @@ impl Specials {
             invincible: Table::default(),
             started: Vec::new(),
             crew_delay: Vec::new(),
+            ordnance_pass: Vec::new(),
             a1: a1::State::from_rec(r.a1)?,
             a2: r.a2,
             probes: Vec::new(),
@@ -868,6 +873,17 @@ impl Specials {
     }
 
     /// The crew reload factor of the unit this tick (one when its crew does not slow it).
+    /// The units ordnance passes through this tick (see [`Specials::ordnance_pass`]), ascending id.
+    pub(crate) fn set_ordnance_pass(&mut self, ids: Vec<EntityId>) {
+        debug_assert!(ids.windows(2).all(|w| w[0] < w[1]));
+        self.ordnance_pass = ids;
+    }
+
+    /// Whether ordnance passes through `id`: no shot hits it and a shot aimed at it is lost.
+    pub(crate) fn passes_ordnance(&self, id: EntityId) -> bool {
+        self.ordnance_pass.binary_search(&id).is_ok()
+    }
+
     pub(crate) fn crew_delay_of(&self, id: EntityId) -> Fixed {
         self.crew_delay.binary_search_by_key(&id, |r| r.0).map_or(Fixed::ONE, |i| self.crew_delay[i].1)
     }

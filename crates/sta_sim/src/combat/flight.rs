@@ -285,7 +285,8 @@ fn turn(heading: (Fixed, Fixed), dir: (Fixed, Fixed), max: Fixed) -> (Fixed, Fix
 }
 
 /// The target of a shot as the flight sees it: present, including a dying
-/// craft, with phase cloak excluded. The weapons step handles nebula cover.
+/// craft, with phase cloak and a unit ordnance passes through
+/// ([`crate::specials::Specials::passes_ordnance`]) excluded. The weapons step handles nebula cover.
 pub(super) fn valid<'a>(units: &'a Entities, specials: &crate::specials::Specials, db: &ContentDb, id: EntityId) -> Option<&'a Entity> {
-    units.get(id).filter(|u| u.hull[1] > Fixed::ZERO && !specials.phased(db, u))
+    units.get(id).filter(|u| u.hull[1] > Fixed::ZERO && !specials.phased(db, u) && !specials.passes_ordnance(u.id))
 }

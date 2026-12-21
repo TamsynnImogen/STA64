@@ -1,0 +1,341 @@
+//! Fleet Operations `warpIn` flights (`crate::warp_in`), on invented classes: a caller craft with a
+//! replace weapon, the craft it calls in, and an armed craft of another side. Nothing here is game
+//! data.
+
+use std::sync::Arc;
+
+use sta_content::{CapacityList, ContentDb, DefRef, Hardpoint, MapDef, MoveStats, Profile, TechTree, UnitDef, WeaponDef, WeaponKind};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
+
+use crate::command::{Command, CommandKind, Order, Target};
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::warp_in::{ARRIVAL_HOLD, Phase};
+use crate::world::NEUTRAL;
+use crate::{Sim, SimEvent, WorldSource};
+
+const OWNER: PlayerId = PlayerId(1);
+const ENEMY: PlayerId = PlayerId(2);
+/// The map's half width.
+const EDGE: i32 = 1500;
+const FLEET_OPS: [Profile; 3] = [Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+fn n(v: i32) -> Fixed {
+    Fixed::from_int(v)
+}
+
+fn v(x: i32, z: i32) -> Vec3 {
+    Vec3 { x: n(x), y: Fixed::ZERO, z: n(z) }
+}
+
+fn ship(odf: &str) -> UnitDef {
+    let mut def = UnitDef::new(odf, "craft");
+    def.race = "test".into();
+    def.movement = MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 1.0);
+    def.movement.warp_speed = n(400);
+    def.radius = n(12);
+    def.sensor = n(1200);
+    def.hull = n(200);
+    def
+}
+
+/// The content: `wi_caller` carries the replace weapon `wi_call` (`odf` added to its keys), which
+/// calls in `wi_called`; `wi_gunship` carries a beam. With `capped`, a tech tree whose fleet cap
+/// holds one `wi_called`.
+fn content(profile: Profile, odf: &str, capped: bool) -> Arc<ContentDb> {
+    let mut caller = ship("wi_caller");
+    caller.hardpoints.push(Hardpoint { weapon: DefRef::new("wi_call"), node: "hp01".into(), arc: None });
+    let mut called = ship("wi_called");
+    if capped {
+        called.fleet_cap = Some(Arc::new(CapacityList {
+            name: "wi_cap".into(), max: 1, members: vec![("wi_called".into(), 1)], ..Default::default()
+        }));
+    }
+    let mut gunship = ship("wi_gunship");
+    gunship.hull = n(100_000);
+    gunship.hardpoints.push(Hardpoint { weapon: DefRef::new("wi_beam"), node: "hp01".into(), arc: None });
+    let raw = sta_odf::resolve("wi_call", &mut |_| Some(format!(
+        "classLabel = replaceweapon\nreplacement0Class0 = wi_called\nreplacementKeepOwner = 1\nwarpIn = 1\n{odf}"
+    ))).unwrap();
+    let mut call = WeaponDef::new("wi_call", "replaceweapon", WeaponKind::Beam);
+    call.replace = sta_content::lifecycle::replace_def(&raw);
+    call.refire = 60;
+    let mut beam = WeaponDef::new("wi_beam", "phaser", WeaponKind::Beam);
+    beam.range = n(600);
+    beam.damage = n(5);
+    beam.refire = 6;
+    beam.duration = 3;
+    let mut builder = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(caller).unit(called).unit(gunship).weapon(call).weapon(beam);
+    if capped {
+        let (tree, warnings) = TechTree::parse("wi.tt", "wi_caller 0\nwi_called 0\nwi_gunship 0\n");
+        assert!(warnings.is_empty());
+        builder = builder.tech_tree(tree);
+    }
+    Arc::new(builder.build().unwrap())
+}
+
+fn game(profile: Profile, odf: &str, capped: bool) -> Sim {
+    game_seeded(profile, odf, capped, 7)
+}
+
+fn game_seeded(profile: Profile, odf: &str, capped: bool, seed: u64) -> Sim {
+    let mut map = MapDef::empty();
+    map.bounds = (Vec3 { x: n(-EDGE), y: n(-500), z: n(-EDGE) }, Vec3 { x: n(EDGE), y: n(500), z: n(EDGE) });
+    Sim::from_setup(&GameSetup {
+        seed,
+        content: content(profile, odf, capped),
+        map: Arc::new(map),
+        players: vec![
+            PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human },
+            PlayerSetup { id: ENEMY, team: TeamId(2), race: "test".into(), control: Control::Idle },
+        ],
+        options: GameOptions::default(),
+    })
+}
+
+fn spawn(sim: &mut Sim, odf: &str, player: PlayerId, at: Vec3) -> EntityId {
+    let key = sim.content.as_ref().unwrap().key(odf).unwrap();
+    // Facing +X, so a turned offset and one in world axes differ.
+    sim.spawn_def(key, player, at, (Fixed::ONE, Fixed::ZERO)).unwrap()
+}
+
+fn call_in(source: EntityId, target: Target) -> Command {
+    Command { player: OWNER, seq: 0, kind: CommandKind::Order(Order::Special { units: vec![source], slot: 0, target }) }
+}
+
+/// The units of class `wi_called`, ascending id.
+fn called(sim: &Sim) -> Vec<EntityId> {
+    let key = sim.content.as_ref().unwrap().key("wi_called").unwrap();
+    sim.units.iter().filter(|u| u.def == key).map(|u| u.id).collect()
+}
+
+fn off_the_map(p: Vec3) -> bool {
+    p.x.abs() > n(EDGE) || p.z.abs() > n(EDGE)
+}
+
+/// Steps until `done` holds, at most `ticks` ticks; the events of every step.
+fn run_until(sim: &mut Sim, ticks: u32, done: impl Fn(&Sim) -> bool) -> Vec<SimEvent> {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        if done(sim) {
+            break;
+        }
+        events.extend(sim.step(&[]).events);
+    }
+    assert!(done(sim), "not reached in {ticks} ticks");
+    events
+}
+
+fn phase(sim: &Sim, id: EntityId) -> Option<Phase> {
+    sim.warp_ins.get(id).map(|flight| flight.phase)
+}
+
+const FLIGHT_TICKS: u32 = 60 * TICK_HZ;
+
+/// Each Fleet Operations hook starts the result off the map without a side, flies it to the
+/// target point plus the offset in world axes, waits, and gives it its side back. Before: it started
+/// beside its source, kept its side, and its offset was turned with the source's facing.
+#[test]
+fn a_result_flies_in_from_off_the_map_and_gets_its_side_on_arrival() {
+    for profile in FLEET_OPS {
+        let mut sim = game(profile, "replacement0Class0Position = 100, 0, 0\nwarpInSpeed = 900\n", false);
+        let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+        sim.step(&[call_in(source, Target::Point(v(400, 300)))]);
+        let [result] = called(&sim)[..] else { panic!("{profile:?}: one result") };
+        let unit = sim.units.get(result).unwrap();
+        assert!(off_the_map(unit.pos), "{profile:?}: starts off the map at {:?}", unit.pos);
+        assert_eq!(unit.owner, NEUTRAL, "{profile:?}: no side in flight");
+        assert_eq!(sim.warp_ins.get(result).map(|f| f.owner), Some(OWNER), "{profile:?}");
+        run_until(&mut sim, FLIGHT_TICKS, |s| matches!(phase(s, result), Some(Phase::Holding { .. })));
+        assert_eq!(sim.units.get(result).unwrap().owner, NEUTRAL, "{profile:?}: still none while it waits");
+        let arrived = sim.clock;
+        run_until(&mut sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
+        assert_eq!(sim.clock - arrived, ARRIVAL_HOLD, "{profile:?}: the wait");
+        let unit = sim.units.get(result).unwrap();
+        assert_eq!(unit.owner, OWNER, "{profile:?}: admitted");
+        let goal = v(500, 300);
+        let off = ((unit.pos.x - goal.x).abs(), (unit.pos.z - goal.z).abs());
+        assert!(off.0 < n(40) && off.1 < n(40), "{profile:?}: arrives at the point plus the world offset, at {:?}", unit.pos);
+    }
+}
+
+/// The destination is the target object when there is one.
+#[test]
+fn a_result_flies_to_the_target_object() {
+    let mut sim = game(Profile::Fo4, "", false);
+    let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+    let mark = spawn(&mut sim, "wi_gunship", ENEMY, v(-600, 500));
+    sim.step(&[call_in(source, Target::Entity(mark))]);
+    let [result] = called(&sim)[..] else { panic!("one result") };
+    run_until(&mut sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
+    let at = sim.units.get(result).unwrap().pos;
+    // The open-spot search moves it off the target's own spot, to the nearest ring.
+    let d = ((at.x - n(-600)).abs(), (at.z - n(500)).abs());
+    assert!(d.0 <= n(60) && d.1 <= n(60), "beside the target: {at:?}");
+}
+
+/// A target object that is no enemy of the source is not the destination: the results fly to the
+/// owner (STA64's choice for the point the hooks keep then; INTERIM).
+#[test]
+fn a_friendly_target_object_sends_the_results_to_the_owner() {
+    for profile in FLEET_OPS {
+        let mut sim = game(profile, "warpInSpeed = 900\n", false);
+        let source = spawn(&mut sim, "wi_caller", OWNER, v(-200, -300));
+        let friend = spawn(&mut sim, "wi_gunship", OWNER, v(700, 700));
+        sim.step(&[call_in(source, Target::Entity(friend))]);
+        let [result] = called(&sim)[..] else { panic!("{profile:?}: one result") };
+        run_until(&mut sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
+        let at = sim.units.get(result).unwrap().pos;
+        let d = ((at.x - n(-200)).abs(), (at.z - n(-300)).abs());
+        assert!(d.0 <= n(80) && d.1 <= n(80), "{profile:?}: beside the owner, not the friend: {at:?}");
+    }
+}
+
+/// Native keeps its own warp move: the result starts beside its source with its side.
+#[test]
+fn native_keeps_its_own_warp_move() {
+    let mut sim = game(Profile::Native, "", false);
+    let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+    sim.step(&[call_in(source, Target::Point(v(800, 0)))]);
+    let [result] = called(&sim)[..] else { panic!("one result") };
+    let unit = sim.units.get(result).unwrap();
+    assert!(!off_the_map(unit.pos));
+    assert_eq!(unit.owner, OWNER);
+    assert!(sim.warp_ins.is_empty());
+}
+
+/// `warpInSpeed` replaces the craft's warp speed for the flight, except the value that keeps its
+/// own; the arrival gives its own speed back.
+#[test]
+fn warp_in_speed_sets_the_flight_speed_unless_it_keeps_the_own() {
+    for (odf, during) in [("warpInSpeed = 900\n", 900), ("warpInSpeed = -1\n", 400)] {
+        let mut sim = game(Profile::FleetOps4, odf, false);
+        let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+        sim.step(&[call_in(source, Target::Point(v(300, 0)))]);
+        let [result] = called(&sim)[..] else { panic!("one result") };
+        assert_eq!(sim.units.get(result).unwrap().stats.warp_speed, n(during), "{odf:?}");
+        run_until(&mut sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
+        assert_eq!(sim.units.get(result).unwrap().stats.warp_speed, n(400), "{odf:?}: its own after arrival");
+    }
+}
+
+/// Over the fleet cap (3.x) or the tech test with its capacity (4.0, Roots) on arrival, the result
+/// warps off the map and is removed without a death; each game's bypass key keeps it. The activation
+/// itself is not tested.
+#[test]
+fn a_result_refused_on_arrival_leaves_the_map_without_a_death() {
+    for (profile, bypass) in [(Profile::Fo3, "replacementIgnoreFleetCap = 1\n"), (Profile::FleetOps4, "ignoreTechTree = 1\n"), (Profile::Fo4, "ignoreTechTree = 1\n")] {
+        for odf in ["", bypass] {
+            let mut sim = game(profile, &format!("warpInSpeed = 900\n{odf}"), true);
+            let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+            spawn(&mut sim, "wi_called", OWNER, v(-900, -900));
+            sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+            let result = *called(&sim).last().unwrap();
+            assert_eq!(called(&sim).len(), 2, "{profile:?} {odf:?}: the activation is not tested");
+            run_until(&mut sim, FLIGHT_TICKS, |s| !matches!(phase(s, result), Some(Phase::Inbound | Phase::Holding { .. })));
+            if odf.is_empty() {
+                assert_eq!(phase(&sim, result), Some(Phase::Leaving), "{profile:?}");
+                assert_eq!(sim.units.get(result).unwrap().owner, NEUTRAL, "{profile:?}: leaves without a side");
+                let events = run_until(&mut sim, FLIGHT_TICKS, |s| s.units.get(result).is_none());
+                assert!(!events.iter().any(|e| matches!(e, SimEvent::Destroyed { id, .. } if *id == result)), "{profile:?}: no death");
+                assert!(sim.warp_ins.is_empty(), "{profile:?}");
+            } else {
+                assert_eq!(sim.units.get(result).unwrap().owner, OWNER, "{profile:?} {odf:?}: admitted");
+            }
+        }
+    }
+}
+
+/// An owner no longer in the game fails the arrival test, whatever the keys say.
+#[test]
+fn a_result_of_an_eliminated_owner_leaves() {
+    let mut sim = game(Profile::Fo4, "ignoreTechTree = 1\nwarpInSpeed = 900\n", false);
+    let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+    sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+    let [result] = called(&sim)[..] else { panic!("one result") };
+    run_until(&mut sim, FLIGHT_TICKS, |s| matches!(phase(s, result), Some(Phase::Holding { .. })));
+    sim.players.retain(|(p, _)| *p != OWNER);
+    run_until(&mut sim, FLIGHT_TICKS, |s| !matches!(phase(s, result), Some(Phase::Holding { .. })));
+    assert_eq!(phase(&sim, result), Some(Phase::Leaving));
+}
+
+/// Ordnance passes through a result in flight: a gunship ordered to attack it while it waits on
+/// arrival does it no harm, and harms it once it has its side back.
+#[test]
+fn ordnance_passes_through_a_result_in_flight() {
+    let mut sim = game(Profile::Fo4, "warpInSpeed = 900\n", false);
+    let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+    sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+    let [result] = called(&sim)[..] else { panic!("one result") };
+    run_until(&mut sim, FLIGHT_TICKS, |s| matches!(phase(s, result), Some(Phase::Holding { .. })));
+    let gunship = spawn(&mut sim, "wi_gunship", ENEMY, v(300, 0));
+    let attack = Command { player: ENEMY, seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![gunship], target: result }) };
+    sim.step(std::slice::from_ref(&attack));
+    let full = sim.units.get(result).unwrap().hull[0];
+    run_until(&mut sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
+    assert_eq!(sim.units.get(result).unwrap().hull[0], full, "no hit in flight");
+    sim.step(&[attack]);
+    run_until(&mut sim, 10 * TICK_HZ, |s| s.units.get(result).is_none_or(|u| u.hull[0] < full));
+}
+
+/// A craft a result in flight overlaps is not separated from it (the result may still be coasting).
+#[test]
+fn a_result_in_flight_has_no_collision_avoidance() {
+    let mut sim = game(Profile::FleetOps4, "warpInSpeed = 900\n", false);
+    let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+    sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+    let [result] = called(&sim)[..] else { panic!("one result") };
+    run_until(&mut sim, FLIGHT_TICKS, |s| matches!(phase(s, result), Some(Phase::Holding { .. })));
+    let at = sim.units.get(result).unwrap().pos;
+    let other = spawn(&mut sim, "wi_gunship", ENEMY, Vec3 { x: at.x + n(2), ..at });
+    let before = sim.units.get(other).unwrap().pos;
+    sim.step(&[]);
+    assert_eq!(sim.units.get(other).unwrap().pos, before);
+}
+
+/// Without `replacementMaintainOrders` the source is told to stop; with it, it keeps its order.
+#[test]
+fn the_source_stops_without_maintain_orders() {
+    for (odf, stops) in [("", true), ("replacementMaintainOrders = 1\n", false)] {
+        let mut sim = game(Profile::FleetOps4, &format!("replacementInstantPlayer = 1\nreplacementInstantDelay = 1\n{odf}"), false);
+        let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+        let go = Command { player: OWNER, seq: 0, kind: CommandKind::Order(Order::Move { units: vec![source], to: v(-1200, 0), queue: false, mode: None }) };
+        sim.step(&[go]);
+        run_until(&mut sim, 5 * TICK_HZ, |s| !called(s).is_empty());
+        assert_eq!(sim.units.get(source).unwrap().target.is_none(), stops, "{odf:?}");
+    }
+}
+
+/// A save taken in flight, and one taken while it waits, load to the same digest and go on as
+/// the running match does; the same seed picks the same start.
+#[test]
+fn a_flight_survives_save_and_load_and_is_deterministic() {
+    let start = |seed| {
+        let mut sim = game_seeded(Profile::Fo3, "warpInSpeed = 900\n", false, seed);
+        let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+        sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+        sim
+    };
+    let (sim, again) = (start(7), start(7));
+    let result = called(&sim)[0];
+    assert_eq!(sim.units.get(result).unwrap().pos, again.units.get(result).unwrap().pos, "same seed, same start");
+    assert_eq!(sim.digest(), again.digest());
+    let holding = |s: &Sim| matches!(phase(s, result), Some(Phase::Holding { .. }));
+    for wait in [false, true] {
+        let mut sim = start(7);
+        if wait {
+            run_until(&mut sim, FLIGHT_TICKS, holding);
+        }
+        assert!(sim.warp_ins.contains(result));
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("a flight loads");
+        assert_eq!(back.digest(), sim.digest(), "wait {wait}");
+        assert_eq!(back.warp_ins.rows(), sim.warp_ins.rows());
+        for _ in 0..FLIGHT_TICKS {
+            if !sim.warp_ins.contains(result) {
+                break;
+            }
+            assert_eq!(back.step(&[]).view.digest, sim.step(&[]).view.digest, "wait {wait}");
+        }
+        assert_eq!(back.units.get(result).map(|u| u.owner), Some(OWNER), "wait {wait}");
+    }
+}

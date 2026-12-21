@@ -191,6 +191,11 @@ impl Replacements {
         }
     }
 
+    /// The class whose replacement weapon made `id`, if a replacement did.
+    pub(crate) fn parent_of(&self, id: EntityId) -> Option<ContentKey> {
+        self.0.get(id)?.parent
+    }
+
     fn mount(&self, id: EntityId, index: usize) -> Option<&Mount> {
         let actor = self.0.get(id)?;
         let at = actor.mounts.binary_search_by_key(&index, |row| row.0).ok()?;
@@ -238,7 +243,11 @@ impl Sim {
     /// the seat race's Instant Action plan as that plan (interim: a plan the computer player switches
     /// to later is not followed).
     fn ai_skips_tech(&self, db: &ContentDb, id: EntityId) -> bool {
-        let Some(owner) = self.units.get(id).map(|u| u.owner) else { return false };
+        self.units.get(id).is_some_and(|u| self.ai_owner_skips_tech(db, u.owner))
+    }
+
+    /// [`Sim::ai_skips_tech`] for the seat `owner`.
+    pub(crate) fn ai_owner_skips_tech(&self, db: &ContentDb, owner: PlayerId) -> bool {
         self.ai_seats.contains(&owner)
             && self.seat_race(owner).and_then(|race| db.instant_action_aip(race))
                 .is_some_and(sta_content::Aip::skips_technology_check)
@@ -796,6 +805,19 @@ impl Sim {
             .find(|row| row.0 == id).map(|(_, name)| name)).flatten();
         let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         let race_override = self.attrs.race(id).map(str::to_owned);
+        // Fleet Operations `warpIn` (`crate::warp_in`): one start off the map for the activation;
+        // the destination is the target object when it is an enemy of the source, else a target
+        // point other than the zero vector, else the owner (a computer owner's side target point is
+        // not kept: INTERIM). A target object that is no enemy sends the results to the owner: the
+        // point the hooks keep under such a target is not read (INTERIM).
+        let warp_in = options.warp_in && db.profile().has_fo_hook();
+        let off_map = if warp_in { self.off_map_pose() } else { None };
+        let warp_goal = match target {
+            Target::Point(at) if at == Vec3::ZERO => source.pos,
+            Target::Entity(t) if !self.is_enemy_target(&source, t) => source.pos,
+            _ => aim,
+        };
+        let mut flights = Vec::new();
         let mut spawned = Vec::new();
         // Whether the first choice (the hooks' slot 0) spawned: only it may join a numbered group.
         let mut first_spawned = false;
@@ -814,15 +836,31 @@ impl Sim {
             }
             let (hx, hz) = source.heading;
             let mut at = Vec3 { x: aim.x + hz * x + hx * z, y: aim.y + y, z: aim.z - hx * x + hz * z };
-            if options.find_open_spot || options.warp_in {
+            if warp_in {
+                // The offset in world axes, then the open-spot search with nothing left out.
+                let goal = Vec3 { x: warp_goal.x + x, y: warp_goal.y + y, z: warp_goal.z + z };
+                at = self.open_replacement_position(db, key, EntityId::NONE, goal);
+            } else if options.find_open_spot || options.warp_in {
                 at = self.open_replacement_position(db, key, id, at);
             }
-            let entry = if options.warp_in && (at.x != source.pos.x || at.z != source.pos.z) {
-                self.open_replacement_position(db, key, id, source.pos)
-            } else {
-                at
+            let craft = db.unit(key).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft);
+            // A craft warping in starts off the map, the offset turned with the start's facing. A
+            // result that is not a craft, or a map without bounds, has no flight: it is built at
+            // its destination (INTERIM: not read).
+            let (entry, heading) = match off_map.filter(|_| craft) {
+                Some((start, (fx, fz))) => {
+                    let mut entry = Vec3 { x: start.x + fz * x + fx * z, y: start.y + y, z: start.z - fx * x + fz * z };
+                    if options.find_open_spot {
+                        entry = self.open_replacement_position(db, key, id, entry);
+                    }
+                    (entry, (fx, fz))
+                }
+                None if options.warp_in && !warp_in && (at.x != source.pos.x || at.z != source.pos.z) => {
+                    (self.open_replacement_position(db, key, id, source.pos), source.heading)
+                }
+                None => (at, source.heading),
             };
-            let Some(new) = self.spawn_unqueued_def(key, source.owner, entry, source.heading) else { continue };
+            let Some(new) = self.spawn_unqueued_def(key, source.owner, entry, heading) else { continue };
             first_spawned |= slot == 0;
             self.copy_preserved_weapons(db, &source, new);
             if options.transfer_extra_weapons {
@@ -851,7 +889,10 @@ impl Sim {
             if let Some(name) = &name {
                 self.apply_switch_edit(&crate::command::Edit::Name(new, name.clone()));
             }
-            if entry != at && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
+            if warp_in && entry != at && craft {
+                // The flight takes the craft over; a carried order would be overridden by it.
+                flights.push((new, at));
+            } else if entry != at && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
                 self.edit_warp_speed(new, Some(options.warp_speed));
                 self.apply_scripted(source.owner, &Order::MoveWarp { units: vec![new], to: at, queue: false });
             } else if let Some(carried) = &carried && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
@@ -944,6 +985,19 @@ impl Sim {
         for new in spawned {
             self.push_build_items(new);
         }
+        // The flights start once each result is complete, so it is built for its owner first. The
+        // 3.x hook tests its fleet cap on arrival, the 4.0 and Roots hooks their tech test, each
+        // unless its own bypass key is set.
+        let tested = if db.profile() == sta_content::Profile::Fo3 { !options.ignore_fleet_cap } else { !options.ignore_tech_tree };
+        for (new, to) in flights {
+            self.begin_warp_in(new, to, options.warp_speed, tested);
+        }
+        // Without `replacementMaintainOrders` the hooks stop the source, not the result (read from
+        // the hooks, static).
+        if warp_in && !options.maintain_orders && self.units.contains(id) {
+            let stop = Order::Stop { units: vec![id] };
+            self.apply_command(&crate::command::Command { player: source.owner, seq: 0, kind: crate::command::CommandKind::Order(stop) });
+        }
         true
     }
 
@@ -971,6 +1025,16 @@ impl Sim {
                 self.execute_replacement(db, id, index, &weapon, target, true);
             }
         }
+    }
+
+    /// Whether the unit `target` is an enemy of `source`, by the unit-level relation and the
+    /// target's perceived owner.
+    fn is_enemy_target(&self, source: &Entity, target: EntityId) -> bool {
+        use crate::relations::{Diplomacy, Side};
+        let Some(t) = self.units.get(target) else { return false };
+        let perceived = self.perception.get(t.id).copied().unwrap_or(t.owner);
+        Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all)
+            .units_enemy(Side::of(source, source.owner), Side::of(t, perceived))
     }
 
     /// The owner's special energy less the weapon's `specialEnergyCost`, as the hooks test it.

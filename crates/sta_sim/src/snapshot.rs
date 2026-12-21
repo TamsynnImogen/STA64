@@ -926,6 +926,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.enemy_of_all.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.last_special_beneficial.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.replacements.pending_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.warp_ins.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1567,6 +1568,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the replacement results warping in (`warp_in`).
+        let (warp_in_rows, rest): (Vec<(EntityId, crate::warp_in::Flight)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1925,6 +1932,14 @@ impl Sim {
             .ok_or_else(|| corrupt("replacement weapon state"))?;
         replacements.restore_pending(replacement_pending_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("kept replacement weapon orders"))?;
+        if !warp_in_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
+            return Err(corrupt("replacement results warping in outside the Fleet Operations profiles"));
+        }
+        // A craft in flight belongs to the neutral owner; the side it gets back is a seat.
+        let warp_ins = crate::warp_in::WarpIns::from_rows(warp_in_rows, |id, flight| {
+            units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft && u.owner == crate::world::NEUTRAL)
+                && b.players.iter().any(|(p, _)| *p == flight.owner)
+        }).ok_or_else(|| corrupt("replacement results warping in out of order, repeated, of an unknown craft or of no seat"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("Fleet Operations experience"))?;
         let mut fleet_ops4 = crate::fleet_ops4::State::restore(fleet_ops_rows, content.as_deref(), &units, clock)
@@ -1991,6 +2006,7 @@ impl Sim {
             alerts,
             start_effects,
             replacements,
+            warp_ins,
             ranks,
             fleet_ops4,
             nav: Default::default(),
@@ -2705,9 +2721,10 @@ mod tests {
         // converted Mine attacks, freight motions and `HardpointShift` nodes (four empty lists), and the
         // build-time modifier (one byte, 100), then the mining shots, the mining difficulty, the
         // invalid-target marks, the probe torpedoes, the enemy-of-all flags, the last-special
-        // beneficial flags and the kept replacement weapon orders (seven empty lists).
-        assert_eq!(body[body.len() - 8], 100);
-        let mut numbered = body[..body.len() - 25].to_vec();
+        // beneficial flags, the kept replacement weapon orders and the replacement results warping in
+        // (eight empty lists).
+        assert_eq!(body[body.len() - 9], 100);
+        let mut numbered = body[..body.len() - 26].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
