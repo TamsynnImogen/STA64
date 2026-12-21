@@ -33,7 +33,10 @@
 //!   - any other costs open space times the time a cell takes inside against outside, at the
 //!     speed the craft flies there (its profile's nebula slowdown, at warp where it cruises at
 //!     warp, [`Sim::costing`]), over its own radius: one that does not slow costs open space
-//!     and is not planned round;
+//!     and is not planned round; for a craft routed cloaked ([`Sim::routes_cloaked`]: cloaked
+//!     or engaging its cloak, or in a group with such a member) one that switches cloaks off
+//!     (`disableCloak`) is a danger as above instead (ADR 0011, "Cloaked craft keep out of
+//!     nebulae that decloak them"; STA64's own rule, every profile);
 //!   - its ODF's `pathing_cost` ([`NebulaPathing`](sta_content::NebulaPathing), hashed with the
 //!     content) applies as declared only where it is `IMPASSABLE_TERRAIN` (-1, blocks), where
 //!     the class sets `pathingCostAuthoritative = 1`, or for a class whose effects the content
@@ -441,9 +444,11 @@ pub(crate) struct KeepOut {
 impl KeepOut {
     /// ADR 0011 G5 (#1543): whether a group member's point on the way `p` (a shifted route
     /// point, a slot point) lies in the area planned round a hazard nebula (its extent times
-    /// the safety coefficient) that the leader's matching point `anchor` is not in.
-    pub(crate) fn keeps_out(&self, p: Vec3, anchor: Vec3) -> bool {
-        self.plan.keeps_out(p, anchor, self.floor)
+    /// the safety coefficient) that the leader's matching point `anchor` is not in. `cloaked`:
+    /// the group is routed cloaked ([`Sim::routes_cloaked`]), so the nebulae that switch cloaks
+    /// off count as hazards too.
+    pub(crate) fn keeps_out(&self, p: Vec3, anchor: Vec3, cloaked: bool) -> bool {
+        self.plan.keeps_out(p, anchor, self.floor, cloaked)
     }
 
     /// Keep a shifted lane point outside a powered craft's collision shell.
@@ -679,7 +684,12 @@ impl Sim {
     /// (the original's defect, which STA64 reproduces). A nebula only moved is planned at its map
     /// position, where its effect stays. A removed nebula whose class has no effects (one the
     /// content does not know) leaves nothing behind, as it leaves no effect.
-    fn nebulae(&self, rules: &PathingRules) -> Vec<Nebula> {
+    ///
+    /// `cloak_off`: instead, the nebulae costed by time whose effects switch cloaks off
+    /// (`disableCloak`), as a craft routed cloaked ([`Sim::routes_cloaked`]) pays them: danger,
+    /// over the radius times the safety coefficient (ADR 0011, "Cloaked craft keep out of nebulae
+    /// that decloak them"). A declared or dangerous one is in the plain list already.
+    fn nebulae(&self, rules: &PathingRules, cloak_off: bool) -> Vec<Nebula> {
         let default = cell_cost(rules.default_cost, rules);
         let db = self.content.as_deref();
         let profile = db.map_or(sta_content::Profile::Native, |db| db.profile());
@@ -699,7 +709,11 @@ impl Sim {
             };
             let declared = cell_cost(data.and_then(|n| n.cost).unwrap_or(absent), rules);
             let effects = def.and_then(|d| d.nebula_effects.as_ref());
-            let rule = nebula_rule(effects, data, declared);
+            let rule = match nebula_rule(effects, data, declared) {
+                NebulaRule::Time(e) if cloak_off && e.disable_cloak => NebulaRule::Danger,
+                _ if cloak_off => continue,
+                rule => rule,
+            };
             let cost = rule_cost(&rule, declared, default, profile, None);
             if cost == default && !rule.speed_dependent() {
                 continue;
@@ -738,7 +752,7 @@ impl Sim {
     fn nebula_plan(&mut self, rules: &PathingRules) -> Arc<nebulae::NebulaPlan> {
         let plan = match self.nav.nebula_plan.take() {
             Some(m) if m.holds(self.content.as_ref(), self.planner_regions(), &self.region_states) => m,
-            _ => Arc::new(nebulae::NebulaPlan::new(self.content.clone(), self.planner_regions(), &self.region_states, self.nebulae(rules), self.asteroid_hazards(rules))),
+            _ => Arc::new(nebulae::NebulaPlan::new(self.content.clone(), self.planner_regions(), &self.region_states, self.nebulae(rules, false), self.nebulae(rules, true), self.asteroid_hazards(rules))),
         };
         self.nav.nebula_plan = Some(Arc::clone(&plan));
         plan
@@ -769,6 +783,27 @@ impl Sim {
             let hazards = holes.map(|hole| Hazard { shape: hole.solid, cost }).collect();
             (solids, hazards)
         }
+    }
+
+    /// Whether `id`'s route keeps out of the nebulae that switch cloaks off, as danger (ADR 0011,
+    /// "Cloaked craft keep out of nebulae that decloak them"; STA64's own rule, every profile):
+    /// it is cloaked or engaging its cloak, or, in a movement group, some member is, so the
+    /// group keeps one way (group cohesion before each member's own best route). Asked at every
+    /// planning pass, so a cloak engaged, dropped or forced off mid-route replans the next tick.
+    pub(crate) fn routes_cloaked(&self, id: EntityId) -> bool {
+        if self.specials.cloak_is_empty() {
+            return false;
+        }
+        match self.groups.of_entity(id) {
+            Some(g) => self.any_cloaked(g.members.iter().map(|m| m.entity)),
+            None => self.any_cloaked(std::iter::once(id)),
+        }
+    }
+
+    /// Whether any of `ids` is cloaked or engaging its cloak.
+    pub(crate) fn any_cloaked(&self, mut ids: impl Iterator<Item = EntityId>) -> bool {
+        use crate::specials::CloakState;
+        ids.any(|id| matches!(self.specials.cloak_state(id), Some(CloakState::Engaging(_) | CloakState::Cloaked)))
     }
 
     /// How `u`'s route to `t` is timed ([`Costing`]). `wants_warp`: its order asks for warp (the
@@ -823,6 +858,7 @@ impl Sim {
         body: Fixed,
         wants_warp: bool,
         speeds: Speeds,
+        cloaked: bool,
         rules: &PathingRules,
         nebulae: &nebulae::NebulaPlan,
         obstacles: &[crate::avoid::Obstacle],
@@ -885,7 +921,7 @@ impl Sim {
                     Shape::Ellipse(_) => keeps_clear(t, s, clearance) || keeps_clear(p, s, clearance),
                     Shape::Solid(Solid::Sphere { .. }) => keeps_clear(t, s, clearance),
                 }
-        }) || nebulae.blocks(p, goal, body, default_cost) || fields.iter().any(|f| {
+        }) || nebulae.blocks(p, goal, body, default_cost, cloaked) || fields.iter().any(|f| {
             let (c, r) = circle(&f.shape);
             (f.cost == BLOCKED || f.cost > default_cost) && segment_near(p, goal, c, r)
         });
@@ -906,22 +942,25 @@ impl Sim {
             default_cost,
             body,
             solids,
-            hazards: Hazards { shared: nebulae.hazards_for(speeds, default_cost), own: fields },
+            hazards: Hazards { shared: nebulae.hazards_for(speeds, default_cost, cloaked), own: fields },
             area,
         };
-        frame_with(&mut spec, p, goal, nebulae.extent);
+        frame_with(&mut spec, p, goal, nebulae.extent_for(cloaked));
         Some((spec, goal))
     }
 
     /// Capture the leader's route as a list of world points ending at
     /// `leader_dest` (SIM-79, ADR 0011 G5). Uses the same planner spec and
-    /// `warp_routing` layer as `route_orders`.
+    /// `warp_routing` layer as `route_orders`. `cloaked`: some member of the group is cloaked or
+    /// engaging its cloak, so the group's one route keeps out of the nebulae that switch cloaks
+    /// off ([`Sim::routes_cloaked`]).
     pub(crate) fn capture_leader_route(
         &mut self,
         leader_id: EntityId,
         leader_dest: Vec3,
         max_body: Fixed,
         wants_warp: bool,
+        cloaked: bool,
     ) -> Vec<Vec3> {
         let rules = self.pathing_rules();
         if !self.mission_switches.path_planning.unwrap_or(rules.enabled) {
@@ -934,7 +973,7 @@ impl Sim {
         let wells = self.gravity_wells();
         let db = self.content.as_deref();
         let (obstacles, black_holes) = self.planner_obstacles(&rules);
-        if nebulae.hazards.is_empty() && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() {
+        if nebulae.is_empty() && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() {
             return vec![leader_dest];
         }
         let routing = db.map(|db| db.rules().warp_routing()).unwrap_or_default();
@@ -950,6 +989,7 @@ impl Sim {
             body,
             wants_warp,
             costing.speeds,
+            cloaked,
             &rules,
             &nebulae,
             &obstacles,
@@ -999,7 +1039,7 @@ impl Sim {
         } else {
             Vec::new()
         };
-        (!plan.hazards.is_empty() || !black_holes.is_empty()).then(|| KeepOut { plan, floor: cell_cost(rules.default_cost, &rules).max(1), black_holes })
+        (!plan.is_empty() || !black_holes.is_empty()).then(|| KeepOut { plan, floor: cell_cost(rules.default_cost, &rules).max(1), black_holes })
     }
 
     /// [`Sim::route_orders`] (`followers`: `None`), or [`Sim::route_formation_followers`].
@@ -1019,7 +1059,7 @@ impl Sim {
         }
         let nebulae = self.nebula_plan(&rules);
         let (obstacles, black_holes) = self.planner_obstacles(&rules);
-        if nebulae.hazards.is_empty() && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() && !self.watchdog.any_keep_out() {
+        if nebulae.is_empty() && obstacles.is_empty() && black_holes.is_empty() && wells.planet_fields().is_empty() && !self.watchdog.any_keep_out() {
             if watch {
                 self.watch_flat(Some(cell));
             }
@@ -1061,7 +1101,8 @@ impl Sim {
             // the leader's track when a solid stands between (`unit_nav_spec` finds the leg clear
             // otherwise).
             let filing = followers.is_some() && self.nav.formation_trail.binary_search_by_key(&id, |t| t.follower).is_ok();
-            if followers.is_some() && !armada_one && !filing && !nebulae.blocks(p, t, body, default_cost) {
+            let cloaked = self.routes_cloaked(id);
+            if followers.is_some() && !armada_one && !filing && !nebulae.blocks(p, t, body, default_cost, cloaked) {
                 continue;
             }
             let approach = plans.binary_search_by_key(&id, |p| p.0).ok().map(|i| plans[i].1);
@@ -1082,6 +1123,7 @@ impl Sim {
                 body,
                 wants_warp,
                 costing.speeds,
+                cloaked,
                 &rules,
                 &nebulae,
                 &obstacles,
@@ -1432,3 +1474,5 @@ mod tests;
 mod warp_routing_tests;
 #[cfg(test)]
 mod time_tests;
+#[cfg(test)]
+mod cloak_tests;

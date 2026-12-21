@@ -39,7 +39,7 @@ impl Sim {
             fields.push(super::Hazard { shape: crate::spatial::Solid::Sphere { centre, radius }, cost: BLOCKED });
         }
         let costing = self.costing(u, t, wants_warp, false);
-        let Some((spec, goal)) = self.unit_nav_spec(u, t, body, wants_warp, costing.speeds, &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
+        let Some((spec, goal)) = self.unit_nav_spec(u, t, body, wants_warp, costing.speeds, self.routes_cloaked(id), &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
             return Vec::new();
         };
         let p = u.pos;
@@ -48,15 +48,19 @@ impl Sim {
 
     /// What the planner plans round now: the solids (station outlines, footprint boxes, static
     /// fields), the hazards with their cell cost (nebulae, asteroid footprints, black holes that
-    /// cost rather than block) and the open-space cost they compare with.
-    pub(crate) fn debug_planner_map(&mut self) -> PlannerMap {
+    /// cost rather than block) and the open-space cost they compare with. When one of `ids` (the
+    /// selected craft) is routed cloaked ([`Sim::routes_cloaked`]), the nebulae that switch cloaks
+    /// off are shown at the danger cost it pays.
+    pub(crate) fn debug_planner_map(&mut self, ids: &[EntityId]) -> PlannerMap {
         let rules = self.pathing_rules();
         let nebulae = self.nebula_plan(&rules);
         let (obstacles, black_holes) = self.planner_obstacles(&rules);
+        let cloaked = ids.iter().any(|&id| self.routes_cloaked(id));
+        let cloak_off: Vec<super::Hazard> = if cloaked { nebulae.cloak_off().iter().map(|n| n.hazard).collect() } else { Vec::new() };
         let hazard = |h: &super::Hazard| PlannerHazard { shape: h.shape, cost: h.cost, blocked: h.cost == BLOCKED };
         PlannerMap {
             solids: obstacles.iter().map(crate::avoid::Obstacle::shape).collect(),
-            hazards: nebulae.hazards.iter().chain(&black_holes).map(hazard).collect(),
+            hazards: nebulae.hazards.iter().chain(&black_holes).chain(&cloak_off).map(hazard).collect(),
             default_cost: cell_cost(rules.default_cost, &rules).max(1),
             moving: self.moving_fields().into_iter().map(|f| (f.centre, f.radius, f.velocity)).collect(),
         }

@@ -57,7 +57,10 @@ impl Sim {
             .map(|u| self.body_radius(u.def))
             .fold(Fixed::ZERO, Fixed::max);
         let wants_warp = self.scripted.is_warp(leader);
-        let leader_route = self.capture_leader_route(leader, leader_dest, max_body, wants_warp);
+        // One route for the group: while any member is cloaked or engaging, it keeps out of the
+        // nebulae that switch cloaks off (`Sim::routes_cloaked`).
+        let cloaked = self.any_cloaked(members.iter().map(|m| m.entity));
+        let leader_route = self.capture_leader_route(leader, leader_dest, max_body, wants_warp, cloaked);
         let leader_offset = members
             .iter()
             .find(|m| m.entity == leader)
@@ -102,7 +105,7 @@ impl Sim {
                     i != last && lanes.as_ref().zip(self.units.get(m.entity)).is_some_and(|(l, u)| l.keeps_out(self.economy.collision_dock_of(m.entity), m.entity, self.body_radius(u.def), p, pt))
                 };
                 if let Some(k) = &keep_out && i != last {
-                    if !k.keeps_out(shifted, pt) {
+                    if !k.keeps_out(shifted, pt, cloaked) {
                         let hull = self.units.get(m.entity).map_or(Fixed::ZERO, |u| self.full_radius(u.def));
                         let point = k.clear_black_holes(shifted, pt, hull);
                         if !into_solid(point) {

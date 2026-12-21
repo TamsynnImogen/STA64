@@ -201,7 +201,7 @@ fn armada_one_asteroids_route_around_stationary_footprints_and_not_the_belt_trac
 
     let craft = sim.spawn_def(db.key("patrol").unwrap(), PlayerId(1), v(-800, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
     let to = v(800, 0);
-    let route = sim.capture_leader_route(craft, to, Fixed::ZERO, false);
+    let route = sim.capture_leader_route(craft, to, Fixed::ZERO, false, false);
     assert_eq!(route, vec![to], "straight across the belt's track");
     sim.belts.step(&mut sim.regions);
     sim.belts.step(&mut sim.regions);
@@ -246,7 +246,7 @@ fn armada_one_belt_track_declared_impassable_is_a_wall() {
 
     let craft = sim.spawn_def(db.key("patrol").unwrap(), PlayerId(1), v(-800, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
     let to = v(800, 0);
-    let route = sim.capture_leader_route(craft, to, Fixed::ZERO, false);
+    let route = sim.capture_leader_route(craft, to, Fixed::ZERO, false, false);
     assert_eq!(route.last(), Some(&to));
     assert!(route.iter().any(|p| p.z.abs() > Fixed::from_int(400)), "round the wall: {route:?}");
 }

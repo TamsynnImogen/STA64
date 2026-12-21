@@ -152,7 +152,7 @@ impl Sim {
         for u in &mut units {
             u.route = s.debug_route(u.id);
         }
-        let planner_map = map.then(|| s.debug_planner_map());
+        let planner_map = map.then(|| s.debug_planner_map(&present));
         // The map layer alone needs none of the per-craft passes.
         if units.is_empty() {
             return PathDebug { units, map: planner_map };

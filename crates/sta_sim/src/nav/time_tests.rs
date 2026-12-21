@@ -228,7 +228,7 @@ fn a_harmless_nebula_in_front_does_not_open_a_dangerous_ones_margin() {
     let key = sim.content().unwrap().key("fx_cruiser").unwrap();
     let ship = sim.spawn_def(key, sta_core::PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
     let to = v(0, 3500);
-    let route = sim.capture_leader_route(ship, to, Fixed::ZERO, false);
+    let route = sim.capture_leader_route(ship, to, Fixed::ZERO, false, false);
     assert_eq!(route.last(), Some(&to));
     // Sample every leg; allow one planner cell's rounding.
     let keep = (margin - Fixed::from_int(100)).to_f32() as f64;
