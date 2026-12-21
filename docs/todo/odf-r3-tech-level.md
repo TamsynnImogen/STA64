@@ -2,7 +2,7 @@
 
 ## Follow-ups
 
-- [ ] Tech level, Armada I: choosing the super start-unit mode in the lobby also sets a fixed tech level (executable, static); the tech-level control and the start-unit mode (#1961) must keep that pairing.
+- [x] #1961 Choosing the Armada I super fleet selects the seventh technology level. Changing level later keeps the fleet, as measured in the original.
 - [x] #1961 Evolution offers all six slots. The fixed list lookup respects directory order and same-directory overrides. The earlier-host launch check is in fix-1961-technology-selection.
 - [x] #1772 The original Evolution and Roots menus retain six choices even where the current list supplies fewer filenames. A missing entry falls back to the default tree on the measured host.
 - [ ] Tech level: what the Evolution and Roots map-options tech-tree list does (does it override the tech level's file?) is not established (bench, #1772).
@@ -11,4 +11,5 @@
 - [x] `label`: give every object a yard or a constructor builds its class `label` when the class sets one (the same rule map objects and script spawns already follow in `crates/sta_sim/src/spawn.rs`); objects without a class label get no label (STA64 keeps out the engine's generated name). Every profile. The mission label table then learns these objects too (#1961). (build-ready: A1, A2, FO 3.x, FO 4, Roots: object construction gives an object without a given label its class `label` (inherited from the parent), whatever creates it (executable, static; Roots label code unchanged)) (done in wp/odf-roots-ui-command-keys: `Sim::take_class_label` at every spawn and for every object the production step makes; the mission label table learns first-seen units' class labels; tests `a_built_object_takes_its_class_label`, `a_unit_made_after_the_start_is_found_by_its_class_label`)
 - [ ] `showChoiceDialog`: the dialog holds the craft's replacing specials that need no target; the hooks fill up to five buttons from the craft's button list modes of one kind (bench question: which buttons, and whether the palette still shows them).
 - [ ] Module dialog: untyped modules dropped from the slot list, types limited to letters, the 64-module cap, the all-or-nothing `ButtonRect` layout and the page shown while the yard is busy differ from the hooks (dormant for shipped data; #1961).
-- [ ] `avatarBoxIcon`, `avatarBoxTooltip`, `selectHighlight` (Fleet Operations profiles) and the Armada I `superUnits#` start mode: not implemented (#1755, #1961).
+- [x] #1961 Armada I `superUnits#` now supplies its own starting fleet.
+- [ ] #1755 Implement `avatarBoxIcon`, `avatarBoxTooltip` and `selectHighlight` in Fleet Operations.

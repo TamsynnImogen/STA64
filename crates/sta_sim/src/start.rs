@@ -157,7 +157,7 @@ impl SeatStart {
         } else if keep_fleet {
             let header = s.content.rules().legacy_start();
             let number = |v: i64| Fixed::from_int(v.clamp(0, 1_000_000_000) as i32);
-            loadout.stock[0] = number(header.dilithium.unwrap_or(0));
+            loadout.stock[0] = header.dilithium.map(number).unwrap_or(Fixed::ZERO);
             loadout.crew = header.crew.map(number);
         }
         Self { units, keep_fleet, table, officers: stock.map(|v| v.officers), loadout }

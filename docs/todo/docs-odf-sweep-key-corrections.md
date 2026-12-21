@@ -12,7 +12,7 @@
 - [x] `toggle`: STA64 does not read it and always treats point defence as a toggle; read the key (some weapon classes force it) and check the Roots base point defence on the bench (read and applied to point defence; the bench check and the other specials are in `docs/todo/odf-r6-toggle-turntofire.md`).
 - [x] `techFile#`: the original uses the tech-level tree in skirmish and network games and ignores the map's tree there; STA64 has no tech-level choice (the rule is in; the set-up control is a follow-up in `docs/todo/odf-r3-tech-level.md`).
 - [x] `label`: script-created objects of a class with a label must get that label (built objects: `docs/todo/odf-r3-tech-level.md`).
-- [ ] `superUnits#`: the Armada I super start mode is missing.
+- [x] #1790 Armada I setup and the multiplayer lobby offer the `superUnits#` starting fleet.
 - [ ] `module#ButtonTooltip`: resolve the value through the string table (including the hook's automatic tooltip names) before showing it; raw text only when no entry exists. (build-ready: FO 3.x, FO 4, Roots: the build box looks the tooltip up through the hotkey-tooltip localiser, a string-table lookup (executable, static). A1, A2: key not read)
 - [x] `directorRadiusScale`, `nebulaID`: Armada I has no reader for these; STA64 has no profile gate for it yet, so the key files do not list Armada I as ignored. (`forwardControlDistance` and `backwardAccel` list it since odf/i3-flight-model: Armada I flies a model that reads neither.) (accepted: key files lack A1 ignored grade only; no profile gate yet; no visible effect)
 - [ ] `eventSelectAfterCombat`: the after-combat timer starts on firing too, is not reset by cloaking, and enemies around the unit are not tracked.
