@@ -42,7 +42,11 @@ fn run(sim: &mut Sim, first: Vec<Command>, ticks: u32) -> Vec<SimEvent> {
 
 /// A guard (`st_seer`, seat 1), its ward (`st_target`, seat 1) and the sim.
 fn pair() -> (Sim, std::sync::Arc<sta_content::ContentDb>, EntityId, EntityId) {
-    let sim = approach_tests::sim(approach_tests::db(Profile::Sta2Classic, Some(1100)));
+    pair_in(Profile::Sta2Classic)
+}
+
+fn pair_in(profile: Profile) -> (Sim, std::sync::Arc<sta_content::ContentDb>, EntityId, EntityId) {
+    let sim = approach_tests::sim(approach_tests::db(profile, Some(1100)));
     let db = std::sync::Arc::clone(sim.content.as_ref().unwrap());
     let mut sim = sim;
     let ward = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
@@ -54,7 +58,7 @@ fn pair() -> (Sim, std::sync::Arc<sta_content::ContentDb>, EntityId, EntityId) {
 fn a_guard_follows_a_moving_ward_and_keeps_its_station() {
     let (mut sim, _db, guard, ward) = pair();
     run(&mut sim, vec![order(1, 0, Order::Guard { units: vec![guard], ward })], 2);
-    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward: w }) if *w == ward));
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward: w, .. }) if *w == ward));
     // The ward flies a long way; the guard keeps within a few spacings of it.
     run(&mut sim, vec![order(1, 1, Order::Move { units: vec![ward], to: v(0, 3000), queue: false, mode: None })], 1);
     let mut worst = Fixed::ZERO;
@@ -72,13 +76,30 @@ fn a_guard_follows_a_moving_ward_and_keeps_its_station() {
 #[test]
 fn a_guard_takes_the_wards_attacker_and_goes_back_when_it_is_dead() {
     let (mut sim, db, guard, ward) = pair();
-    let foe = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(2), v(0, 900), AHEAD).unwrap();
+    // On the guard's side: the Armada II family guard turns toward the attacker but does not
+    // leave its far point (#2233), so the attacker comes into its reach.
+    let foe = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(2), v(900, 0), AHEAD).unwrap();
     run(&mut sim, vec![order(1, 0, Order::Guard { units: vec![guard], ward })], 2);
     // The enemy attacks the ward; the guard answers it.
     let ev = run(&mut sim, vec![order(2, 0, Order::Attack { units: vec![foe], target: ward })], 40 * HZ);
     assert!(ev.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == guard)), "the guard never fired");
     assert!(sim.weapons.attack_of(guard).is_none_or(|t| t == foe));
     // Kill the attacker: the guard drops the fight and returns to the ward.
+    run(&mut sim, vec![Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Kill(foe)) }], 60 * HZ);
+    assert!(sim.weapons.attack_of(guard).is_none());
+    assert!(flat(pos(&sim, guard), pos(&sim, ward)) < n(400));
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { .. })));
+}
+
+/// Native keeps STA64's authored guard: it answers an attacker from across the ward through an
+/// ordinary attack order and goes back to its station.
+#[test]
+fn a_native_guard_attacks_the_wards_attacker_and_goes_back_when_it_is_dead() {
+    let (mut sim, db, guard, ward) = pair_in(Profile::Native);
+    let foe = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(2), v(0, 900), AHEAD).unwrap();
+    run(&mut sim, vec![order(1, 0, Order::Guard { units: vec![guard], ward })], 2);
+    let ev = run(&mut sim, vec![order(2, 0, Order::Attack { units: vec![foe], target: ward })], 40 * HZ);
+    assert!(ev.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == guard)), "the guard never fired");
     run(&mut sim, vec![Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Kill(foe)) }], 60 * HZ);
     assert!(sim.weapons.attack_of(guard).is_none());
     assert!(flat(pos(&sim, guard), pos(&sim, ward)) < n(400));
@@ -114,7 +135,7 @@ fn armada_one_uses_a_starbase_as_a_guard_ward_and_preserves_it_on_load() {
     sim.edit_alert(guard, crate::command::AlertState::Green);
     run(&mut sim, vec![order(1, 0, Order::Guard { units: vec![guard], ward })], 1);
     assert_eq!(sim.alert_of(guard), crate::command::AlertState::Red);
-    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward: current }) if *current == ward));
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward: current, .. }) if *current == ward));
     let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
     assert_eq!(sim.digest(), loaded.digest());
 }
@@ -137,7 +158,7 @@ fn the_order_is_validated_and_replaced_like_the_other_orders() {
     assert!(sim.scripted.job(guard).is_none());
     // The script seat may.
     take(&mut sim, order(PlayerId::SCRIPT.0, 0, Order::Guard { units: vec![guard], ward: foe }));
-    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward: w }) if *w == foe));
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward: w, .. }) if *w == foe));
     // The ward itself in the list is skipped; the rest take it.
     let other = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(-250, 0), AHEAD).unwrap();
     take(&mut sim, order(1, 3, Order::Guard { units: vec![ward, other], ward }));
@@ -168,7 +189,7 @@ fn a_guard_order_survives_a_snapshot_byte_for_byte_and_the_loader_refuses_forged
     prop.crew = None;
     for bad in [guard, EntityId(9999), other] {
         let mut forged = Sim::from_snapshot(&sim.snapshot(), db.clone()).unwrap();
-        forged.scripted.rows.insert(guard, Job::Guard { ward: bad });
+        forged.scripted.rows.insert(guard, Job::Guard { ward: bad, offset: Vec3::ZERO });
         assert!(Sim::from_snapshot(&forged.snapshot(), db.clone()).is_err(), "ward {bad:?} accepted");
     }
 }
@@ -196,7 +217,7 @@ fn a_whole_state_digest_with_a_guard_is_pinned() {
     assert_eq!(sim.digest(), PINNED_DIGEST);
 }
 
-const PINNED_DIGEST: u64 = 0x3c0b_2038_b119_ea3e;
+const PINNED_DIGEST: u64 = 0xcf7d_3b66_6058_debe;
 
 // ---- Armada I (#1474): the rule measured on the original; the numbers are authored.
 
@@ -256,7 +277,7 @@ fn armada_one_guard_takes_a_station_and_an_enemy_craft_as_ward() {
     let guard = spawn(&mut sim, &db, "a1_ship", 1, v(400, 0));
     let foe = spawn(&mut sim, &db, "a1_hull", 2, v(-900, 900));
     run(&mut sim, vec![order(1, 0, Order::Guard { units: vec![guard], ward: base })], 30 * HZ);
-    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward }) if *ward == base));
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward, .. }) if *ward == base));
     let d = flat(pos(&sim, guard), pos(&sim, base));
     assert!(d <= n(120) && d >= n(60), "the guard keeps by the station: {d:?}");
     // The save keeps a station ward.
@@ -265,7 +286,7 @@ fn armada_one_guard_takes_a_station_and_an_enemy_craft_as_ward() {
         assert_eq!(WorldSource::step(&mut sim, &[]).view.digest, WorldSource::step(&mut loaded, &[]).view.digest);
     }
     run(&mut sim, vec![order(1, 1, Order::Guard { units: vec![guard], ward: foe })], 2);
-    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward }) if *ward == foe), "an enemy craft is a ward in Armada I");
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { ward, .. }) if *ward == foe), "an enemy craft is a ward in Armada I");
 }
 
 #[test]
