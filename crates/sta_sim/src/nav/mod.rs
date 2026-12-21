@@ -1009,14 +1009,15 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     }
     // String pulling: the farthest cell along the path the unit can fly to
     // in a straight line costing no more than the path does to get there
-    // (plus a cell of open space for the unit's offset in its own cell). A
-    // path that must cross a nebula may cut across it; one that goes round
-    // never cuts through it. Cells nearer than half a cell (or the lead)
-    // are passed over, so kinematics never arrives on an aim point.
+    // (plus a cell of the unit's own cell's cost, open space at least, for
+    // its offset in that cell). A path that must cross a nebula may cut
+    // across it; one that goes round never cuts through it. Cells nearer
+    // than half a cell (or the lead) are passed over, so kinematics never
+    // arrives on an aim point.
     let near = (cell / Fixed::from_int(2)).max(lead);
     let base = field.dist(start);
     *left = Some(way_left(base, grid.spec.cell, grid.spec.default_cost));
-    let slack = grid::ORTHOGONAL * grid.spec.default_cost as u64;
+    let slack = grid::ORTHOGONAL * u64::from(grid.cost(start).max(grid.spec.default_cost));
     let mut k = start;
     let mut first = None;
     let mut beyond = None;
