@@ -7,6 +7,8 @@ sources:
   - crates/sta_content/src/target_hardpoints.rs
   - crates/sta_sim/src/combat/casualty.rs
   - crates/sta_content/src/unit.rs
+  - crates/sta64/src/render/fx/shield_sectors.rs
+  - crates/sta64/src/render/fx/stock_shield_hits.rs
   - crates/sta_sim/src/combat/pd.rs
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta_content/src/explosion.rs
@@ -148,15 +150,23 @@ matches with custom art.
 
 ## Directional shields and armour
 
-Armada II family profiles and Native honour authored quad layouts without
-an extension DLL or a module declaration. The `directional_shields`
+Armada II family profiles and Native honour authored directional shields
+without an extension DLL or a module declaration. The `directional_shields`
 [feature](../../native-features/) can override the profile default.
-`directionalShields = 1` sets up independent fore, aft, port and starboard
-capacities. The aliases `true`, `yes` and `on` select the same layout, ignoring
-case. Use `0`, `false`, `no` or `off` to disable it. A hit consumes its
-facing before it damages the hull. Missing or
-zero capacity entries share the remainder of `maxShields`. Omit `maxShields`
-when all four entries are positive to derive the total from them.
+
+| `directionalShields` | Active sectors |
+| --- | --- |
+| 0, false, no, off | Use the profile's ordinary shield |
+| 1, true, yes, on | Fore, aft, port and starboard |
+| 2 | Fore, port and starboard |
+| 3 | Aft, port and starboard |
+| 4 | Fore and aft |
+| 5 | Port and starboard |
+
+The word forms ignore case. A hit consumes its sector before it damages
+the hull. Active sectors with missing or zero strengths share the remainder
+of `maxShields`. If you give every active sector a positive strength, omit
+`maxShields` to derive the total or set it to their sum.
 
 ```ini title="watchship.odf"
 maxShields = 240
@@ -168,9 +178,15 @@ starboardShieldStrength = 60
 ```
 
 Set `STA64_shieldsAsArmour = 1` on the same unit for non-regenerating plates
-and hull impact effects. Conventional quad shields use the unit's normal
-`shieldRate`. This contract covers quad mode. Units without an authored quad
-layout retain the profile's usual shield behaviour.
+and hull impact effects. Conventional directional shields use the unit's
+normal `shieldRate`.
+
+In Armada II family profiles, an ordinary weapon hit on an authored
+directional shield follows the charge in the sector it hit. When that
+sector runs out, its impact effect stops. A hit from a known attacker
+that empties a sector also suppresses the accompanying shields-down effect.
+A separately triggered shield failure can still appear. Special weapon
+models and an always-visible outline have their own lifetimes.
 
 ## Explosions and shockwaves
 
