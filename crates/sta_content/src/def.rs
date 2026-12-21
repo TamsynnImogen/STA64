@@ -1092,6 +1092,13 @@ pub struct UnitDef {
     /// Where finished units leave this builder; `None`: not read (the unit
     /// appears at the builder's centre, as before SIM-16).
     pub launch: Option<LaunchPoint>,
+    /// The Armada II family: the vertical part of the build node's forward axis (unit length in
+    /// three dimensions), which the new unit's exit leg follows; zero elsewhere, or with no node.
+    pub launch_rise: Fixed,
+    /// The Armada II family: the height of the model's class sphere centre above its origin, at
+    /// `ScaleSOD`, which the default rally point takes; zero elsewhere, or with no model. Set for
+    /// builders only.
+    pub sphere_centre_height: Fixed,
     /// `freighterName` of a mining station: the unit (lower-cased ODF name) that
     /// appears free when a construction rig finishes the station; `None`: no key
     /// or the engine's "Unknown" default. Not resolved against the database: a
@@ -1733,6 +1740,8 @@ impl UnitDef {
             shield_geometry: None,
             build: BuildDef::default(),
             launch: None,
+            launch_rise: Fixed::ZERO,
+            sphere_centre_height: Fixed::ZERO,
             free_unit: None,
             dock: None,
             transwarp_gate: None,

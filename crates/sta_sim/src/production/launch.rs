@@ -64,22 +64,32 @@ fn height(builder: &UnitDef) -> Fixed {
     builder.launch.as_ref().map_or(Fixed::ZERO, |p| p.height)
 }
 
-/// Where `builder`'s product appears. Armada I puts it at the build node,
-/// height included, and it leaves towards a goal on the builder's own level
-/// (measured on the original). The Armada II family builds it at the node's whole
-/// world position, height included (read from the executables and the Fleet
-/// Operations hooks, static; the hooks move only a construction rig's station), and
-/// STA64 leads it out level with the node (the original's exit leg follows the node's
-/// own axis, a follow-up). Native keeps the builder's level.
-pub(super) fn from_yard(db: &ContentDb, builder: &UnitDef, pos: Vec3, heading: (Fixed, Fixed)) -> Launch {
+/// How far past the build node, in the sum of the two units' radii, the Armada II family's exit
+/// leg runs before the new unit turns to its rally point (read from the executable, static).
+const EXIT_RADII: f64 = 1.1;
+
+/// Where `builder`'s product (of collision radius `unit_radius`) appears. Armada I puts it at the
+/// build node, height included, and it leaves towards a goal on the builder's own level (measured
+/// on the original). The Armada II family builds it at the node's whole world position, height
+/// included (read from the executables and the Fleet Operations hooks, static; the hooks move only
+/// a construction rig's station), and it flies straight along the node's own forward axis, its
+/// vertical part included, until it is [`EXIT_RADII`] times the two units' radii past the node
+/// (read from the executable, static). Native keeps the builder's level.
+pub(super) fn from_yard(db: &ContentDb, builder: &UnitDef, unit_radius: Fixed, pos: Vec3, heading: (Fixed, Fixed)) -> Launch {
     let mut out = place(builder, pos, heading);
     if db.profile() == Profile::Sta1Classic {
         out.pos.y = out.pos.y + height(builder);
     } else if db.profile().is_armada2() {
-        let height = height(builder);
-        out.pos.y = out.pos.y + height;
-        if let Some(exit) = &mut out.exit {
-            exit.y = exit.y + height;
+        out.pos.y = out.pos.y + height(builder);
+        if out.exit.is_some() {
+            let rise = builder.launch_rise.clamp(-Fixed::ONE, Fixed::ONE);
+            let level = (Fixed::ONE - rise * rise).max(Fixed::ZERO).sqrt();
+            let reach = (unit_radius + builder.radius) * Fixed::from_f64(EXIT_RADII);
+            out.exit = Some(Vec3 {
+                x: out.pos.x + out.heading.0 * level * reach,
+                y: out.pos.y + rise * reach,
+                z: out.pos.z + out.heading.1 * level * reach,
+            });
         }
     }
     out
@@ -97,7 +107,8 @@ pub(super) fn through_wormhole(builder: &UnitDef, pos: Vec3, heading: (Fixed, Fi
 }
 
 /// Armada II's default rally uses the construction matrix's horizontal forward
-/// axis and the station's bounding sphere (read from the executable, static).
+/// axis and the station's bounding sphere, at the sphere centre's height (read from the
+/// executable, static).
 /// If the point would leave the terrain's x (or z) range, that axis component is
 /// negated and the point taken again, with no clamp: a reversed point that is
 /// still outside stays there (read from the executable, static; every Armada II
@@ -131,7 +142,9 @@ pub(super) fn default_rally(
     let (x, z) = bounds.map_or((pos.x + dx, pos.z + dz), |(low, high)| {
         (reflect(pos.x, dx, low.x, high.x), reflect(pos.z, dz, low.z, high.z))
     });
-    Some(Vec3 { x, y: pos.y, z })
+    // The rally's height is the builder's class sphere centre (read from the executable, static);
+    // only the Armada II family's content sets it.
+    Some(Vec3 { x, y: pos.y + builder.sphere_centre_height, z })
 }
 
 /// Whether `p` is outside the circle `l` leaves around a builder at `at`.
@@ -212,7 +225,7 @@ mod tests {
         let at = Vec3 { x: n(30), y: n(5), z: n(-40) };
         let of = |profile| {
             let db = ContentDb::builder().profile(profile).build().unwrap();
-            from_yard(&db, &d, at, (n(0), n(1)))
+            from_yard(&db, &d, n(20), at, (n(0), n(1)))
         };
         let a1 = of(Profile::Sta1Classic);
         assert_eq!((a1.pos.y, a1.exit.unwrap().y), (n(22), n(5)));
@@ -229,10 +242,49 @@ mod tests {
             d.launch.as_mut().unwrap().height = n(node);
             for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
                 let db = ContentDb::builder().profile(profile).build().unwrap();
-                let out = from_yard(&db, &d, at, (n(0), n(1)));
+                let out = from_yard(&db, &d, n(20), at, (n(0), n(1)));
                 assert_eq!((out.pos.y, out.exit.unwrap().y), (n(want), n(want)), "{profile:?} node {node}");
             }
         }
+    }
+
+    /// The Armada II family's exit leg runs along the node's own axis, its vertical part included,
+    /// for the engine's multiple of the two radii past the node (read from the executable,
+    /// static). Invented values: yard radius 100, unit radius 20; Armada I and Native keep the
+    /// clear circle at their level.
+    #[test]
+    fn the_armada_ii_family_exits_along_the_nodes_own_axis() {
+        let mut d = yard();
+        d.radius = n(100);
+        d.launch.as_mut().unwrap().height = n(-30);
+        let at = Vec3 { x: n(0), y: n(0), z: n(0) };
+        let reach = n(120) * Fixed::from_f64(EXIT_RADII);
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let db = ContentDb::builder().profile(profile).build().unwrap();
+            d.launch_rise = Fixed::ZERO;
+            let level = from_yard(&db, &d, n(20), at, (n(0), n(1)));
+            assert_eq!(level.exit, Some(Vec3 { x: n(10), y: n(-30), z: reach }), "{profile:?} level node");
+            // A node facing straight up: the unit rises first, with no horizontal move.
+            d.launch_rise = Fixed::ONE;
+            let up = from_yard(&db, &d, n(20), at, (n(0), n(1)));
+            assert_eq!(up.exit, Some(Vec3 { x: n(10), y: n(-30) + reach, z: n(0) }), "{profile:?} upward node");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            let db = ContentDb::builder().profile(profile).build().unwrap();
+            let out = from_yard(&db, &d, n(20), at, (n(0), n(1)));
+            assert_eq!(out.exit, place(&d, at, (n(0), n(1))).exit, "{profile:?}: the clear circle at the builder's level");
+        }
+    }
+
+    /// The default rally's height is the builder's class sphere centre (read from the executable,
+    /// static). Invented values.
+    #[test]
+    fn default_rally_takes_the_sphere_centre_height() {
+        let mut d = yard();
+        d.radius = n(100);
+        d.sphere_centre_height = n(-12);
+        let pos = Vec3 { x: n(0), y: n(5), z: n(0) };
+        assert_eq!(default_rally(&d, pos, (n(0), n(1)), None), Some(Vec3 { x: n(0), y: n(-7), z: n(300) }));
     }
 
     #[test]

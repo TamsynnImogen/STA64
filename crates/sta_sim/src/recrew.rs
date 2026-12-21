@@ -72,6 +72,15 @@ impl Recrews {
         }
     }
 
+    /// Roots `transferStats`: a recrew the source has pending is pending on the new unit too, when
+    /// the new unit can recrew (read from the Roots hook, static). Any hit hold the new unit has stays.
+    pub(crate) fn copy_pending(&mut self, old: EntityId, new: &Entity, db: &ContentDb) {
+        if self.active(old) && capable(new, db) {
+            let resume_at = self.rows.get(new.id).map_or(0, |row| row.resume_at);
+            self.rows.insert(new.id, Row { owner: new.owner, on: true, resume_at });
+        }
+    }
+
     /// Switch off while retaining any unexpired hit hold.
     pub(crate) fn cancel(&mut self, id: EntityId, tick: u64) {
         let Some(mut row) = self.rows.remove(id) else {

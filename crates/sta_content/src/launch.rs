@@ -164,6 +164,23 @@ pub fn launch_point(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> Launc
     point_at(def, sod, Some(key.unwrap_or(DEFAULT_BUILD_NODE)), true)
 }
 
+/// The Armada II family: the vertical part of the build node's forward axis, unit length in three
+/// dimensions (the node [`launch_point`] resolves; `root` and a node the model lacks face level
+/// ahead). The new unit's exit leg follows that axis (read from the executable, static).
+pub fn build_rise(def: &UnitDef, sod: &Sod) -> Fixed {
+    let name = def.raw.str("buildHardpoint").map(str::trim).unwrap_or(DEFAULT_BUILD_NODE);
+    if name.eq_ignore_ascii_case("root") {
+        return Fixed::ZERO;
+    }
+    let Some(i) = sod.find(name) else { return Fixed::ZERO };
+    let z = sod.model_transform(i).axis(2);
+    let length = (z[0] * z[0] + z[1] * z[1] + z[2] * z[2]).sqrt();
+    if !(length.is_finite() && length > 1e-3) {
+        return Fixed::ZERO;
+    }
+    fx((z[1] / length).clamp(-1.0, 1.0))
+}
+
 /// Node a mining station's free unit appears at when `dockingHardpoint` is absent.
 pub const DEFAULT_DOCK_NODE: &str = "dock";
 
@@ -281,6 +298,8 @@ pub fn attach<'a>(
         let hit_target = profile.is_armada2() && (!u.hardpoints.is_empty() || mine_target);
         u.mine_aim = None;
         u.hit_hardpoints = Default::default();
+        u.launch_rise = Fixed::ZERO;
+        u.sphere_centre_height = Fixed::ZERO;
         u.torpedo_origins.clear();
         u.a1_beam_hardpoints = Default::default();
         if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight_in(profile)
@@ -299,6 +318,11 @@ pub fn attach<'a>(
         });
         if !u.build.list.is_empty() {
             u.launch = Some(launch_point(u, sod.as_ref(), profile));
+            if profile.is_armada2() && let Some(sod) = sod.as_ref() {
+                u.launch_rise = build_rise(u, sod);
+                let scale = u.scale.to_f32();
+                u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }));
+            }
         }
         if u.free_unit.is_some() || u.receives_freight_in(profile) {
             u.dock = Some(station_dock(u, sod.as_ref(), profile));
