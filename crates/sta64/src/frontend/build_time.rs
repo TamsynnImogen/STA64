@@ -42,7 +42,7 @@ pub(super) fn control<A: Component>(
                 p.spawn(disabled_button(&t, &tr("-"), width));
             }
             p.spawn((
-                super::screens::stock::CaptionBox,
+                super::screens::stock::CaptionBox::Plain,
                 Node {
                     width: Val::Px(size.x - 2.0 * width),
                     height: Val::Px(size.y),

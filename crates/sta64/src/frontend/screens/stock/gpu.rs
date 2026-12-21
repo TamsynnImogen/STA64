@@ -143,7 +143,7 @@ fn capture_with_data(
                 let centre = app.world().get::<bevy::ui::UiGlobalTransform>(text).unwrap().translation;
                 let width = app.world().get::<ComputedNode>(text).unwrap().size().x
                     * app.world().get::<UiTransform>(text).unwrap().scale.x;
-                assert!(centre.x - width / 2.0 >= map.min.x + map.height() - 1.0,
+                assert!(centre.x - width / 2.0 >= map.min.x + map.height() * 1.5 - 1.0,
                     "{name}: the label overlaps the map icon");
             }
             if profile == sta_content::Profile::Sta2Classic {

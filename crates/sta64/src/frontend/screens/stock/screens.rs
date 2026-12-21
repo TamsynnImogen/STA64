@@ -17,7 +17,7 @@ use crate::frontend::screens::preview::AuthoredPreview;
 use crate::frontend::screens::view::{self, Ctx, MapList, ScreenRoot, SettingSlider, SettingToggle};
 use crate::frontend::screens::{Act, Col, OptionsPage, Screen, SettingKey};
 use crate::ui::i18n::{tr, trf};
-use crate::ui::theme::{UiButton, WidgetState, disabled_button, dropdown, kit_button, kit_button_inset, kit_text, label, slider_focusable, tab_bar, tab_panel};
+use crate::ui::theme::{UiButton, WidgetState, disabled_button, dropdown, kit_button, kit_text, label, slider_focusable, tab_bar, tab_panel};
 
 /// A control placed by the layout: which slot, so tests and systems find it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,14 +27,24 @@ pub struct Placed(pub Slot);
 /// Recompute after a font, translation or window change. The hit area,
 /// stock button art and any dropdown popup keep their original sizes.
 #[derive(Component)]
-pub(crate) struct CaptionBox;
+pub(crate) enum CaptionBox {
+    Plain,
+    LeadingIcon,
+}
 
 pub(crate) fn fit_captions(
-    boxes: Query<(Ref<ComputedNode>, &Children), With<CaptionBox>>,
+    boxes: Query<(Ref<ComputedNode>, &Children, &CaptionBox)>,
     mut captions: Query<(Ref<ComputedNode>, &mut UiTransform), With<crate::ui::sprite_font::SpriteText>>,
 ) {
-    for (area, children) in &boxes {
-        let space = area.content_box().size();
+    for (area, children, style) in &boxes {
+        let mut space = area.content_box().size();
+        // Padding also changes the background's drawing area. Move only
+        // the caption so the square in the mounted image stays in place.
+        let leading = match style {
+            CaptionBox::Plain => 0.0,
+            CaptionBox::LeadingIcon => space.y.min(space.x * 0.5),
+        };
+        space.x -= leading;
         if space.min_element() <= 0.0 { continue; }
         for child in children {
             let Ok((run, mut transform)) = captions.get_mut(*child) else { continue };
@@ -43,6 +53,10 @@ pub(crate) fn fit_captions(
             if size.min_element() <= 0.0 { continue; }
             let fit = Vec2::splat((space / size).min_element().min(1.0));
             if transform.scale != fit { transform.scale = fit; }
+            if leading > 0.0 {
+                let x = Val::Px(leading * 0.5 * area.inverse_scale_factor());
+                if transform.translation.x != x { transform.translation.x = x; }
+            }
         }
     }
 }
@@ -153,8 +167,8 @@ fn act_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act
         theme.caps_buttons = false;
     }
     // The map picker and the hook's Advanced button have a square on the left.
-    let leading = if slot == Slot::Advanced && ctx.fleet_ops() { r.height() } else { 0.0 };
-    put(p, slot, r, (CaptionBox, kit_button_inset(&theme, text, r.width(), leading), act));
+    let style = if slot == Slot::Advanced && ctx.fleet_ops() { CaptionBox::LeadingIcon } else { CaptionBox::Plain };
+    put(p, slot, r, (style, kit_button(&theme, text, r.width()), act));
 }
 
 fn compact_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act) {
@@ -164,8 +178,8 @@ fn compact_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act:
         theme.caps_buttons = false;
     }
     theme.text_size = theme.micro_size;
-    let leading = if slot == Slot::SelectMap && (ctx.armada_ii() || ctx.fleet_ops()) { r.height() } else { 0.0 };
-    put(p, slot, r, (CaptionBox, kit_button_inset(&theme, text, r.width(), leading), act));
+    let style = if slot == Slot::SelectMap && (ctx.armada_ii() || ctx.fleet_ops()) { CaptionBox::LeadingIcon } else { CaptionBox::Plain };
+    put(p, slot, r, (style, kit_button(&theme, text, r.width()), act));
 }
 
 fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
@@ -174,7 +188,7 @@ fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
     if ctx.armada_i() {
         theme.caps_buttons = false;
     }
-    put(p, slot, r, (CaptionBox, disabled_button(&theme, text, r.width())));
+    put(p, slot, r, (CaptionBox::Plain, disabled_button(&theme, text, r.width())));
 }
 
 /// Dark framed regions keep the setup's table and map readable over the menu scene.
@@ -510,7 +524,7 @@ fn map_caption(ctx: &Ctx, r: Rect) -> impl Bundle {
         None => tr("No maps found."),
     };
     (
-        CaptionBox, Pickable::IGNORE,
+        CaptionBox::Plain, Pickable::IGNORE,
         Node {
             width: Val::Px(r.width()), height: Val::Px(r.height()),
             justify_content: JustifyContent::Center, align_items: AlignItems::Center,
@@ -544,7 +558,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             put(p, slot, r, (
                 crate::frontend::shell_art::ShellFallbackFrame,
                 crate::frontend::shell_art::SetupHeading,
-                CaptionBox,
+                CaptionBox::Plain,
                 Node {
                     width: Val::Px(r.width()), height: Val::Px(r.height()),
                     align_items: AlignItems::Center, ..default()
@@ -593,9 +607,9 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     compact.text_size = compact.micro_size;
     compact.caps_buttons = false;
     if draft.colour_enabled() {
-        put(p, Slot::RandomColour, random, (CaptionBox, kit_button(&compact, &random_label, random.width()), Act::RandomTeamColour));
+        put(p, Slot::RandomColour, random, (CaptionBox::Plain, kit_button(&compact, &random_label, random.width()), Act::RandomTeamColour));
     } else {
-        put(p, Slot::RandomColour, random, (CaptionBox, disabled_button(&compact, &random_label, random.width())));
+        put(p, Slot::RandomColour, random, (CaptionBox::Plain, disabled_button(&compact, &random_label, random.width())));
     }
     let selected = draft.active_swatch(ctx.data);
     for (i, colour) in ctx.data.colours.swatches().into_iter().enumerate() {
@@ -651,7 +665,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         let r = position(ctx, b, Slot::SetupLoad);
         let theme = at_height(t, r.height());
         put(p, Slot::SetupLoad, r, (
-            CaptionBox, kit_button(&theme, &cap(ctx, "load_game", "Load game"), r.width()),
+            CaptionBox::Plain, kit_button(&theme, &cap(ctx, "load_game", "Load game"), r.width()),
             crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load),
         ));
     }

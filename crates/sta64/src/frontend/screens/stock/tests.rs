@@ -419,7 +419,7 @@ fn warp_content(profile: sta_content::Profile, rule: Option<bool>) -> Arc<sta_co
 fn a_localised_setup_caption_fits_its_own_box_without_scaling_its_control() {
     let mut app = App::new();
     app.add_systems(Update, fit_captions);
-    let panel = app.world_mut().spawn((Node::default(), CaptionBox)).id();
+    let panel = app.world_mut().spawn((Node::default(), CaptionBox::Plain)).id();
     let caption = app.world_mut().spawn((
         ChildOf(panel), Node::default(),
         crate::ui::sprite_font::sprite_text("A long title", 17.0, Color::WHITE),
@@ -431,6 +431,17 @@ fn a_localised_setup_caption_fits_its_own_box_without_scaling_its_control() {
         assert_eq!(app.world().get::<UiTransform>(caption).unwrap().scale, Vec2::splat(fit));
         assert_eq!(app.world().get::<UiTransform>(panel).unwrap().scale, Vec2::ONE);
     }
+    app.world_mut().entity_mut(panel).insert(CaptionBox::LeadingIcon);
+    {
+        let mut node = app.world_mut().get_mut::<ComputedNode>(panel).unwrap();
+        node.size = Vec2::new(120.0, 40.0);
+        node.inverse_scale_factor = 0.5;
+    }
+    app.update();
+    let label = app.world().get::<UiTransform>(caption).unwrap();
+    assert_eq!(label.scale, Vec2::splat(80.0 / 120.0));
+    assert_eq!(label.translation.x, Val::Px(10.0));
+    assert_eq!(app.world().get::<UiTransform>(panel).unwrap(), &UiTransform::IDENTITY);
 }
 
 #[test]
