@@ -1,4 +1,4 @@
-# PR #0: Map depth: orders, camera and computer players take the selected pitch pair
+# PR #2494: Map depth: orders, camera and computer players take the selected pitch pair
 
 Evidence grade: read from the executable, static (Armada II; Fleet Operations 3.x, Evolution and Roots derived).
 
