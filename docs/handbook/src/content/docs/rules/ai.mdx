@@ -9,6 +9,8 @@ sources:
   - crates/sta_ai/src/skirmish/strategic_map.rs
   - crates/sta_ai/src/skirmish/goals.rs
   - crates/sta_ai/src/skirmish/fleets.rs
+  - crates/sta_ai/src/skirmish/posture.rs
+  - crates/sta_ai/src/skirmish/distress.rs
   - crates/sta_content/src/strategic_map.rs
   - crates/sta_ai/src/skirmish/mod.rs
   - crates/sta_ai/src/skirmish/a2_support.rs
@@ -306,6 +308,63 @@ what the goal needs, and are sent again only to a goal well above their own.
 
 Formations are not modelled: fleets move as single ships to the same point.
 The fleets and strike forces are kept in saved games.
+
+### Plan switching and all-out attacks (Armada II family, skirmish)
+
+A skirmish computer seat starts from the base plan, with the exploration
+personality and then its race's Instant Action list laid over it. From then
+on it chooses its plans as the match goes, by fixed file names the engines
+look up in the plan folder, so a mod changes a seat's behaviour by shipping
+its own files under those names:
+
+- **Strength.** Every so often each seat's strength is summed: the maximum
+  hull of everything it owns. A seat compares its own with the mean of the
+  computer seats (human seats do not count).
+- **Easy seats** keep the aggressive personality. In Roots they move to
+  Roots' own easy file after the first seconds.
+- **Normal and hard seats** are aggressive near or above the mean, exploring
+  somewhat below it and defensive well below it. Entering a stance loads the
+  race's build list for it, then the stance's personality. Hard seats load
+  their hard personalities and, when aggressive or defensive, the race's
+  offensive or defensive list; other seats keep the Instant Action list.
+- A hard seat that grows much stronger while exploring or defensive "acts
+  tough": it loads its offensive list and the hard aggressive personality,
+  and chooses afresh when it is beaten back.
+- **Late in the match** every seat but an easy one loads the race's endgame
+  list and the very aggressive personality, once. Roots switches sooner, and
+  there an easy seat loads Roots' modified aggressive personality.
+- **All-out attack.** Late in the match, or earlier for a seat far behind the
+  mean, at most once in a long while: every armed craft of the seat that is no
+  station attacks one enemy unit its team sees, drawn at random, or, with none
+  in sight, heads for the main enemy base and leaves the planner. Roots does
+  this a little later and leaves its build-yard and fighter classes out.
+
+Loading a plan copies only the keys the file defines, as every load does. The
+plan loads, the stance and the all-out attacks are kept in saved games.
+Missions never switch plans this way; their scripts load plans.
+
+### Calls for help (Armada II family)
+
+A unit of a computer seat that an enemy hits calls for help, in skirmish and
+in missions, also while the seat's strategy is switched off. Easy skirmish
+seats never call; a mission's own seats count as normal. A call made near an
+earlier one waits a while (longer in missions).
+
+- A station's call makes its seat plan again at once.
+- The seat's armed ships near the caller attack the attacker, unless they
+  already have a target, are on their way to repair, are kept by the planner
+  (idle scouts, strike-force ships, ships an all-out attack sent) or by a
+  script, or, with the Fleet Operations hooks, are warping. A mission script
+  can set how far the call reaches.
+- In missions a ship carried out for an escort or explore goal never answers,
+  nor does one carried out for an attack goal (only a hard seat's would, for a
+  caller of its own kind close by).
+- Unless the caller is scouting, every idle strike force heads for the
+  attacker. In a skirmish a craft that has lost its crew calls the strike
+  forces to itself the same way.
+
+STA64 cannot see a ship's current target; it counts an attack order of the
+seat on a live unit, or a shot in the last few seconds, as one.
 
 Other facts:
 

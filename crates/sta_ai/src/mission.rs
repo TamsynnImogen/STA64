@@ -339,6 +339,14 @@ impl MissionAiHub {
     /// The AI of `seat`: its strategy waits for a plan. A seat not in the setup
     /// gets an idle controller.
     pub fn controller(&self, setup: &GameSetup, seat: PlayerId) -> Box<dyn Controller> {
+        match self.scripted(setup, seat) {
+            Some(ai) => Box::new(ai),
+            None => Box::new(crate::IdleController),
+        }
+    }
+
+    /// The mission AI of `seat`, if the seat is in the setup.
+    fn scripted(&self, setup: &GameSetup, seat: PlayerId) -> Option<ScriptedAi> {
         match SkirmishConfig::from_setup(setup, seat) {
             Some(cfg) => {
                 let mut s = lock(&self.shared);
@@ -349,9 +357,9 @@ impl MissionAiHub {
                 // up from 1 for the same player, so a rejection is never
                 // credited to the wrong sender.
                 ai.set_seq_base(AI_SEQ_BASE);
-                Box::new(ScriptedAi { seat, hub: self.clone(), params: cfg.params, ai, loaded: false, replan: false })
+                Some(ScriptedAi { seat, hub: self.clone(), params: cfg.params, ai, loaded: false, replan: false })
             }
-            None => Box::new(crate::IdleController),
+            None => None,
         }
     }
 }
@@ -425,6 +433,7 @@ impl Controller for ScriptedAi {
             // The engines keep every team's strategic map, agents and escort goals from the start,
             // before any plan loads.
             self.ai.observe_planner(view, events);
+            self.ai.end_ai_step(view.clock);
         }
         self.ai.answer_distress(view, events, out);
     }
