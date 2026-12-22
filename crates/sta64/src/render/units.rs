@@ -853,7 +853,7 @@ pub(crate) fn attach_models(
                 // this branch: a script's nebula is never under construction nor drawn with another model.
                 crate::render::stock::nebula_light::attach_unit_nebula(ctx.commands, e, unit.0, &def.raw, content.0.profile() != sta_content::Profile::Fo4)
             } else {
-                crate::render::spin::scenery_pivot(ctx.commands, e, &def.class.0, &def.raw, sim.map_or(0, |s| s.0.0 as u64))
+                crate::render::spin::scenery_pivot(ctx.commands, e, &def.class.0, &def.raw, sim.map_or(0, |s| s.0.0 as u64), content.0.profile().is_armada2())
             };
             model_scene::spawn_with_odf(&mut ctx, &model, under, &def.raw)
         };
