@@ -112,6 +112,9 @@ pub trait AudioBackend {
     fn stop_bus(&mut self, bus: Bus);
     /// Listener position and its right-hand direction.
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]);
+    /// The listener's velocity (map units per second, from the camera's movement), for Doppler shift. The default
+    /// ignores it.
+    fn set_listener_velocity(&mut self, _velocity: [f32; 3]) {}
     /// How positional sounds fade with distance from now on; `None`: STA64's own fade (no `audio.odf`).
     fn set_distance_model(&mut self, _model: Option<DistanceModel>) {}
     /// Starts `sound` looping on `bus`, silent until [`AudioBackend::mix_tag`] sets its level; stopped by
@@ -151,12 +154,14 @@ pub struct DistanceModel {
     pub min: f32,
     pub max: f32,
     pub rolloff: f32,
+    /// The pitch shift from the listener's motion, `None` where the game has none (or STA64 does not model it).
+    pub doppler: Option<Doppler>,
 }
 
 impl DistanceModel {
-    /// From `audio.odf`.
+    /// From `audio.odf`, without Doppler shift.
     pub fn from_params(p: &sta_assets::audio::AudioParams) -> Self {
-        Self { min: p.minimum_distance_3d, max: p.maximum_distance_3d, rolloff: p.rolloff_factor }
+        Self { min: p.minimum_distance_3d, max: p.maximum_distance_3d, rolloff: p.rolloff_factor, doppler: None }
     }
 
     /// The linear gain at `dist` map units.
@@ -164,6 +169,110 @@ impl DistanceModel {
         let min = self.min.max(1e-3);
         let d = dist.max(0.0).clamp(min, self.max.max(min));
         min / (min + self.rolloff.max(0.0) * (d - min))
+    }
+}
+
+/// The 3D sound system a game hands `audio.odf`'s `distanceFactor` and `dopplerFactor` to, once at start-up (read
+/// from the executables and hooks, static). The same number means opposite things in the two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundSystem {
+    /// Stock Armada II: DirectSound 3D, where `distanceFactor` is metres per map unit.
+    DirectSound,
+    /// The Fleet Operations hooks (3.x, Evolution, Roots): FMOD Ex, where `distanceFactor` is map units per metre.
+    Fmod,
+}
+
+/// How a game bounds the listener's velocity before handing it to its sound system (read from the executables and
+/// hooks, static).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ListenerClamp {
+    /// Stock Armada II: no bound.
+    None,
+    /// Fleet Operations 3.x: the whole velocity is dropped when any component is larger than this.
+    DropAbove(f32),
+    /// Fleet Operations 4 (Evolution, Roots): each component is held to plus or minus this.
+    PerAxis(f32),
+}
+
+/// Speed of sound of DirectSound 3D, metres per second (the systems' documented physical value; derived, not measured).
+const DIRECTSOUND_SPEED_OF_SOUND: f32 = 343.0;
+/// Speed of sound of FMOD Ex, metres per second, times `distancefactor` in map units (FMOD's documentation; derived).
+const FMOD_SPEED_OF_SOUND: f32 = 340.0;
+/// Fleet Operations 3.x drops a listener velocity with a component above this, map units per second (read from the hook, static).
+const FO3_LISTENER_DROP: f32 = 10_000.0;
+/// Fleet Operations 4 holds each listener velocity component to this, map units per second (read from the hooks, static).
+const FO4_LISTENER_CLAMP: f32 = 5_000.0;
+/// INTERIM: STA64's own bound on the shift (one octave either way); how far each sound system lets the pitch go
+/// is not measured.
+const RATE_BOUNDS: (f32, f32) = (0.5, 2.0);
+
+/// Doppler shift: the playback rate of a positional sound from the listener's and the source's motion. Every game of
+/// the Armada II family sets the listener's velocity each frame from the camera's movement and the source's from its
+/// object's, and its sound system shifts the pitch (read from the executables and hooks, static; the formula is the
+/// sound systems' documented model, not measured on the running original).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Doppler {
+    pub system: SoundSystem,
+    pub distance_factor: f32,
+    pub doppler_factor: f32,
+    pub listener_clamp: ListenerClamp,
+}
+
+impl Doppler {
+    /// The shift `profile` makes with `audio.odf`'s factors. Armada I and Native make none in STA64 (INTERIM for Armada I,
+    /// whose listener and source velocities are not traced).
+    pub fn for_profile(profile: sta_content::Profile, p: &sta_assets::audio::AudioParams) -> Option<Self> {
+        use sta_content::Profile;
+        let (system, listener_clamp) = match profile {
+            Profile::Sta2Classic => (SoundSystem::DirectSound, ListenerClamp::None),
+            Profile::Fo3 => (SoundSystem::Fmod, ListenerClamp::DropAbove(FO3_LISTENER_DROP)),
+            Profile::FleetOps4 | Profile::Fo4 => (SoundSystem::Fmod, ListenerClamp::PerAxis(FO4_LISTENER_CLAMP)),
+            Profile::Sta1Classic | Profile::Native => return None,
+        };
+        Some(Self { system, distance_factor: p.distance_factor, doppler_factor: p.doppler_factor, listener_clamp })
+    }
+
+    /// The speed of sound in map units per second; `None` when the factors leave it undefined.
+    pub fn speed_of_sound(&self) -> Option<f32> {
+        let f = self.distance_factor;
+        if !(f.is_finite() && f > 0.0) {
+            return None;
+        }
+        Some(match self.system {
+            SoundSystem::DirectSound => DIRECTSOUND_SPEED_OF_SOUND / f,
+            SoundSystem::Fmod => FMOD_SPEED_OF_SOUND * f,
+        })
+    }
+
+    /// The listener velocity the game hands its sound system for the camera's `raw` velocity (map units per second).
+    pub fn listener_velocity(&self, raw: [f32; 3]) -> [f32; 3] {
+        match self.listener_clamp {
+            ListenerClamp::None => raw,
+            ListenerClamp::DropAbove(limit) => if raw.iter().any(|c| c.abs() > limit) { [0.0; 3] } else { raw },
+            ListenerClamp::PerAxis(limit) => raw.map(|c| c.clamp(-limit, limit)),
+        }
+    }
+
+    /// The playback rate of a sound at `source` moving at `source_vel`, heard from `listener` moving at `listener_vel`
+    /// (map space, units per second): `(c + s·vl) / (c + s·vs)`, with `c` the speed of sound, `s` the Doppler factor,
+    /// `vl` the listener's speed towards the source and `vs` the source's speed away from the listener. 1 when either
+    /// stands still relative to the line between them, when the factor is 0 and when the two are at one point.
+    pub fn rate(&self, listener: [f32; 3], listener_vel: [f32; 3], source: [f32; 3], source_vel: [f32; 3]) -> f32 {
+        let s = self.doppler_factor;
+        let Some(c) = self.speed_of_sound().filter(|_| s.is_finite() && s > 0.0) else { return 1.0 };
+        let d = [source[0] - listener[0], source[1] - listener[1], source[2] - listener[2]];
+        let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if dist < 1e-3 {
+            return 1.0;
+        }
+        let along = |v: [f32; 3]| (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]) / dist;
+        let lv = self.listener_velocity(listener_vel);
+        let (num, den) = (c + s * along(lv), c + s * along(source_vel));
+        if den <= 0.0 {
+            return RATE_BOUNDS.1;
+        }
+        let rate = (num / den).clamp(RATE_BOUNDS.0, RATE_BOUNDS.1);
+        if rate.is_finite() { rate } else { 1.0 }
     }
 }
 
@@ -181,13 +290,18 @@ pub fn place(model: Option<&DistanceModel>, listener: ([f32; 3], [f32; 3]), p: [
     (gain, (side * far).clamp(-1.0, 1.0))
 }
 
+/// A sound `kira` plays: its bus, the tag a script may stop it by, its handle and, if positional, where it plays.
+type Voice = (Bus, Option<u32>, StaticSoundHandle, Option<[f32; 3]>);
+
 /// Real output through `kira`: one sub-track per bus, all routed to the main (master) track.
 pub struct KiraAudio {
     manager: AudioManager<DefaultBackend>,
     tracks: HashMap<Bus, TrackHandle>,
-    /// What plays, with the tag of a stream a script may stop by itself (its message id).
-    playing: Vec<(Bus, Option<u32>, StaticSoundHandle)>,
+    /// What plays, with the tag of a stream a script may stop by itself (its message id) and, for a positional
+    /// sound, where it plays (map space).
+    playing: Vec<Voice>,
     listener: ([f32; 3], [f32; 3]),
+    listener_velocity: [f32; 3],
     distance: Option<DistanceModel>,
     /// `num_stream_errors_discarded` at the last poll.
     discarded_seen: u64,
@@ -204,7 +318,7 @@ impl KiraAudio {
         for bus in [Bus::Music, Bus::Sfx, Bus::Voice, Bus::Ui] {
             tracks.insert(bus, manager.add_sub_track(TrackBuilder::new()).map_err(|e| e.to_string())?);
         }
-        Ok(Self { manager, tracks, playing: Vec::new(), listener: ([0.0; 3], [1.0, 0.0, 0.0]), distance: None, discarded_seen: 0, last_beat: std::time::Instant::now(), stalled_reported: false })
+        Ok(Self { manager, tracks, playing: Vec::new(), listener: ([0.0; 3], [1.0, 0.0, 0.0]), listener_velocity: [0.0; 3], distance: None, discarded_seen: 0, last_beat: std::time::Instant::now(), stalled_reported: false })
     }
 }
 
@@ -220,19 +334,27 @@ impl KiraAudio {
         if let Some(p) = at {
             // Pan by the listener's right vector and fade with distance.
             let (gain, pan) = place(self.distance.as_ref(), self.listener, p);
-            settings = settings.panning(Panning(pan)).volume(db(gain));
+            settings = settings.panning(Panning(pan)).volume(db(gain)).playback_rate(f64::from(self.doppler_rate(p)));
         }
         if looped {
             settings = settings.loop_region(..).volume(Decibels::SILENCE);
         }
         let data = StaticSoundData { sample_rate: sound.sample_rate, frames, settings, slice: None };
-        self.playing.retain(|(_, _, h)| h.state() != PlaybackState::Stopped);
+        self.playing.retain(|(_, _, h, _)| h.state() != PlaybackState::Stopped);
         if let Some(t) = self.tracks.get_mut(&bus) {
             match t.play(data) {
-                Ok(h) => self.playing.push((bus, tag, h)),
+                Ok(h) => self.playing.push((bus, tag, h, at)),
                 Err(e) => warn!("audio: playing {:?} failed: {e}", sound.name),
             }
         }
+    }
+}
+
+impl KiraAudio {
+    /// The Doppler playback rate of a sound standing at `p` (STA64's sounds stay where they started, so the source
+    /// is still; INTERIM: the original moves a unit's sound with the unit and takes the unit's velocity).
+    fn doppler_rate(&self, p: [f32; 3]) -> f32 {
+        self.distance.and_then(|m| m.doppler).map_or(1.0, |d| d.rate(self.listener.0, self.listener_velocity, p, [0.0; 3]))
     }
 }
 
@@ -254,7 +376,7 @@ impl AudioBackend for KiraAudio {
     }
 
     fn stop_tag(&mut self, tag: u32) {
-        self.playing.retain_mut(|(_, t, h)| {
+        self.playing.retain_mut(|(_, t, h, _)| {
             if *t == Some(tag) {
                 h.stop(Tween::default());
             }
@@ -264,7 +386,7 @@ impl AudioBackend for KiraAudio {
 
     fn fade_tag(&mut self, tag: u32, secs: f32) {
         let tween = Tween { duration: std::time::Duration::from_secs_f32(secs.max(0.0)), ..Tween::default() };
-        for (_, t, h) in &mut self.playing {
+        for (_, t, h, _) in &mut self.playing {
             if *t == Some(tag) {
                 h.stop(tween);
             }
@@ -280,7 +402,7 @@ impl AudioBackend for KiraAudio {
     }
 
     fn bus_busy(&self, bus: Bus) -> bool {
-        self.playing.iter().any(|(b, _, handle)| *b == bus && handle.state() != PlaybackState::Stopped)
+        self.playing.iter().any(|(b, _, handle, _)| *b == bus && handle.state() != PlaybackState::Stopped)
     }
 
     fn set_bus_volume(&mut self, bus: MixBus, volume: f32) {
@@ -296,16 +418,16 @@ impl AudioBackend for KiraAudio {
     }
 
     fn stop_all(&mut self) {
-        for (_, _, h) in &mut self.playing {
+        for (_, _, h, _) in &mut self.playing {
             h.stop(Tween::default());
         }
         // A stop can fade asynchronously. Retain voice handles until Kira
         // reports Stopped so a replacement cannot overlap the fading line.
-        self.playing.retain(|(bus, _, h)| *bus == Bus::Voice && h.state() != PlaybackState::Stopped);
+        self.playing.retain(|(bus, _, h, _)| *bus == Bus::Voice && h.state() != PlaybackState::Stopped);
     }
 
     fn stop_bus(&mut self, bus: Bus) {
-        self.playing.retain_mut(|(b, _, h)| {
+        self.playing.retain_mut(|(b, _, h, _)| {
             if *b == bus {
                 h.stop(Tween::default());
             }
@@ -315,6 +437,19 @@ impl AudioBackend for KiraAudio {
 
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]) {
         self.listener = (pos, right);
+    }
+
+    fn set_listener_velocity(&mut self, velocity: [f32; 3]) {
+        self.listener_velocity = velocity;
+        if self.distance.and_then(|m| m.doppler).is_none() {
+            return;
+        }
+        let rates: Vec<_> = self.playing.iter().map(|(_, _, _, at)| at.map(|p| self.doppler_rate(p))).collect();
+        for ((_, _, h, _), rate) in self.playing.iter_mut().zip(rates) {
+            if let Some(rate) = rate {
+                h.set_playback_rate(f64::from(rate), Tween::default());
+            }
+        }
     }
 
     fn set_distance_model(&mut self, model: Option<DistanceModel>) {
@@ -327,7 +462,7 @@ impl AudioBackend for KiraAudio {
 
     fn mix_tag(&mut self, tag: u32, gain: f32, pan: f32) {
         let tween = Tween { duration: std::time::Duration::from_millis(50), ..Tween::default() };
-        for (_, t, h) in &mut self.playing {
+        for (_, t, h, _) in &mut self.playing {
             if *t == Some(tag) {
                 h.set_volume(db(gain), tween);
                 h.set_panning(Panning(pan.clamp(-1.0, 1.0)), tween);
@@ -445,7 +580,7 @@ mod distance_tests {
 
     #[test]
     fn the_audio_odf_model_fades_by_inverse_distance_between_its_limits() {
-        let m = DistanceModel { min: 50.0, max: 3000.0, rolloff: 0.15 };
+        let m = DistanceModel { min: 50.0, max: 3000.0, rolloff: 0.15, doppler: None };
         assert_eq!(m.gain(0.0), 1.0);
         assert_eq!(m.gain(50.0), 1.0);
         assert!((m.gain(1000.0) - 50.0 / (50.0 + 0.15 * 950.0)).abs() < 1e-6);
@@ -456,5 +591,72 @@ mod distance_tests {
         let (gain, pan) = place(None, listener, [FALLOFF, 0.0, 0.0]);
         assert!((gain - 0.1).abs() < 1e-6 && (pan - 1.0).abs() < 1e-6, "{gain} {pan}");
         assert!((place(Some(&m), listener, [1000.0, 0.0, 0.0]).0 - m.gain(1000.0)).abs() < 1e-6);
+    }
+
+    fn params(distance: f32, doppler: f32) -> sta_assets::audio::AudioParams {
+        sta_assets::audio::AudioParams { distance_factor: distance, doppler_factor: doppler, ..Default::default() }
+    }
+
+    fn doppler(profile: sta_content::Profile, distance: f32, factor: f32) -> Doppler {
+        Doppler::for_profile(profile, &params(distance, factor)).unwrap()
+    }
+
+    /// The rate of a sound 500 units ahead on the X axis, the listener moving at `vl` and the source at `vs` along it.
+    fn along_x(d: &Doppler, vl: f32, vs: f32) -> f32 {
+        d.rate([0.0; 3], [vl, 0.0, 0.0], [500.0, 0.0, 0.0], [vs, 0.0, 0.0])
+    }
+
+    #[test]
+    fn doppler_raises_the_pitch_of_an_approach_and_lowers_it_of_a_recession() {
+        use sta_content::Profile;
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let d = doppler(profile, 0.25, 1.0);
+            assert!(along_x(&d, 50.0, 0.0) > 1.0, "{profile:?}: listener closing in");
+            assert!(along_x(&d, -50.0, 0.0) < 1.0, "{profile:?}: listener leaving");
+            assert!(along_x(&d, 0.0, -50.0) > 1.0, "{profile:?}: source approaching");
+            assert!(along_x(&d, 0.0, 50.0) < 1.0, "{profile:?}: source receding");
+            // Motion across the line between them, or none, leaves the pitch alone.
+            assert_eq!(d.rate([0.0; 3], [0.0, 0.0, 80.0], [500.0, 0.0, 0.0], [0.0, 60.0, 0.0]), 1.0, "{profile:?}");
+            assert_eq!(along_x(&d, 0.0, 0.0), 1.0, "{profile:?}");
+            // A factor of 0 means no shift.
+            assert_eq!(along_x(&doppler(profile, 0.25, 0.0), 50.0, -50.0), 1.0, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn doppler_follows_each_sound_systems_speed_of_sound() {
+        use sta_content::Profile;
+        // DirectSound: `distanceFactor` is metres per unit, so a larger one shortens the speed of sound in units
+        // and strengthens the shift; FMOD: units per metre, so a larger one weakens it.
+        let ds = |f| along_x(&doppler(Profile::Sta2Classic, f, 1.0), 20.0, 0.0);
+        let fmod = |f| along_x(&doppler(Profile::Fo4, f, 1.0), 20.0, 0.0);
+        assert!(ds(0.2) > ds(0.02) && ds(0.02) > 1.0);
+        assert!(fmod(0.25) > fmod(4.0) && fmod(4.0) > 1.0);
+        let c = |p, f| doppler(p, f, 1.0).speed_of_sound().unwrap();
+        assert!((c(Profile::Sta2Classic, 0.02) - DIRECTSOUND_SPEED_OF_SOUND / 0.02).abs() < 1e-2);
+        assert!((c(Profile::Fo4, 0.25) - FMOD_SPEED_OF_SOUND * 0.25).abs() < 1e-4);
+        // The shift scales with the Doppler factor.
+        let weak = along_x(&doppler(Profile::Fo4, 0.25, 0.02), 50.0, 0.0);
+        let strong = along_x(&doppler(Profile::Fo4, 0.25, 0.2), 50.0, 0.0);
+        assert!(1.0 < weak && weak < strong);
+        // The rate stays within STA64's bounds, and a factor that leaves no speed of sound shifts nothing.
+        assert_eq!(along_x(&doppler(Profile::Fo4, 0.25, 1.0), -1.0e6, 0.0), RATE_BOUNDS.0);
+        assert_eq!(along_x(&doppler(Profile::Fo4, 0.25, 1.0), 0.0, -1.0e6), RATE_BOUNDS.1);
+        assert_eq!(along_x(&doppler(Profile::Fo4, 0.0, 1.0), 50.0, 0.0), 1.0);
+    }
+
+    #[test]
+    fn each_game_bounds_the_listener_velocity_its_own_way() {
+        use sta_content::Profile;
+        let fast = [6_000.0, -7_000.0, 10.0];
+        assert_eq!(doppler(Profile::Sta2Classic, 0.02, 1.0).listener_velocity(fast), fast);
+        assert_eq!(doppler(Profile::Fo4, 0.25, 0.02).listener_velocity(fast), [FO4_LISTENER_CLAMP, -FO4_LISTENER_CLAMP, 10.0]);
+        assert_eq!(doppler(Profile::FleetOps4, 0.25, 0.02).listener_velocity(fast), [FO4_LISTENER_CLAMP, -FO4_LISTENER_CLAMP, 10.0]);
+        assert_eq!(doppler(Profile::Fo3, 1.0, 0.02).listener_velocity(fast), fast);
+        assert_eq!(doppler(Profile::Fo3, 1.0, 0.02).listener_velocity([FO3_LISTENER_DROP + 1.0, 0.0, 0.0]), [0.0; 3]);
+        // Armada I and Native shift nothing (INTERIM for Armada I).
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(Doppler::for_profile(profile, &params(0.02, 1.0)), None, "{profile:?}");
+        }
     }
 }

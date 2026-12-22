@@ -31,7 +31,7 @@ use bevy::prelude::*;
 use bevy::time::Real;
 
 pub use event_gate::{Admit, EventGate, EventInfo};
-pub use mixer::{AudioBackend, DistanceModel, KiraAudio, MixBus, Mixer, Sound, StreamFault, Volumes};
+pub use mixer::{AudioBackend, DistanceModel, Doppler, KiraAudio, ListenerClamp, MixBus, Mixer, Sound, SoundSystem, StreamFault, Volumes};
 pub use resilient::{Policy, Resilient};
 pub use music::{Context as MusicContext, MusicConfig, MusicPlugin};
 pub use null::{Call, CallLog, NullAudio};
@@ -64,6 +64,12 @@ pub trait SoundResolver: Send + Sync {
 
     /// The install's `audio.odf`; `None` when it has none (or the resolver reads no install).
     fn audio_params(&self) -> Option<sta_assets::audio::AudioParams> {
+        None
+    }
+
+    /// The game the mounted install plays as, which decides how `audio.odf`'s Doppler keys act; `None` when the
+    /// resolver reads no install.
+    fn profile(&self) -> Option<sta_content::Profile> {
         None
     }
 
@@ -130,13 +136,15 @@ pub struct BankResolver {
     rng: u64,
     warned: HashSet<String>,
     params: Option<sta_assets::audio::AudioParams>,
+    profile: sta_content::Profile,
 }
 
 impl BankResolver {
     pub fn new(vfs: sta_vfs::Vfs) -> Self {
-        let bank = sta_content::Profile::detect(&vfs).sound_lookup().bank(&vfs);
+        let profile = sta_content::Profile::detect(&vfs);
+        let bank = profile.sound_lookup().bank(&vfs);
         let params = sta_assets::audio::AudioParams::find(&vfs);
-        Self { vfs, bank, race: None, rng: 0x9E37_79B9_7F4A_7C15, warned: HashSet::new(), params }
+        Self { vfs, bank, race: None, rng: 0x9E37_79B9_7F4A_7C15, warned: HashSet::new(), params, profile }
     }
 
     /// The UI sound names this install's `RTS_CFG.h` gives, limited to files it has (AUD-05/06).
@@ -170,6 +178,10 @@ impl SoundResolver for BankResolver {
 
     fn audio_params(&self) -> Option<sta_assets::audio::AudioParams> {
         self.params
+    }
+
+    fn profile(&self) -> Option<sta_content::Profile> {
+        Some(self.profile)
     }
 
     fn has_sound(&self, name: &str) -> bool {
@@ -336,22 +348,42 @@ fn sync_volumes(volumes: Res<Volumes>, mute: Option<Res<SoundMute>>, mut mixer: 
 }
 
 /// The install's `audio.odf` 3D settings, to the backend when they change (a remount can bring others). Without one
-/// the backend keeps STA64's own fade. `distanceFactor` and `dopplerFactor` act on Doppler shift only, which STA64 does
-/// not model (INTERIM).
+/// the backend keeps STA64's own fade. `distanceFactor` and `dopplerFactor` act on Doppler shift only, as the
+/// profile's sound system reads them ([`Doppler`]).
 fn sync_distance_model(resolver: Res<Resolver>, mut mixer: NonSendMut<Mixer>, mut sent: Local<Option<DistanceModel>>) {
     // A backend starts with STA64's own fade (`None`).
-    let model = resolver.0.audio_params().map(|p| DistanceModel::from_params(&p));
+    let profile = resolver.0.profile();
+    let model = resolver.0.audio_params().map(|p| DistanceModel {
+        doppler: profile.and_then(|profile| Doppler::for_profile(profile, &p)),
+        ..DistanceModel::from_params(&p)
+    });
     if *sent != model {
         mixer.backend.set_distance_model(model);
         *sent = model;
     }
 }
 
-fn sync_listener(cam: Query<&GlobalTransform, crate::map::MainCamera>, mut mixer: NonSendMut<Mixer>) {
+/// The listener: the camera's position and right-hand direction, and its velocity, the camera's movement over the
+/// frame's real time (zero on the first frame and on a frame with no time), as every game of the Armada II family
+/// sets it each frame (read from the executables and hooks, static).
+fn sync_listener(cam: Query<&GlobalTransform, crate::map::MainCamera>, time: Option<Res<Time<Real>>>, mut mixer: NonSendMut<Mixer>, mut last: Local<Option<[f32; 3]>>) {
     if let Some(t) = cam.iter().next() {
         // Sounds are placed in map space; the renderer mirrors Z, so mirror the camera back.
         let (p, r) = (t.translation(), t.right());
-        mixer.backend.set_listener([p.x, p.y, -p.z], [r.x, r.y, -r.z]);
+        let pos = [p.x, p.y, -p.z];
+        mixer.backend.set_listener(pos, [r.x, r.y, -r.z]);
+        let dt = time.map_or(0.0, |t| t.delta_secs());
+        mixer.backend.set_listener_velocity(listener_velocity(last.replace(pos), pos, dt));
+    } else {
+        *last = None;
+    }
+}
+
+/// The listener's velocity from its position a frame ago (`None` on the first frame) and now, `dt` seconds apart.
+fn listener_velocity(before: Option<[f32; 3]>, now: [f32; 3], dt: f32) -> [f32; 3] {
+    match before {
+        Some(b) if dt > 1e-6 => [(now[0] - b[0]) / dt, (now[1] - b[1]) / dt, (now[2] - b[2]) / dt],
+        _ => [0.0; 3],
     }
 }
 
@@ -477,6 +509,14 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
     use sta_sim::Vec3 as SimVec3;
     use std::time::Duration;
+
+    #[test]
+    fn the_listener_velocity_is_the_cameras_movement_over_the_frame() {
+        assert_eq!(listener_velocity(Some([0.0, 10.0, 0.0]), [5.0, 10.0, -2.0], 0.5), [10.0, 0.0, -4.0]);
+        // The first frame and a frame with no time give no velocity.
+        assert_eq!(listener_velocity(None, [5.0, 10.0, -2.0], 0.5), [0.0; 3]);
+        assert_eq!(listener_velocity(Some([0.0; 3]), [5.0, 10.0, -2.0], 0.0), [0.0; 3]);
+    }
 
     struct LongVoice;
 
