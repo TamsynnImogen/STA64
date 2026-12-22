@@ -9,3 +9,5 @@
 - [ ] `transferStats`: the hooks' copies keep naming the old caster; STA64 names the new unit as the caster of an effect the source cast on itself. No reader of these kinds' caster is known; revisit if one appears.
 - [ ] `transferExtraWeapons`: whether a recreated extra weapon starts with a full or an empty shot timer is not read (static).
 - [ ] Rank promotion and capture swaps (`exchange_vessel`) are not the replace weapon's path and keep their own carry rules; compare them with the hooks' promotion path when it is next touched.
+- [ ] Replace weapon with `replacementKeepOwner` (FO3, FO4, Roots): `Specials::carry_cloak` moves a recloak wait the source started in the same step (`recloak_due`) to the new craft instead of copying it, so a kept source loses that wait; the hooks copy the device state. Copy the row when the source stays (review of #2507).
+- [ ] Replace weapon (FO3, FO4, Roots): the hooks copy the cloak state whenever both objects have a device; STA64's `carry_replacement_state` carries it onto new craft only, not onto a station result. Check whether any station class has a cloaking device before widening (review of #2507).
