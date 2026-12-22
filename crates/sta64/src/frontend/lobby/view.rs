@@ -40,6 +40,7 @@ pub enum MpAct {
     ToggleReady,
     PickMap,
     CycleResources,
+    ArmadaOneStart(crate::frontend::a1_start::Field),
     CycleTechLevel,
     SetBuildTime(u16),
     CycleOfficers,
@@ -435,11 +436,28 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
     });
     let open = matches!(s.phase, Phase::Open);
     act_button(p, ctx, MSlot::SelectMap, &cap(ctx, "select_map", "Select map"), MpAct::PickMap, host && open && !ctx.data.maps.is_empty());
-    let (key, fallback) = match view.options.starting_resources {
-        StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-        StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-    };
-    act_button(p, ctx, MSlot::Resources, &cap(ctx, key, fallback), MpAct::CycleResources, host && open);
+    if let Some(rows) = crate::frontend::a1_start::rows(&ctx.data.content, &view.options, ctx.strings) {
+        for row in rows {
+            let slot = MSlot::ArmadaOneStart(row.field);
+            let r = region(slot).px(ctx.b);
+            let mut theme = t.clone();
+            theme.caps_buttons = false;
+            theme.button_h = r.height();
+            theme.text_size = theme.micro_size.min(r.height() * 0.72);
+            theme.pad = theme.pad.min(r.height() * 0.32);
+            if host && open && row.enabled {
+                put(p, slot, r, (kit_button(&theme, &row.caption, r.width()), ShellButton::Center, MpAct::ArmadaOneStart(row.field)));
+            } else {
+                put(p, slot, r, (disabled_button(&theme, &row.caption, r.width()), ShellButton::Center));
+            }
+        }
+    } else {
+        let (key, fallback) = match view.options.starting_resources {
+            StartingResources::Normal => ("sr_normal", "Resources: Normal"),
+            StartingResources::Lots => ("sr_lots", "Resources: Lots"),
+        };
+        act_button(p, ctx, MSlot::Resources, &cap(ctx, key, fallback), MpAct::CycleResources, host && open);
+    }
     let profile = ctx.data.content.profile();
     if crate::frontend::tech_level::count(profile) > 1 {
         let caption =
@@ -459,7 +477,7 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
     ) {
         put(p, MSlot::BuildTime, r, control);
     }
-    if ctx.data.show_officer_limit {
+    if profile != sta_content::Profile::Sta1Classic && ctx.data.show_officer_limit {
         let officer = ctx.data.content.rules().officer_limits.get(view.options.officer_limit as usize).map(|choice| {
             let caption = ctx
                 .strings

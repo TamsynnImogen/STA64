@@ -5,6 +5,9 @@ status: works
 sources:
   - crates/sta_content/src/db.rs
   - crates/sta_content/src/race.rs
+  - crates/sta_content/src/a1_start.rs
+  - crates/sta_content/src/map.rs
+  - crates/sta64/src/frontend/a1_start.rs
   - crates/sta_content/src/race/
   - crates/sta64/src/render/fx/stock_transport.rs
   - crates/sta_sim/src/economy/seat.rs
@@ -84,7 +87,8 @@ campaigns and scripts).
 | `canPlayCaptureTheFlag`, `canPlayCollectLatinum`, `canPlayColonizePlanets` | In Armada II and Fleet Operations, set a flag to 0 to exclude the race from the corresponding multiplayer map type. The last flag covers Colonize Planets and Defend Planet. The Fleet Operations profiles use these restrictions during setup only. Stock Armada I ignores them. |
 | `ctfUnits1`, ... | parsed as metadata only. These entries never replace the starting force |
 | `standardUnits1`, ... | starting force, including Capture the Flag. Duplicates are kept and unknown entries are skipped |
-| `minimalUnits1`, ... | what a minimal start places. The Armada II family engines never select a minimal start, so the list has no effect in Armada II, Fleet Operations or Roots; STA64 has no minimal start either |
+| `minimalUnits1`, ... | starting fleet for Minimal Units in Armada I |
+| `superUnits1`, ... | starting fleet for Super Side in Armada I. You can mix units from different factions |
 | start stock | normal and "lots" starting resources per resource (`normalDilithium`, `lotsLatinum`, ...), and crew (`normalCrew`, `lotsCrew`). Armada II family: a race without the key starts a skirmish with none of that resource, crew included; the game config header's start values are not a fallback. Mission maps place no race start: each team starts with the map's team table |
 | `usesDilithium`, `usesLatinum`, `usesMetal`, `usesBiomatter` | Fleet Operations 4 and Roots only, default 1. `0`: the race's teams pay none of that resource's build cost. Promotion payouts are not affected. Other games have no such keys. `usesCrew` is not read yet |
 | `latinumCostModifier` | STA64 extension, not read by the original engines: a factor on the latinum part of the race's build costs. Without it, stock Armada II's rule applies under that profile only: the engine charges the Borg race no latinum. The Fleet Operations hooks drop that rule (3.x: every race pays; Fleet Operations 4 and Roots: `usesLatinum` decides) |
@@ -96,6 +100,37 @@ and the same slots for `minimalUnits`. Gaps are allowed. In Armada I a longer
 key can still match an earlier slot by prefix. For example, `standardUnits10`
 before `standardUnits1` can supply slot 1. It never adds a tenth slot.
 Fleet Operations, Native and A1Compat keep their existing list handling.
+
+### Armada I skirmish starts
+
+Choose a starting fleet in Instant Action or as the host of a multiplayer
+game. **Standard Units** is the initial choice. For each mode the game places
+only its own list, so repeat a unit if you want more than one. **Super Side**
+also selects the seventh technology level. You can change the technology
+afterwards. Changing fleet again keeps your current technology.
+
+**Map Units** keeps the ships and stations that the map gives each seat.
+A seat with only a ship or only a station keeps it. An empty seat gets
+its Standard fleet. The team table supplies the starting balances and limits
+for both kinds of seat. A station already on the map counts towards its
+team's officer total. A station added as part of the Standard fallback
+raises that total by its officer gain.
+
+To change the other modes' starting amounts, edit the five numbered values
+for each choice under `multiplayer_setup` in your mod's `label.map`.
+
+| Keys | Sets |
+| --- | --- |
+| `sd_value_1` through `sd_value_5` | Dilithium |
+| `sc_value_1` through `sc_value_5` | Crew |
+| `mo_value_1` through `mo_value_5` | Officers before station gains |
+
+These entries supply actual numbers. The first entry in each row is the
+default. A preset remembers all three amounts even while Map Units is
+selected. The host sends the amounts to the other players. The Armada II
+family uses its own resource settings and has no Minimal or Super selector.
+
+### Playable races
 
 {/* TODO: generate the per-race rule keys from sta_content::race. */}
 

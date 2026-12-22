@@ -65,7 +65,7 @@ fn race(name: &str, slot: i64) -> RaceDef {
     RaceDef {
         stem: name.into(), name: name.into(), display_key: None, slot: Some(slot), interface: None, interface_sprites: None, interface_sprites_override_global: false,
         single_player_music: None, multiplayer_music: None, music_tracks: Vec::new(),
-        standard_units: Vec::new(), minimal_units: Vec::new(), stock: [0; 4],
+        standard_units: Vec::new(), minimal_units: Vec::new(), super_units: Vec::new(), stock: [0; 4],
         lots_stock: [0; 4], normal_crew: None, lots_crew: None,
     }
 }
@@ -407,6 +407,50 @@ fn evolution_tech_level_cycles_every_slot_in_both_layouts() {
 }
 
 #[test]
+fn armada_one_modes_amounts_and_technology_survive_setup_cancel_and_launch() {
+    use crate::frontend::a1_start::Field::*;
+    use sta_content::StartingUnits;
+    for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+        let mut data = four_races();
+        data.content = Arc::new(sta_content::ContentDb::builder()
+            .profile(sta_content::Profile::Sta1Classic).build().unwrap());
+        let mut app = app_with(data.clone(), None, 1.0);
+        app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+        go(&mut app, Screen::Setup);
+        let options = |a: &App| a.world().resource::<SetupDraft>().options.clone();
+        let initial = options(&app);
+        assert_eq!(initial.armada_one_start, Some(data.content.rules().a1_start_choices.initial()));
+        assert!(!app.world_mut().query::<&Act>().iter(app.world()).any(|a| *a == Act::CycleResources));
+        for field in [Dilithium, Crew, Crew, Officers, Units] {
+            press(&mut app, Act::ArmadaOneStart(field));
+        }
+        let before = options(&app);
+        assert_eq!(before.tech_level, 6);
+        assert_eq!(before.armada_one_start.unwrap().units, StartingUnits::Super);
+        let stock = sta_content::a1_start::Stock { dilithium: 4000, crew: 7500, officers: 150 };
+        assert_eq!(before.armada_one_start.unwrap().stock, stock);
+        press(&mut app, Act::Goto(Screen::Advanced));
+        press(&mut app, Act::ArmadaOneStart(Units));
+        assert_eq!(options(&app).armada_one_start.unwrap().units, StartingUnits::Map);
+        assert_eq!(options(&app).tech_level, 6);
+        assert!(!app.world_mut().query::<&Act>().iter(app.world()).any(|a| matches!(a, Act::ArmadaOneStart(Crew | Officers | Dilithium))));
+        press(&mut app, Act::CloseAdvanced(false));
+        assert_eq!(options(&app), before);
+        press(&mut app, Act::CycleTechLevel);
+        assert_eq!(options(&app).tech_level, 0);
+        assert_eq!(options(&app).armada_one_start, before.armada_one_start);
+        press(&mut app, Act::Goto(Screen::Advanced));
+        press(&mut app, Act::ArmadaOneStart(Units));
+        press(&mut app, Act::ArmadaOneStart(Units));
+        press(&mut app, Act::CloseAdvanced(true));
+        let setup = app.world().resource::<SetupDraft>().to_setup(&data).unwrap();
+        assert_eq!(setup.options.armada_one_start, Some(sta_content::a1_start::Start { units: StartingUnits::Minimal, stock }));
+        press(&mut app, Act::DefaultOptions);
+        assert_eq!(options(&app), initial);
+    }
+}
+
+#[test]
 fn directors_cut_advanced_is_profile_gated_and_cancel_restores_the_choice() {
     for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
         let mut data = four_races();
@@ -453,7 +497,13 @@ fn a_localised_setup_caption_fits_its_own_box_without_scaling_its_control() {
         assert_eq!(app.world().get::<UiTransform>(caption).unwrap().scale, Vec2::splat(fit));
         assert_eq!(app.world().get::<UiTransform>(panel).unwrap().scale, Vec2::ONE);
     }
+    app.world_mut().entity_mut(panel).insert(CaptionBox::ArmadaOneButton);
+    app.world_mut().get_mut::<ComputedNode>(caption).unwrap().size = Vec2::new(160.0, 32.0);
+    app.update();
+    assert_eq!(app.world().get::<UiTransform>(caption).unwrap().scale, Vec2::splat(0.9));
+    assert_eq!(app.world().get::<UiTransform>(panel).unwrap().scale, Vec2::ONE);
     app.world_mut().entity_mut(panel).insert(CaptionBox::LeadingIcon);
+    app.world_mut().get_mut::<ComputedNode>(caption).unwrap().size = Vec2::new(120.0, 40.0);
     {
         let mut node = app.world_mut().get_mut::<ComputedNode>(panel).unwrap();
         node.size = Vec2::new(120.0, 40.0);
@@ -488,9 +538,13 @@ fn the_officer_visibility_switch_hides_only_the_hook_selector_and_keeps_the_limi
                 app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
                 go(&mut app, Screen::Advanced);
                 let has_control = app.world_mut().query::<&Act>().iter(app.world()).any(|a| *a == Act::CycleOfficerLimit);
-                assert_eq!(has_control, visible, "{profile:?} flag {value}");
+                let uses_table = profile != Sta1Classic && visible;
+                assert_eq!(has_control, uses_table, "{profile:?} flag {value}");
+                let independent = app.world_mut().query::<&Act>().iter(app.world())
+                    .any(|a| *a == Act::ArmadaOneStart(crate::frontend::a1_start::Field::Officers));
+                assert_eq!(independent, profile == Sta1Classic, "{profile:?} flag {value}");
                 app.world_mut().resource_mut::<SetupDraft>().cycle_officer_limit(&data);
-                assert_eq!(app.world().resource::<SetupDraft>().options.officer_limit, u32::from(visible));
+                assert_eq!(app.world().resource::<SetupDraft>().options.officer_limit, u32::from(uses_table));
             }
         }
     }

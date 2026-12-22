@@ -36,7 +36,7 @@ fn race(name: &str, slot: i64) -> RaceDef {
     RaceDef {
         stem: name.into(), name: name.into(), display_key: None, slot: Some(slot), interface: None, interface_sprites: None, interface_sprites_override_global: false,
         single_player_music: None, multiplayer_music: None, music_tracks: Vec::new(),
-        standard_units: Vec::new(), minimal_units: Vec::new(), stock: [0; 4],
+        standard_units: Vec::new(), minimal_units: Vec::new(), super_units: Vec::new(), stock: [0; 4],
         lots_stock: [0; 4], normal_crew: None, lots_crew: None,
     }
 }
@@ -872,6 +872,50 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
     // The names and the relay are remembered for next time.
     let s = h.world().resource::<crate::frontend::screens::Settings>();
     assert_eq!((s.player_name.as_str(), s.relay.as_str()), ("Picard", r.local_addr().to_string().as_str()));
+}
+
+#[test]
+fn armada_one_host_amounts_reach_both_launches_despite_different_local_labels() {
+    use crate::frontend::a1_start::Field::*;
+    let relay = relay();
+    let content = |amount| {
+        let mut d = data();
+        let mut rules = sta_content::Rules::default();
+        rules.a1_start_choices.dilithium[1] = amount;
+        d.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta1Classic)
+            .build().unwrap().with_rules(rules));
+        d
+    };
+    let mut h = app_with(content(4312), None, 1.0);
+    let mut g = app_with(content(4709), None, 1.0);
+    host_through_screens(&mut h, &relay, "Host", "");
+    pump_apps(&mut [&mut h], "open the room", |a| in_screen(a[0], Screen::Lobby));
+    let code = session_of(&h).code().to_string();
+    join_through_screens(&mut g, &relay, "Guest", &code, "");
+    pump_apps(&mut [&mut h, &mut g], "both players present", |a| {
+        in_screen(a[1], Screen::Lobby) && session_of(a[1]).view().seats.len() == 2
+            && session_of(a[1]).view().seats[1].kind == Kind::Human
+    });
+    for field in [Dilithium, Crew, Officers, Units] {
+        assert!(act_entity(&mut g, MpAct::ArmadaOneStart(field)).is_none());
+        press(&mut h, MpAct::ArmadaOneStart(field));
+    }
+    let expected = Some(sta_content::a1_start::Start {
+        units: sta_content::StartingUnits::Super,
+        stock: sta_content::a1_start::Stock { dilithium: 4312, crew: 5000, officers: 150 },
+    });
+    pump_apps(&mut [&mut h, &mut g], "host balances and seventh tech reach the guest", |a| {
+        let o = session_of(a[1]).view().options;
+        o.armada_one_start == expected && o.tech_level == 6 && has_text(a[1], "4312")
+    });
+    press(&mut g, MpAct::ToggleReady);
+    pump_apps(&mut [&mut h, &mut g], "ready", |a| act_entity(a[0], MpAct::Launch).is_some());
+    press(&mut h, MpAct::Launch);
+    pump_apps(&mut [&mut h, &mut g], "both games launched", |a| a.iter().all(|app| app.world().resource::<NetLaunch>().0.is_some()));
+    for app in [&mut h, &mut g] {
+        let launch = app.world_mut().resource_mut::<NetLaunch>().0.take().unwrap();
+        assert_eq!(launch.start.game_options().armada_one_start, expected);
+    }
 }
 
 #[test]

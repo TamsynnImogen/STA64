@@ -632,7 +632,7 @@ mod tests {
             single_player_music: None,
             multiplayer_music: None, music_tracks: Vec::new(),
             standard_units: Vec::new(),
-            minimal_units: Vec::new(),
+            minimal_units: Vec::new(), super_units: Vec::new(),
             stock: [0; 4],
             lots_stock: [0; 4],
             normal_crew: None,
@@ -847,7 +847,7 @@ mod tests {
             races: Races::from_defs(vec![sta_content::RaceDef {
                 stem: "zeta".into(), name: "zeta".into(), display_key: None, slot: Some(0), interface: None,
                 interface_sprites: None, interface_sprites_override_global: false, single_player_music: None,
-                multiplayer_music: None, music_tracks: Vec::new(), standard_units: Vec::new(), minimal_units: Vec::new(),
+                multiplayer_music: None, music_tracks: Vec::new(), standard_units: Vec::new(), minimal_units: Vec::new(), super_units: Vec::new(),
                 stock: [0; 4], lots_stock: [0; 4], normal_crew: None, lots_crew: None,
             }]),
             ..Default::default()

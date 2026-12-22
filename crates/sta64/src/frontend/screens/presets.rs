@@ -50,6 +50,18 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
     );
     text.push_str(&format!("tech_level={}\n", draft.options.tech_level));
     text.push_str(&format!("build_time_percent={}\n", draft.options.build_time_percent));
+    if let Some(start) = draft.options.armada_one_start {
+        use sta_content::StartingUnits;
+        let mode = match start.units {
+            StartingUnits::Map => "map",
+            StartingUnits::Minimal => "minimal",
+            StartingUnits::Standard => "standard",
+            StartingUnits::Super => "super",
+        };
+        let stock = start.stock;
+        text.push_str(&format!("a1_units={mode}\na1_dilithium={}\na1_crew={}\na1_officers={}\n",
+            stock.dilithium, stock.crew, stock.officers));
+    }
     for (i, seat) in draft.seats.iter().enumerate() {
         let control = match seat.control {
             SeatControl::Human => "human",
@@ -185,6 +197,32 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
         _ => return Err("Invalid Instant Action starting resources".into()),
     };
     draft.options.officer_limit = number(get("officer_limit")?, "officer_limit")?;
+    // Old presets have no Armada I rows and take the fresh defaults.
+    // A new preset must name the entire set, including the remembered
+    // amounts when the map supplies the initial balances.
+    if ["a1_units", "a1_dilithium", "a1_crew", "a1_officers"].iter().any(|key| fields.contains_key(key)) {
+        use sta_content::StartingUnits;
+        let units = match get("a1_units")? {
+            "map" => StartingUnits::Map,
+            "minimal" => StartingUnits::Minimal,
+            "standard" => StartingUnits::Standard,
+            "super" => StartingUnits::Super,
+            _ => return Err("Invalid a1_units selection".into()),
+        };
+        let stock = sta_content::a1_start::Stock {
+            dilithium: number(get("a1_dilithium")?, "a1_dilithium")?,
+            crew: number(get("a1_crew")?, "a1_crew")?,
+            officers: number(get("a1_officers")?, "a1_officers")?,
+        };
+        if !stock.valid() {
+            return Err("Invalid Armada I starting amounts".into());
+        }
+        if data.content.profile() == sta_content::Profile::Sta1Classic {
+            // Restore the independently selected technology too. Entering
+            // Super in the UI is the only action which auto-selects it.
+            draft.options.armada_one_start = Some(sta_content::a1_start::Start { units, stock });
+        }
+    }
     let directors_cut = fields.get("directors_cut").map_or(Ok(false), |value| boolean(value, "directors_cut"))?;
     draft.options.directors_cut = directors_cut && data.content.profile() == sta_content::Profile::Sta1Classic;
     // The match option "warp allowed" (#1102): a preset made before the option has no key and loads it on; where the
@@ -245,6 +283,15 @@ fn validate(draft: &SetupDraft, data: &ScreenData) -> Result<(), String> {
         })
     {
         return Err("Saved race or team is not available for this map".into());
+    }
+    if let Some(start) = draft.options.armada_one_start {
+        let choices = &data.content.rules().a1_start_choices;
+        if !choices.dilithium.contains(&start.stock.dilithium)
+            || !choices.crew.contains(&start.stock.crew)
+            || !choices.officers.contains(&start.stock.officers)
+        {
+            return Err("Saved starting amounts are unavailable in the mounted content".into());
+        }
     }
     let limits = &data.content.rules().officer_limits;
     if (!limits.is_empty() && draft.options.officer_limit as usize >= limits.len())
@@ -401,7 +448,7 @@ mod tests {
             multiplayer_music: None,
             music_tracks: Vec::new(),
             standard_units: Vec::new(),
-            minimal_units: Vec::new(),
+            minimal_units: Vec::new(), super_units: Vec::new(),
             stock: [0; 4],
             lots_stock: [0; 4],
             normal_crew: None,
@@ -544,6 +591,33 @@ mod tests {
     }
 
     #[test]
+    fn armada_one_preset_preserves_custom_technology_and_rejects_partial_or_unavailable_rows() {
+        let mut data = with_race();
+        data.content = std::sync::Arc::new(sta_content::ContentDb::builder()
+            .profile(sta_content::Profile::Sta1Classic).build().unwrap());
+        let file = path("a1-start-options");
+        let mut draft = SetupDraft::new(&data);
+        let defaults = draft.options.clone();
+        draft.options.tech_level = 2;
+        let start = draft.options.armada_one_start.as_mut().unwrap();
+        start.units = sta_content::StartingUnits::Super;
+        start.stock.crew = 99999;
+        start.stock.dilithium = 4000;
+        start.stock.officers = 250;
+        save_at(&file, &draft, &data).unwrap();
+        assert_eq!(load_at(&file, &data).unwrap().options, draft.options);
+        let text = std::fs::read_to_string(&file).unwrap();
+        for invalid in ["a1_crew=-1\n", "", "a1_crew=40\n", "a1_crew=99999\na1_crew=5000\n"] {
+            std::fs::write(&file, text.replace("a1_crew=99999\n", invalid)).unwrap();
+            assert!(load_at(&file, &data).is_err());
+        }
+        let old = text.lines().filter(|line| !line.starts_with("a1_")).collect::<Vec<_>>().join("\n");
+        std::fs::write(&file, old).unwrap();
+        assert_eq!(load_at(&file, &data).unwrap().options.armada_one_start, defaults.armada_one_start);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn old_preset_defaults_directors_cut_off_and_invalid_value_is_rejected() {
         let mut data = ScreenData::fake();
         data.races = std::sync::Arc::new(sta_content::Races::from_defs(vec![sta_content::RaceDef {
@@ -557,7 +631,7 @@ mod tests {
             multiplayer_music: None,
             music_tracks: Vec::new(),
             standard_units: Vec::new(),
-            minimal_units: Vec::new(),
+            minimal_units: Vec::new(), super_units: Vec::new(),
             stock: [0; 4],
             lots_stock: [0; 4],
             normal_crew: None,

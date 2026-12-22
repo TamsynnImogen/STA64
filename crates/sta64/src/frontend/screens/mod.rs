@@ -582,7 +582,9 @@ pub(crate) fn on_buttons(
                     draft.cycle_team(row);
                 }
             }
-            Act::CycleResources => draft.cycle_resources(),
+            Act::CycleResources if data.content.profile() != sta_content::Profile::Sta1Classic => draft.cycle_resources(),
+            Act::CycleResources => {}
+            Act::ArmadaOneStart(field) => field.change(&data.content, &mut draft.options),
             Act::CycleTechLevel => {
                 let levels = super::tech_level::count(data.content.profile());
                 draft.options.tech_level = (draft.options.tech_level + 1) % levels;
@@ -644,6 +646,7 @@ pub(crate) fn on_buttons(
             }
             Act::DefaultOptions => {
                 draft.options = Default::default();
+                draft.options.armada_one_start = super::a1_start::initial(&data.content);
                 draft.speed = crate::clock::MatchSpeed::Normal;
                 if *screen.get() == Screen::Setup {
                     draft.fog = SetupFog::default();

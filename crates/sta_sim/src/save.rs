@@ -358,6 +358,9 @@ fn check_seats(seats: &[SeatRec], local: Option<PlayerId>) -> Result<(), SaveErr
 /// game's.
 fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef) -> Result<(), SaveError> {
     let bad = |why: &str| Err(SaveError::Invalid(format!("the recorded setup is not the game's: {why}")));
+    if !options.valid_start_stock() {
+        return bad("invalid Armada I starting resources");
+    }
     let mut theirs: Vec<(PlayerId, sta_core::TeamId)> = seats.iter().map(|s| (s.id, s.team)).collect();
     theirs.sort();
     let mut mine = sim.players.clone();

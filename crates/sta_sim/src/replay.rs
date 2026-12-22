@@ -429,8 +429,46 @@ struct LegacyMap {
 impl From<LegacyMap> for MapDef {
     fn from(old: LegacyMap) -> Self {
         let LegacyMap { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts } = old;
-        Self { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, wormhole_names: Vec::new(), region_labels, belt_paths, belts, objective: Default::default() }
+        Self { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, wormhole_names: Vec::new(), region_labels, belt_paths, belts, objective: Default::default(), a1_teams: Vec::new() }
     }
+}
+
+// The other supported historical maps end at objective. In postcard
+// reading an extra team vector would consume the following seat records.
+#[derive(Deserialize)]
+struct PreTeamsMap {
+    name: String,
+    label: Option<String>,
+    mission: Option<String>,
+    bounds: (sta_core::Vec3, sta_core::Vec3),
+    starts: Vec<sta_content::StartPos>,
+    objects: Vec<sta_content::MapObject>,
+    regions: Vec<sta_content::Region>,
+    scenery: sta_content::Scenery,
+    wormhole_links: Vec<sta_content::WormholeLink>,
+    wormhole_names: Vec<sta_content::WormholeName>,
+    region_labels: Vec<sta_content::RegionLabel>,
+    belt_paths: Vec<sta_content::BeltPath>,
+    belts: Vec<sta_content::AsteroidBelt>,
+    objective: sta_content::MapObjective,
+}
+
+impl From<PreTeamsMap> for MapDef {
+    fn from(m: PreTeamsMap) -> Self {
+        Self {
+            name: m.name, label: m.label, mission: m.mission, bounds: m.bounds, starts: m.starts,
+            objects: m.objects, regions: m.regions, scenery: m.scenery, wormhole_links: m.wormhole_links,
+            wormhole_names: m.wormhole_names, region_labels: m.region_labels, belt_paths: m.belt_paths,
+            belts: m.belts, objective: m.objective, a1_teams: Vec::new(),
+        }
+    }
+}
+
+fn pre_teams_map(m: &MapDef) -> impl Serialize + '_ {
+    (
+        &m.name, &m.label, &m.mission, &m.bounds, &m.starts, &m.objects, &m.regions, &m.scenery,
+        &m.wormhole_links, &m.wormhole_names, &m.region_labels, &m.belt_paths, &m.belts, &m.objective,
+    )
 }
 
 #[derive(Serialize, Deserialize)]
@@ -511,7 +549,11 @@ pub(crate) fn encode_legacy(replay: Replay, version: u16) -> Vec<u8> {
             directors_cut: options.directors_cut, allow_warp: options.allow_warp },
     };
     let body = if version == PRE_A1_DIPLOMACY_FORMAT {
-        postcard::to_allocvec(&legacy).unwrap()
+        let l = &legacy;
+        postcard::to_allocvec(&(
+            l.seam_rev, l.content_hash, &l.lineage, &l.packs, &l.peers, l.seed, pre_teams_map(&l.map),
+            &l.players, &l.options, l.starts, &l.commands, &l.digests, l.end_tick,
+        )).unwrap()
     } else {
         let LegacyReplay { seam_rev, content_hash, lineage, packs, peers, seed, map, players, options, starts, commands, digests, end_tick } = legacy;
         let MapDef { name, label, mission, bounds, starts: positions, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts, .. } = map;
@@ -614,7 +656,7 @@ impl Replay {
                 &self.packs,
                 &self.peers,
                 self.seed,
-                &self.map,
+                pre_teams_map(&self.map),
                 &self.players,
                 options,
                 self.starts,
@@ -666,17 +708,20 @@ impl Replay {
             postcard::take_from_bytes::<Replay>(&bytes[6..]).map_err(corrupt)?
         } else if found >= PRE_A1_SCOUT_FORMAT {
             let (old, rest) =
-                postcard::take_from_bytes::<LegacyReplay<MapDef, PreLevelOptions>>(&bytes[6..])
+                postcard::take_from_bytes::<LegacyReplay<PreTeamsMap, PreLevelOptions>>(&bytes[6..])
                     .map_err(corrupt)?;
             (old.into(), rest)
         } else if found == PRE_A1_DIPLOMACY_FORMAT {
-            let (old, rest) = postcard::take_from_bytes::<LegacyReplay<MapDef>>(&bytes[6..]).map_err(corrupt)?;
+            let (old, rest) = postcard::take_from_bytes::<LegacyReplay<PreTeamsMap>>(&bytes[6..]).map_err(corrupt)?;
             (old.into(), rest)
         } else {
             let (old, rest) = postcard::take_from_bytes::<LegacyReplay<LegacyMap>>(&bytes[6..]).map_err(corrupt)?;
             (old.into(), rest)
         };
         r.recording_format = found.max(PRE_A1_SCOUT_FORMAT);
+        if !r.options.valid_start_stock() || r.map.a1_teams.iter().any(|t| !t.stock.valid()) {
+            return Err(ReplayError::Corrupt("invalid Armada I starting resources".into()));
+        }
         if !remaining.is_empty() {
             return Err(ReplayError::Corrupt("trailing bytes".into()));
         }
@@ -1203,7 +1248,11 @@ mod tests {
             &r.packs,
             &r.peers,
             r.seed,
-            &r.map,
+            (
+                &r.map.name, &r.map.label, &r.map.mission, &r.map.bounds, &r.map.starts, &r.map.objects,
+                &r.map.regions, &r.map.scenery, &r.map.wormhole_links, &r.map.wormhole_names,
+                &r.map.region_labels, &r.map.belt_paths, &r.map.belts, &r.map.objective,
+            ),
             &r.players,
             opts,
             r.starts,
@@ -1281,7 +1330,7 @@ mod tests {
                 name: old.map.name, label: old.map.label, mission: old.map.mission, bounds: old.map.bounds, starts: old.map.starts,
                 objects: old.map.objects.into_iter().map(|o| sta_content::MapObject { odf: o.odf, owner: o.owner, pos: o.pos, heading: o.heading, label: o.label, initial: None }).collect(),
                 regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(), wormhole_names: Vec::new(), region_labels: Vec::new(), belt_paths: Vec::new(), belts: Vec::new(),
-                objective: Default::default(),
+                objective: Default::default(), a1_teams: Vec::new(),
             },
             digests: old.digests, end_tick: old.end_tick, options: GameOptions::default(), starts: StartRec::Bare };
         assert!(rest.is_empty());
@@ -1359,7 +1408,7 @@ mod tests {
             interface: None, interface_sprites: None, interface_sprites_override_global: false,
             single_player_music: None, multiplayer_music: None, music_tracks: Vec::new(),
             standard_units: vec!["fx_cruiser".into()],
-            minimal_units: vec![], stock: [9, 0, 0, 0],
+            minimal_units: vec![], super_units: Vec::new(), stock: [9, 0, 0, 0],
             lots_stock: [0; 4], normal_crew: None, lots_crew: None,
         }]);
         assert!(matches!(replay.play_with_starts(db.clone(), &other), Err(ReplayError::StartsMismatch { .. })));

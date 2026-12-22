@@ -2,6 +2,7 @@
 //! screen (UI-08). Each package adds its own module here; on a merge conflict
 //! keep every `pub mod` line.
 
+mod a1_start;
 mod build_time;
 pub mod campaign;
 pub(crate) mod deployment;

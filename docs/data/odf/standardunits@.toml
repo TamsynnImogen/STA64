@@ -7,5 +7,5 @@ purpose = "Objects a player starts with in skirmish/multiplayer for this faction
 
 [support]
 status = "yes"
-note = "Armada I, stock Armada II and the Fleet Operations engines (no hook reads the start lists) query slots 1 through 9. Gaps do not stop lookup. Armada I keeps prefix-first matching. Native and A1Compat retain their existing numbered lists."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+note = "Stock Armada I, Armada II and the Fleet Operations engines query slots 1 through 9. Gaps do not stop lookup. Armada I keeps prefix-first matching and uses Standard when Map Units finds no fleet for that seat. Native and A1Compat retain their existing numbered lists."
+verified = { A1 = "bench", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
