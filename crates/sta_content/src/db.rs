@@ -2117,6 +2117,10 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if let Some(bonus) = u.stats.officer_cap_bonus {
         c.raw("officer_cap_bonus", &bonus.to_string());
     }
+    // Roots: the wormhole entry check refuses the class automatic ways through gates (read by `sta_sim`); only when set.
+    if u.stats.gate_routes_refused {
+        c.flag("gate_routes_refused", true);
+    }
     // SIM-65: `addToPlanner = 0` leaves the unit out of path planning (read by `sta_sim::nav`); only when set.
     if let Some(on) = u.stats.add_to_planner {
         c.raw("add_to_planner", if on { "1" } else { "0" });

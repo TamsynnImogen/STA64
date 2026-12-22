@@ -648,7 +648,7 @@ impl Sim {
             None => Model::of(Profile::default()),
         };
         let flows = model.flows_through_waypoints();
-        let stock_gates = self.stock_a2_wormholes();
+        let stock_gates = self.a2_gate_transit();
         let pace_caps = self.group_pace_caps(caps);
         self.step_drifting_spin();
         let db = self.content.as_deref();

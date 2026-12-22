@@ -318,7 +318,7 @@ impl Sim {
         let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared;
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
-        let stock_gates = self.stock_a2_wormholes();
+        let stock_gates = self.a2_gate_transit();
         for u in self.units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             let Some(range) = crate::movement::approach::attack_range(&db, def) else { continue };

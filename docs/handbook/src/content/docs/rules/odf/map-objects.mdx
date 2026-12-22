@@ -20,6 +20,8 @@ sources:
   - crates/sta_sim/src/boundary/contact.rs
   - crates/sta64/src/render/asteroid_field.rs
   - crates/sta_sim/src/wormholes.rs
+  - crates/sta_sim/src/wormholes/transit.rs
+  - crates/sta_sim/src/context.rs
   - crates/sta_sim/src/start_effects.rs
   - crates/sta_mission/src/api/transwarp.rs
   - crates/sta64/src/ui/hud/stock/selection_readouts.rs
@@ -382,7 +384,39 @@ owner cannot pay the next tick or switches it off. A zero rate keeps the
 gate open even after `lifetime` elapses. The separate A1 compatibility
 override outside Sta1Classic retains its timed gate.
 
+In Armada II and every Fleet Operations game a craft sent onto a gate joins
+its entry queue, dives into the gate along a curve, is moved to the partner's
+centre and climbs out of it along the heading it arrived with, ending ahead of
+the partner by twice its `ScaleEffectRange` plus the craft's size. The pair
+opens for the entering craft and closes after the last one has left, over
+`AnimationTime`, between `ClosedScale` and `OpenScale`; `SpeedEffectRange`,
+`MaxSpeedFactor`, `ScaleEffectRange` and `MaxScaleFactor` speed the craft up
+and stretch it near the centre. A craft in a queue holds its fire and cannot
+be steered until it is out; an order given meanwhile replaces the one it
+carried through and takes over on the far side. Fleet Operations runs the same gate code as
+Armada II, so a gate class behaves the same in both. Temporary transwarp gates
+still set a craft down beside their far end.
+
 A gate pair sounds its `openSound` once when it starts to open and its
 `closeSound` once when it starts to close: only the gate whose own update
-switched the pair makes the sound, not both ends (which end that is can differ
-from the original for now).
+switched the pair makes the sound, not both ends. In Armada II and Fleet
+Operations the gate a craft goes into sounds the opening (for a craft a script
+stuffed into a gate, that gate), and the end that did not hold the last craft
+sounds the closing: on an ordinary trip the entry gate again, for a stuffed
+craft the stuffed gate's partner. When both ends would qualify, or neither
+does (the last craft was destroyed in the gate), STA64 picks the end for now
+and it can differ from the original.
+
+In Roots a craft class with `percentNebulaWarn = 0` (exactly zero; `-0` does
+not count) is never routed through a gate pair on its own: a move that would
+be shorter through the pair flies the long way, and the cursor over a gate
+shows the plain move when only such craft are selected. Ordered onto the gate
+itself, the craft still goes through. A mod uses this to keep small craft such
+as drones out of gates unless a player sends them. Roots also sends a cargo
+ship that carried a move through a gate back to its trade route on the far
+side.
+
+```ini
+// my_drone.odf (Roots)
+percentNebulaWarn = 0.0
+```

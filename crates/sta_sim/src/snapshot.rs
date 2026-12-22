@@ -931,6 +931,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(self.production.ai_build_time_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.economy.ai_cost_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.unit_cost()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.wormhole_transit.emptied).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1612,6 +1613,13 @@ impl Sim {
         if !crate::ai_handicap::valid_unit_cost(unit_cost, content.as_deref()) {
             return Err(corrupt("a unit cost modifier"));
         }
+        // Appended in the development format: the tick each gate's queue last lost a craft (which
+        // end of an Armada II-family pair sounds its closing).
+        let (emptied_gates, rest): (std::collections::BTreeMap<EntityId, u64>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -2166,6 +2174,10 @@ impl Sim {
             }
         }
         sim.wormhole_transit.stuffed = stuffed;
+        if emptied_gates.keys().any(|&id| !sim.units.contains(id)) {
+            return Err(SnapshotError::Corrupt("an emptied wormhole queue names an unknown entity".into()));
+        }
+        sim.wormhole_transit.emptied = emptied_gates;
         if !sim.repairs.restore_dock_motions(repair_motions, &sim.units) {
             return Err(SnapshotError::Corrupt("invalid repair docking state".into()));
         }
@@ -2765,9 +2777,10 @@ mod tests {
         // invalid-target marks, the probe torpedoes, the enemy-of-all flags, the last-special
         // beneficial flags, the kept replacement weapon orders and the replacement results warping in
         // (eight empty lists), the map depth (one byte, the normal one), the computer players'
-        // build-time and cost handicaps (two empty lists) and the unset unit cost modifier.
-        assert_eq!(body[body.len() - 13], 100);
-        let mut numbered = body[..body.len() - 30].to_vec();
+        // build-time and cost handicaps (two empty lists), the unset unit cost modifier and the
+        // gates' last emptied queues (an empty map).
+        assert_eq!(body[body.len() - 14], 100);
+        let mut numbered = body[..body.len() - 31].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

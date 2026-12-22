@@ -140,7 +140,8 @@ fn the_roots_officer_cap_sentinel_is_read_bit_for_bit_and_only_under_roots() {
 }
 
 /// Roots: a `percentNebulaWarn` that parses to exactly +0.0, own or inherited, keeps the builder card's race icon at a
-/// full queue; a negative zero, any other value, an absent key and the other games do not.
+/// full queue and refuses the class automatic ways through wormhole gates; a negative zero, any other value, an absent
+/// key and the other games do neither.
 #[test]
 fn a_roots_class_with_a_zero_nebula_warning_keeps_its_race_icon_at_a_full_queue() {
     let with = |value: &str| format!("unitName = \"x\"\nclassLabel = \"shipyard\"\npercentNebulaWarn = {value}\n");
@@ -158,8 +159,10 @@ fn a_roots_class_with_a_zero_nebula_warning_keeps_its_race_icon_at_a_full_queue(
     let roots = load_as(Profile::Fo4);
     for (name, keeps) in [("u_zero", true), ("u_child", true), ("u_negative", false), ("u_small", false), ("u_plain", false)] {
         assert_eq!(stats(&roots, name).race_icon_at_full_queue, keeps, "{name}");
+        assert_eq!(stats(&roots, name).gate_routes_refused, keeps, "{name}");
     }
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
         assert!(!stats(&load_as(profile), "u_zero").race_icon_at_full_queue, "{profile:?}");
+        assert!(!stats(&load_as(profile), "u_zero").gate_routes_refused, "{profile:?}");
     }
 }

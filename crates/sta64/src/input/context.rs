@@ -51,6 +51,9 @@ pub(crate) struct Situation<'a> {
     pub warp: bool,
     /// The pointer is over the minimap's square (it is HUD, but its right-click is an order).
     pub minimap: Option<MinimapPointer>,
+    /// The right-click on a gate gives the move onto it but not the gate's own action: Roots'
+    /// entry check refuses every selected mover (`sta_sim::context::gate_action_on_offer`).
+    pub plain_gate: bool,
 }
 
 /// The pointer over the minimap, reduced to what the cursor needs (what `orders::radar_order` reads).
@@ -108,7 +111,9 @@ pub(crate) fn decide(s: &Situation) -> &'static str {
         Some(Order::Repair { .. }) => "c_repair",
         // The armed Colonize command's cursor (read from the executable, static).
         Some(Order::Colonize { .. }) => "c_colonize",
-        // A wormhole is the one target `context_order` answers with a move.
+        // A wormhole is the one target `context_order` answers with a move; Roots shows the
+        // plain move cursor to a selection its entry check refuses (read from the executable, static).
+        Some(Order::Move { .. }) if s.plain_gate => "c_move",
         Some(Order::Move { .. }) => "c_wormin",
         // Alt over a place a selected own craft would be moved to: the warp cursor (read from the
         // executable, static). INTERIM, narrowest reading: only where the plain cursor would be
@@ -166,7 +171,9 @@ pub fn cursor(
     // The armed pick (the HUD's system) writes over this when it is on.
     let over_hud = hud.is_some_and(|h| h.0);
     let warp = keys.as_deref().is_some_and(|k| super::orders::world_warp(k, content.as_deref().map(|c| &*c.0))) && can_warp && crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0));
-    wanted.0 = decide(&Situation { cutscene, over_hud, armed: None, own_selected: !own.is_empty(), hover: icon.as_ref(), moves, warp, minimap });
+    let plain_gate = matches!(icon, Some(Order::Move { .. }))
+        && !sta_sim::context::gate_action_on_offer(content.as_deref().map(|c| &*c.0), link.curr(), &own);
+    wanted.0 = decide(&Situation { cutscene, over_hud, armed: None, own_selected: !own.is_empty(), hover: icon.as_ref(), moves, warp, minimap, plain_gate });
     let want = match icon {
         Some(Order::Attack { .. }) => SystemCursorIcon::Crosshair,
         Some(Order::Mine { .. } | Order::Colonize { .. }) => SystemCursorIcon::Pointer,
@@ -347,6 +354,7 @@ mod tests {
         let colonize = Order::Colonize { units: vec![EntityId(1)], planet: EntityId(2) };
         assert_eq!(decide(&situation(Some(&colonize))), "c_colonize");
         assert_eq!(decide(&situation(Some(&wormhole))), "c_wormin");
+        assert_eq!(decide(&Situation { plain_gate: true, ..situation(Some(&wormhole)) }), "c_move", "Roots refuses the gate's own action");
         // Open space, or a unit without a vote (an own ship, a moon for warships): the move cursor.
         assert_eq!(decide(&situation(None)), "c_move");
     }

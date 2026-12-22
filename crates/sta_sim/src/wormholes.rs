@@ -4,8 +4,10 @@
 //! Rules (read from the Armada I and Armada II executables, static; not measured on the
 //! original):
 //! - **Profiles.** The Armada I compatibility flag selects Armada I rules. The Armada II
-//!   family uses authored map partners. Stock Armada II uses animated queues, while Fleet
-//!   Operations and temporary transwarp endpoints use ring exits.
+//!   family (stock Armada II and every Fleet Operations engine) uses authored map partners and
+//!   the animated queues of [`transit`]: the Fleet Operations engines keep the stock gate, queue
+//!   and spline code byte for byte (read from the executables, static). Only temporary transwarp
+//!   endpoints use STA64's ring exits.
 //! - **Partners (Armada II family).** A gate uses the partner pointer saved in
 //!   the map. With no pointers, exactly two labelled map gates pair in file
 //!   order. A gate with an explicit null or destroyed partner cannot transport
@@ -29,6 +31,11 @@
 //!   a pair when that way is shorter. Each resumes its follow, attack or move on the far side.
 //!   INTERIM: the original asks its path planner (cells, edge costs) for the shorter way; STA64
 //!   compares the two distances with the pair's hop costing nothing.
+//! - **Roots entry check.** Roots refuses every automatic way through a gate (a plain move routed
+//!   through a pair; in the original also following or guarding through and the gate cursor) to a
+//!   craft whose class `percentNebulaWarn` is exactly +0.0 ([`roots_refuses_gate_routes`]); a move
+//!   ordered onto the gate still takes it in. Roots also drops the stock test that refuses
+//!   derelicts, which STA64's routing never asked. Read from the executable, static.
 //! - **Transport.** Stock gates fly ships through entry and exit splines using the gate's
 //!   animation, speed and stretch keys. Armada II uses its own spline geometry, keeps paired
 //!   gates open while their queues are occupied, and picks a clear exit near the craft's heading.
@@ -51,8 +58,9 @@ use transit::{GateAnim, GateParams, GateState, Pending, Phase, Post, Spline, Stu
 
 /// A move whose last point is this close to a gate centre is a move into the gate.
 const ON_GATE: i32 = 5;
-/// How far from the centre the Armada II family takes a craft in, beyond its `tooCloseToTurn`
-/// (the gate's reach; not measured).
+/// How far from the centre a temporary transwarp end takes a craft in, beyond its
+/// `tooCloseToTurn` (the gate's reach; STA64's own choice, not measured). Ordinary gates use the
+/// animated queues.
 const GATE_REACH: i32 = 75;
 /// An Armada I attacker plans a way to its target only when the target is farther than this, and
 /// has moved more than [`CHASE_MOVED`] since the last plan (read from the executable, static).
@@ -60,7 +68,8 @@ const CHASE_FAR: i32 = 600;
 const CHASE_MOVED: i32 = 500;
 
 /// The least step, in units, between craft set down at one gate (STA64's own choice, not
-/// measured); a craft's step is twice its body radius, not less than this.
+/// measured); a craft's step is twice its body radius, not less than this. Used by the ring
+/// exits of temporary transwarp ends and by a blocked exit spline's end point.
 const MIN_SPACING: i32 = 30;
 /// The largest ring step (STA64's own choice, not measured), so a set-down stays close to the gate.
 const MAX_RING_STEP: i32 = 60;
@@ -69,6 +78,13 @@ const MAX_RING_STEP: i32 = 60;
 const EXIT_SPOTS: i32 = 64;
 
 const WORMHOLE_CLASS: &str = "wormhole_obj";
+
+/// Roots refuses automatic routes through a gate to a craft whose class `percentNebulaWarn` is
+/// exactly +0.0 (the engine copies the class value onto the craft and its entry check tests the
+/// copy's bits; read from the executable, static). The flag is set for Roots content only.
+fn roots_refuses_gate_routes(def: &sta_content::UnitDef) -> bool {
+    def.stats.gate_routes_refused
+}
 
 fn flat_distance(a: Vec3, b: Vec3) -> Fixed {
     let (dx, dz) = (a.x - b.x, a.z - b.z);
@@ -287,11 +303,13 @@ impl Sim {
         out
     }
 
-    pub(crate) fn stock_a2_wormholes(&self) -> bool {
-        self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic && !db.features().a1_compat)
+    /// The Armada II family's gate transit (stock Armada II and every Fleet Operations engine:
+    /// the gate, queue and spline routines are byte-identical; read from the executables, static).
+    pub(crate) fn a2_gate_transit(&self) -> bool {
+        self.content.as_deref().is_some_and(|db| db.profile().is_armada2() && !db.features().a1_compat)
     }
 
-    /// Move craft along stock gate splines or use the existing transwarp exit.
+    /// Move craft along stock gate splines; temporary transwarp ends keep their ring exit.
     pub(crate) fn step_wormholes(&mut self, goers: &[(EntityId, EntityId, EntityId)], pairs: &[(EntityId, EntityId)]) {
         if self.content.as_deref().is_some_and(|db| db.features().a1_compat) {
             self.join_wormholes(goers, false);
@@ -299,23 +317,20 @@ impl Sim {
             self.step_gates();
             return;
         }
-        let stock_a2 = self.stock_a2_wormholes();
-        let special: BTreeSet<_> = self.wormhole_links.expiring_gates().chain(self.wormhole_transit.stuffed.iter().map(|row| row.gate)).collect();
-        if stock_a2 || !special.is_empty() || !self.wormhole_transit.is_empty() {
-            if pairs.is_empty() && self.wormhole_transit.is_empty() { return; }
-            let temporary: BTreeSet<_> = self.specials.a2.federation.gate_ends().collect();
-            let scripted: BTreeSet<_> = pairs.iter().filter(|(gate, partner)| special.contains(gate) || special.contains(partner))
-                .flat_map(|&(gate, partner)| [gate, partner]).collect();
-            let normal = |gate: EntityId| (stock_a2 && !temporary.contains(&gate)) || scripted.contains(&gate);
-            let (stock, transwarp): (Vec<_>, Vec<_>) = goers.iter().copied().partition(|&(_, gate, _)| normal(gate));
-            self.join_wormholes(&stock, true);
-            self.step_stock_a2_gates(pairs.iter().copied().filter(|&(gate, _)| normal(gate)));
-            self.step_transits(pairs, true);
-            self.step_stuffed_craft(pairs);
-            self.step_ring_exits(&transwarp);
-        } else {
-            self.step_ring_exits(goers);
+        if !self.a2_gate_transit() || (pairs.is_empty() && self.wormhole_transit.is_empty()) {
+            return;
         }
+        let special: BTreeSet<_> = self.wormhole_links.expiring_gates().chain(self.wormhole_transit.stuffed.iter().map(|row| row.gate)).collect();
+        let temporary: BTreeSet<_> = self.specials.a2.federation.gate_ends().collect();
+        let scripted: BTreeSet<_> = pairs.iter().filter(|(gate, partner)| special.contains(gate) || special.contains(partner))
+            .flat_map(|&(gate, partner)| [gate, partner]).collect();
+        let normal = |gate: EntityId| !temporary.contains(&gate) || scripted.contains(&gate);
+        let (stock, transwarp): (Vec<_>, Vec<_>) = goers.iter().copied().partition(|&(_, gate, _)| normal(gate));
+        self.join_wormholes(&stock, true);
+        self.step_stock_a2_gates(pairs.iter().copied().filter(|&(gate, _)| normal(gate)));
+        self.step_transits(pairs, true);
+        self.step_stuffed_craft(pairs);
+        self.step_ring_exits(&transwarp);
     }
 
     fn step_ring_exits(&mut self, goers: &[(EntityId, EntityId, EntityId)]) {
@@ -351,7 +366,7 @@ impl Sim {
     fn gate_params(&self, gate: EntityId) -> GateParams {
         GateParams::of(
             self.content.as_deref().and_then(|db| self.units.get(gate).and_then(|g| db.unit(g.def))),
-            self.stock_a2_wormholes(),
+            self.a2_gate_transit(),
         )
     }
 
@@ -446,6 +461,7 @@ impl Sim {
                 (tr.spline.at(tr.t), facing)
             } else if tr.phase == Phase::Entering {
                 if a2 && self.wormhole_links.deletes_on_transport(tr.gate) {
+                    self.wormhole_transit.emptied.insert(tr.gate, self.tick);
                     self.despawn_removed(id);
                     continue;
                 }
@@ -469,6 +485,9 @@ impl Sim {
             };
             if done.is_some() {
                 self.wormhole_transit.transits.remove(&id);
+                if a2 {
+                    self.wormhole_transit.emptied.insert(tr.gate, self.tick);
+                }
             } else {
                 self.wormhole_transit.transits.insert(id, tr);
             }
@@ -483,12 +502,27 @@ impl Sim {
             if let Some(Some(post)) = done
                 && idle
             {
-                self.resume_wormhole_order(id, owner, post);
+                self.leave_exit_queue(id, owner, post);
             }
         }
         for (craft, gate, partner) in carried {
             self.chase_through(craft, gate, partner);
         }
+    }
+
+    /// What a craft that carried an order through does as it leaves the exit queue: it resumes
+    /// that order (every engine). Roots sends a cargo ship back to its trade route instead (read
+    /// from the executable, static); with no route set it stays idle.
+    fn leave_exit_queue(&mut self, ship: EntityId, owner: sta_core::PlayerId, post: Post) {
+        let roots_cargo = self.content.as_deref().is_some_and(|db| {
+            db.profile() == sta_content::Profile::Fo4
+                && self.units.get(ship).and_then(|u| db.unit(u.def)).is_some_and(|d| d.class.0 == "cargo_ship")
+        });
+        if roots_cargo {
+            self.resume_trade_route(ship);
+            return;
+        }
+        self.resume_wormhole_order(ship, owner, post);
     }
 
     fn resume_wormhole_order(&mut self, ship: EntityId, owner: sta_core::PlayerId, post: Post) {
@@ -556,32 +590,50 @@ impl Sim {
                 open.extend([gate, partner]);
             }
         }
-        // The original switches the partner by writing its state, so only the gate whose simulate
-        // changed the pair sounds (read from the executable, static). INTERIM: which end that is depends on
-        // the original's update order and queue, not established; here the first end in id order, and an end
-        // whose partner switched this tick leaves the sound to it.
-        let mut switched = BTreeSet::new();
+        // Gates with a craft going in: in the entry queue, or stuffed into the gate by a script.
+        let entering: BTreeSet<_> = self.wormhole_transit.transits.values().filter(|t| t.phase == Phase::Entering).map(|t| t.gate)
+            .chain(self.wormhole_transit.stuffed.iter().map(|row| row.gate)).collect();
+        let mut switched = BTreeMap::new();
         for (&gate, params) in &gates {
             let anim = self.wormhole_transit.gates.entry(gate).or_insert(GateAnim { state: GateState::Closed, scale: params.closed });
             let busy = open.contains(&gate);
-            let sounds = !partners.get(&gate).is_some_and(|partner| switched.contains(partner));
             match anim.state {
-                GateState::Closed if busy => {
-                    anim.state = GateState::Opening;
-                    switched.insert(gate);
-                    if sounds {
-                        self.events.push(crate::SimEvent::WormholeOpening { gate });
-                    }
-                }
-                GateState::Open if !busy => {
-                    anim.state = GateState::Closing;
-                    switched.insert(gate);
-                    if sounds {
-                        self.events.push(crate::SimEvent::WormholeClosing { gate });
-                    }
-                }
-                _ => {}
+                GateState::Closed if busy => anim.state = GateState::Opening,
+                GateState::Open if !busy => anim.state = GateState::Closing,
+                _ => continue,
             }
+            switched.insert(gate, anim.state);
+        }
+        // The original switches the partner by writing its state, so only the gate whose own step
+        // changed the pair sounds (read from the executable, static). A closed gate opens only for
+        // its own entry queue, so the gate the craft goes into sounds `openSound`. An open pair
+        // closes on the first check that sees all four queues empty, and a craft leaves a queue
+        // only in its gate's own step, after that gate's check: the end whose queue did not hold
+        // the last craft sounds `closeSound` (on an ordinary trip the entry gate; for a stuffed
+        // craft the stuffed gate's partner). INTERIM: when both ends qualify or neither does (two
+        // entries on one tick, the last craft dying), the original's update order decides, not
+        // established; here the lower id.
+        for (&gate, &state) in &switched {
+            let partner = partners.get(&gate).copied().filter(|p| *p != gate && switched.get(p) == Some(&state));
+            let sounds = partner.is_none_or(|partner| {
+                let emptied = |end: EntityId| self.wormhole_transit.emptied.get(&end).copied();
+                let qualifies = |end: EntityId, other: EntityId| match state {
+                    GateState::Opening => entering.contains(&end),
+                    _ => emptied(other).is_some_and(|last| emptied(end).is_none_or(|mine| mine < last)),
+                };
+                let (mine, theirs) = (qualifies(gate, partner), qualifies(partner, gate));
+                if mine == theirs { gate < partner } else { mine }
+            });
+            if sounds {
+                self.events.push(if state == GateState::Opening {
+                    crate::SimEvent::WormholeOpening { gate }
+                } else {
+                    crate::SimEvent::WormholeClosing { gate }
+                });
+            }
+        }
+        for (gate, _) in switched.into_iter().filter(|&(_, state)| state == GateState::Closing) {
+            self.wormhole_transit.emptied.remove(&gate);
         }
         self.advance_gate_scales(gates);
     }
@@ -760,7 +812,7 @@ impl Sim {
             self.wormhole_transit.drop_post(id);
         }
         let Order::Move { to, queue: false, .. } = order else { return };
-        let Some(db) = self.content.as_deref() else { return };
+        let Some(db) = self.content.clone() else { return };
         let a1 = db.features().a1_compat;
         if (!a1 && !db.profile().is_armada2()) || self.is_gate_destination(*to) {
             return;
@@ -770,7 +822,8 @@ impl Sim {
             if !self.may_route_through(u.owner) || self.wormhole_transit.in_transit(id) {
                 continue;
             }
-            let can_enter = |gate| a1 || (u.mobile() && self.wormhole_links.owner_allows(gate, u.owner));
+            let refused = db.unit(u.def).is_some_and(roots_refuses_gate_routes);
+            let can_enter = |gate| a1 || (u.mobile() && !refused && self.wormhole_links.owner_allows(gate, u.owner));
             if let Some((gate, _)) = self.shorter_through(u.pos, *to, can_enter) {
                 self.go_through(id, gate, Post::Move(*to));
             }

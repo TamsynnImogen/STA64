@@ -21,6 +21,10 @@
 //! centre, which the sim takes as a go-through (`wormholes`): the originals give a gate its own action
 //! (read from the executable, static), STA64 needs no new order for it. A right-click on a sensor array marked
 //! `isTranswarpGate` while its transwarp gate is open is the same move onto the gate's near end.
+//! Roots offers the gate's own action (its cursor) only to a craft its entry check lets through
+//! ([`gate_action_on_offer`]); a refused craft falls back to the plain action, which the engine
+//! still turns into a move onto the gate (read from the executable, static; the fallback's order
+//! inferred), so the order stays the same move.
 //!
 //! Stationary builders rally instead (STA64's rally order; the originals give
 //! a yard's rally point through its own button).
@@ -230,6 +234,19 @@ pub fn rally_builders(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, ow
                 })
         })
     })
+}
+
+/// Whether a right-click on a gate offers `own` the gate's own action rather than the plain one:
+/// some mobile unit of `own` passes the Roots entry check (a class whose `percentNebulaWarn` is
+/// exactly +0.0 fails it; the flag is set for Roots content only). Read from the executable,
+/// static. INTERIM: a mixed selection counts as one vote per unit, as the other votes do; which
+/// craft the original asks is not established.
+pub fn gate_action_on_offer(db: Option<&ContentDb>, view: &WorldView, own: &[EntityId]) -> bool {
+    let Some(db) = db else { return true };
+    own.iter()
+        .filter_map(|&id| view.unit(id).and_then(|u| db.unit(u.def)))
+        .filter(|d| d.movement.max_speed > Fixed::ZERO)
+        .any(|d| !d.stats.gate_routes_refused)
 }
 
 /// One unit's vote, with the originals' priority (higher wins; their table

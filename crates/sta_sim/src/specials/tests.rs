@@ -728,8 +728,9 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     // enemy-of-all flags, last-special beneficial flags, kept replacement weapon orders and flights
     // of warping-in replacement results are last (eight empty lists), after the build-time modifier
     // (one byte, 100), then the match's map depth (one byte, the normal one), the computer
-    // players' build-time and cost handicaps (two empty lists), and the unset unit cost modifier
-    // is the very last.
+    // players' build-time and cost handicaps (two empty lists), the unset unit cost modifier,
+    // and the gates' last emptied queues (an empty map) is the very last.
+    assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));

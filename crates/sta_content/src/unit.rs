@@ -978,8 +978,11 @@ pub(crate) fn unit_def_as(
     }
     // Roots: a class whose `percentNebulaWarn` parses bit for bit to +0.0 keeps the builder card's race icon at a
     // full build queue, which every other engine hides there (read from the executable, static).
-    d.stats.race_icon_at_full_queue = profile == crate::Profile::Fo4
-        && odf.f32("percentNebulaWarn").is_some_and(|v| v.to_bits() == 0.0f32.to_bits());
+    let warn_is_zero = odf.f32("percentNebulaWarn").is_some_and(|v| v.to_bits() == 0.0f32.to_bits());
+    d.stats.race_icon_at_full_queue = profile == crate::Profile::Fo4 && warn_is_zero;
+    // Roots: the engine copies the class value onto each craft and its wormhole entry check refuses a craft whose copy
+    // is all zero bits, so `-0.0` and an absent key pass (read from the executable, static).
+    d.stats.gate_routes_refused = profile == crate::Profile::Fo4 && warn_is_zero;
     if armada_one {
         // Armada II family keys with no string in Armada I (read from the executable, static).
         d.stats.ship_type = None;
@@ -1440,6 +1443,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         missile_controller: odf.quoted("aiName") == Some(MISSILE_CONTROLLER),
         officer_cap_bonus: None,
         race_icon_at_full_queue: false,
+        gate_routes_refused: false,
     }
 }
 

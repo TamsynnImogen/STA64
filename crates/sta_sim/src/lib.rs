@@ -1105,7 +1105,7 @@ impl Sim {
             self.weapons.fire_only(sole);
             self.weapons.set_attack_points(self.scripted.attack_points());
             held.extend(self.beam_colony_orders(&db));
-            if self.stock_a2_wormholes() {
+            if self.a2_gate_transit() {
                 held.extend(self.wormhole_transit.transits.keys().copied());
             }
             held.extend(nebula_holds.held.iter().copied());
