@@ -1,4 +1,4 @@
-# PR #0: deep maps: placement and separation follow the height band
+# PR #2485: deep maps: placement and separation follow the height band
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the
 Fleet Operations hooks pass the placement box on to the same test, and Roots changes only
