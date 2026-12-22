@@ -435,10 +435,11 @@ metalRecyclingFraction = 0.5
 
   An entry the header leaves out takes the engine's own value. The easy and
   hard computer choices in the setup are those levels; every other computer
-  seat counts as medium. A map's start location can fix a level: a scripted
-  mission's own computer teams (start location kind `ai-mission` or
-  `ai-medium`) are medium, and `ai-easy` or `ai-hard` give those levels, whoever
-  plays the seat. In the Fleet Operations profiles a recycle's duration
+  seat counts as medium. A map's start location can fix a level through its
+  kind: the kind a scripted mission's own computer teams use and the medium
+  computer kind give the medium level, the easy and hard computer kinds those
+  levels, whoever plays the seat; a player or empty location fixes none. In a
+  skirmish such a seat pays the level's costs too. In the Fleet Operations profiles a recycle's duration
   (`recycleTime`, or build time times the share) takes the same slider and
   level factor, for every class, from the team that owns the craft when the
   recycle starts, before the setup modifier. Armada I and the native profile take no handicap.
