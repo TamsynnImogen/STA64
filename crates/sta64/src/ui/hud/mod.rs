@@ -48,6 +48,7 @@ mod panels;
 mod portrait;
 pub(in crate::ui) mod readouts;
 pub mod stock;
+mod special_hotkeys;
 mod status;
 mod status_gpu;
 
@@ -539,7 +540,14 @@ fn press(
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<crate::ui::theme::KitCapture>>,
     ),
-    (feed, stock, avatar, mouse): (Res<HudFeed>, Option<Res<stock::StockState>>, Option<Res<avatar::ChoiceState>>, Option<Res<ButtonInput<MouseButton>>>),
+    (feed, stock, avatar, mouse, hovered, paused): (
+        Res<HudFeed>,
+        Option<Res<stock::StockState>>,
+        Option<Res<avatar::ChoiceState>>,
+        Option<Res<ButtonInput<MouseButton>>>,
+        Option<Res<crate::input::hover::HoveredUnit>>,
+        Option<Res<crate::ui::ingame_menu::PlayerPause>>,
+    ),
     mut state: ResMut<HudState>,
     mut queue: ResMut<CommandQueue>,
     mut issued: MessageWriter<OrderIssued>,
@@ -763,6 +771,35 @@ fn press(
                     for order in orders {
                         issue_command(order, &mut queue, &mut issued, &mut targets);
                     }
+                }
+            }
+        }
+        // The input map's special-weapon controls, while the match runs (Armada II family; `special_hotkeys`).
+        let mut special_keys = Vec::new();
+        if !paused.as_deref().is_some_and(|p| p.0)
+            && let Some(map) = stock::toggles::input_map(stock.as_deref())
+        {
+            let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+            let hovered = hovered.as_deref().and_then(|h| h.0);
+            for (control, stem) in special_hotkeys::special_controls(map) {
+                if control.just_pressed(keys, mouse.as_deref().unwrap_or(&no_mouse)) {
+                    special_keys.extend(special_hotkeys::special_hotkey(&feed, &stem, hovered, shift));
+                }
+            }
+        }
+        for press in special_keys {
+            state.placing = None;
+            gave = true;
+            match press {
+                special_hotkeys::SpecialHotkey::Orders(orders) => {
+                    state.targeting = None;
+                    for order in orders {
+                        issue_command(order, &mut queue, &mut issued, &mut targets);
+                    }
+                }
+                special_hotkeys::SpecialHotkey::Pick(mode) => {
+                    state.targeting = Some(mode);
+                    state.key_pick = true;
                 }
             }
         }
@@ -1456,61 +1493,71 @@ fn target_order(
         }
         TargetMode::Special(key) => {
             let special = commands::palette_specials(feed).into_iter().find(|s| s.key == key)?;
-            let kind = special.kind;
-            let mut members = commands::special_givers(feed, &special, commands::SpecialPress::Aimed);
-            let at = match kind {
-                sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Stasis) => Target::Point(point?),
-                sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Point) => {
-                    if let Some(target) = target && feed.content.as_deref().is_some_and(|db| {
-                        members.iter().all(|&(id, slot)| sta_sim::specials::a2_special_can_snap_to_entity(&feed.view, db, id, slot))
-                    }) {
-                        Target::Entity(target)
-                    } else {
-                        Target::Point(point?)
-                    }
-                }
-                sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam) => {
-                    let id = target?;
-                    let u = feed.view.unit(id)?;
-                    if u.flags.contains(UnitFlags::DYING) { return None; }
-                    Target::Entity(id)
-                }
-                sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity) => {
-                    let id = target?;
-                    let u = feed.view.unit(id)?;
-                    if u.flags.contains(UnitFlags::DYING) { return None; }
-                    Target::Entity(id)
-                }
-                _ => match target.and_then(|id| feed.view.unit(id).filter(|u| !u.flags.contains(UnitFlags::DYING)).map(|_| id)) {
-                    Some(id) => Target::Entity(id),
-                    None => Target::Point(point?),
-                },
-            };
-            // Armada II family: with two or more units selected, a selected unit that is the pick's target does not fire
-            // at itself; the others do (read from the executables and the hooks, static).
-            if let Target::Entity(picked) = at
-                && feed.content.as_deref().is_some_and(|db| db.profile().is_armada2())
-                && feed.own_selection().len() >= 2
-            {
-                members.retain(|&(id, _)| id != picked);
-            }
-            if members.is_empty() { return None; }
-            if matches!(kind, sta_sim::specials::SpecialKind::A1(_))
-                && !members.iter().any(|&(id, slot)| feed.content.as_deref().is_some_and(|db|
-                    sta_sim::specials::a1_special_target_ok(&feed.view, db, id, slot, at))) {
-                return None;
-            }
-            if matches!(kind, sta_sim::specials::SpecialKind::A2(_))
-                && !members.iter().any(|&(id, slot)| feed.content.as_deref().is_some_and(|db|
-                    sta_sim::specials::a2_special_target_ok(&feed.view, db, id, slot, at))) {
-                return None;
-            }
-            ids = members.iter().map(|&(id, _)| id).collect();
-            model::special_orders(&members, at)
+            return special_target_orders(feed, &special, target, point);
         }
         TargetMode::RailSpecial(position) => return stock::a1::speed::special_orders(feed, position, target, point),
     };
     Some((orders, ids))
+}
+
+/// The orders a pick of `target` (an object) or `point` gives for the aimed special `special`: its givers that may
+/// fire now, each at its own slot.
+fn special_target_orders(
+    feed: &HudFeed,
+    special: &commands::PaletteSpecial,
+    target: Option<EntityId>,
+    point: Option<SimVec3>,
+) -> Option<(Vec<Order>, Vec<EntityId>)> {
+    let kind = special.kind;
+    let mut members = commands::special_givers(feed, special, commands::SpecialPress::Aimed);
+    let at = match kind {
+        sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Stasis) => Target::Point(point?),
+        sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Point) => {
+            if let Some(target) = target && feed.content.as_deref().is_some_and(|db| {
+                members.iter().all(|&(id, slot)| sta_sim::specials::a2_special_can_snap_to_entity(&feed.view, db, id, slot))
+            }) {
+                Target::Entity(target)
+            } else {
+                Target::Point(point?)
+            }
+        }
+        sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam) => {
+            let id = target?;
+            let u = feed.view.unit(id)?;
+            if u.flags.contains(UnitFlags::DYING) { return None; }
+            Target::Entity(id)
+        }
+        sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity) => {
+            let id = target?;
+            let u = feed.view.unit(id)?;
+            if u.flags.contains(UnitFlags::DYING) { return None; }
+            Target::Entity(id)
+        }
+        _ => match target.and_then(|id| feed.view.unit(id).filter(|u| !u.flags.contains(UnitFlags::DYING)).map(|_| id)) {
+            Some(id) => Target::Entity(id),
+            None => Target::Point(point?),
+        },
+    };
+    // Armada II family: with two or more units selected, a selected unit that is the pick's target does not fire
+    // at itself; the others do (read from the executables and the hooks, static).
+    if let Target::Entity(picked) = at
+        && feed.content.as_deref().is_some_and(|db| db.profile().is_armada2())
+        && feed.own_selection().len() >= 2
+    {
+        members.retain(|&(id, _)| id != picked);
+    }
+    if members.is_empty() { return None; }
+    if matches!(kind, sta_sim::specials::SpecialKind::A1(_))
+        && !members.iter().any(|&(id, slot)| feed.content.as_deref().is_some_and(|db|
+            sta_sim::specials::a1_special_target_ok(&feed.view, db, id, slot, at))) {
+        return None;
+    }
+    if matches!(kind, sta_sim::specials::SpecialKind::A2(_))
+        && !members.iter().any(|&(id, slot)| feed.content.as_deref().is_some_and(|db|
+            sta_sim::specials::a2_special_target_ok(&feed.view, db, id, slot, at))) {
+        return None;
+    }
+    Some((model::special_orders(&members, at), members.iter().map(|&(id, _)| id).collect()))
 }
 
 /// A yard the HUD may name in `Order::Decommission`: a live, finished station of the player's own that
@@ -2605,3 +2652,5 @@ mod transport_tests;
 mod recrew_tests;
 #[cfg(test)]
 mod pd_tests;
+#[cfg(test)]
+mod special_hotkey_tests;

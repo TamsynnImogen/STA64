@@ -6,7 +6,9 @@
 //! through the mounted file system, so a mod layer's copy wins over the install's (ADR 0004 D2, D6).
 //!
 //! STA64 uses it for the command hotkey table (`ui::hud::stock::toggles`): a table pair's label is looked up among
-//! the map's controls, case ignored; a label the map lacks is never pressed (read from the executable, static).
+//! the map's controls, case ignored; a label the map lacks is never pressed (read from the executable, static). Its
+//! special-weapon controls, whose label is a fixed prefix and a weapon's file name, are the special-weapon hotkeys
+//! (`ui::hud::special_hotkeys`).
 //!
 //! The format, as the original reads it (read from the executable, static):
 //! - `#` starts a comment to the end of the line; blank lines are skipped.
@@ -194,6 +196,11 @@ impl InputMap {
             }
         }
         (map, warnings)
+    }
+
+    /// Every control, in file order (a label given in two blocks once, at its first block).
+    pub fn controls(&self) -> &[Control] {
+        &self.controls
     }
 
     /// The control of `label`, case ignored.
