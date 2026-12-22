@@ -391,8 +391,9 @@ the partner by twice its `ScaleEffectRange` plus the craft's size. The pair
 opens for the entering craft and closes after the last one has left, over
 `AnimationTime`, between `ClosedScale` and `OpenScale`; `SpeedEffectRange`,
 `MaxSpeedFactor`, `ScaleEffectRange` and `MaxScaleFactor` speed the craft up
-and stretch it near the centre. A craft in a queue holds its fire and takes no
-other orders until it is out. Fleet Operations runs the same gate code as
+and stretch it near the centre. A craft in a queue holds its fire and cannot
+be steered until it is out; an order given meanwhile replaces the one it
+carried through and takes over on the far side. Fleet Operations runs the same gate code as
 Armada II, so a gate class behaves the same in both. Temporary transwarp gates
 still set a craft down beside their far end.
 
