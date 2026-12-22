@@ -19,3 +19,5 @@
 - [ ] The engines' "unknown" stance at setup is uninitialised memory; STA64 treats it as no stance, so the first step always loads (the race's Instant Action list again, then the stance's personality).
 - [ ] The difficulty level the engines give a sixth seat kind was not named; STA64 has easy, normal and hard skirmish seats, and a mission's seats count as normal.
 - [ ] Skirmish presets: the easy and hard presets' own miner and attack counts are overridden by whatever the switched plans set (`min_resource_force` and friends), as every plan load does.
+- [ ] Who answers a call: the engines order every non-station craft of the seat in range that passes the tests (miners, rigs and unarmed craft included; what an unarmed craft does with the attack order was not read); STA64 orders only its warships (armed craft that are neither miners nor rigs) (interim).
+- [ ] The two-seat soak of planner part 5 asserts only that plans load, calls go out and get answers; its forced-pass count counts ticks with a pass pending, not passes. Assert the normal seat's stance path and count forced passes per AI step when the soak is next touched (review of #2472).
