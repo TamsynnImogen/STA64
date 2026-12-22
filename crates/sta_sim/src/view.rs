@@ -715,7 +715,7 @@ pub enum EffectBarKind {
     ExtraWeapon { granted: ContentKey },
     /// A line-of-sight effect of a spy or sleeper agent: the caster sees what the unit sees.
     LineOfSight,
-    /// A gravity mine's slow.
+    /// A slowing special's slow.
     Slow,
 }
 

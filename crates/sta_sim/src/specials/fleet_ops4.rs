@@ -98,7 +98,7 @@ impl super::Specials {
     }
 
     /// The effects a Fleet Operations hook's effect bar can show, per unit in the order cast: running extra-weapon
-    /// grants, line-of-sight effects (a Romulan spy's or a sleeper agent's) and gravity-mine slows, each with the
+    /// grants, line-of-sight effects (the two spying specials') and slowing-field slows, each with the
     /// weapon class that cast it (read from the hooks, static). Nothing under any other profile.
     pub(crate) fn effect_bar_rows(&self, db: &ContentDb, now: Tick) -> Vec<crate::view::EffectBarRow> {
         use crate::view::{EffectBarKind, EffectBarRow};
