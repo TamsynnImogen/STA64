@@ -1,4 +1,4 @@
-# Computer player plan switching, all-out attacks and distress calls, Armada II family (PR #0000)
+# Computer player plan switching, all-out attacks and distress calls, Armada II family (PR #2472)
 
 ## Needs your check
 

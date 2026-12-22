@@ -1,4 +1,4 @@
-# PR #0000: AI: skirmish plan switching and station distress calls (Armada II family, planner 5)
+# PR #2472: AI: skirmish plan switching and station distress calls (Armada II family, planner 5)
 
 Computer players change in four profiles: Sta2Classic, Fo3, FleetOps4 and Fo4 (Roots). Armada I
 and Native keep their behaviour. Evidence grade for every row: read from the executable, static
