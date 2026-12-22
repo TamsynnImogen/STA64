@@ -9,6 +9,7 @@ pub(crate) mod camera_tactical;
 pub mod context;
 pub mod hover;
 pub mod hover_pick;
+pub mod input_map;
 pub mod keys;
 pub mod orders;
 pub(crate) mod right_drag;

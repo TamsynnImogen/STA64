@@ -10,22 +10,27 @@
 //!   other commands the original treats as active is not measured).
 //! - The command list's hotkey table pairs an input action label with a command. A key press runs every pair whose
 //!   key is pressed through the same check a button press takes, so a command with no button in any menu can still
-//!   be given by key. A pair with an unknown label or command is skipped. With a table loaded, the table alone gives
-//!   the palette commands' keys.
+//!   be given by key. A pair whose command is unknown is skipped. With a table loaded, the table alone gives the
+//!   palette commands' keys.
+//! - A pair's label is a control of the install's input map (`input::input_map`), looked up with case ignored; a
+//!   label the map lacks is never pressed, and the control is pressed on the frame its chord becomes true. STA64's
+//!   own additions: where the player rebound the order key a label stands for, that key gives the pair instead; an
+//!   install without an input map keeps STA64's own order keys for the labels it knows (and no key for the rest).
 
+use bevy::prelude::{ButtonInput, KeyCode};
 use sta_sim::EntityId;
 use sta_sim::command::{CommandKind, Order};
 
 use super::commands::NativeCommands;
 use super::{StockState, UiProfile, metadata, orders};
-use crate::input::keys::Action;
+use crate::input::input_map::Control;
+use crate::input::keys::{Action, KeyBindings};
 use crate::ui::hud::model::{Act, TargetMode, UnitOrder};
 use crate::ui::hud::{HudFeed, commands};
 
-/// The input action labels of the original's controls table that STA64 binds to a key of its own, with that key's
-/// action (lookup names of the original's input map; read from the executable and data, static). Labels STA64 has
-/// no key action for yet are skipped like unknown ones. The stop label is left out: STA64's own stop key
-/// (`input::orders`) already gives it.
+/// The input action labels of the original's controls table that stand for one of STA64's own order keys, with that
+/// key's action (lookup names of the original's input map; read from the executable and data, static). They give
+/// the player's rebinding of that key, and the key itself when the install has no input map.
 fn label_action(label: &str) -> Option<Action> {
     Some(match label {
         "transport" => Action::Transport,
@@ -69,12 +74,51 @@ fn palette(state: Option<&StockState>) -> Option<&StockState> {
     state.filter(|state| state.loaded && state.profile != Some(UiProfile::Armada1))
 }
 
-/// The key actions and acts of the install's command hotkey table, in file order. `None` when no table is loaded (no
-/// stock palette, Armada I, or an install without a command list): the HUD's own key list applies then.
-pub(in crate::ui::hud) fn hotkey_acts(state: Option<&StockState>) -> Option<Vec<(Action, Act)>> {
+/// What presses a pair of the command hotkey table.
+#[derive(Debug, PartialEq)]
+pub(in crate::ui::hud) enum Trigger<'a> {
+    /// STA64's own key of an order action.
+    Action(Action),
+    /// The input map's control of the pair's label.
+    Control(&'a Control),
+}
+
+/// One usable pair of the command hotkey table: the order action its label stands for (if any), what presses it and
+/// the act it gives.
+#[derive(Debug, PartialEq)]
+pub(in crate::ui::hud) struct TableKey<'a> {
+    pub action: Option<Action>,
+    pub trigger: Trigger<'a>,
+    pub act: Act,
+}
+
+impl TableKey<'_> {
+    pub(in crate::ui::hud) fn just_pressed(&self, bindings: &KeyBindings, profile: sta_content::Profile, keys: &ButtonInput<KeyCode>) -> bool {
+        match self.trigger {
+            Trigger::Action(action) => bindings.game_just_pressed(action, profile, keys),
+            Trigger::Control(control) => control.just_pressed(keys),
+        }
+    }
+}
+
+/// The usable pairs of the install's command hotkey table, in file order. `None` when no table is loaded (no stock
+/// palette, Armada I, or an install without a command list): the HUD's own key list applies then. The stop
+/// command's pair is left out: STA64's own stop key (`input::orders`) already gives it.
+pub(in crate::ui::hud) fn hotkey_acts<'a>(state: Option<&'a StockState>, bindings: &KeyBindings) -> Option<Vec<TableKey<'a>>> {
     let native = &palette(state)?.native;
     let table = native.hotkeys.as_ref()?;
-    Some(table.iter().filter_map(|pair| Some((label_action(&pair.label)?, command_act(native, &pair.command)?))).collect())
+    let defaults = KeyBindings::default();
+    Some(table.iter().filter_map(|pair| {
+        let act = command_act(native, &pair.command).filter(|act| *act != Act::Stop)?;
+        let action = label_action(&pair.label);
+        let trigger = match (action, &native.input_map) {
+            (Some(action), _) if bindings.keys(action) != defaults.keys(action) => Trigger::Action(action),
+            (_, Some(map)) => Trigger::Control(map.control(&pair.label)?),
+            (Some(action), None) => Trigger::Action(action),
+            (None, None) => return None,
+        };
+        Some(TableKey { action, trigger, act })
+    }).collect())
 }
 
 /// The own selected units that are transporting.

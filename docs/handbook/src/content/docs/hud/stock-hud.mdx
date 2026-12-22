@@ -23,6 +23,7 @@ sources:
   - crates/sta64/src/ui/presentation.rs
   - crates/sta64/src/ui/hud/stock/orders.rs
   - crates/sta64/src/ui/hud/stock/toggles.rs
+  - crates/sta64/src/input/input_map.rs
   - crates/sta64/src/ui/hud/stock/infobar.rs
   - crates/sta64/src/ui/hud/stock/info.rs
   - crates/sta64/src/ui/hud/stock/identity.rs
@@ -405,18 +406,48 @@ only, so on any other command `isToggle` changes nothing yet and the press
 works as it would without the key.
 
 The command list's `commandHotkeys` key gives the palette's command keys: a
-list of string pairs, each an input action label followed by a command ODF
+list of string pairs, each an input map label followed by a command ODF
 name as the command list's `commandNames` gives it (case does not matter). A key press tries
 every pair whose key is down, as a press of that command's button, so the
 selection decides which command takes (two commands can share a key) and a
 command with no button in any menu can still be given by key. A pair whose
-label STA64 has no key for, or whose command is not listed, is skipped. Give the
-list an even number of strings: the original misreads an odd one, and STA64
-drops its first string. When the install has a
+command is not listed, or did not load, is skipped; so is a pair for a command
+STA64 cannot give from the palette yet, and the stop command's pair (STA64's own
+stop key gives it). Give the list an even number of strings: the original
+misreads an odd one, and STA64 drops its first string. When the install has a
 command list, only the pairs give these keys: a command without a pair has no
-key. STA64 binds the labels of its own order keys (transport, attack, guard,
-patrol, repair, priority repair, scout, search and destroy, decommission) and
-of recrew. Armada I reads neither key.
+key. Armada I reads neither key.
+
+#### The input map
+
+Each pair's label names a control of the install's input map, `Input.map` in
+the data directory, and that control's keys press the command. Labels compare
+with case ignored; a label the map does not define is never pressed. A mod can
+ship its own `Input.map`, which replaces the install's file as a whole.
+
+```text
+# Comments run from # to the end of the line.
+my_command_key {
+	+ keyboard	<key>
+	+ keyboard	<modifier>
+	- keyboard	<other modifier>
+}
+```
+
+- A block is a label, `{`, up to eight lines and a line starting with `}`.
+- `+` means the key must be down, `-` that it must be up; the control is
+  pressed on the frame all lines become true, not while they hold.
+- The device is `keyboard` or `mouse`; key names are the original engine's
+  keyboard names (case ignored), and the generic modifier names stand for
+  either side's key. Mouse lines never press a command in STA64.
+- A line naming an unknown device or key adds no condition; if it is the
+  block's last line, the whole block is ignored. A block with more than eight
+  lines is ignored.
+- Two blocks with the same label both press it.
+
+If the player rebinds one of STA64's own order keys under Controls, the pair
+whose label stands for that order takes the player's key instead of the map's.
+An install without an input map keeps STA64's own order keys for those labels.
 
 ### Button borders
 
