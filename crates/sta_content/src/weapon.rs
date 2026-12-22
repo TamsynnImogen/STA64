@@ -620,6 +620,15 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             ..Default::default()
         };
     }
+    // The effect bar's three keys (the hooks' weapon class reader; defaults true, false, false; the
+    // parent class's value when absent, which the resolved ODF already carries).
+    if fo_hook {
+        d.effect_icon = crate::def::EffectIconDef {
+            hidden: r.flag("showEffectIcon") == Some(false),
+            negative: r.flag("hasNegativeEffectOnOwner") == Some(true),
+            shown_as_effect: r.flag("showAsEffectIcon") == Some(true),
+        };
+    }
     // `isToggledOn`: the Fleet Operations hooks' replacement-weapon and utility-weapon (the class that also
     // carries `linkWeapon`) classes copy it into the weapon's toggle state as they build it, so it starts
     // toggled on. The state only lights the button: neither class acts on it, and nothing turns it off later.
@@ -1806,6 +1815,22 @@ mod tests {
             assert_eq!(p.suppress_retaliation, fo, "{profile:?}");
             let c = weapon_def_for_profile("veil", &cloak, None, profile, false, &mut Vec::new()).0;
             assert_eq!(c.fleet_cloak.map(|c| (c.initial, c.shield_delay)), fo.then(|| (true, sta_core::seconds_to_ticks(3.0))), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn the_effect_bar_keys_are_read_by_the_hook_profiles_with_their_defaults() {
+        use crate::Profile::*;
+        let resolve = |name: &str, text: &'static str| sta_odf::resolve(name, &mut |_| Some(text.to_owned())).unwrap();
+        let plain = resolve("plain", "[WeaponClass]\nclassLabel = \"cannon\"\n");
+        let set = resolve("set", "[WeaponClass]\nclassLabel = \"cannon\"\nshowEffectIcon = 0\nhasNegativeEffectOnOwner = 1\nshowAsEffectIcon = 1\n");
+        let read = |odf, profile| weapon_def_for_profile("w", odf, None, profile, false, &mut Vec::new()).0.effect_icon;
+        for profile in crate::Profile::ALL {
+            let fo = matches!(profile, Fo3 | FleetOps4 | Fo4);
+            assert_eq!(read(&plain, profile), crate::def::EffectIconDef::default(), "{profile:?}");
+            assert!(!read(&plain, profile).is_set());
+            let expected = if fo { crate::def::EffectIconDef { hidden: true, negative: true, shown_as_effect: true } } else { Default::default() };
+            assert_eq!(read(&set, profile), expected, "{profile:?}");
         }
     }
 

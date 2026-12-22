@@ -100,9 +100,26 @@ fn reads_icon_positions(profile: sta_content::Profile) -> bool {
     matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
 }
 
-fn weapon_stem(name: &str) -> &str {
+pub(super) fn weapon_stem(name: &str) -> &str {
     let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
     file.strip_suffix(".odf").unwrap_or(file)
+}
+
+/// The weapon classes the unit's definition mounts, in mount order, each once per entry (an unresolved class is skipped).
+pub(super) fn mounted_weapons(unit: &UnitView, db: &ContentDb) -> Vec<ContentKey> {
+    let Some(def) = db.unit(unit.def) else { return Vec::new() };
+    let mut out = Vec::new();
+    for slot in 1..=WEAPON_SLOTS {
+        let key = format!("weapon{slot}");
+        if !has_key(&def.raw, &key) {
+            break;
+        }
+        let Some(name) = def.raw.str(&key).map(str::trim).filter(|n| !n.is_empty()) else { break };
+        if let Some(weapon) = db.key(weapon_stem(name)).and_then(|key| db.weapon(key)) {
+            out.push(weapon.key);
+        }
+    }
+    out
 }
 
 pub(super) fn spawn(

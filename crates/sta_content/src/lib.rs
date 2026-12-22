@@ -94,6 +94,7 @@ pub use def::A1SpecialDef;
 pub use def::A1SpecialKind;
 pub use def::ProvidedResearch;
 pub use def::A2Effect;
+pub use def::EffectIconDef;
 pub use def::A2SpecialDef;
 pub use def::A2Target;
 pub use def::BorgFlight;

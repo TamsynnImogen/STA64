@@ -851,6 +851,7 @@ fn spawn_single(
         (backdrop, display, icon_size, unit, feed.content.as_deref())
     {
         super::weapon_icons::spawn(commands, root, (display, icon_size), backdrop, unit, db);
+        super::effect_bar::spawn(commands, root, (display, icon_size), layout.scale, backdrop, unit, db);
     }
     if let Some(r) = chosen_rect(
         layout,

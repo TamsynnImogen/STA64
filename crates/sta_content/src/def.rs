@@ -2043,6 +2043,27 @@ pub enum FederationWeaponDef {
     Integrate { combined: String, parts: [String; 2] },
 }
 
+/// What a weapon class says about its icon in the single-unit display's effect bar, all three keys read by the three
+/// Fleet Operations hooks only (read from the hooks, static). Every field is stored inverted or off so that
+/// `Default` is the keys' own defaults: `showEffectIcon` true, `hasNegativeEffectOnOwner` false, `showAsEffectIcon`
+/// false.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EffectIconDef {
+    /// `showEffectIcon = 0`: an effect this weapon casts gets no icon.
+    pub hidden: bool,
+    /// `hasNegativeEffectOnOwner`: the weapon's icon is a negative (red) one, sorted after the positive ones.
+    pub negative: bool,
+    /// `showAsEffectIcon`: a unit that mounts the weapon shows its icon permanently.
+    pub shown_as_effect: bool,
+}
+
+impl EffectIconDef {
+    /// Whether any key differs from its default.
+    pub fn is_set(self) -> bool {
+        self != Self::default()
+    }
+}
+
 /// Authored Fleet Operations overrides. Disabled flags preserve stock behavior.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FleetWeaponPolicy {
@@ -2172,6 +2193,8 @@ pub struct WeaponDef {
     pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
     pub fleet_cloak: Option<FleetCloak>,
     pub fleet_cloak_reveal: Tick,
+    /// The Fleet Operations effect-bar keys of the weapon class (see [`EffectIconDef`]).
+    pub effect_icon: EffectIconDef,
     pub preserve_status: bool,
     /// What makes another weapon class this one's equivalent when a replacement or a rank-up
     /// carries `preserveStatus` weapon state over ([`WeaponDef::equivalent`]).
@@ -2950,6 +2973,7 @@ impl WeaponDef {
             uni_ordnance: None,
             fleet_cloak: None,
             fleet_cloak_reveal: 0,
+            effect_icon: EffectIconDef::default(),
             fleet_policy: FleetWeaponPolicy::default(),
             ground_ordnance: None,
             replacement_keeps_log: false,
