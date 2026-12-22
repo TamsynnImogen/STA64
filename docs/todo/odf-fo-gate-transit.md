@@ -1,4 +1,4 @@
-# Fleet Operations wormhole gates transit as stock Armada II (PR #0)
+# Fleet Operations wormhole gates transit as stock Armada II (PR #2482)
 
 ## Needs your check
 

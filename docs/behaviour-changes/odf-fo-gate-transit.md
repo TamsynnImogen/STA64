@@ -1,4 +1,4 @@
-# PR #0: Fleet Operations wormhole gates transit as stock Armada II
+# PR #2482: Fleet Operations wormhole gates transit as stock Armada II
 
 Evidence grade for every row: read from the executable, static (stock Armada II and every Fleet
 Operations engine: the gate, queue, spline and transport routines are byte-identical; the Roots
