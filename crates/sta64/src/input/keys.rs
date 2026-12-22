@@ -193,7 +193,7 @@ impl KeyBindings {
                     };
                     // Tab is the strategic icons' key; the waypoint key shares it (the icons cycle only when no
                     // point was laid while it was held).
-                    let reserved = matches!(key, ArrowUp | ArrowDown | ArrowLeft | ArrowRight | Home | KeyH | F7 | F8 | F9 | F10 | F11)
+                    let reserved = matches!(key, ArrowUp | ArrowDown | ArrowLeft | ArrowRight | Home | F7 | F8 | F9 | F10 | F11)
                         || key == Tab && action != EnterWaypoint
                         || profile == Profile::Sta1Classic && matches!(key, F1 | F2 | F3 | F4 | F5)
                         || key == KeyV && modifier.iter().any(|key| matches!(key, ControlLeft | ControlRight))
@@ -389,6 +389,9 @@ mod tests {
         let mut reserved = KeyBindings::default();
         reserved.rebind(Action::Recrew, KeyCode::Tab);
         assert!(matches!(reserved.conflict(), Some((Action::Recrew, None, _))));
+        let mut free = KeyBindings::default();
+        free.rebind(Action::SelectType, KeyCode::KeyH);
+        assert_eq!(free.conflict(), None, "H has no fixed use, so a command may take it");
         let mut guard = KeyBindings::default();
         guard.rebind(Action::Recrew, KeyCode::KeyG);
         assert!(!matches!(guard.conflict(), Some((Action::Recrew, Some(Action::Guard), _)) | Some((Action::Guard, Some(Action::Recrew), _))),

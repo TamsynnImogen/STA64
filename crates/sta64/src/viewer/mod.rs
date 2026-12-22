@@ -1,7 +1,7 @@
 //! Model viewer: browse every model visible through the mounted install.
 //!
 //! Controls: Left/Right previous/next model, PageUp/PageDown jump 10, Home first,
-//! T cycle team colour, H hull lighting (Refit look / Bevy PBR), B toggle Borg (`_b` textures, `borg` node), D toggle
+//! T cycle team colour, B toggle Borg (`_b` textures, `borg` node), D toggle
 //! damage-state nodes, left-drag orbit, right-drag pan, wheel zoom, R reset view.
 
 use crate::render::model_scene::{self, SpawnCtx, TeamPart};
@@ -670,7 +670,7 @@ fn hud(browser: Res<Browser>, teams: Res<TeamColours>, mut q: Query<&mut Text, W
     for mut t in &mut q {
         t.0 = format!(
             "STA64 {} model viewer\n{}\n\n{}\nteam colour: {}   Borg: {}   damage: {}   normal maps: {}\n\n\
-             Left/Right model  PgUp/PgDn x10  Home first  T team colour  B Borg  D damage  N normal maps  H hull lighting A/B\n\
+             Left/Right model  PgUp/PgDn x10  Home first  T team colour  B Borg  D damage  N normal maps\n\
              hold L swing the light  \
              left-drag orbit  right-drag pan  wheel zoom  R reset view",
             env!("CARGO_PKG_VERSION"),

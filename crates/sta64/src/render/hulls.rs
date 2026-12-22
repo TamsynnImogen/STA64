@@ -1,16 +1,17 @@
-//! Hull lighting: ships, stations and the like drawn with Armada II Refit's hull look
-//! (`hulls.wesl`, ported from `render3d/mods/hulls/shaders/hulls.hlsl`) in place of
-//! Bevy's PBR (docs/WORKPLAN.md, RND-06).
+//! Hull lighting: ships, stations and the like drawn with STA64's hull shader
+//! (`hulls.wesl`, ported from Armada II Refit's `render3d/mods/hulls/shaders/hulls.hlsl`)
+//! in place of Bevy's PBR (docs/WORKPLAN.md, RND-06). The shader draws both render
+//! profiles, Stock and Refit (`profile.rs`).
 //!
 //! `model_scene` builds every mesh part with a `StandardMaterial` and marks it
 //! [`HullPart`]. [`apply`] gives each marked part a [`HullMaterial`] built from that
 //! material (the texture, the normal map, the team colour, the cut-out) and keeps the
-//! `StandardMaterial` handle, so [`HullLighting`] can switch back: **H** toggles it in
-//! the viewer and the map, for the A/B comparison. A part stays on Bevy's PBR when it
+//! `StandardMaterial` handle, so [`HullLighting`] can switch back, for tests and the
+//! bench's `std-hulls` variant. A part stays on Bevy's PBR when it
 //! is not a hull's lit surface: additive and blended groups, unlit ones (skies, glows),
-//! and M3D parts that carry a glow or specular map, which Refit's look has no use for.
+//! and M3D parts that carry a glow or specular map, which the hull shader has no use for.
 //!
-//! Settings are Refit's `[Hulls]` defaults (`look.rs`): ambient (0.05, 0.05, 0.07),
+//! The Refit profile's settings are Refit's `[Hulls]` defaults (`look.rs`): ambient (0.05, 0.05, 0.07),
 //! specular 0.7 with exponent 24 (times the texture's brightness), rim (0.12, 0.14, 0.20)
 //! with exponent 3, the Key x1.1, highlight knee 0.8, self-illumination 1.8; bump-mapped
 //! hulls take the Borg profile (ambient (0.015, 0.018, 0.015), specular 0.15 with
@@ -156,7 +157,7 @@ pub struct HullPart {
     pub team: bool,
 }
 
-/// Hull lighting on (Refit's look) or off (Bevy's PBR, as before): the A/B switch.
+/// Hull lighting on (the hull shader) or off (Bevy's PBR), for tests and the bench's `std-hulls` variant.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct HullLighting {
     pub on: bool,
@@ -453,7 +454,7 @@ impl Plugin for HullPlugin {
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
                 // After `Interpolate`, where this frame's shot and object lights are written.
-                toggle, crate::render::stock::nebula_light::apply_script_spins, crate::render::stock::nebula_light::update.after(crate::app::GameSet::Interpolate), update_view, apply.in_set(HullApply),
+                crate::render::stock::nebula_light::apply_script_spins, crate::render::stock::nebula_light::update.after(crate::app::GameSet::Interpolate), update_view, apply.in_set(HullApply),
                 update_emissive.after(crate::app::GameSet::SimLink).after(crate::clock::advance_idle_clock),
                 follow_source,
             ).chain());
@@ -473,13 +474,6 @@ impl Plugin for HullPlugin {
         let mut view = app.world_mut().resource_mut::<HullView>();
         view.nebula_buffer = handle;
         view.fade_buffer = fades;
-    }
-}
-
-fn toggle(keys: Res<ButtonInput<KeyCode>>, mut lighting: ResMut<HullLighting>) {
-    if keys.just_pressed(KeyCode::KeyH) {
-        lighting.on = !lighting.on;
-        info!("hull lighting: {}", if lighting.on { "Refit's look" } else { "Bevy PBR" });
     }
 }
 
@@ -1368,8 +1362,8 @@ mod gpu {
         eprintln!("frame diff, pbr vs hull: mean abs {diff:.2}/255, mean lit luminance {la:.1} vs {lb:.1}, lit pixels {na} vs {nb}, silhouette mismatch {mism}");
         // It drew (the hull is on screen) and it is a different look.
         assert!(nb > 500, "the hull drew {nb} pixels");
-        assert!(diff > 0.5, "the A/B switch changed nothing (diff {diff})");
-        // Same silhouette, and a frame within tolerance of Bevy's PBR: Refit's look is
+        assert!(diff > 0.5, "the hull lighting switch changed nothing (diff {diff})");
+        // Same silhouette, and a frame within tolerance of Bevy's PBR: the hull shader is
         // not PBR, so this is a bound on how far it may drift, not a match.
         assert!(mism <= na / 50, "silhouette differs by {mism} of {na} pixels");
         assert!(diff < 45.0, "mean frame difference {diff}/255 against PBR");

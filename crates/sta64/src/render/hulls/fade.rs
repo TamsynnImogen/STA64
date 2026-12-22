@@ -483,7 +483,7 @@ mod tests {
         app.update();
         app.update();
         let copy = app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0.clone();
-        // H: Bevy's PBR, a blended copy of the standard material at the same opacity; the shared one untouched.
+        // Off: Bevy's PBR, a blended copy of the standard material at the same opacity; the shared one untouched.
         app.world_mut().resource_mut::<HullLighting>().on = false;
         app.update();
         assert!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).is_none());
@@ -493,7 +493,7 @@ mod tests {
         let s = stds.get(&std).unwrap();
         assert_eq!((s.alpha_mode, s.base_color.alpha()), (AlphaMode::Blend, 0.2));
         assert_eq!(stds.get(&mat).unwrap().alpha_mode, AlphaMode::Opaque);
-        // H again: back on the unit's hull copy, still faded.
+        // On again: back on the unit's hull copy, still faded.
         app.world_mut().resource_mut::<HullLighting>().on = true;
         app.update();
         assert_eq!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0, copy);
