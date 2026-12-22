@@ -172,6 +172,16 @@ paths fall under an open freeze wait; ones elsewhere carry on.
 - Never push to `main`, never force-push a branch someone else has pulled.
 - After the PR is pushed and the worktree is clean, remove the worktree.
 
+## Releasing a version
+
+Use `tools/release.py`, not the single `git tag` and `gh release` commands:
+`status`, `prepare`, `tag`, `android` and `publish`, each with the version
+(`python3 tools/release.py status 1.1.0-alpha.1` says which step is next). The
+steps are explained in [.changeset/README.md](.changeset/README.md),
+"Releasing". An agent runs `prepare`, `tag`, `android` or `publish` only when
+the user asks for that release, passes `--yes` only for a step the user has
+approved, and never merges the release PR itself.
+
 ## Releasing a claim
 
 - **Stopping:** comment why and what is pushed, unassign yourself, add the

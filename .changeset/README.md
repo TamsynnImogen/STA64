@@ -51,13 +51,19 @@ the exact before and after with its evidence.
 
 ## Releasing
 
-1. On a branch from `origin/main`, run
-   `python3 tools/changesets.py version <version>` (for example `1.1.0-alpha.1`).
-   It adds the section to `CHANGELOG.md` and deletes the changesets. Read the
-   section through, edit it where needed, and open it as a pull request.
-2. After the merge, tag that merge commit: `git tag v<version> <commit>`, then
-   `git push origin v<version>`.
-3. The release workflow builds the packages and drafts a GitHub release with
-   that section as its notes. It stops before building when the section is
-   missing or a changeset is left over (another pull request merged first:
-   take it into the section in a new pull request, and move the tag).
+`tools/release.py` does each step and refuses one that is out of order.
+`status` says which is next. Try any step with `--dry-run` first.
+
+1. `python3 tools/release.py prepare <version>` (for example `1.1.0-alpha.1`)
+   moves the changesets into a new section of `CHANGELOG.md` and opens the
+   release PR. Read the section through, edit it on that branch where needed,
+   and merge it. Merge nothing else until the next step is done.
+2. `python3 tools/release.py tag <version>` tags the merge commit. The release
+   workflow builds the packages and drafts a GitHub release with the section
+   as its notes. It stops before building when the section is missing or a
+   changeset is left over (another pull request merged first).
+3. Optional: `python3 tools/release.py android <version>` starts the APK build;
+   the same command attaches the APK once it and the draft are there.
+4. Try the packages, then `python3 tools/release.py publish <version>`. It
+   checks that all four are there with their checksums, removes the unsigned
+   updater files and publishes; a version with a suffix becomes a pre-release.
