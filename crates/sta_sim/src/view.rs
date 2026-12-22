@@ -75,6 +75,12 @@ pub struct WorldView {
     /// (`crate::sensors::Passes::own`). Empty means omniscient, as there.
     #[serde(default)]
     pub scanned: Vec<(PlayerId, Vec<EntityId>)>,
+    /// Where each seat sees the ground: the discs of the sensor pass that made `visibility`
+    /// ([`crate::sensors::SightMap`]). A spot is in a seat's sight by
+    /// [`crate::sensors::SightMap::covers`], the rule the sim itself uses (#2484). `None` in a
+    /// view the sim did not build. Derived; no state of its own.
+    #[serde(default)]
+    pub sight: Option<crate::sensors::SightMap>,
     /// Temporary base sensor ranges, ascending entity id. Apply the owning
     /// team's research multiplier to these just as for a definition's range.
     #[serde(default)]
