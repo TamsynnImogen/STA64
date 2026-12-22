@@ -330,6 +330,22 @@ impl Colonies {
         self.planets.get(&planet)
     }
 
+    /// `transferStats` in Roots: the planet `new` takes `old`'s colony state, its population (read
+    /// from the hook, static; the block's other fields have no counterpart). The colonizer stays
+    /// with `old`: a ship's order names the planet it began on. Without a row on `old` nothing
+    /// is copied and any row of `new` is left as it is.
+    pub(crate) fn copy_row(&mut self, old: EntityId, new: EntityId) {
+        if let Some(row) = self.planets.get(&old).copied() {
+            self.planets.insert(new, PlanetRow { colonizer: None, ..row });
+        }
+    }
+
+    /// A colony row of `people` on `planet` (tests).
+    #[cfg(test)]
+    pub(crate) fn set_row_for_test(&mut self, planet: EntityId, people: Fixed) {
+        self.planets.insert(planet, PlanetRow { population: people, colonizer: Some(EntityId(9_999)) });
+    }
+
     pub fn process(&self, ship: EntityId) -> Option<&ShipProc> {
         self.ships.get(&ship)
     }

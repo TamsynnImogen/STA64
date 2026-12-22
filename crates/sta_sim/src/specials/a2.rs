@@ -765,6 +765,62 @@ impl Specials {
         self.a2.effects.extend(copies);
     }
 
+    /// `transferStats` under the Fleet Operations hooks: the other timed effects running on `old`
+    /// run on `new` unscaled, for the time they have left (read from the hooks, static): a shared
+    /// sight, a drain, a speed or chant buff, an invulnerability or remodulation, a stasis hold,
+    /// a boarding party, a sleeper's spy and the hooks' repair effect. Effects `old` cast on
+    /// itself name `new` as their source. Cloak effects, a ram and an extra weapon are no part of
+    /// it (the cloak and the extra weapons have their own transfer, a ram names its target).
+    /// Walked in the effect list's order and recorded one by one, so the result is deterministic.
+    pub(crate) fn copy_timed_effects(&mut self, old: EntityId, new: EntityId, now: Tick) {
+        let copies: Vec<Effect> = self.a2.effects.iter()
+            .filter(|e| e.target == old && e.until > now && Self::carried_timed_effect(e.status))
+            .map(|e| Effect { target: new, source: if e.source == old { new } else { e.source }, ..*e })
+            .collect();
+        for effect in copies {
+            self.a2.record_effect(effect);
+        }
+        self.a1.copy_stasis(old, new, now);
+    }
+
+    /// The statuses [`Self::copy_timed_effects`] carries.
+    fn carried_timed_effect(status: Status) -> bool {
+        match status {
+            Status::Drain | Status::Remodulate | Status::Chant | Status::Boarding { .. } => true,
+            Status::Stock(status) => matches!(status, stock::Status::Intel { .. } | stock::Status::Boost(_)),
+            Status::Fleet(status) => matches!(status,
+                fleet_ops4::Status::Drain { .. } | fleet_ops4::Status::Boarding { .. }
+                | fleet_ops4::Status::Spy(_) | fleet_ops4::Status::Repair),
+            _ => false,
+        }
+    }
+
+    /// A timed effect of the kind named `status` on `id` until `until` (tests).
+    #[cfg(test)]
+    pub(crate) fn hold_effect_for_test(&mut self, id: EntityId, status: &str, until: Tick) {
+        let status = match status {
+            "drain" => Status::Drain,
+            "remodulate" => Status::Remodulate,
+            "chant" => Status::Chant,
+            "intel" => Status::Stock(stock::Status::Intel { observer: PlayerId(1), fleet: false }),
+            "boost" => Status::Stock(stock::Status::Boost(0)),
+            "fleet_drain" => Status::Fleet(fleet_ops4::Status::Drain { index: 0, per_second: Fixed::ONE }),
+            "spy" => Status::Fleet(fleet_ops4::Status::Spy(PlayerId(1))),
+            other => panic!("unknown test effect {other}"),
+        };
+        self.a2.effects.push(Effect { target: id, source: id, weapon: ContentKey(0), status, until });
+    }
+
+    /// The remaining time of the effect `status` (as named by [`Self::hold_effect_for_test`]) on
+    /// `id`, if any.
+    #[cfg(test)]
+    pub(crate) fn effect_left_for_test(&self, id: EntityId, status: &str, now: Tick) -> Option<Tick> {
+        let mut probe = Self::default();
+        probe.hold_effect_for_test(id, status, 0);
+        let wanted = probe.a2.effects[0].status;
+        self.a2.effects.iter().find(|e| e.target == id && e.status == wanted && e.until > now).map(|e| e.until - now)
+    }
+
     /// A gravity slow of `id` to `fraction` of its speed (tests).
     #[cfg(test)]
     pub(crate) fn slow_for_test(&mut self, id: EntityId, fraction: Fixed) {

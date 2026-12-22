@@ -554,6 +554,19 @@ impl State {
         self.holds.iter().map(|(id, _)| id)
     }
 
+    /// `transferStats`: a stasis hold on `old` holds `new` for the time it has left.
+    pub(super) fn copy_stasis(&mut self, old: EntityId, new: EntityId, now: Tick) {
+        if let Some(until) = self.holds.get(old).map(|h| h.stasis).filter(|&until| until > now) {
+            self.edit_hold(new, |h| h.stasis = h.stasis.max(until));
+        }
+    }
+
+    /// A stasis hold on `id` until `until` (tests).
+    #[cfg(test)]
+    pub(super) fn hold_stasis_for_test(&mut self, id: EntityId, until: Tick) {
+        self.edit_hold(id, |h| h.stasis = until);
+    }
+
     fn edit_hold(&mut self, id: EntityId, edit: impl FnOnce(&mut Hold)) {
         let mut hold = self.holds.get(id).copied().unwrap_or_default();
         edit(&mut hold);

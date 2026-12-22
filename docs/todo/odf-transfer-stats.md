@@ -1,0 +1,10 @@
+# transferStats carries timed effects and Roots colony state (PR #0)
+
+## Needs your check
+
+- [?] transferStats: whether the hooks also copy the cloak, reveal, ram, extra-cooldown and resource timed effects onto the replacement (STA64 carries none of them); measure per effect kind in Roots, 4.0 and 3.x.
+- [?] transferStats in Roots: which colony fields beyond the population the planet block copies (STA64 keeps only the population row; a colonizing ship stays with the source planet).
+
+## Follow-ups
+
+- [ ] transferStats: the weapon-slot status arrays between matching weapon counts (#2300), still the separate preserved-status path.
