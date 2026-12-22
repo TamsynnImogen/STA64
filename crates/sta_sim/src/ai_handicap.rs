@@ -85,6 +85,11 @@ pub(crate) fn rows(s: &GameSetup) -> (Rows, Rows) {
     rows_of(&s.content, s.map.mission.is_some(), seats)
 }
 
+/// One cost under a computer seat's cost handicap `factor`, truncated to a whole number.
+pub fn scale_cost(cost: sta_core::Fixed, factor: f32) -> sta_core::Fixed {
+    crate::economy::seat::handicapped_cost(cost, factor)
+}
+
 /// The factor of `seat` in `rows`, if any.
 pub(crate) fn factor(rows: &Rows, seat: PlayerId) -> Option<f32> {
     rows.binary_search_by_key(&seat, |r| r.0).ok().map(|i| f32::from_bits(rows[i].1))

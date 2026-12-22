@@ -426,6 +426,9 @@ metalRecyclingFraction = 0.5
     `HARD_AI_COST_HANDICAP`, rounded down to a whole number. Crew and
     officers are not scaled. In the Fleet Operations profiles the same factor,
     not rounded, scales the resource parts of the destroyed-unit cost below.
+    In stock Armada II the recycle refund is a share of that same handicapped
+    cost. The computer player's own planner reads what it can afford, and what
+    it holds back for queued items, from the handicapped costs too.
 
   An entry the header leaves out takes the engine's own value. The easy and
   hard computer choices in the setup are those levels; every other computer

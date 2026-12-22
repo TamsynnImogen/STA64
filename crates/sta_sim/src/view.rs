@@ -159,6 +159,10 @@ pub struct WorldView {
     /// Seats whose setup said `Control::Ai` or `Control::RemoteAi`, ascending id.
     #[serde(default)]
     pub ai_seats: Vec<PlayerId>,
+    /// The build-cost rules of each seat that has any (race resources and latinum factor, computer
+    /// cost handicap), ascending seat. Derived from the economy's rows; no state of its own.
+    #[serde(default)]
+    pub cost_rules: Vec<CostRule>,
     /// AI-seat craft currently executing a retreat warp (`Job::Warp`), ascending id. Derived; no state of its own.
     #[serde(default)]
     pub ai_retreating: Vec<EntityId>,
@@ -648,6 +652,19 @@ impl WorldView {
         self.is_getting_repaired(id) || self.ai_retreating.binary_search(&id).is_ok()
     }
 
+    /// `cost` as `player` pays it for a build: [`Economy::build_cost`](crate::economy::Economy::build_cost)
+    /// as the view carries its rules (unused resources zeroed, the latinum factor, then a computer seat's
+    /// handicap, truncated).
+    pub fn build_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
+        let Ok(i) = self.cost_rules.binary_search_by_key(&player, |r| r.player) else { return cost.to_vec() };
+        let r = &self.cost_rules[i];
+        let scaled = crate::economy::seat::scaled_by(r.latinum_scale, &r.unused, cost);
+        match r.factor {
+            Some(bits) => scaled.into_iter().map(|c| crate::ai_handicap::scale_cost(c, f32::from_bits(bits))).collect(),
+            None => scaled,
+        }
+    }
+
     pub fn player(&self, id: PlayerId) -> Option<&PlayerView> {
         self.players.binary_search_by_key(&id, |p| p.id).ok().map(|i| &self.players[i])
     }
@@ -759,6 +776,17 @@ pub struct RefitRecord {
     pub definition: ContentKey,
     pub clock: Tick,
     pub evolved: bool,
+}
+
+/// One seat's build-cost rules ([`WorldView::build_cost`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CostRule {
+    pub player: PlayerId,
+    pub latinum_scale: Fixed,
+    /// Per stock slot: the seat's race does not use the resource.
+    pub unused: Vec<bool>,
+    /// A computer seat's cost handicap, the factor's `f32` bits.
+    pub factor: Option<u32>,
 }
 
 /// One player.

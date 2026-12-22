@@ -504,3 +504,33 @@ fn hook_recycle_scales_ships_and_trade_stations_not_evolve_items() {
         assert!(recycle_ticks(profile, 50, scaled(false, true)).abs_diff(30) <= 2, "{profile:?}: a trade station is");
     }
 }
+
+/// A stock Armada II world whose seat 1 is a computer seat of the hard level, with an invented
+/// hard cost factor of 0.3.
+fn hard_seat_world(profile: Profile, computer: bool) -> W {
+    let d = db_profile(profile, |u| if u.odf == "fx_cruiser" { u.repair.recycles_in_place = Some(true) });
+    let (rules, warnings) = sta_content::Rules::from_header("float HARD_AI_COST_HANDICAP = 0.3;\n");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let d = Arc::new((*d).clone().with_rules(rules));
+    let control = if computer { Control::Ai(crate::ai_handicap::SKIRMISH_HARD.into()) } else { Control::Idle };
+    let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 4, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&d), players: vec![seat(1, control), seat(2, Control::Idle)], options: GameOptions::default() });
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let yard = sim.spawn_def(d.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), ahead).unwrap();
+    let ship = sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), ahead).unwrap();
+    W { sim, yard, ship }
+}
+
+#[test]
+fn a_stock_computer_seat_is_refunded_a_share_of_its_handicapped_truncated_cost() {
+    for (computer, dilithium, metal) in [(true, 144.0, 72.0), (false, 480.0, 240.0)] {
+        let mut w = hard_seat_world(Profile::Sta2Classic, computer);
+        let (ship, before) = (w.ship, [w.stock(0), w.stock(2)]);
+        assert!(!rejected(&w.order(vec![ship], None)));
+        w.run(260);
+        assert!(w.sim.unit(ship).is_none());
+        // 600 x 0.3 = 180 and 300 x 0.3 = 90, each times the engine's 0.8 fraction.
+        assert!(near(w.stock(0) - before[0], dilithium), "{computer}: {:?}", w.stock(0) - before[0]);
+        assert!(near(w.stock(2) - before[1], metal), "{computer}: {:?}", w.stock(2) - before[1]);
+    }
+}

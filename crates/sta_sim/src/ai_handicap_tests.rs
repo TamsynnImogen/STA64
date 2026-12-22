@@ -171,6 +171,25 @@ fn a_computer_yard_pays_and_builds_with_its_handicap() {
 }
 
 #[test]
+fn the_views_build_cost_equals_what_the_economy_charges_a_computer_seat() {
+    let db = content(Profile::Sta2Classic, HEADER);
+    let mut sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+    // A race that uses no dilithium and pays half its latinum (invented).
+    let mut rule = sim.economy.seat_rule(HARD);
+    rule.unused[0] = true;
+    rule.latinum_scale = Fixed::from_f64(0.5);
+    sim.economy.set_seat_rule(HARD, rule);
+    let raw: Vec<Fixed> = [100, 41, 75, 9].map(Fixed::from_int).to_vec();
+    let charged = sim.economy.build_cost(HARD, &raw);
+    assert_eq!(charged[0], Fixed::ZERO, "the unused resource is not charged");
+    let view = sim.view();
+    assert_eq!(view.build_cost(HARD, &raw), charged);
+    for seat in [HUMAN, EASY, MEDIUM] {
+        assert_eq!(view.build_cost(seat, &raw), sim.economy.build_cost(seat, &raw));
+    }
+}
+
+#[test]
 fn destroyed_costs_take_the_cost_handicap_unrounded_and_crew_stays_whole() {
     let mut eco = Economy::default();
     let owner = PlayerId(1);
