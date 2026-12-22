@@ -22,6 +22,11 @@
 //!   id first: ours), and goes to it. On Roots (the Fo4 profile) one on **medium** autonomy takes
 //!   only a ship already inside its beam's range and repairs it without moving (the beam ends if
 //!   the ship leaves the range); stock leaves medium alone. Not measured.
+//!   In the Armada II family only a repair ship naming the repair ship controller searches (the
+//!   search is that controller's idle routine; S, #2400), and stock Armada II and the Fleet
+//!   Operations 3.x and 4.0 hooks search only while its special-weapon autonomy is above the
+//!   lowest (S). Roots changes the search routine in ways not read yet: it keeps the rule above
+//!   without the special-weapon gate.
 //!
 //! - *Shields (S).* A repair ship with `repairsShields = 1` (the three FO hooks; Armada I and
 //!   stock Armada II do not read the key) also restores shields, at a yard's shield rate times
@@ -33,11 +38,12 @@
 //! / `esconverter` auto-fire gates, the beam's own effect on screen. Not measured: rate and range
 //! against the original (WORKPLAN's paired scene).
 
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use super::service::{alive, surface};
 use crate::Sim;
+use crate::controller::IdleRoutine;
 use crate::view::UnitFlags;
 use crate::world::EntityKind;
 
@@ -116,17 +122,22 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
-        let roots = db.profile() == sta_content::Profile::Fo4;
+        let roots = db.profile() == Profile::Fo4;
         let ships: Vec<EntityId> = self.units.iter().map(|u| u.id).collect();
         for ship in ships {
             let Some((rate, range)) = self.repair_ship(&db, ship) else { continue };
-            // #2400: the idle repair belongs to the craft controller's idle routine (`controller`).
+            // #2400: in the Armada II family the idle repair search is the repair ship controller's
+            // own; elsewhere the craft routine's (`controller`).
+            let wanted = if db.profile().is_armada2() { IdleRoutine::Repair } else { IdleRoutine::Craft };
             if self.units.get(ship).and_then(|u| db.unit(u.def))
-                .is_none_or(|def| crate::controller::idle_routine(&db, def) != crate::controller::IdleRoutine::Craft)
+                .is_none_or(|def| crate::controller::idle_routine(&db, def) != wanted)
             {
                 continue;
             }
-            let level = self.autonomy.levels(ship)[0];
+            let [level, special] = self.autonomy.levels(ship);
+            if special == 0 && matches!(db.profile(), Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4) {
+                continue;
+            }
             let hold = match level {
                 2 => false,
                 1 if roots => true,

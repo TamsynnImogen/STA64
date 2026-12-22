@@ -524,7 +524,7 @@ impl Sim {
         // A dying unit takes no orders (#1100): they apply to the others it was given to.
         let living;
         let c = match &c.kind {
-            command::CommandKind::Order(o) => match self.order_for_the_living(o) {
+            command::CommandKind::Order(o) => match self.order_for_the_living(o, by_script || !c.player.is_player()) {
                 combat::dying::Living::All => c,
                 combat::dying::Living::None => return false,
                 combat::dying::Living::Some(o) => {
@@ -1401,7 +1401,9 @@ impl Sim {
                 view.flags = view.flags | view::UnitFlags::WEAPONS_OFF;
             }
             if matches!(entity.kind, EntityKind::Craft | EntityKind::Station) {
-                view.autonomy = Some(self.autonomy.levels(entity.id));
+                // #2400: without a controller the engine answers high movement and the lowest
+                // special-weapon autonomy (read from the executable, static; `controller`).
+                view.autonomy = Some(if self.without_controller(entity.id) { [2, 0] } else { self.autonomy.levels(entity.id) });
             }
             view.energy = self.specials.energy_of(entity.id).and_then(|now| {
                 self.content.as_deref()

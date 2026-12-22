@@ -44,6 +44,7 @@ fn db_with(profile: Option<sta_content::Profile>, edit: impl Fn(&mut sta_content
             r.repair.repair_rate = Some(Fixed::from_bits(1 << 30));
             r.sensor = Fixed::from_int(2000);
             r.hardpoints = vec![Hardpoint { weapon: DefRef::new("fx_repairbeam"), node: "hp01".into(), arc: None }];
+            r.controller = Some(sta_content::Controller::RepairShip);
             edit(&mut r);
             b = b.unit(r);
         }
@@ -97,11 +98,11 @@ impl W {
     }
 }
 
-/// #2400: the idle repair belongs to the craft controller's idle routine. In the Armada II family
-/// a repair ship that names the starbase controller, or none, repairs no one on its own; one that
-/// names the craft controller does. Native keeps the class label.
+/// #2400: the idle repair search is the repair ship controller's own idle routine. In the Armada
+/// II family a repair ship that names the craft or starbase controller, or none, repairs no one on
+/// its own; one that names the repair ship controller does. Native keeps the class label.
 #[test]
-fn only_a_repair_ship_running_the_craft_idle_routine_repairs_on_its_own() {
+fn only_a_repair_ship_naming_the_repair_ship_controller_repairs_on_its_own() {
     use sta_content::{Controller, Profile};
 
     let on_its_own = |profile: Profile, controller: Option<Controller>| {
@@ -110,18 +111,42 @@ fn only_a_repair_ship_running_the_craft_idle_routine_repairs_on_its_own() {
             u.controller = controller;
             u.orders_refused = refused;
         }), 150);
-        w.sim.autonomy.set_for_test(w.rship, [2, 0]);
+        w.sim.autonomy.set_for_test(w.rship, [2, 1]);
         w.sim.auto_repair();
         w.sim.repairs().beam_of(w.rship) == Some(w.ship)
     };
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        assert!(on_its_own(profile, Some(Controller::Craft)), "{profile:?}");
-        assert!(on_its_own(profile, Some(Controller::RepairShip)), "{profile:?}: not traced, by class");
+        assert!(on_its_own(profile, Some(Controller::RepairShip)), "{profile:?}");
+        assert!(!on_its_own(profile, Some(Controller::Craft)), "{profile:?}: the craft routine has no repair search");
         assert!(!on_its_own(profile, Some(Controller::Starbase)), "{profile:?}");
         assert!(!on_its_own(profile, None), "{profile:?}");
     }
     assert!(on_its_own(Profile::Native, Some(Controller::Starbase)));
     assert!(on_its_own(Profile::Native, None));
+}
+
+/// #2400: stock Armada II and the Fleet Operations 3.x and 4.0 hooks search for repair work only
+/// while the repair ship's special-weapon autonomy is above the lowest (read from the executable,
+/// static); Roots keeps searching at the lowest (its routine is changed, not read yet), and
+/// STA64's own profile has no such gate.
+#[test]
+fn the_idle_repair_search_needs_special_weapon_autonomy_above_the_lowest_except_on_roots() {
+    use sta_content::Profile;
+
+    let on_its_own = |profile: Profile, levels: [u8; 2]| {
+        let mut w = world_on(Some(profile), 150);
+        w.sim.autonomy.set_for_test(w.rship, levels);
+        w.sim.auto_repair();
+        w.sim.repairs().beam_of(w.rship) == Some(w.ship)
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        assert!(!on_its_own(profile, [2, 0]), "{profile:?}: lowest special-weapon autonomy");
+        assert!(on_its_own(profile, [2, 1]), "{profile:?}");
+        assert!(on_its_own(profile, [2, 2]), "{profile:?}");
+        assert!(!on_its_own(profile, [1, 2]), "{profile:?}: movement below high");
+    }
+    assert!(on_its_own(Profile::Fo4, [2, 0]));
+    assert!(on_its_own(Profile::Native, [2, 0]));
 }
 
 fn rejected(ev: &[SimEvent]) -> bool {

@@ -16,9 +16,24 @@
 //!   starbase's. Both share the target choice and the alert gate (green never, yellow within
 //!   [`crate::alert::YELLOW_WINDOW_TICKS`] of an enemy hit, red always), which STA64 already
 //!   applies to every unit (`alert`).
-//! - The other controllers (colony ship, trader, salvage, repair ship, cargo ship, mine, missile,
-//!   fighter) are not traced as to their idle routine: STA64 keeps the class label's routine for
-//!   them.
+//! - The other controllers run the craft controller's idle routine with changes of their own
+//!   (#2400, read from the executables, static):
+//!   - colony ship, cargo ship, missile and salvage: the craft's routine, whatever the class label
+//!     (a station naming one does not take the starbase's routine). Their own states (colonizing,
+//!     trading, the missile's special attack, an unowned scavenger's towing) are their roles'.
+//!   - repair ship: the craft's routine, and the idle repair search is this controller's alone
+//!     (`repair::ship`); stock Armada II and the Fleet Operations 3.x and 4.0 hooks search only at
+//!     high movement autonomy with a special-weapon autonomy above the lowest.
+//!   - trader: never fights. It picks no target, fires nothing and casts no special on its own,
+//!     joins no fight and repairs no one; it still carries out the orders it is given.
+//!   - mine: carries out no order (the order is stored and never acted on, as without a
+//!     controller), and neither fires through the craft's routine nor casts on its own; the mine
+//!     array's own chase and return home is the class's (`mine_array`).
+//!   - fighter (the Fleet Operations 4.0 and Roots hooks'): the craft's routine. Its guard of the
+//!     carrier on a class other than the fighter's is not modelled.
+//! - A hidden helper object of class `pod` that names a controller (the original's research pod is
+//!   a craft) runs it: its specials are cast on its own as that routine allows (the starbase
+//!   controller's only for a computer player, `specials::automatic`).
 //!
 //! Armada I (whose engine registers only the craft, starbase and salvage controllers) and STA64's
 //! own profile keep the class label's routine, and a unit without a controller there is not
@@ -33,10 +48,29 @@ use crate::world::EntityKind;
 pub enum IdleRoutine {
     /// No controller: nothing happens on the unit's own initiative.
     Passive,
-    /// The craft controller's: idle fire, assist and repair.
+    /// The craft controller's: idle fire, assist and repair (and the colony ship, cargo ship,
+    /// missile, salvage and fighter controllers').
     Craft,
     /// The starbase controller's: idle fire in place only.
     Starbase,
+    /// The repair ship controller's: the craft's, plus the idle repair search.
+    Repair,
+    /// The trader controller's: never fights.
+    Trader,
+    /// The mine controller's: takes no orders and fires nothing through the craft's routine.
+    Mine,
+}
+
+impl IdleRoutine {
+    /// Whether the unit picks targets, fires and casts specials on its own.
+    pub fn fights_on_its_own(self) -> bool {
+        matches!(self, IdleRoutine::Craft | IdleRoutine::Starbase | IdleRoutine::Repair)
+    }
+
+    /// Whether the unit runs the craft's idle assist (the chase of a fight nearby).
+    pub fn assists(self) -> bool {
+        matches!(self, IdleRoutine::Craft | IdleRoutine::Repair)
+    }
 }
 
 /// The idle routine `def` runs (see the module docs).
@@ -47,13 +81,47 @@ pub fn idle_routine(db: &ContentDb, def: &UnitDef) -> IdleRoutine {
     }
     match def.controller.filter(|_| by_controller) {
         Some(Controller::Starbase) => IdleRoutine::Starbase,
-        Some(Controller::Craft) => IdleRoutine::Craft,
-        _ if EntityKind::of_def(def) == EntityKind::Station => IdleRoutine::Starbase,
-        _ => IdleRoutine::Craft,
+        Some(Controller::RepairShip) => IdleRoutine::Repair,
+        Some(Controller::Trader) => IdleRoutine::Trader,
+        Some(Controller::Mine) => IdleRoutine::Mine,
+        Some(Controller::Craft | Controller::ColonyShip | Controller::CargoShip | Controller::Missile
+            | Controller::Salvage | Controller::Fighter) => IdleRoutine::Craft,
+        None if EntityKind::of_def(def) == EntityKind::Station => IdleRoutine::Starbase,
+        None => IdleRoutine::Craft,
     }
 }
 
-/// Whether `def` acts on its own at all: false only for a [`IdleRoutine::Passive`] unit.
+/// Whether `def` has a controller that acts at all: false only for a [`IdleRoutine::Passive`]
+/// unit (the select-next-ship cycle's test).
 pub fn acts_on_its_own(db: &ContentDb, def: &UnitDef) -> bool {
     idle_routine(db, def) != IdleRoutine::Passive
+}
+
+/// Whether `def` picks targets, fires and casts specials on its own
+/// ([`IdleRoutine::fights_on_its_own`]).
+pub fn fights_on_its_own(db: &ContentDb, def: &UnitDef) -> bool {
+    idle_routine(db, def).fights_on_its_own()
+}
+
+/// Whether `def` carries out the orders it is given: false without a controller and for the mine
+/// controller in the Armada II family (the order is stored and never acted on); Armada I refuses
+/// orders only without a controller. STA64's own profile takes every order.
+pub fn refuses_orders(db: &ContentDb, def: &UnitDef) -> bool {
+    def.orders_refused || idle_routine(db, def) == IdleRoutine::Mine
+}
+
+/// Rule: the class label of the helper object the Armada II family places as a craft (its research
+/// pod), whose controller runs like any craft's (read from the executable, static).
+const POD_CLASS: &str = "pod";
+
+/// Armada II family: whether `def` is a helper pod that names a controller, which then runs
+/// although STA64 keeps the pod as a prop (see the module docs).
+pub fn pod_runs_controller(db: &ContentDb, def: &UnitDef) -> bool {
+    db.profile().is_armada2() && def.class.0 == POD_CLASS && def.controller.is_some()
+}
+
+/// Armada II family: whether `def` has no controller at all, so that its alert, autonomy and
+/// mode read the engine's fixed answers (`alert`, `orders`).
+pub fn without_controller(db: &ContentDb, def: &UnitDef) -> bool {
+    db.profile().is_armada2() && def.orders_refused
 }
