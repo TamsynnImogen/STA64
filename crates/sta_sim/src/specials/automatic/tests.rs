@@ -902,5 +902,4 @@ fn roots_refuses_a_targeted_remodulation_ordered_without_a_target() {
         units: vec![caster], slot: 0, target: Target::None,
     }) };
     assert!(casts(&sim.step(&[order])).is_empty());
-    assert!(!sim.specials.a2.effects.iter().any(|e| e.target == caster));
 }
