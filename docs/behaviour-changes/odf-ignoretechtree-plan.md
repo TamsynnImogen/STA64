@@ -1,4 +1,4 @@
-# PR #NNNN: ignoreTechtree follows the computer player's current AI plan
+# PR #2497: ignoreTechtree follows the computer player's current AI plan
 
 Evidence grade: read from the executable, static (the 4.0 and Roots hooks and the stock planner).
 
