@@ -529,13 +529,30 @@ fn a_hologram_ordered_on_again_while_running_out_has_no_gap() {
     let model = sim.units.get(enemy).unwrap().def;
     sim.step(&[cast(0, source, 2, Target::Entity(enemy))]);
     sim.step(&[cast(0, source, 2, Target::None)]);
-    sim.step(&[]);
+    for _ in 0..3 {
+        let out = sim.step(&[]);
+        assert_eq!(out.view.appearance.projected_model(source), Some(model), "no gap before the re-order");
+    }
     let again = sim.step(&[cast(0, source, 2, Target::Entity(enemy))]);
     assert_eq!(again.view.appearance.projected_model(source), Some(model));
     for _ in 0..TICK_HZ {
         assert_eq!(sim.step(&[]).view.appearance.projected_model(source), Some(model), "it stays up as a fresh projection");
     }
     assert_eq!(sim.step(&[cast(0, source, 2, Target::None)]).view.appearance.projected_model(source), Some(model));
+}
+
+#[test]
+fn a_running_out_hologram_that_outlasts_the_run_out_is_refused_on_load() {
+    let mut sim = world(Profile::Sta2Classic);
+    let source = spawn(&mut sim, "source", 0, 0);
+    let enemy = spawn(&mut sim, "target", 1, 80);
+    sim.step(&[cast(0, source, 2, Target::Entity(enemy))]);
+    sim.step(&[cast(0, source, 2, Target::None)]);
+    let db = sim.content.clone();
+    let ok = |sim: &Sim| sim.specials.a2.federation.valid(sim.clock, &sim.units, db.as_deref());
+    assert!(ok(&sim), "a fresh run-out is valid");
+    sim.specials.a2.federation.stretch_run_out(TICK_HZ.into());
+    assert!(!ok(&sim), "a run-out beyond the half second is not");
 }
 
 #[test]

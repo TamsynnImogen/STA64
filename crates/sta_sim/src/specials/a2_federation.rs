@@ -53,8 +53,9 @@ struct Fusion {
 }
 
 /// How long a hologram projection keeps running after its weapon is toggled off: half a second
-/// (the weapon tops the projection's remaining time up to that while on; read from the
-/// executable, static; the projection then ends at once, with no fade).
+/// (the weapon tops the projection's remaining time up to at least that while on, so the run-out
+/// is at most that long; inferred from the executable, static, not measured; the projection then
+/// ends at once, with no fade).
 const HOLO_RUNOUT_TICKS: Tick = (TICK_HZ / 2) as Tick;
 
 fn alive(u: &Entity) -> bool {
@@ -119,6 +120,7 @@ impl Federation {
                 })
         }) && self.projections.iter().all(|p| {
             effect(p.source, p.slot) == Some(A2Effect::HoloGenerator)
+                && p.lapses.is_none_or(|end| end <= tick.saturating_add(HOLO_RUNOUT_TICKS))
                 && crate::perception::representable(p.perceived)
                 && crate::perception::representable(p.prior)
                 && db
@@ -148,6 +150,14 @@ impl Federation {
             .map(|g| (g.source, g.slot))
             .chain(self.projections.iter().filter(|p| p.lapses.is_none()).map(|p| (p.source, p.slot)))
             .chain(self.fusions.iter().map(|f| (f.source, f.slot)))
+    }
+
+    /// Test hook: push the end of every running-out projection `by` ticks later.
+    #[cfg(test)]
+    pub(super) fn stretch_run_out(&mut self, by: Tick) {
+        for p in &mut self.projections {
+            p.lapses = p.lapses.map(|end| end.saturating_add(by));
+        }
     }
 
     /// Whether `id` runs a hologram projection from its special in `slot`.
