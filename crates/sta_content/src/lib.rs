@@ -200,7 +200,7 @@ pub use resources::ResourceModel;
 pub use rules::A1AsteroidPathing;
 pub use rules::A1BlackHolePathing;
 pub use rules::A1CombatArea;
-pub use rules::A1DogfightRules;
+pub use rules::{A1DogfightRules, A2DogfightRules};
 pub use rules::ApproachRules;
 pub use rules::AutonomyRules;
 pub use rules::CfgRules;

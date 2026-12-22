@@ -506,6 +506,7 @@ impl Sim {
         self.perception.remove(id);
         self.autonomy.remove(id);
         self.attack_modes.remove(id);
+        self.flyby_runs.remove(id);
         self.ferengi.remove(id);
         self.approach_warp.remove(id);
         self.watchdog.remove(id);

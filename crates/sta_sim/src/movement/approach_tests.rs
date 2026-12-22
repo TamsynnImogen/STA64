@@ -557,3 +557,142 @@ fn a_roots_computer_craft_flies_its_buffer_pattern_like_an_ordered_one() {
     assert_eq!(circling, aim("", Some(AttackMode::Circle)));
     assert_ne!(circling, aim("", None));
 }
+
+fn close(a: Fixed, b: f64) -> bool {
+    (a.to_f32() as f64 - b).abs() < 1e-3
+}
+
+/// The Armada II fly-by: the pass point is the target plus the anchor-to-target line turned a
+/// quarter turn (one way per side) at the pass radius; the aim runs on along the line from the
+/// anchor past it by 0.8 of the longest regular range less that radius (invented numbers).
+#[test]
+fn flyby_aim_passes_the_target_on_its_side_and_runs_on() {
+    use crate::movement::approach::{FlyByRun, flyby_aim};
+    let target = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: n(100) };
+    let own = Vec3 { x: n(-300), y: Fixed::ZERO, z: n(-300) };
+    let expected = |pass_x: f64| {
+        let len = f64::from(Fixed::from_f64(pass_x * pass_x + 100.0 * 100.0).sqrt().to_f32());
+        let scale = (len + 0.8 * 50.0 - 20.0) / len;
+        (pass_x * scale, 100.0 * scale)
+    };
+    for (side, pass_x) in [(false, 20.0), (true, -20.0)] {
+        let mut run = FlyByRun { target: EntityId(9), anchor: Vec3::ZERO, side };
+        let aim = flyby_aim(&mut run, own, target, n(20), n(50));
+        let (x, z) = expected(pass_x);
+        assert!(close(aim.x, x) && close(aim.z, z) && aim.y == Fixed::ZERO, "{side}: {aim:?}");
+        assert_eq!((run.anchor, run.side), (Vec3::ZERO, side), "far from the aim the run goes on");
+    }
+}
+
+#[test]
+fn flyby_starts_a_new_run_on_the_other_side_near_its_aim() {
+    use crate::movement::approach::{FlyByRun, flyby_aim};
+    let target = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: n(100) };
+    let mut run = FlyByRun { target: EntityId(9), anchor: Vec3::ZERO, side: false };
+    let aim = flyby_aim(&mut run.clone(), Vec3::ZERO, target, n(20), n(50));
+    let own = Vec3 { x: aim.x - n(24), y: Fixed::ZERO, z: aim.z };
+    assert_eq!(flyby_aim(&mut run, own, target, n(20), n(50)), aim, "this update still flies to the aim found");
+    assert_eq!((run.anchor, run.side), (own, true));
+    let mut far = FlyByRun { target: EntityId(9), anchor: Vec3::ZERO, side: false };
+    flyby_aim(&mut far, Vec3 { x: aim.x - n(26), ..own }, target, n(20), n(50));
+    assert_eq!((far.anchor, far.side), (Vec3::ZERO, false));
+}
+
+#[test]
+fn flyby_radius_is_the_smaller_of_reach_and_twice_both_radii() {
+    use crate::movement::approach::{PatternReach, flyby_radius};
+    let reach = |all| PatternReach { all: n(all), regular: n(all), point_aimed: false };
+    assert_eq!(flyby_radius(reach(400), n(30), n(12)), n(84));
+    assert_eq!(flyby_radius(reach(60), n(30), n(12)), n(60));
+}
+
+/// The Armada II circle: radius `min(longest range, modifier x target radius)`, raised to the
+/// point-aimed minimum; the aim is the pursuit angle ahead on the circle, at the lower of the
+/// craft's height and the height at which a point on the circle is at range (invented numbers).
+#[test]
+fn circle_aim_runs_the_pursuit_angle_ahead_on_its_radius() {
+    use crate::movement::approach::{PatternReach, circle_aim};
+    use crate::world::{Entity, EntityKind};
+    let db = db(Profile::Sta2Classic, None);
+    let def = db.unit(db.key("st_seer").unwrap()).unwrap();
+    let mut ship = Entity::new(EntityKind::Craft, def.key, PlayerId(1), v(500, 0), AHEAD, def.movement);
+    ship.pos.y = n(40);
+    let reach = |all, point_aimed: bool| PatternReach { all: n(all), regular: n(all), point_aimed };
+    let angle = Fixed::from_f64(std::f64::consts::FRAC_PI_6);
+    let radius_of = |aim: Vec3| ((aim.x * aim.x + aim.z * aim.z).sqrt()).to_f32() as f64;
+    // modifier x radius below the range
+    let aim = circle_aim(&ship, Vec3::ZERO, n(10), reach(400, false), n(3), angle);
+    assert!((radius_of(aim) - 30.0).abs() < 1e-2, "{aim:?}");
+    let bearing = crate::kinematics::atan2(aim.z, aim.x);
+    assert!((bearing + angle).abs() < Fixed::from_f64(1e-3), "the aim runs the angle ahead: {bearing:?}");
+    assert_eq!(aim.y, n(40), "the craft's own height is the lower");
+    // the range caps it, and the height at range is now the lower
+    let aim = circle_aim(&ship, Vec3::ZERO, n(100), reach(50, false), n(3), angle);
+    assert!((radius_of(aim) - 50.0).abs() < 1e-2);
+    assert_eq!(aim.y, Fixed::ZERO);
+    ship.pos.y = n(500);
+    let aim = circle_aim(&ship, Vec3::ZERO, n(10), reach(400, false), n(3), angle);
+    assert_eq!(aim.y, n(400 * 400 - 30 * 30).sqrt(), "{aim:?}");
+    // a point-aimed regular weapon raises the radius to its minimum
+    let raised = circle_aim(&ship, Vec3::ZERO, n(10), reach(400, true), n(3), angle);
+    assert!((radius_of(raised) - 200.0).abs() < 1e-2);
+}
+
+/// Every Armada II game flies the engine cloverleaf for an ordered cloverleaf, and the circle and
+/// fly-by by the engine geometry; Native keeps STA64's own steering.
+#[test]
+fn every_armada_two_game_flies_the_engine_patterns() {
+    use crate::command::AttackMode;
+    use crate::movement::approach::cloverleaf_aim;
+    let first_aim = |profile: Profile, mode| {
+        let mut sim = sim(db(profile, Some(1100)));
+        let db = sim.content.clone().unwrap();
+        let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let target = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(140, 220), AHEAD).unwrap();
+        let before = sim.units.get(ship).unwrap().clone();
+        let cmd = |seq, order| Command { player: PlayerId(1), seq, kind: CommandKind::Order(order) };
+        sim.step(&[cmd(1, Order::AttackMode { units: vec![ship], mode }), cmd(2, Order::Attack { units: vec![ship], target })]);
+        let clover = cloverleaf_aim(&before, v(140, 220), n(12), n(400), n(6000), db.rules().cloverleaf_radius_modifier(), sim.bounds);
+        (sim.units.get(ship).unwrap().target.unwrap(), clover, sim.flyby_runs.get(ship).copied())
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (aim, clover, _) = first_aim(profile, AttackMode::Cloverleaf);
+        assert_eq!(aim, clover, "{profile:?}");
+        let (_, _, run) = first_aim(profile, AttackMode::FlyBy);
+        assert!(run.is_some_and(|run| run.anchor == Vec3::ZERO), "{profile:?}: the run starts where the craft is");
+        let (circle, _, run) = first_aim(profile, AttackMode::Circle);
+        assert!(run.is_none());
+        // the target's radius 12 times the stock-executable multiplier 10 is under the range
+        let (gx, gz) = (circle.x - n(140), circle.z - n(220));
+        assert!(((gx * gx + gz * gz).sqrt().to_f32() as f64 - 120.0).abs() < 1e-2, "{profile:?}: {circle:?}");
+    }
+    let (aim, clover, run) = first_aim(Profile::Native, AttackMode::Cloverleaf);
+    assert_ne!(aim, clover);
+    assert!(run.is_none());
+}
+
+/// A fly-by run lasts as long as the attack and survives a reload; a new attack starts a new run.
+#[test]
+fn a_flyby_run_lasts_its_attack_and_survives_reload() {
+    use crate::command::AttackMode;
+    let mut sim = sim(db(Profile::Sta2Classic, Some(1100)));
+    let db = sim.content.clone().unwrap();
+    let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let target = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(140, 220), AHEAD).unwrap();
+    let cmd = |seq, order| Command { player: PlayerId(1), seq, kind: CommandKind::Order(order) };
+    sim.step(&[cmd(1, Order::AttackMode { units: vec![ship], mode: AttackMode::FlyBy }), cmd(2, Order::Attack { units: vec![ship], target })]);
+    let run = *sim.flyby_runs.get(ship).expect("a run");
+    for _ in 0..30 {
+        sim.step(&[]);
+    }
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(restored.flyby_runs.get(ship), sim.flyby_runs.get(ship));
+    assert_eq!(sim.flyby_runs.get(ship).map(|r| r.target), Some(run.target));
+    for _ in 0..60 {
+        sim.step(&[]);
+        restored.step(&[]);
+    }
+    assert_eq!(sim.digest(), restored.digest());
+    sim.step(&[cmd(3, Order::Stop { units: vec![ship] })]);
+    assert!(sim.flyby_runs.get(ship).is_none(), "the attack ended");
+}

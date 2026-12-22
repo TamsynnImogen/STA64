@@ -684,6 +684,32 @@ without `AItargetLocation` is scored against the unit candidates as above and
 cast at the unit it picks; of the point effects, the growing field and the
 repulsion wave score a unit as they score a position.
 
+## Attack patterns (Armada II family)
+
+In every Armada II game (stock, Fleet Operations 3.x and 4.0, Roots) the three
+attack patterns follow one rule set. A craft flies its pattern once it no longer
+needs to close in on its target, at no more than its `combatSpeed`, and every
+point it aims at is kept on the map.
+
+- **Fly-by.** The first run starts where the craft is, passing the target on a
+  side drawn at random, at the smaller of the craft's longest weapon range and
+  twice the two bounding radii. The craft runs on past the target by most of its
+  longest regular (non-special) weapon range. When it comes close to the end of
+  the run, the next one starts from there and passes on the other side. A new
+  attack starts a new run.
+- **Circle.** The craft orbits the target at `cfgDOGFIGHT_RADIUS_MODIFIER`
+  (`RTS_CFG.h`) times the target's bounding radius, at most its longest weapon
+  range (special weapons included). A craft whose regular weapons include one
+  aimed at a point (`targetLocation`) keeps a minimum radius. It steers at the
+  point `ANCHOR_PURSUIT_POINT_ANGLE` radians ahead of itself on the circle, at its
+  own height or lower, so that the circle stays within weapon range.
+- **Cloverleaf.** Lobes sized by the target's bounding radius times
+  `cfgCLOVERLEAF_RADIUS_MODIFIER`, limited by the weapon range and the craft's
+  `scanRange`, turning into a circle round the target near the map edge.
+
+Without the header entries, the executable's own initial values apply. The
+Native profile keeps STA64's own pattern steering.
+
 ## Roots: attack patterns from the buffer slots
 
 Roots reads three of the station buffer keys on ships as well. A ship that has
@@ -699,7 +725,8 @@ side, flies the pattern its class sets:
 Any value but zero counts, `-0` included. With several set, the later one in
 that order wins: `eastBuffer` over `westBuffer` over `northBuffer`. A pattern
 ordered by a player wins over the slots, and human players' ships keep the
-default. The other games read these keys for station placement only.
+default. The other games read these keys for station placement only. Stations
+that set the keys never fly a pattern.
 
 ```ini title="raider.odf"
 classLabel = "craft"

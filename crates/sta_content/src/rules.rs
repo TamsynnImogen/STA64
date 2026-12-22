@@ -42,6 +42,18 @@ impl A1DogfightRules {
     }
 }
 
+/// The Armada II family's attack-pattern values from `RTS_CFG.h` (read by every Armada II
+/// engine, read from the executable, static): the circle's radius multiplier
+/// (`cfgDOGFIGHT_RADIUS_MODIFIER`) and the angle the circle's aim point runs ahead of the craft
+/// (`ANCHOR_PURSUIT_POINT_ANGLE`, the same entry Armada I reads). `None`: the header has no valid
+/// value and the executable's own initial value applies ([`Rules::dogfight_radius_modifier`],
+/// [`Rules::pattern_pursuit_angle`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct A2DogfightRules {
+    pub radius_modifier: Option<Fixed>,
+    pub pursuit_angle: Option<Fixed>,
+}
+
 impl Default for A1DogfightRules {
     fn default() -> Self {
         A1DogfightRules {
@@ -235,6 +247,7 @@ pub struct Rules {
     a1_max_officers: Option<i32>,
     a1_dogfight: A1DogfightRules,
     cloverleaf_radius_modifier: Option<Fixed>,
+    a2_dogfight: A2DogfightRules,
     a1_combat_area: A1CombatArea,
     a1_black_hole_pathing: A1BlackHolePathing,
     a1_asteroid_pathing: A1AsteroidPathing,
@@ -283,8 +296,9 @@ const FERENGI_VISIT_KEY: &str = "cfgTSTATION_TIME_BETWEEN_FERENGI";
 const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core::Tick;
 
 const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
+const DOGFIGHT_RADIUS_KEY: &str = "cfgDOGFIGHT_RADIUS_MODIFIER";
 const FIRE_ARC_KEY: &str = "firearc";
-const TYPED_LEN: usize = 12 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len() + OverviewCfg::BAND_KEYS.len();
+const TYPED_LEN: usize = 13 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len() + OverviewCfg::BAND_KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -344,6 +358,7 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
         out[5 + i + a + w + j + l + p + f + g + r + b] = OverviewCfg::BAND_KEYS[b];
         b += 1;
     }
+    out[TYPED_LEN - 14] = DOGFIGHT_RADIUS_KEY;
     out[TYPED_LEN - 13] = SYSTEM_HITPOINTS_BONUS_KEY;
     out[TYPED_LEN - 12] = USE_SYSTEM_HITPOINTS_KEY;
     out[TYPED_LEN - 11] = A1AsteroidPathing::COST_KEY;
@@ -1794,7 +1809,10 @@ impl Rules {
         let mut dogfight = A1DogfightRules::default();
         if cfg.raw(A1DogfightRules::KEYS[0]).is_some() {
             match A1DogfightRules::pursuit_angle(&cfg).filter(|v| *v >= 0.0) {
-                Some(v) => dogfight.pursuit_angle = Fixed::from_f64(f64::from(v).min(1.0e9)),
+                Some(v) => {
+                    dogfight.pursuit_angle = Fixed::from_f64(f64::from(v).min(1.0e9));
+                    rules.a2_dogfight.pursuit_angle = Some(dogfight.pursuit_angle);
+                }
                 None => warnings.push(Warning::new("RTS_CFG.h", format!("{} is not a non-negative numeric angle; using the executable default", A1DogfightRules::KEYS[0]))),
             }
         }
@@ -1809,6 +1827,12 @@ impl Rules {
             match cfg.f32(CLOVERLEAF_RADIUS_KEY).filter(|v| (0.0..=1.0e6).contains(v)) {
                 Some(v) => rules.cloverleaf_radius_modifier = Some(Fixed::from_f64(f64::from(v))),
                 None => warnings.push(Warning::new("RTS_CFG.h", format!("{CLOVERLEAF_RADIUS_KEY} is not a valid radius multiplier; using the stock default"))),
+            }
+        }
+        if cfg.raw(DOGFIGHT_RADIUS_KEY).is_some() {
+            match cfg.f32(DOGFIGHT_RADIUS_KEY).filter(|v| (0.0..=1.0e6).contains(v)) {
+                Some(v) => rules.a2_dogfight.radius_modifier = Some(Fixed::from_f64(f64::from(v))),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{DOGFIGHT_RADIUS_KEY} is not a valid radius multiplier; using the executable default"))),
             }
         }
         rules.a1_combat_area = A1CombatArea::from_cfg(&cfg, &mut warnings);
@@ -2329,6 +2353,42 @@ impl Rules {
         self
     }
 
+    /// The Armada II family's circle pattern radius multiplier (`cfgDOGFIGHT_RADIUS_MODIFIER`): the
+    /// circle's radius is this times the target's bounding radius, at most the craft's longest weapon
+    /// range. Without a valid header value, the executable's initial value (read from the
+    /// executable, static; every install's header sets its own).
+    pub fn dogfight_radius_modifier(&self) -> Fixed {
+        self.a2_dogfight.radius_modifier.unwrap_or_else(Self::default_dogfight_radius_modifier)
+    }
+
+    fn default_dogfight_radius_modifier() -> Fixed {
+        Fixed::from_int(10)
+    }
+
+    /// The Armada II family's pursuit angle for the circle pattern (`ANCHOR_PURSUIT_POINT_ANGLE`, in
+    /// radians): the aim point runs this far ahead of the craft on the circle. Without a valid header
+    /// value, the executable's initial value, pi/4 (read from the executable,
+    /// static; every install's header sets its own).
+    pub fn pattern_pursuit_angle(&self) -> Fixed {
+        self.a2_dogfight.pursuit_angle.unwrap_or_else(Self::default_pattern_pursuit_angle)
+    }
+
+    fn default_pattern_pursuit_angle() -> Fixed {
+        Fixed::from_f64(std::f64::consts::FRAC_PI_4)
+    }
+
+    /// These rules with the Armada II family's attack-pattern values replaced.
+    pub fn with_a2_dogfight(mut self, values: A2DogfightRules) -> Self {
+        self.a2_dogfight = values;
+        self
+    }
+
+    /// The Armada II family's attack-pattern values, for content of another game.
+    pub(crate) fn without_a2_dogfight_rules(mut self) -> Self {
+        self.a2_dogfight = A2DogfightRules::default();
+        self
+    }
+
     /// Armada I's combat area heights, with executable defaults.
     pub fn a1_combat_area(&self) -> A1CombatArea {
         self.a1_combat_area
@@ -2419,6 +2479,18 @@ impl Rules {
         let cloverleaf = self.cloverleaf_radius_modifier();
         if cloverleaf != Self::default_cloverleaf_radius_modifier() {
             out.push(DigestEntry::new(format!("RTS_CFG.h:{CLOVERLEAF_RADIUS_KEY}"), crate::digest::fixed_text(cloverleaf)));
+        }
+        // The Armada II family's pattern values (cleared for other games), each when it differs from
+        // the executable's.
+        let radius = self.dogfight_radius_modifier();
+        if radius != Self::default_dogfight_radius_modifier() {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{DOGFIGHT_RADIUS_KEY}"), crate::digest::fixed_text(radius)));
+        }
+        // One entry per key: Armada I's below names the same entry (content of one game keeps one).
+        if let Some(angle) = self.a2_dogfight.pursuit_angle.filter(|a| *a != Self::default_pattern_pursuit_angle())
+            && self.a1_dogfight.pursuit_angle == A1DogfightRules::default().pursuit_angle
+        {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{}", A1DogfightRules::KEYS[0]), crate::digest::fixed_text(angle)));
         }
         if self.a1_dogfight.pursuit_angle != A1DogfightRules::default().pursuit_angle {
             out.push(DigestEntry::new(
@@ -3245,6 +3317,7 @@ mod cfg_tests {
         rules.custom_fire_arcs = Some(false);
         rules.a1_dogfight = A1DogfightRules { pursuit_angle: Fixed::ONE, anchor_radius: Fixed::from_int(5) };
         rules.cloverleaf_radius_modifier = Some(Fixed::from_int(2));
+        rules.a2_dogfight = A2DogfightRules { radius_modifier: Some(Fixed::from_int(3)), pursuit_angle: Some(Fixed::ONE) };
         rules.a1_combat_area = A1CombatArea { floor: Fixed::ONE, ceiling: Fixed::from_int(90) };
         rules.overview = OverviewCfg {
             skinny_combat_floor: Some(Fixed::ONE), skinny_combat_ceiling: Some(Fixed::from_int(2)),
@@ -3326,6 +3399,24 @@ mod legacy_start_tests {
         assert_eq!(r.legacy_start(), LegacyStart::default());
         assert_eq!(r.officer_limit(0), None);
         assert_eq!(w.len(), 3);
+    }
+
+    #[test]
+    fn armada_two_pattern_values_are_loaded_with_executable_fallbacks() {
+        let (none, warnings) = Rules::from_header("");
+        assert!(warnings.is_empty());
+        assert_eq!(none.dogfight_radius_modifier(), Fixed::from_int(10));
+        assert_eq!(none.pattern_pursuit_angle(), Fixed::from_f64(std::f64::consts::FRAC_PI_4));
+        let (set, warnings) = Rules::from_header("float cfgDOGFIGHT_RADIUS_MODIFIER = 2.5;\nfloat ANCHOR_PURSUIT_POINT_ANGLE = (3.0/4);\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(set.dogfight_radius_modifier(), Fixed::from_f64(2.5));
+        assert_eq!(set.pattern_pursuit_angle(), Fixed::from_f64(0.75));
+        let d = crate::digest::ContentDigest::from_entries(set.without_a1_rules().digest_entries());
+        assert!(d.get("RTS_CFG.h:cfgDOGFIGHT_RADIUS_MODIFIER").is_some());
+        assert!(d.get("RTS_CFG.h:ANCHOR_PURSUIT_POINT_ANGLE").is_some(), "the pattern angle is digested once Armada I's is cleared");
+        let (bad, warnings) = Rules::from_header("float cfgDOGFIGHT_RADIUS_MODIFIER = -1;\n");
+        assert_eq!((bad.dogfight_radius_modifier(), warnings.len()), (Fixed::from_int(10), 1));
+        assert!(TYPED_CFG_KEYS.contains(&DOGFIGHT_RADIUS_KEY));
     }
 
     #[test]

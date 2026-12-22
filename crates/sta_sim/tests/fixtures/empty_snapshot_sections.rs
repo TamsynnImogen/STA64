@@ -83,6 +83,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the gates' last emptied queues
     0, // the computer players' scouting plans
     0, // the computer seats whose plan skips the replacement tech test
+    0, // the fly-by runs
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

@@ -363,7 +363,8 @@ impl ContentDb {
     }
 
     pub fn with_rules(mut self, rules: crate::Rules) -> Self {
-        let rules = if self.profile == Profile::Sta2Classic { rules } else { rules.without_cloverleaf_rule() };
+        // Every Armada II engine flies the same attack patterns (read from the executables, static).
+        let rules = if self.profile.is_armada2() { rules } else { rules.without_cloverleaf_rule().without_a2_dogfight_rules() };
         self.rules = if self.profile == Profile::Sta1Classic { rules } else { rules.without_a1_rules() };
         self.digest = digest_of(&self);
         self

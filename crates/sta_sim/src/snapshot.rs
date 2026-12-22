@@ -934,6 +934,9 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.wormhole_transit.emptied).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.scout_plans.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.plan_skips_tech).expect("snapshot serialises"));
+        // Appended in the development format: the Armada II family's fly-by runs.
+        let flyby_runs: Vec<_> = self.flyby_runs.iter().map(|(id, run)| (id, *run)).collect();
+        out.extend(postcard::to_allocvec(&flyby_runs).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1635,6 +1638,16 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the Armada II family's fly-by runs.
+        let (flyby_rows, rest): (Vec<(EntityId, crate::movement::approach::FlyByRun)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+            return Err(corrupt("fly-by runs for content of a game without them"));
+        }
+        let flyby_runs = crate::world::Table::from_rows(flyby_rows).ok_or_else(|| corrupt("fly-by runs"))?;
         let scout_plans = crate::orders::a2_scout::ScoutPlans::from_rows(scout_plan_rows)
             .ok_or_else(|| corrupt("computer players' scouting plans"))?;
         if plan_skips_tech.windows(2).any(|w| w[0] >= w[1]) || plan_skips_tech.iter().any(|p| !b.ai_seats.contains(p) && idle_seats.binary_search(p).is_err()) {
@@ -2109,6 +2122,7 @@ impl Sim {
             dying,
             ferengi,
             attack_modes: crate::world::Table::from_rows(attack_modes).ok_or_else(|| corrupt("attack modes"))?,
+            flyby_runs,
             wormhole_links: Default::default(),
             region_states: Default::default(),
             wormhole_transit: Default::default(),
@@ -2210,6 +2224,9 @@ impl Sim {
             sim.units.get(id).is_none_or(|u| u.kind != EntityKind::Craft)
         }) {
             return Err(corrupt("command policy"));
+        }
+        if sim.flyby_runs.iter().any(|(id, run)| sim.units.get(id).is_none_or(|u| u.kind != EntityKind::Craft) || !sim.units.contains(run.target)) {
+            return Err(corrupt("fly-by runs"));
         }
         sim.refresh_seat_rules();
         if format <= PRE_A1_AREA_CANNON_FORMAT {
@@ -2804,10 +2821,10 @@ mod tests {
         // (eight empty lists), the map depth (one byte, the normal one), the computer players'
         // build-time and cost handicaps (two empty lists), the unset unit cost modifier, the
         // gates' last emptied queues (an empty map) and the computer players' scouting plans (an
-        // empty list), and the computer seats whose plan skips the replacement tech test (an empty
-        // list).
-        assert_eq!(body[body.len() - 16], 100);
-        let mut numbered = body[..body.len() - 33].to_vec();
+        // empty list), the computer seats whose plan skips the replacement tech test and the fly-by
+        // runs (two empty lists).
+        assert_eq!(body[body.len() - 17], 100);
+        let mut numbered = body[..body.len() - 34].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
