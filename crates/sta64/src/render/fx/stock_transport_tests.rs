@@ -345,6 +345,7 @@ fn mesh_node(name: &str, positions: Vec<[f32; 3]>) -> sta_assets::model::Node {
             uvs: Vec::new(),
             groups: Vec::new(),
             two_sided: false,
+            flags: 0,
         }),
     }
 }

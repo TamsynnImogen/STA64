@@ -23,6 +23,7 @@ fn model(parts: &[(&str, Vec<[[f32; 3]; 4]>)]) -> Model {
                     faces: (0..quads.len() as u32).flat_map(|q| [[0, 1, 2], [0, 2, 3]].map(|f| f.map(|c| (q * 4 + c, 0)))).collect(),
                 }],
                 two_sided: true,
+                flags: 0,
             }),
         })
         .collect();

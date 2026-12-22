@@ -144,6 +144,7 @@ fn model(auxiliary_maps: bool) -> Arc<Model> {
                 positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
                 uvs: vec![[0.0, 0.0]; 3],
                 two_sided: false,
+                flags: 0,
                 groups: vec![Group {
                     material: "team_plain".into(),
                     blend: "default".into(),

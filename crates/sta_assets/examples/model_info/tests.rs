@@ -16,6 +16,7 @@ fn test_model() -> Model {
             faces: vec![[(0, 0); 3]; faces],
         }],
         two_sided: false,
+        flags: 0,
     };
     // Build through the public constructor so optional Model annotations do
     // not make this inspector fixture depend on a struct's private evolution.

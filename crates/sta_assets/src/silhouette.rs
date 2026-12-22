@@ -132,6 +132,7 @@ mod tests {
                 faces: vec![[(0, 0), (1, 0), (2, 0)], [(0, 0), (2, 0), (3, 0)]],
             }],
             two_sided: false,
+            flags: 0,
         })
     }
 

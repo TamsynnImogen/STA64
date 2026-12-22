@@ -77,6 +77,14 @@ pub struct Mesh {
     pub uvs: Vec<[f32; 2]>,
     pub groups: Vec<Group>,
     pub two_sided: bool,
+    /// The SOD mesh flags (version 1.93; 0 before and for other formats). Bit value 4 makes the
+    /// mesh's whole texture glow where its alpha says so, see [`Mesh::GLOWS`].
+    pub flags: u32,
+}
+
+impl Mesh {
+    /// Mesh flag bit value 4: the diffuse texture's alpha marks lit-from-within texels on every group.
+    pub const GLOWS: u32 = 4;
 }
 
 /// Texture maps a face group uses, by texture name (no extension).
@@ -157,6 +165,16 @@ impl Model {
 
     pub fn lighting_material(&self, name: &str) -> Option<&LightingMaterial> {
         self.materials.iter().find(|m| m.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The SOD mesh's diffuse alpha is a lightmap on every group: the mesh flag [`Mesh::GLOWS`] is set, or
+    /// any of its groups uses a self-illuminating lighting material (the engine ors that into the flag when
+    /// it reads the mesh). Read from the Armada II 1.1 executable, static; Fleet Operations and Roots keep
+    /// the test. Armada I reads no such flag (its SODs are version 1.8 or older), so it never glows.
+    pub fn mesh_glows(&self, mesh: &Mesh) -> bool {
+        self.format == SourceFormat::Sod
+            && (mesh.flags & Mesh::GLOWS != 0
+                || mesh.groups.iter().any(|g| self.lighting_material(&g.material).is_some_and(|m| m.self_illuminating)))
     }
 
     /// The node's transform in model space.
@@ -259,6 +277,7 @@ impl Model {
                                 })
                                 .collect(),
                             two_sided: m.cull == 0,
+                            flags: m.flags,
                         })
                     }
                     SodKind::Sprite => NodeKind::Sprite,
@@ -382,5 +401,43 @@ mod tests {
         let model = Model::from_sod(&sod);
         let drawn: Vec<&str> = model.nodes.iter().filter_map(|n| n.mesh()).map(|m| m.groups[0].blend.as_str()).collect();
         assert_eq!(drawn, ["additive", "alphathreshold", "alpha"]);
+    }
+
+    fn glow_model(format: SourceFormat, flags: u32, lit: &[bool]) -> (Model, Mesh) {
+        let mat = |i: usize, self_illuminating| LightingMaterial {
+            name: format!("m{i}"), ambient: [0.0; 3], diffuse: [1.0; 3], specular: [0.0; 3], power: 1.0, model: 2, self_illuminating,
+        };
+        let group = |i: usize| Group { material: format!("M{i}"), blend: "opaque".into(), maps: Maps::default(), faces: vec![] };
+        let mesh = Mesh { positions: vec![], uvs: vec![], groups: (0..lit.len()).map(group).collect(), two_sided: false, flags };
+        let model = Model {
+            format, version: 1.93, materials: lit.iter().enumerate().map(|(i, l)| mat(i, *l)).collect(),
+            nodes: vec![], channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None,
+        };
+        (model, mesh)
+    }
+
+    #[test]
+    fn a_sod_mesh_glows_by_its_flag_or_by_any_group() {
+        let (m, mesh) = glow_model(SourceFormat::Sod, 4, &[false, false]);
+        assert!(m.mesh_glows(&mesh), "the mesh flag alone");
+        let (m, mesh) = glow_model(SourceFormat::Sod, 0, &[false, true]);
+        assert!(m.mesh_glows(&mesh), "one self-illuminating group makes the whole mesh glow");
+        let (m, mesh) = glow_model(SourceFormat::Sod, 0, &[false, false]);
+        assert!(!m.mesh_glows(&mesh), "neither");
+        let (m, mesh) = glow_model(SourceFormat::Sod, 2, &[false]);
+        assert!(!m.mesh_glows(&mesh), "the bump flag is not the glow flag");
+    }
+
+    #[test]
+    fn other_formats_do_not_use_the_sod_rule() {
+        let (m, mesh) = glow_model(SourceFormat::M3d, 4, &[true]);
+        assert!(!m.mesh_glows(&mesh));
+    }
+
+    #[test]
+    fn the_mesh_flags_are_read_from_a_sod() {
+        let sod = Sod::parse(&old_sod(&[[2, 2, 2]])).unwrap();
+        let model = Model::from_sod(&sod);
+        assert_eq!(model.nodes.iter().filter_map(|n| n.mesh()).next().unwrap().flags, 0, "version 1.6 has no mesh flags");
     }
 }

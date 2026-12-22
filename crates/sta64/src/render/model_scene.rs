@@ -181,9 +181,9 @@ pub(crate) fn group_normals(positions: &[[f32; 3]], indices: &[u32], source_posi
 }
 
 /// Alpha mode and whether the group is unlit, from its blend mode.
-fn blend(group: &Group) -> (AlphaMode, bool) {
-    let m = crate::render::materials::lookup(&group.blend);
-    (m.alpha_mode, m.unlit)
+/// The blend a group is drawn with: a glowing mesh's groups all take the opaque glow material.
+fn drawn_blend(group: &Group, glow_mesh: bool) -> &str {
+    if glow_mesh { "opaque" } else { &group.blend }
 }
 
 pub struct SpawnCtx<'a, 'w, 's> {
@@ -561,6 +561,10 @@ fn spawn_mesh(
 ) {
     let two_sided = mesh.two_sided;
     let mut bumped = false;
+    // The mesh's alpha lightmap (`Model::mesh_glows`). An effect model (`diffuse_tint`) and a sky (`unlit`)
+    // keep their own look. The original also swaps a glowing mesh's blend for its opaque glow material, so
+    // an authored `alpha`, `additive` or `alphathreshold` blend draws opaque with no cutout.
+    let glow_mesh = !ctx.unlit && !ctx.diffuse_tint && model.mesh_glows(mesh);
 
     let team_rgb = {
         let c = ctx.team.to_srgba();
@@ -630,8 +634,8 @@ fn spawn_mesh(
         let spec = want(&maps.specular, spec, stats);
         let glow = maps.glow.as_deref().and_then(|n| ctx.textures.colour(n, false));
         let glow = want(&maps.glow, glow, stats);
-        let (alpha_mode, additive) = blend(group);
-        let mspec = crate::render::materials::lookup(&group.blend);
+        let mspec = crate::render::materials::lookup(drawn_blend(group, glow_mesh));
+        let (alpha_mode, additive) = (mspec.alpha_mode, mspec.unlit);
         let two_sided = two_sided || mspec.double_sided;
 
         // De-index this group: one vertex per distinct (position, uv) corner.
@@ -695,8 +699,10 @@ fn spawn_mesh(
 
         let lm = model.lighting_material(&group.material);
         let team = native.is_none() && crate::render::hulls::is_team_material(&group.material);
+        // `unlit_group` follows the group's own material, as before: a group that glows only through its
+        // mesh keeps the lit Bevy material wherever the hull look is not drawn.
+        let unlit_group = additive || lm.is_some_and(|m| m.self_illuminating) || ctx.unlit;
         let self_illum = lm.is_some_and(|m| m.self_illuminating);
-        let unlit_group = additive || self_illum || ctx.unlit;
         let base_color = if team {
             ctx.team
         } else if let (true, true, Some(m)) = (ctx.diffuse_tint, unlit_group, lm) {
@@ -774,6 +780,7 @@ fn spawn_mesh(
         };
         let hull = (native.is_none() && !ctx.unlit && (rock.is_none() || moon.is_some())).then_some(crate::render::hulls::HullPart {
             self_illum,
+            mesh_glow: glow_mesh,
             mapped_bump,
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
@@ -944,9 +951,17 @@ mod tests {
     fn planet_atmosphere_shells_are_see_through() {
         let g = |b: &str| Group { material: String::new(), blend: b.into(), maps: Default::default(), faces: vec![] };
         // FO's planet SODs: the cloud shell over the ground must not hide it.
+        let blend = |g: &Group| {
+            let m = crate::render::materials::lookup(drawn_blend(g, false));
+            (m.alpha_mode, m.unlit)
+        };
         assert!(matches!(blend(&g("atmosphere")), (AlphaMode::Blend, false)));
         assert!(matches!(blend(&g("default")), (AlphaMode::Opaque, false)));
         assert!(matches!(blend(&g("Additive")), (AlphaMode::Add, true)));
+        // A glowing mesh draws every group opaque, whatever blend the file named.
+        for named in ["alpha", "additive", "alphathreshold"] {
+            assert!(matches!(crate::render::materials::lookup(drawn_blend(&g(named), true)).alpha_mode, AlphaMode::Opaque));
+        }
     }
 
     #[test]
@@ -1039,6 +1054,11 @@ mod tests {
     /// A version 1.93 SOD written here (no game data): one lighting material that is not
     /// self-illuminating and, under a root, one single-triangle mesh per texture material named.
     fn sod_with_texture_materials(texture_materials: &[&str]) -> Vec<u8> {
+        sod_with_mesh_flags(texture_materials, 0)
+    }
+
+    /// A version 1.93 SOD of one mesh per texture material, each carrying the given mesh flags.
+    fn sod_with_mesh_flags(texture_materials: &[&str], mesh_flags: u32) -> Vec<u8> {
         fn s(d: &mut Vec<u8>, t: &str) {
             d.extend_from_slice(&(t.len() as u16).to_le_bytes());
             d.extend_from_slice(t.as_bytes());
@@ -1070,7 +1090,7 @@ mod tests {
             s(&mut d, "root");
             identity(&mut d);
             s(&mut d, material);
-            d.extend_from_slice(&4u32.to_le_bytes()); // mesh flags
+            d.extend_from_slice(&mesh_flags.to_le_bytes()); // mesh flags (4 makes the mesh glow)
             d.extend_from_slice(&1u32.to_le_bytes()); // one texture
             s(&mut d, "skin");
             d.extend_from_slice(&0u32.to_le_bytes());
@@ -1141,6 +1161,75 @@ mod tests {
         assert_eq!(cut.get("part2"), Some(&1.0), "an alphathreshold mesh cuts by texture alpha: {cut:?}");
     }
 
+    /// A mesh with a team group and a plain group, authored `alpha` blended, spawned with the given mesh
+    /// flags and group lighting materials; the hull parts it makes, by group.
+    fn glow_parts(flags: u32, lit_groups: [bool; 2]) -> Vec<(usize, bool, AlphaMode)> {
+        use bevy::ecs::world::CommandQueue;
+        use bevy::image::CompressedImageFormats;
+        let sod = sta_assets::a2fmt::sod::Sod::parse(&sod_with_texture_materials(&["alpha"])).unwrap();
+        let mut model = Model::from_sod(&sod);
+        for (name, lit) in [("Team_stripe", lit_groups[0]), ("plain", lit_groups[1])] {
+            let mut m = model.materials[0].clone();
+            m.name = name.into();
+            m.self_illuminating = lit;
+            model.materials.retain(|x| !x.name.eq_ignore_ascii_case(name));
+            model.materials.push(m);
+        }
+        let NodeKind::Mesh(mesh) = &mut model.nodes[1].kind else { panic!("fixture mesh") };
+        mesh.flags = flags;
+        let mut stripe = mesh.groups[0].clone();
+        stripe.material = "Team_stripe".into();
+        mesh.groups.push(stripe);
+        let sprites = SpriteTable::parse(b"sprite_table\n@reference=64\n");
+        let vfs = sta_vfs::Vfs::default();
+        let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+        let mut cache = crate::render::textures::TextureCache::default();
+        let mut world = World::new();
+        let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+        let mut queue = CommandQueue::default();
+        {
+            let mut commands = Commands::new(&mut queue, &world);
+            let mut ctx = SpawnCtx {
+                commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                team: Color::srgb(1.0, 0.0, 0.0), borg: false, sprites: &sprites, damaged: false,
+                normal_maps: false, parts: None, model_key: "glow".into(), unlit: false,
+                scale: 1.0, diffuse_tint: false,
+            };
+            spawn(&mut ctx, &model, root);
+        }
+        queue.apply(&mut world);
+        let mut q = world.query::<(&crate::render::appearance::ModelPart, &crate::render::hulls::HullPart)>();
+        let mut out: Vec<_> = q.iter(&world).map(|(p, h)| (p.group, h.mesh_glow, materials.get(&p.base).unwrap().alpha_mode)).collect();
+        out.sort_by_key(|o| o.0);
+        out
+    }
+
+    /// The glow flag is read from the file's bytes into the model.
+    #[test]
+    fn a_written_glow_flag_reaches_the_model() {
+        for (flags, glows) in [(4, true), (0, false), (2, false)] {
+            let sod = sta_assets::a2fmt::sod::Sod::parse(&sod_with_mesh_flags(&["default"], flags)).unwrap();
+            let model = Model::from_sod(&sod);
+            let mesh = model.nodes.iter().find_map(|n| n.mesh()).unwrap();
+            assert_eq!(mesh.flags, flags);
+            assert_eq!(model.mesh_glows(mesh), glows, "flags {flags}");
+        }
+    }
+
+    /// A mesh glows whole (team groups too, drawn opaque) when its flag or any group's material says so.
+    #[test]
+    fn a_glowing_mesh_glows_on_every_group_and_draws_opaque() {
+        for (flags, lit, glows) in [(4, [false, false], true), (0, [false, true], true), (0, [true, false], true), (0, [false, false], false)] {
+            let parts = glow_parts(flags, lit);
+            assert_eq!(parts.len(), 2);
+            for (group, self_illum, alpha_mode) in parts {
+                assert_eq!(self_illum, glows, "flags {flags} lit {lit:?} group {group}");
+                assert!(matches!(alpha_mode, AlphaMode::Opaque) == glows, "an authored alpha blend is swapped for opaque only when glowing");
+            }
+        }
+    }
+
     /// One mesh sharing a texture across paint and plain metal, with an independent
     /// green sprite. Test the renderer inputs rather than inferring tint from names.
     #[test]
@@ -1208,7 +1297,9 @@ mod tests {
                     let params = hull_material(source, hull, &view).params;
                     assert_eq!(params.tint.w > 0.0, painted);
                     assert_eq!(params.mdif.w > 0.0, painted && a1);
-                    assert_eq!(params.amb.w > 0.0, painted);
+                    // The painted group's material glows, so the whole mesh does (the plain group too).
+                    // (Armada I draws no mesh glow: only the painted group's own material glows there.)
+                    assert_eq!(params.amb.w > 0.0, painted || !a1);
                 }
             }
         }
@@ -1284,6 +1375,7 @@ mod tests {
                 uvs: vec![[0.0, 0.0]],
                 groups: vec![Group { material: "plain".into(), blend: "default".into(), maps: sta_assets::model::Maps::default(), faces: vec![[(0, 0), (1, 0), (2, 0)]] }],
                 two_sided: false,
+                flags: 0,
             }),
         };
         let model = Model {

@@ -130,6 +130,7 @@ fn source_model() -> Arc<Model> {
         uvs: vec![[0.0, 0.0]; 3],
         groups: vec![group],
         two_sided: false,
+        flags: 0,
     };
     let node = |name: &str, parent: Option<usize>, children: Vec<usize>, kind: NodeKind| Node {
         name: name.into(),

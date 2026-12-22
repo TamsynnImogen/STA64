@@ -152,6 +152,7 @@ fn square(half: f32) -> ModelMesh {
         uvs: vec![[0.0, 0.5], [0.5, 0.5], [0.5, 0.0], [0.0, 0.0]],
         groups: vec![Group { material: "m".into(), blend: "additive".into(), maps: Maps { diffuse: Some("tex_flare".into()), ..Default::default() }, faces: vec![[(0, 0), (1, 1), (2, 2)], [(0, 0), (2, 2), (3, 3)]] }],
         two_sided: true,
+        flags: 0,
     }
 }
 
@@ -186,7 +187,7 @@ fn hull_model() -> Model {
             })
         })
         .collect();
-    let mesh = ModelMesh { positions, uvs, groups: vec![Group { material: "m".into(), blend: "default".into(), maps: Maps::default(), faces }], two_sided: false };
+    let mesh = ModelMesh { positions, uvs, groups: vec![Group { material: "m".into(), blend: "default".into(), maps: Maps::default(), faces }], two_sided: false, flags: 0 };
     Model {
         format: SourceFormat::Sod,
         version: 1.7,

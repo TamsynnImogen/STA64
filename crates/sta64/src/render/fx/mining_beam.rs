@@ -233,6 +233,7 @@ mod tests {
                 uvs: vec![],
                 groups: vec![Group { material: "m".into(), blend: blend.into(), maps: Maps::default(), faces: vec![] }],
                 two_sided: false,
+                flags: 0,
             }),
         };
         let blends = |ns: &[Node]| ns.iter().filter_map(|n| match &n.kind { NodeKind::Mesh(m) => Some(m.groups[0].blend.clone()), _ => None }).collect::<Vec<_>>();
@@ -265,6 +266,7 @@ mod tests {
                     uvs: vec![[0.0, 0.0]; 3],
                     groups: vec![Group { material: "m".into(), blend: "additive".into(), maps: Default::default(), faces: vec![[(0, 0), (1, 1), (2, 2)]] }],
                     two_sided: false,
+                    flags: 0,
                 }),
             }],
             channels: Vec::new(),

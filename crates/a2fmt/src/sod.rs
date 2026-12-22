@@ -84,8 +84,8 @@ pub struct LightingMaterial {
     /// The lighting model, already corrected for files of version 1.4 and older
     /// (which store it one higher).
     pub model: u8,
-    /// Version 1.9+: the group is self-illuminating; any such group sets bit 2 of its
-    /// mesh's flags in the engine.
+    /// Version 1.9+: the group is self-illuminating; any such group sets the glow bit
+    /// (value 4) of its mesh's flags in the engine.
     pub self_illuminating: bool,
 }
 
@@ -124,7 +124,8 @@ pub struct Mesh {
     /// [`TextureMaterialDef`] table before.
     pub texture_material: String,
     /// Version 1.93: the mesh's flags. Bit 1 (`2`) selects the bump (dot3) path, set
-    /// with a height-map texture; `4` is the ordinary value. 0 before 1.93.
+    /// with a height-map texture; bit value `4` makes the whole mesh glow by its diffuse
+    /// alpha (`sta_assets::model::Model::mesh_glows`). 0 before 1.93.
     pub flags: u32,
     /// At least one. Before 1.7 the single texture is named by the material ident.
     pub textures: Vec<MeshTexture>,

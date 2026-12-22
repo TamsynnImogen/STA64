@@ -489,6 +489,7 @@ fn primitive(
             uvs,
             groups: vec![group],
             two_sided: mat.double_sided(),
+            flags: 0,
         },
         VertexAttributes {
             normals,
