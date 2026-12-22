@@ -1,4 +1,4 @@
-# PR #NNNN: HUD: damaged-ship cycle per profile
+# PR #2504: HUD: damaged-ship cycle per profile
 
 Evidence grade: read from the executable, static (the Roots patched routine; the stock routine in
 the others).
