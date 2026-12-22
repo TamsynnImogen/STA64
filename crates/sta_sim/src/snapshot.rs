@@ -933,6 +933,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.economy.unit_cost()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.wormhole_transit.emptied).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.scout_plans.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.plan_skips_tech).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1627,8 +1628,18 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the computer seats whose current plan skips the
+        // Fleet Operations 4.0 replacement tech test.
+        let (plan_skips_tech, rest): (Vec<PlayerId>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let scout_plans = crate::orders::a2_scout::ScoutPlans::from_rows(scout_plan_rows)
             .ok_or_else(|| corrupt("computer players' scouting plans"))?;
+        if plan_skips_tech.windows(2).any(|w| w[0] >= w[1]) || plan_skips_tech.iter().any(|p| !b.ai_seats.contains(p) && idle_seats.binary_search(p).is_err()) {
+            return Err(corrupt("invalid computer player plan state"));
+        }
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -2025,6 +2036,7 @@ impl Sim {
             craft_names,
             players: b.players,
             ai_seats: b.ai_seats,
+            plan_skips_tech,
             script_order: false,
             mine_cast: false,
             idle_seats,
@@ -2789,9 +2801,10 @@ mod tests {
         // (eight empty lists), the map depth (one byte, the normal one), the computer players'
         // build-time and cost handicaps (two empty lists), the unset unit cost modifier, the
         // gates' last emptied queues (an empty map) and the computer players' scouting plans (an
-        // empty list).
-        assert_eq!(body[body.len() - 15], 100);
-        let mut numbered = body[..body.len() - 32].to_vec();
+        // empty list), and the computer seats whose plan skips the replacement tech test (an empty
+        // list).
+        assert_eq!(body[body.len() - 16], 100);
+        let mut numbered = body[..body.len() - 33].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

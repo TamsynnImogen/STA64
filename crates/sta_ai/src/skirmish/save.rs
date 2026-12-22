@@ -12,7 +12,7 @@ use super::goals::Goals;
 use super::posture::Posture;
 use super::strategic_map::StrategicMap;
 
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -37,6 +37,7 @@ impl Controller for SkirmishController {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         self.think_as(view, events, out, Think::Full);
         self.answer_distress(view, events, out);
+        self.report_plan_tech(true, out);
     }
 
     fn save_state(&self) -> Option<ControllerState> {
@@ -68,6 +69,7 @@ impl Controller for SkirmishController {
         data.extend(postcard::to_allocvec(&self.fleets).ok()?);
         data.extend(postcard::to_allocvec(&(&self.posture, self.forced_pass, &self.engaged)).ok()?);
         data.extend(postcard::to_allocvec(&self.scout_plan_sent).ok()?);
+        data.extend(postcard::to_allocvec(&self.tech_skip_sent).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
@@ -141,6 +143,12 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI scouting plan: {err}"))?
         };
+        // Version 12 adds the last plan tech-test switch sent; earlier states send it again.
+        let (tech_skip_sent, tail): (Option<bool>, _) = if stored.version < 12 {
+            (None, tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI plan tech switch: {err}"))?
+        };
         if fleets.is_some() != goals.is_some() {
             return Err("skirmish AI fleets do not fit this match's map and settings".into());
         }
@@ -187,6 +195,7 @@ impl Controller for SkirmishController {
         self.plan_sent = plan_sent;
         self.scout_plan_sent = scout_plan_sent;
         self.plan_cursor = plan_cursor;
+        self.tech_skip_sent = tech_skip_sent;
         self.strategic = strategic;
         self.goals = goals;
         self.fleets = fleets;

@@ -211,6 +211,11 @@ pub struct Sim {
     /// Session state, identical on every peer; in the digest once any
     /// exists. Which machine runs the AI is not state and is not kept here.
     ai_seats: Vec<PlayerId>,
+    /// The computer seats (AI or idle) whose current AI plan lets the Fleet Operations 4.0
+    /// replacement admission skip its tech test, ascending: each seat's computer player reports it
+    /// ([`command::CommandKind::PlanSkipsTech`]) whenever it changes (`replacement`). Saved; in the
+    /// digest once any exists.
+    plan_skips_tech: Vec<PlayerId>,
     /// Whether the command being applied is a mission script's order (a `ScriptOrder`, or an
     /// order of no seat). Set and cleared around each command; not state.
     script_order: bool,
@@ -394,6 +399,7 @@ impl Sim {
             craft_names: Default::default(),
             players: Vec::new(),
             ai_seats: Vec::new(),
+            plan_skips_tech: Vec::new(),
             script_order: false,
             mine_cast: false,
             idle_seats: Vec::new(),
@@ -605,6 +611,12 @@ impl Sim {
             CommandKind::ResourcePlan(plan) => {
                 // Only a computer player's freighters rank resources by a plan (`economy::ai_priority`).
                 return self.ai_seats.contains(&c.player) && self.economy.set_resource_plan(c.player, *plan);
+            }
+            CommandKind::PlanSkipsTech(skips) => {
+                // Only a computer player's plan bypasses the replacement tech test (`replacement`):
+                // a skirmish AI seat or a seat no human drives (a scripted mission's own computer
+                // seats are idle seats here). A human seat is refused.
+                return self.computer_seat(c.player) && self.set_plan_skips_tech(c.player, *skips);
             }
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
@@ -1503,6 +1515,7 @@ impl Sim {
             }
         }
         self.hash_idle_seats(&mut h);
+        self.hash_plan_skips_tech(&mut h);
         self.units.hash_into(&mut h);
         self.movement.hash_into(&mut h);
         self.groups.hash_into(&mut h);

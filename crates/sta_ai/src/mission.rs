@@ -415,7 +415,9 @@ impl Controller for ScriptedAi {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         let (flags, replan) = self.take_requests();
         let replan = std::mem::take(&mut self.replan) || replan;
-        // A seat a script took off the AI (`SeatAi` false) is not an AI team: nothing runs for it.
+        // A seat a script took off the AI (`SeatAi` false) is not an AI team: nothing runs for it,
+        // and its plan no longer skips the replacement tech test.
+        self.ai.report_plan_tech(flags.ai, out);
         if !flags.ai {
             self.replan = replan;
             return;

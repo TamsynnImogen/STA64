@@ -13,9 +13,9 @@ use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 /// Each game reads its own bypass key (read from the hooks, static). The 3.x hook has no tech
 /// test at all: it admits on its fleet cap (and race limits) alone, skipped with
 /// `replacementIgnoreFleetCap` or `warpIn`; it has no `ignoreTechTree`. The 4.x and Roots hooks
-/// read `ignoreTechTree` and no fleet-cap key; with it, with `warpIn`, or for a computer owner
-/// whose plan sets `checkTechnologyAvailable` to 0 (`ai_unchecked`) they admit the slot without
-/// their single tech test, which includes the capacity requirements. Native keeps both keys, each
+/// read `ignoreTechTree` and no fleet-cap key; with it, with `warpIn`, or (4.0 only) for a computer
+/// owner whose current plan skips the tech test (`ai_unchecked`, [`Sim::ai_owner_skips_tech`]) they
+/// admit the slot without their single tech test, which includes the capacity requirements. Native keeps both keys, each
 /// for its own test.
 fn admission_bypass(profile: sta_content::Profile, options: &sta_content::lifecycle::ReplaceOptions, ai_unchecked: bool) -> (bool, bool) {
     use sta_content::Profile;
@@ -237,20 +237,42 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 }
 
 impl Sim {
-    /// The 4.x and Roots hooks also admit a replacement without their tech test when its owner is a
-    /// computer player whose current plan sets `checkTechnologyAvailable` to 0, or does not set it
-    /// (the plan's initial value is 0; read from the hooks and the executable, static). STA64 takes
-    /// the seat race's Instant Action plan as that plan (interim: a plan the computer player switches
-    /// to later is not followed).
+    /// The 4.0 hook also admits a replacement without its tech test when its owner is a computer
+    /// player (the team's AI flag, not whether its strategy is switched on) whose current plan sets
+    /// `checkTechnologyAvailable` to 0 or leaves it out: the team's plan starts from the base plan
+    /// and takes the value of the last plan loaded into it that sets the key (read from the hook
+    /// and the executable, static). Roots' hook jumps past that test, so there only the key
+    /// counts (read from the hook, static). The computer player reports the value
+    /// ([`CommandKind::PlanSkipsTech`](crate::command::CommandKind::PlanSkipsTech)).
     fn ai_skips_tech(&self, db: &ContentDb, id: EntityId) -> bool {
         self.units.get(id).is_some_and(|u| self.ai_owner_skips_tech(db, u.owner))
     }
 
     /// [`Sim::ai_skips_tech`] for the seat `owner`.
     pub(crate) fn ai_owner_skips_tech(&self, db: &ContentDb, owner: PlayerId) -> bool {
-        self.ai_seats.contains(&owner)
-            && self.seat_race(owner).and_then(|race| db.instant_action_aip(race))
-                .is_some_and(sta_content::Aip::skips_technology_check)
+        db.profile() == sta_content::Profile::FleetOps4 && self.plan_skips_tech.binary_search(&owner).is_ok()
+    }
+
+    /// Take a computer player's report of whether its current plan skips the replacement tech
+    /// test. Always accepted from a computer seat, AI or idle (the caller checks that).
+    pub(crate) fn set_plan_skips_tech(&mut self, owner: PlayerId, skips: bool) -> bool {
+        match (self.plan_skips_tech.binary_search(&owner), skips) {
+            (Err(at), true) => self.plan_skips_tech.insert(at, owner),
+            (Ok(at), false) => { self.plan_skips_tech.remove(at); }
+            _ => {}
+        }
+        true
+    }
+
+    /// Hash the seats whose plan skips the test, once any exists.
+    pub(crate) fn hash_plan_skips_tech(&self, h: &mut Fnv) {
+        if !self.plan_skips_tech.is_empty() {
+            h.str("plan-skips-tech");
+            h.u64(self.plan_skips_tech.len() as u64);
+            for p in &self.plan_skips_tech {
+                h.u64(u64::from(p.0));
+            }
+        }
     }
 
     /// The Fleet Operations hooks' weapon-state copy, run by a replacement weapon, a rank-up and
@@ -995,8 +1017,14 @@ impl Sim {
         }
         // The flights start once each result is complete, so it is built for its owner first. The
         // 3.x hook tests its fleet cap on arrival, the 4.0 and Roots hooks their tech test, each
-        // unless its own bypass key is set.
-        let tested = if db.profile() == sta_content::Profile::Fo3 { !options.ignore_fleet_cap } else { !options.ignore_tech_tree };
+        // unless its own bypass key is set. The 4.0 and Roots hooks decide the bypass here, at the
+        // launch, and keep it with the flight, so the plan the source's computer player holds now
+        // counts, not the one it holds on arrival (read from the hooks, static).
+        let tested = if db.profile() == sta_content::Profile::Fo3 {
+            !options.ignore_fleet_cap
+        } else {
+            !(options.ignore_tech_tree || self.ai_owner_skips_tech(db, source.owner))
+        };
         for (new, to) in flights {
             self.begin_warp_in(new, to, options.warp_speed, tested);
         }
@@ -1401,24 +1429,30 @@ CrewCost = -30
         }
     }
 
-    /// The 4.x and Roots hooks admit a computer player's replacement without the tech test when its plan sets
-    /// `checkTechnologyAvailable` to 0 or leaves it out (before: the test always ran, and a plan without the
-    /// line kept it).
+    /// The 4.0 hook admits a computer player's replacement without the tech test while the plan the
+    /// seat holds now skips it, as its computer player reports; Roots' hook does not ask the plan.
+    /// Only a computer seat's report counts, and a later report replaces an earlier one (before:
+    /// both hooks took the seat race's Instant Action plan for the whole match).
     #[test]
-    fn a_computer_plan_without_the_tech_check_skips_the_four_x_admission_test() {
+    fn the_computer_players_current_plan_decides_the_four_zero_admission_test() {
         use sta_content::Profile::{FleetOps4, Fo4};
         const AI: PlayerId = PlayerId(2);
-        // A negative check leaves the line out of the plan.
-        for (profile, check, owner, fires) in [
-            (Fo4, 0, AI, true), (FleetOps4, 0, AI, true), (Fo4, 1, AI, false), (Fo4, 0, OWNER, false),
-            (Fo4, -1, AI, true), (FleetOps4, -1, AI, true), (Fo4, -1, OWNER, false),
+        let plan = |player, skips| Command { player, seq: 1, kind: CommandKind::PlanSkipsTech(skips) };
+        // The reports given before the activation, in order; who owns the source; whether it fires.
+        for (profile, reports, owner, fires) in [
+            (FleetOps4, vec![plan(AI, true)], AI, true),
+            (FleetOps4, vec![], AI, false),
+            (FleetOps4, vec![plan(AI, false)], AI, false),
+            // A plan loaded later: skipping, then checking again, and the reverse.
+            (FleetOps4, vec![plan(AI, true), plan(AI, false)], AI, false),
+            (FleetOps4, vec![plan(AI, false), plan(AI, true)], AI, true),
+            // A human seat has no computer player: its report is refused.
+            (FleetOps4, vec![plan(OWNER, true)], OWNER, false),
+            (Fo4, vec![plan(AI, true)], AI, false),
         ] {
             let (_, db, old, new) = capped_fixture_in(
                 Some(profile), "replacementKeepOwner = 1\n", false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
             );
-            let line = if check < 0 { String::new() } else { format!("int checkTechnologyAvailable = {check};\n") };
-            let aip = sta_content::Aip::parse("plan.aip", &format!("{line}int unrelated = 1;\n")).0;
-            let db = Arc::new((*db).clone().with_instant_action_aip("test", aip));
             let mut sim = Sim::from_setup(&GameSetup {
                 seed: 7, content: db, map: Arc::new(MapDef::empty()),
                 players: vec![
@@ -1428,10 +1462,74 @@ CrewCost = -30
                 options: GameOptions::default(),
             });
             let source = sim.spawn_def(old, owner, Vec3::ZERO, HEADING).unwrap();
+            for report in &reports {
+                sim.step(std::slice::from_ref(report));
+            }
             sim.step(&[Command { player: owner, seq: 0,
                 kind: CommandKind::Order(Order::Special { units: vec![source], slot: 0, target: Target::None }) }]);
-            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} check {check} owner {owner:?}");
+            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} {reports:?} owner {owner:?}");
         }
+    }
+
+    /// A scripted mission's own computer seats are idle seats (no human drives them): their
+    /// computer player's report counts as an AI seat's does. The base plan leaving the key out
+    /// skips the test from the first report; a loaded plan setting it to 1 stops that; a human
+    /// seat's report is refused. The idle seat's state survives a save and load.
+    #[test]
+    fn a_mission_computer_seats_plan_report_counts() {
+        const MISSION_AI: PlayerId = PlayerId(2);
+        let plan = |player, skips| Command { player, seq: 1, kind: CommandKind::PlanSkipsTech(skips) };
+        for (reports, owner, fires) in [
+            (vec![plan(MISSION_AI, true)], MISSION_AI, true),
+            (vec![plan(MISSION_AI, true), plan(MISSION_AI, false)], MISSION_AI, false),
+            (vec![plan(OWNER, true)], OWNER, false),
+        ] {
+            let (_, db, old, new) = capped_fixture_in(
+                Some(sta_content::Profile::FleetOps4), "replacementKeepOwner = 1\n", false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
+            );
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 7, content: db, map: Arc::new(MapDef::empty()),
+                players: vec![
+                    PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human },
+                    PlayerSetup { id: MISSION_AI, team: TeamId(2), race: "test".into(), control: Control::Idle },
+                ],
+                options: GameOptions::default(),
+            });
+            let source = sim.spawn_def(old, owner, Vec3::ZERO, HEADING).unwrap();
+            for report in &reports {
+                sim.step(std::slice::from_ref(report));
+            }
+            let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("an idle seat's plan state loads");
+            assert_eq!(back.digest(), sim.digest());
+            sim.step(&[Command { player: owner, seq: 0,
+                kind: CommandKind::Order(Order::Special { units: vec![source], slot: 0, target: Target::None }) }]);
+            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{reports:?} owner {owner:?}");
+        }
+    }
+
+    /// The seats whose plan skips the test survive a save and load and are in the digest.
+    #[test]
+    fn the_plans_tech_skip_is_saved_and_hashed() {
+        const AI: PlayerId = PlayerId(2);
+        let (_, db, _, _) = capped_fixture_in(Some(sta_content::Profile::FleetOps4), "replacementKeepOwner = 1\n", false, "replace_base 0\n");
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 7, content: db, map: Arc::new(MapDef::empty()),
+            players: vec![
+                PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human },
+                PlayerSetup { id: AI, team: TeamId(2), race: "test".into(), control: Control::Ai("test".into()) },
+            ],
+            options: GameOptions::default(),
+        });
+        let before = sim.digest();
+        sim.step(&[]);
+        let mut plain = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        sim.step(&[Command { player: AI, seq: 1, kind: CommandKind::PlanSkipsTech(true) }]);
+        plain.step(&[]);
+        assert_ne!(sim.digest(), plain.digest(), "the report is in the digest");
+        assert_ne!(before, sim.digest());
+        let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("loads");
+        assert_eq!(back.plan_skips_tech, [AI]);
+        assert_eq!((back.digest(), back.snapshot()), (sim.digest(), sim.snapshot()));
     }
 
     /// `required*` gate a 3.x replacement on each pool holding the amount, spending none; the 4.x hooks show

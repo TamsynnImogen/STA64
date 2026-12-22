@@ -109,7 +109,7 @@ Read from an AIP by the skirmish and mission AI:
 | `patrol_one_in_n` | Armada II family, outside missions: one craft with the ODF key `scout` in this many becomes an idle scout | 1 or more | the base plan's value, else 2 |
 | `scoutRandomlyRatio` | Armada II family, outside missions: the chance per step that a computer scout at its point picks a new random point of the map | 0 to 1 | the base plan's value, else 0 (scouts stay where they were sent) |
 | `the_build_list` | standing build requests, in order | rows | none |
-| `checkTechnologyAvailable` | Armada II family, a race's Instant Action plan: 0 lets the seat build the rows of its build list without the tech-tree test (a fleet-cap file with `affectsAI = 0` still refuses them); in Fleet Operations 4.0 and Roots also replacement weapons ([Fleet Operations](../fleet-operations/)) | 0 or 1 | the base plan's value, else 0 |
+| `checkTechnologyAvailable` | Armada II family, a race's Instant Action plan: 0 lets the seat build the rows of its build list without the tech-tree test (a fleet-cap file with `affectsAI = 0` still refuses them); in Fleet Operations 4.0 also replacement weapons, read from the plan the seat holds at that moment ([Fleet Operations](../fleet-operations/)) | 0 or 1 | the base plan's value, else 0 |
 | `resource_dilithium_tendency`, `resource_latinum_tendency`, `resource_metal_tendency` | Armada II family: the last tie-breaker of the resource its freighters look for first ([Resources](../odf/economy/)) | any | the base plan's value, else 0 |
 
 {/* TODO: render from sta_ai::skirmish::params once the key list is data. */}

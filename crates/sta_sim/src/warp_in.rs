@@ -19,7 +19,8 @@
 //!   is [`KEEP_OWN_SPEED`].
 //! - Its order done, it waits [`ARRIVAL_HOLD`], then takes the admission test again: the 3.x
 //!   fleet cap unless `replacementIgnoreFleetCap`, the 4.0 and Roots tech test (with its capacity
-//!   requirements) unless `ignoreTechtree` or a computer owner's plan skips it; and its owner must
+//!   requirements) unless `ignoreTechtree` or (4.0 only) the plan the computer owner held at the
+//!   launch skips it; and its owner must
 //!   still be in the game. Passing, it gets its side and its own warp speed back. Failing, it
 //!   warps to another point off the map and is removed there without a death; while its warp
 //!   ends on the map it picks another point.
@@ -76,7 +77,8 @@ pub(crate) struct Flight {
     /// The side it gets back when admitted.
     pub(crate) owner: PlayerId,
     pub(crate) phase: Phase,
-    /// Whether the arrival test runs: false under the game's bypass key.
+    /// Whether the arrival test runs: false under the game's bypass key, or (4.0) when the source's
+    /// computer player held a plan that skips the tech test at the launch.
     pub(crate) tested: bool,
     /// Whether `warpInSpeed` replaced the craft's warp speed.
     pub(crate) speed_set: bool,
@@ -235,8 +237,9 @@ impl Sim {
             // The 3.x hook has no tech test, only its fleet cap.
             test(true, false).1
         } else {
+            // A computer owner's plan was asked at the launch (`tested`).
             let (tech, capacity) = test(false, false);
-            self.ai_owner_skips_tech(db, owner) || tech && capacity
+            tech && capacity
         }
     }
 

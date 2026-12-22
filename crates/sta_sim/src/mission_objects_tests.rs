@@ -119,6 +119,7 @@ fn load_with(sim: &Sim, rows: &ScriptObjectRows) -> Result<Sim, SnapshotError> {
     after.extend(postcard::to_allocvec(&sim.economy.unit_cost()).unwrap());
     after.extend(postcard::to_allocvec(&sim.wormhole_transit.emptied).unwrap());
     after.extend(postcard::to_allocvec(sim.scout_plans.rows()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.plan_skips_tech).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later records are last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before them").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());

@@ -79,6 +79,10 @@ fn game(profile: Profile, odf: &str, capped: bool) -> Sim {
 }
 
 fn game_seeded(profile: Profile, odf: &str, capped: bool, seed: u64) -> Sim {
+    game_with(profile, odf, capped, seed, Control::Human)
+}
+
+fn game_with(profile: Profile, odf: &str, capped: bool, seed: u64, owner: Control) -> Sim {
     let mut map = MapDef::empty();
     map.bounds = (Vec3 { x: n(-EDGE), y: n(-500), z: n(-EDGE) }, Vec3 { x: n(EDGE), y: n(500), z: n(EDGE) });
     Sim::from_setup(&GameSetup {
@@ -86,7 +90,7 @@ fn game_seeded(profile: Profile, odf: &str, capped: bool, seed: u64) -> Sim {
         content: content(profile, odf, capped),
         map: Arc::new(map),
         players: vec![
-            PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human },
+            PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: owner },
             PlayerSetup { id: ENEMY, team: TeamId(2), race: "test".into(), control: Control::Idle },
         ],
         options: GameOptions::default(),
@@ -265,6 +269,32 @@ fn a_result_refused_on_arrival_leaves_the_map_without_a_death() {
                 assert_eq!(sim.units.get(result).unwrap().owner, OWNER, "{profile:?} {odf:?}: admitted");
             }
         }
+    }
+}
+
+/// The 4.0 hook skips the arrival test for a computer owner whose plan skips the tech test, and
+/// asks the plan at the launch: a plan the seat loads while the result is in flight changes
+/// nothing for it. Roots' hook does not ask the plan (before: both hooks asked the seat race's
+/// Instant Action plan, on arrival).
+#[test]
+fn the_computer_owners_plan_at_the_launch_decides_the_arrival_test() {
+    let plan = |skips| Command { player: OWNER, seq: 1, kind: CommandKind::PlanSkipsTech(skips) };
+    for (profile, at_launch, admitted) in [
+        (Profile::FleetOps4, true, true), (Profile::FleetOps4, false, false),
+        (Profile::Fo4, true, false), (Profile::Fo4, false, false),
+    ] {
+        let mut sim = game_with(profile, "warpInSpeed = 900\n", true, 7, Control::Ai("test".into()));
+        let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+        spawn(&mut sim, "wi_called", OWNER, v(-900, -900));
+        sim.step(&[plan(at_launch)]);
+        sim.step(&[call_in(source, Target::Point(v(300, 300)))]);
+        let result = *called(&sim).last().unwrap();
+        assert_eq!(called(&sim).len(), 2, "{profile:?}: the activation is not tested");
+        // The seat's plan changes while the result is in flight.
+        sim.step(&[plan(!at_launch)]);
+        run_until(&mut sim, FLIGHT_TICKS, |s| !matches!(phase(s, result), Some(Phase::Inbound | Phase::Holding { .. })));
+        let owner = sim.units.get(result).map(|u| u.owner);
+        assert_eq!(owner == Some(OWNER), admitted, "{profile:?} plan skips at the launch: {at_launch}");
     }
 }
 

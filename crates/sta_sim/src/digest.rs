@@ -65,7 +65,7 @@ fn _every_entity_field_has_a_section(e: &Entity) {
 /// not in the digest) here and in `Sim::digest`.
 fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
-        tick: _, clock: _, rng: _, units: _, labels: _, craft_names: _, players: _, ai_seats: _, script_order: _, mine_cast: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, map_depth: _, starts: _, regions: _, a1_hero_flags: _,
+        tick: _, clock: _, rng: _, units: _, labels: _, craft_names: _, players: _, ai_seats: _, plan_skips_tech: _, script_order: _, mine_cast: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, map_depth: _, starts: _, regions: _, a1_hero_flags: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, a1_maneuvers: _, a1_exploration: _, scout_plans: _, ship_upgrades: _, economy: _,
         production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, warp_ins: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, owner_changes: _, appearance_factions: _, approach_warp: _, engagement: _, invalid_targets: _, enemy_of_all: _, last_special_beneficial: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _, mine_arrays: _, script_objects: _, craft_systems: _, script_draw: _, game_speed_setting: _,
     } = s;
@@ -112,6 +112,7 @@ impl Sim {
             }
         }
         self.hash_idle_seats(&mut h);
+        self.hash_plan_skips_tech(&mut h);
         h.u64(self.units.next_id().0 as u64);
         h.u64(self.units.len() as u64);
         for e in self.units.iter() {
@@ -391,6 +392,9 @@ impl Sim {
                 row(None, "players", format!("{:?}", self.players.iter().map(|&(p, t)| (p.0, t.0)).collect::<Vec<_>>()));
                 if !self.ai_seats.is_empty() {
                     row(None, "ai seats", format!("{:?}", self.ai_seats.iter().map(|p| p.0).collect::<Vec<_>>()));
+                }
+                if !self.plan_skips_tech.is_empty() {
+                    row(None, "plans skipping tech", format!("{:?}", self.plan_skips_tech.iter().map(|p| p.0).collect::<Vec<_>>()));
                 }
                 if self.armada1() && !self.idle_seats.is_empty() {
                     row(None, "idle seats", format!("{:?}", self.idle_seats.iter().map(|p| p.0).collect::<Vec<_>>()));
@@ -700,6 +704,7 @@ mod tests {
             ("rng", Box::new(|s| { s.rng.next_u64(); }), "rng"),
             ("tick", Box::new(|s| { s.tick += 1; s.clock += 1; }), "roster"),
             ("ai seats", Box::new(|s| s.ai_seats.push(PlayerId(1))), "roster"),
+            ("plan skips tech", Box::new(|s| s.plan_skips_tech.push(PlayerId(1))), "roster"),
         ];
         for (name, change, section) in cases {
             let (sections, full) = effect(change);

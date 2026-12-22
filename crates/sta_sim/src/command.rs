@@ -61,6 +61,12 @@ pub enum CommandKind {
     /// A computer player's scouting plan outside missions (`orders::a2_scout`): only a seat a
     /// computer player runs may send it, and only the host sends it. Appended tag 7.
     ScoutPlan(ScoutPlan),
+    /// Whether a computer player's current AI plan lets the Fleet Operations 4.0 replacement
+    /// admission skip its tech test (`replacement`): sent by the seat's computer player whenever
+    /// that changes (a plan the seat loads, a skirmish stance, a mission switching the computer
+    /// player off), so every peer holds the same value. Only a seat a computer player runs may
+    /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 8.
+    PlanSkipsTech(bool),
 }
 
 /// How a computer player's craft on the scout order pick their points outside missions, in the
@@ -1194,6 +1200,15 @@ mod tests {
         let kind = CommandKind::GameSpeed(9);
         let bytes = postcard::to_allocvec(&kind).unwrap();
         assert_eq!(bytes, [6, 9]);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
+        assert_eq!(kind.order(), None);
+    }
+
+    #[test]
+    fn plan_skips_tech_appends_command_tag_8() {
+        let kind = CommandKind::PlanSkipsTech(true);
+        let bytes = postcard::to_allocvec(&kind).unwrap();
+        assert_eq!(bytes, [8, 1]);
         assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
         assert_eq!(kind.order(), None);
     }
