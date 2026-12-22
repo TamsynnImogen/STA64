@@ -1759,7 +1759,9 @@ impl Weapons {
         for u in units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             let area_hazard = super::a1_area_cannon::is_area_hazard(db, def);
-            if db.profile().is_armada2() && def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.probe.is_some())) {
+            // #2400: a unit without a behaviour controller fires nothing on its own (`controller`).
+            let passive = !crate::controller::acts_on_its_own(db, def);
+            if db.profile().is_armada2() && !passive && def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.probe.is_some())) {
                 self.fire_probes(tick, db, units, u, def, teams, specials, rng);
             }
             if def.hardpoints.is_empty() || (def.class.0 == "u_ball_obj" && !area_hazard) {
@@ -1787,7 +1789,8 @@ impl Weapons {
                 other => other,
             };
             // #1100: a dying unit fires nothing (read from the executable, static).
-            if u.flags.contains(UnitFlags::WEAPONS_OFF)
+            if passive
+                || u.flags.contains(UnitFlags::WEAPONS_OFF)
                 || u.flags.contains(UnitFlags::DYING)
                 || self.held.binary_search(&u.id).is_ok()
                 || specials.stasis(u.id, tick)

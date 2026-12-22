@@ -29,6 +29,9 @@ pub mod combat;
 pub mod colony;
 pub mod command;
 pub mod context;
+pub mod controller;
+#[cfg(test)]
+mod controller_tests;
 pub mod craft_names;
 pub mod craft_systems;
 pub mod script_draw;

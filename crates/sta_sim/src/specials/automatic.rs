@@ -220,6 +220,8 @@ impl Sim {
             || self.specials.stasis(unit.id, self.clock) || self.wormhole_transit.is_stuffed(unit.id)
             || self.scripted.a1_special_pending(unit.id)
             || self.alerts.state(unit.id) == AlertState::Green
+            // #2400: no automatic cast from a unit without a behaviour controller (`controller`).
+            || !crate::controller::acts_on_its_own(db, def)
         {
             return false;
         }

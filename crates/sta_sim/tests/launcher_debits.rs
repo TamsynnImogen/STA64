@@ -10,8 +10,10 @@ use sta_sim::setup::{Control, GameSetup, PlayerSetup};
 
 fn battle(profile: Profile, second: bool) -> GameSetup {
     let weapons = format!("#include \"cost.odf\"\nclassLabel = cannon\nrange = 180\nshotDelay = 0.1\nordName = quiet\nquantumTorpedoCost = {}\n", u8::from(second));
+    // Run by the craft controller: without one the shooter fires nothing on its own.
+    let shooter = format!("classLabel = craft\naiName = \"{}\"\nmaxHealth = 500\nrangeScan = 500\nmaxPhotonTorpedoes = 3\nmaxQuantumTorpedoes = 1\nweapon1 = gun\n", sta_content::Controller::Craft.ai_name());
     let files = [
-        ("shooter", "classLabel = craft\nmaxHealth = 500\nrangeScan = 500\nmaxPhotonTorpedoes = 3\nmaxQuantumTorpedoes = 1\nweapon1 = gun\n"),
+        ("shooter", shooter.as_str()),
         ("target", "classLabel = craft\nmaxHealth = 5000\n"),
         ("gun", weapons.as_str()),
         ("quiet", "classLabel = phaser\ndamageBase = 0\n"),
