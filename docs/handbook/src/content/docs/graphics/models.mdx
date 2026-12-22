@@ -11,6 +11,9 @@ sources:
   - crates/sta_assets/src/model.rs
   - crates/sta64/src/render/model_scene.rs
   - crates/sta64/src/render/hulls.rs
+  - crates/sta64/src/render/units.rs
+  - crates/sta64/src/input/select.rs
+  - crates/sta_content/src/rules.rs
   - docs/ARCHITECTURE.md
   - docs/M3D_NODE_SUPPORT.md
   - fixtures/models/README-gltf.md
@@ -156,6 +159,29 @@ the simulation come from the SOD.
 Native map objects can set `dont_load_SOD = 1` to omit their ordinary model.
 Legacy profiles ignore that key. Special classes still use their own drawing
 paths, including asteroid fields that draw individual rocks.
+
+## Small craft in the normal view
+
+In the Armada II family (stock Armada II, FO 3.x, FO 4 and Roots) a ship or
+station whose model is small is drawn larger while the normal map camera is on,
+as the original engine does: when its model radius (after `ScaleSOD`) is below
+`cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS` in `RTS_CFG.h`, it is drawn that radius
+over its own times larger, at most `cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE` times.
+A header without the keys keeps the engine's own values. Set the maximum to 1
+to keep every model at its own size.
+
+```c title="mymod/RTS_CFG.h"
+#include "RTS_CFG.h"
+float cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS = 20.0;
+float cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE = 1.5;
+```
+
+The growth is for drawing only: the simulation, ranges and collisions use the
+model's own size. The craft is drawn at its own size in the tactical view and
+during a cineractive. Its selection ring or bubble, its bars, its click area and
+its shield hits follow the drawn size; in the Roots profile its shield hits are
+then also scaled by its `shieldScale`. Armada I and STA64's own content draw
+every model at its own size.
 
 ## Armada I compatibility mods
 

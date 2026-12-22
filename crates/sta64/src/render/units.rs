@@ -47,6 +47,65 @@ mod defiant_tests;
 #[derive(Component)]
 pub struct SelectRadius(pub f32);
 
+/// A unit drawn at a scale of its own beyond its model's (#2304): today the Armada II family's strategic-view growth
+/// of small craft, the one such scale STA64 draws. The wormhole queue's, a colony ship's and an evolver's
+/// construction scales are further ones the original keeps in the same place; they are not joined here yet.
+///
+/// The rule (read from the Armada II executable, static; the Roots build leaves it as it is, read, static; the other
+/// Fleet Operations builds derived): when a craft is created (any class the engine builds on its craft class, which
+/// includes the stations), a craft whose model radius is below the header's minimum gets the growth
+/// [`sta_content::StrategicViewCfg::growth`] on all three axes. It is applied while the normal camera is on, and
+/// not under the tactical camera or a cineractive ([`overview_camera`]). The radius is the model's database radius
+/// (the largest vertex distance from its bounding box's centre, the size the shield caps measure against) after
+/// `scaleSOD` (INTERIM: that the instance radius the engine compares is this one is inferred, not traced).
+///
+/// [`place`] multiplies the root's scale by it, so the model and everything drawn in the unit's frame (the
+/// selection ring or bubble, the bars sized by the model's bounds, the strategic icon's size test) follow it;
+/// picking multiplies the click radius by it ([`drawn_scale`]); the shield caps and the shields-down drawing,
+/// drawn in the world, multiply by it too (`stock_shield_hits::shield_draw_scale`). The simulation never sees it.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct DrawnScale {
+    /// The growth registered when the model was attached.
+    pub growth: f32,
+    /// Whether it applies this frame (the normal camera is on).
+    pub active: bool,
+}
+
+impl DrawnScale {
+    /// The growth a unit of `def` drawn with `model` at `model_scale` (its `scaleSOD`) gets under `db`'s profile and
+    /// header, or `None` when it gets none.
+    pub fn for_unit(db: &sta_content::ContentDb, def: &sta_content::UnitDef, model: &Model, model_scale: f32) -> Option<DrawnScale> {
+        Self::for_class(db.profile(), &db.rules().strategic_view, &def.class, model, model_scale)
+    }
+
+    pub(crate) fn for_class(profile: sta_content::Profile, cfg: &sta_content::StrategicViewCfg, class: &sta_content::ClassLabel, model: &Model, model_scale: f32) -> Option<DrawnScale> {
+        if !(class.is_craft() || class.is_station()) {
+            return None;
+        }
+        let radius = crate::render::fx::stock_shield_hits::database_radius(model)? * model_scale;
+        cfg.growth(profile, radius).map(|growth| DrawnScale { growth, active: false })
+    }
+}
+
+/// The scale `unit` is drawn at beyond its model's this frame, or `None` when it is drawn at its own size. The one
+/// place the render side asks it, so further scales join here.
+pub fn drawn_scale_of(unit: Option<&DrawnScale>) -> Option<f32> {
+    unit.filter(|d| d.active).map(|d| d.growth)
+}
+
+/// [`drawn_scale_of`], 1 at the unit's own size: the factor on its click radius.
+pub fn drawn_scale(unit: Option<&DrawnScale>) -> f32 {
+    drawn_scale_of(unit).unwrap_or(1.0)
+}
+
+/// Whether the normal (overview) camera is the one drawing the map: not the Armada II tactical camera and no
+/// cineractive (the engine's view record is 0 only for its normal camera, 1 for the tactical camera, 2 in a
+/// cineractive; read from the executable, static; that STA64's script cineractive stands for the engine's is
+/// INTERIM).
+pub(crate) fn overview_camera(tactical: Option<&crate::input::camera_tactical::TacticalView>, cine: Option<&crate::ui::presentation::CineractiveState>) -> bool {
+    !tactical.is_some_and(|t| t.is_active()) && !cine.is_some_and(|c| c.on)
+}
+
 /// Whose eyes the map is drawn through. `None` shows every unit in the view; `Some(p)` what
 /// `WorldView::visible_to(p)` lists, plus neutral scenery (see [`is_scenery_class`]), which stays drawn unseen.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -711,6 +770,9 @@ pub(crate) fn attach_models(
         if let Some((lo, hi)) = bounds {
             commands.entity(e).insert(crate::render::overlays::ModelBounds::from_legacy(lo, hi, model_scale));
         }
+        if override_model.is_none() && let Some(drawn) = DrawnScale::for_unit(&content.0, def, &model, model_scale) {
+            commands.entity(e).insert(drawn);
+        }
         if override_model.is_none() && let Some(shield) = shield {
             let pad = def.stats.shield_pad.map(sta_sim::Fixed::to_f32);
             let profile = content.0.profile();
@@ -953,15 +1015,31 @@ pub(super) fn interpolated_attitude(link: &SimLink, id: EntityId, alpha: f32) ->
 }
 
 /// Place each unit between its last two ticks.
-pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<Res<crate::editor::Editing>>, mut scaled: Local<HashSet<Entity>>, mut q: Query<(Entity, &SimEntity, &mut Transform)>) {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place(
+    link: Res<SimLink>,
+    clock: Res<AnimClock>,
+    editing: Option<Res<crate::editor::Editing>>,
+    tactical: Option<Res<crate::input::camera_tactical::TacticalView>>,
+    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    mut scaled: Local<HashSet<Entity>>,
+    mut q: Query<(Entity, &SimEntity, &mut Transform, Option<&mut DrawnScale>)>,
+) {
     let alpha = clock.alpha().clamp(0.0, 1.0);
+    let overview = overview_camera(tactical.as_deref(), cine.as_deref());
     let pod_axes: std::collections::BTreeMap<_, _> = link.production().iter()
         .filter_map(|row| row.research.as_ref())
         .flat_map(|research| research.pods.iter())
         .map(|pod| (pod.entity, pod.axes))
         .collect();
-    for (e, u, mut tf) in &mut q {
+    for (e, u, mut tf, drawn) in &mut q {
         let Some((pos, h)) = link.interpolate(u.0, alpha) else { continue };
+        let drawn = drawn.map_or(1.0, |mut d| {
+            if d.active != overview {
+                d.active = overview;
+            }
+            drawn_scale(Some(&d))
+        });
         tf.translation = to_bevy(editing.as_ref().and_then(|editing| editing.preview_position(u.0))
             .map_or(pos, |at| at.to_f32()));
         // The model's front (+Z in the files) is Bevy's -Z after the mirror, which
@@ -988,9 +1066,12 @@ pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<R
             .map(|s| Vec3::from(s.map(|c| c.to_f32())).max(Vec3::splat(MIN_SCRIPT_SCALE)));
         // Reset our overrides after their view rows disappear, even when
         // several simulation ticks have passed between rendered frames.
-        let scale = if pose.is_some() || model_scale.is_some() || script_scale.is_some() {
+        // The strategic-view growth multiplies whatever else scales the unit, as the engine multiplies a craft's
+        // scale effects together (read from the executable, static; with the script's and a class's own scale
+        // INTERIM: not traced).
+        let scale = if pose.is_some() || model_scale.is_some() || script_scale.is_some() || drawn != 1.0 {
             scaled.insert(e);
-            Some(pose.map_or(Vec3::ONE, |(_, scale)| scale) * model_scale.or(script_scale).unwrap_or(Vec3::ONE))
+            Some(pose.map_or(Vec3::ONE, |(_, scale)| scale) * model_scale.or(script_scale).unwrap_or(Vec3::ONE) * drawn)
         } else {
             scaled.remove(&e).then_some(Vec3::ONE)
         };
@@ -1372,6 +1453,79 @@ mod view_tests {
 
     /// #2028 H1: a script's `entity.scale` draws the unit at that scale per axis and is cleared with its
     /// row; a class that animates its own scale (a model scale row) wins.
+    /// A model whose two vertices lie `r` from the centre of its box (its database radius is `r`).
+    fn model_of_radius(r: f32) -> Model {
+        use sta_assets::a2fmt::Matrix34;
+        use sta_assets::model::{Mesh as ModelMesh, Node, NodeKind, SourceFormat};
+        let mesh = ModelMesh { positions: vec![[-r, 0.0, 0.0], [r, 0.0, 0.0]], uvs: vec![], groups: vec![], two_sided: false, flags: 0 };
+        Model {
+            format: SourceFormat::Sod, version: 1.93, materials: vec![],
+            nodes: vec![Node { name: "hull".into(), parent: None, children: vec![], transform: Matrix34::IDENTITY, kind: NodeKind::Mesh(mesh) }],
+            channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None,
+        }
+    }
+
+    /// #2304: in every Armada II-family profile a craft or station whose model radius (after `scaleSOD`) is below
+    /// the header's minimum gets the capped growth; a larger one, any other class, Armada I and STA64's own content
+    /// none.
+    #[test]
+    fn small_craft_and_stations_of_the_armada_ii_family_get_the_strategic_growth() {
+        use sta_content::{ClassLabel, Profile, StrategicViewCfg};
+        let cfg = StrategicViewCfg { min_object_radius: Some(Fixed::from_int(40)), max_object_scale: Some(Fixed::from_f64(1.5)) };
+        let class = |name: &str| ClassLabel(name.into());
+        let growth = |profile, class: &ClassLabel, r: f32, scale: f32| DrawnScale::for_class(profile, &cfg, class, &model_of_radius(r), scale).map(|d| d.growth);
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(growth(profile, &class("craft"), 32.0, 1.0), Some(1.25), "{profile:?}");
+            assert_eq!(growth(profile, &class("fighter"), 5.0, 1.0), Some(1.5), "capped: {profile:?}");
+            assert_eq!(growth(profile, &class("starbase"), 20.0, 1.0), Some(1.5), "a station is a craft to the engine: {profile:?}");
+            // The radius is the model's after `scaleSOD`.
+            assert_eq!(growth(profile, &class("craft"), 16.0, 2.0), Some(1.25), "{profile:?}");
+            assert_eq!(growth(profile, &class("craft"), 40.0, 1.0), None, "at the minimum: {profile:?}");
+            for other in ["planet", "asteroid", "nebula_obj", "background_obj", "minefield"] {
+                assert_eq!(growth(profile, &class(other), 5.0, 1.0), None, "{other} {profile:?}");
+            }
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(growth(profile, &class("craft"), 5.0, 1.0), None, "{profile:?}");
+        }
+    }
+
+    /// #2304: the growth multiplies the unit's drawn scale while the normal camera is on, and not under the tactical
+    /// camera or a cineractive; it multiplies a script's scale; the click radius follows it.
+    #[test]
+    fn the_strategic_growth_is_drawn_only_under_the_normal_camera() {
+        let id = EntityId(1);
+        let plain = view(0, vec![unit(1, 0, 100, UnitFlags::default())], Vec::new());
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SimLink::new(Box::new(Views(vec![plain.clone()], 0)), Box::new(LocalRouter::new()), PlayerId::BENCH))
+            .insert_resource(AnimClock::new(crate::clock::ClockMode::Bench { step: 0.0 }, 0))
+            .add_systems(Update, place);
+        let grown = app.world_mut().spawn((SimEntity(id), Transform::IDENTITY, DrawnScale { growth: 1.5, active: false })).id();
+        let other = app.world_mut().spawn((SimEntity(EntityId(2)), Transform::IDENTITY)).id();
+        let scale = |app: &App, e| app.world().get::<Transform>(e).unwrap().scale;
+        let click = |app: &App| drawn_scale(app.world().get::<DrawnScale>(grown)) * 10.0;
+        app.update();
+        assert_eq!((scale(&app, grown), scale(&app, other)), (Vec3::splat(1.5), Vec3::ONE));
+        assert_eq!(click(&app), 15.0);
+        app.insert_resource(crate::input::camera_tactical::TacticalView::active_for_test());
+        app.update();
+        assert_eq!(scale(&app, grown), Vec3::ONE, "tactical camera");
+        assert_eq!(click(&app), 10.0);
+        app.insert_resource(crate::input::camera_tactical::TacticalView::default());
+        app.insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+        app.update();
+        assert_eq!(scale(&app, grown), Vec3::ONE, "cineractive");
+        app.insert_resource(crate::ui::presentation::CineractiveState::default());
+        app.update();
+        assert_eq!(scale(&app, grown), Vec3::splat(1.5), "back to the normal camera");
+        let mut scripted = view(1, plain.units.clone(), Vec::new());
+        scripted.appearance.script_scales.push((id, [Fixed::from_int(2), Fixed::ONE, Fixed::ONE]));
+        app.world_mut().resource_mut::<SimLink>().feed(Arc::new(scripted));
+        app.update();
+        assert_eq!(scale(&app, grown), Vec3::new(3.0, 1.5, 1.5), "the growth multiplies a script's scale");
+    }
+
     #[test]
     fn a_script_scale_is_drawn_unless_the_class_scales_itself() {
         let id = EntityId(1);

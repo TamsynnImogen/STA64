@@ -167,6 +167,9 @@ pub const READ_CFG_KEYS: &[&str] = &[
     "cfgTACTICAL_WHERE_MODE",
     "DISABLE_HEIGHT_CHANGE",
     "GRID_FX_MAX_SIZE",
+    // #2304: the strategic-view growth of small craft (`StrategicViewCfg`, render only).
+    "cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS",
+    "cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE",
     // #1153: the chunk settings (`ChunkCfg`, typed, not applied yet).
     "ST3D_CHUNK_MANAGER_MAX_CHUNKS",
     "ST3D_CHUNK_SIZE_FACTOR",

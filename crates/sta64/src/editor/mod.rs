@@ -731,7 +731,7 @@ fn tools(
         if let Some(aim) = world_aim.filter(|a| a.cursor.distance(start) > CLICK_RADIUS) {
             let rect = Rect::from_corners(start, aim.cursor);
             let mut hits = Vec::new();
-            for (sim, _, gt, strategic) in &targets {
+            for (sim, _, gt, strategic, _) in &targets {
                 if link.real_curr().unit(sim.0).is_some_and(|u| editable(&content.0, u.def))
                     && aim.project(crate::input::select::visual_centre(gt, strategic)).is_some_and(|p| rect.contains(p))
                 {

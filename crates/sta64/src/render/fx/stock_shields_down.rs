@@ -12,8 +12,10 @@
 //!   mount; without the key, or when that model does not load, the default (read from the hooks, static).
 //! - **Frame**: the target's transform, then the shield ellipsoid's axes divided by the model's database radius
 //!   (`stock_shield_hits::database_radius`), so a model whose vertices lie at its database radius lies on the ellipsoid (read from data, measured). The
-//!   ellipsoid is `impacts::shield_axes` (INTERIM, until SIM-32). Roots' `shieldScale` does not scale it: the
-//!   model is drawn with an identity frame that no ordnance collision moves (read from the executable, static).
+//!   ellipsoid is `impacts::shield_axes` (INTERIM, until SIM-32). It shares the caps' draw: a craft drawn at a scale
+//!   of its own (the strategic view's growth of a small craft) has it drawn at that scale, and under Roots also times
+//!   its `shieldScale`; at the craft's own size the key does not scale it, the model being drawn with an identity frame
+//!   that no ordnance collision moves (read from the executable, static; `stock_shield_hits::shield_draw_scale`).
 //! - **When**: the bands appear in the tick a shield pool reaches zero (the sim's `ShieldsDown` event, measured) and
 //!   are removed in the tick the pool is above zero again, which the sim's zero-shield hold (feature
 //!   `shield_zero_hold`, #1101) puts `shieldDelay` after the last damage taken at zero (measured). The
@@ -324,7 +326,7 @@ pub(super) fn place(
         }
         let Some(r_db) = assets_for(assets.as_deref(), models.as_deref(), s.model.as_deref()).map(|a| a.r_db) else { continue };
         let (centre, rot, axes) = body.shield_frame();
-        *tf = Transform { translation: centre, rotation: rot, scale: axes / r_db.max(1e-3) };
+        *tf = Transform { translation: centre, rotation: rot, scale: axes / r_db.max(1e-3) * ctx.shield_draw_scale(&link, s.unit) };
     }
 }
 
