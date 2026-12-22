@@ -1,4 +1,4 @@
-# PR #0: ODF: a toggled-off hologram runs out as in the original
+# PR #2478: ODF: a toggled-off hologram runs out as in the original
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|

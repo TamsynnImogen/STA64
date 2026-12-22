@@ -1,4 +1,4 @@
-# toggle: hologram run-out (PR #0)
+# toggle: hologram run-out (PR #2478)
 
 ## Follow-ups
 
