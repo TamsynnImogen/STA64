@@ -1,4 +1,4 @@
-# PR #0: Computer players plan and recycle with their handicapped costs
+# PR #2486: Computer players plan and recycle with their handicapped costs
 
 Evidence grade for every row: read from the executable, static (stock Armada II family).
 
