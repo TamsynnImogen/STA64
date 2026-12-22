@@ -193,7 +193,7 @@ fn main() {
     // Every sound an ODF names (weapon fire, unit select/acknowledge/attack/ambient,
     // explosion: its `fireball` ODF's `explSound`, read since #1224)
     // must resolve to a file or an event, as the client's sound bank finds them.
-    let mut bank = sta_assets::audio::SoundBank::load(&vfs);
+    let mut bank = db.profile().sound_lookup().bank(&vfs);
     let mut sounds: Vec<(String, String, Option<String>)> = Vec::new();
     for w in db.weapons() {
         if let Some(s) = &w.fire_sound {

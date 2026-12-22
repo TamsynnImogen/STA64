@@ -4,6 +4,7 @@ description: Quick start for replacing sounds, voices and movies, and the format
 status: partial
 sources:
   - crates/sta_assets/src/audio.rs
+  - crates/sta_content/src/profile.rs
   - crates/sta64/src/audio/sfx.rs
   - crates/sta64/src/audio/voices.rs
   - crates/sta_sim/src/production/mod.rs
@@ -74,17 +75,21 @@ A name may carry any extension, or none, and a folder; only the stem counts.
 So `"zap.wav"` can be served by `zap.ogg`.
 
 - A file in a **higher layer** (your mod) always beats a file in a lower one.
-- Within one layer, the newest format wins: Ogg, then WAV, then MP3.
+- Within one layer, STA64 looks for Ogg first, then WAV, then MP3.
 - A name that is an event name in the sound event table plays that event's sound
   for the player's race; any other name is a file stem.
 - Sound files live in the sound folders of the layer (effects, voice-over and
-  music). Armada I content may also keep them in its own flat sound folder.
+  music). The Armada I profile also looks for WAV files directly inside
+  `addon`. For example, `addon/zap.wav` takes precedence over
+  `sounds/effects/zap.wav` in the same layer. This also works for a menu
+  sound, a voice or music. Keep subfolders and other formats in the usual
+  sound folders.
 
 ### Formats
 
 | Format | Notes |
 |---|---|
-| WAV | 8, 16, 24 and 32 bit PCM and 32 bit float; truncated data sizes written by old tools are tolerated |
+| WAV | 8, 16, 24 and 32 bit PCM, 32 bit float or MPEG Layer III. The reader tolerates truncated data sizes written by old tools. |
 | Ogg Vorbis | decoded in pure Rust |
 | MP3 (also MP1 and MP2) | tags skipped, encoder delay trimmed |
 

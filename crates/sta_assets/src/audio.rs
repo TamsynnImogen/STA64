@@ -2,7 +2,7 @@
 //!
 //! The engine and its mods name sounds as `"phaser.wav"` or by event
 //! (`"EnemyEngaged"`); files live under `sounds/effects`, `sounds/voiceover`,
-//! `sounds/music` and (Armada I) `wav`. Fleet Operations ships many of them
+//! `sounds/music`, `wav` and (Armada I) the top level of `addon`. Fleet Operations ships many of them
 //! as Ogg Vorbis and the Roots mods as MP3, so lookup works by stem:
 //!
 //! - a file in a higher-priority mod layer always wins;
@@ -11,7 +11,7 @@
 //!
 //! Decoding is pure Rust and permissively licensed: WAV is parsed here (8, 16,
 //! 24 and 32 bit PCM and 32 bit float, tolerating the truncated `data` sizes
-//! old tools wrote), Ogg Vorbis by `lewton` (MIT OR Apache-2.0) and MPEG audio
+//! old tools wrote, and MP3 in WAVE), Ogg Vorbis by `lewton` (MIT OR Apache-2.0) and MPEG audio
 //! (MP3, with MP1/MP2) by `nanomp3` (MIT OR Apache-2.0). Everything comes out
 //! as [`Audio`]: stereo `f32` frames at the file's own sample rate.
 //!
@@ -142,7 +142,7 @@ fn le32(b: &[u8]) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
 
-/// RIFF/WAVE: PCM 8-32 bit and float, also in a `WAVE_FORMAT_EXTENSIBLE` header.
+/// RIFF/WAVE: PCM 8-32 bit, float and MPEG Layer III. Accept extensible headers.
 pub fn decode_wav(bytes: &[u8]) -> Result<Audio, AudioError> {
     let err = |s: &str| AudioError::Wav(s.to_owned());
     if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
@@ -182,6 +182,11 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Audio, AudioError> {
     let data = data.unwrap_or(&[]);
     if channels == 0 || rate == 0 {
         return Err(err("zero channels or sample rate"));
+    }
+    // WAVE_FORMAT_MPEGLAYER3. Armada I add-ons include mono and stereo WAVs
+    // with compressed frames in the data chunk and zero bits per sample.
+    if tag == 0x0055 {
+        return decode_mp3(data);
     }
     let ch = channels as usize;
     let samples: Box<dyn Iterator<Item = f32>> = match (tag, bits) {
@@ -228,32 +233,82 @@ pub fn decode_mp3(bytes: &[u8]) -> Result<Audio, AudioError> {
     Ok(Audio { sample_rate: d.sample_rate, frames: frames_from_interleaved(d.samples.into_iter(), channels).into() })
 }
 
-/// The best file for a sound named `name`: the VFS path and its format.
+/// Lookup for one mounted profile. Armada I checks the add-on directory
+/// for WAVs used by the shell, effects, voices and music (#2463).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SoundLookup {
+    #[default]
+    Standard,
+    ArmadaOne,
+}
+
+impl SoundLookup {
+    /// Mod layer first, then STA64's format preference. Only a WAV directly
+    /// inside addon wins the tie against the ordinary WAV in its layer.
+    pub fn find(self, vfs: &Vfs, name: &str) -> Option<(String, SoundFormat)> {
+        let ordinary = find_sound(vfs, name);
+        if self == Self::ArmadaOne {
+            let addon = format!("addon/{}.wav", crate::stem(name)).to_ascii_lowercase();
+            if let Some((layer, _)) = vfs.resolve(&addon) {
+                if let Some((path, format)) = &ordinary
+                    && let Some((other, _)) = vfs.resolve(path)
+                    && (other < layer || (other == layer && *format == SoundFormat::Ogg))
+                {
+                    return ordinary;
+                }
+                return Some((addon, SoundFormat::Wav));
+            }
+        }
+        ordinary
+    }
+
+    /// Every file in a sound directory, including alternative encodings.
+    pub fn list(self, vfs: &Vfs) -> Vec<String> {
+        let mut out: Vec<String> = SOUND_DIRS
+            .iter()
+            .flat_map(|d| vfs.list(d))
+            .filter(|p| p.rsplit_once('.').is_some_and(|(_, e)| SoundFormat::from_extension(e).is_some()))
+            .collect();
+        if self == Self::ArmadaOne {
+            out.extend(vfs.list("addon").into_iter().filter(|path| {
+                path.strip_prefix("addon/").is_some_and(|name| !name.contains('/') && name.ends_with(".wav"))
+            }));
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Find and decode one file without retaining a cache.
+    pub fn load(self, vfs: &Vfs, name: &str) -> Option<Result<Audio, AudioError>> {
+        let (path, _) = self.find(vfs, name)?;
+        Some(match vfs.read(&path)? {
+            Ok(bytes) => decode(&bytes),
+            Err(e) => Err(AudioError::Io(format!("{path}: {e}"))),
+        })
+    }
+
+    pub fn bank(self, vfs: &Vfs) -> SoundBank {
+        SoundBank { lookup: self, events: Events::load(vfs), params: AudioParams::load(vfs), ..Default::default() }
+    }
+}
+
+/// The best file in the standard directories for a sound named `name`: the VFS path and its format.
 /// `name` may carry any extension (or none) and a folder; only its stem counts.
 pub fn find_sound(vfs: &Vfs, name: &str) -> Option<(String, SoundFormat)> {
     let formats = SoundFormat::PREFERENCE.map(|f| (f, f.extension()));
     find_best(vfs, name, &SOUND_DIRS, &formats)
 }
 
-/// Every sound file visible in the VFS (VFS paths, sorted, deduplicated).
+/// Every sound file in the standard directories. Use [`SoundLookup::list`]
+/// when the mounted profile is known.
 pub fn list_sounds(vfs: &Vfs) -> Vec<String> {
-    let mut out: Vec<String> = SOUND_DIRS
-        .iter()
-        .flat_map(|d| vfs.list(d))
-        .filter(|p| p.rsplit_once('.').is_some_and(|(_, e)| SoundFormat::from_extension(e).is_some()))
-        .collect();
-    out.sort();
-    out.dedup();
-    out
+    SoundLookup::Standard.list(vfs)
 }
 
-/// Find and decode `name`.
+/// Find and decode `name` in the standard directories.
 pub fn load_sound(vfs: &Vfs, name: &str) -> Option<Result<Audio, AudioError>> {
-    let (path, _) = find_sound(vfs, name)?;
-    Some(match vfs.read(&path)? {
-        Ok(bytes) => decode(&bytes),
-        Err(e) => Err(AudioError::Io(format!("{path}: {e}"))),
-    })
+    SoundLookup::Standard.load(vfs, name)
 }
 
 // ---- events.dat / events.odf ------------------------------------------------
@@ -574,6 +629,7 @@ pub struct Resolved {
 pub struct SoundBank {
     pub events: Events,
     pub params: AudioParams,
+    lookup: SoundLookup,
     cache: HashMap<String, Option<Arc<Audio>>>,
     /// Files that failed to decode, with the reason; for logs and reports.
     pub failures: Vec<(String, String)>,
@@ -581,7 +637,12 @@ pub struct SoundBank {
 
 impl SoundBank {
     pub fn load(vfs: &Vfs) -> SoundBank {
-        SoundBank { events: Events::load(vfs), params: AudioParams::load(vfs), ..Default::default() }
+        SoundLookup::Standard.bank(vfs)
+    }
+
+    /// File-only lookup for callers checking whether a button has a cue.
+    pub fn find_file(&self, vfs: &Vfs, name: &str) -> Option<(String, SoundFormat)> {
+        self.lookup.find(vfs, name)
     }
 
     /// Resolve a name to a file without decoding it. A name with an audio
@@ -592,10 +653,10 @@ impl SoundBank {
         let has_ext = name.rsplit_once('.').is_some_and(|(_, e)| SoundFormat::from_extension(e).is_some());
         if !has_ext && let Some(e) = self.events.get(name) {
             let entry = self.events.pick(name, race, variant)?;
-            let (path, format) = find_sound(vfs, &entry.file)?;
+            let (path, format) = self.find_file(vfs, &entry.file)?;
             return Some(Resolved { path, format, event: Some(e.name.clone()) });
         }
-        let (path, format) = find_sound(vfs, name)?;
+        let (path, format) = self.find_file(vfs, name)?;
         Some(Resolved { path, format, event: None })
     }
 
@@ -666,6 +727,27 @@ mod tests {
         assert_eq!(&*a.frames, &[[0.5, -0.5], [100.0 / 32768.0, 200.0 / 32768.0]]);
         let d: Vec<u8> = [1i16, 2, 3, 4, 5, 6].iter().flat_map(|s| s.to_le_bytes()).collect();
         assert_eq!(decode(&wav(1, 3, 8000, 16, &d)).unwrap().frames.len(), 2, "a frame per three samples");
+    }
+
+    #[test]
+    fn mp3_in_wave_uses_just_the_data_chunk() {
+        // Four silent MPEG-1 Layer III frames, 128 kbps stereo, 44.1 kHz.
+        let mut frame = [0; 417];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+        let stream = frame.repeat(4);
+        let mut bytes = wav(0x55, 2, 44_100, 0, &stream);
+        bytes.extend(b"JUNK");
+        bytes.extend((stream.len() as u32).to_le_bytes());
+        bytes.extend(&stream);
+        let size = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&size.to_le_bytes());
+
+        let sound = decode(&bytes).unwrap();
+        assert_eq!(sound.sample_rate, 44_100);
+        assert_eq!(sound.frames.len(), 4 * 1152);
+        assert!(sound.frames.iter().all(|s| *s == [0.0; 2]));
+        assert!(matches!(decode(&wav(0x55, 1, 16_000, 0, b"broken")), Err(AudioError::Mp3(_))));
+        assert!(matches!(decode(&wav(0x23, 1, 16_000, 0, &stream)), Err(AudioError::Wav(_))));
     }
 
     #[test]
@@ -807,6 +889,57 @@ CANNOTREPAIR{
     }
 
     #[test]
+    fn armada_one_addon_wavs_override_peers_and_respect_layers() {
+        use sta_vfs::sta_write::{Compression, Content, pack};
+
+        let dir = std::env::temp_dir().join(format!("sta64-2463-wav-{}", std::process::id()));
+        let base = dir.join("base");
+        let child = dir.join("child");
+        let cue = |n| wav(1, 1, 8000, 8, &vec![128; n]);
+        write(&base, "AdDon/Signal.Wav", &cue(3));
+        write(&base, "sounds/effects/signal.wav", &cue(5));
+        write(&base, "addon/theme.wav", &cue(4));
+        write(&base, "sounds/music/theme.wav", &cue(6));
+        write(&base, "addon/hover.wav", &cue(7));
+        write(&base, "addon/hidden.wav", &cue(8));
+        write(&base, "addon/tone.wav", &cue(1));
+        write(&base, "sounds/effects/tone.ogg", &cue(2));
+        write(&base, "addon/not_wav.ogg", &cue(1));
+        write(&base, "addon/nested/no.wav", &cue(1));
+        write(&base, "events.odf", b"Call{\n Table\n Sound <red> \"Signal.wav\"\n}\n");
+        let archive = pack(vec![
+            ("addon/packed.wav".into(), Content::Data(cue(9))),
+            ("addon/hidden.wav".into(), Content::Whiteout),
+        ], Compression::Auto).unwrap();
+        write(&child, "overrides.sta", &archive);
+        write(&child, "sounds/effects/hover.mp3", &cue(10));
+        let mut vfs = Vfs::default();
+        vfs.push_dir("child".into(), child).unwrap();
+        vfs.push_dir("base".into(), base).unwrap();
+
+        let lookup = SoundLookup::ArmadaOne;
+        let mut bank = lookup.bank(&vfs);
+        let direct = bank.audio(&vfs, "Signal", None, 0).unwrap();
+        assert_eq!(direct.frames.len(), 3);
+        assert!(Arc::ptr_eq(&direct, &bank.audio(&vfs, "Call", Some("red"), 0).unwrap()));
+        assert_eq!(bank.audio(&vfs, "theme.WAV", None, 0).unwrap().frames.len(), 4);
+        assert_eq!(bank.audio(&vfs, "PACKED", None, 0).unwrap().frames.len(), 9);
+        assert_eq!(lookup.find(&vfs, "hover").unwrap().0, "sounds/effects/hover.mp3");
+        assert_eq!(lookup.find(&vfs, "tone").unwrap().1, SoundFormat::Ogg);
+        for name in ["hidden", "missing", "nested/no.wav", "not_wav"] {
+            assert_eq!(lookup.find(&vfs, name), None);
+        }
+        assert_eq!(SoundBank::load(&vfs).audio(&vfs, "Call", Some("red"), 0).unwrap().frames.len(), 5);
+        assert_eq!(find_sound(&vfs, "packed"), None);
+        assert_eq!(lookup.load(&vfs, "Signal").unwrap().unwrap().frames.len(), 3);
+        let files = lookup.list(&vfs);
+        assert!(files.iter().any(|f| f == "addon/packed.wav"));
+        assert!(files.iter().all(|f| !f.contains("hidden") && !f.contains("nested") && !f.contains("not_wav")));
+        drop(vfs);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn lookup_prefers_layer_then_ogg_wav_mp3() {
         let dir = std::env::temp_dir().join(format!("sta64-con10-{}", std::process::id()));
         let (base, modd) = (dir.join("base"), dir.join("mod"));
@@ -853,18 +986,21 @@ CANNOTREPAIR{
     // - STA64_TEST_AUDIO_DIRS: plain game folders (A1 / A2 retail), each mounted
     //   as one layer; separated by the platform's path separator.
 
-    fn mounts() -> Vec<(String, Vfs)> {
+    fn mounts() -> Vec<(String, Vfs, SoundLookup)> {
         let mut out = Vec::new();
         if let Ok(root) = std::env::var("STA64_TEST_INSTALL") {
             let m = std::env::var("STA64_TEST_MOD").ok();
             let vfs = Vfs::mount_install(Path::new(&root), m.as_deref()).unwrap();
-            out.push((format!("{} [{}]", root, m.as_deref().unwrap_or("Data")), vfs));
+            out.push((format!("{} [{}]", root, m.as_deref().unwrap_or("Data")), vfs, SoundLookup::Standard));
         }
         if let Some(dirs) = std::env::var_os("STA64_TEST_AUDIO_DIRS") {
             for dir in std::env::split_paths(&dirs) {
                 let mut vfs = Vfs::default();
                 vfs.push_dir("root".into(), PathBuf::from(&dir)).unwrap();
-                out.push((dir.display().to_string(), vfs));
+                // These are flat retail folders. Layered installs use the
+                // profile-aware survey in sta_content.
+                let lookup = if vfs.layers()[0].zfs.is_empty() { SoundLookup::Standard } else { SoundLookup::ArmadaOne };
+                out.push((dir.display().to_string(), vfs, lookup));
             }
         }
         out
@@ -890,11 +1026,11 @@ CANNOTREPAIR{
 
     #[test]
     fn every_installed_sound_decodes_and_every_named_sound_resolves() {
-        for (label, vfs) in mounts() {
+        for (label, vfs, lookup) in mounts() {
             // 1. Every installed WAV, MP3 and OGG decodes.
             let mut by_format: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
             let (mut failed, mut frames, mut empty) = (Vec::new(), 0usize, 0usize);
-            let files = list_sounds(&vfs);
+            let files = lookup.list(&vfs);
             for p in &files {
                 let ext = SoundFormat::from_extension(p.rsplit_once('.').unwrap().1).unwrap();
                 let bytes = vfs.read(p).unwrap().unwrap();
@@ -918,13 +1054,13 @@ CANNOTREPAIR{
             }
 
             // 2. Every event sound resolves.
-            let bank = SoundBank::load(&vfs);
+            let bank = lookup.bank(&vfs);
             let mut missing_events = BTreeSet::new();
             let mut entries = 0;
             for e in bank.events.iter() {
                 for s in &e.sounds {
                     entries += 1;
-                    if find_sound(&vfs, &s.file).is_none() {
+                    if bank.find_file(&vfs, &s.file).is_none() {
                         missing_events.insert(s.file.to_ascii_lowercase());
                     }
                 }
@@ -941,7 +1077,12 @@ CANNOTREPAIR{
 
             // 3. Every sound an ODF names resolves (by file, or by event for event keys).
             let (mut odf_names, mut odf_missing, mut odfs) = (BTreeSet::new(), BTreeSet::new(), 0);
-            for p in vfs.list("odf").into_iter().filter(|p| p.ends_with(".odf")) {
+            let mut paths = vfs.list("odf");
+            if lookup == SoundLookup::ArmadaOne {
+                paths.extend(vfs.list("addon").into_iter().filter(|p| !p["addon/".len()..].contains('/')));
+                paths.extend(vfs.list("").into_iter().filter(|p| !p.contains('/')));
+            }
+            for p in paths.into_iter().filter(|p| p.ends_with(".odf")) {
                 let Some(Ok(b)) = vfs.read(&p) else { continue };
                 odfs += 1;
                 for en in sta_odf::parse(&String::from_utf8_lossy(&b)).entries {
@@ -970,7 +1111,7 @@ CANNOTREPAIR{
                     dlls += 1;
                     for s in sound_strings(&b) {
                         dll_names.insert(s.to_ascii_lowercase());
-                        if find_sound(&vfs, &s).is_none() {
+                        if bank.find_file(&vfs, &s).is_none() {
                             dll_missing.insert(s.to_ascii_lowercase());
                         }
                     }
