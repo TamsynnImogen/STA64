@@ -1,4 +1,4 @@
-# PR #NN: Roots: shieldScale on every shield draw
+# PR #2506: Roots: shieldScale on every shield draw
 
 Evidence grade: read from the Roots hook and executable, static.
 
