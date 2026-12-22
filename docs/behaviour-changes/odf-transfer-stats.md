@@ -1,4 +1,4 @@
-# PR #0: ODF: transferStats carries timed effects and Roots colony state to the replacement
+# PR #2473: ODF: transferStats carries timed effects and Roots colony state to the replacement
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|

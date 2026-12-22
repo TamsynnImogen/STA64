@@ -1,4 +1,4 @@
-# transferStats carries timed effects and Roots colony state (PR #0)
+# transferStats carries timed effects and Roots colony state (PR #2473)
 
 ## Needs your check
 
