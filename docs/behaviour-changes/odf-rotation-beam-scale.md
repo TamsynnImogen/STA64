@@ -1,4 +1,4 @@
-# PR #NNNN: Background spin direction and class; beam scales unclamped
+# PR #2501: Background spin direction and class; beam scales unclamped
 
 Evidence grade for every row: read from the executable, static (stock Armada II; Fleet Operations 3.x, 4.0 Evolution
 and Roots run the same routines unchanged, their hooks do not touch them). Armada I is not measured and keeps its
