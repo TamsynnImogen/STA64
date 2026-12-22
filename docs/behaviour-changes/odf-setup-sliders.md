@@ -1,4 +1,4 @@
-# PR #0: Game setup: AI build-time, AI resource-cost and unit cost sliders
+# PR #2493: Game setup: AI build-time, AI resource-cost and unit cost sliders
 
 Evidence grade: read from the hooks' setup forms, static.
 
