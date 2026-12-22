@@ -12,7 +12,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A1] weapon (2): `toHitWarpModifier`, `warpToHitModifier`
 - [ ] [A1 A2] weapon (13): `hitChance`, `stopToHitModifier`, `toHitStopModifier`, `buttonSlot`, `switchToAttack`, `beneficial`, `AItargetLocation`, `targetAlliedCraft`, `targetEnemyBuildings`, `targetEnemyCraft`, `targetAlliedBuildings`, `offSound`, `regularWeaponDelay`
 - [ ] [A2] weapon (3): `impulseToHitModifier`, `toHitImpulseModifier`, `targetEnemyPlanets`
-- [ ] [FO] weapon (3): `showEffectIcon`, `hasNegativeEffectOnOwner`, `showAsEffectIcon`
+- [x] [FO] weapon (3): `showEffectIcon`, `hasNegativeEffectOnOwner`, `showAsEffectIcon`
 - [ ] [A1] ordnance (1): `shotSound`
 - [ ] [A1 A2] ordnance (2): `shotInfo`, `shieldGeometryName`
 - [ ] [A2] ordnance (1): `forceInvalidateTarget`

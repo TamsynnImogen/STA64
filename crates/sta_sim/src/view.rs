@@ -175,6 +175,11 @@ pub struct WorldView {
     /// lights the renderer draws on their hulls. Derived from the special-weapon effects; presentation only.
     #[serde(default)]
     pub aura_rows: Vec<AuraRow>,
+    /// The effects that show an icon in a Fleet Operations single-unit display's effect bar, in effect order: ascending
+    /// by unit, the effects of one unit in the order they were cast. Empty outside the three Fleet Operations hook
+    /// profiles. Derived from the special-weapon effects; presentation only.
+    #[serde(default)]
+    pub effect_bar_rows: Vec<EffectBarRow>,
     #[serde(default)]
     pub armada_one_victory: Option<crate::victory::ArmadaOneVictory>,
     /// Producers with a queue, a build in progress, a rally point, a weld, research pods, a berth
@@ -701,6 +706,28 @@ pub struct UnitView {
     /// sources that do not track it.
     #[serde(default)]
     pub autonomy: Option<[u8; 2]>,
+}
+
+/// What an effect on a unit is, for its effect-bar icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EffectBarKind {
+    /// A weapon the unit has been granted for a time (`extraWeapon`), `granted` the weapon class.
+    ExtraWeapon { granted: ContentKey },
+    /// A line-of-sight effect of a spy or sleeper agent: the caster sees what the unit sees.
+    LineOfSight,
+    /// A slowing special's slow.
+    Slow,
+}
+
+/// One effect on a unit that may show an icon in the effect bar ([`WorldView::effect_bar_rows`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EffectBarRow {
+    pub unit: EntityId,
+    pub kind: EffectBarKind,
+    /// The weapon class that cast it; [`ContentKey::NONE`] when no class is known.
+    pub caster: ContentKey,
+    /// Ticks the effect has left; `None` for one that does not run out (the slow).
+    pub ticks_left: Option<Tick>,
 }
 
 /// Which aura reaches a craft, for its wave light ([`WorldView::aura_rows`]).

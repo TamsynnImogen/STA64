@@ -97,6 +97,32 @@ impl super::Specials {
         })
     }
 
+    /// The effects a Fleet Operations hook's effect bar can show, per unit in the order cast: running extra-weapon
+    /// grants, line-of-sight effects (the two spying specials') and slowing-field slows, each with the
+    /// weapon class that cast it (read from the hooks, static). Nothing under any other profile.
+    pub(crate) fn effect_bar_rows(&self, db: &ContentDb, now: Tick) -> Vec<crate::view::EffectBarRow> {
+        use crate::view::{EffectBarKind, EffectBarRow};
+        if !db.profile().has_fo_hook() {
+            return Vec::new();
+        }
+        let mut rows: Vec<EffectBarRow> = self.a2.effects.iter().filter(|e| e.until > now).filter_map(|e| {
+            let (kind, ticks_left) = match e.status {
+                A2Status::Fleet(Status::ExtraWeapon(granted)) => (EffectBarKind::ExtraWeapon { granted }, Some(e.until - now)),
+                A2Status::Fleet(Status::Spy(_)) => (EffectBarKind::LineOfSight, Some(e.until - now)),
+                A2Status::Stock(super::stock::Status::Intel { .. })
+                    if db.weapon(e.weapon).is_some_and(|w| matches!(w.a2_special.map(|r| r.effect), Some(A2Effect::Stock(sta_content::stock_special::StockSpecial::RomulanSpy)))) =>
+                {
+                    (EffectBarKind::LineOfSight, Some(e.until - now))
+                }
+                A2Status::Stock(super::stock::Status::Slow(_)) => (EffectBarKind::Slow, None),
+                _ => return None,
+            };
+            Some(EffectBarRow { unit: e.target, kind, caster: e.weapon, ticks_left })
+        }).collect();
+        rows.sort_by_key(|r| r.unit);
+        rows
+    }
+
     /// `transferExtraWeapons`: recreate `from`'s running extra-weapon effects on `to`, each with
     /// the time it has left (the hooks build each copy with the old effect's remaining time; read
     /// from the hooks, static).
@@ -743,6 +769,31 @@ mod tests {
                 .filter(|e| matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(_)))).map(|e| e.until).collect();
             assert_eq!(until, vec![expected * HZ], "{profile:?}");
         }
+    }
+
+    #[test]
+    fn the_effect_bar_rows_list_grants_and_slows_with_their_casters_and_times() {
+        use crate::view::{EffectBarKind, EffectBarRow};
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let mut uni = rule(1, &[(9, 1.0, 30.0)]);
+            uni.extra_weapon = Some("fixture_extra".into());
+            let (mut sim, db, source, target, ray) = uni_sim(profile, uni);
+            let extra = db.key("fixture_extra").unwrap();
+            hit(&mut sim, &db, source, target, ray);
+            sim.apply_gravity_mine(target, source, ray, Fixed::from_f64(0.5));
+            run(&mut sim, &db, 2 * HZ);
+            let rows = sim.specials.effect_bar_rows(&db, sim.clock);
+            assert_eq!(rows, vec![
+                EffectBarRow { unit: target, kind: EffectBarKind::ExtraWeapon { granted: extra }, caster: ray, ticks_left: Some(28 * HZ) },
+                EffectBarRow { unit: target, kind: EffectBarKind::Slow, caster: ray, ticks_left: None },
+            ], "{profile:?}");
+            run(&mut sim, &db, 28 * HZ);
+            assert_eq!(sim.specials.effect_bar_rows(&db, sim.clock).len(), 1, "{profile:?}: the grant ran out, the slow stays");
+        }
+        // The other profiles have no bar.
+        let (mut sim, db, source, target, ray) = uni_sim(Profile::Sta2Classic, rule(1, &[]));
+        sim.apply_gravity_mine(target, source, ray, Fixed::from_f64(0.5));
+        assert!(sim.specials.effect_bar_rows(&db, sim.clock).is_empty());
     }
 
     #[test]
