@@ -159,6 +159,10 @@ pub struct WorldView {
     /// Seats whose setup said `Control::Ai` or `Control::RemoteAi`, ascending id.
     #[serde(default)]
     pub ai_seats: Vec<PlayerId>,
+    /// The build-cost handicap of each computer seat that has one, ascending seat, the factor's `f32` bits
+    /// ([`crate::ai_handicap`]). Derived; no state of its own.
+    #[serde(default)]
+    pub ai_cost_rows: Vec<(PlayerId, u32)>,
     /// AI-seat craft currently executing a retreat warp (`Job::Warp`), ascending id. Derived; no state of its own.
     #[serde(default)]
     pub ai_retreating: Vec<EntityId>,
@@ -646,6 +650,15 @@ impl WorldView {
     /// Whether the craft is currently queued for yard repair or executing an AI retreat warp.
     pub fn is_retreating(&self, id: EntityId) -> bool {
         self.is_getting_repaired(id) || self.ai_retreating.binary_search(&id).is_ok()
+    }
+
+    /// `cost` as `player` pays it for a build under its cost handicap: a computer seat's cost times its
+    /// factor, truncated to a whole number ([`crate::ai_handicap::scale_cost`]); unchanged for any other.
+    pub fn handicapped_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
+        match self.ai_cost_rows.binary_search_by_key(&player, |r| r.0) {
+            Ok(i) => cost.iter().map(|&c| crate::ai_handicap::scale_cost(c, f32::from_bits(self.ai_cost_rows[i].1))).collect(),
+            Err(_) => cost.to_vec(),
+        }
     }
 
     pub fn player(&self, id: PlayerId) -> Option<&PlayerView> {

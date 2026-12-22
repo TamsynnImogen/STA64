@@ -941,10 +941,11 @@ impl SkirmishController {
         // What is held back: each resource, then the team crew. The Armada II family's builds take
         // the built class's `crewCost` from the team crew with the other costs, and start only when
         // the crew covers it, even a cost of 0 (read from the executables and hooks, static).
+        let seat = self.cfg.player;
         let crew_cost = |d: &sta_content::UnitDef| db.profile().is_armada2().then_some(d.crew);
         let mut reserve = (vec![Fixed::ZERO; me.resources.len().max(4)], Fixed::ZERO);
         let add = |reserve: &mut (Vec<Fixed>, Fixed), d: &sta_content::UnitDef| {
-            for (i, &c) in d.build.cost.iter().enumerate() {
+            for (i, &c) in view.handicapped_cost(seat, &d.build.cost).iter().enumerate() {
                 if i >= reserve.0.len() {
                     reserve.0.resize(i + 1, Fixed::ZERO);
                 }
@@ -967,7 +968,9 @@ impl SkirmishController {
         }
         let affordable = |def: ContentKey, reserve: &(Vec<Fixed>, Fixed)| -> bool {
             db.unit(def).is_some_and(|d| {
-                d.build.cost.iter().enumerate().all(|(i, &c)| {
+                // The seat's handicapped cost, as the original's AI reads its needs (read from the
+                // executables, static).
+                view.handicapped_cost(seat, &d.build.cost).iter().enumerate().all(|(i, &c)| {
                     c <= Fixed::ZERO
                         || me.resources.get(i).copied().unwrap_or(Fixed::ZERO) - reserve.0.get(i).copied().unwrap_or(Fixed::ZERO) >= c
                 }) && crew_cost(d).is_none_or(|crew| me.crew.is_none_or(|have| crew <= have - reserve.1))
@@ -1585,6 +1588,8 @@ impl SkirmishController {
 }
 
 mod distress;
+#[cfg(test)]
+mod handicap_tests;
 #[cfg(test)]
 mod a2_support_tests;
 #[cfg(test)]

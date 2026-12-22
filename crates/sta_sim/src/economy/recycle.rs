@@ -162,6 +162,10 @@ impl Sim {
     ) -> std::borrow::Cow<'a, [Fixed]> {
         if db.scaled_recycle_cost() && def.repair.recycle_amounts.is_none() {
             self.economy.scaled_cost(owner, &def.build.cost).into()
+        } else if db.profile() == Profile::Sta2Classic {
+            // Stock Armada II pays its recycle fractions of the team's build-cost getter: a computer
+            // seat's handicapped, truncated cost (read from the executable, static).
+            self.economy.build_cost(owner, &def.build.cost).into()
         } else {
             def.build.cost.as_slice().into()
         }
