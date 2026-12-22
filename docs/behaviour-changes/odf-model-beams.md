@@ -1,4 +1,4 @@
-# PR #0: Render: model beams and in-flight ordnance models follow each game
+# PR #2467: Render: model beams and in-flight ordnance models follow each game
 
 Part of #2333. Presentation only; simulation behaviour and replay digests are unchanged.
 
