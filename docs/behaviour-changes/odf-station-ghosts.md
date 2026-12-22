@@ -1,4 +1,4 @@
-# PR #PRNUM: Fog: stations leave lit last-seen copies
+# PR #2483: Fog: stations leave lit last-seen copies
 
 Evidence grade: read from the executable, static.
 

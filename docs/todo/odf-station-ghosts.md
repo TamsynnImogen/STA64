@@ -1,4 +1,4 @@
-# Fog: stations leave lit last-seen copies (PR #PRNUM)
+# Fog: stations leave lit last-seen copies (PR #2483)
 
 ## Needs your check
 
