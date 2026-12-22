@@ -1878,6 +1878,7 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         fixed_end: false,
         end_on_shield: false,
         sustained_slot: None,
+        model_flight: ModelFlight::TargetLerp,
         geom,
     }
 }
@@ -2707,4 +2708,236 @@ fn a_toggled_ribbon_follows_its_special_and_its_targets_shields() {
     assert!(seen.iter().any(|(t, _)| *t >= 36), "stands past its lifeSpan while the special runs: {seen:?}");
     let gone = converter_run(Setup { shooter_until: Some(25), special: Some((4, 70)), ..base() });
     assert!(!gone.is_empty() && gone.iter().all(|(t, _)| *t <= 26), "ends with its shooter: {gone:?}");
+}
+
+/// #2333: a tractor model beam (`tractor_bm`) ends on the target hardpoint its weapon picked (falling back to the
+/// target's centre when the model has none); the other model beams (`holding_bm`) stay on the target's centre.
+#[test]
+fn tractor_beam_model_ends_on_target_hardpoint_and_holding_beam_on_centre() {
+    let beam_def = |odf: &str, class: &str| {
+        let mut w = weapon(odf, class, WeaponKind::Beam, ShotLook { life_span: Some(1.0), geometry: Some("beam.sod".into()), ..ShotLook::default() });
+        w.duration = 20;
+        w.shot_scale = Some(sta_content::def::ShotScale { radius: Fixed::from_int(2), length: Fixed::from_int(5) });
+        w
+    };
+    let mut ship = UnitDef::new("t_ship", "cruiser");
+    ship.hardpoints = vec![
+        Hardpoint { weapon: DefRef::new("w_trac"), node: "hp_trac".into(), arc: None },
+        Hardpoint { weapon: DefRef::new("w_hold"), node: "hp_hold".into(), arc: None },
+    ];
+    let mut target = UnitDef::new("t_target", "cruiser");
+    target.stats.system_target_hardpoints[0] = vec!["hull_a".into(), "hull_b".into()];
+    target.casualty.system_hit_percent[0] = Fixed::from_int(100);
+    target.system_hit_points[0] = Fixed::from_int(100);
+    let db = ContentBuilder::default()
+        .profile(sta_content::Profile::Fo4)
+        .weapon(beam_def("w_trac", "tractor_bm"))
+        .weapon(beam_def("w_hold", "holding_bm"))
+        .unit(ship)
+        .unit(target)
+        .build()
+        .unwrap();
+
+    let offset = Vec3::new(7.0, 3.0, -2.0);
+    let run_beam = |w_name: &'static str, hp: u8, with_nodes: bool| {
+        let mut setup = Setup { db: db.clone(), events: vec![(4, w_name, hp, 2)], ..Setup::new(ShotCfg::default()) };
+        setup.target_x = 300;
+        let mut app = setup.app(Some(RenderProfile::Stock));
+        if with_nodes {
+            model(&mut app, 2, &[("hull_a", offset), ("hull_b", offset)]);
+        }
+        let mut deltas = Vec::new();
+        for _ in 0..16 {
+            app.update();
+            let centre = {
+                let w = app.world();
+                point(w.resource::<SimLink>(), EntityId(2), w.resource::<AnimClock>().alpha()).unwrap()
+            };
+            let mut q = app.world_mut().query::<&super::super::weapons::WeaponFx>();
+            for fx in q.iter(app.world()).filter(|f| f.kind == super::super::weapons::FxKind::Beam) {
+                deltas.push(fx.end() - centre);
+            }
+        }
+        assert!(!deltas.is_empty(), "{w_name} never spawned a beam");
+        deltas
+    };
+
+    for delta in run_beam("w_trac", 0, true) {
+        assert!((delta - offset).length() < 1e-2, "tractor beam ended at {delta}, expected {offset}");
+    }
+    for delta in run_beam("w_trac", 0, false) {
+        assert!(delta.length() < 1e-2, "tractor beam without nodes ended at {delta}");
+    }
+    for delta in run_beam("w_hold", 1, true) {
+        assert!(delta.length() < 1e-2, "holding beam must stay on target centre, got {delta}");
+    }
+}
+
+/// #2333: the micro drain shot (`micro`) in the Armada II family (Stock look) flies as its `shotGeometry` model at
+/// unit scale from the firing hardpoint along a straight line at `shotSpeed`, ending at `lifeSpan` or on `Hit`.
+#[test]
+fn micro_drain_flies_as_its_model_along_a_straight_line_until_life_span_or_hit() {
+    use sta_content::Profile;
+    let t = table();
+    let mut micro = weapon("w_micro", MICRO_CLASS, WeaponKind::Projectile, ShotLook {
+        geometry: Some("Wmicro.SOD".into()),
+        life_span: Some(0.5),
+        ..ShotLook::default()
+    });
+    micro.shot_speed = Fixed::from_int(200);
+
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let spec = stock_spec_in(RenderProfile::Stock, profile, &micro, &t).unwrap_or_else(|| panic!("{profile:?}"));
+        assert_eq!((spec.path, spec.model.as_deref(), spec.life), (ShotPath::Model, Some("wmicro"), 0.5), "{profile:?}");
+        assert_eq!(stock_spec_in(RenderProfile::Refit, profile, &micro, &t), None, "{profile:?}");
+    }
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        assert_eq!(stock_spec_in(RenderProfile::Stock, profile, &micro, &t), None, "{profile:?}");
+    }
+    let mut bare = micro.clone();
+    bare.look.geometry = None;
+    assert_eq!(stock_spec_in(RenderProfile::Stock, Profile::Fo4, &bare, &t), None);
+
+    let mut ship = UnitDef::new("t_ship", "cruiser");
+    ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("w_micro"), node: "hp_micro".into(), arc: None }];
+    let db = ContentBuilder::default()
+        .profile(Profile::Fo4)
+        .weapon(micro)
+        .unit(ship)
+        .unit(UnitDef::new("t_target", "cruiser"))
+        .build()
+        .unwrap();
+
+    // Without a hit: leaves the firing hardpoint at shotSpeed (10 u/tick) in a straight line and ends at lifeSpan (10 ticks).
+    let setup = Setup { db: db.clone(), events: vec![(4, "w_micro", 0, 2)], ..Setup::new(ShotCfg::default()) };
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    model(&mut app, 1, &[("hp_micro", Vec3::new(0.0, 5.0, -20.0))]);
+    let mut samples: Vec<(u64, Vec3, Vec3)> = Vec::new();
+    for _ in 0..25 {
+        app.update();
+        let tick = app.world().resource::<AnimClock>().tick();
+        let mut q = app.world_mut().query::<(&StockShot, &super::super::a1::OrdnanceModel, &Transform, &Visibility)>();
+        for (s, m, tf, vis) in q.iter(app.world()) {
+            assert_eq!((s.path, m.name.as_str(), m.field), (ShotPath::Model, "wmicro", None));
+            assert_eq!(tf.scale, Vec3::ONE, "unit scale");
+            if let Geom::Model { c, dir } = s.geom {
+                assert_eq!((tf.translation, *vis), (c, Visibility::Inherited));
+                assert!((tf.rotation * Vec3::NEG_Z).distance(dir.normalize()) < 1e-4);
+                samples.push((tick, c, dir));
+            }
+        }
+    }
+    let expected_ticks = (0.5 * TICK_HZ as f32) as usize;
+    assert!((expected_ticks - 2..=expected_ticks + 1).contains(&samples.len()), "expected ~{expected_ticks} ticks of lifeSpan, got {}", samples.len());
+    let first = samples.first().unwrap();
+    let last = samples.last().unwrap();
+    let dt = (last.0 - first.0) as f32;
+    let moved = last.1 - first.1;
+    let expected = first.2.normalize() * (200.0 / TICK_HZ as f32 * dt);
+    assert!((moved - expected).length() < 0.5, "moved {moved}, expected {expected}");
+
+    // With an early Hit at tick 8: despawns before its 10-tick lifeSpan.
+    let setup_hit = Setup { db, events: vec![(4, "w_micro", 0, 2)], hits: vec![(8, "w_micro")], ..Setup::new(ShotCfg::default()) };
+    let mut app_hit = setup_hit.app(Some(RenderProfile::Stock));
+    let mut last_tick = 0;
+    for _ in 0..25 {
+        app_hit.update();
+        if !shots(&mut app_hit).is_empty() {
+            last_tick = app_hit.world().resource::<AnimClock>().tick();
+        }
+    }
+    assert!(last_tick > 0 && last_tick < 9, "hit at tick 8 should end the shot early, last seen at {last_tick}");
+}
+
+/// #2333: the transwarp drive ordnance (`transwarpdrive`) in the Armada II family (Stock look) places its
+/// `shotGeometry` model at unit scale `initialDistance` ahead of the shooter, facing the destination, for `lifeSpan`.
+/// Under the Fleet Operations hooks the destination is the target object's place when there is one, else the target
+/// point; stock Armada II uses the target point only.
+#[test]
+fn transwarp_drive_places_its_model_ahead_of_the_shooter_facing_the_destination() {
+    use sta_content::Profile;
+    let t = table();
+    let mut drive = weapon("w_twarp", TRANSWARP_DRIVE_CLASS, WeaponKind::Projectile, ShotLook {
+        geometry: Some("Wtwarp.SOD".into()),
+        life_span: Some(0.5),
+        ..ShotLook::default()
+    });
+    drive.a2_special = Some(sta_content::A2SpecialDef {
+        target: sta_content::A2Target::Point,
+        effect: sta_content::A2Effect::TranswarpDrive { initial: Fixed::from_int(40) },
+        duration: 0,
+        flight: 10,
+        max_targets: 1,
+        hit_condition: 0,
+        projectile: false,
+    });
+
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let spec = stock_spec_in(RenderProfile::Stock, profile, &drive, &t).unwrap_or_else(|| panic!("{profile:?}"));
+        assert_eq!((spec.path, spec.model.as_deref(), spec.life), (ShotPath::Model, Some("wtwarp"), 0.5), "{profile:?}");
+        assert_eq!(stock_spec_in(RenderProfile::Refit, profile, &drive, &t), None, "{profile:?}");
+    }
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        assert_eq!(stock_spec_in(RenderProfile::Stock, profile, &drive, &t), None, "{profile:?}");
+    }
+    let mut no_life = drive.clone();
+    no_life.look.life_span = Some(0.0);
+    assert_eq!(stock_spec_in(RenderProfile::Stock, Profile::Fo4, &no_life, &t), None);
+
+    let run_drive = |profile: Profile, target_id: u64| {
+        let mut ship = UnitDef::new("t_ship", "cruiser");
+        ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("w_twarp"), node: "hp_twarp".into(), arc: None }];
+        let db = ContentBuilder::default()
+            .profile(profile)
+            .weapon(drive.clone())
+            .unit(ship)
+            .unit(UnitDef::new("t_target", "cruiser"))
+            .build()
+            .unwrap();
+        let mut setup = Setup { db, events: vec![(4, "w_twarp", 0, target_id)], ..Setup::new(ShotCfg::default()) };
+        // Shooter moves along +X (heading +X); place target entity at z = 600 sim (-Z render), perpendicular to +X.
+        setup.target_z = 600;
+        setup.target_x = 0;
+        let mut app = setup.app(Some(RenderProfile::Stock));
+        let mut poses = Vec::new();
+        for _ in 0..25 {
+            app.update();
+            let mut q = app.world_mut().query::<(&StockShot, &super::super::a1::OrdnanceModel, &Transform, &Visibility)>();
+            for (s, m, tf, vis) in q.iter(app.world()) {
+                assert_eq!((s.path, m.name.as_str(), m.field), (ShotPath::Model, "wtwarp", None));
+                assert_eq!(tf.scale, Vec3::ONE, "unit scale");
+                if let Geom::Model { c, dir } = s.geom {
+                    assert_eq!((tf.translation, *vis), (c, Visibility::Inherited));
+                    poses.push((c, dir.normalize()));
+                }
+            }
+        }
+        poses
+    };
+
+    // Target::Point at (0, 0, 600) sim -> (0, 0, -600) render; shooter heading is +X.
+    let expected_ticks = (0.5 * TICK_HZ as f32) as usize;
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let poses = run_drive(profile, 0);
+        assert!((expected_ticks - 2..=expected_ticks + 1).contains(&poses.len()), "{profile:?}: expected ~{expected_ticks} ticks, got {}", poses.len());
+        let (first_pos, first_dir) = poses[0];
+        // Placed 40 ahead of the shooter along its forward (+X in render space) and stays fixed there.
+        assert!((first_pos.x - 40.8).abs() < 1.0 && first_pos.z.abs() < 1e-2, "{profile:?}: placed at {first_pos}");
+        let expected_dir = (Vec3::new(0.0, 0.0, -600.0) - first_pos).normalize();
+        assert!((first_dir - expected_dir).length() < 1e-3, "{profile:?}: facing {first_dir}, expected {expected_dir}");
+        for &(pos, dir) in &poses {
+            assert!((pos - first_pos).length() < 1e-4, "{profile:?}: transwarp drive moved from {first_pos} to {pos}");
+            assert!((dir - first_dir).length() < 1e-4, "{profile:?}: transwarp drive turned");
+        }
+    }
+
+    // Target::Entity(2) at (0, 0, -600): under Fleet Operations hooks faces the target entity (-Z); in stock A2 keeps
+    // shooter's forward (+X).
+    let fo_poses = run_drive(Profile::Fo4, 2);
+    assert!(!fo_poses.is_empty());
+    assert!(fo_poses[0].1.z < -0.9, "FO hook transwarp drive should face the target entity (-Z), got {:?}", fo_poses[0].1);
+
+    let a2_poses = run_drive(Profile::Sta2Classic, 2);
+    assert!(!a2_poses.is_empty());
+    assert!((a2_poses[0].1 - Vec3::X).length() < 1e-3, "stock A2 transwarp drive should ignore target entity and keep forward (+X), got {:?}", a2_poses[0].1);
 }

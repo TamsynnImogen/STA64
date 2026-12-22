@@ -90,6 +90,9 @@ pub struct WeaponFx {
     look: Look,
     seed: f32,
     native_mount: Option<u8>,
+    /// The target hardpoint node chosen for a tractor beam model (`tractor_bm`); `None` for every other effect
+    /// (which ends at the target's centre).
+    target_node: Option<Entity>,
     /// The target (a unit) has gone: the beam is falling off from there.
     target_lost: bool,
     sustained_slot: Option<u8>,
@@ -114,6 +117,12 @@ impl WeaponFx {
     #[cfg(test)]
     pub fn origin(&self) -> Vec3 {
         self.from
+    }
+
+    /// Where the effect ends now (render space).
+    #[cfg(test)]
+    pub fn end(&self) -> Vec3 {
+        self.to
     }
 }
 
@@ -365,6 +374,17 @@ pub(crate) fn spawn_fx(
                 let recipe = recipe_for(def, &recipes);
                 let seed = shot_seed(*shooter, *weapon, clock.tick());
                 let sustained_slot = sustained_slot(&content.0, &link, def, *shooter, *hardpoint);
+                // A model beam's own model replaces the recipe (`mining_beam`): a beam however the recipe is shaped.
+                let model_beam = super::mining_beam::draws_model(stock.look(), def);
+                // The tractor beam ends on the target hardpoint its weapon picked (falling back to the target's centre
+                // when the model has none); the other model beams end at the target's centre.
+                let target_node = (model_beam && def.class.0 == super::mining_beam::TRACTOR_BEAM_CLASS)
+                    .then(|| stock.resolve_target_node(&link, &content.0, target, to, from, seed, roll))
+                    .flatten();
+                let to = to + match (target_node, target) {
+                    (Some(node), Target::Entity(id)) => stock.node_offset(*id, node).unwrap_or(Vec3::ZERO),
+                    _ => Vec3::ZERO,
+                };
                 let mk = |kind, life: f32, look: Look| WeaponFx {
                     kind,
                     shooter: *shooter,
@@ -379,6 +399,7 @@ pub(crate) fn spawn_fx(
                     look,
                     seed,
                     native_mount: native_muzzle.map(|_| *hardpoint),
+                    target_node: (kind == FxKind::Beam).then_some(target_node).flatten(),
                     target_lost: false,
                     sustained_slot,
                     roll_rate: def.look.roll_rate,
@@ -394,8 +415,6 @@ pub(crate) fn spawn_fx(
                 }
                 let per_tick = def.shot_speed.to_f32() / TICK_HZ as f32;
                 let flight = if per_tick > 0.0 { (from.distance(to) / per_tick).ceil().max(1.0) } else { 1.0 };
-                // A model beam's own model replaces the recipe (`mining_beam`): a beam however the recipe is shaped.
-                let model_beam = super::mining_beam::draws_model(stock.look(), def);
                 match def.kind {
                     WeaponKind::PointDefence => {}
                     WeaponKind::Projectile if recipe.shape == Shape::Bolt && def.colonize_beam.is_none() && !model_beam => {
@@ -501,7 +520,11 @@ pub(super) fn update_fx(
             fx.from = p + shifted(&offsets, fx.shooter);
         }
         if let Some(p) = target_point(&link, &offsets, &fx.target, alpha) {
-            fx.to = p;
+            let offset = match (fx.target_node, fx.target) {
+                (Some(node), Target::Entity(id)) => stock.node_offset(id, node).unwrap_or(Vec3::ZERO),
+                _ => Vec3::ZERO,
+            };
+            fx.to = p + offset;
         }
         let r = fx.recipe.clone();
         match fx.kind {
