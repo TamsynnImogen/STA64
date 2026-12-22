@@ -179,13 +179,15 @@ mod tests {
         let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human };
         let mut map = sta_content::MapDef::empty();
         map.regions = regions;
-        let mut sim = Sim::from_setup(&GameSetup {
+        let mut setup = GameSetup {
             seed: 1,
             map: Arc::new(map),
             content: db.clone(),
             players: vec![seat(0), seat(1)],
-            options: GameOptions { map_depth: depth, ..GameOptions::default() },
-        });
+            options: GameOptions::default(),
+        };
+        setup.options.map_depth = depth;
+        let mut sim = Sim::from_setup(&setup);
         let mut spawn = |odf: &str, at| {
             let id = sim.units.next_id();
             let e = Edit::Spawn { odf: db.key(odf).unwrap(), player: PlayerId(0), pos: at, heading: (Fixed::ZERO, Fixed::ONE) };
