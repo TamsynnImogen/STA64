@@ -17,7 +17,7 @@
 //!   own additions: where the player rebound the order key a label stands for, that key gives the pair instead; an
 //!   install without an input map keeps STA64's own order keys for the labels it knows (and no key for the rest).
 
-use bevy::prelude::{ButtonInput, KeyCode};
+use bevy::prelude::{ButtonInput, KeyCode, MouseButton};
 use sta_sim::EntityId;
 use sta_sim::command::{CommandKind, Order};
 
@@ -93,10 +93,10 @@ pub(in crate::ui::hud) struct TableKey<'a> {
 }
 
 impl TableKey<'_> {
-    pub(in crate::ui::hud) fn just_pressed(&self, bindings: &KeyBindings, profile: sta_content::Profile, keys: &ButtonInput<KeyCode>) -> bool {
+    pub(in crate::ui::hud) fn just_pressed(&self, bindings: &KeyBindings, profile: sta_content::Profile, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
         match self.trigger {
             Trigger::Action(action) => bindings.game_just_pressed(action, profile, keys),
-            Trigger::Control(control) => control.just_pressed(keys),
+            Trigger::Control(control) => control.just_pressed(keys, mouse),
         }
     }
 }

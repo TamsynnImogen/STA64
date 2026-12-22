@@ -539,7 +539,7 @@ fn press(
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<crate::ui::theme::KitCapture>>,
     ),
-    (feed, stock, avatar): (Res<HudFeed>, Option<Res<stock::StockState>>, Option<Res<avatar::ChoiceState>>),
+    (feed, stock, avatar, mouse): (Res<HudFeed>, Option<Res<stock::StockState>>, Option<Res<avatar::ChoiceState>>, Option<Res<ButtonInput<MouseButton>>>),
     mut state: ResMut<HudState>,
     mut queue: ResMut<CommandQueue>,
     mut issued: MessageWriter<OrderIssued>,
@@ -709,9 +709,10 @@ fn press(
         // HUD's own list keeps the rest.
         let table = stock::toggles::hotkey_acts(stock.as_deref(), bindings);
         let has_table = table.is_some();
+        let no_mouse = ButtonInput::<MouseButton>::default();
         let own = actions.into_iter().filter(|(action, _)| !has_table || !action.command_table())
             .map(|(action, act)| (Some(action), bindings.game_just_pressed(action, command_profile, keys), act));
-        let listed = table.into_iter().flatten().map(|key| (key.action, key.just_pressed(bindings, command_profile, keys), key.act));
+        let listed = table.into_iter().flatten().map(|key| (key.action, key.just_pressed(bindings, command_profile, keys, mouse.as_deref().unwrap_or(&no_mouse)), key.act));
         let mut pressed: Vec<(Option<Action>, Act)> = Vec::new();
         for (action, down, act) in own.chain(listed) {
             if down && !pressed.iter().any(|(_, seen)| *seen == act) {

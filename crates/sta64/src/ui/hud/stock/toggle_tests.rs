@@ -84,7 +84,8 @@ fn app(f: HudFeed, native: NativeCommands) -> App {
         .init_resource::<OrderTargets>()
         .init_resource::<Selection>()
         .init_resource::<KeyBindings>()
-        .init_resource::<ButtonInput<KeyCode>>();
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>();
     app
 }
 
@@ -253,4 +254,38 @@ fn a_player_rebinding_overrides_the_input_map() {
     let mut app = mapped_app(Profile::Fo4);
     app.world_mut().resource_mut::<KeyBindings>().rebind(Action::Repair, KeyCode::KeyK);
     assert_eq!(key(&mut app, KeyCode::KeyK).len(), 1);
+}
+
+#[test]
+fn a_mouse_bound_pair_fires_on_the_button_press() {
+    let pairs = [("zz_alert", "tt_red"), ("zz_stop", "tt_halt")];
+    let map = "zz_alert {\n+ mouse RightBtn\n- keyboard Control\n}\nzz_stop {\n+ mouse HorizPos\n}\n";
+    let press = |button: MouseButton, held: &[KeyCode]| {
+        let mut app = app(feed(Profile::Fo4, &[1], &[], &[]), mapped(&pairs, map));
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            for &key in held {
+                keys.press(key);
+            }
+            keys.clear();
+        }
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(button);
+        app.world_mut().run_system_once(crate::ui::hud::press).unwrap();
+        let queued = app.world().resource::<CommandQueue>().0.len();
+        queued
+    };
+    assert_eq!(press(MouseButton::Right, &[]), 1, "the bound button gives its command");
+    assert_eq!(press(MouseButton::Left, &[]), 0, "another button gives nothing");
+    assert_eq!(press(MouseButton::Right, &[KeyCode::ControlLeft]), 0, "a `-` key held");
+}
+
+#[test]
+fn a_map_key_that_is_also_a_fixed_key_fires_both() {
+    // The map binds the alert label to the key of STA64's tactical toggle, a fixed key outside the command table.
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let mut app = app(feed(profile, &[1], &[], &[]), mapped(&[("zz_alert", "tt_red")], "zz_alert {\n+ keyboard CAPSLock\n}\n"));
+        assert_eq!(key(&mut app, KeyCode::CapsLock).len(), 1, "{profile:?}: the command fires");
+        let keys = app.world().resource::<ButtonInput<KeyCode>>();
+        assert!(app.world().resource::<KeyBindings>().game_just_pressed(Action::ToggleTactical, profile, keys), "{profile:?}: so does the fixed key");
+    }
 }

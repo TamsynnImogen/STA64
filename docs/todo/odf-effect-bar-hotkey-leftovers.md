@@ -1,0 +1,5 @@
+# Effect bar and command hotkey leftovers
+
+- [ ] Input map mouse position, speed and double-click channels never hold (INTERIM); how the original tests them is not traced (executable, static).
+- [?] Effect bar blink clock: whether the display's tick uses game time or real time, and whether it pauses with the game, is not traced.
+- [?] Effect bar tooltip: whether the original's box shows the joined text from the first delay, and the exact line break it adds (a carriage-return pair after the separator), is not traced; STA64 shows the title first, the joined text from the verbose delay.
