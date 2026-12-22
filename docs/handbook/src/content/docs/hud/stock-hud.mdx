@@ -490,7 +490,10 @@ In the Armada II family (stock Armada II, Fleet Operations 3.x and 4, Roots) a
 special weapon's key is an input map control whose label is `wc_` followed by
 the weapon's ODF name, for example `wc_my_beam` for `my_beam.odf` (case does
 not matter). Nothing else declares it: give the block in the input map and the
-key fires the weapon. Armada I has no such keys.
+key fires the weapon. Armada I has no such keys. STA64 reads them only while
+the stock HUD shows the install's palette (its own HUD look reads no input map),
+and not while the match is paused. A block that requires Shift to be up (`-`)
+is not pressed with Shift held.
 
 A press acts as a click on the weapon's special-weapon button for the selected
 units that carry that very weapon, with the object under the cursor as the
