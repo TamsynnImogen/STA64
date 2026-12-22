@@ -22,9 +22,11 @@ fn builds(dilithium: i32, factor: Option<f32>) -> Vec<sta_core::ContentKey> {
     }
     let db = std::sync::Arc::new(b.build().unwrap());
     let yard = db.key("fx_yard").unwrap();
-    let mut params = Params::default();
     // The fake frigate costs 250 dilithium.
-    params.build_list = vec![BuildItem { unit: "fx_frigate".into(), count: Fixed::ONE, base: None, max: None, tech_level: None }];
+    let params = Params {
+        build_list: vec![BuildItem { unit: "fx_frigate".into(), count: Fixed::ONE, base: None, max: None, tech_level: None }],
+        ..Params::default()
+    };
     let cfg = SkirmishConfig {
         player: ME, race: "fx".into(), content: db, home: Vec3::ZERO, enemy_starts: Vec::new(),
         nodes: Vec::new(), map: None, seed: 1, params,
