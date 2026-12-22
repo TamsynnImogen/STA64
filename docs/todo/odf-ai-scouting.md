@@ -12,3 +12,5 @@
 - [ ] A roaming scout that stalls marks its point explored on its team's strategic map in the engines (unless a "cannot reach" flag of the craft is set, not traced); the sim does not tell the planner's exploration layer.
 - [ ] The roaming draw is made on every STA64 tick (thirty a second); the length of the engines' craft step was not established.
 - [ ] The refuge nebula's position is the region's drawn centre, standing in for the nebula object's position, which was not read.
+- [ ] The engines' refuge search lets a later `nebulaType` 4 nebula whose centre lies within one unit of the scout replace the first one, and takes the first only inside the search's starting bound (its value was not read); STA64 always takes the first live one.
+- [ ] Whether starbases sit on the engines' shipyard list that the flee point's yard search walks was not established (the same open question as the mission API's nearest repair facility); STA64 counts shipyards, buildyards and starbases (interim).
