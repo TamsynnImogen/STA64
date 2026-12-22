@@ -1,4 +1,4 @@
-# Command hotkeys from the install's input map (PR #NNNN)
+# Command hotkeys from the install's input map (PR #2489)
 
 ## Needs your check
 

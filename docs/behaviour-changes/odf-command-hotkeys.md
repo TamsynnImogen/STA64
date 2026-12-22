@@ -1,4 +1,4 @@
-# PR #NNNN: command hotkey table labels take their keys from the install's input map
+# PR #2489: command hotkey table labels take their keys from the install's input map
 
 Evidence grade: read from the executable, static (stock Armada II reader; the Fleet Operations builds and Roots run it unchanged). Armada I reads no command hotkey table and is unchanged.
 
