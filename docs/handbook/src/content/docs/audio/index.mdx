@@ -42,7 +42,7 @@ giving a new name and pointing a key at it.
 | Replace a sound effect or voice line | add a file with the same name in your mod |
 | Use Ogg or MP3 instead of WAV | add a file with the same name and another extension |
 | Give a weapon another firing sound | set `fireSound` in the weapon ODF |
-| Give a special weapon an impact sound | set `hitSound` in its ordnance ODF |
+| Give a special weapon an impact sound | set `hitSound` in its ordnance ODF (only some ordnance classes play it; see below) |
 | Trigger an event when a shot hits | set `shotInfo` in its ordnance ODF to an event name |
 | Give a replacement a voice line | set `replacementEvent` in the replacement weapon ODF (Fleet Operations builds; see [Fleet Operations rules](../rules/fleet-operations/)) |
 | Give a map object a looping sound | set `ambientSound` (and the two ambient factors) in its ODF |
@@ -117,9 +117,28 @@ Everything is decoded to stereo at the file's own sample rate.
   minimum distance and then fades by inverse distance, faster with a higher
   roll-off, and fades no further beyond the maximum distance. Without that ODF,
   STA64 uses its own fade. The distance and Doppler factors only affect Doppler
-  shift, which STA64 does not play yet.
-- **Impact sounds.** A special weapon's ordnance `hitSound` plays at what it
-  hits, in every game. An ordinary weapon's ordnance ignores the key.
+  shift: a positional sound plays higher while the camera moves towards it and
+  lower while it moves away, more strongly with a higher Doppler factor (0
+  turns it off). The same distance factor means opposite things in the games.
+  Stock Armada II's sound system takes it as metres per map unit, so a larger
+  one makes the shift stronger. The Fleet Operations builds take it as map
+  units per metre, so a larger one makes it weaker. Fleet Operations 3.x
+  ignores a camera move that is too fast, and Fleet Operations 4 and Roots cap
+  its speed. STA64's sounds stay where they started, so only the camera's
+  motion shifts them for now. The units' own motion, the looping ambient
+  sounds and Armada I are not shifted yet. STA64 also keeps the shift within
+  one octave.
+- **Impact sounds.** In the Armada II family (stock and every Fleet
+  Operations build), an ordnance's `hitSound` plays at what it hits only for a
+  fixed set of ordnance classes (`classLabel`, any case): `chainpulsar`,
+  `colonizerpod`, `cvoyantlink`, `ionstorm_tp`, `klingoncommandoteam`,
+  `manheimeffect`, `micro`, `myotron`, `nanitesordnance`, `override`,
+  `polerontorpedo`, `psidisrupt` and `shieldh`. It plays for them whatever the
+  launcher's `special` flag says, and never for any other class, special or
+  not. In Armada I, a special weapon's
+  ordnance plays it. While an in-game comparison is pending, a Fleet
+  Operations phaser or photon torpedo whose impact explosion has no sound
+  plays its `hitSound` instead.
 - **Impact events.** An ordnance's `shotInfo` names an event of the events
   table that every hit of that ordnance triggers at the unit it hit, in every
   game and for every ordnance class. An empty name, or one the table does not

@@ -170,8 +170,6 @@ fn ring_sound(db: &sta_content::ContentDb, explosion: &sta_content::ExplosionDef
     (radius > explosion.minimum().to_f32()).then(|| (explosion.delay().to_f32(), name.to_owned()))
 }
 
-/// The sound a special weapon's hit plays at what it hits: its ordnance's `hitSound`. Only the special ordnance classes
-/// play it, from their own hit; the plain ordnance hit never does (read from the executables, static, every engine).
 /// The `offSound` of the fusing weapon of `old` whose fused class is `new` (Armada II family; read from the
 /// executables, static): a fusion plays it once the fused ship is built and its parts are gone, at the new ship.
 /// A fusion that breaks up before that plays nothing, and no other replacement plays it.
@@ -189,15 +187,35 @@ fn fusion_off_sound(db: &sta_content::ContentDb, old: &sta_content::UnitDef, new
     .filter(|name| !name.trim().is_empty())
 }
 
-/// Pick one immediate cue. The guide (Ordnance, p. 276) and FO mod feedback support
-/// explicit hitSound on ordinary phasers and photons (#2376). Keep the special-only
-/// rule elsewhere. A beam's explosion audio is scheduled by BeamImpactBuilt.
+/// The ordnance classes whose own hit plays the ordnance's `hitSound` at what it hits in the Armada II family: these
+/// and no other, whatever the launcher's `special` flag; the plain ordnance hit never plays it, and no Fleet Operations
+/// hook plays it or reads the key (read from the executables and hooks, static). Lookup names: the engine's class labels.
+const A2_HIT_SOUND_CLASSES: &[&str] = &[
+    "chainpulsar", "colonizerpod", "cvoyantlink", "ionstorm_tp", "klingoncommandoteam", "manheimeffect", "micro",
+    "myotron", "nanitesordnance", "override", "polerontorpedo", "psidisrupt", "shieldh",
+];
+
+/// Whether `gun`'s hit plays its ordnance's `hitSound`: by its ordnance class in the Armada II family
+/// ([`A2_HIT_SOUND_CLASSES`]); for a special weapon in Armada I and Native (INTERIM for Armada I, whose class list is not
+/// traced).
+fn plays_hit_sound(db: &sta_content::ContentDb, gun: &sta_content::WeaponDef) -> bool {
+    if db.profile().is_armada2() {
+        A2_HIT_SOUND_CLASSES.contains(&gun.class.0.as_str())
+    } else {
+        gun.a1_special.is_some() || gun.a2_special.is_some() || gun.base.special == Some(true)
+    }
+}
+
+/// Pick one immediate cue: the ordnance's `hitSound` where its class plays one ([`plays_hit_sound`]), else the impact
+/// explosion's `explSound`. INTERIM (#2376): Fleet Operations phasers and photon torpedoes fall back to their
+/// `hitSound` when their impact has no sound, pending an in-game comparison. A beam's explosion audio is scheduled by
+/// BeamImpactBuilt.
 fn impact_cue<'a>(db: &'a sta_content::ContentDb, gun: &'a sta_content::WeaponDef, raised: bool, fallback: &'a str) -> Option<(&'a str, &'static str)> {
     let hit = gun.sounds.hit.as_deref().map(str::trim).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("null"));
     if let Some(name) = hit
-        && (gun.a1_special.is_some() || gun.a2_special.is_some() || gun.base.special == Some(true))
+        && plays_hit_sound(db, gun)
     {
-        return Some((name, "special hitSound"));
+        return Some((name, "class hitSound"));
     }
     let beam = gun.kind == sta_content::WeaponKind::Beam;
     let ordinary = db.profile().has_fo_hook() && matches!(gun.class.0.as_str(), "phaser" | "photontorpedo");
@@ -970,9 +988,10 @@ mod tests {
     }
 
     #[test]
-    fn outside_the_fo_phaser_and_photon_rule_only_special_weapons_play_hit_sound() {
+    fn outside_the_class_list_and_the_fo_phaser_and_photon_rule_no_hit_sound_plays_in_the_armada_two_family() {
         for profile in sta_content::Profile::ALL {
-            // Both shots name a hit sound; only the torpedo is a special weapon.
+            // Both shots name a hit sound; only the torpedo is a special weapon, of a class the Armada II family's
+            // list does not hold: there it plays its impact cue, elsewhere the special plays its hit sound.
             let db = fake_as(profile, |w| {
                 w.class.0 = "test_ordnance".into();
                 w.sounds.hit = Some(format!("{}_hit.wav", w.odf));
@@ -980,8 +999,37 @@ mod tests {
             });
             let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
             let names: Vec<String> = run(&mut app, &log, 30).into_iter().map(|p| p.0).filter(|n| n.contains("hit")).collect();
-            assert_eq!(names, ["xhit_pulse1.wav", "fx_torpedo_hit.wav"], "{profile:?}");
+            let expected = if profile.is_armada2() { ["xhit_pulse1.wav", "xhit_pulse2.wav"] } else { ["xhit_pulse1.wav", "fx_torpedo_hit.wav"] };
+            assert_eq!(names, expected, "{profile:?}");
         }
+    }
+
+    #[test]
+    fn listed_ordnance_classes_play_their_hit_sound_whatever_the_special_flag() {
+        for profile in sta_content::Profile::ALL {
+            let db = fake_as(profile, |_| {});
+            let mut gun = db.weapon(db.key("fx_torpedo").unwrap()).unwrap().clone();
+            gun.sounds.hit = Some("listed_hit.wav".into());
+            gun.base.special = Some(false);
+            gun.a1_special = None;
+            gun.a2_special = None;
+            for class in ["polerontorpedo", "colonizerpod"] {
+                gun.class.0 = class.into();
+                let cue = impact_cue(&db, &gun, true, "default").unwrap().0;
+                let expected = if profile.is_armada2() { "listed_hit.wav" } else { "default" };
+                assert_eq!(cue, expected, "{profile:?} {class}");
+            }
+            // An empty or `NULL` hit sound plays the impact cue, as before.
+            gun.sounds.hit = Some(" NULL ".into());
+            assert_eq!(impact_cue(&db, &gun, true, "default").unwrap().0, "default", "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn the_armada_two_class_list_is_the_engine_labels_in_lower_case() {
+        assert_eq!(A2_HIT_SOUND_CLASSES.len(), 13);
+        assert!(A2_HIT_SOUND_CLASSES.iter().all(|c| *c == c.to_ascii_lowercase()));
+        assert!(!A2_HIT_SOUND_CLASSES.contains(&"phaser") && !A2_HIT_SOUND_CLASSES.contains(&"photontorpedo"));
     }
 
     #[test]

@@ -381,6 +381,11 @@ impl AudioBackend for Resilient {
         self.listener = Some((pos, right));
         self.inner.set_listener(pos, right);
     }
+
+    fn set_listener_velocity(&mut self, velocity: [f32; 3]) {
+        // Set again every frame, so a reopened device needs no restore.
+        self.inner.set_listener_velocity(velocity);
+    }
 }
 
 #[cfg(test)]
