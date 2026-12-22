@@ -6,3 +6,4 @@
 - [ ] The tooltip shows the weapon's name, then its verbose text after the usual delay; the original joins them with a separator string in one box.
 - [?] Weapons added by assimilation are not in the bar. The original skips extra weapons in its two own-weapon passes; whether an assimilation also leaves an effect entry that the bar lists is not traced.
 - [ ] A unit's own weapons come from its class definition's weapon list; weapons a rank-up or refit adds at run time are not seen by the bar.
+- [?] Frame check not done: headless install-content frames render the 3D scene without the HUD and no Fleet Operations or Roots install was available to this session, so the bar's look (icon size, row position, tints, blink) has been checked by tests only, not on a rendered frame; do it with a hook-profile install (#1772).
