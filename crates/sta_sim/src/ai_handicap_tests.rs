@@ -367,3 +367,53 @@ fn the_sliders_are_saved_and_hashed() {
         assert_eq!(view.build_cost(seat, &raw), sim.economy.build_cost(seat, &raw), "{seat:?}");
     }
 }
+
+/// A scripted mission's seats: a human, then idle seats on start locations of the kinds the map
+/// data names (medium, easy, hard) and one on none.
+fn mission_seats(db: &Arc<ContentDb>, options: GameOptions) -> Sim {
+    let mut map = mission_map();
+    map.start_levels = vec![
+        (1, sta_content::AiDifficulty::Medium),
+        (2, sta_content::AiDifficulty::Easy),
+        (3, sta_content::AiDifficulty::Hard),
+    ];
+    let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let players = vec![seat(0, Control::Human), seat(1, Control::Idle), seat(2, Control::Idle), seat(3, Control::Idle), seat(4, Control::Idle)];
+    Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: Arc::clone(db), players, options })
+}
+
+#[test]
+fn a_missions_own_computer_teams_take_the_level_of_their_start_location() {
+    for profile in FAMILY {
+        let db = content(profile, HEADER);
+        let sim = mission_seats(&db, GameOptions::default());
+        let at = |seat: u8| PlayerId(seat);
+        assert_eq!(ticks(&sim, "cruiser", at(0)), 600, "{profile:?}: the human seat");
+        assert_eq!(ticks(&sim, "cruiser", at(1)), 240, "{profile:?}: medium");
+        assert_eq!(ticks(&sim, "cruiser", at(2)), 900, "{profile:?}: easy");
+        assert_eq!(ticks(&sim, "cruiser", at(3)), 150, "{profile:?}: hard");
+        assert_eq!(ticks(&sim, "cruiser", at(4)), 600, "{profile:?}: no computer start location");
+        for seat in 0..5 {
+            assert_eq!(cost(&sim, "cruiser", at(seat)), cost(&sim, "cruiser", at(0)), "{profile:?}: costs stay plain in a mission");
+        }
+        // The slider scales the mission seat too.
+        let slow = mission_seats(&db, sliders(if profile == Profile::Sta2Classic { 200 } else { 50 }, 100, 100));
+        let factor = if profile == Profile::Sta2Classic { 20.0 * 0.1f32 } else { 0.5 };
+        assert_eq!(ticks(&slow, "cruiser", at(1)), sta_core::seconds_to_ticks(f64::from(20.0f32 * (factor * 0.4))), "{profile:?}");
+        // Saved and hashed like the other rows.
+        let back = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+        assert_eq!(back.digest(), sim.digest(), "{profile:?}");
+        assert_eq!(ticks(&back, "cruiser", at(1)), 240, "{profile:?}");
+    }
+}
+
+#[test]
+fn start_location_levels_change_nothing_in_armada_one_and_native() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let db = content(profile, HEADER);
+        let sim = mission_seats(&db, GameOptions::default());
+        for seat in 1..4 {
+            assert_eq!(ticks(&sim, "cruiser", PlayerId(seat)), ticks(&sim, "cruiser", PlayerId(0)), "{profile:?}");
+        }
+    }
+}

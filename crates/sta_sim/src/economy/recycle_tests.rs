@@ -534,3 +534,56 @@ fn a_stock_computer_seat_is_refunded_a_share_of_its_handicapped_truncated_cost()
         assert!(near(w.stock(2) - before[1], metal), "{computer}: {:?}", w.stock(2) - before[1]);
     }
 }
+
+/// Ticks an in-place recycle of `fx_cruiser` takes for seat 1 run by `control`, in a match of
+/// `profile` whose invented header gives the hard level a speed factor of 0.5 and whose build-time
+/// modifier is `percent`.
+fn recycle_ticks_for(profile: Profile, control: Control, percent: u16, patch: impl Fn(&mut UnitDef)) -> u32 {
+    let d = db_profile(profile, |u| {
+        if u.odf == "fx_cruiser" {
+            u.repair.recycles_in_place = Some(true);
+            patch(u);
+        }
+    });
+    let (rules, warnings) = sta_content::Rules::from_header("float HARD_AI_SPEED_HANDICAP = 0.5;\n");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let d = Arc::new((*d).clone().with_rules(rules));
+    let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let options = GameOptions { build_time_percent: percent, ..GameOptions::default() };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 4, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&d), players: vec![seat(1, control), seat(2, Control::Idle)], options });
+    let ship = sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let c = Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(Order::Decommission { units: vec![ship], yard: None }) };
+    assert!(!rejected(&sim.step(&[c]).events));
+    (1..2000).find(|_| {
+        sim.step(&[]);
+        sim.unit(ship).is_none()
+    }).expect("the recycle ends")
+}
+
+/// The hooks multiply the recycle duration by the owner's computer factor, `recycleTime` or the
+/// build-time share alike, before the setup modifier, for any class; a human seat's is unchanged.
+#[test]
+fn hook_recycle_takes_the_owners_computer_factor() {
+    let hard = || Control::Ai(crate::ai_handicap::SKIRMISH_HARD.into());
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let timed = |u: &mut UnitDef| u.repair.recycle_time = Some(Fixed::from_int(10));
+        assert!(recycle_ticks_for(profile, Control::Human, 100, timed).abs_diff(300) <= 2, "{profile:?}: human");
+        assert!(recycle_ticks_for(profile, hard(), 100, timed).abs_diff(150) <= 2, "{profile:?}: hard computer");
+        // Without `recycleTime`: the same factor on the build-time share.
+        let human = recycle_ticks_for(profile, Control::Human, 100, |_| {});
+        let computer = recycle_ticks_for(profile, hard(), 100, |_| {});
+        assert!(human.abs_diff(2 * computer) <= 2, "{profile:?}: {human} vs {computer}");
+        // The setup modifier follows the computer factor where the class takes it; a class the
+        // modifier skips is still scaled by the computer factor.
+        let ship = |u: &mut UnitDef| {
+            timed(u);
+            u.build.setup_scale = sta_content::build_time::SetupScale { build: true, recycle: true };
+        };
+        assert!(recycle_ticks_for(profile, hard(), 50, ship).abs_diff(75) <= 2, "{profile:?}: both factors");
+        let station = |u: &mut UnitDef| {
+            timed(u);
+            u.build.setup_scale = sta_content::build_time::SetupScale { build: false, recycle: false };
+        };
+        assert!(recycle_ticks_for(profile, hard(), 50, station).abs_diff(150) <= 2, "{profile:?}: computer factor only");
+    }
+}

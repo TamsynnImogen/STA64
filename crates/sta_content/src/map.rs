@@ -39,7 +39,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use sta_core::{Fixed, Vec3};
 
-use crate::{ContentDb, Warning};
+use crate::{AiDifficulty, ContentDb, Warning};
 
 /// A map: what is in it at tick 0, and what it looks like.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,6 +82,23 @@ pub struct MapDef {
     /// Armada I Map Units. Index by player slot, without the neutral team.
     #[serde(default)]
     pub a1_teams: Vec<crate::a1_start::Team>,
+    /// The computer level a start location's kind fixes for its seat (Armada II family): the
+    /// seat of the map's own computer teams and of fixed-level skirmish seats, whoever controls
+    /// it. A seat with no entry takes its level from the lobby, or none.
+    #[serde(default)]
+    pub start_levels: Vec<(u8, AiDifficulty)>,
+}
+
+/// The computer level a start location of kind `kind` fixes, if any: the map's own scripted-mission
+/// computer teams and the fixed easy and hard seats. The kind strings are the ones map data
+/// writes (rule read from the executables, static); a `player` or `empty` location fixes none.
+pub fn start_kind_level(kind: &str) -> Option<AiDifficulty> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "ai-mission" | "ai-medium" => Some(AiDifficulty::Medium),
+        "ai-easy" => Some(AiDifficulty::Easy),
+        "ai-hard" => Some(AiDifficulty::Hard),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -708,6 +725,9 @@ impl MapDef {
         let limit = if multiplayer { m.start_count.max(0) as usize } else { usize::MAX };
         let centre = [(lo[0] + hi[0]) * 0.5, (lo[2] + hi[2]) * 0.5];
         for (i, loc) in m.start_locs.iter().enumerate().skip(1).take(limit.min(255)) {
+            if let Some(level) = start_kind_level(&loc.kind) {
+                map.start_levels.push(((i - 1) as u8, level));
+            }
             let at_default = default.is_some_and(|d| d[0] == loc.pos[0] && d[2] == loc.pos[2]);
             if (!multiplayer && at_default) || !loc.pos.iter().all(|v| v.is_finite()) {
                 continue;
@@ -755,6 +775,7 @@ impl MapDef {
             belts: Vec::new(),
             objective: MapObjective::ToTheDeath,
             a1_teams: Vec::new(),
+            start_levels: Vec::new(),
         }
     }
 }
@@ -1331,6 +1352,25 @@ mod tests {
         assert_eq!(m.starts.iter().map(|s| s.slot).collect::<Vec<_>>(), [0, 1]);
         b.start_locs.clear();
         assert!(MapDef::from_bzn(&b, &db).0.starts.is_empty());
+    }
+
+    /// A start location's kind fixes a computer level, also where the location sits on the default
+    /// position (an unused slot of a mission map).
+    #[test]
+    fn start_location_kinds_fix_computer_levels() {
+        let db = crate::fake::db();
+        let mut b = sample();
+        b.mission_type = "mission".into();
+        for (loc, kind) in b.start_locs.iter_mut().skip(1).zip(["ai-mission", "ai-easy", "ai-hard"]) {
+            loc.kind = kind.into();
+        }
+        b.start_locs.push(loc(100.0, 100.0));
+        b.start_locs[4].kind = "AI-Medium".into();
+        b.start_locs.push(loc(200.0, 100.0));
+        b.start_locs[5].kind = "empty".into();
+        let m = MapDef::from_bzn(&b, &db).0;
+        assert_eq!(m.start_levels, [(0, AiDifficulty::Medium), (1, AiDifficulty::Easy), (2, AiDifficulty::Hard), (3, AiDifficulty::Medium)]);
+        assert_eq!(start_kind_level("player"), None);
     }
 
     /// #1484: an Armada I craft's stored crew and health become the object's initial state:
