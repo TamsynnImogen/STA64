@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use super::a2_options::SoundPreview;
 use super::{controls, graphics};
 use crate::frontend::screens::view::{Ctx, SettingSlider, SettingToggle, WindowedMode};
-use crate::frontend::screens::{Act, OptionsPage, Screen, SettingKey};
+use crate::frontend::screens::{Act, GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, OptionsPage, Screen, SettingKey};
 use crate::frontend::shell_art::{OptionsSlider, ShellButton, ShellFallbackFrame};
 use crate::sim_link::Bus;
 use crate::ui::i18n::tr;
@@ -106,7 +106,7 @@ fn slider(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2, [x, y, w, h]: [f32; 4], key:
     let mut theme = ctx.theme.clone();
     theme.track_h = (h * 0.55 * scale.y).max(6.0);
     let (max, step, default) = if key == SettingKey::GraphicsDetail {
-        (2.0, 1.0, 1.0)
+        (f32::from(GRAPHICS_DETAIL_MAX), 1.0, f32::from(GRAPHICS_DETAIL_DEFAULT))
     } else {
         (100.0, 5.0, 0.0)
     };

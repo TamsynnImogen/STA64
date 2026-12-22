@@ -202,18 +202,16 @@ pub fn star_entries(
 }
 
 /// The default detail row of `ART_CFG.h` the starfield reads (`DETAIL_<n>_STARFIELD_*`): the
-/// middle row (2). In the Armada II family, [`star_detail_level`] maps the player's
-/// `graphics_detail` setting (`0` = low, `1` / `None` = medium/default, `2` = high) to the
-/// lowest, middle and highest `ART_CFG.h` rows (`0`, `2`, `4`); Armada I and Native keep this
-/// middle row.
+/// middle row (2). In the Armada II family, [`star_detail_level`] takes the player's
+/// five-step `graphics_detail` setting (`0..=4`, `None` = the middle step) as the `ART_CFG.h`
+/// row itself; Armada I and Native keep this middle row.
 pub const STAR_DETAIL_LEVEL: u8 = 2;
 
-/// Map the player's `graphics_detail` setting (`0` = low, `1` / `None` = medium/default, `2` = high)
-/// to the `ART_CFG.h` starfield detail row (`0`, `2`, `4`).
+/// Map the player's five-step `graphics_detail` setting to the `ART_CFG.h` starfield detail row:
+/// step `n` (`0..=4`) is row `n`; `None` and anything out of range are the middle row.
 pub fn star_detail_level(graphics_detail: Option<u8>) -> u8 {
     match graphics_detail {
-        Some(0) => 0,
-        Some(2) => STAR_DETAIL_ROWS,
+        Some(n) if n <= STAR_DETAIL_ROWS => n,
         _ => STAR_DETAIL_LEVEL,
     }
 }
@@ -749,10 +747,10 @@ mod tests {
 
     #[test]
     fn star_detail_level_maps_graphics_detail_to_art_cfg_rows() {
-        assert_eq!(star_detail_level(Some(0)), 0);
-        assert_eq!(star_detail_level(Some(1)), 2);
+        for step in 0..=4u8 {
+            assert_eq!(star_detail_level(Some(step)), step, "step {step} is row {step}");
+        }
         assert_eq!(star_detail_level(None), 2);
-        assert_eq!(star_detail_level(Some(2)), 4);
         assert_eq!(star_detail_level(Some(9)), 2);
     }
 
@@ -785,14 +783,17 @@ mod tests {
             assert_eq!(entries, vec![("bstar.0".to_owned(), 60, 0.5), ("bstar.1".to_owned(), 20, 1.5)], "{profile:?}");
             let low = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(0)));
             let med = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(None));
-            let high = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(2)));
+            let high = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(4)));
             // Total 80: low clamps to max 10 (7.5 -> 8, 2.5 -> 3); med scales by 0.5 -> 40 (30, 10); high scales by 1.0 -> 80 (60, 20).
             assert_eq!(low.iter().map(|e| e.1).collect::<Vec<_>>(), [8, 3], "{profile:?} low");
             assert_eq!(med.iter().map(|e| e.1).collect::<Vec<_>>(), [30, 10], "{profile:?} med");
             assert_eq!(high.iter().map(|e| e.1).collect::<Vec<_>>(), [60, 20], "{profile:?} high");
             assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(0)))[0].size, 12.0);
             assert_eq!(layer_sizings(Some(&cfg), star_detail_level(None))[0].size, 24.0);
-            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(2)))[0].size, 36.0);
+            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(4)))[0].size, 36.0);
+            // Step 2 is the middle row, the same as an unset setting.
+            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(2)))[0].size, 24.0);
+            assert_eq!(stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(2))), med);
         }
         // Armada I leaves its counts untouched regardless of detail row.
         let a1_entries = vec![("bstar.0".to_owned(), 60, 1.0)];

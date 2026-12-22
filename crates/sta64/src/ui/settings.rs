@@ -22,7 +22,7 @@
 //! - `campaign_difficulty = easy | normal | hard | hardcore`, the level single-player campaign missions start
 //!   on (set by hand; no control on the options screens yet; absent: normal);
 //! - `intro = true | false` ([`IntroSettings`]);
-//! - `version = 1`.
+//! - `version = 2` (version 1 had a three-step `graphics_detail`; see [`Stored::parse`]).
 //!
 //! **Loading** happens once, when the plugin is built: the file's values replace the
 //! resources' defaults. A missing file, a file from an older version (keys it lacks
@@ -58,7 +58,7 @@ use crate::ui::profile::UiPreference;
 /// The file's name inside the config folder.
 pub const FILE_NAME: &str = "settings.cfg";
 /// Format version written to the file. A newer file is read as far as it is understood.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// Seconds without a change before the file is written.
 pub const SAVE_DELAY: f32 = 0.5;
 
@@ -101,6 +101,8 @@ impl Stored {
     pub fn parse(text: &str) -> (Stored, Vec<String>) {
         let mut s = Stored::default();
         let mut warnings = Vec::new();
+        // A file without a version line is as old as it gets: version 1.
+        let mut file_version = 1u32;
         for (n, raw) in text.lines().enumerate() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -121,8 +123,11 @@ impl Stored {
             let ok = match name {
                 "version" => {
                     match value.parse::<u32>() {
-                        Ok(v) if v > VERSION => warnings.push(format!("written by a newer version ({v}); reading what is understood")),
-                        Ok(_) => {}
+                        Ok(v) if v > VERSION => {
+                            file_version = v;
+                            warnings.push(format!("written by a newer version ({v}); reading what is understood"));
+                        }
+                        Ok(v) => file_version = v,
                         Err(_) => warnings.push(format!("line {at}: version '{value}' is not a number")),
                     }
                     true
@@ -186,7 +191,7 @@ impl Stored {
                 },
                 "graphics_detail" => match value {
                     "auto" => { s.settings.graphics_detail = None; true }
-                    "0" | "1" | "2" => { s.settings.graphics_detail = value.parse().ok(); true }
+                    "0" | "1" | "2" | "3" | "4" => { s.settings.graphics_detail = value.parse().ok(); true }
                     _ => false,
                 },
                 "render_scale" => crate::render::render_scale::RenderScale::from_key(value).map(|r| s.settings.render_scale = r).is_some(),
@@ -217,6 +222,12 @@ impl Stored {
             if !ok {
                 warnings.push(format!("line {at}: bad value '{value}' for '{name}', default kept"));
             }
+        }
+        // Version 1 stored `graphics_detail` on a three-step scale (0 low, 1 default, 2 high);
+        // the five steps keep the same rows: 0 -> 0, 1 -> 2, 2 -> 4
+        // (3 and 4 were invalid in version 1: default kept).
+        if file_version < 2 {
+            s.settings.graphics_detail = s.settings.graphics_detail.and_then(|v| (v <= 2).then_some(v * 2));
         }
         s.settings.lcars_ui = s.lcars;
         warnings.extend(s.bindings.restore_conflicting_defaults());
@@ -865,6 +876,37 @@ mod tests {
     }
 
     #[test]
+    fn old_three_step_graphics_detail_keeps_its_row_and_new_values_are_not_migrated() {
+        for (old, new) in [(0, 0), (1, 2), (2, 4)] {
+            // Version 1 file, or no version line at all.
+            for head in ["version = 1\n", ""] {
+                let (s, w) = Stored::parse(&format!("{head}graphics_detail = {old}\n"));
+                assert!(w.is_empty(), "{w:?}");
+                assert_eq!(s.settings.graphics_detail, Some(new), "old {old}");
+            }
+            // A version 2 file is read as written, whatever the line order.
+            let (s, _) = Stored::parse(&format!("graphics_detail = {old}\nversion = 2\n"));
+            assert_eq!(s.settings.graphics_detail, Some(old));
+        }
+        let (s, _) = Stored::parse("version = 2\ngraphics_detail = 3\n");
+        assert_eq!(s.settings.graphics_detail, Some(3));
+        // A newer file is not migrated either.
+        let (s, w) = Stored::parse("version = 9\ngraphics_detail = 3\n");
+        assert_eq!((s.settings.graphics_detail, w.len()), (Some(3), 1));
+        // 3 and 4 were never valid in version 1.
+        let (s, w) = Stored::parse("version = 1\ngraphics_detail = 3\n");
+        assert_eq!((s.settings.graphics_detail, w.len()), (None, 0));
+        let (s, _) = Stored::parse("version = 1\ngraphics_detail = auto\n");
+        assert_eq!(s.settings.graphics_detail, None);
+        // A file this build writes round-trips every step.
+        for step in 0..=4 {
+            let mut st = Stored::default();
+            st.settings.graphics_detail = Some(step);
+            assert_eq!(Stored::parse(&st.to_text()).0.settings.graphics_detail, Some(step));
+        }
+    }
+
+    #[test]
     fn graphics_choices_round_trip_and_invalid_values_keep_automatic() {
         let (mut old, warnings) = Stored::parse("fullscreen = true\n");
         assert!(warnings.is_empty());
@@ -876,7 +918,7 @@ mod tests {
         let (back, warnings) = Stored::parse(&old.to_text());
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(back, old);
-        let (invalid, warnings) = Stored::parse("msaa = 8\ngraphics_detail = 3\nshadows = perhaps\nbloom = maybe\n");
+        let (invalid, warnings) = Stored::parse("msaa = 8\nversion = 2\ngraphics_detail = 5\nshadows = perhaps\nbloom = maybe\n");
         assert_eq!(warnings.len(), 4, "{warnings:?}");
         assert_eq!((invalid.settings.msaa, invalid.settings.graphics_detail, invalid.settings.shadows, invalid.settings.bloom), (None, None, None, None));
     }

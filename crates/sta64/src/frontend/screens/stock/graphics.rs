@@ -8,7 +8,7 @@ use bevy::prelude::*;
 #[cfg(not(target_os = "android"))]
 use crate::frontend::screens::WindowSize;
 use crate::frontend::screens::view::{self, SettingSlider, SettingToggle};
-use crate::frontend::screens::{SettingKey, Settings};
+use crate::frontend::screens::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, SettingKey, Settings};
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{Theme, checkbox, dropdown, slider_focusable};
 use crate::ui::sprite_font::{FontRole, SpriteTextStyle, sprite_text};
@@ -340,13 +340,13 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
                         t,
                         half,
                         0.0,
-                        2.0,
-                        f32::from(s.graphics_detail.unwrap_or(1)),
+                        f32::from(GRAPHICS_DETAIL_MAX),
+                        f32::from(s.graphics_detail.unwrap_or(GRAPHICS_DETAIL_DEFAULT)),
                         1.0,
                     ),
                     SettingSlider(SettingKey::GraphicsDetail),
                 ));
-                col.spawn(caption(t, &tr("Low / Default / High")));
+                col.spawn(caption(t, &tr("Lowest / Low / Medium / High / Highest")));
             });
             r.spawn((
                 GraphicsPart::Gamma,

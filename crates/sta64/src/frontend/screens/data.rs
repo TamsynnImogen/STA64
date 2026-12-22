@@ -882,6 +882,11 @@ impl WindowSize {
     }
 }
 
+/// The highest `Settings::graphics_detail` step: five steps, 0 (lowest) to 4 (highest).
+pub const GRAPHICS_DETAIL_MAX: u8 = 4;
+/// The middle step, which an unset `graphics_detail` stands for.
+pub const GRAPHICS_DETAIL_DEFAULT: u8 = 2;
+
 /// The player's settings. The screen edits them; what reads them (audio, the
 /// window, the camera) is each lane's to wire, by watching this resource.
 #[derive(Resource, Debug, Clone, PartialEq)]
@@ -901,7 +906,9 @@ pub struct Settings {
     pub show_fps: bool,
     /// None leaves the renderer's startup choice in control.
     pub msaa: Option<u8>,
-    /// None leaves the renderer's startup nebula detail in control; 0, 1, 2 are low, default, high.
+    /// None leaves the renderer's startup nebula detail in control (the middle step). Five steps,
+    /// `0..=GRAPHICS_DETAIL_MAX`, lowest to highest; they select the starfield's five detail rows
+    /// directly (see `render::space::star_detail_level`).
     pub graphics_detail: Option<u8>,
     pub shadows: Option<bool>,
     pub bloom: Option<bool>,
@@ -971,7 +978,7 @@ impl Settings {
     pub fn set_number(&mut self, k: SettingKey, v: f32) {
         if !v.is_finite() { return; }
         if k == SettingKey::GraphicsDetail {
-            self.graphics_detail = Some(v.round().clamp(0.0, 2.0) as u8);
+            self.graphics_detail = Some(v.round().clamp(0.0, f32::from(GRAPHICS_DETAIL_MAX)) as u8);
             return;
         }
         let v = v.clamp(0.0, 100.0);
@@ -1019,7 +1026,7 @@ mod graphics_settings_tests {
         settings.set_number(SettingKey::GraphicsDetail, f32::NAN);
         assert_eq!(settings.graphics_detail, None);
         settings.set_number(SettingKey::GraphicsDetail, 99.0);
-        assert_eq!(settings.number(SettingKey::GraphicsDetail), Some(2.0));
+        assert_eq!(settings.number(SettingKey::GraphicsDetail), Some(4.0));
         settings.set_number(SettingKey::GraphicsDetail, -3.0);
         assert_eq!(settings.graphics_detail, Some(0));
         settings.set_flag(SettingKey::Shadows, false);
