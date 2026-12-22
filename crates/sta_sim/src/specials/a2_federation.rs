@@ -35,6 +35,9 @@ struct Projection {
     model: ContentKey,
     perceived: PlayerId,
     prior: PlayerId,
+    /// The tick the projection runs out, once its weapon was switched off.
+    #[serde(default)]
+    lapses: Option<Tick>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -48,6 +51,11 @@ struct Fusion {
     closing: bool,
     until: Tick,
 }
+
+/// How long a hologram projection keeps running after its weapon is toggled off: half a second
+/// (the weapon tops the projection's remaining time up to that while on; read from the
+/// executable, static; the projection then ends at once, with no fade).
+const HOLO_RUNOUT_TICKS: Tick = (TICK_HZ / 2) as Tick;
 
 fn alive(u: &Entity) -> bool {
     u.hull[0] > Fixed::ZERO && !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING)
@@ -138,13 +146,13 @@ impl Federation {
             .iter()
             .filter(move |g| g.until > tick)
             .map(|g| (g.source, g.slot))
-            .chain(self.projections.iter().map(|p| (p.source, p.slot)))
+            .chain(self.projections.iter().filter(|p| p.lapses.is_none()).map(|p| (p.source, p.slot)))
             .chain(self.fusions.iter().map(|f| (f.source, f.slot)))
     }
 
     /// Whether `id` runs a hologram projection from its special in `slot`.
     pub(super) fn projects(&self, id: EntityId, slot: u8) -> bool {
-        self.projections.iter().any(|p| (p.source, p.slot) == (id, slot))
+        self.projections.iter().any(|p| (p.source, p.slot) == (id, slot) && p.lapses.is_none())
     }
 
     pub(crate) fn gate_ends(&self) -> impl Iterator<Item = EntityId> + '_ {
@@ -223,13 +231,12 @@ impl Sim {
         if let Some(i) = state
             .projections
             .iter()
-            .position(|p| (p.source, p.slot) == (id, slot))
+            .position(|p| (p.source, p.slot) == (id, slot) && p.lapses.is_none())
         {
             if target != Target::None {
                 return Some(false);
             }
-            let projection = state.projections.remove(i);
-            self.clear_projection(projection);
+            state.projections[i].lapses = Some(self.clock.saturating_add(HOLO_RUNOUT_TICKS));
             return Some(true);
         }
         if let Some(i) = state
@@ -317,15 +324,14 @@ impl Sim {
                     let Target::Entity(id) = target else {
                         return Some(false);
                     };
-                    if self
-                        .specials
-                        .a2
-                        .federation
-                        .projections
-                        .iter()
-                        .any(|p| p.source == source.id)
-                    {
+                    let projections = &mut self.specials.a2.federation.projections;
+                    if projections.iter().any(|p| p.source == source.id && p.lapses.is_none()) {
                         return Some(false);
+                    }
+                    // A projection still running out is taken over: no gap.
+                    if let Some(i) = projections.iter().position(|p| p.source == source.id) {
+                        let old = projections.remove(i);
+                        self.clear_projection(old);
                     }
                     let Some(copied) = self.units.get(id).cloned() else {
                         return Some(false);
@@ -341,6 +347,7 @@ impl Sim {
                         model: copied.def,
                         perceived: copied.owner,
                         prior,
+                        lapses: None,
                     });
                     true
                 }
@@ -570,6 +577,7 @@ impl Sim {
                     self.clock,
                 )
                 && self.perceived_owner(projection.source) == Some(projection.perceived)
+                && projection.lapses.is_none_or(|end| end > self.clock)
             {
                 self.specials.a2.federation.projections.push(projection);
             } else {
