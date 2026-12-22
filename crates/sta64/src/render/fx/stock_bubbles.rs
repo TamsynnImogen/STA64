@@ -34,8 +34,10 @@
 //! - **Colour and blend**: white (the original's default bubble colour, measured), added exactly (measured), unlit,
 //!   two-sided, the shields-down bands' gain.
 //! - **Visibility**: drawn only while the unit is visible and not cloaked (read from the executable, static).
-//! - **Not drawn**: the Fleet Operations hooks' remodulation bubble on a craft a boarding party captures, and its
-//!   carry-over to the new vessel of a replacement: the sim has neither invulnerability yet (#1956).
+//! - **Capture**: under the Fleet Operations hooks a craft (not a starbase) that the hooks' own boarding party (the
+//!   uni-ordnance boarding effect) takes by fighting runs a 5 s remodulation-type invulnerability, so it draws this
+//!   bubble from the same view row; transporter, commando-team and holding-beam captures give none (read from the
+//!   executable and the hooks, static).
 
 use bevy::prelude::*;
 use sta_content::{A1SpecialKind, Profile, UnitDef};

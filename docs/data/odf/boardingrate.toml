@@ -7,6 +7,6 @@ purpose = "Crew in the one boarding party a hit sends; it acts when the boarding
 
 [support]
 status = "yes"
-note = "An int: a fraction is dropped. Each hit sends its own party."
+note = "An int: a fraction is dropped. Each hit sends its own party. A craft that is not a starbase which the party takes by fighting (not a derelict) is invulnerable for 5 s and shows its ShieldSpecial2 bubble, unless such an invulnerability already runs on it; a starbase taken by fighting shares its old owner's sight with the capturer for 5 s instead (read from the hooks, static)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

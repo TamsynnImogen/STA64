@@ -14,6 +14,8 @@ sources:
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/specials/stock.rs
   - crates/sta_sim/src/specials/a2.rs
+  - crates/sta_sim/src/combat/boarding.rs
+  - crates/sta_sim/src/specials/fleet_ops4.rs
   - crates/sta_sim/src/specials/a2_federation.rs
   - crates/sta_sim/src/specials/a2_channel.rs
   - crates/sta_sim/src/specials/mod.rs
@@ -532,6 +534,26 @@ shields over their maximum.
 ```ini title="my_engineers.odf"
 shieldsReturned = 0.75
 ```
+
+## Captures by boarding
+
+A party takes its target by fighting when the defending crew reaches zero and
+some boarders are left. What follows depends on the class's `is_starbase` key
+(every Armada II family game; Armada I is not compared yet):
+
+- A starbase lets the player who took it see everything its old owner sees for
+  5 seconds of game time, as if it shared the old owner's sensors. Only that
+  way round: the old owner sees nothing new. It ends at once when the station
+  changes hands again. Any boarding party counts: transporter, commando team,
+  holding beam or an ordnance's boarding effect.
+- Any other craft gets nothing, except under the Fleet Operations profiles when
+  the party came from an ordnance's boarding effect (`boardingRate`, not a
+  transporter, commando team or holding beam): the craft is invulnerable for 5
+  seconds, as a shield remodulation makes it, and shows its `ShieldSpecial2`
+  bubble. A craft that already runs such an invulnerability keeps its own time
+  and gets nothing more.
+
+A derelict taken without a fight gets neither.
 
 ## Fleet Operations special abilities
 

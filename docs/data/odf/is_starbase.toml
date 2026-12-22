@@ -7,5 +7,5 @@ purpose = "Creates a footprint buffer after construction and a placement ghost"
 
 [support]
 status = "yes"
-note = "Same rule in every profile; read from the executable (static). The Fleet Operations builds leave the stock routine unchanged (derived)."
+note = "Same rule in every profile; read from the executable (static). The Fleet Operations builds leave the stock routine unchanged (derived). Armada II family: it also decides what a capture by fighting boarders gives. A starbase lets the capturing player see what the old owner sees for 5 s, one way, ending early if it changes hands again (read from the executable, static); under the Fleet Operations hooks a craft that is not a starbase, taken by the hooks' own boarding party, gets a 5 s invulnerability instead (read from the hooks, static)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -111,6 +111,10 @@ enum Status {
     /// A commando team on its way aboard: it boards when the effect ends, `timeDelay` after the hit
     /// (read from the executable, static), and is lost with its target.
     Boarding { size: Fixed, team: PlayerId },
+    /// A starbase taken by fighting boarders (the effect's target): seat `team`, which took it,
+    /// sees what seat `from`, its owner before, sees, while the station stays `team`'s (read from
+    /// the executable, static; [`Specials::capture_views`]).
+    GiveView { team: PlayerId, from: PlayerId },
 }
 
 impl Status {
@@ -549,6 +553,15 @@ impl State {
                 if matches!(e.status, Status::Disable(_)) && db.and_then(|db| db.weapon(e.weapon)).is_some_and(|w| w.uni_ordnance.is_some()) {
                     return units.contains(e.target) && e.until >= tick;
                 }
+                // A Fleet Operations boarding party's capture invulnerability names the party's weapon.
+                if e.status == Status::Remodulate && db.and_then(|db| db.weapon(e.weapon)).is_some_and(|w| w.uni_ordnance.is_some()) {
+                    return units.contains(e.target) && e.until >= tick
+                        && e.until <= tick.saturating_add(crate::combat::boarding::CAPTURE_INVULNERABLE);
+                }
+                if let Status::GiveView { team, from } = e.status {
+                    return units.contains(e.target) && e.until >= tick && team != from && e.weapon == ContentKey::NONE
+                        && e.until <= tick.saturating_add(crate::combat::boarding::CAPTURE_VIEW);
+                }
                 let Some(w) = by_key(e.weapon) else {
                     return false;
                 };
@@ -851,6 +864,34 @@ impl Specials {
                     .channels
                     .iter()
                     .any(|c| c.holding && c.target == id && c.until > now)
+    }
+
+    /// A starbase taken by fighting boarders: seat `team` sees what seat `from` sees until
+    /// `until`, while the station stays `team`'s ([`Self::capture_views`]).
+    pub(crate) fn give_capture_view(&mut self, station: EntityId, source: EntityId, team: PlayerId, from: PlayerId, until: Tick) {
+        self.a2.effects.push(Effect { target: station, source, weapon: ContentKey::NONE, status: Status::GiveView { team, from }, until });
+    }
+
+    /// The running capture views as `(seat that sees, seat whose sight it shares)`: one way only,
+    /// and only while the station is still the capturing seat's (read from the executable,
+    /// static: the effect ends on its first update after the station changed hands).
+    pub(crate) fn capture_views<'a>(&'a self, units: &'a Entities, now: Tick) -> impl Iterator<Item = (PlayerId, PlayerId)> + 'a {
+        self.a2.effects.iter().filter_map(move |e| match e.status {
+            Status::GiveView { team, from } if e.until > now && units.get(e.target).is_some_and(|u| u.owner == team) => Some((team, from)),
+            _ => None,
+        })
+    }
+
+    /// The Fleet Operations hooks' capture invulnerability on `target` for `ticks`, shown with the
+    /// remodulation bubble: none when a remodulation-type invulnerability already runs on it,
+    /// which keeps its own time (read from the executable and the hooks, static). Returns
+    /// whether it was given.
+    pub(crate) fn capture_invulnerability(&mut self, target: EntityId, source: EntityId, weapon: ContentKey, now: Tick, ticks: Tick) -> bool {
+        if self.a2_invulnerable(target, now) {
+            return false;
+        }
+        self.a2.effects.push(Effect { target, source, weapon, status: Status::Remodulate, until: now.saturating_add(ticks) });
+        true
     }
 
     pub(crate) fn a2_invulnerable(&self, id: EntityId, now: Tick) -> bool {
@@ -1504,6 +1545,10 @@ impl Sim {
                     self.specials.a2.effects.retain(|e| *e != effect);
                 }
                 Status::Stock(status) if !self.step_stock(db, effect, status) => {
+                    self.specials.a2.effects.retain(|e| *e != effect);
+                }
+                // The shared view ends early once the station is no longer the capturer's (S).
+                Status::GiveView { team, .. } if self.units.get(effect.target).is_none_or(|u| u.owner != team) => {
                     self.specials.a2.effects.retain(|e| *e != effect);
                 }
                 _ => {}

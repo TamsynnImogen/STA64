@@ -481,9 +481,14 @@ shield, untinted:
 
 Under the Fleet Operations profiles each bubble takes the craft's own key, as a
 hit does. Armada I's remodulation is not compared yet and draws no bubble. The
-Fleet Operations profiles also give the remodulation effect for a few seconds
-to a craft captured by boarding, and carry it over to the new vessel of a
-replacement. STA64 does not run that invulnerability yet, so it draws neither.
+Fleet Operations profiles also give the remodulation effect, for 5 seconds, to
+a craft that is not a starbase taken by fighting the boarding party of an
+ordnance's boarding effect (`boardingRate`), and carry it over to the new vessel
+of a replacement; both draw this bubble. A craft that already runs one gets no
+second bubble and no extra time. Captures by transporter, commando team or
+holding beam, and a derelict taken without a fight, give none. In the Roots
+profile the bubble should take `shieldScale` like every shield draw; STA64 does
+not scale it yet.
 A name that is not one of the game's effects draws the
 struck craft's `ShieldDown` model in the Roots profile when it has one, and
 otherwise the plain hit (the original games fail there). The Native profile

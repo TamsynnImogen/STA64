@@ -1005,3 +1005,116 @@ fn a_capture_charges_no_destroyed_cost() {
         assert_eq!(w.sim.economy.stock_of(seat)[DILITHIUM], Fixed::from_int(100), "{seat:?}");
     }
 }
+
+// Capture by fighting: the starbase's shared view (Armada II family) and the Fleet Operations
+// party's invulnerability (`specials::fleet_ops4` tests), read from the executable and the hooks
+// (static).
+
+/// Every unit sees 1000; `beta` (player 1's target) is a starbase when `starbase`.
+fn capture_db(profile: Profile, starbase: bool) -> Arc<ContentDb> {
+    db_for(profile, None, true, &|key, u| {
+        u.sensor = Fixed::from_int(1000);
+        u.is_starbase = starbase && key == "beta";
+    }, |r| r)
+}
+
+/// The target taken by a fight, with a unit of the old owner and one of the capturer far from
+/// everything else. Returns `(theirs, ours)`.
+fn take_by_fight(w: &mut World) -> (EntityId, EntityId) {
+    let spawn = |w: &mut World, key: &str, owner: u8, x: i32| {
+        let def = w.db.key(key).unwrap();
+        w.sim.spawn_def(def, PlayerId(owner), at(x), (Fixed::ZERO, Fixed::ONE)).unwrap()
+    };
+    let theirs = spawn(w, "gamma", 1, 20_000);
+    let ours = spawn(w, "alpha", 0, -20_000);
+    w.set_crew(w.target, 1.0, CREW);
+    let p = w.party(5.0, 1.0);
+    w.resolve(p);
+    assert_eq!(w.owner(w.target), PlayerId(0), "taken by the fight");
+    (theirs, ours)
+}
+
+fn sees(out: &crate::TickOutput, player: u8, id: EntityId) -> bool {
+    out.view.visible_to(PlayerId(player)).iter().any(|u| u.id == id)
+}
+
+/// A starbase taken by fighting boarders lets the capturing seat see what the old owner's seat sees for 5 s of
+/// game time, not the reverse, and the shared view survives a save. Every Armada II family profile.
+#[test]
+fn a_starbase_taken_by_fighting_shares_the_old_owners_sight_with_the_capturer_for_five_seconds() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut w = world_with(capture_db(profile, true), PlayerId(1), "beta", 300);
+        let (theirs, ours) = take_by_fight(&mut w);
+        let taken = w.sim.clock;
+        let out = w.sim.step(&[]);
+        assert!(sees(&out, 0, theirs), "{profile:?}: the capturer sees what the old owner sees");
+        let sight = out.view.sight.as_ref().unwrap();
+        assert!(sight.covers(PlayerId(0), Fixed::from_int(20_000), Fixed::ZERO), "{profile:?}: and the ground it sees");
+        assert!(!sees(&out, 1, ours), "{profile:?}: one way only");
+        assert!(!sees(&out, 2, theirs), "{profile:?}: the capturer's ally gets nothing");
+        let mut loaded = Sim::from_snapshot(&w.sim.snapshot(), Some(Arc::clone(&w.db))).unwrap();
+        assert_eq!(loaded.digest(), w.sim.digest(), "{profile:?}");
+        let end = taken + super::boarding::CAPTURE_VIEW;
+        while w.sim.clock + 1 < end {
+            let (a, b) = (w.sim.step(&[]), loaded.step(&[]));
+            assert_eq!(a.view.digest, b.view.digest, "{profile:?}: saved");
+            assert!(sees(&a, 0, theirs), "{profile:?}: tick {}", w.sim.clock);
+        }
+        let out = w.sim.step(&[]);
+        assert_eq!(w.sim.clock, end);
+        assert!(!sees(&out, 0, theirs), "{profile:?}: 5 s and no longer");
+    }
+}
+
+/// The shared view ends at once when the starbase changes hands again; the new capturer gets its own.
+#[test]
+fn a_starbase_shared_view_ends_when_it_is_taken_back() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let mut w = world_with(capture_db(profile, true), PlayerId(1), "beta", 300);
+        let (theirs, ours) = take_by_fight(&mut w);
+        assert!(sees(&w.sim.step(&[]), 0, theirs));
+        w.set_crew(w.target, 1.0, CREW);
+        let back = Party { team: PlayerId(1), race: "beta".into(), source: theirs, ..w.party(5.0, 1.0) };
+        w.resolve(back);
+        assert_eq!(w.owner(w.target), PlayerId(1), "{profile:?}: taken back");
+        let out = w.sim.step(&[]);
+        assert!(!sees(&out, 0, theirs), "{profile:?}: the first view ended early");
+        assert!(sees(&out, 1, ours), "{profile:?}: the second capturer sees what the first one sees");
+    }
+}
+
+/// No shared view: a craft that is not a starbase, a starbase taken as a derelict (no fight), and the Armada I
+/// profile (left as it was).
+#[test]
+fn no_shared_view_without_a_starbase_a_fight_or_an_armada_ii_family_profile() {
+    let mut w = world_with(capture_db(Profile::Fo4, false), PlayerId(1), "beta", 300);
+    let (theirs, _) = take_by_fight(&mut w);
+    assert!(!sees(&w.sim.step(&[]), 0, theirs), "not a starbase");
+
+    let mut w = world_with(capture_db(Profile::Sta2Classic, true), PlayerId(1), "beta", 300);
+    let theirs = w.sim.spawn_def(w.db.key("gamma").unwrap(), PlayerId(1), at(20_000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    w.make_derelict(w.target);
+    let p = w.party(5.0, 1.0);
+    w.resolve(p);
+    assert_eq!(w.owner(w.target), PlayerId(0));
+    assert!(!sees(&w.sim.step(&[]), 0, theirs), "a derelict taken without a fight");
+
+    let mut w = world_with(capture_db(Profile::Sta1Classic, true), PlayerId(1), "beta", 300);
+    let (theirs, _) = take_by_fight(&mut w);
+    assert!(!sees(&w.sim.step(&[]), 0, theirs), "Armada I");
+}
+
+/// A capture by the transporter order runs the stock rule in every Armada II family profile: a craft gets no
+/// invulnerability.
+#[test]
+fn a_transporter_capture_gives_no_invulnerability_in_any_profile() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut w = world_with(capture_db(profile, false), PlayerId(1), "beta", 300);
+        w.lower_shields(w.target);
+        w.set_crew(w.target, 1.0, CREW);
+        assert!(w.order(), "{profile:?}");
+        w.run(rules(&w.db).action_delay);
+        assert_eq!(w.owner(w.target), PlayerId(0), "{profile:?}: taken");
+        assert!(!w.sim.specials.a2_invulnerable(w.target, w.sim.clock), "{profile:?}");
+    }
+}
