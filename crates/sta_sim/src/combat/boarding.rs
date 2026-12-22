@@ -56,6 +56,15 @@
 //!   become the crew.
 //! - Capture changes owner and race on one tick, the order becomes Stop and the
 //!   perceived owner follows (M); the carrier goes on transporting to it.
+//! - A capture by fighting needs the crew at zero and survivors left (S). A starbase
+//!   (`is_starbase`) taken that way, by any party, lets the capturing seat see what the
+//!   old owner's seat sees for 5 s ([`CAPTURE_VIEW`]), one way only, ending early when
+//!   the station changes hands again (S). Under the Fleet Operations hooks a craft that
+//!   is not a starbase, taken that way by the hooks' own party (the uni-ordnance
+//!   boarding effect), is invulnerable for 5 s and shows the remodulation bubble
+//!   ([`CAPTURE_INVULNERABLE`]; the hooks, static); transporter, commando-team and
+//!   holding-beam parties run the stock rule, which gives a craft nothing (S). A derelict
+//!   taken without a fight gets neither.
 //! - The carrier stops when `(crew - max) / maxCrew <= crewRedStatus` after a
 //!   pulse (M); its shields go to 0 at the first pulse and return in full in one
 //!   step a fixed time after the last (M); the target's recharge delay is set to 3.0 s on every
@@ -88,6 +97,12 @@ const SHIELDS_DOWN: Fixed = Fixed::from_bits(42_949_673);
 pub(crate) const DEFENCE_FACTOR: Fixed = Fixed::from_bits(6_442_450_944);
 /// 0.25, the executable's default `crewRedStatus`.
 const DEFAULT_CREW_RED: Fixed = Fixed::from_bits(1 << 30);
+/// 5 s of game time: how long a starbase taken by fighting boarders lets the capturing seat see
+/// what the station's old owner sees (Armada II family; read from the executable, static).
+pub(crate) const CAPTURE_VIEW: Tick = 5 * TICK_HZ as Tick;
+/// 5 s of game time: the remodulation-type invulnerability the Fleet Operations hooks give a
+/// craft (not a starbase) their own boarding party takes by fighting (read from the hooks, static).
+pub(crate) const CAPTURE_INVULNERABLE: Tick = 5 * TICK_HZ as Tick;
 
 /// The transporter numbers of the content: `RTS_CFG.h`'s `TRANSPORTER_*`
 /// (the engine's defaults for a key the header leaves out) and the executable's
@@ -717,30 +732,33 @@ impl Sim {
         after - rules.party > level
     }
 
-    /// A party reaches its target (see the module docs).
-    pub(crate) fn resolve_party(&mut self, db: &ContentDb, p: Party) {
+    /// A party reaches its target (see the module docs). True when it took the target by
+    /// fighting (not a derelict taken without a fight).
+    pub(crate) fn resolve_party(&mut self, db: &ContentDb, p: Party) -> bool {
         let target = p.target;
-        self.resolve_arrival(db, p);
+        let fought = self.resolve_arrival(db, p);
         // Armada I runs no casualty model to clear the derelict latch (`casualty::step`
         // does it elsewhere), so a re-crewed unit clears it here (S: crew of 1 or more).
         if db.profile() == Profile::Sta1Classic {
-            let Some(t) = self.units.get_mut(target).filter(|t| alive(t)) else { return };
-            let (Some(def), Some([now, _])) = (db.unit(t.def), t.crew) else { return };
+            let Some(t) = self.units.get_mut(target).filter(|t| alive(t)) else { return fought };
+            let (Some(def), Some([now, _])) = (db.unit(t.def), t.crew) else { return fought };
             if now >= Fixed::ONE && self.subsystems.get(target).is_some_and(|r| r.derelict) {
                 let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
                 super::casualty::clear_derelict(t, def, &mut ctx);
             }
         }
+        fought
     }
 
-    fn resolve_arrival(&mut self, db: &ContentDb, p: Party) {
+    /// True when the party took the target by fighting.
+    fn resolve_arrival(&mut self, db: &ContentDb, p: Party) -> bool {
         // A party whose carrier is gone is lost (S).
         if self.units.get(p.source).is_none() {
-            return;
+            return false;
         }
-        let Some(t) = self.units.get(p.target).filter(|t| alive(t)) else { return };
-        let Some([now, max]) = t.crew.filter(|c| c[1] > Fixed::ZERO) else { return };
-        let Some(def) = db.unit(t.def) else { return };
+        let Some(t) = self.units.get(p.target).filter(|t| alive(t)) else { return false };
+        let Some([now, max]) = t.crew.filter(|c| c[1] > Fixed::ZERO) else { return false };
+        let Some(def) = db.unit(t.def) else { return false };
         let owner = t.owner;
         let derelict = self.subsystems.get(p.target).is_some_and(|r| r.derelict);
         let enemy = Diplomacy::new(&self.players, &self.relations).is_enemy(p.team, owner);
@@ -752,14 +770,15 @@ impl Sim {
             if derelict && !p.race.is_empty() && self.same_team(p.team, owner) {
                 self.attrs.set_race(p.target, &p.race);
             }
-            return;
+            return false;
         }
         if derelict {
             if let Some(t) = self.units.get_mut(p.target) {
                 t.crew = Some([(now + p.size).min(max), max]);
             }
+            // Taken without a fight: no shared view, no invulnerability (S).
             self.capture(p.target, &p);
-            return;
+            return false;
         }
         let defence = if db.profile() == Profile::Sta1Classic {
             // Armada I: the two races' strengths only (S).
@@ -768,28 +787,36 @@ impl Sim {
             boarding_multiplier(def) * race_strength(db, self.unit_race(p.target).unwrap_or("")) * DEFENCE_FACTOR
         };
         if defence <= Fixed::ZERO {
-            return;
+            return false;
         }
         let (kills, survivors) = outcome(p.size, p.strength, defence, now);
         let takes = kills > now;
         let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
-        let Some(t) = self.units.get_mut(p.target) else { return };
+        let Some(t) = self.units.get_mut(p.target) else { return false };
         // Armada I's latch empties the health pool (see `casualty::a1_empty_health`).
         let latched = kill_crew(t, &mut ctx, kills) && db.unit_features(def).a1_compat;
         if latched {
             super::casualty::a1_empty_health(t);
             self.a1_drop_attacks_on(p.target);
         }
-        let Some(t) = self.units.get_mut(p.target) else { return };
+        let Some(t) = self.units.get_mut(p.target) else { return false };
         let emptied = t.crew.is_some_and(|c| c[0] <= Fixed::ZERO);
         if takes && survivors > Fixed::ZERO && emptied && self.capture(p.target, &p) {
             if let Some(t) = self.units.get_mut(p.target) {
                 t.crew = Some([survivors.min(max), max]);
             }
+            // Armada II family: a starbase taken by fighting boarders, whatever brought them, lets
+            // the capturing seat see what the old owner sees for 5 s, one way only (read from the
+            // executable, static; ends early in `Specials::capture_views`).
+            if def.is_starbase && db.profile().is_armada2() && owner != p.team && self.players.iter().any(|(q, _)| *q == owner) {
+                self.specials.give_capture_view(p.target, p.source, p.team, owner, self.clock.saturating_add(CAPTURE_VIEW));
+            }
+            return true;
         } else if emptied {
             // A tie (or a refused capture) leaves a derelict that keeps its owner; its order is Stop.
             self.stop_order(p.target);
         }
+        false
     }
 
     /// Armada I: when a unit latches derelict, every attack on it ends, ordered or picked;

@@ -495,8 +495,17 @@ impl Sim {
         let strength = crate::combat::boarding::race_strength(db, &race)
             * self.units.get(effect.source).and_then(|source| db.unit(source.def))
                 .map_or(Fixed::ONE, |def| def.transport.boarding_party_strength);
-        self.resolve_party(db, crate::combat::boarding::Party { arrive: self.clock, seq: 0, target: effect.target,
+        let fought = self.resolve_party(db, crate::combat::boarding::Party { arrive: self.clock, seq: 0, target: effect.target,
             size, strength, race, team, source: effect.source });
+        // The hooks' own party (not the stock transporter, commando or holding-beam one): a craft
+        // that is not a starbase, taken by fighting, is invulnerable for 5 s with the remodulation
+        // bubble, unless such an invulnerability already runs on it, which keeps its time (read
+        // from the hooks, static).
+        let starbase = self.units.get(effect.target).and_then(|t| db.unit(t.def)).is_none_or(|def| def.is_starbase);
+        if fought && db.profile().has_fo_hook() && !starbase {
+            self.specials.capture_invulnerability(effect.target, effect.source, effect.weapon, self.clock,
+                crate::combat::boarding::CAPTURE_INVULNERABLE);
+        }
     }
 
     fn step_ram(&mut self, db: &ContentDb, effect: Effect, target: EntityId) -> Option<PlayerId> {
@@ -553,6 +562,11 @@ mod tests {
     /// Player 0's ship (the attacker) and player 1's (the target), both of class `fixture_scout`
     /// with 100 special energy (no recharge) and 100 crew, and the ray's key.
     fn uni_sim(profile: Profile, uni: UniOrdnanceDef) -> (Sim, Arc<ContentDb>, EntityId, EntityId, ContentKey) {
+        uni_sim_with(profile, uni, false)
+    }
+
+    /// [`uni_sim`] with the class flagged `is_starbase` when `starbase`.
+    fn uni_sim_with(profile: Profile, uni: UniOrdnanceDef, starbase: bool) -> (Sim, Arc<ContentDb>, EntityId, EntityId, ContentKey) {
         let mut weapon = WeaponDef::new("fixture_ray", "unibeam", WeaponKind::Beam);
         weapon.uni_ordnance = Some(Box::new(uni));
         let mut extra = WeaponDef::new("fixture_extra", "phaser", WeaponKind::Beam);
@@ -563,6 +577,7 @@ mod tests {
         ship.special_energy_max = Fixed::from_int(100);
         ship.stats.max_extra_weapons = Some(1);
         ship.hardpoints.push(Hardpoint { weapon: DefRef::new("fixture_ray"), node: String::new(), arc: None });
+        ship.is_starbase = starbase;
         let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
             .weapon(weapon).weapon(extra).unit(ship).build().unwrap());
         let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "fixture".into(), control: Control::Human };
@@ -736,6 +751,95 @@ mod tests {
         run(&mut sim, &db, HZ);
         assert_eq!(crew(&sim), after, "and only once");
         assert_eq!(sim.units.get(source).unwrap().crew.unwrap()[0], Fixed::from_int(100), "no subtract: the attacker keeps its crew");
+    }
+
+    /// A party of 50 (the attacker's whole team of 100 stays aboard) on a target down to one crew:
+    /// the fight takes it. Returns the tick of the capture.
+    fn board_and_take(sim: &mut Sim, db: &ContentDb, source: EntityId, target: EntityId, ray: ContentKey) -> Tick {
+        sim.units.get_mut(target).unwrap().crew = Some([Fixed::ONE, Fixed::from_int(100)]);
+        hit(sim, db, source, target, ray);
+        until_taken(sim, db, target)
+    }
+
+    fn until_taken(sim: &mut Sim, db: &ContentDb, target: EntityId) -> Tick {
+        while sim.units.get(target).unwrap().owner != PlayerId(0) {
+            assert!(sim.clock < HZ, "the party never took its target");
+            run(sim, db, 1);
+        }
+        sim.clock
+    }
+
+    fn boarding_rule() -> UniOrdnanceDef {
+        let mut uni = rule(1, &[(10, 1.0, 0.1)]);
+        uni.boarding_rate = Fixed::from_int(50);
+        uni
+    }
+
+    fn remodulated_until(sim: &Sim, db: &ContentDb, target: EntityId) -> Vec<Option<Tick>> {
+        let mut view = crate::specials::a1::SpecialView::default();
+        sim.specials.a2.merge_view(&mut view, sim.clock, Some(db));
+        view.statuses.iter().filter(|s| s.unit == target && s.kind == crate::specials::a1::StatusKind::Remodulated)
+            .map(|s| s.until).collect()
+    }
+
+    /// Fleet Operations hooks: a craft their own boarding party takes by fighting is invulnerable for 5 s of game
+    /// time and shows the remodulation bubble for as long (read from the hooks, static); the effect survives a save.
+    #[test]
+    fn fo_party_capture_makes_the_craft_invulnerable_for_five_seconds() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (mut sim, db, source, target, ray) = uni_sim(profile, boarding_rule());
+            let taken = board_and_take(&mut sim, &db, source, target, ray);
+            let end = taken + 5 * HZ;
+            assert!(sim.specials.a2_invulnerable(target, end - 1), "{profile:?}: invulnerable for 5 s");
+            assert!(!sim.specials.a2_invulnerable(target, end), "{profile:?}: and no longer");
+            assert_eq!(remodulated_until(&sim, &db, target), vec![Some(end)], "{profile:?}: the remodulation bubble");
+            let resumed = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+            assert_eq!(sim.digest(), resumed.digest(), "{profile:?}");
+            assert!(resumed.specials.a2_invulnerable(target, end - 1), "{profile:?}: saved");
+            run(&mut sim, &db, 5 * HZ);
+            assert!(!sim.specials.invincible(Some(&db), sim.units.get(target).unwrap(), sim.clock), "{profile:?}: cleared");
+            assert!(remodulated_until(&sim, &db, target).is_empty(), "{profile:?}: the bubble is gone");
+        }
+    }
+
+    /// A remodulation-type invulnerability already on the craft keeps its own time: the capture adds none.
+    #[test]
+    fn fo_party_capture_does_not_extend_a_running_remodulation() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (mut sim, db, source, target, ray) = uni_sim(profile, boarding_rule());
+            sim.units.get_mut(target).unwrap().crew = Some([Fixed::ONE, Fixed::from_int(100)]);
+            // A hit on an invulnerable craft has no effect, so the remodulation starts while the party is on its way.
+            hit(&mut sim, &db, source, target, ray);
+            sim.specials.hold_effect_for_test(target, "remodulate", 40);
+            until_taken(&mut sim, &db, target);
+            assert!(sim.specials.a2_invulnerable(target, 39), "{profile:?}");
+            assert!(!sim.specials.a2_invulnerable(target, 40), "{profile:?}: not extended");
+            assert_eq!(sim.specials.a2.effects.iter().filter(|e| e.target == target && e.status == A2Status::Remodulate).count(), 1,
+                "{profile:?}: no second effect");
+            assert_eq!(remodulated_until(&sim, &db, target), vec![Some(40)], "{profile:?}: one bubble, the running one's");
+        }
+    }
+
+    /// A derelict taken by the hooks' party without a fight, and a starbase taken by fighting, get no invulnerability;
+    /// the starbase gives its shared view instead (`combat::boarding_tests`).
+    #[test]
+    fn fo_party_capture_of_a_derelict_or_a_starbase_gives_no_invulnerability() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (mut sim, db, source, target, ray) = uni_sim(profile, boarding_rule());
+            sim.units.get_mut(target).unwrap().crew = Some([Fixed::ZERO, Fixed::from_int(100)]);
+            sim.subsystems.edit(target, |r| r.derelict = true);
+            hit(&mut sim, &db, source, target, ray);
+            run(&mut sim, &db, 3);
+            assert_eq!(sim.units.get(target).unwrap().owner, PlayerId(0), "{profile:?}: the derelict is taken");
+            assert!(!sim.specials.a2_invulnerable(target, sim.clock), "{profile:?}: derelict");
+
+            let (mut sim, db, source, target, ray) = uni_sim_with(profile, boarding_rule(), true);
+            let taken = board_and_take(&mut sim, &db, source, target, ray);
+            assert!(!sim.specials.a2_invulnerable(target, taken), "{profile:?}: starbase");
+            assert!(remodulated_until(&sim, &db, target).is_empty(), "{profile:?}: no bubble on a starbase");
+            assert_eq!(sim.specials.capture_views(&sim.units, taken).collect::<Vec<_>>(), vec![(PlayerId(0), PlayerId(1))],
+                "{profile:?}: the starbase's shared view");
+        }
     }
 
     #[test]

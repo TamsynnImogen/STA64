@@ -2828,3 +2828,38 @@ fn a_roots_affector_pulses_half_its_window_early_and_the_other_games_on_the_inte
     assert_eq!(super::affector_pulse_period(Profile::Fo4, 4), 2);
     assert_eq!(super::affector_pulse_period(Profile::Fo4, 1), 1);
 }
+
+/// Commando-team and holding-beam boarders run the stock party in every Armada II family profile, Fleet Operations
+/// hooks included: a craft they take by fighting gets no invulnerability and no remodulation bubble (read from the
+/// executable and the hooks, static).
+#[test]
+fn commando_and_holding_beam_captures_give_no_invulnerability() {
+    use crate::specials::StatusKind;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let commando = special("commando_fixture", A2Effect::Commando(fixed(10)), A2Target::Entity, false);
+        let holding = special("holding", A2Effect::HoldingBeam { delay: 0, interval: 2, party: fixed(4) }, A2Target::Entity, false);
+        for slot in [0, 1] {
+            let db = ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ship("caster", &["commando_fixture", "holding"])).unit(ship("target", &[]))
+                .weapon(commando.clone()).weapon(holding.clone()).build().unwrap();
+            let mut sim = setup(db);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 75);
+            sim.units.get_mut(target).unwrap().crew = Some([fixed(1), fixed(40)]);
+            let mut out = sim.step(&[cast(0, caster, slot, Target::Entity(target))]);
+            for _ in 0..90 {
+                if sim.view().unit(target).unwrap().owner == PlayerId(0) {
+                    break;
+                }
+                out = sim.step(&[]);
+            }
+            assert_eq!(sim.view().unit(target).unwrap().owner, PlayerId(0), "{profile:?} slot {slot}: taken");
+            for _ in 0..3 {
+                assert!(!sim.specials.a2_invulnerable(target, sim.tick), "{profile:?} slot {slot}");
+                assert!(!out.view.a1_specials.statuses.iter().any(|s| s.unit == target && s.kind == StatusKind::Remodulated),
+                    "{profile:?} slot {slot}: no bubble");
+                out = sim.step(&[]);
+            }
+        }
+    }
+}

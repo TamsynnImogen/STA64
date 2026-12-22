@@ -8,6 +8,8 @@
 //! Rules:
 //!
 //! - A player sees every entity of its own team (allies share vision).
+//! - Armada II family: a seat that has just taken a starbase by fighting boarders sees what the
+//!   station's old owner sees, one way, for a few seconds ([`Specials::capture_views`]).
 //! - A player also sees every other entity that is within the sensor range of
 //!   any non-projectile entity of its team, measured in the XZ plane. Exactly
 //!   at the range is not seen (the grid's overlap test is strict).
@@ -121,8 +123,9 @@ pub struct SightMap {
     /// borrows through an intel effect (ascending id), then its probes' scanners. Only discs
     /// with a range.
     pub own: Vec<(PlayerId, Vec<SightDisc>)>,
-    /// Each seat, in seat order, with the seats whose own scan it shares: itself and its
-    /// confirmed allies, in seat order.
+    /// Each seat, in seat order, with the seats whose own scan it shares: itself, its
+    /// confirmed allies and the old owner of a starbase it has just taken by boarding
+    /// ([`Specials::capture_views`]), in seat order.
     pub shares: Vec<(PlayerId, Vec<PlayerId>)>,
 }
 
@@ -176,8 +179,9 @@ struct Seer {
 /// the default without one), the [`range_override`] of its sensor system (failed, switched off
 /// or held on this tick), its owner's sensor upgrades, and for one that sees at all the
 /// detector test (hull, construction state, its weapons' definitions and research). Of the
-/// seats: their order, who is a confirmed ally of whom (teams and mission relations), and the
-/// entities whose sight each seat borrows through a stock intel effect on this tick.
+/// seats: their order, who is a confirmed ally of whom (teams and mission relations), whose sight
+/// each seat shares through a running starbase capture view, and the entities whose sight each
+/// seat borrows through a stock intel effect on this tick.
 /// Nothing else is read: not the fog a client draws, no nebula, no mission switch, no dying or
 /// hidden state (the callers filter those from the result themselves).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -185,7 +189,8 @@ pub(crate) struct Inputs {
     /// Ascending id, as [`Entities`] iterates.
     seers: Vec<Seer>,
     players: Vec<PlayerId>,
-    /// `allies[p * players.len() + q]`: seat `p` shares the sight of seat `q`.
+    /// `allies[p * players.len() + q]`: seat `p` shares the sight of seat `q` (a confirmed ally, or
+    /// the old owner of a starbase `p` has just taken by boarding, one way).
     allies: Vec<bool>,
     /// `intel[p]`: the ids, ascending, of the entities whose sensors seat `p` uses as its own
     /// through a stock intel effect (on one target, or on the target's whole fleet).
@@ -213,7 +218,15 @@ impl Inputs {
             })
             .collect();
         let players: Vec<PlayerId> = dip.players.iter().map(|&(p, _)| p).collect();
-        let allies = players.iter().flat_map(|&p| players.iter().map(move |&q| dip.confirmed_ally(p, q))).collect();
+        let mut allies: Vec<bool> = players.iter().flat_map(|&p| players.iter().map(move |&q| dip.confirmed_ally(p, q))).collect();
+        // A starbase taken by fighting boarders: the capturing seat shares the old owner's own
+        // scan for a while, one way only (`Specials::capture_views`).
+        let n = players.len();
+        for (team, from) in specials.capture_views(units, tick) {
+            if let (Some(p), Some(q)) = (players.iter().position(|&x| x == team), players.iter().position(|&x| x == from)) {
+                allies[p * n + q] = true;
+            }
+        }
         let intel = players
             .iter()
             .map(|&owner| {
@@ -595,6 +608,9 @@ mod tests {
             s.units.remove(a);
         }), "an entity gone");
         assert!(changed(&|s| s.players[1].1 = TeamId(1)), "who is allied with whom");
+        assert!(changed(&|s| s.specials.give_capture_view(a, a, PlayerId(0), PlayerId(2), s.clock + 10)), "a capture view");
+        assert!(!changed(&|s| s.specials.give_capture_view(a, a, PlayerId(2), PlayerId(0), s.clock + 10)),
+            "a capture view of a station its capturer no longer holds");
         assert!(changed(&|s| {
             s.players.pop();
         }), "the seats");
