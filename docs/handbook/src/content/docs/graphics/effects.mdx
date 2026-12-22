@@ -198,11 +198,11 @@ ShieldDown = "sample_shields_down"
 
 In the Roots profile a positive `shieldScale` multiplies the radii of the
 craft's shield where shots meet it: a beam ends on that larger shield, about the
-same centre, while the shield hit and the shields-down drawing keep the craft's
-own size; 0, the default, or a negative value changes nothing. A small craft
+same centre; its shield hits, shields-down drawing and special-weapon shield
+bubbles are drawn `shieldScale` times larger as well, on every craft; 0, the
+default, or a negative value changes nothing. A small craft
 drawn larger in the normal view (see [Models](../models/#small-craft-in-the-normal-view))
-has its shield hits and shields-down drawing drawn at that size, and in the
-Roots profile also `shieldScale` times larger. It also makes a craft's selection
+has them drawn at that size too, times the key. It also makes a craft's selection
 bubble (the Armada II look's selection effect) that many times larger; a station or
 other object keeps its size. Its other Roots effects (the volume projectiles
 hit, and the size of the default Roots selection marker) are not applied yet.
