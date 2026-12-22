@@ -1,4 +1,4 @@
-# PR #0: Game setup: map depth for the Armada II family
+# PR #2480: Game setup: map depth for the Armada II family
 
 Evidence grade: not measured (interim lobby layout); the rest is an addition (map depth: read from the executable, static).
 
