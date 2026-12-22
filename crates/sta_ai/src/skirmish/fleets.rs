@@ -930,7 +930,8 @@ impl SkirmishController {
         let me = view.player(self.cfg.player)?;
         let fleets = self.fleets.as_mut()?;
         let map = self.cfg.map.as_ref()?;
-        let (floor, ceiling) = self.cfg.content.rules().overview.combat_height_band();
+        // The plain band whatever the match's map depth (the controller is not told it yet; the simulation clamps to the depth's band).
+        let (floor, ceiling) = self.cfg.content.rules().overview.combat_height_band(sta_content::MapDepth::Normal);
         let (mut min, mut max) = map.bounds;
         min.y = min.y.max(floor);
         max.y = max.y.min(ceiling).max(min.y);

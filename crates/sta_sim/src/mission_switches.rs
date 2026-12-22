@@ -122,6 +122,12 @@ impl Sim {
         self.match_warp_off
     }
 
+    /// The match's map depth as it counts for the content (always the normal one outside the Armada II
+    /// family): it picks the combat height band.
+    pub fn map_depth(&self) -> sta_content::MapDepth {
+        self.map_depth
+    }
+
     /// The match option in the digest: a marker only when it is off, so a match with warp
     /// allowed keeps every digest it had before the option existed.
     pub(crate) fn hash_match_warp(&self, hash: &mut crate::world::Fnv) {

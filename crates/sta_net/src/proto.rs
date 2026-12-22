@@ -154,7 +154,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// start message carry.
 /// 109 adds the campaign difficulty to `GameOptions` (always unset in a network game).
 /// 110 adds the Armada I fleet and independent resource choices to `GameOptions`.
-pub const PROTOCOL_VERSION: u16 = 110;
+/// 111 adds the game setup's map depth to `GameOptions`.
+pub const PROTOCOL_VERSION: u16 = 111;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2000,6 +2001,8 @@ mod tests {
                 });
                 // not the default, so the golden pins the field (#1102)
                 options.allow_warp = false;
+                // not the default, so the golden pins the field
+                options.map_depth = sta_content::MapDepth::Deep;
                 options.armada_one_diplomacy = Some(sta_sim::setup::ArmadaOneDiplomacy::Teams);
                 options
             },
@@ -2404,7 +2407,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 110);
+        assert_eq!(PROTOCOL_VERSION, 111);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2414,7 +2417,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x825b_ec6a_edeb_18fb;
+    const GOLDEN: u64 = 0xb212_46f8_9a04_5336;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

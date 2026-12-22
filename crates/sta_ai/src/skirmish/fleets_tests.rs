@@ -408,7 +408,7 @@ fn carried_out_goals_make_new_fleets_at_a_drawn_height_kept_on_the_map() {
     assert_eq!(fleets.iter().map(|f| (f.kind, f.ships.clone())).collect::<Vec<_>>(),
         vec![(FleetKind::Attack, vec![EntityId(1)]), (FleetKind::Defend, vec![EntityId(2)])], "a ship leaves its old fleet");
     let (lo, hi) = ai.fleets.as_ref().map(|_| ()).map(|()| {
-        let (floor, ceiling) = db.rules().overview.combat_height_band();
+        let (floor, ceiling) = db.rules().overview.combat_height_band(sta_content::MapDepth::Normal);
         (BOUNDS.0.y.max(floor), BOUNDS.1.y.min(ceiling))
     }).unwrap();
     for f in fleets {

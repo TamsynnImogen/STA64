@@ -927,6 +927,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.last_special_beneficial.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.replacements.pending_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.warp_ins.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.map_depth).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1574,6 +1575,15 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the match's map depth (`GameOptions::map_depth`).
+        let (map_depth, rest): (sta_content::MapDepth, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (sta_content::MapDepth::default(), rest)
+        };
+        if map_depth != sta_content::MapDepth::Normal && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+            return Err(corrupt("a map depth for content it does not count for"));
+        }
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1974,6 +1984,7 @@ impl Sim {
             directors_cut,
             a1_maneuvers,
             match_warp_off: !allow_warp,
+            map_depth,
             starts: b.starts,
             regions: b.regions,
             bounds,
@@ -2722,9 +2733,9 @@ mod tests {
         // build-time modifier (one byte, 100), then the mining shots, the mining difficulty, the
         // invalid-target marks, the probe torpedoes, the enemy-of-all flags, the last-special
         // beneficial flags, the kept replacement weapon orders and the replacement results warping in
-        // (eight empty lists).
-        assert_eq!(body[body.len() - 9], 100);
-        let mut numbered = body[..body.len() - 26].to_vec();
+        // (eight empty lists), and the map depth (one byte, the normal one).
+        assert_eq!(body[body.len() - 10], 100);
+        let mut numbered = body[..body.len() - 27].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
