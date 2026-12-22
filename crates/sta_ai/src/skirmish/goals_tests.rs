@@ -286,6 +286,18 @@ fn a_done_goal_hands_its_ships_back_as_one_squad() {
     goals.plan(&cx);
     goals.plan(&cx);
     assert_eq!(goals.squads().collect::<Vec<_>>(), vec![&[EntityId(10), EntityId(11)][..]], "one squad of both");
+    assert_eq!(goals.tag(EntityId(10)), None, "released ships carry no goal kind");
+    // The squad of both takes the next goal whole, and hands both back again once it is done.
+    goals.match_ships(&cx);
+    let next = goals.executions().last().unwrap().clone();
+    assert_eq!(next.ships, vec![EntityId(10), EntityId(11)]);
+    assert_eq!(goals.tag(EntityId(11)), Some(GoalKind::Explore));
+    map.mark_explored(next.to);
+    map.update(&[], &[], false, Fixed::ZERO);
+    let cx = Ctx { map: &map, plan: &p, sight: &sight, clock: 0 };
+    goals.plan(&cx);
+    goals.plan(&cx);
+    assert_eq!(goals.squads().collect::<Vec<_>>(), vec![&[EntityId(10), EntityId(11)][..]], "again one squad of both");
 }
 
 #[test]
@@ -307,6 +319,10 @@ const ME: PlayerId = PlayerId(0);
 const FOE: PlayerId = PlayerId(1);
 
 fn content(profile: Profile) -> Arc<ContentDb> {
+    content_with_goal_cells(profile, 2000)
+}
+
+fn content_with_goal_cells(profile: Profile, goal_width: i64) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let mut b = ContentDb::builder().profile(profile);
     for w in fake.weapons() {
@@ -329,7 +345,7 @@ fn content(profile: Profile) -> Arc<ContentDb> {
     let settings = Settings {
         threat_map_resolution: Some(2000), relaxation_coefficient: Some(Fixed::ZERO), relaxation_cycles: Some(0),
         death_map_resolution: Some(2000), empire_map_resolution: Some(2000), exploration_map_resolution: Some(2000),
-        goal_map_resolution: Some(2000),
+        goal_map_resolution: Some(goal_width),
     };
     Arc::new(b.build().unwrap().with_strategic_map(settings))
 }
@@ -433,4 +449,33 @@ fn saved_goals_restore_and_continue_as_before() {
         restored.think(&v, &[], &mut Vec::new());
     }
     assert_eq!(restored.goals(), ai.goals());
+}
+
+#[test]
+fn a_version_7_record_restores_with_fresh_goals_and_a_record_whose_grid_does_not_fit_is_refused() {
+    let db = content(Profile::Sta2Classic);
+    let text = format!("{EXPLORE}int min_exploration_force = 1;\n{}", limits(1000, 1000));
+    let mut ai = controller(&db, &text);
+    let units = [(1, ME, "fx_frigate", at(-3000, -3000)), (2, ME, "fx_frigate", at(-2500, -3000)),
+        (3, FOE, "fx_frigate", at(3000, 3000))];
+    for clock in 0..=7 * AI_STEP_TICKS {
+        ai.think(&view(&db, clock, &units), &[], &mut Vec::new());
+    }
+    let fresh = controller(&db, &text);
+    assert_ne!(ai.goals(), fresh.goals(), "the goals moved on before the save");
+    let saved = ai.save_state().unwrap();
+    // A version 7 record ends with the strategic map: no goals, no fleets.
+    let tail = postcard::to_allocvec(&ai.goals).unwrap().len() + postcard::to_allocvec(&ai.fleets).unwrap().len();
+    let mut old = saved.clone();
+    old.data.truncate(old.data.len() - tail);
+    old.version = 7;
+    let mut restored = controller(&db, &text);
+    restored.restore_state(&old).unwrap();
+    assert_eq!(restored.goals(), fresh.goals(), "fresh goals");
+    assert_eq!(restored.fleets(), fresh.fleets(), "fresh fleets");
+    assert_eq!(restored.strategic_map(), ai.strategic_map(), "the map is kept");
+    // Another goal cell width: the saved goals do not fit, and the record is refused.
+    let other = content_with_goal_cells(Profile::Sta2Classic, 1000);
+    let err = controller(&other, &text).restore_state(&saved).unwrap_err();
+    assert!(err.contains("goals do not fit"), "{err}");
 }

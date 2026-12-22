@@ -53,15 +53,16 @@
 //! What a loaded seat does: enabled, as before; disabled, only the unit-level
 //! part (point defence, [`crate::skirmish::Think::UnitsOnly`]) and it still
 //! reads events (the original keeps its strategic maps current while
-//! disabled). It stops building, planning goals, forming and sending waves and
-//! assigning freighters. Orders already given stay with the sim: freighters
-//! keep mining, yards finish what is queued (the latter not established for
-//! the original).
+//! disabled). It stops building, planning goals, carrying them out (Armada II
+//! family) or forming and sending waves (Armada I, Native), and assigning
+//! freighters. Orders already given stay with the sim: freighters keep mining,
+//! yards finish what is queued (the latter not established for the original).
+//! The Armada II family fleets the seat already has run on, as the engines run
+//! every fleet each step (read from the executable, static).
 //!
 //! The original still answers distress calls with its strategy disabled (read
 //! from the executable, static). Stock Armada II campaign seats use the
-//! separate distress response. Existing native strike-force fleets would also
-//! continue their assignments. Their upkeep is still tied to planning here.
+//! separate distress response.
 //!
 //! The mission end-blocks that LUA-20 cleared (`api/taint.rs`: a2_borg01, a2_borg10, a2_fed05)
 //! rest on this deviation not mattering for the end rule: the end queries (`IsCompromised`,

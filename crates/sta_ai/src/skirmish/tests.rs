@@ -289,8 +289,9 @@ fn armada_one_strategy_uses_the_game_clock_and_staggers_teams_after_reset() {
     let plan_cursor = postcard::to_allocvec(&resumed.plan_cursor).unwrap();
     let strategic = postcard::to_allocvec(&resumed.strategic).unwrap();
     let goals = postcard::to_allocvec(&resumed.goals).unwrap();
+    let fleets = postcard::to_allocvec(&resumed.fleets).unwrap();
     legacy.data.truncate(legacy.data.len() - clock_record.len() - node_defs.len() - scout_draws.len() - plan_sent.len() - plan_cursor.len()
-        - strategic.len() - goals.len());
+        - strategic.len() - goals.len() - fleets.len());
     legacy.version = 1;
     resumed.restore_state(&legacy).unwrap();
     assert_eq!((resumed.strategy_epoch, resumed.last_strategy_clock), (0, None));
@@ -1816,4 +1817,88 @@ fn built_by_ships_craft_go_to_a_builder_unless_built_by_evolution() {
         assert_eq!(builds(profile, "evolution"), yard, "{profile:?}: evolution alone changes nothing");
     }
     assert_eq!(builds(Profile::Sta1Classic, "ships"), builds(Profile::Sta1Classic, ""), "Armada I reads neither key");
+}
+
+/// The fake content in an Armada II family profile with a strategic map and invented `shipType`
+/// letters, and an invented plan with the limits and priorities a computer player needs.
+fn armada_two(profile: sta_content::Profile) -> (ContentDb, Aip) {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        let mut u = u.clone();
+        u.stats.ship_type = match u.odf.as_str() {
+            "fx_frigate" => Some("c".into()),
+            "fx_cruiser" => Some("b".into()),
+            _ => None,
+        };
+        if u.odf == "fx_station" {
+            u.is_starbase = true;
+        }
+        b = b.unit(u);
+    }
+    let settings = sta_content::StrategicMap {
+        threat_map_resolution: Some(1000), relaxation_coefficient: Some(Fixed::from_f64(0.5)), relaxation_cycles: Some(1),
+        death_map_resolution: Some(1000), empire_map_resolution: Some(1000), exploration_map_resolution: Some(1000),
+        goal_map_resolution: Some(1000),
+    };
+    let limits: String = plan::GoalKind::ALL.iter().map(|k| format!("int MAX_EVAL_{0} = 1000;\nint MAX_EXEC_{0} = 1000;\n", k.suffix())).collect();
+    let text = format!("{limits}int MAX_EXEC_EXPLORE = 2;\nint recompute_strategy_period = 100;\n\
+        int attack_troops_priority = 100;\nint attack_enemy_base_priority = 300;\nint defend_priority = 20;\n\
+        int resource_priority = 50;\nint intrinsic_value_bonus = 10;\nint exploration_priority = 200;\n\
+        int min_attack_force = 2;\nint min_defense_force = 1;\nint min_exploration_force = 1;\nint min_escort_force = 1;\n\
+        double max_matching_force_ratio = 1.0;\ndouble distance_from_goal_match_modifier = -0.01;\n");
+    let (aip, warnings) = Aip::parse("invented.aip", &text);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    (b.build().unwrap().with_strategic_map(settings), aip)
+}
+
+/// Sanity soak: an Armada II family seat against an idle one on `two_bases`. Its fleets carry
+/// out the goals: it builds, explores, attacks and wins, every order is accepted, and it does
+/// not flood the game with orders.
+#[test]
+fn an_armada_two_seat_builds_explores_and_attacks_with_its_fleets() {
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
+        let (db, aip) = armada_two(profile);
+        let setup = setup(1, db);
+        let mut sim = Sim::from_setup(&setup);
+        start(&mut sim, &setup);
+        let cfg = SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip);
+        let mut ai = SkirmishController::new(cfg);
+        let reg = Registry::builtin();
+        let mut idle = reg.create_for_seat(crate::IDLE, &setup, P1).unwrap();
+        let (mut events, mut rejected, mut orders) = (Vec::<SimEvent>::new(), 0usize, 0usize);
+        let mut kinds = BTreeSet::new();
+        let mut peak_ships = 0;
+        let mut won_at = None;
+        for _ in 0..30 * 60 * u64::from(TICK_HZ) {
+            let view = sim.view();
+            let mut out = Vec::new();
+            ai.think(&view, &events, &mut out);
+            idle.think(&view, &events, &mut out);
+            orders += out.iter().filter(|c| matches!(c.kind, CommandKind::Order(_))).count();
+            if let Some(fleets) = ai.fleets() {
+                kinds.extend(fleets.fleets().iter().map(|f| format!("{:?}", f.kind)));
+            }
+            let o = sim.step(&out);
+            rejected += o.events.iter().filter(|e| matches!(e, SimEvent::Rejected { player, .. } if *player == P0)).count();
+            peak_ships = peak_ships.max(o.view.units.iter().filter(|u| u.owner == P0 && fleet_role(&setup.content, u.def) == Role::Warship).count());
+            events = o.events;
+            if sim.winners().is_some() {
+                won_at = Some(o.view.tick);
+                break;
+            }
+        }
+        let ticks = sim.view().tick.max(1);
+        eprintln!("P4 soak {profile:?}: won_at {won_at:?} winners {:?} orders {orders} ({:.1}/min) rejected {rejected} peak warships {peak_ships} fleet kinds {kinds:?} waves {}",
+            sim.winners(), orders as f64 * 60.0 * f64::from(TICK_HZ) / ticks as f64, ai.waves.len());
+        assert_eq!(sim.winners(), Some(vec![P0]), "{profile:?}: its fleets finish the idle seat");
+        assert!(orders < (ticks / u64::from(TICK_HZ)) as usize, "{profile:?}: fewer than one order a second on average");
+        assert!(ai.waves.is_empty(), "{profile:?}: no waves");
+        assert!(peak_ships >= 2, "{profile:?}: it builds warships");
+        assert!(kinds.contains("Explore"), "{profile:?}: it explores: {kinds:?}");
+        assert_eq!(rejected, 0, "{profile:?}: every order is accepted");
+    }
 }

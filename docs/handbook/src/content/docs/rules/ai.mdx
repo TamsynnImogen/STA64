@@ -8,6 +8,7 @@ sources:
   - crates/sta_ai/src/skirmish/plan.rs
   - crates/sta_ai/src/skirmish/strategic_map.rs
   - crates/sta_ai/src/skirmish/goals.rs
+  - crates/sta_ai/src/skirmish/fleets.rs
   - crates/sta_content/src/strategic_map.rs
   - crates/sta_ai/src/skirmish/mod.rs
   - crates/sta_ai/src/skirmish/a2_support.rs
@@ -23,9 +24,10 @@ import StatusBadge from '../../../components/StatusBadge.astro';
 <StatusBadge status="partial" />
 
 An AIP is a small C-like text file that tunes the computer player. The original
-files carry dozens of parameters. STA64's AI is a smaller controller that does
-four jobs (mine, defend, build, send attack waves), so it reads only the few
-values that map onto them. Everything else in an AIP is accepted and ignored.
+files carry dozens of parameters. In Armada I and without a strategic map
+STA64's AI is a smaller controller that does four jobs (mine, defend, build,
+send attack waves); in the Armada II family it runs the originals' strategic
+planner described below. It reads only the values that map onto these jobs. Everything else in an AIP is accepted and ignored.
 
 :::caution
 Most of what the original AIPs set has no effect in STA64 yet, and the
@@ -163,8 +165,8 @@ feed the freighter node choice.
 
 Each computer seat keeps a strategic map: grids of cells at those widths over
 the map, rows from the top of the map (largest z) and columns from its left
-(smallest x). The goals below read it; the fleets that will carry them out
-are still to come, so the map changes no orders yet. On its team's slot of
+(smallest x). The goals below read it, and the fleets that carry them out
+count a failed exploration in it. On its team's slot of
 every `recompute_strategy_period` the map is rebuilt from every unit on the
 map, seen or not, as the originals do:
 
@@ -200,9 +202,11 @@ kept in saved games.
 ### Goals and ship pairing (Armada II family)
 
 On top of the strategic map each computer seat keeps goals, and pairs its
-ships with them. STA64 works all of this out as the originals do, but the
-fleets that turn a carried-out goal into orders are still to come: until
-then the attack waves and home defence above still give every order.
+ships with them. STA64 works all of this out as the originals do, and the
+fleets below turn each carried-out goal into orders. A seat with a strategic
+map sends no attack waves and keeps no home guard: those, and the wave sizes
+in the table above, are Armada I's and STA64's own, for profiles without the
+planner.
 
 - **Goals**: every cell of the `goal_map_resolution` grid carries five goals:
   attack the enemy base there, attack enemy craft there, defend it, explore
@@ -258,6 +262,50 @@ then the attack waves and home defence above still give every order.
   carried-out goal that is done hands its ships back as one squad.
 
 The goals, squads and pairings are kept in saved games.
+
+### Fleets and strike forces (Armada II family)
+
+Each carried-out goal becomes a new fleet of the goal's ships, sent to the
+goal's cell. The destination is kept on the map, at a height drawn from the
+seat's seeded stream within the middle half of the map's height (and the
+combat band). An escort goal makes no fleet: its ships guard the craft they
+escort. Each ship carries the kind of its goal until the planner releases it.
+The fleets then act on their own, every AI step, whether the seat's strategy
+runs or not:
+
+- **Attack** fleets wait a moment where they stand, move in together, and
+  attack whatever they find once one ship is close and nearly all are near.
+  The attack ends when the fleet's ships have not been hit for a while, and
+  the fleet stands idle.
+- **Defend** fleets (defend and resource goals) gather at the goal, attack
+  what they find, and from then on guard the seat's stations in the region:
+  when one is hit, the fleet's ships go after its last attacker. While
+  nothing is hit they move to a random point of the region now and then.
+- **Explore** fleets gather, then scout. In Roots they search and destroy
+  instead. A ship that finds no way to the gathering point counts a failed
+  exploration in that cell, which lowers its explore goal.
+- **Siege** fleets (attack-base goals) gather short of the target, then take
+  out the enemy stations nearest the gathering point one at a time, with
+  their artillery (a `shipType` starting with `A`) if they have any. A ship
+  is sent ahead to spot a target the seat cannot see. Roots gathers for a
+  shorter time and checks for new stations much more often.
+
+A ship's place in a fleet comes from the first letter of its class's
+`shipType`: artillery, combat ships, fleet defence, scouts, repair ships or
+non-combat ships.
+
+Attack orders go only to ships that can attack; the others follow.
+
+**Strike forces**, outside missions: when a craft of a computer seat is first
+finished, a scout first draws whether it patrols (`patrol_one_in_n`); then
+the craft draws against the plan's `fleetAIRatio` whether it joins the
+strike forces (patrolling scouts and craft that are no warships do not). A strike-force ship takes no goal. It joins the newest strike
+force that is not full, else starts a new one. On each planning pass the
+strike forces are sent to the best attack goals until the force sent outweighs
+what the goal needs, and are sent again only to a goal well above their own.
+
+Formations are not modelled: fleets move as single ships to the same point.
+The fleets and strike forces are kept in saved games.
 
 Other facts:
 
