@@ -1145,7 +1145,7 @@ impl Difficulty {
 /// and costs by it: a computer seat of the easy, medium (STA64's normal) or hard kind; the
 /// engines' fourth, hardest computer kind takes the hard entries (read from the executable,
 /// static).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AiDifficulty {
     Easy = 0,
     Medium = 1,

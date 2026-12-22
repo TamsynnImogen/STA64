@@ -7,8 +7,8 @@
 //!   `HARD_AI_SPEED_HANDICAP`, the engine's own values when the header has none); the game-setup
 //!   build-time modifier then scales the items it scales. The engines test only whether the team
 //!   is a computer team, not the game type, so this holds in a scripted mission too. Stock Armada
-//!   II's recycle time is a share of the same team build time; the hooks' recycle times keep
-//!   their own rule.
+//!   II's recycle time is a share of the same team build time; the hooks' recycle time takes the
+//!   same slider and level factor ([`crate::economy::recycle`]).
 //! - *Build cost.* Outside a scripted mission, a computer team pays each resource cost times the
 //!   match's AI resource-cost slider times the level's cost handicap (`EASY_`, `MEDIUM_`,
 //!   `HARD_AI_COST_HANDICAP`), truncated to a whole number; crew and officers are not scaled.
@@ -23,7 +23,9 @@
 //!
 //! The three game-setup factors are match options (`GameOptions::ai_build_time_percent`,
 //! `ai_resource_cost_percent`, `unit_cost_percent`; `sta_content::setup_sliders`), one by default
-//! as in the original. A computer seat's level follows the AI it names ([`difficulty`]). Armada I
+//! as in the original. A computer seat's level follows the AI it names ([`difficulty`]); a seat
+//! whose map start location fixes a level (a scripted mission's own computer teams, fixed easy
+//! and hard seats; [`sta_content::MapDef::start_levels`]) takes that level whoever runs it. Armada I
 //! (which has its own difficulty factor on build time) and Native take no handicap and no unit
 //! cost modifier. The factors are resolved once at the start, saved with the match and hashed
 //! once any differs from one.
@@ -57,12 +59,14 @@ pub fn difficulty(name: &str) -> AiDifficulty {
 pub(crate) type Rows = Vec<(PlayerId, u32)>;
 
 /// The build-time and build-cost handicap rows of a match on `db` set up with `options`, whose
-/// computer seats are `seats` (seat, AI name); `mission` is a scripted mission, where costs take
-/// no handicap. A row's factor is the match's AI slider times the level's handicap, in single
+/// seats are `seats` (seat, the AI it names, if it is a computer seat); `levels` are the levels the
+/// map's start locations fix ([`sta_content::MapDef::start_levels`]), which win over the AI's name
+/// and give a level to a seat nobody runs in the lobby; `mission` is a scripted mission, where
+/// costs take no handicap. A row's factor is the match's AI slider times the level's handicap, in single
 /// precision: the engines round the cost product to a single before they use it (read from the
 /// executables, static); the build-time product they keep at extended precision, where STA64
 /// rounds it to a single too (interim: at most one unit in the last place of the build time).
-pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, seats: impl Iterator<Item = (PlayerId, &'a str)>) -> (Rows, Rows) {
+pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, levels: &[(u8, AiDifficulty)], seats: impl Iterator<Item = (PlayerId, Option<&'a str>)>) -> (Rows, Rows) {
     if !db.profile().is_armada2() {
         return (Vec::new(), Vec::new());
     }
@@ -70,7 +74,7 @@ pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, 
     let (time_slider, cost_slider) = (options.slider_factor(db, Slider::AiBuildTime), options.slider_factor(db, Slider::AiResourceCost));
     let (mut speed, mut cost) = (Vec::new(), Vec::new());
     for (seat, name) in seats {
-        let level = difficulty(name);
+        let Some(level) = levels.iter().find(|l| l.0 == seat.0).map(|l| l.1).or_else(|| name.map(difficulty)) else { continue };
         let time = time_slider * cfg.ai_speed_handicap(level);
         if time != 1.0 {
             speed.push((seat, time.to_bits()));
@@ -87,14 +91,18 @@ pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, 
     (speed, cost)
 }
 
-/// [`rows_of`] for a match set up as `s`: its computer seats, and whether its map runs a mission
-/// script.
+/// [`rows_of`] for a match set up as `s`: its seats, and whether its map runs a mission script.
 pub(crate) fn rows(s: &GameSetup) -> (Rows, Rows) {
-    let seats = s.players.iter().filter_map(|p| match &p.control {
-        Control::Ai(name) | Control::RemoteAi(name) => Some((p.id, name.as_str())),
+    let seats = s.players.iter().map(|p| (p.id, ai_name(&p.control)));
+    rows_of(&s.content, &s.options, s.map.mission.is_some(), &s.map.start_levels, seats)
+}
+
+/// The AI a seat's control names, if it is a computer seat.
+pub(crate) fn ai_name(control: &Control) -> Option<&str> {
+    match control {
+        Control::Ai(name) | Control::RemoteAi(name) => Some(name),
         _ => None,
-    });
-    rows_of(&s.content, &s.options, s.map.mission.is_some(), seats)
+    }
 }
 
 /// The match's unit cost modifier on `db`, as `f32` bits, or `None` where it is one (the default,

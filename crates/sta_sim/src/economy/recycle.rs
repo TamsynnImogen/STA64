@@ -30,8 +30,9 @@
 //! - *FO/Roots keys (D; payout inferred from the key names, not measured).* A unit that sets any
 //!   of `recycleDilithium` / `recycleLatinum` / `recycleMetal` / `recycleBiomatter` returns those
 //!   amounts instead of the fractions (the crew still goes back); `recycleTime` (seconds) replaces
-//!   build time x `DECONSTRUCT_PERCENT_TIME`. Whether the hooks' recycle time takes a computer
-//!   seat's build-time handicap is not read; STA64 applies none there.
+//!   build time x `DECONSTRUCT_PERCENT_TIME`. The hooks multiply that base by the owner's
+//!   computer build-time factor (slider times level handicap, any game type, read from the hooks,
+//!   static) and then by the setup modifier for the classes it scales.
 //!
 //! Not done: `destroyedBiomatterCost`, `recycler`
 //! / `recycleExchangeRate`, the deconstruction effect, Roots' rule
@@ -323,6 +324,11 @@ impl Sim {
                 Some(t) => mul(t, Fixed::from_int(sta_core::TICK_HZ as i32)),
                 None => mul(Fixed::from_int(build.min(i32::MAX as u64) as i32), percent),
             };
+            // The hooks scale the base by the owner's computer factor at the start, any class
+            // (rule read from the hooks, static; `crate::ai_handicap`).
+            if hooks && let Some(ai) = times.ai(u.owner) {
+                ticks = mul(ticks, Fixed::from_f64(f64::from(ai)));
+            }
             if hooks && def.build.setup_scale.recycle && let Some(factor) = factor {
                 ticks = mul(ticks, Fixed::from_f64(f64::from(factor)));
             }

@@ -408,11 +408,11 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
         return bad("the campaign difficulty differs");
     }
     // the computer seats' handicaps, from the AI each seat names and the map's mission script
-    let computers = seats.iter().filter_map(|s| match &s.control {
-        ControlRec::Ai(name) | ControlRec::RemoteAi(name) => Some((s.id, name.as_str())),
-        _ => None,
+    let computers = seats.iter().map(|s| match &s.control {
+        ControlRec::Ai(name) | ControlRec::RemoteAi(name) => (s.id, Some(name.as_str())),
+        _ => (s.id, None),
     });
-    let handicaps = sim.content.as_deref().map(|db| crate::ai_handicap::rows_of(db, options, map.mission.is_some(), computers)).unwrap_or_default();
+    let handicaps = sim.content.as_deref().map(|db| crate::ai_handicap::rows_of(db, options, map.mission.is_some(), &map.start_levels, computers)).unwrap_or_default();
     if (&handicaps.0, &handicaps.1) != (sim.production.ai_build_time_rows(), sim.economy.ai_cost_rows()) {
         return bad("the computer players' handicaps differ");
     }
