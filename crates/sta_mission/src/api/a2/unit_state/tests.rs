@@ -17,6 +17,11 @@ use crate::runtime::MissionRuntime;
 const HP: i32 = 10;
 
 fn db(profile: Profile) -> Arc<ContentDb> {
+    db_with(profile, |_| {})
+}
+
+/// [`db`] with the ship class (and the scout, a copy of it) changed by `edit`.
+fn db_with(profile: Profile, edit: impl Fn(&mut UnitDef)) -> Arc<ContentDb> {
     let mut ship = UnitDef::new("t_ship", "craft");
     ship.race = "testrace".into();
     ship.hull = Fixed::from_int(100);
@@ -25,6 +30,7 @@ fn db(profile: Profile) -> Arc<ContentDb> {
     ship.special_energy_max = Fixed::from_int(100);
     ship.movement.combat_speed = Fixed::from_int(70);
     ship.stats.ship_type = Some("A".into());
+    edit(&mut ship);
     let mut scout = ship.clone();
     scout.odf = "t_scout".into();
     scout.stats.ship_type = Some("E".into());
@@ -47,7 +53,10 @@ struct Scene {
 }
 
 fn scene_with(profile: Profile) -> Scene {
-    let db = db(profile);
+    scene_of(db(profile))
+}
+
+fn scene_of(db: Arc<ContentDb>) -> Scene {
     let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "testrace".into(), control: Control::Idle };
     let setup = GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat(0), seat(1)], options: GameOptions::default() };
     let mut sim = Sim::from_setup(&setup);
@@ -340,4 +349,34 @@ fn get_replacement_child_follows_the_replacement_links_under_the_hook() {
     think_without(&mut s, &[a, scout, f], &[]);
     assert_eq!((child(&s, a), child(&s, scout), child(&s, f)), (0, 0, 0));
     assert!(s.rt.eval::<i64>("return A2.GetReplacementChild('x')").is_err());
+}
+
+/// #2400: a unit without a behaviour controller has no process: it is in neither stop nor attack
+/// mode, not out of special attack, and at red alert whatever a script sets (read from the
+/// executable, static).
+#[test]
+fn a_unit_without_a_controller_answers_the_engine_s_fixed_mode_and_alert() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut s = scene_of(db_with(profile, |u| {
+            u.controller = None;
+            u.orders_refused = true;
+        }));
+        s.step(&[]);
+        for call in ["InStopMode", "InAttackMode", "OutOfSpecialAttackMode"] {
+            assert!(!eval::<bool>(&s.rt, &format!("return A2.{call}(a)")), "{profile:?} {call}");
+        }
+        assert!(eval::<bool>(&s.rt, "return A2.IsRedAlert(a)"), "{profile:?}");
+        s.rt.eval::<()>("A2.SetGreenAlert(a)").unwrap();
+        assert!(eval::<bool>(&s.rt, "return A2.IsRedAlert(a)"), "{profile:?}: this tick");
+        s.step(&[]);
+        assert!(eval::<bool>(&s.rt, "return A2.IsRedAlert(a)"), "{profile:?}: after the step");
+        assert!(!eval::<bool>(&s.rt, "return A2.IsGreenAlert(a)"), "{profile:?}");
+    }
+    // A unit with a controller keeps the stop mode and the level a script sets.
+    let mut s = scene_of(db_with(Profile::Sta2Classic, |u| u.controller = Some(sta_content::Controller::Craft)));
+    s.step(&[]);
+    assert!(eval::<bool>(&s.rt, "return A2.InStopMode(a)"));
+    s.rt.eval::<()>("A2.SetGreenAlert(a)").unwrap();
+    s.step(&[]);
+    assert!(eval::<bool>(&s.rt, "return A2.IsGreenAlert(a)"));
 }

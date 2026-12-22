@@ -96,15 +96,21 @@ fn the_idle_routine_follows_the_controller_in_the_armada_two_family_and_the_clas
         assert_eq!(routine(profile, &def("craft", starbase_controller)), IdleRoutine::Starbase, "{profile:?}: a craft naming the starbase controller");
         assert_eq!(routine(profile, &def("starbase", starbase_controller)), IdleRoutine::Starbase, "{profile:?}");
         assert_eq!(routine(profile, &def("craft", craft_controller)), IdleRoutine::Craft, "{profile:?}");
-        // Controllers whose idle routine is not traced keep the class label's.
-        assert_eq!(routine(profile, &def("starbase", other_controller)), IdleRoutine::Starbase, "{profile:?}");
-        assert_eq!(routine(profile, &def("craft", other_controller)), IdleRoutine::Craft, "{profile:?}");
+        // The other controllers run their own routine whatever the class label.
+        assert_eq!(routine(profile, &def("starbase", other_controller)), IdleRoutine::Repair, "{profile:?}");
+        assert_eq!(routine(profile, &def("craft", other_controller)), IdleRoutine::Repair, "{profile:?}");
+        for controller in [Controller::ColonyShip, Controller::CargoShip, Controller::Missile, Controller::Salvage] {
+            assert_eq!(routine(profile, &def("starbase", &naming(controller))), IdleRoutine::Craft, "{profile:?} {controller:?} on a station");
+        }
+        assert_eq!(routine(profile, &def("craft", &naming(Controller::Trader))), IdleRoutine::Trader, "{profile:?}");
+        assert_eq!(routine(profile, &def("craft", &naming(Controller::Mine))), IdleRoutine::Mine, "{profile:?}");
     }
     for profile in [Profile::Sta1Classic, Profile::Native] {
         assert_eq!(routine(profile, &def("craft", &without)), IdleRoutine::Craft, "{profile:?}");
         assert_eq!(routine(profile, &def("starbase", &without)), IdleRoutine::Starbase, "{profile:?}");
         assert_eq!(routine(profile, &def("starbase", craft_controller)), IdleRoutine::Starbase, "{profile:?}: by class");
         assert_eq!(routine(profile, &def("craft", starbase_controller)), IdleRoutine::Craft, "{profile:?}: by class");
+        assert_eq!(routine(profile, &def("craft", &naming(Controller::Trader))), IdleRoutine::Craft, "{profile:?}: by class");
     }
 }
 
@@ -147,6 +153,17 @@ fn the_starbase_controller_fires_in_place_and_does_not_join_the_fight() {
 /// A computer player's caster of an always-used special, 200 from an enemy: whether it casts in
 /// its first ticks.
 fn casts_on_its_own(profile: Profile, edit: impl Fn(&mut UnitDef)) -> bool {
+    casts_for(profile, Control::Ai("skirmish".into()), edit)
+}
+
+/// [`casts_on_its_own`] for a caster owned by `control`, at high special-weapon autonomy.
+fn casts_for(profile: Profile, control: Control, edit: impl Fn(&mut UnitDef)) -> bool {
+    casts_with(profile, control, true, edit)
+}
+
+/// [`casts_for`]; `raise` sets high special-weapon autonomy, else the caster keeps the levels
+/// its creation gave it.
+fn casts_with(profile: Profile, control: Control, raise: bool, edit: impl Fn(&mut UnitDef)) -> bool {
     let mut weapon = WeaponDef::new("st_launcher", "launcher", WeaponKind::Projectile);
     weapon.range = Fixed::from_int(360);
     weapon.refire = u64::from(TICK_HZ) * 20;
@@ -172,12 +189,15 @@ fn casts_on_its_own(profile: Profile, edit: impl Fn(&mut UnitDef)) -> bool {
         map: Arc::new(MapDef::empty()),
         options: GameOptions::default(),
         players: vec![
-            PlayerSetup { id: PlayerId(0), team: TeamId(0), control: Control::Ai("skirmish".into()), race: "test".into() },
+            PlayerSetup { id: PlayerId(0), team: TeamId(0), control, race: "test".into() },
             PlayerSetup { id: PlayerId(1), team: TeamId(1), control: Control::Idle, race: "test".into() },
         ],
     });
     let ahead = (Fixed::ZERO, Fixed::ONE);
     let me = sim.spawn_def(db.key("st_caster").unwrap(), PlayerId(0), v(0, 0), ahead).unwrap();
+    if raise {
+        sim.autonomy.set_for_test(me, [1, 2]);
+    }
     sim.spawn_def(db.key("st_enemy").unwrap(), PlayerId(1), v(0, 200), ahead).unwrap();
     (0..TICK_HZ).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == me)))
 }
@@ -188,4 +208,195 @@ fn a_unit_without_a_controller_casts_no_automatic_special_in_the_armada_two_fami
         assert!(casts_on_its_own(profile, naming(Controller::Craft)), "{profile:?}: with a controller");
         assert!(!casts_on_its_own(profile, without), "{profile:?}: without one");
     }
+}
+
+/// #2400: the trader controller never fights: an armed unit naming it fires nothing and casts no
+/// special on its own, also at red alert; the mine controller fires nothing through the craft's
+/// routine either. The colony ship, cargo ship, missile and salvage controllers fight as a craft.
+#[test]
+fn the_trader_and_mine_controllers_never_fight_and_the_others_idle_like_a_craft() {
+    for profile in ARMADA_TWO {
+        for controller in [Controller::Trader, Controller::Mine] {
+            let (fired, engaged, _) = idle(profile, naming(controller));
+            assert!(!fired && !engaged, "{profile:?} {controller:?}: {fired} {engaged}");
+            assert!(!casts_on_its_own(profile, naming(controller)), "{profile:?} {controller:?}");
+        }
+        let craft = idle(profile, naming(Controller::Craft));
+        assert!(craft.0, "{profile:?}: the craft controller fires");
+        for controller in [Controller::ColonyShip, Controller::CargoShip, Controller::Missile, Controller::Salvage, Controller::RepairShip] {
+            assert_eq!(idle(profile, naming(controller)), craft, "{profile:?} {controller:?}");
+        }
+    }
+}
+
+/// #2400: a station naming the colony ship controller runs the craft's idle routine (it assists
+/// where the craft's routine does), not the starbase's.
+#[test]
+fn a_colony_controller_on_a_station_class_uses_the_craft_idle_routine() {
+    for profile in ARMADA_TWO {
+        let on_station = |controller| move |u: &mut UnitDef| {
+            station(u);
+            naming(controller)(u);
+        };
+        let colony = idle(profile, on_station(Controller::ColonyShip));
+        assert_eq!(colony, idle(profile, on_station(Controller::Craft)), "{profile:?}");
+        if !matches!(profile, Profile::Fo4) {
+            assert!(colony.1, "{profile:?}: it assists, which the starbase routine does not");
+        }
+    }
+}
+
+/// #2400: a unit naming the mine controller carries out no order (the Armada II family); STA64's
+/// own profile has no controllers.
+#[test]
+fn a_mine_controller_unit_takes_no_move_order() {
+    use crate::command::{Command, CommandKind, Order};
+    for profile in ARMADA_TWO.into_iter().chain([Profile::Native]) {
+        let mut sim = approach_tests::sim(db(profile, naming(Controller::Mine)));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let me = sim.spawn_def(db.key("st_variant").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let go = Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::move_to(vec![me], v(0, 500), false)) };
+        WorldSource::step(&mut sim, &[go]);
+        for _ in 0..5 * TICK_HZ {
+            WorldSource::step(&mut sim, &[]);
+        }
+        let moved = sim.unit(me).unwrap().pos.z > Fixed::from_int(10);
+        assert_eq!(moved, profile == Profile::Native, "{profile:?}");
+    }
+}
+
+/// A hidden, invincible helper pod of the kind the Fleet Operations games place, never picked as
+/// a target, naming `controller`.
+fn pod(controller: Option<Controller>) -> impl Fn(&mut UnitDef) {
+    move |u| {
+        u.class = sta_content::ClassLabel::new("pod");
+        u.movement.max_speed = Fixed::ZERO;
+        u.hidden = true;
+        u.invalid_as_target = true;
+        u.fleet_policy.invincible = true;
+        u.controller = controller;
+        u.orders_refused = false;
+    }
+}
+
+/// #2400: a hidden pod that names a controller runs it. Naming the starbase controller it casts
+/// its specials on its own only for a computer player, and only where every station casts (the
+/// Fleet Operations hooks and Roots; stock Armada II only from its one casting station class);
+/// naming the craft controller it casts as a ship does, for a human player too. Without a
+/// controller it never casts.
+#[test]
+fn a_hidden_pod_runs_the_controller_it_names() {
+    let human = || Control::Human;
+    let ai = || Control::Ai("skirmish".into());
+    for profile in ARMADA_TWO {
+        let hook = profile.has_fo_hook();
+        assert_eq!(casts_for(profile, ai(), pod(Some(Controller::Starbase))), hook, "{profile:?}: a computer player's starbase pod");
+        assert!(!casts_for(profile, human(), pod(Some(Controller::Starbase))), "{profile:?}: a human player's starbase pod");
+        assert!(casts_for(profile, ai(), pod(Some(Controller::Craft))), "{profile:?}: a craft pod");
+        assert!(casts_for(profile, human(), pod(Some(Controller::Craft))), "{profile:?}: a human player's craft pod");
+        assert!(!casts_for(profile, ai(), pod(None)), "{profile:?}: no controller");
+    }
+}
+
+/// #2400: without a controller (the Armada II family) every alert setter does nothing, so the
+/// unit stays at red, the view shows the engine's answers for the autonomies (high movement, the
+/// lowest special-weapon level) and the unit has no process mode. With the craft controller the
+/// class's green default and a script's level hold.
+#[test]
+fn a_unit_without_a_controller_stays_at_red_and_shows_the_engine_s_defaults() {
+    use crate::command::{AlertState, Command, CommandKind, Edit};
+    let green_default = |u: &mut UnitDef| u.stats.default_green_alert = Some(true);
+    for profile in ARMADA_TWO {
+        for (controlled, edit) in [(false, &without as &dyn Fn(&mut UnitDef)), (true, &naming(Controller::Craft))] {
+            let mut sim = approach_tests::sim(db(profile, |u| {
+                edit(u);
+                green_default(u);
+            }));
+            let db = Arc::clone(sim.content.as_ref().unwrap());
+            let me = sim.spawn_def(db.key("st_variant").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let levels = sim.autonomy.levels(me);
+            let expected = if controlled { AlertState::Green } else { AlertState::Red };
+            assert_eq!(sim.alert_of(me), expected, "{profile:?} {controlled}: the class default");
+            let yellow = Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Alert(me, AlertState::Yellow)) };
+            let out = WorldSource::step(&mut sim, &[yellow]);
+            let expected = if controlled { AlertState::Yellow } else { AlertState::Red };
+            assert_eq!(sim.alert_of(me), expected, "{profile:?} {controlled}: a script's level");
+            let view = out.view.units.iter().find(|u| u.id == me).unwrap();
+            let expected = if controlled { levels } else { [2, 0] };
+            assert_eq!(view.autonomy, Some(expected), "{profile:?} {controlled}");
+            assert_eq!(out.view.attrs.a1_order_modes.iter().any(|r| r.0 == me), controlled, "{profile:?} {controlled}: a process mode");
+        }
+    }
+}
+
+/// #2400: a player's cloak order to a unit without a controller is refused like every order; a
+/// mission script's cloak writes the object directly and is taken (the Armada II family).
+#[test]
+fn a_script_cloaks_a_unit_without_a_controller_and_a_player_cannot() {
+    use crate::command::{Command, CommandKind, Order};
+    let content = |profile: Profile| {
+        let fake = sta_content::fake::db();
+        let (units, weapons) = crate::specials::fixture::stock_defs();
+        let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+        for w in fake.weapons().cloned().chain(weapons) {
+            b = b.weapon(w);
+        }
+        for mut u in fake.units().cloned().chain(units) {
+            if u.odf == "fx_cloaker_plain" {
+                without(&mut u);
+            }
+            b = b.unit(u);
+        }
+        Arc::new(b.build().unwrap())
+    };
+    for profile in ARMADA_TWO {
+        for by_script in [false, true] {
+            let db = content(profile);
+            let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human };
+            let mut sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat(0)], options: GameOptions::default() });
+            let me = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(0), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let order = Order::Cloak { units: vec![me], on: true };
+            let kind = if by_script { CommandKind::ScriptOrder(order) } else { CommandKind::Order(order) };
+            let mut started = false;
+            for tick in 0..3 * TICK_HZ {
+                let commands = if tick == 0 { vec![Command { player: PlayerId(0), seq: 1, kind: kind.clone() }] } else { vec![] };
+                let out = WorldSource::step(&mut sim, &commands);
+                started |= out.events.iter().any(|e| matches!(e, SimEvent::CloakStarted { id, on: true, .. } if *id == me));
+            }
+            assert_eq!(started, by_script, "{profile:?} by script {by_script}");
+        }
+    }
+}
+
+/// #2400: a computer player's hidden pod gets a computer craft's autonomies when it is created,
+/// so with the starbase controller it casts in the hook games without any autonomy set by hand.
+#[test]
+fn a_computer_player_s_pod_casts_with_the_autonomy_its_creation_gives() {
+    for profile in ARMADA_TWO {
+        let casts = casts_with(profile, Control::Ai("skirmish".into()), false, pod(Some(Controller::Starbase)));
+        assert_eq!(casts, profile.has_fo_hook(), "{profile:?}");
+        assert!(casts_with(profile, Control::Ai("skirmish".into()), false, pod(Some(Controller::Craft))), "{profile:?}: a craft pod");
+    }
+}
+
+/// #2400: the autonomy row a computer player's pod gets at creation survives a snapshot.
+#[test]
+fn a_pod_s_autonomy_row_survives_a_snapshot() {
+    let mut caster = UnitDef::new("st_pod", "pod");
+    caster.hull = Fixed::from_int(100);
+    pod(Some(Controller::Starbase))(&mut caster);
+    let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features()).unit(caster).build().unwrap());
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 905,
+        content: db.clone(),
+        map: Arc::new(MapDef::empty()),
+        options: GameOptions::default(),
+        players: vec![PlayerSetup { id: PlayerId(0), team: TeamId(0), control: Control::Ai("skirmish".into()), race: "test".into() }],
+    });
+    let me = sim.spawn_def(db.key("st_pod").unwrap(), PlayerId(0), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    assert_eq!(sim.units.get(me).unwrap().kind, crate::world::EntityKind::Prop);
+    assert_eq!(sim.autonomy.levels(me)[0], 2, "a computer craft's movement autonomy");
+    let copy = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(copy.autonomy.levels(me), sim.autonomy.levels(me));
+    assert_eq!(copy.digest(), sim.digest());
 }

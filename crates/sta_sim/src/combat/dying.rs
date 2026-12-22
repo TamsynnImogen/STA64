@@ -243,18 +243,24 @@ impl Sim {
     /// No controller ([`sta_content::UnitDef::orders_refused`]): the classic engines store the
     /// order on the object, but only its controller carries orders out, so an object whose
     /// `aiName` attached none never acts on one, whoever gave it (read from the executables,
-    /// static). Gifts change the owner, not the unit's orders, and production orders are left
-    /// as they were (their route through the controller is not traced).
-    pub(crate) fn order_for_the_living(&self, order: &Order) -> Living {
+    /// static). Setting orders (alert, autonomy, attack mode, recrew, decommission, cloak from
+    /// the palette) are carried out by the controller too and are refused with the rest. The
+    /// Armada II family's mine controller never takes its orders either (`controller`). A stored
+    /// order nothing ever acts on is not kept: no query reads it (the command queries read the
+    /// current command, which only the controller sets). Gifts change the owner, not the unit's
+    /// orders, and production orders are left as they were (their route through the controller
+    /// is not traced). In the Armada II family a mission script's cloak writes the object directly and is taken.
+    pub(crate) fn order_for_the_living(&self, order: &Order, by_script: bool) -> Living {
         let db = self.content.as_deref().filter(|db| db.profile() != sta_content::Profile::Native);
         let controlled = db.is_some()
             && !matches!(order, Order::GiftUnits { .. } | Order::Build { .. } | Order::BuildFacing { .. }
-                | Order::CancelBuild { .. } | Order::Rally { .. });
+                | Order::CancelBuild { .. } | Order::Rally { .. })
+            && !(by_script && matches!(order, Order::Cloak { .. }) && db.is_some_and(|db| db.profile().is_armada2()));
         if !controlled && self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
             return Living::All;
         }
         let no_controller = |id| controlled && db.is_some_and(|db| {
-            self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| def.orders_refused)
+            self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| crate::controller::refuses_orders(db, def))
         });
         // Roots lets Stop cancel a priority repair (engine changelog).
         let cancel_repair = matches!(order, Order::Stop { .. })

@@ -24,6 +24,10 @@ sources:
   - crates/sta_sim/src/world.rs
   - crates/sta_sim/src/controller.rs
   - crates/sta64/src/input/select.rs
+  - crates/sta_sim/src/repair/ship.rs
+  - crates/sta_sim/src/specials/automatic.rs
+  - crates/sta_sim/src/alert.rs
+  - crates/sta_mission/src/api/alert.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -158,17 +162,44 @@ controller, not the class label:
 
 - the starbase controller fires in place at what it may target and never
   sets off after a fight nearby or goes to repair an ally;
-- the craft controller also joins a fight near it and, on a repair ship,
-  repairs allies on its own.
+- the craft controller also joins a fight near it;
+- the colony ship, cargo ship, missile, salvage and fighter controllers run
+  the craft controller's routine, whatever the class label;
+- the repair ship controller runs it too and is the only one that goes to
+  repair allies on its own: at high movement autonomy, and in stock Armada II
+  and Fleet Operations 3.x and 4 only while its special weapon autonomy is
+  above the lowest (Roots, whose repair ship names the craft controller, lets
+  that one search too for now);
+- the trader controller never fights: it picks no target, fires nothing and
+  casts no special weapon on its own, but still carries out orders;
+- the mine controller carries out no orders and fights nothing through the
+  craft's routine.
 
 So a station that names the craft controller joins fights like a ship, and a
-ship that names the starbase controller holds its place. Both follow the
-same alert rules. The other controllers keep the routine of their class
-label for now.
+ship that names the starbase controller holds its place. All of them follow
+the same alert rules.
+
+A hidden helper object of class `pod` that names a controller runs it like a
+craft: it casts its special weapons on its own as its controller allows. With
+the starbase controller that happens only for a computer player, and only in
+Fleet Operations and Roots, where every station of a computer player casts.
+Give such a helper `hidden`, `invincible` and `invalidAsTarget` to keep it out
+of sight and out of the fight.
+
+An object without a controller looks fully commandable: its order buttons stay
+enabled, but nothing it is told is carried out, including alert, autonomy and
+attack mode settings. It stays at red alert and shows high movement and the
+lowest special weapon autonomy. Mission scripts see it in no mode
+(`InStopMode`, `InAttackMode` and `OutOfSpecialAttackMode` answer false) and
+at red alert whatever they set; their `Cloak`, `Decloak`, `CraftCanRecrew` and
+`SetCanBeDecommissioned` calls still act on it. Point defence keeps running
+while it is switched on.
 
 Not modelled yet: Armada I's idle routine for an object without a
-controller (it still fires on its own there); hidden helper objects that name a
-controller.
+controller (it still fires on its own there); Roots' own changes to the craft,
+colony ship and repair ship routines (Roots runs the stock routine in STA64);
+an unowned scavenger towing derelicts; the fighter controller guarding its
+carrier on a class other than the fighter's.
 
 The select-next-ship key differs by game. Roots runs a patched routine that
 ignores the controller and selects your own living craft that are neither

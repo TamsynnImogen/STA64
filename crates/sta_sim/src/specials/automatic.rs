@@ -215,13 +215,16 @@ impl Sim {
         let held = unit.flags.contains(UnitFlags::WEAPONS_OFF)
             && !(cloak_gate && self.specials.cloak_only_weapon_hold(db, unit.id, def, &self.subsystems));
         let cloaked = !cloak_gate && unit.flags.contains(UnitFlags::CLOAKED);
-        if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) || unit.hull[0] <= Fixed::ZERO
+        // #2400: a hidden helper pod that names a controller runs it like a craft (`controller`).
+        let runs = matches!(unit.kind, EntityKind::Craft | EntityKind::Station) || crate::controller::pod_runs_controller(db, def);
+        if !runs || unit.hull[0] <= Fixed::ZERO
             || unit.is_unfinished() || unit.flags.contains(UnitFlags::DYING) || held || cloaked
             || self.specials.stasis(unit.id, self.clock) || self.wormhole_transit.is_stuffed(unit.id)
             || self.scripted.a1_special_pending(unit.id)
             || self.alerts.state(unit.id) == AlertState::Green
-            // #2400: no automatic cast from a unit without a behaviour controller (`controller`).
-            || !crate::controller::acts_on_its_own(db, def)
+            // #2400: no automatic cast from a unit without a behaviour controller, or one whose
+            // controller never fights (`controller`).
+            || !crate::controller::fights_on_its_own(db, def)
         {
             return false;
         }

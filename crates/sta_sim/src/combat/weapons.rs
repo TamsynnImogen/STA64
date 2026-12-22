@@ -1765,8 +1765,9 @@ impl Weapons {
         for u in units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
             let area_hazard = super::a1_area_cannon::is_area_hazard(db, def);
-            // #2400: a unit without a behaviour controller fires nothing on its own (`controller`).
-            let passive = !crate::controller::acts_on_its_own(db, def);
+            // #2400: a unit without a behaviour controller, or one whose controller never fights
+            // (trader, mine), fires nothing on its own (`controller`).
+            let passive = !crate::controller::fights_on_its_own(db, def);
             if db.profile().is_armada2() && !passive && def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.probe.is_some())) {
                 self.fire_probes(tick, db, units, u, def, teams, specials, rng);
             }

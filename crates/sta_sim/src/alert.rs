@@ -339,6 +339,15 @@ impl Sim {
         self.alerts.state(id)
     }
 
+    /// Armada II family: whether `id` has no behaviour controller (`controller`). Its alert stays
+    /// red: the level is the controller's, every setter (order, script, the producer's copy, the
+    /// creation default, the cloak's raise) does nothing, and the engine answers red when asked
+    /// (read from the executable, static).
+    pub(crate) fn without_controller(&self, id: EntityId) -> bool {
+        self.content.as_deref().zip(self.units.get(id)).and_then(|(db, u)| db.unit(u.def).map(|def| (db, def)))
+            .is_some_and(|(db, def)| crate::controller::without_controller(db, def))
+    }
+
     /// `defaultGreenAlert`: a unit of such a class starts at green (read from the
     /// executables of both games, static).
     pub(crate) fn default_alert(&mut self, id: EntityId) {
@@ -379,7 +388,7 @@ impl Sim {
     pub(crate) fn edit_alert(&mut self, id: EntityId, to: AlertState) -> bool {
         let live = self.units.get(id).is_some_and(|u| {
             matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.hull[0] > sta_core::Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)
-        });
+        }) && !self.without_controller(id);
         if live {
             self.alerts.set(id, to);
         }
@@ -455,7 +464,9 @@ impl Sim {
             .collect();
         for id in ids {
             let Some(owner) = self.units.get(id).map(|u| u.owner) else { continue };
-            if owner.is_player() && !self.ai_seats.contains(&owner) && self.alerts.state(id) == AlertState::Red {
+            if owner.is_player() && !self.ai_seats.contains(&owner) && self.alerts.state(id) == AlertState::Red
+                && !self.without_controller(id)
+            {
                 self.alerts.set(id, AlertState::Yellow);
             }
         }
@@ -471,7 +482,7 @@ impl Sim {
             })
             .collect();
         for (builder, id) in built.into_iter().chain(free_units) {
-            if self.units.get(id).is_some() {
+            if self.units.get(id).is_some() && !self.without_controller(id) {
                 self.alerts.set(id, self.alerts.state(builder));
                 if self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)) {
                     self.autonomy.copy_to(builder, id);

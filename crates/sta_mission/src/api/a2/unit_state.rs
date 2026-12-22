@@ -22,7 +22,8 @@
 //!   `OutOfSpecialAttackMode` and `GetCurrentCommand` read the unit's process state.
 //!   `GetCurrentCommand` answers the engine's command numbers: 3 stop (also an idle unit),
 //!   4 go, 6 attack, 7 special attack, 31 wormhole; the other commands are not told apart here
-//!   (they answer 4; docs/todo).
+//!   (they answer 4; docs/todo). A unit without a behaviour controller (Armada II family) has
+//!   no process, so it is in no mode (the sim lists none; #2400).
 //! - `IsValid(h)` is `h ~= 0`: no lookup, so a destroyed object's handle is valid.
 //! - `GetRace` is the race name now in force (`SetRace` changes it).
 //! - `GetCombatSpeed` is the class's combat speed (the team's engine upgrade is not applied

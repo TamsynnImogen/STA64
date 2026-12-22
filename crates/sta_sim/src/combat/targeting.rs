@@ -326,7 +326,7 @@ impl Sim {
                 continue;
             }
             // #2400: the assist belongs to the craft controller's idle routine (`controller`).
-            let idle = crate::controller::idle_routine(&db, def) == crate::controller::IdleRoutine::Craft
+            let idle = crate::controller::idle_routine(&db, def).assists()
                 && self.scripted.job(u.id).is_none()
                 && !self.scripted.a1_special_pending(u.id)
                 && (!stock_gates || !self.wormhole_transit.in_transit(u.id))
