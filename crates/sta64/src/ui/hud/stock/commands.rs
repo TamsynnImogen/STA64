@@ -7,6 +7,8 @@ use sta_assets::a2fmt::odf::Odf;
 use sta_content::{OdfIndex, Profile};
 use sta_vfs::Vfs;
 
+use crate::input::input_map::{INPUT_MAP_FILE, InputMap};
+
 #[derive(Clone, Debug, Default)]
 pub struct NativeCommands {
     /// Lower-case ODF stems to authored command records.
@@ -22,6 +24,9 @@ pub struct NativeCommands {
     /// The install's command hotkey table (`commandHotkeys` of the command list), in file order; `None` when no
     /// command list was loaded or the profile reads no such table (Armada I), so the HUD's own key list applies.
     pub hotkeys: Option<Vec<CommandHotkey>>,
+    /// The install's input map, whose controls the hotkey table's labels name; `None` when the profile reads no
+    /// table or the install has no map.
+    pub input_map: Option<InputMap>,
 }
 
 /// The state colours of the shared button ODF (`colorNormal`, `colorMouseOver`, `colorPressed`, `colorDisabled`,
@@ -191,6 +196,22 @@ fn hotkey_pairs_of(list: &[&str], command_names: &[String]) -> Vec<CommandHotkey
     pairs
 }
 
+/// The install's input map ([`INPUT_MAP_FILE`]), `None` when it has none or it cannot be read.
+fn read_input_map(vfs: &Vfs) -> Option<InputMap> {
+    let bytes = match vfs.read(INPUT_MAP_FILE)? {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            warn!("input map: {error}");
+            return None;
+        }
+    };
+    let (map, warnings) = InputMap::parse(&String::from_utf8_lossy(&bytes));
+    for warning in warnings {
+        warn!("{warning}");
+    }
+    Some(map)
+}
+
 impl NativeCommands {
     pub fn formations(&self) -> impl Iterator<Item = &NativeCommand> {
         self.commands
@@ -269,11 +290,14 @@ impl NativeCommands {
         }
         // A pair whose command did not load gives no hotkey.
         let hotkeys = hotkey_pairs.map(|pairs: Vec<CommandHotkey>| pairs.into_iter().filter(|pair| commands.contains_key(&pair.command)).collect());
+        // The Armada II family reads the input map once at start, whether or not a table names its controls.
+        let input_map = (profile != Profile::Sta1Classic).then(|| read_input_map(vfs)).flatten();
         Self {
             commands,
             groups: groups.into_iter().collect(),
             listed,
             hotkeys,
+            input_map,
             button_colors: resolve(BUTTON_ODF).map(|odf| ButtonOdfColors::read(&odf)).unwrap_or_default(),
         }
     }
@@ -492,7 +516,8 @@ mod tests {
             ))
                 .file("Data/odf/commands/zz_beam.odf", "commandName = \"TRANSPORT\"\nisToggle = 1\n")
                 .file("Data/odf/commands/zz_halt.odf", "commandName = \"STOP\"\n")
-                .file("Data/odf/commands/zz_other.odf", "commandName = \"ATTACK\"\n");
+                .file("Data/odf/commands/zz_other.odf", "commandName = \"ATTACK\"\n")
+                .file("Data/Input.map", "zz_key_beam {\n+ keyboard Q\n}\n");
         };
         let a2 = Install::new("toggle_a2");
         files(&a2);
@@ -505,6 +530,7 @@ mod tests {
             ("zz_key_halt".to_owned(), "zz_halt".to_owned()),
             ("zz_key_halt2".to_owned(), "zz_halt".to_owned()),
         ]);
+        assert!(loaded.input_map.as_ref().is_some_and(|map| map.control("ZZ_KEY_BEAM").is_some()), "the install's input map");
 
         let a1 = Install::new("toggle_a1");
         a1.file("Data/info.ini", "[Mod]\nProfile=Sta1Classic\n");
@@ -512,10 +538,13 @@ mod tests {
         let loaded = NativeCommands::load(&a1.mount(None));
         assert!(!loaded.get("zz_beam").unwrap().is_toggle, "Armada I reads no isToggle");
         assert_eq!(loaded.hotkeys, None, "nor a hotkey table");
+        assert_eq!(loaded.input_map, None, "nor the input map for it");
 
         let bare = Install::new("toggle_no_list");
         bare.file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\n");
-        assert_eq!(NativeCommands::load(&bare.mount(None)).hotkeys, None, "no command list, no table");
+        let bare_loaded = NativeCommands::load(&bare.mount(None));
+        assert_eq!(bare_loaded.hotkeys, None, "no command list, no table");
+        assert_eq!(bare_loaded.input_map, None, "no input map file");
         let empty = Install::new("toggle_empty_table");
         empty.file("Data/odf/commands/allcommands.odf", "commandNames = \"stop.odf\"\n")
             .file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\n");

@@ -11,6 +11,7 @@ use sta_sim::{EntityId, Fixed, PlayerId, Vec3 as SimVec3, WorldView};
 
 use super::commands::{CommandHotkey, NativeCommand, NativeCommands};
 use super::*;
+use crate::input::input_map::InputMap;
 use crate::input::keys::{Action, KeyBindings};
 use crate::input::orders::OrderTargets;
 use crate::sim_link::{CommandQueue, OrderIssued, Selection, SelectionChanged};
@@ -141,14 +142,16 @@ fn the_transport_button_is_active_while_a_selected_unit_transports_in_the_armada
 fn the_hotkey_table_resolves_known_labels_and_skips_the_rest() {
     let pairs = [("recrew", "tt_crew"), ("zz_unknown_label", "tt_fix"), ("repair", "tt_fix"), ("attack", "tt_hit"), ("transport", "tt_gone")];
     let state = StockState { native: native(false, false, Some(&pairs)), loaded: true, profile: Some(UiProfile::Armada2), ..Default::default() };
-    assert_eq!(toggles::hotkey_acts(Some(&state)), Some(vec![
-        (Action::Recrew, Act::Recrew),
-        (Action::Repair, Act::NativeOrder("tt_fix".into())),
-        (Action::Attack, Act::Target(TargetMode::Attack)),
+    let bindings = KeyBindings::default();
+    let key = |action, act| toggles::TableKey { action: Some(action), trigger: toggles::Trigger::Action(action), act };
+    assert_eq!(toggles::hotkey_acts(Some(&state), &bindings), Some(vec![
+        key(Action::Recrew, Act::Recrew),
+        key(Action::Repair, Act::NativeOrder("tt_fix".into())),
+        key(Action::Attack, Act::Target(TargetMode::Attack)),
     ]));
     let a1 = StockState { profile: Some(UiProfile::Armada1), ..state };
-    assert_eq!(toggles::hotkey_acts(Some(&a1)), None);
-    assert_eq!(toggles::hotkey_acts(None), None);
+    assert_eq!(toggles::hotkey_acts(Some(&a1), &bindings), None);
+    assert_eq!(toggles::hotkey_acts(None, &bindings), None);
 }
 
 #[test]
@@ -180,4 +183,74 @@ fn with_a_table_a_palette_command_without_a_pair_takes_no_key() {
     let mut fallback = app(feed(Profile::Sta2Classic, &[1], &[], &[]), native(false, false, None));
     key(&mut fallback, KeyCode::KeyA);
     assert_eq!(fallback.world().resource::<HudState>().targeting, Some(TargetMode::Attack));
+}
+
+/// The invented records plus a red alert and a stop command, the `pairs` table and the input map `map`.
+fn mapped(pairs: &[(&str, &str)], map: &str) -> NativeCommands {
+    let mut native = native(false, false, Some(pairs));
+    native.commands.insert("tt_red".into(), record("tt_red", "RED_ALERT", false, false));
+    native.commands.insert("tt_halt".into(), record("tt_halt", "STOP", false, false));
+    native.input_map = Some(InputMap::parse(map).0);
+    native
+}
+
+/// Invented labels and keys: the map binds the alert label to Shift+J, the repair label to L and the stop label to
+/// N; the attack label is not in it.
+const MAP: &str = "zz_alert {\n+ keyboard J\n+ keyboard Shift\n}\nREPAIR {\n+ keyboard L\n- keyboard Control\n}\nzz_stop {\n+ keyboard N\n}\n";
+
+fn mapped_app(profile: Profile) -> App {
+    let pairs = [("zz_alert", "tt_red"), ("repair", "tt_fix"), ("attack", "tt_hit"), ("zz_stop", "tt_halt")];
+    app(feed(profile, &[1], &[], &[]), mapped(&pairs, MAP))
+}
+
+/// Press `keys` together (in order, the last one new this frame) and run the HUD's press system.
+fn chord(app: &mut App, held: &[KeyCode], key_now: KeyCode) -> Vec<CommandKind> {
+    {
+        let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        for &key in held {
+            input.press(key);
+        }
+        input.clear();
+        input.press(key_now);
+    }
+    app.world_mut().run_system_once(crate::ui::hud::press).unwrap();
+    app.world().resource::<CommandQueue>().0.clone()
+}
+
+#[test]
+fn table_labels_take_their_keys_from_the_input_map_in_every_armada_two_family_profile() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        // A label STA64 has no order key for is pressed by its control's chord, with its modifiers.
+        let mut alert = mapped_app(profile);
+        assert!(chord(&mut alert, &[], KeyCode::KeyJ).is_empty(), "{profile:?}: Shift is part of the chord");
+        let mut alert = mapped_app(profile);
+        assert_eq!(chord(&mut alert, &[KeyCode::ShiftLeft], KeyCode::KeyJ).len(), 1, "{profile:?}");
+
+        // A label STA64 knows takes the map's key, case ignored, not STA64's own.
+        let mut repair = mapped_app(profile);
+        assert_eq!(key(&mut repair, KeyCode::KeyL), [CommandKind::Order(Order::Repair { units: vec![EntityId(1)], yard: None })], "{profile:?}");
+        let mut repair = mapped_app(profile);
+        assert!(key(&mut repair, KeyCode::KeyR).is_empty(), "{profile:?}: the own repair key gives nothing");
+        let mut held = mapped_app(profile);
+        assert!(chord(&mut held, &[KeyCode::ControlRight], KeyCode::KeyL).is_empty(), "{profile:?}: a `-` key held");
+
+        // A label the map lacks is never pressed.
+        let mut attack = mapped_app(profile);
+        key(&mut attack, KeyCode::KeyA);
+        assert_eq!(attack.world().resource::<HudState>().targeting, None, "{profile:?}");
+
+        // The stop pair stays with STA64's own stop key.
+        let mut stop = mapped_app(profile);
+        assert!(key(&mut stop, KeyCode::KeyN).is_empty(), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_player_rebinding_overrides_the_input_map() {
+    let mut app = mapped_app(Profile::Fo4);
+    app.world_mut().resource_mut::<KeyBindings>().rebind(Action::Repair, KeyCode::KeyK);
+    assert!(key(&mut app, KeyCode::KeyL).is_empty(), "the map's key no longer gives it");
+    let mut app = mapped_app(Profile::Fo4);
+    app.world_mut().resource_mut::<KeyBindings>().rebind(Action::Repair, KeyCode::KeyK);
+    assert_eq!(key(&mut app, KeyCode::KeyK).len(), 1);
 }

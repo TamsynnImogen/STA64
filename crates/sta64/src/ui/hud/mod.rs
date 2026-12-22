@@ -707,14 +707,14 @@ fn press(
         ];
         // An Armada II family palette with a command hotkey table takes the palette commands' keys from it; the
         // HUD's own list keeps the rest.
-        let table = stock::toggles::hotkey_acts(stock.as_deref());
-        let keyed: Vec<(Action, Act)> = match table {
-            Some(table) => actions.into_iter().filter(|(action, _)| !action.command_table()).chain(table).collect(),
-            None => actions.into_iter().collect(),
-        };
-        let mut pressed: Vec<(Action, Act)> = Vec::new();
-        for (action, act) in keyed {
-            if bindings.game_just_pressed(action, command_profile, keys) && !pressed.iter().any(|(_, seen)| *seen == act) {
+        let table = stock::toggles::hotkey_acts(stock.as_deref(), bindings);
+        let has_table = table.is_some();
+        let own = actions.into_iter().filter(|(action, _)| !has_table || !action.command_table())
+            .map(|(action, act)| (Some(action), bindings.game_just_pressed(action, command_profile, keys), act));
+        let listed = table.into_iter().flatten().map(|key| (key.action, key.just_pressed(bindings, command_profile, keys), key.act));
+        let mut pressed: Vec<(Option<Action>, Act)> = Vec::new();
+        for (action, down, act) in own.chain(listed) {
+            if down && !pressed.iter().any(|(_, seen)| *seen == act) {
                 pressed.push((action, act));
             }
         }
@@ -765,7 +765,7 @@ fn press(
                 }
             }
         }
-        if !gave && pressed.iter().any(|(action, _)| matches!(action, Action::Repair | Action::PriorityRepair)) {
+        if !gave && pressed.iter().any(|(action, _)| matches!(action, Some(Action::Repair | Action::PriorityRepair))) {
             notices.write(Notice::new(Severity::Warn, tr("Select a ship that can be repaired")));
         }
     }
