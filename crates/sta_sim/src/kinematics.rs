@@ -161,7 +161,8 @@ pub struct Leg<'a> {
     /// onto the target nor arrives at it (the missile controller's ram,
     /// `orders::missile_detonator`). Smooth model only.
     pub pursue: bool,
-    /// Armada II family combat height band `(SHIP_COMBAT_FLOOR, SHIP_COMBAT_CEILING)` (#2258):
+    /// Armada II family combat height band `(floor, ceiling)` of the match's map depth (#2258,
+    /// `Sim::combat_band`):
     /// levels the vertical aim of a smooth-control craft above the ceiling aiming up or below the
     /// floor aiming down (read from the executables, static).
     pub combat_band: Option<(Fixed, Fixed)>,
@@ -652,7 +653,7 @@ impl Sim {
         self.step_drifting_spin();
         let db = self.content.as_deref();
         let armada_one = db.is_some_and(|db| db.profile() == Profile::Sta1Classic);
-        let combat_band = db.filter(|db| db.profile().is_armada2()).map(|db| db.rules().overview.combat_height_band());
+        let combat_band = self.combat_band();
         // A dying unit drifts instead (#1100, `Sim::drift_dying`): it is not stepped here, and one
         // whose engines are off as well is not coasted twice.
         for u in self.units.iter_mut().filter(|u| !self.dying.contains(u.id)) {

@@ -282,7 +282,7 @@ const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core
 
 const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
 const FIRE_ARC_KEY: &str = "firearc";
-const TYPED_LEN: usize = 12 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
+const TYPED_LEN: usize = 12 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len() + OverviewCfg::BAND_KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -336,6 +336,11 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
     while r < WarpRoutingRules::KEYS.len() {
         out[5 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
         r += 1;
+    }
+    let mut b = 0;
+    while b < OverviewCfg::BAND_KEYS.len() {
+        out[5 + i + a + w + j + l + p + f + g + r + b] = OverviewCfg::BAND_KEYS[b];
+        b += 1;
     }
     out[TYPED_LEN - 13] = SYSTEM_HITPOINTS_BONUS_KEY;
     out[TYPED_LEN - 12] = USE_SYSTEM_HITPOINTS_KEY;
@@ -473,6 +478,14 @@ pub struct OverviewCfg {
     /// the executable, static). Read again here because the typed copy is Armada I's only.
     pub combat_floor: Option<Fixed>,
     pub combat_ceiling: Option<Fixed>,
+    /// `SKINNY_SHIP_COMBAT_FLOOR` and `SKINNY_SHIP_COMBAT_CEILING`: the band of the shallow map depth
+    /// (read from the Armada II executable, static; the values are read from data).
+    pub skinny_combat_floor: Option<Fixed>,
+    pub skinny_combat_ceiling: Option<Fixed>,
+    /// `DEEP_SPACE_SHIP_COMBAT_FLOOR` and `DEEP_SPACE_SHIP_COMBAT_CEILING`: the band of the deep map depth
+    /// (read from the Armada II executable, static; the values are read from data).
+    pub deep_combat_floor: Option<Fixed>,
+    pub deep_combat_ceiling: Option<Fixed>,
     /// `GRID_FX_MAX_SIZE`: the order-point square is a quarter of it on each side of the point (read from the
     /// executable, static; the value is read from data).
     pub grid_fx_max_size: Option<Fixed>,
@@ -481,6 +494,12 @@ pub struct OverviewCfg {
 impl OverviewCfg {
     pub const KEYS: [&'static str; 5] = [
         "cfgTACTICAL_WHERE_MODE", "DISABLE_HEIGHT_CHANGE", "SHIP_COMBAT_FLOOR", "SHIP_COMBAT_CEILING", "GRID_FX_MAX_SIZE",
+    ];
+
+    /// The combat bands the simulation reads besides the plain pair (which Armada I's typed copy lists):
+    /// the shallow and the deep map depth's floor and ceiling. Digested only when set.
+    pub const BAND_KEYS: [&'static str; 4] = [
+        "SKINNY_SHIP_COMBAT_FLOOR", "SKINNY_SHIP_COMBAT_CEILING", "DEEP_SPACE_SHIP_COMBAT_FLOOR", "DEEP_SPACE_SHIP_COMBAT_CEILING",
     ];
 
     /// `cfgTACTICAL_WHERE_MODE`, or 3 when the header does not set it (the executable's default; read from the
@@ -505,25 +524,30 @@ impl OverviewCfg {
     /// The client order-point clamp keeps its own Armada I-era default (0 and 80) where the header
     /// omits them (INTERIM), while the simulation's [`Self::combat_height_band`] uses the Armada II
     /// executable defaults when the keys are absent so client order lifting and simulation goal
-    /// clamping do not conflate the two profiles (the match's map-depth option, which swaps in other
-    /// keys, is not modelled).
+    /// clamping do not conflate the two profiles. It reads the plain pair whatever the match's map
+    /// depth; the simulation clamps the point to the depth's band afterwards.
     pub fn height_bounds(&self) -> (f32, f32) {
         let floor = self.combat_floor.map_or(0.0, Fixed::to_f32);
         let ceiling = self.combat_ceiling.map_or(80.0, Fixed::to_f32);
         (floor.min(ceiling), floor.max(ceiling))
     }
 
-    /// The Armada II family combat height band `(floor, ceiling)` in fixed point (`SHIP_COMBAT_FLOOR`
-    /// and `SHIP_COMBAT_CEILING`, using the Armada II executable's plain defaults where absent;
-    /// read from the Armada II executable, static; FO3/FO4/Roots derived; map-depth option variants
-    /// not modelled yet).
-    pub fn combat_height_band(&self) -> (Fixed, Fixed) {
-        // Armada II executable plain defaults when RTS_CFG.h omits the keys (read from the
-        // Armada II executable, static; FO3/FO4/Roots derived).
-        const A2_DEFAULT_COMBAT_FLOOR: i32 = -1250;
-        const A2_DEFAULT_COMBAT_CEILING: i32 = 1250;
-        let floor = self.combat_floor.unwrap_or(Fixed::from_int(A2_DEFAULT_COMBAT_FLOOR));
-        let ceiling = self.combat_ceiling.unwrap_or(Fixed::from_int(A2_DEFAULT_COMBAT_CEILING));
+    /// The Armada II family combat height band `(floor, ceiling)` in fixed point for a match's map depth
+    /// (read from the Armada II executable, static; FO3/FO4/Roots derived): the shallow depth takes
+    /// `SKINNY_SHIP_COMBAT_FLOOR`/`_CEILING`, the normal one `SHIP_COMBAT_FLOOR`/`_CEILING`, the deep one
+    /// `DEEP_SPACE_SHIP_COMBAT_FLOOR`/`_CEILING`. A key `RTS_CFG.h` omits keeps the executable's own value.
+    pub fn combat_height_band(&self, depth: MapDepth) -> (Fixed, Fixed) {
+        // The executable's initial values of the six entries (read from the Armada II executable, static).
+        const A2_DEFAULT_SKINNY_BAND: (i32, i32) = (-400, 400);
+        const A2_DEFAULT_PLAIN_BAND: (i32, i32) = (-1250, 1250);
+        const A2_DEFAULT_DEEP_BAND: (i32, i32) = (-3000, 3000);
+        let (floor, ceiling, default) = match depth {
+            MapDepth::Skinny => (self.skinny_combat_floor, self.skinny_combat_ceiling, A2_DEFAULT_SKINNY_BAND),
+            MapDepth::Normal => (self.combat_floor, self.combat_ceiling, A2_DEFAULT_PLAIN_BAND),
+            MapDepth::Deep => (self.deep_combat_floor, self.deep_combat_ceiling, A2_DEFAULT_DEEP_BAND),
+        };
+        let floor = floor.unwrap_or(Fixed::from_int(default.0));
+        let ceiling = ceiling.unwrap_or(Fixed::from_int(default.1));
         (floor.min(ceiling), floor.max(ceiling))
     }
 
@@ -553,6 +577,10 @@ impl OverviewCfg {
             // A bad value is already reported by Armada I's typed copy of these two keys.
             combat_floor: quiet("SHIP_COMBAT_FLOOR"),
             combat_ceiling: quiet("SHIP_COMBAT_CEILING"),
+            skinny_combat_floor: quiet("SKINNY_SHIP_COMBAT_FLOOR"),
+            skinny_combat_ceiling: quiet("SKINNY_SHIP_COMBAT_CEILING"),
+            deep_combat_floor: quiet("DEEP_SPACE_SHIP_COMBAT_FLOOR"),
+            deep_combat_ceiling: quiet("DEEP_SPACE_SHIP_COMBAT_CEILING"),
             grid_fx_max_size: number("GRID_FX_MAX_SIZE", warnings).filter(|v| *v > Fixed::ZERO),
         }
     }
@@ -962,6 +990,17 @@ impl LegacyStart {
             None
         } }
     }
+}
+
+/// The map depth a match is set up with: the Armada II family's game setup option that picks which of
+/// three combat height bands the match's terrain takes (see [`OverviewCfg::combat_height_band`]).
+/// Normal by default, the original's (read from the Armada II executable, static).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum MapDepth {
+    Skinny,
+    #[default]
+    Normal,
+    Deep,
 }
 
 /// A single-player campaign's difficulty level, chosen by the player. The Armada II family engines
@@ -2226,6 +2265,13 @@ impl Rules {
                 out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), crate::digest::fixed_text(value)));
             }
         }
+        // The shallow and deep combat bands (#2258), only when set, so content without them keeps its hash.
+        let o = &self.overview;
+        for (key, value) in OverviewCfg::BAND_KEYS.iter().zip([o.skinny_combat_floor, o.skinny_combat_ceiling, o.deep_combat_floor, o.deep_combat_ceiling]) {
+            if let Some(value) = value {
+                out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), crate::digest::fixed_text(value)));
+            }
+        }
         // The facing keys (SIM-39), the recycle keys (SIM-45), the map edge buffer and the freighter node keys only when set, so content
         // without them keeps its hash.
         for (i, (key, value)) in CfgRules::KEYS.iter().zip(self.cfg.texts()).enumerate() {
@@ -3002,6 +3048,10 @@ mod cfg_tests {
         rules.a1_dogfight = A1DogfightRules { pursuit_angle: Fixed::ONE, anchor_radius: Fixed::from_int(5) };
         rules.cloverleaf_radius_modifier = Some(Fixed::from_int(2));
         rules.a1_combat_area = A1CombatArea { floor: Fixed::ONE, ceiling: Fixed::from_int(90) };
+        rules.overview = OverviewCfg {
+            skinny_combat_floor: Some(Fixed::ONE), skinny_combat_ceiling: Some(Fixed::from_int(2)),
+            deep_combat_floor: Some(Fixed::from_int(3)), deep_combat_ceiling: Some(Fixed::from_int(4)), ..OverviewCfg::default()
+        };
         rules.a1_black_hole_pathing = A1BlackHolePathing { cost: Some(350), safety: Fixed::from_int(2) };
         rules.a1_asteroid_pathing = A1AsteroidPathing { belt_cost: 201, width: Fixed::from_int(150) };
         let pop = PopulationRules { levels: [Fixed::from_int(1000); 4], civilian_rate_modifier: Fixed::ONE };
@@ -3222,6 +3272,39 @@ mod overview_cfg_tests {
         assert_eq!((c.where_mode(), c.height_bounds(), w), (1, (-20.0, 30.0), 0));
         assert_eq!(c.grid_fx_max_size, Some(Fixed::from_int(12)));
         assert_eq!(parse("int cfgTACTICAL_WHERE_MODE = soon;\n").1, 1);
+    }
+
+    /// The three combat bands (#2258): the map depth picks its own pair, a key the header omits keeps
+    /// the executable's value for that pair, and a bad value is treated as unset.
+    #[test]
+    fn the_map_depth_picks_one_of_three_combat_bands() {
+        let (c, w) = parse("float SKINNY_SHIP_COMBAT_FLOOR = -5.0;\nfloat SKINNY_SHIP_COMBAT_CEILING = 25.0;\nfloat SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\nfloat DEEP_SPACE_SHIP_COMBAT_FLOOR = 150.0;\nfloat DEEP_SPACE_SHIP_COMBAT_CEILING = -90.0;\n");
+        let fx = |v: i32| Fixed::from_int(v);
+        assert_eq!(w, 0);
+        assert_eq!(c.combat_height_band(MapDepth::Skinny), (fx(-5), fx(25)));
+        assert_eq!(c.combat_height_band(MapDepth::Normal), (fx(-20), fx(60)));
+        assert_eq!(c.combat_height_band(MapDepth::Deep), (fx(-90), fx(150)), "a swapped pair is ordered");
+        let (bare, _) = parse("");
+        let bands = [MapDepth::Skinny, MapDepth::Normal, MapDepth::Deep].map(|d| bare.combat_height_band(d));
+        assert!(bands[0].1 < bands[1].1 && bands[1].1 < bands[2].1, "the executable's pairs widen with the depth: {bands:?}");
+        let (half, _) = parse("float DEEP_SPACE_SHIP_COMBAT_CEILING = 500.0;\nfloat SKINNY_SHIP_COMBAT_FLOOR = nonsense;\n");
+        assert_eq!(half.combat_height_band(MapDepth::Deep), (bands[2].0, fx(500)));
+        assert_eq!(half.combat_height_band(MapDepth::Skinny), bands[0]);
+    }
+
+    /// The simulation reads the shallow and deep pairs, so a mod's values move the content digest and each
+    /// key is a typed key; content without them keeps its digest.
+    #[test]
+    fn the_shallow_and_deep_pairs_are_digested_only_when_set() {
+        let base = Rules::default().digest_entries();
+        for key in OverviewCfg::BAND_KEYS {
+            assert!(TYPED_CFG_KEYS.contains(&key), "{key}");
+            let (rules, _) = Rules::from_header(&format!("float {key} = 12.0;\n"));
+            let entries = rules.digest_entries();
+            assert!(entries.iter().any(|e| e.key == format!("RTS_CFG.h:{key}")), "{key}");
+            assert_eq!(entries.len(), base.len() + 1, "{key} adds exactly its own entry");
+        }
+        assert_eq!(Rules::from_header("float SHIP_COMBAT_FLOOR = 0.0;\n").0.digest_entries().len(), base.len());
     }
 
     /// The switch is read only where the Fleet Operations hook reads it; Armada I has no gesture at all.

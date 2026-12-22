@@ -95,6 +95,7 @@ fn load_with(sim: &Sim, rows: &ScriptDrawRows) -> Result<Sim, SnapshotError> {
     after.extend(postcard::to_allocvec(&sim.last_special_beneficial.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.replacements.pending_rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.warp_ins.rows()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.map_depth).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later record is last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before it").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());

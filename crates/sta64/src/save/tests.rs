@@ -705,7 +705,7 @@ fn a_file_of_another_version_or_a_damaged_one_is_refused_with_found_and_expected
     let good = container::store::read_file(path).unwrap();
 
     let mut other = good.clone();
-    other[4..6].copy_from_slice(&9u16.to_le_bytes());
+    other[4..6].copy_from_slice(&OTHER_VERSION.to_le_bytes());
     let mut damaged = good.clone();
     let last = damaged.len() - 1;
     damaged[last] ^= 0xff;
@@ -718,7 +718,7 @@ fn a_file_of_another_version_or_a_damaged_one_is_refused_with_found_and_expected
     let reason = |name: &str| listed.iter().find(|l| l.file_name == name).unwrap().outcome.as_ref().err().map(ToString::to_string);
     // the number this build reads is the container's own constant, not a number written here
     let reads = format!("reads version {}", sta_sim::save::CONTAINER_VERSION);
-    assert_eq!(reason("other.stasave").as_deref().map(|r| r.contains("version 9") && r.contains(&reads)), Some(true), "{:?}", reason("other.stasave"));
+    assert_eq!(reason("other.stasave").as_deref().map(|r| r.contains(&format!("version {OTHER_VERSION}")) && r.contains(&reads)), Some(true), "{:?}", reason("other.stasave"));
     assert!(reason("empty.stasave").is_some());
     assert!(listed.iter().any(|l| l.path == *path && l.outcome.is_ok()));
 
@@ -726,7 +726,7 @@ fn a_file_of_another_version_or_a_damaged_one_is_refused_with_found_and_expected
     a.world_mut().write_message(LoadMatch { path: dir.join("other.stasave") });
     a.update();
     let out = drain::<LoadOutcome>(&mut a);
-    assert!(matches!(out.as_slice(), [LoadOutcome::Refused { reason, .. }] if reason.contains("version 9") && reason.contains(&reads)), "{out:?}");
+    assert!(matches!(out.as_slice(), [LoadOutcome::Refused { reason, .. }] if reason.contains(&format!("version {OTHER_VERSION}")) && reason.contains(&reads)), "{out:?}");
     assert_eq!(state(&a), AppState::InGame);
     // Damage past the header is found too before the match is left: the whole file is checked first.
     a.world_mut().write_message(LoadMatch { path: dir.join("damaged.stasave") });
@@ -961,3 +961,7 @@ fn an_unreadable_client_record_loads_the_match_with_defaults_and_says_so() {
     assert!(a.world().resource::<FogMemory>().import.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A container version this build does not read: one past its own, so the test keeps holding
+/// when the version moves.
+const OTHER_VERSION: u16 = sta_sim::save::CONTAINER_VERSION + 1;

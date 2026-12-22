@@ -876,6 +876,7 @@ impl Production {
         repeat_active: impl Fn(EntityId) -> bool,
         boost: impl Fn(EntityId) -> Option<Fixed>,
         clock: sta_core::Tick,
+        combat_band: Option<(Fixed, Fixed)>,
     ) -> Completions {
         let mut completed = Completions::default();
         if self.is_empty() {
@@ -900,7 +901,7 @@ impl Production {
                 let (owner, mobile) = (s.owner, s.orderable());
                 self.welds.remove(id);
                 if mobile {
-                    let target = self.rallies.destination(builder, owner, units).map(|p| clamp_combat_y(db, p));
+                    let target = self.rallies.destination(builder, owner, units).map(|p| clamp_combat_y(combat_band, p));
                     units.get_mut(id).expect("completed weld").target = target;
                 }
                 events.push(SimEvent::Built { builder, id });
@@ -966,7 +967,7 @@ impl Production {
                                 launch::Launch { pos, heading, exit: None }
                             }
                             Some(b) if portal.is_some() => launch::through_wormhole(b, pos, heading),
-                            Some(b) if !evolves => launch::from_yard(db, b, d.radius, pos, heading),
+                            Some(b) if !evolves => launch::from_yard(db, b, d.class_radius(), pos, heading),
                             _ => launch::Launch { pos, heading, exit: None },
                         };
                         let mut unit = Entity::from_def(d, db.features(), owner, out.pos, out.heading);
@@ -979,8 +980,8 @@ impl Production {
                                 let a2 = db.profile().is_armada2();
                                 builder.filter(|_| a2)
                                     .and_then(|b| launch::default_rally(b, pos, out.heading, bounds))
-                            }).map(|p| clamp_combat_y(db, p));
-                            let exit = out.exit.map(|p| clamp_combat_y(db, p));
+                            }).map(|p| clamp_combat_y(combat_band, p));
+                            let exit = out.exit.map(|p| clamp_combat_y(combat_band, p));
                             if let Some(exit) = exit.filter(|_| portal.is_some()) {
                                 unit.target = Some(exit);
                                 follow = rally.filter(|&rally| rally != exit);
@@ -1316,9 +1317,8 @@ impl Production {
 }
 
 /// Clamp a newly built unit's exit or rally height to the Armada II family combat height band (#2258).
-fn clamp_combat_y(db: &ContentDb, mut p: Vec3) -> Vec3 {
-    if db.profile().is_armada2() {
-        let (floor, ceiling) = db.rules().overview.combat_height_band();
+fn clamp_combat_y(band: Option<(Fixed, Fixed)>, mut p: Vec3) -> Vec3 {
+    if let Some((floor, ceiling)) = band {
         p.y = p.y.clamp(floor, ceiling);
     }
     p
