@@ -54,6 +54,9 @@ pub struct ContentDb {
     /// The Armada II family's base plan, laid under every plan file by the computer player
     /// (host-side only: not digested).
     base_plan: Option<Arc<crate::Aip>>,
+    /// The Armada II family's plan folder, every file by lower-cased file name: the files the
+    /// skirmish computer player switches between (host-side only: not digested).
+    plan_files: Arc<BTreeMap<String, crate::Aip>>,
     /// Definition-key-aligned immutable map rules; weapons have no policy.
     map_confinement: Vec<Option<crate::ConfinementRules>>,
     construction_confinement: Vec<Option<crate::ConfinementRules>>,
@@ -114,6 +117,20 @@ impl ContentDb {
     /// the host's computer player reads it, so it is not in the digest.
     pub fn base_plan(&self) -> Option<&crate::Aip> {
         self.base_plan.as_deref()
+    }
+
+    /// A file of the Armada II family's plan folder by file name, case ignored, as the engines
+    /// find a cached plan file when one is loaded into a team (read from the executable, static).
+    /// `None` for Armada I, for a mount without it and for content built in code. Only the
+    /// host's computer player reads it, so it is not in the digest.
+    pub fn plan_file(&self, name: &str) -> Option<&crate::Aip> {
+        self.plan_files.get(&name.to_ascii_lowercase())
+    }
+
+    /// This database with `aip` in the plan folder under `name`, as a mounted file would give it.
+    pub fn with_plan_file(mut self, name: &str, aip: crate::Aip) -> Self {
+        Arc::make_mut(&mut self.plan_files).insert(name.to_ascii_lowercase(), aip);
+        self
     }
 
     /// This database with `aip` as the base plan, as the mounted file would give it.
@@ -467,6 +484,7 @@ impl ContentDb {
         warnings.extend(rule_warnings);
         if profile.is_armada2() {
             db.base_plan = crate::aip::base_plan(vfs, &mut warnings).map(Arc::new);
+            db.plan_files = Arc::new(crate::aip::plan_files(vfs, &mut warnings));
         }
         if profile == Profile::Sta1Classic || profile.is_armada2() {
             db.instant_action = Arc::new(crate::aip::instant_action_plans(vfs, profile, db.base_plan.as_deref(), &mut warnings));
@@ -1525,7 +1543,7 @@ impl ContentBuilder {
         }).collect();
         let mut db = ContentDb {
             defs, profile: self.profile, features: self.features, resources,
-            tech: self.tech.map(Arc::new), instant_action: Arc::default(), base_plan: None, map_confinement, construction_confinement, has_map_confinement,
+            tech: self.tech.map(Arc::new), instant_action: Arc::default(), base_plan: None, plan_files: Arc::default(), map_confinement, construction_confinement, has_map_confinement,
             map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(), strategic_map: crate::StrategicMap::default(), team_palette: Arc::default(),
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), sim_explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),

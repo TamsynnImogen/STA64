@@ -64,6 +64,28 @@ pub(crate) fn base_plan(vfs: &sta_vfs::Vfs, warnings: &mut Vec<Warning>) -> Opti
     Some(aip)
 }
 
+/// Every file of the plan folder (not its subfolders), by lower-cased file name: the engines cache
+/// each one when the game starts and find a plan by that name when it is loaded into a team (read
+/// from the executable, static). A file is kept with its own lines and what it includes; the
+/// computer player lays it over the base plan. A file of zero bytes defines nothing.
+pub(crate) fn plan_files(vfs: &sta_vfs::Vfs, warnings: &mut Vec<Warning>) -> BTreeMap<String, Aip> {
+    let mut load = plan_reader(vfs);
+    vfs.list(AIP_DIR).into_iter().filter_map(|path| {
+        let name = path.strip_prefix(AIP_DIR)?;
+        if name.contains('/') || !name.to_ascii_lowercase().ends_with(".aip") { return None; }
+        let text = load(name)?;
+        let mut aip = Aip { name: path.clone(), ..Aip::default() };
+        let mut found = Vec::new();
+        apply(&path, &text, &mut load, &mut aip, &mut Vec::new(), &mut found);
+        // The base plan and the races' Instant Action plans report their own warnings.
+        let lower = name.to_ascii_lowercase();
+        if lower != BASE_PLAN && !lower.ends_with(INSTANT_ACTION_SUFFIX) {
+            warnings.extend(found);
+        }
+        Some((lower, aip))
+    }).collect()
+}
+
 /// The races' Instant Action plans. `base` is the Armada II family's base plan
 /// ([`base_plan`]); Armada I loads its own base into every race list here.
 pub(crate) fn instant_action_plans(

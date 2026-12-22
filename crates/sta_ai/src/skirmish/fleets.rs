@@ -332,6 +332,30 @@ impl Fleets {
         self.strike_members.contains(&ship)
     }
 
+    /// Tests: a new idle strike force of `ships`; its index.
+    #[cfg(test)]
+    pub(super) fn found_strike_force(&mut self, ships: &[EntityId]) -> usize {
+        self.strike_members.extend(ships.iter().copied());
+        self.found(FleetKind::Attack, ships, true)
+    }
+
+    /// `ship` leaves its fleet and strike force for good (an all-out attack took it).
+    pub(super) fn drop_ship(&mut self, ship: EntityId) {
+        self.leave(ship);
+        self.strike_members.remove(&ship);
+    }
+
+    /// Every strike force that has no task heads for `to`: it starts its attack stages there and
+    /// counts as sent at the lowest priority, so the next strike-force pass may send it to any
+    /// attack goal (a distress call; read from the executable, static).
+    pub(super) fn answer_call(&mut self, to: Vec3) {
+        for f in self.fleets.iter_mut().filter(|f| f.strike.is_some_and(|s| !s.committed)) {
+            f.stand_down();
+            f.dest = Some(to);
+            f.strike = Some(Strike { committed: true, priority: None });
+        }
+    }
+
     /// `ship` leaves every fleet.
     fn leave(&mut self, ship: EntityId) {
         for f in &mut self.fleets {

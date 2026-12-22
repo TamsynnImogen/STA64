@@ -1,0 +1,19 @@
+# PR #0000: AI: skirmish plan switching and station distress calls (Armada II family, planner 5)
+
+Computer players change in four profiles: Sta2Classic, Fo3, FleetOps4 and Fo4 (Roots). Armada I
+and Native keep their behaviour. Evidence grade for every row: read from the executable, static
+(stock Armada II; the Fleet Operations hooks and the Roots engine for the rows that name them),
+unless the row says otherwise.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| skirmish start plan | Sta2Classic, Fo3, FleetOps4, Fo4 | the base plan, then the race's Instant Action list | the base plan, the exploration personality, then the race's Instant Action list | the engines' skirmish team setup |
+| skirmish plan switching | Sta2Classic, Fo3, FleetOps4, Fo4 | the start plan for the whole match | each AI step: an easy seat keeps the aggressive personality; a normal or hard seat takes an aggressive, exploring or defensive stance by its strength against the mean of the computer seats and loads the stance's race list and personality on each change; a hard seat that grows strong while exploring or defensive loads its offensive list and hard aggressive personality, and drops it when beaten back; late in the match every non-easy seat loads the endgame list and the very aggressive personality once | the engines' skirmish plan choice |
+| Roots plan switching | Fo4 | as above | the late switch comes sooner; an easy seat leaves the aggressive personality for Roots' easy file after its first seconds and loads Roots' modified aggressive personality late | the Roots engine's plan choice |
+| all-out attack | Sta2Classic, Fo3, FleetOps4, Fo4 | none | outside missions, late in the match, or earlier for a seat far below the mean, at most once per interval: every armed own craft that is no station attacks an enemy unit its team sees (one draw each from the seat's stream), or with none in sight goes for the main enemy base and leaves the planner; Roots a little later and without the hooks' build-yard and fighter classes | the engines' team-wide attack |
+| who calls for help | Sta2Classic (campaign) | stock Armada II campaign seats only | every Armada II family profile: mission seats, and normal and hard skirmish seats (easy skirmish seats never call) | the engines' distress gate |
+| distress cooldown | Sta2Classic (campaign) | ten seconds per distress cell | a call blocks the three by three cells around it; ten seconds in a skirmish, thirty in a mission | the engines' distress map |
+| who answers | Sta2Classic (campaign) | stationary idle warships in range | warships in range with no target (no seat attack order on a live unit and no shot in the last few seconds: STA64's stand-in, interim), not special forces to the script or the planner, not on their way to repair, the caller included; in a mission, ships carried out for escort or explore goals never answer and attack or attack-base ships only on a hard seat for a caller of their own kind; Fleet Operations hooks also skip warping ships | the engines' responder test and goal table; the hooks' exclusion |
+| a station's call | Sta2Classic, Fo3, FleetOps4, Fo4 | nothing more | the seat's map and planning pass, matching included, runs on the next AI step | the engines' forced recomputation |
+| strike forces and calls | Sta2Classic, Fo3, FleetOps4, Fo4 | strike forces answered no call | unless the caller is scouting, every idle strike force heads for the attacker and may be sent to any attack goal at the next strike-force pass; in a skirmish a craft that lost its crew calls them to itself | the engines' strike-force dispatch and the derelict call |
+| controller record | all | version 9 | version 10: the posture (plan loads, stance, all-out attacks), the forced pass and the firing memo; older records start them afresh | saved state |

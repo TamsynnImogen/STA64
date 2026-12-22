@@ -9,9 +9,10 @@ use super::{
 };
 use super::fleets::Fleets;
 use super::goals::Goals;
+use super::posture::Posture;
 use super::strategic_map::StrategicMap;
 
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -35,6 +36,7 @@ struct State {
 impl Controller for SkirmishController {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         self.think_as(view, events, out, Think::Full);
+        self.answer_distress(view, events, out);
     }
 
     fn save_state(&self) -> Option<ControllerState> {
@@ -64,6 +66,7 @@ impl Controller for SkirmishController {
         data.extend(postcard::to_allocvec(&self.strategic).ok()?);
         data.extend(postcard::to_allocvec(&self.goals).ok()?);
         data.extend(postcard::to_allocvec(&self.fleets).ok()?);
+        data.extend(postcard::to_allocvec(&(&self.posture, self.forced_pass, &self.engaged)).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
@@ -124,6 +127,13 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI fleets: {err}"))?
         };
+        // Version 10 adds the skirmish posture (its plan loads, stance and all-out attacks), the
+        // forced pass and the firing memo; earlier states start them afresh.
+        let ((posture, forced_pass, engaged), tail): ((Posture, bool, BTreeMap<EntityId, Tick>), _) = if stored.version < 10 {
+            ((Posture::default(), false, BTreeMap::new()), tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI posture: {err}"))?
+        };
         if fleets.is_some() != goals.is_some() {
             return Err("skirmish AI fleets do not fit this match's map and settings".into());
         }
@@ -179,6 +189,12 @@ impl Controller for SkirmishController {
         self.pd_attacked = state.pd_attacked;
         self.pd_on = state.pd_on;
         self.distress = state.distress;
+        self.posture = posture;
+        self.forced_pass = forced_pass;
+        self.engaged = engaged;
+        if !self.posture.loaded.is_empty() {
+            self.replay_loads();
+        }
         self.strategy_epoch = strategy_epoch;
         self.last_strategy_clock = last_strategy_clock;
         Ok(())

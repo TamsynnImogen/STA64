@@ -80,6 +80,7 @@ mod params;
 pub mod fleets;
 pub mod goals;
 pub mod plan;
+pub mod posture;
 pub mod strategic_map;
 mod pd;
 
@@ -217,7 +218,11 @@ impl SkirmishConfig {
 
     fn for_instant_action(setup: &GameSetup, player: PlayerId) -> Option<Self> {
         let mut cfg = Self::from_setup(setup, player)?;
-        if let Some(plan) = setup.content.instant_action_aip(&cfg.race) {
+        if setup.content.profile().is_armada2() {
+            // The Armada II family's skirmish start: the base plan, the exploration personality,
+            // then the race's Instant Action list (read from the executable, static; `posture`).
+            cfg.params = SkirmishController::setup_params(&cfg, setup.content.instant_action_aip(&cfg.race));
+        } else if let Some(plan) = setup.content.instant_action_aip(&cfg.race) {
             // The race plan is laid over the base plan (Armada II family; read from the
             // executable, static); see `Params` for which values follow the overlay yet.
             let mut params = Params::from_aip_over(cfg.params.plan.clone(), plan);
@@ -510,6 +515,20 @@ pub struct SkirmishController {
     goals: Option<goals::Goals>,
     /// Armada II family: the seat's fleets and strike forces (saved from state version 9).
     fleets: Option<fleets::Fleets>,
+    /// The seat's difficulty (skirmish presets; a mission's seats are normal).
+    difficulty: posture::Difficulty,
+    /// Armada II family skirmish: the plan files loaded as the match goes, the stance and the
+    /// all-out attacks (saved from state version 10).
+    posture: posture::Posture,
+    /// The tuning as the setup made it, before any posture load: a restored posture's loads are
+    /// laid over it again.
+    setup_params: Params,
+    /// A station's distress call forces the team's map and planning pass on the next AI step
+    /// (saved from state version 10).
+    forced_pass: bool,
+    /// When each own unit last fired: a unit that fired within the distress window has a target
+    /// (saved from state version 10).
+    engaged: BTreeMap<EntityId, Tick>,
 }
 
 /// Economy plans a resource plan's cursor may sit on one row it could build, with no unit of it
@@ -566,6 +585,7 @@ impl SkirmishController {
         let strategic = Self::new_strategic_map(&cfg);
         let goals = strategic.as_ref().map(goals::Goals::new);
         let fleets = goals.as_ref().map(|_| fleets::Fleets::default());
+        let setup_params = cfg.params.clone();
         SkirmishController {
             cfg,
             instant_action: false,
@@ -594,6 +614,11 @@ impl SkirmishController {
             strategic,
             goals,
             fleets,
+            difficulty: posture::Difficulty::Normal,
+            posture: posture::Posture::default(),
+            setup_params,
+            forced_pass: false,
+            engaged: BTreeMap::new(),
         }
     }
 
@@ -601,7 +626,8 @@ impl SkirmishController {
     /// loading an AIP). The wave ceiling is kept inside the new range.
     pub fn set_params(&mut self, mut params: Params) {
         params.max_attack = params.max_attack.max(params.min_attack);
-        self.cfg.params = params;
+        self.cfg.params = params.clone();
+        self.setup_params = params;
         let (lo, hi) = (self.cfg.params.min_attack.max(1), self.cfg.params.max_attack.max(1));
         self.wave_size = self.wave_size.clamp(lo, hi);
         self.next_wave = self.next_wave.clamp(lo, self.wave_size);
@@ -645,7 +671,7 @@ impl SkirmishController {
     /// For [`Registry::register_seat`](crate::Registry::register_seat).
     pub(crate) fn for_seat(setup: &GameSetup, player: PlayerId) -> Box<dyn Controller> {
         match SkirmishConfig::for_instant_action(setup, player) {
-            Some(cfg) => Self::instant_action(cfg, PERIOD),
+            Some(cfg) => Self::instant_action(cfg, PERIOD, posture::Difficulty::Normal),
             // A seat that is not in the setup has nothing to play.
             None => Box::new(crate::IdleController),
         }
@@ -659,7 +685,7 @@ impl SkirmishController {
                 cfg.params.defence = 1;
                 cfg.params.min_attack = 6;
                 cfg.params.max_attack = 8;
-                Self::instant_action(cfg, 30)
+                Self::instant_action(cfg, 30, posture::Difficulty::Easy)
             }
             None => Box::new(crate::IdleController),
         }
@@ -670,16 +696,23 @@ impl SkirmishController {
             Some(mut cfg) => {
                 cfg.params.miners = 4;
                 cfg.params.min_attack = 3;
-                Self::instant_action(cfg, 5)
+                Self::instant_action(cfg, 5, posture::Difficulty::Hard)
             }
             None => Box::new(crate::IdleController),
         }
     }
 
-    fn instant_action(cfg: SkirmishConfig, period: Tick) -> Box<dyn Controller> {
+    fn instant_action(cfg: SkirmishConfig, period: Tick, difficulty: posture::Difficulty) -> Box<dyn Controller> {
+        Box::new(Self::skirmish_seat(cfg, period, difficulty))
+    }
+
+    /// A skirmish seat's controller of `difficulty`.
+    fn skirmish_seat(cfg: SkirmishConfig, period: Tick, difficulty: posture::Difficulty) -> SkirmishController {
         let mut controller = Self::with_period(cfg, period);
         controller.instant_action = true;
-        Box::new(controller)
+        controller.difficulty = difficulty;
+        controller.enable_skirmish_distress();
+        controller
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -1519,6 +1552,8 @@ impl SkirmishController {
     /// [`Controller::think`] with the mode a mission script chose for the seat.
     pub fn think_as(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>, mode: Think) {
         self.absorb(view.tick, events);
+        // The engines choose the skirmish plans before any team's pass of the step.
+        self.posture_step(view, out);
         self.observe_planner(view, events);
         self.observe_fleets(view, events, out);
         if mode != Think::UnitsOnly {
@@ -1530,6 +1565,7 @@ impl SkirmishController {
         }
         // The engines run every fleet each AI step, whether the team's strategy runs or not.
         self.run_fleets(view, out);
+        self.end_ai_step(view.clock);
         let Some(me) = view.player(self.cfg.player) else { return };
         let regular = view.tick.is_multiple_of(self.period) || mode == Think::FullNow;
         let strategy = mode != Think::UnitsOnly && self.a1_strategy_due(view.clock);

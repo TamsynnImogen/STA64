@@ -1910,3 +1910,92 @@ fn an_armada_two_seat_builds_explores_and_attacks_with_its_fleets() {
         assert_eq!(rejected, 0, "{profile:?}: every order is accepted");
     }
 }
+
+/// `armada_two` with the skirmish plan files under the engines' lookup names (invented contents):
+/// the invented plan is the base plan, and each personality leans the priorities its own way.
+fn armada_two_with_plans(profile: sta_content::Profile) -> ContentDb {
+    use posture::files;
+    let (db, base) = armada_two(profile);
+    let personalities = [
+        (files::EXPLORATION, "int exploration_priority = 400;\n"),
+        (files::HARD_EXPLORATION, "int exploration_priority = 400;\nint min_attack_force = 3;\n"),
+        (files::DEFENSIVE, "int defend_priority = 600;\nint attack_enemy_base_priority = 100;\n"),
+        (files::HARD_DEFENSIVE, "int defend_priority = 600;\nint min_attack_force = 3;\n"),
+        (files::AGGRESSIVE, "int attack_enemy_base_priority = 600;\nint attack_troops_priority = 200;\n"),
+        (files::HARD_AGGRESSIVE, "int attack_enemy_base_priority = 800;\nint attack_troops_priority = 300;\n"),
+        (files::VERY_AGGRESSIVE, "int attack_enemy_base_priority = 1200;\nint defend_priority = 50;\n"),
+        (files::ROOTS_EASY_AGGRESSIVE, "int attack_enemy_base_priority = 500;\n"),
+        (files::ROOTS_MODIFIED_AGGRESSIVE, "int attack_enemy_base_priority = 700;\n"),
+    ];
+    let mut db = db.with_base_plan(base);
+    for (name, text) in personalities {
+        db = db.with_plan_file(name, Aip::parse(name, text).0);
+    }
+    for suffix in [files::INSTANT_ACTION_LIST, files::DEFENSIVE_LIST, files::OFFENSIVE_LIST, files::ENDGAME_LIST] {
+        let name = format!("fx{suffix}");
+        db = db.with_plan_file(&name, Aip::parse(&name, "int min_resource_force = 2;\n").0);
+    }
+    db
+}
+
+/// Planner soak, part 5: two Armada II family skirmish seats (one normal, one hard) against each
+/// other on `two_bases`. Each switches its plans with its strength and the time, calls for help
+/// when attacked and answers the calls, with ships and strike forces; every order is accepted.
+#[test]
+fn two_armada_two_seats_switch_plans_and_answer_distress_calls() {
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
+        let db = armada_two_with_plans(profile);
+        let mut setup = setup(2, db);
+        setup.players[1].control = Control::Ai(SKIRMISH_HARD.into());
+        let mut sim = Sim::from_setup(&setup);
+        start(&mut sim, &setup);
+        let mut seats: Vec<SkirmishController> = [(P0, posture::Difficulty::Normal, PERIOD), (P1, posture::Difficulty::Hard, 5)]
+            .into_iter()
+            .map(|(p, d, period)| SkirmishController::skirmish_seat(SkirmishConfig::for_instant_action(&setup, p).unwrap(), period, d))
+            .collect();
+        let (mut events, mut rejected) = (Vec::<SimEvent>::new(), 0usize);
+        let mut calls = [0usize; 2];
+        let mut answers = [0usize; 2];
+        let mut strike_answers = [0usize; 2];
+        let mut forced = [0usize; 2];
+        let mut stances: [BTreeSet<String>; 2] = Default::default();
+        let mut won_at = None;
+        for _ in 0..30 * 60 * u64::from(TICK_HZ) {
+            let view = sim.view();
+            let mut out = Vec::new();
+            for (i, ai) in seats.iter_mut().enumerate() {
+                let layer = format!("{:?}", ai.distress);
+                let called_strikes = |ai: &SkirmishController| ai.fleets().map_or(0, |f| f.fleets().iter()
+                    .filter(|f| f.strike == Some(fleets::Strike { committed: true, priority: None }) && f.dest.is_some()).count());
+                let strikes_before = called_strikes(ai);
+                ai.think_as(&view, &events, &mut out, Think::Full);
+                let from = out.len();
+                ai.answer_distress(&view, &events, &mut out);
+                if format!("{:?}", ai.distress) != layer {
+                    calls[i] += 1;
+                    answers[i] += out[from..].iter().filter(|c| matches!(c.kind, CommandKind::Order(Order::Attack { .. }))).count();
+                    strike_answers[i] += called_strikes(ai).saturating_sub(strikes_before);
+                }
+                forced[i] += usize::from(ai.forced_pass);
+                if let Some(stance) = ai.posture().stance {
+                    stances[i].insert(format!("{stance:?}"));
+                }
+            }
+            let o = sim.step(&out);
+            rejected += o.events.iter().filter(|e| matches!(e, SimEvent::Rejected { .. })).count();
+            events = o.events;
+            if sim.winners().is_some() {
+                won_at = Some(o.view.tick);
+                break;
+            }
+        }
+        for (i, ai) in seats.iter().enumerate() {
+            eprintln!("P5 soak {profile:?} seat {i}: won_at {won_at:?} winners {:?} stances {:?} loads {} {:?} calls {} ship answers {} strike answers {} forced passes {} all-out ships {}",
+                sim.winners(), stances[i], ai.posture().loaded.len(), ai.posture().loaded, calls[i], answers[i], strike_answers[i], forced[i], ai.posture().all_out.len());
+        }
+        assert!(seats.iter().all(|ai| !ai.posture().loaded.is_empty()), "{profile:?}: every seat loads its stance's plans");
+        assert!(calls.iter().sum::<usize>() > 0, "{profile:?}: attacked seats call for help");
+        assert!(answers.iter().sum::<usize>() + strike_answers.iter().sum::<usize>() > 0, "{profile:?}: calls are answered");
+        assert_eq!(rejected, 0, "{profile:?}: every order is accepted");
+    }
+}
