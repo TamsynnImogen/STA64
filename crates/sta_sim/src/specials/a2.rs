@@ -408,6 +408,22 @@ impl State {
         self.channels.iter().any(|c| c.source == id && c.slot == slot)
     }
 
+    /// The specials switched on or running, as (unit, special slot): a self-destruct countdown, a
+    /// regeneration, a speed boost or an area effect, a switched-on resource button, a sustained
+    /// beam and a gate, projection or fusion. The special button shows them lit, and the
+    /// computer's special-weapon choice reads them as specials in use
+    /// ([`crate::Sim::special_in_use`]). A unit may be listed more than once.
+    pub(crate) fn active_slots(&self, tick: Tick) -> impl Iterator<Item = (EntityId, u8)> + '_ {
+        self.effects.iter().filter_map(move |e| match e.status {
+            Status::Destruct(slot) | Status::Regenerate(slot) if e.until > tick => Some((e.target, slot)),
+            Status::Stock(status) if e.until > tick => status.slot().map(|slot| (e.target, slot)),
+            Status::Fleet(fleet_ops4::Status::ResourceOn(slot)) => Some((e.target, slot)),
+            _ => None,
+        })
+        .chain(self.channels.iter().filter(move |c| c.until > tick).map(|c| (c.source, c.slot)))
+        .chain(self.federation.active(tick))
+    }
+
     /// Switch off the sustained beam `id` runs from its special in `slot`, if any.
     pub(crate) fn end_channel(&mut self, id: EntityId, slot: u8) {
         self.channels.retain(|c| c.source != id || c.slot != slot);
@@ -618,22 +634,7 @@ impl State {
         view.cooling.sort_unstable();
         view.ready_at.extend(self.cooling.iter().filter(|r| r.2 > tick).copied());
         view.ready_at.sort_unstable();
-        view.active
-            .extend(self.effects.iter().filter_map(|e| match e.status {
-                Status::Destruct(slot) | Status::Regenerate(slot) if e.until > tick => {
-                    Some((e.target, slot))
-                }
-                Status::Stock(status) if e.until > tick => status.slot().map(|slot| (e.target, slot)),
-                Status::Fleet(fleet_ops4::Status::ResourceOn(slot)) => Some((e.target, slot)),
-                _ => None,
-            }));
-        view.active.extend(
-            self.channels
-                .iter()
-                .filter(|c| c.until > tick)
-                .map(|c| (c.source, c.slot)),
-        );
-        view.active.extend(self.federation.active(tick));
+        view.active.extend(self.active_slots(tick));
         view.assimilated.extend(self.effects.iter().filter_map(|e| match e.status {
             Status::Stock(stock::Status::Assimilated(key)) => Some((e.target, key)),
             Status::Fleet(fleet_ops4::Status::ExtraWeapon(key)) if e.until > tick => Some((e.target, key)),

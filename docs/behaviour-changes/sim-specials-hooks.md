@@ -1,0 +1,9 @@
+# PR #NN: Specials: automatic casts follow the Fleet Operations rules for idle stations, cease-fire and specials in use
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Idle station's automatic special (stock) | Sta2Classic | Every station with a special weapon and enough autonomy chose specials with no attack under way | Only a computer player's sensor arrays do; other stations choose specials while attacking (read from the executable, static) | The stock idle-station routine tests the sensor-array class |
+| Idle station's automatic special (hooks) | Fo3, FleetOps4, Fo4 | Every station, a human player's included | Every computer player's station; a human player's stations do not cast while idle (read from the hooks, static) | The hooks remove the class test but keep the computer-player test |
+| Idle station of a human player | Sta2Classic, Fo3, FleetOps4, Fo4 | Cast on its own with raised special-weapon autonomy | Casts on its own only while attacking (read from the executable, static) | The idle-station routine runs the choice for computer players only |
+| Cease-fire on automatic specials | Fo3, FleetOps4, Fo4 | The computer's choice and a team's queued cast ignored a cease-fire | Held during a cease-fire unless the weapon sets `overrideCeaseFire` (read from the hooks, static) | The hooks route every computer special cast through the cease-fire test |
+| Special in use | Sta2Classic, Fo3, FleetOps4, Fo4 | Only the same special running kept the craft from choosing it again | Any special switched on or running (the cloak aside) stops the choice for the craft; the hook games also pass over utility, replacement, resource and cloak-control weapons (read from the executable and the hooks, static) | The engine skips the whole choice for a craft with a special in use |

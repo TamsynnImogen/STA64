@@ -18,8 +18,20 @@ use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv, NEUTRAL};
 use crate::Sim;
 
+use super::SpecialKind;
+
 mod utility;
 use utility::{Situation, distance, hull_ratio};
+
+/// Stock Armada II: the station class whose idle update runs the computer's special-weapon
+/// choice; an idle station of any other class does not (read from the executable, static). The
+/// Fleet Operations hooks remove the class test.
+const STOCK_IDLE_CASTING_STATION: &str = "sensor";
+
+/// Fleet Operations 3.x, 4.0 and Roots: a special of these weapon classes that is switched on
+/// does not count as a special in use, as the craft's cloak does in every Armada II game (read
+/// from the hooks, static).
+const HOOK_NOT_IN_USE_CLASSES: [&str; 4] = ["replaceweapon", "utilityweapon", "resourceweapon", "cloakingdevicecontrol"];
 
 const DEFAULT_INTERVAL: Fixed = Fixed::from_int(5);
 const DEFAULT_READY: Tick = 5 * TICK_HZ as Tick;
@@ -233,12 +245,46 @@ impl Sim {
         }
     }
 
+    /// Armada II family: whether `unit` has a special switched on or running that stops the
+    /// computer's special-weapon choice for it this update. Any special counts but the craft's
+    /// cloak (read from the executable, static); the Fleet Operations hooks and Roots also pass
+    /// over [`HOOK_NOT_IN_USE_CLASSES`] (read from the hooks, static).
+    pub(crate) fn special_in_use(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
+        let hook = db.profile().has_fo_hook();
+        self.specials.a2.active_slots(self.clock).filter(|&(id, _)| id == unit.id).any(|(_, slot)| {
+            super::with_assimilated(db, def, self.specials.assimilated(unit.id)).nth(usize::from(slot))
+                .is_some_and(|(_, kind, weapon)| kind != SpecialKind::Cloak
+                    && !(hook && HOOK_NOT_IN_USE_CLASSES.contains(&weapon.class.0.as_str())))
+        })
+    }
+
+    /// Armada II family: whether a station with no attack under way runs the computer's
+    /// special-weapon choice. Only a computer player's stations do, in every game; stock Armada II
+    /// lets only [`STOCK_IDLE_CASTING_STATION`] through, the Fleet Operations hooks and Roots every
+    /// station (read from the executable and the hooks, static).
+    fn idle_station_casts(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
+        self.computer_seat(unit.owner)
+            && (db.profile().has_fo_hook() || def.class.0 == STOCK_IDLE_CASTING_STATION)
+    }
+
+    /// A cease-fire holds the computer's special-weapon casts, unless the weapon sets
+    /// `overrideCeaseFire` (Fleet Operations 3.x, 4.0 and Roots, read from the hooks, static).
+    /// Only the hook games have a cease-fire in STA64 ([`Sim::fleet_cease_fire`]).
+    fn cease_fire_holds(&self, weapon: &sta_content::WeaponDef) -> bool {
+        self.fleet_cease_fire() && !weapon.fleet_policy.override_cease_fire
+    }
+
     fn select_automatic_special(&self, db: &ContentDb, def: &UnitDef, combat: &Situation<'_>, dip: Diplomacy<'_>) -> Option<(Fixed, Cast)> {
         let caster = combat.caster;
+        if db.profile().is_armada2() && self.special_in_use(db, caster, def) {
+            return None;
+        }
         let mut best = None;
         let slots = super::with_assimilated(db, def, self.specials.assimilated(caster.id));
         for (slot, (_, _, weapon)) in (0..=u8::MAX).zip(slots) {
-            let choice = if let Some(data) = weapon.a2_special {
+            let choice = if self.cease_fire_holds(weapon) {
+                None
+            } else if let Some(data) = weapon.a2_special {
                 self.automatic_a2_utility(db, combat, weapon, data, dip)
                     .filter(|_| self.ready_automatic_a2(db, caster, def, weapon, slot))
             } else if let Some(data) = weapon.a1_special {
@@ -266,7 +312,7 @@ impl Sim {
         } else {
             self.ready_automatic_a2(db, unit, def, weapon, cast.slot)
         };
-        if ready {
+        if ready && !self.cease_fire_holds(weapon) {
             let _ = self.order_a2_special(db, owner, cast.caster, cast.slot, cast.target)
                 .or_else(|| self.order_a1_special(db, owner, cast.caster, cast.slot, cast.target));
         }
@@ -340,6 +386,9 @@ impl Sim {
             };
             let attacking = self.weapons.attack_of(id).is_some()
                 || matches!(self.scripted.job(id), Some(Job::AttackPoint { .. }));
+            if armada_two && caster.kind == EntityKind::Station && !attacking && !self.idle_station_casts(db, caster, def) {
+                continue;
+            }
             let seen = sight.iter().find(|(owner, _)| *owner == caster.owner).map_or(&[][..], |(_, ids)| ids.as_slice());
             let nearby = self.units.iter().filter(|target| {
                 target.id != id && target.hull[0] > Fixed::ZERO && matches!(target.kind, EntityKind::Craft | EntityKind::Station)
