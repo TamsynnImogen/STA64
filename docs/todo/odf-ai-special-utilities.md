@@ -1,4 +1,4 @@
-# AI: special-weapon utilities per profile (intrinsicValue, AItargetLocation) (PR #TBD)
+# AI: special-weapon utilities per profile (intrinsicValue, AItargetLocation) (PR #2502)
 
 ## Needs your check
 

@@ -1,4 +1,4 @@
-# PR #TBD: AI special-weapon utilities per profile
+# PR #2502: AI special-weapon utilities per profile
 
 Evidence grade: read from the executable, static (Roots self-cast remodulation effect: read from data).
 
