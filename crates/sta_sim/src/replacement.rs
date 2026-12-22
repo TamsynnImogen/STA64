@@ -2549,6 +2549,8 @@ CrewCost = -30
             let made = replace_now(&mut sim, source, new).expect("replaced");
             let want = kept.then(|| Fixed::from_int(321));
             assert_eq!(sim.planet_population(made), want, "{profile:?} {class}");
+            // The colonizer stays with the source planet: the copy names none.
+            assert_eq!(sim.colonies.row(made).map(|row| row.colonizer), kept.then_some(None), "{profile:?} {class}: no colonizer on the copy");
         }
     }
 
