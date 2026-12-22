@@ -1,4 +1,4 @@
-# buttonSlot: special-weapon buttons follow the owner's tech tree (PR #NN)
+# buttonSlot: special-weapon buttons follow the owner's tech tree (PR #2488)
 
 ## Needs your check
 

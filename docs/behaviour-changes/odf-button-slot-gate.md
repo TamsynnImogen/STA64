@@ -1,4 +1,4 @@
-# PR #NN: ODF: buttonSlot tech gate for special-weapon buttons
+# PR #2488: ODF: buttonSlot tech gate for special-weapon buttons
 
 Evidence grade: read from the executable, static (the lookup and the tree flags); the own-name lookup also read from data.
 
