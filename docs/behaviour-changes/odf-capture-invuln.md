@@ -1,4 +1,4 @@
-# PR #NNNN: Capture: FO boarding invulnerability and starbase capture vision
+# PR #2505: Capture: FO boarding invulnerability and starbase capture vision
 
 Evidence grade: read from the executable and the Fleet Operations hooks, static (stock Armada II, FO 3.x, FO 4.0 and
 Roots; the routines involved are identical in the three engines), checked twice independently. Not measured.

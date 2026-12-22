@@ -1,4 +1,4 @@
-# Capture: FO boarding invulnerability and starbase capture vision (PR #NNNN)
+# Capture: FO boarding invulnerability and starbase capture vision (PR #2505)
 
 ## Needs your check
 
