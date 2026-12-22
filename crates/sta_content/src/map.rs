@@ -79,6 +79,9 @@ pub struct MapDef {
     /// Multiplayer objective for race eligibility. Only stock Armada II runs the matching victory rules.
     #[serde(default)]
     pub objective: MapObjective,
+    /// Armada I Map Units. Index by player slot, without the neutral team.
+    #[serde(default)]
+    pub a1_teams: Vec<crate::a1_start::Team>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -548,6 +551,16 @@ impl MapDef {
         let text = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
         map.label = text(&m.description);
         map.mission = m.scripts.iter().find_map(|s| text(s));
+        if db.profile() == crate::Profile::Sta1Classic && let Some(a1) = &m.a1 {
+            match a1.team_values.len() {
+                9 => map.a1_teams = a1.team_values.iter().skip(1).copied()
+                    .map(sta_bzn::a1::A1TeamStart::from_words)
+                    .map(crate::a1_start::Team::from)
+                    .collect(),
+                0 => {}
+                n => warnings.push(Warning::new(&map.name, format!("expected 9 Armada I team records, found {n}. Ignoring the incomplete table"))),
+            }
+        }
         // The hooks share the Armada II race eligibility gate (static, #1793).
         // Assault has no race gate and also locks teams and starts in stock Armada II.
         let stock = db.profile() == crate::Profile::Sta2Classic;
@@ -741,6 +754,7 @@ impl MapDef {
             belt_paths: Vec::new(),
             belts: Vec::new(),
             objective: MapObjective::ToTheDeath,
+            a1_teams: Vec::new(),
         }
     }
 }
@@ -1254,6 +1268,35 @@ mod tests {
         assert!(m.regions.is_empty() && m.scenery.planets.is_empty());
         assert_eq!(w.len(), 7, "{w:?}");
         assert_eq!(MapDef::from_bzn(&sta_bzn::Map { file_name: "x.bzn".into(), ..Default::default() }, &db).0.name, "x");
+    }
+
+    #[test]
+    fn armada_one_teams_skip_the_neutral_block_and_refuse_partial_tables() {
+        let mut bzn = sample();
+        bzn.objects.clear();
+        bzn.a1 = Some(sta_bzn::a1::MapData {
+            header: sta_bzn::a1::Header { version: 2051, save_game_desc: [0; 128], binary_save: true, metadata_offset: 0 },
+            terrain_name: String::new(), source_bounds: ([0.0; 3], [100.0; 3]), resized: false,
+            declared_object_count: 0, object_refs: Vec::new(), payload_refs: Vec::new(), belt_bindings: Vec::new(),
+            initial_positions: Vec::new(), mission_title: [0; 64], mission_reference: 0,
+            team_values: (0..9).map(|i| [
+                (1010.0 + i as f32).to_bits(), 2020f32.to_bits(), 128 + i,
+                (3000.0 + i as f32).to_bits(), 5001f32.to_bits(),
+            ]).collect(),
+            paths: Vec::new(), areas: Vec::new(),
+        });
+        let db = ContentDb::builder().profile(crate::Profile::Sta1Classic).build().unwrap();
+        let (map, _) = MapDef::from_bzn(&bzn, &db);
+        assert_eq!(map.a1_teams.len(), 8);
+        assert_eq!(map.a1_teams[0].stock, crate::a1_start::Stock { dilithium: 1011, crew: 3001, officers: 129 });
+        assert_eq!(map.a1_teams[7].stock.officers, 136);
+        assert_eq!(map.a1_teams[7].max_dilithium, Some(Fixed::from_int(2020)));
+        assert_eq!(map.a1_teams[7].max_crew, 5001);
+        assert!(MapDef::from_bzn(&bzn, &crate::fake::db()).0.a1_teams.is_empty());
+        bzn.a1.as_mut().unwrap().team_values.pop();
+        let (map, warnings) = MapDef::from_bzn(&bzn, &db);
+        assert!(map.a1_teams.is_empty());
+        assert!(warnings.iter().any(|w| w.message.contains("incomplete table")));
     }
 
     /// Entry 0 is neutral; entry n is seat n - 1. A multiplayer map takes the

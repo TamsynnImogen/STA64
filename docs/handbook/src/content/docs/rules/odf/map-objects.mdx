@@ -11,6 +11,7 @@ sources:
   - crates/sta_content/src/lifecycle.rs
   - crates/sta_content/src/unit.rs
   - crates/sta_sim/src/avoid.rs
+  - crates/sta_sim/src/spatial.rs
   - crates/sta_sim/src/nav/mod.rs
   - crates/sta_sim/src/avoid/moving.rs
   - crates/sta_sim/src/belts.rs
@@ -154,7 +155,8 @@ Every game but Armada I tests a station site in three layers:
   box that ends exactly on a cell line also covers the cell past it.
 - **Other objects.** The box with side buffers but without `footPrintBuffer`
   must not overlap another object. Starbases (`is_starbase = 1`) are passed
-  over here: they keep others away through the grid only.
+  over here: they keep others away through the grid only. On the deep map depth
+  this layer also looks at height; see below.
 
 A nebula blocks the station grid only, and only when its ODF leaves
 `addToPathPlanner` at 1 and `canWeBuildInHere` at 0. It then blocks a square
@@ -187,10 +189,22 @@ option turn the box and its side buffers with the station; `footPrintBuffer`
 still widens every side. Orbital stations and models without a usable box
 keep their radius-based bounds.
 
-`downBuffer` and `upBuffer` only matter on the deepest map-depth setting of
-the original's skirmish setup. STA64 has no map-depth option and always plays
-the default depth, so both keys have no effect, as in the original at that
-depth: an object above or below a site still blocks it.
+`downBuffer` and `upBuffer` only matter on the deep map depth, which the game
+setup offers (see [Game configuration](../../game-config/)). The site then has
+a vertical band: its model box's lowest point less `downBuffer` up to its
+highest point plus `upBuffer` (each has an engine default when absent; Roots has
+its own `downBuffer` default and takes the upper margin from `shieldScale`, absent
+meaning none, since it has no `upBuffer` key). The other-objects layer refuses the site only for an object
+whose height, widened by the object's own radius, lies strictly inside that
+band: a ship far above or below no longer blocks it. On the same depth a
+starbase is no longer passed over by the other-objects layer, and, since the
+route planners do not register a starbase there, it holds no station-grid
+cells and keeps no padded footprint in route planning (ships still collide
+with it). On the shallow and normal depths both keys have no effect and an
+object above or below a site still blocks it. The same depth lets the push that
+keeps ships out of a planet count height: a ship far enough above or below the
+planet's sphere is not pushed, and one inside it is pushed out along the line
+between the centres, upward or downward too.
 
 Roots gives `downBuffer` a second meaning: a craft whose class sets it to
 exactly `0` has its shields read as full by the hit effects. An ordnance that

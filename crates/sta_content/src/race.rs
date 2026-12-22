@@ -42,6 +42,17 @@ pub enum StartingResources {
     Lots,
 }
 
+/// Armada I's start selector. An empty Map seat falls back to Standard.
+/// The other profiles always use Standard.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum StartingUnits {
+    Map,
+    Minimal,
+    #[default]
+    Standard,
+    Super,
+}
+
 /// The officer text keys of one race ODF: string-table keys, as authored. Which of them a game reads,
 /// and from where, differs per profile (see the HUD's `officer_text`); the loader keeps what is written.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -109,6 +120,8 @@ pub struct RaceDef {
     pub standard_units: Vec<String>,
     /// `minimalunits1..`, ODF stems.
     pub minimal_units: Vec<String>,
+    /// `superUnits1..9` in Armada I. Empty in every other profile.
+    pub super_units: Vec<String>,
     /// The "normal" start stock per resource id.
     pub stock: [i64; RESOURCES],
     /// The "lots" start stock per resource id.
@@ -119,6 +132,16 @@ pub struct RaceDef {
 }
 
 impl RaceDef {
+    /// Which ODF family supplies a newly placed fleet. Map's own objects
+    /// are handled by the simulation before it requests a replacement.
+    pub fn start_units(&self, mode: StartingUnits) -> (&'static str, &[String]) {
+        match mode {
+            StartingUnits::Minimal => ("minimalUnits", &self.minimal_units),
+            StartingUnits::Super => ("superUnits", &self.super_units),
+            StartingUnits::Standard | StartingUnits::Map => ("standardUnits", &self.standard_units),
+        }
+    }
+
     /// The race's gameplay music: the one file of `singleplayermusic` / `multiplayermusic`
     /// (`multiplayer` picks which is tried first, the other is the fallback), and only when
     /// neither key gives a file, the `track0..` list. A race that names an Armada II key
@@ -807,6 +830,7 @@ impl Races {
                         },
                         standard_units: starting_units(&o, "standardunits", stock_slots),
                         minimal_units: starting_units(&o, "minimalunits", stock_slots),
+                        super_units: if a1 { starting_units(&o, "superunits", true) } else { Vec::new() },
                         stock: std::array::from_fn(|slot| stock("normal", slot)),
                         lots_stock: std::array::from_fn(|slot| stock("lots", slot)),
                         normal_crew,
@@ -1084,8 +1108,15 @@ impl Races {
 
     /// What a seat starts with under the selected resource mode.
     pub fn loadout_with_mode(&self, db: &ContentDb, race: &str, mode: StartingResources) -> Loadout {
+        self.loadout_with_units(db, race, mode, StartingUnits::Standard)
+    }
+
+    /// Resolve only the selected race list. The Armada I lobby and map
+    /// supply their own stock independently of the race's resource mode.
+    pub fn loadout_with_units(&self, db: &ContentDb, race: &str, mode: StartingResources, units: StartingUnits) -> Loadout {
         if let Some(r) = self.get_playable(race).or_else(|| self.get(race)) {
-            let units = r.standard_units.iter().filter_map(|s| {
+            let units = if db.profile() == Profile::Sta1Classic { units } else { StartingUnits::Standard };
+            let units = r.start_units(units).1.iter().filter_map(|s| {
                 db.key(s).filter(|&k| db.unit(k).is_some())
             }).collect();
             let (mut stock, mut crew) = match mode {
@@ -1682,7 +1713,7 @@ mod tests {
     fn stock_start_slots_keep_gaps_and_duplicates_but_stop_after_nine() {
         const FILES: &[(&str, &str)] = &[
             ("races", "numberOfRaces=1\nrace0=sample"),
-            ("sample", "name=sample\nstandardUnits0=zero\nstandardUnits1=base\nstandardUnits4=yard\nstandardUnits9=base\nstandardUnits10=extra\nminimalUnits1=probe\nminimalUnits9=tug\nminimalUnits10=extra"),
+            ("sample", "name=sample\nstandardUnits0=zero\nstandardUnits1=base\nstandardUnits4=yard\nstandardUnits9=base\nstandardUnits10=extra\nminimalUnits1=probe\nminimalUnits9=tug\nminimalUnits10=extra\nsuperUnits0=zero\nsuperUnits1=tug\nsuperUnits4=scout\nsuperUnits9=tug\nsuperUnits10=extra"),
         ];
         // #1793: the Fleet Operations engines query the same nine slots.
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
@@ -1690,6 +1721,11 @@ mod tests {
             let race = races.get("sample").unwrap();
             assert_eq!(race.standard_units, ["base", "yard", "base"], "{profile:?}");
             assert_eq!(race.minimal_units, ["probe", "tug"], "{profile:?}");
+            if profile == Profile::Sta1Classic {
+                assert_eq!(race.super_units, ["tug", "scout", "tug"]);
+            } else {
+                assert!(race.super_units.is_empty(), "{profile:?}");
+            }
         }
         for profile in [Profile::Native, Profile::Sta2Classic] {
             let compat = profile == Profile::Sta2Classic;
@@ -1711,7 +1747,7 @@ mod tests {
         let (a2, _) = Races::load_with_profile(Profile::Sta2Classic, &mut loader(FILES));
         assert_eq!(a2.get("sample").unwrap().standard_units, ["second"]);
         let hash = |races: &Races| {
-            let (rules, _) = crate::Rules::load(&sta_vfs::Vfs::default(), races).unwrap();
+            let (rules, _) = crate::Rules::load(&sta_vfs::Vfs::default(), races, Profile::Sta2Classic).unwrap();
             crate::fake::db().with_rules(rules).hash()
         };
         let (without_extra, _) = Races::load_with_profile(Profile::Sta2Classic, &mut loader(&[
@@ -2045,7 +2081,7 @@ latinumCostModifier=0.5"),
             let a1 = profile == Profile::Sta1Classic;
             let modifier = races.crew_rates().find_map(|(_, c)| c.planet_modifier);
             assert_eq!(modifier, a1.then(|| Fixed::from_f64(f64::from(1.4f32))), "{profile:?}");
-            let (rules, _) = crate::Rules::load(&sta_vfs::Vfs::default(), &races).unwrap();
+            let (rules, _) = crate::Rules::load(&sta_vfs::Vfs::default(), &races, profile).unwrap();
             assert_eq!(rules.planet_crew_modifier("alpha"), modifier, "{profile:?}");
             let entry = rules.digest_entries().iter().any(|e| e.key == "crew:planet-modifier");
             assert_eq!(entry, a1, "{profile:?}");

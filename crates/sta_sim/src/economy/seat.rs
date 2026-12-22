@@ -22,6 +22,35 @@ fn add(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()))
 }
 
+/// A build cost times a computer seat's cost handicap, truncated toward zero: the engine
+/// multiplies the whole-number cost by the single-precision factor and truncates the product.
+/// INTERIM: the Fleet Operations 4 and Roots hooks read the cost as an unsigned number, so a
+/// negative cost scaled by a factor other than one comes out as a meaningless amount there; STA64
+/// scales it like a positive one.
+pub(crate) fn handicapped_cost(cost: Fixed, factor: f32) -> Fixed {
+    // Exact in double precision for every cost within the pool bounds: a whole number times a
+    // single-precision factor.
+    let product = cost.to_bits() as f64 / ONE_BITS * f64::from(factor);
+    let whole = product.trunc().clamp(-(LIMIT as f64), LIMIT as f64) as i64;
+    Fixed::from_bits(whole << 32)
+}
+
+/// `cost` per resource id with the seat race's latinum factor and unused resources applied
+/// ([`Economy::scaled_cost`]).
+pub(crate) fn scaled_by(latinum_scale: Fixed, unused: &[bool], cost: &[Fixed]) -> Vec<Fixed> {
+    cost.iter()
+        .enumerate()
+        .map(|(i, &c)| match i {
+            _ if unused.get(i) == Some(&true) => Fixed::ZERO,
+            LATINUM if latinum_scale != Fixed::ONE => mul(c, latinum_scale),
+            _ => c,
+        })
+        .collect()
+}
+
+/// [`Fixed::ONE`]'s bits as a double.
+const ONE_BITS: f64 = 4_294_967_296.0;
+
 /// A team pool value kept within the bounds every pool edit writes.
 pub(crate) fn bound(v: Fixed) -> Fixed {
     Fixed::from_bits(v.to_bits().clamp(-(LIMIT << 32), LIMIT << 32))
@@ -57,13 +86,21 @@ impl Economy {
     /// seat race does not use (`uses<resource> = 0`), and the latinum factor.
     pub fn scaled_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
         let rule = self.seat_rule(player);
-        let scale = rule.latinum_scale;
-        cost.iter()
-            .enumerate()
-            .map(|(i, &c)| match i {
-                _ if rule.unused.get(i) == Some(&true) => Fixed::ZERO,
-                LATINUM if scale != Fixed::ONE => mul(c, scale),
-                _ => c,
+        scaled_by(rule.latinum_scale, &rule.unused, cost)
+    }
+
+    /// What the sim view carries of `player`'s build-cost rules, for a seat that has any.
+    pub(crate) fn cost_rule_rows(&self, players: impl Iterator<Item = PlayerId>) -> Vec<crate::view::CostRule> {
+        players
+            .filter_map(|player| {
+                let rule = self.seat_rule(player);
+                let factor = self.cost_factor(player).map(f32::to_bits);
+                (rule != SeatRaceRule::default() || factor.is_some()).then(|| crate::view::CostRule {
+                    player,
+                    latinum_scale: rule.latinum_scale,
+                    unused: rule.unused.to_vec(),
+                    factor,
+                })
             })
             .collect()
     }
@@ -96,6 +133,33 @@ impl Economy {
             (Err(i), false) => self.adjust.insert(i, row),
             (Err(_), true) => {}
         }
+    }
+
+    /// Sets the computer seats' build-cost handicaps ([`crate::ai_handicap::rows`]), at the start
+    /// or from a snapshot.
+    pub(crate) fn set_ai_cost(&mut self, rows: crate::ai_handicap::Rows) {
+        self.ai_cost = rows;
+    }
+
+    /// The computer seats' build-cost handicap rows, for a snapshot.
+    pub(crate) fn ai_cost_rows(&self) -> &crate::ai_handicap::Rows {
+        &self.ai_cost
+    }
+
+    /// The factor `player`'s team pays its costs with: a computer seat's cost handicap outside a
+    /// scripted mission ([`crate::ai_handicap`]); `None` for one.
+    pub(crate) fn cost_factor(&self, player: PlayerId) -> Option<f32> {
+        crate::ai_handicap::factor(&self.ai_cost, player)
+    }
+
+    /// `cost` per resource id as `player` pays it for a build ([`Economy::scaled_cost`]), and for a
+    /// computer seat times its cost handicap, truncated to a whole number as the Armada II family's
+    /// build-cost getters return it (read from the executables and hooks, static). Crew and
+    /// officers are not part of `cost` and are never scaled.
+    pub fn build_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
+        let scaled = self.scaled_cost(player, cost);
+        let Some(factor) = self.cost_factor(player) else { return scaled };
+        scaled.into_iter().map(|c| handicapped_cost(c, factor)).collect()
     }
 
     /// One scripted team-pool edit. `capacity` is the derived crew capacity

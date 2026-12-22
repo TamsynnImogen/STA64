@@ -99,6 +99,17 @@ pub struct GameOptions {
     /// yet.
     #[serde(default)]
     pub campaign_difficulty: Option<sta_content::Difficulty>,
+    /// Resolved Armada I skirmish choices. Absent for missions, older
+    /// journals and headless setups that request header defaults.
+    #[serde(default)]
+    pub armada_one_start: Option<sta_content::a1_start::Start>,
+    /// The game setup's map depth: which of the three combat height bands the match takes
+    /// (`sta_content::OverviewCfg::combat_height_band`). The Armada II family only; Armada I and
+    /// Native ignore it. Normal by default, the original's. A scripted mission always takes the
+    /// plain band, so a mission's setup leaves it at the default (read from the Armada II
+    /// executable, static; FO3, FO4 and Roots derived).
+    #[serde(default)]
+    pub map_depth: sta_content::MapDepth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,11 +129,25 @@ fn build_time_default() -> u16 {
 impl Default for GameOptions {
     fn default() -> Self {
         GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None,
-            tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT, campaign_difficulty: None }
+            tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT, campaign_difficulty: None, armada_one_start: None,
+            map_depth: sta_content::MapDepth::Normal }
     }
 }
 
 impl GameOptions {
+    /// The host sends amounts, never indices into the guest's translation.
+    pub fn valid_start_stock(&self) -> bool {
+        self.armada_one_start.is_none_or(|start| start.stock.valid())
+    }
+
+    /// The map depth as it counts for the content: only the Armada II family reads it, and a
+    /// scripted campaign mission (`campaign_difficulty` set) always takes the plain pair whatever
+    /// the field holds (a loaded map's height bounds are replaced by the plain pair for a scripted
+    /// mission; read from the executable, static).
+    pub fn map_depth_counted(&self, content: &sta_content::ContentDb) -> sta_content::MapDepth {
+        if content.profile().is_armada2() && self.campaign_difficulty.is_none() { self.map_depth } else { sta_content::MapDepth::Normal }
+    }
+
     /// A match can offer "warp allowed" only where this option counts and
     /// the content itself permits warp. A hook's menu can also hide it.
     /// That visibility setting must never reinterpret an agreed match.

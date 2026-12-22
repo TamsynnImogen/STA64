@@ -1,0 +1,12 @@
+key = "swarm#Count"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Visual members. Default 1, with at most 256 in a group."
+
+[support]
+status = "yes"
+note = "A2FOSwarmSystem extension. Zero disables the group. A negative count keeps the default. Visit groups in index order until the host reaches 1024 members."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

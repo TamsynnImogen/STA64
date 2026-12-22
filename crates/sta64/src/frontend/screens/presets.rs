@@ -29,7 +29,7 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
     validate(draft, data)?;
     let map = &data.maps[draft.map].def.name;
     let mut text = format!(
-        "version={VERSION}\nmap={}\nseed={}\nseat_count={}\nobserving={}\nreturn_row={}\nspeed={}\nresources={}\nofficer_limit={}\ndirectors_cut={}\nallow_warp={}\ncolour={}\nfog={}\nrandom_placement={}\npreview_visible={}\nstart_markers={}\n",
+        "version={VERSION}\nmap={}\nseed={}\nseat_count={}\nobserving={}\nreturn_row={}\nspeed={}\nresources={}\nofficer_limit={}\ndirectors_cut={}\nallow_warp={}\nmap_depth={}\ncolour={}\nfog={}\nrandom_placement={}\npreview_visible={}\nstart_markers={}\n",
         encode(map),
         draft.seed,
         draft.seats.len(),
@@ -40,6 +40,7 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
         draft.options.officer_limit,
         draft.options.directors_cut,
         draft.options.allow_warp,
+        draft.options.map_depth.key(),
         draft
             .colour
             .map_or_else(|| "default".to_owned(), |n| n.to_string()),
@@ -50,6 +51,18 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
     );
     text.push_str(&format!("tech_level={}\n", draft.options.tech_level));
     text.push_str(&format!("build_time_percent={}\n", draft.options.build_time_percent));
+    if let Some(start) = draft.options.armada_one_start {
+        use sta_content::StartingUnits;
+        let mode = match start.units {
+            StartingUnits::Map => "map",
+            StartingUnits::Minimal => "minimal",
+            StartingUnits::Standard => "standard",
+            StartingUnits::Super => "super",
+        };
+        let stock = start.stock;
+        text.push_str(&format!("a1_units={mode}\na1_dilithium={}\na1_crew={}\na1_officers={}\n",
+            stock.dilithium, stock.crew, stock.officers));
+    }
     for (i, seat) in draft.seats.iter().enumerate() {
         let control = match seat.control {
             SeatControl::Human => "human",
@@ -185,12 +198,45 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
         _ => return Err("Invalid Instant Action starting resources".into()),
     };
     draft.options.officer_limit = number(get("officer_limit")?, "officer_limit")?;
+    // Old presets have no Armada I rows and take the fresh defaults.
+    // A new preset must name the entire set, including the remembered
+    // amounts when the map supplies the initial balances.
+    if ["a1_units", "a1_dilithium", "a1_crew", "a1_officers"].iter().any(|key| fields.contains_key(key)) {
+        use sta_content::StartingUnits;
+        let units = match get("a1_units")? {
+            "map" => StartingUnits::Map,
+            "minimal" => StartingUnits::Minimal,
+            "standard" => StartingUnits::Standard,
+            "super" => StartingUnits::Super,
+            _ => return Err("Invalid a1_units selection".into()),
+        };
+        let stock = sta_content::a1_start::Stock {
+            dilithium: number(get("a1_dilithium")?, "a1_dilithium")?,
+            crew: number(get("a1_crew")?, "a1_crew")?,
+            officers: number(get("a1_officers")?, "a1_officers")?,
+        };
+        if !stock.valid() {
+            return Err("Invalid Armada I starting amounts".into());
+        }
+        if data.content.profile() == sta_content::Profile::Sta1Classic {
+            // Restore the independently selected technology too. Entering
+            // Super in the UI is the only action which auto-selects it.
+            draft.options.armada_one_start = Some(sta_content::a1_start::Start { units, stock });
+        }
+    }
     let directors_cut = fields.get("directors_cut").map_or(Ok(false), |value| boolean(value, "directors_cut"))?;
     draft.options.directors_cut = directors_cut && data.content.profile() == sta_content::Profile::Sta1Classic;
     // The match option "warp allowed" (#1102): a preset made before the option has no key and loads it on; where the
     // content does not offer it the saved value is ignored (the option stays on), but an invalid value is still refused.
     let allow_warp = fields.get("allow_warp").map_or(Ok(true), |value| boolean(value, "allow_warp"))?;
     draft.options.allow_warp = allow_warp || !data.warp_offered();
+    // The map depth (Armada II family): a preset made before it has no key and loads the normal depth; where the setup
+    // does not offer it the saved value is ignored, but an invalid value is still refused.
+    let map_depth = match fields.get("map_depth") {
+        Some(value) => sta_content::MapDepth::from_key(value).ok_or("Invalid Instant Action map_depth")?,
+        None => sta_content::MapDepth::Normal,
+    };
+    draft.options.map_depth = if data.map_depth_offered() { map_depth } else { sta_content::MapDepth::Normal };
     draft.colour = match get("colour")? {
         "default" => None,
         value => Some(number(value, "colour")?),
@@ -245,6 +291,15 @@ fn validate(draft: &SetupDraft, data: &ScreenData) -> Result<(), String> {
         })
     {
         return Err("Saved race or team is not available for this map".into());
+    }
+    if let Some(start) = draft.options.armada_one_start {
+        let choices = &data.content.rules().a1_start_choices;
+        if !choices.dilithium.contains(&start.stock.dilithium)
+            || !choices.crew.contains(&start.stock.crew)
+            || !choices.officers.contains(&start.stock.officers)
+        {
+            return Err("Saved starting amounts are unavailable in the mounted content".into());
+        }
     }
     let limits = &data.content.rules().officer_limits;
     if (!limits.is_empty() && draft.options.officer_limit as usize >= limits.len())
@@ -417,7 +472,7 @@ mod tests {
             multiplayer_music: None,
             music_tracks: Vec::new(),
             standard_units: Vec::new(),
-            minimal_units: Vec::new(),
+            minimal_units: Vec::new(), super_units: Vec::new(),
             stock: [0; 4],
             lots_stock: [0; 4],
             normal_crew: None,
@@ -518,6 +573,37 @@ mod tests {
         std::fs::remove_file(file).unwrap();
     }
 
+    /// The map depth is a preset key (`map_depth`): kept where the setup offers it, loaded as normal where it does not
+    /// and for a preset made before the option; an invalid value is refused.
+    #[test]
+    fn a_preset_keeps_the_map_depth_where_it_is_offered_and_loads_normal_otherwise() {
+        use sta_content::{MapDepth, Profile};
+        let on = |profile| {
+            let mut data = with_race();
+            data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+            data
+        };
+        let (a2, a1) = (on(Profile::Sta2Classic), on(Profile::Sta1Classic));
+        let file = path("map-depth");
+        let mut draft = SetupDraft::new(&a2);
+        assert_eq!(draft.options.map_depth, MapDepth::Normal, "normal by default");
+        for depth in MapDepth::ALL {
+            draft.options.map_depth = depth;
+            save_at(&file, &draft, &a2).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(text.contains(&format!("map_depth={}\n", depth.key())));
+            assert_eq!(load_at(&file, &a2).unwrap().options.map_depth, depth, "round trip");
+            assert_eq!(load_at(&file, &a1).unwrap().options.map_depth, MapDepth::Normal, "ignored where it is not offered");
+            let mut hidden = a2.clone();
+            hidden.show_map_depth = false;
+            assert_eq!(load_at(&file, &hidden).unwrap().options.map_depth, MapDepth::Normal, "ignored where the hook hides it");
+            std::fs::write(&file, text.replace(&format!("map_depth={}\n", depth.key()), "")).unwrap();
+            assert_eq!(load_at(&file, &a2).unwrap().options.map_depth, MapDepth::Normal, "no key: normal");
+            std::fs::write(&file, text.replace(&format!("map_depth={}\n", depth.key()), "map_depth=bottomless\n")).unwrap();
+            assert!(load_at(&file, &a2).unwrap_err().contains("map_depth"));
+        }
+    }
+
     /// The match option "warp allowed" is a preset key (`allow_warp`, #1102): saved and loaded like the other options,
     /// where the content offers it; a preset without the key (made before the option) loads it on; where it is not
     /// offered the saved value is ignored; an invalid value is refused; an unknown key is ignored, so an older build
@@ -560,6 +646,33 @@ mod tests {
     }
 
     #[test]
+    fn armada_one_preset_preserves_custom_technology_and_rejects_partial_or_unavailable_rows() {
+        let mut data = with_race();
+        data.content = std::sync::Arc::new(sta_content::ContentDb::builder()
+            .profile(sta_content::Profile::Sta1Classic).build().unwrap());
+        let file = path("a1-start-options");
+        let mut draft = SetupDraft::new(&data);
+        let defaults = draft.options.clone();
+        draft.options.tech_level = 2;
+        let start = draft.options.armada_one_start.as_mut().unwrap();
+        start.units = sta_content::StartingUnits::Super;
+        start.stock.crew = 99999;
+        start.stock.dilithium = 4000;
+        start.stock.officers = 250;
+        save_at(&file, &draft, &data).unwrap();
+        assert_eq!(load_at(&file, &data).unwrap().options, draft.options);
+        let text = std::fs::read_to_string(&file).unwrap();
+        for invalid in ["a1_crew=-1\n", "", "a1_crew=40\n", "a1_crew=99999\na1_crew=5000\n"] {
+            std::fs::write(&file, text.replace("a1_crew=99999\n", invalid)).unwrap();
+            assert!(load_at(&file, &data).is_err());
+        }
+        let old = text.lines().filter(|line| !line.starts_with("a1_")).collect::<Vec<_>>().join("\n");
+        std::fs::write(&file, old).unwrap();
+        assert_eq!(load_at(&file, &data).unwrap().options.armada_one_start, defaults.armada_one_start);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn old_preset_defaults_directors_cut_off_and_invalid_value_is_rejected() {
         let mut data = ScreenData::fake();
         data.races = std::sync::Arc::new(sta_content::Races::from_defs(vec![sta_content::RaceDef {
@@ -573,7 +686,7 @@ mod tests {
             multiplayer_music: None,
             music_tracks: Vec::new(),
             standard_units: Vec::new(),
-            minimal_units: Vec::new(),
+            minimal_units: Vec::new(), super_units: Vec::new(),
             stock: [0; 4],
             lots_stock: [0; 4],
             normal_crew: None,

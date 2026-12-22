@@ -123,13 +123,38 @@ fn capture_with_data(
             assert!(rect.max.cmple(size.as_vec2() + Vec2::ONE).all(), "{name}: {slot:?} clipped");
             rect
         };
-        let mut boxes = app.world_mut().query_filtered::<(&ComputedNode, &Children), With<super::CaptionBox>>();
-        for (area, children) in boxes.iter(app.world()) {
+        let mut boxes = app.world_mut().query::<(&ComputedNode, &Children, &super::CaptionBox)>();
+        for (area, children, style) in boxes.iter(app.world()) {
             for child in children {
                 if let Some(label) = app.world().get::<ComputedNode>(*child) {
                     let scale = app.world().get::<UiTransform>(*child).unwrap().scale;
                     assert!((label.size() * scale).cmple(area.size() + Vec2::ONE).all(),
                         "{name}: caption exceeds the control");
+                    if matches!(style, super::CaptionBox::ArmadaOneButton) {
+                        let inner = area.content_box().size();
+                        let ink = label.size() * scale;
+                        assert!(ink.x + (ink.y * 0.5).min(inner.x * 0.25) <= inner.x + 1.0,
+                            "{name}: text touches the Armada I button bevel ({ink:?} in {inner:?})");
+                    }
+                }
+            }
+        }
+        if profile == sta_content::Profile::Sta1Classic {
+            let fields = crate::frontend::a1_start::FIELDS;
+            let mut slots = if screen == Screen::Setup {
+                vec![Slot::Advanced, Slot::DefaultSettings, Slot::SaveSettings, Slot::LoadSettings, Slot::ArmadaOneTech]
+            } else {
+                vec![Slot::AdvancedSpeed, Slot::AdvancedTechLevel, Slot::AdvancedDirectorsCut, Slot::AdvancedClose]
+            };
+            slots.extend(fields.map(|field| if screen == Screen::Setup {
+                Slot::ArmadaOneStart(field)
+            } else {
+                Slot::AdvancedArmadaOneStart(field)
+            }));
+            for (i, &slot) in slots.iter().enumerate() {
+                let rect = bounds(slot);
+                for &other in &slots[..i] {
+                    assert!(rect.intersect(bounds(other)).is_empty(), "{name}: {slot:?} overlaps {other:?}");
                 }
             }
         }
@@ -153,7 +178,8 @@ fn capture_with_data(
         } else {
             let data = app.world().resource::<ScreenData>();
             let expected = data.warp_offered();
-            assert_eq!(regions.iter().any(|(slot, _)| *slot == Slot::AdvancedOfficers), data.show_officer_limit);
+            assert_eq!(regions.iter().any(|(slot, _)| *slot == Slot::AdvancedOfficers),
+                data.show_officer_limit && profile != sta_content::Profile::Sta1Classic);
             let warp = app.world_mut().query::<&Act>().iter(app.world()).filter(|a| **a == Act::ToggleWarp).count();
             assert_eq!(warp, usize::from(expected), "{name}: Warp controls");
             if expected {

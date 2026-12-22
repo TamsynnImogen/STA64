@@ -58,12 +58,13 @@ pub(crate) fn mount_summary(root: &std::path::Path, vfs: &sta_vfs::Vfs) -> Strin
 /// provides it, winner first (#2213). A bare name (no folder) is also looked up
 /// the way the renderer and audio find textures, models and sounds.
 fn where_report(vfs: &sta_vfs::Vfs, names: &[String]) {
+    let sounds = sta_content::Profile::detect(vfs).sound_lookup();
     for name in names {
         let mut paths = vec![name.replace('\\', "/")];
         if !paths[0].contains('/') {
             paths.extend(sta_assets::find_model(vfs, name).map(|(p, _)| p));
             paths.extend(sta_assets::find_texture(vfs, name).map(|(p, _)| p));
-            paths.extend(sta_assets::audio::find_sound(vfs, name).map(|(p, _)| p));
+            paths.extend(sounds.find(vfs, name).map(|(p, _)| p));
             if paths.len() > 1 {
                 paths.remove(0);
             }

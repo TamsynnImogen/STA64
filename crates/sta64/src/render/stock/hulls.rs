@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(unlit(false, false, 0), 0.0, "the Refit look is untouched");
         // Whitespace-insensitive: a Windows checkout turns the shader's LF into CRLF.
         let shader = include_str!("../hulls.wesl").split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(shader.contains("if k.cut.w > 0.5 { sum = k.mdif.rgb;"));
+        assert!(shader.contains("if k.cut.w > 0.5 { sum = mat_dif();"));
     }
 
     /// Every install's Stock look clamps the summed light to [0, 1] before the texture, not only Armada I's:
@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(hull_material(&std, &part, &a1).params.mamb.w, 2.0);
         assert_eq!(hull_material(&std, &part, &other).params.mamb.w, 1.0);
         let src = include_str!("../hulls.wesl");
-        assert!(src.contains("k.mamb.rgb + k.amb.rgb, k.mamb.a > 1.5"));
+        assert!(src.contains("mat_amb() + k.amb.rgb, k.mamb.a > 1.5"));
     }
 
     fn material(name: &str, diffuse: [f32; 3]) -> sta_assets::model::LightingMaterial {

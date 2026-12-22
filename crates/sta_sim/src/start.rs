@@ -2,8 +2,8 @@
 //! own objects.
 //!
 //! [`Sim::from_setup`] places the map's objects only. [`Sim::from_setup_with_starts`]
-//! uses the race start instead of the seat’s map fleet for Armada I Standard
-//! and adds the race start in other profiles. Each seat with a start gets its [`Loadout`]
+//! selects a race start or preserves the seat's Armada I map fleet. A race
+//! start is the selected [`Loadout`]
 //! (`sta_content::Races`): the units on the start's spawn grid
 //! ([`START_SPACING`] apart, the first authored entry nearest the start) and
 //! the starting stock; hidden helper pods and effects then run their
@@ -19,11 +19,14 @@
 //! the replace weapons that swap them for AI and unit-cap pods) is SIM-28's;
 //! see docs/START_HELPERS.md.
 
-use sta_content::{Races, StartPos, Warning};
+use sta_content::a1_start::{Start, Team};
+use sta_content::{Loadout, Profile, Races, StartPos, StartingUnits, Warning};
 use sta_core::{Fixed, PlayerId};
 use std::collections::BTreeSet;
 
-use crate::setup::GameSetup;
+use crate::command::TeamOp;
+use crate::setup::{GameSetup, PlayerSetup};
+use crate::world::EntityKind;
 use crate::Sim;
 
 /// Distance between starting units, map units.
@@ -33,23 +36,24 @@ impl Sim {
     /// [`Sim::from_setup_with_warnings`], then each seat's starting forces on
     /// its start position (`MapDef::start_for(seat id)`).
     pub fn from_setup_with_starts(s: &GameSetup, races: &Races) -> (Sim, Vec<Warning>) {
-        // Armada I Standard and Map are alternative starting forces (manual,
-        // Instant Action setup). Restrict replacement to participating seats
-        // with a usable race start. Leave neutral actors and map-only loads alone.
-        let mut standard_seats = Vec::new();
-        if s.content.profile() == sta_content::Profile::Sta1Classic && s.map.mission.is_none() {
-            for p in &s.players {
-                if s.map.start_for(p.id.0).is_some() && !match_loadout(s, races, &p.race).units.is_empty() {
-                    standard_seats.push(p.id);
+        let starts: Vec<_> = s.players.iter().filter_map(|p| {
+            Some((p, s.map.start_for(p.id.0)?, SeatStart::resolve(s, races, p)))
+        }).collect();
+        let mut replaced = Vec::new();
+        if armada_one_skirmish(s) {
+            for (p, _, start) in &starts {
+                // Keep a seat's authored fleet if the replacement cannot be resolved.
+                if !start.loadout.units.is_empty() {
+                    replaced.push(p.id);
                 }
             }
         }
-        let (mut sim, mut warnings) = Sim::spawn_setup(s, &standard_seats);
+        let (mut sim, mut warnings) = Sim::spawn_setup(s, &replaced);
         let mut warned = BTreeSet::new();
-        for p in &s.players {
-            let Some(start) = s.map.start_for(p.id.0) else { continue };
-            if let Some(race) = races.get_playable(&p.race).or_else(|| races.get(&p.race)) {
-                for (index, odf) in race.standard_units.iter().enumerate() {
+        for (p, position, start) in starts {
+            if !start.keep_fleet && let Some(race) = races.get_playable(&p.race).or_else(|| races.get(&p.race)) {
+                let (family, entries) = race.start_units(start.units);
+                for (index, odf) in entries.iter().enumerate() {
                     if let Some(key) = s.content.key(odf).filter(|&key| s.content.unit(key).is_some()) {
                         // Placed; whatever of its lifecycle the sim does not run is listed once.
                         if warned.insert((race.stem.clone(), index)) {
@@ -60,20 +64,39 @@ impl Sim {
                     if warned.insert((race.stem.clone(), index)) {
                         warnings.push(Warning::new(
                             format!("{}.odf", race.stem),
-                            format!("race {}: standardUnits entry for {odf}.odf is unresolved or unsupported; not spawned", race.name),
+                            format!("race {}: {family} entry for {odf}.odf is unresolved or unsupported; not spawned", race.name),
                         ));
                     }
                 }
             }
-            let loadout = match_loadout(s, races, &p.race);
-            sim.place_start(p.id, start, &loadout);
+            sim.place_start(p.id, position, &start.loadout);
+            if let Some(table) = start.table {
+                if let Some(cap) = table.max_dilithium {
+                    sim.edit_team_pool(p.id, TeamOp::DilithiumCapacityA1, cap);
+                }
+                if table.max_crew > 0 {
+                    sim.edit_team_pool(p.id, TeamOp::CapacityRaw, Fixed::from_int(table.max_crew));
+                }
+            }
+            if let Some(total) = start.officers {
+                // Only stations placed by the map are included in its total.
+                // A Standard fallback's new station adds its gain on top.
+                let gains = if start.keep_fleet {
+                    sim.production.a1_station_gains(&sim.units, &s.content, p.id)
+                } else {
+                    Fixed::ZERO
+                };
+                let base = Fixed::from_bits(Fixed::from_int(total).to_bits().saturating_sub(gains.to_bits()));
+                sim.economy.set_personnel(p.id, start.loadout.crew, Some(base.max(Fixed::from_int(-1_000_000_000))));
+                continue;
+            }
             let a1 = s.content.a1_officers();
             let limit = (!a1).then(|| s.content.rules().officer_limit(s.options.officer_limit as usize))
                 .flatten().map(Fixed::from_int);
             if !a1 && limit.is_none() && !s.content.rules().officer_limits.is_empty() {
                 warnings.push(Warning::new("RTS_CFG.h", format!("officer choice {} is unavailable for player {}", s.options.officer_limit, p.id.0)));
             }
-            sim.economy.set_personnel(p.id, loadout.crew, limit);
+            sim.economy.set_personnel(p.id, start.loadout.crew, limit);
         }
         (sim, warnings)
     }
@@ -90,10 +113,62 @@ impl Sim {
     }
 }
 
-fn match_loadout(setup: &GameSetup, races: &Races, race: &str) -> sta_content::Loadout {
-    // No original reads ctfUnits# (static). Spawning and the replay loadout
-    // hash must both follow the regular race list, even on a flag map.
-    races.loadout_with_mode(&setup.content, race, setup.options.starting_resources)
+fn armada_one_skirmish(s: &GameSetup) -> bool {
+    s.content.profile() == Profile::Sta1Classic && s.map.mission.is_none()
+}
+
+pub(crate) fn fleet_def(def: &sta_content::UnitDef) -> bool {
+    def.a1_officer_upgrade_gain.is_none()
+        && matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station)
+}
+
+struct SeatStart {
+    units: StartingUnits,
+    keep_fleet: bool,
+    table: Option<Team>,
+    officers: Option<i32>,
+    loadout: Loadout,
+}
+
+impl SeatStart {
+    fn resolve(s: &GameSetup, races: &Races, p: &PlayerSetup) -> Self {
+        let choice = s.options.armada_one_start.filter(|_| armada_one_skirmish(s));
+        let units = choice.map_or(StartingUnits::Standard, |c| c.units);
+        let map = units == StartingUnits::Map;
+        let table = if map { s.map.a1_teams.get(usize::from(p.id.0)).copied() } else { None };
+        let keep_fleet = map && s.map.owned_by(p.id.0).any(|o| {
+            s.content.key(&o.odf).and_then(|k| s.content.unit(k)).is_some_and(fleet_def)
+        });
+        // No original reads ctfUnits# (static). Do not resolve or report
+        // missing race units when the seat keeps its authored fleet.
+        let mut loadout = if keep_fleet {
+            Loadout { units: Vec::new(), stock: [Fixed::ZERO; 4], crew: None, source: "map".into() }
+        } else {
+            races.loadout_with_units(&s.content, &p.race, s.options.starting_resources, units)
+        };
+        let stock = if map {
+            table.map(|team| team.stock)
+        } else {
+            choice.map(|Start { stock, .. }| stock)
+        }.filter(|stock| stock.valid());
+        if let Some(values) = stock {
+            loadout.stock = [Fixed::from_int(values.dilithium), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
+            loadout.crew = Some(Fixed::from_int(values.crew));
+        } else if keep_fleet {
+            let header = s.content.rules().legacy_start();
+            let number = |v: i64| Fixed::from_int(v.clamp(0, 1_000_000_000) as i32);
+            loadout.stock[0] = header.dilithium.map(number).unwrap_or(Fixed::ZERO);
+            loadout.crew = header.crew.map(number);
+        }
+        Self { units, keep_fleet, table, officers: stock.map(|v| v.officers), loadout }
+    }
+}
+
+/// The additional units placed on the spawn grid for a seat, and its
+/// initial stock. Authored map objects already have their own positions.
+/// Deployment, spawning and the replay check use the same resolution.
+pub fn match_loadout(s: &GameSetup, races: &Races, p: &PlayerSetup) -> Loadout {
+    SeatStart::resolve(s, races, p).loadout
 }
 
 /// A portable hash of what [`Sim::from_setup_with_starts`] would give each
@@ -114,7 +189,7 @@ pub fn loadouts_hash(s: &GameSetup, races: &Races) -> u64 {
         if s.map.start_for(p.id.0).is_none() {
             continue;
         }
-        let loadout = match_loadout(s, races, &p.race);
+        let loadout = match_loadout(s, races, p);
         eat(&mut h, &[p.id.0]);
         eat(&mut h, &(loadout.units.len() as u32).to_le_bytes());
         for &key in &loadout.units {
@@ -137,6 +212,9 @@ pub fn loadouts_hash(s: &GameSetup, races: &Races) -> u64 {
 }
 
 #[cfg(test)]
+pub(crate) mod armada_one_tests;
+
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
@@ -144,7 +222,7 @@ mod tests {
     use sta_core::TeamId;
 
     use super::*;
-    use crate::setup::{Control, GameOptions, PlayerSetup};
+    use crate::setup::{Control, GameOptions};
     use crate::WorldSource;
 
     fn setup() -> GameSetup {
@@ -224,7 +302,7 @@ mod tests {
         let standard = loadouts_hash(&s, &races);
         Arc::make_mut(&mut s.map).objective = MapObjective::CaptureTheFlag;
         assert_eq!(loadouts_hash(&s, &races), standard);
-        let loadout = match_loadout(&s, &races, "fx");
+        let loadout = match_loadout(&s, &races, &s.players[0]);
         assert_eq!(loadout.units, [s.content.key("regular").unwrap()]);
     }
 
@@ -270,7 +348,7 @@ mod tests {
             interface: None, interface_sprites: None, interface_sprites_override_global: false,
             single_player_music: None, multiplayer_music: None, music_tracks: Vec::new(),
             standard_units: vec!["fx_station".into(), "missing".into(), "fx_beam".into(), "fx_station".into()],
-            minimal_units: vec!["fx_miner".into()], stock: [7, 0, 0, 0],
+            minimal_units: vec!["fx_miner".into()], super_units: Vec::new(), stock: [7, 0, 0, 0],
             lots_stock: [0; 4], normal_crew: None, lots_crew: None,
         }]);
         let (sim, warnings) = Sim::from_setup_with_starts(&s, &races);
@@ -311,7 +389,7 @@ mod tests {
             interface: None, interface_sprites: None, interface_sprites_override_global: false,
             single_player_music: None, multiplayer_music: None, music_tracks: Vec::new(),
             standard_units: vec!["fx_pod".into(), "fx_yard".into(), "fx_pod".into(), "fx_miner".into()],
-            minimal_units: Vec::new(), stock: [7, 0, 0, 0],
+            minimal_units: Vec::new(), super_units: Vec::new(), stock: [7, 0, 0, 0],
             lots_stock: [0; 4], normal_crew: None, lots_crew: None,
         }]);
         (s, races)

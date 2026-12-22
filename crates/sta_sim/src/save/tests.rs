@@ -288,6 +288,10 @@ fn sample_header() -> Header {
         ],
         options: GameOptions { officer_limit: 5, directors_cut: true, allow_warp: false, build_time_percent: 150,
             campaign_difficulty: Some(sta_content::Difficulty::Hard),
+            armada_one_start: Some(sta_content::a1_start::Start {
+                units: sta_content::StartingUnits::Minimal,
+                stock: sta_content::a1_start::Stock { dilithium: 3012, crew: 4308, officers: 160 },
+            }),
             armada_one_diplomacy: Some(crate::setup::ArmadaOneDiplomacy::Teams), ..GameOptions::default() },
         starts: StartRec::Races { loadouts: 9 },
         seed: 77,
@@ -299,7 +303,7 @@ fn sample_header() -> Header {
     }
 }
 
-const GOLDEN_HEADER: &str = "056275696c64ef9bafcdf8acd19101066e617469766502087061636b206f6e65087061636b2074776f066e617469766507696e7374616c6c046d6f6473066d6170732f782a0001016d0173020305000001610001010162020261690201016303030201640104020165040172000501000101009601010201094d0100d209ae2c80e2cfaa060464657363";
+const GOLDEN_HEADER: &str = "056275696c64ef9bafcdf8acd19101066e617469766502087061636b206f6e65087061636b2074776f066e617469766507696e7374616c6c046d6f6473066d6170732f782a0001016d017302030500000161000101016202026169020101630303020164010402016504017200050100010100960101020101882fa843c0020101094d0100d209ae2c80e2cfaa060464657363";
 const GOLDEN_SEAT_CONTROLLER: &str = "010102616903020908";
 const GOLDEN_JOURNAL: &str = "ac020200011e0200";
 const GOLDEN_IN_FLIGHT: &str = "0501000400010107";
@@ -433,6 +437,67 @@ fn a_save_keeps_the_warp_option_and_a_header_that_disagrees_is_refused() {
     // Under a profile without the option the field cannot affect a match.
     let ignored = forged(|h, _| h.options.allow_warp = false);
     assert!(loads(&ignored).is_ok_and(|l| !l.sim.match_warp_off()));
+}
+
+#[test]
+fn armada_one_start_stock_and_fleet_survive_a_full_save_with_its_journal() {
+    use sta_content::StartingUnits;
+    for mode in [StartingUnits::Standard, StartingUnits::Minimal, StartingUnits::Super, StartingUnits::Map] {
+        let (mut setup, races) = crate::start::armada_one_tests::scenario(mode);
+        setup.players[1].control = Control::Idle;
+        let mut sim = Sim::from_setup_with_starts(&setup, &races).0;
+        let mut recorder = crate::replay::Recorder::new_with_starts(&setup, &races);
+        sim.step(&[]);
+        recorder.step(&[]);
+        let bytes = save_of(&sim, &recorder.finish(), &InFlight { next_seq: 0, commands: Vec::new() }, false);
+        let read = |bytes: &[u8]| load(bytes, setup.content.clone(), Some(MapSource { hash: 7, map: setup.map.clone() }));
+        let back = read(&bytes).unwrap();
+        assert_eq!(back.sim.digest(), sim.digest());
+        assert_eq!(back.header.options.armada_one_start.unwrap().units, mode);
+        assert_eq!(back.replay.options, setup.options);
+        assert_eq!(back.replay.play_with_starts(setup.content.clone(), &races).unwrap().digest(), sim.digest());
+        let invalid = forge(&bytes, |h, _| h.options.armada_one_start.as_mut().unwrap().stock.crew = -1);
+        assert!(matches!(read(&invalid), Err(SaveError::Invalid(_))));
+    }
+}
+
+/// A save keeps the game setup's map depth in its header, its snapshot and its replay; a header that
+/// says another depth than the snapshot is refused; Armada I and the native profile ignore the field.
+#[test]
+fn a_save_keeps_the_map_depth_and_a_header_that_disagrees_is_refused() {
+    use sta_content::MapDepth;
+    let map = Arc::new(sta_content::MapDef::empty());
+    for (profile, counts) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::Sta2Classic, true), (sta_content::Profile::Sta1Classic, false)] {
+        let content = Arc::new(ContentDb::builder().profile(profile).build().unwrap());
+        let setup = GameSetup {
+            seed: 3,
+            map: Arc::clone(&map),
+            content: Arc::clone(&content),
+            players: vec![
+                PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human },
+                PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle },
+            ],
+            options: GameOptions { map_depth: MapDepth::Deep, ..GameOptions::default() },
+        };
+        let mut sim = Sim::from_setup(&setup);
+        let mut replay = Replay::new(&setup);
+        replay.digests.push((0, sim.digest()));
+        for t in 0..10 {
+            let out = sim.step(&[]);
+            replay.log_step(t, &[], out.view.tick, out.view.digest, 5);
+        }
+        let bytes = save_of(&sim, &replay, &InFlight { next_seq: 0, commands: Vec::new() }, false);
+        let load = |bytes: &[u8]| load(bytes, Arc::clone(&content), Some(MapSource { hash: 7, map: Arc::clone(&map) }));
+        let back = load(&bytes).expect("the save loads");
+        let counted = if counts { MapDepth::Deep } else { MapDepth::Normal };
+        assert_eq!((back.header.options.map_depth, back.sim.map_depth(), back.replay.options.map_depth), (MapDepth::Deep, counted, MapDepth::Deep), "{profile:?}");
+        let lied = forge(&bytes, |h, _| h.options.map_depth = MapDepth::Skinny);
+        if counts {
+            assert!(matches!(load(&lied), Err(SaveError::Invalid(why)) if why.contains("map depth")), "{profile:?}");
+        } else {
+            assert!(load(&lied).is_ok(), "{profile:?}: the field is ignored");
+        }
+    }
 }
 
 fn check_saved_warp(profile: sta_content::Profile) {

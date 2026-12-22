@@ -137,6 +137,9 @@ pub struct ScreenData {
     /// Shell visibility only. A hidden control leaves the match default
     /// enabled and has no authority over a setting agreed by peers.
     pub show_warp: bool,
+    /// Shell visibility of the map depth control (Armada II family; the Fleet Operations hooks'
+    /// `GAME_OPTIONS_MAP_DEPTH` entry). A hidden control leaves the match depth normal.
+    pub show_map_depth: bool,
     pub maps: Vec<MapEntry>,
     pub mods: Vec<ModEntry>,
     /// What the mod select screen calls the plain install (its folder's name);
@@ -160,6 +163,16 @@ impl ScreenData {
 
     pub(crate) fn warp_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> bool {
         Self::hook_control(profile, cfg, sta_content::rules::WARP_KEY)
+    }
+
+    pub(crate) fn map_depth_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> bool {
+        Self::hook_control(profile, cfg, sta_content::rules::MAP_DEPTH_KEY)
+    }
+
+    /// The setup offers the map depth where the profile has it (the Armada II family) and the
+    /// hook's switch shows it.
+    pub(crate) fn map_depth_offered(&self) -> bool {
+        self.show_map_depth && self.content.profile().is_armada2()
     }
 
     pub(crate) fn warp_offered(&self) -> bool {
@@ -278,6 +291,7 @@ impl ScreenData {
             colours: TeamColours::default(),
             show_officer_limit: true,
             show_warp: true,
+            show_map_depth: true,
             maps: vec![MapEntry::new(two), MapEntry::new(four)],
             mods: vec![m("fx_balance", "Balance Pack", "Rebalances every ship.", None), m("fx_ships", "Extra Ships", "Adds a cruiser.", Some("fx_balance"))],
         }
@@ -467,6 +481,7 @@ impl SetupDraft {
     /// own team, with Random side until each match resolves it.
     pub fn new(data: &ScreenData) -> SetupDraft {
         let mut d = SetupDraft { map: 0, seed: 1, seats: Vec::new(), options: GameOptions::default(), speed: MatchSpeed::Normal, observing: false, fog: SetupFog::default(), random_placement: false, preview_visible: true, start_markers: SetupStartMarkers::All, colour: None, return_row: 0, advanced_backup: None };
+        d.options.armada_one_start = crate::frontend::a1_start::initial(&data.content);
         d.set_map(data, 0);
         d
     }
@@ -725,8 +740,18 @@ impl SetupDraft {
         };
     }
 
+    /// Skinny, normal, deep, and back to skinny. Does nothing where the setup does not offer the depth.
+    pub fn cycle_map_depth(&mut self, data: &ScreenData) {
+        if !data.map_depth_offered() { return; }
+        self.options.map_depth = match self.options.map_depth {
+            sta_content::MapDepth::Skinny => sta_content::MapDepth::Normal,
+            sta_content::MapDepth::Normal => sta_content::MapDepth::Deep,
+            sta_content::MapDepth::Deep => sta_content::MapDepth::Skinny,
+        };
+    }
+
     pub fn cycle_officer_limit(&mut self, data: &ScreenData) {
-        if !data.show_officer_limit { return; }
+        if !data.show_officer_limit || data.content.profile() == sta_content::Profile::Sta1Classic { return; }
         let count = data.content.rules().officer_limits.len();
         if count > 0 {
             self.options.officer_limit = ((self.options.officer_limit as usize + 1) % count) as u32;

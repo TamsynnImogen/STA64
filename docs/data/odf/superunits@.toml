@@ -6,7 +6,7 @@ kind = "string;array"
 purpose = "Objects a player starts with in skirmish/multiplayer for this faction (super-units mode); list begins at 1"
 
 [support]
-status = "no"
-note = "Armada I only: the Armada II family never reaches it, although the manual's example suggests otherwise. Not read by STA64; the Armada I super start mode is missing."
+status = "yes"
+note = "Armada I Super Side places this list, including units of other factions, in slots 1 through 9. Selecting the mode sets technology level seven. A later technology choice leaves the fleet alone. The Armada II family has no active Super Side mode."
 ignored = ["A2", "FO3", "FO4", "Roots"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+verified = { A1 = "bench", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

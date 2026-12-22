@@ -201,9 +201,12 @@ impl Sim {
                 }
             }
             A2Effect::ShieldInversion(rate) => {
-                let amount = rate.max(Fixed::ZERO) / per_tick;
-                let gain = amount.min(shield_total(&target.shields));
+                // Armada II family (read from the executables, static; the routine is the same in Roots and
+                // the hooks): a tick drains only while the target's remaining shields cover the whole tick's
+                // amount; below that the tick drains nothing and the beam ends.
+                let gain = rate.max(Fixed::ZERO) / per_tick;
                 if gain <= Fixed::ZERO
+                    || shield_total(&target.shields) < gain
                     || !self.a2_channel_energy(channel.source, w.energy_cost / per_tick)
                 {
                     return false;

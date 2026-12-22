@@ -4,6 +4,7 @@ description: Base definitions, one-value overrides and craft names.
 status: works
 sources:
   - crates/sta64/src/render/units/swarm.rs
+  - crates/sta64/src/render/units/swarm/motion.rs
   - crates/sta_odf/src/lib.rs
   - crates/sta_odf/src/cst.rs
   - docs/ODF_FMT.md
@@ -21,6 +22,8 @@ sources:
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta_sim/src/combat/dying.rs
   - crates/sta_sim/src/world.rs
+  - crates/sta_sim/src/controller.rs
+  - crates/sta64/src/input/select.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -146,10 +149,26 @@ The neutral trader and scavenger roles also follow the controller: a
 `cargo_ship` with the trader controller trades, a `scavenger` with the salvage
 controller salvages.
 
-Not modelled yet: an object without a controller still fires on its own and
-can still be picked with select-all; which controller a station runs (the
-starbase and craft controllers differ only in how an idle unit picks a
-target); hidden helper objects that name a controller.
+The controller also runs what a unit does on its own while idle. In the
+Armada II family (stock, Fleet Operations and Roots), an object without a
+controller never picks a target or fires on its own, casts no special weapon
+by itself and repairs no one unasked, and the next-ship key passes over it;
+a click or a box still selects it. Which idle routine runs follows the
+controller, not the class label:
+
+- the starbase controller fires in place at what it may target and never
+  sets off after a fight nearby or goes to repair an ally;
+- the craft controller also joins a fight near it and, on a repair ship,
+  repairs allies on its own.
+
+So a station that names the craft controller joins fights like a ship, and a
+ship that names the starbase controller holds its place. Both follow the
+same alert rules. The other controllers keep the routine of their class
+label for now.
+
+Not modelled yet: Armada I's idle routine for an object without a
+controller (it still fires on its own there); the damaged-ship cycle of
+Fleet Operations 4 and Roots; hidden helper objects that name a controller.
 
 ## Objects placed below the grid
 
@@ -165,7 +184,9 @@ pulls downward. Armada I keeps the given height.
 
 Armada II family and Native units can carry visual traffic. Each numbered
 `swarm` names a model. Its members travel with the host and disappear with
-it. They have no orders, targeting, collision or save records.
+it. They stay hidden during construction and follow the host's visibility
+once complete. They have no orders, targeting, gameplay collisions or save
+records. Pausing the match pauses the traffic.
 
 ```ini title="patrol-yard.odf"
 swarm0 = "courier"
@@ -179,11 +200,25 @@ swarm0Radius = 50
 ```
 
 Indices 0–63 may have gaps. Each definition allows up to 256 members and
-a host allows 1024 total. Launch and interaction points reserve one space
-each by default. Set `HardpointCapacity` or `InteractionCapacity` on the
-numbered prefix to zero for unlimited visits. With `AvoidHost` enabled,
-the roaming distance starts outside the hull. Use `MinRadius`, `MaxRadius`
-and `HostClearance` to adjust the volume.
+a host allows 1024 total. With `AvoidHost` enabled, `MinRadius` and
+`MaxRadius` measure roaming distances out from the surface of the host's
+bounding sphere, with room for a scaled member and `HostClearance`.
+A named point can lie beyond the roaming volume. A point inside the hull
+moves out to the clearance surface. Turn off avoidance for interior
+traffic. Each group keeps its own extra gap (`Separation`, default 1)
+between members. Tight spaces can still crowd.
+
+After a roaming leg a member can visit an interaction point. It picks a
+spot within `InteractionRadius` and stays for `InteractionTime` seconds
+once it arrives. If the member makes no visit it can return to a launch
+point for 0.25 to 1.25 seconds. Turn off `ReturnToHardpoint` to prevent
+returns. Both kinds of visit lead back to roaming.
+
+A member reserves one place at its point during approach and dwell.
+Launch and interaction points have separate capacities of one each by
+default. For unlimited visits use `swarm0HardpointCapacity = 0` or
+`swarm0InteractionCapacity = 0`. A member waiting on a moving point
+follows its motion without giving up its place in the group.
 
 ## How long a unit takes to die
 

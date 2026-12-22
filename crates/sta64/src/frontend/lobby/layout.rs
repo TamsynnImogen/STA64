@@ -69,6 +69,7 @@ pub enum MSlot {
     Preview,
     SelectMap,
     Resources,
+    ArmadaOneStart(crate::frontend::a1_start::Field),
     TechLevel,
     Officers,
     DirectorsCut,
@@ -77,6 +78,7 @@ pub enum MSlot {
     Status,
     Diplomacy,
     BuildTime,
+    MapDepth,
     Leave,
     Launch,
 }
@@ -100,6 +102,13 @@ pub const TABLE_TOP: f32 = 80.0;
 const TABLE_ROW_PITCH: f32 = 30.0;
 /// Width of the Kick button at the right end of the player column (arranged).
 const KICK_W: f32 = 52.0;
+
+/// The status box: its full height, or shortened to leave room for the map depth button under it where
+/// the setup offers that control (the stock look is unchanged where nothing is added).
+pub fn status_region(depth_offered: bool) -> Region {
+    let full = region(MSlot::Status);
+    if depth_offered { Region { h: region(MSlot::MapDepth).y - 4.0 - full.y, ..full } } else { full }
+}
 
 /// The region of `slot`.
 pub fn region(slot: MSlot) -> Region {
@@ -166,12 +175,15 @@ pub fn region(slot: MSlot) -> Region {
         MSlot::Preview => m(627.0, 129.0, 155.0, 155.0),
         MSlot::SelectMap => a(480.0, 129.0, 140.0, 40.0),
         MSlot::Resources => a(480.0, 177.0, 140.0, 40.0),
+        MSlot::ArmadaOneStart(field) => a(480.0, 172.0 + 24.0 * field as u8 as f32, 140.0, 21.0),
         MSlot::Officers => a(480.0, 225.0, 140.0, 40.0),
         MSlot::DirectorsCut => a(480.0, 268.0, 140.0, 22.0),
         MSlot::RoomInfo => a(480.0, 292.0, 300.0, 30.0),
         MSlot::OpenToggle => a(480.0, 326.0, 300.0, 34.0),
         MSlot::TechLevel => a(480.0, 368.0, 300.0, 34.0),
         MSlot::Status => a(480.0, 408.0, 300.0, 110.0),
+        // INTERIM: the original's depth slider is not measured; it sits under the status box.
+        MSlot::MapDepth => a(480.0, 488.0, 300.0, 30.0),
         // Build time and Armada I diplomacy are mutually exclusive.
         MSlot::Diplomacy | MSlot::BuildTime => a(480.0, 522.0, 300.0, 30.0),
         MSlot::Leave => a(24.0, 560.0, 200.0, 34.0),

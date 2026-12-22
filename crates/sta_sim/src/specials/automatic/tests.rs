@@ -17,6 +17,14 @@ fn scene_with_effect(profile: Profile, control: Control, bypass: bool, effect: A
 }
 
 fn scene_with_weapon(profile: Profile, control: Control, bypass: bool, effect: A2Effect, target: A2Target, edit: impl FnOnce(&mut WeaponDef)) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
+    scene_with(profile, control, bypass, effect, target, edit, |_, _| {})
+}
+
+/// [`scene_with_weapon`], with `build` editing the casters' class and adding weapons to the content.
+fn scene_with(
+    profile: Profile, control: Control, bypass: bool, effect: A2Effect, target: A2Target, edit: impl FnOnce(&mut WeaponDef),
+    build: impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>),
+) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
     let mut weapon = WeaponDef::new("automatic", "launcher", WeaponKind::Projectile);
     weapon.range = Fixed::from_int(360);
     if !matches!(effect, A2Effect::Regeneration(_)) {
@@ -41,6 +49,8 @@ fn scene_with_weapon(profile: Profile, control: Control, bypass: bool, effect: A
     }
     user.stats.always_use_special_weapons = Some(bypass);
     user.hardpoints.push(Hardpoint { weapon: DefRef::new("automatic"), node: "hp01".into(), arc: None });
+    let mut extra = Vec::new();
+    build(&mut user, &mut extra);
     let mut enemy = UnitDef::new("target", "craft");
     enemy.hull = user.hull;
     enemy.sensor = user.sensor;
@@ -48,8 +58,11 @@ fn scene_with_weapon(profile: Profile, control: Control, bypass: bool, effect: A
     // The object a field-creating special places.
     let mut field = UnitDef::new("field_fixture", "ionstorm_obj");
     field.special_hazard = Some(sta_content::stock_special::Hazard { radius: Fixed::from_int(50), damage: Fixed::ONE, lifetime: 5, storm: None });
-    let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
-        .weapon(weapon).unit(user).unit(enemy).unit(field).build().unwrap());
+    let mut builder = ContentDb::builder().profile(profile).features(profile.features()).weapon(weapon);
+    for weapon in extra {
+        builder = builder.weapon(weapon);
+    }
+    let db = Arc::new(builder.unit(user).unit(enemy).unit(field).build().unwrap());
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 905,
         content: db.clone(),
@@ -334,4 +347,146 @@ fn a_location_special_waits_for_a_crowd_within_reach() {
     crowd(&mut far, &db, foe, [[0.0, 260.0], [0.0, 280.0]]);
     assert!(point_casts(&far.step(&[])).is_empty(), "nearest enemy out of reach");
     assert_eq!(point_casts(&sim.step(&[])).len(), 2);
+}
+
+const ARMADA_TWO: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+fn as_class(class: &'static str) -> impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>) {
+    move |user, _| user.class = sta_content::ClassLabel::new(class)
+}
+
+fn raise_autonomy(units: &[EntityId]) -> Command {
+    Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Autonomy {
+        units: units.to_vec(), kind: AutonomyKind::SpecialWeapon, level: AutonomyLevel::High,
+    }) }
+}
+
+/// Two computer stations of class `class` with high special-weapon autonomy (a computer player's
+/// stations keep the class default, low in the fixture).
+fn computer_stations(profile: Profile, class: &'static str) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
+    let (mut sim, db, casters, foe) = scene_with(
+        profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity, |_| {}, as_class(class),
+    );
+    for id in casters {
+        assert_eq!(sim.units.get(id).unwrap().kind, EntityKind::Station);
+        sim.autonomy.set_for_test(id, [2, 2]);
+    }
+    (sim, db, casters, foe)
+}
+
+/// Armada II family, a station with no attack under way: stock Armada II's computer player casts
+/// only from a sensor array, the Fleet Operations hooks and Roots from every station. An attack
+/// order lifts the test; a human player's idle stations never cast on their own, while its ships do.
+#[test]
+fn idle_stations_cast_by_game_and_never_for_a_human_player() {
+    for profile in ARMADA_TWO {
+        let hook = profile.has_fo_hook();
+        for (class, casts_idle) in [("starbase", hook), ("sensor", true)] {
+            let (mut sim, _, casters, _) = computer_stations(profile, class);
+            let expected = if casts_idle { casters.to_vec() } else { vec![] };
+            assert_eq!(casts(&sim.step(&[])), expected, "{profile:?} idle {class}");
+        }
+        let (mut sim, _, [attacking, idle], foe) = computer_stations(profile, "starbase");
+        sim.weapons.set_attack(attacking, foe);
+        let expected = if hook { vec![attacking, idle] } else { vec![attacking] };
+        assert_eq!(casts(&sim.step(&[])), expected, "{profile:?} attacking starbase");
+        for class in ["starbase", "sensor"] {
+            let (mut sim, _, casters, _) = scene_with(
+                profile, Control::Human, false, A2Effect::Polaron, A2Target::Entity, |_| {}, as_class(class),
+            );
+            assert!(casts(&sim.step(&[raise_autonomy(&casters)])).is_empty(), "{profile:?} human {class}");
+            assert!(casts(&sim.step(&[])).is_empty(), "{profile:?} human {class}");
+        }
+        let (mut sim, _, casters, _) = scene(profile, Control::Human, false);
+        assert_eq!(casts(&sim.step(&[raise_autonomy(&casters)])), casters, "{profile:?} human craft");
+    }
+}
+
+/// #2400: the idle-station rule follows the controller's idle routine in the Armada II family. A
+/// human player's station that names the craft controller casts on its own as a ship does; a ship
+/// that names the starbase controller takes the idle-station rule and does not.
+#[test]
+fn the_idle_station_rule_follows_the_starbase_controller() {
+    use sta_content::Controller;
+    let named = |class: &'static str, controller: Controller| move |user: &mut UnitDef, _: &mut Vec<WeaponDef>| {
+        user.class = sta_content::ClassLabel::new(class);
+        user.controller = Some(controller);
+    };
+    for profile in ARMADA_TWO {
+        for (class, controller, own) in [
+            ("starbase", Controller::Craft, true),
+            ("craft", Controller::Starbase, false),
+            ("craft", Controller::Craft, true),
+            ("starbase", Controller::Starbase, false),
+        ] {
+            let (mut sim, _, casters, _) = scene_with(
+                profile, Control::Human, false, A2Effect::Polaron, A2Target::Entity, |_| {}, named(class, controller),
+            );
+            let expected = if own { casters.to_vec() } else { vec![] };
+            assert_eq!(casts(&sim.step(&[raise_autonomy(&casters)])), expected, "{profile:?} {class} naming {controller:?}");
+        }
+    }
+}
+
+/// Fleet Operations 3.x, 4.0 and Roots: a cease-fire holds the computer's special-weapon casts,
+/// both the immediate ones and a team's queued one, unless the weapon sets `overrideCeaseFire`.
+#[test]
+fn a_cease_fire_holds_automatic_casts_unless_the_weapon_overrides_it() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for overrides in [false, true] {
+            let (mut sim, _, casters, _) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity,
+                |w| w.fleet_policy.override_cease_fire = overrides,
+            );
+            sim.fleet_ops4.rules.cease_fire_until = sim.clock + 100;
+            let expected = if overrides { casters.to_vec() } else { vec![] };
+            assert_eq!(casts(&sim.step(&[])), expected, "{profile:?} overrideCeaseFire {overrides}");
+            // The team's queued cast is held when it comes due.
+            let (mut sim, _, _, _) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), false, A2Effect::Polaron, A2Target::Entity,
+                |w| w.fleet_policy.override_cease_fire = overrides,
+            );
+            while sim.automatic_specials.get(PlayerId(0)).queued.is_none() {
+                assert!(casts(&sim.step(&[])).is_empty(), "{profile:?}");
+            }
+            sim.fleet_ops4.rules.cease_fire_until = sim.clock + 100;
+            assert_eq!(casts(&sim.step(&[])).len(), usize::from(overrides), "{profile:?} queued, overrideCeaseFire {overrides}");
+        }
+    }
+}
+
+/// A second special, switched on by an order, of weapon class `class`.
+fn with_regeneration(class: &'static str) -> impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>) {
+    move |user, extra| {
+        let mut regenerate = WeaponDef::new("regenerate", class, WeaponKind::Projectile);
+        regenerate.a2_special = Some(A2SpecialDef {
+            target: A2Target::Immediate, effect: A2Effect::Regeneration(Fixed::from_int(100)), duration: 1, flight: 1,
+            max_targets: 1, hit_condition: 2, projectile: false,
+        });
+        extra.push(regenerate);
+        user.hardpoints.push(Hardpoint { weapon: DefRef::new("regenerate"), node: "hp02".into(), arc: None });
+    }
+}
+
+/// Armada II family: a craft with a special in use chooses no other. The Fleet Operations hooks
+/// and Roots pass over the utility, replacement, resource and cloak-control classes.
+#[test]
+fn a_special_in_use_stops_the_choice_except_the_hook_classes() {
+    for profile in ARMADA_TWO {
+        for (class, blocks) in [("launcher", true), ("utilityweapon", !profile.has_fo_hook())] {
+            let (mut sim, _, [busy, other], _) = scene_with(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity, |_| {},
+                with_regeneration(class),
+            );
+            // A regeneration runs while the shields are below full.
+            sim.units.get_mut(busy).unwrap().shields.now[0] = Fixed::from_int(300);
+            let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special {
+                units: vec![busy], slot: 1, target: Target::None,
+            }) };
+            assert_eq!(casts(&sim.step(&[order])), [busy, other], "{profile:?} {class}: the order and the other craft's choice");
+            assert!(sim.specials.a2.active_slots(sim.clock).any(|row| row == (busy, 1)), "{profile:?} {class}");
+            let expected = if blocks { vec![] } else { vec![busy] };
+            assert_eq!(casts(&sim.step(&[])), expected, "{profile:?} {class}");
+        }
+    }
 }

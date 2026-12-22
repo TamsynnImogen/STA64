@@ -334,6 +334,20 @@ pub struct A1TeamStart {
     pub officers: i32,
 }
 
+impl A1TeamStart {
+    /// Interpret the five non-colour words of a parsed team record.
+    pub fn from_words(words: [u32; 5]) -> Self {
+        let [dilithium, max_dilithium, officers, crew, max_crew] = words;
+        Self {
+            dilithium: f32::from_bits(dilithium),
+            max_dilithium: f32::from_bits(max_dilithium),
+            officers: officers as i32,
+            crew: f32::from_bits(crew),
+            max_crew: f32::from_bits(max_crew),
+        }
+    }
+}
+
 /// The start values of an Armada I map's team table: one entry per team 1 to 8 (index `n` is team `n + 1`;
 /// block 0, the neutral team, is not returned). Empty when the map is not an Armada I binary map or its team
 /// block does not have the nine-block shape of [`team_block`].
@@ -381,10 +395,7 @@ fn start_block(recs: &[Rec<'_>], mission_at: usize) -> A1StartTable {
         return A1StartTable::Absent;
     }
     let Some(blocks) = team_block(recs, mission_at) else { return A1StartTable::Refused };
-    A1StartTable::Found(blocks.iter().skip(1).map(|b| A1TeamStart {
-        dilithium: f32::from_bits(b[0]), max_dilithium: f32::from_bits(b[1]), officers: b[2] as i32,
-        crew: f32::from_bits(b[3]), max_crew: f32::from_bits(b[4]),
-    }).collect())
+    A1StartTable::Found(blocks.iter().skip(1).map(|b| A1TeamStart::from_words([b[0], b[1], b[2], b[3], b[4]])).collect())
 }
 
 fn mission(recs: &[Rec<'_>]) -> bool {

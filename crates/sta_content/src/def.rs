@@ -527,10 +527,26 @@ impl BuildDef {
     /// ([`crate::build_time::modifier`]; `None` where the profile has none): the seconds as read
     /// times the factor, rounded half up, for an item the modifier scales; else `ticks`.
     pub fn ticks_with(&self, factor: Option<f32>) -> Tick {
-        let ticks = match factor {
-            Some(factor) if self.setup_scale.build => crate::build_time::scaled_ticks(
-                self.seconds().unwrap_or(self.ticks as f32 / sta_core::TICK_HZ as f32), factor),
-            _ => self.ticks,
+        self.ticks_for(None, factor)
+    }
+
+    /// The build time in ticks, at least one, for a builder whose team takes the computer-player
+    /// build-time handicap `ai` (every item) in a match whose build-time modifier is `setup` (the
+    /// items it scales): the seconds as read times the handicap, then times the modifier, each
+    /// product in single precision as the Armada II family engines multiply them (read from the
+    /// executables, static), rounded half up to ticks. Without either factor, `ticks`.
+    pub fn ticks_for(&self, ai: Option<f32>, setup: Option<f32>) -> Tick {
+        let setup = setup.filter(|_| self.setup_scale.build);
+        if ai.is_none() && setup.is_none() {
+            return self.ticks.max(1);
+        }
+        let mut seconds = self.seconds().unwrap_or(self.ticks as f32 / sta_core::TICK_HZ as f32).max(0.0);
+        if let Some(ai) = ai {
+            seconds *= ai;
+        }
+        let ticks = match setup {
+            Some(factor) => crate::build_time::scaled_ticks(seconds, factor),
+            None => sta_core::seconds_to_ticks(f64::from(seconds.max(0.0))),
         };
         ticks.max(1)
     }
@@ -1099,6 +1115,11 @@ pub struct UnitDef {
     /// `ScaleSOD`, which the default rally point takes; zero elsewhere, or with no model. Set for
     /// builders only.
     pub sphere_centre_height: Fixed,
+    /// The Armada II family: the engine's class radius the build exit leg, the ahead-of-yard
+    /// fallback and the default rally use ([`Self::class_radius`]): a positive `collisionRadius`
+    /// in Roots, else the model's class sphere radius ([`crate::model_sphere`]); zero elsewhere,
+    /// or with no model, where [`Self::radius`] stands in.
+    pub build_radius: Fixed,
     /// `freighterName` of a mining station: the unit (lower-cased ODF name) that
     /// appears free when a construction rig finishes the station; `None`: no key
     /// or the engine's "Unknown" default. Not resolved against the database: a
@@ -1464,6 +1485,13 @@ pub const STARBASE_FOOTPRINT_BUFFER: f64 = 100.0;
 /// and every other game default to 0 (read from the executable, static).
 pub const ROOTS_SOUTH_BUFFER: f64 = 0.1;
 
+/// The engine default of `downBuffer` and, outside Roots, of `upBuffer`: the vertical margin of a site's
+/// object scan on the deep map depth (read from the executable and the Fleet Operations hooks, static).
+pub const STOCK_VERTICAL_BUFFER: f64 = 200.0;
+
+/// Roots' engine default for an absent `downBuffer` (read from the executable, static).
+pub const ROOTS_DOWN_BUFFER: f64 = 300.0;
+
 /// An attack pattern a Roots class picks with its buffer slots ([`UnitDef::buffer_attack_pattern`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BufferPattern {
@@ -1484,6 +1512,13 @@ pub const DEFAULT_STATION_PLACEMENT_GRID_SIZE: f64 = 50.0;
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
 
 impl UnitDef {
+    /// The radius the Armada II family's build exit, fallback node and rally measure by: the
+    /// engine's class radius ([`Self::build_radius`]) when the content set one, else the
+    /// collision radius.
+    pub fn class_radius(&self) -> Fixed {
+        if self.build_radius > Fixed::ZERO { self.build_radius } else { self.radius }
+    }
+
     /// Fleet Operations field yards use research hardpoints for independently
     /// usable shipyards. Attachment exists even with group selection off.
     pub fn hosts_yards(&self, profile: crate::Profile) -> bool {
@@ -1512,6 +1547,19 @@ impl UnitDef {
             let default = if key == "southBuffer" && profile == crate::Profile::Fo4 { ROOTS_SOUTH_BUFFER } else { 0.0 };
             Fixed::from_f64(self.raw.f32(key).filter(|v| v.is_finite()).map_or(default, f64::from))
         })
+    }
+
+    /// The margins the object scan adds below and above a site's model box on the deep map depth, in that
+    /// order. `downBuffer` defaults to [`STOCK_VERTICAL_BUFFER`] (Roots: [`ROOTS_DOWN_BUFFER`]); `upBuffer`
+    /// likewise, except that Roots has no such key: its slot holds `shieldScale`, which is the margin there
+    /// (absent 0). A non-finite value counts as absent (read from the executable, static).
+    pub fn station_vertical_margins(&self, profile: crate::Profile) -> (Fixed, Fixed) {
+        let read = |key: &str, default: f64| Fixed::from_f64(self.raw.f32(key).filter(|v| v.is_finite()).map_or(default, f64::from));
+        if profile == crate::Profile::Fo4 {
+            (read("downBuffer", ROOTS_DOWN_BUFFER), read("shieldScale", 0.0))
+        } else {
+            (read("downBuffer", STOCK_VERTICAL_BUFFER), read("upBuffer", STOCK_VERTICAL_BUFFER))
+        }
     }
 
     /// Roots: the attack pattern this class's buffer slots choose for a ship with none ordered that a
@@ -1784,6 +1832,7 @@ impl UnitDef {
             launch: None,
             launch_rise: Fixed::ZERO,
             sphere_centre_height: Fixed::ZERO,
+            build_radius: Fixed::ZERO,
             free_unit: None,
             dock: None,
             transwarp_gate: None,

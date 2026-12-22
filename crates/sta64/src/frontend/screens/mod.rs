@@ -209,7 +209,7 @@ impl Plugin for ScreensPlugin {
         }
         if !app.world().contains_resource::<ScreenData>() {
             let empty = sta_content::ContentDb::builder().build().expect("empty content");
-            app.insert_resource(ScreenData { content: std::sync::Arc::new(empty), races: std::sync::Arc::new(sta_content::Races::default()), colours: Default::default(), show_officer_limit: true, show_warp: true, maps: Vec::new(), mods: Vec::new(), base_name: None, base_version: None });
+            app.insert_resource(ScreenData { content: std::sync::Arc::new(empty), races: std::sync::Arc::new(sta_content::Races::default()), colours: Default::default(), show_officer_limit: true, show_warp: true, show_map_depth: true, maps: Vec::new(), mods: Vec::new(), base_name: None, base_version: None });
         }
         if !app.world().contains_resource::<State<AppState>>() {
             app.init_state::<AppState>();
@@ -582,7 +582,9 @@ pub(crate) fn on_buttons(
                     draft.cycle_team(row);
                 }
             }
-            Act::CycleResources => draft.cycle_resources(),
+            Act::CycleResources if data.content.profile() != sta_content::Profile::Sta1Classic => draft.cycle_resources(),
+            Act::CycleResources => {}
+            Act::ArmadaOneStart(field) => field.change(&data.content, &mut draft.options),
             Act::CycleTechLevel => {
                 let levels = super::tech_level::count(data.content.profile());
                 draft.options.tech_level = (draft.options.tech_level + 1) % levels;
@@ -596,6 +598,7 @@ pub(crate) fn on_buttons(
                 draft.options.allow_warp = !draft.options.allow_warp;
             }
             Act::ToggleWarp => {}
+            Act::CycleMapDepth => draft.cycle_map_depth(&data),
             Act::SetBuildTime(percent) => {
                 draft.options.build_time_percent = sta_content::build_time::normalize(data.content.profile(), percent);
             }
@@ -644,6 +647,7 @@ pub(crate) fn on_buttons(
             }
             Act::DefaultOptions => {
                 draft.options = Default::default();
+                draft.options.armada_one_start = super::a1_start::initial(&data.content);
                 draft.speed = crate::clock::MatchSpeed::Normal;
                 if *screen.get() == Screen::Setup {
                     draft.fog = SetupFog::default();

@@ -397,6 +397,13 @@ impl Profile {
         }
     }
 
+    /// Choose once for the mounted bank. A shell or language change alone
+    /// cannot enable the Armada I add-on lookup.
+    pub fn sound_lookup(self) -> sta_assets::audio::SoundLookup {
+        use sta_assets::audio::SoundLookup;
+        if self == Self::Sta1Classic { SoundLookup::ArmadaOne } else { SoundLookup::Standard }
+    }
+
     /// Detect the profile of a mounted install; see the module docs for the
     /// rule list. [`detect_with_source`](Profile::detect_with_source) also
     /// says which step and file decided.

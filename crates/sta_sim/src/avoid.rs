@@ -73,7 +73,7 @@ use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
 use crate::kinematics::Model;
-use crate::spatial::{Body, Ellipse, Grid, Shape, Solid, push_from_shape, separate, separate_3d};
+use crate::spatial::{Body, Ellipse, Grid, Shape, Solid, push_from_shape, push_from_sphere_3d, separate, separate_3d};
 use crate::world::EntityKind;
 
 /// Grid cell width, `2^7` units.
@@ -114,6 +114,9 @@ pub(crate) struct Obstacle {
     /// Static regions have no actor; a moving solid never blocks itself.
     pub(crate) source: Option<EntityId>,
     pub(crate) station: bool,
+    /// A planet, which the Armada II family's misc-object push treats by its height too on the deep
+    /// map depth ([`Sim::separate_units`]).
+    pub(crate) misc: bool,
 }
 
 impl Obstacle {
@@ -129,12 +132,13 @@ impl Obstacle {
     /// An obstacle of `shape`: an ellipse keeps its bounding circle as `solid`.
     pub(crate) fn of(shape: Shape, source: Option<EntityId>, station: bool) -> Obstacle {
         match shape {
-            Shape::Solid(solid) => Obstacle { solid, ellipse: None, source, station },
+            Shape::Solid(solid) => Obstacle { solid, ellipse: None, source, station, misc: false },
             Shape::Ellipse(ellipse) => Obstacle {
                 solid: Solid::Sphere { centre: ellipse.centre, radius: ellipse.bounding_radius() },
                 ellipse: Some(ellipse),
                 source,
                 station,
+                misc: false,
             },
         }
     }
@@ -195,11 +199,13 @@ impl Sim {
                 ellipse: None,
                 source: None,
                 station: false,
+                misc: false,
             })
             .collect();
         let Some(db) = self.content.as_ref() else {
             return out;
         };
+        let deep = self.map_depth == sta_content::MapDepth::Deep && db.profile().is_armada2();
         for e in self.units.iter() {
             let Some(d) = db.unit(e.def) else { continue };
             let radius = three_quarters(d.radius);
@@ -224,13 +230,17 @@ impl Sim {
                 // not by a larger collision hull, so tows still reach the starbase. It blocks
                 // the footprint and the collision shape together, so it never routes a craft
                 // where collision would stop it.
-                let footprint = (planning && d.stats.add_to_planner != Some(false))
+                // On the deep map depth the Armada II family's planners do not register a starbase class
+                // at all (read from the executable, static): its collision shape still stops craft.
+                let registered = !(deep && d.is_starbase);
+                let footprint = (planning && registered && d.stats.add_to_planner != Some(false))
                     .then(|| crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading))
                     .flatten()
                     .map(|site| Shape::Solid(footprint_box(site, e.pos, radius)));
                 let station = e.kind == EntityKind::Station;
+                let misc = e.kind == EntityKind::Resource;
                 for shape in footprint.into_iter().filter(|f| *f != collision).chain([collision]) {
-                    out.push(Obstacle::of(shape, Some(e.id), station));
+                    out.push(Obstacle { misc, ..Obstacle::of(shape, Some(e.id), station) });
                 }
             }
         }
@@ -544,13 +554,17 @@ impl Sim {
         }
         // #1100: a dying craft is no obstacle to other craft and is not pushed by them
         // (measured, repeated); solids still push it (INTERIM: not measured).
-        let (mut shifts, lifts) = if self.dying.is_empty() {
+        let (mut shifts, mut lifts) = if self.dying.is_empty() {
             self.craft_shifts(&bodies)
         } else {
             let living: Vec<Body> = bodies.iter().filter(|b| !self.dying.contains(b.id)).copied().collect();
             self.craft_shifts(&living)
         };
         let obstacles = self.obstacles();
+        // The Armada II family's push off a planet counts height too on the deep map depth only
+        // (read from the executable, static): a craft far enough above or below one is not touched.
+        let deep = self.map_depth == sta_content::MapDepth::Deep
+            && self.content.as_deref().is_some_and(|db| db.profile().is_armada2());
         // Ascending id: the planet each detonator craft's weapon targets, which does not push it.
         let detonating: Vec<(EntityId, EntityId)> = bodies.iter().filter_map(|b| Some((b.id, self.detonator_planet(b.id)?))).collect();
         for b in bodies.iter().filter(|body| body.movable) {
@@ -559,6 +573,7 @@ impl Sim {
             let at = shifts.binary_search_by_key(&b.id, |x| x.0);
             let (mut sx, mut sz) = at.map_or((Fixed::ZERO, Fixed::ZERO), |i| shifts[i].1);
             let from = (sx, sz);
+            let mut sy = Fixed::ZERO;
             for o in obstacles
                 .iter()
                 .filter(|o| o.blocks(b.id, dock) && (detonating.is_none() || o.source != detonating))
@@ -571,9 +586,22 @@ impl Sim {
                 if !o.near(p, b.radius) {
                     continue;
                 }
+                if let (true, true, Solid::Sphere { centre, radius }) = (deep, o.misc, o.solid) {
+                    let (dx, dy, dz) = push_from_sphere_3d(Vec3 { y: b.pos.y + sy, ..p }, b.radius, centre, radius);
+                    sx = sx + dx;
+                    sy = sy + dy;
+                    sz = sz + dz;
+                    continue;
+                }
                 let (dx, dz) = push_from_shape(p, b.radius, &o.shape());
                 sx = sx + dx;
                 sz = sz + dz;
+            }
+            if sy != Fixed::ZERO {
+                match lifts.binary_search_by_key(&b.id, |l| l.0) {
+                    Ok(i) => lifts[i].1 = lifts[i].1 + sy,
+                    Err(i) => lifts.insert(i, (b.id, sy)),
+                }
             }
             if (sx, sz) != from {
                 match at {

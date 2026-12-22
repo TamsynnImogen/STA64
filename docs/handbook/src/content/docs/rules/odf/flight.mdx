@@ -8,6 +8,8 @@ sources:
   - crates/sta_sim/src/context.rs
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/kinematics.rs
+  - crates/sta_sim/src/movement.rs
+  - crates/sta_content/src/rules.rs
   - crates/sta_sim/src/avoid.rs
   - crates/sta_sim/src/avoid/goal.rs
   - crates/sta_sim/src/spatial.rs
@@ -226,7 +228,15 @@ nose, so the pitch is what changes its height, on warp legs too. Move goals
 and path points are clamped to `[SHIP_COMBAT_FLOOR, SHIP_COMBAT_CEILING]`,
 and above `SHIP_COMBAT_CEILING` aiming up (or below `SHIP_COMBAT_FLOOR`
 aiming down) the vertical component of the move aim is zeroed so the craft
-levels out (plain map depth; shallow and deep variants are not modelled yet).
+levels out. This is the pair of the normal map depth; a match set up with the
+shallow or the deep map depth takes `SKINNY_SHIP_COMBAT_FLOOR` and
+`SKINNY_SHIP_COMBAT_CEILING`, or `DEEP_SPACE_SHIP_COMBAT_FLOOR` and
+`DEEP_SPACE_SHIP_COMBAT_CEILING`, from `RTS_CFG.h` in the same way (an entry
+the header omits keeps the original's own value). A scripted mission always
+takes the normal pair. The game setup offers the map depth (skinny, normal,
+deep) in the Armada II family; see [Game configuration](../../game-config/).
+The order-point lift clamp, the camera band and the computer players' height
+bounds still use the normal pair.
 A craft that stops to face a target in weapons range turns its nose up or
 down toward the target directly without that bound. `pitchOmega` sets the
 pitch

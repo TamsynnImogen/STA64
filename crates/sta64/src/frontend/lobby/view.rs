@@ -40,6 +40,7 @@ pub enum MpAct {
     ToggleReady,
     PickMap,
     CycleResources,
+    ArmadaOneStart(crate::frontend::a1_start::Field),
     CycleTechLevel,
     SetBuildTime(u16),
     CycleOfficers,
@@ -47,6 +48,8 @@ pub enum MpAct {
     ToggleDiplomacy,
     /// The match option "warp allowed" (#1102, #1402): the host's, read-only for a joiner.
     ToggleWarp,
+    /// The match's map depth (Armada II family): the host's, read-only for a joiner.
+    CycleMapDepth,
     /// Leave the room.
     Leave,
 }
@@ -229,7 +232,7 @@ fn join_form(p: &mut Box_, ctx: &Ctx) {
 /// What the lobby shows when there is no room yet (still connecting) or it is over.
 fn empty_lobby(p: &mut Box_, ctx: &Ctx) {
     title(p, ctx, &cap(ctx, "multiplayer", "Multiplayer"));
-    block(p, MSlot::Status, region(MSlot::Status).px(ctx.b), |d| {
+    block(p, MSlot::Status, layout::status_region(ctx.data.map_depth_offered()).px(ctx.b), |d| {
         d.spawn(line(ctx.theme, tr("Connecting to the relay..."), ctx.theme.text_size, ctx.theme.text));
     });
     act_button(p, ctx, MSlot::Leave, &cap(ctx, "previous_menu", "Leave"), MpAct::Leave, true);
@@ -349,7 +352,7 @@ fn lobby(p: &mut Box_, ctx: &Ctx) {
     }
     // What to do next, in plain words.
     let status = status_lines(ctx, s, &view);
-    block(p, MSlot::Status, region(MSlot::Status).px(ctx.b), |d| {
+    block(p, MSlot::Status, layout::status_region(ctx.data.map_depth_offered()).px(ctx.b), |d| {
         for (text, colour) in &status {
             d.spawn(line(t, text.clone(), t.text_size, *colour));
         }
@@ -435,11 +438,28 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
     });
     let open = matches!(s.phase, Phase::Open);
     act_button(p, ctx, MSlot::SelectMap, &cap(ctx, "select_map", "Select map"), MpAct::PickMap, host && open && !ctx.data.maps.is_empty());
-    let (key, fallback) = match view.options.starting_resources {
-        StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-        StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-    };
-    act_button(p, ctx, MSlot::Resources, &cap(ctx, key, fallback), MpAct::CycleResources, host && open);
+    if let Some(rows) = crate::frontend::a1_start::rows(&ctx.data.content, &view.options, ctx.strings) {
+        for row in rows {
+            let slot = MSlot::ArmadaOneStart(row.field);
+            let r = region(slot).px(ctx.b);
+            let mut theme = t.clone();
+            theme.caps_buttons = false;
+            theme.button_h = r.height();
+            theme.text_size = theme.micro_size.min(r.height() * 0.72);
+            theme.pad = theme.pad.min(r.height() * 0.32);
+            if host && open && row.enabled {
+                put(p, slot, r, (kit_button(&theme, &row.caption, r.width()), ShellButton::Center, MpAct::ArmadaOneStart(row.field)));
+            } else {
+                put(p, slot, r, (disabled_button(&theme, &row.caption, r.width()), ShellButton::Center));
+            }
+        }
+    } else {
+        let (key, fallback) = match view.options.starting_resources {
+            StartingResources::Normal => ("sr_normal", "Resources: Normal"),
+            StartingResources::Lots => ("sr_lots", "Resources: Lots"),
+        };
+        act_button(p, ctx, MSlot::Resources, &cap(ctx, key, fallback), MpAct::CycleResources, host && open);
+    }
     let profile = ctx.data.content.profile();
     if crate::frontend::tech_level::count(profile) > 1 {
         let caption =
@@ -459,7 +479,7 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
     ) {
         put(p, MSlot::BuildTime, r, control);
     }
-    if ctx.data.show_officer_limit {
+    if profile != sta_content::Profile::Sta1Classic && ctx.data.show_officer_limit {
         let officer = ctx.data.content.rules().officer_limits.get(view.options.officer_limit as usize).map(|choice| {
             let caption = ctx
                 .strings
@@ -494,6 +514,10 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
     if ctx.data.warp_offered() {
         let (key, fallback) = crate::frontend::screens::view::warp_label(view.options.allow_warp);
         act_button(p, ctx, MSlot::DirectorsCut, &cap(ctx, key, fallback), MpAct::ToggleWarp, host && open);
+    }
+    if ctx.data.map_depth_offered() {
+        let caption = crate::frontend::screens::view::map_depth_label(view.options.map_depth);
+        act_button(p, ctx, MSlot::MapDepth, &caption, MpAct::CycleMapDepth, host && open);
     }
 }
 

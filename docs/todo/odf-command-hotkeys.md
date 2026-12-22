@@ -1,0 +1,21 @@
+# Command hotkeys from the install's input map (PR #2489)
+
+## Needs your check
+
+- [?] Roots: select a ship and press the keys the install's input map gives the alert, autonomy and trade pairs of the command hotkey table; each should act as a click on that command's button. Check that a key held with an extra modifier the map excludes does nothing, and that rebinding repair under Controls moves the repair pair to the new key.
+- [?] Stock Armada II and Fleet Operations 3.x: the recrew and repair keys still work as before (now from the install's input map).
+
+## Follow-ups
+
+- [ ] `commandHotkeys` pairs whose command STA64 cannot give from the palette yet (no act for the command record: for example cancel and capture) stay skipped; bind them when the palette gives those commands.
+- [ ] `commandHotkeys` stop pair: STA64's own stop key gives stop, so the table's stop pair is not bound from the input map; a mod that moves stop in its input map keeps STA64's key. Decide whether the map's stop key should replace STA64's in the Armada II family.
+- [ ] Input map mouse lines: STA64 treats every mouse channel as never down, so a command bound to a mouse button in the map is never pressed (INTERIM; the original tests the mouse button like a key, read from the executable, static).
+- [ ] Input map keys given by their place in the engine's key table (a number for the key name): STA64 reads names only; the table's full order is not recorded (executable, static: the reader takes a number when the name starts with a digit).
+- [ ] Input map key names for the pause and print screen entries: by their place in the engine's table they may stand for the number lock and system request keys; STA64 takes the keys they are named for (INTERIM, not traced).
+- [ ] Input map built-in controls: a pair naming one of the engine's own controls keeps that control's kind in the original (some fire while held); STA64 fires every pair on the press only. Which built-ins are held controls is not read (executable, static).
+- [ ] Roots: whether the Roots hook serves a mod folder's own input map to the engine's reader (the reader opens the file from the working directory). STA64 takes the mod's copy through its file system (ADR 0004 D2, D6). Not read.
+- [ ] STA64's other fixed keys (camera, groups, menus, cinematic skip) still do not follow the install's input map; only the command hotkey table's labels do.
+- [ ] Input map reader edge cases where STA64 is lenient: a `}` that is indented ends the block (the original wants it at the start of the line and misreads the rest), and a malformed or over-long block is skipped to its `}` (the original reads its remaining lines as new blocks).
+- [x] Map-driven table keys skip STA64's modifier guard: `KeyBindings::game_just_pressed` refuses a press while the group, centre, reveal or move-mode modifier is held, but a control's chord (`input_map::Control::just_pressed`) does not check them, so a map chord without a `-` line for such a modifier also fires while it is held. Decided: map chords follow the original, which has no such guard; a mod that wants a chord refused under a modifier writes a `-` line for it.
+- [ ] A map key that is also one of STA64's fixed non-command keys (camera, groups, menus) fires both; the original shares keys the same way, but no test covers the overlap.
+- [ ] No test covers a mod layer's input map replacing the install's (ADR 0004 D2, D6); `commands.rs` tests read one install only.

@@ -358,6 +358,9 @@ fn check_seats(seats: &[SeatRec], local: Option<PlayerId>) -> Result<(), SaveErr
 /// game's.
 fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef) -> Result<(), SaveError> {
     let bad = |why: &str| Err(SaveError::Invalid(format!("the recorded setup is not the game's: {why}")));
+    if !options.valid_start_stock() {
+        return bad("invalid Armada I starting resources");
+    }
     let mut theirs: Vec<(PlayerId, sta_core::TeamId)> = seats.iter().map(|s| (s.id, s.team)).collect();
     theirs.sort();
     let mut mine = sim.players.clone();
@@ -386,6 +389,10 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if warp_off != sim.match_warp_off {
         return bad("the warp option differs");
     }
+    // the map depth as it counts for this content (ignored outside the Armada II family)
+    if sim.content.as_deref().map_or(options.map_depth, |db| options.map_depth_counted(db)) != sim.map_depth {
+        return bad("the map depth differs");
+    }
     // the modifier as it counts for this content (Armada I has none)
     let build_time = sim.content.as_deref().map_or(options.build_time_percent, |db| options.build_time_counted(db));
     if build_time != sim.production.build_time_percent() {
@@ -399,6 +406,15 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
         .unwrap_or_default();
     if difficulty != sim.economy.mining_difficulty_rows() {
         return bad("the campaign difficulty differs");
+    }
+    // the computer seats' handicaps, from the AI each seat names and the map's mission script
+    let computers = seats.iter().filter_map(|s| match &s.control {
+        ControlRec::Ai(name) | ControlRec::RemoteAi(name) => Some((s.id, name.as_str())),
+        _ => None,
+    });
+    let handicaps = sim.content.as_deref().map(|db| crate::ai_handicap::rows_of(db, map.mission.is_some(), computers)).unwrap_or_default();
+    if (&handicaps.0, &handicaps.1) != (sim.production.ai_build_time_rows(), sim.economy.ai_cost_rows()) {
+        return bad("the computer players' handicaps differ");
     }
     let a1_diplomacy = options.armada_one_diplomacy.filter(|_| sim.armada1());
     if a1_diplomacy != sim.victory.armada_one.map(|mode| mode.mode) {

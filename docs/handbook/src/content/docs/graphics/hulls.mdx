@@ -7,6 +7,9 @@ sidebar:
 sources:
   - docs/HULL_CUSTOMIZATION.md
   - crates/sta64/src/render/fog_objects.rs
+  - crates/sta64/src/render/station_copies.rs
+  - crates/sta64/src/render/hulls.wesl
+  - crates/sta_content/src/ghost_light.rs
   - crates/sta64/src/render/appearance/mod.rs
   - crates/sta64/src/render/appearance/factions.rs
   - crates/sta64/src/render/appearance/subsystems.rs
@@ -121,12 +124,35 @@ nothing is drawn if the box hits no hull.
 ### Copies out of sight
 
 An object your side saw before and no longer has in sight is drawn as a still,
-dimmed copy. In the Armada II and Fleet Operations profiles the copy's team
-groups (`team*` materials) take the team colour times `ghostTeamColorFactor`
-from `light.odf` under the Stock look; without the key the factor is 0 and those
-groups go black. The Remaster look keeps the team colour.
-Armada I has no such key and keeps the team colour. STA64 draws such copies of
-neutral planets so far; copies of owned stations and ships are not drawn yet.
+dimmed copy.
+
+A station keeps such a copy in every game profile (not in Native): when it
+leaves your side's sight it stays drawn where it was last seen, with the team it
+had then, until the station itself or the spot where it stood is in sight again.
+A station destroyed while out of sight keeps its copy until its spot is seen; one
+destroyed in sight leaves none. Ships never leave a copy. The copy does not
+animate, and none is drawn during a cutscene.
+
+Under the Stock look a station copy's meshes are lit by the ghost lighting
+material from `light.odf` in place of each mesh's own: `ghostAmbient`,
+`ghostDiffuse` and `ghostSpecular` (a colour the file does not give is black, as
+in the original engine). In the Armada II and Fleet Operations profiles the
+copy's team groups (`team*` materials) take the team colour times
+`ghostTeamColorFactor`; without the key the factor is 0 and those groups go
+black. Armada I has no such key and keeps the team colour; how its own copies'
+pass uses the three colours is not traced yet, so Armada I copies are drawn as in
+the Armada II family. The Native profile keeps no station copies; its asteroid
+copies use the three colours only when all three are given. The Remaster look dims the
+copy and keeps the team colour. Planet copies keep a measured brightness instead
+of the material.
+
+```ini
+// light.odf in a mod: dark blue-grey copies, team colours at a quarter
+ghostAmbient = 0.05 0.05 0.1
+ghostDiffuse = 0.1 0.1 0.15
+ghostSpecular = 0 0 0
+ghostTeamColorFactor = 0.25
+```
 
 ### Specular and emissive maps
 

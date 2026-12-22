@@ -299,6 +299,7 @@ impl Sim {
                 ellipse: None,
                 source: Some(id),
                 station: false,
+                misc: false,
             })
     }
 

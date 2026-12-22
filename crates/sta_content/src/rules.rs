@@ -176,6 +176,8 @@ pub struct Rules {
     custom_fire_arcs: Option<bool>,
     upgrade_pod_maximum_tier: Option<u32>,
     pub officer_limits: Vec<OfficerLimit>,
+    /// The mounted menu's choices. Only the resolved match values affect play.
+    pub a1_start_choices: crate::a1_start::Choices,
     starts: Vec<StartRule>,
     /// `RTS_CFG.h`'s path-planner block, when the header has any of its keys.
     pathing: Option<PathingRules>,
@@ -280,7 +282,7 @@ const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core
 
 const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
 const FIRE_ARC_KEY: &str = "firearc";
-const TYPED_LEN: usize = 12 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
+const TYPED_LEN: usize = 12 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len() + OverviewCfg::BAND_KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -334,6 +336,11 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
     while r < WarpRoutingRules::KEYS.len() {
         out[5 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
         r += 1;
+    }
+    let mut b = 0;
+    while b < OverviewCfg::BAND_KEYS.len() {
+        out[5 + i + a + w + j + l + p + f + g + r + b] = OverviewCfg::BAND_KEYS[b];
+        b += 1;
     }
     out[TYPED_LEN - 13] = SYSTEM_HITPOINTS_BONUS_KEY;
     out[TYPED_LEN - 12] = USE_SYSTEM_HITPOINTS_KEY;
@@ -471,6 +478,14 @@ pub struct OverviewCfg {
     /// the executable, static). Read again here because the typed copy is Armada I's only.
     pub combat_floor: Option<Fixed>,
     pub combat_ceiling: Option<Fixed>,
+    /// `SKINNY_SHIP_COMBAT_FLOOR` and `SKINNY_SHIP_COMBAT_CEILING`: the band of the shallow map depth
+    /// (read from the Armada II executable, static; the values are read from data).
+    pub skinny_combat_floor: Option<Fixed>,
+    pub skinny_combat_ceiling: Option<Fixed>,
+    /// `DEEP_SPACE_SHIP_COMBAT_FLOOR` and `DEEP_SPACE_SHIP_COMBAT_CEILING`: the band of the deep map depth
+    /// (read from the Armada II executable, static; the values are read from data).
+    pub deep_combat_floor: Option<Fixed>,
+    pub deep_combat_ceiling: Option<Fixed>,
     /// `GRID_FX_MAX_SIZE`: the order-point square is a quarter of it on each side of the point (read from the
     /// executable, static; the value is read from data).
     pub grid_fx_max_size: Option<Fixed>,
@@ -479,6 +494,12 @@ pub struct OverviewCfg {
 impl OverviewCfg {
     pub const KEYS: [&'static str; 5] = [
         "cfgTACTICAL_WHERE_MODE", "DISABLE_HEIGHT_CHANGE", "SHIP_COMBAT_FLOOR", "SHIP_COMBAT_CEILING", "GRID_FX_MAX_SIZE",
+    ];
+
+    /// The combat bands the simulation reads besides the plain pair (which Armada I's typed copy lists):
+    /// the shallow and the deep map depth's floor and ceiling. Digested only when set.
+    pub const BAND_KEYS: [&'static str; 4] = [
+        "SKINNY_SHIP_COMBAT_FLOOR", "SKINNY_SHIP_COMBAT_CEILING", "DEEP_SPACE_SHIP_COMBAT_FLOOR", "DEEP_SPACE_SHIP_COMBAT_CEILING",
     ];
 
     /// `cfgTACTICAL_WHERE_MODE`, or 3 when the header does not set it (the executable's default; read from the
@@ -503,25 +524,30 @@ impl OverviewCfg {
     /// The client order-point clamp keeps its own Armada I-era default (0 and 80) where the header
     /// omits them (INTERIM), while the simulation's [`Self::combat_height_band`] uses the Armada II
     /// executable defaults when the keys are absent so client order lifting and simulation goal
-    /// clamping do not conflate the two profiles (the match's map-depth option, which swaps in other
-    /// keys, is not modelled).
+    /// clamping do not conflate the two profiles. It reads the plain pair whatever the match's map
+    /// depth; the simulation clamps the point to the depth's band afterwards.
     pub fn height_bounds(&self) -> (f32, f32) {
         let floor = self.combat_floor.map_or(0.0, Fixed::to_f32);
         let ceiling = self.combat_ceiling.map_or(80.0, Fixed::to_f32);
         (floor.min(ceiling), floor.max(ceiling))
     }
 
-    /// The Armada II family combat height band `(floor, ceiling)` in fixed point (`SHIP_COMBAT_FLOOR`
-    /// and `SHIP_COMBAT_CEILING`, using the Armada II executable's plain defaults where absent;
-    /// read from the Armada II executable, static; FO3/FO4/Roots derived; map-depth option variants
-    /// not modelled yet).
-    pub fn combat_height_band(&self) -> (Fixed, Fixed) {
-        // Armada II executable plain defaults when RTS_CFG.h omits the keys (read from the
-        // Armada II executable, static; FO3/FO4/Roots derived).
-        const A2_DEFAULT_COMBAT_FLOOR: i32 = -1250;
-        const A2_DEFAULT_COMBAT_CEILING: i32 = 1250;
-        let floor = self.combat_floor.unwrap_or(Fixed::from_int(A2_DEFAULT_COMBAT_FLOOR));
-        let ceiling = self.combat_ceiling.unwrap_or(Fixed::from_int(A2_DEFAULT_COMBAT_CEILING));
+    /// The Armada II family combat height band `(floor, ceiling)` in fixed point for a match's map depth
+    /// (read from the Armada II executable, static; FO3/FO4/Roots derived): the shallow depth takes
+    /// `SKINNY_SHIP_COMBAT_FLOOR`/`_CEILING`, the normal one `SHIP_COMBAT_FLOOR`/`_CEILING`, the deep one
+    /// `DEEP_SPACE_SHIP_COMBAT_FLOOR`/`_CEILING`. A key `RTS_CFG.h` omits keeps the executable's own value.
+    pub fn combat_height_band(&self, depth: MapDepth) -> (Fixed, Fixed) {
+        // The executable's initial values of the six entries (read from the Armada II executable, static).
+        const A2_DEFAULT_SKINNY_BAND: (i32, i32) = (-400, 400);
+        const A2_DEFAULT_PLAIN_BAND: (i32, i32) = (-1250, 1250);
+        const A2_DEFAULT_DEEP_BAND: (i32, i32) = (-3000, 3000);
+        let (floor, ceiling, default) = match depth {
+            MapDepth::Skinny => (self.skinny_combat_floor, self.skinny_combat_ceiling, A2_DEFAULT_SKINNY_BAND),
+            MapDepth::Normal => (self.combat_floor, self.combat_ceiling, A2_DEFAULT_PLAIN_BAND),
+            MapDepth::Deep => (self.deep_combat_floor, self.deep_combat_ceiling, A2_DEFAULT_DEEP_BAND),
+        };
+        let floor = floor.unwrap_or(Fixed::from_int(default.0));
+        let ceiling = ceiling.unwrap_or(Fixed::from_int(default.1));
         (floor.min(ceiling), floor.max(ceiling))
     }
 
@@ -551,6 +577,10 @@ impl OverviewCfg {
             // A bad value is already reported by Armada I's typed copy of these two keys.
             combat_floor: quiet("SHIP_COMBAT_FLOOR"),
             combat_ceiling: quiet("SHIP_COMBAT_CEILING"),
+            skinny_combat_floor: quiet("SKINNY_SHIP_COMBAT_FLOOR"),
+            skinny_combat_ceiling: quiet("SKINNY_SHIP_COMBAT_CEILING"),
+            deep_combat_floor: quiet("DEEP_SPACE_SHIP_COMBAT_FLOOR"),
+            deep_combat_ceiling: quiet("DEEP_SPACE_SHIP_COMBAT_CEILING"),
             grid_fx_max_size: number("GRID_FX_MAX_SIZE", warnings).filter(|v| *v > Fixed::ZERO),
         }
     }
@@ -684,6 +714,11 @@ impl PopulationRules {
 /// The simulation retains its existing digest label for content built with
 /// [`Rules::with_warp`]. Reading this name from a header cannot disable flight.
 pub const WARP_KEY: &str = "GAME_OPTIONS_WARP";
+
+/// The Fleet Operations hooks read this header name for the visibility of the map depth control in the
+/// setup menus: only the value 1 shows it, absent counts as 1 (a lookup name; read from the hook, static).
+/// A match's depth is the setup's choice, never the header's.
+pub const MAP_DEPTH_KEY: &str = "GAME_OPTIONS_MAP_DEPTH";
 
 /// Whether content has warp: yes, for every profile; only content built in code may switch it
 /// off ([`Rules::with_warp`]). Warp in a match follows the match options.
@@ -962,6 +997,51 @@ impl LegacyStart {
     }
 }
 
+/// The map depth a match is set up with: the Armada II family's game setup option that picks which of
+/// three combat height bands the match's terrain takes (see [`OverviewCfg::combat_height_band`]).
+/// Normal by default, the original's (read from the Armada II executable, static).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum MapDepth {
+    Skinny,
+    #[default]
+    Normal,
+    Deep,
+}
+
+impl MapDepth {
+    /// The three depths in the order a setup control steps through them.
+    pub const ALL: [MapDepth; 3] = [MapDepth::Skinny, MapDepth::Normal, MapDepth::Deep];
+
+    /// The key a preset file writes.
+    pub fn key(self) -> &'static str {
+        match self {
+            MapDepth::Skinny => "skinny",
+            MapDepth::Normal => "normal",
+            MapDepth::Deep => "deep",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<MapDepth> {
+        MapDepth::ALL.into_iter().find(|d| d.key().eq_ignore_ascii_case(key.trim()))
+    }
+
+    /// One step toward deep, or the same depth at the end.
+    pub fn deeper(self) -> MapDepth {
+        match self {
+            MapDepth::Skinny => MapDepth::Normal,
+            MapDepth::Normal | MapDepth::Deep => MapDepth::Deep,
+        }
+    }
+
+    /// One step toward skinny, or the same depth at the end.
+    pub fn shallower(self) -> MapDepth {
+        match self {
+            MapDepth::Deep => MapDepth::Normal,
+            MapDepth::Normal | MapDepth::Skinny => MapDepth::Skinny,
+        }
+    }
+}
+
 /// A single-player campaign's difficulty level, chosen by the player. The Armada II family engines
 /// know four levels; hardcore counts as hard wherever a rule reads the level through the engine's
 /// usual query (read from the executable, static).
@@ -992,6 +1072,17 @@ impl Difficulty {
     }
 }
 
+/// A computer player's difficulty level, as the Armada II family engines scale its build times
+/// and costs by it: a computer seat of the easy, medium (STA64's normal) or hard kind; the
+/// engines' fourth, hardest computer kind takes the hard entries (read from the executable,
+/// static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AiDifficulty {
+    Easy = 0,
+    Medium = 1,
+    Hard = 2,
+}
+
 /// The other `RTS_CFG.h` keys STA2 Classic Enhanced Gameplay changes against
 /// STA2 Classic (six of the eight changed lines CON-34's coverage report
 /// finds in the installed headers; the other two are [`AutonomyRules`]),
@@ -1014,6 +1105,14 @@ pub struct CfgRules {
     pub hard_ai_cost_handicap: Option<Fixed>,
     /// `HARD_AI_SPEED_HANDICAP` (float; Classic 0.7, Enhanced 0.6).
     pub hard_ai_speed_handicap: Option<Fixed>,
+    /// `MEDIUM_AI_COST_HANDICAP` (float): see [`ai_cost_handicap`](CfgRules::ai_cost_handicap).
+    pub medium_ai_cost_handicap: Option<Fixed>,
+    /// `MEDIUM_AI_SPEED_HANDICAP` (float): see [`ai_speed_handicap`](CfgRules::ai_speed_handicap).
+    pub medium_ai_speed_handicap: Option<Fixed>,
+    /// `EASY_AI_COST_HANDICAP` (float).
+    pub easy_ai_cost_handicap: Option<Fixed>,
+    /// `EASY_AI_SPEED_HANDICAP` (float).
+    pub easy_ai_speed_handicap: Option<Fixed>,
     /// `cfgFACING_WEIGHT` (float; 0.2 in every Armada II family header): the
     /// share of a hit's system-location weight that comes from the distance of
     /// the shooter's firing node to each system's aim hardpoints (SIM-39; the
@@ -1093,8 +1192,38 @@ impl CfgRules {
         }
     }
 
+    /// The engine's computer-player handicaps when `RTS_CFG.h` does not set them, per level
+    /// ([`AiDifficulty`]), as `(build-time factor, cost factor)`: the same in the stock Armada II
+    /// executable and the Roots engine (read from the executables, static).
+    pub const DEFAULT_AI_HANDICAPS: [(f32, f32); 3] = [(1.2, 1.2), (0.75, 0.75), (0.5, 0.5)];
+
+    /// The factor a computer player of `level` builds its items' build time with: the
+    /// level's `EASY_`, `MEDIUM_` or `HARD_AI_SPEED_HANDICAP`, else the engine's own
+    /// ([`DEFAULT_AI_HANDICAPS`](CfgRules::DEFAULT_AI_HANDICAPS)). In single precision, as the
+    /// header's `float` reads.
+    pub fn ai_speed_handicap(&self, level: AiDifficulty) -> f32 {
+        let set = match level {
+            AiDifficulty::Easy => self.easy_ai_speed_handicap,
+            AiDifficulty::Medium => self.medium_ai_speed_handicap,
+            AiDifficulty::Hard => self.hard_ai_speed_handicap,
+        };
+        set.map_or(Self::DEFAULT_AI_HANDICAPS[level as usize].0, Fixed::to_f32)
+    }
+
+    /// The factor a computer player of `level` pays its build costs with: the level's `EASY_`,
+    /// `MEDIUM_` or `HARD_AI_COST_HANDICAP`, else the engine's own
+    /// ([`DEFAULT_AI_HANDICAPS`](CfgRules::DEFAULT_AI_HANDICAPS)). In single precision.
+    pub fn ai_cost_handicap(&self, level: AiDifficulty) -> f32 {
+        let set = match level {
+            AiDifficulty::Easy => self.easy_ai_cost_handicap,
+            AiDifficulty::Medium => self.medium_ai_cost_handicap,
+            AiDifficulty::Hard => self.hard_ai_cost_handicap,
+        };
+        set.map_or(Self::DEFAULT_AI_HANDICAPS[level as usize].1, Fixed::to_f32)
+    }
+
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 16] = [
+    pub const KEYS: [&'static str; 20] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -1111,11 +1240,15 @@ impl CfgRules {
         "EASY_MINING_MODIFIER",
         "HARD_MINING_MODIFIER",
         "STATION_PLACEMENT_GRID_SIZE",
+        "MEDIUM_AI_COST_HANDICAP",
+        "MEDIUM_AI_SPEED_HANDICAP",
+        "EASY_AI_COST_HANDICAP",
+        "EASY_AI_SPEED_HANDICAP",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 16] {
+    fn texts(&self) -> [String; 20] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -1135,6 +1268,10 @@ impl CfgRules {
             real(self.easy_mining_modifier),
             real(self.hard_mining_modifier),
             real(self.station_placement_grid_size),
+            real(self.medium_ai_cost_handicap),
+            real(self.medium_ai_speed_handicap),
+            real(self.easy_ai_cost_handicap),
+            real(self.easy_ai_speed_handicap),
         ]
     }
 
@@ -1154,6 +1291,10 @@ impl CfgRules {
         let base_crew_per_sec = real("BASE_CREW_PER_SEC");
         let hard_ai_cost_handicap = real("HARD_AI_COST_HANDICAP");
         let hard_ai_speed_handicap = real("HARD_AI_SPEED_HANDICAP");
+        let medium_ai_cost_handicap = real("MEDIUM_AI_COST_HANDICAP");
+        let medium_ai_speed_handicap = real("MEDIUM_AI_SPEED_HANDICAP");
+        let easy_ai_cost_handicap = real("EASY_AI_COST_HANDICAP");
+        let easy_ai_speed_handicap = real("EASY_AI_SPEED_HANDICAP");
         let facing_weight = real("cfgFACING_WEIGHT");
         let deconstruct_percent_time = real("DECONSTRUCT_PERCENT_TIME");
         let biomatter_recycle_fraction = real("cfgBIOMATTER_RECYCLE_FRACTION");
@@ -1177,6 +1318,10 @@ impl CfgRules {
             freighters_per_nebula: int("cfgFREIGHTERS_PER_NEBULA"),
             hard_ai_cost_handicap,
             hard_ai_speed_handicap,
+            medium_ai_cost_handicap,
+            medium_ai_speed_handicap,
+            easy_ai_cost_handicap,
+            easy_ai_speed_handicap,
             facing_weight,
             facing_constant: int("cfgFACING_CONSTANT"),
             deconstruct_percent_time,
@@ -1445,6 +1590,8 @@ struct StartRule {
     crew: [Option<i64>; 2],
     /// `standardUnits`, as the race ODF lists them.
     units: Vec<String>,
+    /// Alternative lists affect peer agreement only on Armada I.
+    alternate: Option<[Vec<String>; 2]>,
 }
 
 impl Rules {
@@ -1992,7 +2139,7 @@ impl Rules {
     /// Read `RTS_CFG.h` as the layers inherit it (D11: a header may include its
     /// own name from the layer below, see [`crate::layered`]). An include
     /// cycle is an error.
-    pub(crate) fn load(vfs: &sta_vfs::Vfs, races: &Races) -> Result<(Self, Vec<Warning>), crate::ContentError> {
+    pub(crate) fn load(vfs: &sta_vfs::Vfs, races: &Races, profile: crate::Profile) -> Result<(Self, Vec<Warning>), crate::ContentError> {
         let resolved = crate::layered::resolve(vfs, "RTS_CFG.h", 0).map_err(|e| crate::ContentError::IncludeCycle(e.0))?.unwrap_or_default();
         let mut warnings = resolved.warnings;
         let (mut rules, parsed) = Self::from_header(&resolved.text);
@@ -2013,6 +2160,9 @@ impl Rules {
         }
         rules.upgrade_pod_maximum_tier = rules.upgrade_pod_maximum_tier.or(inherited.upgrade_pod_maximum_tier);
         rules.custom_fire_arcs = rules.custom_fire_arcs.or(inherited.custom_fire_arcs);
+        if profile == crate::Profile::Sta1Classic {
+            rules.a1_start_choices = crate::a1_start::Choices::from_labels(&crate::LabelMap::load(vfs), &mut warnings);
+        }
         rules.starts = races
             .iter()
             .map(|race| StartRule {
@@ -2023,6 +2173,8 @@ impl Rules {
                 lots: race.lots_stock.map(|n| n.clamp(0, 1_000_000_000)),
                 crew: [race.normal_crew, race.lots_crew].map(|v| v.map(|n| n.clamp(0, 1_000_000_000))),
                 units: race.standard_units.clone(),
+                alternate: (profile == crate::Profile::Sta1Classic)
+                    .then(|| [race.minimal_units.clone(), race.super_units.clone()]),
             })
             .collect();
         // Stems are ODF names, unique per install; lookups go stem first.
@@ -2217,6 +2369,13 @@ impl Rules {
                 out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), crate::digest::fixed_text(value)));
             }
         }
+        // The shallow and deep combat bands (#2258), only when set, so content without them keeps its hash.
+        let o = &self.overview;
+        for (key, value) in OverviewCfg::BAND_KEYS.iter().zip([o.skinny_combat_floor, o.skinny_combat_ceiling, o.deep_combat_floor, o.deep_combat_ceiling]) {
+            if let Some(value) = value {
+                out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), crate::digest::fixed_text(value)));
+            }
+        }
         // The facing keys (SIM-39), the recycle keys (SIM-45), the map edge buffer and the freighter node keys only when set, so content
         // without them keeps its hash.
         for (i, (key, value)) in CfgRules::KEYS.iter().zip(self.cfg.texts()).enumerate() {
@@ -2336,16 +2495,22 @@ impl Rules {
         for s in &self.starts {
             let opt = |v: Option<i64>| v.map_or_else(|| "-".to_owned(), |v| v.to_string());
             let nums = |v: [i64; 4]| format!("[{}]", v.map(|n| n.to_string()).join(","));
-            let value = Canon::new()
-                .text("race", &s.race)
+            let mut value = Canon::new();
+            value.text("race", &s.race)
                 .raw("slot", &opt(s.slot))
                 .raw("normal", &nums(s.normal))
                 .raw("lots", &nums(s.lots))
                 .raw("crew", &opt(s.crew[0]))
                 .raw("lots_crew", &opt(s.crew[1]))
-                .list("units", s.units.iter().map(|u| quoted(&u.to_ascii_lowercase())))
-                .finish();
-            out.push(DigestEntry::new(crate::digest::key("race:", &s.stem), value));
+                .list("units", s.units.iter().map(|u| quoted(&u.to_ascii_lowercase())));
+            if let Some([minimal, super_side]) = &s.alternate {
+                for (key, list) in [("minimal", minimal), ("super", super_side)] {
+                    if !list.is_empty() {
+                        value.list(key, list.iter().map(|u| quoted(&u.to_ascii_lowercase())));
+                    }
+                }
+            }
+            out.push(DigestEntry::new(crate::digest::key("race:", &s.stem), value.finish()));
         }
         out
     }
@@ -2953,6 +3118,26 @@ mod cfg_tests {
     }
 
     #[test]
+    fn computer_handicaps_read_each_level_and_fall_back_to_the_engine() {
+        let (r, w) = Rules::from_header(
+            "float EASY_AI_SPEED_HANDICAP = 1.5;\nfloat MEDIUM_AI_COST_HANDICAP = 0.25;\nfloat HARD_AI_COST_HANDICAP = 0.125;\n",
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let cfg = &r.cfg;
+        assert_eq!(cfg.ai_speed_handicap(AiDifficulty::Easy), 1.5);
+        assert_eq!(cfg.ai_cost_handicap(AiDifficulty::Medium), 0.25);
+        assert_eq!(cfg.ai_cost_handicap(AiDifficulty::Hard), 0.125);
+        // Unset entries take the engine's own values.
+        let [easy, medium, hard] = CfgRules::DEFAULT_AI_HANDICAPS;
+        assert_eq!(cfg.ai_cost_handicap(AiDifficulty::Easy), easy.1);
+        assert_eq!(cfg.ai_speed_handicap(AiDifficulty::Medium), medium.0);
+        assert_eq!(cfg.ai_speed_handicap(AiDifficulty::Hard), hard.0);
+        // A header value that is not a whole binary fraction keeps its single-precision value.
+        let (odd, _) = Rules::from_header("float MEDIUM_AI_SPEED_HANDICAP = 0.3;\n");
+        assert_eq!(odd.cfg.ai_speed_handicap(AiDifficulty::Medium), 0.3f32);
+    }
+
+    #[test]
     fn every_typed_key_is_listed_once() {
         let mut keys = TYPED_CFG_KEYS.to_vec();
         keys.sort();
@@ -2981,12 +3166,20 @@ mod cfg_tests {
         rules.cfg.resource_threat_penalty_coefficient = Some(Fixed::ONE);
         rules.cfg.easy_mining_modifier = Some(Fixed::from_int(3));
         rules.cfg.hard_mining_modifier = Some(Fixed::ONE);
+        rules.cfg.medium_ai_cost_handicap = Some(Fixed::ONE);
+        rules.cfg.medium_ai_speed_handicap = Some(Fixed::ONE);
+        rules.cfg.easy_ai_cost_handicap = Some(Fixed::ONE);
+        rules.cfg.easy_ai_speed_handicap = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.custom_fire_arcs = Some(false);
         rules.a1_dogfight = A1DogfightRules { pursuit_angle: Fixed::ONE, anchor_radius: Fixed::from_int(5) };
         rules.cloverleaf_radius_modifier = Some(Fixed::from_int(2));
         rules.a1_combat_area = A1CombatArea { floor: Fixed::ONE, ceiling: Fixed::from_int(90) };
+        rules.overview = OverviewCfg {
+            skinny_combat_floor: Some(Fixed::ONE), skinny_combat_ceiling: Some(Fixed::from_int(2)),
+            deep_combat_floor: Some(Fixed::from_int(3)), deep_combat_ceiling: Some(Fixed::from_int(4)), ..OverviewCfg::default()
+        };
         rules.a1_black_hole_pathing = A1BlackHolePathing { cost: Some(350), safety: Fixed::from_int(2) };
         rules.a1_asteroid_pathing = A1AsteroidPathing { belt_cost: 201, width: Fixed::from_int(150) };
         let pop = PopulationRules { levels: [Fixed::from_int(1000); 4], civilian_rate_modifier: Fixed::ONE };
@@ -3207,6 +3400,39 @@ mod overview_cfg_tests {
         assert_eq!((c.where_mode(), c.height_bounds(), w), (1, (-20.0, 30.0), 0));
         assert_eq!(c.grid_fx_max_size, Some(Fixed::from_int(12)));
         assert_eq!(parse("int cfgTACTICAL_WHERE_MODE = soon;\n").1, 1);
+    }
+
+    /// The three combat bands (#2258): the map depth picks its own pair, a key the header omits keeps
+    /// the executable's value for that pair, and a bad value is treated as unset.
+    #[test]
+    fn the_map_depth_picks_one_of_three_combat_bands() {
+        let (c, w) = parse("float SKINNY_SHIP_COMBAT_FLOOR = -5.0;\nfloat SKINNY_SHIP_COMBAT_CEILING = 25.0;\nfloat SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\nfloat DEEP_SPACE_SHIP_COMBAT_FLOOR = 150.0;\nfloat DEEP_SPACE_SHIP_COMBAT_CEILING = -90.0;\n");
+        let fx = |v: i32| Fixed::from_int(v);
+        assert_eq!(w, 0);
+        assert_eq!(c.combat_height_band(MapDepth::Skinny), (fx(-5), fx(25)));
+        assert_eq!(c.combat_height_band(MapDepth::Normal), (fx(-20), fx(60)));
+        assert_eq!(c.combat_height_band(MapDepth::Deep), (fx(-90), fx(150)), "a swapped pair is ordered");
+        let (bare, _) = parse("");
+        let bands = [MapDepth::Skinny, MapDepth::Normal, MapDepth::Deep].map(|d| bare.combat_height_band(d));
+        assert!(bands[0].1 < bands[1].1 && bands[1].1 < bands[2].1, "the executable's pairs widen with the depth: {bands:?}");
+        let (half, _) = parse("float DEEP_SPACE_SHIP_COMBAT_CEILING = 500.0;\nfloat SKINNY_SHIP_COMBAT_FLOOR = nonsense;\n");
+        assert_eq!(half.combat_height_band(MapDepth::Deep), (bands[2].0, fx(500)));
+        assert_eq!(half.combat_height_band(MapDepth::Skinny), bands[0]);
+    }
+
+    /// The simulation reads the shallow and deep pairs, so a mod's values move the content digest and each
+    /// key is a typed key; content without them keeps its digest.
+    #[test]
+    fn the_shallow_and_deep_pairs_are_digested_only_when_set() {
+        let base = Rules::default().digest_entries();
+        for key in OverviewCfg::BAND_KEYS {
+            assert!(TYPED_CFG_KEYS.contains(&key), "{key}");
+            let (rules, _) = Rules::from_header(&format!("float {key} = 12.0;\n"));
+            let entries = rules.digest_entries();
+            assert!(entries.iter().any(|e| e.key == format!("RTS_CFG.h:{key}")), "{key}");
+            assert_eq!(entries.len(), base.len() + 1, "{key} adds exactly its own entry");
+        }
+        assert_eq!(Rules::from_header("float SHIP_COMBAT_FLOOR = 0.0;\n").0.digest_entries().len(), base.len());
     }
 
     /// The switch is read only where the Fleet Operations hook reads it; Armada I has no gesture at all.

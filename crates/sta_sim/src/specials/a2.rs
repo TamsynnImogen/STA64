@@ -22,6 +22,7 @@ mod federation;
 pub use federation::galaxy_separation_product;
 #[path = "stock.rs"]
 mod stock;
+pub use stock::affector_pulse_period;
 #[cfg(test)]
 pub(super) use {channel::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS, stock::AURA_AUTO_OFF_MODE, stock::AURA_AUTO_OFF_WINDOW_SECONDS};
 #[path = "field_time.rs"]
@@ -408,6 +409,22 @@ impl State {
         self.channels.iter().any(|c| c.source == id && c.slot == slot)
     }
 
+    /// The specials switched on or running, as (unit, special slot): a self-destruct countdown, a
+    /// regeneration, a speed boost or an area effect, a switched-on resource button, a sustained
+    /// beam and a gate, projection or fusion. The special button shows them lit, and the
+    /// computer's special-weapon choice reads them as specials in use
+    /// ([`crate::Sim::special_in_use`]). A unit may be listed more than once.
+    pub(crate) fn active_slots(&self, tick: Tick) -> impl Iterator<Item = (EntityId, u8)> + '_ {
+        self.effects.iter().filter_map(move |e| match e.status {
+            Status::Destruct(slot) | Status::Regenerate(slot) if e.until > tick => Some((e.target, slot)),
+            Status::Stock(status) if e.until > tick => status.slot().map(|slot| (e.target, slot)),
+            Status::Fleet(fleet_ops4::Status::ResourceOn(slot)) => Some((e.target, slot)),
+            _ => None,
+        })
+        .chain(self.channels.iter().filter(move |c| c.until > tick).map(|c| (c.source, c.slot)))
+        .chain(self.federation.active(tick))
+    }
+
     /// Switch off the sustained beam `id` runs from its special in `slot`, if any.
     pub(crate) fn end_channel(&mut self, id: EntityId, slot: u8) {
         self.channels.retain(|c| c.source != id || c.slot != slot);
@@ -618,22 +635,7 @@ impl State {
         view.cooling.sort_unstable();
         view.ready_at.extend(self.cooling.iter().filter(|r| r.2 > tick).copied());
         view.ready_at.sort_unstable();
-        view.active
-            .extend(self.effects.iter().filter_map(|e| match e.status {
-                Status::Destruct(slot) | Status::Regenerate(slot) if e.until > tick => {
-                    Some((e.target, slot))
-                }
-                Status::Stock(status) if e.until > tick => status.slot().map(|slot| (e.target, slot)),
-                Status::Fleet(fleet_ops4::Status::ResourceOn(slot)) => Some((e.target, slot)),
-                _ => None,
-            }));
-        view.active.extend(
-            self.channels
-                .iter()
-                .filter(|c| c.until > tick)
-                .map(|c| (c.source, c.slot)),
-        );
-        view.active.extend(self.federation.active(tick));
+        view.active.extend(self.active_slots(tick));
         view.assimilated.extend(self.effects.iter().filter_map(|e| match e.status {
             Status::Stock(stock::Status::Assimilated(key)) => Some((e.target, key)),
             Status::Fleet(fleet_ops4::Status::ExtraWeapon(key)) if e.until > tick => Some((e.target, key)),
@@ -763,6 +765,62 @@ impl Specials {
         }
         self.a2.effects.retain(|e| e.target != new || !matches!(e.status, Status::Stock(stock::Status::Slow(_))));
         self.a2.effects.extend(copies);
+    }
+
+    /// `transferStats` under the Fleet Operations hooks: the other timed effects running on `old`
+    /// run on `new` unscaled, for the time they have left (read from the hooks, static): a shared
+    /// sight, a drain, a speed or chant buff, an invulnerability or remodulation, a stasis hold,
+    /// a boarding party, a sleeper's spy and the hooks' repair effect. Effects `old` cast on
+    /// itself name `new` as their source. Cloak effects, a ram and an extra weapon are no part of
+    /// it (the cloak and the extra weapons have their own transfer, a ram names its target).
+    /// Walked in the effect list's order and recorded one by one, so the result is deterministic.
+    pub(crate) fn copy_timed_effects(&mut self, old: EntityId, new: EntityId, now: Tick) {
+        let copies: Vec<Effect> = self.a2.effects.iter()
+            .filter(|e| e.target == old && e.until > now && Self::carried_timed_effect(e.status))
+            .map(|e| Effect { target: new, source: if e.source == old { new } else { e.source }, ..*e })
+            .collect();
+        for effect in copies {
+            self.a2.record_effect(effect);
+        }
+        self.a1.copy_stasis(old, new, now);
+    }
+
+    /// The statuses [`Self::copy_timed_effects`] carries.
+    fn carried_timed_effect(status: Status) -> bool {
+        match status {
+            Status::Drain | Status::Remodulate | Status::Chant | Status::Boarding { .. } => true,
+            Status::Stock(status) => matches!(status, stock::Status::Intel { .. } | stock::Status::Boost(_)),
+            Status::Fleet(status) => matches!(status,
+                fleet_ops4::Status::Drain { .. } | fleet_ops4::Status::Boarding { .. }
+                | fleet_ops4::Status::Spy(_) | fleet_ops4::Status::Repair),
+            _ => false,
+        }
+    }
+
+    /// A timed effect of the kind named `status` on `id` until `until` (tests).
+    #[cfg(test)]
+    pub(crate) fn hold_effect_for_test(&mut self, id: EntityId, status: &str, until: Tick) {
+        let status = match status {
+            "drain" => Status::Drain,
+            "remodulate" => Status::Remodulate,
+            "chant" => Status::Chant,
+            "intel" => Status::Stock(stock::Status::Intel { observer: PlayerId(1), fleet: false }),
+            "boost" => Status::Stock(stock::Status::Boost(0)),
+            "fleet_drain" => Status::Fleet(fleet_ops4::Status::Drain { index: 0, per_second: Fixed::ONE }),
+            "spy" => Status::Fleet(fleet_ops4::Status::Spy(PlayerId(1))),
+            other => panic!("unknown test effect {other}"),
+        };
+        self.a2.effects.push(Effect { target: id, source: id, weapon: ContentKey(0), status, until });
+    }
+
+    /// The remaining time of the effect `status` (as named by [`Self::hold_effect_for_test`]) on
+    /// `id`, if any.
+    #[cfg(test)]
+    pub(crate) fn effect_left_for_test(&self, id: EntityId, status: &str, now: Tick) -> Option<Tick> {
+        let mut probe = Self::default();
+        probe.hold_effect_for_test(id, status, 0);
+        let wanted = probe.a2.effects[0].status;
+        self.a2.effects.iter().find(|e| e.target == id && e.status == wanted && e.until > now).map(|e| e.until - now)
     }
 
     /// A gravity slow of `id` to `fraction` of its speed (tests).

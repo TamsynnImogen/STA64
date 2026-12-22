@@ -54,6 +54,9 @@ pub struct ContentDb {
     /// The Armada II family's base plan, laid under every plan file by the computer player
     /// (host-side only: not digested).
     base_plan: Option<Arc<crate::Aip>>,
+    /// The Armada II family's plan folder, every file by lower-cased file name: the files the
+    /// skirmish computer player switches between (host-side only: not digested).
+    plan_files: Arc<BTreeMap<String, crate::Aip>>,
     /// Definition-key-aligned immutable map rules; weapons have no policy.
     map_confinement: Vec<Option<crate::ConfinementRules>>,
     construction_confinement: Vec<Option<crate::ConfinementRules>>,
@@ -114,6 +117,20 @@ impl ContentDb {
     /// the host's computer player reads it, so it is not in the digest.
     pub fn base_plan(&self) -> Option<&crate::Aip> {
         self.base_plan.as_deref()
+    }
+
+    /// A file of the Armada II family's plan folder by file name, case ignored, as the engines
+    /// find a cached plan file when one is loaded into a team (read from the executable, static).
+    /// `None` for Armada I, for a mount without it and for content built in code. Only the
+    /// host's computer player reads it, so it is not in the digest.
+    pub fn plan_file(&self, name: &str) -> Option<&crate::Aip> {
+        self.plan_files.get(&name.to_ascii_lowercase())
+    }
+
+    /// This database with `aip` in the plan folder under `name`, as a mounted file would give it.
+    pub fn with_plan_file(mut self, name: &str, aip: crate::Aip) -> Self {
+        Arc::make_mut(&mut self.plan_files).insert(name.to_ascii_lowercase(), aip);
+        self
     }
 
     /// This database with `aip` as the base plan, as the mounted file would give it.
@@ -451,7 +468,7 @@ impl ContentDb {
                 }
             }
         }
-        let (rules, rule_warnings) = crate::Rules::load(vfs, &races)?;
+        let (rules, rule_warnings) = crate::Rules::load(vfs, &races, profile)?;
         let rules = rules
             .with_normal_weapon_tech(matches!(profile, Profile::Fo4 | Profile::FleetOps4)
                 && crate::profile::a2fo_module_selected(vfs, "A2FONormalWeaponTech"))
@@ -467,6 +484,7 @@ impl ContentDb {
         warnings.extend(rule_warnings);
         if profile.is_armada2() {
             db.base_plan = crate::aip::base_plan(vfs, &mut warnings).map(Arc::new);
+            db.plan_files = Arc::new(crate::aip::plan_files(vfs, &mut warnings));
         }
         if profile == Profile::Sta1Classic || profile.is_armada2() {
             db.instant_action = Arc::new(crate::aip::instant_action_plans(vfs, profile, db.base_plan.as_deref(), &mut warnings));
@@ -568,15 +586,16 @@ impl ContentDb {
             matches!(def, Def::Weapon(w) if self.profile == Profile::Sta1Classic
                 && w.kind == crate::WeaponKind::Beam && w.class.0 == "phaser" && w.duration > 0)
         }).map(|(name, _)| name.clone()).collect();
-        let mut warnings = crate::launch::attach(
+        // First: the build launch reads each unit's class radius.
+        let mut warnings = crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile);
+        warnings.extend(crate::launch::attach(
             vfs,
             self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }),
             &gate_weapons,
             &torpedo_weapons,
             &a1_phasers,
             self.profile,
-        );
-        warnings.extend(crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
+        ));
         crate::model_sphere::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }));
         warnings.extend(crate::repair_geometry::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
         if self.profile == Profile::Native {
@@ -1525,7 +1544,7 @@ impl ContentBuilder {
         }).collect();
         let mut db = ContentDb {
             defs, profile: self.profile, features: self.features, resources,
-            tech: self.tech.map(Arc::new), instant_action: Arc::default(), base_plan: None, map_confinement, construction_confinement, has_map_confinement,
+            tech: self.tech.map(Arc::new), instant_action: Arc::default(), base_plan: None, plan_files: Arc::default(), map_confinement, construction_confinement, has_map_confinement,
             map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(), strategic_map: crate::StrategicMap::default(), team_palette: Arc::default(),
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), sim_explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
@@ -1587,7 +1606,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _, combat_orders_refused: _, controller: _, orders_refused: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, weapon_for_ships: _, can_have_orbital_station: _, fleet_cap: _, required_allied_race: _, buildable_by_owner_race_only: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, movement_control: _, hull: _, self_destruct_blast: _, wreckage: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
-        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, launch_rise: _, sphere_centre_height: _, radius: _, sphere_radius: _,
+        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, launch_rise: _, sphere_centre_height: _, build_radius: _, radius: _, sphere_radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _, mining_resources: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, holds: _, mining_rate: _, transfer_rate: _, freight_transfer: _, freight_conversion: _, latinum_freighter: _, mine_array: _, destroyed_cost: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, skip_craft_separation: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, freighter_size: _, life: _, auto_expire: _, a1_infinite_moon: _, a1_scout: _,
@@ -1822,6 +1841,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     }
     if u.sphere_centre_height != Fixed::ZERO {
         c.fixed("sphere_centre_height", u.sphere_centre_height);
+    }
+    if u.build_radius != Fixed::ZERO {
+        c.fixed("build_radius", u.build_radius);
     }
     if let Some(gate) = db.launch_wormhole(u) {
         c.text("launch_wormhole", &gate.odf)

@@ -145,11 +145,7 @@ fn fleet(setup: &GameSetup, races: &Races, local: PlayerId) -> Vec<StartingShip>
     let Some(start) = setup.map.start_for(local.0) else {
         return Vec::new();
     };
-    let loadout = races.loadout_with_mode(
-        &setup.content,
-        &player.race,
-        setup.options.starting_resources,
-    );
+    let loadout = sta_sim::start::match_loadout(setup, races, player);
     let places = start.spawn_points(
         loadout.units.len(),
         Fixed::from_int(sta_sim::start::START_SPACING),
@@ -408,11 +404,15 @@ fn start(
     let configuration = if mission.is_some() {
         "Campaign mission".to_owned()
     } else {
+        let resources = match setup.options.armada_one_start.filter(|_| setup.content.profile() == Profile::Sta1Classic) {
+            Some(start) => super::a1_start::units_caption(start.units, strings.as_deref()),
+            None => format!("{:?} resources", setup.options.starting_resources),
+        };
         let mut configuration = format!(
-            "{} seats  ·  {}  ·  {:?} resources  ·  {}",
+            "{} seats  ·  {}  ·  {}  ·  {}",
             setup.players.len(),
             active.speed.label(),
-            setup.options.starting_resources,
+            resources,
             active.fog.label()
         );
         if setup.content.profile() == Profile::Sta1Classic && setup.options.directors_cut {
@@ -421,7 +421,12 @@ fn start(
         if sta_sim::setup::GameOptions::warp_offered(&setup.content) && !setup.options.allow_warp {
             configuration.push_str("  ·  Warp disabled");
         }
-        if let Some(limit) = setup
+        match setup.options.map_depth_counted(&setup.content) {
+            sta_content::MapDepth::Skinny => configuration.push_str("  ·  Skinny map"),
+            sta_content::MapDepth::Deep => configuration.push_str("  ·  Deep map"),
+            sta_content::MapDepth::Normal => {}
+        }
+        if setup.content.profile() != Profile::Sta1Classic && let Some(limit) = setup
             .content
             .rules()
             .officer_limit(setup.options.officer_limit as usize)

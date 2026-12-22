@@ -623,6 +623,7 @@ impl Session {
         if host {
             if s.cfg.content.profile() == sta_content::Profile::Sta1Classic {
                 s.options.armada_one_diplomacy = Some(ArmadaOneDiplomacy::Alliances);
+                s.options.armada_one_start = super::a1_start::initial(&s.cfg.content);
             }
             s.host_race = s.race_for_slot(0);
             s.set_map_unchecked(0);
@@ -928,6 +929,7 @@ impl Session {
     pub fn set_options(&mut self, options: GameOptions) {
         if self.host
             && options != self.options
+            && options.valid_start_stock()
             && options.tech_level < super::tech_level::count(self.cfg.content.profile())
         {
             if options.tech_level != self.options.tech_level {
@@ -1837,7 +1839,14 @@ pub fn on_buttons(
                 ret.0 = Screen::Lobby;
                 next.set(Screen::MapSelect);
             }
-            MpAct::CycleResources => {
+            MpAct::ArmadaOneStart(field) => {
+                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
+                    let mut options = s.view().options;
+                    field.change(&data.content, &mut options);
+                    s.set_options(options);
+                }
+            }
+            MpAct::CycleResources if data.content.profile() != sta_content::Profile::Sta1Classic => {
                 if let Some(s) = mp.session.as_mut() {
                     let mut o = s.view().options;
                     o.starting_resources = match o.starting_resources {
@@ -1847,6 +1856,7 @@ pub fn on_buttons(
                     s.set_options(o);
                 }
             }
+            MpAct::CycleResources => {}
             MpAct::SetBuildTime(percent) => {
                 if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
                     let mut options = s.view().options;
@@ -1864,7 +1874,8 @@ pub fn on_buttons(
             }
             MpAct::CycleOfficers => {
                 let count = data.content.rules().officer_limits.len();
-                if let (Some(s), true) = (mp.session.as_mut(), data.show_officer_limit && count > 0) {
+                let enabled = data.content.profile() != sta_content::Profile::Sta1Classic && data.show_officer_limit && count > 0;
+                if let (Some(s), true) = (mp.session.as_mut(), enabled) {
                     let mut o = s.view().options;
                     o.officer_limit = ((o.officer_limit as usize + 1) % count) as u32;
                     s.set_options(o);
@@ -1897,6 +1908,18 @@ pub fn on_buttons(
                 }
             }
             MpAct::ToggleWarp => {}
+            MpAct::CycleMapDepth if data.map_depth_offered() => {
+                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
+                    let mut o = s.view().options;
+                    o.map_depth = match o.map_depth {
+                        sta_content::MapDepth::Skinny => sta_content::MapDepth::Normal,
+                        sta_content::MapDepth::Normal => sta_content::MapDepth::Deep,
+                        sta_content::MapDepth::Deep => sta_content::MapDepth::Skinny,
+                    };
+                    s.set_options(o);
+                }
+            }
+            MpAct::CycleMapDepth => {}
         }
     }
 }

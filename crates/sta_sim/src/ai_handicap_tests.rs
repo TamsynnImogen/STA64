@@ -1,0 +1,234 @@
+//! Computer players' build-time and build-cost handicaps ([`super`]). ODFs, header values and
+//! costs are invented.
+
+use std::sync::Arc;
+
+use sta_content::{ContentDb, DestroyedCost, MapDef, Profile, Rules};
+use sta_core::{Fixed, PlayerId, TeamId, Vec3};
+
+use super::{SKIRMISH_EASY, SKIRMISH_HARD};
+use crate::command::{Command, CommandKind, Order};
+use crate::economy::Economy;
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::{Sim, SimEvent, WorldSource};
+
+const HUMAN: PlayerId = PlayerId(0);
+const EASY: PlayerId = PlayerId(1);
+const MEDIUM: PlayerId = PlayerId(2);
+const HARD: PlayerId = PlayerId(3);
+
+const FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// An invented header: each level's build-time and cost factors.
+const HEADER: &str = "float EASY_AI_SPEED_HANDICAP = 1.5;\nfloat MEDIUM_AI_SPEED_HANDICAP = 0.4;\n\
+    float HARD_AI_SPEED_HANDICAP = 0.25;\nfloat EASY_AI_COST_HANDICAP = 2.0;\n\
+    float MEDIUM_AI_COST_HANDICAP = 0.3;\nfloat HARD_AI_COST_HANDICAP = 0.125;\n";
+
+/// Invented ODFs: a yard, a ship and a station, each 20 seconds.
+fn odfs() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("yard", "classLabel = \"shipyard\"\nbuildTime = 20\nbuildItem0 = \"cruiser\"\n"),
+        ("cruiser", "classLabel = \"wingman\"\nship = 1\nbuildTime = 20\ndilithiumCost = 100\nmetalCost = 75\ncrewCost = 7\n"),
+        ("outpost", "classLabel = \"starbase\"\nbuildTime = 20\ndilithiumCost = 41\n"),
+    ]
+}
+
+fn content(profile: Profile, header: &str) -> Arc<ContentDb> {
+    let files = odfs();
+    let stems: Vec<String> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+    let (db, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &stems, &mut |file, layer| {
+        let name = file.trim_end_matches(".odf");
+        files.iter().find(|(stem, _)| layer == 0 && *stem == name).map(|(_, text)| (*text).to_owned())
+    })
+    .unwrap();
+    let (rules, warnings) = Rules::from_header(header);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    Arc::new(db.with_rules(rules))
+}
+
+/// A human seat and one computer seat of each level, on `map`.
+fn setup(db: &Arc<ContentDb>, map: MapDef, options: GameOptions) -> GameSetup {
+    let seat = |id: PlayerId, control| PlayerSetup { id, team: TeamId(id.0), race: "fx".into(), control };
+    GameSetup {
+        seed: 3,
+        map: Arc::new(map),
+        content: Arc::clone(db),
+        players: vec![
+            seat(HUMAN, Control::Human),
+            seat(EASY, Control::Ai(SKIRMISH_EASY.into())),
+            seat(MEDIUM, Control::Ai("skirmish".into())),
+            seat(HARD, Control::RemoteAi(SKIRMISH_HARD.into())),
+        ],
+        options,
+    }
+}
+
+fn ticks(sim: &Sim, name: &str, owner: PlayerId) -> u64 {
+    let db = sim.content.as_deref().unwrap();
+    crate::production::ticks_of(db, db.key(name).unwrap(), &sim.production.build_times(), owner)
+}
+
+fn cost(sim: &Sim, name: &str, owner: PlayerId) -> Vec<i64> {
+    let db = sim.content.as_deref().unwrap();
+    let def = db.unit(db.key(name).unwrap()).unwrap();
+    sim.economy.build_cost(owner, &def.build.cost).iter().map(|c| c.to_bits() >> 32).collect()
+}
+
+fn mission_map() -> MapDef {
+    MapDef { mission: Some("invented".into()), ..MapDef::empty() }
+}
+
+#[test]
+fn each_computer_level_builds_in_its_handicapped_time() {
+    for profile in FAMILY {
+        let db = content(profile, HEADER);
+        let sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+        // 20 seconds is 600 ticks; every item, station or ship.
+        for name in ["cruiser", "outpost"] {
+            assert_eq!(ticks(&sim, name, HUMAN), 600, "{profile:?} {name}");
+            assert_eq!(ticks(&sim, name, EASY), 900, "{profile:?} {name}");
+            assert_eq!(ticks(&sim, name, MEDIUM), 240, "{profile:?} {name}");
+            assert_eq!(ticks(&sim, name, HARD), 150, "{profile:?} {name}");
+        }
+        // A scripted mission does not change the build time.
+        let mission = Sim::from_setup(&setup(&db, mission_map(), GameOptions::default()));
+        assert_eq!(ticks(&mission, "cruiser", HARD), 150, "{profile:?}");
+        // The game-setup modifier applies after the handicap, to the items it scales only.
+        let half = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions { build_time_percent: 50, ..GameOptions::default() }));
+        assert_eq!(ticks(&half, "cruiser", MEDIUM), 120, "{profile:?}");
+        assert_eq!(ticks(&half, "outpost", MEDIUM), 240, "{profile:?}");
+        assert_eq!(ticks(&half, "cruiser", HUMAN), 300, "{profile:?}");
+    }
+}
+
+#[test]
+fn the_engine_handicaps_apply_when_the_header_has_none() {
+    let db = content(Profile::Sta2Classic, "");
+    let sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+    let cfg = sta_content::CfgRules::default();
+    for (seat, level) in [(EASY, sta_content::AiDifficulty::Easy), (MEDIUM, sta_content::AiDifficulty::Medium), (HARD, sta_content::AiDifficulty::Hard)] {
+        let want = sta_core::seconds_to_ticks(f64::from(20.0f32 * cfg.ai_speed_handicap(level)));
+        assert_eq!(ticks(&sim, "cruiser", seat), want, "{level:?}");
+        let pay = (100.0 * f64::from(cfg.ai_cost_handicap(level))).trunc() as i64;
+        assert_eq!(cost(&sim, "cruiser", seat)[0], pay, "{level:?}");
+    }
+}
+
+#[test]
+fn armada_one_and_native_take_no_handicap() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let db = content(profile, HEADER);
+        let sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+        for seat in [EASY, MEDIUM, HARD] {
+            assert_eq!(ticks(&sim, "cruiser", seat), ticks(&sim, "cruiser", HUMAN), "{profile:?}");
+            assert_eq!(cost(&sim, "cruiser", seat), cost(&sim, "cruiser", HUMAN), "{profile:?}");
+        }
+    }
+}
+
+#[test]
+fn computer_seats_pay_truncated_handicapped_costs_outside_missions() {
+    for profile in FAMILY {
+        let db = content(profile, HEADER);
+        let sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+        let [d, _, m, _] = [0, 1, 2, 3];
+        assert_eq!((cost(&sim, "cruiser", HUMAN)[d], cost(&sim, "cruiser", HUMAN)[m]), (100, 75), "{profile:?}");
+        assert_eq!((cost(&sim, "cruiser", EASY)[d], cost(&sim, "cruiser", EASY)[m]), (200, 150), "{profile:?}");
+        // 0.3 in single precision is a little above 0.3: 30.000001 and 22.500001, truncated.
+        assert_eq!((cost(&sim, "cruiser", MEDIUM)[d], cost(&sim, "cruiser", MEDIUM)[m]), (30, 22), "{profile:?}");
+        assert_eq!((cost(&sim, "cruiser", HARD)[d], cost(&sim, "cruiser", HARD)[m]), (12, 9), "{profile:?}");
+        assert_eq!(cost(&sim, "outpost", HARD)[d], 5, "{profile:?}");
+        // In a scripted mission every seat pays the plain cost.
+        let mission = Sim::from_setup(&setup(&db, mission_map(), GameOptions::default()));
+        assert_eq!(cost(&mission, "cruiser", HARD), cost(&mission, "cruiser", HUMAN), "{profile:?}");
+    }
+}
+
+/// A hard computer seat's yard starts the ship for the handicapped cost, keeps the crew cost
+/// whole, finishes in the handicapped time and a cancel gives back what it paid.
+#[test]
+fn a_computer_yard_pays_and_builds_with_its_handicap() {
+    let db = content(Profile::Sta2Classic, HEADER);
+    let mut sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+    let start = [Fixed::from_int(1000), Fixed::ZERO, Fixed::from_int(1000), Fixed::ZERO];
+    sim.economy.set_stock(HARD, start);
+    sim.economy.set_personnel(HARD, Some(Fixed::from_int(50)), None);
+    let yard = sim.spawn_def(db.key("yard").unwrap(), HARD, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let what = db.key("cruiser").unwrap();
+    sim.step(&[Command { player: HARD, seq: 0, kind: CommandKind::Order(Order::Build { builder: yard, what, at: None }) }]);
+    let stock = sim.economy.stock_of(HARD);
+    assert_eq!((stock[0], stock[2]), (Fixed::from_int(1000 - 12), Fixed::from_int(1000 - 9)));
+    let mut built = None;
+    for tick in 1..=400u64 {
+        let out = sim.step(&[]);
+        if out.events.iter().any(|e| matches!(e, SimEvent::Built { builder, .. } if *builder == yard)) {
+            built = Some(tick);
+            break;
+        }
+    }
+    let built = built.expect("the yard finished the ship");
+    assert!((149..=151).contains(&built), "finished after {built} ticks");
+}
+
+#[test]
+fn the_views_build_cost_equals_what_the_economy_charges_a_computer_seat() {
+    let db = content(Profile::Sta2Classic, HEADER);
+    let mut sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+    // A race that uses no dilithium and pays half its latinum (invented).
+    let mut rule = sim.economy.seat_rule(HARD);
+    rule.unused[0] = true;
+    rule.latinum_scale = Fixed::from_f64(0.5);
+    sim.economy.set_seat_rule(HARD, rule);
+    let raw: Vec<Fixed> = [100, 41, 75, 9].map(Fixed::from_int).to_vec();
+    let charged = sim.economy.build_cost(HARD, &raw);
+    assert_eq!(charged[0], Fixed::ZERO, "the unused resource is not charged");
+    let view = sim.view();
+    assert_eq!(view.build_cost(HARD, &raw), charged);
+    for seat in [HUMAN, EASY, MEDIUM] {
+        assert_eq!(view.build_cost(seat, &raw), sim.economy.build_cost(seat, &raw));
+    }
+}
+
+#[test]
+fn destroyed_costs_take_the_cost_handicap_unrounded_and_crew_stays_whole() {
+    let mut eco = Economy::default();
+    let owner = PlayerId(1);
+    eco.set_stock(owner, [Fixed::from_int(100); 4]);
+    eco.set_personnel(owner, Some(Fixed::from_int(20)), None);
+    eco.set_ai_cost(vec![(owner, 0.3f32.to_bits())]);
+    let cost = DestroyedCost { resources: [5, 10, -10, 0].map(Fixed::from_int), crew: Fixed::from_int(3) };
+    eco.charge_destroyed(owner, &cost);
+    let stock = eco.stock_of(owner);
+    let expect = |paid: f32| Fixed::from_int(100) - Fixed::from_f64(f64::from(paid * 0.3f32));
+    assert_eq!(stock[0], expect(5.0), "1.5, not truncated");
+    assert_eq!(stock[1], expect(10.0));
+    assert_eq!(stock[2], expect(-10.0), "a refund is scaled too");
+    assert_eq!(stock[3], Fixed::from_int(100));
+    assert_eq!(eco.crew_of(owner), Some(Fixed::from_int(17)));
+    // A seat without a handicap pays the plain cost.
+    let other = PlayerId(2);
+    eco.set_stock(other, [Fixed::from_int(100); 4]);
+    eco.charge_destroyed(other, &cost);
+    assert_eq!(eco.stock_of(other)[0], Fixed::from_int(95));
+}
+
+#[test]
+fn handicaps_are_saved_and_hashed() {
+    let db = content(Profile::Fo4, HEADER);
+    let sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+    let back = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+    assert_eq!(back.digest(), sim.digest());
+    assert_eq!(back.production.ai_build_time_rows(), sim.production.ai_build_time_rows());
+    assert_eq!(back.economy.ai_cost_rows(), sim.economy.ai_cost_rows());
+    assert_eq!(ticks(&back, "cruiser", HARD), 150);
+    // Another level at the same seat is another match.
+    let mut other = setup(&db, MapDef::empty(), GameOptions::default());
+    other.players[3].control = Control::Ai(SKIRMISH_EASY.into());
+    assert_ne!(Sim::from_setup(&other).digest(), sim.digest());
+    // A header that leaves every factor at one digests like a match without computer seats.
+    let ones = content(Profile::Fo4, "float EASY_AI_SPEED_HANDICAP = 1;\nfloat MEDIUM_AI_SPEED_HANDICAP = 1;\n\
+        float HARD_AI_SPEED_HANDICAP = 1;\nfloat EASY_AI_COST_HANDICAP = 1;\nfloat MEDIUM_AI_COST_HANDICAP = 1;\n\
+        float HARD_AI_COST_HANDICAP = 1;\n");
+    let plain = Sim::from_setup(&setup(&ones, MapDef::empty(), GameOptions::default()));
+    assert!(plain.production.ai_build_time_rows().is_empty() && plain.economy.ai_cost_rows().is_empty());
+}

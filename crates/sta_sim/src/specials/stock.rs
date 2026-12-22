@@ -1622,6 +1622,18 @@ const AURA_AUTO_OFF_QUIET_SECONDS: f64 = 10.0;
 /// executable, static).
 pub(crate) const AURA_AUTO_OFF_WINDOW_SECONDS: f64 = 0.25;
 
+/// How often a ranged affector's pulse comes round, in ticks, for its `timeBetween` of `interval` ticks. Stock
+/// Armada II, Fleet Operations 3.x and 4: the interval. Roots (read from the executable, static): the pulse
+/// timer runs at twice its rate through its last [`AURA_AUTO_OFF_WINDOW_SECONDS`] for every affector, so a
+/// period is the interval less half the window (at least one tick). The render's pulse ring beats by it.
+pub fn affector_pulse_period(profile: Profile, interval: Tick) -> Tick {
+    if profile != Profile::Fo4 {
+        return interval;
+    }
+    let window = interval.min(sta_core::seconds_to_ticks(AURA_AUTO_OFF_WINDOW_SECONDS)) / 2;
+    interval.saturating_sub(window).max(1)
+}
+
 /// Roots' auto-off aura: its pulse period and its check window, in ticks, or `None` for an aura that
 /// stays on. Only Roots has the rule, for an affector whose `hitChanceMod` is [`AURA_AUTO_OFF_MODE`]
 /// (read from the executable, static); the other games run the stock affector, which never checks.
@@ -1634,7 +1646,7 @@ pub(super) fn aura_auto_off(db: &ContentDb, w: &WeaponDef) -> Option<(Tick, Tick
             if db.profile() == Profile::Fo4 && w.base.hit_chance_mode == AURA_AUTO_OFF_MODE =>
         {
             let window = interval.min(sta_core::seconds_to_ticks(AURA_AUTO_OFF_WINDOW_SECONDS)) / 2;
-            Some((interval.saturating_sub(window).max(1), window.max(1)))
+            Some((affector_pulse_period(db.profile(), interval), window.max(1)))
         }
         _ => None,
     }

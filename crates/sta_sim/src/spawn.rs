@@ -28,7 +28,7 @@ impl Sim {
         Self::spawn_setup(s, &[])
     }
 
-    pub(crate) fn spawn_setup(s: &GameSetup, standard_seats: &[PlayerId]) -> (Sim, Vec<Warning>) {
+    pub(crate) fn spawn_setup(s: &GameSetup, replaced_seats: &[PlayerId]) -> (Sim, Vec<Warning>) {
         let mut sim = Sim::new(s.seed);
         let mut players: Vec<_> = s.players.iter().map(|p| (p.id, p.team)).collect();
         players.sort();
@@ -53,6 +53,10 @@ impl Sim {
         sim.idle_seats.dedup();
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
+        sim.map_depth = s.options.map_depth_counted(&s.content);
+        let (ai_build_time, ai_cost) = crate::ai_handicap::rows(s);
+        sim.production.set_ai_build_time(ai_build_time);
+        sim.economy.set_ai_cost(ai_cost);
         sim.production.set_build_time(Some(&s.content), s.options.build_time_counted(&s.content));
         sim.economy.set_mining_difficulty(crate::economy::mining_difficulty(s));
         sim.content = Some(Arc::clone(&s.content));
@@ -95,9 +99,7 @@ impl Sim {
                 continue;
             };
             let owner = o.owner.map_or(NEUTRAL, PlayerId);
-            if standard_seats.contains(&owner)
-                && s.content.unit(key).is_some_and(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station))
-            {
+            if replaced_seats.contains(&owner) && s.content.unit(key).is_some_and(crate::start::fleet_def) {
                 // Keep the map index stable for links between later objects.
                 placed.push(None);
                 continue;

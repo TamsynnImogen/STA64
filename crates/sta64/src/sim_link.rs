@@ -48,6 +48,8 @@ mod dying_tests;
 /// The running world source, its router and the last two views.
 #[derive(Resource)]
 pub struct SimLink {
+    /// Which game this link runs ([`SimLink::game`]): new for every link and every game swapped into one.
+    game: u64,
     source: SyncCell<Box<dyn WorldSource>>,
     router: SyncCell<Box<dyn CommandRouter>>,
     prev: Arc<WorldView>,
@@ -107,7 +109,13 @@ impl SimLink {
         let nodes = source.node_view();
         let systems = source.system_view();
         let impulse_caps = source.impulse_caps();
-        SimLink { source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, systems, impulse_caps, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
+        SimLink { game: next_game(), source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, systems, impulse_caps, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
+    }
+
+    /// A number for the game this link runs, unique in the process: client state kept per game (the station
+    /// copies, #2244) starts again when it changes (a new match, a loaded save, an editor checkpoint).
+    pub fn game(&self) -> u64 {
+        self.game
     }
 
     /// Commands submitted and not yet taken by a tick, in submission order (UI-55: a save keeps them).
@@ -132,6 +140,7 @@ impl SimLink {
     pub(crate) fn restore(&mut self, r: Restored) {
         let Restored { sim, replay, controllers, in_flight, next_seq } = r;
         *self.source.get() = Box::new(sim);
+        self.game = next_game();
         *self.router.get() = Box::new(sta_sim::command::LocalRouter::new());
         self.seq = next_seq;
         self.in_flight.clear();
@@ -167,6 +176,7 @@ impl SimLink {
     pub(crate) fn restore_editor_snapshot(&mut self, bytes: &[u8], db: Arc<ContentDb>) -> Result<(), sta_sim::snapshot::SnapshotError> {
         let sim = sta_sim::Sim::from_snapshot(bytes, Some(db))?;
         *self.source.get() = Box::new(sim);
+        self.game = next_game();
         self.refresh_editor_views();
         Ok(())
     }
@@ -739,6 +749,12 @@ impl Message for StopSounds {}
 
 /// Steps the sim from the animation clock. Does nothing until a [`SimLink`]
 /// resource exists.
+/// The next [`SimLink::game`] number.
+fn next_game() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct SimLinkPlugin;
 
 impl Plugin for SimLinkPlugin {

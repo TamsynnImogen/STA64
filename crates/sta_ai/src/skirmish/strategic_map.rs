@@ -601,7 +601,10 @@ impl SkirmishController {
             }
             let db = &self.cfg.content;
             let mut units = Vec::new();
-            let due = map_pass_due(view.clock, self.cfg.params.plan.values().recompute_strategy_period, seat);
+            // A station's distress call forces the pass on the next AI step (read from the executable,
+            // static), whether the seat's strategy runs or not.
+            let due = map_pass_due(view.clock, self.cfg.params.plan.values().recompute_strategy_period, seat)
+                || self.forced_now(view.clock);
             for u in &view.units {
                 let Some(def) = db.unit(u.def) else { continue };
                 let kind = EntityKind::of_def(def);

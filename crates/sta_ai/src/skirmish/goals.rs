@@ -548,9 +548,15 @@ impl Goals {
         self.tags.get(&ship).copied()
     }
 
-    /// `ship` carries no goal kind (it joined a strike force).
+    /// `ship` carries no goal kind (it joined a strike force, or an all-out attack took it).
     pub(super) fn untag(&mut self, ship: EntityId) {
         self.tags.remove(&ship);
+    }
+
+    /// Tests: `ship` carries `kind`, as when a goal of that kind was carried out with it.
+    #[cfg(test)]
+    pub(super) fn set_tag(&mut self, ship: EntityId, kind: GoalKind) {
+        self.tags.insert(ship, kind);
     }
 
     /// Every unit up to this id has been noted.
@@ -1102,6 +1108,7 @@ impl SkirmishController {
                 && !view.is_special_forces(u.id)
                 && !view.is_retreating(u.id)
                 && self.scout_draws.get(&u.id) != Some(&true)
+                && !self.posture.sent_all_out(u.id)
                 && !self.fleets.as_ref().is_some_and(|f| f.in_strike_force(u.id));
             (u.id, Seen { pos: u.pos, live: !u.flags.contains(UnitFlags::DYING), ours, free })
         }).collect()
@@ -1112,8 +1119,11 @@ impl SkirmishController {
     pub(super) fn run_goals(&mut self, view: &WorldView) -> (bool, Vec<Execution>) {
         let period = self.cfg.params.plan.values().recompute_strategy_period;
         let seat = self.cfg.player;
-        let planning = map_pass_due(view.clock, period, seat);
-        let matching = matching_due(view.clock, period, seat);
+        // A station's distress call forces the whole pass, matching included, on the next AI step
+        // (read from the executable, static).
+        let forced = self.forced_now(view.clock);
+        let planning = map_pass_due(view.clock, period, seat) || forced;
+        let matching = matching_due(view.clock, period, seat) || forced;
         let mut made = Vec::new();
         if !(planning || matching) {
             return (false, made);

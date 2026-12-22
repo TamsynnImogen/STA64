@@ -53,7 +53,7 @@ use super::damage::Subsystems;
 use crate::event::SimEvent;
 use crate::relations::Side;
 use crate::view::UnitFlags;
-use crate::world::{Entity, EntityKind, Fnv, Table};
+use crate::world::{Entity, Fnv, Table};
 use crate::Sim;
 
 /// How long a hit or a shot counts for an assist: one second (read from
@@ -325,7 +325,8 @@ impl Sim {
             if !crate::movement::approach::engages_alone(&db, def) {
                 continue;
             }
-            let idle = u.kind == EntityKind::Craft
+            // #2400: the assist belongs to the craft controller's idle routine (`controller`).
+            let idle = crate::controller::idle_routine(&db, def) == crate::controller::IdleRoutine::Craft
                 && self.scripted.job(u.id).is_none()
                 && !self.scripted.a1_special_pending(u.id)
                 && (!stock_gates || !self.wormhole_transit.in_transit(u.id))

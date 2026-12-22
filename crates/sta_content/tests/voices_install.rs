@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sta_assets::audio::SoundBank;
 use sta_content::{ContentDb, OdfIndex, Races, dominant_race};
 use sta_vfs::Vfs;
 
@@ -41,7 +40,7 @@ fn every_playable_race_speaks_with_its_own_voices() {
         let (index, _) = OdfIndex::build(&vfs);
         let (db, _) = ContentDb::load(&vfs, &index).unwrap();
         let (races, _) = Races::load(&vfs, &index);
-        let bank = SoundBank::load(&vfs);
+        let bank = db.profile().sound_lookup().bank(&vfs);
         let mut owned: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut leading_helpers = 0;
         for r in races.playable() {

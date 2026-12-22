@@ -16,6 +16,21 @@ The current rows also include attached yards (#2346), submenu validation
 (#2348) and the hybrid research path (#2284). Rows 60 and 69 are partial.
 The shared queue and other hybrid methods remain outstanding.
 
+### Ambient traffic (#2290)
+
+Row 23 uses the A2FOSwarmSystem behaviour at 7eaa2c7. On pages 505–506
+and 582–584 the guide describes three spacing passes. The stage 8 source
+reduces that to two for 17–64 members and one above 64. The client checks
+all pairs in the same definition on each pass. Pending visits reserve a
+slot through arrival and dwell. A moving node carries each waiting member
+by the change in its position. Independent animation channels and visual
+parity in a crowded group still need comparison, so this row stays partial.
+
+The numbered ODF records use `swarm#` with the index before the suffix.
+Original executable evidence covers the absence of this extension from
+stock engines. The client supplies it natively for Armada II descendants
+and Native content under ADR 0004 D5. Armada I ignores the keys.
+
 ### Directional shield hover (#2223)
 
 Page 538 describes the short and verbose keys in `Dynamic_Localized_Strings.h`

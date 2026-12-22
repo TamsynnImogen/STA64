@@ -396,12 +396,14 @@ fn bad_last_special_rows_are_refused() {
     let with_rows = |sim: &Sim, rows: &[EntityId]| {
         let bytes = sim.snapshot();
         let end = bytes.len() - crate::fingerprint::LEN;
-        // The record is the third last before the fingerprint, here empty (one byte), before
-        // the empty kept replacement weapon orders and the empty flights of warping-in results.
-        assert_eq!(bytes[end - 3..end], [0, 0, 0]);
-        let mut out = bytes[..end - 3].to_vec();
+        // The record is the sixth last before the fingerprint, here empty (one byte), before
+        // the empty kept replacement weapon orders, the empty flights of warping-in results,
+        // the match's map depth (one byte, the normal one) and the two empty lists of computer
+        // players' handicaps.
+        assert_eq!(bytes[end - 6..end], [0, 0, 0, 1, 0, 0]);
+        let mut out = bytes[..end - 6].to_vec();
         out.extend(postcard::to_allocvec(&rows.to_vec()).unwrap());
-        out.extend_from_slice(&bytes[end - 2..]);
+        out.extend_from_slice(&bytes[end - 5..]);
         Sim::from_snapshot(&out, sim.content.clone())
     };
     let (sim, caster, friend, _) = two_specials(Profile::Fo4);

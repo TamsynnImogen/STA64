@@ -2811,3 +2811,20 @@ fn the_view_counts_down_a_used_specials_wait() {
     }
     assert_eq!(super::a2_special_wait_left(&sim.view(), caster, 2), 0);
 }
+
+/// Roots (read from the executable, static): every ranged affector's pulse timer runs at twice its rate through
+/// its last quarter second, so a period is the interval less an eighth of a second; the other games keep the
+/// interval. An interval shorter than the window loses half of itself, never to zero.
+#[test]
+fn a_roots_affector_pulses_half_its_window_early_and_the_other_games_on_the_interval() {
+    use sta_core::{TICK_HZ, seconds_to_ticks};
+    let interval = seconds_to_ticks(2.0);
+    let early = seconds_to_ticks(0.25) / 2;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Sta1Classic] {
+        assert_eq!(super::affector_pulse_period(profile, interval), interval, "{profile:?}");
+    }
+    assert_eq!(super::affector_pulse_period(Profile::Fo4, interval), interval - early);
+    assert!(early > 0 && early < TICK_HZ as sta_core::Tick);
+    assert_eq!(super::affector_pulse_period(Profile::Fo4, 4), 2);
+    assert_eq!(super::affector_pulse_period(Profile::Fo4, 1), 1);
+}

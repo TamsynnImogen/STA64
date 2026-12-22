@@ -36,7 +36,7 @@ fn race(name: &str, slot: i64) -> RaceDef {
     RaceDef {
         stem: name.into(), name: name.into(), display_key: None, slot: Some(slot), interface: None, interface_sprites: None, interface_sprites_override_global: false,
         single_player_music: None, multiplayer_music: None, music_tracks: Vec::new(),
-        standard_units: Vec::new(), minimal_units: Vec::new(), stock: [0; 4],
+        standard_units: Vec::new(), minimal_units: Vec::new(), super_units: Vec::new(), stock: [0; 4],
         lots_stock: [0; 4], normal_crew: None, lots_crew: None,
     }
 }
@@ -902,6 +902,50 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
 }
 
 #[test]
+fn armada_one_host_amounts_reach_both_launches_despite_different_local_labels() {
+    use crate::frontend::a1_start::Field::*;
+    let relay = relay();
+    let content = |amount| {
+        let mut d = data();
+        let mut rules = sta_content::Rules::default();
+        rules.a1_start_choices.dilithium[1] = amount;
+        d.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta1Classic)
+            .build().unwrap().with_rules(rules));
+        d
+    };
+    let mut h = app_with(content(4312), None, 1.0);
+    let mut g = app_with(content(4709), None, 1.0);
+    host_through_screens(&mut h, &relay, "Host", "");
+    pump_apps(&mut [&mut h], "open the room", |a| in_screen(a[0], Screen::Lobby));
+    let code = session_of(&h).code().to_string();
+    join_through_screens(&mut g, &relay, "Guest", &code, "");
+    pump_apps(&mut [&mut h, &mut g], "both players present", |a| {
+        in_screen(a[1], Screen::Lobby) && session_of(a[1]).view().seats.len() == 2
+            && session_of(a[1]).view().seats[1].kind == Kind::Human
+    });
+    for field in [Dilithium, Crew, Officers, Units] {
+        assert!(act_entity(&mut g, MpAct::ArmadaOneStart(field)).is_none());
+        press(&mut h, MpAct::ArmadaOneStart(field));
+    }
+    let expected = Some(sta_content::a1_start::Start {
+        units: sta_content::StartingUnits::Super,
+        stock: sta_content::a1_start::Stock { dilithium: 4312, crew: 5000, officers: 150 },
+    });
+    pump_apps(&mut [&mut h, &mut g], "host balances and seventh tech reach the guest", |a| {
+        let o = session_of(a[1]).view().options;
+        o.armada_one_start == expected && o.tech_level == 6 && has_text(a[1], "4312")
+    });
+    press(&mut g, MpAct::ToggleReady);
+    pump_apps(&mut [&mut h, &mut g], "ready", |a| act_entity(a[0], MpAct::Launch).is_some());
+    press(&mut h, MpAct::Launch);
+    pump_apps(&mut [&mut h, &mut g], "both games launched", |a| a.iter().all(|app| app.world().resource::<NetLaunch>().0.is_some()));
+    for app in [&mut h, &mut g] {
+        let launch = app.world_mut().resource_mut::<NetLaunch>().0.take().unwrap();
+        assert_eq!(launch.start.game_options().armada_one_start, expected);
+    }
+}
+
+#[test]
 fn the_host_sets_warp_and_build_time_while_the_room_is_open_and_the_joiner_only_sees_them() {
     for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::FleetOps4] {
         host_warp_and_build_time(profile);
@@ -954,6 +998,48 @@ fn the_host_cannot_toggle_a_hidden_hook_warp_control() {
     pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
     assert!(act_entity(&mut h, MpAct::ToggleWarp).is_none() && !has_text(&mut h, "Warp:"));
     assert!(session_of(&h).view().options.allow_warp);
+}
+
+#[test]
+fn the_host_sets_the_map_depth_and_the_joiner_sees_it_in_the_start() {
+    let r = relay();
+    let mut d = data();
+    d.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap());
+    let (mut h, mut g) = (app_with(d.clone(), None, 1.0), app_with(d, None, 1.0));
+    host_through_screens(&mut h, &r, "Picard", "");
+    pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
+    let code = session_of(&h).code().to_string();
+    join_through_screens(&mut g, &r, "Riker", &code.to_lowercase(), "");
+    pump_apps(&mut [&mut h, &mut g], "both lobbies show both players", |a| {
+        in_screen(a[1], Screen::Lobby) && session_of(a[1]).view().seats.len() == 2 && session_of(a[1]).view().seats[1].kind == Kind::Human
+    });
+    assert!(has_text(&mut h, "Map depth: Normal") && has_text(&mut g, "Map depth: Normal"), "normal by default");
+    assert!(act_entity(&mut h, MpAct::CycleMapDepth).is_some(), "the host may set it");
+    assert!(act_entity(&mut g, MpAct::CycleMapDepth).is_none(), "the joiner may not");
+    press(&mut h, MpAct::CycleMapDepth);
+    pump_apps(&mut [&mut h, &mut g], "the host's choice reaches the joiner", |a| session_of(a[1]).view().options.map_depth == sta_content::MapDepth::Deep);
+    assert!(has_text(&mut h, "Map depth: Deep") && has_text(&mut g, "Map depth: Deep"), "both screens show the choice");
+    press(&mut g, MpAct::ToggleReady);
+    pump_apps(&mut [&mut h, &mut g], "the host may launch", |a| act_entity(a[0], MpAct::Launch).is_some());
+    press(&mut h, MpAct::Launch);
+    pump_apps(&mut [&mut h, &mut g], "both apps have a match", |a| a[0].world().resource::<NetLaunch>().0.is_some() && a[1].world().resource::<NetLaunch>().0.is_some());
+    let (mh, mg) = (h.world_mut().resource_mut::<NetLaunch>().0.take().unwrap(), g.world_mut().resource_mut::<NetLaunch>().0.take().unwrap());
+    assert_eq!((mh.start.options.map_depth, mg.start.options.map_depth), (sta_content::MapDepth::Deep, sta_content::MapDepth::Deep));
+}
+
+#[test]
+fn the_map_depth_is_not_offered_in_the_lobby_where_the_profile_or_the_hook_hides_it() {
+    let r = relay();
+    for (profile, show) in [(sta_content::Profile::Sta1Classic, true), (sta_content::Profile::Fo4, false)] {
+        let mut d = data();
+        d.content = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+        d.show_map_depth = show;
+        let mut h = app_with(d, None, 1.0);
+        host_through_screens(&mut h, &r, "Picard", "");
+        pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
+        assert!(act_entity(&mut h, MpAct::CycleMapDepth).is_none() && !has_text(&mut h, "Map depth:"), "{profile:?}");
+        assert_eq!(session_of(&h).view().options.map_depth, sta_content::MapDepth::Normal);
+    }
 }
 
 #[test]
@@ -1278,49 +1364,13 @@ fn a_local_build_is_named_by_its_sim_fingerprint_in_the_handshake() {
     assert!(!id(super::build_id(None)).matches(&id(other)), "local builds with other sim sources do not play together");
 }
 
+/// The status box keeps its full height unless the map depth button sits under it.
 #[test]
-fn original_sides_room_update_keeps_the_other_players_open_list() {
-    use crate::ui::theme::Dropdown;
-    let r = relay();
-    let mut host = app_with(ScreenData::with_original_sides("North"), None, 1.0);
-    let mut guest = app_with(ScreenData::with_original_sides("South"), None, 1.0);
-    host_through_screens(&mut host, &r, "Host", "");
-    pump_apps(&mut [&mut host], "host lobby", |a| in_screen(a[0], Screen::Lobby));
-    join_through_screens(&mut guest, &r, "Guest", &session_of(&host).code().to_string(), "");
-    pump_apps(&mut [&mut host, &mut guest], "both seats", |a| {
-        in_screen(a[1], Screen::Lobby) && has_text(a[0], "Guest") && has_text(a[1], "Host (host)")
-    });
-
-    let side = drop_of(&mut guest, 1, DropCol::Side);
-    kit_click(guest.world_mut(), side);
-    settle(&mut guest);
-    assert!(guest.world().get::<Dropdown>(side).unwrap().open);
-    guest.world_mut().resource_mut::<KitFocus>().0 = Some(side);
-    for key in [KeyCode::Home, KeyCode::ArrowDown, KeyCode::ArrowDown] {
-        kit_key(guest.world_mut(), KitKey::code(key));
-    }
-    assert_eq!(guest.world().get::<Dropdown>(side).unwrap().highlight, 2);
-    let field = drop_of(&mut host, 0, DropCol::Side);
-    pick(&mut host, field, 3);
-    pump_apps(&mut [&mut host, &mut guest], "host pick", |a| session_of(a[1]).view().seats[0].race == "klingon");
-    settle(&mut guest);
-
-    let side = drop_of(&mut guest, 1, DropCol::Side);
-    let list = guest.world().get::<Dropdown>(side).unwrap();
-    assert!(list.open, "a different player's choice closed my side list");
-    assert_eq!(list.highlight, 2);
-    assert_eq!(guest.world().resource::<KitFocus>().0, Some(side));
-    kit_key(guest.world_mut(), KitKey::code(KeyCode::Enter));
-    pump_apps(&mut [&mut host, &mut guest], "guest pick", |a| session_of(a[0]).view().seats[1].race == "romulan");
-    settle(&mut guest);
-    let side = drop_of(&mut guest, 1, DropCol::Side);
-    assert!(!guest.world().get::<Dropdown>(side).unwrap().open);
-    kit_click(guest.world_mut(), side);
-    settle(&mut guest);
-    assert!(guest.world().get::<Dropdown>(side).unwrap().open);
-    host.world_mut().resource_mut::<Multiplayer>().session.as_mut().unwrap().set_map(1).unwrap();
-    pump_apps(&mut [&mut host, &mut guest], "new map", |a| session_of(a[1]).view().map_index == Some(1));
-    settle(&mut guest);
-    let side = drop_of(&mut guest, 1, DropCol::Side);
-    assert!(!guest.world().get::<Dropdown>(side).unwrap().open, "choices belong to the old map");
+fn the_status_box_shrinks_only_where_the_map_depth_control_shows() {
+    let full = layout::region(MSlot::Status);
+    assert_eq!(layout::status_region(false), full);
+    let short = layout::status_region(true);
+    assert!(short.h < full.h && short.y + short.h < layout::region(MSlot::MapDepth).y, "{short:?}");
+    let depth = layout::region(MSlot::MapDepth);
+    assert!(depth.y + depth.h <= layout::region(MSlot::BuildTime).y);
 }

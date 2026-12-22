@@ -16,6 +16,7 @@ sources:
   - crates/sta64/src/render/fx/stock_shields_down.rs
   - crates/sta64/src/render/fx/stock_shield_hits.rs
   - crates/sta64/src/render/fx/stock_bubbles.rs
+  - crates/sta64/src/render/overlays/bubble.rs
   - crates/sta64/src/render/nebula.rs
   - crates/sta64/src/render/stock/nebula_light.rs
   - crates/sta64/src/render/stock/object_lights.rs
@@ -198,9 +199,11 @@ ShieldDown = "sample_shields_down"
 In the Roots profile a non-zero `shieldScale` multiplies the radii of the
 craft's shield where shots meet it: a beam ends on that larger shield, about the
 same centre, while the shield hit and the shields-down drawing keep the craft's
-own size; 0, the default, changes nothing. Its other Roots effects (the volume
-projectiles hit, the selection ring) are not applied yet. No other profile reads
-it.
+own size; 0, the default, changes nothing. It also makes a craft's selection
+bubble (the Armada II look's selection effect) that many times larger; a station or
+other object keeps its size. Its other Roots effects (the volume projectiles
+hit, and the size of the default Roots selection marker) are not applied yet.
+No other profile reads it.
 
 ### Special-weapon waves
 
@@ -214,7 +217,9 @@ the radius below. In every look:
   radius is the weapon's `range`.
 - A ranged object affector (`classLabel = "rangedobjectaffector"`, not in Armada I)
   builds the shockwave `wave_Effect` at its ship when switched on, and again every
-  `timeBetween` seconds (default 0.5) while it stays on, with the weapon's `range`.
+  `timeBetween` seconds (default 0.5) while it stays on, with the weapon's `range`. In `fo4` the
+  affector's pulse timer runs at twice its rate through its last quarter second, so the
+  pulse comes an eighth of a second sooner than `timeBetween` (for every affector).
 - A nebula flux ordnance (`classLabel = "nebulaflux"`, not in Armada I) builds the
   shockwave `wave_name` where it lands, with its `damage_range`. Without the key it
   builds the fixed name the original engine uses, which a mod may define.

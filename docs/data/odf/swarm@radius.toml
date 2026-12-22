@@ -1,0 +1,12 @@
+key = "swarm#Radius"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Maximum roaming distance beyond the exclusion surface. Default 50."
+
+[support]
+status = "yes"
+note = "A2FOSwarmSystem extension. MaxRadius overrides this fallback. With AvoidHost off, use the model origin."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

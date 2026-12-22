@@ -1,0 +1,12 @@
+key = "swarm#InteractionCapacity"
+
+[manual]
+engine = "EXT"
+kind = "int"
+purpose = "Concurrent visits per interaction point. Default 1."
+
+[support]
+status = "yes"
+note = "A2FOSwarmSystem extension. Reserve while approaching and waiting. Zero allows unlimited visits. Negative keeps the default. Maximum 256."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

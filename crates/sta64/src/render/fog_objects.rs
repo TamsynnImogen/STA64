@@ -181,9 +181,30 @@ pub struct OutOfSight;
 pub struct StillSince(pub f32);
 
 /// The factor on the light of the hull and rock models under an entity that is out of sight (a tag on each mesh,
-/// read by the hull and rock shaders); it goes with [`OutOfSight`].
+/// read by the hull and rock shaders); it goes with [`OutOfSight`]. A negative value ([`GhostLight::material`]) asks
+/// the hull shader for the game's ghost lighting material in place of each mesh's own, where it has one (the Stock
+/// look, `HullView::set_ghost_material`); elsewhere its size is the factor.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct GhostLight(pub f32);
+
+impl GhostLight {
+    /// Lit by the ghost lighting material where the hull shader has one, else by `fallback` as a factor.
+    pub fn material(fallback: f32) -> GhostLight {
+        GhostLight(-fallback.abs())
+    }
+
+    /// Whether the ghost lighting material is asked for.
+    #[cfg(test)]
+    pub fn wants_material(self) -> bool {
+        self.0 < 0.0
+    }
+
+    /// The factor where no material applies.
+    #[cfg(test)]
+    pub fn factor(self) -> f32 {
+        self.0.abs()
+    }
+}
 
 /// The look of an object out of sight (rule: read from the executable, static; the amounts are per class below).
 /// A copy does not animate. Its light is reduced: grades per class.
@@ -422,9 +443,25 @@ pub fn ghost_team_factor(profile: sta_content::Profile, keys: Option<&sta_conten
     }
 }
 
-/// Keep the hull materials' ghost team factor ([`ghost_team_factor`]) on the mounted game's, under the Stock look only:
-/// it is part of how the original draws a copy, and the Remaster look (a placeholder) keeps its own copies' colours.
-/// The keys are read the first time a copy exists after a mount (a copy's team groups are the only ones it changes).
+/// The lighting material a copy's meshes are drawn with in place of their own (#2244): ambient, diffuse and specular
+/// colours. The games (every profile but Native) take each colour of `light.odf` and black for one the file does not
+/// give, the engine's own default (read from the executables, static). Native takes them only when all three are given;
+/// else `None` (the copy's own light times its factor).
+pub fn ghost_material(profile: sta_content::Profile, keys: Option<&sta_content::GhostLighting>) -> Option<[[f32; 3]; 3]> {
+    use sta_content::Profile;
+    let k = keys.copied().unwrap_or_default();
+    match profile {
+        Profile::Native => Some([k.ambient?, k.diffuse?, k.specular?]),
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            Some([k.ambient.unwrap_or_default(), k.diffuse.unwrap_or_default(), k.specular.unwrap_or_default()])
+        }
+    }
+}
+
+/// Keep the hull materials' ghost team factor ([`ghost_team_factor`]) and ghost lighting material ([`ghost_material`])
+/// on the mounted game's, under the Stock look only: they are part of how the original draws a copy, and the Remaster
+/// look (a placeholder) keeps its own copies' colours. The keys are read the first time a copy exists after a mount (a
+/// copy's meshes are the only ones they change).
 #[allow(clippy::type_complexity)]
 pub fn sync_ghost_team(
     mounted: Option<Res<crate::viewer::Mounted>>,
@@ -432,7 +469,7 @@ pub fn sync_ghost_team(
     ghosts: Query<(), With<GhostLight>>,
     view: Option<ResMut<crate::render::hulls::HullView>>,
     materials: Option<ResMut<Assets<crate::render::hulls::HullMaterial>>>,
-    mut cache: Local<Option<Option<f32>>>,
+    mut cache: Local<Option<(Option<f32>, Option<[[f32; 3]; 3]>)>>,
 ) {
     let (Some(mounted), Some(content), Some(mut view), Some(mut materials)) = (mounted, content, view, materials) else { return };
     if mounted.is_changed() || content.is_changed() {
@@ -440,11 +477,13 @@ pub fn sync_ghost_team(
     }
     if cache.is_none() && !ghosts.is_empty() {
         let keys = sta_content::GhostLighting::load(&mounted.0, &sta_content::OdfIndex::build(&mounted.0).0).0;
-        *cache = Some(ghost_team_factor(content.0.profile(), keys.as_ref()));
+        let profile = content.0.profile();
+        *cache = Some((ghost_team_factor(profile, keys.as_ref()), ghost_material(profile, keys.as_ref())));
     }
-    let factor = cache.flatten().filter(|_| view.stock);
-    if view.ghost_team() != factor {
+    let (factor, material) = cache.filter(|_| view.stock).unwrap_or_default();
+    if view.ghost_team() != factor || view.ghost_material() != material {
         view.set_ghost_team(factor);
+        view.set_ghost_material(material);
         for (_, m) in materials.iter_mut() {
             view.write(&mut m.params);
         }
@@ -787,6 +826,30 @@ mod tests {
         assert_eq!(ghost_team_factor(Profile::Native, Some(&none)), None);
     }
 
+    /// #2244: the games light a copy with the three colours of `light.odf`, black for a colour it does not give;
+    /// Native only with all three given.
+    #[test]
+    fn the_ghost_material_follows_the_game() {
+        use sta_content::{GhostLighting, Profile};
+        let full = GhostLighting { ambient: Some([0.25; 3]), diffuse: Some([0.5, 0.25, 0.125]), specular: Some([1.0; 3]), team_factor: None };
+        let partial = GhostLighting { specular: None, ..full };
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(ghost_material(profile, Some(&full)), Some([[0.25; 3], [0.5, 0.25, 0.125], [1.0; 3]]), "{profile:?}");
+            assert_eq!(ghost_material(profile, Some(&partial)), Some([[0.25; 3], [0.5, 0.25, 0.125], [0.0; 3]]), "{profile:?}: the engine's default");
+            assert_eq!(ghost_material(profile, None), Some([[0.0; 3]; 3]), "{profile:?}: no light file");
+        }
+        assert_eq!(ghost_material(Profile::Native, Some(&full)), Some([[0.25; 3], [0.5, 0.25, 0.125], [1.0; 3]]));
+        assert_eq!(ghost_material(Profile::Native, Some(&partial)), None);
+        assert_eq!(ghost_material(Profile::Native, None), None);
+    }
+
+    #[test]
+    fn a_ghost_light_asks_for_the_material_by_its_sign() {
+        let g = GhostLight::material(0.3);
+        assert!(g.wants_material() && g.factor() == 0.3);
+        assert!(!GhostLight(0.3).wants_material() && GhostLight(0.3).factor() == 0.3);
+    }
+
     /// #1790: the factor is written into the hull view under the Stock look only; the Remaster look keeps its copies'
     /// team colours, and switching back to Stock brings the factor back.
     #[test]
@@ -807,9 +870,11 @@ mod tests {
         app.world_mut().resource_mut::<HullView>().set_stock(true);
         app.update();
         assert_eq!(app.world().resource::<HullView>().ghost_team(), Some(0.0), "Stock look: the engine's default without a light file");
+        assert_eq!(app.world().resource::<HullView>().ghost_material(), Some([[0.0; 3]; 3]), "and the engine's black material");
         app.world_mut().resource_mut::<HullView>().set_stock(false);
         app.update();
         assert_eq!(app.world().resource::<HullView>().ghost_team(), None, "back to Remaster");
+        assert_eq!(app.world().resource::<HullView>().ghost_material(), None);
     }
 
     /// F6: a grid is expected exactly where `update_fog` can run (its resources), and not otherwise.

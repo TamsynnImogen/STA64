@@ -249,11 +249,16 @@ impl Sim {
     /// Clamp a move goal or path point's height to the Armada II family combat height band (#2258;
     /// read from the Armada II executable, static; FO3/FO4/Roots derived).
     pub(crate) fn clamp_move_goal(&self, mut p: Vec3) -> Vec3 {
-        if let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) {
-            let (floor, ceiling) = db.rules().overview.combat_height_band();
+        if let Some((floor, ceiling)) = self.combat_band() {
             p.y = p.y.clamp(floor, ceiling);
         }
         p
+    }
+
+    /// The Armada II family combat height band `(floor, ceiling)` of this match's map depth (#2258;
+    /// read from the Armada II executable, static; FO3/FO4/Roots derived); `None` for other profiles.
+    pub(crate) fn combat_band(&self) -> Option<(Fixed, Fixed)> {
+        self.content.as_deref().filter(|db| db.profile().is_armada2()).map(|db| db.rules().overview.combat_height_band(self.map_depth))
     }
 
     fn move_group(&mut self, ids: &[EntityId], to: Vec3, queue: bool, mode: Option<crate::command::MoveMode>) {

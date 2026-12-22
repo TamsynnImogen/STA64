@@ -22,7 +22,7 @@ fn setup() -> GameSetup {
 }
 
 #[test]
-fn stock_armada_ii_defenders_answer_distress_with_the_strategy_disabled() {
+fn armada_ii_defenders_answer_distress_with_the_strategy_disabled() {
     let mut setup = setup();
     let mut db = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
     for def in setup.content.units() { db = db.unit(def.clone()); }
@@ -50,13 +50,53 @@ fn stock_armada_ii_defenders_answer_distress_with_the_strategy_disabled() {
     ai.think(&view, &[hit(attacker)], &mut out);
     assert!(matches!(out.as_slice(), [Command { kind: CommandKind::Order(sta_sim::command::Order::Attack { units, target }), .. }] if units == &[near] && target == &attacker), "{out:?}");
     out.clear();
-    view.clock += 10 * u64::from(sta_core::TICK_HZ);
+    // A mission's calls from the same block wait thirty seconds (skirmish: ten).
+    view.clock += 30 * u64::from(sta_core::TICK_HZ);
     ai.think(&view, &[hit(second)], &mut out);
     assert!(out.is_empty());
     hub.submit_requests([AiRequest::DistressRange(P0, Fixed::ZERO)]);
     view.clock += 1;
     ai.think(&view, &[hit(second)], &mut out);
-    assert!(matches!(out.as_slice(), [Command { kind: CommandKind::Order(sta_sim::command::Order::Attack { units, target }), .. }] if units == &[near, far] && target == &second), "{out:?}");
+    // The near ship still has a target (its attack on the first attacker, alive): it does not answer.
+    assert!(matches!(out.as_slice(), [Command { kind: CommandKind::Order(sta_sim::command::Order::Attack { units, target }), .. }] if units == &[far] && target == &second), "{out:?}");
+}
+
+/// A mission's seats never switch plans by strength or time, nor attack all-out, with their
+/// strategy on or off: only the script's loads change their plan (the engines' skirmish plan
+/// choice returns at once in a mission).
+#[test]
+fn mission_seats_keep_the_scripts_plan_whatever_the_skirmish_posture_would_do() {
+    use crate::skirmish::posture::files;
+    let mut setup = setup();
+    let mut db = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo3);
+    for def in setup.content.units() { db = db.unit(def.clone()); }
+    for def in setup.content.weapons() { db = db.weapon(def.clone()); }
+    let mut db = db.build().unwrap();
+    for name in [files::EXPLORATION, files::DEFENSIVE, files::AGGRESSIVE, files::VERY_AGGRESSIVE] {
+        db = db.with_plan_file(name, sta_content::Aip::parse(name, "int min_attack_force = 9;\nint escort_priority = 77;\n").0);
+    }
+    setup.content = Arc::new(db);
+    for enabled in [false, true] {
+        let hub = MissionAiHub::new(library());
+        let mut ai = hub.scripted(&setup, P0).unwrap();
+        let mut sim = world(&setup);
+        let point = |x, z| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };
+        sim.spawn_def(setup.content.key("fx_frigate").unwrap(), PlayerId(1), point(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let mut requests = vec![AiRequest::Load(P0, "build.aip".into())];
+        if !enabled { requests.push(AiRequest::Disable(P0)); }
+        hub.submit_requests(requests);
+        let mut view = (*sim.view()).clone();
+        view.ai_seats = vec![P0, PlayerId(1)];
+        let seconds = |s: u64| s * u64::from(sta_core::TICK_HZ);
+        for clock in [0, seconds(601), seconds(1300), seconds(1801), seconds(2401)] {
+            view.clock = clock;
+            view.tick = clock;
+            ai.think(&view, &[], &mut Vec::new());
+        }
+        assert_eq!(ai.ai.posture(), &crate::skirmish::posture::Posture::default(), "enabled {enabled}");
+        assert_eq!(ai.ai.params(), ai.params(), "enabled {enabled}: the script's plan stays");
+        assert_eq!(ai.ai.params().plan.values().min_attack_force, 3, "enabled {enabled}");
+    }
 }
 
 fn library() -> AipLibrary {

@@ -195,11 +195,20 @@ fn run_headless_inner(cfg: &LaunchConfig) -> i32 {
             eprintln!("{e}");
             return 2;
         }
+        // TOOL-18: a seat's fog (`Fog=1`): the map is drawn as the first seat sees it, in a performance run and in
+        // frames alike (as the stand-in frames draw it), so out-of-sight copies show in frames too (#2244).
+        if let Some((player, bounds)) = fog {
+            app.insert_resource(crate::render::units::LocalPlayer(Some(player))).insert_resource(bounds);
+            // The map view sets the local player from its own seat (none on the bench) when it builds; the scene's
+            // seat stays the one the frames are drawn for.
+            app.add_systems(Update, (move |mut local: ResMut<crate::render::units::LocalPlayer>| {
+                if local.0 != Some(player) {
+                    local.0 = Some(player);
+                }
+            }).in_set(GameSet::Bench));
+        }
         if let Some(opts) = &cfg.perf {
-            // TOOL-18: a seat's fog (`Fog=1`), the run's driver and its measurements.
-            if let Some((player, bounds)) = fog {
-                app.insert_resource(crate::render::units::LocalPlayer(Some(player))).insert_resource(bounds);
-            }
+            // The run's driver and its measurements.
             perf::add(&mut app, opts, cfg);
         }
     } else if cfg.perf.is_some() {

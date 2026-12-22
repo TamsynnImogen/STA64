@@ -585,3 +585,82 @@ fn move_goal_above_ceiling_clamps_and_arrives_without_abandon() {
         }
     }
 }
+
+/// The match's map depth picks the band the goal is clamped to (#2258): the shallow and deep depths
+/// read their own header pair, the normal one the plain pair; a depth the header gives no pair for
+/// keeps the executable's own pair, which the plain header pair does not replace.
+#[test]
+fn the_map_depth_picks_the_band_move_goals_clamp_to() {
+    use sta_content::MapDepth;
+    let header = "float SKINNY_SHIP_COMBAT_FLOOR = -10.0;\nfloat SKINNY_SHIP_COMBAT_CEILING = 30.0;\n\
+                  float SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\n\
+                  float DEEP_SPACE_SHIP_COMBAT_FLOOR = -100.0;\nfloat DEEP_SPACE_SHIP_COMBAT_CEILING = 200.0;\n";
+    let (rules, _) = sta_content::Rules::from_header(header);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let content = Arc::new((*db(profile)).clone().with_rules(rules.clone()));
+        for (depth, floor, ceiling) in [(MapDepth::Skinny, -10.0, 30.0), (MapDepth::Normal, -20.0, 60.0), (MapDepth::Deep, -100.0, 200.0)] {
+            for (goal_y, want_y) in [(900.0, ceiling), (-900.0, floor)] {
+                let mut sim = approach_tests::sim_with(Arc::clone(&content));
+                sim.map_depth = depth;
+                let ship = sim
+                    .spawn_def(content.key("st_glider").unwrap(), PlayerId(1), Vec3 { x: Fixed::ZERO, y: f(10.0), z: Fixed::ZERO }, NORTH)
+                    .unwrap();
+                sim.step(&[order(Order::Move { units: vec![ship], to: Vec3 { x: Fixed::ZERO, y: f(goal_y), z: f(400.0) }, queue: false, mode: None })]);
+                assert_eq!(sim.unit(ship).unwrap().target.unwrap().y, f(want_y), "{profile:?} {depth:?} goal {goal_y}");
+            }
+        }
+    }
+    // a header without the shallow and deep pairs: each keeps its own default, apart from the plain pair
+    let (plain_only, _) = sta_content::Rules::from_header("float SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\n");
+    let o = plain_only.overview;
+    let (skinny, normal, deep) = (o.combat_height_band(MapDepth::Skinny), o.combat_height_band(MapDepth::Normal), o.combat_height_band(MapDepth::Deep));
+    assert_eq!(normal, (f(-20.0), f(60.0)));
+    assert!(deep.0 < skinny.0 && skinny.1 < deep.1 && skinny != normal, "the three bands differ: {skinny:?} {deep:?}");
+}
+
+/// Armada I and the native profile ignore the option, and the Sim keeps what the setup counted.
+#[test]
+fn the_map_depth_counts_for_the_armada_ii_family_only() {
+    use sta_content::MapDepth;
+    let options = crate::setup::GameOptions { map_depth: MapDepth::Deep, ..Default::default() };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(options.map_depth_counted(&db(profile)), MapDepth::Deep, "{profile:?}");
+    }
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        assert_eq!(options.map_depth_counted(&db(profile)), MapDepth::Normal, "{profile:?}");
+    }
+}
+
+/// A scripted campaign mission always takes the plain pair, whatever depth the options hold.
+#[test]
+fn a_scripted_mission_always_takes_the_plain_map_depth() {
+    use sta_content::{Difficulty, MapDepth};
+    for depth in MapDepth::ALL {
+        let skirmish = crate::setup::GameOptions { map_depth: depth, ..Default::default() };
+        let mission = crate::setup::GameOptions { campaign_difficulty: Some(Difficulty::Normal), ..skirmish.clone() };
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(skirmish.map_depth_counted(&db(profile)), depth, "{profile:?} skirmish");
+            assert_eq!(mission.map_depth_counted(&db(profile)), MapDepth::Normal, "{profile:?} mission with {depth:?}");
+        }
+    }
+}
+
+/// A depth other than the normal one shows in the digest (a mismatch between peers shows in the first
+/// one); the normal depth hashes nothing, so every earlier digest stands.
+#[test]
+fn a_map_depth_other_than_normal_shows_in_the_digest() {
+    use sta_content::MapDepth;
+    let content = db(Profile::Sta2Classic);
+    let sim_at = |depth| {
+        let mut sim = approach_tests::sim_with(Arc::clone(&content));
+        sim.map_depth = depth;
+        sim
+    };
+    let default = approach_tests::sim_with(Arc::clone(&content));
+    assert_eq!(sim_at(MapDepth::Normal).digest(), default.digest(), "the normal depth hashes nothing");
+    let (skinny, normal, deep) = (sim_at(MapDepth::Skinny), sim_at(MapDepth::Normal), sim_at(MapDepth::Deep));
+    assert_ne!(skinny.digest(), normal.digest());
+    assert_ne!(deep.digest(), normal.digest());
+    assert_ne!(skinny.digest(), deep.digest());
+    assert!(skinny.section_digests().differing(&normal.section_digests()).contains(&"movement"));
+}

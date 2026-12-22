@@ -98,8 +98,11 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
     // Operations 3.x and Evolution engines).
     let stock_shields = profile == Profile::Sta1Classic || profile.is_armada2();
     let mut geometry = BTreeMap::new();
+    let mut classes: BTreeMap<(String, u32, u32), Fixed> = BTreeMap::new();
+    let mut table: Option<a2fmt::spr::SpriteTable> = None;
     let mut warnings = Vec::new();
     for u in units {
+        u.build_radius = Fixed::ZERO;
         u.repair_bounds = None;
         u.shield_geometry = None;
         let key = u.model.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
@@ -139,8 +142,37 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
             Some(c) if c > 0.0 => u.radius = fx(c * scale),
             _ => {}
         }
+        if profile.is_armada2() {
+            u.build_radius = build_radius(vfs, u, profile, &mut classes, &mut table);
+        }
     }
     warnings
+}
+
+/// The engine's class radius of `u` for the build exit, the fallback node and the rally (Armada II
+/// family; read from the executable, static; Fleet Operations 3.x and Evolution assumed): Roots
+/// takes a positive `collisionRadius` as the object's radius, every other engine and an unset or
+/// non-positive value take the model's class sphere radius ([`crate::model_sphere`], sprite nodes
+/// included), which `classes` keeps per model, scale and `shieldPad`. Stock Armada II, Fleet
+/// Operations 3.x and Evolution read no size from `collisionRadius` (the key file).
+fn build_radius(
+    vfs: &sta_vfs::Vfs,
+    u: &UnitDef,
+    profile: Profile,
+    classes: &mut BTreeMap<(String, u32, u32), Fixed>,
+    table: &mut Option<a2fmt::spr::SpriteTable>,
+) -> Fixed {
+    if profile == Profile::Fo4 && let Some(r) = u.stats.collision_radius.filter(|r| *r > Fixed::ZERO) {
+        return r;
+    }
+    let pad = u.stats.shield_pad.map_or(Ellipsoid::DEFAULT_SHIELD_PAD, Fixed::to_f32);
+    let key = (u.model.trim().to_ascii_lowercase(), u.scale.to_f32().to_bits(), pad.to_bits());
+    if let Some(r) = classes.get(&key) {
+        return *r;
+    }
+    let r = crate::model_sphere::of_def(u, &mut |model| read_sod(vfs, model), &mut crate::model_sphere::Loaded { vfs, table });
+    classes.insert(key, r);
+    r
 }
 
 /// Node a producer launches from when `buildHardpoint` is absent in the Armada II family
@@ -232,7 +264,10 @@ fn point_at(def: &UnitDef, sod: Option<&Sod>, name: Option<&str>, ahead: bool) -
         };
     };
     let clear = bounding_circle(sod);
-    let clear = if clear > 0.0 {
+    let clear = if ahead && def.build_radius > Fixed::ZERO {
+        // The Armada II family's build fallback measures by the engine's class radius.
+        def.build_radius.to_f32()
+    } else if clear > 0.0 {
         clear * scale
     } else {
         DEFAULT_CLEAR as f32
@@ -285,6 +320,7 @@ pub fn attach<'a>(
 ) -> Vec<Warning> {
     let mut warnings = Vec::new();
     let mut sods: BTreeMap<String, Option<Sod>> = BTreeMap::new();
+    let mut table: Option<a2fmt::spr::SpriteTable> = None;
     for u in units {
         let has_generator = u.hardpoints.iter().any(|hp| gate_weapons.contains(&hp.weapon.odf));
         let mine_target = profile.is_armada2() && mine_lists(u, profile).any(|names| !names.is_empty());
@@ -321,7 +357,7 @@ pub fn attach<'a>(
             if profile.is_armada2() && let Some(sod) = sod.as_ref() {
                 u.launch_rise = build_rise(u, sod);
                 let scale = u.scale.to_f32();
-                u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }));
+                u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }, &mut crate::model_sphere::Loaded { vfs, table: &mut table }));
             }
         }
         if u.free_unit.is_some() || u.receives_freight_in(profile) {
@@ -463,5 +499,45 @@ mod tests {
                 assert_eq!(u.radius, Fixed::from_f64(expected), "{profile:?} {authored:?} {model:?}");
             }
         }
+    }
+
+    /// The Armada II family measures the build fallback, exit leg and rally by the engine's class
+    /// radius: Roots takes a positive `collisionRadius`, no other profile reads a size from it, and a
+    /// definition with no model keeps no class radius (the collision radius stands in). Invented values.
+    #[test]
+    fn the_build_radius_is_the_class_radius_in_the_armada_ii_family() {
+        let vfs = sta_vfs::Vfs::default();
+        for (profile, authored, expected) in [
+            (Profile::Fo4, Some(7.0), 7.0),
+            (Profile::Fo4, Some(0.0), 0.0),
+            (Profile::Fo4, None, 0.0),
+            (Profile::Sta2Classic, Some(7.0), 0.0),
+            (Profile::Fo3, Some(7.0), 0.0),
+            (Profile::FleetOps4, Some(7.0), 0.0),
+            (Profile::Sta1Classic, Some(7.0), 0.0),
+            (Profile::Native, Some(7.0), 0.0),
+        ] {
+            let mut u = UnitDef::new("ship", "craft");
+            u.model = "no_such_model".into();
+            u.stats.collision_radius = authored.map(Fixed::from_f64);
+            attach_radii(&vfs, std::iter::once(&mut u), profile);
+            assert_eq!(u.build_radius, Fixed::from_f64(expected), "{profile:?} {authored:?}");
+            assert_eq!(u.class_radius(), if expected > 0.0 { u.build_radius } else { u.radius }, "{profile:?} {authored:?}");
+        }
+    }
+
+    /// A node the model lacks puts the new unit 1.5 class radii ahead of the yard in the Armada II
+    /// family (read from the executable, static); with no class radius it stays on the horizontal
+    /// bounding circle. Invented model: no nodes at all.
+    #[test]
+    fn the_missing_node_fallback_is_measured_by_the_class_radius() {
+        use a2fmt::sod::Container;
+        let model = Sod { container: Container::Storm3D, version: 1.93, texture_materials: Vec::new(), lighting_materials: Vec::new(), nodes: Vec::new(), channels: Vec::new(), anim_refs: Vec::new() };
+        let mut yard = UnitDef::new("yard", "shipyard");
+        assert_eq!(launch_point(&yard, Some(&model), Profile::Sta2Classic).offset.1, Fixed::from_f64(f64::from(BUILD_FALLBACK_AHEAD) * DEFAULT_CLEAR as f64));
+        yard.build_radius = Fixed::from_int(80);
+        let ahead = launch_point(&yard, Some(&model), Profile::Fo4);
+        assert_eq!(ahead.offset.1, Fixed::from_int(120));
+        assert_eq!(ahead.clear, Fixed::from_int(120));
     }
 }

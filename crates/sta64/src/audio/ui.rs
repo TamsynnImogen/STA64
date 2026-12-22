@@ -32,7 +32,6 @@
 use bevy::picking::events::PointerOver;
 use bevy::prelude::*;
 use sta_assets::cfg_h::CfgH;
-use sta_vfs::Vfs;
 
 use crate::sim_link::{Bus, PlaySound};
 use crate::ui::theme::{ButtonClicked, ListItem, ListSelected, Toggle, ToggleChanged, UiButton, WidgetState};
@@ -190,12 +189,6 @@ impl UiSounds {
     }
 }
 
-/// Whether the resolver can play `name`: the same lookup `BankResolver` uses (file stem in any
-/// sound folder, OGG before WAV before MP3, whatever extension the name carries).
-pub fn sound_exists(vfs: &Vfs, name: &str) -> bool {
-    sta_assets::audio::find_sound(vfs, name).is_some()
-}
-
 /// Adds the UI sound table, the theme listeners and the [`UiSound`] to [`PlaySound`] mapping.
 pub struct UiSoundPlugin;
 
@@ -303,6 +296,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use sta_vfs::Vfs;
     use crate::audio::{AudioPlugin, Call, CallLog, Mixer, NullAudio, Resolver, Sound, SoundResolver};
     use crate::ui::theme::{ThemePlugin, click};
 
@@ -352,10 +346,11 @@ mod tests {
         let vfs = fixture_vfs(&dir);
         let sounds = UiSounds::from_cfg(&CfgH::parse(RTS_CFG_FIXTURE));
         assert_eq!(sounds, UiSounds::default(), "the fixture header is the defaults");
-        assert_eq!(sounds.unresolved(|n| sound_exists(&vfs, n)), Vec::<String>::new());
+        let resolver = crate::audio::BankResolver::new(vfs);
+        assert_eq!(sounds.unresolved(|n| resolver.has_sound(n)), Vec::<String>::new());
         // Lookup is case-insensitive, as the engine's is.
-        assert!(sound_exists(&vfs, "beep1.OGG"));
-        assert!(sound_exists(&vfs, "beep1.wav"), "any extension: the lookup goes by stem");
+        assert!(resolver.has_sound("beep1.OGG"));
+        assert!(resolver.has_sound("beep1.wav"), "any extension: the lookup goes by stem");
         assert_eq!(sounds.unresolved(|n| n != "klaxon.wav"), ["klaxon.wav"], "a missing name is reported");
         std::fs::remove_dir_all(dir).ok();
     }
@@ -375,11 +370,11 @@ mod tests {
             Some(c) => UiSounds::from_cfg(&c),
             _ => UiSounds::from_cfg(&CfgH::parse("")),
         };
-        let exists = |n: &str| sound_exists(&vfs, n);
+        let bank = sta_content::Profile::detect(&vfs).sound_lookup().bank(&vfs);
+        let exists = |n: &str| bank.find_file(&vfs, n).is_some();
         let sounds = asked.existing(exists);
         eprintln!("ui sounds asked: {:?}, absent {:?}; kept: {:?}", asked.all_names(), asked.unresolved(exists), sounds);
         // Every kept name plays through the same bank the game's resolver uses.
-        let bank = sta_assets::audio::SoundBank::load(&vfs);
         for n in sounds.all_names() {
             assert!(bank.resolve(&vfs, n, None, 0).is_some(), "{n} does not resolve");
         }
@@ -479,6 +474,40 @@ mod tests {
 
     /// #2230: sound resolves a Roots mod's own files from its settings-folder copy, as the content
     /// mount does, and from the mod's own folder.
+    #[test]
+    fn an_armada_one_addon_cue_uses_the_mounted_profile_and_standalone_boundary() {
+        let dir = std::env::temp_dir().join(format!("sta64-2463-ui-{}", std::process::id()));
+        let write = |rel: &str, bytes: &[u8]| {
+            let p = dir.join("Data").join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        };
+        // Two frames of 8-bit mono PCM.
+        let cue = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x02\0\0\0\x40\xc0";
+        write("addon/base.wav", cue);
+        write("sounds/effects/hidden.wav", cue);
+        for (name, version) in [("Classic", 10000), ("Later", 20000)] {
+            write(&format!("Mods/{name}/info.ini"), format!("[mod]\nName={name}\nAssetVersion={version}\nstandalone=1\n").as_bytes());
+            write(&format!("Mods/{name}/RTS_CFG.h"), b"#define cfgSOUND_SHELL_BUTTON_CLICK \"tick.wav\"\n");
+            write(&format!("Mods/{name}/AdDoN/Tick.WAV"), cue);
+            write(&format!("Mods/{name}/events.odf"), b"Signal{\n Sound \"tick.wav\"\n}\n");
+        }
+        let mount = |name| crate::audio::BankResolver::mount(&dir, Some(name)).unwrap();
+        let mut classic = mount("Classic");
+        assert!(classic.has_sound("tick.wav"));
+        assert_eq!(classic.ui_sounds().shell_click, "tick.wav");
+        assert_eq!(classic.resolve("Signal").unwrap().frames.len(), 2);
+        assert_eq!(classic.resolve("TICK.WAV").unwrap().sample_rate, 8000);
+        assert!(!classic.has_sound("base.wav"));
+        assert!(classic.resolve("hidden.wav").is_none());
+
+        let mut later = mount("Later");
+        assert!(!later.has_sound("tick.wav"));
+        assert!(later.resolve("Signal").is_none());
+        assert!(mount("Classic").has_sound("tick.wav"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_mods_own_button_sounds_resolve_from_every_layer_the_content_mounts() {
         let dir = std::env::temp_dir().join(format!("sta64-2230-{}", std::process::id()));

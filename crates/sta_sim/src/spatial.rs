@@ -344,6 +344,25 @@ impl From<Solid> for Shape {
     }
 }
 
+/// How far a ball of `radius` at `p` must move to clear the sphere (`centre`, `sphere`) along the line
+/// between the centres, in X, Y and Z; zero when their centres are at least `sphere + radius` apart in
+/// space. The Armada II family's push off a planet on the deep map depth, where height counts (read
+/// from the executable, static). Dead centre leaves along +X.
+pub fn push_from_sphere_3d(p: Vec3, radius: Fixed, centre: Vec3, sphere: Fixed) -> Shift3 {
+    let (dx, dy, dz) = (p.x - centre.x, p.y - centre.y, p.z - centre.z);
+    let r = sphere + radius;
+    let d2 = wide_square(dx) + wide_square(dy) + wide_square(dz);
+    if d2 >= wide_square(r) {
+        return (Fixed::ZERO, Fixed::ZERO, Fixed::ZERO);
+    }
+    let d = Fixed::from_bits(((d2 as u128) << 32).isqrt() as i64);
+    if d == Fixed::ZERO {
+        return (r, Fixed::ZERO, Fixed::ZERO);
+    }
+    let gap = r - d;
+    (dx / d * gap, dy / d * gap, dz / d * gap)
+}
+
 /// [`push_from_solid`] or [`push_from_ellipse`].
 pub fn push_from_shape(p: Vec3, radius: Fixed, shape: &Shape) -> (Fixed, Fixed) {
     match shape {

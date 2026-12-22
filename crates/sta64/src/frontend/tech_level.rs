@@ -21,9 +21,9 @@ const LABELS: [&str; 8] = [
 // corresponding file entry (measured, #1961).
 pub(super) use sta_content::tech_level::tech_levels as count;
 
-pub(super) fn caption(profile: Profile, level: u32, strings: Option<&Strings>) -> String {
+fn mounted_name(profile: Profile, level: u32, strings: Option<&Strings>) -> Option<String> {
     let offset = usize::from(profile == Profile::Sta1Classic);
-    let label = LABELS
+    LABELS
         .get(level as usize + offset)
         .and_then(|key| {
             let strings = strings?;
@@ -33,11 +33,22 @@ pub(super) fn caption(profile: Profile, level: u32, strings: Option<&Strings>) -
                 .or_else(|| strings.native_label(key))
                 .map(|text| strings.game_text(text))
         })
-        .filter(|label| !label.trim().is_empty());
-    trf(
-        "Tech level: {0}",
-        &[&label.map_or_else(|| level.to_string(), str::to_owned)],
-    )
+        .filter(|label| !label.trim().is_empty())
+        .map(str::to_owned)
+}
+
+fn with_heading(label: String) -> String {
+    trf("Tech level: {0}", &[&label])
+}
+
+pub(super) fn caption(profile: Profile, level: u32, strings: Option<&Strings>) -> String {
+    with_heading(mounted_name(profile, level, strings).unwrap_or_else(|| level.to_string()))
+}
+
+// The narrow Armada I setup column shows just the selected name.
+// An untranslated numeric fallback still needs the control's name.
+pub(super) fn armada_one_choice(level: u32, strings: Option<&Strings>) -> String {
+    mounted_name(Profile::Sta1Classic, level, strings).unwrap_or_else(|| with_heading(level.to_string()))
 }
 
 #[cfg(test)]
@@ -54,6 +65,9 @@ mod tests {
         assert!(caption(Profile::Sta2Classic, 0, Some(&strings)).ends_with("Indigo"));
         assert!(caption(Profile::Sta1Classic, 0, Some(&strings)).ends_with("Quartz"));
         assert!(caption(Profile::Sta1Classic, 6, Some(&strings)).ends_with("Jade"));
+        assert_eq!(armada_one_choice(0, Some(&strings)), "Quartz");
+        assert_eq!(armada_one_choice(6, Some(&strings)), "Jade");
+        assert_eq!(armada_one_choice(6, None), caption(Profile::Sta1Classic, 6, None));
         assert!(caption(Profile::Native, 2, Some(&strings)).ends_with('2'));
         assert_eq!(count(Profile::Sta1Classic), 7);
         for p in [

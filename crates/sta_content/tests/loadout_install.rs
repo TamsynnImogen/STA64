@@ -153,7 +153,7 @@ fn a_start_unit_without_a_model_is_reported() {
         single_player_music: None,
         multiplayer_music: None, music_tracks: Vec::new(),
         standard_units: vec!["fx_yard".into(), "fx_station".into()],
-        minimal_units: Vec::new(),
+        minimal_units: Vec::new(), super_units: Vec::new(),
         stock: [4000, 2000, 0, 500],
         lots_stock: [8000, 4000, 0, 1000],
         normal_crew: None,
