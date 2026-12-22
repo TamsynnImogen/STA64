@@ -9,4 +9,4 @@ the others).
 | damaged: hull | Roots | hull below its maximum | hull at or below 90 % | the patched routine's test |
 | damaged: crew | Roots | not tested | crew at or below 70 % | the patched routine's test |
 | damaged: gravity-mine slow | Roots | not tested | a slowed craft counts as damaged | the patched routine's test |
-| candidates | Roots | armed ships only | any own living visible craft except miners and producers | the patched routine excludes by miner and producer, not by weapons |
+| candidates | Roots | armed ships only | any own living visible ship on screen except miners and producers (ships and on-screen are interim filters, to be measured) | the patched routine excludes by miner and producer, not by weapons |
