@@ -112,8 +112,9 @@ pub(super) fn collect(rows: &[EffectBarRow], own: &[ContentKey], flags: impl Fn(
     out
 }
 
-/// Whether the blinking icons show their normal tint at `elapsed` seconds; they alternate every half period.
-/// INTERIM: the engine runs each icon's own timer from its creation, STA64 one clock for all.
+/// Whether the blinking icons show their normal tint at `elapsed` seconds; they alternate every half period. The
+/// engine keeps a timer in each of the ten widgets, but ticks all ten with the same frame time on every update of the
+/// display (read from the hook, static), so their phases never differ and one clock is the same behaviour.
 pub(super) fn blink_on(elapsed: f32) -> bool {
     ((elapsed / BLINK_HALF_PERIOD).floor() as i64) % 2 == 0
 }
@@ -169,6 +170,16 @@ pub(super) fn spawn(
     }
 }
 
+/// A weapon icon's tooltip: the title alone, or with a verbose text the title, the string table's separator and the
+/// verbose text joined in one box (Fleet Operations hooks' tooltip helper, read from the hooks, static).
+fn weapon_tooltip(title: &str, verbose: Option<&str>) -> Tooltip {
+    let tooltip = Tooltip::new(crate::ui::i18n::tooltip_key(title));
+    match verbose {
+        Some(verbose) => tooltip.verbose(crate::ui::i18n::tooltip_key(verbose)).stock_class_details(),
+        None => tooltip,
+    }
+}
+
 /// The sprite names and the tooltip of an icon.
 fn describe(icon: BarIcon, db: &ContentDb) -> (Vec<String>, Tooltip) {
     match icon.kind {
@@ -178,10 +189,7 @@ fn describe(icon: BarIcon, db: &ContentDb) -> (Vec<String>, Tooltip) {
             let Some(weapon) = db.weapon(key) else { return (vec![WEAPON_SPRITE_FALLBACK.to_owned()], Tooltip::new(String::new())) };
             let stem = super::weapon_icons::weapon_stem(&weapon.odf);
             let tip = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
-            let mut tooltip = Tooltip::new(crate::ui::i18n::tooltip_key(tip));
-            if let Some(verbose) = weapon.raw.str("verboseTooltip") {
-                tooltip = tooltip.verbose(crate::ui::i18n::tooltip_key(verbose));
-            }
+            let tooltip = weapon_tooltip(tip, weapon.raw.str("verboseTooltip"));
             (vec![format!("{WEAPON_SPRITE_PREFIX}{stem}"), WEAPON_SPRITE_FALLBACK.to_owned()], tooltip)
         }
     }
@@ -323,6 +331,23 @@ mod tests {
         assert!(blink_on(0.0) && blink_on(0.39));
         assert!(!blink_on(0.4) && !blink_on(0.79));
         assert!(blink_on(0.8));
+    }
+
+    #[test]
+    fn a_weapon_tooltip_joins_title_separator_and_verbose_text() {
+        use crate::ui::notices::TipDelays;
+        let look = |key: &str| match key {
+            "TITLE" => "Title".to_owned(),
+            "LONG" => "Long text".to_owned(),
+            "GUI_CP_TOOLTIP_SEPARATE" => "!".to_owned(),
+            other => other.to_owned(),
+        };
+        let delays = TipDelays { short: 0.5, verbose: 3.0 };
+        let joined = weapon_tooltip("TITLE", Some("LONG"));
+        assert_eq!(joined.stock_text_at(0.6, &delays, &look).as_deref(), Some("Title"));
+        assert_eq!(joined.stock_text_at(3.1, &delays, &look).as_deref(), Some("Title!\nLong text"));
+        let plain = weapon_tooltip("TITLE", None);
+        assert_eq!(plain.stock_text_at(3.1, &delays, &look).as_deref(), Some("Title"));
     }
 
     #[test]

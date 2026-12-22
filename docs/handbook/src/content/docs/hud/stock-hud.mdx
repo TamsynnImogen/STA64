@@ -221,7 +221,8 @@ than five seconds left blinks every 0.4 seconds: to a dim green or dim red in th
 Operations 3.x and 4.0 profiles, to dark grey in Roots. Slows and own flagged weapons never
 blink. A weapon's icon is the picture the sprite tables hold for its ODF file, or the generic system
 icon where there is none; hovering shows the weapon's
-`tooltip` and `verboseTooltip`.
+`tooltip`, and after the longer delay the `tooltip`, the string table's tooltip separator and the
+`verboseTooltip` in one box.
 
 ```ini title="race layout file (Roots)"
 shipNameColor = 0.9 0.8 0.2
@@ -470,7 +471,9 @@ my_command_key {
   pressed on the frame all lines become true, not while they hold.
 - The device is `keyboard` or `mouse`; key names are the original engine's
   keyboard names (case ignored), and the generic modifier names stand for
-  either side's key. Mouse lines never press a command in STA64.
+  either side's key. A mouse line (`mouse LeftBtn`, `MiddleBtn`, `RightBtn`) is tested like a key line:
+  the button must be down (`+`) or up (`-`). The mouse position, speed and double-click
+  names never hold in STA64.
 - A line naming an unknown device or key adds no condition; if it is the
   block's last line, the whole block is ignored. A block with more than eight
   lines is ignored.

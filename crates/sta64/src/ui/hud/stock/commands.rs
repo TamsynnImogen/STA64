@@ -552,6 +552,25 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_layers_input_map_replaces_the_installs() {
+        let install = Install::new("map_layer");
+        install.file("Data/odf/commands/allcommands.odf", "commandNames = \"zz_beam.odf\"\ncommandHotkeys = \"zz_left\" \"zz_key_beam\" \"zz_beam.odf\"\n")
+            .file("Data/odf/commands/zz_beam.odf", "commandName = \"TRANSPORT\"\n")
+            .file("Data/Input.map", "zz_key_beam {\n+ keyboard Q\n}\nzz_only_install {\n+ keyboard E\n}\n")
+            .file("Data/Mods/Child/info.ini", "[Mod]\nName=Child\n")
+            .file("Data/Mods/Child/Input.map", "zz_key_beam {\n+ keyboard W\n}\n");
+        let chord = |loaded: &NativeCommands, label: &str| {
+            loaded.input_map.as_ref().and_then(|map| map.control(label)).map(|control| control.chords.clone())
+        };
+        let plain = NativeCommands::load(&install.mount(None));
+        assert_eq!(chord(&plain, "zz_key_beam").unwrap()[0][0].keys, [bevy::prelude::KeyCode::KeyQ]);
+        assert!(chord(&plain, "zz_only_install").is_some());
+        let modded = NativeCommands::load(&install.mount(Some("Child")));
+        assert_eq!(chord(&modded, "zz_key_beam").unwrap()[0][0].keys, [bevy::prelude::KeyCode::KeyW], "the mod's key");
+        assert_eq!(chord(&modded, "zz_only_install"), None, "the mod's map replaces the install's, it is not merged");
+    }
+
+    #[test]
     fn a_trade_button_shows_the_exchange_rate_of_dilithium_or_metal_and_the_inverse_when_buying() {
         let command = |display_trade, is_buy, param| NativeCommand { display_trade, is_buy, param: Some(param), ..Default::default() };
         assert_eq!(command(true, false, 2).trade_label().as_deref(), Some("70"));

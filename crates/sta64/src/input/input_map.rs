@@ -17,6 +17,9 @@
 //!   either of which presses it.
 //! - A line whose device or key is unknown adds no condition; when the block's last line is such a line, the
 //!   whole block gives no chord.
+//! - A mouse line (`+ mouse LeftBtn`) is tested the way a key line is: the button must be down (`+`) or up (`-`)
+//!   (read from the executable, static). Only the three buttons are; the position and speed channels and the
+//!   double-click channels never hold (INTERIM: their test is not traced).
 //! - A control the map adds (every command hotkey label) is pressed on the frame its chord becomes true, not while
 //!   it holds.
 
@@ -29,12 +32,13 @@ pub const INPUT_MAP_FILE: &str = "input.map";
 /// The most lines one chord takes (read from the executable, static).
 const CHORD_LINES: usize = 8;
 
-/// One chord line: the keys that stand for its key name, and whether they must be down (`+`) or up (`-`). An
-/// empty key list is a key STA64 has no key for: never down.
+/// One chord line: the keys or mouse buttons that stand for its key name, and whether they must be down (`+`) or up
+/// (`-`). A line with neither is a key or channel STA64 has no input for: never down.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChordLine {
     pub down: bool,
     pub keys: &'static [KeyCode],
+    pub buttons: &'static [MouseButton],
 }
 
 /// One control of the map: its label as first written and every chord that presses it.
@@ -50,20 +54,25 @@ pub struct InputMap {
     controls: Vec<Control>,
 }
 
-/// A key state to test chords against: whether a key is down.
+/// A key and button state to test chords against: whether a key or a mouse button is down.
 pub trait KeyState {
     fn down(&self, key: KeyCode) -> bool;
+    fn button_down(&self, button: MouseButton) -> bool;
 }
 
-/// The keys down this frame.
-pub struct Now<'a>(pub &'a ButtonInput<KeyCode>);
+/// The keys and buttons down this frame.
+pub struct Now<'a>(pub &'a ButtonInput<KeyCode>, pub &'a ButtonInput<MouseButton>);
 
-/// The keys that were down the frame before.
-pub struct Before<'a>(pub &'a ButtonInput<KeyCode>);
+/// The keys and buttons that were down the frame before.
+pub struct Before<'a>(pub &'a ButtonInput<KeyCode>, pub &'a ButtonInput<MouseButton>);
 
 impl KeyState for Now<'_> {
     fn down(&self, key: KeyCode) -> bool {
         self.0.pressed(key)
+    }
+
+    fn button_down(&self, button: MouseButton) -> bool {
+        self.1.pressed(button)
     }
 }
 
@@ -71,17 +80,21 @@ impl KeyState for Before<'_> {
     fn down(&self, key: KeyCode) -> bool {
         self.0.just_released(key) || (self.0.pressed(key) && !self.0.just_pressed(key))
     }
+
+    fn button_down(&self, button: MouseButton) -> bool {
+        self.1.just_released(button) || (self.1.pressed(button) && !self.1.just_pressed(button))
+    }
 }
 
 /// Whether every line of `chord` holds. A chord with no lines always holds, so it never becomes true.
 pub fn holds(chord: &[ChordLine], keys: &impl KeyState) -> bool {
-    chord.iter().all(|line| line.keys.iter().any(|&key| keys.down(key)) == line.down)
+    chord.iter().all(|line| (line.keys.iter().any(|&key| keys.down(key)) || line.buttons.iter().any(|&button| keys.button_down(button))) == line.down)
 }
 
 impl Control {
     /// Whether one of the control's chords became true this frame.
-    pub fn just_pressed(&self, keys: &ButtonInput<KeyCode>) -> bool {
-        self.chords.iter().any(|chord| holds(chord, &Now(keys)) && !holds(chord, &Before(keys)))
+    pub fn just_pressed(&self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
+        self.chords.iter().any(|chord| holds(chord, &Now(keys, mouse)) && !holds(chord, &Before(keys, mouse)))
     }
 }
 
@@ -117,13 +130,21 @@ fn chord_line(line: &str) -> Line<'_> {
     }
 }
 
-/// The keys a device's key name stands for; `None` when the device or the name is unknown.
-fn channel(device: &str, key: &str) -> Option<&'static [KeyCode]> {
+/// What a device's key name stands for: keys, mouse buttons or (a name STA64 has nothing for) neither; `None` when
+/// the device or the name is unknown.
+fn channel(device: &str, key: &str) -> Option<(&'static [KeyCode], &'static [MouseButton])> {
     if device.eq_ignore_ascii_case("keyboard") {
-        keyboard_key(key)
+        keyboard_key(key).map(|keys| (keys, &[][..]))
     } else if device.eq_ignore_ascii_case("mouse") {
-        // INTERIM: the mouse's buttons and axes never press a control in STA64 (they take no command key).
-        MOUSE_CHANNELS.iter().any(|name| name.eq_ignore_ascii_case(key)).then_some(&[])
+        let name = MOUSE_CHANNELS.iter().find(|name| name.eq_ignore_ascii_case(key))?;
+        // INTERIM: the position, speed and double-click channels stand for no button (never down).
+        let buttons: &'static [MouseButton] = match *name {
+            "LeftBtn" => &[MouseButton::Left],
+            "MiddleBtn" => &[MouseButton::Middle],
+            "RightBtn" => &[MouseButton::Right],
+            _ => &[],
+        };
+        Some((&[], buttons))
     } else {
         None
     }
@@ -148,8 +169,8 @@ impl InputMap {
                     _ if chord.len() == CHORD_LINES => broken = broken.or(Some(format!("line {number}: more than {CHORD_LINES} lines in one chord"))),
                     Line::Chord(down, device, key) => {
                         last_known = match channel(device, key) {
-                            Some(keys) => {
-                                chord.push(ChordLine { down, keys });
+                            Some((keys, buttons)) => {
+                                chord.push(ChordLine { down, keys, buttons });
                                 true
                             }
                             None => {
@@ -279,24 +300,36 @@ mod tests {
         keys
     }
 
+    fn mouse(down: &[MouseButton], pressed_now: &[MouseButton]) -> ButtonInput<MouseButton> {
+        let mut buttons = ButtonInput::default();
+        for &button in down {
+            buttons.press(button);
+        }
+        buttons.clear();
+        for &button in pressed_now {
+            buttons.press(button);
+        }
+        buttons
+    }
+
     #[test]
     fn blocks_parse_with_comments_case_and_repeated_labels() {
         let (map, warnings) = InputMap::parse(MAP);
         let alpha = map.control("ZZ_ALPHA").unwrap();
         assert_eq!(alpha.chords, [vec![
-            ChordLine { down: true, keys: &[KeyCode::KeyQ] },
-            ChordLine { down: false, keys: &[KeyCode::ControlLeft, KeyCode::ControlRight] },
+            ChordLine { down: true, keys: &[KeyCode::KeyQ], buttons: &[] },
+            ChordLine { down: false, keys: &[KeyCode::ControlLeft, KeyCode::ControlRight], buttons: &[] },
         ]]);
         let beta = map.control("zz_beta").unwrap();
         assert_eq!(beta.label, "ZZ_Beta", "the first spelling stays");
         assert_eq!(beta.chords.len(), 2, "a second block adds a chord");
-        assert_eq!(beta.chords[1], [ChordLine { down: true, keys: &[KeyCode::Delete] }]);
+        assert_eq!(beta.chords[1], [ChordLine { down: true, keys: &[KeyCode::Delete], buttons: &[] }]);
         assert_eq!(map.control("zz_tail_unknown"), None, "the last line names no key: no chord");
-        assert_eq!(map.control("zz_middle_unknown").unwrap().chords, [vec![ChordLine { down: true, keys: &[KeyCode::KeyW] }]],
+        assert_eq!(map.control("zz_middle_unknown").unwrap().chords, [vec![ChordLine { down: true, keys: &[KeyCode::KeyW], buttons: &[] }]],
             "an unknown line before the last adds no condition");
         assert_eq!(map.control("zz_long"), None, "more than eight lines");
-        assert_eq!(map.control("zz_mouse").unwrap().chords, [vec![ChordLine { down: true, keys: &[] }]]);
-        assert_eq!(map.control("zz_after").unwrap().chords, [vec![ChordLine { down: true, keys: &[KeyCode::Numpad1] }]],
+        assert_eq!(map.control("zz_mouse").unwrap().chords, [vec![ChordLine { down: true, keys: &[], buttons: &[MouseButton::Left] }]]);
+        assert_eq!(map.control("zz_after").unwrap().chords, [vec![ChordLine { down: true, keys: &[KeyCode::Numpad1], buttons: &[] }]],
             "the plain names are the number pad's keys; reading goes on after a skipped block");
         assert!(warnings.iter().any(|w| w.contains("zz_long")), "{warnings:?}");
         assert_eq!(map.control("zz_missing"), None);
@@ -306,27 +339,50 @@ mod tests {
     fn a_control_is_pressed_on_the_frame_its_chord_becomes_true() {
         let (map, _) = InputMap::parse(MAP);
         let alpha = map.control("zz_alpha").unwrap();
-        assert!(alpha.just_pressed(&input(&[], &[KeyCode::KeyQ])));
-        assert!(!alpha.just_pressed(&input(&[KeyCode::KeyQ], &[])), "held: no second press");
-        assert!(!alpha.just_pressed(&input(&[KeyCode::ControlRight], &[KeyCode::KeyQ])), "a `-` key held");
+        assert!(alpha.just_pressed(&input(&[], &[KeyCode::KeyQ]), &mouse(&[], &[])));
+        assert!(!alpha.just_pressed(&input(&[KeyCode::KeyQ], &[]), &mouse(&[], &[])), "held: no second press");
+        assert!(!alpha.just_pressed(&input(&[KeyCode::ControlRight], &[KeyCode::KeyQ]), &mouse(&[], &[])), "a `-` key held");
         // Releasing the `-` key while the key is held makes the chord true: that is a press too.
         let mut keys = input(&[KeyCode::ControlLeft, KeyCode::KeyQ], &[]);
         keys.release(KeyCode::ControlLeft);
-        assert!(alpha.just_pressed(&keys));
+        assert!(alpha.just_pressed(&keys, &mouse(&[], &[])));
 
         let beta = map.control("zz_beta").unwrap();
-        assert!(beta.just_pressed(&input(&[KeyCode::ShiftRight], &[KeyCode::KeyX])), "either Shift");
-        assert!(!beta.just_pressed(&input(&[], &[KeyCode::KeyX])));
-        assert!(beta.just_pressed(&input(&[], &[KeyCode::Delete])), "the second chord");
-        assert!(!map.control("zz_mouse").unwrap().just_pressed(&input(&[], &[KeyCode::KeyQ])));
+        assert!(beta.just_pressed(&input(&[KeyCode::ShiftRight], &[KeyCode::KeyX]), &mouse(&[], &[])), "either Shift");
+        assert!(!beta.just_pressed(&input(&[], &[KeyCode::KeyX]), &mouse(&[], &[])));
+        assert!(beta.just_pressed(&input(&[], &[KeyCode::Delete]), &mouse(&[], &[])), "the second chord");
+        assert!(!map.control("zz_mouse").unwrap().just_pressed(&input(&[], &[KeyCode::KeyQ]), &mouse(&[], &[])));
+    }
+
+    #[test]
+    fn a_mouse_line_is_tested_like_a_key_line() {
+        let (map, _) = InputMap::parse(
+            "zz_click {\n+ mouse LeftBtn\n- keyboard Control\n}\nzz_right {\n+ MOUSE rightbtn\n}\n\
+             zz_axis {\n+ mouse HorizPos\n}\nzz_double {\n+ mouse LeftBtnDblClk\n}\n",
+        );
+        let click = map.control("zz_click").unwrap();
+        assert!(click.just_pressed(&input(&[], &[]), &mouse(&[], &[MouseButton::Left])));
+        assert!(!click.just_pressed(&input(&[], &[]), &mouse(&[MouseButton::Left], &[])), "held: no second press");
+        assert!(!click.just_pressed(&input(&[], &[]), &mouse(&[], &[MouseButton::Right])), "another button");
+        assert!(!click.just_pressed(&input(&[KeyCode::ControlLeft], &[]), &mouse(&[], &[MouseButton::Left])), "a `-` key held");
+        // Releasing the `-` key while the button is held makes the chord true.
+        let mut keys = input(&[KeyCode::ControlLeft], &[]);
+        keys.release(KeyCode::ControlLeft);
+        assert!(click.just_pressed(&keys, &mouse(&[MouseButton::Left], &[])));
+        assert!(map.control("zz_right").unwrap().just_pressed(&input(&[], &[]), &mouse(&[], &[MouseButton::Right])));
+        // The channels without a button never hold.
+        for label in ["zz_axis", "zz_double"] {
+            let control = map.control(label).unwrap();
+            assert!(!control.just_pressed(&input(&[], &[]), &mouse(&[], &[MouseButton::Left])), "{label}");
+        }
     }
 
     #[test]
     fn keyboard_names_ignore_case_and_unknown_devices_are_refused() {
-        assert_eq!(channel("Keyboard", "greyuparrow"), Some(&[KeyCode::ArrowUp][..]));
-        assert_eq!(channel("keyboard", "UpArrow"), Some(&[KeyCode::Numpad8][..]));
+        assert_eq!(channel("Keyboard", "greyuparrow"), Some((&[KeyCode::ArrowUp][..], &[][..])));
+        assert_eq!(channel("keyboard", "UpArrow"), Some((&[KeyCode::Numpad8][..], &[][..])));
         assert_eq!(channel("keyboard", "zz_none"), None);
         assert_eq!(channel("zz_device", "Q"), None);
-        assert_eq!(channel("keyboard", "Clear"), Some(&[][..]), "a table key STA64 has no key for is never down");
+        assert_eq!(channel("keyboard", "Clear"), Some((&[][..], &[][..])), "a table key STA64 has no key for is never down");
     }
 }
