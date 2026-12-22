@@ -779,6 +779,7 @@ impl TurnCommands {
             // So does its scouting plan.
             if matches!(c.kind, CommandKind::ScoutPlan(_)) && !is_host {
                 return Err(ProtoError::Authority("scout plan from a non-host"));
+            }
             // So does its plan's tech-test switch.
             if matches!(c.kind, CommandKind::PlanSkipsTech(_)) && !is_host {
                 return Err(ProtoError::Authority("plan tech switch from a non-host"));
@@ -2433,7 +2434,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x91ee_7768_7cea_32e7;
+    const GOLDEN: u64 = 0x6a7d_7b1c_ebe0_2323;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -3005,6 +3006,7 @@ mod tests {
         assert_eq!(
             as_peer(vec![scouting(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("scout plan from a non-host"))
+        );
         let switch = |seat| Command { player: PlayerId(seat), seq: 1, kind: CommandKind::PlanSkipsTech(true) };
         assert_eq!(as_host(vec![switch(0)]).authorize(PlayerId(0), true, speaks), Ok(()));
         assert_eq!(

@@ -142,6 +142,7 @@ impl Controller for SkirmishController {
             (None, tail)
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI scouting plan: {err}"))?
+        };
         // Version 12 adds the last plan tech-test switch sent; earlier states send it again.
         let (tech_skip_sent, tail): (Option<bool>, _) = if stored.version < 12 {
             (None, tail)
