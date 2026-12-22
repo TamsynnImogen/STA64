@@ -455,3 +455,52 @@ fn a_toggle_switch_off_in_reach_marks_no_invalid_target() {
         assert!(!sim.invalid_targets.marked(first, PlayerId(0)), "{profile:?}: the switch-off marks nothing");
     }
 }
+
+/// A shield inversion of 10 points a tick on a target with 25 shield points: two whole ticks drain, then the
+/// 5 left do not cover a tick, so nothing more is taken and the beam ends (before: the last 5 were drained).
+/// Armada II family, read from the executables, static. Invented values.
+#[test]
+fn shield_inversion_drains_only_while_the_targets_shields_cover_the_whole_tick() {
+    use sta_core::TICK_HZ;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut beam = WeaponDef::new("invert", "inversion_bm", WeaponKind::Beam);
+        beam.base.special = Some(true);
+        beam.range = Fixed::from_int(300);
+        beam.a2_special = Some(A2SpecialDef {
+            effect: A2Effect::ShieldInversion(Fixed::from_int(10 * TICK_HZ as i32)),
+            target: A2Target::Entity, duration: 0, flight: 10_000, max_targets: 1, hit_condition: 0, projectile: false,
+        });
+        let mut shielded = ship("target", &[]);
+        shielded.shields.max = Fixed::from_int(100);
+        let mut owner = ship("caster", &["invert"]);
+        owner.shields.max = Fixed::from_int(100);
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(owner).unit(shielded).weapon(beam).build().unwrap();
+        let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+            players: vec![seat(0), seat(1)],
+        });
+        let mut spawn = |name: &str, player: u8, x: i32| {
+            let key = sim.content.as_ref().unwrap().key(name).unwrap();
+            sim.spawn_def(key, PlayerId(player), Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap()
+        };
+        let caster = spawn("caster", 0, 0);
+        let target = spawn("target", 1, 100);
+        sim.units.get_mut(caster).unwrap().shields.now[0] = Fixed::ZERO;
+        sim.units.get_mut(target).unwrap().shields.now[0] = Fixed::from_int(25);
+        fire(&mut sim, caster, target);
+        let target_shields = |sim: &Sim| sim.units.get(target).unwrap().shields.now[0];
+        for _ in 0..4 {
+            if beams(&sim) == 0 {
+                break;
+            }
+            sim.step(&[]);
+        }
+        assert_eq!(beams(&sim), 0, "{profile:?}: the beam ends once a tick is not covered");
+        let left = target_shields(&sim);
+        assert!(left == Fixed::from_int(5), "{profile:?}: whole ticks only, 5 stay, not {left:?}");
+        let taken = sim.units.get(caster).unwrap().shields.now[0];
+        assert_eq!(taken, Fixed::from_int(20), "{profile:?}: the owner gains what was drained");
+    }
+}

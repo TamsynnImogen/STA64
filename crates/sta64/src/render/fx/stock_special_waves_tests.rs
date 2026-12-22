@@ -83,3 +83,13 @@ fn a_pulse_is_built_when_switched_on_and_then_every_interval() {
     assert_eq!(pulse(Some(120), 165, 20), (true, 180), "a long frame builds one and keeps the beat");
     assert_eq!(pulse(None, 5, 0), (true, 6), "never more than once a tick");
 }
+
+#[test]
+fn the_roots_pulse_beats_early_and_the_other_games_on_the_interval() {
+    use sta_content::Profile;
+    let beat = |profile| pulse_beat(&ContentDb::builder().profile(profile).features(profile.features()).build().unwrap(), 120);
+    assert_eq!(beat(Profile::Sta2Classic), 120);
+    assert_eq!(beat(Profile::Fo3), 120);
+    assert_eq!(beat(Profile::FleetOps4), 120);
+    assert!(beat(Profile::Fo4) < 120, "Roots' timer runs at twice its rate through its last window");
+}

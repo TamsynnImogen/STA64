@@ -214,7 +214,9 @@ the radius below. In every look:
   radius is the weapon's `range`.
 - A ranged object affector (`classLabel = "rangedobjectaffector"`, not in Armada I)
   builds the shockwave `wave_Effect` at its ship when switched on, and again every
-  `timeBetween` seconds (default 0.5) while it stays on, with the weapon's `range`.
+  `timeBetween` seconds (default 0.5) while it stays on, with the weapon's `range`. In `fo4` the
+  affector's pulse timer runs at twice its rate through its last quarter second, so the
+  pulse comes an eighth of a second sooner than `timeBetween` (for every affector).
 - A nebula flux ordnance (`classLabel = "nebulaflux"`, not in Armada I) builds the
   shockwave `wave_name` where it lands, with its `damage_range`. Without the key it
   builds the fixed name the original engine uses, which a mod may define.
