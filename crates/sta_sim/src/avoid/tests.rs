@@ -769,3 +769,51 @@ fn the_shield_outline_scenario_keeps_its_digest() {
     }
     assert_eq!(sim.digest(), OUTLINE_DIGEST, "{:#018x}", sim.digest());
 }
+
+/// The Armada II family's push off a planet counts height on the deep map depth only: a cruiser
+/// (body 75) 400 above a moon (body 300) is outside its sphere, so it stays where it is; on the other
+/// depths and in other profiles the push is flat and moves it out sideways all the same.
+#[test]
+fn the_push_off_a_planet_counts_height_on_the_deep_map_depth_only() {
+    use sta_content::{MapDepth, Profile};
+    let run = |profile: Profile, depth: MapDepth, y: i32| {
+        let fake = sta_content::fake::db();
+        let mut b = ContentDb::builder().profile(profile).features(profile.features());
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in fake.units() {
+            let mut u = u.clone();
+            u.radius = Fixed::from_int(match u.odf.as_str() { "fx_cruiser" => 100, "fx_moon" => 400, _ => 0 });
+            b = b.unit(u);
+        }
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 3,
+            map: Arc::new(MapDef::empty()),
+            content: Arc::new(b.build().unwrap()),
+            players: vec![seat(1), seat(2)],
+            options: GameOptions { map_depth: depth, ..GameOptions::default() },
+        });
+        let planet = put(&mut sim, "fx_moon", 0, v(0, 0));
+        let ship = put(&mut sim, "fx_cruiser", 1, Vec3 { y: Fixed::from_int(y), ..v(50, 0) });
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        let (s, p) = (sim.unit(ship).unwrap().pos, sim.unit(planet).unwrap().pos);
+        let d = |a: Fixed, b: Fixed| (a - b).to_f32() as f64;
+        let (dx, dy, dz) = (s.x - p.x, s.y - p.y, s.z - p.z);
+        (d(s.x, p.x), d(s.y, p.y), (dx * dx + dy * dy + dz * dz).sqrt().to_f32() as f64)
+    };
+    // Deep, above the sphere's reach: untouched.
+    let (x, y, _) = run(Profile::Sta2Classic, MapDepth::Deep, 400);
+    assert!((x - 50.0).abs() < 0.01 && (y - 400.0).abs() < 0.01, "deep, clear above: stays at x {x} y {y}");
+    // Deep, inside the sphere: pushed out along the line between the centres, upward too.
+    let (_, y, dist) = run(Profile::Sta2Classic, MapDepth::Deep, 300);
+    assert!(dist >= 375.0 - 1.0 && y > 300.0, "deep, inside: out in space (dist {dist}, y {y})");
+    // The normal and skinny depths and other profiles push in the plane, whatever the height.
+    for (profile, depth) in [(Profile::Sta2Classic, MapDepth::Normal), (Profile::Sta2Classic, MapDepth::Skinny), (Profile::Sta1Classic, MapDepth::Deep)] {
+        let (x, y, _) = run(profile, depth, 400);
+        assert!(x >= 375.0 - 1.0 && (y - 400.0).abs() < 0.01, "{profile:?} {depth:?}: flat push, x {x} y {y}");
+    }
+}

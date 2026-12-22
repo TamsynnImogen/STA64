@@ -553,6 +553,57 @@ fn fleet_ops_rig_avoids_the_rotated_footprint_of_an_existing_station() {
     }));
 }
 
+/// A station standing high above the first site blocks it unless the match is on the deep map depth,
+/// where only what is within the site's vertical band does; the rig's search takes the depth from the
+/// view, as the sim and the placement ghost do.
+#[test]
+fn a_rig_searches_the_sites_the_deep_map_depth_leaves_open() {
+    use sta_content::MapDepth;
+    let mut product = sta_content::UnitDef::new("fx_yard", "shipyard");
+    product.hull = Fixed::from_int(100);
+    let mut blocker = sta_content::UnitDef::new("fx_blocker", "shipyard");
+    blocker.hull = Fixed::from_int(100);
+    blocker.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+        min: Vec3::from_f32([-100.0, -5.0, -100.0]),
+        max: Vec3::from_f32([100.0, 5.0, 100.0]),
+    });
+    let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+    rig.hull = Fixed::from_int(100);
+    rig.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+    rig.build.list = vec![DefRef::new("fx_yard")];
+    let db = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).unit(rig).unit(product).unit(blocker).build().unwrap();
+    let mut setup = setup(7, db);
+    map_no_nebulae(&mut setup);
+    let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+    cfg.home = Vec3::ZERO;
+    let ai = SkirmishController::new(cfg);
+    let first = ai.site(0);
+    let place = |odf: &str, pos| sta_content::MapObject {
+        odf: odf.into(), owner: Some(0), pos, heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+    };
+    Arc::make_mut(&mut setup.map).objects = vec![
+        place("fx_rig", Vec3::from_f32([50.0, 0.0, 0.0])),
+        place("fx_blocker", Vec3 { y: Fixed::from_int(1_000), ..first }),
+    ];
+    for (depth, index) in [(MapDepth::Normal, 1), (MapDepth::Skinny, 1), (MapDepth::Deep, 0)] {
+        setup.options.map_depth = depth;
+        let mut sim = Sim::from_setup(&setup);
+        let view = sim.view();
+        let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
+        let what = setup.content.key("fx_yard").unwrap();
+        let (n, at) = ai.construction_site(&view, builder, what).unwrap();
+        assert_eq!(n, index, "{depth:?}");
+        let out = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build { builder, what, at: Some(at) }) }]);
+        assert!(!out.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), "{depth:?}: the sim takes the site the AI chose");
+        let again = sim.step(&[Command { player: P0, seq: 2, kind: CommandKind::Order(Order::Build { builder, what, at: Some(first) }) }]);
+        assert_eq!(again.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), index == 1, "{depth:?}: the sim refuses what the AI skipped");
+    }
+}
+
+fn map_no_nebulae(setup: &mut GameSetup) {
+    Arc::make_mut(&mut setup.map).regions.retain(|region| region.kind != sta_content::RegionKind::Nebula);
+}
+
 #[test]
 fn fleet_ops_rig_site_search_skips_the_padded_nebula_square_the_sim_refuses() {
     let mut product = sta_content::UnitDef::new("fx_yard", "shipyard");

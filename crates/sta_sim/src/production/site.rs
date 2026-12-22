@@ -23,10 +23,16 @@
 //!   Both boxes count in whole cells of `STATION_PLACEMENT_GRID_SIZE` from
 //!   the map's minimum corner ([`StationGrid`]);
 //! - other objects: the footprint without `footprintBuffer` does not overlap
-//!   another object. An `is_starbase` class is not such an object at the
-//!   default map depth, the only one STA64 has; it blocks through the grid.
+//!   another object. An `is_starbase` class is not such an object below the
+//!   deep map depth; it blocks through the grid.
+//!
+//! The deep map depth (`GameOptions::map_depth`; the Armada II family) changes the object layer
+//! (read from the executable, static; the Fleet Operations hooks keep the engine's test):
+//! an object blocks only within the vertical band of the site ([`Candidate::band`]), a starbase
+//! class is no longer passed over, and it holds no station-grid cells since the planners do not
+//! register it.
 
-use sta_content::ContentDb;
+use sta_content::{ContentDb, MapDepth};
 use sta_core::{ContentKey, Fixed, Vec3};
 
 /// Shared XZ bounds for build admission and the displayed footprint.
@@ -215,17 +221,30 @@ pub struct Obstacle {
     /// The station-grid cells it blocks, tested against the new footprint
     /// grown by its `footprintBuffer`.
     pub grid: Option<Bounds>,
+    /// The object's height and bounding-sphere radius, for the vertical band of the deep map depth
+    /// ([`Candidate::band`]). `None`: no height is known, so the band does not narrow its block.
+    pub height: Option<(Fixed, Fixed)>,
 }
 
 impl From<Bounds> for Obstacle {
     fn from(body: Bounds) -> Self {
-        Self { body: Some(body), grid: None }
+        Self { body: Some(body), grid: None, height: None }
     }
+}
+
+/// Whether the match's map depth is the deep one under this profile: the Armada II family's own
+/// option, which every other profile counts as the normal depth.
+fn is_deep(db: &ContentDb, depth: MapDepth) -> bool {
+    depth == MapDepth::Deep && db.profile().is_armada2()
 }
 
 /// `def` standing at `at` as an obstacle to a new site, or `None` when it
 /// holds no footprint at all.
-pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Obstacle> {
+///
+/// On the deep map depth (Armada II family; read from the executable, static) a starbase class is not
+/// registered in the planners, so it holds no station-grid cells, and the object layer no longer passes
+/// over it; the object's height and radius then decide whether it is within a site's vertical band.
+pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth) -> Option<Obstacle> {
     let unit = db.unit(def)?;
     if crate::world::EntityKind::never_blocks(db.profile(), unit) {
         return None;
@@ -233,10 +252,12 @@ pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixe
     let body = oriented_obstacle_bounds(db, def, at, heading)?;
     let buffer = footprint_buffer(db, def);
     // Only a station the planners register blocks the grid, and only with a positive buffer.
-    let grid = (buffer > Fixed::ZERO && unit.stats.add_to_planner != Some(false)).then(|| grow(body, buffer));
-    // At the default map depth the object layer passes over starbases (read from the executable, static).
-    let skipped = db.profile().is_armada2() && unit.is_starbase;
-    Some(Obstacle { body: (!skipped).then_some(body), grid })
+    let deep = is_deep(db, depth);
+    let planned = unit.stats.add_to_planner != Some(false) && !(deep && unit.is_starbase);
+    let grid = (buffer > Fixed::ZERO && planned).then(|| grow(body, buffer));
+    // Below the deep map depth the object layer passes over starbases (read from the executable, static).
+    let skipped = db.profile().is_armada2() && unit.is_starbase && !deep;
+    Some(Obstacle { body: (!skipped).then_some(body), grid, height: Some((at.y, obstacle_radius(db, def))) })
 }
 
 /// Where a station of `what` ordered at `at` is built: a `footprintAligned` class (Fleet Operations 4 and Roots)
@@ -262,12 +283,17 @@ pub struct Candidate {
     /// `Some`: the Armada II family's station grid cell side; the grid layer
     /// compares whole cells ([`StationGrid`]). `None`: exact rectangles.
     pub grid_cell: Option<Fixed>,
+    /// `Some((y0, y1))`: the deep map depth's vertical band. The object layer then blocks only an object
+    /// whose height is within `y0 - r` and `y1 + r` of the site (`r` its bounding radius); `y0` and `y1`
+    /// are the model box's lowest and highest points grown by `downBuffer` and `upBuffer`. `None`: every
+    /// object above or below the footprint blocks.
+    pub band: Option<(Fixed, Fixed)>,
 }
 
 impl Candidate {
     /// A plain footprint under STA64's own edge rule.
     pub fn plain(body: Bounds) -> Self {
-        Self { body, clearance: body, edge_margin: None, grid_cell: None }
+        Self { body, clearance: body, edge_margin: None, grid_cell: None, band: None }
     }
 }
 
@@ -323,8 +349,9 @@ impl StationGrid {
 }
 
 /// The site `what` would take at `at`, facing `heading`.
-pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Candidate {
+pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth) -> Candidate {
     Candidate {
+        band: is_deep(db, depth).then(|| vertical_band(db, what, at)),
         body: placement_bounds(db, what, at, heading),
         clearance: station_clearance(db, what, at, heading),
         edge_margin: db.profile().is_armada2()
@@ -335,6 +362,19 @@ pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fi
                 .unwrap_or_else(|| Fixed::from_f64(sta_content::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE))
         }),
     }
+}
+
+/// The deep map depth's vertical band of a site of `what` at `at`: the model box's lowest and highest
+/// points (a class without a readable box has no height of its own) grown by `downBuffer` and
+/// `upBuffer` (read from the executable, static; the Fleet Operations hooks pass the same box on).
+fn vertical_band(db: &ContentDb, what: ContentKey, at: Vec3) -> (Fixed, Fixed) {
+    let Some(unit) = db.unit(what) else { return (at.y, at.y) };
+    let (down, up) = unit.station_vertical_margins(db.profile());
+    let (low, high) = unit.repair_bounds.map_or((Fixed::ZERO, Fixed::ZERO), |b| {
+        let scaled = |p| sta_content::repair_geometry::scale_position(p, unit.scale);
+        (scaled(b.min).y, scaled(b.max).y)
+    });
+    (subtract(add(at.y, low), down), add(add(at.y, high), up))
 }
 
 pub fn region_bounds(region: &sta_content::Region) -> Option<Bounds> {
@@ -387,7 +427,7 @@ pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<O
     if body.is_none() && grid.is_none() {
         return None;
     }
-    Some(Obstacle { body, grid })
+    Some(Obstacle { body, grid, height: None })
 }
 
 /// A straight deployment leg intersects a station's navigation body. A rig
@@ -438,8 +478,13 @@ pub fn check_candidate(
         Some(grid) => grid.shares_cell(candidate.clearance, g),
         None => candidate.clearance.overlaps(g),
     };
+    // On the deep map depth only an object within the vertical band blocks in the object layer.
+    let in_band = |other: &Obstacle| match (candidate.band, other.height) {
+        (Some((y0, y1)), Some((y, r))) => subtract(y0, r) < y && y < add(y1, r),
+        _ => true,
+    };
     if others.into_iter().any(|other| {
-        other.body.is_some_and(|b| candidate.body.overlaps(b)) || other.grid.is_some_and(grid_blocks)
+        other.body.is_some_and(|b| candidate.body.overlaps(b) && in_band(&other)) || other.grid.is_some_and(grid_blocks)
     }) {
         return Err(SiteError::Blocked);
     }
@@ -459,7 +504,7 @@ pub fn check_site(
 ) -> Result<(), SiteError> {
     check_candidate(
         bounds,
-        candidate(db, what, at, FORWARD),
+        candidate(db, what, at, FORWARD, MapDepth::Normal),
         others.into_iter().map(|(p, r)| Obstacle::from(Bounds::centered(p, r, r))),
     )
 }

@@ -1262,10 +1262,11 @@ impl SkirmishController {
             .filter(|unit| unit.id != builder)
             .filter(|unit| unit.owner == self.cfg.player || view.player(unit.owner).is_none()
                 || view.visibility.is_empty() || visible.is_some_and(|(_, ids)| ids.binary_search(&unit.id).is_ok()));
+        let depth = view.attrs.map_depth;
         // The AI issues plain Build orders, which place the station facing forward.
         let obstacles: Vec<_> = known()
-            .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading))
-            .chain(self.rig_jobs.values().map(|&(def, _, at)| site::obstacle(db, def, at, site::FORWARD)
+            .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth))
+            .chain(self.rig_jobs.values().map(|&(def, _, at)| site::obstacle(db, def, at, site::FORWARD, depth)
                 .unwrap_or_else(|| site::placement_bounds(db, def, at, site::FORWARD).into())))
             .chain(map.regions.iter().enumerate().filter_map(|(i, region)| {
                 let removed = view.region_rows.binary_search_by_key(&(i as u32), |(id, _)| *id)
@@ -1279,7 +1280,7 @@ impl SkirmishController {
         let mut candidates = (self.sites_used..self.sites_used.saturating_add(60)).filter_map(|n| {
             // A `footprintAligned` station is tested and reserved at the snapped point, as the hooks test it.
             let at = site::aligned(db, what, self.site(n));
-            site::check_candidate(Some(&map.bounds), site::candidate(db, what, at, site::FORWARD), obstacles.iter().copied())
+            site::check_candidate(Some(&map.bounds), site::candidate(db, what, at, site::FORWARD, depth), obstacles.iter().copied())
                 .is_ok().then_some((n, at))
         });
         let first = candidates.next()?;
