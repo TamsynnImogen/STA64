@@ -1,4 +1,4 @@
-# aiName: idle routine by controller (PR #NN)
+# aiName: idle routine by controller (PR #2476)
 
 ## Needs your check
 

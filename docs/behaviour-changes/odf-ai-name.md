@@ -1,4 +1,4 @@
-# PR #NN: ODF: aiName — objects without a controller stay passive; station idle rules follow the controller
+# PR #2476: ODF: aiName — objects without a controller stay passive; station idle rules follow the controller
 
 Evidence grade: read from the executable, static (stock Armada II; the Fleet Operations 3.x, 4.0 and Roots engines run the same controller dispatch and idle routines). Armada I and STA64's own profile are unchanged.
 

@@ -6,9 +6,9 @@
 
 ## Follow-ups
 
-- [x] A craft or station without a controller still fires and picks targets on its own; in the original the idle routine belongs to the controller (#2400). Done for the Armada II family in PR #NN; Armada I is in `odf-ai-name.md`.
-- [x] Select-all-visible should skip objects without a controller; click and box selection keep them (#2400). The list is the next-ship cycle's; done in PR #NN.
-- [x] Station idle rules by controller rather than class label: the starbase controller differs from the craft controller only in its idle target choice; compare the two routines statically first (#2400). Done in PR #NN.
+- [x] A craft or station without a controller still fires and picks targets on its own; in the original the idle routine belongs to the controller (#2400). Done for the Armada II family in PR #2476; Armada I is in `odf-ai-name.md`.
+- [x] Select-all-visible should skip objects without a controller; click and box selection keep them (#2400). The list is the next-ship cycle's; done in PR #2476.
+- [x] Station idle rules by controller rather than class label: the starbase controller differs from the craft controller only in its idle target choice; compare the two routines statically first (#2400). Done in PR #2476.
 - [ ] Hidden helper objects of class `pod` that name a controller run it in the original, some with weapons; STA64 keeps them as inert props (#2400).
 - [ ] The trader and salvage controllers on classes other than the cargo ship and scavenger, and build or rally orders to a producer without a controller: not traced (#2400).
 - [ ] Command palette state for an object without a controller: not traced; STA64 still offers the unit's buttons and only refuses the order (#2400).
