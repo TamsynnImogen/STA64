@@ -55,12 +55,19 @@ pub struct ModelBeam {
 
 /// The transform that puts a beam model's origin at `from`, its +z axis (render space mirrors the
 /// model's z, so the entity's -z) toward `to`, scaled `(radius, radius, distance / length)`.
+///
+/// No clamp, as in the engine's beam draw (read from the executable, static; the Armada II family): a negative `length`
+/// gives a negative z scale, the model mirrored and drawn from `from` away from `to`; a negative `radius` turns the
+/// model half a turn about the beam. A `length` or `radius` of zero, or a non-finite scale, scales the model to
+/// nothing, so nothing is drawn (INTERIM: the engine divides by zero there and what the graphics draw is inferred to
+/// be nothing; bench question in docs/todo/odf-rotation-beam-scale.md).
 pub fn beam_transform(from: Vec3, to: Vec3, radius: f32, length: f32) -> Transform {
     let d = to - from;
     let dist = d.length().max(1e-3);
     let up = if (d / dist).dot(Vec3::Y).abs() > 0.999 { Vec3::X } else { Vec3::Y };
     let mut tf = Transform::from_translation(from).looking_to(d / dist, up);
-    tf.scale = Vec3::new(radius, radius, dist / length.max(1e-3));
+    let z = dist / length;
+    tf.scale = if radius == 0.0 || length == 0.0 || !radius.is_finite() || !z.is_finite() { Vec3::ZERO } else { Vec3::new(radius, radius, z) };
     tf
 }
 
@@ -205,6 +212,23 @@ pub(super) fn attach_models(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A zero scale draws nothing; a negative length mirrors the model away from the target; a negative radius
+    /// rolls it; the scales are not clamped.
+    #[test]
+    fn a_beam_scale_of_zero_draws_nothing_and_a_negative_one_is_not_clamped() {
+        let (from, to) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -100.0));
+        assert_eq!(beam_transform(from, to, 2.5, 0.0).scale, Vec3::ZERO);
+        assert_eq!(beam_transform(from, to, 0.0, 5.0).scale, Vec3::ZERO);
+        assert_eq!(beam_transform(from, to, f32::NAN, 5.0).scale, Vec3::ZERO);
+        let tf = beam_transform(from, to, 2.5, -5.0);
+        assert!((tf.scale - Vec3::new(2.5, 2.5, -20.0)).length() < 1e-4, "{}", tf.scale);
+        // Model (0, 0, 5) is (0, 0, -5) in render space; mirrored, it lands behind the firing point.
+        let behind = tf.transform_point(Vec3::new(0.0, 0.0, -5.0));
+        assert!(behind.z > 0.0, "{behind}");
+        let tf = beam_transform(from, to, -2.5, 5.0);
+        assert!((tf.scale - Vec3::new(-2.5, -2.5, 20.0)).length() < 1e-4, "{}", tf.scale);
+    }
 
     /// A model point at distance `z` along +z lands on the line to the target, scaled.
     #[test]

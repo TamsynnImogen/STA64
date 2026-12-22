@@ -344,11 +344,18 @@ returnSpeed = 40
 slowdownDist = 60
 ```
 
-A background planet and a black hole turn slowly about their own up axis at
-`Rotation` radians a second (negative turns the other way). Without the key a
-background planet turns at a small default rate, a black hole at a slightly
-faster one. An ion storm, a wormhole and a utritium ball ignore the key: no
-game applies it to them.
+A background planet (`classLabel = "planet_obj"`) and a black hole turn slowly
+about their own up axis at `Rotation` radians a second of game time (positive
+turns counter-clockwise seen from above, negative the other way). Without the
+key a background planet turns at a small default rate, a black hole at a
+slightly faster one. A generic background object (`background_obj`) never
+turns, whatever the key says. An ion storm turns the other way (clockwise) by
+`Rotation` radians per update, not per second; STA64 steps it once per
+simulation step, where the original steps it once per drawn frame, so its speed
+there follows the frame rate. A wormhole and a utritium ball ignore the key: no
+game applies it to them. This holds in stock Armada II, Fleet Operations 3.x,
+4.0 and Roots; Armada I is not measured and keeps its earlier rule (a
+`background_obj` and a black hole turn, nothing else does, positive clockwise).
 
 An ion storm grows when it appears: a counter starts at 1 and rises by 1 every
 simulation step while it is below `scalingCount` (default 2), and the model is

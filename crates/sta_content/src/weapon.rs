@@ -58,35 +58,49 @@ pub const MINING_BEAM_CLASS: &str = "minebm";
 /// +z toward the beam's end, scaled `(radiusScale, radiusScale, length / lengthScale)` (read from the executable,
 /// static; the same in FO 3.x, FO 4 and Roots, whose hooks do not touch the drawing). The mining beam, the tractor beam,
 /// the holding beam and the hologram generator's ordnance; and (#2334) the Borg bore, the technology assimilation beam,
-/// the resource extraction beam and the shield disruptor's beam, which end on their target's centre. INTERIM: these
-/// four read both keys as the others do, but their class defaults were not read; the others' stand in (every shipped
-/// ordnance of these classes sets `radiusScale`).
+/// the resource extraction beam and the shield disruptor's beam, which end on their target's centre.
 pub const MODEL_BEAM_CLASSES: &[&str] = &[
     MINING_BEAM_CLASS, "tractor_bm", "holding_bm", "hologenerator",
     "borgbore", "tech_assim_beam", "resourceextractionbeam", "shield_disruptor",
 ];
 
-/// A model beam's `lengthScale` when its ordnance leaves the key out: the class default, the same for every model beam
-/// class in the Armada II family (read from the executable, static).
+/// The Borg bore's ordnance class.
+const BORG_BORE_CLASS: &str = "borgbore";
+
+/// A model beam's `lengthScale` when its ordnance leaves the key out: the class default of every model beam class but
+/// the Borg bore (read from the executable, static; the same in the Armada II family).
 pub const MODEL_BEAM_DEFAULT_LENGTH_SCALE: f64 = 5.0;
 
 /// A model beam's `radiusScale` when its ordnance leaves the key out (read from the executable, static; as
 /// [`MODEL_BEAM_DEFAULT_LENGTH_SCALE`]).
 pub const MODEL_BEAM_DEFAULT_RADIUS_SCALE: f64 = 2.5;
 
+/// The Borg bore's `lengthScale` and `radiusScale` when its ordnance leaves the keys out: zero, as its class never sets
+/// them (read from the executable, static; the Armada II family). Drawn as nothing.
+pub const BORG_BORE_DEFAULT_SCALE: f64 = 0.0;
+
 /// The drawn size of a model beam ([`MODEL_BEAM_CLASSES`]): its ordnance's `radiusScale` and `lengthScale`. The Armada
-/// II family draws all four classes so and takes the class defaults for an absent key; Armada I and Native draw the
-/// mining beam only, and take one (Armada I's class defaults were not read). A value of zero or below falls back the
-/// same way (INTERIM: the engine applies it unchecked, and what that draws is not established; no shipped ordnance
-/// sets one). `family`: the Armada II family's rules apply (not Armada I compatible content).
+/// II family draws all eight classes so and takes the class default for an absent key (the Borg bore's is zero, the
+/// others' [`MODEL_BEAM_DEFAULT_RADIUS_SCALE`] and [`MODEL_BEAM_DEFAULT_LENGTH_SCALE`]); a value of zero or below is kept
+/// as given, no class clamps it (read from the executable, static). Armada I and Native draw the mining beam only, take
+/// one for an absent key (Armada I's class defaults were not read) and replace a value of zero or below by it (as before;
+/// not measured). `family`: the Armada II family's rules apply (not Armada I compatible content).
 fn model_beam_scale(o: &mut Reader<'_>, class: Option<&str>, family: bool) -> Option<crate::def::ShotScale> {
     let class = class.filter(|c| MODEL_BEAM_CLASSES.contains(c))?;
     if !family && class != MINING_BEAM_CLASS {
         return None;
     }
-    let (radius, length) = if family { (MODEL_BEAM_DEFAULT_RADIUS_SCALE, MODEL_BEAM_DEFAULT_LENGTH_SCALE) } else { (1.0, 1.0) };
-    let radius = o.num("radiusScale").filter(|v| *v > 0.0).unwrap_or(radius);
-    let length = o.num("lengthScale").filter(|v| *v > 0.0).unwrap_or(length);
+    let (radius, length) = match (family, class == BORG_BORE_CLASS) {
+        (false, _) => (1.0, 1.0),
+        (true, true) => (BORG_BORE_DEFAULT_SCALE, BORG_BORE_DEFAULT_SCALE),
+        (true, false) => (MODEL_BEAM_DEFAULT_RADIUS_SCALE, MODEL_BEAM_DEFAULT_LENGTH_SCALE),
+    };
+    let read = |o: &mut Reader<'_>, key: &str, default: f64| {
+        let v = o.num(key);
+        if family { v.unwrap_or(default) } else { v.filter(|v| *v > 0.0).unwrap_or(default) }
+    };
+    let radius = read(o, "radiusScale", radius);
+    let length = read(o, "lengthScale", length);
     Some(crate::def::ShotScale { radius: Fixed::from_f64(radius), length: Fixed::from_f64(length) })
 }
 
@@ -1607,8 +1621,8 @@ mod tests {
         assert_eq!(t.shot_scale, None);
     }
 
-    /// The Armada II family draws the tractor, holding and hologram generator ordnance as model beams too, and an absent
-    /// or non-positive scale takes the class default there; Armada I and Native keep the mining beam only, at one.
+    /// The Armada II family draws the tractor, holding and hologram generator ordnance as model beams too, an absent
+    /// scale takes the class default there (the Borg bore's is zero) and a non-positive one stays; Armada I and Native keep the mining beam only, at one.
     #[test]
     fn model_beams_take_their_class_defaults_in_the_armada_two_family() {
         let w = "classLabel = \"cannon\"\nordName = \"o\"\n";
@@ -1620,13 +1634,18 @@ mod tests {
         let family = [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4];
         for class in MODEL_BEAM_CLASSES {
             for profile in family {
-                assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\n")), Some((MODEL_BEAM_DEFAULT_RADIUS_SCALE, MODEL_BEAM_DEFAULT_LENGTH_SCALE)), "{class} {profile:?}");
-                assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\nradiusScale = 0\nlengthScale = -2\n")), Some((MODEL_BEAM_DEFAULT_RADIUS_SCALE, MODEL_BEAM_DEFAULT_LENGTH_SCALE)), "{class} {profile:?}");
+                let default = if *class == "borgbore" { (BORG_BORE_DEFAULT_SCALE, BORG_BORE_DEFAULT_SCALE) } else { (MODEL_BEAM_DEFAULT_RADIUS_SCALE, MODEL_BEAM_DEFAULT_LENGTH_SCALE) };
+                assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\n")), Some(default), "{class} {profile:?}");
+                // No class clamps a value of zero or below: it is kept as given.
+                assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\nradiusScale = 0\nlengthScale = -2\n")), Some((0.0, -2.0)), "{class} {profile:?}");
+                assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\nradiusScale = -1\nlengthScale = 0\n")), Some((-1.0, 0.0)), "{class} {profile:?}");
                 assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\nradiusScale = 3\nlengthScale = 4\n")), Some((3.0, 4.0)), "{class} {profile:?}");
             }
             for profile in [crate::Profile::Sta1Classic, crate::Profile::Native] {
                 let want = (*class == MINING_BEAM_CLASS).then_some((1.0, 1.0));
                 assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\n")), want, "{class} {profile:?}");
+                // Armada I and Native keep replacing a value of zero or below by the one default.
+                assert_eq!(scale(profile, &format!("classLabel = \"{class}\"\nradiusScale = 0\nlengthScale = -2\n")), want, "{class} {profile:?}");
             }
         }
         assert_eq!(scale(crate::Profile::Fo4, "classLabel = \"phaser\"\nradiusScale = 3\n"), None);

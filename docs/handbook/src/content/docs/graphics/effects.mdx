@@ -415,9 +415,16 @@ extraction beam `resourceextractionbeam` and a shield disruptor beam
 point and its +z axis toward the target, scaled `radiusScale` across and the
 target distance over `lengthScale` along. Model the beam one unit wide and as
 long as `lengthScale` units on +z, and it reaches the target at any range. Left
-out, or zero or below, the scales take the engine's class defaults in Armada II
-and Fleet Operations (the same for all model beam classes) and 1 in Armada I
-and Native. The model shows at full length the whole time, with its own colour,
+out, the scales take the engine's class defaults in Armada II and Fleet
+Operations (2.5 across and 5 along for every model beam class but the Borg
+bore, whose defaults are zero, so a bore without the keys draws nothing) and 1
+in Armada I and Native. In Armada II and Fleet Operations a value of zero or
+below is used as given: a zero `radiusScale` or `lengthScale` draws nothing, a
+negative `lengthScale` mirrors the beam so that it runs from the firing point
+away from the target, and a negative `radiusScale` only turns it half a turn
+about its length (what the original draws for zero and negative values is
+inferred, not measured). Armada I and Native replace a value of zero or below
+by 1. The model shows at full length the whole time, with its own colour,
 blend and animation; a toggled beam for as long as it is on (at most for the
 weapon's `duration`), a hologram generator's for its ordnance's `lifeSpan`. The
 mining beam is drawn so in every look, the other classes in the Stock look (the

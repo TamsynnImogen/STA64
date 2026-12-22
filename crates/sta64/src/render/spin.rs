@@ -32,12 +32,20 @@ pub const ROCK_DEFAULT_RATE: f32 = 0.2;
 /// Rate in rad/s of a planet whose definition has no `rotationSpeed` (read from the executable,
 /// static).
 pub const PLANET_DEFAULT_RATE: f32 = 0.07;
-/// Rate in rad/s of a background planet (`classLabel = background_obj`) whose definition has no
-/// `Rotation` (read from the executable, static; the same in Armada I).
+/// Rate in rad/s of a background planet (`classLabel = planet_obj` in the Armada II family, `background_obj` in
+/// Armada I) whose definition has no `Rotation` (read from the executable, static; the same in Armada I).
 pub const BACKGROUND_DEFAULT_RATE: f32 = 0.01;
 /// Rate in rad/s of a black hole (`blackhole_obj`) whose definition has no `Rotation` (read from
 /// the executable, static; the same in Armada I).
 pub const BLACKHOLE_DEFAULT_RATE: f32 = 0.02;
+/// Radians per update of an ion storm (`ionstorm_obj`) whose definition has no `Rotation` (read from the executable,
+/// static; Armada II family).
+pub const IONSTORM_DEFAULT_RATE: f32 = 0.02;
+/// INTERIM: the updates per second an ion storm's `Rotation` (a step per update, not scaled by time) is spun at. The
+/// original steps once per drawn frame in single player, so its speed follows the frame rate (read from the
+/// executable, static; network cadence not traced); STA64 steps once per sim tick, which keeps the pose a function of
+/// game time. Bench question in docs/todo/odf-rotation-beam-scale.md.
+pub const IONSTORM_STEP_HZ: f32 = TICK_HZ as f32;
 /// Share of planets that turn the other way (read from the executable, static).
 const PLANET_REVERSED: f32 = 0.1;
 
@@ -105,35 +113,48 @@ pub fn planet_turn(key: u64, rotation_speed: Option<f32>) -> Option<f32> {
     Some(if draw(key, 5) * 0.5 + 0.5 < PLANET_REVERSED { -w } else { w })
 }
 
-/// The signed rate (rad/s) about the up axis, in the engine's frame, of a background object of
-/// `class` whose definition has `Rotation` = `rotation`, or `None` when it stands still.
+/// The signed rate (rad/s) about Bevy's up axis of a background object of `class` whose definition has `Rotation` =
+/// `rotation`, or `None` when it stands still. `family`: the Armada II family's rule applies (not Armada I).
 ///
-/// Rule (read from the executable, static; all five games): a background planet turns about its own
-/// up axis at `Rotation` rad/s (no key: [`BACKGROUND_DEFAULT_RATE`]), a black hole likewise (no key:
-/// [`BLACKHOLE_DEFAULT_RATE`]; its per-tick update spins it, the separate rotation routine is never
-/// called). An ion storm, a wormhole and a utritium ball store the key and nothing applies it (the
-/// ion storm's only reader is never called in the Armada II family; Armada I has no reader), so it
-/// moves nothing there; every other class has no such turn. The sense of a positive value in the
-/// engine's frame: not measured.
-pub fn background_rate(class: &str, rotation: Option<f32>) -> Option<f32> {
-    let rate = match class.to_ascii_lowercase().as_str() {
-        "background_obj" => rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
-        "blackhole_obj" => rotation.unwrap_or(BLACKHOLE_DEFAULT_RATE),
-        _ => return None,
+/// Armada II family rule (read from the executable, static; stock Armada II, Fleet Operations 3.x, Evolution and
+/// Roots): a background planet (`planet_obj`; a `background_obj` never spins) turns about its own up axis at `Rotation`
+/// rad/s of game time (no key: [`BACKGROUND_DEFAULT_RATE`]), a black hole likewise (no key: [`BLACKHOLE_DEFAULT_RATE`]);
+/// a positive value turns counter-clockwise seen from above, which is `+rate` about Bevy's +Y. An ion storm turns the
+/// other way (clockwise), `Rotation` radians per update rather than per second ([`IONSTORM_STEP_HZ`], INTERIM). A
+/// wormhole and a utritium ball store the key and nothing applies it; every other class has no such turn.
+///
+/// Armada I (not measured, kept as it was; INTERIM): a `background_obj` and a black hole turn at `-Rotation`, and
+/// nothing else does.
+pub fn background_rate(class: &str, rotation: Option<f32>, family: bool) -> Option<f32> {
+    let class = class.to_ascii_lowercase();
+    let rate = if family {
+        match class.as_str() {
+            "planet_obj" => rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
+            "blackhole_obj" => rotation.unwrap_or(BLACKHOLE_DEFAULT_RATE),
+            "ionstorm_obj" => -rotation.unwrap_or(IONSTORM_DEFAULT_RATE) * IONSTORM_STEP_HZ,
+            _ => return None,
+        }
+    } else {
+        -match class.as_str() {
+            "background_obj" => rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
+            "blackhole_obj" => rotation.unwrap_or(BLACKHOLE_DEFAULT_RATE),
+            _ => return None,
+        }
     };
     (rate != 0.0).then_some(rate)
 }
 
 /// The entity an object's model is spawned under: [`rock_pivot`] for a resource rock; for a
-/// background planet or black hole a pivot child of `parent` turning about the
-/// vertical axis by [`background_rate`]; else `parent` itself. The world is mirrored in Z, which
-/// reverses the sense of a turn about the vertical axis.
-pub fn scenery_pivot(commands: &mut Commands, parent: Entity, class: &str, odf: &sta_odf::Odf, key: u64) -> Entity {
+/// background planet, black hole or ion storm a pivot child of `parent` turning about the
+/// vertical axis by [`background_rate`]; else `parent` itself. `family`: the Armada II family's rules.
+/// An ion storm turns its whole model about its up axis (INTERIM: the original turns each mesh node in its own frame,
+/// the same for a single-mesh model).
+pub fn scenery_pivot(commands: &mut Commands, parent: Entity, class: &str, odf: &sta_odf::Odf, key: u64, family: bool) -> Entity {
     if class.eq_ignore_ascii_case("scrap") {
         return rock_pivot(commands, parent, class, odf.f32("rotationSpeed"), key);
     }
-    let Some(rate) = background_rate(class, odf.f32("Rotation")) else { return parent };
-    commands.spawn((Transform::IDENTITY, Visibility::default(), Turn { base: Quat::IDENTITY, axis: Vec3::Y, rate: -rate }, ChildOf(parent))).id()
+    let Some(rate) = background_rate(class, odf.f32("Rotation"), family) else { return parent };
+    commands.spawn((Transform::IDENTITY, Visibility::default(), Turn { base: Quat::IDENTITY, axis: Vec3::Y, rate }, ChildOf(parent))).id()
 }
 
 /// The entity a rock's model is spawned under: a pivot child of `parent` carrying a [`Turn`] when
@@ -368,62 +389,84 @@ mod tests {
     }
 
     #[test]
-    fn background_objects_spin_by_rotation_and_the_engine_default() {
-        assert_eq!(background_rate("background_obj", None), Some(BACKGROUND_DEFAULT_RATE));
-        assert_eq!(background_rate("background_obj", Some(0.5)), Some(0.5));
-        assert_eq!(background_rate("background_obj", Some(-0.5)), Some(-0.5));
-        assert_eq!(background_rate("background_obj", Some(0.0)), None);
-        assert_eq!(background_rate("blackhole_obj", None), Some(BLACKHOLE_DEFAULT_RATE));
-        assert_eq!(background_rate("blackhole_obj", Some(0.3)), Some(0.3));
+    fn background_planets_and_black_holes_spin_by_rotation_and_the_engine_default() {
+        assert_eq!(background_rate("planet_obj", None, true), Some(BACKGROUND_DEFAULT_RATE));
+        assert_eq!(background_rate("planet_obj", Some(0.5), true), Some(0.5), "positive: counter-clockwise from above, +Y");
+        assert_eq!(background_rate("planet_obj", Some(-0.5), true), Some(-0.5));
+        assert_eq!(background_rate("planet_obj", Some(0.0), true), None);
+        assert_eq!(background_rate("blackhole_obj", None, true), Some(BLACKHOLE_DEFAULT_RATE));
+        assert_eq!(background_rate("blackhole_obj", Some(0.3), true), Some(0.3));
+        // A generic background object never spins in the Armada II family.
+        assert_eq!(background_rate("background_obj", None, true), None);
+        assert_eq!(background_rate("background_obj", Some(0.5), true), None);
     }
 
-    /// No game applies an ion storm's `Rotation`: it stands still with the key too.
+    /// Armada I is not measured: it keeps its previous rule.
     #[test]
-    fn an_ion_storm_never_spins() {
-        assert_eq!(background_rate("ionstorm_obj", None), None);
-        assert_eq!(background_rate("ionstorm_obj", Some(0.04)), None);
+    fn armada_one_keeps_its_background_object_rule() {
+        assert_eq!(background_rate("background_obj", None, false), Some(-BACKGROUND_DEFAULT_RATE));
+        assert_eq!(background_rate("background_obj", Some(0.5), false), Some(-0.5));
+        assert_eq!(background_rate("planet_obj", Some(0.5), false), None);
+        assert_eq!(background_rate("blackhole_obj", Some(0.3), false), Some(-0.3));
+        assert_eq!(background_rate("ionstorm_obj", Some(0.04), false), None);
+    }
+
+    /// The ion storm turns the other way, a step per update.
+    #[test]
+    fn an_ion_storm_spins_clockwise_by_a_step_per_update() {
+        assert_eq!(background_rate("ionstorm_obj", Some(0.04), true), Some(-0.04 * IONSTORM_STEP_HZ));
+        assert_eq!(background_rate("ionstorm_obj", None, true), Some(-IONSTORM_DEFAULT_RATE * IONSTORM_STEP_HZ));
+        assert_eq!(background_rate("ionstorm_obj", Some(0.0), true), None);
         let mut world = World::new();
         let parent = world.spawn_empty().id();
         let storm = odf("classLabel = \"ionstorm_obj\"\nRotation = 0.04\n");
-        let under = scenery_pivot(&mut world.commands(), parent, "ionstorm_obj", &storm, 1);
+        let under = scenery_pivot(&mut world.commands(), parent, "ionstorm_obj", &storm, 1, true);
         world.flush();
-        assert_eq!(under, parent);
-        assert_eq!(world.query::<&Turn>().iter(&world).count(), 0);
+        assert_ne!(under, parent);
+        assert!(world.get::<Turn>(under).unwrap().rate < 0.0);
     }
 
     #[test]
     fn wormholes_utritium_balls_and_other_classes_ignore_rotation() {
-        for class in ["wormhole_obj", "u_ball_obj", "nebula_obj", "planet", "asteroidfield"] {
-            assert_eq!(background_rate(class, Some(0.9)), None, "{class}");
-            assert_eq!(background_rate(class, None), None, "{class}");
+        for family in [true, false] {
+            for class in ["wormhole_obj", "u_ball_obj", "nebula_obj", "planet", "asteroidfield"] {
+                assert_eq!(background_rate(class, Some(0.9), family), None, "{class}");
+                assert_eq!(background_rate(class, None, family), None, "{class}");
+            }
         }
         let mut world = World::new();
         let parent = world.spawn_empty().id();
         let gate = odf("classLabel = \"wormhole_obj\"\nRotation = 0.9\n");
-        let under = scenery_pivot(&mut world.commands(), parent, "wormhole_obj", &gate, 1);
+        let under = scenery_pivot(&mut world.commands(), parent, "wormhole_obj", &gate, 1, true);
         world.flush();
         assert_eq!(under, parent);
         assert_eq!(world.query::<&Turn>().iter(&world).count(), 0);
     }
 
+    /// A positive `Rotation` turns the model's local +x (engine) toward +z (engine): in Bevy, with z mirrored,
+    /// (1, 0, 0) goes to (cos, 0, -sin).
     #[test]
-    fn a_spinning_background_object_gets_a_pivot_that_turns_about_up() {
+    fn a_background_planet_gets_a_pivot_that_turns_counter_clockwise_from_above() {
         let mut world = World::new();
         let parent = world.spawn_empty().id();
-        let planet = odf("classLabel = \"background_obj\"\n");
-        let under = scenery_pivot(&mut world.commands(), parent, "background_obj", &planet, 1);
+        let planet = odf("classLabel = \"planet_obj\"\nRotation = 1.0\n");
+        let under = scenery_pivot(&mut world.commands(), parent, "planet_obj", &planet, 1, true);
         world.flush();
         assert_ne!(under, parent);
         let t = *world.get::<Turn>(under).unwrap();
         assert_eq!(t.axis, Vec3::Y);
-        assert_eq!(t.rate.abs(), BACKGROUND_DEFAULT_RATE, "no Rotation key: the engine default");
-        let storm = odf("classLabel = \"ionstorm_obj\"\n");
-        let under = scenery_pivot(&mut world.commands(), parent, "ionstorm_obj", &storm, 1);
+        let p = t.at(0.5) * Vec3::X;
+        assert!((p - Vec3::new(0.5f32.cos(), 0.0, -0.5f32.sin())).length() < 1e-5, "{p}");
+        let bare = odf("classLabel = \"planet_obj\"\n");
+        let under = scenery_pivot(&mut world.commands(), parent, "planet_obj", &bare, 1, true);
         world.flush();
-        assert_eq!(under, parent, "an ion storm stands still");
+        assert_eq!(world.get::<Turn>(under).unwrap().rate, BACKGROUND_DEFAULT_RATE, "no Rotation key: the engine default");
+        // A generic background object stands still in the family.
+        let back = odf("classLabel = \"background_obj\"\nRotation = 1.0\n");
+        assert_eq!(scenery_pivot(&mut world.commands(), parent, "background_obj", &back, 1, true), parent);
         // A scrap rock keeps its own rule.
         let rock = odf("classLabel = \"scrap\"\nrotationSpeed = 0.3\n");
-        let under = scenery_pivot(&mut world.commands(), parent, "scrap", &rock, 5);
+        let under = scenery_pivot(&mut world.commands(), parent, "scrap", &rock, 5, true);
         world.flush();
         assert!(world.get::<Turn>(under).is_some());
     }
