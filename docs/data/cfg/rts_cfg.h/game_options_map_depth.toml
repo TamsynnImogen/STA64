@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "GAME_OPTIONS_MAP_DEPTH"
+status = "yes"
+note = "Shows the map depth choice (skinny, normal, deep) in the Fleet Operations setup menu and lobby only when the value is 1; absent counts as 1 (the guide's default; the hook tests for exactly 1, static). Any other value hides the choice and the match keeps the normal depth. Stock Armada II has no hook and always shows it. Armada I and the native profile have no such choice. A hidden control never changes an agreed match."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1496,6 +1496,7 @@ impl Sim {
         self.groups.hash_into(&mut h);
         self.hash_directors_cut(&mut h);
         self.hash_match_warp(&mut h);
+        self.hash_map_depth(&mut h);
         if !self.approach_warp.is_empty() {
             self.approach_warp.hash_into(&mut h);
         }

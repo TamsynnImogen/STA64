@@ -48,6 +48,8 @@ pub enum MpAct {
     ToggleDiplomacy,
     /// The match option "warp allowed" (#1102, #1402): the host's, read-only for a joiner.
     ToggleWarp,
+    /// The match's map depth (Armada II family): the host's, read-only for a joiner.
+    CycleMapDepth,
     /// Leave the room.
     Leave,
 }
@@ -230,7 +232,7 @@ fn join_form(p: &mut Box_, ctx: &Ctx) {
 /// What the lobby shows when there is no room yet (still connecting) or it is over.
 fn empty_lobby(p: &mut Box_, ctx: &Ctx) {
     title(p, ctx, &cap(ctx, "multiplayer", "Multiplayer"));
-    block(p, MSlot::Status, region(MSlot::Status).px(ctx.b), |d| {
+    block(p, MSlot::Status, layout::status_region(ctx.data.map_depth_offered()).px(ctx.b), |d| {
         d.spawn(line(ctx.theme, tr("Connecting to the relay..."), ctx.theme.text_size, ctx.theme.text));
     });
     act_button(p, ctx, MSlot::Leave, &cap(ctx, "previous_menu", "Leave"), MpAct::Leave, true);
@@ -350,7 +352,7 @@ fn lobby(p: &mut Box_, ctx: &Ctx) {
     }
     // What to do next, in plain words.
     let status = status_lines(ctx, s, &view);
-    block(p, MSlot::Status, region(MSlot::Status).px(ctx.b), |d| {
+    block(p, MSlot::Status, layout::status_region(ctx.data.map_depth_offered()).px(ctx.b), |d| {
         for (text, colour) in &status {
             d.spawn(line(t, text.clone(), t.text_size, *colour));
         }
@@ -512,6 +514,10 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
     if ctx.data.warp_offered() {
         let (key, fallback) = crate::frontend::screens::view::warp_label(view.options.allow_warp);
         act_button(p, ctx, MSlot::DirectorsCut, &cap(ctx, key, fallback), MpAct::ToggleWarp, host && open);
+    }
+    if ctx.data.map_depth_offered() {
+        let caption = crate::frontend::screens::view::map_depth_label(view.options.map_depth);
+        act_button(p, ctx, MSlot::MapDepth, &caption, MpAct::CycleMapDepth, host && open);
     }
 }
 

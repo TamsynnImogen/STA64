@@ -4,6 +4,7 @@ description: Change global tuning in RTS_CFG.h and art settings in ART_CFG.h, wi
 status: partial
 sources:
   - crates/sta_content/src/rules.rs
+  - crates/sta64/src/frontend/screens/data.rs
   - crates/sta_sim/src/nav/mod.rs
   - crates/sta_content/src/race.rs
   - crates/sta_sim/src/spawn.rs
@@ -78,6 +79,17 @@ The match starts with Warp allowed by default. Turning it off at setup
 prevents warp for the match, even if a mission later enables it. Leaving it
 on still respects mission restrictions and each ship's capabilities. Hiding
 the control leaves the default in force.
+
+### Show or hide the map depth choice
+
+The Armada II family's game setup offers the map depth (skinny, normal, deep)
+in Advanced and in the lobby; it picks which pair of combat height limits the
+match takes (see [Flight control](../odf/flight/)). Stock Armada II always
+offers it. On Fleet Operations profiles, set `GAME_OPTIONS_MAP_DEPTH` to `1`
+or omit it to show the choice; any other value hides it, and a hidden choice
+leaves the depth normal. The shipped Fleet Operations and Roots files set it
+to `0`. A scripted mission always takes the normal depth. Armada I has no
+such choice.
 
 ### See which of your keys are ignored
 

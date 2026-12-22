@@ -1907,6 +1907,18 @@ pub fn on_buttons(
                 }
             }
             MpAct::ToggleWarp => {}
+            MpAct::CycleMapDepth if data.map_depth_offered() => {
+                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
+                    let mut o = s.view().options;
+                    o.map_depth = match o.map_depth {
+                        sta_content::MapDepth::Skinny => sta_content::MapDepth::Normal,
+                        sta_content::MapDepth::Normal => sta_content::MapDepth::Deep,
+                        sta_content::MapDepth::Deep => sta_content::MapDepth::Skinny,
+                    };
+                    s.set_options(o);
+                }
+            }
+            MpAct::CycleMapDepth => {}
         }
     }
 }

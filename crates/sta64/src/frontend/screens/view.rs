@@ -56,6 +56,8 @@ pub enum Act {
     ToggleDirectorsCut,
     /// The match option "warp allowed" (#1102, #1402): shown only where the content offers it.
     ToggleWarp,
+    /// The match's map depth (Armada II family): skinny, normal, deep; shown only where the setup offers it.
+    CycleMapDepth,
     CycleMatchSpeed,
     SetBuildTime(u16),
     PickTeamColour(usize),
@@ -427,6 +429,7 @@ fn advanced(ctx: &Ctx) -> impl Bundle {
     let officer = officer_caption(ctx);
     let directors = directors_caption(ctx);
     let warp = warp_caption(ctx);
+    let map_depth = map_depth_caption(ctx);
     content(ctx.theme, move |p| {
         if let Some(fields) = &starts {
             for pair in fields.chunks(2) {
@@ -465,6 +468,9 @@ fn advanced(ctx: &Ctx) -> impl Bundle {
         if let Some(caption) = &warp {
             p.spawn((button(&t, caption, 360.0), Act::ToggleWarp));
         }
+        if let Some(caption) = &map_depth {
+            p.spawn((button(&t, caption, 360.0), Act::CycleMapDepth));
+        }
         p.spawn(row(t.gap)).with_children(|r| {
             r.spawn((button(&t, &tr("OK"), 140.0), Act::CloseAdvanced(true)));
             r.spawn((button(&t, &tr("Cancel"), 140.0), Act::CloseAdvanced(false)));
@@ -492,6 +498,21 @@ pub(crate) fn warp_caption(ctx: &Ctx) -> Option<String> {
         let (key, fallback) = warp_label(ctx.draft.options.allow_warp);
         ctx.strings.and_then(|s| s.native_label(key)).filter(|s| !s.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
     })
+}
+
+/// The caption of the map depth choice. STA64's own wording (INTERIM): the original offers a slider whose
+/// captions are not read from the install here.
+pub(crate) fn map_depth_label(depth: sta_content::MapDepth) -> String {
+    match depth {
+        sta_content::MapDepth::Skinny => tr("Map depth: Skinny"),
+        sta_content::MapDepth::Normal => tr("Map depth: Normal"),
+        sta_content::MapDepth::Deep => tr("Map depth: Deep"),
+    }
+}
+
+/// `None` where the setup does not offer the choice.
+pub(crate) fn map_depth_caption(ctx: &Ctx) -> Option<String> {
+    ctx.data.map_depth_offered().then(|| map_depth_label(ctx.draft.options.map_depth))
 }
 
 /// Armada I label.map reverses the state key names: directors_on reads Off.
