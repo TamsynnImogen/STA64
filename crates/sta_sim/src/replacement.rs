@@ -360,7 +360,9 @@ impl Sim {
     /// - the other timed effects on the source are copied unscaled with the time they have left
     ///   ([`crate::specials::Specials::copy_timed_effects`]).
     /// - Roots only: a recrew the source has pending stays pending on the new unit, and when both
-    ///   objects are planets the colony state is copied ([`crate::colony::Colonies::copy_row`]).
+    ///   objects are yards the new one takes the source's rally point
+    ///   ([`crate::production::Production::copy_rally`]). Roots copies no planet state: a planet
+    ///   replaced by a planet keeps its new class's colony state.
     ///
     /// The hooks also merge the source's per-team visibility and seen masks into the new object's;
     /// STA64 derives sight each tick and keeps no such mask for ships, so nothing is carried.
@@ -370,9 +372,8 @@ impl Sim {
         }
         let vessel = |kind: EntityKind| matches!(kind, EntityKind::Craft | EntityKind::Station);
         let Some(unit) = self.units.get(new).cloned() else { return };
-        let planet = |def: ContentKey| db.unit(def).is_some_and(|d| d.planet_role.is_some());
-        if db.profile() == sta_content::Profile::Fo4 && planet(source.def) && planet(unit.def) {
-            self.colonies.copy_row(source.id, new);
+        if db.profile() == sta_content::Profile::Fo4 {
+            self.production.copy_rally(source.id, &unit, db);
         }
         if unit.kind == EntityKind::Craft {
             self.specials.copy_slow(source.id, new, self.clock);
@@ -416,6 +417,42 @@ impl Sim {
         self.specials.copy_timed_disables(source.id, new, present, self.clock);
         if db.profile() == sta_content::Profile::Fo4 {
             self.recrew.copy_pending(source.id, &unit, db);
+        }
+    }
+
+    /// What the Fleet Operations hooks' replace weapon hands every new unit whatever
+    /// `transferStats` says (read from the hooks, static; the 3.x, 4.x and Roots hooks alike):
+    /// - a craft built from a craft takes its motion while its engines are online
+    ///   ([`Self::carry_motion`]);
+    /// - a mining freighter built from one takes its load, capped at the new hold, when the new
+    ///   class mines that resource ([`crate::economy::Economy::carry_cargo`]);
+    /// - when both units have a cloaking device, the new one takes the source's device state
+    ///   ([`crate::specials::Specials::carry_cloak`]).
+    ///
+    /// The hooks copy, so a source that stays (`replacementKeepOwner`) keeps its own load and cloak.
+    fn carry_replacement_state(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
+        let Some(unit) = self.units.get(new).filter(|u| u.kind == EntityKind::Craft) else {
+            return;
+        };
+        let def = unit.def;
+        if source.kind == EntityKind::Craft {
+            if let Some(next) = db.unit(def) {
+                self.carry_motion(source, new, next);
+            }
+            self.economy.carry_cargo(db, source.id, new, def);
+        }
+        self.specials.carry_cloak(db, &mut self.units, source, new);
+    }
+
+    /// The source craft's speed and turn rate onto the new craft `new` of class `next`, when the
+    /// new craft's engines are online: a craft starts with a system online only when its class
+    /// gives that system hit points, so a class without engine hit points starts still (read from
+    /// the hooks and the executable, static).
+    fn carry_motion(&mut self, source: &Entity, new: EntityId, next: &sta_content::UnitDef) {
+        let Some(vessel) = self.units.get_mut(new) else { return };
+        if !vessel.flags.contains(UnitFlags::ENGINES_OFF) && next.system_hit_points[0] > Fixed::ZERO {
+            vessel.speed = source.speed;
+            vessel.omega = source.omega;
         }
     }
 
@@ -543,11 +580,7 @@ impl Sim {
         // any new craft.
         let linked = craft && source.kind == EntityKind::Craft;
         if linked {
-            let vessel = self.units.get_mut(new).expect("newly built replacement");
-            if !vessel.flags.contains(UnitFlags::ENGINES_OFF) && next.system_hit_points[0] > Fixed::ZERO {
-                vessel.speed = source.speed;
-                vessel.omega = source.omega;
-            }
+            self.carry_motion(&source, new, next);
             self.economy.carry_cargo(&db, old, new, odf);
             if db.profile() == sta_content::Profile::Fo4 {
                 let next_rank = db.unit(source.def).and_then(|d| d.rank.as_ref()).and_then(|r| r.promotion.as_ref()).map_or(Fixed::ZERO, |p| p.required_xp);
@@ -906,6 +939,9 @@ impl Sim {
             if options.transfer_stats {
                 self.copy_replacement_stats(db, &source, new, (!options.reset_energy).then_some([energy, energy_capacity]));
                 self.copy_replacement_systems(db, &source, new);
+            }
+            if db.profile().has_fo_hook() {
+                self.carry_replacement_state(db, &source, new);
             }
             // `replacementResetSpecialEnergy` fills the new craft's pool after its spawn engage
             // (Roots) and the stat transfer, so the engage's cost is not kept (read from the hook,
@@ -2583,12 +2619,13 @@ CrewCost = -30
         }
     }
 
-    /// `transferStats` under the hooks: each other timed effect on the source (a drain, a buff, an
-    /// invulnerability, a shared sight, the hooks' own effects, a stasis hold) runs on the new
-    /// craft unscaled for the time it had left. Native copies none (read from the hooks, static).
+    /// `transferStats` under the hooks: each other timed effect on the source (a drain, a chant,
+    /// an invulnerability, a shared sight, a spy, a cloak-detection reveal, a stasis hold) runs on
+    /// the new craft unscaled for the time it had left. Native copies none (read from the hooks,
+    /// static).
     #[test]
     fn transfer_stats_carries_timed_effects_unscaled_under_the_hooks() {
-        const KINDS: [&str; 6] = ["drain", "remodulate", "chant", "intel", "fleet_drain", "spy"];
+        const KINDS: [&str; 7] = ["drain", "remodulate", "chant", "intel", "fleet_drain", "spy", "reveal"];
         for profile in HOOKS.into_iter().map(Some).chain([None]) {
             let hooked = profile.is_some();
             let (mut sim, _, old, new) = fixture_in(profile, "");
@@ -2609,14 +2646,20 @@ CrewCost = -30
         }
     }
 
-    /// A speed boost is carried too; the sim's step drops a boost whose weapon is no boost, so it
-    /// is checked on the specials alone.
+    /// The hooks recreate only their listed kinds: a speed boost, a boarding party on its way
+    /// aboard (either kind), the hooks' repair effect and a starbase capture view end with the
+    /// source (read from the hooks, static). The sim's step drops these test effects for want of their weapons, so the
+    /// carry is checked on the specials alone; it is the same call in every hook profile.
     #[test]
-    fn transfer_stats_carries_a_speed_boost_with_its_remaining_time() {
-        let mut specials = crate::specials::Specials::default();
-        specials.hold_effect_for_test(EntityId(1), "boost", 900);
-        specials.copy_timed_effects(EntityId(1), EntityId(2), 100);
-        assert_eq!(specials.effect_left_for_test(EntityId(2), "boost", 100), Some(800));
+    fn transfer_stats_does_not_carry_a_speed_boost_boarding_party_repair_or_capture_view() {
+        for kind in ["boost", "boarding", "fleet_boarding", "repair", "view"] {
+            let mut specials = crate::specials::Specials::default();
+            specials.hold_effect_for_test(EntityId(1), kind, 900);
+            specials.hold_effect_for_test(EntityId(1), "reveal", 900);
+            specials.copy_timed_effects(EntityId(1), EntityId(2), 100);
+            assert_eq!(specials.effect_left_for_test(EntityId(2), kind, 100), None, "{kind}");
+            assert_eq!(specials.effect_left_for_test(EntityId(2), "reveal", 100), Some(800), "{kind}: the reveal goes on");
+        }
     }
 
     /// An effect that has run out is not carried, and the key off carries none.
@@ -2634,21 +2677,37 @@ CrewCost = -30
         assert!(!sim.specials.a2_invulnerable(made, sim.clock));
     }
 
-    /// Roots `transferStats`: when both objects are planets the colony state (population) is
-    /// copied; the other hooks and non-planets copy none (read from the hook, static).
+    /// `transferStats` copies no colony state in any hook: what was read as a planet block is a
+    /// shipyard block (read from the hooks, static). A planet replaced by a planet keeps its new
+    /// class's state.
     #[test]
-    fn roots_transfer_stats_copies_the_colony_state_between_planets() {
+    fn transfer_stats_copies_no_colony_state_between_planets() {
         use sta_content::Profile::{FleetOps4, Fo3, Fo4};
         let planet = |d: &mut UnitDef| d.planet_role = Some(sta_content::PlanetRole::Producer);
-        for (profile, class, kept) in [(Fo4, "planet", true), (FleetOps4, "planet", false), (Fo3, "planet", false), (Fo4, "craft", false)] {
-            let (mut sim, _, old, new) = fixture_class_with(Some(profile), class, "", |d| if class == "planet" { planet(d) });
+        for profile in [Fo4, FleetOps4, Fo3] {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "planet", "", planet);
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             sim.colonies.set_row_for_test(source, Fixed::from_int(321));
             let made = replace_now(&mut sim, source, new).expect("replaced");
-            let want = kept.then(|| Fixed::from_int(321));
-            assert_eq!(sim.planet_population(made), want, "{profile:?} {class}");
-            // The colonizer stays with the source planet: the copy names none.
-            assert_eq!(sim.colonies.row(made).map(|row| row.colonizer), kept.then_some(None), "{profile:?} {class}: no colonizer on the copy");
+            assert_eq!(sim.planet_population(made), None, "{profile:?}");
+        }
+    }
+
+    /// Roots `transferStats`: when both objects are yards the new one takes the source's rally
+    /// point; the other hooks, and Roots with the key off, leave it without one (read from the
+    /// hooks, static).
+    #[test]
+    fn roots_transfer_stats_copies_a_yard_rally_point() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        let yard = |d: &mut UnitDef| d.build.list = vec![DefRef::new("replace_result")];
+        let at = Target::Point(Vec3::from_f32([500.0, 0.0, 250.0]));
+        for (profile, odf, kept) in [(Fo4, "", true), (Fo4, "transferStats = 0\n", false), (FleetOps4, "", false), (Fo3, "", false)] {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", odf, yard);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[Command { player: OWNER, seq: 0, kind: CommandKind::Order(Order::Rally { builders: vec![source], at }) }]);
+            assert_eq!(sim.production.rally_for_test(source), Some(at), "{profile:?}: the source's rally");
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.production.rally_for_test(made), kept.then_some(at), "{profile:?} {odf:?}");
         }
     }
 
@@ -2681,3 +2740,7 @@ mod script_replace_tests;
 #[cfg(test)]
 #[path = "preserve_status_tests.rs"]
 mod preserve_status_tests;
+
+#[cfg(test)]
+#[path = "replace_carry_tests.rs"]
+mod replace_carry_tests;
