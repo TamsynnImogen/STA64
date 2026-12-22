@@ -53,7 +53,7 @@ pub fn order(
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
-    (where_point, mut path): (Res<WherePoint>, ResMut<WaypointPath>),
+    (where_point, mut path, special): (Res<WherePoint>, ResMut<WaypointPath>, Option<Res<super::input_map::SpecialControls>>),
 ) {
     if bindings.just_pressed(Action::EnterWaypoint, &keys) {
         path.laid = false;
@@ -77,8 +77,11 @@ pub fn order(
     }
     // The build page owns the function keys: an item's key must not also set a formation.
     let building = hud.as_deref().is_some_and(|hud| hud.page == crate::ui::hud::Page::Build);
+    // A key the input map gives a special-weapon control gives only that control (Armada II family).
+    let claimed = |a: Action| special.as_deref().is_some_and(|special| bindings.game_keys(a, profile).iter()
+        .any(|&key| keys.just_pressed(key) && special.takes_press(key, &keys, &buttons)));
     let form = Action::ALL.into_iter().filter(|_| !building).find_map(|a| match a {
-        Action::Formation(kind) if bindings.game_just_pressed(a, profile, &keys) => Some(kind),
+        Action::Formation(kind) if bindings.game_just_pressed(a, profile, &keys) && !claimed(a) => Some(kind),
         _ => None,
     });
     if let Some(kind) = form {

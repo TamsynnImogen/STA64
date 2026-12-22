@@ -177,6 +177,7 @@ impl Plugin for HudPlugin {
             .init_resource::<crate::ui::cursor::WantedCursor>()
             .init_resource::<crate::input::hover::HoveredUnit>()
             .init_resource::<stock::StockState>()
+            .init_resource::<crate::input::input_map::SpecialControls>()
             .init_resource::<stock::buttons::ShowMore>()
             .init_resource::<stock::drift::DriftState>()
             .init_resource::<status::StatusFeed>()
@@ -195,7 +196,7 @@ impl Plugin for HudPlugin {
             .init_resource::<Selection>()
             .add_systems(OnEnter(crate::app::AppState::Loading), stock::buttons::reset_more)
             .add_systems(Startup, panels::spawn_root.after(crate::ui::radar::spawn_radar))
-            .add_systems(Update, pointer.before(GameSet::Input))
+            .add_systems(Update, (pointer, special_hotkeys::sync_controls).before(GameSet::Input))
             .add_systems(Update, (hovered_weapon_range, stock::draw_fire_arcs)
                 .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>))
             .add_systems(

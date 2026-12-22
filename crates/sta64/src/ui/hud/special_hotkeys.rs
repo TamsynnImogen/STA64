@@ -36,7 +36,9 @@ use sta_sim::world::EntityKind;
 use super::HudFeed;
 use super::commands::{self, PaletteSpecial, SpecialPress};
 use super::model::{self, TargetMode};
-use crate::input::input_map::{Control, InputMap};
+use bevy::prelude::{Res, ResMut};
+
+use crate::input::input_map::{Control, InputMap, SpecialControls};
 
 /// The label prefix of a special-weapon control in the input map; the rest of the label is the weapon's file name
 /// (lookup prefix of the Armada II family's palette; read from the executable, static).
@@ -53,6 +55,21 @@ pub(crate) fn special_controls(map: &InputMap) -> Vec<(&Control, String)> {
         }
         Some((control, weapon_stem(&control.label[prefix.len()..])))
     }).collect()
+}
+
+/// Keep [`SpecialControls`] to the loaded palette's input map: its special-weapon controls in the Armada II family,
+/// none elsewhere.
+pub(super) fn sync_controls(stock: Option<Res<super::stock::StockState>>, controls: Option<ResMut<SpecialControls>>) {
+    let Some(mut controls) = controls else { return };
+    if stock.as_ref().is_some_and(|stock| !stock.is_changed()) {
+        return;
+    }
+    let next: Vec<Control> = super::stock::toggles::input_map(stock.as_deref())
+        .map(|map| special_controls(map).into_iter().map(|(control, _)| control.clone()).collect())
+        .unwrap_or_default();
+    if controls.0 != next {
+        controls.0 = next;
+    }
 }
 
 /// A weapon file name as the hotkey labels and [`sta_content::WeaponDef::odf`] compare: lower case, no `.odf`.

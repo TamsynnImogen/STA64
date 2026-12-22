@@ -783,4 +783,29 @@ mod tests {
         );
         assert_eq!(context_order(Some(&db), &view, PlayerId(0), &[EntityId(5)], EntityId(3)), None);
     }
+
+    /// A formation key the install's input map gives a special-weapon control gives only that control in the Armada
+    /// II family; other formation keys and installs without such a control keep STA64's formation. Armada I has no
+    /// formation keys either way. Invented label.
+    #[test]
+    fn a_special_weapon_control_takes_its_key_from_the_formation_keys() {
+        use crate::input::input_map::{InputMap, SpecialControls};
+        let (map, _) = InputMap::parse("wc_zz_beam {\n+ keyboard F1\n}\n");
+        let formation = |profile, controls: bool, key| {
+            let (mut app, _) = app_as(1, profile);
+            if controls {
+                app.insert_resource(SpecialControls(map.controls().to_vec()));
+            }
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+            app.world().resource::<CommandQueue>().0.iter().any(|kind| matches!(kind, CommandKind::Order(Order::Formation { .. })))
+        };
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            assert!(formation(profile, false, KeyCode::F1), "{profile:?}: no control, the formation");
+            assert!(!formation(profile, true, KeyCode::F1), "{profile:?}: the control takes the key");
+            assert!(formation(profile, true, KeyCode::F2), "{profile:?}: another formation key");
+        }
+        assert!(!formation(sta_content::Profile::Sta1Classic, false, KeyCode::F1));
+        assert!(!formation(sta_content::Profile::Sta1Classic, true, KeyCode::F1));
+    }
 }
