@@ -183,6 +183,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
         .init_resource::<LocalPlayer>()
         .init_resource::<UnitModels>()
         .init_resource::<crate::render::moons::MoonVariants>()
+        .init_resource::<crate::render::station_copies::StationCopies>()
         .add_systems(
             Update,
             (sync_units, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
@@ -192,6 +193,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
                 .run_if(resource_exists::<SimLink>),
         )
         .add_systems(Update, place.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
+        .add_systems(Update, crate::render::station_copies::freeze_copies.after(sync_units))
         .add_systems(Update, hide_projected_sources.after(crate::render::appearance::AppearanceSet).run_if(resource_exists::<SimLink>));
     crate::render::anim::add_systems(app);
 }
@@ -240,6 +242,7 @@ pub fn sync_units(
     content: Option<Res<ContentRes>>,
     fog: Option<Res<crate::render::fog::FogState>>,
     pending: crate::render::fog_objects::GridPending,
+    (copies, clock): (Option<ResMut<crate::render::station_copies::StationCopies>>, Option<Res<AnimClock>>),
 ) {
     // Entities the map view spawned for its own ships belong to the link too.
     for (e, u) in &existing {
@@ -307,6 +310,10 @@ pub fn sync_units(
     // root it has no model, health bar, hover frame or pick body.
     if let Some(content) = &content {
         want.retain(|_, u| content.0.unit(u.def).is_none_or(|d| !d.hidden));
+    }
+
+    if let Some(mut copies) = copies {
+        keep_station_copies(&mut commands, &link, local.0, reveal, content.as_deref(), fog.as_deref(), pending.expected(), &want, &mut map, &mut copies, clock.as_deref());
     }
 
     // Gone: not in the view, or neither visible to the local player nor neutral scenery.
@@ -427,6 +434,67 @@ pub fn sync_units(
         } else {
             commands.entity(e).try_remove::<(crate::render::fog_objects::OutOfSight, crate::render::fog_objects::GhostLight)>();
         }
+    }
+}
+
+/// #2244: step the local side's memory of the stations it has seen (`render::station_copies`, rule and grade there) and
+/// turn the drawing of each station that became a copy into a still copy, taken out of the live view before the
+/// view's gone units are despawned. `want`: what is drawn this update. In a cutscene the memory waits and its copies
+/// are not drawn; with no local player or in the Native profile there is none.
+#[allow(clippy::too_many_arguments)]
+fn keep_station_copies(
+    commands: &mut Commands,
+    link: &SimLink,
+    local: Option<PlayerId>,
+    reveal: bool,
+    content: Option<&ContentRes>,
+    fog: Option<&crate::render::fog::FogState>,
+    pending: bool,
+    want: &BTreeMap<EntityId, &sta_sim::UnitView>,
+    map: &mut SimEntities,
+    copies: &mut crate::render::station_copies::StationCopies,
+    clock: Option<&AnimClock>,
+) {
+    use crate::render::fog_objects::{OutOfSight, Sight, StillSince, sight_now};
+    use crate::render::station_copies::{Spot, StationCopy, StationMemory, copy_light, profile_keeps_copies};
+    let keeps = local.is_some() && content.is_some_and(|c| profile_keeps_copies(c.0.profile()));
+    if copies.player != local || copies.game != Some(link.game()) || !keeps {
+        for (_, e) in std::mem::take(&mut copies.entities) {
+            commands.entity(e).try_despawn();
+        }
+        copies.memory = StationMemory::default();
+        copies.player = local;
+        copies.game = Some(link.game());
+    }
+    let Some(content) = content.filter(|_| keeps) else { return };
+    let shown = if reveal { Visibility::Hidden } else { Visibility::Inherited };
+    for &e in copies.entities.values() {
+        commands.entity(e).try_insert(shown);
+    }
+    if reveal {
+        return;
+    }
+    let now: BTreeMap<EntityId, Spot> = want
+        .values()
+        .filter(|u| content.0.unit(u.def).is_some_and(|d| d.class.is_station()))
+        .map(|u| (u.id, Spot { pos: Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32()), owner: u.owner }))
+        .collect();
+    let real = link.real_curr();
+    // The cell at the copy's place (a point: radius 0), on the grid's current rescan.
+    let step = copies.memory.step(now, |id| real.unit(id).is_some(), |p| sight_now(fog, local, false, pending, p.x, p.y, 0.0) == Sight::Visible, fog.map(|f| f.updates));
+    for id in step.dropped {
+        if let Some(e) = copies.entities.remove(&id) {
+            commands.entity(e).try_despawn();
+        }
+    }
+    let since = clock.map_or(0.0, |c| c.wall() as f32);
+    for id in step.made {
+        let Some(e) = map.0.remove(&id) else { continue };
+        commands
+            .entity(e)
+            .try_remove::<(SimEntity, FromView)>()
+            .try_insert((StationCopy(id), crate::map::MatchEntity, OutOfSight, copy_light(), StillSince(since), Visibility::Inherited));
+        copies.entities.insert(id, e);
     }
 }
 
@@ -1781,6 +1849,131 @@ mod view_tests {
         assert_eq!(run(false, grid.lifted(false, false)), BTreeSet::from([1]), "fog on: only what the sensors show");
         assert_eq!(run(true, grid.lifted(true, false)), BTreeSet::from([1, 2]), "fog lifted, shroud on: explored ground only");
         assert_eq!(run(true, grid.lifted(true, true)), BTreeSet::from([1, 2, 3]), "both lifted: everything");
+    }
+
+    /// #2244: an enemy station that leaves sight stays as a still copy (out of the live view, lit as a copy, with its
+    /// team), also after it is destroyed, until its spot is in sight; a ship that leaves sight is gone; the Native
+    /// profile keeps no copy.
+    #[test]
+    fn a_station_that_leaves_sight_stays_as_a_copy_until_its_spot_is_seen() {
+        use crate::render::fog::{FogGrid, FogState};
+        use crate::render::fog_objects::{GhostLight, OutOfSight};
+        use crate::render::station_copies::{StationCopies, StationCopy};
+        use sta_content::Profile;
+        let at = |id: u32, def: &str, db: &sta_content::ContentDb, x: i32| UnitView {
+            def: db.key(def).unwrap(),
+            pos: sta_sim::Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::ZERO },
+            ..unit(id, 2, 100, UnitFlags::default())
+        };
+        for profile in [Profile::Sta2Classic, Profile::Sta1Classic, Profile::Native] {
+            let db = sta_content::ContentDb::builder()
+                .profile(profile)
+                .unit(sta_content::UnitDef::new("t_base", "starbase"))
+                .unit(sta_content::UnitDef::new("t_ship", "wingman"))
+                .build()
+                .unwrap();
+            let own = unit(1, 1, 100, UnitFlags::default());
+            let (base, ship) = (at(2, "t_base", &db, 1000), at(3, "t_ship", &db, -1000));
+            let seen = vec![(PlayerId(1), vec![EntityId(1), EntityId(2), EntityId(3)])];
+            let unseen = vec![(PlayerId(1), vec![EntityId(1)])];
+            // Ticks 0 to 3 both in sight; 4 both out of sight; 5 the station destroyed while unseen.
+            let mut views: Vec<WorldView> = (0..4).map(|t| view(t, vec![own.clone(), base.clone(), ship.clone()], seen.clone())).collect();
+            views.push(view(4, vec![own.clone(), base.clone(), ship.clone()], unseen.clone()));
+            views.push(view(5, vec![own.clone(), ship.clone()], unseen));
+            let mut app = app_with(Box::new(Views(views, 0)), Some(PlayerId(1)));
+            app.insert_resource(ContentRes(Arc::new(db)));
+            let mut grid = FogGrid::new([-4096.0, -4096.0], [4096.0, 4096.0]);
+            let c = grid.cell_of(1000.0, 0.0).unwrap();
+            grid.set_cell_for_test(c % grid.w, c / grid.w, false, true);
+            app.insert_resource(FogState { grid: grid.clone(), updates: 1 });
+            app.update();
+            let live_root = app.world().resource::<SimEntities>().0.get(&EntityId(2)).copied();
+            assert!(live_root.is_some(), "{profile:?}: in sight, drawn live");
+            let live_team = live_root.and_then(|e| app.world().get::<TeamColour>(e)).map(|t| t.0);
+            run_to(&mut app, 5);
+            for _ in 0..3 {
+                app.update();
+            }
+            let ids = roots(&mut app).into_iter().map(|r| r.0.0).collect::<BTreeSet<_>>();
+            assert_eq!(ids, BTreeSet::from([1]), "{profile:?}: the ship and the live station are out of the view");
+            let mut q = app.world_mut().query::<(Entity, &StationCopy)>();
+            let copies: Vec<(Entity, StationCopy)> = q.iter(app.world()).map(|(e, c)| (e, *c)).collect();
+            if profile == Profile::Native {
+                assert!(copies.is_empty(), "Native keeps no copies");
+                continue;
+            }
+            assert_eq!(copies.len(), 1, "{profile:?}: one copy, of the station only");
+            let (copy, StationCopy(id)) = copies[0];
+            assert_eq!(id, EntityId(2));
+            assert_eq!(Some(copy), live_root, "{profile:?}: the station's own drawing, kept still");
+            assert!(app.world().get::<SimEntity>(copy).is_none(), "taken out of the live view");
+            assert!(app.world().get::<OutOfSight>(copy).is_some());
+            assert!(app.world().get::<GhostLight>(copy).is_some_and(|g| g.wants_material()), "lit by the ghost material");
+            assert_eq!(app.world().get::<TeamColour>(copy).map(|t| t.0), live_team, "the team it had");
+            assert_eq!(app.world().get::<Transform>(copy).map(|t| t.translation.x), Some(1000.0), "where it was last seen");
+            // Destroyed (tick 2) and still unseen: the copy stays.
+            assert!(app.world().resource::<StationCopies>().memory.copy(EntityId(2)).is_some());
+            // The spot comes into sight: the copy goes.
+            grid.set_cell_for_test(c % grid.w, c / grid.w, true, true);
+            app.insert_resource(FogState { grid: grid.clone(), updates: 2 });
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(app.world().get_entity(copy).is_err(), "{profile:?}: spot seen, copy gone");
+            assert_eq!(app.world().resource::<StationCopies>().memory.copies().count(), 0);
+        }
+    }
+
+    /// #2244 review: the station memory belongs to one game. A second match with the same local seat (a new link)
+    /// whose unit 2 is a ship must not inherit the first match's copy of station 2, nor turn the ship into a copy.
+    #[test]
+    fn a_new_game_starts_with_no_station_memory_even_with_a_reused_id() {
+        use crate::render::fog::{FogGrid, FogState};
+        use crate::render::station_copies::{StationCopies, StationCopy};
+        use sta_content::Profile;
+        let db = sta_content::ContentDb::builder()
+            .profile(Profile::Sta2Classic)
+            .unit(sta_content::UnitDef::new("t_base", "starbase"))
+            .unit(sta_content::UnitDef::new("t_ship", "wingman"))
+            .build()
+            .unwrap();
+        let at = |id: u32, def: &str, x: i32| UnitView {
+            def: db.key(def).unwrap(),
+            pos: sta_sim::Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::ZERO },
+            ..unit(id, 2, 100, UnitFlags::default())
+        };
+        let own = unit(1, 1, 100, UnitFlags::default());
+        let seen = vec![(PlayerId(1), vec![EntityId(1), EntityId(2)])];
+        let unseen = vec![(PlayerId(1), vec![EntityId(1)])];
+        let mut first: Vec<WorldView> = (0..4).map(|t| view(t, vec![own.clone(), at(2, "t_base", 1000)], seen.clone())).collect();
+        first.push(view(4, vec![own.clone(), at(2, "t_base", 1000)], unseen.clone()));
+        let mut app = app_with(Box::new(Views(first, 0)), Some(PlayerId(1)));
+        app.insert_resource(ContentRes(Arc::new(db.clone())));
+        let mut grid = FogGrid::new([-4096.0, -4096.0], [4096.0, 4096.0]);
+        let c = grid.cell_of(1000.0, 0.0).unwrap();
+        grid.set_cell_for_test(c % grid.w, c / grid.w, false, true);
+        app.insert_resource(FogState { grid: grid.clone(), updates: 1 });
+        app.update();
+        run_to(&mut app, 4);
+        for _ in 0..3 {
+            app.update();
+        }
+        let mut q = app.world_mut().query::<&StationCopy>();
+        assert_eq!(q.iter(app.world()).count(), 1, "the first match's copy");
+        // The second match: a new link, unit 2 a ship in sight, then out of sight.
+        let second = vec![
+            view(0, vec![own.clone(), at(2, "t_ship", -1000)], seen.clone()),
+            view(1, vec![own.clone(), at(2, "t_ship", -1000)], seen),
+        ];
+        app.insert_resource(SimLink::new(Box::new(Views(second, 0)), Box::new(LocalRouter::new()), PlayerId(1)));
+        for _ in 0..3 {
+            app.update();
+        }
+        let mut q = app.world_mut().query::<&StationCopy>();
+        assert_eq!(q.iter(app.world()).count(), 0, "the first match's copy is gone");
+        assert!(app.world().resource::<StationCopies>().memory.copies().next().is_none());
+        let ship = app.world().resource::<SimEntities>().0.get(&EntityId(2)).copied().expect("the ship is drawn live");
+        assert!(app.world().get::<SimEntity>(ship).is_some() && app.world().get::<StationCopy>(ship).is_none());
     }
 
     #[test]

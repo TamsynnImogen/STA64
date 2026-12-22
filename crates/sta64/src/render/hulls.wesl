@@ -44,6 +44,10 @@ struct HullParams {
     nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it
     bmin: vec4<f32>,  // a faded unit's part (hulls/fade.rs): its bounding box's lowest corner in its own space; w: 1 when known
     bsize: vec4<f32>, // the box's size
+    // The game's ghost lighting material (#2244, `light.odf`), for a copy out of sight: in place of mamb, mdif, mspc.
+    gamb: vec4<f32>,  // ambient colour; w: 1 when there is one (Stock look)
+    gdif: vec4<f32>,  // diffuse colour
+    gspc: vec4<f32>,  // specular colour
 };
 
 // The Stock look's point lights, nebulae, shots and objects (render/stock/nebula_light.rs): one buffer every hull
@@ -168,10 +172,27 @@ struct FragInInstance {
     @location(6) @interpolate(flat) instance_index: u32,
 };
 
-// A model out of sight carries the factor on its light as its mesh tag (the bits of the f32; 0: none, #1146).
+// Whether the part being drawn is a copy out of sight lit by the game's ghost lighting material (#2244): its mesh tag
+// is negative and the material has one. Set by the colour pass before it shades.
+var<private> ghost_mat: bool = false;
+
+// A model out of sight carries the factor on its light as its mesh tag (the bits of the f32; 0: none, #1146); a
+// negative tag asks for the ghost lighting material, its size is the factor where there is none.
 fn ghost_light(instance_index: u32) -> f32 {
     let tag = get_tag(instance_index);
-    return select(1.0, bitcast<f32>(tag), tag != 0u);
+    return select(1.0, abs(bitcast<f32>(tag)), tag != 0u && !ghost_mat);
+}
+
+// The lighting material's colours: the part's own, or on a copy out of sight the ghost material in their place (the
+// engine swaps it in for every mesh's own in the copies' pass; read from the executables, static).
+fn mat_amb() -> vec3<f32> {
+    return select(k.mamb.rgb, k.gamb.rgb, ghost_mat);
+}
+fn mat_dif() -> vec3<f32> {
+    return select(k.mdif.rgb, k.gdif.rgb, ghost_mat);
+}
+fn mat_spc() -> vec3<f32> {
+    return select(k.mspc.rgb, k.gspc.rgb, ghost_mat);
 }
 
 // The factor on the team colour of the part being drawn: `uv.z` on a team group of a model out of sight (the
@@ -305,7 +326,7 @@ fn nebula_light(n: vec3<f32>, wp: vec3<f32>, j: i32) -> vec3<f32> {
     }
     if d >= start { f = f * (1.0 - (d - start) / range); }
     if model < 1.5 { f = f / d; }
-    return k.mdif.rgb * nebula.col[j].rgb * f;
+    return mat_dif() * nebula.col[j].rgb * f;
 }
 
 // Stock: the original engine's fixed-function lighting from the SOD material, per light
@@ -313,15 +334,15 @@ fn nebula_light(n: vec3<f32>, wp: vec3<f32>, j: i32) -> vec3<f32> {
 fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>) -> vec4<f32> {
     let v = normalize(view.world_position - wp);
     // mamb.a 2 (Armada I): the vertex starts from scene ambient + material ambient; else their product.
-    var sum = select(k.mamb.rgb * k.amb.rgb, k.mamb.rgb + k.amb.rgb, k.mamb.a > 1.5);
+    var sum = select(mat_amb() * k.amb.rgb, mat_amb() + k.amb.rgb, k.mamb.a > 1.5);
     var sum_diffuse = vec3<f32>(0.0);
     var spec = vec3<f32>(0.0);
     let count = i32(k.dvec[0].w);
     for (var j = 0; j < count; j++) {
         let l = k.dvec[j].xyz;
         let c = k.dcol[j].rgb;
-        sum += k.mdif.rgb * c * max(0.0, dot(n, l));
-        sum_diffuse += k.mdif.rgb * c * max(0.0, dot(n, l));
+        sum += mat_dif() * c * max(0.0, dot(n, l));
+        sum_diffuse += mat_dif() * c * max(0.0, dot(n, l));
         let h = normalize(l + v);
         if dot(n, l) > 0.0 {
             spec += c * pow(max(0.0, dot(n, h)), k.mspc.a);
@@ -338,8 +359,8 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     // Lighting model 0 (`cut.w` 1, Armada II family; measured for one material, inferred for the rest): drawn
     // unlit, the colour is the material's diffuse, no ambient and no N.L (render/stock/hulls.rs).
     if k.cut.w > 0.5 {
-        sum = k.mdif.rgb;
-        sum_diffuse = k.mdif.rgb;
+        sum = mat_dif();
+        sum_diffuse = mat_dif();
     }
     // Every install: the engine clamps the summed vertex light to [0, 1] before the texture (read from the
     // executable, static: Armada I's vertex lighting, and Armada II's software vertex lighting for every model;
@@ -348,15 +369,16 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     // The engine multiplies the colours as stored (gamma-space numbers, no linear light):
     // the texture and the team colour are taken as such, the result goes out as such.
     let ts = to_srgb(t.rgb);
-    var highlight = spec * k.mspc.rgb * k.misc.y;
-    if k.map.x > 0.5 {
+    var highlight = spec * mat_spc() * k.misc.y;
+    // A copy's highlight is the ghost material's, not a specular map's.
+    if k.map.x > 0.5 && !ghost_mat {
         highlight = mapped_highlight(n, wp, sm);
     }
     var lit = ts * to_srgb(tint()) * sum + highlight;
     if k.mdif.a > 0.5 {
         // An Armada I team face: the team colour is the diffuse colour, so it tints the light terms and not the
         // ambient one (`sum` is the clamped sum; the ambient part alone is the scene's ambient light here).
-        let amb_only = clamp(k.mamb.rgb + k.amb.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+        let amb_only = clamp(mat_amb() + k.amb.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
         let dif = sum_diffuse;
         lit = ts * clamp(amb_only + to_srgb(tint()) * dif, vec3<f32>(0.0), vec3<f32>(1.0)) + highlight;
     }
@@ -469,10 +491,13 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
             n = nb / l;
         }
     }
-    team_scale = select(1.0, k.uv.z, get_tag(i.instance_index) != 0u && k.tint.w > 0.5);
+    let tag = get_tag(i.instance_index);
+    team_scale = select(1.0, k.uv.z, tag != 0u && k.tint.w > 0.5);
+    ghost_mat = tag != 0u && bitcast<f32>(tag) < 0.0 && k.gamb.w > 0.5 && k.mamb.a > 0.5;
     if abs(k.uv.w) > 0.5 {
         let local = (get_local_from_world(i.instance_index) * vec4<f32>(wp, 1.0)).xyz;
-        if k.mamb.a > 0.5 {
+        // A copy runs nothing: no wave lights on it.
+        if k.mamb.a > 0.5 && !ghost_mat {
             wave_sum = unit_waves(local);
         }
         fade_here = unit_fade_at(local);

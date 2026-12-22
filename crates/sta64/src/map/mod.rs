@@ -933,8 +933,13 @@ pub(crate) fn clear_match(
     q: Query<Entity, Or<(MapEntities, With<MatchEntity>, With<crate::render::units::FromView>)>>,
     mut particles: ResMut<crate::render::particles::Particles>,
     mut entities: ResMut<crate::sim_link::SimEntities>,
+    copies: Option<ResMut<crate::render::station_copies::StationCopies>>,
 ) {
     particles.clear();
+    // The station copies are match entities (despawned below); their memory goes with the match (#2244).
+    if let Some(mut copies) = copies {
+        *copies = crate::render::station_copies::StationCopies::default();
+    }
     // The sim ids the match's entities answered to; the menu scene's units are made again from its view.
     entities.0.clear();
     commands.remove_resource::<crate::render::fog::FogState>();
