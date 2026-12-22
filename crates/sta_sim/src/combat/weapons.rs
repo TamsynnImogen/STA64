@@ -1235,6 +1235,12 @@ impl Weapons {
         team.0 < 32 && self.invalid.binary_search_by_key(&target, |r| r.0).is_ok_and(|i| self.invalid[i].1 & (1 << team.0) != 0)
     }
 
+    /// Whether `id` was held from firing this tick.
+    #[cfg(test)]
+    pub(crate) fn holds_fire(&self, id: EntityId) -> bool {
+        self.held.binary_search(&id).is_ok()
+    }
+
     pub(crate) fn hold_fire(&mut self, mut ids: Vec<EntityId>) {
         ids.sort();
         ids.dedup();

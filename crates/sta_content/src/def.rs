@@ -1374,6 +1374,10 @@ pub struct UnitStatsDef {
     /// Roots only: the class's `percentNebulaWarn` is exactly zero, so the single-selection builder card keeps
     /// showing the race icon when the class's build queue is full. `false` for every other class.
     pub race_icon_at_full_queue: bool,
+    /// Roots only: the class's `percentNebulaWarn` is exactly +0.0, so the engine's entry check refuses its craft
+    /// every automatic way through a wormhole gate (path routing, following or guarding through, the gate cursor); a
+    /// move ordered onto the gate still takes it in (read from the executable, static). `false` for every other class.
+    pub gate_routes_refused: bool,
 }
 
 /// What a nebula costs the path planner (SIM-23), from its ODF.

@@ -113,6 +113,14 @@ fn run(sim: &mut Sim, a: EntityId, b: EntityId) {
     }
 }
 
+/// Out of the gate at `(x, z)` along the Armada II exit spline: ahead of the centre by more than
+/// the exit's least length (twice `ScaleEffectRange`, the default 50 here), not set down beside it.
+fn out_of(p: (f32, f32), x: i32, z: i32) -> bool {
+    let (dx, dz) = (p.0 - x as f32, p.1 - z as f32);
+    let d2 = dx * dx + dz * dz;
+    d2 > 99.0 * 99.0 && d2 < 400.0 * 400.0
+}
+
 fn pos(sim: &Sim, id: EntityId) -> (f32, f32) {
     let u = sim.units.get(id).unwrap();
     (u.pos.x.to_f32(), u.pos.z.to_f32())
@@ -133,13 +141,12 @@ fn a_craft_ordered_onto_a_gate_comes_out_of_its_partner_at_rest() {
 }
 
 #[test]
-fn a_craft_ordered_onto_a_gate_in_the_armada_ii_family_emerges_at_the_partner_centre() {
+fn a_craft_ordered_onto_a_gate_in_the_armada_ii_family_comes_out_ahead_of_the_partner() {
     let d = db(false);
     let (mut sim, a, b) = world2(&d);
     run(&mut sim, a, b);
     let (x, z) = pos(&sim, a);
-    assert!((x - 5000.0).abs() <= 61.0 && (z - 5000.0).abs() <= 61.0, "a at ({x}, {z})");
-    assert!((x - 5000.0).abs() + (z - 5000.0).abs() > 1.0, "never on the exact centre: ({x}, {z})");
+    assert!(out_of(pos(&sim, a), 5000, 5000), "a at ({x}, {z})");
     let u = sim.units.get(a).unwrap();
     assert!(u.target.is_none() && u.speed == Fixed::ZERO, "order consumed");
     assert!(pos(&sim, b).0 > 1500.0, "a craft only passing the gate does not travel");
@@ -154,14 +161,14 @@ fn an_emerged_craft_stays_until_ordered_onto_the_gate_again() {
         sim.step(&[]);
     }
     let (x, z) = pos(&sim, a);
-    assert!((x - 5000.0).abs() <= 61.0 && (z - 5000.0).abs() <= 61.0, "no travel back by itself: ({x}, {z})");
+    assert!(out_of((x, z), 5000, 5000), "no travel back by itself: ({x}, {z})");
     let back = Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(Order::Move { units: vec![a], to: v(5000, 5000), queue: false, mode: None }) };
     sim.step(&[back]);
-    for _ in 0..30 * 5 {
+    for _ in 0..30 * 30 {
         sim.step(&[]);
     }
     let (x, z) = pos(&sim, a);
-    assert!((x - 1000.0).abs() <= 61.0 && z.abs() <= 61.0, "an explicit order sends it back: ({x}, {z})");
+    assert!(out_of((x, z), 1000, 0), "an explicit order sends it back: ({x}, {z})");
 }
 
 #[test]
@@ -178,7 +185,7 @@ fn a_group_ordered_onto_one_gate_all_emerge_and_the_separation_spreads_them() {
     }
     let at: Vec<(f32, f32)> = ids.iter().map(|&i| pos(&sim, i)).collect();
     for &(x, z) in &at {
-        assert!((x - 5000.0).abs() < 200.0 && (z - 5000.0).abs() < 200.0, "emerged near the partner: ({x}, {z})");
+        assert!((x - 5000.0).abs() < 450.0 && (z - 5000.0).abs() < 450.0, "emerged near the partner: ({x}, {z})");
     }
     let apart = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() + (p.1 - q.1).abs();
     eprintln!("group at {at:?}");
@@ -212,7 +219,7 @@ fn a_script_added_third_gate_neither_joins_nor_breaks_the_pair() {
     // The map's pair still works...
     let (mut sim, a, _) = world_of(&d, &[(1000, 0), (5000, 5000)], &[(-3000, 0)]);
     let (x, z) = send_a_onto(&mut sim, a, 1000, 0);
-    assert!((x - 5000.0).abs() <= 61.0 && (z - 5000.0).abs() <= 61.0, "the pair works: ({x}, {z})");
+    assert!(out_of((x, z), 5000, 5000), "the pair works: ({x}, {z})");
     // ...and the script's gate goes nowhere.
     let (mut sim, a, _) = world_of(&d, &[(1000, 0), (5000, 5000)], &[(-3000, 0)]);
     let (x, z) = send_a_onto(&mut sim, a, -3000, 0);
@@ -238,7 +245,7 @@ fn a_travelling_craft_is_pinned_in_the_whole_state_digest() {
     run(&mut sim, a, b);
     assert_eq!(sim.digest(), PINNED_TRAVEL_DIGEST, "{:#x}", sim.digest());
 }
-const PINNED_TRAVEL_DIGEST: u64 = 0x6d9d_de93_2c4e_027b;
+const PINNED_TRAVEL_DIGEST: u64 = 0x9f33_b4c3_247d_3ead;
 
 #[test]
 fn the_same_run_gives_the_same_digest() {
@@ -329,7 +336,7 @@ fn a_move_onto_an_emerged_craft_does_not_travel() {
     let d = db(false);
     let (mut sim, a, b) = world2(&d);
     let (ax, az) = send_a_onto(&mut sim, a, 1000, 0);
-    assert!((ax - 5000.0).abs() <= 61.0, "a emerged: ({ax}, {az})");
+    assert!(out_of((ax, az), 5000, 5000), "a emerged: ({ax}, {az})");
     let to = sim.units.get(a).unwrap().pos;
     let go = Command { player: PlayerId(1), seq: 5, kind: CommandKind::Order(Order::Move { units: vec![b], to, queue: false, mode: None }) };
     sim.step(&[go]);
@@ -1245,5 +1252,145 @@ fn script_stuffs_craft_in_call_order_and_the_queue_survives_a_snapshot() {
     for craft in exiting {
         assert!(near(pos(&sim, craft), 1000, 0));
         assert!(sim.view().unit(craft).unwrap().flags.contains(UnitFlags::SELECTABLE));
+    }
+}
+
+// #1791: every Armada II-family engine (stock and Fleet Operations) runs the stock gate transit.
+
+const A2_FAMILY: [sta_content::Profile; 4] = [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4];
+
+fn label_id(sim: &Sim, label: &str) -> EntityId {
+    sim.labels.iter().find(|(_, l)| l.as_str() == label).map(|(id, _)| id).expect("label resolves")
+}
+
+/// What a run of `ticks` after `first` shows of the gates and of `craft`.
+#[derive(Default)]
+struct GateRun {
+    opening: Vec<EntityId>,
+    closing: Vec<EntityId>,
+    transported: Vec<(EntityId, EntityId)>,
+    phases: Vec<TransitPhase>,
+    held_in_transit: bool,
+}
+
+fn gate_run(sim: &mut Sim, first: &[Command], craft: EntityId, ticks: u32) -> GateRun {
+    let mut run = GateRun::default();
+    for tick in 0..ticks {
+        let out = sim.step(if tick == 0 { first } else { &[] });
+        for e in &out.events {
+            match *e {
+                SimEvent::WormholeOpening { gate } => run.opening.push(gate),
+                SimEvent::WormholeClosing { gate } => run.closing.push(gate),
+                SimEvent::WormholeTransported { craft: c, from, to } if c == craft => run.transported.push((from, to)),
+                _ => {}
+            }
+        }
+        if let Some(row) = out.view.transit(craft) {
+            if run.phases.last() != Some(&row.phase) {
+                run.phases.push(row.phase);
+            }
+            run.held_in_transit |= sim.weapons.holds_fire(craft);
+        }
+    }
+    run
+}
+
+#[test]
+fn every_armada_two_engine_flies_the_stock_splines_and_sounds_at_the_entry_gate() {
+    let ends = [(1000, 0), (5000, 5000)];
+    for profile in A2_FAMILY {
+        // The entry gate has the lower id, then the higher one.
+        for entry in [0usize, 1] {
+            let d = db_of(profile, false);
+            let (mut sim, _, _) = world_of(&d, &ends, &[]);
+            let gates = [label_id(&sim, "G0"), label_id(&sim, "G1")];
+            let (at, out) = (ends[entry], ends[1 - entry]);
+            let craft = sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(at.0 - 300, at.1), (Fixed::ONE, Fixed::ZERO)).unwrap();
+            let run = gate_run(&mut sim, &[move_order(PlayerId(1), 1, vec![craft], v(at.0, at.1))], craft, 30 * 40);
+            let tag = format!("{profile:?}, entry G{entry}");
+            assert_eq!(run.phases, [TransitPhase::Entering, TransitPhase::Exiting], "{tag}: the entry and exit splines");
+            assert_eq!(run.transported, [(gates[entry], gates[1 - entry])], "{tag}");
+            assert_eq!(run.opening, [gates[entry]], "{tag}: the gate the craft goes into sounds its opening");
+            assert_eq!(run.closing, [gates[entry]], "{tag}: the end that did not hold the last craft sounds the closing");
+            assert!(run.held_in_transit, "{tag}: no fire in transit");
+            let p = pos(&sim, craft);
+            // The exit spline ends twice (ScaleEffectRange + radius) + radius ahead: never a ring spot next to the centre.
+            assert!(out_of(p, out.0, out.1), "{tag}: out ahead of the partner, at {p:?}");
+            let u = sim.units.get(craft).unwrap();
+            assert!(u.target.is_none() && u.speed == Fixed::ZERO && u.pos.y == Fixed::ZERO, "{tag}: idle on the plane");
+            for g in gates {
+                assert_eq!(sim.view().wormhole_gate(g).unwrap().state, GateState::Closed, "{tag}");
+            }
+        }
+        // A lone map gate pairs with nothing: it neither opens nor takes the craft in.
+        let d = db_of(profile, false);
+        let (mut sim, a, _) = world_of(&d, &[(1000, 0)], &[]);
+        let run = gate_run(&mut sim, &[move_order(PlayerId(1), 1, vec![a], v(1000, 0))], a, 30 * 40);
+        assert!(run.opening.is_empty() && run.phases.is_empty(), "{profile:?}: an unpaired gate stays shut");
+    }
+}
+
+#[test]
+fn a_stuffed_craft_opens_its_gate_and_the_partner_sounds_the_closing() {
+    use crate::command::WormholeEdit;
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
+        let d = db_of(profile, false);
+        let (mut sim, a, _) = world_of(&d, &[(1000, 0), (5000, 5000)], &[]);
+        let gates = [label_id(&sim, "G0"), label_id(&sim, "G1")];
+        // The stuffed gate has the lower id, so its partner's sound is not the id-order one.
+        let stuff = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::Wormhole(WormholeEdit::Stuff(gates[0], a))) };
+        let run = gate_run(&mut sim, &[stuff], a, 30 * 30);
+        assert_eq!(run.phases, [TransitPhase::Exiting], "{profile:?}");
+        assert_eq!(run.opening, [gates[0]], "{profile:?}: the stuffed gate opens");
+        assert_eq!(run.closing, [gates[1]], "{profile:?}: the craft left the stuffed gate's queue, so its partner sounds");
+    }
+}
+
+/// The fake content under `profile` with `fx_drone`, a cruiser whose class Roots refuses automatic
+/// ways through gates (what the content gives a Roots class with `percentNebulaWarn = 0`; the
+/// other games never set it).
+fn drone_db(profile: sta_content::Profile) -> Arc<ContentDb> {
+    let base = db_of(profile, false);
+    let mut b = ContentDb::builder().profile(profile).features(base.features().clone());
+    for w in base.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for u in base.units().cloned() {
+        if u.odf == "fx_cruiser" {
+            let mut drone = u.clone();
+            drone.odf = "fx_drone".into();
+            drone.stats.gate_routes_refused = profile == sta_content::Profile::Fo4;
+            b = b.unit(drone);
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+#[test]
+fn roots_routes_no_zero_warning_craft_through_a_gate_but_a_move_onto_it_still_enters() {
+    use crate::command::WormholeEdit;
+    let goal = v(5300, 5300);
+    for profile in A2_FAMILY {
+        let d = drone_db(profile);
+        let (mut sim, skiff, _) = world_of(&d, &[(1000, 0), (5000, 5000)], &[]);
+        let entry = label_id(&sim, "G0");
+        let drone = sim.spawn_def(d.key("fx_drone").unwrap(), PlayerId(1), v(0, -300), (Fixed::ONE, Fixed::ZERO)).unwrap();
+        script(&mut sim, WormholeEdit::Travel(PlayerId(1), true));
+        sim.step(&[move_order(PlayerId(1), 1, vec![skiff], goal), move_order(PlayerId(1), 2, vec![drone], goal)]);
+        let roots = profile == sta_content::Profile::Fo4;
+        assert_eq!(sim.wormhole_transit.going_into(skiff), Some(entry), "{profile:?}: the way through the pair is shorter");
+        assert_eq!(sim.wormhole_transit.going_into(drone), (!roots).then_some(entry), "{profile:?}: Roots refuses the drone the route");
+        // Ordered onto the gate, the drone goes through in every engine.
+        let (mut sim, _, _) = world_of(&d, &[(1000, 0), (5000, 5000)], &[]);
+        let drone = sim.spawn_def(d.key("fx_drone").unwrap(), PlayerId(1), v(700, 0), (Fixed::ONE, Fixed::ZERO)).unwrap();
+        let run = gate_run(&mut sim, &[move_order(PlayerId(1), 1, vec![drone], v(1000, 0))], drone, 30 * 30);
+        assert_eq!(run.transported.len(), 1, "{profile:?}: a move onto the gate takes the drone in");
+        // The gate cursor: Roots offers the plain one to a selection of drones only.
+        let view = sim.view();
+        let gate = label_id(&sim, "G0");
+        let order = crate::context::context_order(Some(&d), &view, PlayerId(1), &[drone], gate);
+        assert_eq!(order, Some(Order::Move { units: vec![drone], to: v(1000, 0), queue: false, mode: None }), "{profile:?}: the same move");
+        assert_eq!(crate::context::gate_action_on_offer(Some(&d), &view, &[drone]), !roots, "{profile:?}");
     }
 }

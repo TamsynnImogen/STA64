@@ -393,7 +393,7 @@ fn run_sfx(
                     want.push((name, pos));
                 }
             }
-            // #1481: an Armada I gate's own sound as it opens or closes, at the gate; none when its
+            // #1481: a gate's own sound as it opens or closes, at the gate (Armada I and the Armada II family); none when its
             // definition names none.
             SimEvent::WormholeOpening { gate } | SimEvent::WormholeClosing { gate } => {
                 let Some(&(pos, def, owner)) = st.seen.get(gate) else { continue };
@@ -861,15 +861,22 @@ mod tests {
         assert_eq!(n, SfxConfig::default().max_per_name);
     }
 
-    /// #1552: an Armada I gate sounds its definition's `openSound` and `closeSound` where it
-    /// stands, and nothing for a key it does not have.
+    /// #1552: an Armada I gate, and a Fleet Operations one (Roots) now that those games run the
+    /// stock gate cycle, sounds its definition's `openSound` and `closeSound` where it stands, and
+    /// nothing for a key it does not have.
     #[test]
     fn a_wormhole_gate_sounds_its_own_open_and_close_sounds() {
+        for profile in [sta_content::fake::db().profile(), sta_content::Profile::Fo4] {
+            gate_sounds_under(profile);
+        }
+    }
+
+    fn gate_sounds_under(profile: sta_content::Profile) {
         let tl = r#"{ units: [{ id: 1, def: "fx_station", owner: 0, rails: [{ at: 0, pos: { x: 3, y: 0, z: 4 } }] }],
                       events: [{ at: 2, event: { WormholeOpening: { gate: 1 } } }, { at: 8, event: { WormholeClosing: { gate: 1 } } }] }"#;
         let gate = |keys: &str| {
             let db = sta_content::fake::db();
-            let mut b = sta_content::ContentDb::builder().profile(db.profile()).features(db.features().clone());
+            let mut b = sta_content::ContentDb::builder().profile(profile).features(db.features().clone());
             for w in db.weapons() {
                 b = b.weapon(w.clone());
             }
@@ -884,9 +891,9 @@ mod tests {
         };
         let at = Some([3.0, 0.0, 4.0]);
         let (mut app, log) = scene_in(gate("openSound = \"fx_open\"\ncloseSound = \"fx_close\"\n"), tl, Some(PlayerId(0)));
-        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at), ("fx_close".to_owned(), Bus::Sfx, at)]);
+        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at), ("fx_close".to_owned(), Bus::Sfx, at)], "{profile:?}");
         let (mut app, log) = scene_in(gate("openSound = \"fx_open\"\n"), tl, Some(PlayerId(0)));
-        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at)], "closing is silent without the key");
+        assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at)], "closing is silent without the key ({profile:?})");
     }
 
     /// The fake content under `profile`, `tweak` applied to every weapon.

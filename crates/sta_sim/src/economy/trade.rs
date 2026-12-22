@@ -210,6 +210,21 @@ impl Merchant {
 }
 
 impl Sim {
+    /// Roots: a cargo ship leaving a gate's exit queue takes up the trade route it has set (read
+    /// from the executable, static). False when it has none to take up.
+    pub(crate) fn resume_trade_route(&mut self, id: EntityId) -> bool {
+        let Some(mut trader) = self.economy.traders.get(id).copied() else { return false };
+        trader.resume();
+        if trader.route.is_none() {
+            return false;
+        }
+        self.movement.clear(id);
+        set_target(&mut self.units, id, None);
+        trader.dock = None;
+        self.economy.traders.insert(id, trader);
+        true
+    }
+
     /// `LoadCargoShip` fills the hold directly without debiting the team or issuing a move.
     pub(crate) fn load_script_trade_cargo(&mut self, id: EntityId, resource: TradeResource) -> bool {
         let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return false };

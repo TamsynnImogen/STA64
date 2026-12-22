@@ -2,14 +2,18 @@
 //! spline down into a gate and an exit spline up out of its partner, and the order a craft
 //! carries through.
 //!
-//! Rules (read from the Armada I executable, static, and measured on the original unless marked):
+//! Rules (read from the Armada I executable, static, and measured on the original unless marked;
+//! the Armada II family's own queue spline, exit point and sounding ends are read from the
+//! Armada II executable, static, and every Fleet Operations engine shares them byte for byte):
 //! - **Gate.** Closed, opening, open or closing, with a uniform model scale. A closed gate whose
 //!   entry queue gains a craft opens, with its partner; the scale moves linearly from
 //!   `ClosedScale` to `OpenScale` in `AnimationTime` seconds. An open gate closes, with its
 //!   partner, when the entry and exit queues of both ends are empty, and takes `AnimationTime`
 //!   to reach `ClosedScale`. The craft never waits for the gate. The opening gate sounds its
-//!   `openSound`; on closing, the gate whose turn comes first (STA64: the lower id) sounds its
-//!   `closeSound` (INTERIM: which end sounds on closing is not traced).
+//!   `openSound`. Armada I: on closing, the gate whose turn comes first (STA64: the lower id)
+//!   sounds its `closeSound` (INTERIM: which end sounds on closing is not traced). Armada II
+//!   family: the end whose queue did not hold the last craft sounds it (on an ordinary trip the
+//!   entry gate; see `step_stock_a2_gates`).
 //! - **Entry.** A craft joins the entry queue within its `tooCloseToTurn` of the entry point,
 //!   [`ENTRY_OUT`] from the centre towards the craft at plane height (so within
 //!   `tooCloseToTurn + ENTRY_OUT` of the centre). It then flies a cubic spline from where it is
@@ -38,7 +42,10 @@
 //!   centre (so a nose that arrived dipped comes out a little short of [`ENTRY_OUT`]), with
 //!   [`EXIT_TANGENT`] of that level part.
 //! - **After.** The order the craft carried through (follow, attack, move: [`Post`]) resumes;
-//!   without one it stops. Any other order given meanwhile drops the carried one.
+//!   without one it stops. Any other order given meanwhile drops the carried one. Roots: a cargo
+//!   ship that carried an order takes up its trade route instead (read from the executable,
+//!   static; it also stops a craft whose carried order was a repair trip, which no STA64 path
+//!   carries through a gate).
 
 use std::collections::BTreeMap;
 
@@ -276,6 +283,10 @@ pub(crate) struct Transits {
     pub pending: BTreeMap<EntityId, Pending>,
     pub transits: BTreeMap<EntityId, Transit>,
     pub stuffed: Vec<StuffedCraft>,
+    /// Armada II family: the tick each gate's queue last lost a craft (end of its spline, or
+    /// deleted on transport), read when the pair closes to pick the end that sounds it; both
+    /// ends' rows go as the pair closes.
+    pub emptied: BTreeMap<EntityId, u64>,
 }
 
 /// A craft moved off-map while waiting to emerge from a script-selected gate.
@@ -297,7 +308,7 @@ pub(crate) struct TransitsRec {
 
 impl Transits {
     pub(crate) fn is_empty(&self) -> bool {
-        self.gates.is_empty() && self.pending.is_empty() && self.transits.is_empty() && self.stuffed.is_empty()
+        self.gates.is_empty() && self.pending.is_empty() && self.transits.is_empty() && self.stuffed.is_empty() && self.emptied.is_empty()
     }
 
     pub(crate) fn in_transit(&self, id: EntityId) -> bool {
@@ -326,6 +337,7 @@ impl Transits {
         self.gates.remove(&id);
         self.pending.remove(&id);
         self.transits.remove(&id);
+        self.emptied.remove(&id);
     }
 
     /// Nothing is hashed while empty, so a sim without gates keeps its digests.
@@ -381,6 +393,13 @@ impl Transits {
             h.fixed(t.plane);
             post(h, &t.post);
         }
+        if !self.emptied.is_empty() {
+            h.str("wormhole-emptied-queues");
+            for (id, &tick) in &self.emptied {
+                h.u64(u64::from(id.0));
+                h.u64(tick);
+            }
+        }
         if !self.stuffed.is_empty() {
             h.str("wormhole-stuffed-craft");
             for row in &self.stuffed {
@@ -419,7 +438,7 @@ impl Transits {
         if !known {
             return Err("wormhole transit names an unknown entity");
         }
-        Ok(Transits { gates: rec.gates.into_iter().collect(), pending: rec.pending.into_iter().collect(), transits: rec.transits.into_iter().collect(), stuffed: Vec::new() })
+        Ok(Transits { gates: rec.gates.into_iter().collect(), pending: rec.pending.into_iter().collect(), transits: rec.transits.into_iter().collect(), stuffed: Vec::new(), emptied: BTreeMap::new() })
     }
 }
 
