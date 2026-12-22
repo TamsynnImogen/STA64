@@ -545,6 +545,15 @@ impl TechTree {
         self.entries.get(&stem(odf))
     }
 
+    /// The stock engine's `Possible` for `odf`: the tree lists it, it is not withheld (`-1`, `-2`), and nothing it
+    /// needs, however far back, is marked `-1` (that mark makes everything depending on it impossible too).
+    /// Research and the other requirements do not enter (read from the executable, static). An item the tree does
+    /// not list is not possible.
+    pub fn possible(&self, odf: &str) -> bool {
+        self.entry(odf).is_some_and(|e| !e.withheld)
+            && !self.prerequisites_deep(odf).iter().any(|p| self.entry(p).is_some_and(|e| !e.dependency_build_possible))
+    }
+
     /// Entries sorted by ODF stem.
     pub fn entries(&self) -> impl Iterator<Item = &TechEntry> {
         self.entries.values()
@@ -1964,5 +1973,27 @@ mod tests {
         assert!(t.availability_for_builder(&db, "listed", "menu", &me, false).is_available());
         assert_eq!(t.availability_for_builder(&db, "omitted", "menu", &me, false), Availability::NotListed);
         assert_eq!(t.availability_for_builder(&db, "omitted", "menu", &me, true), Availability::NotListed);
+    }
+
+    /// The stock engine's `Possible`: listed and not withheld; a `-1` item also makes everything that needs it,
+    /// through any chain, impossible, a `-2` item only itself; research does not enter.
+    #[test]
+    fn possible_is_listed_not_withheld_and_not_behind_a_minus_one_item() {
+        let t = tt("base 0
+gone -1
+kept -2
+needs_gone 1 gone
+needs_gone2 1 needs_gone
+needs_kept 1 kept
+needs_base 1 base
+researched 2 base needs_base
+");
+        for (odf, expected) in [
+            ("base", true), ("needs_base", true), ("researched", true), ("NEEDS_BASE.odf", true),
+            ("gone", false), ("kept", false), ("needs_gone", false), ("needs_gone2", false),
+            ("needs_kept", true), ("unlisted", false),
+        ] {
+            assert_eq!(t.possible(odf), expected, "{odf}");
+        }
     }
 }

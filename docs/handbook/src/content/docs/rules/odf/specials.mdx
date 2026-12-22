@@ -22,6 +22,7 @@ sources:
   - crates/sta64/src/render/fx/stock_cloak.rs
   - crates/sta64/src/ui/hud/stock/mod.rs
   - crates/sta64/src/ui/hud/commands.rs
+  - crates/sta_content/src/techtree.rs
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta64/src/ui/hud/avatar.rs
   - crates/sta_content/src/weapon.rs
@@ -205,11 +206,27 @@ ordName = "mynet_shot"
 buttonSlot = 2   ; 3 in the second file
 ```
 
+### Technology
+
+A special takes a place only when its technology is possible for the team,
+looked up under the weapon's own ODF name. Research does not enter: a special
+that is listed but not yet researched keeps its button, greyed.
+
+| Profile | A weapon has no button when |
+| --- | --- |
+| Stock Armada II, Fleet Operations 3.x | the tech tree does not list it, lists it as not buildable (`-1` or `-2`), or lists something it needs as `-1` |
+| Fleet Operations 4, Roots | the tech tree lists it as not buildable; a weapon the tree does not list keeps its button |
+
+A weapon the craft is granted while playing (assimilated technology) skips the
+test, and so does a game with no tech tree. Fleet Operations 3.x also has the
+weapon key `showOnlyIfHasTech`, which hides the button until the technology is
+available.
+
 Not yet in STA64: the unit under the cursor when a special's hotkey is pressed
 is left out of the merge and taken as the target, and decides by the weapon's
-target keys whether the button shows; and the original lists a special only
-when its technology is possible for the team (a technology entry the tree
-switches off hides it), which STA64 does not check.
+target keys whether the button shows; and Fleet Operations 4 and Roots also
+hide a special while a requirement list of its tech item that asks for it is
+not met.
 
 Armada I places its specials on the rail at 1 to 5 instead, and Native shows
 every special except one with `buttonSlot = -1`, ordered by slot, and a
