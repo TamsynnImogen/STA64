@@ -7,5 +7,5 @@ purpose = "GUI configuration file used by the faction"
 
 [support]
 status = "yes"
-note = "Armada II and Fleet Operations supply a default path only when absent. Race GUI layout of the local presentation race; an absent key uses an engine default layout file. Armada I reads it the same way. Executable (static); Fleet Operations derived."
+note = "Armada II and Fleet Operations supply a default path only when absent. Race GUI layout of the local presentation race; an absent key uses an engine default layout file. Armada I reads it the same way. Executable (static), Fleet Operations derived. The A1Compat bridge can use field presence to assign slots. Original Armada I setup can select a named side without the field (measured, #2459)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -74,7 +74,7 @@ campaigns and scripts).
 | Key | Meaning |
 |---|---|
 | `name` | race key carried by units; never shown |
-| `displayKey` | caption: looked up in the mount's string table, else shown as written; falls back to the race key if absent or blank. Armada I's `displayName` is read the same way |
+| `displayKey` | caption: looked up in the mount's string table, else shown as written; falls back to the race key if absent or blank. Armada I uses `displayName` outside its original setup controls |
 | `instantActionSlot` | zero or more: playable in skirmish, in this order. Missing or invalid: not playable. A malformed value produces a warning |
 | `interfaceConfiguration`, `interfaceSprites` | the GUI layout file and the sprite table for the race |
 | `interfaceSpritesOverrideGlobal` | STA64 extension, not read by the original engines. `1`: this race's sprite table wins over the global GUI sprite table for names both define. Default `0`: the global table wins, as in the original (see [Stock HUD](../../hud/stock-hud/)) |
@@ -99,9 +99,9 @@ Fleet Operations, Native and A1Compat keep their existing list handling.
 
 {/* TODO: generate the per-race rule keys from sta_content::race. */}
 
-How the playable set is chosen:
+The setup list depends on the profile.
 
-- A race with a resolved, nonnegative `instantActionSlot` is eligible. Zero is a
+- Where the profile reads `instantActionSlot`, a nonnegative value is eligible. Zero is a
   valid slot. The picker follows slot order.
 - Give each selectable race a distinct slot, starting at zero. If two entries
   ask for the same slot, the first one listed in `races.odf` wins in the
@@ -116,13 +116,24 @@ How the playable set is chosen:
 - The setup screen and a direct skirmish launch use the same result. A loaded
   race list stays authoritative even if it has no playable entries; launch is
   then disabled.
-- Stock Armada I assigns contiguous slots from zero in declaration order
-  to races with an authored `interfaceConfiguration`. It uses `displayName`
-  and ignores `displayKey`, `instantActionSlot`, `maxOfficerMultiplier`,
-  the three `canPlay*` switches and the single-file music keys.
-- The Armada I compatibility extension on an Armada II engine retains a
-  complete, valid explicit slot table. Otherwise it derives slots like
-  Armada I. Default interface paths never qualify a race for that fallback.
+- Stock Armada I ignores `displayKey`, `instantActionSlot`,
+  `maxOfficerMultiplier`, the three `canPlay*` switches and the single-file
+  music keys.
+
+### Armada I side selection
+
+The original controls pick four race names in a fixed order. To translate
+one, change its caption in the `multiplayer_setup` section of `label.map`.
+Keep its race `name` unchanged. The caption can differ from `displayName`.
+Random follows the four controls in Instant Action and starts selected.
+A blank caption leaves a blank row. Omitting a label can repeat the
+previous caption. Either way the row still selects the same race.
+
+With a custom roster missing an original key or with no side labels,
+STA64 offers races with an authored or inherited `interfaceConfiguration`
+in catalogue order. A default interface path does not count. Mods requiring
+the A1Compat bridge on an Armada II engine use their complete, valid
+slot table when present and the interface rule otherwise.
 
 ## Race names and letter case
 

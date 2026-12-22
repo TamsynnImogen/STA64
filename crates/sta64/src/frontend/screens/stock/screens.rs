@@ -72,11 +72,6 @@ pub struct SeatDrop {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StockBoxNode;
 
-/// The races a seat's side dropdown lists, in the install's skirmish order.
-pub fn race_ids(ctx: &Ctx) -> Vec<String> {
-    ctx.data.races_for_map(ctx.draft.map)
-}
-
 /// A caption: the mounted `label.map`'s text for `key`, else the translated `fallback`.
 pub fn cap(ctx: &Ctx, key: &str, fallback: &str) -> String {
     ctx.strings.and_then(|s| s.native_label(key)).filter(|t| !t.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
@@ -538,8 +533,8 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     setup_frames(p, ctx, b);
     let t = ctx.theme;
     let draft = ctx.draft;
-    let races = race_ids(ctx);
-    let race_labels: Vec<String> = std::iter::once(tr("Random")).chain(races.iter().map(|r| ctx.data.race_label(r, ctx.strings))).collect();
+    let races = ctx.data.side_options(draft.map);
+    let race_labels: Vec<String> = races.iter().map(|r| ctx.data.setup_side_label(r, ctx.strings)).collect();
     let race_refs: Vec<&str> = race_labels.iter().map(String::as_str).collect();
     let control_choices = SeatControl::choices(draft.observing);
     let controls: Vec<String> = control_choices.iter().map(|c| c.label(ctx.strings)).collect();
@@ -592,7 +587,8 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             let caption = ctx.data.race_label(race, ctx.strings);
             dropdown(&field_theme, &[&caption], 0, r.width())
         } else {
-            let side = races.iter().position(|id| id.eq_ignore_ascii_case(&seat.race)).map_or(0, |i| i + 1);
+            let side = races.iter().position(|id| id.eq_ignore_ascii_case(&seat.race))
+                .or_else(|| races.iter().position(String::is_empty)).unwrap_or_default();
             dropdown(&field_theme, &race_refs, side, r.width())
         };
         put(p, Slot::SeatSide(i), r, (field, SeatDrop { row: i, col: Col::Race }));
