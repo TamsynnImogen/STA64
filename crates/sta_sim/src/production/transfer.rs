@@ -52,7 +52,7 @@ impl Production {
             }
             let def = db?.unit(deploy.def)?;
             if deploy.paid {
-                plan.credit(&mut balance, unit.owner, &eco.scaled_cost(unit.owner, &def.build.cost), true)?;
+                plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), true)?;
                 if armada2 {
                     plan.owe_crew(unit.owner, def.crew)?;
                 }
@@ -70,7 +70,7 @@ impl Production {
                 || child_unit.owner != unit.owner
                 || child_unit.flags.contains(UnitFlags::DYING)
                 || child_unit.progress.is_none_or(|p| p < Fixed::ZERO || p >= Fixed::ONE)
-                || weld.ticks != super::ticks_of(db?, child_unit.def, self.build_time_factor())
+                || weld.ticks != super::ticks_of(db?, child_unit.def, &self.build_times(), child_unit.owner)
                 || weld.done >= weld.ticks
                 || self.queues.get(child).is_some()
                 || self.deploys.get(child).is_some()
@@ -84,7 +84,7 @@ impl Production {
                 return None;
             }
             let prepaid = db?.unit_features(db?.unit(unit.def)?).pay_on_queue;
-            plan.credit(&mut balance, unit.owner, &eco.scaled_cost(unit.owner, &def.build.cost), prepaid)?;
+            plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), prepaid)?;
             if prepaid && armada2 {
                 plan.owe_crew(unit.owner, def.crew)?;
             }
@@ -122,7 +122,7 @@ impl Production {
             }
             let def = db?.unit(item.def)?;
             if item.started {
-                if index != 0 || !item.paid || item.done >= super::job_ticks(db?, item, self.build_time_factor()) {
+                if index != 0 || !item.paid || item.done >= super::job_ticks(db?, item, &self.build_times()) {
                     return None;
                 }
             } else if item.done != 0 {
@@ -145,7 +145,7 @@ impl Production {
                 // Preserve the unstarted stage's explicit paid-receipt rule.
                 true
             };
-            plan.credit(balance, unit.owner, &eco.scaled_cost(unit.owner, &def.build.cost), refundable)?;
+            plan.credit(balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), refundable)?;
             // The Armada II family gives back each refunded job's `crewCost` with the other costs;
             // Armada I only its officer quarters' crew.
             let crew = if armada2 { def.crew } else { super::officer_upgrades::crew_cost(def) };

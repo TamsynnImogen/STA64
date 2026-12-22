@@ -928,6 +928,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.replacements.pending_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.warp_ins.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.map_depth).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(self.production.ai_build_time_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(self.economy.ai_cost_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1584,6 +1586,21 @@ impl Sim {
         if map_depth != sta_content::MapDepth::Normal && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("a map depth for content it does not count for"));
         }
+        // Appended in the development format: the computer seats' build-time and build-cost
+        // handicaps (`crate::ai_handicap`).
+        let (ai_build_time_rows, rest): (crate::ai_handicap::Rows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (ai_cost_rows, rest): (crate::ai_handicap::Rows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        if !crate::ai_handicap::valid(&ai_build_time_rows, content.as_deref()) || !crate::ai_handicap::valid(&ai_cost_rows, content.as_deref()) {
+            return Err(corrupt("computer players' handicaps"));
+        }
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1957,6 +1974,8 @@ impl Sim {
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
+        economy.set_ai_cost(ai_cost_rows);
+        production.set_ai_build_time(ai_build_time_rows);
         production.set_build_time(content.as_deref(), build_time_percent);
         production.restore_rotations(station_rotations, &units, content.as_deref()).ok_or_else(|| corrupt("station placement rotations"))?;
         production.restore_research(research, &units, content.as_deref()).ok_or_else(|| corrupt("research pods"))?;
@@ -2733,9 +2752,10 @@ mod tests {
         // build-time modifier (one byte, 100), then the mining shots, the mining difficulty, the
         // invalid-target marks, the probe torpedoes, the enemy-of-all flags, the last-special
         // beneficial flags, the kept replacement weapon orders and the replacement results warping in
-        // (eight empty lists), and the map depth (one byte, the normal one).
-        assert_eq!(body[body.len() - 10], 100);
-        let mut numbered = body[..body.len() - 27].to_vec();
+        // (eight empty lists), the map depth (one byte, the normal one) and the computer players'
+        // build-time and cost handicaps (two empty lists).
+        assert_eq!(body[body.len() - 12], 100);
+        let mut numbered = body[..body.len() - 29].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

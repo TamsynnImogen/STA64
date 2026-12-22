@@ -202,6 +202,7 @@ pub use rules::A1DogfightRules;
 pub use rules::ApproachRules;
 pub use rules::AutonomyRules;
 pub use rules::CfgRules;
+pub use rules::AiDifficulty;
 pub use rules::Difficulty;
 pub use rules::MapDepth;
 pub use rules::CrewRules;

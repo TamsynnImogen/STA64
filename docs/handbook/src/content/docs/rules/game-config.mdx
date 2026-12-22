@@ -8,6 +8,7 @@ sources:
   - crates/sta_sim/src/nav/mod.rs
   - crates/sta_content/src/race.rs
   - crates/sta_sim/src/spawn.rs
+  - crates/sta_sim/src/ai_handicap.rs
   - crates/sta_sim/src/alert.rs
   - crates/sta_content/src/layered.rs
   - crates/sta_assets/src/cfg_h.rs
@@ -117,8 +118,9 @@ even when a compatibility mod uses them.
 | Warp | `cfg_MIN_MOVE_WARP_DISTANCE`, `cfgTOO_CLOSE_TO_WARP`, `cfg_WARP_INHIBITION_BUFFER`, `cfg_WARP_INHIBITION_COST`, `cfgPLANET_DEWARP_RADIUS_MULTIPLIER`, `cfgBLACKHOLE_DEWARP_RADIUS_MULTIPLIER` |
 | Craft autonomy | `CRAFT_DEFAULT_MOVEMENT_AUTONOMY`, `CRAFT_DEFAULT_SPECIALWEAPON_AUTONOMY` |
 | Transporters | `TRANSPORTER_RANGE`, `TRANSPORTER_DELAY`, `TRANSPORTER_ACTION_DELAY`, `TRANSPORTER_MAX` |
-| Combat and repair | `SHIELD_DAMAGE_PROTECTION`, `REPAIR_SHIP_DISTANCE`, `HARD_AI_COST_HANDICAP`, `HARD_AI_SPEED_HANDICAP`, `DECONSTRUCT_PERCENT_TIME`, `cfgFACING_WEIGHT`, `cfgFACING_CONSTANT`, `SYSTEM_HITPOINTS_BONUS`, `USE_SYSTEM_HITPOINTS` |
+| Combat and repair | `SHIELD_DAMAGE_PROTECTION`, `REPAIR_SHIP_DISTANCE`, `DECONSTRUCT_PERCENT_TIME`, `cfgFACING_WEIGHT`, `cfgFACING_CONSTANT`, `SYSTEM_HITPOINTS_BONUS`, `USE_SYSTEM_HITPOINTS` |
 | Economy | `cfgFREIGHTERS_PER_NEBULA`, `cfgBIOMATTER_RECYCLE_FRACTION` |
+| Computer players (Armada II family; see [Resources, yards and freighters](../odf/economy/)) | `EASY_AI_SPEED_HANDICAP`, `MEDIUM_AI_SPEED_HANDICAP`, `HARD_AI_SPEED_HANDICAP`: factor on a computer player's build time by level; `EASY_AI_COST_HANDICAP`, `MEDIUM_AI_COST_HANDICAP`, `HARD_AI_COST_HANDICAP`: factor on its build costs outside scripted missions |
 | A2FOExtensions | `upgradePodMaximumTier`, `firearc` |
 | Planets | `cfgPOP_SPARSE`, `cfgPOP_LIGHT`, `cfgPOP_MEDIUM`, `cfgPOP_HEAVY`, `cfgPLANET_CIVILIAN_RATE_MODIFIER` |
 | Armada I combat space | `ANCHOR_PURSUIT_POINT_ANGLE`, `ANCHOR_RADIUS`, `SHIP_COMBAT_FLOOR`, `SHIP_COMBAT_CEILING` |

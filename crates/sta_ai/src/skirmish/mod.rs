@@ -101,10 +101,11 @@ pub use a1_goals::ArmyGoals;
 
 /// Registry name of the skirmish AI.
 pub const SKIRMISH: &str = "skirmish";
-/// Easier built-in skirmish preset.
-pub const SKIRMISH_EASY: &str = "skirmish_easy";
-/// Harder built-in skirmish preset.
-pub const SKIRMISH_HARD: &str = "skirmish_hard";
+/// Easier built-in skirmish preset: a computer seat of the easy level
+/// (`sta_sim::ai_handicap`).
+pub const SKIRMISH_EASY: &str = sta_sim::ai_handicap::SKIRMISH_EASY;
+/// Harder built-in skirmish preset: a computer seat of the hard level.
+pub const SKIRMISH_HARD: &str = sta_sim::ai_handicap::SKIRMISH_HARD;
 
 /// Ticks between plans (half a second). Events are read every call.
 pub const PERIOD: Tick = 15;

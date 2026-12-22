@@ -21,6 +21,7 @@
 //! the entity model in [`world`], filled from the map by [`spawn`], with
 //! today's movement.
 
+pub mod ai_handicap;
 pub mod a1_hero_flags;
 pub mod autonomy;
 pub mod appearance;

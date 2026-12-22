@@ -1072,6 +1072,17 @@ impl Difficulty {
     }
 }
 
+/// A computer player's difficulty level, as the Armada II family engines scale its build times
+/// and costs by it: a computer seat of the easy, medium (STA64's normal) or hard kind; the
+/// engines' fourth, hardest computer kind takes the hard entries (read from the executable,
+/// static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AiDifficulty {
+    Easy = 0,
+    Medium = 1,
+    Hard = 2,
+}
+
 /// The other `RTS_CFG.h` keys STA2 Classic Enhanced Gameplay changes against
 /// STA2 Classic (six of the eight changed lines CON-34's coverage report
 /// finds in the installed headers; the other two are [`AutonomyRules`]),
@@ -1094,6 +1105,14 @@ pub struct CfgRules {
     pub hard_ai_cost_handicap: Option<Fixed>,
     /// `HARD_AI_SPEED_HANDICAP` (float; Classic 0.7, Enhanced 0.6).
     pub hard_ai_speed_handicap: Option<Fixed>,
+    /// `MEDIUM_AI_COST_HANDICAP` (float): see [`ai_cost_handicap`](CfgRules::ai_cost_handicap).
+    pub medium_ai_cost_handicap: Option<Fixed>,
+    /// `MEDIUM_AI_SPEED_HANDICAP` (float): see [`ai_speed_handicap`](CfgRules::ai_speed_handicap).
+    pub medium_ai_speed_handicap: Option<Fixed>,
+    /// `EASY_AI_COST_HANDICAP` (float).
+    pub easy_ai_cost_handicap: Option<Fixed>,
+    /// `EASY_AI_SPEED_HANDICAP` (float).
+    pub easy_ai_speed_handicap: Option<Fixed>,
     /// `cfgFACING_WEIGHT` (float; 0.2 in every Armada II family header): the
     /// share of a hit's system-location weight that comes from the distance of
     /// the shooter's firing node to each system's aim hardpoints (SIM-39; the
@@ -1173,8 +1192,38 @@ impl CfgRules {
         }
     }
 
+    /// The engine's computer-player handicaps when `RTS_CFG.h` does not set them, per level
+    /// ([`AiDifficulty`]), as `(build-time factor, cost factor)`: the same in the stock Armada II
+    /// executable and the Roots engine (read from the executables, static).
+    pub const DEFAULT_AI_HANDICAPS: [(f32, f32); 3] = [(1.2, 1.2), (0.75, 0.75), (0.5, 0.5)];
+
+    /// The factor a computer player of `level` builds its items' build time with: the
+    /// level's `EASY_`, `MEDIUM_` or `HARD_AI_SPEED_HANDICAP`, else the engine's own
+    /// ([`DEFAULT_AI_HANDICAPS`](CfgRules::DEFAULT_AI_HANDICAPS)). In single precision, as the
+    /// header's `float` reads.
+    pub fn ai_speed_handicap(&self, level: AiDifficulty) -> f32 {
+        let set = match level {
+            AiDifficulty::Easy => self.easy_ai_speed_handicap,
+            AiDifficulty::Medium => self.medium_ai_speed_handicap,
+            AiDifficulty::Hard => self.hard_ai_speed_handicap,
+        };
+        set.map_or(Self::DEFAULT_AI_HANDICAPS[level as usize].0, Fixed::to_f32)
+    }
+
+    /// The factor a computer player of `level` pays its build costs with: the level's `EASY_`,
+    /// `MEDIUM_` or `HARD_AI_COST_HANDICAP`, else the engine's own
+    /// ([`DEFAULT_AI_HANDICAPS`](CfgRules::DEFAULT_AI_HANDICAPS)). In single precision.
+    pub fn ai_cost_handicap(&self, level: AiDifficulty) -> f32 {
+        let set = match level {
+            AiDifficulty::Easy => self.easy_ai_cost_handicap,
+            AiDifficulty::Medium => self.medium_ai_cost_handicap,
+            AiDifficulty::Hard => self.hard_ai_cost_handicap,
+        };
+        set.map_or(Self::DEFAULT_AI_HANDICAPS[level as usize].1, Fixed::to_f32)
+    }
+
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 16] = [
+    pub const KEYS: [&'static str; 20] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -1191,11 +1240,15 @@ impl CfgRules {
         "EASY_MINING_MODIFIER",
         "HARD_MINING_MODIFIER",
         "STATION_PLACEMENT_GRID_SIZE",
+        "MEDIUM_AI_COST_HANDICAP",
+        "MEDIUM_AI_SPEED_HANDICAP",
+        "EASY_AI_COST_HANDICAP",
+        "EASY_AI_SPEED_HANDICAP",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 16] {
+    fn texts(&self) -> [String; 20] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -1215,6 +1268,10 @@ impl CfgRules {
             real(self.easy_mining_modifier),
             real(self.hard_mining_modifier),
             real(self.station_placement_grid_size),
+            real(self.medium_ai_cost_handicap),
+            real(self.medium_ai_speed_handicap),
+            real(self.easy_ai_cost_handicap),
+            real(self.easy_ai_speed_handicap),
         ]
     }
 
@@ -1234,6 +1291,10 @@ impl CfgRules {
         let base_crew_per_sec = real("BASE_CREW_PER_SEC");
         let hard_ai_cost_handicap = real("HARD_AI_COST_HANDICAP");
         let hard_ai_speed_handicap = real("HARD_AI_SPEED_HANDICAP");
+        let medium_ai_cost_handicap = real("MEDIUM_AI_COST_HANDICAP");
+        let medium_ai_speed_handicap = real("MEDIUM_AI_SPEED_HANDICAP");
+        let easy_ai_cost_handicap = real("EASY_AI_COST_HANDICAP");
+        let easy_ai_speed_handicap = real("EASY_AI_SPEED_HANDICAP");
         let facing_weight = real("cfgFACING_WEIGHT");
         let deconstruct_percent_time = real("DECONSTRUCT_PERCENT_TIME");
         let biomatter_recycle_fraction = real("cfgBIOMATTER_RECYCLE_FRACTION");
@@ -1257,6 +1318,10 @@ impl CfgRules {
             freighters_per_nebula: int("cfgFREIGHTERS_PER_NEBULA"),
             hard_ai_cost_handicap,
             hard_ai_speed_handicap,
+            medium_ai_cost_handicap,
+            medium_ai_speed_handicap,
+            easy_ai_cost_handicap,
+            easy_ai_speed_handicap,
             facing_weight,
             facing_constant: int("cfgFACING_CONSTANT"),
             deconstruct_percent_time,
@@ -3053,6 +3118,26 @@ mod cfg_tests {
     }
 
     #[test]
+    fn computer_handicaps_read_each_level_and_fall_back_to_the_engine() {
+        let (r, w) = Rules::from_header(
+            "float EASY_AI_SPEED_HANDICAP = 1.5;\nfloat MEDIUM_AI_COST_HANDICAP = 0.25;\nfloat HARD_AI_COST_HANDICAP = 0.125;\n",
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let cfg = &r.cfg;
+        assert_eq!(cfg.ai_speed_handicap(AiDifficulty::Easy), 1.5);
+        assert_eq!(cfg.ai_cost_handicap(AiDifficulty::Medium), 0.25);
+        assert_eq!(cfg.ai_cost_handicap(AiDifficulty::Hard), 0.125);
+        // Unset entries take the engine's own values.
+        let [easy, medium, hard] = CfgRules::DEFAULT_AI_HANDICAPS;
+        assert_eq!(cfg.ai_cost_handicap(AiDifficulty::Easy), easy.1);
+        assert_eq!(cfg.ai_speed_handicap(AiDifficulty::Medium), medium.0);
+        assert_eq!(cfg.ai_speed_handicap(AiDifficulty::Hard), hard.0);
+        // A header value that is not a whole binary fraction keeps its single-precision value.
+        let (odd, _) = Rules::from_header("float MEDIUM_AI_SPEED_HANDICAP = 0.3;\n");
+        assert_eq!(odd.cfg.ai_speed_handicap(AiDifficulty::Medium), 0.3f32);
+    }
+
+    #[test]
     fn every_typed_key_is_listed_once() {
         let mut keys = TYPED_CFG_KEYS.to_vec();
         keys.sort();
@@ -3081,6 +3166,10 @@ mod cfg_tests {
         rules.cfg.resource_threat_penalty_coefficient = Some(Fixed::ONE);
         rules.cfg.easy_mining_modifier = Some(Fixed::from_int(3));
         rules.cfg.hard_mining_modifier = Some(Fixed::ONE);
+        rules.cfg.medium_ai_cost_handicap = Some(Fixed::ONE);
+        rules.cfg.medium_ai_speed_handicap = Some(Fixed::ONE);
+        rules.cfg.easy_ai_cost_handicap = Some(Fixed::ONE);
+        rules.cfg.easy_ai_speed_handicap = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.custom_fire_arcs = Some(false);
