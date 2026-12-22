@@ -2,5 +2,5 @@ key = "borg"
 
 [support]
 status = "partial"
-note = "Read into the team colour table by name in every game (the Fleet Operations hooks keep it in their own table); absent gives black. A race's base colour is also looked up by this name in the original; STA64 does not use that yet."
+note = "Read into the team colour table by name in every game (the Fleet Operations hooks keep it in their own table); absent gives black. Each race also stores the entry named like itself as its base colour; the original uses it only for the object colour query in a scripted mission (an object with a race is drawn in its race's colour there, else in its team's colour; read from the executable, static), which STA64 does not follow yet (docs/todo/odf-roots-small-keys.md)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

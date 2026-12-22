@@ -90,6 +90,12 @@ pub fn pulse(next: Option<Tick>, now: Tick, every: Tick) -> (bool, Tick) {
     }
 }
 
+/// The ticks between a ranged affector's pulses in `db`'s game, for its `timeBetween` of `every` ticks (Roots beats
+/// a little early, [`sta_sim::specials::affector_pulse_period`]).
+pub fn pulse_beat(db: &ContentDb, every: Tick) -> Tick {
+    sta_sim::specials::affector_pulse_period(db.profile(), every)
+}
+
 /// Waves waiting for their shot to land, and the next pulse of each switched-on special.
 #[derive(Resource, Default)]
 pub struct WaveSchedule {
@@ -142,7 +148,7 @@ fn special_waves(
         let Some(def) = view.unit(id).and_then(|u| db.unit(u.def)) else { continue };
         let Some((_, _, weapon)) = sta_sim::specials::specials_indexed_in_view(db, def, view, id).nth(usize::from(slot)) else { continue };
         let Some(WaveWhen::Pulse(every)) = weapon.special_wave.as_ref().map(|w| w.when) else { continue };
-        let (fire, next) = pulse(schedule.pulses.get(&(id, slot)).copied(), now, every);
+        let (fire, next) = pulse(schedule.pulses.get(&(id, slot)).copied(), now, pulse_beat(db, every));
         pulses.insert((id, slot), next);
         if fire
             && let Some(place) = seen.place(id)

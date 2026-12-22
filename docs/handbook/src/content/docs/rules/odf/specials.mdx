@@ -494,6 +494,11 @@ owner's scanner range round it, was attacked by an enemy within a fixed time,
 and it switches off when none was. The other profiles keep it on until its
 owner switches it off or runs out of special energy.
 
+A shield inversion (`drainRate` on its ordnance, shield points a second) takes
+shields from its target only while the target's remaining shields cover the
+whole tick's amount; a tick the target cannot cover drains nothing and ends the
+beam (all four Armada II family profiles).
+
 ## Shield remodulation and the engineering team
 
 A shield remodulation makes its target invincible while it lasts: no hit
