@@ -389,6 +389,10 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if warp_off != sim.match_warp_off {
         return bad("the warp option differs");
     }
+    // the map depth as it counts for this content (ignored outside the Armada II family)
+    if sim.content.as_deref().map_or(options.map_depth, |db| options.map_depth_counted(db)) != sim.map_depth {
+        return bad("the map depth differs");
+    }
     // the modifier as it counts for this content (Armada I has none)
     let build_time = sim.content.as_deref().map_or(options.build_time_percent, |db| options.build_time_counted(db));
     if build_time != sim.production.build_time_percent() {

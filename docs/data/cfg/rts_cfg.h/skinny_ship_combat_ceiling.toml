@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "SKINNY_SHIP_COMBAT_CEILING"
+status = "partial"
+note = "Highest height of the shallow map depth's combat band, read in the Armada II family in place of SHIP_COMBAT_CEILING when the match's map depth is shallow: move goals are clamped to it and smooth-control craft above it aiming up have their pitch aim levelled. Armada I does not read it. Open: the game setup menus offer no map-depth choice yet, so only a setup that sets it reaches this band (#2258)."

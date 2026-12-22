@@ -227,6 +227,10 @@ pub struct Sim {
     /// The match option "warp allowed" is off for this match (#1102): set at the start from
     /// `GameOptions::allow_warp` under the profile it counts for, never changed afterwards.
     match_warp_off: bool,
+    /// The match's map depth, which picks the Armada II family combat height band
+    /// (`GameOptions::map_depth`): set at the start under the profile it counts for, never
+    /// changed afterwards. Not in the digest: the replay and save carry the option.
+    map_depth: sta_content::MapDepth,
     /// The map's start positions and regions, kept for the systems that use
     /// them. Fixed by the setup, so not in the digest, except the centres of the
     /// Armada I asteroid fields that move along a belt (`belts`, #1482).
@@ -391,6 +395,7 @@ impl Sim {
             directors_cut: false,
             a1_maneuvers: Default::default(),
             match_warp_off: false,
+            map_depth: sta_content::MapDepth::Normal,
             starts: Vec::new(),
             regions: Vec::new(),
             bounds: None,
@@ -1224,12 +1229,14 @@ impl Sim {
                 victory: &self.victory,
                 ai_seats: &self.ai_seats,
             };
+            let combat_band = self.combat_band();
             let completed = self.production.step(
                 &mut self.units, db, &mut self.economy, &mut self.events, &mut self.confinement, self.bounds, tech,
                 |id| self.specials.stasis(id, self.clock) || self.dying.contains(id),
                 |id| self.specials.repeat_build_active(db, id),
                 |id| self.specials.build_boost(db, id, self.clock),
                 self.clock,
+                combat_band,
             );
             for old in completed.replaced_pods {
                 self.retire(old);
