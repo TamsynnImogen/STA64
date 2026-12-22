@@ -1,4 +1,4 @@
-# Computer players: build-time and cost handicaps (PR #PR_NUM)
+# Computer players: build-time and cost handicaps (PR #2481)
 
 ## Needs your check
 

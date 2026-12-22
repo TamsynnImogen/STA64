@@ -1,4 +1,4 @@
-# PR #PR_NUM: Computer players: build-time and cost handicaps by difficulty
+# PR #2481: Computer players: build-time and cost handicaps by difficulty
 
 Evidence grade for every row: read from the executables and the Fleet Operations hooks, static
 (stock Armada II; the Roots engine runs the same routines byte for byte, Fleet Operations 3.x and
