@@ -1,4 +1,4 @@
-# PR #0: buildHardpoint uses the engine's class radius and model centre; no extra exit push
+# PR #2474: buildHardpoint uses the engine's class radius and model centre; no extra exit push
 
 Evidence grade for every row: read from the executable, static (stock Armada II and Roots;
 Fleet Operations 3.x and Evolution assumed to run the same routines).
