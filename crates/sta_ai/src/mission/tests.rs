@@ -686,3 +686,71 @@ fn ai_request_tags_are_pinned_for_saved_traces() {
     let back: AiRequest = postcard::from_bytes(&postcard::to_allocvec(&AiRequest::SeatAi(P1, true)).unwrap()).unwrap();
     assert_eq!(back, AiRequest::SeatAi(P1, true));
 }
+
+/// The fixture's content under `profile` (the fake content, with its base plan if `base` sets one).
+fn content_as(profile: sta_content::Profile, base: Option<&str>) -> GameSetup {
+    let mut setup = setup();
+    let mut db = sta_content::ContentDb::builder().profile(profile);
+    for def in setup.content.units() { db = db.unit(def.clone()); }
+    for def in setup.content.weapons() { db = db.weapon(def.clone()); }
+    let mut db = db.build().unwrap();
+    if let Some(text) = base {
+        db = db.with_base_plan(sta_content::Aip::parse("base.aip", text).0);
+    }
+    setup.content = Arc::new(db);
+    setup
+}
+
+/// The tech switches a seat's computer player sent, in order.
+fn tech_switches(out: &[Command]) -> Vec<bool> {
+    out.iter().filter_map(|c| match c.kind { CommandKind::PlanSkipsTech(skips) => Some(skips), _ => None }).collect()
+}
+
+/// Fleet Operations 4.0: a mission seat's computer player tells the sim whether its current plan
+/// skips the replacement tech test, from its base plan on, after each plan the script loads, and
+/// no when the script switches the computer player off (yes again when switched back on, with
+/// the plan it had). Only on a change; no other game sends it.
+#[test]
+fn a_mission_seat_reports_its_current_plans_tech_switch() {
+    let files = [
+        ("AI/AIPs/check.aip", "int checkTechnologyAvailable = 1;\n"),
+        ("AI/AIPs/skip.aip", "int checkTechnologyAvailable = 0;\n"),
+        ("AI/AIPs/silent.aip", "int min_attack_force = 4;\n"),
+    ];
+    let names: Vec<String> = files.iter().map(|(n, _)| (*n).to_owned()).collect();
+    let library = || AipLibrary::load(&names, &mut |n| files.iter().find(|(f, _)| *f == n).map(|(_, t)| (*t).to_owned()));
+    let steps = [
+        vec![],
+        vec![load("check.aip")],
+        // A file without the key keeps the value.
+        vec![load("silent.aip")],
+        vec![load("skip.aip")],
+        vec![AiRequest::Disable(P0)],
+        vec![AiRequest::SeatAi(P0, false)],
+        vec![AiRequest::SeatAi(P0, true)],
+        vec![load("check.aip")],
+    ];
+    let run = |profile, base| {
+        let setup = content_as(profile, base);
+        let hub = MissionAiHub::new(library());
+        let mut ai = hub.controller(&setup, P0);
+        let sim = world(&setup);
+        steps.iter().map(|requests| {
+            hub.submit_requests(requests.iter().cloned());
+            let mut out = Vec::new();
+            ai.think(&sim.view(), &[], &mut out);
+            tech_switches(&out)
+        }).collect::<Vec<_>>()
+    };
+    use sta_content::Profile;
+    // No base plan: the plan starts at 0, so the seat skips from the start. A disabled strategy
+    // still skips; a seat that is no computer player does not.
+    let none: Vec<bool> = vec![];
+    assert_eq!(run(Profile::FleetOps4, None), [vec![true], vec![false], none.clone(), vec![true], none.clone(), vec![false], vec![true], vec![false]]);
+    // A base plan that checks: nothing to report until a plan skips.
+    let checking = Some("int checkTechnologyAvailable = 1;\n");
+    assert_eq!(run(Profile::FleetOps4, checking)[..4], [none.clone(), none.clone(), none.clone(), vec![true]]);
+    for profile in [Profile::Fo4, Profile::Fo3, Profile::Sta2Classic, Profile::Native] {
+        assert!(run(profile, None).iter().all(Vec::is_empty), "{profile:?}");
+    }
+}

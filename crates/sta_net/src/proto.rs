@@ -158,7 +158,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 112 adds the game setup's AI build-time, AI resource-cost and unit cost sliders to
 /// `GameOptions`.
 /// 113 appends `CommandKind::ScoutPlan`, tag 7, a computer player's scouting plan.
-pub const PROTOCOL_VERSION: u16 = 113;
+/// 114 appends `CommandKind::PlanSkipsTech`, tag 8, whether a computer player's current plan skips
+/// the replacement tech test.
+pub const PROTOCOL_VERSION: u16 = 114;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -777,6 +779,9 @@ impl TurnCommands {
             // So does its scouting plan.
             if matches!(c.kind, CommandKind::ScoutPlan(_)) && !is_host {
                 return Err(ProtoError::Authority("scout plan from a non-host"));
+            // So does its plan's tech-test switch.
+            if matches!(c.kind, CommandKind::PlanSkipsTech(_)) && !is_host {
+                return Err(ProtoError::Authority("plan tech switch from a non-host"));
             }
             // The game speed is the session's: the host's mission script or the host's own speed
             // control sets it, never a peer and never the host in another seat's name.
@@ -2418,7 +2423,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 113);
+        assert_eq!(PROTOCOL_VERSION, 114);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -3000,6 +3005,11 @@ mod tests {
         assert_eq!(
             as_peer(vec![scouting(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("scout plan from a non-host"))
+        let switch = |seat| Command { player: PlayerId(seat), seq: 1, kind: CommandKind::PlanSkipsTech(true) };
+        assert_eq!(as_host(vec![switch(0)]).authorize(PlayerId(0), true, speaks), Ok(()));
+        assert_eq!(
+            as_peer(vec![switch(1)]).authorize(PlayerId(1), false, speaks),
+            Err(ProtoError::Authority("plan tech switch from a non-host"))
         );
         // The game speed: the host's script or the host's own control sets it; a peer may not,
         // nor the host in another seat's name.

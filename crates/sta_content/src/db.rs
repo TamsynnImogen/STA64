@@ -2978,15 +2978,6 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
             out.push(DigestEntry::new(digest::key("ai:unchecked-tech:", race), entry.finish()));
         }
     }
-    // The Fleet Operations 4 and Roots replacement admission skips the tech test for a computer player whose
-    // plan sets `checkTechnologyAvailable` to 0 (`sta_sim` replacement): a rule the sim reads, so digested.
-    if era == ContentEra::Current && db.tech.is_some() && matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4) {
-        for (race, plan) in db.instant_action.iter() {
-            if plan.aip.skips_technology_check() {
-                out.push(DigestEntry::new(digest::key("ai:replacement-skips-tech:", race), "on"));
-            }
-        }
-    }
     // Only for explosions that set these keys, so every other content keeps its digest.
     for (explosion, unit) in db.sim_explosions.objects.iter().filter(|_| era == ContentEra::Current) {
         let unit = db.name(*unit).unwrap_or("-");
@@ -3300,21 +3291,19 @@ mod tests {
         }
     }
 
-    /// The replacement's computer-player tech skip is a sim rule: under Fleet Operations 4 and Roots with a tech
-    /// tree, a plan's `checkTechnologyAvailable = 0` moves the digest; elsewhere it does not.
+    /// The replacement's computer-player tech skip follows the plan the seat holds during the
+    /// match, which its computer player reports to the sim (`sta_sim` replacement), so a race's
+    /// Instant Action plan does not move the digest for it.
     #[test]
-    fn the_plans_replacement_tech_skip_is_digested_where_the_hooks_read_it() {
+    fn the_race_plans_tech_switch_is_not_digested_for_the_replacement() {
         let tree = || crate::TechTree::parse("tree.xml", "<techtree></techtree>").0;
         let plan = |check: i32| crate::Aip::parse("plan.aip", &format!("int checkTechnologyAvailable = {check};\n")).0;
-        for (profile, moves) in [(Profile::Fo4, true), (Profile::FleetOps4, true), (Profile::Fo3, false), (Profile::Sta2Classic, false)] {
+        for profile in [Profile::Fo4, Profile::FleetOps4] {
             let db = ContentDb::builder().profile(profile).build().unwrap().with_tech_tree(tree());
             let checked = db.clone().with_instant_action_aip("fx", plan(1)).digest().hash64();
             let skipped = db.clone().with_instant_action_aip("fx", plan(0)).digest().hash64();
-            assert_eq!(checked != skipped, moves, "{profile:?}");
+            assert_eq!(checked, skipped, "{profile:?}");
         }
-        let untreed = ContentDb::builder().profile(Profile::Fo4).build().unwrap();
-        assert_eq!(untreed.clone().with_instant_action_aip("fx", plan(1)).digest().hash64(),
-            untreed.with_instant_action_aip("fx", plan(0)).digest().hash64(), "no tree, no test to skip");
     }
 
     #[test]

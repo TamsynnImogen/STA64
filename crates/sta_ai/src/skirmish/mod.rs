@@ -512,6 +512,10 @@ pub struct SkirmishController {
     scout_plan_sent: Option<ScoutPlan>,
     /// Where the resource plan's cursor may stand (saved from state version 6).
     plan_cursor: PlanCursor,
+    /// Fleet Operations 4.0: whether the sim was last told that the seat's plan skips the
+    /// replacement tech test; `None` before the first report, which the sim takes as no (saved
+    /// from state version 12).
+    tech_skip_sent: Option<bool>,
     /// Armada II family: the seat's strategic map (saved from state version 7).
     strategic: Option<strategic_map::StrategicMap>,
     /// Armada II family: the seat's goals, squads and pairings (saved from state version 8).
@@ -615,6 +619,7 @@ impl SkirmishController {
             plan_sent: None,
             scout_plan_sent: None,
             plan_cursor: PlanCursor::default(),
+            tech_skip_sent: None,
             strategic,
             goals,
             fleets,
@@ -1350,6 +1355,26 @@ impl SkirmishController {
         let seq = self.seq;
         self.seq += 1;
         out.push(Command { player: self.cfg.player, seq, kind: CommandKind::ResourcePlan(plan) });
+    }
+
+    /// Tell the sim whether the seat's current plan skips the tech test, when that changed: the
+    /// Fleet Operations 4.0 replacement admission asks it of a computer player whose plan sets
+    /// `checkTechnologyAvailable` to 0 or leaves it out (the plan starts from the base plan and
+    /// every load lays its keys over it), and only while the team is a computer player
+    /// (`computer`); `sta_sim`'s `replacement` reads it. Read from the hook and the executable,
+    /// static. No other game reads it, so no other profile sends it.
+    pub(crate) fn report_plan_tech(&mut self, computer: bool, out: &mut Vec<Command>) {
+        if self.cfg.content.profile() != Profile::FleetOps4 {
+            return;
+        }
+        let skips = computer && self.cfg.params.plan.values().check_technology_available == 0;
+        if self.tech_skip_sent.unwrap_or(false) == skips {
+            return;
+        }
+        self.tech_skip_sent = Some(skips);
+        let seq = self.seq;
+        self.seq += 1;
+        out.push(Command { player: self.cfg.player, seq, kind: CommandKind::PlanSkipsTech(skips) });
     }
 
     /// Miners go to nodes; until a node has been seen they go where the map
