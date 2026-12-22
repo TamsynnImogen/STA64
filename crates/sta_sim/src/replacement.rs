@@ -335,7 +335,10 @@ impl Sim {
     ///   permanent-disable flag and its timed disable. A system the source lacks is offline there,
     ///   so it arrives offline and the engine's step rule brings it back.
     /// - a slowing effect on the source is copied onto a new craft ([`crate::specials::Specials::copy_slow`]).
-    /// - Roots only: a recrew the source has pending stays pending on the new unit.
+    /// - the other timed effects on the source are copied unscaled with the time they have left
+    ///   ([`crate::specials::Specials::copy_timed_effects`]).
+    /// - Roots only: a recrew the source has pending stays pending on the new unit, and when both
+    ///   objects are planets the colony state is copied ([`crate::colony::Colonies::copy_row`]).
     ///
     /// The hooks also merge the source's per-team visibility and seen masks into the new object's;
     /// STA64 derives sight each tick and keeps no such mask for ships, so nothing is carried.
@@ -345,9 +348,14 @@ impl Sim {
         }
         let vessel = |kind: EntityKind| matches!(kind, EntityKind::Craft | EntityKind::Station);
         let Some(unit) = self.units.get(new).cloned() else { return };
+        let planet = |def: ContentKey| db.unit(def).is_some_and(|d| d.planet_role.is_some());
+        if db.profile() == sta_content::Profile::Fo4 && planet(source.def) && planet(unit.def) {
+            self.colonies.copy_row(source.id, new);
+        }
         if unit.kind == EntityKind::Craft {
             self.specials.copy_slow(source.id, new, self.clock);
         }
+        self.specials.copy_timed_effects(source.id, new, self.clock);
         if !vessel(source.kind) || !vessel(unit.kind) {
             return;
         }
@@ -2474,6 +2482,73 @@ CrewCost = -30
             sim.specials.slow_for_test(source, half);
             let made = replace_now(&mut sim, source, new).expect("replaced");
             assert_eq!(sim.specials.gravity_slow(made, sim.clock), profile.map(|_| half), "{profile:?}");
+        }
+    }
+
+    /// `transferStats` under the hooks: each other timed effect on the source (a drain, a buff, an
+    /// invulnerability, a shared sight, the hooks' own effects, a stasis hold) runs on the new
+    /// craft unscaled for the time it had left. Native copies none (read from the hooks, static).
+    #[test]
+    fn transfer_stats_carries_timed_effects_unscaled_under_the_hooks() {
+        const KINDS: [&str; 6] = ["drain", "remodulate", "chant", "intel", "fleet_drain", "spy"];
+        for profile in HOOKS.into_iter().map(Some).chain([None]) {
+            let hooked = profile.is_some();
+            let (mut sim, _, old, new) = fixture_in(profile, "");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let until = sim.clock + 900;
+            for kind in KINDS {
+                sim.specials.hold_effect_for_test(source, kind, until);
+            }
+            sim.specials.hold_stasis_for_test(source, until);
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            let now = sim.clock;
+            for kind in KINDS {
+                let left = sim.specials.effect_left_for_test(made, kind, now);
+                assert_eq!(left, hooked.then(|| until - now), "{profile:?} {kind}: remaining time kept, unscaled");
+            }
+            assert_eq!(sim.specials.stasis(made, now), hooked, "{profile:?}: stasis");
+            assert_eq!(sim.specials.a2_invulnerable(made, now), hooked, "{profile:?}: invulnerable");
+        }
+    }
+
+    /// A speed boost is carried too; the sim's step drops a boost whose weapon is no boost, so it
+    /// is checked on the specials alone.
+    #[test]
+    fn transfer_stats_carries_a_speed_boost_with_its_remaining_time() {
+        let mut specials = crate::specials::Specials::default();
+        specials.hold_effect_for_test(EntityId(1), "boost", 900);
+        specials.copy_timed_effects(EntityId(1), EntityId(2), 100);
+        assert_eq!(specials.effect_left_for_test(EntityId(2), "boost", 100), Some(800));
+    }
+
+    /// An effect that has run out is not carried, and the key off carries none.
+    #[test]
+    fn transfer_stats_leaves_expired_timed_effects_and_honours_the_key() {
+        let (mut sim, _, old, new) = fixture_in(Some(sta_content::Profile::Fo3), "");
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.specials.hold_effect_for_test(source, "drain", sim.clock);
+        let made = replace_now(&mut sim, source, new).expect("replaced");
+        assert!(sim.specials.effect_left_for_test(made, "drain", 0).is_none());
+        let (mut sim, _, old, new) = fixture_in(Some(sta_content::Profile::Fo3), "transferStats = 0\n");
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.specials.hold_effect_for_test(source, "remodulate", sim.clock + 900);
+        let made = replace_now(&mut sim, source, new).expect("replaced");
+        assert!(!sim.specials.a2_invulnerable(made, sim.clock));
+    }
+
+    /// Roots `transferStats`: when both objects are planets the colony state (population) is
+    /// copied; the other hooks and non-planets copy none (read from the hook, static).
+    #[test]
+    fn roots_transfer_stats_copies_the_colony_state_between_planets() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        let planet = |d: &mut UnitDef| d.planet_role = Some(sta_content::PlanetRole::Producer);
+        for (profile, class, kept) in [(Fo4, "planet", true), (FleetOps4, "planet", false), (Fo3, "planet", false), (Fo4, "craft", false)] {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), class, "", |d| if class == "planet" { planet(d) });
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.colonies.set_row_for_test(source, Fixed::from_int(321));
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            let want = kept.then(|| Fixed::from_int(321));
+            assert_eq!(sim.planet_population(made), want, "{profile:?} {class}");
         }
     }
 

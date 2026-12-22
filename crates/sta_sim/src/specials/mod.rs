@@ -367,6 +367,12 @@ impl Specials {
         !enabled || hold
     }
 
+    /// A stasis hold on `id` until `until` (tests).
+    #[cfg(test)]
+    pub(crate) fn hold_stasis_for_test(&mut self, id: EntityId, until: Tick) {
+        self.a1.hold_stasis_for_test(id, until);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty() && self.probes.is_empty()
     }
