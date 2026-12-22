@@ -582,7 +582,8 @@ none of these keys apply there.
 ### Optional planet ground maps
 
 STA64 can add detail to either ground hemisphere in Stock and Refit. Each
-optional planet ODF key takes a texture stem, just like `groundTextureName`.
+map key takes a texture stem, just like `groundTextureName`; the last key
+(`STA64_groundAlphaGlow`) is a switch, described below.
 
 ```ini
 groundTextureName = "Terra"
@@ -590,6 +591,7 @@ STA64_groundBump = "TerraRelief"
 STA64_groundLight = "TerraShade"
 STA64_groundEmissive = "TerraLights"
 STA64_groundSpecular = "TerraGlint"
+STA64_groundAlphaGlow = 1
 ```
 
 Supply matching halves, for example `TerraRelief1.dds` and `TerraRelief2.dds`.
@@ -598,6 +600,30 @@ heights or Direct3D normal maps. Light multiplies the lit ground (white is
 neutral). Emissive adds unlit colour, including on the night side. Specular
 masks the highlight in RGB, replacing Refit's estimate of where water lies.
 Use black for no emission or no reflection. These three maps use sRGB colours.
+
+`STA64_groundAlphaGlow = 1` is not a map but a switch, off by default. It
+lights the ground from within by the alpha channel of the ground textures
+themselves (`Terra1` and `Terra2`), so a modder can paint city lights or lava
+into the alpha channel without shipping another file. Per pixel, the result is
+the lit ground times `1 - alpha`, plus the texture's own colour, unlit, times
+`alpha`. Black alpha is lit as usual, white alpha is fully self-lit, grey is in
+between. It works in Stock and Refit, on the day and the night side.
+
+- Both ground halves need an alpha channel. A 32-bit TGA or a DXT5 DDS gives
+  soft edges; DXT1 alpha is on or off only. A half whose texture has no alpha
+  channel does not glow (it would read as alpha 1 and light the whole planet,
+  night side included) and the game logs one warning naming the texture. A
+  32-bit texture whose alpha is white (255) everywhere counts as having no
+  alpha channel, as a DXT1 texture does: it does not glow and logs the same
+  warning, so a half you have not painted yet keeps its night side.
+  Other formats cannot be checked and do not glow either.
+- `STA64_groundLight` acts on the lit part only. `STA64_groundEmissive` still
+  adds on top of the glow, and so do the highlight and Refit's haze.
+- Use the alpha when the glow should show the texture's own colours and needs
+  no extra file. Use `STA64_groundEmissive` when the glow needs a colour the
+  ground does not have; the two combine.
+- Clouds draw over the glow. Refit surface recipes ignore the key, and so do
+  Armada I planets. The original games ignore the key.
 
 A missing map leaves that effect at its usual setting for the affected half.
 Clouds, colony lights and Refit surface recipes keep their own materials.

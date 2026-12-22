@@ -1,0 +1,5 @@
+key = "STA64_groundAlphaGlow"
+
+[support]
+status = "yes"
+note = "STA64 extension, off by default. 1 lights each planet ground hemisphere from within by its own texture's alpha channel in Stock and Refit (a texture without alpha does not glow and logs a warning). The original games draw the ground opaque and ignore the key."

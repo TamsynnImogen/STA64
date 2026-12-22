@@ -48,6 +48,9 @@ pub struct PlanetKeys {
     /// Optional STA64 ground maps, in shader order. Each stem names two
     /// hemispheres using the same numbering as groundTextureName.
     pub ground_maps: [String; 4],
+    /// `STA64_groundAlphaGlow`: the ground textures' alpha channel lights the ground from within (STA64 extension,
+    /// off by default; the original draws the ground opaque and ignores its alpha).
+    pub ground_alpha_glow: bool,
     pub ground_distance: f32,
     pub relative_atmosphere_speed: f32,
     pub turbulence: f32,
@@ -59,6 +62,7 @@ impl PlanetKeys {
         PlanetKeys {
             ground_maps: ["STA64_groundBump", "STA64_groundLight", "STA64_groundEmissive", "STA64_groundSpecular"]
                 .map(|key| name(key, "")),
+            ground_alpha_glow: odf.bool("STA64_groundAlphaGlow").unwrap_or(false),
             ground_texture: name("groundTextureName", DEFAULT_GROUND_TEXTURE),
             atmosphere_texture: name("atmosphereTextureName", DEFAULT_ATMOSPHERE_TEXTURE),
             ground_distance: odf.f32("groundDistance").filter(|g| g.is_finite()).unwrap_or(DEFAULT_GROUND_DISTANCE),
@@ -71,6 +75,7 @@ impl PlanetKeys {
     pub fn clouds_only() -> Self {
         PlanetKeys {
             ground_maps: Default::default(),
+            ground_alpha_glow: false,
             ground_texture: DEFAULT_GROUND_TEXTURE.to_owned(),
             atmosphere_texture: DEFAULT_ATMOSPHERE_TEXTURE.to_owned(),
             ground_distance: -100.0,
@@ -285,4 +290,15 @@ fn optional_ground_stems_are_independent_of_clouds_and_diffuse() {
     assert_eq!(keys.atmosphere_texture, "clouds");
     assert_eq!(keys.ground_maps, ["terrain", "shade", "lava", "ice"]);
     assert!(PlanetKeys::clouds_only().ground_maps.iter().all(String::is_empty));
+}
+
+#[test]
+fn ground_alpha_glow_is_off_unless_the_key_says_one() {
+    let keys = |text: &str| PlanetKeys::from_odf(&sta_odf::resolve("planet", &mut |_| Some(text.into())).unwrap());
+    assert!(!keys("groundTextureName = rock").ground_alpha_glow, "absent: off");
+    assert!(!keys("STA64_groundAlphaGlow = 0").ground_alpha_glow);
+    assert!(!keys("STA64_groundAlphaGlow = maybe").ground_alpha_glow, "not a flag: off");
+    assert!(keys("STA64_groundAlphaGlow = 1").ground_alpha_glow);
+    assert!(keys("STA64_groundAlphaGlow = true").ground_alpha_glow);
+    assert!(!PlanetKeys::clouds_only().ground_alpha_glow);
 }
