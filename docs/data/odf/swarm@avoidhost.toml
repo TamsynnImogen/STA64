@@ -1,0 +1,12 @@
+key = "swarm#AvoidHost"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Keep members outside the host bounding sphere. Default on."
+
+[support]
+status = "yes"
+note = "A2FOSwarmSystem extension. Use the model bounds centre and scaled radii. Check the full motion segment. When off use the host origin and allow points inside the hull."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,12 @@
+key = "swarm#ReturnToHardpoint"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Allow occasional returns to a launch point. Default on."
+
+[support]
+status = "yes"
+note = "A2FOSwarmSystem extension. After the interaction choice a return has probability 0.12. Reserve the point through a 0.25 to 1.25 second dwell."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

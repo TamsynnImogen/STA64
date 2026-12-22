@@ -1,0 +1,12 @@
+key = "swarm#Separation"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Extra gap beyond two scaled member radii. Default 1."
+
+[support]
+status = "yes"
+note = "A2FOSwarmSystem extension. Clamp to 0 through 100000. Correct pairs within one group. Crowded layouts use bounded passes and may retain overlaps."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

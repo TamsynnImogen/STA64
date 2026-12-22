@@ -1,0 +1,12 @@
+key = "swarm#Interaction"
+
+[manual]
+engine = "EXT"
+kind = "string;array"
+purpose = "Hardpoint names to visit after a roaming leg."
+
+[support]
+status = "partial"
+note = "A2FOSwarmSystem extension. Follow resolved model nodes during approach and dwell. Independent animation channels depend on the client model reader."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

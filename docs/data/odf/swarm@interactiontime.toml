@@ -1,0 +1,12 @@
+key = "swarm#InteractionTime"
+
+[manual]
+engine = "EXT"
+kind = "float"
+purpose = "Time at an interaction point in seconds. Default 3."
+
+[support]
+status = "yes"
+note = "A2FOSwarmSystem extension. Clamp to 0 through 3600. Zero releases the slot on arrival. A completed visit starts a roaming leg."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
