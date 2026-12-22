@@ -1,4 +1,4 @@
-# PR #NNNN: AI: fleets and strike forces carry out the strategic goals (Armada II family, planner 4)
+# PR #2465: AI: fleets and strike forces carry out the strategic goals (Armada II family, planner 4)
 
 Computer players change in four profiles: Sta2Classic, Fo3, FleetOps4 and Fo4 (Roots), on maps
 with bounds. Armada I and Native keep their behaviour. Evidence grade for every row: read from

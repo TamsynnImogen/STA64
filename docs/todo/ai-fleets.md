@@ -1,4 +1,4 @@
-# Computer player fleets and strike forces, Armada II family (PR #NNNN)
+# Computer player fleets and strike forces, Armada II family (PR #2465)
 
 ## Follow-ups
 
