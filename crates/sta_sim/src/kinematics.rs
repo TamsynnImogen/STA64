@@ -161,7 +161,8 @@ pub struct Leg<'a> {
     /// onto the target nor arrives at it (the missile controller's ram,
     /// `orders::missile_detonator`). Smooth model only.
     pub pursue: bool,
-    /// Armada II family combat height band `(SHIP_COMBAT_FLOOR, SHIP_COMBAT_CEILING)` (#2258):
+    /// Armada II family combat height band `(floor, ceiling)` of the match's map depth (#2258,
+    /// `Sim::combat_band`):
     /// levels the vertical aim of a smooth-control craft above the ceiling aiming up or below the
     /// floor aiming down (read from the executables, static).
     pub combat_band: Option<(Fixed, Fixed)>,
