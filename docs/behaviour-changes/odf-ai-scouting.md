@@ -1,4 +1,4 @@
-# PR #0000: AI: computer scouts roam and take refuge in nebulae
+# PR #2496: AI: computer scouts roam and take refuge in nebulae
 
 Evidence grade for every row: read from the executable, static (stock Armada II; Fleet
 Operations 3.x and 4 and Roots run the same scout routine: no hook patches it and Roots'
