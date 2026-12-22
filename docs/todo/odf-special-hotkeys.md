@@ -1,4 +1,4 @@
-# Special-weapon hotkeys from the input map (PR #NN)
+# Special-weapon hotkeys from the input map (PR #2513)
 
 ## Needs your check
 

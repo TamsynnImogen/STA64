@@ -1,4 +1,4 @@
-# PR #NN: special-weapon hotkeys follow each game
+# PR #2513: special-weapon hotkeys follow each game
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet Operations 3.x, Fleet Operations 4 and Roots builds run the same path unchanged).
 
