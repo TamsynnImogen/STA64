@@ -170,8 +170,7 @@ fn build_radius(
     if let Some(r) = classes.get(&key) {
         return *r;
     }
-    let mut sprite_node = |id: &str| table.get_or_insert_with(|| sta_assets::load_sprite_table(vfs)).sprite_node(id).map(|s| (s.size, s.billboard));
-    let r = crate::model_sphere::of_def(u, &mut |model| read_sod(vfs, model), &mut sprite_node);
+    let r = crate::model_sphere::of_def(u, &mut |model| read_sod(vfs, model), &mut crate::model_sphere::Loaded { vfs, table });
     classes.insert(key, r);
     r
 }
@@ -358,9 +357,7 @@ pub fn attach<'a>(
             if profile.is_armada2() && let Some(sod) = sod.as_ref() {
                 u.launch_rise = build_rise(u, sod);
                 let scale = u.scale.to_f32();
-                u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }, &mut |id| {
-                    table.get_or_insert_with(|| sta_assets::load_sprite_table(vfs)).sprite_node(id).map(|s| (s.size, s.billboard))
-                }));
+                u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }, &mut crate::model_sphere::Loaded { vfs, table: &mut table }));
             }
         }
         if u.free_unit.is_some() || u.receives_freight_in(profile) {

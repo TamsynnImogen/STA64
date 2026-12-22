@@ -17,7 +17,8 @@
 //!   `_`: a billboard its translation plus and minus the entry's size on x and y (the size used as a
 //!   half extent), any other quad the corners at plus and minus half the size in the node's own x/y
 //!   plane, through the node's transform. An unknown entry adds nothing. Other nodes add nothing
-//!   (particle emitters are not read for this rule: no model a footprint uses has one).
+//!   A cloud emitter node adds the corners `+-cloud_radius` (times the scale) on every axis through
+//!   its node transform, as the transport glow's sphere does; spray and beam emitters add none.
 //! - The ellipsoid's centre is the centre of the points' axis-aligned box; its radius on each axis
 //!   is the square root of three times the box's half extent on that axis.
 //! - When the model has mesh vertices (not all at the centre) and its box has depth on every axis,
@@ -45,18 +46,50 @@ pub const FALLBACK_MODEL: &str = "default";
 /// A `@sprite_node` entry's size and whether it is a billboard.
 pub type SpriteNodeSize = ([f32; 2], bool);
 
+/// What the engine's point set reads from the sprite tables: a `@sprite_node` entry's size and
+/// billboard flag, and the radius of a `cloud` `@emitter` (`None` for any other kind, or an
+/// entry the tables lack). A plain closure over sprite nodes is a table with no emitters.
+pub trait SphereTables {
+    fn sprite_node(&mut self, id: &str) -> Option<SpriteNodeSize>;
+    fn cloud_radius(&mut self, _id: &str) -> Option<f32> {
+        None
+    }
+}
+
+impl<F: FnMut(&str) -> Option<SpriteNodeSize>> SphereTables for F {
+    fn sprite_node(&mut self, id: &str) -> Option<SpriteNodeSize> {
+        self(id)
+    }
+}
+
+/// The mounted sprite tables, read on first use.
+pub(crate) struct Loaded<'a> {
+    pub vfs: &'a sta_vfs::Vfs,
+    pub table: &'a mut Option<a2fmt::spr::SpriteTable>,
+}
+
+impl SphereTables for Loaded<'_> {
+    fn sprite_node(&mut self, id: &str) -> Option<SpriteNodeSize> {
+        self.table.get_or_insert_with(|| sta_assets::load_sprite_table(self.vfs)).sprite_node(id).map(|s| (s.size, s.billboard))
+    }
+    fn cloud_radius(&mut self, id: &str) -> Option<f32> {
+        self.table.get_or_insert_with(|| sta_assets::load_sprite_table(self.vfs)).emitter(id)
+            .filter(|e| e.emitter_type == a2fmt::spr::EmitterType::Cloud).map(|e| e.cloud_radius)
+    }
+}
+
 /// The class sphere radius of `sod` at `scale`, as the engine computes it (module docs), with
 /// `shield_pad` the definition's `shieldPad`. `sprite_node` gives the size of a `@sprite_node`
 /// entry by id.
-pub fn radius(sod: &Sod, scale: f32, shield_pad: f32, sprite_node: &mut dyn FnMut(&str) -> Option<SpriteNodeSize>) -> f32 {
-    let (points, mesh) = points(sod, scale, sprite_node);
+pub fn radius(sod: &Sod, scale: f32, shield_pad: f32, tables: &mut dyn SphereTables) -> f32 {
+    let (points, mesh) = points(sod, scale, tables);
     shield_radius(&points, &mesh, shield_pad)
 }
 
 /// The height of the class sphere's centre of `sod` at `scale` above the model origin: the centre
 /// of the points' axis-aligned box (module docs, sprite nodes included), on y; zero with no points.
-pub(crate) fn centre_height(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option<SpriteNodeSize>) -> f32 {
-    let (points, _) = points(sod, scale, sprite_node);
+pub(crate) fn centre_height(sod: &Sod, scale: f32, tables: &mut dyn SphereTables) -> f32 {
+    let (points, _) = points(sod, scale, tables);
     let lo = points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
     let hi = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
     if lo.is_finite() && hi.is_finite() { (lo + hi) / 2.0 } else { 0.0 }
@@ -64,7 +97,7 @@ pub(crate) fn centre_height(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&
 
 /// The model's points (module docs) and, separately, its mesh vertices among them, placed and
 /// scaled the same way.
-fn points(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option<SpriteNodeSize>) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+fn points(sod: &Sod, scale: f32, tables: &mut dyn SphereTables) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let mut points: Vec<[f32; 3]> = Vec::new();
     let mut mesh_points: Vec<[f32; 3]> = Vec::new();
     let Some(root) = (0..sod.nodes.len()).rev().find(|&i| sod.nodes[i].parent.is_none()) else { return (points, mesh_points) };
@@ -80,7 +113,7 @@ fn points(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option<Spr
         match &node.kind {
             NodeKind::Mesh(mesh) => mesh_points.extend(mesh.positions.iter().map(|p| world.transform_point([p[0] * scale, p[1] * scale, p[2] * scale]))),
             NodeKind::Sprite => {
-                if let Some(([w, h], billboard)) = sprite_node(node.sprite_node_id()) {
+                if let Some(([w, h], billboard)) = tables.sprite_node(node.sprite_node_id()) {
                     if billboard {
                         let [x, y, z] = world.translation();
                         points.extend([[x - w, y - h, z], [x + w, y - h, z], [x + w, y + h, z], [x - w, y + h, z]]);
@@ -88,6 +121,14 @@ fn points(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option<Spr
                         let (hw, hh) = (w / 2.0, h / 2.0);
                         points.extend([[hw, -hh, 0.0], [hw, hh, 0.0], [-hw, hh, 0.0], [-hw, -hh, 0.0]].map(|p| world.transform_point(p)));
                     }
+                }
+            }
+            // A cloud emitter adds the corners of its box, `+-cloud_radius` on every axis at the
+            // model's scale, through the node's transform; spray and beam emitters add none.
+            NodeKind::Emitter { emitter } => {
+                if let Some(r) = tables.cloud_radius(emitter) {
+                    let r = r * scale;
+                    points.extend([[-r, -r, -r], [r, r, r]].map(|p| world.transform_point(p)));
                 }
             }
             _ => {}
@@ -130,7 +171,7 @@ fn shield_radius(points: &[[f32; 3]], mesh: &[[f32; 3]], shield_pad: f32) -> f32
 /// else zero. A model that exists only as a render replacement (glTF/GLB/M3D) with no readable
 /// SOD has no counterpart in the original: STA64's own stand-in for it is the collision radius
 /// ([`UnitDef::radius`], itself a fallback for such models).
-pub(crate) fn of_def(def: &UnitDef, read: &mut dyn FnMut(&str) -> ModelSod, sprite_node: &mut dyn FnMut(&str) -> Option<SpriteNodeSize>) -> Fixed {
+pub(crate) fn of_def(def: &UnitDef, read: &mut dyn FnMut(&str) -> ModelSod, tables: &mut dyn SphereTables) -> Fixed {
     let scale = def.scale.to_f32();
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let key = def.model.trim().to_ascii_lowercase();
@@ -144,7 +185,7 @@ pub(crate) fn of_def(def: &UnitDef, read: &mut dyn FnMut(&str) -> ModelSod, spri
         },
     };
     let pad = def.stats.shield_pad.map_or(Ellipsoid::DEFAULT_SHIELD_PAD, Fixed::to_f32);
-    let r = sod.map_or(0.0, |s| radius(&s, scale, pad, sprite_node));
+    let r = sod.map_or(0.0, |s| radius(&s, scale, pad, tables));
     Fixed::from_f64(if r.is_finite() { f64::from(r) } else { 0.0 })
 }
 
@@ -162,10 +203,7 @@ pub fn attach<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut UnitDe
         if !wanted(u) {
             continue;
         }
-        let mut sprite_node = |id: &str| {
-            table.get_or_insert_with(|| sta_assets::load_sprite_table(vfs)).sprite_node(id).map(|s| (s.size, s.billboard))
-        };
-        u.sphere_radius = of_def(u, &mut |key| crate::launch::read_sod(vfs, key), &mut sprite_node);
+        u.sphere_radius = of_def(u, &mut |key| crate::launch::read_sod(vfs, key), &mut Loaded { vfs, table: &mut table });
     }
 }
 
@@ -212,12 +250,12 @@ mod tests {
         let mut up = node("hp01", Some(2), [0.0, 5.0, 0.0], mesh(&[]));
         up.transform.m[3..9].copy_from_slice(&[0.0, 0.0, -1.0, 0.0, 1.0, 0.0]);
         let model = sod(vec![node("hull", Some(2), [0.0; 3], mesh(&[[0.0, -10.0, 0.0], [4.0, 30.0, 0.0]])), up, node("base", None, [0.0; 3], mesh(&[]))]);
-        assert_eq!(centre_height(&model, 2.0, &mut |_| None), 20.0);
+        assert_eq!(centre_height(&model, 2.0, &mut |_: &str| None), 20.0);
         let yard = UnitDef::new("test_yard", "shipyard");
         assert_eq!(crate::launch::build_rise(&yard, &model), Fixed::ONE);
         let level = sod(vec![node("hp01", Some(1), [0.0; 3], mesh(&[])), node("base", None, [0.0; 3], mesh(&[]))]);
         assert_eq!(crate::launch::build_rise(&yard, &level), Fixed::ZERO);
-        assert_eq!(centre_height(&level, 1.0, &mut |_| None), 0.0, "no points");
+        assert_eq!(centre_height(&level, 1.0, &mut |_: &str| None), 0.0, "no points");
     }
 
     /// The rally's centre height counts sprite nodes as well as mesh vertices (read from the
@@ -229,8 +267,37 @@ mod tests {
             node("hull", Some(0), [0.0; 3], mesh(&[[0.0, 0.0, 0.0], [0.0, 10.0, 0.0]])),
             node("glowa_1", Some(0), [0.0, 50.0, 0.0], NodeKind::Sprite),
         ]);
-        assert_eq!(centre_height(&s, 1.0, &mut |_| None), 5.0);
+        assert_eq!(centre_height(&s, 1.0, &mut |_: &str| None), 5.0);
         assert_eq!(centre_height(&s, 1.0, &mut sprites), 35.0);
+    }
+
+    /// A cloud emitter adds its box corners (radius times the scale, through the node's transform);
+    /// spray and beam emitters, and an emitter the tables lack, add nothing. Invented tables.
+    #[test]
+    fn a_cloud_emitter_adds_its_box_corners() {
+        struct Tabs;
+        impl SphereTables for Tabs {
+            fn sprite_node(&mut self, _: &str) -> Option<SpriteNodeSize> {
+                None
+            }
+            fn cloud_radius(&mut self, id: &str) -> Option<f32> {
+                (id == "cld").then_some(15.0)
+            }
+        }
+        let emitter = |name: &str, id: &str, at: [f32; 3]| node(name, Some(0), at, NodeKind::Emitter { emitter: id.into() });
+        let s = sod(vec![
+            node("root", None, [0.0; 3], NodeKind::Null),
+            emitter("e_cloud", "cld", [10.0, 0.0, 0.0]),
+            emitter("e_spray", "spr", [500.0, 0.0, 0.0]),
+        ]);
+        // Scale 1: corners (-5, -15, -15) and (25, 15, 15): the box is 30 on every axis and the
+        // model has no mesh to fit, so the largest radius is root three times 15.
+        let box_radius = 3.0f32.sqrt() * 15.0;
+        assert!(near(radius(&s, 1.0, 0.0, &mut Tabs), box_radius));
+        // Scale 2 doubles the radius and the node's offset.
+        assert!(near(radius(&s, 2.0, 0.0, &mut Tabs), 2.0 * box_radius));
+        // Without tables the emitters add nothing: no points, radius zero.
+        assert_eq!(radius(&s, 1.0, 0.0, &mut |_: &str| None), 0.0);
     }
 
     fn sprites(id: &str) -> Option<SpriteNodeSize> {

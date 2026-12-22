@@ -1157,13 +1157,10 @@ fn a_rotated_yard_guides_a_new_hull_out_before_rally_steering() {
     assert!(sim.units.get(ship).unwrap().pos.x < Fixed::ZERO, "the new order must survive launch");
 }
 
-/// Stock Armada II with a yard whose shield outline (invented, long along the launch axis)
-/// reaches past the build node's exit leg: the hull is let go where the engine's leg ends, 1.1
-/// times the two class radii along the node's axis, with no extra push out of the outline (read
-/// from the executable, static). The yard's class radius (invented, larger than its collision
-/// radius) sets that distance.
-#[test]
-fn a_new_hull_is_let_go_at_the_end_of_the_exit_leg_even_inside_its_builders_outline() {
+/// A stock Armada II yard (invented: collision radius 90, shield outline 120 by 300 along its
+/// launch axis, class radius `class_radius`) has built a frigate; the frigate is stepped until the
+/// guided exit leg ends. Returns the sim and the hull.
+fn released_from_outline_yard(class_radius: i32) -> (Sim, EntityId) {
     let base = sta_content::fake::db();
     let mut b = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(base.features().clone());
     for weapon in base.weapons() { b = b.weapon(weapon.clone()); }
@@ -1171,7 +1168,7 @@ fn a_new_hull_is_let_go_at_the_end_of_the_exit_leg_even_inside_its_builders_outl
         let mut unit = unit.clone();
         if unit.odf == "fx_yard" {
             unit.radius = Fixed::from_int(90);
-            unit.build_radius = Fixed::from_int(100);
+            unit.build_radius = Fixed::from_int(class_radius);
             unit.launch = Some(sta_content::LaunchPoint {
                 offset: (Fixed::from_int(10), Fixed::ZERO), height: Fixed::ZERO,
                 dir: (Fixed::ZERO, Fixed::ONE), clear: Fixed::from_int(135), node: Some("bay".into()),
@@ -1200,9 +1197,36 @@ fn a_new_hull_is_let_go_at_the_end_of_the_exit_leg_even_inside_its_builders_outl
         if !sim.repairs.guided(ship) { break; }
     }
     assert!(!sim.repairs.guided(ship));
-    // 1.1 * (100 + 25) = 137.5 along the node's axis (the bay sits 10 to the side), well inside
-    // the outline's far end (300): let go there, not beyond the outline.
+    (sim, ship)
+}
+
+/// The Armada II family's hull is let go where the engine's leg ends, 1.1 times the two class
+/// radii along the node's axis, with no extra push out of the outline (read from the executable,
+/// static). Here the class radius (invented, 100) is smaller than the outline, so the leg ends
+/// inside it; the hull is let go on the launch line there.
+#[test]
+fn a_new_hull_is_let_go_at_the_end_of_the_exit_leg_even_inside_its_builders_outline() {
+    let (sim, ship) = released_from_outline_yard(100);
+    // 1.1 * (100 + 25) = 137.5 along the node's axis (the bay sits 10 to the side).
     let at = sim.units.get(ship).unwrap().pos;
     assert!((at.x - Fixed::from_f64(137.5)).abs() < Fixed::from_int(5), "let go at {:?}", at.to_f32());
     assert!((at.z - Fixed::from_int(-10)).abs() < Fixed::from_int(2), "off the launch line: {:?}", at.to_f32());
+}
+
+/// With the class radius spanning the outline (as real content gives it: the class sphere is the
+/// largest radius of the shield ellipsoid), the leg ends beyond the outline and the hull leaves
+/// cleanly after the release: no step jumps it and it never turns back through the outline while it drives on to its rally point.
+#[test]
+fn a_hull_released_beyond_the_outline_drives_on_without_a_jump() {
+    let (mut sim, ship) = released_from_outline_yard(300);
+    let released = sim.units.get(ship).unwrap().pos;
+    assert!(released.x > Fixed::from_int(300), "released at {:?}", released.to_f32());
+    let mut last = released;
+    for _ in 0..200 {
+        sim.step(&[]);
+        let now = sim.units.get(ship).unwrap().pos;
+        assert!((now.x - last.x).abs() < Fixed::from_int(10) && (now.z - last.z).abs() < Fixed::from_int(10), "jumped from {:?} to {:?}", last.to_f32(), now.to_f32());
+        assert!(now.x >= last.x, "went back through the outline: {:?} to {:?}", last.to_f32(), now.to_f32());
+        last = now;
+    }
 }
