@@ -271,8 +271,7 @@ fn a_mouse_bound_pair_fires_on_the_button_press() {
         }
         app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(button);
         app.world_mut().run_system_once(crate::ui::hud::press).unwrap();
-        let queued = app.world().resource::<CommandQueue>().0.len();
-        queued
+        app.world().resource::<CommandQueue>().0.len()
     };
     assert_eq!(press(MouseButton::Right, &[]), 1, "the bound button gives its command");
     assert_eq!(press(MouseButton::Left, &[]), 0, "another button gives nothing");
