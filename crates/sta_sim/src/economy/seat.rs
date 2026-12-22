@@ -35,6 +35,19 @@ pub(crate) fn handicapped_cost(cost: Fixed, factor: f32) -> Fixed {
     Fixed::from_bits(whole << 32)
 }
 
+/// `cost` per resource id with the seat race's latinum factor and unused resources applied
+/// ([`Economy::scaled_cost`]).
+pub(crate) fn scaled_by(latinum_scale: Fixed, unused: &[bool], cost: &[Fixed]) -> Vec<Fixed> {
+    cost.iter()
+        .enumerate()
+        .map(|(i, &c)| match i {
+            _ if unused.get(i) == Some(&true) => Fixed::ZERO,
+            LATINUM if latinum_scale != Fixed::ONE => mul(c, latinum_scale),
+            _ => c,
+        })
+        .collect()
+}
+
 /// [`Fixed::ONE`]'s bits as a double.
 const ONE_BITS: f64 = 4_294_967_296.0;
 
@@ -73,13 +86,21 @@ impl Economy {
     /// seat race does not use (`uses<resource> = 0`), and the latinum factor.
     pub fn scaled_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
         let rule = self.seat_rule(player);
-        let scale = rule.latinum_scale;
-        cost.iter()
-            .enumerate()
-            .map(|(i, &c)| match i {
-                _ if rule.unused.get(i) == Some(&true) => Fixed::ZERO,
-                LATINUM if scale != Fixed::ONE => mul(c, scale),
-                _ => c,
+        scaled_by(rule.latinum_scale, &rule.unused, cost)
+    }
+
+    /// What the sim view carries of `player`'s build-cost rules, for a seat that has any.
+    pub(crate) fn cost_rule_rows(&self, players: impl Iterator<Item = PlayerId>) -> Vec<crate::view::CostRule> {
+        players
+            .filter_map(|player| {
+                let rule = self.seat_rule(player);
+                let factor = self.cost_factor(player).map(f32::to_bits);
+                (rule != SeatRaceRule::default() || factor.is_some()).then(|| crate::view::CostRule {
+                    player,
+                    latinum_scale: rule.latinum_scale,
+                    unused: rule.unused.to_vec(),
+                    factor,
+                })
             })
             .collect()
     }

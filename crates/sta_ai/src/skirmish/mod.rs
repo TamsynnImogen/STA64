@@ -945,7 +945,7 @@ impl SkirmishController {
         let crew_cost = |d: &sta_content::UnitDef| db.profile().is_armada2().then_some(d.crew);
         let mut reserve = (vec![Fixed::ZERO; me.resources.len().max(4)], Fixed::ZERO);
         let add = |reserve: &mut (Vec<Fixed>, Fixed), d: &sta_content::UnitDef| {
-            for (i, &c) in view.handicapped_cost(seat, &d.build.cost).iter().enumerate() {
+            for (i, &c) in view.build_cost(seat, &d.build.cost).iter().enumerate() {
                 if i >= reserve.0.len() {
                     reserve.0.resize(i + 1, Fixed::ZERO);
                 }
@@ -970,7 +970,7 @@ impl SkirmishController {
             db.unit(def).is_some_and(|d| {
                 // The seat's handicapped cost, as the original's AI reads its needs (read from the
                 // executables, static).
-                view.handicapped_cost(seat, &d.build.cost).iter().enumerate().all(|(i, &c)| {
+                view.build_cost(seat, &d.build.cost).iter().enumerate().all(|(i, &c)| {
                     c <= Fixed::ZERO
                         || me.resources.get(i).copied().unwrap_or(Fixed::ZERO) - reserve.0.get(i).copied().unwrap_or(Fixed::ZERO) >= c
                 }) && crew_cost(d).is_none_or(|crew| me.crew.is_none_or(|have| crew <= have - reserve.1))

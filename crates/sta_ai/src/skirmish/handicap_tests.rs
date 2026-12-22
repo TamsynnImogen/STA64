@@ -4,7 +4,7 @@
 use sta_content::{BuildItem, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use sta_sim::command::{Command, CommandKind, Order};
-use sta_sim::view::{PlayerView, UnitFlags, UnitView, WorldView};
+use sta_sim::view::{CostRule, PlayerView, UnitFlags, UnitView, WorldView};
 
 use super::{Params, SkirmishConfig, SkirmishController};
 
@@ -41,8 +41,8 @@ fn builds(dilithium: i32, factor: Option<f32>) -> Vec<sta_core::ContentKey> {
         speed: Fixed::ZERO, hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4], crew: None, energy: None,
         autonomy: None, flags: UnitFlags::SELECTABLE, progress: None,
     };
-    let rows = factor.map(|f| vec![(ME, f.to_bits())]).unwrap_or_default();
-    let view = WorldView { units: vec![unit], ai_cost_rows: rows, ..WorldView::default() };
+    let rows = factor.map(|f| vec![CostRule { player: ME, latinum_scale: Fixed::ONE, unused: vec![false; 4], factor: Some(f.to_bits()) }]).unwrap_or_default();
+    let view = WorldView { units: vec![unit], cost_rules: rows, ..WorldView::default() };
     let mut ai = SkirmishController::new(cfg);
     let mut out: Vec<Command> = Vec::new();
     ai.plan(&view, &me, &mut out, true);
