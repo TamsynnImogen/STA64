@@ -602,6 +602,7 @@ pub(crate) fn on_buttons(
             Act::SetBuildTime(percent) => {
                 draft.options.build_time_percent = sta_content::build_time::normalize(data.content.profile(), percent);
             }
+            Act::SetSlider(slider, percent) => draft.options.set_slider(&data.content, slider, percent),
             Act::CycleMatchSpeed => draft.speed = draft.speed.next(),
             Act::CycleFog => draft.fog = draft.fog.next(),
             Act::ToggleRandomPlacement => {

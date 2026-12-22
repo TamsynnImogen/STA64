@@ -79,6 +79,7 @@ pub const DEV_APPENDED: &[u8] = &[
     1, // the match's map depth (the normal one)
     0, // the computer players' build-time handicaps
     0, // the computer players' cost handicaps
+    0, // the match's unit cost modifier (none)
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

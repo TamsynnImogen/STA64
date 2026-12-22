@@ -60,6 +60,8 @@ pub enum Act {
     CycleMapDepth,
     CycleMatchSpeed,
     SetBuildTime(u16),
+    /// One of the game setup's cost and computer-player sliders (Armada II family), to a percent.
+    SetSlider(sta_content::setup_sliders::Slider, u16),
     PickTeamColour(usize),
     RandomTeamColour,
     CloseAdvanced(bool),
@@ -461,6 +463,13 @@ fn advanced(ctx: &Ctx) -> impl Bundle {
             &t, Vec2::new(360.0, t.button_h), profile, draft.options.build_time_percent, true, Act::SetBuildTime,
         ) {
             p.spawn(control);
+        }
+        for slider in sta_content::setup_sliders::Slider::ALL {
+            if let Some(control) = crate::frontend::build_time::slider_control(
+                &t, Vec2::new(360.0, t.button_h), profile, slider, draft.options.slider_percent(slider), true, Act::SetSlider,
+            ) {
+                p.spawn(control);
+            }
         }
         if let Some(caption) = &directors {
             p.spawn((button(&t, caption, 360.0), Act::ToggleDirectorsCut));

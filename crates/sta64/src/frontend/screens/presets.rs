@@ -51,6 +51,9 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
     );
     text.push_str(&format!("tech_level={}\n", draft.options.tech_level));
     text.push_str(&format!("build_time_percent={}\n", draft.options.build_time_percent));
+    for slider in sta_content::setup_sliders::Slider::ALL {
+        text.push_str(&format!("{}={}\n", slider.key(), draft.options.slider_percent(slider)));
+    }
     if let Some(start) = draft.options.armada_one_start {
         use sta_content::StartingUnits;
         let mode = match start.units {
@@ -192,6 +195,20 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
             draft.options.build_time_percent = percent;
         }
     }
+    // The cost and computer-player sliders (Armada II family): a preset made before them has no
+    // key and loads the default; where the profile has none the saved value is ignored.
+    for slider in sta_content::setup_sliders::Slider::ALL {
+        if let Some(value) = fields.get(slider.key()) {
+            let percent = number(value, slider.key())?;
+            if data.slider_offered(slider) {
+                match slider {
+                    sta_content::setup_sliders::Slider::AiBuildTime => draft.options.ai_build_time_percent = percent,
+                    sta_content::setup_sliders::Slider::AiResourceCost => draft.options.ai_resource_cost_percent = percent,
+                    sta_content::setup_sliders::Slider::UnitCost => draft.options.unit_cost_percent = percent,
+                }
+            }
+        }
+    }
     draft.options.starting_resources = match get("resources")? {
         "normal" => StartingResources::Normal,
         "lots" => StartingResources::Lots,
@@ -253,6 +270,11 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
 fn validate(draft: &SetupDraft, data: &ScreenData) -> Result<(), String> {
     if draft.options.build_time_percent != draft.options.build_time_counted(&data.content) {
         return Err("Saved build_time_percent is outside the profile range or step".into());
+    }
+    for slider in sta_content::setup_sliders::Slider::ALL {
+        if draft.options.slider_percent(slider) != draft.options.slider_counted(&data.content, slider) {
+            return Err(format!("Saved {} is outside the profile range or step", slider.key()));
+        }
     }
     if draft.options.tech_level >= crate::frontend::tech_level::count(data.content.profile()) {
         return Err("Saved tech level is unavailable in the mounted content".into());
@@ -509,6 +531,39 @@ mod tests {
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, text.replace("tech_level=5", "tech_level=6")).unwrap();
         assert!(load_at(&file, &data).unwrap_err().contains("tech level"));
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn cost_and_computer_sliders_in_presets_respect_profile_and_step_and_default_old_files() {
+        use sta_content::setup_sliders::Slider;
+        let mut data = with_race();
+        data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+        let file = path("setup-sliders");
+        let mut draft = SetupDraft::new(&data);
+        draft.options.ai_build_time_percent = 150;
+        draft.options.ai_resource_cost_percent = 35;
+        draft.options.unit_cost_percent = 250;
+        save_at(&file, &draft, &data).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let loaded = load_at(&file, &data).unwrap();
+        assert_eq!((loaded.options.ai_build_time_percent, loaded.options.ai_resource_cost_percent, loaded.options.unit_cost_percent), (150, 35, 250));
+        let key = "unit_cost_percent=250\n";
+        assert!(text.contains(key) && text.contains("ai_build_time_percent=150\n") && text.contains("ai_resource_cost_percent=35\n"));
+        for value in ["260", "600", "many"] {
+            std::fs::write(&file, text.replace(key, &format!("unit_cost_percent={value}\n"))).unwrap();
+            assert!(load_at(&file, &data).unwrap_err().contains("unit_cost_percent"), "{value}");
+        }
+        // A preset from before the sliders loads the defaults.
+        let old: String = text.lines().filter(|l| !Slider::ALL.iter().any(|s| l.starts_with(s.key()))).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&file, &old).unwrap();
+        let loaded = load_at(&file, &data).unwrap();
+        assert_eq!((loaded.options.ai_build_time_percent, loaded.options.ai_resource_cost_percent, loaded.options.unit_cost_percent), (100, 100, 100));
+        // Armada I has none of them: the saved values are ignored.
+        std::fs::write(&file, &text).unwrap();
+        data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta1Classic).build().unwrap());
+        let loaded = load_at(&file, &data).unwrap();
+        assert_eq!((loaded.options.ai_build_time_percent, loaded.options.ai_resource_cost_percent, loaded.options.unit_cost_percent), (100, 100, 100));
         std::fs::remove_file(file).unwrap();
     }
 

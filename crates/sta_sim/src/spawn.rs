@@ -57,6 +57,7 @@ impl Sim {
         let (ai_build_time, ai_cost) = crate::ai_handicap::rows(s);
         sim.production.set_ai_build_time(ai_build_time);
         sim.economy.set_ai_cost(ai_cost);
+        sim.economy.set_unit_cost(crate::ai_handicap::unit_cost(&s.content, &s.options));
         sim.production.set_build_time(Some(&s.content), s.options.build_time_counted(&s.content));
         sim.economy.set_mining_difficulty(crate::economy::mining_difficulty(s));
         sim.content = Some(Arc::clone(&s.content));

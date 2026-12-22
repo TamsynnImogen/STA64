@@ -175,6 +175,17 @@ impl ScreenData {
         self.show_map_depth && self.content.profile().is_armada2()
     }
 
+    /// The setup offers `slider` (`sta_content::setup_sliders`) where the profile has it: the
+    /// Armada II family.
+    pub(crate) fn slider_offered(&self, slider: sta_content::setup_sliders::Slider) -> bool {
+        GameOptions::slider_offered(&self.content, slider)
+    }
+
+    /// The setup offers any of the cost and computer-player sliders.
+    pub(crate) fn sliders_offered(&self) -> bool {
+        sta_content::setup_sliders::Slider::ALL.into_iter().any(|slider| self.slider_offered(slider))
+    }
+
     pub(crate) fn warp_offered(&self) -> bool {
         self.show_warp && GameOptions::warp_offered(&self.content)
     }

@@ -426,6 +426,13 @@ fn start(
             sta_content::MapDepth::Deep => configuration.push_str("  ·  Deep map"),
             sta_content::MapDepth::Normal => {}
         }
+        for slider in sta_content::setup_sliders::Slider::ALL {
+            let percent = setup.options.slider_counted(&setup.content, slider);
+            if percent != sta_content::setup_sliders::DEFAULT_PERCENT {
+                configuration.push_str("  ·  ");
+                configuration.push_str(&super::build_time::slider_caption(setup.content.profile(), slider, percent));
+            }
+        }
         if setup.content.profile() != Profile::Sta1Classic && let Some(limit) = setup
             .content
             .rules()

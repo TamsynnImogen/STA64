@@ -19,6 +19,7 @@
 //! the other screens keep the theme's own logical text and control sizes.
 
 use bevy::math::{Rect, Vec2};
+use sta_content::setup_sliders::Slider;
 
 /// The design screen the stock menus are laid out on.
 pub const DESIGN: Vec2 = Vec2::new(800.0, 600.0);
@@ -167,6 +168,8 @@ pub enum Slot {
     AdvancedBuildTime,
     AdvancedDirectorsCut,
     AdvancedMapDepth,
+    /// One of the game setup's cost and computer-player sliders (Armada II family).
+    AdvancedSlider(sta_content::setup_sliders::Slider),
     AdvancedDefault,
     AdvancedCancel,
     AdvancedClose,
@@ -294,9 +297,14 @@ pub fn region(slot: Slot) -> Region {
         Slot::AdvancedTechLevel => a(173.0, 304.0, 454.0, 40.0),
         Slot::AdvancedOfficers => a(173.0, 250.0, 215.0, 40.0),
         Slot::AdvancedSpeed => a(412.0, 196.0, 215.0, 40.0),
-        Slot::AdvancedBuildTime => a(173.0, 356.0, 454.0, 40.0),
+        // The build-time modifier and the cost and computer-player sliders two to a row, then the
+        // map depth.
+        Slot::AdvancedBuildTime => a(173.0, 350.0, 215.0, 34.0),
         Slot::AdvancedDirectorsCut => a(412.0, 250.0, 215.0, 40.0),
-        Slot::AdvancedMapDepth => a(173.0, 408.0, 454.0, 40.0),
+        Slot::AdvancedSlider(Slider::UnitCost) => a(412.0, 350.0, 215.0, 34.0),
+        Slot::AdvancedSlider(Slider::AiBuildTime) => a(173.0, 388.0, 215.0, 34.0),
+        Slot::AdvancedSlider(Slider::AiResourceCost) => a(412.0, 388.0, 215.0, 34.0),
+        Slot::AdvancedMapDepth => a(173.0, 426.0, 454.0, 34.0),
         Slot::AdvancedClose => a(173.0, 471.0, 130.0, 36.0),
         Slot::AdvancedCancel => a(335.0, 471.0, 130.0, 36.0),
         Slot::AdvancedDefault => a(497.0, 471.0, 130.0, 36.0),
@@ -348,9 +356,14 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
         Slot::AdvancedTechLevel => a(175.0, 263.0, 450.0, 34.0),
         Slot::AdvancedOfficers => a(175.0, 205.0, 203.0, 34.0),
         Slot::AdvancedSpeed => a(422.0, 147.0, 203.0, 34.0),
-        Slot::AdvancedBuildTime => a(175.0, 321.0, 450.0, 34.0),
+        // INTERIM: the original's advanced options are not measured; the build-time modifier and
+        // the cost and computer-player sliders two to a row, then the map depth.
+        Slot::AdvancedBuildTime => a(175.0, 321.0, 203.0, 34.0),
         Slot::AdvancedDirectorsCut => a(422.0, 205.0, 203.0, 34.0),
-        Slot::AdvancedMapDepth => a(175.0, 379.0, 450.0, 34.0),
+        Slot::AdvancedSlider(Slider::UnitCost) => a(422.0, 321.0, 203.0, 34.0),
+        Slot::AdvancedSlider(Slider::AiBuildTime) => a(175.0, 379.0, 203.0, 34.0),
+        Slot::AdvancedSlider(Slider::AiResourceCost) => a(422.0, 379.0, 203.0, 34.0),
+        Slot::AdvancedMapDepth => a(175.0, 437.0, 450.0, 34.0),
         Slot::AdvancedClose => a(170.0, 495.0, 125.0, 22.0),
         Slot::AdvancedCancel => a(337.5, 495.0, 125.0, 22.0),
         Slot::AdvancedDefault => a(505.0, 495.0, 125.0, 22.0),
@@ -410,7 +423,13 @@ pub(crate) fn fleet_ops_region(slot: Slot) -> Region {
         Slot::AdvancedSpeed => a(423.0, 142.0, 235.0, 23.0),
         Slot::AdvancedBuildTime => a(423.0, 239.0, 235.0, 23.0),
         Slot::AdvancedDirectorsCut => a(137.0, 275.0, 225.0, 20.0),
-        Slot::AdvancedMapDepth => a(423.0, 290.0, 235.0, 23.0),
+        // The hook form's slider column (read from the hooks' forms, static): the AI build-time,
+        // AI resource-cost and unit cost sliders under the build-time modifier, then the map
+        // depth, one slider pitch apart.
+        Slot::AdvancedSlider(Slider::AiBuildTime) => a(423.0, 287.0, 235.0, 23.0),
+        Slot::AdvancedSlider(Slider::AiResourceCost) => a(423.0, 335.0, 235.0, 23.0),
+        Slot::AdvancedSlider(Slider::UnitCost) => a(423.0, 383.0, 235.0, 23.0),
+        Slot::AdvancedMapDepth => a(423.0, 431.0, 235.0, 23.0),
         Slot::AdvancedClose => e(86.0, 504.0, 102.0, 20.0),
         Slot::AdvancedCancel => e(349.0, 504.0, 102.0, 20.0),
         Slot::AdvancedDefault => e(612.0, 504.0, 102.0, 20.0),
@@ -574,6 +593,9 @@ mod tests {
             Slot::AdvancedBuildTime,
             Slot::AdvancedDirectorsCut,
             Slot::AdvancedMapDepth,
+            Slot::AdvancedSlider(Slider::AiBuildTime),
+            Slot::AdvancedSlider(Slider::AiResourceCost),
+            Slot::AdvancedSlider(Slider::UnitCost),
             Slot::AdvancedClose,
             Slot::AdvancedCancel,
             Slot::AdvancedDefault,

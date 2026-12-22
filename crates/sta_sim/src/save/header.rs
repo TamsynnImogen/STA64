@@ -23,7 +23,8 @@ pub const MAGIC: [u8; 4] = *b"STAG";
 /// Version 7: `GameOptions` gained the campaign difficulty.
 /// Version 8: `GameOptions` carries the Armada I starting fleet and resource choices.
 /// Version 9: `GameOptions` gained the map depth.
-pub const CONTAINER_VERSION: u16 = 9;
+/// Version 10: `GameOptions` gained the AI build-time, AI resource-cost and unit cost sliders.
+pub const CONTAINER_VERSION: u16 = 10;
 
 /// Largest header a file may declare. The encoded header is checked against it
 /// at save and at load, before any allocation sized by the file.

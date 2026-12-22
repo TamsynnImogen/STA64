@@ -800,6 +800,14 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     ) {
         put(p, Slot::AdvancedBuildTime, r, control);
     }
+    for slider in sta_content::setup_sliders::Slider::ALL {
+        let r = position(ctx, b, Slot::AdvancedSlider(slider));
+        if let Some(control) = crate::frontend::build_time::slider_control(
+            t, r.size(), profile, slider, ctx.draft.options.slider_percent(slider), true, Act::SetSlider,
+        ) {
+            put(p, Slot::AdvancedSlider(slider), r, control);
+        }
+    }
     if let Some(caption) = super::super::view::directors_caption(ctx) {
         act_button(p, ctx, b, Slot::AdvancedDirectorsCut, &caption, Act::ToggleDirectorsCut);
     }

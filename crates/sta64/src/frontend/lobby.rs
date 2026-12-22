@@ -1863,6 +1863,13 @@ pub fn on_buttons(
                     s.set_options(options);
                 }
             }
+            MpAct::SetSlider(slider, percent) => {
+                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
+                    let mut options = s.view().options;
+                    options.set_slider(&data.content, slider, percent);
+                    s.set_options(options);
+                }
+            }
             MpAct::CycleTechLevel => {
                 if let Some(s) = mp.session.as_mut() {
                     let mut o = s.view().options;

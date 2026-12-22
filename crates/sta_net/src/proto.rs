@@ -155,7 +155,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 109 adds the campaign difficulty to `GameOptions` (always unset in a network game).
 /// 110 adds the Armada I fleet and independent resource choices to `GameOptions`.
 /// 111 adds the game setup's map depth to `GameOptions`.
-pub const PROTOCOL_VERSION: u16 = 111;
+/// 112 adds the game setup's AI build-time, AI resource-cost and unit cost sliders to
+/// `GameOptions`.
+pub const PROTOCOL_VERSION: u16 = 112;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2003,6 +2005,10 @@ mod tests {
                 options.allow_warp = false;
                 // not the default, so the golden pins the field
                 options.map_depth = sta_content::MapDepth::Deep;
+                // not the defaults, so the golden pins the fields
+                options.ai_build_time_percent = 150;
+                options.ai_resource_cost_percent = 50;
+                options.unit_cost_percent = 125;
                 options.armada_one_diplomacy = Some(sta_sim::setup::ArmadaOneDiplomacy::Teams);
                 options
             },
@@ -2407,7 +2413,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 111);
+        assert_eq!(PROTOCOL_VERSION, 112);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2417,7 +2423,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xb212_46f8_9a04_5336;
+    const GOLDEN: u64 = 0x1ddb_c466_b5d3_9b2f;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -3118,6 +3124,43 @@ mod tests {
         };
         assert_eq!(game(50), game(50));
         assert_ne!(game(50), game(100));
+    }
+
+    /// The AI build-time, AI resource-cost and unit cost sliders travel in the lobby and the start,
+    /// and a unit cost modifier off the default changes the match digest on every peer alike.
+    #[test]
+    fn the_cost_and_computer_sliders_travel_and_peers_agree() {
+        use sta_content::setup_sliders::Slider;
+        use sta_sim::WorldSource;
+        let wire = |m: &Message| decode(&encode(m).unwrap()).unwrap();
+        for slider in Slider::ALL {
+            let lobby = |percent: u16| {
+                let mut options = GameOptions::default();
+                match slider {
+                    Slider::AiBuildTime => options.ai_build_time_percent = percent,
+                    Slider::AiResourceCost => options.ai_resource_cost_percent = percent,
+                    Slider::UnitCost => options.unit_cost_percent = percent,
+                }
+                Message::Lobby(LobbyState { rules: RulesDigest([0; 32]), map: MapRef { name: "m".into(), digest: 1 }, options, seats: Vec::new(), closed: false })
+            };
+            let Message::Lobby(l) = wire(&lobby(75)) else { panic!("a lobby") };
+            assert_eq!(l.options.slider_percent(slider), 75, "{slider:?}");
+            assert_ne!(encode(&lobby(100)).unwrap(), encode(&lobby(75)).unwrap(), "{slider:?} is on the wire");
+        }
+        let sent = start();
+        let Message::Start(got) = wire(&Message::Start(sent.clone())) else { panic!("a start") };
+        assert_eq!((got.options.ai_build_time_percent, got.options.ai_resource_cost_percent, got.options.unit_cost_percent), (150, 50, 125));
+        let content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+        let game = |percent: u16| {
+            let mut options = got.options.clone();
+            options.unit_cost_percent = percent;
+            let setup = sta_sim::setup::GameSetup { seed: got.seed, map: std::sync::Arc::new(MapDef::empty()), content: std::sync::Arc::clone(&content), players: got.player_setups(PlayerId(0)), options };
+            let mut sim = sta_sim::Sim::from_setup(&setup);
+            sim.step(&[]);
+            sim.digest()
+        };
+        assert_eq!(game(125), game(125));
+        assert_ne!(game(125), game(100));
     }
 
     /// A network game is never a single-player campaign: every peer sets up its sim without the
