@@ -349,19 +349,52 @@ pub fn stock_spec(look: RenderProfile, def: &WeaponDef, table: &SpriteTable) -> 
 }
 
 /// [`stock_spec`] in the game `profile`: under the Fleet Operations hooks the hooks' own torpedo class is drawn by
-/// [`hook_spec`], every other class as [`stock_spec`] says.
+/// [`hook_spec`], the Armada II family's model-drawn special ordnance by [`model_spec`], and every other class as
+/// [`stock_spec`] says.
 pub fn stock_spec_in(look: RenderProfile, profile: sta_content::Profile, def: &WeaponDef, table: &SpriteTable) -> Option<ShotSpec> {
     if look != RenderProfile::Stock {
         return None;
     }
-    match hook_spec(profile, def, table) {
-        Some(spec) => spec.ok(),
-        None => {
-            let class = drawing_class(def);
-            let timeline = special_look(profile, class).map_or(BeamTimeline::Phaser, |s| s.timeline);
-            shot_spec_timed(class_path_in(profile, class), timeline, def, table).ok()
-        }
+    if let Some(spec) = hook_spec(profile, def, table) {
+        return spec.ok();
     }
+    if let Some(spec) = model_spec(profile, def) {
+        return Some(spec);
+    }
+    let class = drawing_class(def);
+    let timeline = special_look(profile, class).map_or(BeamTimeline::Phaser, |s| s.timeline);
+    shot_spec_timed(class_path_in(profile, class), timeline, def, table).ok()
+}
+
+/// The Armada II family's in-flight special-weapon ordnance classes drawn as their `shotGeometry` model at unit scale
+/// (read from the executable, static; the Fleet Operations hooks keep both and change only the transwarp drive's
+/// destination lookup). Code constants only.
+pub const MICRO_CLASS: &str = "micro";
+pub const TRANSWARP_DRIVE_CLASS: &str = "transwarpdrive";
+
+/// How the Armada II family draws its model-only special-weapon ordnance ([`MICRO_CLASS`] and
+/// [`TRANSWARP_DRIVE_CLASS`]), or `None` for any other class, a game outside the Armada II family, or an ordnance
+/// without `shotGeometry` (or, for the transwarp drive, without a positive `lifeSpan`):
+///
+/// - **Micro drain** (`micro`): its `shotGeometry` model at unit scale, leaving the firing hardpoint along a straight
+///   flight at `shotSpeed`, shown until `lifeSpan` or the hit (read from the executable, static).
+/// - **Transwarp drive** (`transwarpdrive`): its `shotGeometry` model at unit scale, `initialDistance` ahead of the
+///   shooter, facing the destination, for `lifeSpan`. Under the Fleet Operations hooks the destination is the target
+///   object's place when there is one, else the target point (read from the executable and the hooks, static).
+pub fn model_spec(profile: sta_content::Profile, def: &WeaponDef) -> Option<ShotSpec> {
+    if !profile.is_armada2() {
+        return None;
+    }
+    let class = drawing_class(def);
+    if class != MICRO_CLASS && class != TRANSWARP_DRIVE_CLASS {
+        return None;
+    }
+    let model = model_stem(def.look.geometry.as_deref())?;
+    let life = def.look.life_span.filter(|l| *l > 0.0).unwrap_or(0.0);
+    if class == TRANSWARP_DRIVE_CLASS && life <= 0.0 {
+        return None;
+    }
+    Some(ShotSpec { path: ShotPath::Model, sprite: String::new(), radius: 0.0, length: 0.0, life, travel: 0.0, model: Some(model) })
 }
 
 /// The ordnance class label of the Fleet Operations hooks' torpedo (every hook build: FO 3.x, FO 4, Roots; read from
@@ -644,6 +677,17 @@ pub enum Geom {
     Model { c: Vec3, dir: Vec3 },
 }
 
+/// How an unbound [`ShotPath::Model`] shot moves during its life.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ModelFlight {
+    /// Lerps from `muzzle` to `to` over `life` (the default for `unitorpedo`).
+    TargetLerp,
+    /// Leaves `muzzle` along a straight line at `per_tick` units/tick (`micro`) until `life` (`lifeSpan`) or `Hit`.
+    Straight { dir: Vec3 },
+    /// Fixed at `at`, facing `dir`, for `life` (`lifeSpan`) (`transwarpdrive`).
+    Fixed { at: Vec3, dir: Vec3 },
+}
+
 /// One shot drawn the Stock way. Tests key on `(shooter, weapon, fired)`, never on the Bevy `Entity`.
 #[derive(Component, Debug, Clone)]
 pub struct StockShot {
@@ -723,6 +767,8 @@ pub struct StockShot {
     end_on_shield: bool,
     /// The special slot of a sustained special beam: the beam ends the moment that special stops.
     sustained_slot: Option<u8>,
+    /// How a [`ShotPath::Model`] shot moves when it is not bound to a sim shot row.
+    model_flight: ModelFlight,
     pub geom: Geom,
 }
 
@@ -987,6 +1033,47 @@ impl StockShots<'_, '_> {
             .map(|at| to_bevy(at.to_f32()))
     }
 
+    /// Resolve the target hardpoint node for a shot at `target` (the simulation's `roll.aim` if present, else the
+    /// listed node of the rolled hit location nearest to `muzzle`). Shared by stock shots and tractor model beams.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn resolve_target_node(
+        &self,
+        link: &SimLink,
+        content: &sta_content::ContentDb,
+        target: &Target,
+        to: Vec3,
+        muzzle: Vec3,
+        seed: f32,
+        roll: ShotRoll,
+    ) -> Option<Entity> {
+        let Target::Entity(id) = target else { return None };
+        let d = link.curr().unit(*id).or_else(|| link.prev().unit(*id)).and_then(|u| content.unit(u.def))?;
+        use sta_content::target_hardpoints::{aim_names, location_by_weights, AimLocation};
+        // The location the sim rolled when the shot was made; without one (no casualty
+        // model for this shot) the shot hash stands in for a roll (0 to 100).
+        let at = roll.location.and_then(AimLocation::from_index).unwrap_or_else(|| {
+            location_by_weights(d, f64::from(seed) / 10.24 * 100.0)
+        });
+        let names = aim_names(&d.stats, content.profile(), at);
+        // The aim node the simulation chose; without it the one nearest the muzzle.
+        if let Some(aim) = roll.aim {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            return self.listed_node(*id, &names, aim).map(|(node, _)| node);
+        }
+        names
+            .iter()
+            .filter(|n| !n.is_empty())
+            .filter_map(|name| {
+                let node = self.find_node(*id, name)?;
+                Some((node, (to + self.node_offset(*id, node)?).distance_squared(muzzle)))
+            })
+            .fold(None, |best: Option<(Entity, f32)>, next| match best {
+                Some(best) if best.1 <= next.1 => Some(best),
+                _ => Some(next),
+            })
+            .map(|(node, _)| node)
+    }
+
     /// Spawn the stock drawing of a shot, if its weapon has one under this look. False: the caller
     /// draws what it draws today.
     #[allow(clippy::too_many_arguments)]
@@ -1004,10 +1091,10 @@ impl StockShots<'_, '_> {
         chosen_muzzle: Option<(Entity, Vec3)>,
         roll: ShotRoll,
     ) -> bool {
-        let location = roll.location;
         let (Some(tables), Some(content)) = (self.tables.as_deref(), self.content.as_deref()) else { return false };
         let Some(spec) = stock_spec_in(self.look(), content.0.profile(), def, &tables.0) else { return false };
-        let special = special_look(content.0.profile(), drawing_class(def));
+        let class = drawing_class(def);
+        let special = special_look(content.0.profile(), class);
         let timeline = special.map_or(BeamTimeline::Phaser, |s| s.timeline);
         let sustained_slot = super::weapons::sustained_slot(&content.0, link, def, shooter, hardpoint);
         let alpha = clock.alpha();
@@ -1042,39 +1129,12 @@ impl StockShots<'_, '_> {
             |at| at + shifted(offsets, shooter),
         );
         let seed = shot_seed(shooter, weapon, clock.tick());
-        let target_node = match target {
-            Target::Entity(id) if a1_attachment.is_none() => link
-                .curr()
-                .unit(*id)
-                .or_else(|| link.prev().unit(*id))
-                .and_then(|u| content.0.unit(u.def))
-                .and_then(|d| {
-                    use sta_content::target_hardpoints::{aim_names, location_by_weights, AimLocation};
-                    // The location the sim rolled when the shot was made; without one (no casualty
-                    // model for this shot) the shot hash stands in for a roll (0 to 100).
-                    let at = location.and_then(AimLocation::from_index).unwrap_or_else(|| {
-                        location_by_weights(d, f64::from(seed) / 10.24 * 100.0)
-                    });
-                    let names = aim_names(&d.stats, content.0.profile(), at);
-                    // The aim node the simulation chose; without it the one nearest the muzzle.
-                    if let Some(aim) = roll.aim {
-                        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                        return self.listed_node(*id, &names, aim).map(|(node, _)| node);
-                    }
-                    names.iter().filter(|n| !n.is_empty())
-                        .filter_map(|name| {
-                            let node = self.find_node(*id, name)?;
-                            Some((node, (to + self.node_offset(*id, node)?).distance_squared(muzzle)))
-                        })
-                        .fold(None, |best: Option<(Entity, f32)>, next| match best {
-                            Some(best) if best.1 <= next.1 => Some(best),
-                            _ => Some(next),
-                        })
-                        .map(|(node, _)| node)
-                }),
-            _ => None,
+        let target_node = if a1_attachment.is_none() {
+            self.resolve_target_node(link, &content.0, target, to, muzzle, seed, roll)
+        } else {
+            None
         };
-        let colour = if content.0.rules().shots.team_colour() && takes_team_colour(drawing_class(def)) {
+        let colour = if content.0.rules().shots.team_colour() && takes_team_colour(class) {
             crate::viewer::owner_hull_colour(self.teams.as_deref(), self.map_teams.as_deref(), shooter_view.owner).map_or(Vec3::ONE, |c| {
                 let l = c.to_linear();
                 Vec3::new(l.red, l.green, l.blue)
@@ -1084,8 +1144,39 @@ impl StockShots<'_, '_> {
         };
         let per_tick = def.shot_speed.to_f32() / TICK_HZ as f32;
         let flight = if per_tick > 0.0 { (muzzle.distance(to) / per_tick).ceil().max(1.0) } else { 1.0 };
+        let model_flight = match class {
+            MICRO_CLASS if spec.path == ShotPath::Model => {
+                let aim = match target {
+                    Target::Entity(id) => self.body(link, *id, alpha, offsets, target_node).map_or(to, |b| b.hardpoint.unwrap_or(b.centre)),
+                    _ => to,
+                };
+                ModelFlight::Straight { dir: (aim - muzzle).normalize_or(Vec3::Z) }
+            }
+            TRANSWARP_DRIVE_CLASS if spec.path == ShotPath::Model => {
+                let initial = match def.a2_special.map(|s| s.effect) {
+                    Some(sta_content::A2Effect::TranswarpDrive { initial }) => initial.to_f32(),
+                    _ => 0.0,
+                };
+                let forward = model_rotation(link, shooter, alpha)
+                    .map(|rot| rot * Vec3::NEG_Z)
+                    .unwrap_or_else(|| Vec3::new(shooter_view.heading.0.to_f32(), 0.0, -shooter_view.heading.1.to_f32()).normalize_or(Vec3::NEG_Z));
+                let at = from + forward * initial;
+                // Under the Fleet Operations hooks the destination is the target object's place when there is one,
+                // else the target point; stock Armada II uses the target point only (read from the executable and
+                // hooks, static).
+                let dest = match target {
+                    Target::Point(_) => Some(to),
+                    Target::Entity(_) if content.0.profile().has_fo_hook() => Some(to),
+                    _ => None,
+                };
+                let dir = dest.and_then(|d| (d - at).try_normalize()).unwrap_or(forward);
+                ModelFlight::Fixed { at, dir }
+            }
+            _ => ModelFlight::TargetLerp,
+        };
         let life = match spec.path {
             ShotPath::Ribbon => ribbon_life(timeline, sustained_slot.is_some(), def.duration, spec.life),
+            ShotPath::Model if !matches!(model_flight, ModelFlight::TargetLerp) && spec.life > 0.0 => (spec.life * TICK_HZ as f32).max(1.0),
             _ => flight,
         };
         let miss = content.0.rules().shots.beam_miss_lifetime.map(|m| m.to_f32() * TICK_HZ as f32);
@@ -1149,13 +1240,18 @@ impl StockShots<'_, '_> {
             fixed_end,
             end_on_shield: special.is_some_and(|s| s.end_on_shield),
             sustained_slot: sustained_slot.filter(|_| ribbon && !phaser_timeline),
+            model_flight,
             geom: Geom::None,
             hidden_shooter: !self.client_draws(shooter),
         });
         // A model shot carries its model (spawned by `a1::attach_models`, the units' model code), placed and shown by
         // [`pose_models`].
         if let Some(name) = spec.model {
-            shot.insert((super::a1::OrdnanceModel { name, field: None }, Transform::from_translation(muzzle), Visibility::Hidden));
+            let spawn_at = match model_flight {
+                ModelFlight::Fixed { at, .. } => at,
+                _ => muzzle,
+            };
+            shot.insert((super::a1::OrdnanceModel { name, field: None }, Transform::from_translation(spawn_at), Visibility::Hidden));
         }
         true
     }
@@ -1215,7 +1311,14 @@ pub(super) fn update_shots(
             // A flown shot bound to a row is matched by its row: the shot that hit is the one whose row is gone from this
             // view (a later torpedo may arrive first, so the earliest fired is not the one). Only a shot with no row
             // (not flown, or not yet bound) is matched as before, the earliest fired.
-            let same = |e: &Entity, s: &StockShot| !matched.contains(e) && s.path != ShotPath::Ribbon && s.shooter == *by && s.weapon == *weapon && s.target == Target::Entity(*target);
+            let same = |e: &Entity, s: &StockShot| {
+                !matched.contains(e)
+                    && s.path != ShotPath::Ribbon
+                    && !matches!(s.model_flight, ModelFlight::Fixed { .. })
+                    && s.shooter == *by
+                    && s.weapon == *weapon
+                    && s.target == Target::Entity(*target)
+            };
             let hit = q
                 .iter()
                 .filter(|(e, s)| same(e, s) && s.bound.is_some_and(|id| link.real_curr().shot_row(id).is_none()))
@@ -1542,7 +1645,11 @@ pub(super) fn update_shots(
                     s.geom = Geom::None;
                     continue;
                 }
-                None => (s.muzzle.lerp(s.to, (age / s.life).clamp(0.0, 1.0)), (s.to - s.muzzle).normalize_or(Vec3::Z)),
+                None => match s.model_flight {
+                    ModelFlight::Straight { dir } => (s.muzzle + dir * (s.per_tick * age.max(0.0)), dir),
+                    ModelFlight::Fixed { at, dir } => (at, dir),
+                    ModelFlight::TargetLerp => (s.muzzle.lerp(s.to, (age / s.life).clamp(0.0, 1.0)), (s.to - s.muzzle).normalize_or(Vec3::Z)),
+                },
             };
             s.geom = match s.path {
                 ShotPath::Sprite => Geom::Billboard { c: pos },

@@ -400,20 +400,23 @@ lightColor = 0.9 0.4 0.2
 
 A beam drawn as a model (a mining beam, `classLabel = "minebm"`, and in Armada
 II and Fleet Operations also a tractor beam `tractor_bm`, a holding beam
-`holding_bm` and a hologram generator's ordnance `hologenerator`) is its
-`shotGeometry` model with its origin at the firing point and its +z axis toward
-the target, scaled `radiusScale` across and the target distance over
-`lengthScale` along. Model the beam one unit wide and as long as
-`lengthScale` units on +z, and it reaches the target at any range. Left out, or
-zero or below, the scales take the engine's class defaults in Armada II and
-Fleet Operations (the same for all four classes) and 1 in Armada I and Native.
-The model shows at full length the whole time, with its own colour, blend and
-animation; a tractor or holding beam for as long as it is on, a hologram
-generator's for its ordnance's `lifeSpan`. The mining beam is drawn so in every
-look, the other three in the Stock look (the Remaster look keeps its cone). The
-tractor beam ends at the target's centre (the original ends it on the hardpoint
-its weapon picked). A model beam ends at once when its target is gone, with no
-fade.
+`holding_bm`, a hologram generator's ordnance `hologenerator`, a Borg bore
+`borgbore`, a technology assimilation beam `tech_assim_beam`, a resource
+extraction beam `resourceextractionbeam` and a shield disruptor beam
+`shield_disruptor`) is its `shotGeometry` model with its origin at the firing
+point and its +z axis toward the target, scaled `radiusScale` across and the
+target distance over `lengthScale` along. Model the beam one unit wide and as
+long as `lengthScale` units on +z, and it reaches the target at any range. Left
+out, or zero or below, the scales take the engine's class defaults in Armada II
+and Fleet Operations (the same for all model beam classes) and 1 in Armada I
+and Native. The model shows at full length the whole time, with its own colour,
+blend and animation; a toggled beam for as long as it is on (at most for the
+weapon's `duration`), a hologram generator's for its ordnance's `lifeSpan`. The
+mining beam is drawn so in every look, the other classes in the Stock look (the
+Remaster look keeps its own recipe). The tractor beam ends on the target
+hardpoint its weapon picked (falling back to the target's centre when the model
+has none); the other model beams end at the target's centre. A model beam ends
+at once when its target is gone, with no fade.
 
 ```ini title="mymod_tractor_o.odf"
 classLabel = "tractor_bm"
@@ -421,6 +424,17 @@ shotGeometry = "mymod_tractor.sod"
 radiusScale = 3.0
 lengthScale = 8.0
 ```
+
+In Armada II and Fleet Operations, under the Stock look, two other special
+ordnance classes are drawn as their `shotGeometry` model at unit scale:
+
+- A micro drain shot (`classLabel = "micro"`) leaves the firing hardpoint along
+  a straight line at `shotSpeed`, facing its flight, until `lifeSpan` or its
+  hit.
+- A transwarp drive ordnance (`classLabel = "transwarpdrive"`) appears
+  `initialDistance` ahead of the firing ship, facing its destination, for
+  `lifeSpan`. Under the Fleet Operations profiles, when the target is an object
+  the destination is that object's place; otherwise it is the target point.
 
 A nanite shot (ordnance class `nanitesordnance`) rolls by `rollRate` (a built-in
 default when absent). While it has a target it spins steadily at `rollRate` radians a second. Once it

@@ -9,8 +9,9 @@
 //! family, one elsewhere), re-posed every frame, with no grow, fade or spin of its own (the model's animation and
 //! blend are its own). The shape is the model's own, so a beam is a cone where the model is one (grades: the keys and
 //! the model reference read from data; the scale rule, the defaults and the classes read from the executable, static;
-//! the cone look stated by a player). The tractor beam ends on the target hardpoint its weapon picked in the original;
-//! STA64 ends every model beam at the target's centre (INTERIM). A model beam ends at once when its target is gone.
+//! the cone look stated by a player). The tractor beam ends on the target hardpoint its weapon picked (falling back to
+//! the target's centre when the model has none); the other model beams end at the target's centre. A model beam ends at
+//! once when its target is gone.
 //! The tractor and holding beams show at full length for as long as they are on, the hologram generator's for its
 //! ordnance's `lifeSpan`.
 //!
@@ -40,6 +41,10 @@ use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
 use crate::sim_link::ContentRes;
 use crate::viewer::Mounted;
+
+/// The tractor beam's ordnance class: its model beam ends on the target hardpoint its weapon picked, unlike the other
+/// model beam classes which end at the target's centre (read from the executable, static).
+pub const TRACTOR_BEAM_CLASS: &str = "tractor_bm";
 
 /// A beam entity drawn as its ordnance's model: `radius` is `radiusScale`, `length` is `lengthScale`.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
