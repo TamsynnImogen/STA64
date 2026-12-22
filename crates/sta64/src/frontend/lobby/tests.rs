@@ -1336,3 +1336,14 @@ fn a_local_build_is_named_by_its_sim_fingerprint_in_the_handshake() {
     let other = format!("dev-{:016x}", !sta_sim::SIM_FINGERPRINT);
     assert!(!id(super::build_id(None)).matches(&id(other)), "local builds with other sim sources do not play together");
 }
+
+/// The status box keeps its full height unless the map depth button sits under it.
+#[test]
+fn the_status_box_shrinks_only_where_the_map_depth_control_shows() {
+    let full = layout::region(MSlot::Status);
+    assert_eq!(layout::status_region(false), full);
+    let short = layout::status_region(true);
+    assert!(short.h < full.h && short.y + short.h < layout::region(MSlot::MapDepth).y, "{short:?}");
+    let depth = layout::region(MSlot::MapDepth);
+    assert!(depth.y + depth.h <= layout::region(MSlot::BuildTime).y);
+}

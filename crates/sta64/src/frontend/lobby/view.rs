@@ -232,7 +232,7 @@ fn join_form(p: &mut Box_, ctx: &Ctx) {
 /// What the lobby shows when there is no room yet (still connecting) or it is over.
 fn empty_lobby(p: &mut Box_, ctx: &Ctx) {
     title(p, ctx, &cap(ctx, "multiplayer", "Multiplayer"));
-    block(p, MSlot::Status, region(MSlot::Status).px(ctx.b), |d| {
+    block(p, MSlot::Status, layout::status_region(ctx.data.map_depth_offered()).px(ctx.b), |d| {
         d.spawn(line(ctx.theme, tr("Connecting to the relay..."), ctx.theme.text_size, ctx.theme.text));
     });
     act_button(p, ctx, MSlot::Leave, &cap(ctx, "previous_menu", "Leave"), MpAct::Leave, true);
@@ -352,7 +352,7 @@ fn lobby(p: &mut Box_, ctx: &Ctx) {
     }
     // What to do next, in plain words.
     let status = status_lines(ctx, s, &view);
-    block(p, MSlot::Status, region(MSlot::Status).px(ctx.b), |d| {
+    block(p, MSlot::Status, layout::status_region(ctx.data.map_depth_offered()).px(ctx.b), |d| {
         for (text, colour) in &status {
             d.spawn(line(t, text.clone(), t.text_size, *colour));
         }
