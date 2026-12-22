@@ -1,4 +1,4 @@
-# PR #: The hull lighting key (H) is removed
+# PR #2508: The hull lighting key (H) is removed
 
 Evidence grade: not measured (a STA64 debugging key; no original has it).
 
