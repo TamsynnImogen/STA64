@@ -13,3 +13,4 @@
 - [ ] Starbase capture view: the Fleet Operations repair effect (`fleet_repair_effects`) drops every other timed effect on its target, the shared view included; whether the hooks' repair also ends the original's timed view is not read.
 - [ ] Starbase capture view: whether a replace-vessel special (`transferStats`) carries a running capture view to the new station is not read; STA64 does not carry it.
 - [ ] Snapshot check: a remodulation naming a uni-ordnance weapon is accepted for any such weapon, not only one with a boarding rate; tighten to `boarding_rate > 0` when the file is next touched.
+- [?] When a remodulation ends, the invincible override is written false, so a class whose policy makes it invincible loses that 5 s after an FO capture (older than this PR). Probably matches the original clearing the flag when the effect ends; confirm (review of #2505).
