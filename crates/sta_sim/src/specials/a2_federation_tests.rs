@@ -6,7 +6,7 @@ use sta_content::{
     A2Effect, A2SpecialDef, A2Target, ContentDb, DefRef, FederationWeaponDef, Hardpoint, MapDef,
     MoveStats, Profile, SelfDestructBlast, ShieldDef, UnitDef, WeaponDef, WeaponKind,
 };
-use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
 use crate::command::{Command, CommandKind, Edit, Order, Subsystem, Target};
 use crate::event::SimEvent;
@@ -482,12 +482,77 @@ fn hologram_projects_then_cancels_without_replacing_source() {
     assert_eq!(out.view.appearance.projected_model(source), Some(model));
     assert_eq!(out.view.perceived_owner(source), Some(PlayerId(1)));
     let cancelled = sim.step(&[cast(0, source, 2, Target::None)]);
-    assert_eq!(cancelled.view.appearance.projected_model(source), None);
+    assert_eq!(cancelled.view.appearance.projected_model(source), Some(model), "the projection runs out, it does not vanish");
+    let mut last = cancelled;
+    for _ in 0..TICK_HZ {
+        last = sim.step(&[]);
+    }
+    assert_eq!(last.view.appearance.projected_model(source), None);
+    let cancelled = last;
     assert_eq!(cancelled.view.perceived_owner(source), Some(PlayerId(0)));
     assert_eq!(
         cancelled.view.unit(source).unwrap().def,
         sim.content.as_ref().unwrap().key("source").unwrap()
     );
+}
+
+/// Ticks (after the switch-off order) for which the projection is still shown, counted until it is gone.
+fn ticks_shown_after_switch_off(sim: &mut Sim, source: EntityId, model: ContentKey) -> u32 {
+    let mut shown = 0;
+    while sim.step(&[]).view.appearance.projected_model(source) == Some(model) {
+        shown += 1;
+        assert!(shown <= TICK_HZ, "the projection runs out");
+    }
+    shown
+}
+
+#[test]
+fn a_switched_off_hologram_runs_out_within_half_a_second_in_every_armada_two_profile() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = world(profile);
+        let source = spawn(&mut sim, "source", 0, 0);
+        let enemy = spawn(&mut sim, "target", 1, 80);
+        let model = sim.units.get(enemy).unwrap().def;
+        sim.step(&[cast(0, source, 2, Target::Entity(enemy))]);
+        sim.step(&[cast(0, source, 2, Target::None)]);
+        let shown = ticks_shown_after_switch_off(&mut sim, source, model);
+        assert!((1..=TICK_HZ / 2).contains(&shown), "{profile:?}: shown {shown} ticks");
+        assert_eq!(sim.step(&[]).view.perceived_owner(source), Some(PlayerId(0)));
+    }
+}
+
+#[test]
+fn a_hologram_ordered_on_again_while_running_out_has_no_gap() {
+    let mut sim = world(Profile::Sta2Classic);
+    let source = spawn(&mut sim, "source", 0, 0);
+    let enemy = spawn(&mut sim, "target", 1, 80);
+    let model = sim.units.get(enemy).unwrap().def;
+    sim.step(&[cast(0, source, 2, Target::Entity(enemy))]);
+    sim.step(&[cast(0, source, 2, Target::None)]);
+    for _ in 0..3 {
+        let out = sim.step(&[]);
+        assert_eq!(out.view.appearance.projected_model(source), Some(model), "no gap before the re-order");
+    }
+    let again = sim.step(&[cast(0, source, 2, Target::Entity(enemy))]);
+    assert_eq!(again.view.appearance.projected_model(source), Some(model));
+    for _ in 0..TICK_HZ {
+        assert_eq!(sim.step(&[]).view.appearance.projected_model(source), Some(model), "it stays up as a fresh projection");
+    }
+    assert_eq!(sim.step(&[cast(0, source, 2, Target::None)]).view.appearance.projected_model(source), Some(model));
+}
+
+#[test]
+fn a_running_out_hologram_that_outlasts_the_run_out_is_refused_on_load() {
+    let mut sim = world(Profile::Sta2Classic);
+    let source = spawn(&mut sim, "source", 0, 0);
+    let enemy = spawn(&mut sim, "target", 1, 80);
+    sim.step(&[cast(0, source, 2, Target::Entity(enemy))]);
+    sim.step(&[cast(0, source, 2, Target::None)]);
+    let db = sim.content.clone();
+    let ok = |sim: &Sim| sim.specials.a2.federation.valid(sim.clock, &sim.units, db.as_deref());
+    assert!(ok(&sim), "a fresh run-out is valid");
+    sim.specials.a2.federation.stretch_run_out(TICK_HZ.into());
+    assert!(!ok(&sim), "a run-out beyond the half second is not");
 }
 
 #[test]
