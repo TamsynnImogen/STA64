@@ -1346,6 +1346,43 @@ fn a_stuffed_craft_opens_its_gate_and_the_partner_sounds_the_closing() {
     }
 }
 
+#[test]
+fn a_gate_that_emptied_its_queue_keeps_its_closing_end_through_a_snapshot() {
+    use crate::command::WormholeEdit;
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
+        let d = db_of(profile, false);
+        let (mut sim, a, _) = world_of(&d, &[(1000, 0), (5000, 5000)], &[]);
+        let gates = [label_id(&sim, "G0"), label_id(&sim, "G1")];
+        let stuff = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::Wormhole(WormholeEdit::Stuff(gates[0], a))) };
+        sim.step(&[stuff]);
+        // Save once the stuffed gate's queue has emptied and the pair is still open.
+        let mut waited = 0;
+        while sim.wormhole_transit.emptied.is_empty() {
+            assert!(waited < 30 * 30, "{profile:?}: the queue never emptied");
+            sim.step(&[]);
+            waited += 1;
+        }
+        assert!(sim.wormhole_transit.emptied.contains_key(&gates[0]), "{profile:?}");
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&d))).unwrap();
+        assert_eq!(restored.wormhole_transit, sim.wormhole_transit, "{profile:?}");
+        assert_eq!(restored.digest(), sim.digest(), "{profile:?}");
+        let (mut closing, mut restored_closing) = (Vec::new(), Vec::new());
+        for _ in 0..30 * 30 {
+            let (x, y) = (sim.step(&[]), restored.step(&[]));
+            assert_eq!(x.events, y.events, "{profile:?}");
+            assert_eq!(sim.digest(), restored.digest(), "{profile:?}");
+            for (events, into) in [(&x.events, &mut closing), (&y.events, &mut restored_closing)] {
+                into.extend(events.iter().filter_map(|e| match *e {
+                    SimEvent::WormholeClosing { gate } => Some(gate),
+                    _ => None,
+                }));
+            }
+        }
+        assert_eq!(closing, [gates[1]], "{profile:?}: the partner of the emptied gate sounds the closing");
+        assert_eq!(restored_closing, closing, "{profile:?}: and does so after the load too");
+    }
+}
+
 /// The fake content under `profile` with `fx_drone`, a cruiser whose class Roots refuses automatic
 /// ways through gates (what the content gives a Roots class with `percentNebulaWarn = 0`; the
 /// other games never set it).
