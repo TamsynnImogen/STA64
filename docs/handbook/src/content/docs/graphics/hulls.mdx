@@ -139,8 +139,10 @@ material from `light.odf` in place of each mesh's own: `ghostAmbient`,
 in the original engine). In the Armada II and Fleet Operations profiles the
 copy's team groups (`team*` materials) take the team colour times
 `ghostTeamColorFactor`; without the key the factor is 0 and those groups go
-black. Armada I has no such key and keeps the team colour. The Native profile
-uses the three colours only when all three are given. The Remaster look dims the
+black. Armada I has no such key and keeps the team colour; how its own copies'
+pass uses the three colours is not traced yet, so Armada I copies are drawn as in
+the Armada II family. The Native profile keeps no station copies; its asteroid
+copies use the three colours only when all three are given. The Remaster look dims the
 copy and keeps the team colour. Planet copies keep a measured brightness instead
 of the material.
 
