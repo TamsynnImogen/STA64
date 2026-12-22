@@ -57,6 +57,8 @@ pub fn ghost_site_with_context(
     production: &[sta_sim::production::view::ProductionView],
 ) -> GhostSite {
     let facing = site::cardinal_heading(turns);
+    // The depth the match counts, as the sim tests the site by it.
+    let depth = view.attrs.map_depth;
     let pending: Vec<_> = production
         .iter()
         .filter(|row| row.builder != builder)
@@ -108,15 +110,15 @@ pub fn ghost_site_with_context(
                 sta_sim::world::EntityKind::of_def(def) != sta_sim::world::EntityKind::Projectile
             })
         })
-        .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading));
+        .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth));
     let reserved = pending.iter().map(|pending| {
-        site::obstacle(db, pending.def, pending.pos, pending.heading)
+        site::obstacle(db, pending.def, pending.pos, pending.heading, depth)
             .unwrap_or_else(|| site::placement_bounds(db, pending.def, pending.pos, pending.heading).into())
     });
     let limits = if parent.is_some() { None } else { bounds };
     let status = site::check_candidate(
         limits,
-        site::candidate(db, what, at, heading),
+        site::candidate(db, what, at, heading, depth),
         others
             .chain(reserved)
             .chain(regions.iter().filter_map(|region| site::region_obstacle(db, region)))
@@ -152,6 +154,10 @@ mod tests {
     }
 
     fn world_with_regions(planets: &[i32], regions: Vec<Region>) -> (Sim, Arc<ContentDb>, EntityId) {
+        world_in(planets, regions, sta_content::fake::db().profile(), sta_content::MapDepth::Normal)
+    }
+
+    fn world_in(planets: &[i32], regions: Vec<Region>, profile: sta_content::Profile, depth: sta_content::MapDepth) -> (Sim, Arc<ContentDb>, EntityId) {
         let fake = sta_content::fake::db();
         let mut rig = UnitDef::new("fx_rig", "constructionrig");
         rig.race = "fx".into();
@@ -162,7 +168,7 @@ mod tests {
         planet.radius = Fixed::from_int(200);
         planet.resource = Some(2);
         planet.can_have_orbital_station = true;
-        let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone()).unit(rig).unit(orbital).unit(planet);
+        let mut b = ContentDb::builder().profile(profile).features(fake.features().clone()).unit(rig).unit(orbital).unit(planet);
         for w in fake.weapons() {
             b = b.weapon(w.clone());
         }
@@ -178,7 +184,7 @@ mod tests {
             map: Arc::new(map),
             content: db.clone(),
             players: vec![seat(0), seat(1)],
-            options: GameOptions::default(),
+            options: GameOptions { map_depth: depth, ..GameOptions::default() },
         });
         let mut spawn = |odf: &str, at| {
             let id = sim.units.next_id();
@@ -351,6 +357,30 @@ mod tests {
         assert_eq!(build_order(&feed, None, &armed, touching).unwrap().1,
             Order::Build { builder: rig, what, at: Some(touching) });
         assert!(build(&mut sim, rig, what, touching), "exact edge contact is admitted by the sim");
+    }
+
+    /// The deep map depth's vertical band reaches the client: the ghost shows what the sim accepts,
+    /// for a station standing high above the site and for one level with it.
+    #[test]
+    fn the_ghost_follows_the_match_depth_as_the_sim_does() {
+        use sta_content::{MapDepth, Profile};
+        let high = Vec3 { y: Fixed::from_int(1_000), ..v(3000, 3000) };
+        let level = v(3000, 3000);
+        let diagonal = v(3074, 3074);
+        for (depth, standing, expected) in [
+            (MapDepth::Normal, high, false),
+            (MapDepth::Skinny, high, false),
+            (MapDepth::Deep, high, true),
+            (MapDepth::Deep, level, false),
+        ] {
+            let (mut sim, db, rig) = world_in(&[1000], Vec::new(), Profile::Sta2Classic, depth);
+            let what = db.key("fx_station").unwrap();
+            spawn_at(&mut sim, &db, "fx_station", standing);
+            fund(&mut sim);
+            let shown = ghost_site(&db, None, &sim.view(), what, rig, diagonal).status;
+            assert_eq!(shown.is_ok(), expected, "{depth:?} {standing:?}: the ghost");
+            assert_eq!(build(&mut sim, rig, what, diagonal), expected, "{depth:?} {standing:?}: the sim");
+        }
     }
 
     #[test]

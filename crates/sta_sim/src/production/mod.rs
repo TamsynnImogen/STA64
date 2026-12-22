@@ -665,6 +665,7 @@ impl Production {
         bounds: Option<&(Vec3, Vec3)>,
         regions: &[sta_content::Region],
         retained: &[site::Bounds],
+        depth: sta_content::MapDepth,
     ) -> bool {
         let Some(b) = units.get(builder) else {
             return false;
@@ -740,14 +741,14 @@ impl Production {
                             && Some(u.id) != parent_planet
                             && u.kind != EntityKind::Projectile
                     })
-                    .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading));
+                    .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, depth));
                 let reserved = self
                     .deploys
                     .iter()
                     .filter(|(id, _)| *id != builder)
                     .map(|(_, d)| {
                         let heading = site::cardinal_heading(d.turns);
-                        site::obstacle(db, d.def, d.at, heading)
+                        site::obstacle(db, d.def, d.at, heading, depth)
                             .unwrap_or_else(|| site::placement_bounds(db, d.def, d.at, heading).into())
                     });
                 let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
@@ -763,7 +764,7 @@ impl Production {
                 };
                 if site::check_candidate(
                     limits,
-                    site::candidate(db, what, at, outward.unwrap_or_else(|| site::cardinal_heading(turns))),
+                    site::candidate(db, what, at, outward.unwrap_or_else(|| site::cardinal_heading(turns)), depth),
                     obstacles
                         .chain(reserved)
                         .chain(cocoons)

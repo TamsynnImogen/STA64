@@ -72,6 +72,10 @@ pub struct AttrsView {
     /// and when the match has warp allowed. No state of its own.
     #[serde(default)]
     pub match_warp_off: bool,
+    /// The match's map depth as it counts for the content ([`crate::Sim::map_depth`]); a client or a
+    /// computer player tests a building site by it, as the sim does. No state of its own.
+    #[serde(default)]
+    pub map_depth: sta_content::MapDepth,
     /// The move mode each live unit's last move order named (SIM-76, ADR 0011 G4),
     /// ascending id; absence means the order took the content's default
     /// ([`crate::Sim::move_mode`] resolves it).
@@ -203,6 +207,7 @@ impl Attrs {
             mission_switches: Default::default(),
             game_speed: None,
             match_warp_off: false,
+            map_depth: sta_content::MapDepth::Normal,
             move_modes: Vec::new(),
             order_rows: Vec::new(),
             group_targets: Vec::new(),

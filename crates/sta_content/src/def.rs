@@ -1485,6 +1485,13 @@ pub const STARBASE_FOOTPRINT_BUFFER: f64 = 100.0;
 /// and every other game default to 0 (read from the executable, static).
 pub const ROOTS_SOUTH_BUFFER: f64 = 0.1;
 
+/// The engine default of `downBuffer` and, outside Roots, of `upBuffer`: the vertical margin of a site's
+/// object scan on the deep map depth (read from the executable and the Fleet Operations hooks, static).
+pub const STOCK_VERTICAL_BUFFER: f64 = 200.0;
+
+/// Roots' engine default for an absent `downBuffer` (read from the executable, static).
+pub const ROOTS_DOWN_BUFFER: f64 = 300.0;
+
 /// An attack pattern a Roots class picks with its buffer slots ([`UnitDef::buffer_attack_pattern`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BufferPattern {
@@ -1540,6 +1547,19 @@ impl UnitDef {
             let default = if key == "southBuffer" && profile == crate::Profile::Fo4 { ROOTS_SOUTH_BUFFER } else { 0.0 };
             Fixed::from_f64(self.raw.f32(key).filter(|v| v.is_finite()).map_or(default, f64::from))
         })
+    }
+
+    /// The margins the object scan adds below and above a site's model box on the deep map depth, in that
+    /// order. `downBuffer` defaults to [`STOCK_VERTICAL_BUFFER`] (Roots: [`ROOTS_DOWN_BUFFER`]); `upBuffer`
+    /// likewise, except that Roots has no such key: its slot holds `shieldScale`, which is the margin there
+    /// (absent 0). A non-finite value counts as absent (read from the executable, static).
+    pub fn station_vertical_margins(&self, profile: crate::Profile) -> (Fixed, Fixed) {
+        let read = |key: &str, default: f64| Fixed::from_f64(self.raw.f32(key).filter(|v| v.is_finite()).map_or(default, f64::from));
+        if profile == crate::Profile::Fo4 {
+            (read("downBuffer", ROOTS_DOWN_BUFFER), read("shieldScale", 0.0))
+        } else {
+            (read("downBuffer", STOCK_VERTICAL_BUFFER), read("upBuffer", STOCK_VERTICAL_BUFFER))
+        }
     }
 
     /// Roots: the attack pattern this class's buffer slots choose for a ship with none ordered that a

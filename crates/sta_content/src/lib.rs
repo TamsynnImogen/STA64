@@ -85,7 +85,7 @@ pub use a1_physics::A1Dynamics;
 pub use db::ContentBuilder;
 pub use db::ContentDb;
 pub use db::DEFAULT_TECH_TREE;
-pub use def::ROOTS_SOUTH_BUFFER;
+pub use def::{ROOTS_DOWN_BUFFER, ROOTS_SOUTH_BUFFER, STOCK_VERTICAL_BUFFER};
 pub use def::BufferPattern;
 pub use def::STARBASE_FOOTPRINT_BUFFER;
 pub use def::A1BaseOfficers;

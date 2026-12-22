@@ -3,7 +3,7 @@
 //! starbases left to the grid, and the side buffers per game. Invented boxes.
 
 use super::*;
-use sta_content::Profile;
+use sta_content::{MapDepth, Profile};
 use site::{Bounds, Obstacle, SiteError, candidate, check_candidate, obstacle};
 
 /// Stations from ODF text, each with a model box of x -50..50, z -50..50.
@@ -40,8 +40,8 @@ fn rotating(db: ContentDb) -> ContentDb {
 
 /// Whether `what` may stand at `at` next to `others` already standing, on an unbounded map.
 fn place(db: &ContentDb, what: &str, at: Vec3, others: &[(&str, Vec3)]) -> Result<(), SiteError> {
-    let others: Vec<Obstacle> = others.iter().filter_map(|(name, pos)| obstacle(db, db.key(name).unwrap(), *pos, site::FORWARD)).collect();
-    check_candidate(None, candidate(db, db.key(what).unwrap(), at, site::FORWARD), others)
+    let others: Vec<Obstacle> = others.iter().filter_map(|(name, pos)| obstacle(db, db.key(name).unwrap(), *pos, site::FORWARD, MapDepth::Normal)).collect();
+    check_candidate(None, candidate(db, db.key(what).unwrap(), at, site::FORWARD, MapDepth::Normal), others)
 }
 
 fn yard(buffer: i32) -> String {
@@ -71,7 +71,7 @@ fn object_test_ignores_the_footprint_buffer() {
         // A ship's square of half-width 10 whose edge is `d` from the box edge blocks iff d < 10.
         let ship = |d: i32| Obstacle::from(Bounds::centered(v(50 + d, 0), Fixed::from_int(10), Fixed::from_int(10)));
         for name in ["bare", "padded"] {
-            let at = candidate(&db, db.key(name).unwrap(), v(0, 0), site::FORWARD);
+            let at = candidate(&db, db.key(name).unwrap(), v(0, 0), site::FORWARD, MapDepth::Normal);
             assert_eq!(check_candidate(None, at, [ship(9)]), Err(SiteError::Blocked), "{profile:?} {name}");
             assert_eq!(check_candidate(None, at, [ship(10)]), Ok(()), "{profile:?} {name}");
         }
@@ -87,16 +87,16 @@ fn map_edge_keeps_the_buffered_footprint_inside_the_margin() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let db = stations(profile, &[("padded", &padded)]);
         let what = db.key("padded").unwrap();
-        assert_eq!(check_candidate(Some(&map), candidate(&db, what, at, site::FORWARD), []), Ok(()), "{profile:?}: no header margin");
+        assert_eq!(check_candidate(Some(&map), candidate(&db, what, at, site::FORWARD, MapDepth::Normal), []), Ok(()), "{profile:?}: no header margin");
         let db = with_edge_buffer(db, 100);
-        assert_eq!(check_candidate(Some(&map), candidate(&db, what, at, site::FORWARD), []), Err(SiteError::OffMap), "{profile:?}");
+        assert_eq!(check_candidate(Some(&map), candidate(&db, what, at, site::FORWARD, MapDepth::Normal), []), Err(SiteError::OffMap), "{profile:?}");
         // Strictly inside: the buffered box may not end on the margin either.
-        assert_eq!(check_candidate(Some(&map), candidate(&db, what, v(170, 1_000), site::FORWARD), []), Err(SiteError::OffMap), "{profile:?}");
-        assert_eq!(check_candidate(Some(&map), candidate(&db, what, v(171, 1_000), site::FORWARD), []), Ok(()), "{profile:?}");
+        assert_eq!(check_candidate(Some(&map), candidate(&db, what, v(170, 1_000), site::FORWARD, MapDepth::Normal), []), Err(SiteError::OffMap), "{profile:?}");
+        assert_eq!(check_candidate(Some(&map), candidate(&db, what, v(171, 1_000), site::FORWARD, MapDepth::Normal), []), Ok(()), "{profile:?}");
     }
     // Armada I has no such margin.
     let db = with_edge_buffer(stations(Profile::Sta1Classic, &[("padded", &padded)]), 100);
-    assert_eq!(candidate(&db, db.key("padded").unwrap(), at, site::FORWARD).edge_margin, None);
+    assert_eq!(candidate(&db, db.key("padded").unwrap(), at, site::FORWARD, MapDepth::Normal).edge_margin, None);
 }
 
 /// A negative `footprintBuffer` is used as written: it shrinks the box the map edge and the
@@ -110,8 +110,8 @@ fn a_negative_footprint_buffer_shrinks_the_edge_and_grid_box() {
         let db = with_edge_buffer(stations(profile, &[("narrow", &narrow), ("padded", &padded)]), 100);
         let what = db.key("narrow").unwrap();
         // At 135 the model box reaches x = 85, past the margin; shrunk by 20 it starts at 105.
-        assert_eq!(check_candidate(Some(&map), candidate(&db, what, v(135, 1_000), site::FORWARD), []), Ok(()), "{profile:?}");
-        assert_eq!(check_candidate(Some(&map), candidate(&db, what, v(120, 1_000), site::FORWARD), []), Err(SiteError::OffMap), "{profile:?}");
+        assert_eq!(check_candidate(Some(&map), candidate(&db, what, v(135, 1_000), site::FORWARD, MapDepth::Normal), []), Ok(()), "{profile:?}");
+        assert_eq!(check_candidate(Some(&map), candidate(&db, what, v(120, 1_000), site::FORWARD, MapDepth::Normal), []), Err(SiteError::OffMap), "{profile:?}");
         // At 140 the shrunk box (110..170) stays clear of the padded station's grid (-100..100).
         assert_eq!(place(&db, "narrow", v(140, 0), &[("padded", v(0, 0))]), Ok(()), "{profile:?}");
         assert_eq!(place(&db, "narrow", v(115, 0), &[("padded", v(0, 0))]), Err(SiteError::Blocked), "{profile:?}");
@@ -137,7 +137,7 @@ fn starbases_block_only_through_the_station_grid() {
     // Armada I keeps every object in the test.
     let db = stations(Profile::Sta1Classic, &[("base", starbase)]);
     let base = db.key("base").unwrap();
-    assert!(obstacle(&db, base, v(0, 0), site::FORWARD).unwrap().body.is_some());
+    assert!(obstacle(&db, base, v(0, 0), site::FORWARD, MapDepth::Normal).unwrap().body.is_some());
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn rotated_footprint_adds_the_buffer_on_every_side() {
             let grown = int(-32, -32, 32, 32);
             let expected = Bounds { min: (body.min.0 + grown.min.0, body.min.1 + grown.min.1), max: (body.max.0 + grown.max.0, body.max.1 + grown.max.1) };
             assert_eq!(site::station_clearance(&db, yard, v(0, 0), heading), expected, "{profile:?} {turns}");
-            assert_eq!(candidate(&db, yard, v(0, 0), heading).clearance, expected, "{profile:?} {turns}");
+            assert_eq!(candidate(&db, yard, v(0, 0), heading, MapDepth::Normal).clearance, expected, "{profile:?} {turns}");
         }
     }
 }
@@ -194,13 +194,100 @@ fn roots_south_buffer_defaults_to_its_engine_value() {
     assert_eq!(db.unit(db.key("yard").unwrap()).unwrap().station_placement_margins(Profile::Fo4), [Fixed::ZERO; 4]);
 }
 
+/// A ship at height `y` with bounding radius `r` whose square reaches the box of a yard at the origin.
+fn aloft(y: i32, r: i32) -> Obstacle {
+    let at = Vec3 { y: Fixed::from_int(y), ..v(0, 0) };
+    Obstacle { height: Some((at.y, Fixed::from_int(r))), ..Obstacle::from(Bounds::centered(at, Fixed::from_int(10), Fixed::from_int(10))) }
+}
+
+fn blocked(db: &ContentDb, depth: MapDepth, other: Obstacle) -> bool {
+    let at = candidate(db, db.key("yard").unwrap(), v(0, 0), site::FORWARD, depth);
+    check_candidate(None, at, [other]) == Err(SiteError::Blocked)
+}
+
 #[test]
-fn objects_above_or_below_the_footprint_still_block() {
-    // No map-depth option: every map plays the default depth, where down/upBuffer have no effect.
+fn objects_above_or_below_the_footprint_block_unless_the_depth_is_deep() {
+    // The yard's box is flat (height 0); the margins below and above are 10.
     let text = "classLabel = \"shipyard\"\ndownBuffer = 10\nupBuffer = 10\n";
-    let db = stations(Profile::Sta2Classic, &[("yard", text)]);
-    let high = Obstacle::from(Bounds::centered(Vec3 { y: Fixed::from_int(1_000), ..v(0, 0) }, Fixed::from_int(10), Fixed::from_int(10)));
-    assert_eq!(check_candidate(None, candidate(&db, db.key("yard").unwrap(), v(0, 0), site::FORWARD), [high]), Err(SiteError::Blocked));
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let db = stations(profile, &[("yard", text)]);
+        for depth in [MapDepth::Skinny, MapDepth::Normal] {
+            assert!(blocked(&db, depth, aloft(1_000, 10)), "{profile:?} {depth:?}: every height blocks");
+        }
+        // Deep: blocked only where the object's sphere reaches the band -10..10 (strictly).
+        assert!(!blocked(&db, MapDepth::Deep, aloft(1_000, 10)), "{profile:?}");
+        assert!(blocked(&db, MapDepth::Deep, aloft(19, 10)), "{profile:?}");
+        assert!(!blocked(&db, MapDepth::Deep, aloft(20, 10)), "{profile:?}");
+        assert!(blocked(&db, MapDepth::Deep, aloft(-19, 10)), "{profile:?}");
+        assert!(!blocked(&db, MapDepth::Deep, aloft(-20, 10)), "{profile:?}");
+        // The band follows the site's own height.
+        let high = candidate(&db, db.key("yard").unwrap(), Vec3 { y: Fixed::from_int(500), ..v(0, 0) }, site::FORWARD, MapDepth::Deep);
+        assert_eq!(check_candidate(None, high, [aloft(0, 10)]), Ok(()), "{profile:?}");
+        assert_eq!(check_candidate(None, high, [aloft(485, 10)]), Err(SiteError::Blocked), "{profile:?}");
+    }
+}
+
+#[test]
+fn the_vertical_margins_default_per_game_and_roots_takes_its_upper_one_from_shield_scale() {
+    // Absent keys: 200 each (stock and the Fleet Operations hooks); Roots 300 below and no margin above.
+    let bare = "classLabel = \"shipyard\"\n";
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let db = stations(profile, &[("yard", bare)]);
+        assert!(blocked(&db, MapDepth::Deep, aloft(209, 10)), "{profile:?}");
+        assert!(!blocked(&db, MapDepth::Deep, aloft(210, 10)), "{profile:?}");
+        assert!(blocked(&db, MapDepth::Deep, aloft(-209, 10)), "{profile:?}");
+        assert!(!blocked(&db, MapDepth::Deep, aloft(-210, 10)), "{profile:?}");
+    }
+    let db = stations(Profile::Fo4, &[("yard", bare)]);
+    assert!(blocked(&db, MapDepth::Deep, aloft(-309, 10)));
+    assert!(!blocked(&db, MapDepth::Deep, aloft(-310, 10)));
+    assert!(blocked(&db, MapDepth::Deep, aloft(9, 10)));
+    assert!(!blocked(&db, MapDepth::Deep, aloft(10, 10)));
+    // Roots has no `upBuffer` key; its slot is `shieldScale`.
+    let db = stations(Profile::Fo4, &[("yard", "classLabel = \"shipyard\"\nupBuffer = 500\nshieldScale = 100\ndownBuffer = 0\n")]);
+    assert!(blocked(&db, MapDepth::Deep, aloft(109, 10)));
+    assert!(!blocked(&db, MapDepth::Deep, aloft(110, 10)));
+    assert!(!blocked(&db, MapDepth::Deep, aloft(-10, 10)), "an authored zero below is zero");
+    // Stock reads `upBuffer`, not `shieldScale`.
+    let db = stations(Profile::Sta2Classic, &[("yard", "classLabel = \"shipyard\"\nupBuffer = 5\nshieldScale = 100\ndownBuffer = 5\n")]);
+    assert!(!blocked(&db, MapDepth::Deep, aloft(15, 10)));
+    assert!(blocked(&db, MapDepth::Deep, aloft(14, 10)));
+}
+
+#[test]
+fn only_the_armada_two_family_has_a_deep_depth() {
+    let text = "classLabel = \"shipyard\"\ndownBuffer = 10\nupBuffer = 10\n";
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let db = stations(profile, &[("yard", text)]);
+        assert!(blocked(&db, MapDepth::Deep, aloft(1_000, 10)), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_starbase_is_an_object_and_holds_no_grid_cells_on_the_deep_depth() {
+    let starbase = "classLabel = \"starbase\"\nis_starbase = 1\ndownBuffer = 10\nupBuffer = 10\n";
+    // Without grid cells of its own at any depth, so only the object layer is in play.
+    let unplanned = "classLabel = \"starbase\"\nis_starbase = 1\naddToPlanner = 0\n";
+    let bare = yard(0);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = stations(profile, &[("base", starbase), ("unplanned", unplanned), ("bare", &bare)]);
+        let (base, unplanned, new) = (db.key("base").unwrap(), db.key("unplanned").unwrap(), db.key("bare").unwrap());
+        let at = |depth, other, pos| {
+            let others: Vec<Obstacle> = obstacle(&db, other, pos, site::FORWARD, depth).into_iter().collect();
+            check_candidate(None, candidate(&db, new, v(60, 0), site::FORWARD, depth), others)
+        };
+        // Below deep: passed over by the object layer, blocking through its grid cells at 199, not at 200.
+        let grid = |depth, x| check_candidate(None, candidate(&db, new, v(x, 0), site::FORWARD, depth), obstacle(&db, base, v(0, 0), site::FORWARD, depth));
+        assert_eq!(at(MapDepth::Normal, unplanned, v(0, 0)), Ok(()), "{profile:?}");
+        assert_eq!(grid(MapDepth::Normal, 199), Err(SiteError::Blocked), "{profile:?}");
+        // Deep: it blocks as an object where it stands level with the site...
+        assert_eq!(at(MapDepth::Deep, unplanned, v(0, 0)), Err(SiteError::Blocked), "{profile:?}");
+        // ...is passed over far above it...
+        assert_eq!(at(MapDepth::Deep, unplanned, Vec3 { y: Fixed::from_int(2_000), ..v(0, 0) }), Ok(()), "{profile:?}");
+        // ...and, not registered in the planners, blocks no grid cells: its buffer reaches nothing.
+        assert_eq!(grid(MapDepth::Deep, 199), Ok(()), "{profile:?}");
+        assert!(obstacle(&db, base, v(0, 0), site::FORWARD, MapDepth::Deep).unwrap().grid.is_none(), "{profile:?}");
+    }
 }
 
 /// Whether a bare yard (box half side 50, no buffer) may stand `d` east of the centre of a
@@ -219,7 +306,7 @@ fn beside_nebula(profile: Profile, planned: bool, build_inside: bool, d: i32) ->
         odf: "neb".into(),
         shape: sta_content::RegionShape::Sphere { centre: v(0, 0), radius: Fixed::from_int(100) },
     };
-    check_candidate(None, candidate(&db, db.key("bare").unwrap(), v(d, 0), site::FORWARD), site::region_obstacle(&db, &region))
+    check_candidate(None, candidate(&db, db.key("bare").unwrap(), v(d, 0), site::FORWARD, MapDepth::Normal), site::region_obstacle(&db, &region))
 }
 
 #[test]
@@ -277,7 +364,7 @@ fn nebula_type_6_blocks_station_placement_in_object_layer() {
                 odf: "neb".into(),
                 shape: sta_content::RegionShape::Sphere { centre: v(0, 0), radius: Fixed::from_int(100) },
             };
-            let res = check_candidate(None, candidate(&db, db.key("bare").unwrap(), v(0, 0), site::FORWARD), site::region_obstacle(&db, &region));
+            let res = check_candidate(None, candidate(&db, db.key("bare").unwrap(), v(0, 0), site::FORWARD, MapDepth::Normal), site::region_obstacle(&db, &region));
             assert_eq!(res, expected, "{profile:?} nebulaType={kind}");
         }
     }
@@ -342,10 +429,10 @@ fn a_footprint_aligned_station_snaps_its_site_to_the_placement_grid() {
 fn place_on(db: &ContentDb, (lo, hi): (Vec3, Vec3), what: (&str, Vec3, u8), others: &[(&str, Vec3, u8)]) -> Result<(), SiteError> {
     let others: Vec<Obstacle> = others
         .iter()
-        .filter_map(|(name, pos, turns)| obstacle(db, db.key(name).unwrap(), *pos, site::cardinal_heading(*turns)))
+        .filter_map(|(name, pos, turns)| obstacle(db, db.key(name).unwrap(), *pos, site::cardinal_heading(*turns), MapDepth::Normal))
         .collect();
     let (name, at, turns) = what;
-    check_candidate(Some(&(lo, hi)), candidate(db, db.key(name).unwrap(), at, site::cardinal_heading(turns)), others)
+    check_candidate(Some(&(lo, hi)), candidate(db, db.key(name).unwrap(), at, site::cardinal_heading(turns), MapDepth::Normal), others)
 }
 
 const MAP: (Vec3, Vec3) = (Vec3::ZERO, Vec3 { x: Fixed::from_int(2_000), y: Fixed::ZERO, z: Fixed::from_int(2_000) });
@@ -410,8 +497,8 @@ fn a_rotated_station_counts_the_cells_of_its_turned_box() {
     let db = rotating(stations(Profile::Fo4, &[("yard", text), ("padded", &padded)]));
     let placed = [("padded", v(1_000, 1_000), 0)];
     // Turned twice, the east buffer faces the placed station: the grown box starts at x - 100.
-    let others: Vec<Obstacle> = obstacle(&db, db.key("padded").unwrap(), v(1_000, 1_000), site::FORWARD).into_iter().collect();
-    let turned = candidate(&db, db.key("yard").unwrap(), v(1_240, 1_000), site::cardinal_heading(2));
+    let others: Vec<Obstacle> = obstacle(&db, db.key("padded").unwrap(), v(1_000, 1_000), site::FORWARD, MapDepth::Normal).into_iter().collect();
+    let turned = candidate(&db, db.key("yard").unwrap(), v(1_240, 1_000), site::cardinal_heading(2), MapDepth::Normal);
     assert_eq!(check_candidate(None, turned, others), Ok(()), "exact");
     assert_eq!(place_on(&db, MAP, ("yard", v(1_240, 1_000), 2), &placed), Err(SiteError::Blocked));
     assert_eq!(place_on(&db, MAP, ("yard", v(1_250, 1_000), 2), &placed), Ok(()));
@@ -430,7 +517,7 @@ fn armada_one_and_native_keep_exact_rectangles() {
     for profile in [Profile::Sta1Classic, Profile::Native] {
         let db = stations(profile, &[("padded", &padded)]);
         let what = db.key("padded").unwrap();
-        assert_eq!(candidate(&db, what, v(1_000, 1_000), site::FORWARD).grid_cell, None, "{profile:?}");
+        assert_eq!(candidate(&db, what, v(1_000, 1_000), site::FORWARD, MapDepth::Normal).grid_cell, None, "{profile:?}");
         assert_eq!(place_on(&db, MAP, ("padded", v(1_100, 1_000), 0), &[("padded", v(1_000, 1_000), 0)]), Ok(()), "{profile:?}");
     }
 }
