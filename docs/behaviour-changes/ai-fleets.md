@@ -8,7 +8,7 @@ the rows that name them).
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | warship orders of a computer seat | Sta2Classic, Fo3, FleetOps4, Fo4 | attack waves of a drawn size and a home guard around the base | every carried-out goal forms a new fleet sent to its cell (attack, defend, explore and siege fleets with the engines' stages); escort goals guard their craft; no waves, no home guard | the engines' fleets carry out the strategic goals |
-| fleet destination height | Sta2Classic, Fo3, FleetOps4, Fo4 | waves moved to their targets' positions | drawn between a quarter and three quarters of the map's height from the seat's stream, kept on the map and in the combat band | the engines' execution draw |
+| fleet destination height | Sta2Classic, Fo3, FleetOps4, Fo4 | waves moved to their targets' positions | drawn between a quarter and three quarters of the map's height within the combat band, from the seat's stream, kept on the map | the engines' execution draw |
 | explore order | Fo4 | (no explore fleets) | explore fleets search and destroy | the Roots engine's explore stage |
 | siege and attack timing | Fo4 | (no fleets) | shorter siege rally, closer rally distance, more frequent station recheck, no attack rally wait | the Roots engine's constants |
 | `fleetAIRatio` | Sta2Classic, Fo3, FleetOps4, Fo4 | read, unused | outside missions each newly finished warship draws against it once; winners join strike forces (up to a fixed size), take no goal, and are sent to the best attack goals each planning pass | the engines' craft start |
