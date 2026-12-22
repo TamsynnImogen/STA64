@@ -9,7 +9,6 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use sta_assets::audio::SoundBank;
 use sta_content::{ContentDb, OdfIndex, Races};
 use sta_vfs::Vfs;
 
@@ -38,11 +37,11 @@ fn every_playable_race_has_voice_files_that_resolve() {
             let (index, _) = OdfIndex::build(&vfs);
             let Ok((db, _)) = ContentDb::load(&vfs, &index) else { continue };
             let (races, _) = Races::load(&vfs, &index);
-            let bank = SoundBank::load(&vfs);
+            let bank = db.profile().sound_lookup().bank(&vfs);
             // A resolver still mounted on the base game (what the match holds after the front
             // end's mod switch): the same units, looked up in the base events and files.
             let base = Vfs::mount_install(root, None).ok().filter(|_| m.is_some());
-            let stale = base.as_ref().map(|v| (SoundBank::load(v), v));
+            let stale = base.as_ref().map(|v| (sta_content::Profile::detect(v).sound_lookup().bank(v), v));
             for r in sta_content::race::skirmish_races(&races, &db) {
                 let (mut units, mut with_key, mut known, mut tagged, mut resolved) = (0, 0, 0, 0, 0);
                 let mut files = BTreeSet::new();

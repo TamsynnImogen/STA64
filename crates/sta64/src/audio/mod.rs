@@ -134,7 +134,7 @@ pub struct BankResolver {
 
 impl BankResolver {
     pub fn new(vfs: sta_vfs::Vfs) -> Self {
-        let bank = sta_assets::audio::SoundBank::load(&vfs);
+        let bank = sta_content::Profile::detect(&vfs).sound_lookup().bank(&vfs);
         let params = sta_assets::audio::AudioParams::find(&vfs);
         Self { vfs, bank, race: None, rng: 0x9E37_79B9_7F4A_7C15, warned: HashSet::new(), params }
     }
@@ -142,7 +142,7 @@ impl BankResolver {
     /// The UI sound names this install's `RTS_CFG.h` gives, limited to files it has (AUD-05/06).
     pub fn ui_sounds(&self) -> UiSounds {
         let asked = sta_content::layered::cfg_h(&self.vfs, "RTS_CFG.h").map_or_else(|| UiSounds::from_cfg(&sta_assets::cfg_h::CfgH::parse("")), |c| UiSounds::from_cfg(&c));
-        asked.existing(|n| ui::sound_exists(&self.vfs, n))
+        asked.existing(|n| self.has_sound(n))
     }
 
     /// Mount `root` (+ `active_mod`) as the game's content does, the Roots settings-folder copy of
@@ -173,7 +173,7 @@ impl SoundResolver for BankResolver {
     }
 
     fn has_sound(&self, name: &str) -> bool {
-        ui::sound_exists(&self.vfs, name)
+        self.bank.find_file(&self.vfs, name).is_some()
     }
 
     fn event(&self, name: &str) -> Option<EventInfo> {
