@@ -141,6 +141,19 @@ impl Rallies {
         }
     }
 
+    /// `new` takes `old`'s rally when it can hold one; `old` keeps its own. A new unit starts
+    /// without a rally, so a source without one leaves it without.
+    pub(super) fn copy_builder(&mut self, old: EntityId, new: &Entity, db: &ContentDb) {
+        if builder(new, db) && let Some(rally) = self.targets.get(old).copied() {
+            self.targets.insert(new.id, Rally { owner: new.owner, ..rally });
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn target_for_test(&self, id: EntityId) -> Option<Target> {
+        self.targets.get(id).map(|r| r.at)
+    }
+
     pub(super) fn remove_entity(&mut self, id: EntityId) {
         self.remove_builder(id);
         let refs: Vec<_> = self

@@ -20,6 +20,11 @@ fn n(v: i32) -> Fixed {
 /// `fake::db()` and the cloakers of the specials fixture on `profile`, plus a ranked patrol
 /// craft (promotion at 10) and a freighter with a hold of 30 for each resource.
 fn content(profile: Profile) -> Arc<ContentDb> {
+    content_with(profile, Vec::new(), |_| {})
+}
+
+/// [`content`] with `weapons` added and `edit` applied to every unit.
+pub(super) fn content_with(profile: Profile, weapons_extra: Vec<sta_content::WeaponDef>, edit: impl Fn(&mut sta_content::UnitDef)) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let (units, weapons) = crate::specials::fixture::defs();
     let (stock_units, stock_weapons) = crate::specials::fixture::stock_defs();
@@ -27,7 +32,7 @@ fn content(profile: Profile) -> Arc<ContentDb> {
     let mut features = fake.features().clone();
     features.ordnance_flight = true;
     let mut b = ContentDb::builder().profile(profile).features(features);
-    for w in fake.weapons().cloned().chain(weapons).chain(stock_weapons) {
+    for w in fake.weapons().cloned().chain(weapons).chain(stock_weapons).chain(weapons_extra) {
         b = b.weapon(w);
     }
     for mut u in fake.units().cloned().chain(units).chain(stock_units) {
@@ -35,6 +40,7 @@ fn content(profile: Profile) -> Arc<ContentDb> {
         if u.odf == "fx_cruiser" {
             u.system_hit_points[0] = n(50);
         }
+        edit(&mut u);
         b = b.unit(u);
     }
     let mut patrol = fake.units().find(|u| u.odf == "fx_frigate").unwrap().clone();
@@ -47,18 +53,25 @@ fn content(profile: Profile) -> Arc<ContentDb> {
     let mut hulk = fake.units().find(|u| u.odf == "fx_cruiser").unwrap().clone();
     hulk.odf = "rx_hulk".into();
     hulk.system_hit_points[0] = Fixed::ZERO;
+    for u in [&mut patrol, &mut hauler, &mut hulk] {
+        edit(u);
+    }
     Arc::new(b.unit(patrol).unit(hauler).unit(hulk).build().unwrap())
 }
 
 fn world(profile: Profile) -> (Sim, Arc<ContentDb>) {
-    let db = content(profile);
+    world_of(content(profile))
+}
+
+/// A two-seat game on `db`.
+pub(super) fn world_of(db: Arc<ContentDb>) -> (Sim, Arc<ContentDb>) {
     let seat = |id: u8| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
     let sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat(1), seat(2)], options: GameOptions::default() });
     (sim, db)
 }
 
 /// `odf` for `owner`, `ahead` units along +z, facing +z.
-fn spawn(sim: &mut Sim, db: &ContentDb, odf: &str, owner: u8, ahead: i32) -> EntityId {
+pub(super) fn spawn(sim: &mut Sim, db: &ContentDb, odf: &str, owner: u8, ahead: i32) -> EntityId {
     sim.spawn_def(db.key(odf).unwrap(), PlayerId(owner), Vec3::from_f32([0.0, 0.0, ahead as f32]), (Fixed::ZERO, Fixed::ONE)).unwrap()
 }
 

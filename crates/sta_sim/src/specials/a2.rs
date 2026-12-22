@@ -782,10 +782,12 @@ impl Specials {
 
     /// `transferStats` under the Fleet Operations hooks: the other timed effects running on `old`
     /// run on `new` unscaled, for the time they have left (read from the hooks, static): a shared
-    /// sight, a drain, a speed or chant buff, an invulnerability or remodulation, a stasis hold,
-    /// a boarding party, a sleeper's spy and the hooks' repair effect. Effects `old` cast on
-    /// itself name `new` as their source. Cloak effects, a ram and an extra weapon are no part of
-    /// it (the cloak and the extra weapons have their own transfer, a ram names its target).
+    /// sight, a drain, a chant buff, an invulnerability or remodulation, a stasis hold, a
+    /// sleeper's spy and a cloak-detection reveal. The hooks recreate only these kinds: a speed
+    /// boost, a boarding party on its way aboard `old` and the hooks' repair effect end with it.
+    /// Effects `old` cast on itself name `new` as their source. Cloak state, a ram and an extra
+    /// weapon are no part of it (the cloak and the extra weapons have their own transfer, a ram
+    /// names its target). Effects `old` cast on other units stay on them and run their time.
     /// Walked in the effect list's order and recorded one by one, so the result is deterministic.
     pub(crate) fn copy_timed_effects(&mut self, old: EntityId, new: EntityId, now: Tick) {
         let copies: Vec<Effect> = self.a2.effects.iter()
@@ -801,11 +803,10 @@ impl Specials {
     /// The statuses [`Self::copy_timed_effects`] carries.
     fn carried_timed_effect(status: Status) -> bool {
         match status {
-            Status::Drain | Status::Remodulate | Status::Chant | Status::Boarding { .. } => true,
-            Status::Stock(status) => matches!(status, stock::Status::Intel { .. } | stock::Status::Boost(_)),
+            Status::Drain | Status::Remodulate | Status::Chant => true,
+            Status::Stock(status) => matches!(status, stock::Status::Intel { .. }),
             Status::Fleet(status) => matches!(status,
-                fleet_ops4::Status::Drain { .. } | fleet_ops4::Status::Boarding { .. }
-                | fleet_ops4::Status::Spy(_) | fleet_ops4::Status::Repair),
+                fleet_ops4::Status::Drain { .. } | fleet_ops4::Status::Spy(_) | fleet_ops4::Status::Reveal),
             _ => false,
         }
     }
@@ -821,9 +822,22 @@ impl Specials {
             "boost" => Status::Stock(stock::Status::Boost(0)),
             "fleet_drain" => Status::Fleet(fleet_ops4::Status::Drain { index: 0, per_second: Fixed::ONE }),
             "spy" => Status::Fleet(fleet_ops4::Status::Spy(PlayerId(1))),
+            "reveal" => Status::Fleet(fleet_ops4::Status::Reveal),
+            "boarding" => Status::Boarding { size: Fixed::ONE, team: PlayerId(1) },
+            "fleet_boarding" => Status::Fleet(fleet_ops4::Status::Boarding { team: PlayerId(1), size: Fixed::ONE }),
+            "repair" => Status::Fleet(fleet_ops4::Status::Repair),
+            "view" => Status::GiveView { team: PlayerId(1), from: PlayerId(2) },
             other => panic!("unknown test effect {other}"),
         };
         self.a2.effects.push(Effect { target: id, source: id, weapon: ContentKey(0), status, until });
+    }
+
+    /// Name `source` as the caster of every effect on `target` (tests).
+    #[cfg(test)]
+    pub(crate) fn retag_effect_source_for_test(&mut self, target: EntityId, source: EntityId) {
+        for e in self.a2.effects.iter_mut().filter(|e| e.target == target) {
+            e.source = source;
+        }
     }
 
     /// The remaining time of the effect `status` (as named by [`Self::hold_effect_for_test`]) on

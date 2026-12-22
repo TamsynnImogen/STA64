@@ -544,6 +544,19 @@ impl Production {
         self.rallies.replace_entity(old, new, db);
     }
 
+    /// Roots `transferStats`: when both objects are yards the new one takes the source's rally
+    /// point (read from the hook, static). STA64 counts as a yard any unit that can
+    /// hold a rally (INTERIM: which classes the engine builds as yards is not read).
+    pub(crate) fn copy_rally(&mut self, old: EntityId, new: &Entity, db: &ContentDb) {
+        self.rallies.copy_builder(old, new, db);
+    }
+
+    /// The rally `id` holds, if any (tests).
+    #[cfg(test)]
+    pub(crate) fn rally_for_test(&self, id: EntityId) -> Option<crate::command::Target> {
+        self.rallies.target_for_test(id)
+    }
+
     pub(crate) fn repair_rally(
         &self, db: &ContentDb, units: &Entities, yard: EntityId, bounds: Option<(Vec3, Vec3)>,
     ) -> Option<Vec3> {
