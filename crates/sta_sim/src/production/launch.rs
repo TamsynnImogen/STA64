@@ -68,13 +68,13 @@ fn height(builder: &UnitDef) -> Fixed {
 /// leg runs before the new unit turns to its rally point (read from the executable, static).
 const EXIT_RADII: f64 = 1.1;
 
-/// Where `builder`'s product (of collision radius `unit_radius`) appears. Armada I puts it at the
+/// Where `builder`'s product (of class radius `unit_radius`, [`UnitDef::class_radius`]) appears. Armada I puts it at the
 /// build node, height included, and it leaves towards a goal on the builder's own level (measured
 /// on the original). The Armada II family builds it at the node's whole world position, height
 /// included (read from the executables and the Fleet Operations hooks, static; the hooks move only
 /// a construction rig's station), and it flies straight along the node's own forward axis, its
-/// vertical part included, until it is [`EXIT_RADII`] times the two units' radii past the node
-/// (read from the executable, static). Native keeps the builder's level.
+/// vertical part included, until it is [`EXIT_RADII`] times the two units' class radii past the node
+/// (read from the executable, static), with no further push out of the builder's collision shape. Native keeps the builder's level.
 pub(super) fn from_yard(db: &ContentDb, builder: &UnitDef, unit_radius: Fixed, pos: Vec3, heading: (Fixed, Fixed)) -> Launch {
     let mut out = place(builder, pos, heading);
     if db.profile() == Profile::Sta1Classic {
@@ -84,7 +84,7 @@ pub(super) fn from_yard(db: &ContentDb, builder: &UnitDef, unit_radius: Fixed, p
         if out.exit.is_some() {
             let rise = builder.launch_rise.clamp(-Fixed::ONE, Fixed::ONE);
             let level = (Fixed::ONE - rise * rise).max(Fixed::ZERO).sqrt();
-            let reach = (unit_radius + builder.radius) * Fixed::from_f64(EXIT_RADII);
+            let reach = (unit_radius + builder.class_radius()) * Fixed::from_f64(EXIT_RADII);
             out.exit = Some(Vec3 {
                 x: out.pos.x + out.heading.0 * level * reach,
                 y: out.pos.y + rise * reach,
@@ -119,7 +119,8 @@ pub(super) fn default_rally(
     dir: (Fixed, Fixed),
     bounds: Option<(Vec3, Vec3)>,
 ) -> Option<Vec3> {
-    if builder.radius <= Fixed::ZERO {
+    let radius = builder.class_radius();
+    if radius <= Fixed::ZERO {
         return None;
     }
     let norm_sq = dir.0 * dir.0 + dir.1 * dir.1;
@@ -129,7 +130,7 @@ pub(super) fn default_rally(
         let norm = norm_sq.sqrt();
         (dir.0 / norm, dir.1 / norm)
     };
-    let distance = builder.radius * Fixed::from_int(3);
+    let distance = radius * Fixed::from_int(3);
     let (dx, dz) = (distance * x, distance * z);
     let reflect = |at: Fixed, delta: Fixed, low: Fixed, high: Fixed| {
         let ahead = at + delta;
@@ -309,5 +310,25 @@ mod tests {
         assert_eq!(default_rally(&d, pos, (n(1), n(0)), bounds), Some(Vec3 { x: n(-150), ..pos }));
         // Ahead (z = 600) and reversed (z = -600) both leave it: the reversed point stays outside.
         assert_eq!(default_rally(&d, pos, (n(0), n(1)), bounds), Some(Vec3 { z: n(-600), ..pos }));
+    }
+
+    /// The exit leg, the rally distance and the rally's existence follow the class radius when the
+    /// content sets one, else the collision radius (read from the executable, static). Invented values.
+    #[test]
+    fn the_exit_leg_and_rally_use_the_class_radius() {
+        let mut d = yard();
+        d.radius = n(100);
+        d.build_radius = n(150);
+        let mut unit = UnitDef::new("u", "craft");
+        unit.radius = n(20);
+        unit.build_radius = n(30);
+        let at = Vec3 { x: n(0), y: n(0), z: n(0) };
+        let db = ContentDb::builder().profile(Profile::Sta2Classic).build().unwrap();
+        let out = from_yard(&db, &d, unit.class_radius(), at, (n(0), n(1)));
+        assert_eq!(out.exit.unwrap().z, n(180) * Fixed::from_f64(EXIT_RADII));
+        assert_eq!(default_rally(&d, at, (n(0), n(1)), None), Some(Vec3 { x: n(0), y: n(0), z: n(450) }));
+        // A yard with only a class radius still has a default rally.
+        d.radius = Fixed::ZERO;
+        assert_eq!(default_rally(&d, at, (n(0), n(1)), None), Some(Vec3 { x: n(0), y: n(0), z: n(450) }));
     }
 }

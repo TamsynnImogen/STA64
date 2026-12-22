@@ -100,13 +100,15 @@ Each profile reads the freighter and economy keys its original game reads:
   omit the key, the game tries a fixed default node of the model first. When
   that node is missing from the model, or the key is empty, the unit appears
   ahead of the yard along its forward axis, at a distance proportional to the
-  model's bounding radius, not at its centre. The new ship then flies straight
-  along the node's forward axis, climbing or diving with it, until it is a
-  little more than the two units' radii past the node, and only then turns to
-  its rally point. STA64 still moves an end point that lies over the yard's
-  outline further out ahead, so a ship from an upward node over the yard
-  climbs out at a slant. The default rally point sits at the height of the yard
-  model's centre, not its origin. Armada I and Native have no such
+  yard's class radius, not at its centre. The class radius is the model's size
+  as the game measures it (sprite nodes included); only in Roots does a positive
+  `collisionRadius` set it instead, the other games read no size from that key.
+  The new ship then flies straight
+  along the node's forward axis, climbing or diving with it, until it is 1.1
+  times the two units' class radii past the node, and only then turns to
+  its rally point; nothing pushes the end point further out, so the ship may
+  be let go over the yard's outline. The default rally point sits at the height
+  of the yard model's centre (sprite nodes included), not its origin. Armada I and Native have no such
   rule: a missing node puts the unit at the yard's centre (Native also keeps it
   at the yard's level).
 - **Armada I freight.** Only a `mining` station takes dilithium.

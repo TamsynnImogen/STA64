@@ -54,10 +54,9 @@ pub fn radius(sod: &Sod, scale: f32, shield_pad: f32, sprite_node: &mut dyn FnMu
 }
 
 /// The height of the class sphere's centre of `sod` at `scale` above the model origin: the centre
-/// of the points' axis-aligned box (module docs), on y; zero with no points. INTERIM: sprite nodes
-/// add no points here (the rally that reads it has no sprite table at hand).
-pub(crate) fn centre_height(sod: &Sod, scale: f32) -> f32 {
-    let (points, _) = points(sod, scale, &mut |_| None);
+/// of the points' axis-aligned box (module docs, sprite nodes included), on y; zero with no points.
+pub(crate) fn centre_height(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option<SpriteNodeSize>) -> f32 {
+    let (points, _) = points(sod, scale, sprite_node);
     let lo = points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
     let hi = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
     if lo.is_finite() && hi.is_finite() { (lo + hi) / 2.0 } else { 0.0 }
@@ -213,12 +212,25 @@ mod tests {
         let mut up = node("hp01", Some(2), [0.0, 5.0, 0.0], mesh(&[]));
         up.transform.m[3..9].copy_from_slice(&[0.0, 0.0, -1.0, 0.0, 1.0, 0.0]);
         let model = sod(vec![node("hull", Some(2), [0.0; 3], mesh(&[[0.0, -10.0, 0.0], [4.0, 30.0, 0.0]])), up, node("base", None, [0.0; 3], mesh(&[]))]);
-        assert_eq!(centre_height(&model, 2.0), 20.0);
+        assert_eq!(centre_height(&model, 2.0, &mut |_| None), 20.0);
         let yard = UnitDef::new("test_yard", "shipyard");
         assert_eq!(crate::launch::build_rise(&yard, &model), Fixed::ONE);
         let level = sod(vec![node("hp01", Some(1), [0.0; 3], mesh(&[])), node("base", None, [0.0; 3], mesh(&[]))]);
         assert_eq!(crate::launch::build_rise(&yard, &level), Fixed::ZERO);
-        assert_eq!(centre_height(&level, 1.0), 0.0, "no points");
+        assert_eq!(centre_height(&level, 1.0, &mut |_| None), 0.0, "no points");
+    }
+
+    /// The rally's centre height counts sprite nodes as well as mesh vertices (read from the
+    /// executable, static). Invented model: a hull from y 0 to 10 and a billboard 50 up, 20 half high.
+    #[test]
+    fn the_centre_height_counts_sprite_nodes() {
+        let s = sod(vec![
+            node("root", None, [0.0; 3], NodeKind::Null),
+            node("hull", Some(0), [0.0; 3], mesh(&[[0.0, 0.0, 0.0], [0.0, 10.0, 0.0]])),
+            node("glowa_1", Some(0), [0.0, 50.0, 0.0], NodeKind::Sprite),
+        ]);
+        assert_eq!(centre_height(&s, 1.0, &mut |_| None), 5.0);
+        assert_eq!(centre_height(&s, 1.0, &mut sprites), 35.0);
     }
 
     fn sprites(id: &str) -> Option<SpriteNodeSize> {
