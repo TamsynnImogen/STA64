@@ -192,9 +192,9 @@ keep their radius-based bounds.
 `downBuffer` and `upBuffer` only matter on the deep map depth, which the game
 setup offers (see [Game configuration](../../game-config/)). The site then has
 a vertical band: its model box's lowest point less `downBuffer` up to its
-highest point plus `upBuffer` (both default to 200; Roots defaults `downBuffer`
-to 300 and takes the upper margin from `shieldScale`, default 0, since it has no
-`upBuffer` key). The other-objects layer refuses the site only for an object
+highest point plus `upBuffer` (each has an engine default when absent; Roots has
+its own `downBuffer` default and takes the upper margin from `shieldScale`, absent
+meaning none, since it has no `upBuffer` key). The other-objects layer refuses the site only for an object
 whose height, widened by the object's own radius, lies strictly inside that
 band: a ship far above or below no longer blocks it. On the same depth a
 starbase is no longer passed over by the other-objects layer, and, since the
