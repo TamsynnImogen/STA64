@@ -424,6 +424,34 @@ fn carried_out_goals_make_new_fleets_at_a_drawn_height_kept_on_the_map() {
     assert!(ai.fleets().unwrap().fleet_of(EntityId(1)).is_none());
 }
 
+/// The heights new fleets are drawn between follow the map depth the match counts (the view's), each depth its
+/// own band; the plain band when the view says normal.
+#[test]
+fn the_height_a_fleet_is_drawn_at_follows_the_match_map_depth() {
+    let plain = content(Profile::Sta2Classic);
+    let header = "float SKINNY_SHIP_COMBAT_FLOOR = -100.0;\nfloat SKINNY_SHIP_COMBAT_CEILING = 100.0;\n";
+    let db = Arc::new(ContentDb::clone(&plain).with_rules(sta_content::Rules::from_header(header).0));
+    let past = Vec3 { x: n(5000), y: Fixed::ZERO, z: n(-4500) };
+    let heights = |depth: sta_content::MapDepth| {
+        let mut ai = controller(&db, "", false);
+        let units = [(1, ME, "fx_frigate", at(0, 0))];
+        let mut v = view(&db, 0, &units);
+        v.attrs.map_depth = depth;
+        let mut out = Vec::new();
+        let exec = Execution { goal: 0, kind: GoalKind::Attack, to: past, escorted: None, ships: vec![EntityId(1)], clock: 0 };
+        ai.carry_out(&v, &[exec], &mut out);
+        ai.fleets().unwrap().fleets()[0].dest.unwrap().y
+    };
+    // Shallow: the header's entries, a quarter of the band in from each end. Normal and deep: the executable's
+    // own bands for entries the header omits, both wider than the map's own heights here.
+    let skinny = heights(sta_content::MapDepth::Skinny);
+    assert!(skinny >= n(-50) && skinny <= n(50), "{skinny:?}");
+    for depth in [sta_content::MapDepth::Normal, sta_content::MapDepth::Deep] {
+        let y = heights(depth);
+        assert!(y >= n(-300) && y <= n(300), "{depth:?} {y:?}");
+    }
+}
+
 #[test]
 fn a_planner_seat_sends_no_waves_and_its_executions_become_fleets() {
     let db = content(Profile::Sta2Classic);

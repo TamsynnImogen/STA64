@@ -551,6 +551,20 @@ impl OverviewCfg {
         (floor.min(ceiling), floor.max(ceiling))
     }
 
+    /// The height band a client or host reader of the match clamps to, as `(floor, ceiling)` in `f32`: the
+    /// Armada II family takes the band of the match's map depth ([`Self::combat_height_band`], the executable's
+    /// own value for an entry the header omits); Armada I and STA64's own content keep the plain pair
+    /// ([`Self::height_bounds`]). One helper for every reader (the order-point lift clamp, the minimap order
+    /// height, the computer players' bounds, the mission map corners).
+    pub fn match_height_bounds(&self, profile: crate::Profile, depth: MapDepth) -> (f32, f32) {
+        if profile.is_armada2() {
+            let (floor, ceiling) = self.combat_height_band(depth);
+            (floor.to_f32(), ceiling.to_f32())
+        } else {
+            self.height_bounds()
+        }
+    }
+
     fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> OverviewCfg {
         let whole = |key: &str, warnings: &mut Vec<Warning>| -> Option<i64> {
             cfg.raw(key)?;
@@ -3400,6 +3414,24 @@ mod overview_cfg_tests {
         assert_eq!((c.where_mode(), c.height_bounds(), w), (1, (-20.0, 30.0), 0));
         assert_eq!(c.grid_fx_max_size, Some(Fixed::from_int(12)));
         assert_eq!(parse("int cfgTACTICAL_WHERE_MODE = soon;\n").1, 1);
+    }
+
+    /// The height bounds every client and host reader takes (#2258): the Armada II family the depth's band, the
+    /// others the plain pair.
+    #[test]
+    fn match_height_bounds_take_the_depth_band_in_the_armada_two_family_only() {
+        use crate::Profile;
+        let (c, _) = parse("float SKINNY_SHIP_COMBAT_FLOOR = -5.0;\nfloat SKINNY_SHIP_COMBAT_CEILING = 25.0;\nfloat SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\n");
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(c.match_height_bounds(profile, MapDepth::Skinny), (-5.0, 25.0));
+            assert_eq!(c.match_height_bounds(profile, MapDepth::Normal), (-20.0, 60.0));
+            // The deep pair is absent from this header: the executable's own.
+            assert_eq!(c.match_height_bounds(profile, MapDepth::Deep), (-3000.0, 3000.0));
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(c.match_height_bounds(profile, MapDepth::Skinny), c.height_bounds());
+        }
+        assert_eq!(parse("").0.match_height_bounds(Profile::Fo4, MapDepth::Normal), (-1250.0, 1250.0));
     }
 
     /// The three combat bands (#2258): the map depth picks its own pair, a key the header omits keeps

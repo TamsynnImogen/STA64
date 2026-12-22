@@ -56,11 +56,11 @@ const GRID_FX_MAX_SIZE_FALLBACK: f32 = 40.0;
 const SQUARE_SHARE: f32 = 0.25;
 
 impl WhereRule {
-    /// The rule of `db` (no content: STA64's own, which follows Armada II).
-    pub fn of(db: Option<&sta_content::ContentDb>) -> WhereRule {
+    /// The rule of `db` for a match of map depth `depth` (no content: STA64's own, which follows Armada II).
+    pub fn of(db: Option<&sta_content::ContentDb>, depth: sta_content::MapDepth) -> WhereRule {
         let profile = db.map_or(sta_content::Profile::Native, sta_content::ContentDb::profile);
         let cfg = db.map(|d| d.rules().overview).unwrap_or_default();
-        let bounds = cfg.height_bounds();
+        let bounds = cfg.match_height_bounds(profile, depth);
         let a1 = profile == sta_content::Profile::Sta1Classic;
         let grid_fx = cfg.grid_fx_max_size.map_or(GRID_FX_MAX_SIZE_FALLBACK, sta_sim::Fixed::to_f32);
         WhereRule {
@@ -189,8 +189,8 @@ pub fn track(
     camera: Query<(&GlobalTransform, Option<&crate::viewer::Orbit>), crate::map::MainCamera>,
     mut point: ResMut<WherePoint>,
 ) {
-    let rule = WhereRule::of(content.as_deref().map(|c| &*c.0));
     let view = link.curr();
+    let rule = WhereRule::of(content.as_deref().map(|c| &*c.0), view.attrs.map_depth);
     if point.selection != selection.0 {
         point.selection.clone_from(&selection.0);
         point.y = kept_height(view, &own_selection(&selection, &link), &targets);
@@ -243,7 +243,7 @@ pub fn draw(
     mut gizmos: Gizmos,
 ) {
     let (Some(point), Some(link), Some(selection)) = (point, link, selection) else { return };
-    let rule = WhereRule::of(content.as_deref().map(|c| &*c.0));
+    let rule = WhereRule::of(content.as_deref().map(|c| &*c.0), link.curr().attrs.map_depth);
     let Some(half) = rule.square else { return };
     let hovered = hovered.and_then(|h| h.0);
     if rule.lift
@@ -306,14 +306,14 @@ mod tests {
 
     #[test]
     fn the_where_mode_table_gives_the_plane_height() {
-        let rule = |mode| WhereRule { mode, ..WhereRule::of(None) };
+        let rule = |mode| WhereRule { mode, ..WhereRule::of(None, sta_content::MapDepth::Normal) };
         assert_eq!(plane_height(&rule(0), 7.0, Some(12.0), || 3.0), 0.0);
         assert_eq!(plane_height(&rule(4), 7.0, Some(12.0), || 3.0), 0.0);
         assert_eq!(plane_height(&rule(1), 7.0, Some(12.0), || 3.0), 12.0);
         assert_eq!(plane_height(&rule(2), 7.0, Some(12.0), || 3.0), 3.0);
         assert_eq!(plane_height(&rule(3), 7.0, Some(12.0), || 3.0), 7.0);
         // Armada I: the fixed mid plane, whatever the mode.
-        let a1 = WhereRule::of(Some(&db(Profile::Sta1Classic, "float SHIP_COMBAT_FLOOR = 10.0;\nfloat SHIP_COMBAT_CEILING = 50.0;\n")));
+        let a1 = WhereRule::of(Some(&db(Profile::Sta1Classic, "float SHIP_COMBAT_FLOOR = 10.0;\nfloat SHIP_COMBAT_CEILING = 50.0;\n")), sta_content::MapDepth::Normal);
         assert_eq!(a1.fixed, Some(30.0));
         assert_eq!(plane_height(&a1, 7.0, Some(12.0), || 3.0), 30.0);
     }
@@ -332,18 +332,18 @@ mod tests {
             (Profile::Fo4, "", true, true),
             (Profile::Sta1Classic, "", false, false),
         ] {
-            let rule = WhereRule::of(Some(&db(profile, header)));
+            let rule = WhereRule::of(Some(&db(profile, header)), sta_content::MapDepth::Normal);
             assert_eq!((rule.lift, rule.square.is_some()), (lift, square), "{profile:?} {header:?}");
         }
         // Roots' shipped where mode 0: every manual point order on the zero plane.
-        let roots = WhereRule::of(Some(&db(Profile::Fo4, "int cfgTACTICAL_WHERE_MODE = 0;\nint DISABLE_HEIGHT_CHANGE = 1;\n")));
+        let roots = WhereRule::of(Some(&db(Profile::Fo4, "int cfgTACTICAL_WHERE_MODE = 0;\nint DISABLE_HEIGHT_CHANGE = 1;\n")), sta_content::MapDepth::Normal);
         assert_eq!(plane_height(&roots, 25.0, Some(12.0), || 3.0), 0.0);
     }
 
     #[test]
     fn shift_lifts_in_armada_two_and_queues_only_with_the_legacy_choice_or_without_the_gesture() {
-        let a2 = WhereRule::of(Some(&db(Profile::Sta2Classic, "")));
-        let fo = WhereRule::of(Some(&db(Profile::Fo3, "int DISABLE_HEIGHT_CHANGE = 1;\n")));
+        let a2 = WhereRule::of(Some(&db(Profile::Sta2Classic, "")), sta_content::MapDepth::Normal);
+        let fo = WhereRule::of(Some(&db(Profile::Fo3, "int DISABLE_HEIGHT_CHANGE = 1;\n")), sta_content::MapDepth::Normal);
         let mut keys = ButtonInput::<KeyCode>::default();
         let mut buttons = ButtonInput::<MouseButton>::default();
         keys.press(KeyCode::ShiftLeft);
@@ -361,12 +361,36 @@ mod tests {
         assert!(a2.lifting(&bindings, &keys, &buttons));
     }
 
+    /// The order point's bounds and the minimap's middle height follow the match's map depth in the Armada II
+    /// family; a missing entry takes the Armada II executable's own value, not Armada I's; Armada I and STA64's
+    /// own content keep the plain pair.
+    #[test]
+    fn the_order_height_bounds_follow_the_map_depth() {
+        use sta_content::MapDepth::{Deep, Normal, Skinny};
+        let header = "float SKINNY_SHIP_COMBAT_FLOOR = -5.0;\nfloat SKINNY_SHIP_COMBAT_CEILING = 25.0;\nfloat SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\nfloat DEEP_SPACE_SHIP_COMBAT_FLOOR = -90.0;\nfloat DEEP_SPACE_SHIP_COMBAT_CEILING = 150.0;\n";
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let at = |depth| WhereRule::of(Some(&db(profile, header)), depth);
+            assert_eq!(at(Skinny).bounds, (-5.0, 25.0), "{profile:?}");
+            assert_eq!(at(Normal).bounds, (-20.0, 60.0), "{profile:?}");
+            assert_eq!(at(Deep).bounds, (-90.0, 150.0), "{profile:?}");
+            assert_eq!(at(Deep).minimap_height(0.0, false), 30.0, "{profile:?}");
+            // A header without the entries: the executable's own bands.
+            let bare = |depth| WhereRule::of(Some(&db(profile, "")), depth).bounds;
+            assert_eq!((bare(Skinny), bare(Normal), bare(Deep)), ((-400.0, 400.0), (-1250.0, 1250.0), (-3000.0, 3000.0)), "{profile:?}");
+        }
+        // Armada I and STA64's own content: the plain pair whatever the depth.
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            let at = |depth| WhereRule::of(Some(&db(profile, header)), depth).bounds;
+            assert_eq!((at(Skinny), at(Deep)), ((-20.0, 60.0), (-20.0, 60.0)), "{profile:?}");
+        }
+    }
+
     #[test]
     fn the_minimap_warp_takes_the_where_height_and_the_rest_the_middle() {
-        let a2 = WhereRule::of(Some(&db(Profile::Sta2Classic, "float SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\n")));
+        let a2 = WhereRule::of(Some(&db(Profile::Sta2Classic, "float SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 60.0;\n")), sta_content::MapDepth::Normal);
         assert_eq!(a2.minimap_height(35.0, true), 35.0);
         assert_eq!(a2.minimap_height(35.0, false), 20.0);
-        let a1 = WhereRule::of(Some(&db(Profile::Sta1Classic, "float SHIP_COMBAT_FLOOR = 10.0;\nfloat SHIP_COMBAT_CEILING = 50.0;\n")));
+        let a1 = WhereRule::of(Some(&db(Profile::Sta1Classic, "float SHIP_COMBAT_FLOOR = 10.0;\nfloat SHIP_COMBAT_CEILING = 50.0;\n")), sta_content::MapDepth::Normal);
         assert_eq!((a1.minimap_height(35.0, true), a1.minimap_height(35.0, false)), (30.0, 30.0));
     }
 
@@ -380,7 +404,7 @@ mod tests {
             assert!(!shows_marker(c, false, false, false) && !shows_marker(c, true, true, false) && !shows_marker(c, true, false, true));
         }
         assert!(!shows_marker("c_attack", true, false, false) && !shows_marker("c_select", true, false, false));
-        let a2 = WhereRule::of(Some(&db(Profile::Sta2Classic, "float GRID_FX_MAX_SIZE = 12.0;\n")));
+        let a2 = WhereRule::of(Some(&db(Profile::Sta2Classic, "float GRID_FX_MAX_SIZE = 12.0;\n")), sta_content::MapDepth::Normal);
         assert_eq!(a2.square, Some(3.0));
     }
 }
