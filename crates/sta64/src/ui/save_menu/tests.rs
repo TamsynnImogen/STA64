@@ -186,7 +186,7 @@ fn a_file_of_another_version_and_one_of_other_content_are_listed_greyed_with_the
 
     // Another container version: the number at its fixed place.
     let mut bytes = std::fs::read(&good).unwrap();
-    bytes[4..6].copy_from_slice(&9u16.to_le_bytes());
+    bytes[4..6].copy_from_slice(&OTHER_VERSION.to_le_bytes());
     std::fs::write(dir.join("version.stasave"), &bytes).unwrap();
     // Other content: a save made in a game that ran on other content.
     let mut data2 = armed();
@@ -203,7 +203,7 @@ fn a_file_of_another_version_and_one_of_other_content_are_listed_greyed_with_the
     assert_eq!(s.entries.len(), 3, "refused files are listed, not hidden");
     let by = |name: &str| s.entries.iter().position(|e| e.file_name == name).unwrap();
     let (v, c) = (by("version.stasave"), by("content.stasave"));
-    assert!(s.entries[v].refusal.as_deref().is_some_and(|r| r.contains("version 9") && r.contains("reads version")), "{:?}", s.entries[v].refusal);
+    assert!(s.entries[v].refusal.as_deref().is_some_and(|r| r.contains(&format!("version {OTHER_VERSION}")) && r.contains("reads version")), "{:?}", s.entries[v].refusal);
     assert!(s.entries[c].refusal.as_deref().is_some_and(|r| r.contains("other content")), "{:?}", s.entries[c].refusal);
     assert_eq!(s.entries.iter().filter(|e| e.loadable()).count(), 1);
     let greyed = a.world_mut().query::<(&SaveRow, &RowLoadable)>().iter(a.world()).filter(|(_, l)| !l.0).map(|(r, _)| r.0).collect::<Vec<_>>();
@@ -686,3 +686,7 @@ fn fleet_ops_save_load_and_warning_confirm_stay_inside_4x3_frame() {
         assert!(r.min.x >= ask_panel.min.x && r.min.y >= ask_panel.min.y && r.max.x <= ask_panel.max.x && r.max.y <= ask_panel.max.y, "{slot:?} leaves ask modal");
     }
 }
+
+/// A container version this build does not read: one past its own, so the test keeps holding
+/// when the version moves.
+const OTHER_VERSION: u16 = sta_sim::save::CONTAINER_VERSION + 1;
