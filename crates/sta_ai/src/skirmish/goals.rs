@@ -4,10 +4,9 @@
 //! Roots change no goal or scheduler routine (no patch site, static), apart from Roots' agent
 //! admission ([`super::roots_no_ai_agent`]).
 //!
-//! The goals produce paired ships and carried-out goals ([`Execution`]); the fleets that turn
-//! those into orders come in the next part. Until then the waves and home defence of
-//! [`super::SkirmishController`] still give every order, and nothing here changes what a seat
-//! does.
+//! The goals produce paired ships and carried-out goals ([`Execution`]); the fleets
+//! ([`super::fleets`]) turn those into orders. A ship carries the kind of the goal it was last
+//! carried out for ([`Goals::tag`]) until the scheduler releases it.
 //!
 //! # Goals
 //!
@@ -176,7 +175,7 @@ fn sum(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(s.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
 }
 
-fn product(a: Fixed, b: Fixed) -> Fixed {
+pub(super) fn product(a: Fixed, b: Fixed) -> Fixed {
     let p = (i128::from(a.to_bits()) * i128::from(b.to_bits())) >> 32;
     Fixed::from_bits(p.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
 }
@@ -458,6 +457,8 @@ pub struct Goals {
     newest: EntityId,
     /// Goals carried out this period.
     executions: Vec<Execution>,
+    /// The kind of the goal each ship was last carried out for, until it is released.
+    tags: BTreeMap<EntityId, GoalKind>,
 }
 
 impl Goals {
@@ -485,6 +486,7 @@ impl Goals {
             executed: [0; 6],
             newest: EntityId::NONE,
             executions: Vec::new(),
+            tags: BTreeMap::new(),
         };
         // Rows from the smallest z (the map's rows run from the largest: see the module notes).
         for row in 0..grid.rows {
@@ -538,6 +540,17 @@ impl Goals {
     /// Goals carried out since the last priority pass, in order.
     pub fn executions(&self) -> &[Execution] {
         &self.executions
+    }
+
+    /// The kind of the goal `ship` was carried out for, until the scheduler releases it (the
+    /// engines' goal type on the craft, which their distress answer reads).
+    pub fn tag(&self, ship: EntityId) -> Option<GoalKind> {
+        self.tags.get(&ship).copied()
+    }
+
+    /// `ship` carries no goal kind (it joined a strike force).
+    pub(super) fn untag(&mut self, ship: EntityId) {
+        self.tags.remove(&ship);
     }
 
     /// Every unit up to this id has been noted.
@@ -645,6 +658,7 @@ impl Goals {
         m.committed = false;
         let ship = m.ship;
         let goal = p.goal;
+        self.tags.remove(&ship);
         if let Some(a) = self.agents.get_mut(&ship) {
             a.used = false;
             if let Some(g) = self.goals.get_mut(&goal) {
@@ -695,13 +709,14 @@ impl Goals {
         order.sort_unstable();
         for (_, i) in order {
             let squad = self.pairings[i].squad;
-            for m in 0..self.pairings[i].members.len() {
-                let member = self.pairings[i].members[m];
-                if member.committed {
+            // Leaving the squad takes the ship out of this pairing too, so the members move up.
+            let committed: Vec<EntityId> = self.pairings[i].members.iter().filter(|m| m.committed).map(|m| m.ship).collect();
+            for ship in committed {
+                if let Some(m) = self.pairings[i].members.iter().position(|m| m.ship == ship) {
                     self.release(i, m);
-                    ships.push(member.ship);
-                    self.leave_squad(squad, member.ship);
                 }
+                ships.push(ship);
+                self.leave_squad(squad, ship);
             }
         }
         self.committed -= ships.len() as i32;
@@ -999,8 +1014,12 @@ impl Goals {
         if !(g.satisfied() || incremental(g.kind)) {
             return Outcome::Going;
         }
-        let ships = g.ships.iter().copied().filter(|s| cx.sight.get(s).is_some_and(|s| s.live)).collect();
-        self.executions.push(Execution { goal: id, kind: g.kind, to: g.pos, escorted: g.escorted, ships, clock: cx.clock });
+        let ships: Vec<EntityId> = g.ships.iter().copied().filter(|s| cx.sight.get(s).is_some_and(|s| s.live)).collect();
+        let kind = g.kind;
+        for &ship in &ships {
+            self.tags.insert(ship, kind);
+        }
+        self.executions.push(Execution { goal: id, kind, to: g.pos, escorted: g.escorted, ships, clock: cx.clock });
         if let Some(g) = self.goals.get_mut(&id) {
             g.executed = true;
         }
@@ -1082,33 +1101,40 @@ impl SkirmishController {
                 && super::finished(u)
                 && !view.is_special_forces(u.id)
                 && !view.is_retreating(u.id)
-                && self.scout_draws.get(&u.id) != Some(&true);
+                && self.scout_draws.get(&u.id) != Some(&true)
+                && !self.fleets.as_ref().is_some_and(|f| f.in_strike_force(u.id));
             (u.id, Seen { pos: u.pos, live: !u.flags.contains(UnitFlags::DYING), ours, free })
         }).collect()
     }
 
     /// The seat's planning pass on its team's slot and its matching walks in its window, while its
-    /// strategy runs.
-    pub(super) fn run_goals(&mut self, view: &WorldView) {
+    /// strategy runs: whether it planned, and the goals carried out in this step.
+    pub(super) fn run_goals(&mut self, view: &WorldView) -> (bool, Vec<Execution>) {
         let period = self.cfg.params.plan.values().recompute_strategy_period;
         let seat = self.cfg.player;
         let planning = map_pass_due(view.clock, period, seat);
         let matching = matching_due(view.clock, period, seat);
+        let mut made = Vec::new();
         if !(planning || matching) {
-            return;
+            return (false, made);
         }
-        let Some(mut goals) = self.goals.take() else { return };
+        let Some(mut goals) = self.goals.take() else { return (false, made) };
+        let mut planned = false;
         if let Some(map) = self.strategic.as_ref() {
             let sight = self.sight(view);
             let cx = Ctx { map, plan: &self.cfg.params.plan, sight: &sight, clock: view.clock };
             if planning {
                 goals.plan(&cx);
+                planned = true;
             }
             if matching {
+                let before = goals.executions.len();
                 goals.match_ships(&cx);
+                made = goals.executions[before..].to_vec();
             }
         }
         self.goals = Some(goals);
+        (planned, made)
     }
 
     /// The seat's goals, squads and pairings, if it keeps a strategic map.

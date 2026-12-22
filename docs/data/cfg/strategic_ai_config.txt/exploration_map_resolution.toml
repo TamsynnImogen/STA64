@@ -1,6 +1,6 @@
 file = "strategic_AI_config.txt"
 entry = "exploration_map_resolution"
 status = "partial"
-note = "Width in world units of a cell of the explored layer on a computer team's strategic map, read from the top-most layer's file. Absent: the engine's config parser gives -1, stored unchecked (executable, static). STA64 builds the explored layer of the computer player's strategic map at this width (sta_ai skirmish/strategic_map.rs); the goals that read it come with the strategic planner's goals part (#2050). An entry below 1 gives the seat no strategic map (STA64's rule). Host-side only, so not in the content digest. Armada I: its own file, not traced."
+note = "Width in world units of a cell of the explored layer on a computer team's strategic map, read from the top-most layer's file. Absent: the engine's config parser gives -1, stored unchecked (executable, static). STA64 builds the explored layer of the computer player's strategic map at this width (sta_ai skirmish/strategic_map.rs); the explore goals read it, and the explore fleets count a ship that finds no way to the rally point as a failed exploration in it (sta_ai skirmish/goals.rs, skirmish/fleets.rs). An entry below 1 gives the seat no strategic map (STA64's rule). Host-side only, so not in the content digest. Armada I: its own file, not traced."
 ignored = ["A1"]
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

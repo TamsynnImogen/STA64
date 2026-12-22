@@ -38,6 +38,11 @@
 //!    AIP's maximum, and each wave's size is drawn from the seeded stream
 //!    between the AIP's minimum and that ceiling (the first is the minimum).
 //!
+//! In the Armada II family profiles on a map with bounds, the engines' strategic planner
+//! replaces 3 and 4: a strategic map ([`strategic_map`]), goals the seat's ships are paired with
+//! ([`goals`]), and fleets and strike forces that carry the goals out ([`fleets`]). Such a seat
+//! keeps no home guard and sends no waves. Armada I and Native keep the waves.
+//!
 //! # Special forces
 //!
 //! A craft with the special-forces flag (`Edit::SpecialForces`, the mission scripts'
@@ -47,14 +52,16 @@
 //! hands a job outside the planner (attack waves, scouting, repair trips, recycling, the
 //! two team-wide attack calls); STA64's sim runs automatic craft retreat-to-repair and
 //! the controller leaves craft queued for repair alone without setting the special-forces
-//! flag, and keeps Armada II family idle scouts out of planning (`a2_support`).
+//! flag, and keeps Armada II family idle scouts and strike-force ships out of planning
+//! (`a2_support`, `fleets`).
 //!
 //! # Determinism
 //!
 //! Everything it computes is [`Fixed`] or integer. All collections are
 //! ordered (`BTreeMap`, sorted `Vec`), the view arrives in ascending id, and
-//! its two random choices (the fleet mix and the wave size) draw from a
-//! splitmix64 stream seeded from the game seed and the seat. The same views and events give the same commands.
+//! its random choices (the fleet mix, the wave size, and the planner's scout, strike-force,
+//! height and position draws) draw from a splitmix64 stream seeded from the game seed and the
+//! seat. The same views and events give the same commands.
 //!
 //! # Using it
 //!
@@ -70,6 +77,7 @@
 
 mod a2_support;
 mod params;
+pub mod fleets;
 pub mod goals;
 pub mod plan;
 pub mod strategic_map;
@@ -131,6 +139,12 @@ fn mix(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
+}
+
+/// The next draw of a splitmix64 stream.
+fn draw(rng: &mut u64) -> u64 {
+    *rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    mix(*rng)
 }
 
 /// Everything a skirmish controller needs besides the view. The sim hands a
@@ -352,6 +366,9 @@ enum OrderKey {
     Mine(EntityId),
     Escort(EntityId),
     Scout,
+    /// Attack whatever the sensors show.
+    AttackAny,
+    SearchAndDestroy,
 }
 
 /// An order sent and not yet known to have been accepted.
@@ -491,6 +508,8 @@ pub struct SkirmishController {
     strategic: Option<strategic_map::StrategicMap>,
     /// Armada II family: the seat's goals, squads and pairings (saved from state version 8).
     goals: Option<goals::Goals>,
+    /// Armada II family: the seat's fleets and strike forces (saved from state version 9).
+    fleets: Option<fleets::Fleets>,
 }
 
 /// Economy plans a resource plan's cursor may sit on one row it could build, with no unit of it
@@ -546,6 +565,7 @@ impl SkirmishController {
         let wave_size = cfg.params.min_attack.max(1);
         let strategic = Self::new_strategic_map(&cfg);
         let goals = strategic.as_ref().map(goals::Goals::new);
+        let fleets = goals.as_ref().map(|_| fleets::Fleets::default());
         SkirmishController {
             cfg,
             instant_action: false,
@@ -573,6 +593,7 @@ impl SkirmishController {
             plan_cursor: PlanCursor::default(),
             strategic,
             goals,
+            fleets,
         }
     }
 
@@ -662,8 +683,7 @@ impl SkirmishController {
     }
 
     fn next_u64(&mut self) -> u64 {
-        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        mix(self.rng)
+        draw(&mut self.rng)
     }
 
     /// Learn from the last tick's events (every call, whatever the period).
@@ -839,7 +859,9 @@ impl SkirmishController {
             self.mine(view.tick, me, &active, home, out);
         }
         let period = self.a1_strategy_period();
-        if period.is_none() || self.a1_strategy_due(view.clock) {
+        // A seat with the Armada II family planner sends no waves and keeps no home guard: its
+        // fleets give every warship order (`fleets`).
+        if self.goals.is_none() && (period.is_none() || self.a1_strategy_due(view.clock)) {
             self.military(view.tick, &active, &foes, &stations, home, out);
             self.last_strategy_clock = period.map(|_| view.clock);
         }
@@ -1498,9 +1520,16 @@ impl SkirmishController {
     pub fn think_as(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>, mode: Think) {
         self.absorb(view.tick, events);
         self.observe_planner(view, events);
+        self.observe_fleets(view, events, out);
         if mode != Think::UnitsOnly {
-            self.run_goals(view);
+            let (planned, made) = self.run_goals(view);
+            if planned {
+                self.strike_pass(view);
+            }
+            self.carry_out(view, &made, out);
         }
+        // The engines run every fleet each AI step, whether the team's strategy runs or not.
+        self.run_fleets(view, out);
         let Some(me) = view.player(self.cfg.player) else { return };
         let regular = view.tick.is_multiple_of(self.period) || mode == Think::FullNow;
         let strategy = mode != Think::UnitsOnly && self.a1_strategy_due(view.clock);
