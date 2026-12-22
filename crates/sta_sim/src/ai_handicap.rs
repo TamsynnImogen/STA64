@@ -34,8 +34,8 @@ pub const SKIRMISH_EASY: &str = "skirmish_easy";
 pub const SKIRMISH_HARD: &str = "skirmish_hard";
 
 /// The level of a computer seat run by the AI named `name`: the easy and hard presets are their
-/// levels, every other computer seat counts as medium, the engines' default computer seat (read
-/// from the executable, static).
+/// levels, and every other computer seat counts as medium (STA64's choice, as the mission API's
+/// seat kinds read them; which level the originals give a new computer seat is not read, #2421).
 pub fn difficulty(name: &str) -> AiDifficulty {
     match name {
         SKIRMISH_EASY => AiDifficulty::Easy,
