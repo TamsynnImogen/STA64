@@ -219,7 +219,7 @@ pub(crate) fn shield_delay(db: &ContentDb, def: &UnitDef, fallback: Tick) -> Tic
 }
 
 /// The carrier race's `crewRedStatus` (data), the executable's 0.25 when absent.
-fn crew_red_status(db: &ContentDb, race: &str) -> Fixed {
+pub(crate) fn crew_red_status(db: &ContentDb, race: &str) -> Fixed {
     db.rules().race_repair_of(race).and_then(|r| r.crew_red_status).unwrap_or(DEFAULT_CREW_RED)
 }
 

@@ -621,12 +621,44 @@ A few tests keep a unit from choosing:
 - In Fleet Operations and Roots a cease-fire holds every automatic cast unless
   the weapon sets `overrideCeaseFire = 1`.
 
-`AItargetLocation = 1` changes how the choice uses a special weapon aimed at a
-point (`targetLocation = 1`). The weapon is scored without a unit target and
-cast at a position: the mean position of the enemies the caster has assessed.
-Unless the weapon sets `targetAlliedCraft = 1`, the nearest of those enemies,
-surface to surface, must be within the weapon's `range` first. Without the key
-the computer does not cast such a weapon at all.
+In the Armada II games each special is scored against a few candidates and
+the best score above zero is cast. A weapon with `targetAlliedCraft = 1` looks
+at two allies, the one with the lowest shield fraction and then the one with the
+most shield points; any other weapon, unless it sets `targetEnemyCraft = 0`,
+looks at three enemies: the most threatening, the most shielded and the nearest.
+On equal scores the earlier candidate wins. A team's waiting cast favours a
+badly damaged caster, and a caster under an attack order unless the cast is at
+a position. In Roots the weakest-ally pick passes over
+cloaked allies and allies without shields.
+
+Some effects score their target by its class's `intrinsicValue`, in every
+Armada II game:
+
+- A shield remodulation scores its target's `intrinsicValue` when the target
+  is at half shields or below and was hit a moment ago. In Roots a
+  remodulation with `needTarget = 0` scores, and is cast on, its own carrier
+  under the same test; the other games never cast it.
+- A technology assimilation beam scores the target's `intrinsicValue` when the
+  target carries a weapon with `assimilatable` that the caster does not hold,
+  while the caster has fewer taken weapons than its `maxExtraWeapons`.
+- A holding beam, in stock Armada II and Fleet Operations 3.x, scores the
+  target's shield fraction times its `intrinsicValue`, more for a target with
+  little crew left: a target with its shields down is never held. It scores
+  nothing on a hero (`isHero = 1`), on a crewless target, from a caster low on
+  special energy, or from a caster whose crew is below its race's
+  `crewRedStatus`. Fleet Operations 4.0 and Roots score it instead by the
+  boarding party: the higher `boardingSize` per `boardingInterval` against the
+  target's crew, the higher the score, up to a cap that a beam without
+  `boardingSize` always scores; `intrinsicValue` and shields do not count. With
+  a `specialEnergyCost` it also needs special energy in reserve. On a ship no
+  computer player controls, 4.0 gives it a fixed lower score and Roots none.
+
+`AItargetLocation = 1` changes how the choice uses a special weapon that needs
+a target. The weapon is scored without a unit target and cast at a position
+its effect gives, and its unit candidates are never tried. Unless the weapon
+sets `targetAlliedCraft = 1`, the nearest assessed enemy, surface to surface,
+must be within the weapon's `range` first. A weapon aimed at units
+(`targetLocation = 0`) with the key is therefore never cast by the computer.
 
 ```ini title="field_launcher.odf"
 classLabel = "cannon"
@@ -635,10 +667,22 @@ targetLocation = 1
 AItargetLocation = 1
 ```
 
-Each effect scores the shot in its own way. STA64 scores one so far: a cannon
-whose ordnance creates a growing damaging field is cast when a minimum
-number of enemies are assessed, scored by their summed `attackPower`. Other point effects
-are not chosen by the computer yet.
+Each effect scores the position in its own way:
+
+- A cannon whose ordnance creates a growing damaging field needs a small crowd
+  of assessed enemies and scores their summed `attackPower`, at twice the
+  weight in Roots, aimed at their mean position.
+- A repulsion wave scores nothing while the assessed allies outnumber the
+  enemies; otherwise it scores the enemies' summed shield points against the
+  allies' (no allied shields: the highest score), aimed at the enemies' mean
+  position.
+- A nebula flux scores when an enemy within a square of its `range` around
+  the caster sits in a nebula, aimed at that enemy.
+
+Other point effects are not chosen this way yet. A weapon aimed at a point
+without `AItargetLocation` is scored against the unit candidates as above and
+cast at the unit it picks; of the point effects, the growing field and the
+repulsion wave score a unit as they score a position.
 
 ## Roots: attack patterns from the buffer slots
 

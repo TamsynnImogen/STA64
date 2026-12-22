@@ -21,7 +21,7 @@ mod channel;
 mod federation;
 pub use federation::galaxy_separation_product;
 #[path = "stock.rs"]
-mod stock;
+pub(crate) mod stock;
 pub use stock::affector_pulse_period;
 #[cfg(test)]
 pub(super) use {channel::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS, stock::AURA_AUTO_OFF_MODE, stock::AURA_AUTO_OFF_WINDOW_SECONDS};
@@ -1245,6 +1245,10 @@ impl Sim {
                     .into_iter().map(|t| t.id).collect()
             }
             (Target::Entity(t), _, _) => vec![t],
+            // Roots: a shield remodulation that needs no target remodulates its own carrier (read from
+            // the Roots engine's change notes, data; the computer's score of it is read from the Roots
+            // executable, static).
+            (Target::None, _, None) if rule.effect == A2Effect::Remodulate && db.profile() == Profile::Fo4 => vec![id],
             _ => {
                 let mut targets: Vec<_> = self
                     .units
