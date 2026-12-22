@@ -607,6 +607,20 @@ special-weapon autonomy is raised, without the team's timer; a game whose
 `RTS_CFG.h` sets `CRAFT_DEFAULT_SPECIALWEAPON_AUTONOMY` above low starts every
 new unit that way.
 
+A few tests keep a unit from choosing:
+
+- A station with no attack under way chooses only for a computer player. Stock
+  Armada II lets only a sensor array (`classLabel = "sensor"`) through;
+  Fleet Operations 3.x and 4.0 and Roots let every station through. A human
+  player's stations choose only while attacking, whatever their autonomy.
+- A unit with a special already switched on or running (a regeneration, a
+  sustained beam, a speed boost, and so on) chooses none, unless that special
+  is its cloak. Fleet Operations and Roots also pass over weapons of the
+  classes `utilityweapon`, `replaceweapon`, `resourceweapon` and
+  `cloakingdevicecontrol`.
+- In Fleet Operations and Roots a cease-fire holds every automatic cast unless
+  the weapon sets `overrideCeaseFire = 1`.
+
 `AItargetLocation = 1` changes how the choice uses a special weapon aimed at a
 point (`targetLocation = 1`). The weapon is scored without a unit target and
 cast at a position: the mean position of the enemies the caster has assessed.
