@@ -10,4 +10,5 @@
 - [ ] Roots and Fleet Operations 4: whether the damaged-ship cycle of the next-ship key passes over a unit without a controller (#2400).
 - [ ] The idle routine of the colony ship, trader, salvage, repair ship, cargo ship, mine, missile and fighter controllers: STA64 keeps the class label's routine for them (#2400).
 - [ ] Point defence and probe launches of a unit without a controller: STA64 stops its probes but leaves its point defence on; where the original runs point defence is not traced (#2400).
-- [ ] Automatic specials of an idle station (#2470): key the station test by the starbase controller rather than the class label once that PR is merged (#2400).
+- [ ] Automatic specials of an idle station (#2470, merged): the station test in `specials/automatic.rs` (`caster.kind == EntityKind::Station` before `idle_station_casts`) still keys by the class label; in the Armada II family key it by the starbase controller's idle routine (`controller::idle_routine`), which also covers the Roots stations that name the craft controller (#2400).
+- [ ] A craft or station whose `aiName` is missing, empty or unknown under an Armada II family profile now does nothing on its own and refuses every order, with no load-time hint: warn once per class when content is read, so a mod author sees a misspelt name (#2400).
