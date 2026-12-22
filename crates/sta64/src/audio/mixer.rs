@@ -601,7 +601,7 @@ mod distance_tests {
         Doppler::for_profile(profile, &params(distance, factor)).unwrap()
     }
 
-    /// The rate of a sound `x` units ahead on the X axis, the listener moving at `vl` and the source at `vs` along it.
+    /// The rate of a sound 500 units ahead on the X axis, the listener moving at `vl` and the source at `vs` along it.
     fn along_x(d: &Doppler, vl: f32, vs: f32) -> f32 {
         d.rate([0.0; 3], [vl, 0.0, 0.0], [500.0, 0.0, 0.0], [vs, 0.0, 0.0])
     }
