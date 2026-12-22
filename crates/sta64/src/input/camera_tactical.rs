@@ -62,6 +62,13 @@ impl TacticalView {
     pub(crate) fn take_toggle_request(&mut self) -> bool {
         std::mem::take(&mut self.toggle_requested)
     }
+
+    /// A view with the tactical camera on at the origin (the tests' stand-in for the player's switch).
+    #[cfg(test)]
+    pub(crate) fn active_for_test() -> Self {
+        let framing = Framing { yaw: 0.0, pitch: DEFAULT_PITCH, zoom: 10.0 };
+        Self { shot: Some(Shot::enter(Vec3::ZERO, framing)), framing: Some(framing), toggle_requested: false }
+    }
 }
 
 pub(crate) fn overview_active(view: Option<Res<TacticalView>>) -> bool {

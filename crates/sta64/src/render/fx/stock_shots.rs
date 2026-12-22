@@ -841,6 +841,7 @@ pub struct StockShots<'w, 's> {
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
     geometry: Query<'w, 's, (Option<&'static SelectRadius>, Option<&'static ShieldHull>)>,
+    drawn: Query<'w, 's, &'static crate::render::units::DrawnScale>,
 }
 
 /// Take the closest model node eligible for this firing event, skipping the
@@ -1025,6 +1026,15 @@ impl StockShots<'_, '_> {
         let shields_up = u.shields.iter().any(|s| s[0].to_f32() > 0.0) || self.content.as_ref().is_some_and(|c| stock_shield_hits::a1_pool_up(&c.0, link.curr(), u, 0.0));
         let shield_scale = self.content.as_ref().map_or(1.0, |c| stock_shield_hits::shield_collision_scale(c.0.profile(), c.0.unit(u.def)));
         Some(Body { centre, heading, a1_rotation, radius, shield_hull: shield_hull.copied(), shields_up, planet, hardpoint, shield_scale })
+    }
+
+    /// The factor on `id`'s shield caps and shields-down drawing beyond the ellipsoid fit, from the scale it is drawn
+    /// at this frame ([`super::stock_shield_hits::shield_draw_scale`]).
+    pub(super) fn shield_draw_scale(&self, link: &SimLink, id: EntityId) -> f32 {
+        let drawn = self.ents.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| crate::render::units::drawn_scale_of(self.drawn.get(*e).ok()));
+        let Some(content) = self.content.as_ref() else { return drawn.unwrap_or(1.0) };
+        let def = link.curr().unit(id).and_then(|u| content.0.unit(u.def));
+        super::stock_shield_hits::shield_draw_scale(content.0.profile(), def, drawn)
     }
 
     pub(super) fn native_muzzle(&self, link: &SimLink, shooter: EntityId, slot: u8) -> Option<Vec3> {

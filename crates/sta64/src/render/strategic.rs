@@ -2,9 +2,10 @@
 //! team-coloured icons at a fixed screen size (as in Sins of a Solar Empire and
 //! Supreme Commander), replacing the model when it gets too small to make out.
 //!
-//! Stock Armada II only grows small objects a little in its strategic view
-//! (`cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS` 25, at most x1.75); on large maps that
-//! still leaves ships as specks, hence the icons.
+//! The Armada II family only grows small craft a little in its normal view
+//! (`render::units::DrawnScale`, by the header's `cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS`
+//! and `cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE`); on large maps that still leaves ships
+//! as specks, hence the icons. An icon's size test uses the drawn (grown) size.
 //!
 //! - Each object's icon is its model's silhouette from above, in its team's colour:
 //!   the mod's own `<model>_sv` strategic sprite when its sprite table has one

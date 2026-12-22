@@ -85,6 +85,7 @@ pub type HoverUnits<'w, 's> = Query<
         &'static GlobalTransform,
         Option<&'static Strategic>,
         Option<&'static ModelBounds>,
+        Option<&'static crate::render::units::DrawnScale>,
     ),
 >;
 
@@ -152,7 +153,7 @@ fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits
     // The world direction of screen x, to turn a world radius into pixels at the object's depth.
     let right = aim.clip_from_world.row(0).truncate().normalize_or_zero();
     let mut out = Vec::new();
-    for (entity, radius, gt, strategic, bounds) in units {
+    for (entity, radius, gt, strategic, bounds, drawn) in units {
         let id = entity.0;
         if !eligible(link, feed, id) {
             continue;
@@ -168,8 +169,12 @@ fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits
         }
         let centre_world = gt.transform_point(strategic.map_or(Vec3::ZERO, |s| s.centre));
         let Some(centre) = aim.project(centre_world) else { continue };
-        let radius_px = aim.project(centre_world + right * radius.0).map_or(0.0, |p| p.distance(centre));
+        // The bounding sphere and the model's box follow a strategic-view growth, as the drawn model does
+        // (INTERIM: whether the original's pick sees that growth is not traced).
+        // The box is in the unit's frame, which carries the growth already.
         let model = bounds.copied().unwrap_or_else(|| ModelBounds::fallback(radius.0));
+        let radius = radius.0 * crate::render::units::drawn_scale(drawn);
+        let radius_px = aim.project(centre_world + right * radius).map_or(0.0, |p| p.distance(centre));
         let rect = project_bounds(model, gt.to_matrix(), aim.clip_from_world, aim.size)
             .map_or_else(|| Rect::from_center_half_size(centre, Vec2::splat(radius_px)), |(r, _)| r);
         out.push(Candidate { id, centre, radius: radius_px, rect, speed });

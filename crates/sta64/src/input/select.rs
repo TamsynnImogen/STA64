@@ -54,7 +54,7 @@ use sta_sim::{ContentKey, EntityId};
 use super::orders::Aim;
 use super::keys::{Action, KeyBindings};
 use crate::render::strategic::Strategic;
-use crate::render::units::SelectRadius;
+use crate::render::units::{DrawnScale, SelectRadius};
 use crate::sim_link::{ContentRes, Selection, SelectionChanged, SimEntity, SimLink, SimMsg};
 
 /// Seconds within which a second click counts as a double click.
@@ -303,7 +303,9 @@ fn def_of(link: &SimLink, id: EntityId) -> Option<ContentKey> {
     link.curr().unit(id).map(|u| u.def)
 }
 
-pub(crate) type Targetable<'w, 's> = Query<'w, 's, (&'static SimEntity, &'static SelectRadius, &'static GlobalTransform, Option<&'static Strategic>)>;
+/// What picking reads of an object: its sim id, click radius, place, icon and the scale it is drawn at beyond its
+/// model's (the click radius grows with it, [`crate::render::units::drawn_scale`]).
+pub(crate) type Targetable<'w, 's> = Query<'w, 's, (&'static SimEntity, &'static SelectRadius, &'static GlobalTransform, Option<&'static Strategic>, Option<&'static DrawnScale>)>;
 
 /// Whether `id` may be targeted by the local player: with a local player, only what its team sees
 /// (a kept-drawn planet outside every sensor is no target, so no order, cursor or HUD click goes
@@ -341,7 +343,7 @@ pub(crate) fn unit_under_where(
 ) -> Option<EntityId> {
     let icon = units
         .iter()
-        .filter_map(|(u, _, _, s)| {
+        .filter_map(|(u, _, _, s, _)| {
             if !eligible(u.0) { return None; }
             let s = s.filter(|s| s.shown > 0.5)?;
             let d = s.screen.distance(cursor);
@@ -353,7 +355,7 @@ pub(crate) fn unit_under_where(
     }
     // Every sphere the ray crosses: (distance along the ray, radius, centre, id).
     let mut hits: Vec<(f32, f32, Vec3, EntityId)> = Vec::new();
-    for (u, radius, gt, strategic) in units {
+    for (u, radius, gt, strategic, drawn) in units {
         if !eligible(u.0) { continue; }
         // A symbol replaces this model, so its invisible sphere cannot steal a
         // click (including when the symbol is folded into a fleet leader).
@@ -367,8 +369,11 @@ pub(crate) fn unit_under_where(
             continue;
         }
         let miss = (to - *ray.direction * t).length();
-        if miss <= radius.0 {
-            hits.push((t, radius.0, centre, u.0));
+        // A small craft drawn larger by the strategic view is clicked on its drawn size (INTERIM: the
+        // original's pick against such a craft is not traced).
+        let radius = radius.0 * crate::render::units::drawn_scale(drawn);
+        if miss <= radius {
+            hits.push((t, radius, centre, u.0));
         }
     }
     let nearest = |it: &mut dyn Iterator<Item = &(f32, f32, Vec3, EntityId)>| it.min_by(|a, b| a.0.total_cmp(&b.0)).copied();
@@ -398,7 +403,7 @@ fn damaged_on_screen(link: &SimLink, content: Option<&ContentRes>, aim: Option<&
     let Some(aim) = aim else { return Vec::new() };
     let mut out: Vec<EntityId> = units
         .iter()
-        .filter(|(u, _, gt, strategic)| {
+        .filter(|(u, _, gt, strategic, _)| {
             is_own(link, u.0)
                 && is_ship(link, content, u.0)
                 && content.is_none_or(|c| link.curr().unit(u.0).and_then(|v| c.0.unit(v.def)).is_some_and(|d| sta_sim::combat::weapons::can_attack(&c.0, d)))
@@ -667,7 +672,7 @@ pub fn select(
         sel.retain(|&s| ship(s) || roots.is_some_and(|c| roots_box_producer(&link, c, s)));
         let (lo, hi) = (start.min(cursor), start.max(cursor));
         let mut candidates = Vec::new();
-        for (u, _, gt, strategic) in &units {
+        for (u, _, gt, strategic, _) in &units {
             if is_own(&link, u.0)
                 && (ship(u.0) || roots.is_some_and(|c| roots_box_producer(&link, c, u.0)))
                 && let Some(p) = aim.project(visual_centre(gt, strategic))
@@ -711,7 +716,7 @@ pub fn select(
                 (Some(def), Some(other)) => same_type(content, def, other),
                 _ => def == other,
             };
-            for (u, _, gt, strategic) in &units {
+            for (u, _, gt, strategic, _) in &units {
                 if is_own(&link, u.0) && matches(def_of(&link, u.0)) && ship(u.0) == ship(id)
                     && aim.on_screen(visual_centre(gt, strategic)) {
                     push_unique(&mut sel, u.0);
@@ -830,6 +835,20 @@ mod tests {
         root(&mut volume, 1, -10.0, 30.0);
         root(&mut volume, 2, -20.0, 2.0);
         assert_eq!(pick(&mut volume, EntityId(2)), (Some(EntityId(2)), Some(EntityId(1)), None, Some(EntityId(2))));
+    }
+
+    /// #2304: a small craft drawn larger by the strategic view is clicked on its drawn size while the growth is on,
+    /// and on its own size when it is off.
+    #[test]
+    fn a_grown_small_craft_is_clicked_on_its_drawn_size() {
+        use crate::render::units::DrawnScale;
+        let pick = |active: bool| {
+            let mut app = App::new();
+            app.world_mut().spawn((SimEntity(EntityId(1)), SelectRadius(10.0), GlobalTransform::from(Transform::from_xyz(13.0, 0.0, -50.0)), DrawnScale { growth: 1.5, active }));
+            app.world_mut().run_system_once(|units: Targetable| unit_under(Vec2::ZERO, Ray3d::new(Vec3::ZERO, Dir3::NEG_Z), &units)).unwrap()
+        };
+        assert_eq!(pick(true), Some(EntityId(1)));
+        assert_eq!(pick(false), None);
     }
 
     /// Player 0 owns A, B (class 1), C (class 2), F (class 1, off screen) and

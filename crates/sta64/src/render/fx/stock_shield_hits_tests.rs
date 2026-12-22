@@ -1572,15 +1572,40 @@ fn roots_scales_the_shield_collision_by_a_crafts_non_zero_shield_scale() {
         unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some(text.clone())).unwrap());
         unit
     };
-    let (big, zero, none) = (with("shieldScale = 1.5"), with("shieldScale = 0"), with("maxShields = 10"));
+    let (big, zero, none, negative) = (with("shieldScale = 1.5"), with("shieldScale = 0"), with("maxShields = 10"), with("shieldScale = -1.5"));
     assert_eq!(shield_collision_scale(Profile::Fo4, Some(&big)), 1.5);
-    // Zero (the Roots default) and an absent key leave the ellipsoid as it is.
+    // Zero (the Roots default) and an absent key leave the ellipsoid as it is; so does a negative value (STA64's rule).
     assert_eq!(shield_collision_scale(Profile::Fo4, Some(&zero)), 1.0);
+    assert_eq!(shield_collision_scale(Profile::Fo4, Some(&negative)), 1.0);
     assert_eq!(shield_collision_scale(Profile::Fo4, Some(&none)), 1.0);
     assert_eq!(shield_collision_scale(Profile::Fo4, None), 1.0);
     // No other game reads the key.
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
         assert_eq!(shield_collision_scale(profile, Some(&big)), 1.0, "{profile:?}");
+    }
+}
+
+/// #2304: a craft drawn at its own size gets no extra factor on its caps and shields-down drawing, whatever its
+/// `shieldScale`; one the strategic view draws larger gets that growth, and under Roots also its positive
+/// `shieldScale`; a negative key acts as absent there too.
+#[test]
+fn the_shield_draw_follows_the_drawn_scale_and_roots_adds_the_key_only_then() {
+    let with = |text: &str| {
+        let mut unit = UnitDef::new("fixture", "craft");
+        let text = text.to_owned();
+        unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some(text.clone())).unwrap());
+        unit
+    };
+    let (keyed, plain, negative) = (with("shieldScale = 1.2"), with("maxShields = 10"), with("shieldScale = -1.2"));
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        assert_eq!(shield_draw_scale(profile, Some(&keyed), None), 1.0, "own size: {profile:?}");
+        assert_eq!(shield_draw_scale(profile, Some(&plain), Some(1.5)), 1.5, "{profile:?}");
+        assert_eq!(shield_draw_scale(profile, Some(&negative), Some(1.5)), 1.5, "{profile:?}");
+    }
+    assert!(close(shield_draw_scale(Profile::Fo4, Some(&keyed), Some(1.5)), 1.8));
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        assert_eq!(shield_draw_scale(profile, Some(&keyed), Some(1.5)), 1.5, "only Roots reads the key: {profile:?}");
     }
 }
 

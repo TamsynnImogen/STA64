@@ -30,9 +30,11 @@
 //!   largest vertex distance from the centre of the model's bounding box ([`database_radius`]). This places
 //!   authored cap art slightly outside the model-fitted ellipsoid. The reconstructed ring sits on the same
 //!   ellipsoid where the beam ends. The roll about the pole
-//!   is not established (the shortest turn from the pole is taken, INTERIM). Roots' `shieldScale` does not scale the
-//!   cap of a craft drawn at its own size: it moves where a beam ends ([`shield_collision_scale`]), and the cap's
-//!   pole follows that end radially (read from the executable, static). The Fleet
+//!   is not established (the shortest turn from the pole is taken, INTERIM). A craft drawn at a scale of its own (the
+//!   strategic view's growth of a small craft, `render::units::DrawnScale`) has its caps drawn at that scale too, about
+//!   the shield's centre ([`shield_draw_scale`]). Roots' `shieldScale` does not scale the cap of a craft drawn at its
+//!   own size: it moves where a beam ends ([`shield_collision_scale`]), and the cap's pole follows that end radially;
+//!   on a craft drawn at a scale of its own the cap also takes the key (read from the executable, static). The Fleet
 //!   Operations hooks also double the cap: FO 3.x always, FO 4 and Roots when `SHIELD_EFFECT_RESCALE` is 1
 //!   (`ShotCfg::shield_hit_scale`; read from the executable, static).
 //! - **Authored directional shields** (#2423): ordinary hits follow the impacted
@@ -226,21 +228,33 @@ fn impact_model(profile: Profile, def: Option<&UnitDef>, fraction: f32) -> Optio
 }
 
 /// The factor Roots puts on the radii of a craft's shield ellipsoid where a shot meets it: its `shieldScale` when
-/// non-zero, about the shield's centre (read from the executable, static: the Roots engine reads the key into the class
+/// positive, about the shield's centre (read from the executable, static: the Roots engine reads the key into the class
 /// slot stock used for `upBuffer`, default 0; its ordnance collision tests and places the hit on the ellipsoid with the
 /// radii times the key, so a beam ends there). The cap itself and the shields-down drawing keep the craft's own
-/// ellipsoid: the shield draw multiplies by the key only for an object drawn at a scale of its own, which a craft is
-/// only when the strategic camera enlarges a small one or a wormhole queue, a colony ship's or an evolver's construction
-/// effect scales it, which STA64 does not do yet (#2304). No other game reads the key:
+/// ellipsoid unless the craft is drawn at a scale of its own ([`shield_draw_scale`]). No other game reads the key:
 /// 1 there.
+///
+/// A zero or negative value counts as absent (STA64's rule, #2490 review): the engine only skips an exact zero, so a
+/// negative value would turn its ellipsoid and the caps inside out; no shipped data sets one.
 pub fn shield_collision_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
     if profile != Profile::Fo4 {
         return 1.0;
     }
     match def.and_then(|d| d.raw.f32("shieldScale")) {
-        Some(s) if s != 0.0 && s.is_finite() => s,
+        Some(s) if s > 0.0 && s.is_finite() => s,
         _ => 1.0,
     }
+}
+
+/// The factor the shield draw puts on a craft's caps and its shields-down drawing beyond the ellipsoid fit, given the
+/// scale the craft is drawn at this frame (`drawn`, `None` at its own size; `render::units::DrawnScale`): 1 at its own
+/// size; else that scale, and under Roots also the craft's `shieldScale` ([`shield_collision_scale`]). Read from the
+/// executable, static: the shield draw multiplies a cap's scale by the craft's drawn scale only when the craft is drawn
+/// at a scale of its own, and the Roots build multiplies that by the key there. The Roots build multiplies the craft's
+/// own scale in place, so a second cap on the same craft in one frame takes the key twice and the craft's model may
+/// grow with it; STA64 applies the key once per cap and never to the model (a behaviour change, #2304).
+pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>, drawn: Option<f32>) -> f32 {
+    drawn.map_or(1.0, |g| g * shield_collision_scale(profile, def))
 }
 
 /// Everything a cap's frame is multiplied by after the ellipsoid fit: the Fleet Operations hooks' doubling
@@ -877,7 +891,7 @@ pub(super) fn update_caps(
         // A craft in warp: the cap stretches with the hull along its motion (read from the executable, static; INTERIM:
         // the hull's uniform stretch).
         let (mut frame, turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
-        frame.scale *= cap_scale(content.0.profile(), &content.0.rules().shots);
+        frame.scale *= cap_scale(content.0.profile(), &content.0.rules().shots) * ctx.shield_draw_scale(&link, cap.target);
         *tf = frame;
         if let Some(CapVisual(child)) = visual
             && let Ok(mut t) = turns.get_mut(*child)

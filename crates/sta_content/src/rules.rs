@@ -223,6 +223,8 @@ pub struct Rules {
     game_speed: (Option<i64>, Option<Fixed>),
     /// The keys of the order point and its height (client input only, not digested).
     pub overview: OverviewCfg,
+    /// The strategic-view growth of small craft (render only, not digested).
+    pub strategic_view: StrategicViewCfg,
     /// Warp-suppression multipliers shared by the minimap and simulation.
     pub fields: FieldCfg,
     /// Armada I's header-level start (`cfgStarting*`), see [`LegacyStart`].
@@ -596,6 +598,59 @@ impl OverviewCfg {
             deep_combat_floor: quiet("DEEP_SPACE_SHIP_COMBAT_FLOOR"),
             deep_combat_ceiling: quiet("DEEP_SPACE_SHIP_COMBAT_CEILING"),
             grid_fx_max_size: number("GRID_FX_MAX_SIZE", warnings).filter(|v| *v > Fixed::ZERO),
+        }
+    }
+}
+
+/// The two `RTS_CFG.h` keys of the Armada II family's strategic-view growth: a craft (any class the engine builds
+/// on its craft class, stations included) whose model radius is below `cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS` is drawn
+/// larger while the normal (overview) camera is on, by that radius over its own, at most
+/// `cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE` (read from the Armada II executable, static; the Fleet Operations builds and
+/// Roots leave it as it is, read from the Roots build, static, the others derived). Render only: not digested and not
+/// in [`TYPED_CFG_KEYS`]. `None`: the header does not set the key, and the executable's own value holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StrategicViewCfg {
+    /// `cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS`.
+    pub min_object_radius: Option<Fixed>,
+    /// `cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE`.
+    pub max_object_scale: Option<Fixed>,
+}
+
+impl StrategicViewCfg {
+    pub const KEYS: [&'static str; 2] = ["cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS", "cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE"];
+    // The executable's initial values of the two entries, kept when the header omits them (read from the Armada II
+    // executable, static).
+    const DEFAULT_MIN_RADIUS: f32 = 25.0;
+    const DEFAULT_MAX_SCALE: f32 = 1.75;
+
+    /// The growth registered for a craft whose model radius (after `scaleSOD`) is `radius`, or `None` when the
+    /// profile has no such growth (Armada I, STA64's own content) or the craft is not below the minimum. A zero
+    /// radius takes the maximum, as the executable's division does.
+    pub fn growth(&self, profile: crate::Profile, radius: f32) -> Option<f32> {
+        if !profile.is_armada2() || !radius.is_finite() || radius < 0.0 {
+            return None;
+        }
+        let min = self.min_object_radius.map_or(Self::DEFAULT_MIN_RADIUS, Fixed::to_f32);
+        let max = self.max_object_scale.map_or(Self::DEFAULT_MAX_SCALE, Fixed::to_f32);
+        (radius < min).then(|| if radius > 0.0 { (min / radius).min(max) } else { max })
+    }
+
+    fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> StrategicViewCfg {
+        // A negative minimum grows nothing and a scale of zero or less would draw nothing or a mirror: both are
+        // refused as unset (STA64's guard; no shipped header comes near either).
+        let mut read = |key: &str, ok: fn(f32) -> bool| -> Option<Fixed> {
+            cfg.raw(key)?;
+            match cfg.f32(key).filter(|v| v.is_finite() && v.abs() <= 1.0e4 && ok(*v)) {
+                Some(v) => Some(Fixed::from_f64(f64::from(v))),
+                None => {
+                    warnings.push(Warning::new("RTS_CFG.h", format!("{key} is not a number in range; treated as unset")));
+                    None
+                }
+            }
+        };
+        StrategicViewCfg {
+            min_object_radius: read(Self::KEYS[0], |v| v >= 0.0),
+            max_object_scale: read(Self::KEYS[1], |v| v > 0.0),
         }
     }
 }
@@ -1805,6 +1860,7 @@ impl Rules {
             }
         }
         rules.overview = OverviewCfg::from_cfg(&cfg, &mut warnings);
+        rules.strategic_view = StrategicViewCfg::from_cfg(&cfg, &mut warnings);
         rules.fields = FieldCfg::from_cfg(&cfg, &mut warnings);
         rules.group = GroupCfg::from_cfg(&cfg, &mut warnings);
         rules.a1_black_hole_pathing = A1BlackHolePathing::from_cfg(&cfg, &mut warnings);
@@ -3390,6 +3446,58 @@ mod population_tests {
         let (part, w) = Rules::from_header("int cfgPOP_SPARSE = 1000;\n");
         assert!(part.population().is_none());
         assert_eq!(w.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod strategic_view_cfg_tests {
+    use super::*;
+    use crate::Profile;
+
+    fn parse(text: &str) -> (StrategicViewCfg, usize) {
+        let mut w = Vec::new();
+        let c = StrategicViewCfg::from_cfg(&CfgH::parse(text), &mut w);
+        (c, w.len())
+    }
+
+    /// #2304: a craft below the minimum radius grows by the minimum over its radius, capped by the maximum; one at
+    /// or above it does not grow; Armada I and STA64's own content never grow anything.
+    #[test]
+    fn a_small_craft_grows_up_to_the_cap_in_the_armada_ii_family_only() {
+        let (c, w) = parse("float cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS = 40.0;\nfloat cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE = 1.5;\n");
+        assert_eq!(w, 0);
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(c.growth(profile, 32.0), Some(1.25), "{profile:?}");
+            assert_eq!(c.growth(profile, 10.0), Some(1.5), "capped: {profile:?}");
+            assert_eq!(c.growth(profile, 0.0), Some(1.5), "a zero radius takes the cap: {profile:?}");
+            assert_eq!(c.growth(profile, 40.0), None, "at the minimum: {profile:?}");
+            assert_eq!(c.growth(profile, 90.0), None, "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(c.growth(profile, 10.0), None, "{profile:?}");
+        }
+    }
+
+    /// Absent keys keep the executable's own values; a header that caps the growth at 1 still registers it (the
+    /// craft counts as drawn at a scale of its own, at its own size); bad values are treated as unset.
+    #[test]
+    fn absent_keys_keep_the_executables_values_and_bad_ones_are_unset() {
+        let (bare, w) = parse("");
+        assert_eq!((bare, w), (StrategicViewCfg::default(), 0));
+        let g = bare.growth(Profile::Sta2Classic, 20.0).unwrap();
+        assert!(g > 1.0 && g < 2.0, "{g}");
+        assert_eq!(bare.growth(Profile::Sta2Classic, 1.0), bare.growth(Profile::Sta2Classic, 2.0), "both capped");
+        let (flat, _) = parse("float cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE = 1.0;\n");
+        assert_eq!(flat.growth(Profile::FleetOps4, 10.0), Some(1.0));
+        let (bad, w) = parse("float cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS = -3.0;\nfloat cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE = 0.0;\n");
+        assert_eq!((bad, w), (StrategicViewCfg::default(), 2));
+    }
+
+    #[test]
+    fn the_rules_carry_the_header_values() {
+        let (rules, _) = Rules::from_header("float cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS = 12.0;\n");
+        assert_eq!(rules.strategic_view.min_object_radius, Some(Fixed::from_int(12)));
+        assert_eq!(rules.strategic_view.max_object_scale, None);
     }
 }
 

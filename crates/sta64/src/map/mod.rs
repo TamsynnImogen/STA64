@@ -1844,6 +1844,10 @@ fn rebuild(
                 let radius = if def.resource.is_some() { resource_pick_radius(radius) } else { radius };
                 commands.entity(entity).insert(SelectRadius(radius.max(5.0)));
             }
+            // The strategic-view growth of a small craft (#2304), as `render::units::attach_models` gives it.
+            if let Some(drawn) = crate::render::units::DrawnScale::for_class(content.profile(), &content.rules().strategic_view, &def.class, &model, scale) {
+                commands.entity(entity).insert(drawn);
+            }
             if def.movement.max_speed > Fixed::ZERO {
                 units += 1;
             }
