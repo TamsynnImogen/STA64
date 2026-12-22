@@ -677,6 +677,19 @@ impl Sim {
         ).collect())
     }
 
+    /// The Armada II family's valid pathing target for a roaming scout's random point: outside
+    /// every obstacle and hazard the planner blocks outright (`orders::a2_scout`).
+    pub(crate) fn pathing_target_terrain(&mut self) -> ScoutTerrain {
+        let rules = self.pathing_rules();
+        let plan = self.nebula_plan(&rules);
+        let (solids, black_holes) = self.planner_obstacles(&rules);
+        ScoutTerrain(solids.iter().map(crate::avoid::Obstacle::shape).chain(
+            plan.hazards.iter().chain(&black_holes)
+                .filter(|hazard| hazard.cost == BLOCKED)
+                .map(|hazard| Shape::Solid(hazard.shape)),
+        ).collect())
+    }
+
     /// The map's nebulae that cost anything other than open space, planned where their effects
     /// act: from the same cover as the effects ([`RegionStates::cover`](crate::regions::state::RegionStates::cover)).
     /// A removed nebula leaves the plan; one a mission moved and then removed stays planned round

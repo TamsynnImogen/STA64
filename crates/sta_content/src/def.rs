@@ -1474,7 +1474,7 @@ pub enum NebulaKind {
     Danger,
     /// 3: a craft inside loses its timed damage effects.
     Hiding,
-    /// 4: an AI scout's refuge when fleeing under attack (belongs to AI scouting / strategic planner; not yet wired).
+    /// 4: a computer scout's refuge when fleeing under attack (`sta_sim` `orders::a2_scout`).
     Refuge,
     /// 6: blocks station placement in the object layer even with `canWeBuildInHere = 1`.
     Blocking,

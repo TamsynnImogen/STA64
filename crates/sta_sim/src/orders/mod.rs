@@ -31,9 +31,10 @@
 //!   start point in a radius of 500 that it has not been to; none left: the
 //!   radius grows by 500 up to the map's diagonal, then any point of the map.
 //!   Never ends. The engine's explored-tile map is approximated by 500-unit
-//!   cells (the tile size was not read), its flee-when-attacked rule needs a
-//!   non-red alert (STA64 crafts are always red) and its warp at high
-//!   autonomy is not modelled. Armada I uses the nearest reachable unexplored cell
+//!   cells (the tile size was not read) and its warp at high autonomy is not
+//!   modelled. In the Armada II family a computer player's scouts roam the map
+//!   outside missions instead, and a scout not at red alert flees when hit
+//!   ([`a2_scout`]). Armada I uses the nearest reachable unexplored cell
 //!   from its owner's strategic grid and expands the search around the order's origin.
 //! - **Attack without a target** (`AttackAny`): take the best enemy in sensor
 //!   range, approach and fight it, take the next after it dies, and stop when
@@ -69,12 +70,16 @@
 //! State is in snapshots (format 21; the guard order, appended to the job rows, from format 33) and in the digest once any exists.
 
 pub(crate) mod a1_scout;
+pub(crate) mod a2_scout;
+#[cfg(test)]
+mod a2_scout_tests;
 mod flow;
 #[cfg(test)]
 mod flow_tests;
 pub(crate) mod a1_special_attack;
 pub(crate) mod missile_detonator;
 pub use a1_scout::A1Scout;
+pub use a2_scout::ScoutWatch;
 use a1_special_attack::SpecialAttack;
 mod guard;
 pub use guard::can_guard;
@@ -140,7 +145,8 @@ pub enum Job {
     /// queued, so the course never ends at the craft's own position.
     Patrol { points: Vec<Vec3>, leg: usize },
     SearchAndDestroy,
-    Scout { start: Vec3, radius: Fixed, dest: Option<Vec3>, explored: Vec<(i32, i32)>, cloaked: bool },
+    /// `watch`: the Armada II family's roaming and flight ([`a2_scout`]).
+    Scout { start: Vec3, radius: Fixed, dest: Option<Vec3>, explored: Vec<(i32, i32)>, cloaked: bool, watch: ScoutWatch },
     AttackAny,
     AttackPoint { at: Vec3 },
     Warp,
@@ -298,7 +304,7 @@ impl Scripted {
                     points.iter().for_each(|p| v3(h, p));
                 }
                 Job::SearchAndDestroy => h.u64(2),
-                Job::Scout { start, radius, dest, explored, cloaked } => {
+                Job::Scout { start, radius, dest, explored, cloaked, watch } => {
                     h.u64(3);
                     v3(h, start);
                     h.fixed(*radius);
@@ -315,6 +321,7 @@ impl Scripted {
                         h.u64(*b as u32 as u64);
                     }
                     h.u64(u64::from(*cloaked));
+                    watch.hash_into(h);
                 }
                 Job::AttackAny => h.u64(4),
                 Job::AttackPoint { at } => {
@@ -469,12 +476,14 @@ impl Sim {
             Order::Scout { .. } => {
                 let native = self.a1_scout_supported();
                 for &id in &ids {
-                    let start = self.unit(id).map_or(Vec3::ZERO, |u| u.pos);
+                    let (start, owner) = self.unit(id).map_or((Vec3::ZERO, PlayerId::SCRIPT), |u| (u.pos, u.owner));
                     self.set_target(id, None);
+                    // A roaming scout's first point is where it was given the order.
+                    let dest = self.scout_roam(owner).map(|_| start);
                     let order = if native {
                         Job::A1Scout(A1Scout::new(start, self.clock))
                     } else {
-                        Job::Scout { start, radius: Fixed::from_int(CELL), dest: None, explored: Vec::new(), cloaked: false }
+                        Job::Scout { start, radius: Fixed::from_int(CELL), dest, explored: Vec::new(), cloaked: false, watch: ScoutWatch::default() }
                     };
                     self.scripted.rows.insert(id, order);
                 }
@@ -780,10 +789,21 @@ impl Sim {
                     let job = self.step_a1_scout(id, pos, owner, has_target, job);
                     self.scripted.rows.insert(id, Job::A1Scout(job));
                 }
-                Job::Scout { start, mut radius, dest, mut explored, cloaked } => {
+                Job::Scout { start, mut radius, dest, mut explored, cloaked, mut watch } => {
                     if !cloaked && let Some(db) = self.content.clone() {
                         let _ = self.engage_cloak(&db, owner, id);
                     }
+                    if let Some(chance) = self.scout_roam(owner) {
+                        let mut dest = self.step_scout_roam(pos, chance, dest, &mut watch);
+                        if let Some(away) = self.scout_flight(id, pos, owner, watch) {
+                            watch.fleeing = true;
+                            dest = Some(away);
+                        }
+                        self.set_target(id, dest);
+                        self.scripted.rows.insert(id, Job::Scout { start, radius, dest, explored, cloaked: true, watch });
+                        continue;
+                    }
+                    watch.moved = None;
                     let size = i64::from(CELL) << 32;
                     let cell = |p: Vec3| (p.x.to_bits().div_euclid(size) as i32, p.z.to_bits().div_euclid(size) as i32);
                     let arrived = dest.is_some_and(|d| flat(pos, d) <= Fixed::from_int(100)) || (dest.is_some() && !has_target);
@@ -794,6 +814,7 @@ impl Sim {
                             explored.insert(i, c);
                         }
                         dest = None;
+                        watch.fleeing = false;
                     }
                     if dest.is_none() {
                         let cap = self.bounds.map_or(Fixed::from_int(CELL), |(lo, hi)| {
@@ -818,8 +839,12 @@ impl Sim {
                             radius = radius + Fixed::from_int(CELL);
                         }
                     }
+                    if let Some(away) = self.scout_flight(id, pos, owner, watch) {
+                        watch.fleeing = true;
+                        dest = Some(away);
+                    }
                     self.set_target(id, dest);
-                    self.scripted.rows.insert(id, Job::Scout { start, radius, dest, explored, cloaked: true });
+                    self.scripted.rows.insert(id, Job::Scout { start, radius, dest, explored, cloaked: true, watch });
                 }
             }
         }

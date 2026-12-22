@@ -157,7 +157,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 111 adds the game setup's map depth to `GameOptions`.
 /// 112 adds the game setup's AI build-time, AI resource-cost and unit cost sliders to
 /// `GameOptions`.
-pub const PROTOCOL_VERSION: u16 = 112;
+/// 113 appends `CommandKind::ScoutPlan`, tag 7, a computer player's scouting plan.
+pub const PROTOCOL_VERSION: u16 = 113;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -772,6 +773,10 @@ impl TurnCommands {
             // A computer player's build plan comes from the host, which runs the computer players.
             if matches!(c.kind, CommandKind::ResourcePlan(_)) && !is_host {
                 return Err(ProtoError::Authority("resource plan from a non-host"));
+            }
+            // So does its scouting plan.
+            if matches!(c.kind, CommandKind::ScoutPlan(_)) && !is_host {
+                return Err(ProtoError::Authority("scout plan from a non-host"));
             }
             // The game speed is the session's: the host's mission script or the host's own speed
             // control sets it, never a peer and never the host in another seat's name.
@@ -2413,7 +2418,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 112);
+        assert_eq!(PROTOCOL_VERSION, 113);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2423,7 +2428,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x1ddb_c466_b5d3_9b2f;
+    const GOLDEN: u64 = 0x91ee_7768_7cea_32e7;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -2985,6 +2990,16 @@ mod tests {
         assert_eq!(
             as_peer(vec![plan(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("resource plan from a non-host"))
+        );
+        let scouting = |seat| Command {
+            player: PlayerId(seat),
+            seq: 1,
+            kind: CommandKind::ScoutPlan(sta_sim::command::ScoutPlan::default()),
+        };
+        assert_eq!(as_host(vec![scouting(0)]).authorize(PlayerId(0), true, speaks), Ok(()));
+        assert_eq!(
+            as_peer(vec![scouting(1)]).authorize(PlayerId(1), false, speaks),
+            Err(ProtoError::Authority("scout plan from a non-host"))
         );
         // The game speed: the host's script or the host's own control sets it; a peer may not,
         // nor the host in another seat's name.

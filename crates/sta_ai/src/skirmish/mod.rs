@@ -91,7 +91,7 @@ use sta_content::techtree::TeamRequirement;
 use sta_content::{Aip, Availability, ContentDb, Owned, Profile, TechState, Unmet, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 use sta_sim::SimEvent;
-use sta_sim::command::{Command, CommandKind, Order, ResourcePlan};
+use sta_sim::command::{Command, CommandKind, Order, ResourcePlan, ScoutPlan};
 use sta_sim::setup::{Controller, ControllerState, GameSetup};
 use sta_sim::view::{PlayerView, Relation, UnitFlags, UnitView, WorldView};
 use sta_sim::world::EntityKind;
@@ -508,6 +508,8 @@ pub struct SkirmishController {
     scout_draws: BTreeMap<EntityId, bool>,
     /// The last resource plan sent (saved from state version 5).
     plan_sent: Option<ResourcePlan>,
+    /// The last scouting plan sent (saved from state version 11).
+    scout_plan_sent: Option<ScoutPlan>,
     /// Where the resource plan's cursor may stand (saved from state version 6).
     plan_cursor: PlanCursor,
     /// Armada II family: the seat's strategic map (saved from state version 7).
@@ -611,6 +613,7 @@ impl SkirmishController {
             distress: None,
             scout_draws: BTreeMap::new(),
             plan_sent: None,
+            scout_plan_sent: None,
             plan_cursor: PlanCursor::default(),
             strategic,
             goals,

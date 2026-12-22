@@ -14,6 +14,7 @@ sources:
   - crates/sta_content/src/strategic_map.rs
   - crates/sta_ai/src/skirmish/mod.rs
   - crates/sta_ai/src/skirmish/a2_support.rs
+  - crates/sta_sim/src/orders/a2_scout.rs
   - crates/sta_ai/src/mission.rs
   - crates/sta64/src/game/mission_host.rs
   - docs/data/aip.md
@@ -106,6 +107,7 @@ Read from an AIP by the skirmish and mission AI:
 | `min_attack_force` | size of the first attack wave | 1 to 64 | 4 |
 | `max_attack_force` | ceiling for wave sizes (raised to the minimum if lower) | 1 to 64 | 12 |
 | `patrol_one_in_n` | Armada II family, outside missions: one craft with the ODF key `scout` in this many becomes an idle scout | 1 or more | the base plan's value, else 2 |
+| `scoutRandomlyRatio` | Armada II family, outside missions: the chance per step that a computer scout at its point picks a new random point of the map | 0 to 1 | the base plan's value, else 0 (scouts stay where they were sent) |
 | `the_build_list` | standing build requests, in order | rows | none |
 | `checkTechnologyAvailable` | Armada II family, a race's Instant Action plan: 0 lets the seat build the rows of its build list without the tech-tree test (a fleet-cap file with `affectsAI = 0` still refuses them); in Fleet Operations 4.0 and Roots also replacement weapons ([Fleet Operations](../fleet-operations/)) | 0 or 1 | the base plan's value, else 0 |
 | `resource_dilithium_tendency`, `resource_latinum_tendency`, `resource_metal_tendency` | Armada II family: the last tie-breaker of the resource its freighters look for first ([Resources](../odf/economy/)) | any | the base plan's value, else 0 |
@@ -121,7 +123,8 @@ Loading a plan into a team copies only the keys the file itself defines
 defines keeps the base plan's value, else the engine's initial value: 0 for
 every key, and a fixed initial planning period. STA64 holds every plan key
 the engines read this way, typed, for its computer player. Today the
-scout odds and the resource tendencies above follow it. The miners, home
+scout odds, the scouts' roaming chance and the resource tendencies above
+follow it. The miners, home
 defence and wave sizes in the table still read only the loaded files with
 STA64's defaults, until the strategic planner takes over those jobs.
 
@@ -388,6 +391,24 @@ Other facts:
   sets `scout` draws once, at the odds of `patrol_one_in_n`. A craft that wins
   the draw gets the scout order and no other job from the AI, and still counts
   toward the build list. Armada I has no draw.
+- Armada II family scouting outside missions: a computer craft on the scout
+  order (an idle scout, or an explore fleet's ship where that fleet scouts)
+  starts where it was ordered. Each step it is at its point (within 100) or
+  has stalled (no more than one unit of movement in six seconds), it picks a
+  random point of the map at the chance `scoutRandomlyRatio` gives, and
+  otherwise stays: with 0 it never leaves. The point keeps `MAP_EDGE_BUFFER`
+  from every map edge, lies in the middle half of the map's height and is
+  not inside a blocked part of the pathing grid. In missions, and for the
+  player's craft, the scout order searches for unexplored ground near where
+  it was given instead.
+- Scouts that flee (Armada II family): a craft on the scout order that is not
+  at red alert and was hit by an enemy in the last second flies once to its
+  flee point, beside its nearest own shipyard or starbase (its own position
+  without one). A computer player's scout goes to a `nebulaType 4` nebula
+  instead: the first one the map lists, wherever it lies, as the engines'
+  nearest-refuge search keeps the first ([Map objects](../odf/map-objects/)).
+  Computer players never change alert levels, so their craft flee only when a
+  mission or a class's `defaultGreenAlert` sets one.
 - Armada II family recycling: a computer player's finished shipyard or starbase
   with the `RECYCLER` command flag and a positive `recycleExchangeRate` changes
   metal into dilithium, or dilithium into metal, one lot of 100 at a time. It

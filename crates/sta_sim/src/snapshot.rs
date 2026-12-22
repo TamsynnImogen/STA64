@@ -932,6 +932,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(self.economy.ai_cost_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.unit_cost()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.wormhole_transit.emptied).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(self.scout_plans.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1620,6 +1621,14 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: the computer players' scouting plans.
+        let (scout_plan_rows, rest): (Vec<(PlayerId, Fixed)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let scout_plans = crate::orders::a2_scout::ScoutPlans::from_rows(scout_plan_rows)
+            .ok_or_else(|| corrupt("computer players' scouting plans"))?;
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -2064,6 +2073,7 @@ impl Sim {
             zero_shield_holds,
             scripted,
             a1_exploration,
+            scout_plans,
             switches,
             relations,
             attrs,
@@ -2777,10 +2787,11 @@ mod tests {
         // invalid-target marks, the probe torpedoes, the enemy-of-all flags, the last-special
         // beneficial flags, the kept replacement weapon orders and the replacement results warping in
         // (eight empty lists), the map depth (one byte, the normal one), the computer players'
-        // build-time and cost handicaps (two empty lists), the unset unit cost modifier and the
-        // gates' last emptied queues (an empty map).
-        assert_eq!(body[body.len() - 14], 100);
-        let mut numbered = body[..body.len() - 31].to_vec();
+        // build-time and cost handicaps (two empty lists), the unset unit cost modifier, the
+        // gates' last emptied queues (an empty map) and the computer players' scouting plans (an
+        // empty list).
+        assert_eq!(body[body.len() - 15], 100);
+        let mut numbered = body[..body.len() - 32].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
