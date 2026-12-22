@@ -257,8 +257,11 @@ impl Sim {
         // auto-special setup, after every class default (read from the executable and hooks, static).
         // The special level is stored for craft with a special. A computer player is a seat an AI runs; an idle
         // seat (nobody) keeps the class defaults.
+        // #2400: a hidden pod that names a controller is a craft here too (`controller`).
+        let pod = self.units.get(id).and_then(|unit| db.unit(unit.def))
+            .is_some_and(|def| crate::controller::pod_runs_controller(db, def));
         let computer_craft = db.profile().is_armada2()
-            && self.units.get(id).is_some_and(|unit| unit.kind == EntityKind::Craft && self.ai_seats.contains(&unit.owner));
+            && self.units.get(id).is_some_and(|unit| (unit.kind == EntityKind::Craft || pod) && self.ai_seats.contains(&unit.owner));
         let computer_special = computer_craft && self.units.get(id).and_then(|unit| db.unit(unit.def))
             .is_some_and(|def| crate::specials::specials_of(db, def).next().is_some());
         let stats = self.units.get(id).and_then(|unit| db.unit(unit.def)).map(|def| &def.stats);
@@ -282,7 +285,7 @@ impl Sim {
         if computer_special {
             levels[1] = 2;
         }
-        self.autonomy.spawned(&self.units, id, levels);
+        self.autonomy.spawned(&self.units, id, levels, pod);
     }
 
     /// Take an entity out of the world, with everything kept about it.

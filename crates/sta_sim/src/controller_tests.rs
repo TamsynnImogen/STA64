@@ -158,6 +158,12 @@ fn casts_on_its_own(profile: Profile, edit: impl Fn(&mut UnitDef)) -> bool {
 
 /// [`casts_on_its_own`] for a caster owned by `control`, at high special-weapon autonomy.
 fn casts_for(profile: Profile, control: Control, edit: impl Fn(&mut UnitDef)) -> bool {
+    casts_with(profile, control, true, edit)
+}
+
+/// [`casts_for`]; `raise` sets high special-weapon autonomy, else the caster keeps the levels
+/// its creation gave it.
+fn casts_with(profile: Profile, control: Control, raise: bool, edit: impl Fn(&mut UnitDef)) -> bool {
     let mut weapon = WeaponDef::new("st_launcher", "launcher", WeaponKind::Projectile);
     weapon.range = Fixed::from_int(360);
     weapon.refire = u64::from(TICK_HZ) * 20;
@@ -189,7 +195,9 @@ fn casts_for(profile: Profile, control: Control, edit: impl Fn(&mut UnitDef)) ->
     });
     let ahead = (Fixed::ZERO, Fixed::ONE);
     let me = sim.spawn_def(db.key("st_caster").unwrap(), PlayerId(0), v(0, 0), ahead).unwrap();
-    sim.autonomy.set_for_test(me, [1, 2]);
+    if raise {
+        sim.autonomy.set_for_test(me, [1, 2]);
+    }
     sim.spawn_def(db.key("st_enemy").unwrap(), PlayerId(1), v(0, 200), ahead).unwrap();
     (0..TICK_HZ).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == me)))
 }
@@ -358,4 +366,37 @@ fn a_script_cloaks_a_unit_without_a_controller_and_a_player_cannot() {
             assert_eq!(started, by_script, "{profile:?} by script {by_script}");
         }
     }
+}
+
+/// #2400: a computer player's hidden pod gets a computer craft's autonomies when it is created,
+/// so with the starbase controller it casts in the hook games without any autonomy set by hand.
+#[test]
+fn a_computer_player_s_pod_casts_with_the_autonomy_its_creation_gives() {
+    for profile in ARMADA_TWO {
+        let casts = casts_with(profile, Control::Ai("skirmish".into()), false, pod(Some(Controller::Starbase)));
+        assert_eq!(casts, profile.has_fo_hook(), "{profile:?}");
+        assert!(casts_with(profile, Control::Ai("skirmish".into()), false, pod(Some(Controller::Craft))), "{profile:?}: a craft pod");
+    }
+}
+
+/// #2400: the autonomy row a computer player's pod gets at creation survives a snapshot.
+#[test]
+fn a_pod_s_autonomy_row_survives_a_snapshot() {
+    let mut caster = UnitDef::new("st_pod", "pod");
+    caster.hull = Fixed::from_int(100);
+    pod(Some(Controller::Starbase))(&mut caster);
+    let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features()).unit(caster).build().unwrap());
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 905,
+        content: db.clone(),
+        map: Arc::new(MapDef::empty()),
+        options: GameOptions::default(),
+        players: vec![PlayerSetup { id: PlayerId(0), team: TeamId(0), control: Control::Ai("skirmish".into()), race: "test".into() }],
+    });
+    let me = sim.spawn_def(db.key("st_pod").unwrap(), PlayerId(0), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    assert_eq!(sim.units.get(me).unwrap().kind, crate::world::EntityKind::Prop);
+    assert_eq!(sim.autonomy.levels(me)[0], 2, "a computer craft's movement autonomy");
+    let copy = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(copy.autonomy.levels(me), sim.autonomy.levels(me));
+    assert_eq!(copy.digest(), sim.digest());
 }

@@ -1862,8 +1862,11 @@ impl Sim {
         let dying = crate::combat::dying::Dying::from_rows(dying_rows, clock, &units)
             .ok_or_else(|| SnapshotError::Corrupt("dying rows out of order, ended or of a unit that is not dying".into()))?;
         let autonomy = crate::autonomy::Autonomy::from_rec(autonomy_rows).ok_or_else(|| corrupt("autonomy"))?;
+        // A hidden pod that runs a controller keeps autonomy as a craft does (#2400, `controller`).
+        let pod = |u: &crate::world::Entity| content.as_deref()
+            .is_some_and(|db| db.unit(u.def).is_some_and(|def| crate::controller::pod_runs_controller(db, def)));
         if autonomy.to_rec().iter().any(|(id, _)| {
-            units.get(*id).is_none_or(|u| !matches!(u.kind, EntityKind::Craft | EntityKind::Station))
+            units.get(*id).is_none_or(|u| !matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !pod(u))
         }) {
             return Err(corrupt("autonomy entity"));
         }

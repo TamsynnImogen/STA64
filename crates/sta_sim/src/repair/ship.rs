@@ -23,7 +23,8 @@
 //!   only a ship already inside its beam's range and repairs it without moving (the beam ends if
 //!   the ship leaves the range); stock leaves medium alone. Not measured.
 //!   In the Armada II family only a repair ship naming the repair ship controller searches (the
-//!   search is that controller's idle routine; S, #2400), and stock Armada II and the Fleet
+//!   search is that controller's idle routine; S, #2400; Roots, whose repair ship names the craft
+//!   controller and whose routine is patched, also lets the craft controller search: interim), and stock Armada II and the Fleet
 //!   Operations 3.x and 4.0 hooks search only while its special-weapon autonomy is above the
 //!   lowest (S). Roots changes the search routine in ways not read yet: it keeps the rule above
 //!   without the special-weapon gate.
@@ -127,10 +128,15 @@ impl Sim {
         for ship in ships {
             let Some((rate, range)) = self.repair_ship(&db, ship) else { continue };
             // #2400: in the Armada II family the idle repair search is the repair ship controller's
-            // own; elsewhere the craft routine's (`controller`).
-            let wanted = if db.profile().is_armada2() { IdleRoutine::Repair } else { IdleRoutine::Craft };
+            // own; elsewhere the craft routine's (`controller`). Roots' repair ship names the craft
+            // controller and Roots patches the routine (not read yet), so Roots keeps both.
+            let searches = |routine| match db.profile() {
+                Profile::Fo4 => matches!(routine, IdleRoutine::Craft | IdleRoutine::Repair),
+                p if p.is_armada2() => routine == IdleRoutine::Repair,
+                _ => routine == IdleRoutine::Craft,
+            };
             if self.units.get(ship).and_then(|u| db.unit(u.def))
-                .is_none_or(|def| crate::controller::idle_routine(&db, def) != wanted)
+                .is_none_or(|def| !searches(crate::controller::idle_routine(&db, def)))
             {
                 continue;
             }

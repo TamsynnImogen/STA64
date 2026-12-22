@@ -64,10 +64,12 @@ impl Autonomy {
 
     /// A new craft or station takes the content's default levels (`RTS_CFG.h`
     /// `CRAFT_DEFAULT_*_AUTONOMY`, CON-46), written as an explicit row when
-    /// they differ from [`ENGINE_DEFAULT`] (SIM-36). Not for other kinds.
-    pub(crate) fn spawned(&mut self, units: &Entities, id: EntityId, default: [u8; 2]) {
+    /// they differ from [`ENGINE_DEFAULT`] (SIM-36). Not for other kinds, except a hidden pod that
+    /// runs a controller (`pod`, `crate::controller::pod_runs_controller`): the original's pod is
+    /// a craft.
+    pub(crate) fn spawned(&mut self, units: &Entities, id: EntityId, default: [u8; 2], pod: bool) {
         let eligible = units.get(id).is_some_and(|u| {
-            matches!(u.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station)
+            pod || matches!(u.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station)
         });
         if eligible && default != ENGINE_DEFAULT && default.iter().all(|v| *v <= 2) {
             self.set.insert(id, default);

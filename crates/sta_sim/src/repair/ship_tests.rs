@@ -100,7 +100,8 @@ impl W {
 
 /// #2400: the idle repair search is the repair ship controller's own idle routine. In the Armada
 /// II family a repair ship that names the craft or starbase controller, or none, repairs no one on
-/// its own; one that names the repair ship controller does. Native keeps the class label.
+/// its own (Roots: the craft controller does too, interim); one that names the repair ship
+/// controller does. Native keeps the class label.
 #[test]
 fn only_a_repair_ship_naming_the_repair_ship_controller_repairs_on_its_own() {
     use sta_content::{Controller, Profile};
@@ -117,7 +118,8 @@ fn only_a_repair_ship_naming_the_repair_ship_controller_repairs_on_its_own() {
     };
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         assert!(on_its_own(profile, Some(Controller::RepairShip)), "{profile:?}");
-        assert!(!on_its_own(profile, Some(Controller::Craft)), "{profile:?}: the craft routine has no repair search");
+        // Roots' repair ship names the craft controller and its routine is patched (interim).
+        assert_eq!(on_its_own(profile, Some(Controller::Craft)), profile == Profile::Fo4, "{profile:?}: the craft routine");
         assert!(!on_its_own(profile, Some(Controller::Starbase)), "{profile:?}");
         assert!(!on_its_own(profile, None), "{profile:?}");
     }
