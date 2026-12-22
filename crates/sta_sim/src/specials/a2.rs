@@ -1248,7 +1248,8 @@ impl Sim {
             // Roots: a shield remodulation that needs no target remodulates its own carrier (read from
             // the Roots engine's change notes, data; the computer's score of it is read from the Roots
             // executable, static).
-            (Target::None, _, None) if rule.effect == A2Effect::Remodulate && db.profile() == Profile::Fo4 => vec![id],
+            (Target::None, _, None) if rule.effect == A2Effect::Remodulate && rule.target == A2Target::Immediate
+                && db.profile() == Profile::Fo4 => vec![id],
             _ => {
                 let mut targets: Vec<_> = self
                     .units

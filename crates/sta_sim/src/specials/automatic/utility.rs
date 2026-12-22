@@ -289,13 +289,14 @@ impl Sim {
         };
         // The Armada II family keeps the first candidate on equal scores (threatening, shielded,
         // nearest enemy; weakest, strongest ally): a later one must score strictly higher (read from
-        // the executable, static).
+        // the executable, static). Armada I (not measured) keeps STA64's lowest id.
         let mut best: Option<(Fixed, &Entity)> = None;
         for target in choices.into_iter().flatten()
             .filter(|target| a2::target_in_reach(db, weapon, rule, caster, target, dip, weapon.range))
         {
             if let Some(score) = self.unit_utility(db, combat, weapon, rule, target, (energy, max_energy))
-                && best.is_none_or(|(previous, _)| score > previous)
+                && best.is_none_or(|(previous, kept)| score > previous
+                    || armada_one && score == previous && target.id < kept.id)
             {
                 best = Some((score, target));
             }

@@ -866,3 +866,41 @@ fn the_nebula_flux_aims_at_an_enemy_in_a_nebula() {
         }
     }
 }
+
+/// Armada I (its tie rule is not read): on equal scores the candidate with the lowest id is kept,
+/// here over the first (threatening) candidate.
+#[test]
+fn armada_one_keeps_the_lowest_id_on_equal_scores() {
+    let (mut sim, db, [caster, _], low) = scene_on(
+        Profile::Sta1Classic, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity, |_| {}, |_, _| {},
+        |enemy, units| {
+            enemy.stats.intrinsic_value = Some(Fixed::from_f64(0.5));
+            let mut worthy = enemy.clone();
+            worthy.odf = "worthy".into();
+            worthy.stats.intrinsic_value = Some(Fixed::from_f64(0.75));
+            units.push(worthy);
+        },
+        MapDef::empty(),
+    );
+    let high = sim.spawn_def(db.key("worthy").unwrap(), PlayerId(1), Vec3::from_f32([0.0, 0.0, 250.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    assert!(high > low);
+    // Both score a half; the damaged, more valuable one is the threat pick and comes first.
+    let unit = sim.units.get_mut(high).unwrap();
+    unit.hull[0] = unit.hull[1] / Fixed::from_int(2);
+    assert_eq!(utility_of(&sim, &db, caster), Some((Fixed::from_f64(0.5), Target::Entity(low))));
+}
+
+/// Roots: a remodulation that needs a target, ordered without one, is refused; only one with
+/// `needTarget = 0` remodulates its carrier.
+#[test]
+fn roots_refuses_a_targeted_remodulation_ordered_without_a_target() {
+    let (mut sim, _, [caster, _], _) = scene_with_weapon(
+        Profile::Fo4, Control::Human, false, A2Effect::Remodulate, A2Target::Entity,
+        |w| w.base.targets.allied_craft = Some(true),
+    );
+    let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special {
+        units: vec![caster], slot: 0, target: Target::None,
+    }) };
+    assert!(casts(&sim.step(&[order])).is_empty());
+    assert!(!sim.specials.a2.effects.iter().any(|e| e.target == caster));
+}
