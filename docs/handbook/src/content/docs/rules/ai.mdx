@@ -7,6 +7,7 @@ sources:
   - crates/sta_ai/src/skirmish/params.rs
   - crates/sta_ai/src/skirmish/plan.rs
   - crates/sta_ai/src/skirmish/strategic_map.rs
+  - crates/sta_ai/src/skirmish/goals.rs
   - crates/sta_content/src/strategic_map.rs
   - crates/sta_ai/src/skirmish/mod.rs
   - crates/sta_ai/src/skirmish/a2_support.rs
@@ -162,7 +163,7 @@ feed the freighter node choice.
 
 Each computer seat keeps a strategic map: grids of cells at those widths over
 the map, rows from the top of the map (largest z) and columns from its left
-(smallest x). The goals that will read it (where to attack, defend, explore)
+(smallest x). The goals below read it; the fleets that will carry them out
 are still to come, so the map changes no orders yet. On its team's slot of
 every `recompute_strategy_period` the map is rebuilt from every unit on the
 map, seen or not, as the originals do:
@@ -195,6 +196,68 @@ map, seen or not, as the originals do:
 A settings entry below 1 (a missing one reads as -1) gives the seat no
 strategic map in STA64; the originals would build a broken grid. The map is
 kept in saved games.
+
+### Goals and ship pairing (Armada II family)
+
+On top of the strategic map each computer seat keeps goals, and pairs its
+ships with them. STA64 works all of this out as the originals do, but the
+fleets that turn a carried-out goal into orders are still to come: until
+then the attack waves and home defence above still give every order.
+
+- **Goals**: every cell of the `goal_map_resolution` grid carries five goals:
+  attack the enemy base there, attack enemy craft there, defend it, explore
+  it, and hold its resources. Each of the seat's freighters, construction rigs
+  and cargo ships gets an escort goal of its own while it lives. The goals'
+  cell centres are counted from the bottom of the map (smallest z), while the
+  map's rows run from the top: where the map's depth is not a whole number of
+  goal cells, the goals near the top and bottom edges read a neighbouring
+  map cell, as in the originals.
+- **Ships**: every other craft of the seat becomes a ship the planner may
+  send, in a squad of its own. A ship that is special forces, an idle scout,
+  on its way to repair or not finished takes no goal; nor does a craft the
+  seat took over from another player. In Roots, a class whose
+  `collisionRadius` fails the engine's agent test takes no part either.
+- **Priority** of each goal, from the plan: the cell's distance in cells to
+  the nearest enemy station times `distance_from_enemy_priority_modifier`, plus
+  its distance to the nearest own station times
+  `distance_from_home_priority_modifier`, plus `perimeter_priority` on cells
+  next to the own stations, and per kind:
+  - attack base (explored cells): enemy stations times
+    `attack_enemy_base_priority`, plus resources times `resource_priority`,
+    *minus* enemy craft times `attack_troops_priority`, plus the cell's summed
+    `intrinsicValue` times `intrinsic_value_bonus`, plus the loss log times
+    `avoid_danger_priority_modifier`;
+  - attack (explored cells without enemy stations): the same terms with the
+    enemy craft added, plus the spread threat times `threatModifier`;
+  - defend: own stations times `defend_priority`, resources, enemy craft and
+    threat as for attack, *minus* the loss log term;
+  - explore (unexplored cells next to explored ground): `exploration_priority`
+    minus the cell's failed explorations times `explorationFailurePenalty`;
+  - resource (explored cells): the loss log, resources and enemy craft terms;
+  - escort: `escort_priority`, measured where the escorted craft is now.
+
+  A goal that is done (no enemy station, no enemy craft, no own station,
+  nothing left to explore or mine, the escorted craft gone) has no priority.
+- **Needed force**: at least `min_attack_force` ships for both attack kinds,
+  `min_defense_force`, `min_resource_force`, `min_escort_force` or
+  `min_exploration_force`; for attack, attack base, defend and resource goals
+  also a summed `attackPower` times maximum hull of the ships of at least the
+  cell's threat times `max_matching_force_ratio`. There is no upper limit.
+- **Planning**, on the team's slot of each `recompute_strategy_period`: goals
+  are sorted by priority, ties keeping their previous order. Per kind the
+  first `MAX_EVAL_<kind>` goals with a priority are kept, and each kept goal
+  is paired with every squad. Each pairing's value is the goal's priority
+  plus the ships' distance to it (x, y and z added up) times
+  `distance_from_goal_match_modifier`, averaged over the squad. Every ship is
+  released, and the pairings sorted by value.
+- **Pairing**, on a few steps of each period that depend on the team's number:
+  the pairings are walked best first. Whole squads join a goal; a goal is
+  carried out once it has its needed force (defend and escort goals with any
+  ships), at most `MAX_EXEC_<kind>` goals of a kind per period. After each
+  walk the partly filled goal with the lowest priority lets its ships go. A
+  carried-out goal that is done hands its ships back as one squad.
+
+The goals, squads and pairings are kept in saved games.
 
 Other facts:
 

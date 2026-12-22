@@ -7,9 +7,10 @@ use super::{
     BTreeMap, BTreeSet, Command, ContentKey, Controller, ControllerState, EntityId, OrderKey, PlanCursor, ResourcePlan,
     Sent, SimEvent, SkirmishController, Think, Tick, Vec3, Wave, WorldView, distress,
 };
+use super::goals::Goals;
 use super::strategic_map::StrategicMap;
 
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -60,6 +61,7 @@ impl Controller for SkirmishController {
         data.extend(postcard::to_allocvec(&self.plan_sent).ok()?);
         data.extend(postcard::to_allocvec(&self.plan_cursor).ok()?);
         data.extend(postcard::to_allocvec(&self.strategic).ok()?);
+        data.extend(postcard::to_allocvec(&self.goals).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
@@ -106,6 +108,21 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI strategic map: {err}"))?
         };
+        // Version 8 adds the goals, squads and pairings: saved, since the squads, commitments and
+        // stable orders carry history. Earlier states start them afresh.
+        let (goals, tail): (Option<Goals>, _) = if stored.version < 8 {
+            (self.goals.clone(), tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI goals: {err}"))?
+        };
+        let goals_fit = match (&goals, &self.goals) {
+            (None, None) => true,
+            (Some(saved), Some(fresh)) => saved.same_grid(fresh),
+            _ => false,
+        };
+        if !goals_fit {
+            return Err("skirmish AI goals do not fit this match's map and settings".into());
+        }
         let layout_fits = match (&strategic, &self.strategic) {
             (None, None) => true,
             (Some(saved), Some(fresh)) => saved.same_layout(fresh),
@@ -141,6 +158,7 @@ impl Controller for SkirmishController {
         self.plan_sent = plan_sent;
         self.plan_cursor = plan_cursor;
         self.strategic = strategic;
+        self.goals = goals;
         self.mining = state.mining;
         self.waves = state.waves;
         self.wave_size = state.wave_size;

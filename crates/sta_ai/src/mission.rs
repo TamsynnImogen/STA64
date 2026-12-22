@@ -421,8 +421,9 @@ impl Controller for ScriptedAi {
             };
             self.ai.think_as(view, events, out, mode);
         } else {
-            // The engines keep every team's strategic map from the start, before any plan loads.
-            self.ai.observe_strategic_map(view, events);
+            // The engines keep every team's strategic map, agents and escort goals from the start,
+            // before any plan loads.
+            self.ai.observe_planner(view, events);
         }
         self.ai.answer_distress(view, events, out);
     }

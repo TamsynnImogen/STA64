@@ -45,7 +45,7 @@ pub const NO_LIMIT: i32 = -99_999;
 pub const INITIAL_RECOMPUTE_PERIOD: i32 = 100;
 
 /// The engines' goal kinds, in their order (the suffix of the `MAX_EVAL_` and `MAX_EXEC_` keys).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub enum GoalKind {
     AttackBase,
     Attack,
