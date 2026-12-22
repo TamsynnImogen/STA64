@@ -3,7 +3,7 @@
 ## Follow-ups
 
 - [ ] `particleArt` on the micro-organism drain and the psionic disruption beam: the originals draw the model at the target's centre while the drain or the disruption lasts (Armada II family, read from the executables, static); STA64 draws neither yet.
-- [ ] `initialDistance` on a transwarp drive: the drive's own model (placed that far toward the target point, turned toward it, while the drive lives) is not drawn.
+- [x] `initialDistance` on a transwarp drive: the drive's own model (placed that far toward the target point, turned toward it, while the drive lives) is not drawn. (done in #2333: `render/fx/stock_shots.rs`, the transwarp drive arm of the model shots)
 - [ ] Fleet Operations transwarp drive: the hooks also take an entity target (followed live until the jump) and fall back to the weapon's target; STA64 takes a point target only.
 - [?] Transwarp drive with no `lifeSpan`: whether the drive's first update, and so the jump, comes in the step it is fired or one step later (STA64: one tick later); and whether a `switchToAttack` follow-up order comes before or after the drive's move order in the original.
 - [?] Nanite shot without a target: the original's update length, which sets how fast the accumulating roll speeds up (STA64 takes its sim tick, INTERIM).

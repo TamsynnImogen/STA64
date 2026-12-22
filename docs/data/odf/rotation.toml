@@ -7,5 +7,5 @@ purpose = "Spin speed of a background planet or black hole (float, sign gives di
 
 [support]
 status = "partial"
-note = "Spin about the up axis of a background planet and a black hole (each with its engine default), render only; the black hole spins in its per-tick update, its separate rotation routine is never called. Ignored on an ion storm (the only reader is never called in the Armada II family, Armada I has none), the utritium ball and the wormhole. The sense of a positive value in the engine frame is not measured."
+note = "Spin about the up axis of a background planet and a black hole (each with its engine default), render only; the black hole spins in its per-tick update, its separate rotation routine is never called. Ignored on an ion storm (the only reader is never called in the Armada II family, Armada I has none), the utritium ball and the wormhole. The sense of a positive value in the engine frame is not measured; STA64's sense is interim (docs/todo/docs-roots-regrade.md)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
