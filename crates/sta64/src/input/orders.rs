@@ -65,7 +65,7 @@ pub fn order(
         return;
     }
     let db = content.as_deref().map(|c| &*c.0);
-    let rule = WhereRule::of(db);
+    let rule = WhereRule::of(db, link.curr().attrs.map_depth);
     let laying = bindings.pressed(Action::EnterWaypoint, &keys);
     let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
     if bindings.game_just_pressed(Action::Stop, profile, &keys) {
@@ -347,7 +347,7 @@ pub fn radar_order(
         return;
     }
     let db = content.as_deref().map(|c| &*c.0);
-    let rule = WhereRule::of(db);
+    let rule = WhereRule::of(db, link.curr().attrs.map_depth);
     let ground = Ground {
         content: db,
         view: link.curr(),
@@ -736,7 +736,7 @@ mod tests {
     /// The height of a minimap order other than a warp move: midway between the content's combat floor and
     /// ceiling (`where_point::WhereRule::minimap_height`).
     fn middle(app: &App) -> f32 {
-        WhereRule::of(app.world().get_resource::<ContentRes>().map(|c| &*c.0)).middle()
+        WhereRule::of(app.world().get_resource::<ContentRes>().map(|c| &*c.0), app.world().resource::<SimLink>().curr().attrs.map_depth).middle()
     }
 
     #[test]
@@ -1264,7 +1264,7 @@ mod tests {
                 .unwrap()
                 .with_formations(sta_content::fake::formations());
             // Armada I: every point order on the plane midway between its combat floor and ceiling.
-            let y = WhereRule::of(Some(&db)).fixed.unwrap_or(0.0);
+            let y = WhereRule::of(Some(&db), sta_content::MapDepth::Normal).fixed.unwrap_or(0.0);
             app.insert_resource(ContentRes(std::sync::Arc::new(db)));
             app.insert_resource(Selection(vec![a, b]));
             aim_at(&mut app, 200.0, -300.0);

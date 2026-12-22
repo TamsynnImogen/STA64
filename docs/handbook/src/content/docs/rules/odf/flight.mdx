@@ -10,6 +10,9 @@ sources:
   - crates/sta_sim/src/kinematics.rs
   - crates/sta_sim/src/movement.rs
   - crates/sta_content/src/rules.rs
+  - crates/sta64/src/input/where_point.rs
+  - crates/sta_ai/src/skirmish/fleets.rs
+  - crates/sta_mission/src/api/roots_objects.rs
   - crates/sta_sim/src/avoid.rs
   - crates/sta_sim/src/avoid/goal.rs
   - crates/sta_sim/src/spatial.rs
@@ -235,8 +238,9 @@ shallow or the deep map depth takes `SKINNY_SHIP_COMBAT_FLOOR` and
 the header omits keeps the original's own value). A scripted mission always
 takes the normal pair. The game setup offers the map depth (skinny, normal,
 deep) in the Armada II family; see [Game configuration](../../game-config/).
-The order-point lift clamp, the camera band and the computer players' height
-bounds still use the normal pair.
+The same pair bounds the height of a lifted order point and of a minimap
+order, and the heights the computer players draw for their fleets; an entry the
+header omits takes the original's own value there too.
 A craft that stops to face a target in weapons range turns its nose up or
 down toward the target directly without that bound. `pitchOmega` sets the
 pitch

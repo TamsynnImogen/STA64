@@ -1091,7 +1091,7 @@ fn armed_from_minimap(
                 state.targeting = None;
                 return;
             }
-            let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref());
+            let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref(), feed.view.attrs.map_depth);
             let y = rule.minimap_height(where_point.as_deref().map_or(0.0, |w| w.y), mode == TargetMode::Move && !plain);
             if let Some((orders, ids)) = minimap_target_order(&feed, mode, at, y, plain) {
                 issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);

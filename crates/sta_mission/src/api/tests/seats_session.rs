@@ -166,6 +166,12 @@ fn map_corners_take_the_combat_floor_and_ceiling_as_y() {
     let rt = runtime_on(rules_db(header, Profile::Fo4), MissionConfig { map_bounds: Some((lo, hi)), ..MissionConfig::default() });
     let read: [f64; 6] = rt.eval("local a, b = Map.min, Map.max; return { a.x, a.y, a.z, b.x, b.y, b.z }").map(|v: Vec<f64>| v.try_into().unwrap()).unwrap();
     assert_eq!(read, [-800.0, -35.0, -600.0, 900.0, 120.0, 700.0]);
+    // A scripted mission counts the normal map depth: the shallow and deep entries are not used, and a header
+    // without the plain pair gives the executable's own values in the Armada II family.
+    let header = "float SKINNY_SHIP_COMBAT_FLOOR = -5;\nfloat SKINNY_SHIP_COMBAT_CEILING = 5;\nfloat DEEP_SPACE_SHIP_COMBAT_FLOOR = -900;\nfloat DEEP_SPACE_SHIP_COMBAT_CEILING = 900;\n";
+    let rt = runtime_on(rules_db(header, Profile::Fo4), MissionConfig { map_bounds: Some((lo, hi)), ..MissionConfig::default() });
+    let read: [f64; 2] = rt.eval("return { Map.min.y, Map.max.y }").map(|v: Vec<f64>| v.try_into().unwrap()).unwrap();
+    assert_eq!(read, [-1250.0, 1250.0]);
 }
 
 #[test]
