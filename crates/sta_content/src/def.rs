@@ -527,10 +527,26 @@ impl BuildDef {
     /// ([`crate::build_time::modifier`]; `None` where the profile has none): the seconds as read
     /// times the factor, rounded half up, for an item the modifier scales; else `ticks`.
     pub fn ticks_with(&self, factor: Option<f32>) -> Tick {
-        let ticks = match factor {
-            Some(factor) if self.setup_scale.build => crate::build_time::scaled_ticks(
-                self.seconds().unwrap_or(self.ticks as f32 / sta_core::TICK_HZ as f32), factor),
-            _ => self.ticks,
+        self.ticks_for(None, factor)
+    }
+
+    /// The build time in ticks, at least one, for a builder whose team takes the computer-player
+    /// build-time handicap `ai` (every item) in a match whose build-time modifier is `setup` (the
+    /// items it scales): the seconds as read times the handicap, then times the modifier, each
+    /// product in single precision as the Armada II family engines multiply them (read from the
+    /// executables, static), rounded half up to ticks. Without either factor, `ticks`.
+    pub fn ticks_for(&self, ai: Option<f32>, setup: Option<f32>) -> Tick {
+        let setup = setup.filter(|_| self.setup_scale.build);
+        if ai.is_none() && setup.is_none() {
+            return self.ticks.max(1);
+        }
+        let mut seconds = self.seconds().unwrap_or(self.ticks as f32 / sta_core::TICK_HZ as f32).max(0.0);
+        if let Some(ai) = ai {
+            seconds *= ai;
+        }
+        let ticks = match setup {
+            Some(factor) => crate::build_time::scaled_ticks(seconds, factor),
+            None => sta_core::seconds_to_ticks(f64::from(seconds.max(0.0))),
         };
         ticks.max(1)
     }

@@ -30,7 +30,8 @@
 //! - *FO/Roots keys (D; payout inferred from the key names, not measured).* A unit that sets any
 //!   of `recycleDilithium` / `recycleLatinum` / `recycleMetal` / `recycleBiomatter` returns those
 //!   amounts instead of the fractions (the crew still goes back); `recycleTime` (seconds) replaces
-//!   build time x `DECONSTRUCT_PERCENT_TIME`. The AI build handicap on that time is not applied.
+//!   build time x `DECONSTRUCT_PERCENT_TIME`. Whether the hooks' recycle time takes a computer
+//!   seat's build-time handicap is not read; STA64 applies none there.
 //!
 //! Not done: `destroyedBiomatterCost`, `recycler`
 //! / `recycleExchangeRate`, the deconstruction effect, Roots' rule
@@ -291,7 +292,8 @@ impl Sim {
         }
         let Some(db) = self.content.clone() else { return };
         let percent = db.rules().cfg.deconstruct_percent_time.unwrap_or(DEFAULT_DECONSTRUCT).max(Fixed::ZERO);
-        let factor = self.production.build_time_factor();
+        let times = self.production.build_times();
+        let factor = times.setup;
         let mut heads: Vec<EntityId> = Vec::new();
         let mut done: Vec<EntityId> = Vec::new();
         for (id, job) in self.recycles.jobs.clone() {
@@ -309,9 +311,10 @@ impl Sim {
             // Stock Armada II takes the share of the build time the build-time modifier already
             // scaled; the hooks scale their recycle time by it afterwards, by their own class
             // test (`sta_content::build_time::SetupScale`; read from the executable and hooks,
-            // static).
+            // static). Stock Armada II's build time is the recycled unit's team's, so a computer
+            // seat's build-time handicap scales it too (`crate::ai_handicap`).
             let hooks = db.profile().has_fo_hook();
-            let build = if hooks { def.build.ticks } else { def.build.ticks_with(factor) };
+            let build = if hooks { def.build.ticks } else { def.build.ticks_for(times.ai(u.owner), factor) };
             let mut ticks = match def.repair.recycle_time {
                 Some(t) => mul(t, Fixed::from_int(sta_core::TICK_HZ as i32)),
                 None => mul(Fixed::from_int(build.min(i32::MAX as u64) as i32), percent),

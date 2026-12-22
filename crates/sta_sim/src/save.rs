@@ -407,6 +407,15 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if difficulty != sim.economy.mining_difficulty_rows() {
         return bad("the campaign difficulty differs");
     }
+    // the computer seats' handicaps, from the AI each seat names and the map's mission script
+    let computers = seats.iter().filter_map(|s| match &s.control {
+        ControlRec::Ai(name) | ControlRec::RemoteAi(name) => Some((s.id, name.as_str())),
+        _ => None,
+    });
+    let handicaps = sim.content.as_deref().map(|db| crate::ai_handicap::rows_of(db, map.mission.is_some(), computers)).unwrap_or_default();
+    if (&handicaps.0, &handicaps.1) != (sim.production.ai_build_time_rows(), sim.economy.ai_cost_rows()) {
+        return bad("the computer players' handicaps differ");
+    }
     let a1_diplomacy = options.armada_one_diplomacy.filter(|_| sim.armada1());
     if a1_diplomacy != sim.victory.armada_one.map(|mode| mode.mode) {
         return bad("the Armada I multiplayer diplomacy mode differs");

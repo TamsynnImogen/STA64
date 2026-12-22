@@ -76,13 +76,16 @@ impl Economy {
     }
 
     /// A destroyed unit's `destroyed*Cost` charged to `owner` (Fleet Operations hooks, static):
-    /// each pool loses the cost, never below zero; a negative cost refunds. The cost is not scaled:
-    /// STA64 applies no unit cost modifier or computer-player handicap to build costs either
-    /// (the hooks scale the resources, not the crew, by both).
+    /// each pool loses the cost, never below zero; a negative cost refunds. The resource parts are
+    /// scaled by the owner's cost factor (a computer seat's cost handicap outside a scripted
+    /// mission, [`crate::ai_handicap`]), the product in single precision and not truncated; the
+    /// crew is not scaled. STA64 has no unit cost modifier, which the hooks also apply: one.
     pub(crate) fn charge_destroyed(&mut self, owner: PlayerId, cost: &sta_content::DestroyedCost) {
         let limit = Fixed::from_int(POOL_LIMIT);
+        let factor = self.cost_factor(owner);
         let stock = self.slot(owner);
         for (pool, &c) in stock.iter_mut().zip(&cost.resources) {
+            let c = factor.map_or(c, |m| Fixed::from_f64(f64::from(c.to_f32() * m)));
             *pool = (*pool - c).max(Fixed::ZERO).min(limit.max(*pool));
         }
         if cost.crew > Fixed::ZERO {

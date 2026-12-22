@@ -97,7 +97,7 @@ impl Production {
                 .map(|job| ProductionJobView {
                     queue_id: Some(job.id),
                     def: job.def,
-                    progress: progress(job.done, job_ticks(db, job, self.build_time_factor())),
+                    progress: progress(job.done, job_ticks(db, job, &self.build_times())),
                     paid: job.paid,
                     started: job.started,
                 })
@@ -108,7 +108,7 @@ impl Production {
             let launch = db.unit(unit.def).and_then(|builder| db.launch_wormhole(builder).map(|gate| (builder, gate)));
             let portal = launch.and_then(|(builder, gate)| {
                 let head = queue.first().filter(|job| job.started)?;
-                let elapsed = head.done.checked_sub(job_ticks(db, head, self.build_time_factor()))?;
+                let elapsed = head.done.checked_sub(job_ticks(db, head, &self.build_times()))?;
                 let out = launch::through_wormhole(builder, unit.pos, unit.heading);
                 Some(LaunchPortalView { def: gate.key, pos: out.pos, heading: out.heading, open: progress(elapsed, gate.wormhole_open_ticks()) })
             });

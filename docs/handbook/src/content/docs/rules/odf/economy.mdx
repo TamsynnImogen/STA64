@@ -23,6 +23,8 @@ sources:
   - crates/sta_sim/src/specials/a1.rs
   - crates/sta_sim/src/setup.rs
   - crates/sta_sim/src/economy/freight_rules.rs
+  - crates/sta_sim/src/ai_handicap.rs
+  - crates/sta_sim/src/economy/seat.rs
   - crates/sta_sim/src/production/site.rs
   - crates/sta_sim/src/spawn.rs
   - crates/sta_sim/src/ferengi.rs
@@ -199,7 +201,9 @@ Each profile reads the freighter and economy keys its original game reads:
   damage, its owner loses `destroyed<Resource>Cost` of each resource and
   `destroyedCrewCost` crew, at once, when its dying phase starts; a script
   that removes it later in the same tick does not undo that. A negative value
-  refunds. A pool never goes below zero. A mission script that explodes a unit
+  refunds. A pool never goes below zero. A computer player outside a scripted
+  mission pays the resource parts times its cost handicap (see the computer
+  players' handicaps below); crew is not scaled. A mission script that explodes a unit
   or sets its hull to zero, and a team elimination that removes its units,
   cost the owner nothing. A unit a black hole swallows costs its owner the same
   as one destroyed by damage. A capture (the captor keeps the unit) and a
@@ -409,6 +413,33 @@ metalRecyclingFraction = 0.5
   ship = 1
   buildTime = 40
   ```
+- **Computer players' handicaps (Armada II family).** A computer player
+  builds and pays by its difficulty level, from `RTS_CFG.h` (see
+  [Game config headers](../../game-config/)):
+  - Its build time is the item's `buildTime` times the level's
+    `EASY_AI_SPEED_HANDICAP`, `MEDIUM_AI_SPEED_HANDICAP` or
+    `HARD_AI_SPEED_HANDICAP`, for every item it builds, before the
+    build-time modifier above. This holds in a scripted mission too. In
+    stock Armada II, a computer player's recycle time follows.
+  - Outside a scripted mission it pays each resource cost times the level's
+    `EASY_AI_COST_HANDICAP`, `MEDIUM_AI_COST_HANDICAP` or
+    `HARD_AI_COST_HANDICAP`, rounded down to a whole number. Crew and
+    officers are not scaled. In the Fleet Operations profiles the same factor,
+    not rounded, scales the resource parts of the destroyed-unit cost below.
+
+  An entry the header leaves out takes the engine's own value. The easy and
+  hard computer choices in the setup are those levels; every other computer
+  seat counts as medium. A mission's own computer teams take no handicap yet.
+  The original also has AI build-time and AI cost sliders and a global cost
+  modifier in its setup. STA64 does not offer them yet and uses one, the
+  original's default. Armada I and the native profile take no handicap.
+
+  ```ini
+  // RTS_CFG.h in a mod: hard computer players build in 45 percent
+  // of the time and pay 35 percent of the cost
+  float HARD_AI_SPEED_HANDICAP = 0.45;
+  float HARD_AI_COST_HANDICAP = 0.35;
+  ```
 - **Build boost (Roots).** A `speed_boost` weapon with a negative
   `speedModifier` speeds up building instead of flying. While the producer
   that carries it has it switched on, each of its builds counts the factor's
@@ -417,9 +448,7 @@ metalRecyclingFraction = 0.5
   its site, whatever is built; recycling is not sped up, and the ship's speed
   does not change. Stations may carry and switch on a speed boost in every
   Armada II family profile. Other profiles ignore a negative factor (no speed
-  change, no build boost). In single-player and skirmish games the original
-  also scales a computer player's build time by its difficulty; STA64 does not
-  yet.
+  change, no build boost).
 
   ```ini
   // mymod_yardboost.odf: switched on at a shipyard

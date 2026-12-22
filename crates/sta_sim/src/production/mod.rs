@@ -179,6 +179,9 @@ pub struct Production {
     /// (`GameOptions::build_time_percent`): set at the start, never changed. `None` builds in
     /// the items' own times.
     setup_build_time: Option<BuildTimeSetup>,
+    /// The computer seats' build-time handicaps ([`crate::ai_handicap`]): set at the start, never
+    /// changed.
+    ai_build_time: crate::ai_handicap::Rows,
 }
 
 /// The match's build-time modifier: the percent as it counts for the content, and the factor
@@ -260,11 +263,26 @@ impl crate::Sim {
     }
 }
 
-/// The build time of `def` in ticks, at least one, in a match whose build-time modifier sets
-/// `factor` ([`Production::build_time_factor`]): every producer, queue, weld and script reads it
-/// here or through [`job_ticks`].
-fn ticks_of(db: &ContentDb, def: ContentKey, factor: Option<f32>) -> u64 {
-    db.unit(def).map_or(1, |d| d.build.ticks_with(factor))
+/// The build time of `def` in ticks, at least one, for a builder of `owner` in a match whose
+/// build-time factors are `times` ([`Production::build_times`]): every producer, queue, weld and
+/// script reads it here or through [`job_ticks`].
+pub(crate) fn ticks_of(db: &ContentDb, def: ContentKey, times: &BuildTimes, owner: PlayerId) -> u64 {
+    db.unit(def).map_or(1, |d| d.build.ticks_for(times.ai(owner), times.setup))
+}
+
+/// A match's build-time factors: the game-setup build-time modifier, where it scales anything,
+/// and the computer seats' build-time handicaps ([`crate::ai_handicap`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct BuildTimes {
+    pub(crate) setup: Option<f32>,
+    ai: crate::ai_handicap::Rows,
+}
+
+impl BuildTimes {
+    /// The build-time handicap of `owner`'s team, if it has one.
+    pub(crate) fn ai(&self, owner: PlayerId) -> Option<f32> {
+        crate::ai_handicap::factor(&self.ai, owner)
+    }
 }
 
 /// The build ticks one sim tick adds to a job: one, or with Roots' build boost ([`crate::Specials::build_boost`])
@@ -277,8 +295,8 @@ fn build_steps(boost: Option<Fixed>, clock: sta_core::Tick) -> u64 {
 }
 
 /// A queued job's build time in ticks: the time it took when it started, else its item's.
-fn job_ticks(db: &ContentDb, job: &Item, factor: Option<f32>) -> u64 {
-    job.ticks.unwrap_or_else(|| ticks_of(db, job.def, factor))
+fn job_ticks(db: &ContentDb, job: &Item, times: &BuildTimes) -> u64 {
+    job.ticks.unwrap_or_else(|| ticks_of(db, job.def, times, job.owner))
 }
 
 /// Whether `p` can pay for `def`: every resource cost, and the build's team crew.
@@ -296,7 +314,7 @@ fn can_pay(eco: &Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool 
         let crew = officer_upgrades::crew_cost(d);
         crew == Fixed::ZERO || eco.crew_of(p).is_some_and(|pool| pool >= crew)
     };
-    afford::first_short(&eco.stock_of(p), &eco.scaled_cost(p, &d.build.cost)).is_none() && crew_ok
+    afford::first_short(&eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
 }
 
 /// Take the whole cost of `def` from `p`, or nothing.
@@ -305,7 +323,7 @@ fn pay(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: Co
     if !can_pay(eco, db, p, def) {
         return false;
     }
-    for (i, c) in eco.scaled_cost(p, &d.build.cost).into_iter().enumerate() {
+    for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
             let ok = eco.spend(p, i as u8, c);
             debug_assert!(ok);
@@ -330,7 +348,7 @@ impl Production {
         let d = db.unit(def)?;
         afford::start_shortfall(
             &eco.stock_of(p),
-            &eco.scaled_cost(p, &d.build.cost),
+            &eco.build_cost(p, &d.build.cost),
             !self.officers_admit(units, db, eco, p, def),
             afford::crew_short(db, d, eco.crew_of(p)),
         )
@@ -339,7 +357,7 @@ impl Production {
 
 fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: ContentKey) {
     let Some(d) = db.unit(def) else { return };
-    for (i, c) in eco.scaled_cost(p, &d.build.cost).into_iter().enumerate() {
+    for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
             eco.credit_stock(Some(db), p, i as u8, c);
         }
@@ -451,14 +469,30 @@ impl Production {
             percent,
             factor: db.and_then(|db| sta_content::build_time::modifier(db.profile(), percent)),
         });
-        let factor = self.build_time_factor();
+        let times = self.build_times();
         if let Some(db) = db {
             for (_, queue) in self.queues.iter_mut() {
                 for job in queue.iter_mut().filter(|job| job.started && job.ticks.is_none()) {
-                    job.ticks = Some(ticks_of(db, job.def, factor));
+                    job.ticks = Some(ticks_of(db, job.def, &times, job.owner));
                 }
             }
         }
+    }
+
+    /// Sets the computer seats' build-time handicaps ([`crate::ai_handicap::rows`]), at the start
+    /// or from a snapshot, before [`Production::set_build_time`] works out restored jobs' times.
+    pub(crate) fn set_ai_build_time(&mut self, rows: crate::ai_handicap::Rows) {
+        self.ai_build_time = rows;
+    }
+
+    /// The computer seats' build-time handicap rows, for a snapshot.
+    pub(crate) fn ai_build_time_rows(&self) -> &crate::ai_handicap::Rows {
+        &self.ai_build_time
+    }
+
+    /// The match's build-time factors, for every build time the producers take.
+    pub(crate) fn build_times(&self) -> BuildTimes {
+        BuildTimes { setup: self.build_time_factor(), ai: self.ai_build_time.clone() }
     }
 
     /// The match's build-time modifier in percent, as it counts for the content.
@@ -478,6 +512,7 @@ impl Production {
             h.str("build-time");
             h.u64(u64::from(setup.percent));
         }
+        crate::ai_handicap::hash(&self.ai_build_time, "ai-build-time", h);
     }
 
     pub(crate) fn has_digest_state(&self) -> bool {
@@ -915,7 +950,7 @@ impl Production {
         }
 
         let yards: Vec<EntityId> = self.queues.iter().map(|(id, _)| id).collect();
-        let factor = self.build_time_factor();
+        let times = self.build_times();
         for yard in yards {
             if paused(yard) { continue; }
             let Some(y) = units.get(yard) else {
@@ -936,7 +971,7 @@ impl Production {
             {
                 head.done = head.done.saturating_add(build_steps(boost(yard), clock));
                 let delay = portal.map_or(0, sta_content::UnitDef::wormhole_open_ticks);
-                if head.done >= job_ticks(db, head, factor).saturating_add(delay) {
+                if head.done >= job_ticks(db, head, &times).saturating_add(delay) {
                     // Static hook evidence (#1681). Capacity includes the completing head.
                     let repeat = deferred && !evolves && !single_use && repeat_active(yard)
                         && builder.is_some_and(|d| q.len() < db.build_queue_limit(d) as usize);
@@ -1046,7 +1081,7 @@ impl Production {
                 head.paid = true;
                 head.started = true;
                 head.done = 0;
-                head.ticks = Some(ticks_of(db, head.def, factor));
+                head.ticks = Some(ticks_of(db, head.def, &times, head.owner));
                 events.push(SimEvent::BuildStarted {
                     builder: yard,
                     what: head.def,
@@ -1117,7 +1152,7 @@ impl Production {
                 // Starting the build turns the embryo at the site into a
                 // cocoon (read from the executable, static). The product is constructed only when the build finishes.
                 self.last_job_id = id.0;
-                self.queues.insert(rig, vec![Item { id, def: d.def, owner: d.owner, done: 0, started: true, paid: true, ticks: Some(ticks_of(db, d.def, self.build_time_factor())) }]);
+                self.queues.insert(rig, vec![Item { id, def: d.def, owner: d.owner, done: 0, started: true, paid: true, ticks: Some(ticks_of(db, d.def, &self.build_times(), d.owner)) }]);
                 events.push(SimEvent::BuildStarted { builder: rig, what: d.def });
                 continue;
             }
@@ -1137,7 +1172,7 @@ impl Production {
                 Weld {
                     builder: rig,
                     done: 0,
-                    ticks: ticks_of(db, d.def, self.build_time_factor()),
+                    ticks: ticks_of(db, d.def, &self.build_times(), d.owner),
                 },
             );
             events.push(SimEvent::BuildStarted {

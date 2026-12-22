@@ -54,6 +54,9 @@ impl Sim {
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
         sim.map_depth = s.options.map_depth_counted(&s.content);
+        let (ai_build_time, ai_cost) = crate::ai_handicap::rows(s);
+        sim.production.set_ai_build_time(ai_build_time);
+        sim.economy.set_ai_cost(ai_cost);
         sim.production.set_build_time(Some(&s.content), s.options.build_time_counted(&s.content));
         sim.economy.set_mining_difficulty(crate::economy::mining_difficulty(s));
         sim.content = Some(Arc::clone(&s.content));

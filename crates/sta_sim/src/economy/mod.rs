@@ -441,6 +441,9 @@ pub struct Economy {
     /// The single-player campaign's difficulty factor on each human seat's mining
     /// ([`beam_window::mining_difficulty`]), ascending seat. Saved, and hashed once any exists.
     mining_difficulty: Vec<(PlayerId, Fixed)>,
+    /// The computer seats' build-cost handicaps ([`crate::ai_handicap`]), ascending seat. Saved,
+    /// and hashed once any exists.
+    ai_cost: crate::ai_handicap::Rows,
     /// Miners whose work was ended or redirected by an order since the last step: announced
     /// there. Empty between steps, not part of the state.
     announce: Vec<EntityId>,
@@ -576,7 +579,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty() && self.beams.is_empty() && self.mining_difficulty.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty() && self.beams.is_empty() && self.mining_difficulty.is_empty() && self.ai_cost.is_empty()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -1617,6 +1620,7 @@ impl Economy {
         self.hash_remembered(h);
         self.hash_beams(h);
         self.hash_mining_difficulty(h);
+        crate::ai_handicap::hash(&self.ai_cost, "ai-cost", h);
         self.hash_ship_attacks(h);
         self.hash_plans(h);
         self.hash_personnel(h);
