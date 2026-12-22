@@ -12,7 +12,7 @@
 //!   open-spot search, always. Under a target object that is no enemy STA64 takes the owner
 //!   (INTERIM: the point the hooks keep then is not read).
 //!   A computer owner flies to its side's current target point in the original; STA64 keeps no
-//!   such point and takes the owner (INTERIM).
+//!   such point (the planner holds goals, not one point) and takes the owner (INTERIM).
 //! - In flight it has no side (it belongs to the neutral owner and its real owner is kept here),
 //!   no collision avoidance and ordnance passes through it
 //!   ([`crate::specials::Specials::passes_ordnance`]). Its warp speed is `warpInSpeed`, unless that
@@ -28,8 +28,10 @@
 //! A child in flight belongs to no side, so it frees its `concurrentChilds` slot as a child that
 //! changed side does: the hooks count only children alive and on the owner's team.
 //!
-//! How the original picks its point off the map is not read; STA64 takes a random side, a random
-//! place along it and [`OFF_MAP_DISTANCE`] beyond it, facing the map (INTERIM).
+//! The point off the map is the original's pick: one of the four sides at random, a random whole
+//! unit along it, [`OFF_MAP_WEST_EAST`] beyond the west and east edges and [`OFF_MAP_SOUTH_NORTH`]
+//! beyond the south and north edges, at height zero and with the start's facing unturned (the
+//! offsets of the results stay in world axes).
 //!
 //! The flights are saved in one record appended in the development format and are in the digest
 //! once any exists.
@@ -49,9 +51,13 @@ pub(crate) const KEEP_OWN_SPEED: Fixed = Fixed::from_int(-1);
 /// hooks, static).
 pub(crate) const ARRIVAL_HOLD: Tick = 3 * TICK_HZ as Tick;
 
-/// How far beyond the map edge a flight starts or ends, in world units. INTERIM: the original's
-/// off-map pick is not read.
-pub(crate) const OFF_MAP_DISTANCE: i32 = 1000;
+/// How far beyond the west and east map edges a flight starts or ends, in world units (read from
+/// the executable, static).
+pub(crate) const OFF_MAP_WEST_EAST: i32 = 500;
+
+/// How far beyond the south and north map edges a flight starts or ends, in world units (read
+/// from the executable, static).
+pub(crate) const OFF_MAP_SOUTH_NORTH: i32 = 400;
 
 /// Where a flight is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,24 +139,27 @@ impl WarpIns {
 }
 
 impl Sim {
-    /// One random point [`OFF_MAP_DISTANCE`] beyond a random map edge, with the heading facing the
-    /// map; `None` without map bounds. Draws twice from the sim RNG.
+    /// One random point off the map as the original picks it (see the module docs), with the
+    /// unturned heading; `None` without map bounds. Draws twice from the sim RNG: the side, then
+    /// the place along it.
     pub(crate) fn off_map_pose(&mut self) -> Option<(Vec3, (Fixed, Fixed))> {
         let (low, high) = self.bounds?;
         let side = self.rng.next_u64() % 4;
         let along = self.rng.next_u64();
+        // A whole number of units along the side; a side with no whole unit starts at its edge.
         let pick = |lo: Fixed, hi: Fixed| {
-            let span = (hi - lo).to_bits();
-            if span <= 0 { lo } else { lo + Fixed::from_bits((along % span as u64) as i64) }
+            let span = (hi - lo).to_bits() >> 32;
+            if span <= 0 { lo } else { lo + Fixed::from_int((along % span as u64) as i32) }
         };
-        let out = Fixed::from_int(OFF_MAP_DISTANCE);
-        let (one, zero) = (Fixed::ONE, Fixed::ZERO);
-        Some(match side {
-            0 => (Vec3 { x: low.x - out, y: zero, z: pick(low.z, high.z) }, (one, zero)),
-            1 => (Vec3 { x: high.x + out, y: zero, z: pick(low.z, high.z) }, (-one, zero)),
-            2 => (Vec3 { x: pick(low.x, high.x), y: zero, z: low.z - out }, (zero, one)),
-            _ => (Vec3 { x: pick(low.x, high.x), y: zero, z: high.z + out }, (zero, -one)),
-        })
+        let (west_east, south_north) = (Fixed::from_int(OFF_MAP_WEST_EAST), Fixed::from_int(OFF_MAP_SOUTH_NORTH));
+        let y = Fixed::ZERO;
+        let at = match side {
+            0 => Vec3 { x: low.x - west_east, y, z: pick(low.z, high.z) },
+            1 => Vec3 { x: pick(low.x, high.x), y, z: low.z - south_north },
+            2 => Vec3 { x: high.x + west_east, y, z: pick(low.z, high.z) },
+            _ => Vec3 { x: pick(low.x, high.x), y, z: high.z + south_north },
+        };
+        Some((at, (Fixed::ZERO, Fixed::ONE)))
     }
 
     /// Whether `p` lies outside the map's bounds in X or Z.

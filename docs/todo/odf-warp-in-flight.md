@@ -2,12 +2,12 @@
 
 ## Needs your check
 
-- [?] #1772 Fleet Operations, Roots: where a `warpIn` result starts off the map (the original's off-map pick is not read; STA64 takes a random map edge, a random place along it and a fixed distance beyond it, facing the map) and how far it flies; compare with the original.
+- [?] #1772 Fleet Operations, Roots: how far a `warpIn` result flies; compare with the original. (The off-map start itself now follows the original's pick.)
 
 ## Follow-ups
 
-- [ ] `warpIn` (Fo3, FleetOps4, Fo4): read the original's off-map pick and replace STA64's interim one (`warp_in::OFF_MAP_DISTANCE`, random edge).
-- [ ] `warpIn` (Fo3, FleetOps4, Fo4): a computer owner's results fly to its side's current target point in the original; STA64 keeps no such point and sends them to the owner (interim).
+- [x] `warpIn` (Fo3, FleetOps4, Fo4): the original's off-map pick replaces STA64's interim one. (done in odf-warp-in-pick: one random side, a random whole unit along it, a longer distance beyond west and east than beyond south and north, height zero, facing unturned; read from the executable, static)
+- [ ] `warpIn` (Fo3, FleetOps4, Fo4): a computer owner's results fly to its side's current target point in the original; STA64 keeps no such point and sends them to the owner (interim). Not wired in odf-warp-in-pick: the planner (`sta_ai::skirmish`) holds goals and their points, not one current target point per side, and which of them the original's point is was not read.
 - [ ] `warpIn` (Fo3, FleetOps4, Fo4): a result that is not a craft (a station class) is built at its destination without a flight; what the original does with one is not read.
 - [ ] `warpIn` with `replacementFindOpenSpot` (Fo3, FleetOps4, Fo4): the original's open-spot search clamps its point inside the map edge, so it would move an off-map start inside the map; STA64's own ring search does not clamp (#2300).
 - [ ] `warpIn` (Fo3, FleetOps4, Fo4): a refused result whose warp out ends on the map picks another point, as the original does; if STA64's navigation ever stops one short of the edge it would keep trying. Watch for a refused result that never leaves.
