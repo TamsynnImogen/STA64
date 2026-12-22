@@ -159,6 +159,27 @@ fn a_result_flies_in_from_off_the_map_and_gets_its_side_on_arrival() {
     }
 }
 
+/// The start off the map is one of the four sides at random: 500 units beyond the west and east
+/// edges, 400 beyond the south and north edges, a whole unit along it, at height zero, with the
+/// heading unturned. Before: 1000 beyond every edge, facing the map.
+#[test]
+fn the_start_off_the_map_follows_the_originals_pick() {
+    let mut sim = game(Profile::Fo4, "", false);
+    let mut seen = [false; 4];
+    for _ in 0..200 {
+        let (at, heading) = sim.off_map_pose().expect("the map has bounds");
+        assert_eq!(heading, (Fixed::ZERO, Fixed::ONE), "the start's facing is not turned");
+        assert_eq!(at.y, Fixed::ZERO);
+        let whole = |a: Fixed| a.to_bits() % (1 << 32) == 0;
+        assert!(whole(at.x) && whole(at.z), "a whole unit along the side: {at:?}");
+        let side = if at.x == n(-EDGE - 500) { 0 } else if at.z == n(-EDGE - 400) { 1 } else if at.x == n(EDGE + 500) { 2 } else if at.z == n(EDGE + 400) { 3 } else { panic!("not on a side: {at:?}") };
+        let along = if side % 2 == 0 { at.z } else { at.x };
+        assert!(along >= n(-EDGE) && along < n(EDGE), "side {side}: along it, at {at:?}");
+        seen[side] = true;
+    }
+    assert_eq!(seen, [true; 4], "every side comes up");
+}
+
 /// The destination is the target object when there is one.
 #[test]
 fn a_result_flies_to_the_target_object() {
