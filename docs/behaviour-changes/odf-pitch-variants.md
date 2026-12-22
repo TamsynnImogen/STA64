@@ -1,4 +1,4 @@
-# PR #0: ODF: pitch limits follow the shallow and deep map variants
+# PR #2477: ODF: pitch limits follow the shallow and deep map variants
 
 Evidence grade: read from the Armada II executable, static (FO3, FO4 and Roots derived).
 
