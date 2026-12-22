@@ -167,8 +167,15 @@ same alert rules. The other controllers keep the routine of their class
 label for now.
 
 Not modelled yet: Armada I's idle routine for an object without a
-controller (it still fires on its own there); the damaged-ship cycle of
-Fleet Operations 4 and Roots; hidden helper objects that name a controller.
+controller (it still fires on its own there); hidden helper objects that name a
+controller.
+
+The select-next-ship key differs by game. Roots runs a patched routine that
+ignores the controller and selects your own living craft that are neither
+miners nor producers and are damaged: hull at or below 90 %, crew at or below
+70 %, shields below 60 % of their maximum, or slowed by a gravity mine.
+Stock Armada II, Fleet Operations 3.x and Fleet Operations 4 step through your
+own ships and pass over one without a controller.
 
 ## Objects placed below the grid
 

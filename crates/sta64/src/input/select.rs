@@ -396,19 +396,25 @@ fn push_unique(v: &mut Vec<EntityId>, id: EntityId) {
     }
 }
 
-/// UI-32, Roots' `select_next_ship` (engine changelog, not measured): every own combat ship on
-/// screen that is damaged: hull short, or shields under 60 % of their maximum (a gravity mine on
-/// it, the third case, is not modelled). In id order.
+/// UI-32, Roots' damaged-ship cycle (the patched executable's routine; read from the executable,
+/// static): every own, living, visible craft that is neither a miner nor a producer and is
+/// damaged, whether or not it has a behaviour controller. In id order. INTERIM: it is kept to
+/// ships on screen (the routine's name says so; whether the original filters by position, and
+/// whether it takes own non-producer stations, is not measured).
 fn damaged_on_screen(link: &SimLink, content: Option<&ContentRes>, aim: Option<&AimState>, units: &Targetable) -> Vec<EntityId> {
     let Some(aim) = aim else { return Vec::new() };
+    let view = link.curr();
     let mut out: Vec<EntityId> = units
         .iter()
         .filter(|(u, _, gt, strategic, _)| {
             is_own(link, u.0)
                 && is_ship(link, content, u.0)
-                && content.is_none_or(|c| link.curr().unit(u.0).and_then(|v| c.0.unit(v.def)).is_some_and(|d| sta_sim::combat::weapons::can_attack(&c.0, d)))
+                && view.unit(u.0).is_some_and(|v| {
+                    selectable(v)
+                        && content.is_none_or(|c| c.0.unit(v.def).is_none_or(|d| !d.mines() && !d.is_producer_class()))
+                        && (roots_damaged(v) || view.effect_bar_rows.iter().any(|r| r.unit == v.id && r.kind == sta_sim::view::EffectBarKind::Slow))
+                })
                 && aim.on_screen(visual_centre(gt, *strategic))
-                && link.curr().unit(u.0).is_some_and(damaged)
         })
         .map(|(u, ..)| u.0)
         .collect();
@@ -416,10 +422,14 @@ fn damaged_on_screen(link: &SimLink, content: Option<&ContentRes>, aim: Option<&
     out
 }
 
-/// Hull short, or shields under 60 % of their maximum (all facings together).
-fn damaged(u: &sta_sim::UnitView) -> bool {
-    let (now, max) = u.shields.iter().fold((0.0f32, 0.0f32), |(n, m), s| (n + s[0].to_f32(), m + s[1].to_f32()));
-    u.hull[0] < u.hull[1] || (max > 0.0 && now < 0.6 * max)
+/// Roots' "damaged" (read from the executable, static): hull at or below 90 % of its maximum,
+/// crew at or below 70 %, or shields (all facings together) below 60 % when there are any. The
+/// gravity-mine slow, the fourth case, is read from the view's effect rows by the caller.
+fn roots_damaged(u: &sta_sim::UnitView) -> bool {
+    let bits = |f: sta_sim::Fixed| i128::from(f.to_bits());
+    let (now, max) = u.shields.iter().fold((0i128, 0i128), |(n, m), s| (n + bits(s[0]), m + bits(s[1])));
+    let crew_low = u.crew.is_some_and(|[n, m]| bits(m) > 0 && bits(n) * 10 <= bits(m) * 7);
+    bits(u.hull[0]) * 10 <= bits(u.hull[1]) * 9 || crew_low || (max > 0 && now * 10 < max * 6)
 }
 
 /// Elsewhere (ours; stock's own behaviour is not established): the own ship after the highest-id
@@ -455,8 +465,8 @@ pub fn select_keys(
     let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
     if bindings.game_just_pressed(Action::SelectNextShip, profile, &keys) {
         let content = content.as_deref();
-        let roots = matches!(profile, sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4);
-        let next = if roots {
+        // Only the Roots executable is patched; Fleet Operations 4 runs the stock cycle (read from the executable, static).
+        let next = if profile == sta_content::Profile::Fo4 {
             let aim = aim.as_deref().and_then(|a| a.0);
             damaged_on_screen(&link, content, aim.as_ref(), &units)
         } else {
@@ -1541,22 +1551,114 @@ mod tests {
         }
     }
 
-    /// UI-32: Roots' "damaged": hull short or shields under 60 % of their maximum.
+    /// Press the next-ship key in a world where `edit` has changed the unit views and the defs, and give the selection.
+    fn next_ship_key(profile: sta_content::Profile, defs: impl Fn(&mut sta_content::UnitDef), edit: impl Fn(&mut Vec<UnitView>)) -> Vec<EntityId> {
+        let mut app = build_with_defs(false, profile, defs);
+        let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+        edit(&mut view.units);
+        app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+        aim_at(&mut app, 400.0, 300.0);
+        tap(&mut app, KeyCode::KeyW);
+        sel(&app)
+    }
+
+    fn set_hull(units: &mut [UnitView], id: EntityId, now: i32, max: i32) {
+        let u = units.iter_mut().find(|u| u.id == id).unwrap();
+        u.hull = [Fixed::from_int(now), Fixed::from_int(max)];
+    }
+
+    fn unit_mut(units: &mut [UnitView], id: EntityId) -> &mut UnitView {
+        units.iter_mut().find(|u| u.id == id).unwrap()
+    }
+
+    /// Roots: "damaged" is hull at or below 90 %, crew at or below 70 %, shields below 60 % (read from the executable).
     #[test]
-    fn damaged_is_hull_short_or_shields_under_sixty_percent() {
+    fn roots_damaged_thresholds_at_the_boundaries() {
         let whole = unit(1, 0, 0, 0.0, 0.0);
-        assert!(!damaged(&whole));
+        assert!(!roots_damaged(&whole));
         let mut hull = whole.clone();
-        hull.hull = [Fixed::from_f64(0.9), Fixed::ONE];
-        assert!(damaged(&hull));
+        hull.hull = [Fixed::from_int(90), Fixed::from_int(100)];
+        assert!(roots_damaged(&hull), "90 %: damaged");
+        hull.hull = [Fixed::from_int(91), Fixed::from_int(100)];
+        assert!(!roots_damaged(&hull), "91 %: whole");
+        let mut crew = whole.clone();
+        crew.crew = Some([Fixed::from_int(70), Fixed::from_int(100)]);
+        assert!(roots_damaged(&crew), "70 % crew: damaged");
+        crew.crew = Some([Fixed::from_int(71), Fixed::from_int(100)]);
+        assert!(!roots_damaged(&crew), "71 % crew: whole");
+        crew.crew = Some([Fixed::ZERO, Fixed::ZERO]);
+        assert!(!roots_damaged(&crew), "no crew at all is not damage");
         let mut shields = whole.clone();
-        shields.shields = [[Fixed::from_f64(0.55), Fixed::ONE]; 4];
-        assert!(damaged(&shields));
-        shields.shields = [[Fixed::from_f64(0.65), Fixed::ONE]; 4];
-        assert!(!damaged(&shields), "65 %: not damaged");
+        shields.shields = [[Fixed::from_int(59), Fixed::from_int(100)]; 4];
+        assert!(roots_damaged(&shields), "59 %: damaged");
+        shields.shields = [[Fixed::from_int(60), Fixed::from_int(100)]; 4];
+        assert!(!roots_damaged(&shields), "exactly 60 %: whole");
         let mut none = whole.clone();
         none.shields = [[Fixed::ZERO; 2]; 4];
-        assert!(!damaged(&none), "no shields at all is not damage");
+        assert!(!roots_damaged(&none), "no shields at all is not damage");
+    }
+
+    #[test]
+    fn roots_next_damaged_selects_ship_at_90_percent_hull_not_91() {
+        let got = next_ship_key(sta_content::Profile::Fo4, |_| {}, |us| {
+            set_hull(us, A, 90, 100);
+            set_hull(us, B, 91, 100);
+        });
+        assert_eq!(got, [A]);
+    }
+
+    #[test]
+    fn roots_next_damaged_selects_low_crew_full_hull() {
+        let got = next_ship_key(sta_content::Profile::Fo4, |_| {}, |us| unit_mut(us, B).crew = Some([Fixed::from_int(70), Fixed::from_int(100)]));
+        assert_eq!(got, [B]);
+    }
+
+    #[test]
+    fn roots_next_damaged_selects_a_slowed_ship() {
+        let mut app = build_with_defs(false, sta_content::Profile::Fo4, |_| {});
+        let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+        view.effect_bar_rows.push(sta_sim::view::EffectBarRow { unit: C, kind: sta_sim::view::EffectBarKind::Slow, caster: ContentKey::NONE, ticks_left: None });
+        app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+        aim_at(&mut app, 400.0, 300.0);
+        tap(&mut app, KeyCode::KeyW);
+        assert_eq!(sel(&app), [C]);
+    }
+
+    /// A miner and a producer-class craft are left out even when damaged; the same craft class unharmed is not the point.
+    #[test]
+    fn roots_next_damaged_skips_a_miner_and_a_producer_craft() {
+        let defs = |d: &mut sta_content::UnitDef| match d.odf.as_str() {
+            "cls1" => d.miner = true,
+            "cls2" => d.class = sta_content::ClassLabel::new("producer"),
+            _ => {}
+        };
+        let got = next_ship_key(sta_content::Profile::Fo4, defs, |us| {
+            for id in [A, B, C] {
+                set_hull(us, id, 10, 100);
+            }
+        });
+        assert!(got.is_empty(), "every damaged candidate is a miner or producer: {got:?}");
+        let got = next_ship_key(sta_content::Profile::Fo4, |_| {}, |us| {
+            for id in [A, C] {
+                set_hull(us, id, 10, 100);
+            }
+        });
+        assert_eq!(got, [A, C], "without the exclusion both are taken, in id order");
+    }
+
+    #[test]
+    fn roots_next_damaged_includes_controllerless_unit() {
+        let got = next_ship_key(sta_content::Profile::Fo4, |d| d.orders_refused = d.odf == "cls2", |us| set_hull(us, C, 50, 100));
+        assert_eq!(got, [C]);
+    }
+
+    /// Fleet Operations 4 runs the stock executable: the next-ship cycle, not the damaged one.
+    #[test]
+    fn fo4_evolution_next_ship_cycles_controlled_ships_not_damaged() {
+        let got = next_ship_key(sta_content::Profile::FleetOps4, |_| {}, |us| set_hull(us, B, 10, 100));
+        assert_eq!(got, [A], "the first own ship, not the damaged one");
+        let got = next_ship_key(sta_content::Profile::FleetOps4, |d| d.orders_refused = d.odf == "cls1", |_| {});
+        assert_eq!(got, [C], "a ship without a controller is passed over");
     }
 
     #[test]
