@@ -17,6 +17,11 @@ fn v(x: i32, z: i32) -> Vec3 {
 /// `fx_cruiser` gets hull 1000 and `healthRate` 2 (100 x 2 x 0.25 = 50 hull a second by beam).
 /// Under `profile` (the fake's own when `None`).
 fn db_on(profile: Option<sta_content::Profile>) -> Arc<ContentDb> {
+    db_with(profile, |_| {})
+}
+
+/// [`db_on`] with `fx_rship` changed by `edit`.
+fn db_with(profile: Option<sta_content::Profile>, edit: impl Fn(&mut sta_content::UnitDef)) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let mut b = match profile {
         Some(p) => ContentDb::builder().profile(p).features(p.features()),
@@ -39,6 +44,7 @@ fn db_on(profile: Option<sta_content::Profile>) -> Arc<ContentDb> {
             r.repair.repair_rate = Some(Fixed::from_bits(1 << 30));
             r.sensor = Fixed::from_int(2000);
             r.hardpoints = vec![Hardpoint { weapon: DefRef::new("fx_repairbeam"), node: "hp01".into(), arc: None }];
+            edit(&mut r);
             b = b.unit(r);
         }
         b = b.unit(u);
@@ -60,7 +66,10 @@ fn world(gap: i32) -> W {
 }
 
 fn world_on(profile: Option<sta_content::Profile>, gap: i32) -> W {
-    let d = db_on(profile);
+    world_with(db_on(profile), gap)
+}
+
+fn world_with(d: Arc<ContentDb>, gap: i32) -> W {
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&d), players: vec![seat(1), seat(2)], options: GameOptions::default() });
     let ahead = (Fixed::ZERO, Fixed::ONE);
@@ -86,6 +95,33 @@ impl W {
             self.sim.step(&[]);
         }
     }
+}
+
+/// #2400: the idle repair belongs to the craft controller's idle routine. In the Armada II family
+/// a repair ship that names the starbase controller, or none, repairs no one on its own; one that
+/// names the craft controller does. Native keeps the class label.
+#[test]
+fn only_a_repair_ship_running_the_craft_idle_routine_repairs_on_its_own() {
+    use sta_content::{Controller, Profile};
+
+    let on_its_own = |profile: Profile, controller: Option<Controller>| {
+        let refused = controller.is_none() && profile != Profile::Native;
+        let mut w = world_with(db_with(Some(profile), |u| {
+            u.controller = controller;
+            u.orders_refused = refused;
+        }), 150);
+        w.sim.autonomy.set_for_test(w.rship, [2, 0]);
+        w.sim.auto_repair();
+        w.sim.repairs().beam_of(w.rship) == Some(w.ship)
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(on_its_own(profile, Some(Controller::Craft)), "{profile:?}");
+        assert!(on_its_own(profile, Some(Controller::RepairShip)), "{profile:?}: not traced, by class");
+        assert!(!on_its_own(profile, Some(Controller::Starbase)), "{profile:?}");
+        assert!(!on_its_own(profile, None), "{profile:?}");
+    }
+    assert!(on_its_own(Profile::Native, Some(Controller::Starbase)));
+    assert!(on_its_own(Profile::Native, None));
 }
 
 fn rejected(ev: &[SimEvent]) -> bool {

@@ -21,6 +21,8 @@
 //!   Where the content reads `originalClass` (the Fleet Operations hooks and
 //!   Native), a craft also matches through it: see [`same_type`].
 //! - `SelectType` (T): all own units of the selected units' classes, anywhere.
+//! - `SelectNextShip`, away from Roots: the next own ship by id. In the Armada II family a unit
+//!   without a behaviour controller (`aiName`) is passed over; click and box still pick it.
 //! - The selection holds at most [`MaxSelection`] units (QOL-3: default 40,
 //!   17 to 120); box, double click, select type and recall stop at the cap.
 //!   A stored group has no limit of its own.
@@ -416,9 +418,12 @@ fn damaged(u: &sta_sim::UnitView) -> bool {
 }
 
 /// Elsewhere (ours; stock's own behaviour is not established): the own ship after the highest-id
-/// selected one, wrapping round.
+/// selected one, wrapping round. The Armada II family's cycle passes over a unit without a
+/// behaviour controller (its list keeps only units that have one; read from the executable,
+/// static; `sta_sim::controller`).
 fn next_own_ship(link: &SimLink, content: Option<&ContentRes>, current: &[EntityId]) -> Option<EntityId> {
-    let mut ships: Vec<EntityId> = link.curr().units.iter().filter(|u| u.owner == link.player() && selectable(u) && is_ship(link, content, u.id)).map(|u| u.id).collect();
+    let controlled = |u: &sta_sim::UnitView| content.is_none_or(|c| c.0.unit(u.def).is_none_or(|d| sta_sim::controller::acts_on_its_own(&c.0, d)));
+    let mut ships: Vec<EntityId> = link.curr().units.iter().filter(|u| u.owner == link.player() && selectable(u) && is_ship(link, content, u.id) && controlled(u)).map(|u| u.id).collect();
     ships.sort();
     let after = current.iter().copied().max();
     ships.iter().copied().find(|&id| after.is_none_or(|a| id > a)).or_else(|| ships.first().copied())
@@ -1500,6 +1505,21 @@ mod tests {
         let last = sel(&app);
         tap(&mut app, KeyCode::BracketLeft);
         assert_eq!(sel(&app), [A], "after the last own ship ({last:?}) it wraps round");
+    }
+
+    /// #2400: in the Armada II family the next-ship cycle passes over a ship without a behaviour
+    /// controller; a click still selects it. STA64's own profile keeps it in the cycle.
+    #[test]
+    fn select_next_ship_passes_over_a_ship_without_a_controller() {
+        for (profile, next) in [(sta_content::Profile::Sta2Classic, F), (sta_content::Profile::Fo3, F), (sta_content::Profile::Native, C)] {
+            let app = build_with_defs(false, profile, |d| d.orders_refused = d.odf == "cls2");
+            let link = app.world().resource::<SimLink>();
+            let content = app.world().resource::<ContentRes>();
+            assert_eq!(next_own_ship(link, Some(content), &[B]), Some(next), "{profile:?}");
+            let mut app = build_with_defs(false, profile, |d| d.orders_refused = d.odf == "cls2");
+            click(&mut app, 500.0, 100.0);
+            assert_eq!(sel(&app), [C], "{profile:?}: a click still selects it");
+        }
     }
 
     /// UI-32: Roots' "damaged": hull short or shields under 60 % of their maximum.

@@ -120,6 +120,12 @@ impl Sim {
         let ships: Vec<EntityId> = self.units.iter().map(|u| u.id).collect();
         for ship in ships {
             let Some((rate, range)) = self.repair_ship(&db, ship) else { continue };
+            // #2400: the idle repair belongs to the craft controller's idle routine (`controller`).
+            if self.units.get(ship).and_then(|u| db.unit(u.def))
+                .is_none_or(|def| crate::controller::idle_routine(&db, def) != crate::controller::IdleRoutine::Craft)
+            {
+                continue;
+            }
             let level = self.autonomy.levels(ship)[0];
             let hold = match level {
                 2 => false,

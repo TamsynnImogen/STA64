@@ -22,6 +22,8 @@ sources:
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta_sim/src/combat/dying.rs
   - crates/sta_sim/src/world.rs
+  - crates/sta_sim/src/controller.rs
+  - crates/sta64/src/input/select.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -147,10 +149,26 @@ The neutral trader and scavenger roles also follow the controller: a
 `cargo_ship` with the trader controller trades, a `scavenger` with the salvage
 controller salvages.
 
-Not modelled yet: an object without a controller still fires on its own and
-can still be picked with select-all; which controller a station runs (the
-starbase and craft controllers differ only in how an idle unit picks a
-target); hidden helper objects that name a controller.
+The controller also runs what a unit does on its own while idle. In the
+Armada II family (stock, Fleet Operations and Roots), an object without a
+controller never picks a target or fires on its own, casts no special weapon
+by itself and repairs no one unasked, and the next-ship key passes over it;
+a click or a box still selects it. Which idle routine runs follows the
+controller, not the class label:
+
+- the starbase controller fires in place at what it may target and never
+  sets off after a fight nearby or goes to repair an ally;
+- the craft controller also joins a fight near it and, on a repair ship,
+  repairs allies on its own.
+
+So a station that names the craft controller joins fights like a ship, and a
+ship that names the starbase controller holds its place. Both follow the
+same alert rules. The other controllers keep the routine of their class
+label for now.
+
+Not modelled yet: Armada I's idle routine for an object without a
+controller (it still fires on its own there); the damaged-ship cycle of
+Fleet Operations 4 and Roots; hidden helper objects that name a controller.
 
 ## Objects placed below the grid
 

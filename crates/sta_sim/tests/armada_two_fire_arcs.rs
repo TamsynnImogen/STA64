@@ -26,13 +26,15 @@ const CONTROLLED_STILL: Option<&str> = Some("impulseSpeed = 0\ncombatSpeed = 40\
 /// A positive `combatSpeed` far below the simulation's number resolution: still a control.
 const TINY_COMBAT_SPEED: Option<&str> = Some("impulseSpeed = 0\ncombatSpeed = 0.0000000000001\n");
 
-/// A ship with one restricted cannon (half-width 0.5 rad, about 29 degrees), and a target ship.
+/// A ship with one restricted cannon (half-width 0.5 rad, about 29 degrees), run by the craft
+/// controller (without one it would neither take the order nor fire), and a target ship.
 /// `extra` goes into the cannon's ODF; `physics` is the ship's physics file, if any.
 fn content(profile: Profile, extra: &str, physics: Option<&str>) -> Arc<ContentDb> {
     let class = if profile == Profile::Sta1Classic { "wingman" } else { "craft" };
     let phys_body = physics.unwrap_or("");
     let physics = if physics.is_some() { "physicsFile = \"ship_phys\"\n" } else { "" };
-    let ship = format!("classLabel = \"{class}\"\nmaxHealth = 500\nrangeScan = 1200\nweapon1 = \"gun\"\nweaponHardPoints1 = \"hp01\"\n{physics}");
+    let controller = sta_content::Controller::Craft.ai_name();
+    let ship = format!("classLabel = \"{class}\"\naiName = \"{controller}\"\nmaxHealth = 500\nrangeScan = 1200\nweapon1 = \"gun\"\nweaponHardPoints1 = \"hp01\"\n{physics}");
     let gun = format!("classLabel = \"cannon\"\nrange = 650\nrestrictFireArc = 1\nfireArc = 0.5\nshotDelay = 1\nordName = \"round\"\n{extra}");
     let target = format!("classLabel = \"{class}\"\nmaxHealth = 100000\n");
     let files = [

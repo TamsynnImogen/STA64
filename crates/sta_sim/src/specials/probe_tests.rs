@@ -9,10 +9,11 @@ use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::view::UnitFlags;
 use crate::{Sim, WorldSource};
 
-/// A host with a near-blind sensor and a probe launcher; a plain craft for the other side.
+/// A host with a near-blind sensor and a probe launcher, run by the craft controller (a launcher
+/// without one fires nothing on its own); a plain craft for the other side.
 fn files(ordnance: &str) -> Vec<(&'static str, String)> {
     vec![
-        ("host", "classLabel = \"wingman\"\nunitName = \"Host\"\nrangeScan = 10\nmaxHealth = 100\nweapon1 = \"launch\"\nweaponHardpoints1 = \"root\"\n".to_owned()),
+        ("host", format!("classLabel = \"wingman\"\naiName = \"{}\"\nunitName = \"Host\"\nrangeScan = 10\nmaxHealth = 100\nweapon1 = \"launch\"\nweaponHardpoints1 = \"root\"\n", sta_content::Controller::Craft.ai_name())),
         ("other", "classLabel = \"wingman\"\nunitName = \"Other\"\nrangeScan = 10\nmaxHealth = 100\n".to_owned()),
         ("launch", "classLabel = \"areacannon\"\nordName = \"probe\"\nrange = 1000\nshotDelay = 0.1\nneedTarget = 0\nhitCondition = 0\n".to_owned()),
         ("probe", format!("classLabel = \"probetorpedo\"\n{ordnance}")),

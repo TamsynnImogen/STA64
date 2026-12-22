@@ -402,6 +402,32 @@ fn idle_stations_cast_by_game_and_never_for_a_human_player() {
     }
 }
 
+/// #2400: the idle-station rule follows the controller's idle routine in the Armada II family. A
+/// human player's station that names the craft controller casts on its own as a ship does; a ship
+/// that names the starbase controller takes the idle-station rule and does not.
+#[test]
+fn the_idle_station_rule_follows_the_starbase_controller() {
+    use sta_content::Controller;
+    let named = |class: &'static str, controller: Controller| move |user: &mut UnitDef, _: &mut Vec<WeaponDef>| {
+        user.class = sta_content::ClassLabel::new(class);
+        user.controller = Some(controller);
+    };
+    for profile in ARMADA_TWO {
+        for (class, controller, own) in [
+            ("starbase", Controller::Craft, true),
+            ("craft", Controller::Starbase, false),
+            ("craft", Controller::Craft, true),
+            ("starbase", Controller::Starbase, false),
+        ] {
+            let (mut sim, _, casters, _) = scene_with(
+                profile, Control::Human, false, A2Effect::Polaron, A2Target::Entity, |_| {}, named(class, controller),
+            );
+            let expected = if own { casters.to_vec() } else { vec![] };
+            assert_eq!(casts(&sim.step(&[raise_autonomy(&casters)])), expected, "{profile:?} {class} naming {controller:?}");
+        }
+    }
+}
+
 /// Fleet Operations 3.x, 4.0 and Roots: a cease-fire holds the computer's special-weapon casts,
 /// both the immediate ones and a team's queued one, unless the weapon sets `overrideCeaseFire`.
 #[test]
