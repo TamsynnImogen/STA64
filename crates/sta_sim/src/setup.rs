@@ -110,6 +110,22 @@ pub struct GameOptions {
     /// executable, static; FO3, FO4 and Roots derived).
     #[serde(default)]
     pub map_depth: sta_content::MapDepth,
+    /// The game setup's AI build-time slider, in percent (`sta_content::setup_sliders`): a
+    /// computer seat's build time scales by it and its level's speed handicap
+    /// (`crate::ai_handicap`). The Armada II family only, each profile within its own control's
+    /// range; Armada I and Native ignore it. 100 by default, the original's.
+    #[serde(default = "slider_default")]
+    pub ai_build_time_percent: u16,
+    /// The game setup's AI resource-cost slider, in percent: outside a scripted mission, a
+    /// computer seat's build costs scale by it and its level's cost handicap. As
+    /// [`GameOptions::ai_build_time_percent`] for profiles and default.
+    #[serde(default = "slider_default")]
+    pub ai_resource_cost_percent: u16,
+    /// The game setup's unit cost modifier, in percent: every seat's build costs (and the Fleet
+    /// Operations destroyed-unit charges) scale by it. As [`GameOptions::ai_build_time_percent`]
+    /// for profiles and default.
+    #[serde(default = "slider_default")]
+    pub unit_cost_percent: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,11 +142,16 @@ fn build_time_default() -> u16 {
     sta_content::build_time::DEFAULT_PERCENT
 }
 
+fn slider_default() -> u16 {
+    sta_content::setup_sliders::DEFAULT_PERCENT
+}
+
 impl Default for GameOptions {
     fn default() -> Self {
         GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None,
             tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT, campaign_difficulty: None, armada_one_start: None,
-            map_depth: sta_content::MapDepth::Normal }
+            map_depth: sta_content::MapDepth::Normal, ai_build_time_percent: slider_default(), ai_resource_cost_percent: slider_default(),
+            unit_cost_percent: slider_default() }
     }
 }
 
@@ -158,6 +179,43 @@ impl GameOptions {
     /// Used for new matches, replay, and the consistency checks on load.
     pub(crate) fn warp_option_counts(content: &sta_content::ContentDb) -> bool {
         content.profile().is_armada2()
+    }
+
+    /// The percent `slider` holds ([`GameOptions::ai_build_time_percent`] and its siblings).
+    pub fn slider_percent(&self, slider: sta_content::setup_sliders::Slider) -> u16 {
+        use sta_content::setup_sliders::Slider;
+        match slider {
+            Slider::AiBuildTime => self.ai_build_time_percent,
+            Slider::AiResourceCost => self.ai_resource_cost_percent,
+            Slider::UnitCost => self.unit_cost_percent,
+        }
+    }
+
+    /// Sets `slider` to `percent` as the content's control can hold it.
+    pub fn set_slider(&mut self, content: &sta_content::ContentDb, slider: sta_content::setup_sliders::Slider, percent: u16) {
+        use sta_content::setup_sliders::Slider;
+        let percent = sta_content::setup_sliders::normalize(content.profile(), slider, percent);
+        match slider {
+            Slider::AiBuildTime => self.ai_build_time_percent = percent,
+            Slider::AiResourceCost => self.ai_resource_cost_percent = percent,
+            Slider::UnitCost => self.unit_cost_percent = percent,
+        }
+    }
+
+    /// `slider` as it counts for a match on `content`: the percent the profile's control can
+    /// hold, and the default where the profile has none.
+    pub fn slider_counted(&self, content: &sta_content::ContentDb, slider: sta_content::setup_sliders::Slider) -> u16 {
+        sta_content::setup_sliders::normalize(content.profile(), slider, self.slider_percent(slider))
+    }
+
+    /// The factor `slider` sets for a match on `content` (one where the profile has none).
+    pub fn slider_factor(&self, content: &sta_content::ContentDb, slider: sta_content::setup_sliders::Slider) -> f32 {
+        sta_content::setup_sliders::factor(content.profile(), slider, self.slider_percent(slider))
+    }
+
+    /// Whether a match on `content` has `slider` to choose: the Armada II family.
+    pub fn slider_offered(content: &sta_content::ContentDb, slider: sta_content::setup_sliders::Slider) -> bool {
+        sta_content::setup_sliders::range(content.profile(), slider).is_some()
     }
 
     /// Whether a match on `content` has the build-time modifier to choose

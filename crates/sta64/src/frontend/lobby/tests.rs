@@ -950,6 +950,16 @@ fn host_warp_and_build_time(profile: sta_content::Profile) {
         session_of(a[1]).view().options.build_time_percent == 95 && has_text(a[1], "95%")
     });
     assert!(act_entity(&mut g, MpAct::SetBuildTime(100)).is_none());
+    // The unit cost modifier: one step up, as the profile's control steps.
+    use sta_content::setup_sliders::{self, Slider};
+    let (_, _, step) = setup_sliders::range(profile, Slider::UnitCost).unwrap();
+    let up = MpAct::SetSlider(Slider::UnitCost, 100 + step);
+    assert!(act_entity(&mut g, up).is_none(), "the joiner may not set the unit cost");
+    press(&mut h, up);
+    let shown = crate::frontend::build_time::slider_caption(profile, Slider::UnitCost, 100 + step);
+    pump_apps(&mut [&mut h, &mut g], "the guest sees the unit cost", |a| {
+        session_of(a[1]).view().options.unit_cost_percent == 100 + step && has_text(a[1], &shown)
+    });
     // A change of the host's settings takes the ready marks back; ready again, then launch: the option is in both starts.
     press(&mut g, MpAct::ToggleReady);
     pump_apps(&mut [&mut h, &mut g], "the host may launch", |a| act_entity(a[0], MpAct::Launch).is_some());
@@ -958,6 +968,21 @@ fn host_warp_and_build_time(profile: sta_content::Profile) {
     let (mh, mg) = (h.world_mut().resource_mut::<NetLaunch>().0.take().unwrap(), g.world_mut().resource_mut::<NetLaunch>().0.take().unwrap());
     assert!(!mh.start.options.allow_warp && !mg.start.options.allow_warp);
     assert_eq!((mh.start.options.build_time_percent, mg.start.options.build_time_percent), (95, 95));
+    assert_eq!((mh.start.options.unit_cost_percent, mg.start.options.unit_cost_percent), (100 + step, 100 + step));
+}
+
+/// The chat log keeps its full height unless the cost and computer-player sliders sit above it,
+/// and then it ends where it always did.
+#[test]
+fn the_chat_log_shrinks_only_where_the_sliders_show() {
+    let full = layout::region(MSlot::Log);
+    assert_eq!(layout::log_region(false), full);
+    let short = layout::log_region(true);
+    assert_eq!((short.x, short.w, short.y + short.h), (full.x, full.w, full.y + full.h));
+    for slider in sta_content::setup_sliders::Slider::ALL {
+        let r = layout::region(MSlot::Slider(slider));
+        assert!(r.y >= full.y && r.y + r.h < short.y && r.x >= full.x && r.x + r.w <= full.x + full.w, "{slider:?}");
+    }
 }
 
 #[test]

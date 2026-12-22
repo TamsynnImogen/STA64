@@ -43,6 +43,9 @@ pub enum MpAct {
     ArmadaOneStart(crate::frontend::a1_start::Field),
     CycleTechLevel,
     SetBuildTime(u16),
+    /// One of the game setup's cost and computer-player sliders (Armada II family): the host's,
+    /// read-only for a joiner.
+    SetSlider(sta_content::setup_sliders::Slider, u16),
     CycleOfficers,
     ToggleDirectorsCut,
     ToggleDiplomacy,
@@ -330,7 +333,7 @@ fn lobby(p: &mut Box_, ctx: &Ctx) {
         }
     }
     // The log and the chat line.
-    let log_r = region(MSlot::Log).px(ctx.b);
+    let log_r = layout::log_region(ctx.data.sliders_offered()).px(ctx.b);
     let rows = ((log_r.height() / (t.small_size * 1.5)).floor() as usize).max(1);
     let lines: Vec<String> = s.chat().iter().map(|c| format!("{}: {}", c.from, c.text)).collect();
     block(p, MSlot::Log, log_r, |d| {
@@ -518,6 +521,14 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
     if ctx.data.map_depth_offered() {
         let caption = crate::frontend::screens::view::map_depth_label(view.options.map_depth);
         act_button(p, ctx, MSlot::MapDepth, &caption, MpAct::CycleMapDepth, host && open);
+    }
+    for slider in sta_content::setup_sliders::Slider::ALL {
+        let r = region(MSlot::Slider(slider)).px(ctx.b);
+        if let Some(control) = crate::frontend::build_time::slider_control(
+            t, r.size(), profile, slider, view.options.slider_percent(slider), host && open, MpAct::SetSlider,
+        ) {
+            put(p, MSlot::Slider(slider), r, control);
+        }
     }
 }
 

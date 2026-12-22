@@ -12,20 +12,28 @@
 //! - *Build cost.* Outside a scripted mission, a computer team pays each resource cost times the
 //!   match's AI resource-cost slider times the level's cost handicap (`EASY_`, `MEDIUM_`,
 //!   `HARD_AI_COST_HANDICAP`), truncated to a whole number; crew and officers are not scaled.
-//!   In a scripted mission every team pays the plain cost.
+//!   In a scripted mission no team takes a handicap on costs.
+//! - *Unit cost modifier.* Every team's build costs (and the destroyed-unit charges) are scaled by
+//!   the match's unit cost modifier as well, computer factor or not, in a scripted mission too
+//!   ([`unit_cost`]): the getters multiply the whole-number cost by the modifier times the
+//!   seat's handicap (that product exact) and truncate.
 //! - *Destroyed costs (Fleet Operations hooks).* The resource parts of `destroyed*Cost` take the
-//!   same cost factor, not truncated ([`crate::economy::Economy::charge_destroyed`]).
+//!   unit cost modifier times the seat's handicap, rounded to single precision, not truncated
+//!   ([`crate::economy::Economy::charge_destroyed`]).
 //!
-//! STA64 has no AI build-time slider, AI resource-cost slider or unit cost modifier among its
-//! match options yet: each counts as one, the original's default. A computer seat's level
-//! follows the AI it names ([`difficulty`]). Armada I (which has its own difficulty factor on
-//! build time) and Native take no handicap. The factors are resolved once at the start, saved
-//! with the match and hashed once any exists.
+//! The three game-setup factors are match options (`GameOptions::ai_build_time_percent`,
+//! `ai_resource_cost_percent`, `unit_cost_percent`; `sta_content::setup_sliders`), one by default
+//! as in the original. A computer seat's level follows the AI it names ([`difficulty`]). Armada I
+//! (which has its own difficulty factor on build time) and Native take no handicap and no unit
+//! cost modifier. The factors are resolved once at the start, saved with the match and hashed
+//! once any differs from one.
 
 use sta_content::{AiDifficulty, ContentDb};
 use sta_core::PlayerId;
 
-use crate::setup::{Control, GameSetup};
+use sta_content::setup_sliders::Slider;
+
+use crate::setup::{Control, GameOptions, GameSetup};
 
 /// Registry name of the easier built-in skirmish AI (`sta_ai` registers it): a computer seat of
 /// the easy level.
@@ -48,22 +56,26 @@ pub fn difficulty(name: &str) -> AiDifficulty {
 /// one has no row.
 pub(crate) type Rows = Vec<(PlayerId, u32)>;
 
-/// The build-time and build-cost handicap rows of a match on `db` whose computer seats are
-/// `seats` (seat, AI name); `mission` is a scripted mission, where costs take no handicap.
-pub(crate) fn rows_of<'a>(db: &ContentDb, mission: bool, seats: impl Iterator<Item = (PlayerId, &'a str)>) -> (Rows, Rows) {
+/// The build-time and build-cost handicap rows of a match on `db` set up with `options`, whose
+/// computer seats are `seats` (seat, AI name); `mission` is a scripted mission, where costs take
+/// no handicap. A row's factor is the match's AI slider times the level's handicap, in single
+/// precision: the engines round the cost product to a single before they use it (read from the
+/// executables, static); the build-time product they keep at extended precision, where STA64
+/// rounds it to a single too (interim: at most one unit in the last place of the build time).
+pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, seats: impl Iterator<Item = (PlayerId, &'a str)>) -> (Rows, Rows) {
     if !db.profile().is_armada2() {
         return (Vec::new(), Vec::new());
     }
     let cfg = &db.rules().cfg;
+    let (time_slider, cost_slider) = (options.slider_factor(db, Slider::AiBuildTime), options.slider_factor(db, Slider::AiResourceCost));
     let (mut speed, mut cost) = (Vec::new(), Vec::new());
     for (seat, name) in seats {
         let level = difficulty(name);
-        // The AI build-time and resource-cost sliders: one (no match option yet).
-        let time = 1.0f32 * cfg.ai_speed_handicap(level);
+        let time = time_slider * cfg.ai_speed_handicap(level);
         if time != 1.0 {
             speed.push((seat, time.to_bits()));
         }
-        let pay = 1.0f32 * cfg.ai_cost_handicap(level);
+        let pay = cost_slider * cfg.ai_cost_handicap(level);
         if !mission && pay != 1.0 {
             cost.push((seat, pay.to_bits()));
         }
@@ -82,12 +94,30 @@ pub(crate) fn rows(s: &GameSetup) -> (Rows, Rows) {
         Control::Ai(name) | Control::RemoteAi(name) => Some((p.id, name.as_str())),
         _ => None,
     });
-    rows_of(&s.content, s.map.mission.is_some(), seats)
+    rows_of(&s.content, &s.options, s.map.mission.is_some(), seats)
 }
 
-/// One cost under a computer seat's cost handicap `factor`, truncated to a whole number.
-pub fn scale_cost(cost: sta_core::Fixed, factor: f32) -> sta_core::Fixed {
-    crate::economy::seat::handicapped_cost(cost, factor)
+/// The match's unit cost modifier on `db`, as `f32` bits, or `None` where it is one (the default,
+/// and always in Armada I and Native): every team's build costs scale by it, in a scripted mission
+/// too.
+pub(crate) fn unit_cost(db: &ContentDb, options: &GameOptions) -> Option<u32> {
+    let factor = options.slider_factor(db, Slider::UnitCost);
+    (factor != 1.0).then_some(factor.to_bits())
+}
+
+/// Whether `unit` can be a match's unit cost modifier on `db`: finite, not negative, not one, and
+/// only in the Armada II family.
+pub(crate) fn valid_unit_cost(unit: Option<u32>, db: Option<&ContentDb>) -> bool {
+    unit.is_none_or(|bits| {
+        let f = f32::from_bits(bits);
+        f.is_finite() && f >= 0.0 && f != 1.0 && db.is_some_and(|db| db.profile().is_armada2())
+    })
+}
+
+/// One cost under the unit cost modifier `unit` and a computer seat's cost handicap `handicap`,
+/// truncated to a whole number, as the Armada II family's cost getters return it.
+pub fn scale_cost(cost: sta_core::Fixed, unit: f32, handicap: f32) -> sta_core::Fixed {
+    crate::economy::seat::handicapped_cost(cost, unit, handicap)
 }
 
 /// The factor of `seat` in `rows`, if any.

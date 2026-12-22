@@ -41,7 +41,7 @@ fn builds(dilithium: i32, factor: Option<f32>) -> Vec<sta_core::ContentKey> {
         speed: Fixed::ZERO, hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4], crew: None, energy: None,
         autonomy: None, flags: UnitFlags::SELECTABLE, progress: None,
     };
-    let rows = factor.map(|f| vec![CostRule { player: ME, latinum_scale: Fixed::ONE, unused: vec![false; 4], factor: Some(f.to_bits()) }]).unwrap_or_default();
+    let rows = factor.map(|f| vec![CostRule { player: ME, latinum_scale: Fixed::ONE, unused: vec![false; 4], factor: Some(f.to_bits()), unit_cost: None }]).unwrap_or_default();
     let view = WorldView { units: vec![unit], cost_rules: rows, ..WorldView::default() };
     let mut ai = SkirmishController::new(cfg);
     let mut out: Vec<Command> = Vec::new();

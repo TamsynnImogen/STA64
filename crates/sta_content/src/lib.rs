@@ -22,6 +22,7 @@ pub mod ammunition;
 pub mod aip;
 pub mod build_availability;
 pub mod build_time;
+pub mod setup_sliders;
 pub mod button_slots;
 pub mod confinement;
 pub mod db;

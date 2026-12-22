@@ -930,6 +930,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.map_depth).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.production.ai_build_time_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.economy.ai_cost_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.unit_cost()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1601,6 +1602,16 @@ impl Sim {
         if !crate::ai_handicap::valid(&ai_build_time_rows, content.as_deref()) || !crate::ai_handicap::valid(&ai_cost_rows, content.as_deref()) {
             return Err(corrupt("computer players' handicaps"));
         }
+        // Appended in the development format: the match's unit cost modifier
+        // (`GameOptions::unit_cost_percent`).
+        let (unit_cost, rest): (Option<u32>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (None, rest)
+        };
+        if !crate::ai_handicap::valid_unit_cost(unit_cost, content.as_deref()) {
+            return Err(corrupt("a unit cost modifier"));
+        }
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1975,6 +1986,7 @@ impl Sim {
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
         economy.set_ai_cost(ai_cost_rows);
+        economy.set_unit_cost(unit_cost);
         production.set_ai_build_time(ai_build_time_rows);
         production.set_build_time(content.as_deref(), build_time_percent);
         production.restore_rotations(station_rotations, &units, content.as_deref()).ok_or_else(|| corrupt("station placement rotations"))?;
@@ -2752,10 +2764,10 @@ mod tests {
         // build-time modifier (one byte, 100), then the mining shots, the mining difficulty, the
         // invalid-target marks, the probe torpedoes, the enemy-of-all flags, the last-special
         // beneficial flags, the kept replacement weapon orders and the replacement results warping in
-        // (eight empty lists), the map depth (one byte, the normal one) and the computer players'
-        // build-time and cost handicaps (two empty lists).
-        assert_eq!(body[body.len() - 12], 100);
-        let mut numbered = body[..body.len() - 29].to_vec();
+        // (eight empty lists), the map depth (one byte, the normal one), the computer players'
+        // build-time and cost handicaps (two empty lists) and the unset unit cost modifier.
+        assert_eq!(body[body.len() - 13], 100);
+        let mut numbered = body[..body.len() - 30].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

@@ -595,6 +595,63 @@ fn build_time_steps_are_bounded_and_survive_the_advanced_dialog_and_launch() {
     }
 }
 
+/// The cost and computer-player sliders show in the Armada II family only, step within each
+/// profile's range, survive the advanced dialog's OK (not its Cancel), go back to their defaults with
+/// Default, and the chosen unit cost modifier reaches the match.
+#[test]
+fn cost_and_computer_sliders_step_within_the_profile_and_reach_the_match() {
+    use sta_content::Profile::*;
+    use sta_content::setup_sliders::{self, Slider};
+    for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+        for profile in [Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+            let mut data = four_races();
+            data.content = warp_content(profile, None);
+            let mut app = app_with(data.clone(), None, 1.0);
+            app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+            go(&mut app, Screen::Setup);
+            press(&mut app, Act::Goto(Screen::Advanced));
+            let choices = |app: &mut App, slider: Slider| {
+                let mut values: Vec<_> = app.world_mut().query::<&Act>().iter(app.world())
+                    .filter_map(|a| if let Act::SetSlider(s, n) = a && *s == slider { Some(*n) } else { None })
+                    .collect();
+                values.sort_unstable();
+                values
+            };
+            let options = |app: &App| app.world().resource::<SetupDraft>().options.clone();
+            for slider in Slider::ALL {
+                let Some((low, high, step)) = setup_sliders::range(profile, slider) else {
+                    assert!(choices(&mut app, slider).is_empty(), "{profile:?} {slider:?} {layout:?}");
+                    continue;
+                };
+                assert_eq!(choices(&mut app, slider), [100 - step, 100 + step], "{profile:?} {slider:?} {layout:?}");
+                for (limit, available) in [(low, low + step), (high, high - step)] {
+                    app.world_mut().resource_mut::<SetupDraft>().options.set_slider(&data.content, slider, limit);
+                    settle(&mut app);
+                    assert_eq!(choices(&mut app, slider), [available], "{profile:?} {slider:?} {layout:?}");
+                }
+            }
+            if !profile.is_armada2() {
+                continue;
+            }
+            press(&mut app, Act::DefaultOptions);
+            assert_eq!(options(&app).unit_cost_percent, 100);
+            let (_, _, step) = setup_sliders::range(profile, Slider::UnitCost).unwrap();
+            press(&mut app, Act::SetSlider(Slider::UnitCost, 100 + step));
+            press(&mut app, Act::CloseAdvanced(false));
+            assert_eq!(options(&app).unit_cost_percent, 100, "Cancel restores the slider");
+            press(&mut app, Act::Goto(Screen::Advanced));
+            press(&mut app, Act::SetSlider(Slider::UnitCost, 100 + step));
+            press(&mut app, Act::CloseAdvanced(true));
+            let setup = app.world().resource::<SetupDraft>().to_setup(&data).unwrap();
+            assert_eq!(setup.options.slider_counted(&setup.content, Slider::UnitCost), 100 + step);
+            let sim = sta_sim::Sim::from_setup(&setup);
+            let factor = setup_sliders::factor(profile, Slider::UnitCost, 100 + step);
+            let want = sta_core::Fixed::from_int((1000.0 * f64::from(factor)).trunc() as i32);
+            assert_eq!(sta_sim::WorldSource::view(&sim).build_cost(setup.players[0].id, &[sta_core::Fixed::from_int(1000)]), [want], "{profile:?} {layout:?}");
+        }
+    }
+}
+
 #[test]
 fn the_hook_switch_controls_visibility_and_the_selected_value_reaches_the_match() {
     use sta_assets::cfg_h::CfgH;

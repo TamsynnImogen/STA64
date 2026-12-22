@@ -727,8 +727,10 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     // The development format's mining shots, mining difficulty, invalid-target marks, probe torpedoes,
     // enemy-of-all flags, last-special beneficial flags, kept replacement weapon orders and flights
     // of warping-in replacement results are last (eight empty lists), after the build-time modifier
-    // (one byte, 100), then the match's map depth (one byte, the normal one), and the computer
-    // players' build-time and cost handicaps (two empty lists) are the very last.
+    // (one byte, 100), then the match's map depth (one byte, the normal one), the computer
+    // players' build-time and cost handicaps (two empty lists), and the unset unit cost modifier
+    // is the very last.
+    assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(1));

@@ -664,16 +664,17 @@ impl WorldView {
     }
 
     /// `cost` as `player` pays it for a build: [`Economy::build_cost`](crate::economy::Economy::build_cost)
-    /// as the view carries its rules (unused resources zeroed, the latinum factor, then a computer seat's
-    /// handicap, truncated).
+    /// as the view carries its rules (unused resources zeroed, the latinum factor, then the unit cost
+    /// modifier and a computer seat's handicap, truncated).
     pub fn build_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
         let Ok(i) = self.cost_rules.binary_search_by_key(&player, |r| r.player) else { return cost.to_vec() };
         let r = &self.cost_rules[i];
         let scaled = crate::economy::seat::scaled_by(r.latinum_scale, &r.unused, cost);
-        match r.factor {
-            Some(bits) => scaled.into_iter().map(|c| crate::ai_handicap::scale_cost(c, f32::from_bits(bits))).collect(),
-            None => scaled,
+        if r.factor.is_none() && r.unit_cost.is_none() {
+            return scaled;
         }
+        let (unit, handicap) = (r.unit_cost.map_or(1.0, f32::from_bits), r.factor.map_or(1.0, f32::from_bits));
+        scaled.into_iter().map(|c| crate::ai_handicap::scale_cost(c, unit, handicap)).collect()
     }
 
     pub fn player(&self, id: PlayerId) -> Option<&PlayerView> {
@@ -820,6 +821,9 @@ pub struct CostRule {
     pub unused: Vec<bool>,
     /// A computer seat's cost handicap, the factor's `f32` bits.
     pub factor: Option<u32>,
+    /// The match's unit cost modifier, `f32` bits; `None` for one.
+    #[serde(default)]
+    pub unit_cost: Option<u32>,
 }
 
 /// One player.

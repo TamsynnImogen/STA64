@@ -232,3 +232,138 @@ fn handicaps_are_saved_and_hashed() {
     let plain = Sim::from_setup(&setup(&ones, MapDef::empty(), GameOptions::default()));
     assert!(plain.production.ai_build_time_rows().is_empty() && plain.economy.ai_cost_rows().is_empty());
 }
+
+fn sliders(ai_build_time_percent: u16, ai_resource_cost_percent: u16, unit_cost_percent: u16) -> GameOptions {
+    GameOptions { ai_build_time_percent, ai_resource_cost_percent, unit_cost_percent, ..GameOptions::default() }
+}
+
+/// The AI build-time slider scales every computer seat's build time with its level's handicap, in
+/// a scripted mission too, and never a human seat's.
+#[test]
+fn the_ai_build_time_slider_scales_computer_seats_only() {
+    for profile in FAMILY {
+        let db = content(profile, HEADER);
+        // Stock 200 percent is 20 positions of 0.1; the hooks' 50 percent is 0.5.
+        let (percent, factor) = if profile == Profile::Sta2Classic { (200, 20.0 * 0.1f32) } else { (50, 0.5) };
+        for map in [MapDef::empty(), mission_map()] {
+            let plain = Sim::from_setup(&setup(&db, map.clone(), GameOptions::default()));
+            let sim = Sim::from_setup(&setup(&db, map, sliders(percent, 100, 100)));
+            assert_eq!(ticks(&sim, "cruiser", HUMAN), 600, "{profile:?}");
+            for (seat, handicap) in [(EASY, 1.5f32), (MEDIUM, 0.4), (HARD, 0.25)] {
+                let want = sta_core::seconds_to_ticks(f64::from(20.0f32 * (factor * handicap)));
+                assert_eq!(ticks(&sim, "cruiser", seat), want, "{profile:?} {seat:?}");
+                assert_eq!(ticks(&sim, "outpost", seat), want, "{profile:?} {seat:?}: stations too");
+            }
+            // Costs do not move.
+            assert_eq!(cost(&sim, "cruiser", MEDIUM), cost(&plain, "cruiser", MEDIUM), "{profile:?}");
+        }
+    }
+}
+
+/// The AI resource-cost slider scales a computer seat's costs with its level's handicap outside a
+/// scripted mission, never a human seat's and never the build time.
+#[test]
+fn the_ai_resource_cost_slider_scales_computer_costs_outside_missions() {
+    for profile in FAMILY {
+        let db = content(profile, HEADER);
+        let sim = Sim::from_setup(&setup(&db, MapDef::empty(), sliders(100, 200, 100)));
+        assert_eq!(cost(&sim, "cruiser", HUMAN)[0], 100, "{profile:?}");
+        // Easy 2.0 times 2.0; hard 0.125 times 2.0, the product rounded to a single.
+        assert_eq!(cost(&sim, "cruiser", EASY)[0], 400, "{profile:?}");
+        assert_eq!(cost(&sim, "cruiser", HARD)[0], 25, "{profile:?}");
+        assert_eq!(ticks(&sim, "cruiser", EASY), 900, "{profile:?}: the build time stays");
+        let mission = Sim::from_setup(&setup(&db, mission_map(), sliders(100, 200, 100)));
+        assert_eq!(cost(&mission, "cruiser", EASY), cost(&mission, "cruiser", HUMAN), "{profile:?}");
+    }
+}
+
+/// The unit cost modifier scales every seat's costs, human or computer, in a scripted mission too;
+/// the product with a computer seat's handicap is truncated once; crew is never part of it.
+#[test]
+fn the_unit_cost_modifier_scales_every_seats_costs() {
+    // Stock 5 percent is one position of 0.05 (a little above 0.05 in single precision).
+    let db = content(Profile::Sta2Classic, HEADER);
+    let sim = Sim::from_setup(&setup(&db, MapDef::empty(), sliders(100, 100, 5)));
+    assert_eq!((cost(&sim, "cruiser", HUMAN)[0], cost(&sim, "cruiser", HUMAN)[2]), (5, 3));
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile, HEADER);
+        let sim = Sim::from_setup(&setup(&db, MapDef::empty(), sliders(100, 100, 150)));
+        assert_eq!((cost(&sim, "cruiser", HUMAN)[0], cost(&sim, "cruiser", HUMAN)[2]), (150, 112), "{profile:?}");
+        // Easy: 100 × 1.5 × 2.0; medium: 100 × 1.5 × 0.3 (a little above 0.45).
+        assert_eq!(cost(&sim, "cruiser", EASY)[0], 300, "{profile:?}");
+        assert_eq!(cost(&sim, "cruiser", MEDIUM)[0], 45, "{profile:?}");
+        assert_eq!(ticks(&sim, "cruiser", HUMAN), 600, "{profile:?}: the build time stays");
+        let mission = Sim::from_setup(&setup(&db, mission_map(), sliders(100, 100, 150)));
+        assert_eq!(cost(&mission, "cruiser", HARD)[0], 150, "{profile:?}: no handicap in a mission, the modifier still");
+        assert_eq!(cost(&mission, "cruiser", HUMAN)[0], 150, "{profile:?}");
+        // The hooks' modifier may reach zero: everything is free.
+        let free = Sim::from_setup(&setup(&db, MapDef::empty(), sliders(100, 100, 0)));
+        assert!(cost(&free, "cruiser", HUMAN).iter().all(|&c| c == 0), "{profile:?}");
+    }
+}
+
+/// The destroyed-unit charges take the unit cost modifier times a computer seat's handicap,
+/// rounded to a single and not truncated; a human seat takes the modifier alone; crew stays whole.
+#[test]
+fn destroyed_costs_take_the_unit_cost_modifier() {
+    let mut eco = Economy::default();
+    let (computer, human) = (PlayerId(1), PlayerId(2));
+    for p in [computer, human] {
+        eco.set_stock(p, [Fixed::from_int(100); 4]);
+        eco.set_personnel(p, Some(Fixed::from_int(20)), None);
+    }
+    eco.set_ai_cost(vec![(computer, 0.3f32.to_bits())]);
+    eco.set_unit_cost(Some(1.5f32.to_bits()));
+    let cost = DestroyedCost { resources: [5, 0, -10, 0].map(Fixed::from_int), crew: Fixed::from_int(3) };
+    eco.charge_destroyed(computer, &cost);
+    eco.charge_destroyed(human, &cost);
+    let m = 1.5f32 * 0.3f32;
+    let expect = |paid: f32, m: f32| Fixed::from_int(100) - Fixed::from_f64(f64::from(paid * m));
+    assert_eq!(eco.stock_of(computer)[0], expect(5.0, m));
+    assert_eq!(eco.stock_of(computer)[2], expect(-10.0, m));
+    assert_eq!(eco.stock_of(human)[0], expect(5.0, 1.5));
+    assert_eq!(eco.stock_of(human)[2], expect(-10.0, 1.5));
+    assert_eq!((eco.crew_of(computer), eco.crew_of(human)), (Some(Fixed::from_int(17)), Some(Fixed::from_int(17))));
+}
+
+/// The sliders at their defaults leave every match as it was: no new rows, no modifier, the same
+/// digest; Armada I and Native ignore them whatever they hold.
+#[test]
+fn default_sliders_and_profiles_without_them_change_nothing() {
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let db = content(profile, HEADER);
+        let before = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+        let explicit = Sim::from_setup(&setup(&db, MapDef::empty(), sliders(100, 100, 100)));
+        assert_eq!(explicit.digest(), before.digest(), "{profile:?}");
+        assert_eq!(explicit.economy.unit_cost(), None, "{profile:?}");
+        if !profile.is_armada2() {
+            let moved = Sim::from_setup(&setup(&db, MapDef::empty(), sliders(50, 50, 50)));
+            assert_eq!(moved.digest(), before.digest(), "{profile:?}");
+            assert_eq!(cost(&moved, "cruiser", HUMAN), cost(&before, "cruiser", HUMAN), "{profile:?}");
+            assert_eq!(ticks(&moved, "cruiser", HARD), ticks(&before, "cruiser", HARD), "{profile:?}");
+        }
+    }
+}
+
+/// A match's sliders are saved with it and hashed: a snapshot restores the same factors and
+/// digest, and another value is another match.
+#[test]
+fn the_sliders_are_saved_and_hashed() {
+    let db = content(Profile::Fo4, HEADER);
+    let sim = Sim::from_setup(&setup(&db, MapDef::empty(), sliders(150, 50, 125)));
+    let back = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+    assert_eq!(back.digest(), sim.digest());
+    assert_eq!(back.economy.unit_cost(), Some(1.25f32.to_bits()));
+    assert_eq!((cost(&back, "cruiser", HUMAN), ticks(&back, "cruiser", HARD)), (cost(&sim, "cruiser", HUMAN), ticks(&sim, "cruiser", HARD)));
+    let plain = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+    for other in [sliders(100, 50, 125), sliders(150, 100, 125), sliders(150, 50, 100)] {
+        assert_ne!(Sim::from_setup(&setup(&db, MapDef::empty(), other)).digest(), sim.digest());
+    }
+    assert_ne!(plain.digest(), sim.digest());
+    // The view's build cost, which the computer players plan with, follows the modifier too.
+    let view = sim.view();
+    let raw: Vec<Fixed> = [100, 41, 75, 9].map(Fixed::from_int).to_vec();
+    for seat in [HUMAN, EASY, MEDIUM, HARD] {
+        assert_eq!(view.build_cost(seat, &raw), sim.economy.build_cost(seat, &raw), "{seat:?}");
+    }
+}

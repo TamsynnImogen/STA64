@@ -444,6 +444,9 @@ pub struct Economy {
     /// The computer seats' build-cost handicaps ([`crate::ai_handicap`]), ascending seat. Saved,
     /// and hashed once any exists.
     ai_cost: crate::ai_handicap::Rows,
+    /// The match's unit cost modifier ([`crate::ai_handicap::unit_cost`]), `f32` bits; `None` for
+    /// one. Saved, and hashed when set.
+    unit_cost: Option<u32>,
     /// Miners whose work was ended or redirected by an order since the last step: announced
     /// there. Empty between steps, not part of the state.
     announce: Vec<EntityId>,
@@ -579,7 +582,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty() && self.beams.is_empty() && self.mining_difficulty.is_empty() && self.ai_cost.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty() && self.beams.is_empty() && self.mining_difficulty.is_empty() && self.ai_cost.is_empty() && self.unit_cost.is_none()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -1621,6 +1624,10 @@ impl Economy {
         self.hash_beams(h);
         self.hash_mining_difficulty(h);
         crate::ai_handicap::hash(&self.ai_cost, "ai-cost", h);
+        if let Some(bits) = self.unit_cost {
+            h.str("unit-cost");
+            h.u64(u64::from(bits));
+        }
         self.hash_ship_attacks(h);
         self.hash_plans(h);
         self.hash_personnel(h);

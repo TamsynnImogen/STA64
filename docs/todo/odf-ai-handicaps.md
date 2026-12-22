@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] Match options for the AI build-time slider, the AI resource-cost slider and the unit (global) cost modifier, with each profile's range (#2421): carried in `GameOptions`, the lobby, the protocol, saves and replays, then multiplied into `ai_handicap::rows_of` and the cost factor (the unit cost modifier applies to human seats too, on build and destroyed costs). Until then each counts as one, the original's default.
+- [x] Match options for the AI build-time slider, the AI resource-cost slider and the unit (global) cost modifier, with each profile's range (#2421): carried in `GameOptions`, the lobby, the protocol, saves and replays, then multiplied into `ai_handicap::rows_of` and the cost factor (the unit cost modifier applies to human seats too, on build and destroyed costs). Until then each counts as one, the original's default. Done in the setup sliders PR (`docs/todo/odf-setup-sliders.md`).
 - [ ] Fleet Operations hooks: recycle payouts, rank-up payouts and the hook weapon use costs take the same cost factor, not truncated; STA64 scales none of them yet.
 - [x] Stock Armada II recycle refund: the engine pays the recycle fractions of the team's cost getters, so a computer seat's refund is a share of its handicapped, truncated cost (read from the executable, static); STA64 still refunds from the unscaled cost (`Sim::recycle_cost` in `crates/sta_sim/src/economy/recycle.rs` should take `Economy::build_cost`, with a test). Done in the PR for the `Part of #1993` follow-ups.
 - [ ] Fleet Operations hooks' recycle time: whether it takes a computer team's build-time handicap is not read; STA64 applies none there.

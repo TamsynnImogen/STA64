@@ -287,6 +287,7 @@ fn sample_header() -> Header {
             SeatRec { id: PlayerId(4), team: TeamId(2), race: "e".into(), control: ControlRec::RemoteAi("r".into()) },
         ],
         options: GameOptions { officer_limit: 5, directors_cut: true, allow_warp: false, build_time_percent: 150,
+            ai_build_time_percent: 150, ai_resource_cost_percent: 50, unit_cost_percent: 125,
             campaign_difficulty: Some(sta_content::Difficulty::Hard),
             armada_one_start: Some(sta_content::a1_start::Start {
                 units: sta_content::StartingUnits::Minimal,
@@ -303,7 +304,7 @@ fn sample_header() -> Header {
     }
 }
 
-const GOLDEN_HEADER: &str = "056275696c64ef9bafcdf8acd19101066e617469766502087061636b206f6e65087061636b2074776f066e617469766507696e7374616c6c046d6f6473066d6170732f782a0001016d017302030500000161000101016202026169020101630303020164010402016504017200050100010100960101020101882fa843c0020101094d0100d209ae2c80e2cfaa060464657363";
+const GOLDEN_HEADER: &str = "056275696c64ef9bafcdf8acd19101066e617469766502087061636b206f6e65087061636b2074776f066e617469766507696e7374616c6c046d6f6473066d6170732f782a0001016d017302030500000161000101016202026169020101630303020164010402016504017200050100010100960101020101882fa843c002019601327d01094d0100d209ae2c80e2cfaa060464657363";
 const GOLDEN_SEAT_CONTROLLER: &str = "010102616903020908";
 const GOLDEN_JOURNAL: &str = "ac020200011e0200";
 const GOLDEN_IN_FLIGHT: &str = "0501000400010107";
@@ -573,6 +574,55 @@ fn a_save_keeps_the_build_time_modifier_and_a_header_that_disagrees_is_refused()
             assert!(matches!(load(&lied), Err(SaveError::Invalid(why)) if why.contains("build-time modifier")), "{profile:?}");
         } else {
             assert!(load(&lied).is_ok(), "{profile:?}: the field is ignored");
+        }
+    }
+}
+
+/// A save keeps the game setup's AI and unit cost sliders in its header, and the factors they
+/// set (a computer seat's handicaps, the unit cost modifier) in its snapshot; a header that says
+/// another value is refused; Armada I, which has none of them, ignores the fields.
+#[test]
+fn a_save_keeps_the_cost_and_computer_sliders_and_a_header_that_disagrees_is_refused() {
+    let map = Arc::new(sta_content::MapDef::empty());
+    for (profile, counts) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::Sta2Classic, true), (sta_content::Profile::Sta1Classic, false)] {
+        let content = Arc::new(ContentDb::builder().profile(profile).build().unwrap());
+        let setup = GameSetup {
+            seed: 3,
+            map: Arc::clone(&map),
+            content: Arc::clone(&content),
+            players: vec![
+                PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human },
+                PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Ai("skirmish".into()) },
+            ],
+            options: GameOptions { ai_build_time_percent: 150, ai_resource_cost_percent: 50, unit_cost_percent: 150, ..GameOptions::default() },
+        };
+        let mut sim = Sim::from_setup(&setup);
+        let mut replay = Replay::new(&setup);
+        replay.digests.push((0, sim.digest()));
+        for t in 0..10 {
+            let out = sim.step(&[]);
+            replay.log_step(t, &[], out.view.tick, out.view.digest, 5);
+        }
+        let bytes = save_of(&sim, &replay, &InFlight { next_seq: 0, commands: Vec::new() }, true);
+        let load = |bytes: &[u8]| load(bytes, Arc::clone(&content), Some(MapSource { hash: 7, map: Arc::clone(&map) }));
+        let back = load(&bytes).expect("the save loads");
+        let o = &back.header.options;
+        assert_eq!((o.ai_build_time_percent, o.ai_resource_cost_percent, o.unit_cost_percent), (150, 50, 150), "{profile:?}");
+        assert_eq!(back.replay.options.unit_cost_percent, 150, "{profile:?}");
+        assert_eq!(back.sim.economy.unit_cost(), sim.economy.unit_cost(), "{profile:?}");
+        assert_eq!(back.sim.economy.unit_cost().is_some(), counts, "{profile:?}");
+        assert_eq!(back.sim.digest(), sim.digest(), "{profile:?}");
+        for (why, lie) in [
+            ("unit cost modifier", (|h: &mut Header| h.options.unit_cost_percent = 100) as fn(&mut Header)),
+            ("handicaps", |h: &mut Header| h.options.ai_build_time_percent = 100),
+            ("handicaps", |h: &mut Header| h.options.ai_resource_cost_percent = 100),
+        ] {
+            let lied = forge(&bytes, |h, _| lie(h));
+            if counts {
+                assert!(matches!(load(&lied), Err(SaveError::Invalid(w)) if w.contains(why)), "{profile:?} {why}");
+            } else {
+                assert!(load(&lied).is_ok(), "{profile:?}: the fields are ignored");
+            }
         }
     }
 }
