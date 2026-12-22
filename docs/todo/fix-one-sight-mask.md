@@ -1,4 +1,4 @@
-# Fog: one sight rule for the sim and the drawn fog (PR #NNNN)
+# Fog: one sight rule for the sim and the drawn fog (PR #2492)
 
 ## Follow-ups
 

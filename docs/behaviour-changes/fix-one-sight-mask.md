@@ -1,4 +1,4 @@
-# PR #NNNN: Fog: one sight rule for the sim and the drawn fog
+# PR #2492: Fog: one sight rule for the sim and the drawn fog
 
 Evidence grade: read from the executable, static (the original decides sight and the copies' removal from one mask); the point rule itself is STA64's.
 
