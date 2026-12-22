@@ -11,6 +11,9 @@
 //!   [`FIT`] over the mesh's bounding radius [S]. Its centre and axes come from the same fitted
 //!   hull as shield impacts. With no fit, the model box uses [`BOX_TO_SHIELD`] [I]. The minimum
 //!   applies after model scale here [I: the original's order is unverified].
+//! - Roots (`Profile::Fo4`): a craft's non-zero `shieldScale` multiplies the size again, after the minimum
+//!   [S: the engine divides the mesh radius by the key; other games and non-craft objects: unchanged]
+//!   ([`shield_scale_factor`]).
 //! - Pass 1 (inner, scale 1): selected craft, its relation colour times the damage pulse; selected
 //!   non-craft, the team colour times [`DIM`]; hovered only, black. Pass 2 (outer, scale
 //!   [`OUTER_SCALE`]): hovered, the full team colour; else a selected craft, the team colour times
@@ -29,7 +32,7 @@
 //!   and team 0's colour in a real game remain open.
 //!
 //! Active under the Armada II look ([`super::armada2_look`], the one gate shared with the hover
-//! readout) only. Armada I and Fleet Operations 4 (Roots) take the marker ([`super::marker`]); the
+//! readout) only (so with the default Roots look, which takes the marker, the `shieldScale` rule above has nothing to size). Armada I and Fleet Operations 4 (Roots) take the marker ([`super::marker`]); the
 //! Remaster look keeps the team annulus. Fleet Operations 3.x runs under the Armada II UI
 //! profile, so it takes the bubble and loses the annulus: not measured there.
 //!
@@ -193,6 +196,14 @@ impl Plugin for BubblePlugin {
 /// Fallback shield semi-axes from the model box [I].
 pub fn shield_semi_axes(bounds: ModelBounds) -> Vec3 {
     (((bounds.max - bounds.min) * 0.5).abs() * BOX_TO_SHIELD).max(Vec3::splat(MIN_AXIS))
+}
+
+/// The factor Roots puts on a craft's selection effect: its `shieldScale` when non-zero (the effect's constructor
+/// divides the mesh radius by it, applied after the shield radii's minimum; read from the executable, static). Other
+/// profiles and every object that is not a craft: 1 (no other game reads the key).
+pub fn shield_scale_factor(profile: sta_content::Profile, def: Option<&sta_content::UnitDef>) -> f32 {
+    def.filter(|d| sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Craft)
+        .map_or(1.0, |d| crate::render::fx::stock_shield_hits::shield_collision_scale(profile, Some(d)))
 }
 
 /// The inner pass's scale for a mesh of bounding radius `radius`.
@@ -394,6 +405,7 @@ fn sync_bubbles(
     ents: Res<SimEntities>,
     link: Res<SimLink>,
     palette: SelectionPalette,
+    content: Option<Res<crate::sim_link::ContentRes>>,
     mut pulses: ResMut<Pulses>,
     warp: crate::render::fx::warp_flash::WarpStretch,
     mut mats: ResMut<Assets<BubbleMaterial>>,
@@ -428,7 +440,8 @@ fn sync_bubbles(
                 let (centre, axes) = fitted.local_frame();
                 (centre, axes.max(Vec3::splat(MIN_AXIS)))
             });
-            let mut scale = inner_scale(axes, art.radius);
+            let mut scale = inner_scale(axes, art.radius)
+                * content.as_ref().map_or(1.0, |c| shield_scale_factor(c.0.profile(), c.0.unit(unit.def)));
             // A craft in warp: the bubble stretches with the hull along its motion (read from the executable, static;
             // INTERIM: the hull's uniform stretch).
             scale.z *= warp.of_stock(id);
@@ -545,6 +558,25 @@ mod tests {
         assert_eq!(small, Vec3::splat(MIN_AXIS), "the minimum");
         let s = inner_scale(Vec3::splat(30.0), 2.0);
         assert!((s - Vec3::splat(18.0)).length() < 1e-4, "axis times 1.2 over the mesh radius");
+    }
+
+    #[test]
+    fn roots_sizes_a_crafts_selection_effect_by_its_shield_scale() {
+        use sta_content::{Profile, UnitDef};
+        let unit = |class: &str, text: &str| {
+            let mut def = UnitDef::new("fixture", class);
+            let text = text.to_owned();
+            def.raw = std::sync::Arc::new(sta_odf::resolve("fixture", &mut |_| Some(text.clone())).unwrap());
+            def
+        };
+        let (craft, station, zero) = (unit("craft", "shieldScale = 1.5"), unit("starbase", "shieldScale = 1.5"), unit("craft", "shieldScale = 0"));
+        assert_eq!(shield_scale_factor(Profile::Fo4, Some(&craft)), 1.5);
+        assert_eq!(shield_scale_factor(Profile::Fo4, Some(&station)), 1.0, "only a craft");
+        assert_eq!(shield_scale_factor(Profile::Fo4, Some(&zero)), 1.0, "0 is the default");
+        assert_eq!(shield_scale_factor(Profile::Fo4, None), 1.0);
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
+            assert_eq!(shield_scale_factor(profile, Some(&craft)), 1.0, "{profile:?}");
+        }
     }
 
     #[test]
@@ -730,6 +762,40 @@ mod tests {
             app.update();
             assert_eq!(passes(&mut app), fallback);
             assert!(q.iter(app.world()).all(|(_, t)| t.translation == Vec3::ZERO));
+        }
+
+        #[test]
+        fn a_roots_crafts_bubble_is_drawn_shield_scale_times_larger() {
+            let sizes = |profile: sta_content::Profile, key: &str| {
+                let mut def = sta_content::UnitDef::new("scaled", "craft");
+                let text = key.to_owned();
+                def.raw = Arc::new(sta_odf::resolve("scaled", &mut |_| Some(text.clone())).unwrap());
+                let db = Arc::new(sta_content::ContentDb::builder().profile(profile).unit(def).build().unwrap());
+                let mut u = unit(1, 1);
+                u.def = db.key("scaled").unwrap();
+                let (mut app, _) = rig(UiProfile::Armada2);
+                app.insert_resource(SimLink::new(
+                    Box::new(Frozen(Arc::new(WorldView { units: vec![u], ..Default::default() }))),
+                    Box::new(LocalRouter::new()),
+                    PlayerId(1),
+                ));
+                app.insert_resource(crate::sim_link::ContentRes(db));
+                app.world_mut().resource_mut::<Selection>().0 = vec![EntityId(1)];
+                app.update();
+                passes(&mut app)
+            };
+            let plain = sizes(sta_content::Profile::Fo4, "maxShields = 10");
+            assert_eq!(plain.len(), 2);
+            for (profile, key, factor) in [
+                (sta_content::Profile::Fo4, "shieldScale = 1.5", 1.5),
+                (sta_content::Profile::Fo4, "shieldScale = 0", 1.0),
+                (sta_content::Profile::Sta2Classic, "shieldScale = 1.5", 1.0),
+            ] {
+                let scaled = sizes(profile, key);
+                for ((_, a), (_, b)) in scaled.iter().zip(&plain) {
+                    assert!(a.abs_diff_eq(*b * factor, 1e-4), "{profile:?} {key}: {a} vs {b}");
+                }
+            }
         }
 
         #[test]
