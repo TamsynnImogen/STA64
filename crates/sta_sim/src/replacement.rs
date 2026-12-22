@@ -254,7 +254,7 @@ impl Sim {
     }
 
     /// Take a computer player's report of whether its current plan skips the replacement tech
-    /// test. Always accepted from a computer seat (the caller checks that).
+    /// test. Always accepted from a computer seat, AI or idle (the caller checks that).
     pub(crate) fn set_plan_skips_tech(&mut self, owner: PlayerId, skips: bool) -> bool {
         match (self.plan_skips_tech.binary_search(&owner), skips) {
             (Err(at), true) => self.plan_skips_tech.insert(at, owner),
@@ -1468,6 +1468,42 @@ CrewCost = -30
             sim.step(&[Command { player: owner, seq: 0,
                 kind: CommandKind::Order(Order::Special { units: vec![source], slot: 0, target: Target::None }) }]);
             assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} {reports:?} owner {owner:?}");
+        }
+    }
+
+    /// A scripted mission's own computer seats are idle seats (no human drives them): their
+    /// computer player's report counts as an AI seat's does. The base plan leaving the key out
+    /// skips the test from the first report; a loaded plan setting it to 1 stops that; a human
+    /// seat's report is refused. The idle seat's state survives a save and load.
+    #[test]
+    fn a_mission_computer_seats_plan_report_counts() {
+        const MISSION_AI: PlayerId = PlayerId(2);
+        let plan = |player, skips| Command { player, seq: 1, kind: CommandKind::PlanSkipsTech(skips) };
+        for (reports, owner, fires) in [
+            (vec![plan(MISSION_AI, true)], MISSION_AI, true),
+            (vec![plan(MISSION_AI, true), plan(MISSION_AI, false)], MISSION_AI, false),
+            (vec![plan(OWNER, true)], OWNER, false),
+        ] {
+            let (_, db, old, new) = capped_fixture_in(
+                Some(sta_content::Profile::FleetOps4), "replacementKeepOwner = 1\n", false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
+            );
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 7, content: db, map: Arc::new(MapDef::empty()),
+                players: vec![
+                    PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human },
+                    PlayerSetup { id: MISSION_AI, team: TeamId(2), race: "test".into(), control: Control::Idle },
+                ],
+                options: GameOptions::default(),
+            });
+            let source = sim.spawn_def(old, owner, Vec3::ZERO, HEADING).unwrap();
+            for report in &reports {
+                sim.step(std::slice::from_ref(report));
+            }
+            let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("an idle seat's plan state loads");
+            assert_eq!(back.digest(), sim.digest());
+            sim.step(&[Command { player: owner, seq: 0,
+                kind: CommandKind::Order(Order::Special { units: vec![source], slot: 0, target: Target::None }) }]);
+            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{reports:?} owner {owner:?}");
         }
     }
 

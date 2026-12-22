@@ -77,7 +77,8 @@ pub(crate) struct Flight {
     /// The side it gets back when admitted.
     pub(crate) owner: PlayerId,
     pub(crate) phase: Phase,
-    /// Whether the arrival test runs: false under the game's bypass key.
+    /// Whether the arrival test runs: false under the game's bypass key, or (4.0) when the source's
+    /// computer player held a plan that skips the tech test at the launch.
     pub(crate) tested: bool,
     /// Whether `warpInSpeed` replaced the craft's warp speed.
     pub(crate) speed_set: bool,

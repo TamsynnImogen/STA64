@@ -1637,7 +1637,7 @@ impl Sim {
         };
         let scout_plans = crate::orders::a2_scout::ScoutPlans::from_rows(scout_plan_rows)
             .ok_or_else(|| corrupt("computer players' scouting plans"))?;
-        if plan_skips_tech.windows(2).any(|w| w[0] >= w[1]) || plan_skips_tech.iter().any(|p| !b.ai_seats.contains(p)) {
+        if plan_skips_tech.windows(2).any(|w| w[0] >= w[1]) || plan_skips_tech.iter().any(|p| !b.ai_seats.contains(p) && idle_seats.binary_search(p).is_err()) {
             return Err(corrupt("invalid computer player plan state"));
         }
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);

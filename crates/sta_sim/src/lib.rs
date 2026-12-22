@@ -211,8 +211,8 @@ pub struct Sim {
     /// Session state, identical on every peer; in the digest once any
     /// exists. Which machine runs the AI is not state and is not kept here.
     ai_seats: Vec<PlayerId>,
-    /// The computer seats whose current AI plan lets the Fleet Operations 4.0 replacement
-    /// admission skip its tech test, ascending: each seat's computer player reports it
+    /// The computer seats (AI or idle) whose current AI plan lets the Fleet Operations 4.0
+    /// replacement admission skip its tech test, ascending: each seat's computer player reports it
     /// ([`command::CommandKind::PlanSkipsTech`]) whenever it changes (`replacement`). Saved; in the
     /// digest once any exists.
     plan_skips_tech: Vec<PlayerId>,
@@ -613,8 +613,10 @@ impl Sim {
                 return self.ai_seats.contains(&c.player) && self.economy.set_resource_plan(c.player, *plan);
             }
             CommandKind::PlanSkipsTech(skips) => {
-                // Only a computer player's plan bypasses the replacement tech test (`replacement`).
-                return self.ai_seats.contains(&c.player) && self.set_plan_skips_tech(c.player, *skips);
+                // Only a computer player's plan bypasses the replacement tech test (`replacement`):
+                // a skirmish AI seat or a seat no human drives (a scripted mission's own computer
+                // seats are idle seats here). A human seat is refused.
+                return self.computer_seat(c.player) && self.set_plan_skips_tech(c.player, *skips);
             }
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
