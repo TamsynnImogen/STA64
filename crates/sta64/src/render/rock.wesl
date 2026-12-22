@@ -204,5 +204,5 @@ fn fragment(i: FragIn) -> @location(0) vec4<f32> {
     var core = k.core.rgb * (1.0 + hot) + dot(k.core.rgb, vec3<f32>(0.333)) * hot * hot * k.spill.y;
     core = mix(wall, core, lit);
     c = mix(c, core, (1.0 - a.a) * inside);
-    return vec4<f32>(c * select(1.0, bitcast<f32>(tag), tag != 0u && !ghost_lit), 1.0);
+    return vec4<f32>(c * select(1.0, abs(bitcast<f32>(tag)), tag != 0u && !ghost_lit), 1.0);
 }

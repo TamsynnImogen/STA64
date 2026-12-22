@@ -206,6 +206,11 @@ pub struct HullParams {
     pub bmin: Vec4,
     /// The box's size.
     pub bsize: Vec4,
+    /// The game's ghost lighting material (#2244, `light.odf`): a mesh tagged for it out of sight is lit by these in
+    /// place of `mamb`, `mdif` and `mspc`. `gamb.w` 1 when there is one (Stock look only), else 0.
+    pub gamb: Vec4,
+    pub gdif: Vec4,
+    pub gspc: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
@@ -329,6 +334,9 @@ pub struct HullView {
     shp: Vec4,
     /// The factor on a team group's colour while its model is out of sight (`None`: none), written into `uv.z`.
     ghost_team: Option<f32>,
+    /// The lighting material a copy out of sight is drawn with (ambient, diffuse, specular; `None`: none), written
+    /// into `gamb`, `gdif` and `gspc`.
+    ghost_material: Option<[[f32; 3]; 3]>,
     shadow: Option<Handle<Image>>,
     /// The Stock profile draws hulls (RND-24) and the scene's ambient light colour.
     pub(crate) stock: bool,
@@ -367,8 +375,22 @@ impl HullView {
         self.ghost_team = factor;
     }
 
+    /// The lighting material a copy out of sight is drawn with (`render/fog_objects.rs`, #2244; `None`: none).
+    pub fn ghost_material(&self) -> Option<[[f32; 3]; 3]> {
+        self.ghost_material
+    }
+
+    /// Set [`Self::ghost_material`]; the materials take it with the next [`Self::write`].
+    pub fn set_ghost_material(&mut self, material: Option<[[f32; 3]; 3]>) {
+        self.ghost_material = material;
+    }
+
     pub(crate) fn write(&self, p: &mut HullParams) {
         p.uv.z = self.ghost_team.unwrap_or(1.0);
+        let [a, d, s] = self.ghost_material.unwrap_or_default();
+        p.gamb = Vec3::from(a).extend(if self.ghost_material.is_some() { 1.0 } else { 0.0 });
+        p.gdif = Vec3::from(d).extend(0.0);
+        p.gspc = Vec3::from(s).extend(0.0);
         if p.mamb.w > 0.5 {
             p.amb = self.ambient.extend(p.amb.w);
         }
@@ -1106,6 +1128,25 @@ mod tests {
         view.set_ghost_team(None);
         view.write(&mut m.params);
         assert_eq!(m.params.uv.z, 1.0);
+    }
+
+    /// #2244: the view's ghost lighting material reaches every hull material, flagged in `gamb.w`; none clears it.
+    #[test]
+    fn the_ghost_material_of_the_view_reaches_the_materials() {
+        let mut view = HullView::default();
+        let mut m = hull_material(&standard(), &HullPart::default(), &view);
+        assert_eq!((m.params.gamb, m.params.gdif, m.params.gspc), (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO));
+        view.set_ghost_material(Some([[0.25, 0.5, 0.75], [0.125; 3], [1.0, 0.0, 0.5]]));
+        view.write(&mut m.params);
+        assert_eq!(m.params.gamb, Vec4::new(0.25, 0.5, 0.75, 1.0));
+        assert_eq!(m.params.gdif, Vec4::new(0.125, 0.125, 0.125, 0.0));
+        assert_eq!(m.params.gspc, Vec4::new(1.0, 0.0, 0.5, 0.0));
+        view.set_ghost_material(Some([[0.0; 3]; 3]));
+        view.write(&mut m.params);
+        assert_eq!(m.params.gamb.w, 1.0, "a black material is still one");
+        view.set_ghost_material(None);
+        view.write(&mut m.params);
+        assert_eq!(m.params.gamb.w, 0.0);
     }
 
     #[test]

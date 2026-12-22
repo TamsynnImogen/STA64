@@ -42,6 +42,7 @@ pub mod shadows;
 pub mod shot_director;
 pub mod space;
 pub mod spin;
+pub mod station_copies;
 pub mod stock;
 pub mod sprites;
 pub mod strategic;
