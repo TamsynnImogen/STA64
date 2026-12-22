@@ -1,0 +1,27 @@
+name: changeset
+
+# Every pull request, docs-only ones too: the changesets are well formed, and
+# the pull request brings one (.changeset/README.md). A missing changeset is a
+# warning, not a failure.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changeset-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The merge commit and its parents: HEAD^1 is the base branch.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: python3 tools/test_changesets.py
+      - run: python3 tools/changesets.py check
+      - run: python3 tools/changesets.py status --since HEAD^1 || echo "::warning title=No changeset::Add one with python3 tools/changesets.py add (--empty when there is nothing to tell users), see .changeset/README.md"

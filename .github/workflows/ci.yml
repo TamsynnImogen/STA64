@@ -3,10 +3,10 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    paths-ignore: ['docs/**']
+    paths-ignore: ['docs/**', '.changeset/**', 'CHANGELOG.md']
   push:
     branches: [main]
-    paths-ignore: ['docs/**']
+    paths-ignore: ['docs/**', '.changeset/**', 'CHANGELOG.md']
   workflow_dispatch:
 
 # Pull requests: one group per PR, a new push cancels the old run.

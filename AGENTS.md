@@ -140,6 +140,14 @@ paths fall under an open freeze wait; ones elsewhere carry on.
   saves another build made. A new snapshot record is read when the format
   is above `PRE_DEV_FORMAT`. The protocol and save container versions still
   move per change.
+- **Every PR adds a changeset**, `.changeset/<branch>.md`: one to three
+  sentences for the changelog that at least a modder understands (what is
+  different in the game or for a mod, not what changed in the code). Write it
+  with `python3 tools/changesets.py add --bump patch|minor|major "<text>"`, or
+  `add --empty` when there is nothing to tell users (refactoring, tests, CI).
+  How to word it, which bump to pick and how a release moves the changesets
+  into `CHANGELOG.md`: [.changeset/README.md](.changeset/README.md). Never edit
+  `CHANGELOG.md` outside a release PR.
 - A PR writes its records into files of its own, never into a file another
   PR also appends to, so parallel PRs do not conflict. Each file is named
   after the branch without `wp/`, any other `/` written `-`
@@ -156,8 +164,9 @@ paths fall under an open freeze wait; ones elsewhere carry on.
     `docs/data/odf/<key>.toml`, config entries in `docs/data/cfg/`; the key
     table and the progress counts are generated and never committed
     ([docs/data/README.md](docs/data/README.md)).
-  - Before pushing, `python3 tools/odf_data.py check` and
-    `python3 tools/doc_fragments.py check` (CI runs both). Before the draft
+  - Before pushing, `python3 tools/odf_data.py check`,
+    `python3 tools/doc_fragments.py check` and
+    `python3 tools/changesets.py check` (CI runs all three). Before the draft
     PR exists, a new behaviour-change file fails only its heading check:
     push, open the draft, then put the number in.
 - Never push to `main`, never force-push a branch someone else has pulled.
