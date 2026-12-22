@@ -8,10 +8,15 @@
 //! - [`FogGrid`] is the data, with no renderer in it: one cell per [`CELL`] world
 //!   units over the map, with samples of the distance to the local team's sensor coverage.
 //!   The sign classifies its cell centre as visible or explored. The distance also
-//!   lets the shader place the contour between cells. It is built from a
-//!   [`WorldView`] and the content's sensor ranges, the same rule as
-//!   `sta_sim::sensors` (the views carry per-unit visibility only, not areas), and
-//!   answers `visible_at` / `explored_at` for any map point. The minimap (UI-05) can
+//!   lets the shader place the contour between cells. It is built from the
+//!   sensor pass's own discs, which the [`WorldView`] carries (`WorldView::sight`), and
+//!   answers `visible_at` / `explored_at` for any map point.
+//! - One rule for a spot (#2484): whether a point is in sight now is the sim's own test,
+//!   [`SightDisc::covers`] on the seat's discs, for the sim and for the client alike: a cell's
+//!   sample is in sight when that test covers its centre, and a point asks the test itself, not
+//!   the cell it falls in. So nothing the sim leaves out of sight counts as in sight here, and the
+//!   other way round, however the cells fall. (The original decides both with one grid of cells;
+//!   STA64's sim tests points, and the drawn fog follows it.) The minimap (UI-05) can
 //!   draw its own fog and shroud from the [`FogState`] resource without a second
 //!   computation.
 //! - [`FogPlugin`] keeps [`FogState`] current while [`LocalPlayer`] is `Some`, a
@@ -48,9 +53,9 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 use sta_content::ContentDb;
-use sta_sim::sensors::DEFAULT_SENSOR;
+use sta_sim::sensors::{DEFAULT_SENSOR, SightDisc};
 use sta_sim::view::UnitFlags;
-use sta_sim::{PlayerId, WorldView};
+use sta_sim::{Fixed, PlayerId, WorldView};
 
 use crate::app::GameSet;
 use crate::render::action_camera::GROUND_LAYER;
@@ -186,6 +191,12 @@ pub struct FogGrid {
     explored: Vec<u8>,
     /// The last remembering update's sight, not yet in `explored`.
     pending: Vec<u8>,
+    /// The local seat's sight discs at the last update ([`sight_discs`]): a point is in sight now when one
+    /// covers it ([`SightDisc::covers`]).
+    sight: Vec<SightDisc>,
+    /// The `visible` cells answer for the points in them as well: no view has been observed (a grid set by
+    /// hand), the view is omniscient, or the fog is lifted (every explored cell counts as in sight).
+    cells_decide: bool,
 }
 
 impl FogGrid {
@@ -195,7 +206,11 @@ impl FogGrid {
         let cell = CELL.max(size / MAX_CELLS as f32);
         let dim = |lo: f32, hi: f32| (((hi - lo) / cell).ceil() as usize).clamp(1, MAX_CELLS);
         let (w, h) = (dim(min[0], max[0]), dim(min[1], max[1]));
-        FogGrid { min, cell, w, h, extent: size, visible: vec![255; w * h], explored: vec![255; w * h], pending: vec![255; w * h] }
+        FogGrid {
+            min, cell, w, h, extent: size,
+            visible: vec![255; w * h], explored: vec![255; w * h], pending: vec![255; w * h],
+            sight: Vec::new(), cells_decide: true,
+        }
     }
 
     /// The cell of a sim-space point, if it is on the grid.
@@ -204,9 +219,16 @@ impl FogGrid {
         (cx >= 0.0 && cz >= 0.0 && (cx as usize) < self.w && (cz as usize) < self.h).then(|| cz as usize * self.w + cx as usize)
     }
 
-    /// Is the point in sight now? Off the grid: no.
+    /// Is the point in sight now? The one rule (#2484): one of the seat's sight discs covers it
+    /// ([`SightDisc::covers`]), whichever cell it falls in; with the cells deciding (see
+    /// `cells_decide`) also when its cell is in sight. Off the grid: no.
     pub fn visible_at(&self, x: f32, z: f32) -> bool {
-        self.cell_of(x, z).is_some_and(|i| self.visible[i] < 128)
+        self.cell_of(x, z).is_some_and(|i| {
+            (self.cells_decide && self.visible[i] < 128) || {
+                let (x, z) = (Fixed::from_f64(x as f64), Fixed::from_f64(z as f64));
+                self.sight.iter().any(|d| d.covers(x, z))
+            }
+        })
     }
 
     /// Has the point ever been in sight? Off the grid: no.
@@ -223,11 +245,15 @@ impl FogGrid {
     }
 
     /// Is an object of `radius` at `(x, z)` in sight now? Rule (read from the executable, static;
-    /// not measured; the sampled cells and contour are STA64's, so interim): the cell at the
-    /// object's centre decides, except for an object whose radius is more than
+    /// not measured; the sampled cells and contour are STA64's, so interim): the object's centre
+    /// decides, except for an object whose radius is more than
     /// [`footprint_threshold`](Self::footprint_threshold), which is in sight when any cell whose
-    /// centre lies within its radius is. Off the grid: no.
+    /// centre lies within its radius is. The original asks the cell at the centre; STA64 asks the
+    /// point itself, by the sim's rule ([`visible_at`](Self::visible_at), #2484). Off the grid: no.
     pub fn in_sight_within(&self, x: f32, z: f32, radius: f32) -> bool {
+        if radius.partial_cmp(&self.footprint_threshold()) != Some(std::cmp::Ordering::Greater) {
+            return self.visible_at(x, z);
+        }
         self.any_within(&self.visible, x, z, radius)
     }
 
@@ -272,9 +298,16 @@ impl FogGrid {
         self.explored[cz * self.w + cx] = if explored { 0 } else { 255 };
     }
 
+    /// Is the cell a point falls in drawn in sight (its sample, not the point's own test)?
+    #[cfg(test)]
+    pub(crate) fn cell_visible_for_test(&self, x: f32, z: f32) -> bool {
+        self.cell_of(x, z).is_some_and(|i| self.visible[i] < 128)
+    }
+
     #[cfg(test)]
     pub(crate) fn set_sensor_for_test(&mut self, centre: Vec2, radius: f32) {
-        self.reveal(centre.x, centre.y, radius);
+        let f = |v: f32| Fixed::from_f64(v as f64);
+        self.reveal(SightDisc { x: f(centre.x), z: f(centre.y), range: f(radius) });
         self.explored.copy_from_slice(&self.visible);
     }
 
@@ -319,12 +352,17 @@ impl FogGrid {
     fn reveal_all(&mut self) {
         self.visible.fill(0);
         self.explored.fill(0);
+        self.sight.clear();
+        self.cells_decide = true;
     }
 
     /// Stamp signed distances to the sensor's circle near its edge. Binary
     /// texels encode only which side a centre fell on, so filtering those can
     /// still put the contour as much as half a cell away from the radius.
-    fn reveal(&mut self, x: f32, z: f32, r: f32) {
+    /// Which side a centre is on is the sim's rule ([`SightDisc::covers`]), so a
+    /// cell is in sight exactly when its centre is (#2484).
+    fn reveal(&mut self, disc: SightDisc) {
+        let (x, z, r) = (disc.x.to_f32(), disc.z.to_f32(), disc.range.to_f32());
         let c = self.cell;
         // Include all the samples the cubic filter uses along the contour.
         let band = 2.0 * c;
@@ -332,7 +370,6 @@ impl FogGrid {
         let outer2 = outer * outer;
         let inner = (r - band).max(0.0);
         let inner2 = inner * inner;
-        let r2 = r * r;
         let lo = |p: f32, o: f32| (((p - outer - o) / c).floor() as isize).max(0);
         let hi = |p: f32, o: f32, cells: usize| {
             (((p + outer - o) / c).ceil() as isize).min(cells as isize - 1)
@@ -353,9 +390,11 @@ impl FogGrid {
                     continue;
                 }
                 let edge = ((d2.sqrt() - r) / band * 127.5 + 127.5).round() as u8;
-                // Keep the strict centre test, even when quantization rounds
-                // a centre just inside the radius to the other side.
-                let edge = if d2 < r2 { edge.min(127) } else { edge.max(128) };
+                // The centre's side is the sim's test, even when the f32 distance or the
+                // quantization would put a centre at the edge on the other side.
+                let (px, pz) = (self.min[0] as f64 + (cx as f64 + 0.5) * c as f64, self.min[1] as f64 + (cz as f64 + 0.5) * c as f64);
+                let inside = disc.covers(Fixed::from_f64(px), Fixed::from_f64(pz));
+                let edge = if inside { edge.min(127) } else { edge.max(128) };
                 *cell = (*cell).min(edge);
             }
         }
@@ -384,8 +423,10 @@ impl FogGrid {
             self.pending.fill(255);
             return;
         }
-        for (x, z, r) in sensor_discs(view, player, content) {
-            self.reveal(x, z, r);
+        self.sight = sight_discs(view, player, content);
+        self.cells_decide = false;
+        for i in 0..self.sight.len() {
+            self.reveal(self.sight[i]);
         }
         if remember {
             for (e, p) in self.explored.iter_mut().zip(&self.pending) {
@@ -414,6 +455,7 @@ impl FogGrid {
             for (v, e) in g.visible.iter_mut().zip(&g.explored) {
                 *v = (*v).min(*e);
             }
+            g.cells_decide = true;
         }
         g
     }
@@ -437,11 +479,16 @@ pub fn view_upgrades(db: &ContentDb, view: &WorldView) -> sta_sim::ship_upgrades
         .map(|u| (u.owner, u.def)))
 }
 
-/// The discs `(x, z, radius)` that `player`'s team sees through: each of its units
-/// that has a sensor (`UnitDef::sensor`, or [`DEFAULT_SENSOR`] for units with no
-/// definition; not projectiles, which the view marks by not being selectable), and
-/// each of its live probe torpedoes' scanners.
-pub fn sensor_discs(view: &WorldView, player: PlayerId, content: Option<&ContentDb>) -> Vec<(f32, f32, f32)> {
+/// The discs `player` sees the ground through: the sensor pass's own (`WorldView::sight`, #2484), so the grid
+/// and every point asked of it follow the sim's sight. A view the sim did not build (hand-made scenes and tests) carries
+/// none; its discs are then derived from its units as the pass derives them: each unit of the seat or a mutual ally
+/// with a sensor (`UnitDef::sensor`, the view's override, the team's research multiplier; [`DEFAULT_SENSOR`] for a
+/// pickable unit with no definition; not projectiles, which the view marks by not being selectable), and each of
+/// their live probe torpedoes' scanners.
+pub fn sight_discs(view: &WorldView, player: PlayerId, content: Option<&ContentDb>) -> Vec<SightDisc> {
+    if let Some(map) = &view.sight {
+        return map.discs(player).collect();
+    }
     let Some(me) = view.player(player) else { return Vec::new() };
     // Sight is shared between mutual allies only (SIM-63: the world view's
     // per-player relations, which carry mission-set relations).
@@ -459,21 +506,33 @@ pub fn sensor_discs(view: &WorldView, player: PlayerId, content: Option<&Content
         .filter(|u| view.player(u.owner).is_some_and(|o| ally(me, o.id) && ally(o, player)))
         .filter_map(|u| {
             let r = match view.sensor_range_overrides.binary_search_by_key(&u.id, |row| row.0) {
-                Ok(i) => view.sensor_range_overrides[i].1.to_f32(),
+                Ok(i) => view.sensor_range_overrides[i].1,
                 Err(_) => match content.and_then(|c| c.unit(u.def)) {
-                    Some(def) => def.sensor.to_f32(),
-                    None if u.flags.contains(UnitFlags::SELECTABLE) => DEFAULT_SENSOR as f32,
-                    None => 0.0,
+                    Some(def) => def.sensor,
+                    None if u.flags.contains(UnitFlags::SELECTABLE) => Fixed::from_int(DEFAULT_SENSOR),
+                    None => Fixed::ZERO,
                 },
             };
-            let r = r * upgrades.as_ref().map_or(1.0, |upgrades| upgrades.sensor_multiplier(u.owner).to_f32());
-            (r > 0.0).then(|| (u.pos.x.to_f32(), u.pos.z.to_f32(), r))
+            let r = r * upgrades.as_ref().map_or(Fixed::ONE, |upgrades| upgrades.sensor_multiplier(u.owner));
+            (r > Fixed::ZERO).then_some(SightDisc { x: u.pos.x, z: u.pos.z, range: r })
         })
         // A live probe torpedo's scanner sees for its owner's team as a sensor does (`sta_sim::specials::probe`).
         .chain(view.appearance.probe_scans.iter()
             .filter(|scan| view.player(scan.owner).is_some_and(|o| ally(me, o.id) && ally(o, player)))
-            .map(|scan| (scan.at.x.to_f32(), scan.at.z.to_f32(), scan.range.to_f32())))
+            .map(|scan| SightDisc { x: scan.at.x, z: scan.at.z, range: scan.range }))
         .collect()
+}
+
+/// Whether the ground point `(x, z)` is in `player`'s sight in `view`: the one rule (#2484), the sensor pass's own
+/// test on its discs ([`sight_discs`]). An omniscient view (no visibility data) sees everything.
+pub fn spot_in_sight(view: &WorldView, player: PlayerId, content: Option<&ContentDb>, x: Fixed, z: Fixed) -> bool {
+    if view.visibility.is_empty() {
+        return true;
+    }
+    match &view.sight {
+        Some(map) => map.covers(player, x, z),
+        None => sight_discs(view, player, content).iter().any(|d| d.covers(x, z)),
+    }
 }
 
 #[derive(Clone, Copy, Default, ShaderType, Debug, PartialEq)]
@@ -906,6 +965,37 @@ mod tests {
         assert!(!g.visible_at(1.0e6, 0.0), "off the map is never seen");
     }
 
+    /// #2484: the grid takes the sim's discs from the view, and a point asks the sim's rule, not its cell. A seer at
+    /// (-40, 0) with a range of 800: the point (767, 127) is past the range in the cell whose centre (704, 64) is
+    /// inside it. The cell is drawn in sight; the point is not in sight, as the sim has it.
+    #[test]
+    fn a_point_past_the_range_in_a_cell_drawn_in_sight_is_out_of_sight() {
+        let disc = SightDisc { x: fx(-40), z: fx(0), range: fx(800) };
+        let map = sta_sim::sensors::SightMap { own: vec![(PlayerId(1), vec![disc]), (PlayerId(2), vec![])], shares: vec![(PlayerId(1), vec![PlayerId(1)]), (PlayerId(2), vec![PlayerId(2)])] };
+        // No units: the discs come from the view's sight, not from the units.
+        let v = WorldView { sight: Some(map), ..view(vec![]) };
+        let mut g = grid();
+        g.observe(&v, PlayerId(1), None);
+        let (x, z) = (767.0, 127.0);
+        let centre = g.cell_of(x, z).map(|i| (g.min[0] + ((i % g.w) as f32 + 0.5) * g.cell, g.min[1] + ((i / g.w) as f32 + 0.5) * g.cell));
+        assert_eq!(centre, Some((704.0, 64.0)));
+        assert!(g.cell_visible_for_test(x, z), "the cell's centre is in range: drawn in sight");
+        assert!(!g.visible_at(x, z) && !g.in_sight_within(x, z, 0.0), "the point is past the range");
+        assert!(!spot_in_sight(&v, PlayerId(1), None, Fixed::from_f64(767.0), Fixed::from_f64(127.0)));
+        assert!(g.visible_at(704.0, 64.0) && spot_in_sight(&v, PlayerId(1), None, fx(704), fx(64)));
+        // Exactly at the range is out, for the grid's point test as for the sim.
+        assert!(!g.visible_at(760.0, 0.0) && g.visible_at(759.0, 0.0));
+        assert!(!spot_in_sight(&v, PlayerId(2), None, fx(0), fx(0)), "another seat's discs");
+        // Lifted fog counts the cell as in sight again (explored ground), as the original does with the fog off.
+        let shown = g.lifted(true, false);
+        assert!(shown.visible_at(x, z));
+        // A whole map of cells agrees with the rule at each centre.
+        for i in 0..g.w * g.h {
+            let (cx, cz) = (g.min[0] + ((i % g.w) as f32 + 0.5) * g.cell, g.min[1] + ((i / g.w) as f32 + 0.5) * g.cell);
+            assert_eq!(g.visible[i] < 128, disc.covers(Fixed::from_f64(cx as f64), Fixed::from_f64(cz as f64)), "cell {i}");
+        }
+    }
+
     // The shader's four bilinear taps implement these separable cubic weights.
     fn reconstructed_mask(g: &FogGrid, mask: &[u8], pos: Vec2) -> f32 {
         fn weights(f: f32) -> [f32; 4] {
@@ -957,7 +1047,7 @@ mod tests {
     #[test]
     fn a_cell_centre_exactly_on_the_sensor_radius_stays_hidden() {
         let mut g = grid();
-        g.reveal(64.0, 64.0, 128.0);
+        g.reveal(SightDisc { x: fx(64), z: fx(64), range: fx(128) });
         assert!(g.visible_at(64.0, 64.0));
         assert!(!g.visible_at(192.0, 64.0));
     }
@@ -1091,13 +1181,13 @@ mod tests {
     fn projectiles_have_no_sensor_but_content_ranges_are_used() {
         let mut p = unit(1, 1, 0, 0);
         p.flags = UnitFlags::default();
-        assert!(sensor_discs(&view(vec![p]), PlayerId(1), None).is_empty());
+        assert!(sight_discs(&view(vec![p]), PlayerId(1), None).is_empty());
         let db = sta_content::fake::db();
         let key = (0..64).map(ContentKey).find(|k| db.unit(*k).is_some_and(|d| d.sensor > Fixed::ZERO)).expect("fake content has a sensor");
         let mut u = unit(2, 1, 5, 6);
         u.def = key;
-        let d = sensor_discs(&view(vec![u]), PlayerId(1), Some(&db));
-        assert_eq!(d, vec![(5.0, 6.0, db.unit(key).unwrap().sensor.to_f32())]);
+        let d = sight_discs(&view(vec![u]), PlayerId(1), Some(&db));
+        assert_eq!(d, vec![SightDisc { x: fx(5), z: fx(6), range: db.unit(key).unwrap().sensor }]);
     }
 
     #[test]
@@ -1378,7 +1468,7 @@ mod tests {
     #[test]
     fn the_explored_memory_exports_and_imports_exactly_and_refuses_another_grid() {
         let mut g = FogGrid::new([-1000.0, -1000.0], [1000.0, 1000.0]);
-        g.reveal(200.0, -300.0, 400.0);
+        g.reveal(SightDisc { x: fx(200), z: fx(-300), range: fx(400) });
         g.explored.copy_from_slice(&g.visible);
         let rec = g.export_explored();
         assert!(rec.runs.len() < g.explored.len(), "run-length coded");

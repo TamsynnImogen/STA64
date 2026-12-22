@@ -222,8 +222,8 @@ struct LogFile {
 
 // View logs include the derived PD slots and projected model appearance.
 // Player saves and command replays do not store views. +3 adds the warp rows, +4 the beams in flight, +5 the stretch factor of a warp row, +6 the match option `warp allowed` (`attrs.match_warp_off`), +7 the flown shots (`shot_rows`), +8 the assigned group slot targets (`attrs.group_targets`), +9 the moved and removed nebulae (`region_rows`), +10 the Armada I special statuses (`a1_specials.statuses`), +12 the cause of a removal on `SimEvent::Destroyed` (+11 and +13 are other numbers), +14 the moving asteroid fields (`field_centres`), +15 the active transports (`transport_rows`, #1551), +19 the computer override visual rows (`appearance.overrides`, #1952), +20 the near ends of the open transwarp gates (`a1_specials.transwarp_entries`, #2001), +21 the black hole creators and flux waves at work (`appearance.scaled_shots`, #1989), +22 the probe torpedoes' scanners (`appearance.probe_scans`).
-// +23 the target-test facts (`target_tests`, #2367).
-const VIEW_LOG_REV: u32 = SEAM_REV + 23;
+// +23 the target-test facts (`target_tests`, #2367), +24 the seats' sight discs (`sight`, #2484).
+const VIEW_LOG_REV: u32 = SEAM_REV + 24;
 
 /// A recorded run, replayed as a [`WorldSource`] that ignores commands.
 /// Past the end it repeats the last view with no events.

@@ -4,9 +4,9 @@
 //! STA64's own grid): every object the client draws is in one of three states for the local
 //! player's side.
 //!
-//! - [`Sight::Visible`]: the fog grid shows the cell at the object's centre in sight or, for an
-//!   object whose radius is more than two cells, any cell within its radius
-//!   ([`FogGrid::in_sight_within`]). A large object is therefore in sight as a whole as soon as one
+//! - [`Sight::Visible`]: the object's centre is in sight (the original asks the cell at the centre;
+//!   STA64 asks the point by the sim's own sight rule, #2484) or, for an object whose radius is more
+//!   than two cells, any cell within its radius is ([`FogGrid::in_sight_within`]). A large object is therefore in sight as a whole as soon as one
 //!   cell of its footprint is, also where the rest of it lies over unexplored ground.
 //! - [`Sight::Remembered`]: not in sight now, but its footprint has been in sight at some earlier
 //!   update ([`FogGrid::explored_within`]). For an object that exists from the start and does not
