@@ -1,4 +1,4 @@
-# aiName: controller idle routines, hidden pods and objects without a controller (PR #0000)
+# aiName: controller idle routines, hidden pods and objects without a controller (PR #2509)
 
 ## Needs your check
 

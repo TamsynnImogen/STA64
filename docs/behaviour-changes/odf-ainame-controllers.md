@@ -1,4 +1,4 @@
-# PR #0000: aiName: controller idle routines, hidden pods and objects without a controller
+# PR #2509: aiName: controller idle routines, hidden pods and objects without a controller
 
 Evidence grade: read from the executable, static (stock Armada II; the Fleet Operations hooks and Roots read from the hooks, static, where they differ).
 
