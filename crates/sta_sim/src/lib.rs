@@ -310,6 +310,8 @@ pub struct Sim {
     scripted: orders::Scripted,
     /// The cells explored by each Armada I team.
     a1_exploration: orders::a1_scout::Exploration,
+    /// The computer players' scouting plans (`CommandKind::ScoutPlan`).
+    scout_plans: orders::a2_scout::ScoutPlans,
     /// Per-craft switches set by missions (SIM-58); in the digest once any exists.
     switches: switches::SwitchTable,
     /// Mission-set relations between seats (SIM-63); in the digest once any exists.
@@ -443,6 +445,7 @@ impl Sim {
             attrs: Default::default(),
             scripted: Default::default(),
             a1_exploration: Default::default(),
+            scout_plans: Default::default(),
             switches: Default::default(),
             relations: Default::default(),
             team_changes: Vec::new(),
@@ -594,6 +597,10 @@ impl Sim {
                 }
                 self.game_speed_setting = Some(*setting);
                 return true;
+            }
+            CommandKind::ScoutPlan(plan) => {
+                // Only a computer player's scouts roam by a plan (`orders::a2_scout`).
+                return self.ai_seats.contains(&c.player) && self.scout_plans.set(c.player, *plan);
             }
             CommandKind::ResourcePlan(plan) => {
                 // Only a computer player's freighters rank resources by a plan (`economy::ai_priority`).
@@ -1601,6 +1608,7 @@ impl Sim {
             self.scripted.hash_into(&mut h);
         }
         self.a1_exploration.hash_into(&mut h);
+        self.scout_plans.hash_into(&mut h);
         if !self.switches.is_empty() {
             self.switches.hash_into(&mut h);
         }

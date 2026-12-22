@@ -6,7 +6,9 @@
 //!   is a scout: one in the AIP's `patrol_one_in_n`, two without a plan. A scout that is idle
 //!   is given the scout order and taken out of the planner for good (the engine sets its
 //!   special-forces flag together with the bit that keeps it in the AIP's build totals, so
-//!   it still counts as built). The others play as usual.
+//!   it still counts as built). The others play as usual. The seat's scouts on the scout
+//!   order (these and the explore fleets') roam the map at the plan's `scoutRandomlyRatio`
+//!   (`sta_sim::orders::a2_scout`), which the seat sends whenever the plan in force changes it.
 //! - **Resource recycling.** Every simulation step, each finished shipyard or starbase whose
 //!   ODF has the `RECYCLER` command flag and a positive `recycleExchangeRate` changes one lot
 //!   of 100 when the stock is lopsided: metal into dilithium when metal is above 1200 and
@@ -19,7 +21,7 @@
 
 use sta_content::Profile;
 use sta_core::{EntityId, Fixed, Tick};
-use sta_sim::command::{Command, Order, TradeResource};
+use sta_sim::command::{Command, CommandKind, Order, ScoutPlan, TradeResource};
 use sta_sim::view::{PlayerView, UnitFlags, WorldView};
 use sta_sim::world::EntityKind;
 
@@ -48,6 +50,18 @@ impl SkirmishController {
         self.cfg.content.profile() != Profile::Sta1Classic
     }
 
+    /// Send the scouting plan when it differs from the last one sent (a value outside 0 to 1
+    /// acts as its nearer end: the engine compares a draw in that range with it).
+    fn send_scout_plan(&mut self, out: &mut Vec<Command>, plan: ScoutPlan) {
+        if self.scout_plan_sent == Some(plan) {
+            return;
+        }
+        self.scout_plan_sent = Some(plan);
+        let seq = self.seq;
+        self.seq += 1;
+        out.push(Command { player: self.cfg.player, seq, kind: CommandKind::ScoutPlan(plan) });
+    }
+
     /// Draw the scouts among `own` and send the idle ones scouting. Returns the scouts: the
     /// caller keeps them out of every other job but the build totals.
     pub(super) fn idle_scouts(&mut self, tick: Tick, own: &[Own], out: &mut Vec<Command>) -> BTreeSet<EntityId> {
@@ -56,6 +70,7 @@ impl SkirmishController {
         if !self.instant_action || !self.a2_family() {
             return scouts;
         }
+        self.send_scout_plan(out, ScoutPlan { roam: self.cfg.params.plan.values().scout_randomly_ratio.clamp(Fixed::ZERO, Fixed::ONE) });
         let db = std::sync::Arc::clone(&self.cfg.content);
         let one_in = u64::from(self.cfg.params.scout_one_in.max(1));
         for unit in own.iter().filter(|unit| unit.finished) {

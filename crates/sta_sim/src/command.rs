@@ -58,6 +58,20 @@ pub enum CommandKind {
     /// static). [`PlayerId::SCRIPT`](sta_core::PlayerId::SCRIPT) or a player seat sends it; in a
     /// network game only the host (`sta_net` authorizes). Appended tag 6.
     GameSpeed(u16),
+    /// A computer player's scouting plan outside missions (`orders::a2_scout`): only a seat a
+    /// computer player runs may send it, and only the host sends it. Appended tag 7.
+    ScoutPlan(ScoutPlan),
+}
+
+/// How a computer player's craft on the scout order pick their points outside missions, in the
+/// Armada II family: at its point, or stalled, such a craft takes a random point of the map at
+/// the plan's `scoutRandomlyRatio` chance per step, and otherwise stays (read from the
+/// executables, static). A seat that never sends one keeps the unexplored-ground search the
+/// player's and the missions' scouts use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ScoutPlan {
+    /// The chance per step, 0 (never) to 1 (every step).
+    pub roam: Fixed,
 }
 
 /// What a computer player's build plan asks of each resource, for its freighters' node
@@ -1162,6 +1176,15 @@ mod tests {
         let kind = CommandKind::ResourcePlan(ResourcePlan { costs: [Fixed::ONE; 3], tendencies: [Fixed::ZERO; 3] });
         let bytes = postcard::to_allocvec(&kind).unwrap();
         assert_eq!(bytes[0], 5);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
+        assert_eq!(kind.order(), None);
+    }
+
+    #[test]
+    fn scout_plan_appends_command_tag_7() {
+        let kind = CommandKind::ScoutPlan(ScoutPlan { roam: Fixed::ONE });
+        let bytes = postcard::to_allocvec(&kind).unwrap();
+        assert_eq!(bytes[0], 7);
         assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
         assert_eq!(kind.order(), None);
     }

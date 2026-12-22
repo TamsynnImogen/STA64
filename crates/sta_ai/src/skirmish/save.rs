@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BTreeMap, BTreeSet, Command, ContentKey, Controller, ControllerState, EntityId, OrderKey, PlanCursor, ResourcePlan,
+    BTreeMap, BTreeSet, Command, ContentKey, Controller, ControllerState, EntityId, OrderKey, PlanCursor, ResourcePlan, ScoutPlan,
     Sent, SimEvent, SkirmishController, Think, Tick, Vec3, Wave, WorldView, distress,
 };
 use super::fleets::Fleets;
@@ -12,7 +12,7 @@ use super::goals::Goals;
 use super::posture::Posture;
 use super::strategic_map::StrategicMap;
 
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -67,6 +67,7 @@ impl Controller for SkirmishController {
         data.extend(postcard::to_allocvec(&self.goals).ok()?);
         data.extend(postcard::to_allocvec(&self.fleets).ok()?);
         data.extend(postcard::to_allocvec(&(&self.posture, self.forced_pass, &self.engaged)).ok()?);
+        data.extend(postcard::to_allocvec(&self.scout_plan_sent).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
@@ -134,6 +135,12 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI posture: {err}"))?
         };
+        // Version 11 adds the last scouting plan sent; earlier states send it again.
+        let (scout_plan_sent, tail): (Option<ScoutPlan>, _) = if stored.version < 11 {
+            (None, tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI scouting plan: {err}"))?
+        };
         if fleets.is_some() != goals.is_some() {
             return Err("skirmish AI fleets do not fit this match's map and settings".into());
         }
@@ -178,6 +185,7 @@ impl Controller for SkirmishController {
         self.node_defs = node_defs;
         self.scout_draws = scout_draws;
         self.plan_sent = plan_sent;
+        self.scout_plan_sent = scout_plan_sent;
         self.plan_cursor = plan_cursor;
         self.strategic = strategic;
         self.goals = goals;

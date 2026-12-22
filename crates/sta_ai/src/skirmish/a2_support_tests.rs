@@ -169,3 +169,53 @@ fn armada_one_and_yards_without_the_flag_do_not_recycle() {
     ai.recycle_resources(&view(&db, &[(2, "fx_station")]), &me(0, 3000), &mut out);
     assert!(out.is_empty(), "{out:?}");
 }
+
+/// The scouting plans `ai` sends over three plans of a base with one scout.
+fn scout_plans(ai: &mut SkirmishController, db: &ContentDb) -> Vec<Fixed> {
+    let view = view(db, &[(1, "fx_yard"), (10, "fx_scout")]);
+    let mut sent = Vec::new();
+    for _ in 0..3 {
+        let mut out = Vec::new();
+        ai.plan(&view, &me(0, 0), &mut out, true);
+        sent.extend(out.iter().filter_map(|c| match c.kind {
+            CommandKind::ScoutPlan(plan) => Some(plan.roam),
+            _ => None,
+        }));
+    }
+    sent
+}
+
+#[test]
+fn a_skirmish_seat_sends_its_plans_roaming_chance_once_and_again_when_it_changes() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let mut ai = controller(&db, true, 1);
+        assert_eq!(scout_plans(&mut ai, &db), vec![Fixed::ZERO], "{profile:?}: no plan sets it, so 0");
+        ai.cfg.params.overlay(&sta_content::Aip::parse("roam.aip", "double scoutRandomlyRatio = 0.25;\n").0);
+        assert_eq!(scout_plans(&mut ai, &db), vec![Fixed::from_f64(0.25)], "{profile:?}");
+        // A value above one is sent as one: the engine compares a draw below one with it.
+        ai.cfg.params.overlay(&sta_content::Aip::parse("more.aip", "double scoutRandomlyRatio = 3;\n").0);
+        assert_eq!(scout_plans(&mut ai, &db), vec![Fixed::ONE], "{profile:?}");
+    }
+}
+
+#[test]
+fn missions_and_armada_one_send_no_scouting_plan() {
+    for (profile, instant_action) in [(Profile::Sta2Classic, false), (Profile::Sta1Classic, true)] {
+        let db = content(profile);
+        let mut ai = controller(&db, instant_action, 1);
+        assert!(scout_plans(&mut ai, &db).is_empty(), "{profile:?}");
+    }
+}
+
+#[test]
+fn the_scouting_plan_sent_survives_a_save() {
+    use sta_sim::setup::Controller;
+    let db = content(Profile::Fo4);
+    let mut ai = controller(&db, true, 1);
+    assert_eq!(scout_plans(&mut ai, &db).len(), 1);
+    let saved = ai.save_state().unwrap();
+    let mut resumed = controller(&db, true, 1);
+    resumed.restore_state(&saved).unwrap();
+    assert!(scout_plans(&mut resumed, &db).is_empty(), "already sent before the save");
+}

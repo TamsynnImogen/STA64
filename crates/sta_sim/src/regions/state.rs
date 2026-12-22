@@ -67,6 +67,15 @@ impl RegionStates {
         self.rows.get(&index).is_some_and(|r| r.removed)
     }
 
+    /// Where the nebula `index` the map placed at `centre` is drawn, `None` once removed.
+    pub(crate) fn position(&self, index: u32, centre: Vec3) -> Option<Vec3> {
+        match self.rows.get(&index) {
+            Some(r) if r.removed => None,
+            Some(r) => Some(r.drawn),
+            None => Some(centre),
+        }
+    }
+
     /// `RemoveObject` on nebula `index`: false when it is no nebula of `regions` or already removed.
     pub(crate) fn remove(&mut self, regions: &[Region], index: u32) -> bool {
         let Some((centre, _)) = nebula(regions, index) else { return false };
