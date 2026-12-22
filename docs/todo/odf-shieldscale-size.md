@@ -1,4 +1,4 @@
-# shieldScale: the selection effect's size (PR #NN)
+# shieldScale: the selection effect's size (PR #2490)
 
 ## Needs your check
 

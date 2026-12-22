@@ -1,4 +1,4 @@
-# PR #NN: ODF: shieldScale sizes a craft's selection bubble
+# PR #2490: ODF: shieldScale sizes a craft's selection bubble
 
 Evidence grade: read from the executable, static.
 
