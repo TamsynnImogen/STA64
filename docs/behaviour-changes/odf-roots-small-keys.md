@@ -1,4 +1,4 @@
-# PR #0: race colour keys, shield-inversion drain, Roots pulse interval
+# PR #2471: race colour keys, shield-inversion drain, Roots pulse interval
 
 Evidence grade for every row: read from the executables, static (stock Armada II; the
 Fleet Operations builds and Roots run the same routines, Roots with the pulse-timer
