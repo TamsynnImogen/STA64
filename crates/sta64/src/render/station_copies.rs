@@ -6,9 +6,10 @@
 //! had then. The copy goes when the station itself is in sight again or when the cell at the copy's place is in sight
 //! (also when the station is gone by then: a station destroyed out of sight leaves its copy until its spot is seen).
 //! STA64's sim decides what a side sees and the client's fog grid, rescanned on its own beat, decides which cells are in
-//! sight, so the two can disagree for a moment; a copy therefore goes only when its spot comes into sight after it was
-//! out of sight once since the copy was made ("seen again"; interim, STA64's: in the original one mask decides both).
-//! A station that is gone (destroyed in sight) gets no copy. Mobile ships never get one. The copies are drawn with
+//! sight (two masks, #2484; in the original one mask decides both), so the two can disagree, for a moment or for good.
+//! A copy therefore goes when its cell is in sight on a grid rescan made after the copy was made (interim, STA64's).
+//! A station gone from the sim whose cell is in sight now was destroyed in sight and gets no copy; one gone while its
+//! cell is out of sight (it left sight and died between two drawn updates) gets one from its last in-sight spot. Mobile ships never get one. The copies are drawn with
 //! the game's ghost lighting material in place of each mesh's own and the team colour times the team factor
 //! (`fog_objects::ghost_team_factor`, `hulls` shader). Not in a cutscene, where no copy is drawn and none is made or
 //! dropped. The Native profile keeps no copies (an STA64 profile with no original to follow).
@@ -43,26 +44,27 @@ pub struct Step {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StationMemory {
     in_sight: BTreeMap<EntityId, Spot>,
-    /// Each copy's spot, and whether the spot has been out of sight since the copy was made.
-    copies: BTreeMap<EntityId, (Spot, bool)>,
+    /// Each copy's spot, and the grid rescan it was made on (`None`: no grid).
+    copies: BTreeMap<EntityId, (Spot, Option<u32>)>,
 }
 
 impl StationMemory {
     /// One update. `now`: the stations (and only stations) in the local side's sight now, with their spot; `exists`:
-    /// whether the sim still has the object; `spot_in_sight`: whether the cell at a point is in sight now.
-    pub fn step(&mut self, now: BTreeMap<EntityId, Spot>, exists: impl Fn(EntityId) -> bool, spot_in_sight: impl Fn(Vec2) -> bool) -> Step {
+    /// whether the sim still has the object; `spot_in_sight`: whether the cell at a point is in sight now; `grid`: which
+    /// rescan of the fog grid that is (its update count; `None` without a grid).
+    pub fn step(&mut self, now: BTreeMap<EntityId, Spot>, exists: impl Fn(EntityId) -> bool, spot_in_sight: impl Fn(Vec2) -> bool, grid: Option<u32>) -> Step {
         let mut step = Step::default();
         for (&id, &spot) in &self.in_sight {
-            if !now.contains_key(&id) && exists(id) && self.copies.insert(id, (spot, false)).is_none() {
+            let left = !now.contains_key(&id) && (exists(id) || !spot_in_sight(spot.pos));
+            if left && self.copies.insert(id, (spot, grid)).is_none() {
                 step.made.push(id);
             }
         }
         self.in_sight = now;
         let in_sight = &self.in_sight;
-        self.copies.retain(|id, (spot, left)| {
-            let seen = spot_in_sight(spot.pos);
-            let keep = !in_sight.contains_key(id) && !(*left && seen);
-            *left |= !seen;
+        self.copies.retain(|id, (spot, made_on)| {
+            let rescanned = grid.is_none() || grid != *made_on;
+            let keep = !in_sight.contains_key(id) && !(rescanned && spot_in_sight(spot.pos));
             if !keep {
                 step.dropped.push(*id);
             }
@@ -83,8 +85,8 @@ impl StationMemory {
     }
 }
 
-/// The local side's station memory and the entities that draw its copies. Reset when the local player changes or
-/// the match ends.
+/// The local side's station memory and the entities that draw its copies. Reset when the local player or the game
+/// the link runs changes ([`SimLink::game`](crate::sim_link::SimLink::game)) and when the match ends.
 #[derive(Resource, Debug, Default)]
 pub struct StationCopies {
     pub memory: StationMemory,
@@ -92,6 +94,8 @@ pub struct StationCopies {
     pub entities: BTreeMap<EntityId, Entity>,
     /// The player the memory belongs to.
     pub player: Option<PlayerId>,
+    /// The game it belongs to ([`SimLink::game`](crate::sim_link::SimLink::game)).
+    pub game: Option<u64>,
 }
 
 /// Marks the root of a last-seen copy (the station's own drawing, no longer a [`SimEntity`](crate::sim_link::SimEntity)):
@@ -167,47 +171,47 @@ mod tests {
     #[test]
     fn a_station_that_leaves_sight_becomes_a_copy_where_it_was_last_seen() {
         let mut m = StationMemory::default();
-        assert_eq!(m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false), Step::default(), "in sight: no copy");
-        assert_eq!(m.step(sight(&[(7, spot(150.0, RED))]), |_| true, |_| false), Step::default());
-        let s = m.step(sight(&[]), |_| true, |_| false);
+        assert_eq!(m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false, Some(1)), Step::default(), "in sight: no copy");
+        assert_eq!(m.step(sight(&[(7, spot(150.0, RED))]), |_| true, |_| false, Some(1)), Step::default());
+        let s = m.step(sight(&[]), |_| true, |_| false, Some(1));
         assert_eq!(s.made, vec![EntityId(7)]);
         assert_eq!(m.copy(EntityId(7)), Some(spot(150.0, RED)), "the last spot it was seen at");
         // It stays while nothing sees it.
-        assert_eq!(m.step(sight(&[]), |_| true, |_| false), Step::default());
+        assert_eq!(m.step(sight(&[]), |_| true, |_| false, Some(1)), Step::default());
         assert!(m.copy(EntityId(7)).is_some());
     }
 
     #[test]
     fn a_station_never_in_sight_gets_no_copy() {
         let mut m = StationMemory::default();
-        m.step(sight(&[]), |_| true, |_| false);
-        m.step(sight(&[]), |_| true, |_| false);
+        m.step(sight(&[]), |_| true, |_| false, Some(1));
+        m.step(sight(&[]), |_| true, |_| false, Some(1));
         assert_eq!(m.copies().count(), 0);
     }
 
     #[test]
     fn the_copy_goes_when_its_spot_is_seen_again() {
         let mut m = StationMemory::default();
-        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false);
-        m.step(sight(&[]), |_| true, |_| false);
-        let s = m.step(sight(&[]), |_| true, |p| p.x == 100.0);
+        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false, Some(1));
+        m.step(sight(&[]), |_| true, |_| false, Some(1));
+        let s = m.step(sight(&[]), |_| true, |p| p.x == 100.0, Some(2));
         assert_eq!(s.dropped, vec![EntityId(7)]);
         assert_eq!(m.copy(EntityId(7)), None);
         // Another spot in sight does not drop it.
         let mut m = StationMemory::default();
-        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false);
-        m.step(sight(&[]), |_| true, |_| false);
-        m.step(sight(&[]), |_| true, |p| p.x == 900.0);
+        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false, Some(1));
+        m.step(sight(&[]), |_| true, |_| false, Some(1));
+        m.step(sight(&[]), |_| true, |p| p.x == 900.0, Some(2));
         assert!(m.copy(EntityId(7)).is_some());
     }
 
     #[test]
     fn the_copy_goes_when_the_station_itself_is_in_sight_again() {
         let mut m = StationMemory::default();
-        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false);
-        m.step(sight(&[]), |_| true, |_| false);
+        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false, Some(1));
+        m.step(sight(&[]), |_| true, |_| false, Some(1));
         // Seen again (its footprint, not the copy's cell): the live station is drawn and the copy goes.
-        let s = m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false);
+        let s = m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false, Some(1));
         assert_eq!(s.dropped, vec![EntityId(7)]);
         assert_eq!(m.copy(EntityId(7)), None);
     }
@@ -215,46 +219,62 @@ mod tests {
     #[test]
     fn a_station_destroyed_while_unseen_keeps_its_copy_until_the_spot_is_seen() {
         let mut m = StationMemory::default();
-        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false);
-        m.step(sight(&[]), |_| true, |_| false);
+        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false, Some(1));
+        m.step(sight(&[]), |_| true, |_| false, Some(1));
         // Gone from the sim: the copy stays.
-        m.step(sight(&[]), |_| false, |_| false);
-        m.step(sight(&[]), |_| false, |_| false);
+        m.step(sight(&[]), |_| false, |_| false, Some(1));
+        m.step(sight(&[]), |_| false, |_| false, Some(1));
         assert!(m.copy(EntityId(7)).is_some());
-        assert_eq!(m.step(sight(&[]), |_| false, |_| true).dropped, vec![EntityId(7)]);
+        assert_eq!(m.step(sight(&[]), |_| false, |_| true, Some(2)).dropped, vec![EntityId(7)]);
     }
 
     #[test]
     fn a_station_destroyed_in_sight_leaves_no_copy() {
         let mut m = StationMemory::default();
-        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false);
-        assert_eq!(m.step(sight(&[]), |_| false, |_| false), Step::default());
+        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false, Some(1));
+        // Gone from the sim with its cell in sight: destroyed in sight.
+        assert_eq!(m.step(sight(&[]), |_| false, |_| true, Some(1)), Step::default());
         assert_eq!(m.copy(EntityId(7)), None);
     }
 
-    /// The sim and the client's grid can disagree for a moment: a station the sim no longer shows while the grid
-    /// still has its spot in sight keeps its copy until the spot is out of sight and then in sight again.
+    /// Left sight and destroyed between two drawn updates: the copy is made from the last in-sight spot, though the
+    /// sim no longer has the station.
     #[test]
-    fn a_copy_made_while_its_spot_is_still_in_sight_waits_for_the_spot_to_be_seen_again() {
+    fn a_station_that_left_sight_and_died_between_two_updates_leaves_a_copy() {
         let mut m = StationMemory::default();
-        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false);
-        assert_eq!(m.step(sight(&[]), |_| true, |_| true).made, vec![EntityId(7)]);
-        assert_eq!(m.step(sight(&[]), |_| true, |_| true), Step::default(), "the spot has not left sight yet");
-        assert_eq!(m.step(sight(&[]), |_| true, |_| false), Step::default());
-        assert_eq!(m.step(sight(&[]), |_| true, |_| true).dropped, vec![EntityId(7)], "seen again");
+        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false, Some(1));
+        assert_eq!(m.step(sight(&[]), |_| false, |_| false, Some(2)).made, vec![EntityId(7)]);
+        assert_eq!(m.copy(EntityId(7)), Some(spot(100.0, RED)));
+    }
+
+    /// The sim and the client's grid can disagree (#2484): a station the sim no longer shows while the grid still has its
+    /// cell in sight becomes a copy, which waits for the next rescan; if the grid then still has the cell in sight (the
+    /// two disagree for good, the cell never leaves sight) the copy goes then, and does not stay for ever.
+    #[test]
+    fn a_copy_made_while_its_cell_is_in_sight_goes_on_the_next_grid_rescan() {
+        let mut m = StationMemory::default();
+        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| true, Some(1));
+        assert_eq!(m.step(sight(&[]), |_| true, |_| true, Some(1)).made, vec![EntityId(7)]);
+        assert_eq!(m.step(sight(&[]), |_| true, |_| true, Some(1)), Step::default(), "the same rescan: kept");
+        assert_eq!(m.step(sight(&[]), |_| true, |_| true, Some(2)).dropped, vec![EntityId(7)], "a later rescan has the cell in sight");
+        // Without a grid everything counts as in sight: the copy goes at once.
+        let mut m = StationMemory::default();
+        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false, Some(1));
+        m.step(sight(&[]), |_| true, |_| false, Some(1));
+        assert_eq!(m.step(sight(&[]), |_| true, |_| true, None).dropped, vec![EntityId(7)]);
     }
 
     #[test]
     fn the_copy_keeps_the_team_the_station_had_when_last_seen() {
         let mut m = StationMemory::default();
-        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false);
-        m.step(sight(&[]), |_| true, |_| false);
+        m.step(sight(&[(7, spot(100.0, RED))]), |_| true, |_| false, Some(1));
+        m.step(sight(&[]), |_| true, |_| false, Some(1));
         // Captured out of sight: nothing the memory is told changes the copy.
-        m.step(sight(&[]), |_| true, |_| false);
+        m.step(sight(&[]), |_| true, |_| false, Some(1));
         assert_eq!(m.copy(EntityId(7)).map(|s| s.owner), Some(RED));
         // Seen again under the new owner and lost again: the new team.
-        m.step(sight(&[(7, spot(100.0, BLUE))]), |_| true, |_| false);
-        m.step(sight(&[]), |_| true, |_| false);
+        m.step(sight(&[(7, spot(100.0, BLUE))]), |_| true, |_| false, Some(1));
+        m.step(sight(&[]), |_| true, |_| false, Some(1));
         assert_eq!(m.copy(EntityId(7)).map(|s| s.owner), Some(BLUE));
     }
 
