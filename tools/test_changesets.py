@@ -62,6 +62,11 @@ class Changesets(unittest.TestCase):
         self.assertTrue(c.notes("1.1.0-alpha.1").startswith("### Minor changes\n\n- Added."))
         self.assertEqual(c.notes("1.0.1-alpha"), "- Old.\n")
 
+    def test_a_text_that_names_its_pull_requests_gets_no_other_number(self):
+        c.add("a", "patch", "Fixed (#3, #4).")
+        c.release("1.1.0", "2026-02-02")
+        self.assertIn("- Fixed (#3, #4).\n", self.log.read_text())
+
     def test_a_refused_release_changes_nothing(self):
         p = c.add("a", "patch", "Fixed.")
         for version in ("1.0.1-alpha", "1.0.0", "v1.1.0", "1.1"):

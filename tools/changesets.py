@@ -150,7 +150,8 @@ def release(version: str, date: str) -> int:
     for p in found:
         bump, text = parse(p)
         if bump:
-            groups[bump].append(item(text, pull_request(p)))
+            # A text that names its own pull requests (an aggregate) keeps those.
+            groups[bump].append(item(text, "" if "(#" in text else pull_request(p)))
     count = sum(map(len, groups.values()))
     if not count:
         raise Error("no unreleased changeset has any text")

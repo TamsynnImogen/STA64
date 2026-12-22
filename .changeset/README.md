@@ -38,7 +38,8 @@ games, but not with STA64's code.
 - Name the ODF key, config entry, Lua call or setting a modder would use.
 - For `major`, say what to change in the mod.
 - One to three sentences. No crate, type, function or test names, no work
-  package IDs, no pull request number (the release adds it).
+  package IDs, no pull request number (the release adds it, except to a text
+  that already names some, such as `(#12, #15)`).
 - The rules on game content apply (AGENTS.md, "Research and game files").
 
 A change with nothing to tell users (refactoring, tests, CI, notes for
