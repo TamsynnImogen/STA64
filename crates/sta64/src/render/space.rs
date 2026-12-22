@@ -783,14 +783,17 @@ mod tests {
             assert_eq!(entries, vec![("bstar.0".to_owned(), 60, 0.5), ("bstar.1".to_owned(), 20, 1.5)], "{profile:?}");
             let low = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(0)));
             let med = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(None));
-            let high = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(2)));
+            let high = stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(4)));
             // Total 80: low clamps to max 10 (7.5 -> 8, 2.5 -> 3); med scales by 0.5 -> 40 (30, 10); high scales by 1.0 -> 80 (60, 20).
             assert_eq!(low.iter().map(|e| e.1).collect::<Vec<_>>(), [8, 3], "{profile:?} low");
             assert_eq!(med.iter().map(|e| e.1).collect::<Vec<_>>(), [30, 10], "{profile:?} med");
             assert_eq!(high.iter().map(|e| e.1).collect::<Vec<_>>(), [60, 20], "{profile:?} high");
             assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(0)))[0].size, 12.0);
             assert_eq!(layer_sizings(Some(&cfg), star_detail_level(None))[0].size, 24.0);
-            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(2)))[0].size, 36.0);
+            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(4)))[0].size, 36.0);
+            // Step 2 is the middle row, the same as an unset setting.
+            assert_eq!(layer_sizings(Some(&cfg), star_detail_level(Some(2)))[0].size, 24.0);
+            assert_eq!(stock_counts(profile, entries.clone(), Some(&cfg), star_detail_level(Some(2))), med);
         }
         // Armada I leaves its counts untouched regardless of detail row.
         let a1_entries = vec![("bstar.0".to_owned(), 60, 1.0)];
