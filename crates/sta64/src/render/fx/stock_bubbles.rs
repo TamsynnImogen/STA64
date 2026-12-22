@@ -238,7 +238,7 @@ pub(super) fn place(
         }
         let Some(Some(a)) = assets.0.get(&b.model) else { continue };
         let (centre, rot, axes) = body.shield_frame();
-        *tf = Transform { translation: centre, rotation: rot, scale: axes / a.r_db.max(1e-3) };
+        *tf = Transform { translation: centre, rotation: rot, scale: axes / a.r_db.max(1e-3) * ctx.shield_shell_scale(&link, b.unit) };
     }
 }
 

@@ -1585,11 +1585,11 @@ fn roots_scales_the_shield_collision_by_a_crafts_non_zero_shield_scale() {
     }
 }
 
-/// #2304: a craft drawn at its own size gets no extra factor on its caps and shields-down drawing, whatever its
-/// `shieldScale`; one the strategic view draws larger gets that growth, and under Roots also its positive
-/// `shieldScale`; a negative key acts as absent there too.
+/// Roots: every craft's shield draw (caps, shields-down drawing, special bubbles share this factor) takes its positive
+/// `shieldScale`, at its own size and at a drawn scale alike, once (no compounding); no other profile reads the key;
+/// a negative key acts as absent.
 #[test]
-fn the_shield_draw_follows_the_drawn_scale_and_roots_adds_the_key_only_then() {
+fn roots_shield_draw_takes_shield_scale_on_every_craft() {
     let with = |text: &str| {
         let mut unit = UnitDef::new("fixture", "craft");
         let text = text.to_owned();
@@ -1598,14 +1598,18 @@ fn the_shield_draw_follows_the_drawn_scale_and_roots_adds_the_key_only_then() {
     };
     let (keyed, plain, negative) = (with("shieldScale = 1.2"), with("maxShields = 10"), with("shieldScale = -1.2"));
     let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
-    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
-        assert_eq!(shield_draw_scale(profile, Some(&keyed), None), 1.0, "own size: {profile:?}");
-        assert_eq!(shield_draw_scale(profile, Some(&plain), Some(1.5)), 1.5, "{profile:?}");
-        assert_eq!(shield_draw_scale(profile, Some(&negative), Some(1.5)), 1.5, "{profile:?}");
-    }
+    // A craft at its own size takes the key under Roots.
+    assert!(close(shield_draw_scale(Profile::Fo4, Some(&keyed), None), 1.2));
+    // A drawn-scaled craft: the scale times the key, and asking again gives the same (the key is not applied in place).
     assert!(close(shield_draw_scale(Profile::Fo4, Some(&keyed), Some(1.5)), 1.8));
-    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
-        assert_eq!(shield_draw_scale(profile, Some(&keyed), Some(1.5)), 1.5, "only Roots reads the key: {profile:?}");
+    assert!(close(shield_draw_scale(Profile::Fo4, Some(&keyed), Some(1.5)), 1.8));
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
+        assert_eq!(shield_draw_scale(profile, Some(&keyed), None), 1.0, "own size, only Roots reads the key: {profile:?}");
+        assert_eq!(shield_draw_scale(profile, Some(&keyed), Some(1.5)), 1.5, "{profile:?}");
+    }
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(shield_draw_scale(profile, Some(&plain), None), 1.0, "{profile:?}");
+        assert_eq!(shield_draw_scale(profile, Some(&negative), Some(1.5)), 1.5, "{profile:?}");
     }
 }
 
@@ -1669,7 +1673,7 @@ fn the_fleet_ops_hooks_double_the_cap_as_their_rescale_switch_says() {
         // FO 3.x: always doubled.
         (Profile::Fo3, None, 2.0),
         (Profile::Fo3, Some(false), 2.0),
-        // FO 4 and Roots: doubled only by the switch; Roots' `shieldScale` does not size the cap.
+        // FO 4 and Roots: doubled only by the switch (the key is [`shield_draw_scale`], on top).
         (Profile::FleetOps4, Some(true), 2.0),
         (Profile::FleetOps4, Some(false), 1.0),
         (Profile::FleetOps4, None, 1.0),
@@ -1679,4 +1683,37 @@ fn the_fleet_ops_hooks_double_the_cap_as_their_rescale_switch_says() {
     ] {
         assert_eq!(cap_scale(profile, &rescale(on)), want, "{profile:?} {on:?}");
     }
+}
+
+/// Roots: the cap's total factor is the doubling of the rescale switch times the key times the drawn scale, each once.
+#[test]
+fn roots_cap_takes_the_doubling_and_the_key_together() {
+    use sta_content::rules::ShotCfg;
+    let mut unit = UnitDef::new("fixture", "craft");
+    unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("shieldScale = 1.25".to_owned())).unwrap());
+    let shots = ShotCfg { shield_effect_rescale: Some(true), ..ShotCfg::default() };
+    let total = |profile, drawn| cap_scale(profile, &shots) * shield_draw_scale(profile, Some(&unit), drawn);
+    assert!((total(Profile::Fo4, None) - 2.5).abs() < 1e-6);
+    assert!((total(Profile::Fo4, Some(1.5)) - 3.75).abs() < 1e-6);
+    assert!((total(Profile::FleetOps4, None) - 2.0).abs() < 1e-6);
+    assert!((total(Profile::Fo3, None) - 2.0).abs() < 1e-6);
+    assert!((total(Profile::Sta2Classic, None) - 1.0).abs() < 1e-6);
+}
+
+/// One craft: its caps, shields-down bands and special bubbles are drawn on the same shell (the same factor) under
+/// Roots and FO 4; under FO 3.x only the caps double (the other drawings are unmeasured there).
+#[test]
+fn caps_and_shields_down_share_one_shell() {
+    use sta_content::rules::ShotCfg;
+    let mut unit = UnitDef::new("fixture", "craft");
+    unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("shieldScale = 1.25".to_owned())).unwrap());
+    let shots = ShotCfg { shield_effect_rescale: Some(true), ..ShotCfg::default() };
+    for drawn in [None, Some(1.5)] {
+        for profile in [Profile::Fo4, Profile::FleetOps4] {
+            let cap = cap_scale(profile, &shots) * shield_draw_scale(profile, Some(&unit), drawn);
+            assert!((shield_shell_scale(profile, &shots, Some(&unit), drawn) - cap).abs() < 1e-6, "{profile:?} {drawn:?}");
+        }
+    }
+    assert!((shield_shell_scale(Profile::Fo3, &shots, Some(&unit), None) - 1.0).abs() < 1e-6);
+    assert!((shield_shell_scale(Profile::Sta2Classic, &shots, Some(&unit), None) - 1.0).abs() < 1e-6);
 }

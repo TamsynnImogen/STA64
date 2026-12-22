@@ -1037,6 +1037,15 @@ impl StockShots<'_, '_> {
         super::stock_shield_hits::shield_draw_scale(content.0.profile(), def, drawn)
     }
 
+    /// The factor on `id`'s shields-down bands and special bubbles: the same shell as its caps
+    /// ([`super::stock_shield_hits::shield_shell_scale`]).
+    pub(super) fn shield_shell_scale(&self, link: &SimLink, id: EntityId) -> f32 {
+        let drawn = self.ents.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| crate::render::units::drawn_scale_of(self.drawn.get(*e).ok()));
+        let Some(content) = self.content.as_ref() else { return drawn.unwrap_or(1.0) };
+        let def = link.curr().unit(id).and_then(|u| content.0.unit(u.def));
+        super::stock_shield_hits::shield_shell_scale(content.0.profile(), &content.0.rules().shots, def, drawn)
+    }
+
     pub(super) fn native_muzzle(&self, link: &SimLink, shooter: EntityId, slot: u8) -> Option<Vec3> {
         let content = self.content.as_deref()?;
         sta_sim::combat::muzzle::in_view(&content.0, link.real_curr(), shooter, slot)
