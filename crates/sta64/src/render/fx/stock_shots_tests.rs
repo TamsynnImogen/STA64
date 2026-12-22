@@ -59,8 +59,8 @@ fn tractor() -> WeaponDef {
 /// A hologram generator's ordnance: a projectile kind drawn as a model beam (`mining_beam`) for its two-second `lifeSpan`.
 fn hologen() -> WeaponDef {
     let mut w = weapon("w_holo", "hologenerator", WeaponKind::Projectile, ShotLook { life_span: Some(2.0), ..look("torpspr") });
-    w.fx = Some("holobeam.sod".into());
-    w.look.geometry = Some("holobeam.sod".into());
+    w.fx = Some("t_hologram_beam.sod".into());
+    w.look.geometry = Some("t_hologram_beam.sod".into());
     w.shot_scale = Some(sta_content::def::ShotScale { radius: Fixed::from_int(2), length: Fixed::from_int(7) });
     w
 }
@@ -2479,7 +2479,7 @@ fn hooked_content() -> ContentDb {
         name: "t_boom".into(),
         class: "fireballexplode".into(),
         sound: Some("t_boom.wav".into()),
-        model: Some("cluster".into()),
+        model: Some("t_boom_model".into()),
         length: Some(Fixed::from_int(10)),
         shockwave: None,
         shockwave_delay: None,
@@ -2715,7 +2715,7 @@ fn a_toggled_ribbon_follows_its_special_and_its_targets_shields() {
 #[test]
 fn tractor_beam_model_ends_on_target_hardpoint_and_holding_beam_on_centre() {
     let beam_def = |odf: &str, class: &str| {
-        let mut w = weapon(odf, class, WeaponKind::Beam, ShotLook { life_span: Some(1.0), geometry: Some("beam.sod".into()), ..ShotLook::default() });
+        let mut w = weapon(odf, class, WeaponKind::Beam, ShotLook { life_span: Some(1.0), geometry: Some("t_beam.sod".into()), ..ShotLook::default() });
         w.duration = 20;
         w.shot_scale = Some(sta_content::def::ShotScale { radius: Fixed::from_int(2), length: Fixed::from_int(5) });
         w

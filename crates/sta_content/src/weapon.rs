@@ -1774,6 +1774,21 @@ mod tests {
         }
     }
 
+    /// The range-skip `buttonSlot` the Roots engagement range tests (`sta_sim` `attack_range`) arrives
+    /// through a parsed weapon ODF: the value as written, `1` when absent, in every hook profile.
+    #[test]
+    fn the_range_skip_button_slot_is_read_from_a_parsed_weapon_odf() {
+        use crate::Profile::*;
+        let parse = |text: &str| sta_odf::resolve("gun", &mut |_| Some(text.to_owned())).unwrap();
+        let skip = parse("[WeaponClass]\nclassLabel = \"phaser\"\nbuttonSlot = 9999\n");
+        let plain = parse("[WeaponClass]\nclassLabel = \"phaser\"\n");
+        let slot = |odf, profile| weapon_def_for_profile("w", odf, None, profile, false, &mut Vec::new()).0.status_match.button_slot;
+        for profile in [Fo3, FleetOps4, Fo4] {
+            assert_eq!(slot(&skip, profile), 9999, "{profile:?}");
+            assert_eq!(slot(&plain, profile), 1, "{profile:?}");
+        }
+    }
+
     #[test]
     fn equivalent_weapons_share_type_slot_and_ordnance_or_affector_type() {
         use crate::def::StatusMatch;

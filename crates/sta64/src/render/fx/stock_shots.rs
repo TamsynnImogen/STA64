@@ -680,7 +680,7 @@ pub enum Geom {
 /// How an unbound [`ShotPath::Model`] shot moves during its life.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ModelFlight {
-    /// Lerps from `muzzle` to `to` over `life` (the default for `unitorpedo`).
+    /// Lerps from `muzzle` to `to` over `life` (every model shot that is neither the micro drain nor the transwarp drive).
     TargetLerp,
     /// Leaves `muzzle` along a straight line at `per_tick` units/tick (`micro`) until `life` (`lifeSpan`) or `Hit`.
     Straight { dir: Vec3 },

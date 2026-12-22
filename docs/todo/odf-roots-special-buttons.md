@@ -6,7 +6,6 @@
 
 ## Follow-ups
 
-- [ ] Roots engagement range: add a Fo4 test that reads the range-skip `buttonSlot` through a parsed weapon ODF (the current test sets `status_match` by hand).
 
 - [x] Special-weapon buttons, selection: the palette unites the selected craft's special-weapon lists and a press orders every craft with a weapon of the button's mode (`commands::palette_specials`, `special_givers`; PR on branch `wp/odf-roots-palette-union`).
 - [x] Special-weapon buttons, possible gate: the engine lists a special only when the weapon is possible for the craft; STA64 places every special it knows, so an impossible one can take a list place. (build-ready: A2, FO 3.x: possible means listed in the team's tech tree and not switched off by a disabled entry or one it depends on; research does not enter, an unresearched special shows greyed. FO 4, Roots: the hook's own tree item flag. A weapon granted at run time skips the check (executable and hooks, static)) (done in odf/button-slot-gate: `commands::possible`, `TechTree::possible`; Fleet Operations 4 and Roots hide only a listed, not buildable item, see docs/todo/odf-button-slot-gate.md)
