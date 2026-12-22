@@ -1,4 +1,4 @@
-# PR #0000: Small craft are drawn enlarged in the Armada II family
+# PR #2495: Small craft are drawn enlarged in the Armada II family
 
 Evidence grade: read from the executable, static (the growth rule, the camera condition, the header defaults and the shield draw's factor); the instance radius and the original's picking against a grown craft are not measured.
 
