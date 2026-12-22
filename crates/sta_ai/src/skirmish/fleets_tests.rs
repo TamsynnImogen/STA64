@@ -121,6 +121,15 @@ fn found(ai: &mut SkirmishController, kind: FleetKind, ships: &[u32], dest: Vec3
     fleets.fleets[i].dest = Some(dest);
 }
 
+/// Whether `o` orders `id`.
+fn mentions(o: &Order, id: EntityId) -> bool {
+    match o {
+        Order::Move { units, .. } | Order::MoveWarp { units, .. } | Order::Attack { units, .. } | Order::AttackAny { units }
+        | Order::Scout { units } | Order::SearchAndDestroy { units } | Order::Guard { units, .. } => units.contains(&id),
+        _ => false,
+    }
+}
+
 fn stage(ai: &SkirmishController) -> Stage {
     ai.fleets().unwrap().fleets()[0].stage
 }
@@ -179,7 +188,14 @@ fn an_attack_fleet_waits_moves_in_fights_and_stands_down() {
 
 #[test]
 fn a_defend_fleet_rallies_defends_its_stations_and_moves_within_its_region() {
-    let db = content(Profile::Sta2Classic);
+    // Roots changes no defend stage: the same steps in every Armada II profile.
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4] {
+        defend_stages(profile);
+    }
+}
+
+fn defend_stages(profile: Profile) {
+    let db = content(profile);
     let mut ai = controller(&db, "", false);
     let dest = at(0, 0);
     found(&mut ai, FleetKind::Defend, &[1, 2], dest);
@@ -452,4 +468,162 @@ fn saved_fleets_restore_and_continue_as_before() {
         assert_eq!(a, b, "clock {clock}");
     }
     assert_eq!(restored.fleets(), ai.fleets());
+}
+
+#[test]
+fn roots_sieges_rally_shorter_and_closer_and_recheck_their_list_more_often() {
+    for (profile, roots) in [(Profile::Sta2Classic, false), (Profile::Fo4, true)] {
+        // A ship that stays far from the rally point: the rally ends by time.
+        let db = content(profile);
+        let mut ai = controller(&db, "", false);
+        let dest = at(2000, 0);
+        found(&mut ai, FleetKind::Siege, &[1], dest);
+        let far = [(1, ME, "fx_cruiser", at(-3000, 0))];
+        fleet_step(&mut ai, &db, 0, &far, &[]);
+        let mut clock = 0;
+        while stage(&ai) == Stage::Rally {
+            clock += AI_STEP_TICKS;
+            fleet_step(&mut ai, &db, clock, &far, &[]);
+        }
+        let limit = if roots { ROOTS_SIEGE_MAX_RALLY_TIME } else { SIEGE_MAX_RALLY_TIME };
+        assert!(clock >= limit && clock < limit + AI_STEP_TICKS, "{profile:?}: rally ended at {clock}");
+
+        // A ship between the two arrival distances: arrived in stock, not yet in Roots.
+        let mut ai = controller(&db, "", false);
+        found(&mut ai, FleetKind::Siege, &[1], dest);
+        let start = [(1, ME, "fx_cruiser", at(-3000, 0))];
+        fleet_step(&mut ai, &db, 0, &start, &[]);
+        let rally = ai.fleets().unwrap().fleets()[0].rally;
+        let between = (ROOTS_SIEGE_MAX_RALLY_DISTANCE + SIEGE_MAX_RALLY_DISTANCE) / 2;
+        let mut units = vec![(1, ME, "fx_cruiser", Vec3 { x: rally.x - n(between), ..rally })];
+        fleet_step(&mut ai, &db, AI_STEP_TICKS, &units, &[]);
+        assert_eq!(stage(&ai) == Stage::Breach, !roots, "{profile:?}");
+        if roots {
+            units[0].3 = rally;
+            fleet_step(&mut ai, &db, 2 * AI_STEP_TICKS, &units, &[]);
+            assert_eq!(stage(&ai), Stage::Breach);
+        }
+
+        // A station appears inside the square: Roots lists it after its short recheck.
+        let listed_at = ai.fleets().unwrap().fleets()[0].listed_at;
+        units.push((7, FOE, "fx_station", Vec3 { x: rally.x + n(500), ..rally }));
+        let mut clock = listed_at + ROOTS_SIEGE_RECHECK + AI_STEP_TICKS;
+        clock -= clock % AI_STEP_TICKS;
+        fleet_step(&mut ai, &db, clock, &units, &[]);
+        let listed = ai.fleets().unwrap().fleets()[0].listed.clone();
+        assert_eq!(listed.contains(&EntityId(7)), roots, "{profile:?}: {listed:?}");
+    }
+}
+
+#[test]
+fn a_ship_a_mission_flags_special_forces_leaves_its_fleet_and_strike_force() {
+    let db = content(Profile::Sta2Classic);
+    let mut ai = controller(&db, "", false);
+    let dest = at(1000, 0);
+    {
+        let fleets = ai.fleets.as_mut().unwrap();
+        let i = fleets.found(FleetKind::Attack, &[EntityId(1), EntityId(2)], true);
+        fleets.fleets[i].dest = Some(dest);
+        fleets.strike_members.extend([EntityId(1), EntityId(2)]);
+    }
+    let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))];
+    let mut v = view(&db, 0, &units);
+    v.attrs.special_forces = vec![EntityId(2)];
+    let mut out = Vec::new();
+    ai.run_fleets(&v, &mut out);
+    for c in &out {
+        if let CommandKind::Order(o) = &c.kind {
+            assert!(!mentions(o, EntityId(2)), "no fleet order for a flagged ship: {o:?}");
+        }
+    }
+    let fleets = ai.fleets().unwrap();
+    assert_eq!(fleets.fleets()[0].ships, vec![EntityId(1)]);
+    assert!(fleets.in_strike_force(EntityId(1)) && !fleets.in_strike_force(EntityId(2)));
+}
+
+/// A damaged ship of an explore fleet that the sim sends to repair reaches the yard and is
+/// repaired: the fleet gives it no orders while it retreats.
+#[test]
+fn a_damaged_explore_ship_sent_to_repair_reaches_the_yard() {
+    use sta_content::RaceBoarding;
+    use sta_sim::command::{Command, Edit};
+    use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    use sta_sim::{Sim, WorldSource};
+    let fake = sta_content::fake::db();
+    let rules = fake.rules().clone()
+        .with_race_boarding(vec![("fx".into(), RaceBoarding { retreat_strength: Fixed::from_f64(0.50), ..RaceBoarding::default() })]);
+    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        let mut u = u.clone();
+        match u.odf.as_str() {
+            "fx_yard" => u.repair.repair_facility = Some(true),
+            "fx_cruiser" => {
+                u.hull = Fixed::from_int(1000);
+                u.shields.max = Fixed::from_int(200);
+                u.shields.recharge = Fixed::from_f64(0.1);
+                u.stats.health_rate = Some(Fixed::from_int(2));
+                u.stats.ship_type = Some("c".into());
+                u.race = "fx".into();
+            }
+            _ => {}
+        }
+        b = b.unit(u);
+    }
+    let settings = Settings {
+        threat_map_resolution: Some(1000), relaxation_coefficient: Some(Fixed::from_f64(0.5)), relaxation_cycles: Some(1),
+        death_map_resolution: Some(1000), empire_map_resolution: Some(1000), exploration_map_resolution: Some(1000),
+        goal_map_resolution: Some(1000),
+    };
+    let db = Arc::new(b.build().unwrap().with_rules(rules).with_strategic_map(settings));
+    let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let setup = GameSetup {
+        seed: 5,
+        map: Arc::new(sta_content::fake::two_bases()),
+        content: Arc::clone(&db),
+        players: vec![seat(0, Control::Ai(crate::skirmish::SKIRMISH.into())), seat(1, Control::Idle)],
+        options: GameOptions::default(),
+    };
+    let mut sim = Sim::from_setup(&setup);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let yard = sim.spawn_def(db.key("fx_yard").unwrap(), ME, Vec3 { x: n(-3000), y: Fixed::ZERO, z: n(0) }, ahead).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), ME, Vec3 { x: n(-2400), y: Fixed::ZERO, z: n(0) }, ahead).unwrap();
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, ME).unwrap());
+    {
+        let fleets = ai.fleets.as_mut().unwrap();
+        let i = fleets.found(FleetKind::Explore, &[ship], false);
+        fleets.fleets[i].dest = Some(at(3000, 3000));
+        fleets.fleets[i].stage = Stage::Scout;
+    }
+    // Damage it below the retreat strength: the sim queues it at the yard before the fleet has
+    // given it its scout order, so the fleet would give it now.
+    sim.step(&[
+        Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::ShieldPercent(ship, Fixed::from_f64(0.10))) },
+        Command { player: PlayerId::SCRIPT, seq: 2, kind: CommandKind::Edit(Edit::Damage(ship, Fixed::from_int(300))) },
+    ]);
+    sim.step(&[]);
+    assert_eq!(sim.repairs().yard_of(ship), Some(yard), "queued at the yard");
+    let mut events = Vec::new();
+    let mut repaired = false;
+    for _ in 0..60 * u64::from(sta_core::TICK_HZ) {
+        let view = sim.view();
+        let retreating = view.is_retreating(ship);
+        let mut out = Vec::new();
+        ai.think(&view, &events, &mut out);
+        if retreating {
+            for c in &out {
+                if let CommandKind::Order(o) = &c.kind {
+                    assert!(!mentions(o, ship), "no order while it retreats: {o:?}");
+                }
+            }
+        }
+        events = sim.step(&out).events;
+        if sim.unit(ship).is_some_and(|u| u.hull[0] >= u.hull[1] && u.shields.now[0] >= u.shields.max) {
+            repaired = true;
+            break;
+        }
+    }
+    assert!(repaired, "the ship reached the yard and was repaired");
 }

@@ -67,7 +67,7 @@
 //! The mission end-blocks that LUA-20 cleared (`api/taint.rs`: a2_borg01, a2_borg10, a2_fed05)
 //! rest on this deviation not mattering for the end rule: the end queries (`IsCompromised`,
 //! `CountStations`) read nothing from the AI, so the original's distress responses and
-//! running waves matter only if they change what those queries count. a2_borg01 and a2_borg10
+//! running fleets matter only if they change what those queries count. a2_borg01 and a2_borg10
 //! disable all AI teams near their ends, which is where it would show. Not measured.
 //!
 //! # Replay and where the requests are applied

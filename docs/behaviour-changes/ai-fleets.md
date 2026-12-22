@@ -15,3 +15,4 @@ the rows that name them).
 | `explorationFailurePenalty` | Sta2Classic, Fo3, FleetOps4, Fo4 | no failures were counted | a ship of an explore fleet whose move is given up counts a failure in its destination cell | the engines' explore stage |
 | ships' goal kind | Sta2Classic, Fo3, FleetOps4, Fo4 | none | each ship carries the kind of the goal it was carried out for until released (for the distress answer of part 5) | the engines' execution |
 | squad of a done goal | Sta2Classic, Fo3, FleetOps4, Fo4 | a done goal whose pairing held two or more committed ships panicked the controller (an index past the pairing's members) | its ships form one squad | fix to part 3 |
+| ships flagged special forces in a fleet | Sta2Classic, Fo3, FleetOps4, Fo4 | (no fleets) | a ship a mission flags special forces leaves its fleet and strike force and gets no fleet orders (STA64's rule, not established in the original; interim) | missions flag ships to control them |

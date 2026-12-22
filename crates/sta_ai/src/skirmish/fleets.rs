@@ -428,10 +428,20 @@ impl Step<'_> {
         fleet.ships.iter().copied().filter(|&s| self.def(s).is_some_and(|d| bucket(d) == b)).collect()
     }
 
+    /// Whether the fleets may order `ship`: not on its way to repair (the repair trip keeps it
+    /// until it is done) and not special forces.
+    fn orderable(&self, ship: EntityId) -> bool {
+        !self.view.is_retreating(ship) && !self.view.is_special_forces(ship)
+    }
+
+    /// Queue `order` for those of `units` the fleets may order ([`Step::orderable`]).
     fn act(&mut self, units: Vec<EntityId>, order: Order, key: Option<OrderKey>) {
-        if !units.is_empty() {
-            self.acts.push(Act { units, order, key });
+        let kept: Vec<EntityId> = units.iter().copied().filter(|&u| self.orderable(u)).collect();
+        if kept.is_empty() {
+            return;
         }
+        let order = if kept.len() == units.len() { order } else { with_units(order, kept.clone()) };
+        self.acts.push(Act { units: kept, order, key });
     }
 
     /// The fleet's ships go to `to`, at warp where far (`warp`), else by an ordinary move.
@@ -728,6 +738,20 @@ fn explore_fleet(fleet: &mut Fleet, s: &mut Step) {
     }
 }
 
+/// `order` given to `units` instead of its own.
+fn with_units(order: Order, units: Vec<EntityId>) -> Order {
+    match order {
+        Order::Move { to, queue, mode, .. } => Order::Move { units, to, queue, mode },
+        Order::MoveWarp { to, queue, .. } => Order::MoveWarp { units, to, queue },
+        Order::Attack { target, .. } => Order::Attack { units, target },
+        Order::AttackAny { .. } => Order::AttackAny { units },
+        Order::Scout { .. } => Order::Scout { units },
+        Order::SearchAndDestroy { .. } => Order::SearchAndDestroy { units },
+        Order::Guard { ward, .. } => Order::Guard { units, ward },
+        other => other,
+    }
+}
+
 /// Send `units` scouting; Roots: searching and destroying (read from the Roots executable,
 /// static).
 fn scout(units: Vec<EntityId>, s: &mut Step) {
@@ -1009,6 +1033,8 @@ impl SkirmishController {
                     for &ship in &e.ships {
                         fleets.leave(ship);
                     }
+                    // The engines give each ship a plain go-to on the escorted craft; STA64's guard
+                    // order follows and defends it (interim).
                     if let Some(ward) = e.escorted.filter(|&w| s.live(w)) {
                         let units: Vec<EntityId> =
                             e.ships.iter().copied().filter(|ship| s.orders.get(ship) != Some(&OrderKey::Escort(ward))).collect();
@@ -1071,7 +1097,13 @@ impl SkirmishController {
             let mut list = std::mem::take(&mut fleets.fleets);
             for f in &mut list {
                 let seat = s.seat;
-                f.ships.retain(|&ship| s.view.unit(ship).is_some_and(|u| u.owner == seat && !u.flags.contains(UnitFlags::DYING)));
+                // A ship a mission flags special forces leaves its fleet: the script controls it
+                // (STA64's rule; what the engines do with such a ship in a fleet was not
+                // established, interim).
+                f.ships.retain(|&ship| {
+                    s.view.unit(ship).is_some_and(|u| u.owner == seat && !u.flags.contains(UnitFlags::DYING))
+                        && !s.view.is_special_forces(ship)
+                });
                 if let Some(strike) = f.strike.as_mut()
                     && f.stage == Stage::Idle
                     && f.dest.is_none()
@@ -1087,7 +1119,7 @@ impl SkirmishController {
             }
             list.append(&mut fleets.fleets);
             fleets.fleets = list;
-            fleets.strike_members.retain(|&ship| s.view.unit(ship).is_some_and(|u| u.owner == s.seat));
+            fleets.strike_members.retain(|&ship| s.view.unit(ship).is_some_and(|u| u.owner == s.seat) && !s.view.is_special_forces(ship));
             acts.append(&mut s.acts);
         }
         self.give(tick, acts, out);

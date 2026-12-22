@@ -1834,7 +1834,8 @@ fn armada_two(profile: sta_content::Profile) -> (ContentDb, Aip) {
             "fx_cruiser" => Some("b".into()),
             _ => None,
         };
-        if u.odf == "fx_station" {
+        // Stations and yards are starbase classes, as in the games' data.
+        if matches!(u.odf.as_str(), "fx_station" | "fx_yard") {
             u.is_starbase = true;
         }
         b = b.unit(u);
@@ -1846,10 +1847,11 @@ fn armada_two(profile: sta_content::Profile) -> (ContentDb, Aip) {
     };
     let limits: String = plan::GoalKind::ALL.iter().map(|k| format!("int MAX_EVAL_{0} = 1000;\nint MAX_EXEC_{0} = 1000;\n", k.suffix())).collect();
     let text = format!("{limits}int MAX_EXEC_EXPLORE = 2;\nint recompute_strategy_period = 100;\n\
-        int attack_troops_priority = 100;\nint attack_enemy_base_priority = 300;\nint defend_priority = 20;\n\
+        int attack_troops_priority = 100;\nint attack_enemy_base_priority = 300;\nint defend_priority = 200;\n\
         int resource_priority = 50;\nint intrinsic_value_bonus = 10;\nint exploration_priority = 200;\n\
         int min_attack_force = 2;\nint min_defense_force = 1;\nint min_exploration_force = 1;\nint min_escort_force = 1;\n\
-        double max_matching_force_ratio = 1.0;\ndouble distance_from_goal_match_modifier = -0.01;\n");
+        double max_matching_force_ratio = 1.0;\ndouble distance_from_goal_match_modifier = -0.01;\n\
+        double fleetAIRatio = 0.2;\n");
     let (aip, warnings) = Aip::parse("invented.aip", &text);
     assert!(warnings.is_empty(), "{warnings:?}");
     (b.build().unwrap().with_strategic_map(settings), aip)
@@ -1867,6 +1869,9 @@ fn an_armada_two_seat_builds_explores_and_attacks_with_its_fleets() {
         start(&mut sim, &setup);
         let cfg = SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip);
         let mut ai = SkirmishController::new(cfg);
+        // As the instant-action constructor sets it (the fake content has no race plan to mount):
+        // the seat's craft draw for the strike forces.
+        ai.instant_action = true;
         let reg = Registry::builtin();
         let mut idle = reg.create_for_seat(crate::IDLE, &setup, P1).unwrap();
         let (mut events, mut rejected, mut orders) = (Vec::<SimEvent>::new(), 0usize, 0usize);
@@ -1880,7 +1885,7 @@ fn an_armada_two_seat_builds_explores_and_attacks_with_its_fleets() {
             idle.think(&view, &events, &mut out);
             orders += out.iter().filter(|c| matches!(c.kind, CommandKind::Order(_))).count();
             if let Some(fleets) = ai.fleets() {
-                kinds.extend(fleets.fleets().iter().map(|f| format!("{:?}", f.kind)));
+                kinds.extend(fleets.fleets().iter().map(|f| format!("{:?}{}", f.kind, if f.strike.is_some() { " strike" } else { "" })));
             }
             let o = sim.step(&out);
             rejected += o.events.iter().filter(|e| matches!(e, SimEvent::Rejected { player, .. } if *player == P0)).count();
@@ -1898,7 +1903,10 @@ fn an_armada_two_seat_builds_explores_and_attacks_with_its_fleets() {
         assert!(orders < (ticks / u64::from(TICK_HZ)) as usize, "{profile:?}: fewer than one order a second on average");
         assert!(ai.waves.is_empty(), "{profile:?}: no waves");
         assert!(peak_ships >= 2, "{profile:?}: it builds warships");
-        assert!(kinds.contains("Explore"), "{profile:?}: it explores: {kinds:?}");
+        assert!(kinds.contains("Attack") || kinds.contains("Attack strike"), "{profile:?}: attack fleets formed: {kinds:?}");
+        for kind in ["Defend", "Explore", "Siege", "Attack strike"] {
+            assert!(kinds.contains(kind), "{profile:?}: {kind} fleets formed: {kinds:?}");
+        }
         assert_eq!(rejected, 0, "{profile:?}: every order is accepted");
     }
 }

@@ -20,3 +20,6 @@
 - [ ] An escort goal's ships get STA64's guard order; the engines give a plain go-to order on the escorted craft (interim).
 - [ ] A siege fleet's rally point and a spotter's point are not kept on the map or in the combat band (the engines keep neither); a rally point past the edge makes the fleet wait out its rally time (bug-compatible, check in play).
 - [ ] The execution height is drawn over the map's height within the combat band; the engines draw over the map's height and keep the point on the map (STA64 adaptation, so destinations stay where ships fight).
+- [?] Escort goals give a guard order on the escorted craft, which follows and defends it; the engines give each ship a plain go-to on the craft. Check in play whether escorts should stop defending (interim).
+- [?] A ship a mission flags special forces leaves its fleet and strike force at the next step and gets no further fleet orders (STA64's rule; what the engines do with such a ship in a fleet was not established). Check against a campaign mission that flags fleet ships.
+- [?] Fleets give no orders to a ship on its way to repair, and give it its fleet's order again once it is back; the engines re-send only to ships that have stopped, which was not modelled (interim).
