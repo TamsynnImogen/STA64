@@ -136,6 +136,17 @@ impl Sim {
         }
     }
 
+    /// The match's map depth in the digest: a marker only when it is not the normal one, so a
+    /// match on the default depth keeps every digest it had before the option was offered, and a
+    /// peer that took another depth shows in the first digest.
+    pub(crate) fn hash_map_depth(&self, hash: &mut crate::world::Fnv) {
+        match self.map_depth {
+            sta_content::MapDepth::Normal => {}
+            sta_content::MapDepth::Skinny => hash.str("map-depth-skinny"),
+            sta_content::MapDepth::Deep => hash.str("map-depth-deep"),
+        }
+    }
+
     /// The switches as the view shows them.
     pub fn mission_switches(&self) -> MissionSwitches {
         self.mission_switches

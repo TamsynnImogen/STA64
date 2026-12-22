@@ -421,6 +421,11 @@ fn start(
         if sta_sim::setup::GameOptions::warp_offered(&setup.content) && !setup.options.allow_warp {
             configuration.push_str("  ·  Warp disabled");
         }
+        match setup.options.map_depth_counted(&setup.content) {
+            sta_content::MapDepth::Skinny => configuration.push_str("  ·  Skinny map"),
+            sta_content::MapDepth::Deep => configuration.push_str("  ·  Deep map"),
+            sta_content::MapDepth::Normal => {}
+        }
         if setup.content.profile() != Profile::Sta1Classic && let Some(limit) = setup
             .content
             .rules()

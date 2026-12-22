@@ -974,6 +974,48 @@ fn the_host_cannot_toggle_a_hidden_hook_warp_control() {
 }
 
 #[test]
+fn the_host_sets_the_map_depth_and_the_joiner_sees_it_in_the_start() {
+    let r = relay();
+    let mut d = data();
+    d.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap());
+    let (mut h, mut g) = (app_with(d.clone(), None, 1.0), app_with(d, None, 1.0));
+    host_through_screens(&mut h, &r, "Picard", "");
+    pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
+    let code = session_of(&h).code().to_string();
+    join_through_screens(&mut g, &r, "Riker", &code.to_lowercase(), "");
+    pump_apps(&mut [&mut h, &mut g], "both lobbies show both players", |a| {
+        in_screen(a[1], Screen::Lobby) && session_of(a[1]).view().seats.len() == 2 && session_of(a[1]).view().seats[1].kind == Kind::Human
+    });
+    assert!(has_text(&mut h, "Map depth: Normal") && has_text(&mut g, "Map depth: Normal"), "normal by default");
+    assert!(act_entity(&mut h, MpAct::CycleMapDepth).is_some(), "the host may set it");
+    assert!(act_entity(&mut g, MpAct::CycleMapDepth).is_none(), "the joiner may not");
+    press(&mut h, MpAct::CycleMapDepth);
+    pump_apps(&mut [&mut h, &mut g], "the host's choice reaches the joiner", |a| session_of(a[1]).view().options.map_depth == sta_content::MapDepth::Deep);
+    assert!(has_text(&mut h, "Map depth: Deep") && has_text(&mut g, "Map depth: Deep"), "both screens show the choice");
+    press(&mut g, MpAct::ToggleReady);
+    pump_apps(&mut [&mut h, &mut g], "the host may launch", |a| act_entity(a[0], MpAct::Launch).is_some());
+    press(&mut h, MpAct::Launch);
+    pump_apps(&mut [&mut h, &mut g], "both apps have a match", |a| a[0].world().resource::<NetLaunch>().0.is_some() && a[1].world().resource::<NetLaunch>().0.is_some());
+    let (mh, mg) = (h.world_mut().resource_mut::<NetLaunch>().0.take().unwrap(), g.world_mut().resource_mut::<NetLaunch>().0.take().unwrap());
+    assert_eq!((mh.start.options.map_depth, mg.start.options.map_depth), (sta_content::MapDepth::Deep, sta_content::MapDepth::Deep));
+}
+
+#[test]
+fn the_map_depth_is_not_offered_in_the_lobby_where_the_profile_or_the_hook_hides_it() {
+    let r = relay();
+    for (profile, show) in [(sta_content::Profile::Sta1Classic, true), (sta_content::Profile::Fo4, false)] {
+        let mut d = data();
+        d.content = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+        d.show_map_depth = show;
+        let mut h = app_with(d, None, 1.0);
+        host_through_screens(&mut h, &r, "Picard", "");
+        pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
+        assert!(act_entity(&mut h, MpAct::CycleMapDepth).is_none() && !has_text(&mut h, "Map depth:"), "{profile:?}");
+        assert_eq!(session_of(&h).view().options.map_depth, sta_content::MapDepth::Normal);
+    }
+}
+
+#[test]
 fn warp_allowed_is_not_offered_in_the_lobby_where_the_content_lacks_it() {
     let r = relay();
     let mut h = app();

@@ -630,3 +630,37 @@ fn the_map_depth_counts_for_the_armada_ii_family_only() {
         assert_eq!(options.map_depth_counted(&db(profile)), MapDepth::Normal, "{profile:?}");
     }
 }
+
+/// A scripted campaign mission always takes the plain pair, whatever depth the options hold.
+#[test]
+fn a_scripted_mission_always_takes_the_plain_map_depth() {
+    use sta_content::{Difficulty, MapDepth};
+    for depth in MapDepth::ALL {
+        let skirmish = crate::setup::GameOptions { map_depth: depth, ..Default::default() };
+        let mission = crate::setup::GameOptions { campaign_difficulty: Some(Difficulty::Normal), ..skirmish.clone() };
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(skirmish.map_depth_counted(&db(profile)), depth, "{profile:?} skirmish");
+            assert_eq!(mission.map_depth_counted(&db(profile)), MapDepth::Normal, "{profile:?} mission with {depth:?}");
+        }
+    }
+}
+
+/// A depth other than the normal one shows in the digest (a mismatch between peers shows in the first
+/// one); the normal depth hashes nothing, so every earlier digest stands.
+#[test]
+fn a_map_depth_other_than_normal_shows_in_the_digest() {
+    use sta_content::MapDepth;
+    let content = db(Profile::Sta2Classic);
+    let sim_at = |depth| {
+        let mut sim = approach_tests::sim_with(Arc::clone(&content));
+        sim.map_depth = depth;
+        sim
+    };
+    let default = approach_tests::sim_with(Arc::clone(&content));
+    assert_eq!(sim_at(MapDepth::Normal).digest(), default.digest(), "the normal depth hashes nothing");
+    let (skinny, normal, deep) = (sim_at(MapDepth::Skinny), sim_at(MapDepth::Normal), sim_at(MapDepth::Deep));
+    assert_ne!(skinny.digest(), normal.digest());
+    assert_ne!(deep.digest(), normal.digest());
+    assert_ne!(skinny.digest(), deep.digest());
+    assert!(skinny.section_digests().differing(&normal.section_digests()).contains(&"movement"));
+}

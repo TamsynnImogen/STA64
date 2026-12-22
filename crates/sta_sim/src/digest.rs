@@ -168,6 +168,7 @@ impl Sim {
         let mut h = start("movement");
         self.hash_directors_cut(&mut h);
         self.hash_match_warp(&mut h);
+        self.hash_map_depth(&mut h);
         for e in self.units.iter() {
             h.u64(e.id.0 as u64);
             for f in [e.pos.x, e.pos.y, e.pos.z, e.heading.0, e.heading.1, e.speed, e.omega] {

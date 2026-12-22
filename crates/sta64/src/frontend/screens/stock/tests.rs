@@ -633,6 +633,59 @@ fn the_hook_switch_controls_visibility_and_the_selected_value_reaches_the_match(
     }
 }
 
+/// The map depth control follows the hook's `GAME_OPTIONS_MAP_DEPTH` entry in the Fleet Operations profiles (only 1,
+/// or the entry absent, shows it), is always there in stock Armada II, never in Armada I or the native profile,
+/// and the chosen depth reaches the match; a hidden control cycles nothing.
+#[test]
+fn the_hook_switch_controls_the_map_depth_choice_and_the_selected_depth_reaches_the_match() {
+    use sta_assets::cfg_h::CfgH;
+    use sta_content::{MapDepth, Profile::*};
+
+    for profile in [Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+        for value in [None, Some(0), Some(1), Some(2)] {
+            let cfg = value.map(|v| CfgH::parse(&format!("int GAME_OPTIONS_MAP_DEPTH = {v};\n")));
+            let mut data = four_races();
+            data.content = warp_content(profile, None);
+            data.show_map_depth = ScreenData::map_depth_control(profile, cfg.as_ref());
+            let visible = profile == Sta2Classic || (matches!(profile, Fo3 | FleetOps4 | Fo4) && matches!(value, None | Some(1)));
+            assert_eq!(data.map_depth_offered(), visible, "{profile:?} {value:?}");
+            for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+                let mut app = app_with(data.clone(), None, 1.0);
+                app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+                go(&mut app, Screen::Setup);
+                press(&mut app, Act::Goto(Screen::Advanced));
+                let count = app.world_mut().query::<&Act>().iter(app.world()).filter(|a| **a == Act::CycleMapDepth).count();
+                assert_eq!(count, usize::from(visible), "{profile:?} {value:?} {layout:?}");
+                let depth = |app: &App| app.world().resource::<SetupDraft>().options.map_depth;
+                if visible {
+                    press(&mut app, Act::CycleMapDepth);
+                    assert_eq!(depth(&app), MapDepth::Deep);
+                    press(&mut app, Act::CloseAdvanced(false));
+                    assert_eq!(depth(&app), MapDepth::Normal, "cancel restores the depth");
+                    press(&mut app, Act::Goto(Screen::Advanced));
+                    press(&mut app, Act::CycleMapDepth);
+                    press(&mut app, Act::CycleMapDepth);
+                    assert_eq!(depth(&app), MapDepth::Skinny, "deep wraps to skinny");
+                    press(&mut app, Act::DefaultOptions);
+                    assert_eq!(depth(&app), MapDepth::Normal, "default restores normal");
+                    press(&mut app, Act::CycleMapDepth);
+                    press(&mut app, Act::CycleMapDepth);
+                } else {
+                    app.world_mut().resource_scope(|world, mut draft: Mut<SetupDraft>| draft.cycle_map_depth(world.resource::<ScreenData>()));
+                    assert_eq!(depth(&app), MapDepth::Normal, "a hidden control cycles nothing");
+                }
+                press(&mut app, Act::CloseAdvanced(true));
+                let start = app.world().resource::<SetupDraft>().to_setup(&data).expect("skirmish");
+                let want = if visible { MapDepth::Skinny } else { MapDepth::Normal };
+                if visible {
+                    assert_eq!(start.options.map_depth, want, "{profile:?} {value:?}");
+                }
+                assert_eq!(sta_sim::Sim::from_setup_with_warnings(&start).0.map_depth(), want, "{profile:?} {value:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn warp_allowed_is_offered_only_where_the_content_has_it_and_cancel_and_default_follow_the_draft() {
     for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {

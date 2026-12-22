@@ -137,6 +137,9 @@ pub struct ScreenData {
     /// Shell visibility only. A hidden control leaves the match default
     /// enabled and has no authority over a setting agreed by peers.
     pub show_warp: bool,
+    /// Shell visibility of the map depth control (Armada II family; the Fleet Operations hooks'
+    /// `GAME_OPTIONS_MAP_DEPTH` entry). A hidden control leaves the match depth normal.
+    pub show_map_depth: bool,
     pub maps: Vec<MapEntry>,
     pub mods: Vec<ModEntry>,
     /// What the mod select screen calls the plain install (its folder's name);
@@ -160,6 +163,16 @@ impl ScreenData {
 
     pub(crate) fn warp_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> bool {
         Self::hook_control(profile, cfg, sta_content::rules::WARP_KEY)
+    }
+
+    pub(crate) fn map_depth_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> bool {
+        Self::hook_control(profile, cfg, sta_content::rules::MAP_DEPTH_KEY)
+    }
+
+    /// The setup offers the map depth where the profile has it (the Armada II family) and the
+    /// hook's switch shows it.
+    pub(crate) fn map_depth_offered(&self) -> bool {
+        self.show_map_depth && self.content.profile().is_armada2()
     }
 
     pub(crate) fn warp_offered(&self) -> bool {
@@ -259,6 +272,7 @@ impl ScreenData {
             colours: TeamColours::default(),
             show_officer_limit: true,
             show_warp: true,
+            show_map_depth: true,
             maps: vec![MapEntry::new(two), MapEntry::new(four)],
             mods: vec![m("fx_balance", "Balance Pack", "Rebalances every ship.", None), m("fx_ships", "Extra Ships", "Adds a cruiser.", Some("fx_balance"))],
         }
@@ -704,6 +718,16 @@ impl SetupDraft {
         self.options.starting_resources = match self.options.starting_resources {
             StartingResources::Normal => StartingResources::Lots,
             StartingResources::Lots => StartingResources::Normal,
+        };
+    }
+
+    /// Skinny, normal, deep, and back to skinny. Does nothing where the setup does not offer the depth.
+    pub fn cycle_map_depth(&mut self, data: &ScreenData) {
+        if !data.map_depth_offered() { return; }
+        self.options.map_depth = match self.options.map_depth {
+            sta_content::MapDepth::Skinny => sta_content::MapDepth::Normal,
+            sta_content::MapDepth::Normal => sta_content::MapDepth::Deep,
+            sta_content::MapDepth::Deep => sta_content::MapDepth::Skinny,
         };
     }
 

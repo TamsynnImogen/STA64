@@ -29,7 +29,7 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
     validate(draft, data)?;
     let map = &data.maps[draft.map].def.name;
     let mut text = format!(
-        "version={VERSION}\nmap={}\nseed={}\nseat_count={}\nobserving={}\nreturn_row={}\nspeed={}\nresources={}\nofficer_limit={}\ndirectors_cut={}\nallow_warp={}\ncolour={}\nfog={}\nrandom_placement={}\npreview_visible={}\nstart_markers={}\n",
+        "version={VERSION}\nmap={}\nseed={}\nseat_count={}\nobserving={}\nreturn_row={}\nspeed={}\nresources={}\nofficer_limit={}\ndirectors_cut={}\nallow_warp={}\nmap_depth={}\ncolour={}\nfog={}\nrandom_placement={}\npreview_visible={}\nstart_markers={}\n",
         encode(map),
         draft.seed,
         draft.seats.len(),
@@ -40,6 +40,7 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
         draft.options.officer_limit,
         draft.options.directors_cut,
         draft.options.allow_warp,
+        draft.options.map_depth.key(),
         draft
             .colour
             .map_or_else(|| "default".to_owned(), |n| n.to_string()),
@@ -229,6 +230,13 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
     // content does not offer it the saved value is ignored (the option stays on), but an invalid value is still refused.
     let allow_warp = fields.get("allow_warp").map_or(Ok(true), |value| boolean(value, "allow_warp"))?;
     draft.options.allow_warp = allow_warp || !data.warp_offered();
+    // The map depth (Armada II family): a preset made before it has no key and loads the normal depth; where the setup
+    // does not offer it the saved value is ignored, but an invalid value is still refused.
+    let map_depth = match fields.get("map_depth") {
+        Some(value) => sta_content::MapDepth::from_key(value).ok_or("Invalid Instant Action map_depth")?,
+        None => sta_content::MapDepth::Normal,
+    };
+    draft.options.map_depth = if data.map_depth_offered() { map_depth } else { sta_content::MapDepth::Normal };
     draft.colour = match get("colour")? {
         "default" => None,
         value => Some(number(value, "colour")?),
@@ -547,6 +555,37 @@ mod tests {
             assert!(load_at(&file, &data).is_err());
         }
         std::fs::remove_file(file).unwrap();
+    }
+
+    /// The map depth is a preset key (`map_depth`): kept where the setup offers it, loaded as normal where it does not
+    /// and for a preset made before the option; an invalid value is refused.
+    #[test]
+    fn a_preset_keeps_the_map_depth_where_it_is_offered_and_loads_normal_otherwise() {
+        use sta_content::{MapDepth, Profile};
+        let on = |profile| {
+            let mut data = with_race();
+            data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+            data
+        };
+        let (a2, a1) = (on(Profile::Sta2Classic), on(Profile::Sta1Classic));
+        let file = path("map-depth");
+        let mut draft = SetupDraft::new(&a2);
+        assert_eq!(draft.options.map_depth, MapDepth::Normal, "normal by default");
+        for depth in MapDepth::ALL {
+            draft.options.map_depth = depth;
+            save_at(&file, &draft, &a2).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(text.contains(&format!("map_depth={}\n", depth.key())));
+            assert_eq!(load_at(&file, &a2).unwrap().options.map_depth, depth, "round trip");
+            assert_eq!(load_at(&file, &a1).unwrap().options.map_depth, MapDepth::Normal, "ignored where it is not offered");
+            let mut hidden = a2.clone();
+            hidden.show_map_depth = false;
+            assert_eq!(load_at(&file, &hidden).unwrap().options.map_depth, MapDepth::Normal, "ignored where the hook hides it");
+            std::fs::write(&file, text.replace(&format!("map_depth={}\n", depth.key()), "")).unwrap();
+            assert_eq!(load_at(&file, &a2).unwrap().options.map_depth, MapDepth::Normal, "no key: normal");
+            std::fs::write(&file, text.replace(&format!("map_depth={}\n", depth.key()), "map_depth=bottomless\n")).unwrap();
+            assert!(load_at(&file, &a2).unwrap_err().contains("map_depth"));
+        }
     }
 
     /// The match option "warp allowed" is a preset key (`allow_warp`, #1102): saved and loaded like the other options,

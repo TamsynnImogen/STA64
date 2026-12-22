@@ -715,6 +715,11 @@ impl PopulationRules {
 /// [`Rules::with_warp`]. Reading this name from a header cannot disable flight.
 pub const WARP_KEY: &str = "GAME_OPTIONS_WARP";
 
+/// The Fleet Operations hooks read this header name for the visibility of the map depth control in the
+/// setup menus: only the value 1 shows it, absent counts as 1 (a lookup name; read from the hook, static).
+/// A match's depth is the setup's choice, never the header's.
+pub const MAP_DEPTH_KEY: &str = "GAME_OPTIONS_MAP_DEPTH";
+
 /// Whether content has warp: yes, for every profile; only content built in code may switch it
 /// off ([`Rules::with_warp`]). Warp in a match follows the match options.
 pub const WARP_DEFAULT: bool = true;
@@ -1001,6 +1006,40 @@ pub enum MapDepth {
     #[default]
     Normal,
     Deep,
+}
+
+impl MapDepth {
+    /// The three depths in the order a setup control steps through them.
+    pub const ALL: [MapDepth; 3] = [MapDepth::Skinny, MapDepth::Normal, MapDepth::Deep];
+
+    /// The key a preset file writes.
+    pub fn key(self) -> &'static str {
+        match self {
+            MapDepth::Skinny => "skinny",
+            MapDepth::Normal => "normal",
+            MapDepth::Deep => "deep",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<MapDepth> {
+        MapDepth::ALL.into_iter().find(|d| d.key().eq_ignore_ascii_case(key.trim()))
+    }
+
+    /// One step toward deep, or the same depth at the end.
+    pub fn deeper(self) -> MapDepth {
+        match self {
+            MapDepth::Skinny => MapDepth::Normal,
+            MapDepth::Normal | MapDepth::Deep => MapDepth::Deep,
+        }
+    }
+
+    /// One step toward skinny, or the same depth at the end.
+    pub fn shallower(self) -> MapDepth {
+        match self {
+            MapDepth::Deep => MapDepth::Normal,
+            MapDepth::Normal | MapDepth::Skinny => MapDepth::Skinny,
+        }
+    }
 }
 
 /// A single-player campaign's difficulty level, chosen by the player. The Armada II family engines

@@ -140,9 +140,12 @@ impl GameOptions {
         self.armada_one_start.is_none_or(|start| start.stock.valid())
     }
 
-    /// The map depth as it counts for the content: only the Armada II family reads it.
+    /// The map depth as it counts for the content: only the Armada II family reads it, and a
+    /// scripted campaign mission (`campaign_difficulty` set) always takes the plain pair whatever
+    /// the field holds (a loaded map's height bounds are replaced by the plain pair for a scripted
+    /// mission; read from the executable, static).
     pub fn map_depth_counted(&self, content: &sta_content::ContentDb) -> sta_content::MapDepth {
-        if content.profile().is_armada2() { self.map_depth } else { sta_content::MapDepth::Normal }
+        if content.profile().is_armada2() && self.campaign_difficulty.is_none() { self.map_depth } else { sta_content::MapDepth::Normal }
     }
 
     /// A match can offer "warp allowed" only where this option counts and
