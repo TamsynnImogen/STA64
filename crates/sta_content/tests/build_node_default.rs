@@ -78,7 +78,7 @@ fn sod(nodes: &[(&str, f32)]) -> Vec<u8> {
     d
 }
 
-/// The yard's launch point and radius, from a yard with `key` (a whole ODF line, or none) and a
+/// The yard's launch point and class radius (the build fallback measures by it), from a yard with `key` (a whole ODF line, or none) and a
 /// model with the given null nodes.
 fn yard(tag: &str, profile: Profile, key: &str, nodes: &[(&str, f32)]) -> (LaunchPoint, Fixed) {
     let dir: PathBuf = std::env::temp_dir().join(format!("sta_build_node_{}_{tag}", std::process::id()));
@@ -97,7 +97,7 @@ fn yard(tag: &str, profile: Profile, key: &str, nodes: &[(&str, f32)]) -> (Launc
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load_as(&vfs, profile, &index).unwrap();
     let u = db.unit(db.key("yard").unwrap()).unwrap();
-    let out = (u.launch.clone().unwrap_or_else(|| panic!("{profile:?}: no launch point, list {:?}", u.build.list)), u.radius);
+    let out = (u.launch.clone().unwrap_or_else(|| panic!("{profile:?}: no launch point, list {:?}", u.build.list)), u.class_radius());
     let _ = std::fs::remove_dir_all(dir);
     out
 }

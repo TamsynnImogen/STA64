@@ -1099,6 +1099,11 @@ pub struct UnitDef {
     /// `ScaleSOD`, which the default rally point takes; zero elsewhere, or with no model. Set for
     /// builders only.
     pub sphere_centre_height: Fixed,
+    /// The Armada II family: the engine's class radius the build exit leg, the ahead-of-yard
+    /// fallback and the default rally use ([`Self::class_radius`]): a positive `collisionRadius`
+    /// in Roots, else the model's class sphere radius ([`crate::model_sphere`]); zero elsewhere,
+    /// or with no model, where [`Self::radius`] stands in.
+    pub build_radius: Fixed,
     /// `freighterName` of a mining station: the unit (lower-cased ODF name) that
     /// appears free when a construction rig finishes the station; `None`: no key
     /// or the engine's "Unknown" default. Not resolved against the database: a
@@ -1484,6 +1489,13 @@ pub const DEFAULT_STATION_PLACEMENT_GRID_SIZE: f64 = 50.0;
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
 
 impl UnitDef {
+    /// The radius the Armada II family's build exit, fallback node and rally measure by: the
+    /// engine's class radius ([`Self::build_radius`]) when the content set one, else the
+    /// collision radius.
+    pub fn class_radius(&self) -> Fixed {
+        if self.build_radius > Fixed::ZERO { self.build_radius } else { self.radius }
+    }
+
     /// Fleet Operations field yards use research hardpoints for independently
     /// usable shipyards. Attachment exists even with group selection off.
     pub fn hosts_yards(&self, profile: crate::Profile) -> bool {
@@ -1784,6 +1796,7 @@ impl UnitDef {
             launch: None,
             launch_rise: Fixed::ZERO,
             sphere_centre_height: Fixed::ZERO,
+            build_radius: Fixed::ZERO,
             free_unit: None,
             dock: None,
             transwarp_gate: None,
