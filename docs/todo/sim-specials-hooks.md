@@ -1,4 +1,4 @@
-# Specials: automatic casts follow the Fleet Operations rules for idle stations, cease-fire and specials in use (PR #NN)
+# Specials: automatic casts follow the Fleet Operations rules for idle stations, cease-fire and specials in use (PR #2470)
 
 ## Needs your check
 
