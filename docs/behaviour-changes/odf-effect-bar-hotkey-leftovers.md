@@ -1,4 +1,4 @@
-# PR #0: HUD: per-icon blink, joined tooltips and mouse lines in the input map
+# PR #2499: HUD: per-icon blink, joined tooltips and mouse lines in the input map
 
 Evidence grade: read from the executable and the Fleet Operations hooks, static.
 
