@@ -1700,6 +1700,13 @@ impl UnitDef {
         ((f64::from(seconds) * f64::from(sta_core::TICK_HZ)).round() as u64).max(1)
     }
 
+    /// Whether the class is built on the engine's producer class (shipyard, starbase and the
+    /// like). Read from the executable, static.
+    pub fn is_producer_class(&self) -> bool {
+        matches!(self.class.0.as_str(),
+            "shipyard" | "starbase" | "buildyard" | "constructionrig" | "evolver" | "mining" | "research" | "planet" | "producer")
+    }
+
     /// Roots (`Fo4`): the patched engine forces the `shipClass` of every producer class (those
     /// built on the engine's producer class) whose ODF names a `buildHardpoint` to the repair
     /// word, and the Roots hook's selection asks that word, not the station flag. Such a yard
@@ -1707,8 +1714,7 @@ impl UnitDef {
     /// executable and hook, static). The other engines keep the station flag.
     pub fn roots_yard_as_ship(&self, profile: crate::Profile) -> bool {
         profile == crate::Profile::Fo4
-            && matches!(self.class.0.as_str(),
-                "shipyard" | "starbase" | "buildyard" | "constructionrig" | "evolver" | "mining" | "research" | "planet" | "producer")
+            && self.is_producer_class()
             && self.raw.str("buildHardpoint").is_some_and(|node| !node.trim().is_empty())
     }
 
