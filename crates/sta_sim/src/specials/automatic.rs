@@ -260,7 +260,8 @@ impl Sim {
         })
     }
 
-    /// Armada II family: whether a station with no attack under way runs the computer's
+    /// Armada II family: whether a unit running the starbase controller's idle routine (a station
+    /// by default; `controller::idle_routine`) with no attack under way runs the computer's
     /// special-weapon choice. Only a computer player's stations do, in every game; stock Armada II
     /// lets only [`STOCK_IDLE_CASTING_STATION`] through, the Fleet Operations hooks and Roots every
     /// station (read from the executable and the hooks, static).
@@ -388,7 +389,10 @@ impl Sim {
             };
             let attacking = self.weapons.attack_of(id).is_some()
                 || matches!(self.scripted.job(id), Some(Job::AttackPoint { .. }));
-            if armada_two && caster.kind == EntityKind::Station && !attacking && !self.idle_station_casts(db, caster, def) {
+            // The idle-station rule is the starbase controller's idle routine, whatever the class
+            // label (#2400, `controller`).
+            let starbase = crate::controller::idle_routine(db, def) == crate::controller::IdleRoutine::Starbase;
+            if armada_two && starbase && !attacking && !self.idle_station_casts(db, caster, def) {
                 continue;
             }
             let seen = sight.iter().find(|(owner, _)| *owner == caster.owner).map_or(&[][..], |(_, ids)| ids.as_slice());

@@ -1022,6 +1022,16 @@ pub(crate) fn unit_def_as(
     // object's controller does nothing STA64 models).
     let commandable = d.class.is_craft() || d.class.is_station() || d.movement.max_speed > Fixed::ZERO;
     d.orders_refused = profile != crate::Profile::Native && commandable && d.controller.is_none();
+    // Armada II family: such a unit does nothing on its own either (`sta_sim::controller`), so a
+    // name the game does not know (often misspelt) is worth a hint to the mod author. An absent
+    // name is not warned: many fixture and helper files leave it out.
+    if d.orders_refused && profile.is_armada2()
+        && let Some(name) = odf.quoted("aiName").filter(|n| !n.is_empty())
+    {
+        warnings.push(Warning::new(&file, format!(
+            "aiName \"{name}\" names no behaviour controller this game knows (names are case sensitive); the unit takes no orders and does nothing on its own"
+        )));
+    }
     d
 }
 
@@ -2063,6 +2073,30 @@ maxRotationSpeed = 0.5
         // STA64's own profile knows the names but keeps orders without one.
         assert_eq!(read(None, Native), (None, false));
         assert_eq!(read(Some(FIGHTER_CONTROLLER), Native), (Some(Controller::Fighter), false));
+    }
+
+    /// Armada II family: a commandable class whose `aiName` names no controller gets one load-time
+    /// warning; a known name, an absent one, a prop, Armada I and Native get none.
+    #[test]
+    fn an_unknown_controller_name_warns_once_in_the_armada_two_family() {
+        let warns = |profile: crate::Profile, class: &str, ai: Option<&str>| {
+            let text = format!("classLabel = \"{class}\"\nmaxHealth = 10\n{}", ai.map(|n| format!("aiName = \"{n}\"\n")).unwrap_or_default());
+            let mut warnings = Vec::new();
+            unit_def_for_profile("st_unit", &odf(&text), None, None, profile, false, &mut warnings);
+            warnings.iter().filter(|w| w.message.contains("behaviour controller")).count()
+        };
+        let craft = crate::Controller::Craft.ai_name();
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            assert_eq!(warns(profile, "craft", None), 0, "{profile:?}: absent");
+            assert_eq!(warns(profile, "craft", Some("")), 0, "{profile:?}: empty");
+            assert_eq!(warns(profile, "starbase", Some("st_no_such_controller")), 1, "{profile:?}: unknown");
+            assert_eq!(warns(profile, "craft", Some(&craft.to_ascii_lowercase())), 1, "{profile:?}: wrong case");
+            assert_eq!(warns(profile, "craft", Some(craft)), 0, "{profile:?}: known");
+            assert_eq!(warns(profile, "asteroid", None), 0, "{profile:?}: not commandable");
+        }
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Native] {
+            assert_eq!(warns(profile, "craft", Some("st_no_such_controller")), 0, "{profile:?}");
+        }
     }
 
     /// The neutral trader and scavenger roles follow the controller, so their names are exact too.
