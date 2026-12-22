@@ -1,4 +1,4 @@
-# PR #NN: transferStats: what the FO replace path carries
+# PR #2507: transferStats: what the FO replace path carries
 
 Evidence grade: read from the executable, static (the Fleet Operations hooks).
 
