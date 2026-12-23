@@ -610,9 +610,10 @@ impl Sim {
         // closes on the first check that sees all four queues empty, and a craft leaves a queue
         // only in its gate's own step, after that gate's check: the end whose queue did not hold
         // the last craft sounds `closeSound` (on an ordinary trip the entry gate; for a stuffed
-        // craft the stuffed gate's partner). INTERIM: when both ends qualify or neither does (two
-        // entries on one tick, the last craft dying), the original's update order decides, not
-        // established; here the lower id.
+        // craft the stuffed gate's partner). When both ends qualify or neither does (two entries on
+        // one tick, the last craft dying), the original's update order decides: it steps the newest
+        // object first, so the later-created gate sounds (read from the executable, static); STA64's
+        // ids grow with creation, so the higher id.
         for (&gate, &state) in &switched {
             let partner = partners.get(&gate).copied().filter(|p| *p != gate && switched.get(p) == Some(&state));
             let sounds = partner.is_none_or(|partner| {
@@ -622,7 +623,7 @@ impl Sim {
                     _ => emptied(other).is_some_and(|last| emptied(end).is_none_or(|mine| mine < last)),
                 };
                 let (mine, theirs) = (qualifies(gate, partner), qualifies(partner, gate));
-                if mine == theirs { gate < partner } else { mine }
+                if mine == theirs { gate > partner } else { mine }
             });
             if sounds {
                 self.events.push(if state == GateState::Opening {
