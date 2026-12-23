@@ -460,20 +460,26 @@ fn a_temporal_location_special_prefers_a_caster_low_on_crew() {
 }
 
 /// A spread group whose nearest enemy is within reach but whose mean position lies beyond the cast
-/// range of the caster's centre gives no score (the stasis cast at that point would be refused).
+/// range of the caster's centre: the Armada II family computer still scores the weapon and casts it at
+/// that point (the original fires at the point with no distance test).
 #[test]
-fn a_temporal_location_special_skips_a_mean_position_beyond_its_cast_range() {
+fn a_temporal_location_special_casts_at_a_mean_position_beyond_its_cast_range() {
     for profile in ARMADA_TWO {
-        let (mut sim, db, casters, foe) = temporal_scene(profile, true, Some(true), 1.0);
-        let (mut near, near_db, near_casters, near_foe) = temporal_scene(profile, true, Some(true), 1.0);
-        crowd(&mut sim, &db, foe, [[0.0, 900.0], [0.0, 950.0]]);
-        crowd(&mut near, &near_db, near_foe, [[0.0, 260.0], [60.0, 230.0]]);
-        sim.alerts.stamp(casters[0], sim.clock);
-        near.alerts.stamp(near_casters[0], near.clock);
-        assert_eq!(temporal_utility_of(&sim, &db, casters[0]), None, "{profile:?}: mean beyond the cast range");
-        let score = temporal_utility_of(&near, &near_db, near_casters[0]).map(|(score, _)| score);
+        let (mut sim, db, [first, second], foe) = temporal_scene(profile, true, Some(true), 1.0);
+        let foes = crowd(&mut sim, &db, foe, [[0.0, 900.0], [0.0, 950.0]]);
+        sim.alerts.stamp(first, sim.clock);
+        sim.alerts.stamp(second, sim.clock);
+        let n = Fixed::from_int(foes.len() as i32);
+        let sum = foes.iter().map(|id| sim.units.get(*id).unwrap().pos)
+            .fold(Vec3::ZERO, |a, b| Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+        let centre = Vec3 { x: sum.x / n, y: sum.y / n, z: sum.z / n };
+        let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
+        let caster = sim.units.get(first).unwrap().pos;
+        assert!(!crate::specials::a1::in_range(caster, centre, weapon.range), "{profile:?}: the mean lies beyond the range");
         // Three enemies of power one: twice the power above the minimum, over the power.
-        assert_eq!(score, Some(Fixed::from_int(2) * Fixed::from_f64(1.5) / Fixed::from_int(3)), "{profile:?}: within range");
+        let score = Fixed::from_int(2) * Fixed::from_f64(1.5) / Fixed::from_int(3);
+        assert_eq!(temporal_utility_of(&sim, &db, first), Some((score, Target::Point(centre))), "{profile:?}");
+        assert_eq!(point_casts(&sim.step(&[])), [(first, centre), (second, centre)], "{profile:?}: cast at once, no approach");
     }
 }
 

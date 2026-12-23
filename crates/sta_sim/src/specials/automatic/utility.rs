@@ -499,9 +499,10 @@ impl Sim {
     /// second, a shielded enemy pick exists and the assessed enemies' summed `attackPower` is above
     /// [`TEMPORAL_MIN_ENEMY_POWER`], it scores [`TEMPORAL_DESPERATE_SCORE`] when the caster's hull or crew
     /// fraction is below [`TEMPORAL_DESPERATE_FRACTION`], otherwise `2 x (power - minimum) / power`, at
-    /// the mean position of the assessed enemies; INTERIM: no score when that position lies beyond the
-    /// weapon's `range` from the caster's centre, where the stasis cast is refused. INTERIM: the second branch (the peak cell of the
-    /// team's threat map) is not built, so the weapon is not chosen outside the first branch.
+    /// the mean position of the assessed enemies, also when that position lies beyond the weapon's
+    /// `range` (the original fires at the point with no distance test; [`crate::specials::a1::Reach::Any`]).
+    /// INTERIM: the second branch (the peak cell of the team's threat map) is not built, so the weapon is
+    /// not chosen outside the first branch.
     fn temporal_location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> Option<(Fixed, Target)> {
         if !location_in_reach(db, combat, weapon) {
             return None;
@@ -519,15 +520,7 @@ impl Sim {
         } else {
             Fixed::from_int(2) * (power - minimum) / power
         };
-        let centre = enemy_centre(&combat.enemies);
-        // INTERIM: the stasis cast at a point needs it within `range` of the caster's centre
-        // (`a1::in_range`), while the reach gate measures the nearest enemy surface to surface; a spread
-        // group can put the mean position beyond that. What the original does with such a point is not
-        // read; STA64 gives no score, so the team's turn is not spent on a refused order.
-        if !crate::specials::a1::in_range(caster.pos, centre, weapon.range) {
-            return None;
-        }
-        Some((score, Target::Point(centre)))
+        Some((score, Target::Point(enemy_centre(&combat.enemies))))
     }
 
     fn immediate_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, energy: Fixed) -> Option<Fixed> {

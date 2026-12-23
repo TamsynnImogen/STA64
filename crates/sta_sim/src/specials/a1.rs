@@ -185,6 +185,17 @@ fn special<'a>(
     Some((mount, w, w.a1_special?))
 }
 
+/// How far a stasis cast at a point may land from its caster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// Within the weapon's `range` of the caster's centre ([`in_range`]): a player's or a script's
+    /// order.
+    Range,
+    /// Anywhere on the map: the Armada II family computer's own cast, which fires at its point
+    /// with no distance test (read from the executable, static; the same in stock and Roots).
+    Any,
+}
+
 pub(crate) fn in_range(from: Vec3, to: Vec3, radius: Fixed) -> bool {
     // Widen before squaring. Stock Temporal weapons have a 99,999 unit
     // cast range, and a point received over the wire can be much farther.
@@ -763,6 +774,19 @@ impl Sim {
         slot: u8,
         target: Target,
     ) -> Option<bool> {
+        self.order_a1_special_within(db, player, id, slot, target, Reach::Range)
+    }
+
+    /// [`Self::order_a1_special`] with the reach a stasis cast at a point takes.
+    pub(crate) fn order_a1_special_within(
+        &mut self,
+        db: &ContentDb,
+        player: PlayerId,
+        id: EntityId,
+        slot: u8,
+        target: Target,
+        reach: Reach,
+    ) -> Option<bool> {
         let u = self.units.get(id)?;
         let def = db.unit(u.def)?;
         let (mount, w, data) = special(db, def, slot, self.specials.assimilated(id))?;
@@ -804,7 +828,10 @@ impl Sim {
                     ),
             );
         }
-        if self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0
+        let out_of_reach = reach == Reach::Range && data.kind == Kind::Stasis
+            && matches!(target, Target::Point(at) if !in_range(caster.pos, at, w.range));
+        if out_of_reach
+            || self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0
             || !self.cast_a1(db, &caster, w, data, slot, target)
         {
             return Some(false);
@@ -914,10 +941,7 @@ impl Sim {
                 }
             }
             (Kind::Stasis, Target::Point(at))
-                if in_range(u.pos, at, w.range)
-                    && self.bounds.is_none_or(|(min, max)| {
-                        at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z
-                    }) =>
+                if self.bounds.is_none_or(|(min, max)| at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z) =>
             {
                 let ids = self.a1_area_targets(db, u.owner, u.id, at, data.radius, Pick::Enemy);
                 for id in ids {
