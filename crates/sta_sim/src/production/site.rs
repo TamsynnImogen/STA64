@@ -395,15 +395,23 @@ pub fn region_bounds(region: &sta_content::Region) -> Option<Bounds> {
 /// the executable, static; every Armada II engine).
 const NEBULA_SQUARE_HALF_SIDE: Fixed = Fixed::from_bits(3 << 31);
 
+/// How far past the station box the object layer looks for objects, units: a `nebulaType = 6`
+/// nebula whose centre lies farther out is never tested (read from the executable, static).
+const OBJECT_SEARCH_MARGIN: Fixed = Fixed::from_int(50);
+
 /// `region` as an obstacle to a new site, or `None` when it blocks none.
 ///
 /// The Armada II family (read from the executable, static): a nebula blocks building
 /// through the station grid when its class registers it in the planners (`addToPathPlanner`,
 /// default 1) without `canWeBuildInHere`, blocking a square of half side 1.5 × `effectRadius`
 /// padded by another `effectRadius`. The object layer passes over nebulae unless
-/// `nebulaType == 6`, which blocks in the object layer even when the grid allows building
-/// (interim stand-in: STA64 uses the region's `effectRadius` bounding square; the original
-/// tests position ± the nebula object's bounding-sphere radius, which is not yet traced).
+/// `nebulaType == 6`: such a nebula blocks, even where the grid allows building, when its
+/// centre lies strictly inside the station box grown by its bounding radius, and only when
+/// the centre is within [`OBJECT_SEARCH_MARGIN`] of that box (the object search reaches no
+/// farther). STA64 tests the same as a square of half side min(radius, margin) around the
+/// centre. INTERIM: the original's radius is the nebula model's bounding sphere and its
+/// search rounds the margin out to whole cells of a grid whose size is not read; STA64 takes
+/// the model's footprint radius when one is read, else `effectRadius`, and no cell rounding.
 /// Armada I (not measured) and Native keep STA64's rule: the region's bounding square blocks
 /// like an object.
 pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<Obstacle> {
@@ -414,9 +422,12 @@ pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<O
     let sta_content::RegionShape::Sphere { centre, radius } = region.shape else { return Some(bounds.into()) };
     let def = db.key(&region.odf).and_then(|key| db.unit(key));
     let body = def
-        .and_then(|d| d.nebula_effects)
-        .is_some_and(|e| e.role() == sta_content::NebulaKind::Blocking)
-        .then_some(bounds);
+        .filter(|d| d.nebula_effects.is_some_and(|e| e.role() == sta_content::NebulaKind::Blocking))
+        .map(|d| {
+            let reach = if d.radius > Fixed::ZERO { d.radius } else { radius };
+            let half = reach.min(OBJECT_SEARCH_MARGIN);
+            Bounds::centered(centre, half, half)
+        });
     let pathing = def.and_then(|d| d.nebula_pathing);
     let grid = if pathing.is_some_and(|p| !p.planned || p.build_inside) {
         None

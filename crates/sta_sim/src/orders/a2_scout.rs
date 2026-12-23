@@ -18,7 +18,8 @@
 //!   centre), or the scout's own position without one. A computer player's scout takes the first
 //!   live `nebulaType` 4 nebula of the map instead, in map order whatever its distance: the
 //!   engine's nearest-refuge search keeps a flag where the distance belongs, so the first
-//!   candidate always wins and the search answers a distance of one, which also leaves the
+//!   candidate wins unless a later one lies strictly within one unit of the scout (then the last
+//!   such), and the search answers a distance of one, which also leaves the
 //!   least-threatened explored cell (its third candidate) no chance once such a nebula exists.
 //!   The nebula's position is its drawn centre (a mission may move it).
 //!
@@ -216,15 +217,18 @@ impl Sim {
             };
             best = distance_squared(pos, at);
         }
-        if self.ai_seats.contains(&owner) && best > square(Fixed::ONE) && let Some(refuge) = self.first_refuge_nebula(db) {
+        if self.ai_seats.contains(&owner) && best > square(Fixed::ONE) && let Some(refuge) = self.refuge_nebula(db, pos) {
             at = refuge;
         }
         at
     }
 
-    /// The drawn centre of the map's first live `nebulaType` 4 nebula, in map order.
-    fn first_refuge_nebula(&self, db: &sta_content::ContentDb) -> Option<Vec3> {
-        self.regions.iter().enumerate().find_map(|(i, region)| {
+    /// The drawn centre of the map's first live `nebulaType` 4 nebula, in map order, unless a
+    /// later one lies strictly within one unit of `pos` (in 3D): then the last such. The engine's
+    /// search keeps its hit flag, one, as the squared-distance bound after the first hit (read
+    /// from the executable, static).
+    fn refuge_nebula(&self, db: &sta_content::ContentDb, pos: Vec3) -> Option<Vec3> {
+        let mut refuges = self.regions.iter().enumerate().filter_map(|(i, region)| {
             let sta_content::RegionShape::Sphere { centre, .. } = region.shape else { return None };
             let refuge = region.kind == sta_content::RegionKind::Nebula
                 && db.key(&region.odf).and_then(|k| db.unit(k)).and_then(|d| d.nebula_effects)
@@ -233,6 +237,8 @@ impl Sim {
                 return None;
             }
             self.region_states.position(u32::try_from(i).ok()?, centre)
-        })
+        });
+        let first = refuges.next()?;
+        Some(refuges.rfind(|at| distance_squared(pos, *at) < square(Fixed::ONE)).unwrap_or(first))
     }
 }

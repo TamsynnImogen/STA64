@@ -224,6 +224,9 @@ pub enum StockTip {
     TwoNumbers(i64, i64),
     /// Fleet Operations system detail: class tooltip followed by its authored verbose text.
     ClassDetails,
+    /// As [`ClassDetails`](Self::ClassDetails) from the verbose delay only: nothing shows at the
+    /// short delay (the Fleet Operations effect bar's icons, which set no short text).
+    VerboseClassDetails,
     /// An individual meter or subsystem, with live values.
     Readout(crate::ui::hud::readouts::ReadoutText),
 }

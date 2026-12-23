@@ -239,6 +239,28 @@ fn a_scout_not_at_red_flees_beside_its_yard_when_hit_and_a_computer_scout_into_t
     }
 }
 
+/// A later refuge strictly within one unit of the computer scout replaces the first listed;
+/// one a unit away or more does not (read from the executable, static).
+#[test]
+fn a_computer_scout_takes_a_later_refuge_only_within_one_unit() {
+    for (offset, near_wins) in [(Fixed::ZERO, true), (Fixed::from_f64(0.5), true), (Fixed::ONE, false)] {
+        let (mut sim, db) = game(Profile::Fo4);
+        let computer = ship(&mut sim, &db, 1, v(0, 100));
+        run(&mut sim, vec![
+            plan(1, 0, Fixed::ZERO),
+            order(1, 1, Order::Scout { units: vec![computer] }),
+            order(1, 2, Order::Alert { units: vec![computer], level: AlertState::Green }),
+        ], 2);
+        let at = sim.unit(computer).unwrap().pos;
+        let near = Vec3 { x: at.x + offset, ..at };
+        sim.regions.push(Region { kind: RegionKind::Nebula, odf: "st_haven".into(), shape: RegionShape::Sphere { centre: near, radius: n(150) } });
+        hit_now(&mut sim, computer);
+        run(&mut sim, Vec::new(), 1);
+        let expected = if near_wins { near } else { v(3000, 3000) };
+        assert_eq!(job(&sim, computer).0, Some(expected), "offset {offset:?}");
+    }
+}
+
 #[test]
 fn a_scout_at_red_or_hit_long_ago_does_not_flee() {
     let (mut sim, db) = game(Profile::Sta2Classic);
