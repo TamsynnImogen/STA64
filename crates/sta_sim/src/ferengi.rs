@@ -377,6 +377,7 @@ impl Sim {
 
     /// The Armada II family's salvage controller for every unowned scavenger (module notes).
     fn step_salvage(&mut self, db: &ContentDb, bounds: (Vec3, Vec3)) {
+        // INTERIM: one match-wide search phase; the original times each scavenger from its start.
         let search = self.clock.is_multiple_of(SALVAGE_SEARCH_TICKS);
         let scavengers: Vec<_> = self
             .ferengi
@@ -447,6 +448,7 @@ impl Sim {
                     && hull[0] * Fixed::from_int(SALVAGE_HULL_SHARE) >= hull[1]
                     && at.is_some_and(|at| !rival_closer(at))
                     && self.salvageable(db, wreck)
+                    // INTERIM (inferred): the original's target-disabling nebula read as a hiding nebula.
                     && self.weapons.hidden().binary_search(&wreck).is_err();
                 let Some(at) = at.filter(|_| may_go) else {
                     self.ferengi.pursuits.remove(id);
@@ -476,6 +478,8 @@ impl Sim {
     }
 
     /// A derelict craft of a seat that nobody tows: what the salvage controller looks for.
+    /// INTERIM (inferred readings, `docs/todo/odf-ainame-scavenger-tow.md`): the original's team
+    /// flag read as "a seat's craft", its target field read as "nobody tows it".
     fn salvageable(&self, db: &ContentDb, id: EntityId) -> bool {
         self.units.get(id).is_some_and(|unit| {
             unit.kind == EntityKind::Craft
