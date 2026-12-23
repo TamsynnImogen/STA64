@@ -120,14 +120,15 @@ impl InfoStyle {
         self.healthy.unwrap_or_else(healthy_colour)
     }
 
-    /// The tier of `ratio` for a unit of `race`: none (grey) without a value or below zero, healthy
+    /// The tier of `ratio` for a unit of `race` (its `race` value, which finds the race named so exactly,
+    /// not a race file's stem): none (grey) without a value or below zero, healthy
     /// above the race's `crewYellowStatus` or without a known race, low above its `crewRedStatus`,
     /// else critical, zero included.
     pub(super) fn tier(&self, race: &str, ratio: Option<f32>) -> Tier {
         let Some(ratio) = ratio.filter(|ratio| ratio.is_nan() || *ratio >= 0.0) else {
             return Tier::None;
         };
-        let Some(race) = self.races.get(race) else {
+        let Some(race) = self.races.of_unit_race(race) else {
             return Tier::Healthy;
         };
         let (yellow, red) = self
@@ -832,6 +833,22 @@ mod tests {
 
     /// Roots picks the sheet's tier colour on the owner race's crew thresholds, with zero critical and
     /// no destroyed tier; the other profiles keep the A2FOExtensions tiers.
+    /// A unit's `race` finds the race named so, not the race file of that stem (#2526 review). Names invented.
+    #[test]
+    fn crew_tiers_find_the_units_race_by_name() {
+        let race = |stem: &str, name: &str| sta_content::RaceDef {
+            stem: stem.into(), name: name.into(), display_key: None, slot: Some(0), interface: None,
+            interface_sprites: None, interface_sprites_override_global: false, single_player_music: None,
+            multiplayer_music: None, music_tracks: Vec::new(), standard_units: Vec::new(), minimal_units: Vec::new(), super_units: Vec::new(),
+            stock: [0; 4], lots_stock: [0; 4], normal_crew: None, lots_crew: None,
+        };
+        let mut style = InfoStyle { races: Races::from_defs(vec![race("zeta", "eta"), race("eta", "theta")]), ..Default::default() };
+        style.thresholds.insert("zeta".into(), (0.8, 0.4));
+        style.thresholds.insert("eta".into(), (0.3, 0.1));
+        assert_eq!(style.tier("eta", Some(0.6)), Tier::Low, "the race named eta (file zeta), not the file eta");
+        assert_eq!(style.tier("theta", Some(0.6)), Tier::Healthy);
+    }
+
     #[test]
     fn roots_tiers_follow_the_races_crew_thresholds() {
         let sheet = |text: &str| StockLayout::new(&sta_content::GuiCfg::parse("tiers.cfg", text).0.layout_auto(), Vec2::new(1600.0, 1200.0));

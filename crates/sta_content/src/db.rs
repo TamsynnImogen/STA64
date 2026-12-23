@@ -254,14 +254,15 @@ impl ContentDb {
         self.race_officer_events.iter().find(|(key, _)| key.eq_ignore_ascii_case(race.trim())).map(|(_, event)| event.as_str())
     }
 
-    /// The colour a scripted mission draws an object of race `race` (a unit race key, any case) in: the team colour
-    /// table entry its race is looked up to ([`crate::Races::mission_colour_entries`]), the engine's null colour
+    /// The colour a scripted mission draws an object of race `race` in: `race` is a unit's `race` value, which finds
+    /// a race only when it equals the race file's `name` exactly, letter case included, as in the originals (read
+    /// from the executables, static). The colour is the team colour table entry that race is looked up to ([`crate::Races::mission_colour_entries`]), the engine's null colour
     /// (black, inferred) where the file does not set that entry. `None` where the profile has no such rule (Armada I
     /// is not read, STA64's own profile has none), the race is not one of the race files', or no table is loaded:
     /// the object keeps its team's colour. Skirmish and multiplayer never ask (the caller's test).
     pub fn mission_race_colour(&self, race: &str) -> Option<[Fixed; 3]> {
         let race = race.trim();
-        let &(_, entry) = self.race_colour_entries.iter().find(|(key, _)| key.eq_ignore_ascii_case(race))?;
+        let &(_, entry) = self.race_colour_entries.iter().find(|(name, _)| name == race)?;
         if self.team_palette.is_empty() {
             return None;
         }
