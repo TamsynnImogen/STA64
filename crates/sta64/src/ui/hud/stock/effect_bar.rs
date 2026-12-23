@@ -330,14 +330,15 @@ mod tests {
         assert_eq!(blinks, vec![true, false, false, false, true, true, false]);
     }
 
-    /// The phase follows game time: it changes every four tenths of a game second, so at double game speed (twice the
-    /// ticks per real second) twice as often in real time, and not at all while no tick passes.
+    /// The phase follows game time: it changes every half period of the flash interval, counted in sim ticks, so at
+    /// double game speed (twice the ticks per real second) twice as often in real time, and not at all while no tick
+    /// passes.
     #[test]
-    fn the_blink_alternates_every_four_tenths_of_a_game_second() {
-        let ticks = |secs: f64| (secs * f64::from(TICK_HZ)).round() as u64;
-        assert!(blink_on(0) && blink_on(ticks(0.4) - 1));
-        assert!(!blink_on(ticks(0.4)) && !blink_on(ticks(0.8) - 1));
-        assert!(blink_on(ticks(0.8)));
+    fn the_blink_alternates_every_half_period_of_game_time() {
+        let half = BLINK_HALF_TICKS;
+        assert!(blink_on(0) && blink_on(half - 1));
+        assert!(!blink_on(half) && !blink_on(2 * half - 1));
+        assert!(blink_on(2 * half));
     }
 
     /// The blink reads the sim's tick, not the app's clock: real time passing with the tick held keeps the phase.
@@ -356,7 +357,7 @@ mod tests {
         view.tick = BLINK_HALF_TICKS;
         world.resource_mut::<HudFeed>().view = Arc::new(view);
         let off = colour(&mut world);
-        assert_ne!(off, on, "the next phase after 0.4 game seconds");
+        assert_ne!(off, on, "the next phase after one half period of game time");
         assert_eq!(off, Some(tint(db.profile(), true, true, None)));
     }
 
