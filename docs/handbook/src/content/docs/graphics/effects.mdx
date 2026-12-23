@@ -15,6 +15,7 @@ sources:
   - crates/sta64/src/render/construction.rs
   - crates/sta64/src/render/fx/stock_shields_down.rs
   - crates/sta64/src/render/fx/stock_shield_hits.rs
+  - crates/sta_sim/src/combat/ordnance_motion.rs
   - crates/sta64/src/render/fx/stock_bubbles.rs
   - crates/sta64/src/render/overlays/bubble.rs
   - crates/sta64/src/render/nebula.rs
@@ -198,14 +199,14 @@ ShieldDown = "sample_shields_down"
 
 In the Roots profile a positive `shieldScale` multiplies the radii of the
 craft's shield where shots meet it: a beam ends on that larger shield, about the
-same centre; its shield hits, shields-down drawing and special-weapon shield
+same centre, and a torpedo detonates on it; its shield hits, shields-down drawing and special-weapon shield
 bubbles are drawn `shieldScale` times larger as well, on every craft; 0, the
 default, or a negative value changes nothing. A small craft
 drawn larger in the normal view (see [Models](../models/#small-craft-in-the-normal-view))
 has them drawn at that size too, times the key. It also makes a craft's selection
 bubble (the Armada II look's selection effect) that many times larger; a station or
-other object keeps its size. Its other Roots effects (the volume projectiles
-hit, and the size of the default Roots selection marker) are not applied yet.
+other object keeps its size. Its other Roots effect, the size of the default Roots selection marker, is not
+applied yet.
 No other profile reads it.
 
 ### Special-weapon waves

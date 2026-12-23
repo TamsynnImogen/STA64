@@ -51,6 +51,16 @@ const PROBE_SCAN_DEFAULT: f64 = 200.0;
 /// the chain pulsar share their control but have a flight of their own and are not covered.
 pub const TORPEDO_CLASSES: &[&str] = &["photontorpedo", "polerontorpedo", "shieldremovingtorpedo"];
 
+/// The Fleet Operations hooks' own torpedo class. Its shots run the engine's stock missile routine
+/// (the hooks build its class on the missile's init, control and flight; read from the hooks, static).
+pub const UNI_TORPEDO_CLASS: &str = "unitorpedo";
+
+/// Whether a shot of ordnance class `class` (lower case) flies under `ordnance_flight` in `profile`:
+/// one of [`TORPEDO_CLASSES`], or [`UNI_TORPEDO_CLASS`] where a Fleet Operations hook defines it.
+pub fn flies_as_torpedo(profile: crate::Profile, class: &str) -> bool {
+    TORPEDO_CLASSES.contains(&class) || (profile.has_fo_hook() && class == UNI_TORPEDO_CLASS)
+}
+
 /// The ordnance class of a mining beam (freighters' and orbital stations').
 pub const MINING_BEAM_CLASS: &str = "minebm";
 
@@ -904,7 +914,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             _ => {
                 d.shot_speed = o.fixed("shotSpeed");
                 // A torpedo's life, read by the sim under `ordnance_flight` (the other classes' lives are read elsewhere or not at all).
-                if ord_class.as_deref().is_some_and(|c| TORPEDO_CLASSES.contains(&c)) {
+                if ord_class.as_deref().is_some_and(|c| flies_as_torpedo(profile, c)) {
                     d.base.life_span = signed(&mut o, "lifeSpan");
                 }
                 // A mining beam (class `minebm`) is not one of the drawn beam classes above and stays a
@@ -2936,5 +2946,19 @@ mod look_tests {
         let w = sta_odf::resolve("w", &mut |_| Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned())).unwrap();
         let o = sta_odf::resolve("o", &mut |_| Some("classLabel = \"probetorpedo\"\n".to_owned())).unwrap();
         assert_eq!(weapon_def_for_profile("w", &w, Some(&o), crate::Profile::Fo4, false, &mut Vec::new()).0.probe, None);
+    }
+
+    /// The hooks' torpedo class runs the stock missile routine: its `lifeSpan` is read for the flight
+    /// where a Fleet Operations hook defines the class, and nowhere else.
+    #[test]
+    fn uni_torpedo_life_is_read_where_a_hook_defines_the_class() {
+        for profile in crate::Profile::ALL {
+            let d = def_in(profile, "unitorpedo", "lifeSpan = 3\n");
+            assert_eq!(d.kind, WeaponKind::Projectile, "{profile:?}");
+            let read = profile.has_fo_hook();
+            assert_eq!(d.base.life_span, read.then(|| Fixed::from_int(3)), "{profile:?}");
+            assert_eq!(flies_as_torpedo(profile, "unitorpedo"), read, "{profile:?}");
+            assert!(flies_as_torpedo(profile, "photontorpedo"), "{profile:?}");
+        }
     }
 }

@@ -1,8 +1,9 @@
 //! The flight of a torpedo under `ordnance_flight` (issue #1068, stock Armada II).
 //!
-//! A shot of a torpedo class ([`sta_content::weapon::TORPEDO_CLASSES`]) whose ordnance names a
-//! `lifeSpan` is flown as the original flies it, instead of homing on its target's current
-//! position every tick:
+//! A shot of a torpedo class ([`sta_content::weapon::TORPEDO_CLASSES`], and under the Fleet
+//! Operations profiles the hooks' [`sta_content::weapon::UNI_TORPEDO_CLASS`], which runs the same
+//! stock missile routine: read from the hooks, static) whose ordnance names a `lifeSpan` is flown
+//! as the original flies it, instead of homing on its target's current position every tick:
 //!
 //! - It has a life, `lifeSpan`, counted from the tick it was fired. On the tick the life has
 //!   run out it vanishes with no effect and no hit event (measured, repeated; the exact tick
@@ -105,7 +106,7 @@ pub(super) fn stock(profile: Profile) -> bool {
 
 /// The shot's life in ticks. Other profiles keep the authored positive-life rule.
 pub(super) fn life_ticks(profile: Profile, features: &Features, w: &WeaponDef) -> Option<u64> {
-    if !features.ordnance_flight || w.kind != WeaponKind::Projectile || !sta_content::weapon::TORPEDO_CLASSES.contains(&w.class.0.as_str()) {
+    if !features.ordnance_flight || w.kind != WeaponKind::Projectile || !sta_content::weapon::flies_as_torpedo(profile, &w.class.0) {
         return None;
     }
     let life = if stock(profile) {

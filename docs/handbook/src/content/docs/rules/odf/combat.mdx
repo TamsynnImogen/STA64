@@ -43,6 +43,7 @@ sources:
   - crates/sta64/src/render/fx/stock_shots.rs
   - crates/sta_sim/src/combat/fire_node.rs
   - crates/sta_sim/src/combat/flight.rs
+  - crates/sta_sim/src/combat/ordnance_motion.rs
   - crates/sta64/src/render/fx/weapons.rs
   - crates/sta64/src/render/fx/impacts.rs
   - crates/sta_sim/src/combat/invalid_target.rs
@@ -760,6 +761,23 @@ less, gives the original engine a zero divided by zero there, which counts as a
 hit: such a shooter always hits, and such a target is always hit (in Roots
 with `hitChanceMod` 1 or 2 it is rolled as a stopped target). A station you
 want to miss sometimes needs a physics file with a positive `combatSpeed`.
+
+A torpedo (`photontorpedo`, `polerontorpedo`, `shieldremovingtorpedo`, and in
+the Fleet Operations profiles also `unitorpedo`) flies the engine's missile
+flight: it lives `lifeSpan` seconds, turns at most `omegaTurn` while its
+`seekTime` runs and then heads straight for its target. While the target's
+shields are up and the ordnance does not set `ignoreShield`, it detonates where
+it enters the target's shield ellipsoid, in Armada I and in every Armada II
+game, Fleet Operations and Roots included; in Roots a positive `shieldScale` on
+the target makes that shield larger (see
+[Shields down and shield size](../../../graphics/effects/#shields-down-and-shield-size)).
+
+```ini title="mymod_bolt.odf"
+classLabel = "unitorpedo"
+lifeSpan = 4
+seekTime = 0.5
+omegaTurn = 1.5
+```
 
 Impact explosions (`explosionHit`, `explosionShieldHit`) are a Fleet
 Operations hook feature. A photon or Uni torpedo shows `explosionShieldHit`

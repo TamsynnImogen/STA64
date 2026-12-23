@@ -1421,6 +1421,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         distance_below_grid: signed(&mut r, "distanceBelowGrid"),
         move_below_combat_area: r.flag("moveBelowCombatArea"),
         shield_pad: signed(&mut r, "shieldPad"),
+        shield_scale: signed(&mut r, "shieldScale"),
         max_extra_weapons: whole(&mut r, "maxExtraWeapons"),
         extra_weapon_hardpoints: list("extraWeaponHardpoints"),
         can_attack: r.flag("canAttack"),
@@ -1998,7 +1999,7 @@ maxRotationSpeed = 0.5
              hullTargetHardpoints = \"hp01\" \"\" \"hp03\"\ncriticalTargetHardpoints = \"hp10\"\n\"hp11\" \"hp12\"\n\
              enginesTargetHardpoints = \"e1\" \"e2\"\nsensorsTargetHardpoints = \"s1\"\nweaponsSparkTime = 1.5\n\
              shipType = \"F\"\nisHero = 1\nselfDestruct = \"GSelfD\"\nmissileDetonator = \"gdeton\"\ndefaultGreenAlert = 0\n\
-             alwaysUseSpecialWeapons = 1\ndamagedScan = 250\navoidanceClass = 3\ncollisionRadius = 12.5\ndistanceBelowGrid = 50\nshieldPad = -2\n\
+             alwaysUseSpecialWeapons = 1\ndamagedScan = 250\navoidanceClass = 3\ncollisionRadius = 12.5\ndistanceBelowGrid = 50\nshieldPad = -2\nshieldScale = 1.5\n\
              maxExtraWeapons = 2\ncanAttack = 0\ncanAttackPlanets = 1\ncanOnlyAttackPlanets = 0\nrecyclesInPlace = 1\n\
              shipIsBuiltByEvolution = 1\nshipIsBuiltByShips = 0\nhealthRate = 0.2\npercentNebulaWarn = 0.5\n\
              dockingSpeedFactor = 0.25\ndecommissionValue = 40\naiName = \"Fed_Destroyer\"\n\
@@ -2019,6 +2020,9 @@ maxRotationSpeed = 0.5
         assert_eq!((s.damaged_scan, s.avoidance_class, s.max_extra_weapons), (Some(Fixed::from_int(250)), Some(3), Some(2)));
         assert_eq!((s.collision_radius, s.shield_pad), (Some(Fixed::from_f64(12.5)), Some(Fixed::from_int(-2))));
         assert_eq!(s.distance_below_grid, Some(Fixed::from_int(50)));
+        assert_eq!(s.shield_scale, Some(Fixed::from_f64(1.5)));
+        assert_eq!(d.shield_contact_scale(crate::Profile::Fo4), Some(Fixed::from_f64(1.5)), "Roots reads it");
+        assert_eq!(d.shield_contact_scale(crate::Profile::Fo3), None, "no other game does");
         assert_eq!(s.can_attack, Some(false));
         assert_eq!((s.can_attack_planets, s.can_only_attack_planets, s.recycles_in_place), (Some(true), Some(false), Some(true)));
         assert_eq!((s.built_by_evolution, s.built_by_ships), (Some(true), Some(false)));
