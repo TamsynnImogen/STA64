@@ -354,9 +354,14 @@ A background planet (`classLabel = "planet_obj"`) and a black hole turn slowly
 about their own up axis at `Rotation` radians a second of game time (positive
 turns counter-clockwise seen from above, negative the other way). Without the
 key a background planet turns at a small default rate, a black hole at a
-slightly faster one. A generic background object (`background_obj`) never
-turns, whatever the key says. An ion storm turns the other way (clockwise) by
-`Rotation` radians per update, not per second; STA64 steps it once per
+slightly faster one. A background planet placed tilted does not keep a steady
+axis: each step turns it in its own frame about the axis its up direction
+points along in the map, so its tilt slowly wanders as it turns. A black hole
+always turns about its own up axis. A generic background object
+(`background_obj`) never turns, whatever the key says. An ion storm turns the
+other way (clockwise) by `Rotation` radians per update, not per second. Each
+mesh piece of its model turns about its own up axis, and a piece attached to
+another turns with it as well, so nested pieces turn faster. STA64 steps it once per
 simulation step, where the original steps it once per drawn frame, so its speed
 there follows the frame rate. A wormhole and a utritium ball ignore the key: no
 game applies it to them. This holds in stock Armada II, Fleet Operations 3.x,

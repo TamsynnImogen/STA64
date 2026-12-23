@@ -899,7 +899,7 @@ impl Plugin for MapPlugin {
                     radar_camera,
                     pause_spin,
                     move_rocks.after(pause_spin),
-                    crate::render::spin::turn,
+                    (crate::render::spin::spin_mesh_nodes, crate::render::spin::turn, crate::render::spin::up_spin),
                     (sky::apply_script_background, sky_follows_camera).chain(),
                     hud,
                     hud_toggle,
@@ -1246,7 +1246,7 @@ fn pause_spin(
     added: Query<Entity, Added<crate::render::fog_objects::OutOfSight>>,
     mut removed: RemovedComponents<crate::render::fog_objects::OutOfSight>,
     children: Query<&Children>,
-    spinning: Query<(), Or<(With<crate::render::spin::Turn>, With<crate::render::planet::CloudSpin>, With<crate::render::planet::CloudWobble>, With<RockMotion>)>>,
+    spinning: Query<(), Or<(With<crate::render::spin::Turn>, With<crate::render::spin::UpSpin>, With<crate::render::planet::CloudSpin>, With<crate::render::planet::CloudWobble>, With<RockMotion>)>>,
 ) {
     for gate in &added {
         for d in children.iter_descendants(gate) {
@@ -1895,8 +1895,9 @@ fn rebuild(
             scale,
             diffuse_tint: false,
         };
-        // A resource rock's model turns on a pivot below the object, which `render::units::place` leaves alone.
-        let under = crate::render::spin::scenery_pivot(ctx.commands, entity, &class, odf, crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]), content.profile().is_armada2());
+        // A resource rock's model turns on a pivot below the object, which `render::units::place` leaves alone. The
+        // map's own orientation of the object (under the untilted map root) sets a background planet's spin axis.
+        let under = crate::render::spin::scenery_pivot(ctx.commands, entity, &class, odf, crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]), content.profile().is_armada2(), tf.rotation);
         let stats = model_scene::spawn(&mut ctx, &model, under);
         // An Armada I planet's nimbus (`planets.spr`), looked up by the planet's model name.
         if class == "planet_obj" {
