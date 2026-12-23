@@ -879,7 +879,10 @@ impl Sim {
                         self.latch_commanded_special(&db, c.player, id, *slot, *target);
                     }
                     // A toggled special switched off in reach fires no shot ([`Sim::a2_toggle_refire`]).
-                    let switch_off = self.a2_toggle_refire(&db, id, *slot, *target) && self.a2_special_in_reach(&db, id, *slot, *target);
+                    // Out of reach the order is held whether or not the switch-off took or the
+                    // special is ready: the order path asks neither (executable, static).
+                    let refire = self.a2_toggle_refire(&db, id, *slot, *target);
+                    let switch_off = refire && self.a2_special_in_reach(&db, id, *slot, *target);
                     match self.order_a2_special(&db, c.player, id, *slot, *target)
                         .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
                     {
@@ -907,7 +910,8 @@ impl Sim {
                         // `special_order_approach`: out of reach, the order is kept and the craft
                         // closes in. It replaces the craft's orders; without `warpEnable` it also
                         // ends the warp (a stop), with it the warp is left alone.
-                        Some(false) if !self.mine_cast && self.a2_special_wants_approach(&db, c.player, id, *slot, *target) => {
+                        Some(false) if !self.mine_cast && (self.a2_special_wants_approach(&db, c.player, id, *slot, *target)
+                            || refire && self.a2_special_hold_valid(&db, c.player, id, *slot, *target)) => {
                             if self.special_warp_enabled(&db, id, *slot) {
                                 self.clear_orders_keeping_warp(c.player, id);
                             } else {

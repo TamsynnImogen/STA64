@@ -102,7 +102,8 @@ Part of [ODF files](../). The key table is on that page.
   distance.
 - **Transwarp drive** (`transwarpconduit` weapon with a `transwarpdrive`
   ordnance, Armada II family). When it fires, the caster is ordered to the
-  point `initialDistance` ahead of its nose (absent: the caster stays put);
+  point `initialDistance` ahead of its nose, along its pitch, so a climbing or
+  diving ship heads up or down (absent: the caster stays put);
   after the ordnance's `lifeSpan` it jumps to the point it was fired at and
   stops. A `switchToAttack` follow-up order replaces the short move; with
   `switchToAttack` off, `needTarget` on gives a stop that replaces it too. The
@@ -317,7 +318,12 @@ and then ends at once, as in the original. A beam or area-effect weapon (classes
 the reload its switch-on started still runs: the order is used up and the weapon
 stays on. Switching off does not start a new reload, so after that one has run
 out the weapon switches off at once; a weapon with no shot delay has no such
-wait. Gate and fusion specials still refuse such an order.
+wait. Out of reach, the order is kept even when that switch-off was ignored or
+the special could not fire now: the craft closes in and triggers the special
+once on arrival, which switches a beam still running off (or is ignored again
+while its reload runs) and fires a switched-off one at the new target when it
+is ready; either way the order is then used up. Gate and fusion specials still
+refuse such an order.
 
 ```ini title="myshield_pd.odf (weapon)"
 classLabel = "ordnancedefenseweapon"

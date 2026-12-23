@@ -913,6 +913,30 @@ fn transwarp_drive_orders_its_caster_initial_distance_ahead_until_the_jump() {
     }
 }
 
+/// `initialDistance` goes along the caster's 3-D front (Armada II family, read from the executables, static): a
+/// craft pitched nose up is ordered to a point above its height, not level ahead of it.
+#[test]
+fn transwarp_drive_orders_a_pitched_caster_along_its_nose() {
+    use crate::kinematics::attitude::{cos_sin, Attitude};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut drive = special("drive", A2Effect::TranswarpDrive { initial: fixed(400) }, A2Target::Point, false);
+        drive.a2_special.as_mut().unwrap().flight = 3;
+        drive.base.switch_to_attack = Some(false);
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drive"]))
+            .weapon(drive).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let pitch = Fixed::ONE / fixed(4);
+        sim.units.get_mut(caster).unwrap().attitude = Some(Attitude { pitch, ..Attitude::default() });
+        sim.step(&[cast(0, caster, 0, Target::Point(pos(150)))]);
+        let (cos, sin) = cos_sin(pitch);
+        let ahead = sim.unit(caster).unwrap().target.expect("ordered ahead");
+        assert_eq!((ahead.x, ahead.y, ahead.z), (cos * fixed(400), sin * fixed(400), Fixed::ZERO), "{profile:?}");
+        assert!(ahead.y > Fixed::ZERO, "{profile:?}: up along the nose");
+    }
+}
+
 /// A drive whose launcher clears `targetLocation`, fired at an enemy craft, as `profile` reads it.
 fn drive_at_object(profile: Profile) -> (Sim, EntityId, EntityId) {
     let mut drive = special("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Entity, false);

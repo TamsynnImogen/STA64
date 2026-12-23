@@ -375,11 +375,19 @@ impl Sim {
         // Armada I's process belongs to the mission script; the Armada II family's is its owner's order.
         let commanded = db.profile() != Profile::Sta1Classic;
         let player = if commanded { self.units.get(id).map_or(PlayerId::SCRIPT, |u| u.owner) } else { PlayerId::SCRIPT };
-        if self.order_a2_special(db, player, id, slot, target)
-            .or_else(|| self.order_a1_special(db, player, id, slot, target)) == Some(true)
+        // A held order at a running toggled special ([`Sim::a2_toggle_refire`]) triggers it only
+        // once in reach, as a switch-off (dropped while its shot timer runs); out of reach the
+        // craft only closes in (read from the executable, static).
+        let refire = commanded && self.a2_toggle_refire(db, id, slot, target);
+        let switch_off = refire && self.a2_special_in_reach(db, id, slot, target);
+        if (!refire || switch_off)
+            && self.order_a2_special(db, player, id, slot, target)
+                .or_else(|| self.order_a1_special(db, player, id, slot, target)) == Some(true)
         {
             self.finish_a1_special_attack(id);
-            if commanded {
+            if switch_off {
+                self.after_toggle_switch_off(db, (player, 0), id, slot, target);
+            } else if commanded {
                 self.after_commanded_special(db, (player, 0), id, slot, target, false);
             }
             return;
