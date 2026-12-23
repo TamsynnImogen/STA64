@@ -260,7 +260,7 @@ impl Sim {
                     if rule.projectile {
                         if award_xp { self.credit_rank_kill(target, caster.id); }
                         self.specials.a2.shots.push(Shot { source: caster.id, owner: caster.owner, target, weapon: weapon.key,
-                            at: caster.pos, expires: self.clock.saturating_add(rule.flight.max(1)) });
+                            at: caster.pos, expires: self.clock.saturating_add(rule.flight.max(1)), aim: EntityId::NONE });
                     } else {
                         self.despawn(target, award_xp.then_some(caster.id));
                     }
@@ -296,7 +296,7 @@ impl Sim {
                     } else { 1 };
                     if rule.flight == 0 || flight <= rule.flight {
                         self.specials.a2.shots.push(Shot { source: caster.id, owner: caster.owner,
-                            target: EntityId::NONE, weapon: weapon.key, at: point, expires: self.clock.saturating_add(flight) });
+                            target: EntityId::NONE, weapon: weapon.key, at: point, expires: self.clock.saturating_add(flight), aim: EntityId::NONE });
                     }
                 }
             }
@@ -530,7 +530,7 @@ impl Sim {
         if !in_arc || !self.weapons.ammunition.spend(&caster, def, w.ammunition_cost) { return None; }
         self.events.push(SimEvent::Fired { shooter: caster.id, weapon: w.key, hardpoint: mount, target: Target::Entity(target) });
         self.impact_fleet_special(db, w, Shot { source: caster.id, owner: caster.owner, target,
-            weapon: w.key, at: caster.pos, expires: self.clock }, ability.kind);
+            weapon: w.key, at: caster.pos, expires: self.clock, aim: EntityId::NONE }, ability.kind);
         (!self.units.contains(caster.id)).then_some(caster.owner)
     }
 }
