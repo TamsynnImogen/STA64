@@ -163,6 +163,16 @@ fn weapon_at_with<'a>(
     Some((mount, w, w.a2_special?))
 }
 
+/// How many ticks a special's shot lives from its launch: its `flight`, at least one tick. In the Armada II family a
+/// micro drain whose `lifeSpan` gives no tick expires at its first update, before it moves or hits (read from the
+/// executable, static; the Fleet Operations engines and hooks leave it alone).
+fn shot_life(profile: Profile, rule: A2SpecialDef) -> Tick {
+    if profile.is_armada2() && matches!(rule.effect, A2Effect::MicroDrain { .. }) && rule.flight == 0 {
+        return 0;
+    }
+    rule.flight.max(1)
+}
+
 fn terrain_artillery(weapon: &WeaponDef, rule: A2SpecialDef) -> bool {
     weapon.fleet_policy.terrain_only && matches!(rule.effect, A2Effect::FleetOps(ability)
         if ability.kind == sta_content::def::FleetSpecialKind::TerrainArtillery)
@@ -1423,7 +1433,7 @@ impl Sim {
                 hardpoint: mount as u8,
                 target: Target::Entity(target),
             });
-            let expires = self.clock.saturating_add(rule.flight.max(1));
+            let expires = self.clock.saturating_add(shot_life(db.profile(), rule));
             if rule.effect.sustained_beam() {
                 let delay = match rule.effect {
                     A2Effect::HoldingBeam { delay, .. } => delay,
@@ -1449,7 +1459,7 @@ impl Sim {
                     next_pulse: self.clock.saturating_add(delay),
                     mine: self.mine_cast,
                 });
-            } else {
+            } else if expires > self.clock {
                 self.specials.a2.shots.push(Shot {
                     source: id,
                     owner: caster.owner,
@@ -1459,6 +1469,8 @@ impl Sim {
                     expires,
                 });
             }
+            // A shot with no tick of life ([`shot_life`]) is fired and spent at once: it is never held, so a cast made
+            // after this tick's special-shot update leaves nothing behind for the next tick.
         }
         Some(true)
     }

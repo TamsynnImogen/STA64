@@ -2780,7 +2780,7 @@ fn micro_drain_flies_as_its_model_along_a_straight_line_until_life_span_or_hit()
     use sta_content::Profile;
     let t = table();
     let mut micro = weapon("w_micro", MICRO_CLASS, WeaponKind::Projectile, ShotLook {
-        geometry: Some("Wmicro.SOD".into()),
+        geometry: Some("Xdrain.SOD".into()),
         life_span: Some(0.5),
         ..ShotLook::default()
     });
@@ -2788,7 +2788,7 @@ fn micro_drain_flies_as_its_model_along_a_straight_line_until_life_span_or_hit()
 
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let spec = stock_spec_in(RenderProfile::Stock, profile, &micro, &t).unwrap_or_else(|| panic!("{profile:?}"));
-        assert_eq!((spec.path, spec.model.as_deref(), spec.life), (ShotPath::Model, Some("wmicro"), 0.5), "{profile:?}");
+        assert_eq!((spec.path, spec.model.as_deref(), spec.life), (ShotPath::Model, Some("xdrain"), 0.5), "{profile:?}");
         assert_eq!(stock_spec_in(RenderProfile::Refit, profile, &micro, &t), None, "{profile:?}");
     }
     for profile in [Profile::Sta1Classic, Profile::Native] {
@@ -2818,7 +2818,7 @@ fn micro_drain_flies_as_its_model_along_a_straight_line_until_life_span_or_hit()
         let tick = app.world().resource::<AnimClock>().tick();
         let mut q = app.world_mut().query::<(&StockShot, &super::super::a1::OrdnanceModel, &Transform, &Visibility)>();
         for (s, m, tf, vis) in q.iter(app.world()) {
-            assert_eq!((s.path, m.name.as_str(), m.field), (ShotPath::Model, "wmicro", None));
+            assert_eq!((s.path, m.name.as_str(), m.field), (ShotPath::Model, "xdrain", None));
             assert_eq!(tf.scale, Vec3::ONE, "unit scale");
             if let Geom::Model { c, dir } = s.geom {
                 assert_eq!((tf.translation, *vis), (c, Visibility::Inherited));
@@ -2858,7 +2858,7 @@ fn transwarp_drive_places_its_model_ahead_of_the_shooter_facing_the_destination(
     use sta_content::Profile;
     let t = table();
     let mut drive = weapon("w_twarp", TRANSWARP_DRIVE_CLASS, WeaponKind::Projectile, ShotLook {
-        geometry: Some("Wtwarp.SOD".into()),
+        geometry: Some("Xjump.SOD".into()),
         life_span: Some(0.5),
         ..ShotLook::default()
     });
@@ -2874,7 +2874,7 @@ fn transwarp_drive_places_its_model_ahead_of_the_shooter_facing_the_destination(
 
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let spec = stock_spec_in(RenderProfile::Stock, profile, &drive, &t).unwrap_or_else(|| panic!("{profile:?}"));
-        assert_eq!((spec.path, spec.model.as_deref(), spec.life), (ShotPath::Model, Some("wtwarp"), 0.5), "{profile:?}");
+        assert_eq!((spec.path, spec.model.as_deref(), spec.life), (ShotPath::Model, Some("xjump"), 0.5), "{profile:?}");
         assert_eq!(stock_spec_in(RenderProfile::Refit, profile, &drive, &t), None, "{profile:?}");
     }
     for profile in [Profile::Sta1Classic, Profile::Native] {
@@ -2904,7 +2904,7 @@ fn transwarp_drive_places_its_model_ahead_of_the_shooter_facing_the_destination(
             app.update();
             let mut q = app.world_mut().query::<(&StockShot, &super::super::a1::OrdnanceModel, &Transform, &Visibility)>();
             for (s, m, tf, vis) in q.iter(app.world()) {
-                assert_eq!((s.path, m.name.as_str(), m.field), (ShotPath::Model, "wtwarp", None));
+                assert_eq!((s.path, m.name.as_str(), m.field), (ShotPath::Model, "xjump", None));
                 assert_eq!(tf.scale, Vec3::ONE, "unit scale");
                 if let Geom::Model { c, dir } = s.geom {
                     assert_eq!((tf.translation, *vis), (c, Visibility::Inherited));
@@ -2940,4 +2940,151 @@ fn transwarp_drive_places_its_model_ahead_of_the_shooter_facing_the_destination(
     let a2_poses = run_drive(Profile::Sta2Classic, 2);
     assert!(!a2_poses.is_empty());
     assert!((a2_poses[0].1 - Vec3::X).length() < 1e-3, "stock A2 transwarp drive should ignore target entity and keep forward (+X), got {:?}", a2_poses[0].1);
+}
+
+/// One special-weapon model shot of `w` from unit 1's hardpoint 0 at unit 2, fired at tick 4: per update the tick and
+/// the drawn shots' (position, front); plus whether anything else (today's drawing) was drawn for it.
+fn run_model_shot(db: &ContentDb, w: &'static str, target_x: i32, hits: Vec<(u64, &'static str)>, updates: usize) -> (Vec<(u64, Vec3, Vec3)>, bool) {
+    let mut setup = Setup { db: db.clone(), events: vec![(4, w, 0, 2)], hits, ..Setup::new(ShotCfg::default()) };
+    setup.target_x = target_x;
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    let mut samples = Vec::new();
+    let mut other = false;
+    for _ in 0..updates {
+        app.update();
+        let tick = app.world().resource::<AnimClock>().tick();
+        let mut q = app.world_mut().query::<(&StockShot, &super::super::a1::OrdnanceModel, &Transform, &Visibility)>();
+        for (s, _, tf, vis) in q.iter(app.world()) {
+            assert_eq!(tf.scale, Vec3::ONE, "unit scale");
+            if let Geom::Model { c, dir } = s.geom {
+                assert_eq!((tf.translation, *vis), (c, Visibility::Inherited));
+                assert!((tf.rotation * Vec3::NEG_Z).distance(dir.normalize()) < 1e-4);
+                samples.push((tick, c, dir));
+            }
+        }
+        other |= !fx_rows(&mut app).is_empty();
+    }
+    (samples, other)
+}
+
+fn model_shot_db(profile: sta_content::Profile, name: &str, w: WeaponDef) -> ContentDb {
+    let mut ship = UnitDef::new("t_ship", "cruiser");
+    ship.hardpoints = vec![Hardpoint { weapon: DefRef::new(name), node: "hp_a".into(), arc: None }];
+    ContentBuilder::default().profile(profile).weapon(w).unit(ship).unit(UnitDef::new("t_target", "cruiser")).build().unwrap()
+}
+
+/// #2333 (B10b): in the Armada II family a micro drain whose `lifeSpan` gives no tick expires at its first update:
+/// nothing is drawn for it, with or without a model, and not today's drawing either.
+#[test]
+fn micro_with_zero_life_span_draws_nothing() {
+    use sta_content::Profile;
+    let t = table();
+    for (life, geometry) in [(0.0, Some("Xpod.SOD")), (-1.0, Some("Xpod.SOD")), (0.0, None), (0.001, Some("Xpod.SOD"))] {
+        let mut micro = weapon("w_micro", MICRO_CLASS, WeaponKind::Projectile, ShotLook {
+            geometry: geometry.map(Into::into),
+            life_span: Some(life),
+            ..ShotLook::default()
+        });
+        micro.shot_speed = Fixed::from_int(600);
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let spec = stock_spec_in(RenderProfile::Stock, profile, &micro, &t).unwrap_or_else(|| panic!("{profile:?} {life}"));
+            assert_eq!((spec.path, spec.model.as_deref(), spec.life), (ShotPath::Model, None, 0.0), "{profile:?} {life}");
+        }
+        let db = model_shot_db(Profile::Fo4, "w_micro", micro.clone());
+        let mut setup = Setup { db, events: vec![(4, "w_micro", 0, 2)], ..Setup::new(ShotCfg::default()) };
+        setup.target_x = 0;
+        let mut app = setup.app(Some(RenderProfile::Stock));
+        for _ in 0..20 {
+            app.update();
+            assert!(shots(&mut app).is_empty(), "lifeSpan {life}: a shot was drawn");
+            assert!(fx_rows(&mut app).is_empty(), "lifeSpan {life}: today's drawing was drawn");
+        }
+    }
+}
+
+/// #2333 (B10b): in the Armada II family a micro drain without `lifeSpan` is drawn until its hit, past the time its
+/// straight flight takes to where its target was at launch; with no hit it ends with its target.
+#[test]
+fn micro_without_life_span_is_drawn_until_the_hit() {
+    use sta_content::Profile;
+    let t = table();
+    let mut micro = weapon("w_micro", MICRO_CLASS, WeaponKind::Projectile, ShotLook {
+        geometry: Some("Xpod.SOD".into()),
+        life_span: None,
+        ..ShotLook::default()
+    });
+    // 600 units to the target at launch in half a second.
+    micro.shot_speed = Fixed::from_int(1200);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let spec = stock_spec_in(RenderProfile::Stock, profile, &micro, &t).unwrap();
+        assert_eq!((spec.path, spec.model.as_deref()), (ShotPath::Model, Some("xpod")), "{profile:?}");
+        assert!(spec.life.is_infinite(), "{profile:?}");
+    }
+    let db = model_shot_db(Profile::Fo4, "w_micro", micro);
+    // The target moves away along x; the hit comes at tick 60.
+    let (samples, other) = run_model_shot(&db, "w_micro", 3000, vec![(60, "w_micro")], 80);
+    assert!(!other, "only the model is drawn");
+    let last = samples.last().unwrap().0;
+    assert!((55..=60).contains(&last), "drawn until the hit at tick 60, last seen at {last}");
+    // Straight: every front is the first.
+    assert!(samples.iter().all(|(_, _, d)| (d.normalize() - samples[0].2.normalize()).length() < 1e-4));
+
+    // No hit: drawn on while the target lives, ended when it is gone (tick 50).
+    let mut setup = Setup { db, events: vec![(4, "w_micro", 0, 2)], target_until: Some(50), ..Setup::new(ShotCfg::default()) };
+    setup.target_x = 3000;
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    let mut last_tick = 0;
+    for _ in 0..80 {
+        app.update();
+        if !shots(&mut app).is_empty() {
+            last_tick = app.world().resource::<AnimClock>().tick();
+        }
+    }
+    assert!((40..=52).contains(&last_tick), "ended with its target at tick 50, last seen at {last_tick}");
+}
+
+/// #2333 (B10a): in the Armada II family the commando team in flight is its `shotGeometry` model at unit scale (no
+/// bolt), stepping at its target's aim point at `shotSpeed` with its front along each step, until the hit; without a
+/// model, or outside the Armada II family, it keeps today's drawing.
+#[test]
+fn commando_team_flies_as_its_model_facing_its_flight() {
+    use sta_content::Profile;
+    let t = table();
+    let mut team = weapon("w_team", COMMANDO_CLASS, WeaponKind::Projectile, ShotLook {
+        geometry: Some("Xcrew.SOD".into()),
+        life_span: Some(5.0),
+        ..ShotLook::default()
+    });
+    team.shot_speed = Fixed::from_int(300);
+    let per_tick = 300.0 / TICK_HZ as f32;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let spec = stock_spec_in(RenderProfile::Stock, profile, &team, &t).unwrap_or_else(|| panic!("{profile:?}"));
+        assert_eq!((spec.path, spec.model.as_deref(), spec.life), (ShotPath::Model, Some("xcrew"), 5.0), "{profile:?}");
+        assert_eq!(stock_spec_in(RenderProfile::Refit, profile, &team, &t), None, "{profile:?}");
+    }
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        assert_eq!(stock_spec_in(RenderProfile::Stock, profile, &team, &t), None, "{profile:?}");
+    }
+    let mut bare = team.clone();
+    bare.look.geometry = None;
+    assert_eq!(stock_spec_in(RenderProfile::Stock, Profile::Sta2Classic, &bare, &t), None);
+
+    let db = model_shot_db(Profile::Sta2Classic, "w_team", team);
+    // The target crosses along x (3000 units in 300 ticks): the team turns after it. The hit comes at tick 40.
+    let (samples, other) = run_model_shot(&db, "w_team", 3000, vec![(40, "w_team")], 60);
+    assert!(!other, "no bolt");
+    assert!(samples.len() > 20, "drawn in flight: {} frames", samples.len());
+    assert!(samples.last().unwrap().0 <= 40, "ended on the hit");
+    for pair in samples.windows(2) {
+        let ((t0, a, _), (t1, b, dir)) = (pair[0], pair[1]);
+        if t1 == t0 {
+            continue;
+        }
+        // Each step is `shotSpeed` long and the front is along it.
+        let step = b - a;
+        assert!((step.length() - per_tick * (t1 - t0) as f32).abs() < 0.05, "step {step} over {} ticks", t1 - t0);
+        assert!((step.normalize() - dir).length() < 1e-3, "front {dir} along the step {step}");
+    }
+    let (first, last) = (samples.first().unwrap().2, samples.last().unwrap().2);
+    assert!(last.x > first.x + 0.05, "turned after the target: {first} -> {last}");
 }

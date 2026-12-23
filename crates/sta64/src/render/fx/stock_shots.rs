@@ -367,17 +367,23 @@ pub fn stock_spec_in(look: RenderProfile, profile: sta_content::Profile, def: &W
 }
 
 /// The Armada II family's in-flight special-weapon ordnance classes drawn as their `shotGeometry` model at unit scale
-/// (read from the executable, static; the Fleet Operations hooks keep both and change only the transwarp drive's
-/// destination lookup). Code constants only.
+/// (read from the executable, static; the Fleet Operations engines and hooks keep all three and change only the
+/// transwarp drive's destination lookup). Code constants only.
 pub const MICRO_CLASS: &str = "micro";
 pub const TRANSWARP_DRIVE_CLASS: &str = "transwarpdrive";
+pub const COMMANDO_CLASS: &str = "klingoncommandoteam";
 
-/// How the Armada II family draws its model-only special-weapon ordnance ([`MICRO_CLASS`] and
-/// [`TRANSWARP_DRIVE_CLASS`]), or `None` for any other class, a game outside the Armada II family, or an ordnance
-/// without `shotGeometry` (or, for the transwarp drive, without a positive `lifeSpan`):
+/// How the Armada II family draws its model-only special-weapon ordnance ([`MICRO_CLASS`], [`TRANSWARP_DRIVE_CLASS`]
+/// and [`COMMANDO_CLASS`]), or `None` for any other class, a game outside the Armada II family, or an ordnance without
+/// `shotGeometry` (or, for the transwarp drive, without a positive `lifeSpan`):
 ///
 /// - **Micro drain** (`micro`): its `shotGeometry` model at unit scale, leaving the firing hardpoint along a straight
-///   flight at `shotSpeed`, shown until `lifeSpan` or the hit (read from the executable, static).
+///   flight at `shotSpeed`, shown until `lifeSpan` or the hit; without `lifeSpan` until the hit (the class default is
+///   a time no match reaches), and a `lifeSpan` that gives no tick expires the shot before it is drawn: nothing, model
+///   or not (read from the executable, static). Its `life` is then [`f32::INFINITY`] and zero.
+/// - **Commando team** (`klingoncommandoteam`) in flight: its `shotGeometry` model at unit scale, front along its
+///   flight, heading at its target's aim point each step at `shotSpeed`, until `lifeSpan` or the hit (read from the
+///   executable, static); after the hit `commando_fall` draws it.
 /// - **Transwarp drive** (`transwarpdrive`): its `shotGeometry` model at unit scale, `initialDistance` ahead of the
 ///   shooter, facing the destination, for `lifeSpan`. Under the Fleet Operations hooks the destination is the target
 ///   object's place when there is one, else the target point (read from the executable and the hooks, static).
@@ -386,8 +392,21 @@ pub fn model_spec(profile: sta_content::Profile, def: &WeaponDef) -> Option<Shot
         return None;
     }
     let class = drawing_class(def);
-    if class != MICRO_CLASS && class != TRANSWARP_DRIVE_CLASS {
+    if class != MICRO_CLASS && class != TRANSWARP_DRIVE_CLASS && class != COMMANDO_CLASS {
         return None;
+    }
+    if class == MICRO_CLASS {
+        match def.look.life_span {
+            None => {
+                let model = model_stem(def.look.geometry.as_deref())?;
+                return Some(ShotSpec { path: ShotPath::Model, sprite: String::new(), radius: 0.0, length: 0.0, life: f32::INFINITY, travel: 0.0, model: Some(model) });
+            }
+            // The sim's own rounding: a life that gives no tick expires the shot at its first update.
+            Some(l) if sta_core::seconds_to_ticks(f64::from(l)) == 0 => {
+                return Some(ShotSpec { path: ShotPath::Model, sprite: String::new(), radius: 0.0, length: 0.0, life: 0.0, travel: 0.0, model: None });
+            }
+            Some(_) => {}
+        }
     }
     let model = model_stem(def.look.geometry.as_deref())?;
     let life = def.look.life_span.filter(|l| *l > 0.0).unwrap_or(0.0);
@@ -686,6 +705,23 @@ enum ModelFlight {
     Straight { dir: Vec3 },
     /// Fixed at `at`, facing `dir`, for `life` (`lifeSpan`) (`transwarpdrive`).
     Fixed { at: Vec3, dir: Vec3 },
+    /// At `at` (drawn at `age` ticks), facing `dir`, its last step toward the target's aim point at `per_tick` units/tick
+    /// (`klingoncommandoteam`), until `life` (`lifeSpan`) or `Hit`.
+    Homing { at: Vec3, dir: Vec3, age: f32 },
+}
+
+impl ModelFlight {
+    /// A homing shot moved on to `age` ticks toward `to` at `per_tick` units/tick: it steps straight at `to` and stops
+    /// on it, its front along its step (kept while it does not move).
+    fn homed(self, to: Vec3, per_tick: f32, age: f32) -> ModelFlight {
+        let ModelFlight::Homing { at, dir, age: was } = self else { return self };
+        let step = per_tick * (age - was).max(0.0);
+        let delta = to - at;
+        let length = delta.length();
+        let dir = if length > 1e-4 { delta / length } else { dir };
+        let at = if length <= step { to } else { at + dir * step };
+        ModelFlight::Homing { at, dir, age: age.max(was) }
+    }
 }
 
 /// One shot drawn the Stock way. Tests key on `(shooter, weapon, fired)`, never on the Bevy `Entity`.
@@ -1161,6 +1197,10 @@ impl StockShots<'_, '_> {
         } else {
             Vec3::ONE
         };
+        // A micro drain whose `lifeSpan` gives no tick expires before it is drawn ([`model_spec`]).
+        if class == MICRO_CLASS && spec.path == ShotPath::Model && spec.life <= 0.0 {
+            return true;
+        }
         let per_tick = def.shot_speed.to_f32() / TICK_HZ as f32;
         let flight = if per_tick > 0.0 { (muzzle.distance(to) / per_tick).ceil().max(1.0) } else { 1.0 };
         let model_flight = match class {
@@ -1191,6 +1231,7 @@ impl StockShots<'_, '_> {
                 let dir = dest.and_then(|d| (d - at).try_normalize()).unwrap_or(forward);
                 ModelFlight::Fixed { at, dir }
             }
+            COMMANDO_CLASS if spec.path == ShotPath::Model => ModelFlight::Homing { at: muzzle, dir: (to - muzzle).normalize_or(Vec3::NEG_Z), age: 0.0 },
             _ => ModelFlight::TargetLerp,
         };
         let life = match spec.path {
@@ -1383,6 +1424,15 @@ pub(super) fn update_shots(
             s.unbound_fallback = true;
         }
         if age >= s.life && s.bound.is_none() && !(s.flown && !s.unbound_fallback) {
+            cmds.entity(e).try_despawn();
+            continue;
+        }
+        // A shot with no time limit (a micro drain without `lifeSpan`) ends with its target: the sim drops a special's
+        // shot whose target is gone or dying, with no hit (INTERIM: what the original's shot does then was not read).
+        if s.life.is_infinite()
+            && let Target::Entity(id) = s.target
+            && link.real_curr().unit(id).is_none_or(|u| u.flags.contains(sta_sim::view::UnitFlags::DYING))
+        {
             cmds.entity(e).try_despawn();
             continue;
         }
@@ -1667,6 +1717,11 @@ pub(super) fn update_shots(
                 None => match s.model_flight {
                     ModelFlight::Straight { dir } => (s.muzzle + dir * (s.per_tick * age.max(0.0)), dir),
                     ModelFlight::Fixed { at, dir } => (at, dir),
+                    ModelFlight::Homing { .. } => {
+                        let flight = s.model_flight.homed(s.to, s.per_tick, age);
+                        s.model_flight = flight;
+                        if let ModelFlight::Homing { at, dir, .. } = flight { (at, dir) } else { (s.muzzle, s.flight_dir()) }
+                    }
                     ModelFlight::TargetLerp => (s.muzzle.lerp(s.to, (age / s.life).clamp(0.0, 1.0)), (s.to - s.muzzle).normalize_or(Vec3::Z)),
                 },
             };
