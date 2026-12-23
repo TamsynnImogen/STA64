@@ -825,7 +825,8 @@ Rules in `unit_state.rs` and `api/state_queries.rs` (read from the executable, s
 - `InAttackMode`, `InStopMode`, `OutOfSpecialAttackMode`, `InQueue` (false for a dead unit) and
   `GetCurrentCommand` (3 stop, 4 go and everything not told apart, 6 attack, 7 special attack,
   31 wormhole; 0 for no live craft) read the process modes the sim now lists for every profile.
-  A unit without a behaviour controller (Armada II family) has no process and so no mode (#2400).
+  A unit without a behaviour controller, or with the mine controller (Armada II family), has no
+  craft process: it is in no mode and its current command is 0 (#2400).
 - `IsValid(h)` is `h ~= 0`. `GetRace` is the race in force (nil for no live object).
   `GetCombatSpeed` the class's combat speed (0 for no live craft; no engine upgrade).
 - `GetShieldPercent` / `GetRealShieldPercent`: a 0..1 fraction, -33 for no live craft (the real
