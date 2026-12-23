@@ -782,8 +782,18 @@ pub(super) fn build_item_hotkey(feed: &HudFeed, builder: &UnitView, pressed: imp
 /// (never `verbose`, a command definition's key) and `hotkeyLabel` keys and its costs in the fixed order dilithium, metal, latinum, biomatter, crew,
 /// officers (keys `GUI_CP_*_RES`; read from the executable, static; the composition measured at one window
 /// size). The officer word is the text of the player's race's `officerRes` key.
+///
+/// Roots (read from the executable, static): the five costs before the officers are listed when they are
+/// not zero, so negative costs show; the officer cost stays listed only above zero. Its build-tooltip mode
+/// ([`sta_content::BuildTimeTooltip`], the `cfgBUILDTIME_TOOLTIP` entry) adds a build-time entry with the
+/// item's build time for the user's team, scaled by the game-setup modifier where the item's class takes it
+/// and truncated to whole seconds (listed in the short form when the time as read is not zero, in the
+/// verbose form when it is not below [`ROOTS_VERBOSE_BUILD_TIME_MIN`]), or shows the officer cost times the
+/// game-setup modifier, truncated (no class test, exempt name or computer factor). STA64's own: the
+/// build-time entry follows the officer entry in the cost line's form (not measured).
 pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[Unmet]) -> Option<crate::ui::hud::stock::tooltip_text::BuildTipParts> {
-    use crate::ui::hud::stock::tooltip_text::{BuildTipParts, CostPart};
+    use crate::ui::hud::stock::tooltip_text::{BuildTipParts, CostPart, Shown};
+    use sta_content::BuildTimeTooltip;
     let db = feed.content.as_deref()?;
     let def = db.unit(what)?;
     let names = resource_model(feed);
@@ -791,10 +801,13 @@ pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[
     // The officer word is the user team's race's `officerRes`, not the builder's (read from the executable, static).
     let player_race = feed.view.attrs.seats.iter().find(|s| s.player == feed.player).and_then(|s| s.race.as_deref()).unwrap_or("");
     let officers = crate::ui::hud::officer_text::res_key(Some(db), player_race);
+    let roots = db.profile() == sta_content::Profile::Fo4;
+    let cost_shown = if roots { Shown::NonZero } else { Shown::AboveZero };
     let slot = |slot: usize, key: &'static str| CostPart {
         key: key.into(),
         fallback: names.name(slot).to_lowercase(),
         amount: def.build.cost.get(slot).map_or(0.0, |c| c.to_f32()),
+        shown: cost_shown,
     };
     let build_seconds = if db.rules().a2fo_build_tooltips() {
         let hz = u64::from(sta_core::TICK_HZ);
@@ -802,22 +815,51 @@ pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[
     } else {
         None
     };
+    let mode = db.rules().build_time_tooltip(db.profile());
+    // The engine's modifier is 1 where the match leaves it at the default.
+    let setup = feed.view.attrs.build_time_factor.unwrap_or(1.0);
+    let raw_officers = def.build.officers.to_f32();
+    let officer_part = CostPart {
+        key: officers.into(),
+        fallback: "officers".into() /* STA64's own fallback word */,
+        amount: if mode == BuildTimeTooltip::ScaledOfficers { (f64::from(raw_officers) * f64::from(setup)).trunc() as f32 } else { raw_officers },
+        shown: Shown::Forms { short: raw_officers > 0.0, verbose: raw_officers > 0.0 },
+    };
+    let mut cost = vec![
+        slot(0, "GUI_CP_DILITHIUM_RES"),
+        slot(2, "GUI_CP_METAL_RES"),
+        slot(1, "GUI_CP_LATINUM_RES"),
+        slot(3, "GUI_CP_BIOMATTER_RES"),
+        CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: def.crew.to_f32(), shown: cost_shown },
+        officer_part,
+    ];
+    if mode == BuildTimeTooltip::BuildTime {
+        let raw = def.build.seconds().unwrap_or(def.build.ticks as f32 / sta_core::TICK_HZ as f32);
+        let raw_is_zero = def.build.seconds_bits.map_or(def.build.ticks == 0, |bits| bits == 0);
+        // The user's team is never a computer team, so only the game-setup modifier applies.
+        let scaled = if def.build.setup_scale.build { raw * setup } else { raw };
+        cost.push(CostPart {
+            key: ROOTS_BUILD_TIME_KEY.into(),
+            fallback: "build time".into() /* STA64's own fallback word */,
+            amount: scaled.trunc(),
+            shown: Shown::Forms { short: !raw_is_zero, verbose: raw >= ROOTS_VERBOSE_BUILD_TIME_MIN },
+        });
+    }
     Some(BuildTipParts {
         tooltip: key("tooltip").unwrap_or_else(|| format!("Build {}", def.odf)),
         verbose: key("verboseTooltip"),
         hotkey: hotkey_label(db, def).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned),
         requirements: requirements.to_vec(),
         build_seconds,
-        cost: vec![
-            slot(0, "GUI_CP_DILITHIUM_RES"),
-            slot(2, "GUI_CP_METAL_RES"),
-            slot(1, "GUI_CP_LATINUM_RES"),
-            slot(3, "GUI_CP_BIOMATTER_RES"),
-            CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: def.crew.to_f32() },
-            CostPart { key: officers.into(), fallback: "officers".into() /* STA64's own fallback word */, amount: def.build.officers.to_f32() },
-        ],
+        cost,
     })
 }
+
+/// The string-table key of the Roots build-time entry's name (read from the executable, static).
+const ROOTS_BUILD_TIME_KEY: &str = "GUI_CP_BUILDTIME_RES";
+/// The Roots verbose build tooltip lists the build-time entry only for a build time, as read, not below
+/// this many seconds (read from the executable, static).
+const ROOTS_VERBOSE_BUILD_TIME_MIN: f32 = 0.2;
 
 fn name_requirement(db: &ContentDb, texts: &sta_content::strings::StringTable, mut requirement: Unmet) -> Unmet {
     if let Unmet::Missing(odf) | Unmet::Unobtainable(odf) | Unmet::Forbidden(odf) = &mut requirement
@@ -2543,6 +2585,111 @@ mod tests {
         assert!(build_short(&parts, &lookup).contains(&format!("/{seconds} \u{160}")));
         let unit = if seconds == 1 { "second" } else { "seconds" };
         assert!(build_verbose(&parts, &lookup).contains(&format!("/{seconds} {unit}")));
+    }
+
+    /// Invented build items for the Roots build-tooltip modes, loaded for `profile` under `header`.
+    fn tooltip_feed(profile: sta_content::Profile, header: &str, factor: Option<f32>) -> HudFeed {
+        let files = [
+            ("cruiser", "classLabel = \"wingman\"\nship = 1\nbuildTime = 20.9\nofficerCost = 25\ndilithiumCost = 100\n"),
+            ("outpost", "classLabel = \"starbase\"\nbuildTime = 20.9\nofficerCost = 3\n"),
+            ("quick", "classLabel = \"wingman\"\nship = 1\nbuildTime = 0.1\n"),
+            ("instant", "classLabel = \"wingman\"\nship = 1\nbuildTime = 0\n"),
+            ("rebate", "classLabel = \"wingman\"\nship = 1\ndilithiumCost = 10\n"),
+        ];
+        let stems: Vec<String> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let (db, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &stems, &mut |file, layer| {
+            let name = file.trim_end_matches(".odf");
+            files.iter().find(|(stem, _)| layer == 0 && *stem == name).map(|(_, text)| (*text).to_owned())
+        }).unwrap();
+        let db = db.with_rules(sta_content::Rules::from_header(header).0);
+        let mut feed = HudFeed { content: Some(Arc::new(db)), ..Default::default() };
+        Arc::make_mut(&mut feed.view).attrs.build_time_factor = factor;
+        feed
+    }
+
+    fn tip(feed: &HudFeed, name: &str) -> crate::ui::hud::stock::tooltip_text::BuildTipParts {
+        build_tip_parts(feed, feed.content.as_deref().unwrap().key(name).unwrap(), &[]).unwrap()
+    }
+
+    /// Roots mode 2: the officer entry is the officer cost times the setup modifier, truncated, for any
+    /// class; still listed only when the officer cost is above zero.
+    #[test]
+    fn roots_officer_entry_scales_with_build_time_slider() {
+        use crate::ui::hud::stock::tooltip_text::{build_short, build_verbose};
+        let feed = tooltip_feed(sta_content::Profile::Fo4, "int cfgBUILDTIME_TOOLTIP = 2;\n", Some(0.5));
+        let look = |key: &str| key.to_owned();
+        let cruiser = tip(&feed, "cruiser");
+        assert_eq!(cruiser.cost.last().unwrap().amount, 12.0, "25 x 0.5 = 12.5, truncated");
+        assert!(build_short(&cruiser, &look).contains("12 o"), "{}", build_short(&cruiser, &look));
+        assert!(build_verbose(&cruiser, &look).contains("12 officers"));
+        assert_eq!(tip(&feed, "outpost").cost.last().unwrap().amount, 1.0, "a station too: 3 x 0.5, truncated");
+        assert!(!build_verbose(&tip(&feed, "quick"), &look).contains("officers"), "no officer cost: no entry");
+        let default = tooltip_feed(sta_content::Profile::Fo4, "int cfgBUILDTIME_TOOLTIP = 2;\n", None);
+        assert_eq!(tip(&default, "cruiser").cost.last().unwrap().amount, 25.0, "the default modifier is one");
+    }
+
+    /// Roots mode 1: a build-time entry with the user's scaled build time, truncated; short form when the
+    /// time is not zero, verbose form when it is not below the threshold.
+    #[test]
+    fn roots_build_time_entry_shows_scaled_seconds() {
+        use crate::ui::hud::stock::tooltip_text::{build_short, build_verbose};
+        let feed = tooltip_feed(sta_content::Profile::Fo4, "int cfgBUILDTIME_TOOLTIP = 1;\n", Some(0.5));
+        let look = |key: &str| key.to_owned();
+        let entry = |name: &str| tip(&feed, name).cost.into_iter().find(|c| c.key == ROOTS_BUILD_TIME_KEY);
+        assert_eq!(entry("cruiser").unwrap().amount, 10.0, "a ship scales: 20.9 x 0.5, truncated");
+        assert_eq!(entry("outpost").unwrap().amount, 20.0, "a station does not scale");
+        assert_eq!(tip(&feed, "cruiser").cost.iter().find(|c| c.fallback == "officers").unwrap().amount, 25.0, "officers unscaled in mode 1");
+        let cruiser = tip(&feed, "cruiser");
+        assert!(build_verbose(&cruiser, &look).contains("10 build time"), "{}", build_verbose(&cruiser, &look));
+        assert!(build_short(&cruiser, &look).contains("10 b"));
+        let quick = tip(&feed, "quick");
+        assert!(build_short(&quick, &look).contains("0 b"), "short form: any time but zero");
+        assert!(!build_verbose(&quick, &look).contains("build time"), "verbose form: not below the threshold only");
+        let instant = tip(&feed, "instant");
+        assert!(!build_short(&instant, &look).contains("build time") && !build_short(&instant, &look).contains(" b "), "zero: no entry");
+    }
+
+    #[test]
+    fn roots_mode_zero_adds_nothing() {
+        for header in ["", "int cfgBUILDTIME_TOOLTIP = 0;\n", "int cfgFREIGHTERS_PER_NEBULA = 2;\n"] {
+            let feed = tooltip_feed(sta_content::Profile::Fo4, header, Some(0.5));
+            let cruiser = tip(&feed, "cruiser");
+            assert!(cruiser.cost.iter().all(|c| c.key != ROOTS_BUILD_TIME_KEY), "{header:?}");
+            assert_eq!(cruiser.cost.last().unwrap().amount, 25.0, "{header:?}");
+        }
+    }
+
+    /// Roots lists the five costs before the officers when they are not zero; every other engine above zero only.
+    /// (STA64's loader reads costs at zero or above, so a negative cost reaches the tooltip only from parts built
+    /// in code.)
+    #[test]
+    fn roots_negative_cost_is_listed() {
+        use crate::ui::hud::stock::tooltip_text::{build_verbose, Shown};
+        let look = |key: &str| key.to_owned();
+        let gates = |profile| tip(&tooltip_feed(profile, "", None), "rebate").cost.iter().map(|c| c.shown).collect::<Vec<_>>();
+        let roots = gates(sta_content::Profile::Fo4);
+        assert_eq!(roots[..5], [Shown::NonZero; 5]);
+        assert!(matches!(roots[5], Shown::Forms { short: false, verbose: false }), "no officer cost: not listed");
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4] {
+            assert_eq!(gates(profile)[..5], [Shown::AboveZero; 5], "{profile:?}");
+        }
+        let mut parts = tip(&tooltip_feed(sta_content::Profile::Fo4, "", None), "rebate");
+        parts.cost[0].amount = -50.0;
+        assert!(build_verbose(&parts, &look).contains("-50 "), "{}", build_verbose(&parts, &look));
+        parts.cost[0].shown = Shown::AboveZero;
+        assert!(!build_verbose(&parts, &look).contains("-50"));
+    }
+
+    /// The mode entry has no reader outside Roots: the other profiles' tooltips stay as they were.
+    #[test]
+    fn other_profiles_ignore_the_build_tooltip_mode() {
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4] {
+            for header in ["int cfgBUILDTIME_TOOLTIP = 1;\n", "int cfgBUILDTIME_TOOLTIP = 2;\n"] {
+                let cruiser = tip(&tooltip_feed(profile, header, Some(0.5)), "cruiser");
+                assert!(cruiser.cost.iter().all(|c| c.key != ROOTS_BUILD_TIME_KEY), "{profile:?}");
+                assert_eq!(cruiser.cost.last().unwrap().amount, 25.0, "{profile:?}");
+            }
+        }
     }
 
     #[test]

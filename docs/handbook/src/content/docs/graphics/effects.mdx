@@ -158,7 +158,9 @@ in every original game: nothing is drawn for a short fixed delay at the start of
 the build, then the faces appear in the order the original engine draws them
 (from the model's last top-level node, a node before its children, children last
 first, mesh groups and faces in file order), their number growing in proportion
-to the build time until the whole model shows at completion. A build shorter
+to the build time until the whole model shows at completion. The build time is
+the build's own, as the producer runs it: the build-time modifier and a computer
+player's handicaps change it. A build shorter
 than the delay grows from its start.
 
 In the Stock look each newly revealed face's three edges get a spark, each edge

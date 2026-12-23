@@ -273,6 +273,7 @@ fn replacing_head_drops_private_partial_mesh_asset() {
             partial: partial.clone(),
             source,
             completed: 0,
+            build_seconds: None,
         },
     ));
     install_link(&mut app, view, vec![row(1, frigate, 0.0, true, true, None)]);

@@ -76,6 +76,11 @@ pub struct AttrsView {
     /// computer player tests a building site by it, as the sim does. No state of its own.
     #[serde(default)]
     pub map_depth: sta_content::MapDepth,
+    /// The factor the match's game-setup build-time modifier sets, where it is not the default and
+    /// the profile has one (`Production::build_time_factor`): a client shows the build times and
+    /// costs that follow it. No state of its own.
+    #[serde(default)]
+    pub build_time_factor: Option<f32>,
     /// The move mode each live unit's last move order named (SIM-76, ADR 0011 G4),
     /// ascending id; absence means the order took the content's default
     /// ([`crate::Sim::move_mode`] resolves it).
@@ -208,6 +213,7 @@ impl Attrs {
             game_speed: None,
             match_warp_off: false,
             map_depth: sta_content::MapDepth::Normal,
+            build_time_factor: None,
             move_modes: Vec::new(),
             order_rows: Vec::new(),
             group_targets: Vec::new(),

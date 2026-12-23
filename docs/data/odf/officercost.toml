@@ -7,5 +7,5 @@ purpose = "Officers occupied while the object exists; returned on removal"
 
 [support]
 status = "yes"
-note = "Same rule in every profile; read from the executable (static). The Fleet Operations builds leave the stock routine unchanged (derived)."
+note = "Same rule in every profile; read from the executable (static). The Fleet Operations builds leave the stock routine unchanged (derived). Display: the build tooltip lists the officer cost only above zero in every engine. Roots with RTS_CFG.h entry cfgBUILDTIME_TOOLTIP at 2 shows the officer cost times the game-setup build-time modifier, truncated, for every class (no exempt name, no computer factor; executable, static; implemented); the cost charged is unchanged."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -91,9 +91,18 @@ pub struct MapDef {
 
 /// The computer level a start location of kind `kind` fixes, if any: the map's own scripted-mission
 /// computer teams and the fixed easy and hard seats. The kind strings are the ones map data
-/// writes (rule read from the executables, static); a `player` or `empty` location fixes none.
-pub fn start_kind_level(kind: &str) -> Option<AiDifficulty> {
-    match kind.trim().to_ascii_lowercase().as_str() {
+/// writes; a `player` or `empty` location fixes none. The Armada II family engines compare the
+/// string exactly as the map stores it, case by case and untrimmed (read from the executables,
+/// static). Armada I and Native keep STA64's own reading, trimmed and in any case (not measured).
+pub fn start_kind_level(profile: crate::Profile, kind: &str) -> Option<AiDifficulty> {
+    let folded;
+    let kind = if profile.is_armada2() {
+        kind
+    } else {
+        folded = kind.trim().to_ascii_lowercase();
+        folded.as_str()
+    };
+    match kind {
         "ai-mission" | "ai-medium" => Some(AiDifficulty::Medium),
         "ai-easy" => Some(AiDifficulty::Easy),
         "ai-hard" => Some(AiDifficulty::Hard),
@@ -725,7 +734,7 @@ impl MapDef {
         let limit = if multiplayer { m.start_count.max(0) as usize } else { usize::MAX };
         let centre = [(lo[0] + hi[0]) * 0.5, (lo[2] + hi[2]) * 0.5];
         for (i, loc) in m.start_locs.iter().enumerate().skip(1).take(limit.min(255)) {
-            if let Some(level) = start_kind_level(&loc.kind) {
+            if let Some(level) = start_kind_level(db.profile(), &loc.kind) {
                 map.start_levels.push(((i - 1) as u8, level));
             }
             let at_default = default.is_some_and(|d| d[0] == loc.pos[0] && d[2] == loc.pos[2]);
@@ -1365,12 +1374,34 @@ mod tests {
             loc.kind = kind.into();
         }
         b.start_locs.push(loc(100.0, 100.0));
-        b.start_locs[4].kind = "AI-Medium".into();
+        b.start_locs[4].kind = "ai-medium".into();
         b.start_locs.push(loc(200.0, 100.0));
         b.start_locs[5].kind = "empty".into();
         let m = MapDef::from_bzn(&b, &db).0;
         assert_eq!(m.start_levels, [(0, AiDifficulty::Medium), (1, AiDifficulty::Easy), (2, AiDifficulty::Hard), (3, AiDifficulty::Medium)]);
-        assert_eq!(start_kind_level("player"), None);
+        assert_eq!(start_kind_level(db.profile(), "player"), None);
+    }
+
+    /// The Armada II family compares a start location's kind exactly: another case or a blank
+    /// around it fixes no level there; Armada I and Native fold case and trim.
+    #[test]
+    fn start_location_kinds_match_exactly_in_the_armada_two_family() {
+        use crate::Profile;
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(start_kind_level(profile, "ai-easy"), Some(AiDifficulty::Easy), "{profile:?}");
+            assert_eq!(start_kind_level(profile, "AI-EASY"), None, "{profile:?}");
+            assert_eq!(start_kind_level(profile, " ai-hard"), None, "{profile:?}");
+            assert_eq!(start_kind_level(profile, "ai-mission "), None, "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(start_kind_level(profile, " AI-Easy "), Some(AiDifficulty::Easy), "{profile:?}");
+        }
+        let db = ContentDb::builder().profile(Profile::Fo4).build().unwrap();
+        let mut b = sample();
+        b.mission_type = "mission".into();
+        b.start_locs[1].kind = "AI-Hard".into();
+        b.start_locs[2].kind = "ai-hard".into();
+        assert_eq!(MapDef::from_bzn(&b, &db).0.start_levels, [(1, AiDifficulty::Hard)]);
     }
 
     /// #1484: an Armada I craft's stored crew and health become the object's initial state:

@@ -907,7 +907,8 @@ pub(crate) fn attach_models(
 
 /// How a unit under construction is revealed. Every game reveals by face limit; none reads `constructionChunks`
 /// (read from the executables, static), so the key is a mod's opt-in to STA64's spatial chunks. The Native profile keeps
-/// the chunks as its own default.
+/// the chunks as its own default. The face limit starts from the definition's build time; the reveal takes the build's
+/// own, scaled duration once the weld or yard row names it (`construction::sync_reveal`).
 fn construction_reveal(def: &sta_content::UnitDef, profile: sta_content::Profile) -> crate::render::construction::Reveal {
     use crate::render::construction::Reveal;
     if def.raw.raw("constructionChunks").is_some() || profile == sta_content::Profile::Native {

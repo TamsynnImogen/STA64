@@ -407,12 +407,12 @@ fn hovering_between_children_keeps_the_hud_tooltip_clock() {
 
 #[test]
 fn plain_box_keeps_build_composition_and_an_existing_verbose_lock_reason() {
-    use crate::ui::hud::stock::tooltip_text::{BuildTipParts, CostPart};
+    use crate::ui::hud::stock::tooltip_text::{BuildTipParts, CostPart, Shown};
     let size = Vec2::new(800.0, 600.0);
     let mut app = rig(UiProfile::FleetOps, canvas(size, size, HudFit::Centred), size, Vec2::ZERO);
     let parts = BuildTipParts {
         tooltip: "BUILD_KEY".into(),
-        cost: vec![CostPart { key: "DIL".into(), fallback: "dilithium".into(), amount: 125.0 }],
+        cost: vec![CostPart { key: "DIL".into(), fallback: "dilithium".into(), amount: 125.0, shown: Shown::AboveZero }],
         ..default()
     };
     app.insert_resource(crate::ui::i18n::Strings::from_game("english", "\"BUILD_KEY\", \"Native build\""));
@@ -481,7 +481,7 @@ fn a_bound_key_fills_the_slot_and_the_string_keeps_its_letter_where_there_is_no_
 
 #[test]
 fn a_build_item_is_composed_from_the_table_under_the_stock_look() {
-    use crate::ui::hud::stock::tooltip_text::{BuildTipParts, CostPart};
+    use crate::ui::hud::stock::tooltip_text::{BuildTipParts, CostPart, Shown};
     use crate::ui::i18n::Strings;
     let mut app = stock_rig();
     app.insert_resource(Strings::from_pairs(
@@ -495,9 +495,9 @@ fn a_build_item_is_composed_from_the_table_under_the_stock_look() {
         build_seconds: None,
         requirements: vec![sta_content::techtree::Unmet::Missing("K_LAB".into())],
         cost: vec![
-            CostPart { key: "GUI_CP_DILITHIUM_RES".into(), fallback: "dilithium".into(), amount: 30.0 },
-            CostPart { key: "GUI_CP_METAL_RES".into(), fallback: "metal".into(), amount: 0.0 },
-            CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: 5.0 },
+            CostPart { key: "GUI_CP_DILITHIUM_RES".into(), fallback: "dilithium".into(), amount: 30.0, shown: Shown::AboveZero },
+            CostPart { key: "GUI_CP_METAL_RES".into(), fallback: "metal".into(), amount: 0.0, shown: Shown::AboveZero },
+            CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: 5.0, shown: Shown::AboveZero },
         ],
     };
     let tip = || Tooltip::new("K_TIP").stock_build(parts.clone());
@@ -713,7 +713,7 @@ fn installed_command_and_build_item_pieces_resolve() {
                 tooltip,
                 verbose: key("verboseTooltip"),
                 hotkey: Some(hotkey),
-                cost: vec![CostPart { key: "GUI_CP_DILITHIUM_RES".into(), fallback: "dilithium".into(), amount: 7.0 }],
+                cost: vec![CostPart { key: "GUI_CP_DILITHIUM_RES".into(), fallback: "dilithium".into(), amount: 7.0, shown: Shown::AboveZero }],
                 build_seconds: None,
                 requirements: Vec::new(),
             });

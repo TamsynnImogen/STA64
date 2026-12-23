@@ -56,9 +56,10 @@ const BEE_TARGET_FIRST_FACES: usize = 10;
 
 /// How many of a model's `total` faces a face-limit build shows at `progress` (0..1) of a build of `build_seconds`:
 /// with t the time built, n = trunc((t - delay) / (T - delay) * N), at least 0, when the build is longer than the delay
-/// plus its margin; else trunc(t / T * N). Rule read from the executables, static; the elapsed time is STA64's
-/// progress times the definition's build time (INTERIM: the original passes the producer's own build time, which
-/// build-speed modifiers may change).
+/// plus its margin; else trunc(t / T * N). Rule read from the executables, static. `build_seconds` is the producer's
+/// own build time, scaled as the build runs (the game-setup modifier, a computer team's factors), as the engines
+/// pass it (read from the executables, static; that no other time drives the reveal is inferred); the elapsed time
+/// is STA64's progress times it.
 pub fn revealed_faces(progress: f32, build_seconds: f32, total: usize) -> usize {
     if !progress.is_finite() || progress <= 0.0 {
         return 0;
@@ -150,6 +151,9 @@ pub struct ConstructionPart {
     pub(crate) partial: Handle<Mesh>,
     pub(crate) source: Arc<ConstructionSource>,
     pub(crate) completed: usize,
+    /// The build's own duration in seconds, as the producer runs it, once a weld or yard row has
+    /// named it (kept when the row goes, so a stalled build does not jump).
+    pub(crate) build_seconds: Option<f32>,
 }
 
 /// A non-mesh node hidden until its owning construction job completes.
@@ -552,7 +556,7 @@ pub fn sync_reveal(
     link: Res<SimLink>,
     work: Option<Res<ConstructionWork>>,
     roots: Query<(Entity, &SimEntity)>,
-    previews: Query<(Entity, &ConstructionPreview), Without<SimEntity>>,
+    previews: Query<(Entity, &ConstructionPreview, Option<&crate::render::build_visuals::BuildVisual>), Without<SimEntity>>,
     mut parts: Query<(Entity, &GlobalTransform, &mut Mesh3d, &mut ConstructionPart)>,
     mut decorations: Query<(Entity, &ConstructionDecor, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -570,7 +574,13 @@ pub fn sync_reveal(
             })
         })
         .collect();
-    let preview_progress: HashMap<Entity, f32> = previews.iter().map(|(e, p)| (e, p.0)).collect();
+    let preview_progress: HashMap<Entity, f32> = previews.iter().map(|(e, p, _)| (e, p.0)).collect();
+    // The build's own duration: a rig's weld row names its site, a yard's row its started head.
+    let seconds = |ticks: u64| ticks as f32 / sta_sim::TICK_HZ as f32;
+    let weld_seconds: HashMap<EntityId, f32> = link.curr().producer_rows.iter()
+        .filter_map(|row| Some((row.welding?, seconds(row.building?[1])))).collect();
+    let yard_seconds: HashMap<Entity, f32> = previews.iter()
+        .filter_map(|(e, _, visual)| Some((e, seconds(link.curr().producer(visual?.builder())?.building?[1])))).collect();
     for (entity, decor, mut visibility) in &mut decorations {
         let complete = by_root.get(&decor.owner).map(|(_, p)| *p)
             .or_else(|| preview_progress.get(&decor.owner).copied())
@@ -595,7 +605,14 @@ pub fn sync_reveal(
             }
             let source = construction.source.clone();
             let faces = source.faces.as_ref().expect("checked above");
-            let shown = revealed_faces(sim_progress, faces.build_seconds, faces.total);
+            let known = match site_progress {
+                Some((site, _)) => weld_seconds.get(&site).copied(),
+                None => yard_seconds.get(&construction.owner).copied(),
+            };
+            if known.is_some() {
+                construction.build_seconds = known;
+            }
+            let shown = revealed_faces(sim_progress, construction.build_seconds.unwrap_or(faces.build_seconds), faces.total);
             let before = construction.completed;
             if shown != before {
                 if let Some(mut mesh) = meshes.get_mut(&construction.partial) {
@@ -857,7 +874,7 @@ mod tests {
         let part = app.world_mut().spawn((
             Mesh3d(partial.clone()),
             GlobalTransform::from_translation(Vec3::new(10.0, 0.0, 0.0)),
-            ConstructionPart { owner: root, original, partial: partial.clone(), source, completed: 0 },
+            ConstructionPart { owner: root, original, partial: partial.clone(), source, completed: 0, build_seconds: None },
         )).id();
         let indices = |app: &App| app.world().resource::<Assets<Mesh>>().get(&partial).unwrap().indices().cloned();
         let step = |app: &mut App, progress: f32| {
@@ -881,6 +898,62 @@ mod tests {
         app.world_mut().run_system_once(sync_reveal).unwrap();
         app.world_mut().flush();
         assert!(app.world().get::<ConstructionPart>(part).is_none());
+    }
+
+    /// A station's face reveal runs over the build's own duration, the weld row's, not the definition's; the
+    /// duration stays when the row goes.
+    #[test]
+    fn site_reveal_follows_the_welds_own_build_time() {
+        use sta_sim::{EntityId, Fixed};
+        struct Frozen(std::sync::Arc<sta_sim::WorldView>);
+        impl sta_sim::WorldSource for Frozen {
+            fn view(&self) -> std::sync::Arc<sta_sim::WorldView> { self.0.clone() }
+            fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+                sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }
+            }
+        }
+        let site = EntityId(5);
+        let view = |weld_seconds: Option<u64>| {
+            let mut v = sta_sim::WorldView::default();
+            v.units.push(sta_sim::UnitView {
+                id: site, def: sta_sim::ContentKey::NONE, owner: sta_sim::PlayerId(0), pos: sta_sim::Vec3::ZERO,
+                heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO, hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+                crew: None, energy: None, autonomy: None, flags: sta_sim::view::UnitFlags::SELECTABLE,
+                progress: Some(Fixed::from_f64(0.8)),
+            });
+            if let Some(seconds) = weld_seconds {
+                let ticks = seconds * u64::from(sta_sim::TICK_HZ);
+                v.producer_rows.push(sta_sim::view::ProducerRow { id: EntityId(9), welding: Some(site), building: Some([ticks * 8 / 10, ticks]), ..Default::default() });
+            }
+            Arc::new(v)
+        };
+        let link = |v| crate::sim_link::SimLink::new(Box::new(Frozen(v)), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0));
+        let model = model(square_groups(), [0.0; 3]);
+        // The definition's build time: ten seconds.
+        let plan = face_plan(&model);
+        let shown = |weld_seconds: Option<u64>| {
+            let mut app = App::new();
+            app.init_resource::<Assets<Mesh>>().init_resource::<ConstructionEdges>().insert_resource(link(view(weld_seconds)));
+            let root = app.world_mut().spawn(SimEntity(site)).id();
+            let partial = app.world_mut().resource_mut::<Assets<Mesh>>().add(
+                Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()).with_inserted_indices(Indices::U32(Vec::new())));
+            let source = plan.part_source(&model, 0, 0, model.nodes[0].mesh().unwrap(), 1.0);
+            let part = app.world_mut().spawn((
+                Mesh3d(partial.clone()), GlobalTransform::default(),
+                ConstructionPart { owner: root, original: partial.clone(), partial, source, completed: 0, build_seconds: None },
+            )).id();
+            app.world_mut().run_system_once(sync_reveal).unwrap();
+            (app, part)
+        };
+        // At 80 %: 8 of 10 seconds is past the delay, one face; 4 of 5 seconds is still within it.
+        let (unscaled, unscaled_part) = shown(None);
+        assert_eq!(unscaled.world().get::<ConstructionPart>(unscaled_part).unwrap().completed, 1);
+        let (mut app, part) = shown(Some(5));
+        assert_eq!(app.world().get::<ConstructionPart>(part).unwrap().completed, 0);
+        assert_eq!(app.world().get::<ConstructionPart>(part).unwrap().build_seconds, Some(5.0));
+        app.insert_resource(link(view(None)));
+        app.world_mut().run_system_once(sync_reveal).unwrap();
+        assert_eq!(app.world().get::<ConstructionPart>(part).unwrap().completed, 0, "the duration stays without the row");
     }
 
     #[test]
@@ -1066,7 +1139,7 @@ mod tests {
         let part = app.world_mut().spawn((
             Mesh3d(partial.clone()),
             GlobalTransform::from_translation(Vec3::new(10.0, 20.0, 30.0)),
-            ConstructionPart { owner: root, original: original.clone(), partial: partial.clone(), source, completed: 0 },
+            ConstructionPart { owner: root, original: original.clone(), partial: partial.clone(), source, completed: 0, build_seconds: None },
         )).id();
         app.world_mut().run_system_once(sync_reveal).unwrap();
         app.world_mut().flush();
