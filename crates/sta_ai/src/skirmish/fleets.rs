@@ -2,7 +2,8 @@
 //! strategic planner): they turn the goals the scheduler carries out ([`super::goals`]) into
 //! orders. Every rule here is read from the executable (stock Armada II), static, unless a line
 //! says otherwise; the Fleet Operations hooks (3.x, 4) change no fleet routine (no patch site,
-//! static) and Roots changes a few constants and the explore order, as noted where they apply.
+//! static) and Roots changes a few constants and the explore order, as noted where they apply,
+//! and takes a colony ship out of its fleet when it accepts a colonize order.
 //!
 //! In a seat that keeps a strategic planner (the Armada II family profiles on a map with bounds),
 //! the fleets replace the attack waves and the home defence of [`super::SkirmishController`]:
@@ -965,6 +966,21 @@ impl SkirmishController {
         let seat = self.cfg.player;
         let Some(fleets) = self.fleets.as_mut() else { return };
         fleets.note_hits(view.clock, events);
+        // Roots: a craft running the colony ship controller leaves its AI fleet when it takes a
+        // colonize order, from whoever gave it. Stock and the Fleet Operations engines keep it in
+        // the fleet (read from the executables, static). STA64 keeps a strike-force member's mark
+        // (whether the engine's mark is more than the fleet was not read; interim).
+        if self.cfg.content.profile() == Profile::Fo4 {
+            for e in events {
+                let SimEvent::Ordered { units, kind: sta_sim::OrderedKind::Colonize, .. } = e else { continue };
+                for &id in units {
+                    let colony_ship = view.unit(id).and_then(|u| self.cfg.content.unit(u.def)).is_some_and(|d| d.controller == Some(UnitController::ColonyShip));
+                    if colony_ship {
+                        fleets.leave(id);
+                    }
+                }
+            }
+        }
         // A ship of an explore fleet whose move the game gave up on (no way there) counts a
         // failure at the fleet's destination: the engines count one where an explore-goal craft
         // finds no path. STA64's signal is its stuck-order watch (interim).
