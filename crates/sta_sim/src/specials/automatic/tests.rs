@@ -459,6 +459,70 @@ fn a_temporal_location_special_prefers_a_caster_low_on_crew() {
     }
 }
 
+/// A spread group whose nearest enemy is within reach but whose mean position lies beyond the cast
+/// range of the caster's centre gives no score (the stasis cast at that point would be refused).
+#[test]
+fn a_temporal_location_special_skips_a_mean_position_beyond_its_cast_range() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, casters, foe) = temporal_scene(profile, true, Some(true), 1.0);
+        let (mut near, near_db, near_casters, near_foe) = temporal_scene(profile, true, Some(true), 1.0);
+        crowd(&mut sim, &db, foe, [[0.0, 900.0], [0.0, 950.0]]);
+        crowd(&mut near, &near_db, near_foe, [[0.0, 260.0], [60.0, 230.0]]);
+        sim.alerts.stamp(casters[0], sim.clock);
+        near.alerts.stamp(near_casters[0], near.clock);
+        assert_eq!(temporal_utility_of(&sim, &db, casters[0]), None, "{profile:?}: mean beyond the cast range");
+        let score = temporal_utility_of(&near, &near_db, near_casters[0]).map(|(score, _)| score);
+        // Three enemies of power one: twice the power above the minimum, over the power.
+        assert_eq!(score, Some(Fixed::from_int(2) * Fixed::from_f64(1.5) / Fixed::from_int(3)), "{profile:?}: within range");
+    }
+}
+
+/// The computer's score of the fixture temporal weapon for `caster`, as [`utility_of`] builds its situation.
+fn temporal_utility_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Option<(Fixed, Target)> {
+    let unit = sim.units.get(caster).unwrap();
+    let situation = Situation {
+        caster: unit,
+        enemies: sim.units.iter().filter(|u| u.owner != unit.owner && u.kind == EntityKind::Craft).collect(),
+        allies: sim.units.iter().filter(|u| u.owner == unit.owner && u.id != caster && u.kind == EntityKind::Craft).collect(),
+        scan: Fixed::from_int(1000),
+    };
+    let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
+    sim.automatic_a1_utility(db, &situation, weapon, weapon.a1_special.unwrap())
+}
+
+/// A caster whose hull is below a quarter scores the fixed high score too (above the fraction that
+/// raises a badly damaged caster's team score, so only the temporal score decides).
+#[test]
+fn a_temporal_location_special_prefers_a_caster_low_on_hull() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, [first, second], _) = temporal_scene(profile, false, Some(true), 4.0);
+        sim.units.get_mut(second).unwrap().hull[0] = Fixed::from_int(240);
+        let mut cast = Vec::new();
+        for _ in 0..=DEFAULT_READY + 2 {
+            for caster in [first, second] {
+                sim.alerts.stamp(caster, sim.clock);
+            }
+            cast = point_casts(&sim.step(&[])).into_iter().map(|(caster, _)| caster).collect();
+            if !cast.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(cast, [second], "{profile:?}");
+    }
+}
+
+/// Armada I keeps its own special choice: no temporal location score.
+#[test]
+fn armada_one_gives_a_temporal_special_no_location_score() {
+    let (mut sim, _, casters, _) = temporal_scene(Profile::Sta1Classic, true, Some(true), 4.0);
+    for _ in 0..3 {
+        for caster in casters {
+            sim.alerts.stamp(caster, sim.clock);
+        }
+        assert!(point_casts(&sim.step(&[])).is_empty());
+    }
+}
+
 const ARMADA_TWO: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 
 fn as_class(class: &'static str) -> impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>) {
