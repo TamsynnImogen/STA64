@@ -1636,7 +1636,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, launch_rise: _, sphere_centre_height: _, build_radius: _, radius: _, sphere_radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _, mining_resources: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, holds: _, mining_rate: _, transfer_rate: _, freight_transfer: _, freight_conversion: _, latinum_freighter: _, mine_array: _, destroyed_cost: _, resource: _, features: _,
-        confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, skip_craft_separation: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, freighter_size: _, life: _, auto_expire: _, a1_infinite_moon: _, a1_scout: _,
+        confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, skip_craft_separation: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, freighter_size: _, life: _, auto_expire: _, a1_infinite_moon: _, scout: _,
         crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, shield_generator_absent: _, systems_absent: _, casualty: _, repair: _, repair_attachment: _, repair_bounds: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
@@ -1736,6 +1736,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
             None => "-".to_owned(),
             Some(r) => format!("{{map={};construction={}}}", confinement_text(Some(r)), confinement_text(db.construction_confinement(u.key))),
         });
+    if u.scout {
+        c.flag("scout", true);
+    }
     for (field, capacity) in [("max_latinum", u.max_latinum), ("max_metal", u.max_metal), ("max_biomatter", u.max_biomatter)] {
         if let Some(capacity) = capacity { c.fixed(field, capacity); }
     }

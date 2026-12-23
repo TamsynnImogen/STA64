@@ -18,14 +18,9 @@
 //!   always ([`Sim::opportunity_fire_allowed`], read by `weapons::pick`; a
 //!   starbase runs the same gate). Idle assist ([`Sim::assist_gate`], read by
 //!   `targeting::assist_idle`): green skips the unit; yellow assists as red
-//!   does (assist includes the unit's own hit and fire). The separate pursuit
-//!   branch of a computer player's idle craft at red is not built for the Armada
-//!   II family (implemented for Armada I, see `alert::a1`), and the assist does
-//!   not cover it: the branch also attacks from the idle target pick, which the
-//!   assist does not, and under Roots, whose assist attacks only at high movement
-//!   autonomy, it is a computer craft's only answer to an attacker at medium or
-//!   low autonomy (read from the executables, static; TODO
-//!   `docs/todo/odf-ainame-idle-roots.md`). Alert has
+//!   does (assist includes the unit's own hit and fire). Before the assist, a
+//!   computer seat's idle craft at red runs the separate pursuit branch
+//!   (`alert::a2`; Armada I's counterpart is `alert::a1`). Alert has
 //!   no effect on shields, recharge, energy or point defence.
 //! - **Last enemy hit**: the tick of the last hit the unit took from an enemy
 //!   (the victim's own view of the attacker's owner is Enemy; any damage;
@@ -63,6 +58,7 @@ use crate::view::{Relation, UnitFlags};
 use crate::world::{EntityKind, Fnv, Table};
 
 pub(crate) mod a1;
+pub(crate) mod a2;
 
 /// Yellow alert fires at other targets for 15 s after an enemy hit.
 pub const YELLOW_WINDOW_TICKS: u64 = 15 * TICK_HZ as u64;

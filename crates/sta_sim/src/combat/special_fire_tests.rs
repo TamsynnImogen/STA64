@@ -67,13 +67,13 @@ fn db(profile: Profile, help: WeaponDef, allied_gun: bool) -> ContentDb {
 
 fn sim(db: ContentDb, computer: bool) -> Sim {
     let seat = |p: u8, control| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "fx".into(), control };
-    let first = if computer { Control::Ai("test".into()) } else { Control::Idle };
+    let first = if computer { Control::Ai("test".into()) } else { Control::Remote };
     Sim::from_setup(&GameSetup {
         seed: 3,
         content: Arc::new(db),
         map: Arc::new(MapDef::empty()),
         options: GameOptions::default(),
-        players: vec![seat(0, first), seat(1, Control::Idle)],
+        players: vec![seat(0, first), seat(1, Control::Remote)],
     })
 }
 

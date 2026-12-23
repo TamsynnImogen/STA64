@@ -22,7 +22,7 @@ fn v(x: i32, z: i32) -> Vec3 {
 /// Seats `(id, team)` over the approach tests' content (`st_seer`: armed, sees the stage;
 /// `st_target`: unarmed), stock rules.
 pub(crate) fn game(seats: &[(u8, u8)]) -> Sim {
-    let seat = |&(id, team): &(u8, u8)| PlayerSetup { id: PlayerId(id), team: TeamId(team), race: "st".into(), control: Control::Idle };
+    let seat = |&(id, team): &(u8, u8)| PlayerSetup { id: PlayerId(id), team: TeamId(team), race: "st".into(), control: Control::Remote };
     Sim::from_setup(&GameSetup {
         seed: 5,
         map: Arc::new(sta_content::MapDef::empty()),
@@ -343,7 +343,7 @@ fn a_whole_state_digest_with_non_default_alert_state_is_pinned() {
 const PINNED: u64 = 0x3ae6_0d94_8b1f_4ea2;
 
 fn fake_game() -> Sim {
-    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Remote };
     Sim::from_setup(&GameSetup {
         seed: 3,
         map: Arc::new(sta_content::MapDef::empty()),

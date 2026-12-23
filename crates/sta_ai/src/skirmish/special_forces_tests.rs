@@ -132,7 +132,9 @@ fn retreating_ai_craft_reaches_yard_while_skirmish_controller_runs() {
     let ahead = (Fixed::ZERO, Fixed::ONE);
     let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(0), v(0, 0), ahead).unwrap();
     let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), v(0, 600), ahead).unwrap();
-    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 1200), ahead).unwrap();
+    // Beyond the ship's scan radius: an enemy its idle pick held would send it pursuing instead of
+    // retreating (the engine's idle repair runs only without a pick; `sta_sim` `alert::a2`).
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 1700), ahead).unwrap();
     // Damage shields and hull below retreatStrength so idle repair queues the ship at `yard`.
     sim.step(&[
         Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::ShieldPercent(ship, Fixed::from_f64(0.10))) },
@@ -148,7 +150,7 @@ fn retreating_ai_craft_reaches_yard_while_skirmish_controller_runs() {
     for tick in 0..30 * u64::from(TICK_HZ) {
         // Keep the enemy moving so `engage`/`go` would re-issue Move if the AI touched `ship`.
         if tick % 15 == 0 {
-            let to = v(if (tick / 15) % 2 == 0 { 200 } else { -200 }, 1200);
+            let to = v(if (tick / 15) % 2 == 0 { 200 } else { -200 }, 1700);
             let _ = sim.step(&[Command {
                 player: PlayerId::SCRIPT,
                 seq: tick as u32 + 1,
@@ -215,7 +217,8 @@ fn fo_warp_fallback_craft_reaches_base_while_skirmish_controller_runs() {
     let base_pos = v(-1500, 0);
     let _base = sim.spawn_def(db.key("fx_station").unwrap(), PlayerId(0), base_pos, ahead).unwrap();
     let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), v(0, 0), ahead).unwrap();
-    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(600, 0), ahead).unwrap();
+    // Beyond the ship's scan radius (see the test above).
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(1200, 0), ahead).unwrap();
 
     // No repair yard exists: damage hull below 50% (FO measures hull when max_hull >= max_shields).
     sim.step(&[Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Damage(ship, Fixed::from_int(800))) }]);
@@ -227,7 +230,7 @@ fn fo_warp_fallback_craft_reaches_base_while_skirmish_controller_runs() {
     let mut arrived = false;
     for tick in 0..40 * u64::from(TICK_HZ) {
         if tick % 15 == 0 {
-            let to = v(600, if (tick / 15) % 2 == 0 { 200 } else { -200 });
+            let to = v(1200, if (tick / 15) % 2 == 0 { 200 } else { -200 });
             let _ = sim.step(&[Command {
                 player: PlayerId::SCRIPT,
                 seq: tick as u32 + 1,

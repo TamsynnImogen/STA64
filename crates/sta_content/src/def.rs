@@ -1193,8 +1193,10 @@ pub struct UnitDef {
     pub resource: Option<u8>,
     /// Armada I's `infinite` flag on a resource moon.
     pub a1_infinite_moon: bool,
-    /// Stock Armada I's `scout` mark for recording cells in the exploration grid.
-    pub a1_scout: bool,
+    /// The class key `scout`: stock Armada I's mark for recording cells in the exploration grid;
+    /// in the Armada II family a computer player's scout draw, which also decides whether the
+    /// craft takes the red-alert pursuit outside missions (`sta_sim` `alert::a2`).
+    pub scout: bool,
     /// Feature switches resolved for this unit (profile defaults, mod
     /// overrides, then the ODF's `Feature_<name>` keys); `None`: the
     /// database-wide set. Read through `ContentDb::unit_features`.
@@ -1888,7 +1890,7 @@ impl UnitDef {
             destroyed_cost: None,
             resource: None,
             a1_infinite_moon: false,
-            a1_scout: false,
+            scout: false,
             features: None,
             confinement: crate::ConfinementOverrides::default(),
             nebula_pathing: None,

@@ -42,7 +42,7 @@ fn game_on(half: i32) -> (Sim, Arc<sta_content::ContentDb>) {
     let db = Arc::new(approach_tests::db(Profile::Sta2Classic, Some(1100)));
     let mut map = sta_content::MapDef::empty();
     map.bounds = (v(-half, -half), v(half, half));
-    let seat = |id| PlayerSetup { id: PlayerId(id), team: sta_core::TeamId(id), race: "st".into(), control: Control::Idle };
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: sta_core::TeamId(id), race: "st".into(), control: Control::Remote };
     let sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(map), content: Arc::clone(&db), players: vec![seat(1), seat(2)], options: GameOptions::default() });
     (sim, db)
 }

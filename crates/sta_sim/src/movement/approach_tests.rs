@@ -62,7 +62,7 @@ pub(crate) fn sim(db: ContentDb) -> Sim {
 }
 
 pub(crate) fn sim_with(db: Arc<ContentDb>) -> Sim {
-    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "st".into(), control: Control::Idle };
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "st".into(), control: Control::Remote };
     Sim::from_setup(&GameSetup {
         seed: 5,
         map: Arc::new(sta_content::MapDef::empty()),
