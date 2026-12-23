@@ -13,7 +13,8 @@
 //! - `CloakStarted`: the cloaking device's `fireSound` on an engage, its `offSound` when a disengage starts.
 //! - `Replaced` by a fusion (Armada II family): the fusing weapon's `offSound` at the fused ship, once
 //!   ([`fusion_off_sound`]).
-//! - `Hit`: an authored ordnance or impact cue ([`impact_cue`]), falling back to shield or hull damage.
+//! - `Hit`: the ordnance's `hitSound` and the impact explosion's `explSound`, each where it plays ([`impact_cues`]),
+//!   falling back to shield or hull damage when the hit has no authored cue.
 //! - `Destroyed`: the unit's `sounds.explode` (a self-destruct's `selfDestruct` explosion sound instead), at its last
 //!   known position, and the `explSound` of the shockwave ring it, a ground impact or an authored impact makes, once
 //!   after `shockwaveDelay` (`ring_sound`; under every look).
@@ -187,50 +188,53 @@ fn fusion_off_sound(db: &sta_content::ContentDb, old: &sta_content::UnitDef, new
     .filter(|name| !name.trim().is_empty())
 }
 
-/// The ordnance classes whose own hit plays the ordnance's `hitSound` at what it hits in the Armada II family: these
-/// and no other, whatever the launcher's `special` flag; the plain ordnance hit never plays it, and no Fleet Operations
-/// hook plays it or reads the key (read from the executables and hooks, static). Lookup names: the engine's class labels.
-const A2_HIT_SOUND_CLASSES: &[&str] = &[
-    "chainpulsar", "colonizerpod", "cvoyantlink", "ionstorm_tp", "klingoncommandoteam", "manheimeffect", "micro",
-    "myotron", "nanitesordnance", "override", "polerontorpedo", "psidisrupt", "shieldh",
-];
-
-/// Whether `gun`'s hit plays its ordnance's `hitSound`: by its ordnance class in the Armada II family
-/// ([`A2_HIT_SOUND_CLASSES`]); for a special weapon in Armada I and Native (INTERIM for Armada I, whose class list is not
-/// traced).
-fn plays_hit_sound(db: &sta_content::ContentDb, gun: &sta_content::WeaponDef) -> bool {
-    if db.profile().is_armada2() {
-        A2_HIT_SOUND_CLASSES.contains(&gun.class.0.as_str())
-    } else {
-        gun.a1_special.is_some() || gun.a2_special.is_some() || gun.base.special == Some(true)
-    }
+/// Whether `gun`'s hit plays its ordnance's `hitSound` outside the Armada II family: a special weapon's does, in Armada I
+/// and Native (INTERIM for Armada I: not measured).
+fn special_plays_hit_sound(gun: &sta_content::WeaponDef) -> bool {
+    gun.a1_special.is_some() || gun.a2_special.is_some() || gun.base.special == Some(true)
 }
 
-/// Pick one immediate cue: the ordnance's `hitSound` where its class plays one ([`plays_hit_sound`]), else the impact
-/// explosion's `explSound`. INTERIM (#2376): Fleet Operations phasers and photon torpedoes fall back to their
-/// `hitSound` when their impact has no sound, pending an in-game comparison. A beam's explosion audio is scheduled by
-/// BeamImpactBuilt.
-fn impact_cue<'a>(db: &'a sta_content::ContentDb, gun: &'a sta_content::WeaponDef, raised: bool, fallback: &'a str) -> Option<(&'a str, &'static str)> {
-    let hit = gun.sounds.hit.as_deref().map(str::trim).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("null"));
-    if let Some(name) = hit
-        && plays_hit_sound(db, gun)
-    {
-        return Some((name, "class hitSound"));
-    }
+/// The immediate cues of one hit, each with why it plays (for the debug log); none when a beam's impact explosion
+/// will sound from its draw event (`BeamImpactBuilt`) instead.
+///
+/// Armada II family: the ordnance's `hitSound` plays on every hit, whatever its class, on shields and hull; a beam's
+/// lands when the beam ends, which is when its `Hit` comes. A torpedo's impact explosion, when one is built
+/// (`explosionHit` on a hull hit, `explosionShieldHit` on a shield hit when it names an existing explosion), plays its
+/// own `explSound` as well: two cues, neither standing in for the other (stock Armada II and Roots: measured, bench
+/// 2026-12-23; FO 3.x and FO4 Evolution: INTERIM, inferred from the same engine and hook, not measured). A drawn beam's
+/// hull explosion sounds when its update builds it (`BeamImpactBuilt`).
+///
+/// Armada I and Native: one cue, a special weapon's `hitSound`, else the impact explosion's `explSound` (not measured).
+///
+/// A hit with no authored cue at all plays `fallback`.
+fn impact_cues<'a>(db: &'a sta_content::ContentDb, gun: &'a sta_content::WeaponDef, raised: bool, fallback: &'a str) -> Vec<(&'a str, &'static str)> {
+    let named = |n: Option<&'a str>| n.map(str::trim).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("null"));
+    let hit = named(gun.sounds.hit.as_deref());
+    let explosion_sound = |key: Option<&'a str>| {
+        key.and_then(|key| db.explosions().explosion(key)).and_then(|x| x.sound.as_deref()).map(str::trim).filter(|n| !n.is_empty())
+    };
     let beam = gun.kind == sta_content::WeaponKind::Beam;
-    let ordinary = db.profile().has_fo_hook() && matches!(gun.class.0.as_str(), "phaser" | "photontorpedo");
-    if !beam || ordinary {
-        let impact = if beam { gun.hull_impact.as_deref() } else { gun.impact_explosion(raised) };
-        if let Some(name) = impact.and_then(|key| db.explosions().explosion(key))
-            .and_then(|x| x.sound.as_deref()).map(str::trim).filter(|n| !n.is_empty())
-        {
-            return (!beam).then_some((name, "impact explSound"));
+    let mut cues = Vec::new();
+    if db.profile().is_armada2() {
+        if let Some(name) = hit {
+            cues.push((name, "ordnance hitSound"));
         }
+        if beam {
+            if cues.is_empty() && explosion_sound(gun.hull_impact.as_deref()).is_some() {
+                return cues;
+            }
+        } else if let Some(name) = explosion_sound(gun.impact_explosion(raised)) {
+            cues.push((name, "impact explSound"));
+        }
+    } else if let Some(name) = hit.filter(|_| special_plays_hit_sound(gun)) {
+        cues.push((name, "special hitSound"));
+    } else if let Some(name) = explosion_sound(gun.impact_explosion(raised)).filter(|_| !beam) {
+        cues.push((name, "impact explSound"));
     }
-    if ordinary && let Some(name) = hit {
-        return Some((name, "ordnance hitSound"));
+    if cues.is_empty() {
+        cues.push((fallback, if hit.is_some() { "profile fallback" } else { "no authored cue" }));
     }
-    Some((fallback, if hit.is_some() { "class/profile fallback" } else { "no authored cue" }))
+    cues
 }
 
 /// The sound a unit's destruction plays: its fireball's `explSound`. A self-destruct spawns the unit's `selfDestruct`
@@ -367,18 +371,16 @@ fn run_sfx(
                 let name = if *shield > Fixed::ZERO { &names.shield_hit } else { &names.hull_hit };
                 if st.seen.get(target).is_none_or(|s| sees(*target, s.2)) {
                     let gun = db.weapon(*weapon);
-                    let cue = match gun {
-                        Some(w) => impact_cue(db, w, raised, name),
-                        None => Some((name.as_str(), "unknown weapon")),
+                    let cues = match gun {
+                        Some(w) => impact_cues(db, w, raised, name),
+                        None => vec![(name.as_str(), "unknown weapon")],
                     };
-                    debug!("impact source={by:?} unit={:?} target={target:?} shield_damage={} shields_after={raised} weapon={:?} launcher={:?} ordnance={:?} class={:?} hitSound={:?} explosion={:?} cue={:?}",
+                    debug!("impact source={by:?} unit={:?} target={target:?} shield_damage={} shields_after={raised} weapon={:?} launcher={:?} ordnance={:?} class={:?} hitSound={:?} explosion={:?} cues={:?}",
                         st.seen.get(by).and_then(|s| db.unit(s.1)).map(|u| &u.odf), *shield > Fixed::ZERO,
                         gun.map(|w| &w.odf), gun.and_then(|w| w.raw.class_label()), gun.and_then(|w| w.raw.str("ordName")),
                         gun.map(|w| &w.class), gun.and_then(|w| w.sounds.hit_source.as_ref()),
-                        gun.and_then(|w| if beam { w.hull_impact.as_deref() } else { w.impact_explosion(raised) }), cue);
-                    if let Some((sound, _)) = cue {
-                        want.push((sound.to_owned(), *at));
-                    }
+                        gun.and_then(|w| if beam { w.hull_impact.as_deref() } else { w.impact_explosion(raised) }), cues);
+                    want.extend(cues.into_iter().map(|(sound, _)| (sound.to_owned(), *at)));
                     if let Some(gun) = db.weapon(*weapon).filter(|_| !beam)
                         && let Some(impact) = gun.impact_explosion(raised)
                         && let Some((delay, ring)) = db.explosions().explosion(impact).and_then(|x| ring_sound(db, x, gun.impact_radius()))
@@ -943,7 +945,7 @@ mod tests {
         for stem in std::env::var("STA64_IMPACT_LAUNCHERS").unwrap().split(',') {
             let gun = db.weapon(db.key(stem.trim()).expect("launcher key")).expect("weapon");
             for raised in [true, false] {
-                let (cue, reason) = impact_cue(&db, gun, raised, "fallback").unwrap();
+                let (cue, reason) = impact_cues(&db, gun, raised, "fallback")[0];
                 assert_eq!(Some(cue), gun.sounds.hit.as_deref(), "{stem} {reason}");
                 let sound = bank.resolve(cue).expect("authored WAV");
                 assert!(!sound.frames.is_empty());
@@ -952,84 +954,100 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ordinary_fo_phaser_and_photon_hits_reach_the_mixer_once() {
-        for profile in sta_content::Profile::ALL {
-            let db = fake_as(profile, |w| {
-                let beam = w.odf == "fx_beam";
-                w.class.0 = if beam { "phaser" } else { "photontorpedo" }.into();
-                w.sounds.hit = Some(if beam { " spark_hit.wav " } else { "blast_hit.wav" }.into());
-            });
-            let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
-            let names: Vec<_> = run(&mut app, &log, 30).into_iter().map(|p| p.0).filter(|n| n.contains("hit")).collect();
-            let expected = if profile.has_fo_hook() { ["spark_hit.wav", "blast_hit.wav"] } else { ["xhit_pulse1.wav", "xhit_pulse2.wav"] };
-            assert_eq!(names, expected, "{profile:?}");
-        }
+    /// The names of `impact_cues`.
+    fn cue_names<'a>(db: &'a sta_content::ContentDb, gun: &'a sta_content::WeaponDef, raised: bool) -> Vec<&'a str> {
+        impact_cues(db, gun, raised, "default").into_iter().map(|c| c.0).collect()
     }
 
     #[test]
-    fn impact_explosions_keep_priority_and_beams_wait_for_the_draw_event() {
-        let db = fake_as(sta_content::Profile::FleetOps4, |_| {}).with_explosions(sta_content::ExplosionTable::from_parts(
-            [explosion("burst", Some("burst.wav"))], [], sta_content::ChunkCfg::default()));
-        let mut gun = db.weapon(db.key("fx_torpedo").unwrap()).unwrap().clone();
-        gun.class.0 = "photontorpedo".into();
-        gun.hull_impact = Some("burst".into());
-        gun.shield_impact = None;
-        for value in ["", " NULL "] {
-            gun.sounds.hit = Some(value.into());
-            assert_eq!(impact_cue(&db, &gun, true, "default").unwrap().0, "default");
-        }
-        gun.sounds.hit = Some("custom.wav".into());
-        assert_eq!(impact_cue(&db, &gun, true, "default").unwrap().0, "custom.wav");
-        assert_eq!(impact_cue(&db, &gun, false, "default").unwrap().0, "burst.wav");
-        gun.kind = sta_content::WeaponKind::Beam;
-        gun.class.0 = "phaser".into();
-        assert_eq!(impact_cue(&db, &gun, false, "default"), None);
-    }
-
-    #[test]
-    fn outside_the_class_list_and_the_fo_phaser_and_photon_rule_no_hit_sound_plays_in_the_armada_two_family() {
+    fn every_ordnance_class_plays_its_hit_sound_in_the_armada_two_family_and_only_specials_elsewhere() {
         for profile in sta_content::Profile::ALL {
-            // Both shots name a hit sound; only the torpedo is a special weapon, of a class the Armada II family's
-            // list does not hold: there it plays its impact cue, elsewhere the special plays its hit sound.
+            // Both shots name a hit sound in a class of no special standing; only the torpedo is a special weapon.
             let db = fake_as(profile, |w| {
                 w.class.0 = "test_ordnance".into();
-                w.sounds.hit = Some(format!("{}_hit.wav", w.odf));
+                w.sounds.hit = Some(format!(" {}_hit.wav ", w.odf));
                 w.base.special = Some(w.odf == "fx_torpedo");
             });
             let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
             let names: Vec<String> = run(&mut app, &log, 30).into_iter().map(|p| p.0).filter(|n| n.contains("hit")).collect();
-            let expected = if profile.is_armada2() { ["xhit_pulse1.wav", "xhit_pulse2.wav"] } else { ["xhit_pulse1.wav", "fx_torpedo_hit.wav"] };
+            let expected = if profile.is_armada2() { ["fx_beam_hit.wav", "fx_torpedo_hit.wav"] } else { ["xhit_pulse1.wav", "fx_torpedo_hit.wav"] };
             assert_eq!(names, expected, "{profile:?}");
         }
     }
 
     #[test]
-    fn listed_ordnance_classes_play_their_hit_sound_whatever_the_special_flag() {
-        for profile in sta_content::Profile::ALL {
-            let db = fake_as(profile, |_| {});
-            let mut gun = db.weapon(db.key("fx_torpedo").unwrap()).unwrap().clone();
-            gun.sounds.hit = Some("listed_hit.wav".into());
-            gun.base.special = Some(false);
-            gun.a1_special = None;
-            gun.a2_special = None;
-            for class in ["polerontorpedo", "colonizerpod"] {
-                gun.class.0 = class.into();
-                let cue = impact_cue(&db, &gun, true, "default").unwrap().0;
-                let expected = if profile.is_armada2() { "listed_hit.wav" } else { "default" };
-                assert_eq!(cue, expected, "{profile:?} {class}");
-            }
-            // An empty or `NULL` hit sound plays the impact cue, as before.
-            gun.sounds.hit = Some(" NULL ".into());
-            assert_eq!(impact_cue(&db, &gun, true, "default").unwrap().0, "default", "{profile:?}");
+    fn the_hit_sound_and_the_impact_explosion_sound_both_reach_the_mixer() {
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let db = fake_as(profile, |w| {
+                w.class.0 = "test_ordnance".into();
+                w.sounds.hit = Some("bolt_hit.wav".into());
+                w.hull_impact = Some("burst".into());
+                w.shield_impact = None;
+            })
+            .with_explosions(sta_content::ExplosionTable::from_parts([explosion("burst", Some("burst.wav"))], [], sta_content::ChunkCfg::default()));
+            let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
+            let names: Vec<String> = run(&mut app, &log, 30).into_iter().map(|p| p.0).filter(|n| n == "bolt_hit.wav" || n == "burst.wav").collect();
+            // The beam on shields: its hit sound only (its hull explosion sounds from the draw, not here); the torpedo
+            // on the hull: its hit sound and its explosion's, together.
+            assert_eq!(names, ["bolt_hit.wav", "bolt_hit.wav", "burst.wav"], "{profile:?}");
         }
     }
 
     #[test]
-    fn the_armada_two_class_list_is_the_engine_labels_in_lower_case() {
-        assert_eq!(A2_HIT_SOUND_CLASSES.len(), 13);
-        assert!(A2_HIT_SOUND_CLASSES.iter().all(|c| *c == c.to_ascii_lowercase()));
-        assert!(!A2_HIT_SOUND_CLASSES.contains(&"phaser") && !A2_HIT_SOUND_CLASSES.contains(&"photontorpedo"));
+    fn the_two_cues_are_independent_in_the_armada_two_family() {
+        let explosions = || sta_content::ExplosionTable::from_parts(
+            [explosion("burst", Some("burst.wav")), explosion("quiet", None)], [], sta_content::ChunkCfg::default());
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let db = fake_as(profile, |_| {}).with_explosions(explosions());
+            let mut gun = db.weapon(db.key("fx_torpedo").unwrap()).unwrap().clone();
+            gun.class.0 = "test_ordnance".into();
+            gun.hull_impact = Some("burst".into());
+            gun.shield_impact = None;
+            gun.sounds.hit = Some("custom.wav".into());
+            assert_eq!(cue_names(&db, &gun, true), ["custom.wav"], "no shield explosion is built ({profile:?})");
+            assert_eq!(cue_names(&db, &gun, false), ["custom.wav", "burst.wav"], "{profile:?}");
+            gun.shield_impact = Some("missing".into());
+            assert_eq!(cue_names(&db, &gun, true), ["custom.wav"], "a shield explosion that does not exist ({profile:?})");
+            gun.shield_impact = Some("burst".into());
+            assert_eq!(cue_names(&db, &gun, true), ["custom.wav", "burst.wav"], "{profile:?}");
+            gun.hull_impact = Some("quiet".into());
+            assert_eq!(cue_names(&db, &gun, false), ["custom.wav"], "a silent explosion adds nothing ({profile:?})");
+            // Without a hit sound the explosion plays alone; with neither, the hit's fallback.
+            gun.hull_impact = Some("burst".into());
+            for value in ["", " NULL "] {
+                gun.sounds.hit = Some(value.into());
+                assert_eq!(cue_names(&db, &gun, false), ["burst.wav"], "{profile:?}");
+            }
+            gun.shield_impact = None;
+            assert_eq!(cue_names(&db, &gun, true), ["default"], "{profile:?}");
+            // A beam: its hit sound at its hit (when it ends); its hull explosion sounds from its draw event.
+            gun.kind = sta_content::WeaponKind::Beam;
+            gun.sounds.hit = Some("custom.wav".into());
+            assert_eq!(cue_names(&db, &gun, false), ["custom.wav"], "{profile:?}");
+            gun.sounds.hit = None;
+            assert!(cue_names(&db, &gun, false).is_empty(), "{profile:?}");
+            gun.hull_impact = None;
+            assert_eq!(cue_names(&db, &gun, false), ["default"], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn outside_the_armada_two_family_one_cue_plays_a_specials_hit_sound_first() {
+        for profile in [sta_content::Profile::Sta1Classic, sta_content::Profile::Native] {
+            let db = fake_as(profile, |_| {}).with_explosions(sta_content::ExplosionTable::from_parts(
+                [explosion("burst", Some("burst.wav"))], [], sta_content::ChunkCfg::default()));
+            let mut gun = db.weapon(db.key("fx_torpedo").unwrap()).unwrap().clone();
+            gun.hull_impact = Some("burst".into());
+            gun.shield_impact = None;
+            gun.sounds.hit = Some("custom.wav".into());
+            gun.a1_special = None;
+            gun.a2_special = None;
+            gun.base.special = Some(false);
+            assert_eq!(cue_names(&db, &gun, false), ["burst.wav"], "{profile:?}");
+            assert_eq!(cue_names(&db, &gun, true), ["default"], "{profile:?}");
+            gun.base.special = Some(true);
+            assert_eq!(cue_names(&db, &gun, false), ["custom.wav"], "{profile:?}");
+        }
     }
 
     #[test]
