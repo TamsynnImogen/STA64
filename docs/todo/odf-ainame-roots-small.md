@@ -1,4 +1,4 @@
-# aiName (Roots): damaged-ship key by the read rule; mission computer seats and the marker freighter (PR #NNNN)
+# aiName (Roots): damaged-ship key by the read rule; mission computer seats and the marker freighter (PR #2536)
 
 ## Needs your check
 

@@ -1,4 +1,4 @@
-# PR #NNNN: aiName (Roots): damaged-ship key by the read rule; mission computer seats and the marker freighter
+# PR #2536: aiName (Roots): damaged-ship key by the read rule; mission computer seats and the marker freighter
 
 Evidence grade: read from the Roots executable, static.
 
