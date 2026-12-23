@@ -1,4 +1,4 @@
-# PR #NNNN: FO profiles: torpedo flight and projectile shield contact
+# PR #2516: FO profiles: torpedo flight and projectile shield contact
 
 Evidence grade: read from the executable and the hooks, static (the hooks build their torpedo class on the engine's missile routine and patch no shot-to-shield test; the Roots engine scales that test by `shieldScale`). Not measured.
 
