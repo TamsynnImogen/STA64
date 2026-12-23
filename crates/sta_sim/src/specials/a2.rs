@@ -1075,17 +1075,26 @@ impl Sim {
     /// cancel out (the special-attack handler and the weapon's trigger; read from the
     /// executable, static). Out of reach the order is held whether or not the switch-off took
     /// or the special is ready, and triggers the special once on arrival
-    /// ([`Sim::a2_special_hold_valid`], `orders::a1_special_attack`). The gate and fusion classes'
-    /// own update is not read: their specials keep refusing such an order, as Native does for
-    /// every special.
+    /// ([`Sim::a2_special_hold_valid`], `orders::a1_special_attack`). An open gate
+    /// (`wormholegen`) whose weapon sets `needTarget = 1` takes the same path: the switch-off
+    /// closes the gate (its closing is not timed, and in reach the new point is not used); out of
+    /// reach the craft closes in and triggers the gate once on arrival, which opens it at the new
+    /// point only when it is ready and paid for (read from the executable, static). With
+    /// `needTarget = 0` the engine ignores the repeat, as STA64's refusal does; a gate weapon that
+    /// leaves the key out takes the class's own default, which is not read, so STA64 keeps
+    /// refusing (INTERIM). A running fusion ordered at a target again keeps being refused
+    /// (INTERIM: the engine flips it off). Native refuses such an order for every special.
     pub(crate) fn a2_toggle_refire(&self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> bool {
         if !db.profile().is_armada2() || target == Target::None {
             return false;
         }
         let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return false };
         let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        let federation = &self.specials.a2.federation;
         w.toggle && rule.target != A2Target::Immediate
-            && (self.specials.a2.channel_running(id, slot) || self.specials.a2.federation.projects(id, slot))
+            && (self.specials.a2.channel_running(id, slot) || federation.projects(id, slot)
+                || w.base.need_target == Some(true) && rule.effect == A2Effect::TranswarpGate
+                    && federation.holds_gate(id, slot))
     }
 
     /// Armada II family: whether the weapon's own update drops a switch-off order for `id`'s

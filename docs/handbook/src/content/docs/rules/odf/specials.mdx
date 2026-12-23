@@ -328,7 +328,12 @@ while its reload runs) and fires a switched-off one at the new target when it
 is ready; either way the order is then used up. In reach, the order first
 needs the weapon itself to be able to fire: with the craft's weapons switched
 off or held, or a cloak that does not let it fire, it is kept and tried again
-until it can. Gate and fusion specials still refuse such an order.
+until it can. An open gate whose weapon sets `needTarget = 1` is closed the
+same way: in reach the new point is not used and the order is used up; out of
+reach the gate closes at once, and on arrival the craft opens a gate at the new
+point if the weapon is ready and its energy is there. With `needTarget = 0` the
+repeat is ignored. A gate weapon that leaves `needTarget` out, and a running
+fusion, still refuse such an order in STA64.
 
 The reload a special's shot or a toggled weapon's switch-on starts is timed as
 a regular weapon's (Armada II family): `shotDelay`, shortened or stretched by
