@@ -1117,9 +1117,9 @@ pub struct UnitDef {
     /// default rally.
     pub sphere_centre_height: Fixed,
     /// The Armada II family: the engine's class radius the build exit leg, the ahead-of-yard
-    /// fallback and the default rally use ([`Self::class_radius`]): a positive `collisionRadius`
-    /// in Roots, else the model's class sphere radius ([`crate::model_sphere`]); zero elsewhere,
-    /// or with no model, where [`Self::radius`] stands in.
+    /// fallback and the default rally use ([`Self::class_radius`]): the model's class sphere radius
+    /// ([`crate::model_sphere`]), in every Armada II-family profile; zero elsewhere, or with no
+    /// model, where [`Self::radius`] stands in.
     pub build_radius: Fixed,
     /// `freighterName` of a mining station: the unit (lower-cased ODF name) that
     /// appears free when a construction rig finishes the station; `None`: no key
