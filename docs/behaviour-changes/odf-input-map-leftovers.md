@@ -1,4 +1,4 @@
-# PR #NNNN: Input map: aimed specials from hotkeys, held engine controls, double-click channels
+# PR #2524: Input map: aimed specials from hotkeys, held engine controls, double-click channels
 
 Profiles: the Armada II family (stock Armada II, Fleet Operations 3.x, Fleet Operations 4, Roots); Armada I and
 Native read no input map.
