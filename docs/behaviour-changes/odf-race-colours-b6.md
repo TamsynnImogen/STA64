@@ -1,4 +1,4 @@
-# PR #NNNN: Race colours: a rig's station takes its race when the build starts, exact-case race lookups
+# PR #2542: Race colours: a rig's station takes its race when the build starts, exact-case race lookups
 
 Evidence grade: read from the executable, static.
 
