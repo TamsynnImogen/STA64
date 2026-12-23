@@ -217,7 +217,7 @@ that is listed but not yet researched keeps its button, greyed.
 | Profile | A weapon has no button when |
 | --- | --- |
 | Stock Armada II, Fleet Operations 3.x | the tech tree does not list it, lists it as not buildable (`-1` or `-2`), or lists something it needs as `-1` |
-| Fleet Operations 4, Roots | the tech tree lists it as not buildable; a weapon the tree does not list keeps its button |
+| Fleet Operations 4, Roots | the tech tree does not list it as an object of its own (naming it only inside another object's requirements does not count), lists it as not buildable, or one of its requirements marked `buttonHideUnavailable="true"` is not met for the owner |
 
 A weapon the craft is granted while playing (assimilated technology) skips the
 test, and so does a game with no tech tree. Fleet Operations 3.x also has the
@@ -226,9 +226,7 @@ available.
 
 Not yet in STA64: the unit under the cursor when a special's hotkey is pressed
 is left out of the merge and taken as the target, and decides by the weapon's
-target keys whether the button shows; and Fleet Operations 4 and Roots also
-hide a special while a requirement list of its tech item that asks for it is
-not met.
+target keys whether the button shows.
 
 Armada I places its specials on the rail at 1 to 5 instead, and Native shows
 every special except one with `buttonSlot = -1`, ordered by slot, and a
@@ -247,7 +245,9 @@ weapon changes what the craft is doing, by keys of the weapon:
   the warp even when a running beam keeps the order as it was.
 - A special ordered at a unit or a point out of reach is kept: the craft closes
   in and fires once in reach, then takes the follow-up below. A new order
-  cancels it.
+  cancels it. If the special is not ready when the craft comes in reach (its
+  reload still runs, or it lacks special energy or ammunition), nothing fires
+  and the order ends there, with the same follow-up.
 - `switchToAttack` (absent: on). Once the special has fired, an enemy target
   whose ordnance does not set `forceInvalidateTarget` becomes an attack order
   on it; any other special becomes an attack order without a target, which a
@@ -302,9 +302,12 @@ hologram), ordered at a target again, goes off as well, whether the target is
 the same or another: with the target in reach the order ends there; out of
 reach the craft closes in and switches the special on at the new target when it
 arrives (Armada II family). A toggled-off hologram projection keeps running for a short run-out
-and then ends at once, as in the original. Interim: the original keeps a beam on when the order comes before the
-beam's shot timer has run out; STA64 switches the beam off at once. Gate and fusion specials still refuse
-such an order.
+and then ends at once, as in the original. A beam or area-effect weapon (classes
+`toggleweapon`, `areacannon`, `areamissile`) ignores an order to switch off while
+the reload its switch-on started still runs: the order is used up and the weapon
+stays on. Switching off does not start a new reload, so after that one has run
+out the weapon switches off at once; a weapon with no shot delay has no such
+wait. Gate and fusion specials still refuse such an order.
 
 ```ini title="myshield_pd.odf (weapon)"
 classLabel = "ordnancedefenseweapon"

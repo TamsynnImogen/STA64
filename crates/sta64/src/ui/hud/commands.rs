@@ -172,17 +172,31 @@ fn place_special(taken: &mut [bool], slot: i64) -> Option<usize> {
 
 /// Whether the owner's technology tree lets a special weapon have a button. Stock Armada II and the 3.x hook
 /// (the stock tree): the tree lists the weapon's own ODF name, not withheld, and nothing behind it is marked `-1`
-/// ([`sta_content::TechTree::possible`]); research does not enter, an unresearched special has its button greyed. Evolution and
-/// Roots (the hook's tree): an item the tree lists as not buildable hides it, an unlisted one does not (the
-/// hook's lookup of an unlisted item is not read). A weapon the craft was granted at run time (`granted`, an
-/// assimilated technology) skips the test. No tree, or Native and Armada I: no gate (read from the executables
-/// and the hooks, static).
-fn possible(db: &ContentDb, weapon: &sta_content::WeaponDef, granted: bool) -> bool {
+/// ([`sta_content::TechTree::possible`]); research does not enter, an unresearched special has its button greyed.
+/// Evolution and Roots (the hook's tree): the tree lists the weapon as an entry of its own and not as not buildable
+/// (a weapon it does not list, or names only inside another entry's requirements, has no button), and no
+/// requirement of that entry flagged `buttonHideUnavailable` is unmet for the owning seat. A weapon the craft was
+/// granted at run time (`granted`, an assimilated technology) skips the test. No tree, or Native and Armada I: no
+/// gate (read from the executables and the hooks, static).
+fn possible(db: &ContentDb, weapon: &sta_content::WeaponDef, granted: bool, view: &sta_sim::WorldView, def: &sta_content::UnitDef, id: EntityId) -> bool {
     use sta_content::Profile;
     let Some(tree) = db.tech_tree().filter(|_| !granted) else { return true };
     match db.profile() {
         Profile::Sta2Classic | Profile::Fo3 => tree.possible(&weapon.odf),
-        Profile::FleetOps4 | Profile::Fo4 => tree.entry(&weapon.odf).is_none_or(|e| !e.withheld),
+        Profile::FleetOps4 | Profile::Fo4 => {
+            let Some(entry) = tree.entry(&weapon.odf).filter(|e| !e.withheld) else { return false };
+            if !entry.requirements.iter().any(|r| r.hide_unavailable) {
+                return true;
+            }
+            // The hook's tree belongs to the owning team: its race is the seat's (STA64 reading; the unit's
+            // own race where the view names no seat race).
+            let owner = view.unit(id).map(|u| u.owner);
+            owner.is_none_or(|player| {
+                let race = view.attrs.seats.iter().find(|seat| seat.player == player)
+                    .and_then(|seat| seat.race.as_deref()).unwrap_or(&def.race);
+                !tree.hidden_by_unmet_requirement(&weapon.odf, &super::model::tech_state_in_view(view, db, race, player))
+            })
+        },
         _ => true,
     }
 }
@@ -211,7 +225,7 @@ pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &st
     let mut listed: Vec<&sta_content::WeaponDef> = Vec::new();
     let placed: Vec<Option<usize>> = order.iter().map(|&n| {
         let weapon = specials[n].1;
-        if weapon.base.special != Some(true) || !possible(db, weapon, specials[n].0 >= def.hardpoints.len())
+        if weapon.base.special != Some(true) || !possible(db, weapon, specials[n].0 >= def.hardpoints.len(), view, def, id)
             || listed.iter().any(|w| same_mode(db, w, weapon))
         {
             return None;
@@ -727,17 +741,62 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
         }
     }
 
+    /// [`gated_entries`] under an XML tree `xml` (the hook's file form).
+    fn gated_entries_xml(profile: sta_content::Profile, xml: &str) -> Vec<Option<usize>> {
+        let feed = special_slots_feed(profile, &[Some(1), Some(2)]);
+        let db = (**feed.content.as_ref().unwrap()).clone().with_tech_tree(sta_content::TechTree::parse("gate.xml", xml).0);
+        let feed = HudFeed { content: Some(Arc::new(db)), ..feed };
+        let db = feed.content.as_deref().unwrap();
+        let u = feed.selected_units().into_iter().next().unwrap();
+        special_list(db, feed.def(u).unwrap(), &feed.view, u.id).unwrap()
+    }
+
     #[test]
-    fn evolution_and_roots_hide_only_a_special_their_tree_lists_as_not_buildable() {
+    fn evolution_and_roots_give_a_special_a_button_only_when_their_tree_lists_it_as_buildable() {
         use sta_content::Profile::{FleetOps4, Fo4, Sta1Classic};
         for profile in [FleetOps4, Fo4] {
-            assert_eq!(gated_entries(profile, Some("slot_special_1 0\n")), vec![Some(1), Some(2)], "unlisted shows, {profile:?}");
+            assert_eq!(gated_entries(profile, Some("slot_special_1 0\n")), vec![None, Some(2)], "unlisted hides, {profile:?}");
             assert_eq!(gated_entries(profile, Some("slot_special_0 -2\nslot_special_1 0\n")), vec![None, Some(2)], "withheld hides, {profile:?}");
+            // Named only inside another entry's requirements: no entry of its own, no button.
+            assert_eq!(gated_entries(profile, Some("slot_special_1 0 slot_special_0\n")), vec![None, Some(2)], "{profile:?}");
+            // Listed, its requirements unmet but not flagged: the button stays (greyed).
+            assert_eq!(gated_entries(profile, Some("slot_special_0 1 absent_yard\nslot_special_1 0\n")), vec![Some(1), Some(2)], "{profile:?}");
         }
         // Armada I has no special-weapon list at all.
         let feed = special_slots_feed(Sta1Classic, &[Some(1)]);
         let db = feed.content.as_deref().unwrap();
         assert!(special_list(db, feed.def(feed.selected_units()[0]).unwrap(), &feed.view, EntityId(1)).is_none());
+    }
+
+    #[test]
+    fn evolution_and_roots_hide_a_special_while_a_flagged_requirement_is_unmet() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        // The feed holds a `slot_ship`; nobody holds a `slot_special_1` (a known name: the hook's reader drops
+        // unknown ones).
+        let tree = |need: &str, flagged: bool| format!(
+            "<techtree><object ODF=\"slot_special_0\"><requirement buttonHideUnavailable=\"{flagged}\"><obj>{need}</obj></requirement></object>\
+             <object ODF=\"slot_special_1\"></object></techtree>"
+        );
+        for profile in [FleetOps4, Fo4] {
+            assert_eq!(gated_entries_xml(profile, &tree("slot_special_1", true)), vec![None, Some(2)], "unmet, flagged, {profile:?}");
+            assert_eq!(gated_entries_xml(profile, &tree("slot_ship", true)), vec![Some(1), Some(2)], "met, flagged, {profile:?}");
+            assert_eq!(gated_entries_xml(profile, &tree("slot_special_1", false)), vec![Some(1), Some(2)], "unmet, not flagged, {profile:?}");
+        }
+        // The 3.x hook keeps the stock tree test: the flag plays no part.
+        assert_eq!(gated_entries_xml(Fo3, &tree("slot_special_1", true)), vec![Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn a_granted_copy_of_an_unlisted_special_keeps_its_button_in_evolution_and_roots() {
+        use sta_content::Profile::{FleetOps4, Fo4};
+        for profile in [FleetOps4, Fo4] {
+            let feed = special_slots_feed(profile, &[Some(1)]);
+            let db = (**feed.content.as_ref().unwrap()).clone().with_tech_tree(sta_content::TechTree::parse("gate.tt", "other 0\n").0);
+            let def = db.unit(db.key("slot_ship").unwrap()).unwrap();
+            let weapon = db.weapon(db.key("slot_special_0").unwrap()).unwrap();
+            assert!(!possible(&db, weapon, false, &feed.view, def, EntityId(1)), "{profile:?}");
+            assert!(possible(&db, weapon, true, &feed.view, def, EntityId(1)), "granted, {profile:?}");
+        }
     }
 
     #[test]

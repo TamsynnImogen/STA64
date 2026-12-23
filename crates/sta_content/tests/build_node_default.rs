@@ -169,3 +169,38 @@ fn native_and_armada_one_keep_the_centre_fallback() {
         assert_eq!(l.node.as_deref(), Some("hp01"), "{p:?}");
     }
 }
+
+/// The class sphere centre height of a station of `class` with `extra` ODF lines, on the model of
+/// [`sod`] (one triangle from height 0 to 10) at `ScaleSOD` 2.
+fn sphere_centre_height(tag: &str, profile: Profile, class: &str, extra: &str) -> Option<Fixed> {
+    let dir: PathBuf = std::env::temp_dir().join(format!("sta_rally_height_{}_{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("odf")).unwrap();
+    std::fs::create_dir_all(dir.join("sod")).unwrap();
+    let odf = format!("classLabel = \"{class}\"\nunitName = \"Station\"\nbasename = \"fx_station\"\nScaleSOD = 2.0\n{extra}\n");
+    std::fs::write(dir.join("odf/station.odf"), odf).unwrap();
+    std::fs::write(dir.join("odf/fship.odf"), "classLabel = \"craft\"\nunitName = \"Ship\"\n").unwrap();
+    std::fs::write(dir.join("sod/fx_station.sod"), sod(&[])).unwrap();
+    let mut vfs = Vfs::default();
+    vfs.push_dir("l0".into(), dir.clone()).unwrap();
+    let (index, _) = OdfIndex::build(&vfs);
+    let (db, _) = ContentDb::load_as(&vfs, profile, &index).unwrap();
+    let out = db.key("station").and_then(|key| db.unit(key)).map(|u| u.sphere_centre_height);
+    let _ = std::fs::remove_dir_all(dir);
+    out
+}
+
+/// Every default rally of the Armada II family, a yard's or a trading station's, starts from the
+/// model's sphere centre, so a trading station without a build list rallies at the same height as
+/// a yard on the same model (read from the executable, static). Native and Armada I set none.
+#[test]
+fn a_trading_station_without_a_build_list_rallies_at_its_sphere_centre() {
+    for p in A2_FAMILY {
+        let yard = sphere_centre_height("yard", p, "shipyard", "buildItem0 = \"fship\"");
+        assert_eq!(yard, Some(Fixed::from_int(10)), "{p:?}: a yard");
+        assert_eq!(sphere_centre_height("trade", p, "trading_station", ""), yard, "{p:?}: a trading station");
+    }
+    for p in [Profile::Native, Profile::Sta1Classic] {
+        assert_eq!(sphere_centre_height("n_trade", p, "trading_station", "").unwrap_or_default(), Fixed::ZERO, "{p:?}");
+    }
+}

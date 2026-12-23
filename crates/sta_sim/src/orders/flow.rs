@@ -60,6 +60,13 @@ impl Sim {
         self.follow_commanded_special(db, order, id, slot, target, false, false);
     }
 
+    /// [`Sim::after_commanded_special`] for a held order spent in reach while the special was
+    /// not ready ([`Sim::a2_special_unready`]): no shot leaves, so the target is not marked
+    /// invalid (STA64 reading, as for a switch-off).
+    pub(crate) fn after_unfired_special(&mut self, db: &ContentDb, order: (PlayerId, u32), id: EntityId, slot: u8, target: Target) {
+        self.follow_commanded_special(db, order, id, slot, target, false, false);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn follow_commanded_special(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, slot: u8, target: Target, warp_left: bool, mark: bool) {
         if !db.profile().is_armada2() {

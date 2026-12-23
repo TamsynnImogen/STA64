@@ -217,7 +217,8 @@ systems picture, centred, with a two-unit gap after each icon (the layout's sing
 systems icon rectangle sets the icon size).
 
 A positive icon is green and a negative one red; Roots takes the positive colour from the
-layout's `weaponIconColor` (green where it is absent or black). A timed effect with less
+`weaponIconColor` of the layout the local player's interface loaded (green where it is
+absent or black), whichever ship is selected. A timed effect with less
 than five seconds left blinks every 0.4 seconds: to a dim green or dim red in the Fleet
 Operations 3.x and 4.0 profiles, to dark grey in Roots. Slows and own flagged weapons never
 blink. A weapon's icon is the picture the sprite tables hold for its ODF file, or the generic system
@@ -473,8 +474,16 @@ my_command_key {
 - The device is `keyboard` or `mouse`; key names are the original engine's
   keyboard names (case ignored), and the generic modifier names stand for
   either side's key. A mouse line (`mouse LeftBtn`, `MiddleBtn`, `RightBtn`) is tested like a key line:
-  the button must be down (`+`) or up (`-`). The mouse position, speed and double-click
-  names never hold in STA64.
+  the button must be down (`+`) or up (`-`). The double-click names never hold in
+  STA64. The mouse position and speed names are no keys: a line naming one adds no
+  condition.
+- A key word that starts with a digit is a number: the place of the key in the
+  original engine's key table (counted from 0, in the table's order of names), or
+  of the mouse button among the three buttons and their double clicks. A place
+  past the table's end is no key.
+- `PrintScreen`: in the original this entry is the code the keyboard sends for
+  Print Screen with Alt held, so plain Print Screen cannot be bound there. STA64
+  takes plain Print Screen for it.
 - A line naming an unknown device or key adds no condition; if it is the
   block's last line, the whole block is ignored. A block with more than eight
   lines is ignored.

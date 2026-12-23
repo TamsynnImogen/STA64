@@ -384,10 +384,19 @@ impl Sim {
             }
             return;
         }
-        // A target it may no longer take ends the order; energy, ammunition or a cooldown it
-        // lacks keep it waiting, and it fires once they allow (the engine retries each tick).
+        // A target it may no longer take ends the order.
         if commanded && !self.a2_special_hold_valid(db, player, id, slot, target) {
             self.finish_a1_special_attack(id);
+            return;
+        }
+        // In reach, the engine triggers the weapon once and the order is spent: a cooldown that
+        // still runs, or special energy or ammunition it lacks, make the weapon's own update drop
+        // the shot, and the order's follow-up runs all the same (read from the executable,
+        // static; the Fleet Operations hooks add no readiness test, static). Anything else that
+        // stops the cast (a cloak, a weapons hold) keeps the order, retried each tick.
+        if commanded && self.a2_special_in_reach(db, id, slot, target) && self.a2_special_unready(db, id, slot) {
+            self.finish_a1_special_attack(id);
+            self.after_unfired_special(db, (player, 0), id, slot, target);
             return;
         }
         let out_of_reach = if commanded {

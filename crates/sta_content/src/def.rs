@@ -1113,7 +1113,8 @@ pub struct UnitDef {
     pub launch_rise: Fixed,
     /// The Armada II family: the height of the model's class sphere centre above its origin, at
     /// `ScaleSOD`, which the default rally point takes; zero elsewhere, or with no model. Set for
-    /// builders only.
+    /// builders and freight receivers (trading, mining stations and starbases), the units with a
+    /// default rally.
     pub sphere_centre_height: Fixed,
     /// The Armada II family: the engine's class radius the build exit leg, the ahead-of-yard
     /// fallback and the default rally use ([`Self::class_radius`]): a positive `collisionRadius`

@@ -504,3 +504,90 @@ fn shield_inversion_drains_only_while_the_targets_shields_cover_the_whole_tick()
         assert_eq!(taken, Fixed::from_int(20), "{profile:?}: the owner gains what was drained");
     }
 }
+
+/// [`refire_sim`] with the bore of the sustained-beam weapon class (`toggleweapon`), `toggle` on,
+/// and a shot timer of `refire` ticks.
+fn guarded_sim(profile: Profile, refire: u32) -> (Sim, EntityId, EntityId) {
+    let (sim, caster, first, _) = refire_sim(profile, true, 120);
+    let mut db = (**sim.content.as_ref().unwrap()).clone();
+    let mut bore = db.weapons().find(|w| w.odf == "bore").unwrap().clone();
+    bore.class = sta_content::ClassLabel::new("toggleweapon");
+    bore.refire = refire.into();
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for u in db.units().cloned() {
+        b = b.unit(u);
+    }
+    db = b.weapon(bore).build().unwrap();
+    let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+        players: vec![seat(0), seat(1)],
+    });
+    let mut spawn = |name: &str, player: u8, x: i32| {
+        let key = sim.content.as_ref().unwrap().key(name).unwrap();
+        sim.spawn_def(key, PlayerId(player), Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap()
+    };
+    let (c, f) = (spawn("caster", 0, 0), spawn("target", 1, 100));
+    assert_eq!((c, f), (caster, first));
+    (sim, caster, first)
+}
+
+fn switch_off(sim: &mut Sim, caster: EntityId) {
+    sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special {
+        units: vec![caster], slot: 0, target: Target::None,
+    }) }]);
+}
+
+/// Armada II family: a sustained beam ignores a switch-off order, untargeted or a targeted
+/// repeat in reach, while the shot timer its switch-on reloaded still runs (read from the
+/// executable, static).
+#[test]
+fn beam_switch_off_is_ignored_while_its_reload_runs() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        let (mut sim, caster, target) = guarded_sim(profile, 60);
+        fire(&mut sim, caster, target);
+        sim.step(&[]);
+        assert_eq!(beam_targets(&sim), [target], "{profile:?}");
+        switch_off(&mut sim, caster);
+        assert_eq!(beam_targets(&sim), [target], "{profile:?}: untargeted switch-off dropped");
+        fire(&mut sim, caster, target);
+        assert_eq!(beam_targets(&sim), [target], "{profile:?}: targeted repeat dropped");
+        assert!(!sim.scripted.a1_special_pending(caster), "{profile:?}: the order is spent, not held");
+    }
+}
+
+/// Once the shot timer has run out, a switch-off ends the beam; switching off does not reload
+/// it (read from the executable, static).
+#[test]
+fn beam_switch_off_after_reload_ends_it() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        let (mut sim, caster, target) = guarded_sim(profile, 60);
+        fire(&mut sim, caster, target);
+        for _ in 0..61 {
+            sim.step(&[]);
+        }
+        assert_eq!(beam_targets(&sim), [target], "{profile:?}");
+        switch_off(&mut sim, caster);
+        assert_eq!(beam_targets(&sim), [], "{profile:?}: switched off once the reload ran out");
+    }
+}
+
+/// A beam with no shot delay has no guard, and Native keeps STA64's own rule: the switch-off
+/// acts at once.
+#[test]
+fn zero_shot_delay_beam_switches_off_at_once() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        let (mut sim, caster, target) = guarded_sim(profile, 0);
+        fire(&mut sim, caster, target);
+        sim.step(&[]);
+        assert_eq!(beam_targets(&sim), [target], "{profile:?}");
+        switch_off(&mut sim, caster);
+        assert_eq!(beam_targets(&sim), [], "{profile:?}");
+    }
+    let (mut sim, caster, target) = guarded_sim(Profile::Native, 60);
+    fire(&mut sim, caster, target);
+    sim.step(&[]);
+    assert_eq!(beam_targets(&sim), [target]);
+    switch_off(&mut sim, caster);
+    assert_eq!(beam_targets(&sim), [], "Native: at once");
+}

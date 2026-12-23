@@ -493,19 +493,24 @@ impl TechState for HudTechState<'_> {
 }
 
 pub(super) fn tech_state<'a>(feed: &'a HudFeed, db: &'a ContentDb, race: &str, player: PlayerId) -> HudTechState<'a> {
+    tech_state_in_view(&feed.view, db, race, player)
+}
+
+/// [`tech_state`] from a world view alone.
+pub(super) fn tech_state_in_view<'a>(view: &'a WorldView, db: &'a ContentDb, race: &str, player: PlayerId) -> HudTechState<'a> {
     let mut state = Owned::new(&race.to_ascii_lowercase());
     let mut completed = Vec::new();
-    let me = feed.view.player(player);
-    for u in feed.view.units.iter().filter(|u| finished(u)) {
+    let me = view.player(player);
+    for u in view.units.iter().filter(|u| finished(u)) {
         let Some(def) = db.unit(u.def) else { continue };
         if u.owner == player {
             state = state.with(&def.odf.to_ascii_lowercase(), 1);
             completed.push(u.def);
-        } else if me.is_some_and(|m| feed.view.player(u.owner).is_some_and(|o| o.team == m.team)) {
+        } else if me.is_some_and(|m| view.player(u.owner).is_some_and(|o| o.team == m.team)) {
             state = state.with_ally(&def.race.to_ascii_lowercase());
         }
     }
-    HudTechState { db, view: &feed.view, player, exact: state, completed }
+    HudTechState { db, view, player, exact: state, completed }
 }
 
 /// One slot of a builder's list.
