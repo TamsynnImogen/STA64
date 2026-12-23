@@ -14,3 +14,6 @@
 - [ ] Roots also switches the biomatter label of the build tooltip by a flag of the user's race; not implemented (STA64 always shows the plain label).
 - [ ] Armada I and Native keep STA64's own start-location kind reading (any case, trimmed); whether Armada I reads the kinds at all was not read.
 - [ ] Whether the Fleet Operations 3.x hook reads the build-tooltip config slot was not checked (stock and the Evolution and Roots hooks have no reader); the entry stays ignored there.
+- [ ] Review (#2522), low: the doc comment on `BUILDTIME_TOOLTIP_KEY` (`crates/sta_content/src/rules.rs`) says no other engine or hook reads the slot; the FO 3.x hook was not checked. Reword it with the next code change there.
+- [ ] Review (#2522), low: the face-limit reveal now follows the producer's own duration in Armada I too; the grade comes from the Armada II family executables, and Armada I's reveal driver was not read.
+- [ ] Review (#2522), low (since before this PR): `cfgFREIGHTERS_PER_NEBULA` is read into `CfgRules` and digested, though no engine or hook checked so far reads it; whether STA64 should drop it from the digest was not decided.

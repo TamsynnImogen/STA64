@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgBUILDTIME_TOOLTIP"
 status = "yes"
-note = "Read on the Roots profile only: the Roots engine renamed the config slot the other engines call cfgFREIGHTERS_PER_NEBULA, which no other engine or hook reads. Absent, the engine's 0: the build tooltip adds nothing. 1 adds a build-time entry with the item's scaled build time for the user's team, truncated to whole seconds; 2 shows the officer cost times the game-setup build-time modifier, truncated (see buildTime and officerCost). Any other value adds nothing. Presentation only, not digested. Where the build-time entry sits in the cost line is STA64's reading (not measured)."
+note = "Read on the Roots profile only: the Roots engine renamed the config slot the other engines call cfgFREIGHTERS_PER_NEBULA, which stock Armada II and the Evolution and Roots hooks do not read (the FO 3.x hook not checked). Absent, the engine's 0: the build tooltip adds nothing. 1 adds a build-time entry with the item's scaled build time for the user's team, truncated to whole seconds; 2 shows the officer cost times the game-setup build-time modifier, truncated (see buildTime and officerCost). Any other value adds nothing. Presentation only, not digested. Where the build-time entry sits in the cost line is STA64's reading (not measured)."
 ignored = ["A1", "A2", "FO3", "FO4"]
 verified = { A2 = "exe", FO4 = "exe", Roots = "exe" }
