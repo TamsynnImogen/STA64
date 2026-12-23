@@ -1,4 +1,4 @@
-# PR #NUM: aiName: Roots takes a colony ship out of its computer fleet on a colonize order
+# PR #2548: aiName: Roots takes a colony ship out of its computer fleet on a colonize order
 
 | key / rule | profiles | before (STA64) | after | why |
 | --- | --- | --- | --- | --- |

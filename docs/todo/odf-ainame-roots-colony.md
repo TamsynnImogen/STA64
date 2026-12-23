@@ -1,4 +1,4 @@
-# aiName: Roots takes a colony ship out of its fleet on a colonize order (PR #NUM)
+# aiName: Roots takes a colony ship out of its fleet on a colonize order (PR #2548)
 
 ## Follow-ups
 
