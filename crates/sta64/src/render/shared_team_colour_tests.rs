@@ -233,3 +233,58 @@ fn armada_one_ordnance_models_stay_white() {
     app.update();
     assert_eq!(drawn(&app, m.team), Color::WHITE);
 }
+
+/// Hull lighting on (the default): `hulls::apply` turns each opaque part's standard material into a hull material
+/// after `tint`, as in the game's order.
+fn hull_app() -> (App, Handle<StandardMaterial>, Handle<StandardMaterial>) {
+    use crate::render::hulls::{HullApply, HullLighting, HullMaterials, HullView};
+    let (mut app, team, plain) = tint_app(Profile::Fo4);
+    app.init_resource::<Assets<HullMaterial>>()
+        .init_resource::<HullMaterials>()
+        .init_resource::<HullView>()
+        .init_resource::<HullLighting>()
+        .add_systems(Update, crate::render::hulls::apply.in_set(HullApply).after(tint));
+    assert!(app.world().resource::<HullLighting>().on, "hull lighting is on by default");
+    (app, team, plain)
+}
+
+/// The colour a part's hull material is drawn in (its tint), `None` while it draws no hull material.
+fn hull_drawn(app: &App, part: Entity) -> Option<Color> {
+    let handle = &app.world().get::<MeshMaterial3d<HullMaterial>>(part)?.0;
+    let t = app.world().resource::<Assets<HullMaterial>>().get(handle)?.params.tint;
+    Some(Color::linear_rgb(t.x, t.y, t.z))
+}
+
+fn close(a: Option<Color>, b: Color) -> bool {
+    a.is_some_and(|a| {
+        let (a, b) = (a.to_srgba(), b.to_srgba());
+        (a.red - b.red).abs() < 1e-3 && (a.green - b.green).abs() < 1e-3 && (a.blue - b.blue).abs() < 1e-3
+    })
+}
+
+#[test]
+fn with_the_hull_look_on_ordnance_and_projection_team_groups_follow_their_colour() {
+    let (mut app, team_base, plain_base) = hull_app();
+    let shot = model(&mut app, ordnance(), &team_base, &plain_base);
+    let projection = model(&mut app, (ProjectedModel, TeamColour(RED)), &team_base, &plain_base);
+    for part in [shot.team, shot.plain, projection.team, projection.plain] {
+        app.world_mut().entity_mut(part).insert(crate::render::hulls::HullPart::default());
+    }
+    app.update();
+    app.update();
+    assert!(close(hull_drawn(&app, shot.team), BLUE), "{:?}", hull_drawn(&app, shot.team));
+    assert!(close(hull_drawn(&app, projection.team), RED));
+    assert!(close(hull_drawn(&app, shot.plain), Color::WHITE));
+
+    app.world_mut().resource_mut::<SharedTeamColour>().0 = GOLD;
+    app.world_mut().get_mut::<TeamColour>(projection.root).unwrap().0 = BLUE;
+    app.update();
+    assert!(close(hull_drawn(&app, shot.team), GOLD), "the hull-drawn shot follows the shared colour: {:?}", hull_drawn(&app, shot.team));
+    assert!(close(hull_drawn(&app, projection.team), BLUE), "the hull-drawn projection follows its colour");
+    assert!(close(hull_drawn(&app, shot.plain), Color::WHITE));
+    assert!(app.world().get::<MeshMaterial3d<StandardMaterial>>(shot.team).is_none(), "drawn as a hull again, not as the standard material");
+    // Settled: nothing is rebound on a frame where nothing changed.
+    let before = app.world().get::<MeshMaterial3d<HullMaterial>>(shot.team).unwrap().0.clone();
+    app.update();
+    assert_eq!(app.world().get::<MeshMaterial3d<HullMaterial>>(shot.team).unwrap().0, before);
+}

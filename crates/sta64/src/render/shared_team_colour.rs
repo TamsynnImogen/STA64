@@ -38,6 +38,7 @@ use sta_core::EntityId;
 
 use crate::game::mission_host::MissionRun;
 use crate::render::appearance::ModelPart;
+use crate::render::hulls::{HullMaterial, HullSource};
 use crate::render::fx::a1::OrdnanceModel;
 use crate::render::model_scene::TeamPart;
 use crate::render::units::{ProjectionVisual, TeamColour};
@@ -157,7 +158,7 @@ pub(crate) fn tint(
     new_parts: Query<(Entity, &ModelPart), Added<TeamPart>>,
     parents: Query<&ChildOf>,
     slots: Query<Option<&TeamColour>, Or<(With<OrdnanceModel>, With<ProjectedModel>)>>,
-    mut parts: Query<(&SharedTeamPart, &mut MeshMaterial3d<StandardMaterial>)>,
+    parts: Query<(Entity, &SharedTeamPart, Option<&MeshMaterial3d<StandardMaterial>>, Option<&HullSource>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut made: Local<HashMap<(AssetId<StandardMaterial>, [u8; 4]), Handle<StandardMaterial>>>,
 ) {
@@ -176,22 +177,31 @@ pub(crate) fn tint(
         made.insert(key, handle.clone());
         Some(handle)
     };
+    // The part's standard material becomes `handle`. With the hull look on, `hulls::apply` has replaced it by a hull
+    // material made from the standard one it had then: drop that conversion so `apply` (ordered after this system)
+    // converts the recoloured one again; its hull materials are keyed by the standard material, so they stay shared.
+    let rebind = |commands: &mut Commands, e: Entity, handle: Handle<StandardMaterial>| {
+        commands
+            .entity(e)
+            .try_remove::<(HullSource, MeshMaterial3d<HullMaterial>)>()
+            .try_insert(MeshMaterial3d(handle));
+    };
     let colour_of = |root: Entity| slots.get(root).ok().map(|team| team.map_or(shared, |t| t.0));
     for (e, part) in &new_parts {
         let Some(root) = parents.iter_ancestors(e).find(|a| slots.contains(*a)) else { continue };
         let Some(colour) = colour_of(root) else { continue };
-        let mut entity = commands.entity(e);
-        entity.insert(SharedTeamPart { root, base: part.base.clone() });
+        commands.entity(e).insert(SharedTeamPart { root, base: part.base.clone() });
         if let Some(handle) = recolour(&part.base, colour, &mut materials) {
-            entity.insert(MeshMaterial3d(handle));
+            rebind(&mut commands, e, handle);
         }
     }
-    for (part, mut material) in &mut parts {
+    for (e, part, standard, hull) in &parts {
         let Some(colour) = colour_of(part.root) else { continue };
-        if let Some(handle) = recolour(&part.base, colour, &mut materials)
-            && material.0 != handle
-        {
-            material.0 = handle;
+        let Some(handle) = recolour(&part.base, colour, &mut materials) else { continue };
+        // What the part shows now: its standard material, or the one its hull material was made from.
+        let current = hull.map(|h| &h.source).or(standard.map(|m| &m.0));
+        if current != Some(&handle) {
+            rebind(&mut commands, e, handle);
         }
     }
 }
