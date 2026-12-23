@@ -937,6 +937,8 @@ impl Sim {
         // Appended in the development format: the Armada II family's fly-by runs.
         let flyby_runs: Vec<_> = self.flyby_runs.iter().map(|(id, run)| (id, *run)).collect();
         out.extend(postcard::to_allocvec(&flyby_runs).expect("snapshot serialises"));
+        // Appended in the development format: the `warpIn` weapons' last points.
+        out.extend(postcard::to_allocvec(&self.replacements.point_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1644,6 +1646,13 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the `warpIn` weapons' last points
+        // (`replacement::Mount::last_point`).
+        let (replacement_point_rows, rest): (Vec<(EntityId, u32, Vec3)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -2014,6 +2023,8 @@ impl Sim {
             .ok_or_else(|| corrupt("replacement weapon state"))?;
         replacements.restore_pending(replacement_pending_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("kept replacement weapon orders"))?;
+        replacements.restore_points(replacement_point_rows, content.as_deref())
+            .ok_or_else(|| corrupt("replacement weapon points"))?;
         if !warp_in_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
             return Err(corrupt("replacement results warping in outside the Fleet Operations profiles"));
         }
@@ -2821,10 +2832,10 @@ mod tests {
         // (eight empty lists), the map depth (one byte, the normal one), the computer players'
         // build-time and cost handicaps (two empty lists), the unset unit cost modifier, the
         // gates' last emptied queues (an empty map) and the computer players' scouting plans (an
-        // empty list), the computer seats whose plan skips the replacement tech test and the fly-by
-        // runs (two empty lists).
-        assert_eq!(body[body.len() - 17], 100);
-        let mut numbered = body[..body.len() - 34].to_vec();
+        // empty list), the computer seats whose plan skips the replacement tech test, the fly-by
+        // runs and the `warpIn` weapons' last points (three empty lists).
+        assert_eq!(body[body.len() - 18], 100);
+        let mut numbered = body[..body.len() - 35].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
