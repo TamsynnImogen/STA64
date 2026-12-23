@@ -8,12 +8,12 @@
 //!   `replacement#Class#Position` offset turned with that start's facing, then moved by
 //!   `replacementFindOpenSpot` when the weapon sets it. That search keeps its point inside the
 //!   map edge (`replacement`'s open-spot search), so with the key the start is moved onto the map.
-//! - It flies to the target object when that is an enemy of the source, else the weapon's target
-//!   point when it is not the zero vector, else the owner; plus the offset in world axes; then the
-//!   open-spot search, always. Under a target object that is no enemy STA64 takes the owner
-//!   (INTERIM: the point the hooks keep then is not read).
-//!   A computer owner flies to its side's current target point in the original; STA64 keeps no
-//!   such point (the planner holds goals, not one point) and takes the owner (INTERIM).
+//! - It flies to the target object when that is an enemy of the source, else the weapon's point
+//!   when it is not the zero vector, else the owner; plus the offset in world axes; then the
+//!   open-spot search, always. The weapon's point is that of its last order at a point; an order at
+//!   an object leaves it in place (`replacement`'s `Mount::last_point`). A computer owner with
+//!   no point flies to its latest founded base site in the original (Roots, static); STA64's
+//!   computer players keep no such site the simulation could read, so it takes the owner (INTERIM).
 //! - In flight it has no side (it belongs to the neutral owner and its real owner is kept here),
 //!   no collision avoidance and ordnance passes through it
 //!   ([`crate::specials::Specials::passes_ordnance`]). Its warp speed is `warpInSpeed`, unless that

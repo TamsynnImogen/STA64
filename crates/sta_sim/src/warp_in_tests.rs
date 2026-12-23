@@ -212,21 +212,112 @@ fn a_result_flies_to_the_target_object() {
     assert!(d.0 <= n(60) && d.1 <= n(60), "beside the target: {at:?}");
 }
 
-/// A target object that is no enemy of the source is not the destination: the results fly to the
-/// owner (STA64's choice for the point the hooks keep then; INTERIM).
+/// Lets `result` land and tells whether it stands within `reach` of `goal` on both axes.
+fn lands_near(sim: &mut Sim, result: EntityId, goal: Vec3, reach: i32) -> bool {
+    run_until(sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
+    let at = sim.units.get(result).unwrap().pos;
+    (at.x - goal.x).abs() <= n(reach) && (at.z - goal.z).abs() <= n(reach)
+}
+
+/// Steps until the replace weapon has reloaded.
+fn reload(sim: &mut Sim) {
+    for _ in 0..61 {
+        sim.step(&[]);
+    }
+}
+
+/// The one result the last call added.
+fn newest(sim: &Sim) -> EntityId {
+    *called(sim).last().expect("a result")
+}
+
+/// A target object that is no enemy of the source is not the destination: with no earlier use at
+/// a point the results fly to the owner.
 #[test]
-fn a_friendly_target_object_sends_the_results_to_the_owner() {
+fn a_friendly_target_object_with_no_point_sends_the_results_to_the_owner() {
     for profile in FLEET_OPS {
         let mut sim = game(profile, "warpInSpeed = 900\n", false);
         let source = spawn(&mut sim, "wi_caller", OWNER, v(-200, -300));
         let friend = spawn(&mut sim, "wi_gunship", OWNER, v(700, 700));
         sim.step(&[call_in(source, Target::Entity(friend))]);
         let [result] = called(&sim)[..] else { panic!("{profile:?}: one result") };
-        run_until(&mut sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
-        let at = sim.units.get(result).unwrap().pos;
-        let d = ((at.x - n(-200)).abs(), (at.z - n(-300)).abs());
-        assert!(d.0 <= n(80) && d.1 <= n(80), "{profile:?}: beside the owner, not the friend: {at:?}");
+        assert!(lands_near(&mut sim, result, v(-200, -300), 80), "{profile:?}: beside the owner, not the friend");
     }
+}
+
+/// An order at an object leaves the weapon's point of an earlier order at a point: a friendly
+/// target object then sends the results to that point. Before: to the owner.
+#[test]
+fn a_friendly_target_object_sends_the_results_to_the_last_point() {
+    for profile in FLEET_OPS {
+        let mut sim = game(profile, "warpInSpeed = 900\n", false);
+        let source = spawn(&mut sim, "wi_caller", OWNER, v(-200, -300));
+        let friend = spawn(&mut sim, "wi_gunship", OWNER, v(700, 700));
+        sim.step(&[call_in(source, Target::Point(v(400, -600)))]);
+        let first = newest(&sim);
+        assert!(lands_near(&mut sim, first, v(400, -600), 40), "{profile:?}: the point");
+        reload(&mut sim);
+        sim.step(&[call_in(source, Target::Entity(friend))]);
+        let second = newest(&sim);
+        assert_ne!(first, second, "{profile:?}: a second result");
+        // The first result stands on the point, so the open-spot search moves the second one ring out.
+        assert!(lands_near(&mut sim, second, v(400, -600), 120), "{profile:?}: the earlier point, not the owner or the friend");
+    }
+}
+
+/// An order at the zero vector replaces the weapon's point, and the zero vector is no point: the
+/// results of a later order at a friend fly to the owner.
+#[test]
+fn an_order_at_the_zero_vector_forgets_the_point() {
+    let mut sim = game(Profile::Fo4, "warpInSpeed = 900\n", false);
+    let source = spawn(&mut sim, "wi_caller", OWNER, v(-200, -300));
+    let friend = spawn(&mut sim, "wi_gunship", OWNER, v(700, 700));
+    sim.step(&[call_in(source, Target::Point(v(400, -600)))]);
+    reload(&mut sim);
+    sim.step(&[call_in(source, Target::Point(Vec3::ZERO))]);
+    assert!(sim.replacements.point_rows().is_empty());
+    reload(&mut sim);
+    sim.step(&[call_in(source, Target::Entity(friend))]);
+    let result = newest(&sim);
+    assert!(lands_near(&mut sim, result, v(-200, -300), 120), "beside the owner");
+}
+
+/// A computer owner's results go to its latest founded base site in the original; STA64's computer
+/// players keep no such site, so with no point they fly to the owner (INTERIM).
+#[test]
+fn a_computer_owner_with_no_point_sends_the_results_to_the_owner() {
+    let mut sim = game_with(Profile::Fo4, "warpInSpeed = 900\n", false, 7, Control::Ai("wi".into()));
+    let source = spawn(&mut sim, "wi_caller", OWNER, v(-200, -300));
+    let friend = spawn(&mut sim, "wi_gunship", OWNER, v(700, 700));
+    sim.step(&[call_in(source, Target::Entity(friend))]);
+    let result = newest(&sim);
+    assert!(lands_near(&mut sim, result, v(-200, -300), 80), "beside the owner");
+}
+
+/// The weapon's point survives save and load, digest and all, and outside the Fleet Operations
+/// profiles a saved point is refused.
+#[test]
+fn the_last_point_survives_save_and_load() {
+    let mut sim = game(Profile::Fo3, "warpInSpeed = 900\n", false);
+    let source = spawn(&mut sim, "wi_caller", OWNER, v(-200, -300));
+    let friend = spawn(&mut sim, "wi_gunship", OWNER, v(700, 700));
+    sim.step(&[call_in(source, Target::Point(v(400, -600)))]);
+    reload(&mut sim);
+    assert_eq!(sim.replacements.point_rows().len(), 1);
+    let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("the point loads");
+    assert_eq!(back.replacements.point_rows(), sim.replacements.point_rows());
+    assert_eq!(back.digest(), sim.digest());
+    let order = [call_in(source, Target::Entity(friend))];
+    assert_eq!(back.step(&order).view.digest, sim.step(&order).view.digest);
+    let result = newest(&back);
+    assert!(lands_near(&mut back, result, v(400, -600), 120), "the loaded point is the destination");
+
+    let mut moved = sim.replacements.clone();
+    let rows = moved.point_rows();
+    let native = content(Profile::Native, "", false);
+    assert!(moved.restore_points(rows.clone(), Some(&native)).is_none(), "no point outside the hooks");
+    let zero = rows.iter().map(|&(id, index, _)| (id, index, Vec3::ZERO)).collect();
+    assert!(moved.restore_points(zero, sim.content.as_deref()).is_none(), "no zero point");
 }
 
 /// Native keeps its own warp move: the result starts beside its source with its side.

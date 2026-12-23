@@ -74,6 +74,12 @@ struct Mount {
     /// ([`Replacements::pending_rows`]); hashed only when set.
     #[serde(skip)]
     pending: Option<Target>,
+    /// Fleet Operations `warpIn`: the point of the weapon's last use at a point, which a use at
+    /// an object leaves in place (read from the executable, static); `None` after a use at the
+    /// zero vector, which the hooks do not take for a point. Saved in a record of its own
+    /// appended in the development format ([`Replacements::point_rows`]); hashed only when set.
+    #[serde(skip)]
+    last_point: Option<Vec3>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -167,6 +173,35 @@ impl Replacements {
         Some(())
     }
 
+    /// The `warpIn` weapons' last points ([`Mount::last_point`]) by owner and hardpoint, ascending.
+    pub(crate) fn point_rows(&self) -> Vec<(EntityId, u32, Vec3)> {
+        self.0.iter()
+            .flat_map(|(id, actor)| actor.mounts.iter().filter_map(move |(index, mount)| Some((id, u32::try_from(*index).ok()?, mount.last_point?))))
+            .collect()
+    }
+
+    /// Puts back the points [`Self::point_rows`] wrote. Refuses rows out of order or repeated,
+    /// at the zero vector, outside the Fleet Operations profiles, or for a mount not kept.
+    pub(crate) fn restore_points(&mut self, rows: Vec<(EntityId, u32, Vec3)>, db: Option<&ContentDb>) -> Option<()> {
+        if rows.is_empty() {
+            return Some(());
+        }
+        if !db.is_some_and(|db| db.profile().has_fo_hook())
+            || !rows.windows(2).all(|pair| (pair[0].0, pair[0].1) < (pair[1].0, pair[1].1))
+        {
+            return None;
+        }
+        for (id, index, point) in rows {
+            let index = usize::try_from(index).ok()?;
+            let mount = self.0.get_mut(id)?.mounts.iter_mut().find(|(i, _)| *i == index)?;
+            if point == Vec3::ZERO {
+                return None;
+            }
+            mount.1.last_point = Some(point);
+        }
+        Some(())
+    }
+
     pub(crate) fn hash_into(&self, hash: &mut Fnv) {
         hash.str("replaceweapon");
         hash.u64(self.0.len() as u64);
@@ -190,6 +225,11 @@ impl Replacements {
                         Target::Point(p) => { hash.u64(2); for v in [p.x, p.y, p.z] { hash.fixed(v); } }
                         _ => hash.u64(0),
                     }
+                }
+                // A kept point adds its row, so mounts without one digest as before.
+                if let Some(p) = mount.last_point {
+                    hash.str("lastpoint");
+                    for v in [p.x, p.y, p.z] { hash.fixed(v); }
                 }
             }
         }
@@ -756,6 +796,14 @@ impl Sim {
         if manual && weapon.base.need_target == Some(true) && target == Target::None {
             return false;
         }
+        // An order at a point sets the weapon's point, one at an object leaves it (read from the
+        // executable, static); only `warpIn` reads it (`warp_goal` below).
+        let warp_in = options.warp_in && db.profile().has_fo_hook();
+        if warp_in && let Target::Point(at) = target {
+            let mut mount = self.replacements.mount(id, index).cloned().unwrap_or_default();
+            mount.last_point = (at != Vec3::ZERO).then_some(at);
+            self.replacements.set_mount(id, index, mount);
+        }
         let aim = match target {
             Target::Entity(target) => {
                 let Some(unit) = self.units.get(target).filter(|u| u.hull[0] > Fixed::ZERO) else { return false };
@@ -873,16 +921,16 @@ impl Sim {
         let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         let race_override = self.attrs.race(id).map(str::to_owned);
         // Fleet Operations `warpIn` (`crate::warp_in`): one start off the map for the activation;
-        // the destination is the target object when it is an enemy of the source, else a target
-        // point other than the zero vector, else the owner (a computer owner's side target point is
-        // not kept: INTERIM). A target object that is no enemy sends the results to the owner: the
-        // point the hooks keep under such a target is not read (INTERIM).
-        let warp_in = options.warp_in && db.profile().has_fo_hook();
+        // the destination is the target object when it is an enemy of the source, else the
+        // weapon's last point other than the zero vector (an order at an object leaves the point
+        // of an earlier order at a point), else the owner (read from the hooks, static). A
+        // computer owner's results go to its latest founded base site in the original; STA64's
+        // computer players keep no such site the simulation could read, so they go to the owner
+        // (INTERIM).
         let off_map = if warp_in { self.off_map_pose() } else { None };
         let warp_goal = match target {
-            Target::Point(at) if at == Vec3::ZERO => source.pos,
-            Target::Entity(t) if !self.is_enemy_target(&source, t) => source.pos,
-            _ => aim,
+            Target::Entity(t) if self.is_enemy_target(&source, t) => aim,
+            _ => mount.last_point.unwrap_or(source.pos),
         };
         let mut flights = Vec::new();
         let mut spawned = Vec::new();
