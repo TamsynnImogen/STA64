@@ -8,6 +8,10 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
+/// What the engine's open-spot search adds to `MAP_EDGE_BUFFER` before it moves its starting point
+/// into the map, in world units (read from the executable, static).
+pub(crate) const OPEN_SPOT_EDGE_EXTRA: i32 = 20;
+
 /// Which of a slot's admission tests a replacement skips: `(tech, capacity)`.
 ///
 /// Each game reads its own bypass key (read from the hooks, static). The 3.x hook has no tech
@@ -1178,14 +1182,36 @@ impl Sim {
         }
     }
 
+    /// The open-spot search for a result of class `key` near `origin`, `source` left out. The
+    /// Fleet Operations hooks call the engine's search, which first moves the point into the map
+    /// shrunk by `MAP_EDGE_BUFFER` plus [`OPEN_SPOT_EDGE_EXTRA`] (whole units, toward zero), skips
+    /// every candidate not strictly inside the map shrunk by `MAP_EDGE_BUFFER`, and answers that
+    /// moved point when nothing fits (read from the executable, static). The candidates themselves
+    /// are STA64's own ring (INTERIM, #2300); Native has no map edge rule here.
     fn open_replacement_position(&self, db: &ContentDb, key: ContentKey, source: EntityId, origin: Vec3) -> Vec3 {
+        let edge = db.profile().has_fo_hook().then(|| db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO));
+        let origin = match edge {
+            Some(buffer) => {
+                // Whole units toward zero (`Fixed` is 32.32; integer division truncates toward zero).
+                const UNIT: i64 = 1 << 32;
+                let start = Fixed::from_bits((buffer + Fixed::from_int(OPEN_SPOT_EDGE_EXTRA)).to_bits() / UNIT * UNIT);
+                crate::boundary::keep_on_map(origin, self.bounds, start)
+            }
+            None => origin,
+        };
+        let inside = |at: Vec3| match (edge, self.bounds) {
+            (Some(buffer), Some((lo, hi))) => {
+                lo.x + buffer < at.x && at.x < hi.x - buffer && lo.z + buffer < at.z && at.z < hi.z - buffer
+            }
+            _ => true,
+        };
         let radius = db.unit(key).map_or(Fixed::ZERO, |def| def.radius).max(Fixed::ONE);
         let step = radius + radius;
         for ring in 0..=16 {
             let distance = Fixed::from_int(ring) * step;
             for (dx, dz) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
                 let at = Vec3 { x: origin.x + Fixed::from_int(dx) * distance, y: origin.y, z: origin.z + Fixed::from_int(dz) * distance };
-                if self.units.iter().filter(|u| u.id != source).all(|u| {
+                if inside(at) && self.units.iter().filter(|u| u.id != source).all(|u| {
                     let other = db.unit(u.def).map_or(Fixed::ZERO, |def| def.radius);
                     let x = (at.x - u.pos.x).abs();
                     let z = (at.z - u.pos.z).abs();
@@ -1813,6 +1839,35 @@ CrewCost = -30
                 assert_eq!(sim.specials.energy_of(source), Some(Fixed::from_int(30)), "{profile:?}: the cost is spent");
             } else {
                 assert_eq!(sim.specials.energy_of(source), Some(Fixed::from_int(10)), "{profile:?}: nothing spent");
+            }
+        }
+    }
+
+    /// The Fleet Operations hooks' open-spot search first moves its point inside the map edge by
+    /// `MAP_EDGE_BUFFER` plus the search's extra margin, in whole units toward zero; the height is
+    /// kept and a point already inside is not moved. Native has no such rule. Before: no profile
+    /// moved the point.
+    #[test]
+    fn the_open_spot_search_starts_inside_the_map_edge() {
+        let half = 8192; // `MapDef::empty`
+        let at = |x: i32, z: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::from_int(7), z: Fixed::from_int(z) };
+        for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4, sta_content::Profile::Native] {
+            for (buffer, margin) in [(None, 20), (Some(100.0), 120), (Some(55.5), 75)] {
+                let (sim, db, _, new) = fixture_in(Some(profile), "");
+                let mut rules = db.rules().clone();
+                rules.cfg.map_edge_buffer = buffer.map(Fixed::from_f64);
+                let db = (*db).clone().with_rules(rules);
+                let fo = profile.has_fo_hook();
+                let edge = half - margin;
+                for (origin, moved) in [
+                    (at(half + 400, 300), at(edge, 300)),
+                    (at(-half - 500, -half - 1), at(-edge, -edge)),
+                    (at(300, -half + 10), at(300, -edge)),
+                    (at(300, 400), at(300, 400)),
+                ] {
+                    let found = sim.open_replacement_position(&db, new, EntityId::NONE, origin);
+                    assert_eq!(found, if fo { moved } else { origin }, "{profile:?} {buffer:?} {origin:?}");
+                }
             }
         }
     }

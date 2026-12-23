@@ -275,12 +275,8 @@ pub(crate) fn circle_aim(ship: &Entity, target: Vec3, target_radius: Fixed, reac
 
 /// An attack pattern's aim point kept on the map, as every pattern of the Armada II family keeps
 /// it (read from the executable, static).
-fn keep_on_map(mut aim: Vec3, bounds: Option<(Vec3, Vec3)>) -> Vec3 {
-    if let Some((lo, hi)) = bounds {
-        aim.x = aim.x.clamp(lo.x, hi.x);
-        aim.z = aim.z.clamp(lo.z, hi.z);
-    }
-    aim
+fn keep_on_map(aim: Vec3, bounds: Option<(Vec3, Vec3)>) -> Vec3 {
+    crate::boundary::keep_on_map(aim, bounds, Fixed::ZERO)
 }
 
 /// Phase of a craft in [`Warp`].

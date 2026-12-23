@@ -83,11 +83,23 @@ fn game_seeded(profile: Profile, odf: &str, capped: bool, seed: u64) -> Sim {
 }
 
 fn game_with(profile: Profile, odf: &str, capped: bool, seed: u64, owner: Control) -> Sim {
+    game_on(content(profile, odf, capped), seed, owner)
+}
+
+/// [`game`] with `MAP_EDGE_BUFFER` set to `buffer` (unset with `None`).
+fn game_edged(profile: Profile, odf: &str, buffer: Option<f64>, seed: u64) -> Sim {
+    let db = content(profile, odf, false);
+    let mut rules = db.rules().clone();
+    rules.cfg.map_edge_buffer = buffer.map(Fixed::from_f64);
+    game_on(Arc::new((*db).clone().with_rules(rules)), seed, Control::Human)
+}
+
+fn game_on(content: Arc<ContentDb>, seed: u64, owner: Control) -> Sim {
     let mut map = MapDef::empty();
     map.bounds = (Vec3 { x: n(-EDGE), y: n(-500), z: n(-EDGE) }, Vec3 { x: n(EDGE), y: n(500), z: n(EDGE) });
     Sim::from_setup(&GameSetup {
         seed,
-        content: content(profile, odf, capped),
+        content,
         map: Arc::new(map),
         players: vec![
             PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: owner },
@@ -242,6 +254,44 @@ fn warp_in_speed_sets_the_flight_speed_unless_it_keeps_the_own() {
         assert_eq!(sim.units.get(result).unwrap().stats.warp_speed, n(during), "{odf:?}");
         run_until(&mut sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
         assert_eq!(sim.units.get(result).unwrap().stats.warp_speed, n(400), "{odf:?}: its own after arrival");
+    }
+}
+
+/// With `replacementFindOpenSpot` the open-spot search moves the start off the map into the map
+/// (`replacement`'s tests pin the point), so the result starts on the map and still flies in.
+/// Before: it started off the map.
+#[test]
+fn the_open_spot_search_moves_an_off_map_start_onto_the_map() {
+    for profile in FLEET_OPS {
+        for seed in [3, 7, 11, 19] {
+            let mut sim = game_edged(profile, "replacementFindOpenSpot = 1\nwarpInSpeed = 900\n", Some(100.0), seed);
+            let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+            sim.step(&[call_in(source, Target::Point(v(400, 300)))]);
+            let [result] = called(&sim)[..] else { panic!("{profile:?}: one result") };
+            let at = sim.units.get(result).unwrap().pos;
+            assert!(!off_the_map(at), "{profile:?} seed {seed}: on the map, at {at:?}");
+            assert!(at.x.abs().max(at.z.abs()) > n(EDGE - 300), "{profile:?} seed {seed}: at the edge, at {at:?}");
+            assert!(sim.warp_ins.contains(result), "{profile:?}: still a flight");
+        }
+    }
+}
+
+/// The destination's open-spot search keeps it inside the map edge the same way: a target point
+/// at the edge sends the result to the moved point. Before: it flew to the edge itself.
+#[test]
+fn a_destination_at_the_edge_is_moved_inside_it() {
+    for profile in FLEET_OPS {
+        for (buffer, margin) in [(None, 20), (Some(100.0), 120)] {
+            let mut sim = game_edged(profile, "warpInSpeed = 900\n", buffer, 7);
+            let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
+            sim.step(&[call_in(source, Target::Point(v(EDGE - 5, 200)))]);
+            let [result] = called(&sim)[..] else { panic!("{profile:?}: one result") };
+            run_until(&mut sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
+            let at = sim.units.get(result).unwrap().pos;
+            let goal = v(EDGE - margin, 200);
+            let off = ((at.x - goal.x).abs(), (at.z - goal.z).abs());
+            assert!(off.0 < n(40) && off.1 < n(40), "{profile:?} {buffer:?}: at the moved point, at {at:?}");
+        }
     }
 }
 

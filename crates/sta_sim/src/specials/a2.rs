@@ -1304,11 +1304,7 @@ impl Sim {
             let (at, aim) = match target {
                 Target::Point(_) => (at, EntityId::NONE),
                 Target::Entity(object) if drive_follows_object(db.profile()) => (at, object),
-                Target::Entity(_) if drive_jumps_to_origin(db.profile()) => (self.bounds.map_or(Vec3::ZERO, |(min, max)| Vec3 {
-                    x: Fixed::ZERO.clamp(min.x, max.x),
-                    y: Fixed::ZERO,
-                    z: Fixed::ZERO.clamp(min.z, max.z),
-                }), EntityId::NONE),
+                Target::Entity(_) if drive_jumps_to_origin(db.profile()) => (crate::boundary::keep_on_map(Vec3::ZERO, self.bounds, Fixed::ZERO), EntityId::NONE),
                 _ => return Some(false),
             };
             if caster.kind != EntityKind::Craft
