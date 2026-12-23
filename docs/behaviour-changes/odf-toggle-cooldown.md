@@ -1,4 +1,4 @@
-# PR #0000: Special weapon cooldown timed as a weapon reload; toggle repeats ask the trigger
+# PR #2538: Special weapon cooldown timed as a weapon reload; toggle repeats ask the trigger
 
 Evidence grade: read from the executable, static (Armada II family; `ignoreShotDelayEffects` read from the Evolution and Roots hooks, static; for special classes other than the toggled beam the shared reload routine is inferred).
 
