@@ -1,4 +1,4 @@
-# aiName: the mine controller's chase and an object's missing current command (PR #0)
+# aiName: the mine controller's chase and an object's missing current command (PR #2550)
 
 ## Needs your check
 

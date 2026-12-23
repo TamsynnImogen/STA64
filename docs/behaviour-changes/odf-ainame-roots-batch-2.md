@@ -1,4 +1,4 @@
-# PR #0: aiName: the mine array's chase follows the mine controller; no current command without a craft process
+# PR #2550: aiName: the mine array's chase follows the mine controller; no current command without a craft process
 
 Evidence grade: read from the executable, static (stock Armada II; Roots, Fleet Operations 3.x and 4.0 run the same routines unpatched).
 
