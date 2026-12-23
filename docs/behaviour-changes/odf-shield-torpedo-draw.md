@@ -1,4 +1,4 @@
-# PR #NN: Drawn scales on the shield draw and the Fleet Operations torpedo sprite blend
+# PR #2527: Drawn scales on the shield draw and the Fleet Operations torpedo sprite blend
 
 Evidence grade: read from the executable, static (scale effects; the colony landing scale), read from the hooks, static (the torpedo sprite draw).
 

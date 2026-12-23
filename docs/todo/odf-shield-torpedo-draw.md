@@ -1,4 +1,4 @@
-# Drawn scales on the shield draw, Fleet Operations torpedo sprite blend (PR #NN)
+# Drawn scales on the shield draw, Fleet Operations torpedo sprite blend (PR #2527)
 
 ## Needs your check
 
