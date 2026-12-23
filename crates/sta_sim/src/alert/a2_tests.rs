@@ -136,6 +136,24 @@ fn an_idle_seat_pursues_only_in_a_scripted_mission() {
     }
 }
 
+/// A mission script's switch of a seat's AI team flag (`ai_team`) decides whether its craft pursue:
+/// a human seat set true pursues; a mission computer seat made human (`Player.isAI = false`) does
+/// not, until `SetIsAITeam` sets it again; `SetIsAITeam(computer seat, false)` alone is forced back.
+#[test]
+fn the_ai_team_flag_a_mission_script_writes_decides_the_pursuit() {
+    let set = |ai, lobby| Edit::AiTeam { seat: PlayerId(2), ai, lobby };
+    for profile in A2_FAMILY {
+        assert!(pursues_scanned_enemy_in(profile, Control::Remote, true, "pu_ship", |s, _| assert!(script(s, set(true, false)))), "{profile:?}");
+        assert!(pursues_scanned_enemy_in(profile, Control::Idle, true, "pu_ship", |s, _| assert!(script(s, set(false, false)))), "{profile:?}");
+        assert!(!pursues_scanned_enemy_in(profile, Control::Idle, true, "pu_ship", |s, _| assert!(script(s, set(false, true)))), "{profile:?}");
+        assert!(!pursues_scanned_enemy_in(profile, computer(), false, "pu_ship", |s, _| assert!(script(s, set(false, true)))), "{profile:?}");
+        assert!(pursues_scanned_enemy_in(profile, Control::Idle, true, "pu_ship", |s, _| {
+            assert!(script(s, set(false, true)));
+            assert!(script(s, set(true, false)));
+        }), "{profile:?}");
+    }
+}
+
 /// The scripted-mission mark survives a snapshot.
 #[test]
 fn the_scripted_mission_mark_survives_a_snapshot() {

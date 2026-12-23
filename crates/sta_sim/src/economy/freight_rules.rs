@@ -107,8 +107,8 @@ impl crate::Sim {
     /// at the end of a move or once built (read from the Roots executable, static). A computer
     /// seat is the engine's AI team: a skirmish computer player or a mission's computer seat
     /// (STA64's AI and idle seats, [`crate::Sim::computer_seat`]; read from the executable,
-    /// static). INTERIM: a script's switch of a seat's AI flag is kept by the computer player
-    /// (`sta_ai`) and not seen here. Idle here:
+    /// static), with the AI-team flag a mission script left on the seat deciding instead
+    /// ([`crate::ai_team`]). Idle here:
     /// alive and finished, with no order STA64 keeps (course, move target, attack, scripted job,
     /// mining, repair, transport, decommission, rig work, wormhole passage). One with no node to
     /// mine waits where it is and looks again every update (`node_choice::keeps_looking`).

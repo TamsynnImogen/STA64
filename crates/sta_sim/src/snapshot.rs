@@ -943,6 +943,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.scripted_mission).expect("snapshot serialises"));
         // Appended in the development format: the unowned scavengers' homes and pursuits.
         out.extend(postcard::to_allocvec(&self.ferengi.salvage_record()).expect("snapshot serialises"));
+        // Appended in the development format: the AI-team flags mission scripts wrote.
+        out.extend(postcard::to_allocvec(&self.ai_team_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1670,6 +1672,13 @@ impl Sim {
         } else {
             ((Vec::new(), Vec::new()), rest)
         };
+        // Appended in the development format: the AI-team flags mission scripts wrote
+        // (`ai_team::AiTeamRows`).
+        let (ai_team_rows, rest): (crate::ai_team::AiTeamRows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -1679,6 +1688,13 @@ impl Sim {
         if plan_skips_tech.windows(2).any(|w| w[0] >= w[1]) || plan_skips_tech.iter().any(|p| !b.ai_seats.contains(p) && idle_seats.binary_search(p).is_err()) {
             return Err(corrupt("invalid computer player plan state"));
         }
+        let ai_team = crate::ai_team::restore(
+            ai_team_rows,
+            &b.players,
+            |p| b.ai_seats.contains(&p) || idle_seats.binary_search(&p).is_ok(),
+            content.as_deref().is_some_and(|db| db.profile().is_armada2()),
+        )
+        .ok_or_else(|| corrupt("invalid script AI-team flags"))?;
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -2086,6 +2102,7 @@ impl Sim {
             mine_cast: false,
             idle_seats,
             scripted_mission,
+            ai_team,
             content,
             directors_cut,
             a1_maneuvers,
@@ -2853,9 +2870,10 @@ mod tests {
         // gates' last emptied queues (an empty map) and the computer players' scouting plans (an
         // empty list), the computer seats whose plan skips the replacement tech test, the fly-by
         // runs and the `warpIn` weapons' last points (three empty lists), the scripted-mission
-        // mark (one byte, false) and the unowned scavengers' homes and pursuits (two empty lists).
-        assert_eq!(body[body.len() - 21], 100);
-        let mut numbered = body[..body.len() - 38].to_vec();
+        // mark (one byte, false), the unowned scavengers' homes and pursuits (two empty lists) and the
+        // script AI-team flags (an empty list).
+        assert_eq!(body[body.len() - 22], 100);
+        let mut numbered = body[..body.len() - 39].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

@@ -142,7 +142,8 @@ impl UserData for Player {
         });
         // MMM's `isAI` is true for an AI team whose AI is switched on, and `isAI = b` sets both
         // flags to `b` and the seat's lobby kind to a computer or a human seat (read from the
-        // loader source). The AI hub applies the write with the script's other AI requests.
+        // loader source). The AI hub applies the write with the script's other AI requests, and
+        // the simulation takes it as `Edit::AiTeam` (Armada II family).
         f.add_field_method_get("isAI", |_, p| {
             let mut c = p.ctx.borrow_mut();
             Ok(match super::state_queries::ai_state(&c, p.id) {
@@ -163,6 +164,10 @@ impl UserData for Player {
                 c.unsupported("Player.isAI = true on a seat without an AI");
             }
             c.ai_requests.push(sta_ai::AiRequest::SeatAi(p.id, on));
+            // The simulation keeps the flag for the computer seats' idle rules (`sta_sim::ai_team`).
+            if c.content.as_ref().is_some_and(|db| db.profile().is_armada2()) {
+                c.edit(Edit::AiTeam { seat: p.id, ai: on, lobby: true });
+            }
             Ok(())
         });
         // The seat's lobby kind from the shared game setup, the same on every peer; MMM answers

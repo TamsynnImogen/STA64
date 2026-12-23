@@ -22,6 +22,7 @@
 //! today's movement.
 
 pub mod ai_handicap;
+mod ai_team;
 pub mod a1_hero_flags;
 pub mod autonomy;
 pub mod appearance;
@@ -233,6 +234,9 @@ pub struct Sim {
     /// in for the mission's own computer sides. Fixed by the setup; not hashed (like `idle_seats`
     /// outside Armada I).
     scripted_mission: bool,
+    /// The AI-team flags a mission script wrote, ascending by seat ([`ai_team`]): they override
+    /// the setup's kind for the computer seats' idle rules. Saved; in the digest once any exists.
+    ai_team: Vec<(PlayerId, ai_team::AiTeamFlag)>,
     /// What spawns resolve against; `None` for a sim made with [`Sim::new`].
     content: Option<Arc<ContentDb>>,
     /// A1 match rule for using dogfight movement in combat.
@@ -413,6 +417,7 @@ impl Sim {
             mine_cast: false,
             idle_seats: Vec::new(),
             scripted_mission: false,
+            ai_team: Vec::new(),
             content: None,
             directors_cut: false,
             a1_maneuvers: Default::default(),
@@ -627,7 +632,7 @@ impl Sim {
                 // Only a computer player's plan bypasses the replacement tech test (`replacement`):
                 // a skirmish AI seat or a seat no human drives (a scripted mission's own computer
                 // seats are idle seats here). A human seat is refused.
-                return self.computer_seat(c.player) && self.set_plan_skips_tech(c.player, *skips);
+                return self.setup_computer_seat(c.player) && self.set_plan_skips_tech(c.player, *skips);
             }
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
@@ -1534,6 +1539,7 @@ impl Sim {
         }
         self.hash_idle_seats(&mut h);
         self.hash_plan_skips_tech(&mut h);
+        self.hash_ai_team(&mut h);
         self.units.hash_into(&mut h);
         self.movement.hash_into(&mut h);
         self.groups.hash_into(&mut h);

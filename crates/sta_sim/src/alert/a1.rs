@@ -69,9 +69,10 @@ impl Sim {
         self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
     }
 
-    /// Whether no human drives `seat`: an AI seat or an idle one.
+    /// Whether no human drives `seat`: an AI seat or an idle one, unless a mission script left
+    /// the seat's AI-team flag otherwise ([`crate::ai_team`]).
     pub(crate) fn computer_seat(&self, seat: PlayerId) -> bool {
-        self.ai_seats.contains(&seat) || self.idle_seats.contains(&seat)
+        self.script_ai_team(seat).unwrap_or_else(|| self.setup_computer_seat(seat))
     }
 
     /// The idle seats are read by the computer seats' idle rules (Armada I's engagement, the
