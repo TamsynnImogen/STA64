@@ -532,17 +532,19 @@ impl BuildDef {
 
     /// The build time in ticks, at least one, for a builder whose team takes the computer-player
     /// build-time handicap `ai` (every item) in a match whose build-time modifier is `setup` (the
-    /// items it scales): the seconds as read times the handicap, then times the modifier, each
-    /// product in single precision as the Armada II family engines multiply them (read from the
-    /// executables, static), rounded half up to ticks. Without either factor, `ticks`.
-    pub fn ticks_for(&self, ai: Option<f32>, setup: Option<f32>) -> Tick {
+    /// items it scales): the seconds as read times the handicap (the AI slider times the level's
+    /// factor, exact), stored as a single once ([`crate::build_time::extended_product`]), then
+    /// times the modifier in single precision, as the Armada II family engines multiply them
+    /// (read from the executables, static), rounded half up to ticks. Without either factor,
+    /// `ticks`.
+    pub fn ticks_for(&self, ai: Option<f64>, setup: Option<f32>) -> Tick {
         let setup = setup.filter(|_| self.setup_scale.build);
         if ai.is_none() && setup.is_none() {
             return self.ticks.max(1);
         }
         let mut seconds = self.seconds().unwrap_or(self.ticks as f32 / sta_core::TICK_HZ as f32).max(0.0);
         if let Some(ai) = ai {
-            seconds *= ai;
+            seconds = crate::build_time::extended_product(ai, seconds);
         }
         let ticks = match setup {
             Some(factor) => crate::build_time::scaled_ticks(seconds, factor),

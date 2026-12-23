@@ -9,4 +9,4 @@
 
 ## Follow-ups
 
-- [ ] A computer team's build time takes the AI build-time slider times its speed handicap rounded to single precision before the item's time; the engine multiplies in its own order. The product may differ by one ulp at slider positions whose factor is not exact in single precision; bench a computer build at a non-default slider for the finishing tick.
+- [x] A computer team's build time takes the AI build-time slider times its speed handicap rounded to single precision before the item's time; the engine multiplies in its own order. The product may differ by one ulp at slider positions whose factor is not exact in single precision; bench a computer build at a non-default slider for the finishing tick. Done: the engines multiply the slider, the handicap and the time in an x87 register at the 64-bit precision they set for the game step and store a single once (read from the executables, static); STA64 keeps the slider-handicap product exact and rounds the same way (`sta_content::build_time::extended_product`), so no bench is needed for the rounding.

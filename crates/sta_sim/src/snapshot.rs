@@ -1595,7 +1595,7 @@ impl Sim {
         }
         // Appended in the development format: the computer seats' build-time and build-cost
         // handicaps (`crate::ai_handicap`).
-        let (ai_build_time_rows, rest): (crate::ai_handicap::Rows, _) = if format > PRE_DEV_FORMAT {
+        let (ai_build_time_rows, rest): (crate::ai_handicap::TimeRows, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
         } else {
             (Vec::new(), rest)
@@ -1605,7 +1605,7 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
-        if !crate::ai_handicap::valid(&ai_build_time_rows, content.as_deref()) || !crate::ai_handicap::valid(&ai_cost_rows, content.as_deref()) {
+        if !crate::ai_handicap::valid_time(&ai_build_time_rows, content.as_deref()) || !crate::ai_handicap::valid(&ai_cost_rows, content.as_deref()) {
             return Err(corrupt("computer players' handicaps"));
         }
         // Appended in the development format: the match's unit cost modifier

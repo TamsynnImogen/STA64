@@ -181,7 +181,7 @@ pub struct Production {
     setup_build_time: Option<BuildTimeSetup>,
     /// The computer seats' build-time handicaps ([`crate::ai_handicap`]): set at the start, never
     /// changed.
-    ai_build_time: crate::ai_handicap::Rows,
+    ai_build_time: crate::ai_handicap::TimeRows,
 }
 
 /// The match's build-time modifier: the percent as it counts for the content, and the factor
@@ -275,13 +275,13 @@ pub(crate) fn ticks_of(db: &ContentDb, def: ContentKey, times: &BuildTimes, owne
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct BuildTimes {
     pub(crate) setup: Option<f32>,
-    ai: crate::ai_handicap::Rows,
+    ai: crate::ai_handicap::TimeRows,
 }
 
 impl BuildTimes {
     /// The build-time handicap of `owner`'s team, if it has one.
-    pub(crate) fn ai(&self, owner: PlayerId) -> Option<f32> {
-        crate::ai_handicap::factor(&self.ai, owner)
+    pub(crate) fn ai(&self, owner: PlayerId) -> Option<f64> {
+        crate::ai_handicap::time_factor(&self.ai, owner)
     }
 }
 
@@ -481,12 +481,12 @@ impl Production {
 
     /// Sets the computer seats' build-time handicaps ([`crate::ai_handicap::rows`]), at the start
     /// or from a snapshot, before [`Production::set_build_time`] works out restored jobs' times.
-    pub(crate) fn set_ai_build_time(&mut self, rows: crate::ai_handicap::Rows) {
+    pub(crate) fn set_ai_build_time(&mut self, rows: crate::ai_handicap::TimeRows) {
         self.ai_build_time = rows;
     }
 
     /// The computer seats' build-time handicap rows, for a snapshot.
-    pub(crate) fn ai_build_time_rows(&self) -> &crate::ai_handicap::Rows {
+    pub(crate) fn ai_build_time_rows(&self) -> &crate::ai_handicap::TimeRows {
         &self.ai_build_time
     }
 
