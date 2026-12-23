@@ -356,9 +356,16 @@ pub fn attach<'a>(
             u.launch = Some(launch_point(u, sod.as_ref(), profile));
             if profile.is_armada2() && let Some(sod) = sod.as_ref() {
                 u.launch_rise = build_rise(u, sod);
-                let scale = u.scale.to_f32();
-                u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }, &mut crate::model_sphere::Loaded { vfs, table: &mut table }));
             }
+        }
+        // Every default rally point of the Armada II family, a yard's or a trading station's,
+        // starts from the model's sphere centre, build list or not (read from the executable,
+        // static; the Roots engine and the hooks leave both routines as they are, static).
+        if profile.is_armada2() && (!u.build.list.is_empty() || u.receives_freight_in(profile))
+            && let Some(sod) = sod.as_ref()
+        {
+            let scale = u.scale.to_f32();
+            u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }, &mut crate::model_sphere::Loaded { vfs, table: &mut table }));
         }
         if u.free_unit.is_some() || u.receives_freight_in(profile) {
             u.dock = Some(station_dock(u, sod.as_ref(), profile));

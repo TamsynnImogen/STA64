@@ -19,9 +19,13 @@
 //!   either of which presses it.
 //! - A line whose device or key is unknown adds no condition; when the block's last line is such a line, the
 //!   whole block gives no chord.
+//! - A key word that starts with a digit is read as a number: the place of the key in the device's fixed table
+//!   (read from the executable, static). A place past the table's end stands for no key in STA64 (the original
+//!   reads past its table there).
 //! - A mouse line (`+ mouse LeftBtn`) is tested the way a key line is: the button must be down (`+`) or up (`-`)
-//!   (read from the executable, static). Only the three buttons are; the position and speed channels and the
-//!   double-click channels never hold (INTERIM: their test is not traced).
+//!   (read from the executable, static). The position and speed channels are no key of a chord: a line naming one
+//!   adds no condition, as an unknown key does (read from the executable, static). INTERIM: the double-click
+//!   channels never hold in STA64.
 //! - A control the map adds (every command hotkey label) is pressed on the frame its chord becomes true, not while
 //!   it holds.
 
@@ -166,18 +170,21 @@ fn channel(device: &str, key: &str) -> Option<(&'static [KeyCode], &'static [Mou
     if device.eq_ignore_ascii_case("keyboard") {
         keyboard_key(key).map(|keys| (keys, &[][..]))
     } else if device.eq_ignore_ascii_case("mouse") {
-        let name = MOUSE_CHANNELS.iter().find(|name| name.eq_ignore_ascii_case(key))?;
-        // INTERIM: the position, speed and double-click channels stand for no button (never down).
-        let buttons: &'static [MouseButton] = match *name {
-            "LeftBtn" => &[MouseButton::Left],
-            "MiddleBtn" => &[MouseButton::Middle],
-            "RightBtn" => &[MouseButton::Right],
-            _ => &[],
+        let buttons: &'static [MouseButton] = match table_place(key) {
+            Some(place) => MOUSE_CHANNELS.get(place).map_or(&[], |&(_, buttons)| buttons),
+            None => MOUSE_CHANNELS.iter().find(|(name, _)| name.eq_ignore_ascii_case(key))?.1,
         };
         Some((&[], buttons))
     } else {
         None
     }
+}
+
+/// The place in a device's key table a key word starting with a digit names, read as C's `atoi` reads it (the
+/// leading digits); `None` for a word that does not start with a digit (read from the executable, static).
+fn table_place(word: &str) -> Option<usize> {
+    let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+    (digits > 0).then(|| word[..digits].parse().unwrap_or(usize::MAX))
 }
 
 impl InputMap {
@@ -237,22 +244,24 @@ impl InputMap {
     }
 }
 
-/// The mouse's channel names in the original's input map (read from the executable, static).
-const MOUSE_CHANNELS: [&str; 10] = [
-    "HorizPos", "HorizVel", "VertPos", "VertVel", "LeftBtn", "MiddleBtn", "RightBtn", "LeftBtnDblClk", "MiddleBtnDblClk",
-    "RightBtnDblClk",
+/// The mouse's chord channels, in the order of the original's table: the three buttons and their double clicks
+/// (read from the executable, static). INTERIM: the double clicks stand for no button in STA64 (never down).
+const MOUSE_CHANNELS: [(&str, &[MouseButton]); 6] = [
+    ("LeftBtn", &[MouseButton::Left]), ("MiddleBtn", &[MouseButton::Middle]), ("RightBtn", &[MouseButton::Right]),
+    ("LeftBtnDblClk", &[]), ("MiddleBtnDblClk", &[]), ("RightBtnDblClk", &[]),
 ];
 
-/// The keys a keyboard key name of the original's input map stands for, case ignored; `None` for a name the engine's
-/// fixed key table does not have. The names are that table's (read from the executable, static); the table follows
-/// the keyboard's scan codes, so the plain arrow, home, end, page, insert and delete names are the number pad's keys
-/// and the grey names the separate block's (read from the executable, static). Names the table has that STA64 has no
-/// key for stand for no key. INTERIM: the physical keys behind the pause and print screen names are not traced (by
-/// their place in the table they may be number lock and system request); STA64 takes the keys they are named for.
-/// The original also takes a key by its place in the table (a number for the name); STA64 does not.
-fn keyboard_key(name: &str) -> Option<&'static [KeyCode]> {
+/// The engine's fixed keyboard table, in its order: each key name of the original's input map and the keys it stands
+/// for (read from the executable, static). The table follows the keyboard's scan codes, so the plain arrow, home,
+/// end, page, insert and delete names are the number pad's keys and the grey names the separate block's, and the
+/// last three are either side's modifier. Names the table has that STA64 has no key for stand for no key.
+///
+/// `PrintScreen`: the original's entry is the system request scan code, which the keyboard sends for Print Screen
+/// with Alt held; plain Print Screen cannot be bound there. STA64 keeps the plain key, a deliberate divergence (it is a
+/// screenshot key; the engine's table, read from the executable, static).
+const KEYBOARD_TABLE: [(&str, &[KeyCode]); 125] = {
     use KeyCode::*;
-    const NAMES: &[(&str, &[KeyCode])] = &[
+    [
         ("*Esc", &[Escape]),
         ("One", &[Digit1]), ("Two", &[Digit2]), ("Three", &[Digit3]), ("Four", &[Digit4]), ("Five", &[Digit5]),
         ("Six", &[Digit6]), ("Seven", &[Digit7]), ("Eight", &[Digit8]), ("Nine", &[Digit9]), ("Zero", &[Digit0]),
@@ -273,18 +282,28 @@ fn keyboard_key(name: &str) -> Option<&'static [KeyCode]> {
         ("End", &[Numpad1]), ("DownArrow", &[Numpad2]), ("PageDown", &[Numpad3]), ("Insert", &[Numpad0]),
         ("Delete", &[NumpadDecimal]), ("PrintScreen", &[PrintScreen]), ("KeypadEnter", &[NumpadEnter]),
         ("LeftBackSlash", &[IntlBackslash]), ("F11", &[F11]), ("F12", &[F12]), ("GreySlash", &[NumpadDivide]),
+        ("PA1", &[]), ("F13", &[F13]), ("F14", &[F14]), ("F15", &[F15]),
         ("GreyHome", &[Home]), ("GreyUpArrow", &[ArrowUp]), ("GreyPageUp", &[PageUp]), ("GreyLeftArrow", &[ArrowLeft]),
         ("GreyRightArrow", &[ArrowRight]), ("GreyEnd", &[End]), ("GreyDownArrow", &[ArrowDown]),
         ("GreyPageDown", &[PageDown]), ("GreyInsert", &[Insert]), ("GreyDelete", &[Delete]),
-        ("RightCtrl", &[ControlRight]), ("RightAlt", &[AltRight]), ("F13", &[F13]), ("F14", &[F14]), ("F15", &[F15]),
-        // Either side's modifier.
+        // INTERIM: the keys behind these four names are not traced; they stand for no key.
+        ("F21", &[]), ("F22", &[]), ("F23", &[]), ("F24", &[]),
+        ("UNNAMED_1", &[]), ("EraseEOF", &[]), ("Key110", &[]), ("CopyPlay", &[]),
+        ("RightCtrl", &[ControlRight]), ("RightAlt", &[AltRight]),
+        ("CRSel", &[]), ("Key115", &[]), ("EXSel", &[]), ("UNNAMED_2", &[]), ("Clear", &[]),
         ("Shift", &[ShiftLeft, ShiftRight]), ("Control", &[ControlLeft, ControlRight]), ("Alt", &[AltLeft, AltRight]),
-        // Table entries STA64 has no key for.
-        ("Key000", &[]), ("UNNAMED_1", &[]), ("EraseEOF", &[]), ("Key110", &[]), ("CopyPlay", &[]), ("CRSel", &[]),
-        ("Key115", &[]), ("EXSel", &[]), ("UNNAMED_2", &[]), ("Clear", &[]), ("Key122", &[]), ("Key123", &[]),
-        ("Key124", &[]), ("Key125", &[]),
-    ];
-    NAMES.iter().find(|(known, _)| known.eq_ignore_ascii_case(name)).map(|(_, keys)| *keys)
+        ("Key122", &[]), ("Key123", &[]), ("Key124", &[]), ("Key125", &[]),
+    ]
+};
+
+/// The keys a keyboard key word of the original's input map stands for, case ignored: a name of
+/// [`KEYBOARD_TABLE`], or a number giving a place in it (no key past its end); `None` for a name the table does not
+/// have (read from the executable, static).
+fn keyboard_key(word: &str) -> Option<&'static [KeyCode]> {
+    if let Some(place) = table_place(word) {
+        return Some(KEYBOARD_TABLE.get(place).map_or(&[], |&(_, keys)| keys));
+    }
+    KEYBOARD_TABLE.iter().find(|(known, _)| known.eq_ignore_ascii_case(word)).map(|(_, keys)| *keys)
 }
 
 #[cfg(test)]
@@ -405,11 +424,46 @@ mod tests {
         keys.release(KeyCode::ControlLeft);
         assert!(click.just_pressed(&keys, &mouse(&[MouseButton::Left], &[])));
         assert!(map.control("zz_right").unwrap().just_pressed(&input(&[], &[]), &mouse(&[], &[MouseButton::Right])));
-        // The channels without a button never hold.
-        for label in ["zz_axis", "zz_double"] {
-            let control = map.control(label).unwrap();
-            assert!(!control.just_pressed(&input(&[], &[]), &mouse(&[], &[MouseButton::Left])), "{label}");
+        // A position or speed channel is no key of a chord: as the block's last line, no chord.
+        assert_eq!(map.control("zz_axis"), None);
+        // INTERIM: the double clicks never hold.
+        assert!(!map.control("zz_double").unwrap().just_pressed(&input(&[], &[]), &mouse(&[], &[MouseButton::Left])));
+    }
+
+    #[test]
+    fn an_analog_mouse_line_adds_no_condition() {
+        let (map, _) = InputMap::parse("zz_axis_first {\n+ mouse HorizVel\n+ keyboard Q\n}\n");
+        let control = map.control("zz_axis_first").unwrap();
+        assert_eq!(control.chords, [vec![ChordLine { down: true, keys: &[KeyCode::KeyQ], buttons: &[] }]]);
+        assert!(control.just_pressed(&input(&[], &[KeyCode::KeyQ]), &mouse(&[], &[])));
+    }
+
+    #[test]
+    fn a_number_names_a_place_in_the_devices_table() {
+        assert_eq!(keyboard_key("15"), Some(&[KeyCode::KeyQ][..]));
+        assert_eq!(keyboard_key("0"), Some(&[KeyCode::Escape][..]));
+        assert_eq!(keyboard_key("15zz"), Some(&[KeyCode::KeyQ][..]), "the leading digits");
+        assert_eq!(keyboard_key("99999"), Some(&[][..]), "past the table: no key");
+        assert_eq!(channel("mouse", "2"), Some((&[][..], &[MouseButton::Right][..])));
+        assert_eq!(channel("mouse", "6"), Some((&[][..], &[][..])));
+        assert_eq!(channel("mouse", "HorizPos"), None);
+        // Every name is found at its own place.
+        for (place, (name, keys)) in KEYBOARD_TABLE.iter().enumerate() {
+            assert_eq!(keyboard_key(&place.to_string()), Some(*keys), "{name}");
+            assert_eq!(keyboard_key(name), Some(*keys), "{name}");
         }
+        let (map, _) = InputMap::parse("zz_numbered {\n+ keyboard 15\n}\n");
+        assert!(map.control("zz_numbered").unwrap().just_pressed(&input(&[], &[KeyCode::KeyQ]), &mouse(&[], &[])));
+    }
+
+    #[test]
+    fn the_table_has_no_place_zero_name_and_keeps_print_screen_plain() {
+        assert_eq!(keyboard_key("Key000"), None);
+        assert_eq!(keyboard_key("PA1"), Some(&[][..]));
+        assert_eq!(keyboard_key("F21"), Some(&[][..]));
+        assert_eq!(keyboard_key("Pause"), Some(&[KeyCode::Pause][..]));
+        // The recorded divergence: the plain key, no Alt.
+        assert_eq!(keyboard_key("PrintScreen"), Some(&[KeyCode::PrintScreen][..]));
     }
 
     #[test]

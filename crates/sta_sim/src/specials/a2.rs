@@ -408,6 +408,15 @@ pub fn a2_special_target_ok(
 }
 
 impl State {
+    /// Set the cooldown of `id`'s special in `slot` to run until `until` (tests).
+    #[cfg(test)]
+    pub(crate) fn set_cooldown_for_test(&mut self, id: EntityId, slot: u8, until: Tick) {
+        match self.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1)) {
+            Ok(i) => self.cooling[i].2 = until,
+            Err(i) => self.cooling.insert(i, (id, slot, until)),
+        }
+    }
+
     /// Whether `id` runs a sustained beam from its special in `slot`.
     pub(crate) fn channel_running(&self, id: EntityId, slot: u8) -> bool {
         self.channels.iter().any(|c| c.source == id && c.slot == slot)
@@ -1041,10 +1050,42 @@ impl Sim {
             && (self.specials.a2.channel_running(id, slot) || self.specials.a2.federation.projects(id, slot))
     }
 
+    /// Armada II family: whether the weapon's own update drops a switch-off order for `id`'s
+    /// running special `w` in `slot`. A sustained-beam or area-effect weapon class (`toggleweapon`,
+    /// `areacannon`, `areamissile`) ignores it while the shot timer its switch-on reloaded still
+    /// runs; the order is spent all the same. Switching off does not reload the timer, so once it
+    /// has run out a switch-off acts at once. Cloaks, reflection, regeneration, speed boost,
+    /// point defence, holograms, fusion and self-destruct act on the order at once (read from the
+    /// executable, static; the Fleet Operations hooks and the Roots engine leave the test as it
+    /// is, static; `areamissile` is STA64's reading of the class label). STA64's shot timer is the
+    /// special's cooldown row.
+    pub(crate) fn a2_switch_off_dropped(&self, db: &ContentDb, id: EntityId, slot: u8, w: &WeaponDef) -> bool {
+        db.profile().is_armada2()
+            && matches!(w.class.0.as_str(), "toggleweapon" | "areacannon" | "areamissile")
+            && self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
+                .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
+    }
+
+    /// Armada II family: whether `id`'s special in `slot` lacks only what its own update asks
+    /// when it is triggered: its cooldown still runs, or it lacks special energy or ammunition.
+    /// The order path asks none of these, so a held order that comes in reach is spent whether
+    /// or not they allow the shot (read from the executable, static; see
+    /// `orders::a1_special_attack`).
+    pub(crate) fn a2_special_unready(&self, db: &ContentDb, id: EntityId, slot: u8) -> bool {
+        let Some(caster) = self.units.get(id) else { return false };
+        let Some(def) = db.unit(caster.def) else { return false };
+        let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
+            .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
+            || self.specials.energy_of(id).unwrap_or(def.special_energy_max) < w.energy_cost
+            || self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) == 0
+    }
+
     /// Whether a held special order of `id` stands: a mobile craft of `player` whose special in
     /// `slot` may close in (not a ram, a self-destruct or regeneration, a transwarp drive, a
     /// running channel or the terrain artillery's pick of a unit), and a target it may take. Energy, ammunition and
-    /// cooldown are not asked: a held order waits for them.
+    /// cooldown are not asked here: a held order that comes in reach without them is spent
+    /// ([`Sim::a2_special_unready`]).
     pub(crate) fn a2_special_hold_valid(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
         if !db.features().special_order_approach || !player.is_player() {
             return false;
@@ -1122,8 +1163,11 @@ impl Sim {
         // An active toggled special that needs a target, ordered at a target again, is switched
         // off ([`Sim::a2_toggle_refire`]): in reach the order ends there, counted as fired; out of
         // reach the craft closes in and fires anew on arrival.
+        // A beam whose shot timer still runs drops the switch-off ([`Sim::a2_switch_off_dropped`]).
         if self.a2_toggle_refire(db, id, slot, target) {
-            self.specials.a2.channels.retain(|c| (c.source, c.slot) != (id, slot));
+            if !self.a2_switch_off_dropped(db, id, slot, w) {
+                self.specials.a2.channels.retain(|c| (c.source, c.slot) != (id, slot));
+            }
             let _ = self.cancel_federation(id, slot, Target::None);
             if self.a2_special_in_reach(db, id, slot, target) {
                 return Some(true);
@@ -1146,7 +1190,9 @@ impl Sim {
             && target == Target::None
             && let Some(index) = self.specials.a2.effects.iter().position(|e| e.target == id && e.status.toggled_slot() == Some(slot))
         {
-            self.specials.a2.effects.remove(index);
+            if !self.a2_switch_off_dropped(db, id, slot, w) {
+                self.specials.a2.effects.remove(index);
+            }
             return Some(true);
         }
         if let Some(index) = self
@@ -1157,7 +1203,9 @@ impl Sim {
             .position(|c| c.source == id && c.slot == slot)
         {
             if target == Target::None {
-                self.specials.a2.channels.remove(index);
+                if !self.a2_switch_off_dropped(db, id, slot, w) {
+                    self.specials.a2.channels.remove(index);
+                }
                 return Some(true);
             }
             return Some(false);

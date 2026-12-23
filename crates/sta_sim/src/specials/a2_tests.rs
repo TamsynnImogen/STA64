@@ -1998,6 +1998,45 @@ fn a_special_ordered_out_of_reach_is_kept_and_the_craft_closes_in_to_fire() {
     }
 }
 
+/// A held special that comes in reach while it is not ready is spent: the engine triggers the
+/// weapon once and its own update drops the shot (read from the executable, static). Here its
+/// cooldown runs on arrival: nothing fires, the order ends, and the special does not fire later
+/// when the cooldown is over. Before this, STA64 kept the order and fired once ready.
+#[test]
+fn held_special_unready_on_arrival_is_spent() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["jammer"])).unit(ship("target", &[]))
+            .weapon(special("jammer", A2Effect::SensorJammer, A2Target::Entity, false))
+            .build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 700);
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held");
+        // The cooldown is set to run well past the arrival.
+        let until = sim.clock + 2000;
+        sim.specials.a2.set_cooldown_for_test(caster, 0, until);
+        let full = fixed(200);
+        let mut steps = 0;
+        while sim.scripted.a1_special_pending(caster) && steps < 600 {
+            sim.step(&[]);
+            steps += 1;
+        }
+        assert!(!sim.scripted.a1_special_pending(caster), "{profile:?}: the order is spent");
+        let x = sim.unit(caster).unwrap().pos.x;
+        assert!(x >= fixed(500) - fixed(1), "{profile:?}: spent on arrival, at {x:?}");
+        assert_eq!(sim.specials.energy_of(caster).unwrap_or(full), full, "{profile:?}: nothing fired");
+        while sim.clock <= until {
+            sim.step(&[]);
+        }
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.specials.energy_of(caster).unwrap_or(full), full, "{profile:?}: not fired once ready");
+    }
+}
+
 /// #1769: a held special closes in until the target is in reach in 3D (here above the caster's
 /// plane) and then fires; a snapshot taken while it closes in plays on to the same digest.
 #[test]

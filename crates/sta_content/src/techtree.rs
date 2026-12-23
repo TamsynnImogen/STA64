@@ -554,6 +554,16 @@ impl TechTree {
             && !self.prerequisites_deep(odf).iter().any(|p| self.entry(p).is_some_and(|e| !e.dependency_build_possible))
     }
 
+    /// Whether a requirement of `odf`'s entry flagged `buttonHideUnavailable` is unmet for `state`. Each flagged
+    /// requirement is asked on its own, whatever the entry's logic groups make of the others (read from the Fleet
+    /// Operations 4 and Roots hooks, static). False for an unlisted ODF.
+    pub fn hidden_by_unmet_requirement(&self, odf: &str, state: &dyn TechState) -> bool {
+        let me = stem(odf);
+        self.entries.get(&me).is_some_and(|entry| {
+            entry.requirements.iter().any(|r| r.hide_unavailable && !self.unmet_of(r, &me, state, true).is_empty())
+        })
+    }
+
     /// Entries sorted by ODF stem.
     pub fn entries(&self) -> impl Iterator<Item = &TechEntry> {
         self.entries.values()

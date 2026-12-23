@@ -412,4 +412,53 @@ mod tests {
             assert_eq!(count, if profile.has_fo_hook() { SLOTS } else { 0 }, "{profile:?}");
         }
     }
+
+    /// Roots: a positive icon takes the `weaponIconColor` of the sheet the local player's interface was loaded from,
+    /// fixed for the match; the selected object's race and owner play no part (read from the Roots hook and engine,
+    /// static). Here the selection is an enemy craft of another race. Invented sheet colour.
+    #[test]
+    fn roots_positive_tint_is_the_local_sheets_whatever_the_selection() {
+        use bevy::ecs::system::RunSystemOnce;
+        use sta_sim::WorldSource;
+        let fake = sta_content::fake::db();
+        let mut builder = ContentDb::builder().profile(Profile::Fo4).features(fake.features().clone());
+        for weapon in fake.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in fake.units() {
+            let mut unit = unit.clone();
+            unit.race = "otherrace".into();
+            builder = builder.unit(unit);
+        }
+        let db = Arc::new(builder.build().unwrap());
+        let mut source = sta_sim::fake::ScriptedSource::from_json5(
+            "{ units: [{ id: 1, def: 'fx_cruiser', owner: 2, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }] }",
+            &db,
+        )
+        .unwrap();
+        let mut view = (*source.step(&[]).view).clone();
+        let granted = db.weapons().find(|w| !w.effect_icon.negative && !w.effect_icon.hidden).unwrap().key;
+        view.effect_bar_rows = vec![EffectBarRow {
+            unit: EntityId(1), kind: EffectBarKind::ExtraWeapon { granted }, caster: ContentKey::NONE, ticks_left: Some(60 * TICK_HZ as u64),
+        }];
+        let unit = view.units[0].clone();
+        let sheet = super::super::layout::StockLayout::new(
+            &sta_content::GuiCfg::parse("t.cfg", "weaponIconColor=0.25 0.5 0.75\n").0.layout_auto(),
+            Vec2::new(1600.0, 1200.0),
+        );
+        let mut world = World::new();
+        world.insert_resource(HudFeed {
+            view: Arc::new(view), player: sta_sim::PlayerId(1), selected: vec![EntityId(1)], content: Some(Arc::clone(&db)), ..Default::default()
+        });
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(StockState { layout: Some(sheet), ..Default::default() });
+        let root = world.spawn_empty().id();
+        let backdrop = world.spawn_empty().id();
+        spawn(&mut world.commands(), root, (R::new(0.0, 0.0, 200.0, 100.0), R::new(0.0, 0.0, 34.0, 34.0)), 1.0, backdrop, &unit, &db);
+        world.flush();
+        world.run_system_once(update).unwrap();
+        let colours: Vec<Color> = world.query::<(&EffectBarIcon, &GuiImage)>().iter(&world)
+            .filter(|(icon, _)| icon.active).map(|(_, image)| image.color).collect();
+        assert_eq!(colours, vec![Color::srgba(0.25, 0.5, 0.75, 1.0)]);
+    }
 }
