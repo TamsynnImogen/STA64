@@ -12,4 +12,4 @@
 - [ ] Doppler, Evolution loose data keeps the stock Armada II factors, which under FMOD give a very low speed of sound; how FMOD handles a source faster than sound is a bench question (STA64 bounds the rate).
 - [ ] Doppler, Armada I: the engine reads both keys; its listener and source velocities are not traced, so STA64 does not shift sounds in Sta1Classic.
 - [ ] hitSound, Armada I: the class list of the engine's hit-sound routine is not traced; STA64 keeps the special-weapon rule in Sta1Classic.
-- [ ] hitSound, Armada II family: two callers of the hit-sound routine are not a hit (the ion storm torpedo's update and the Manheim effect's clone step); STA64 plays the sound only at a hit event.
+- [ ] hitSound, Armada II family (every ordnance class plays it on its hit, measured on stock Armada II and Roots): two callers of the hit-sound routine are not a hit (the ion storm torpedo's update and the Manheim effect's clone step); STA64 plays the sound only at a hit event.
