@@ -1459,7 +1459,7 @@ impl Sim {
                     next_pulse: self.clock.saturating_add(delay),
                     mine: self.mine_cast,
                 });
-            } else {
+            } else if expires > self.clock {
                 self.specials.a2.shots.push(Shot {
                     source: id,
                     owner: caster.owner,
@@ -1469,6 +1469,8 @@ impl Sim {
                     expires,
                 });
             }
+            // A shot with no tick of life ([`shot_life`]) is fired and spent at once: it is never held, so a cast made
+            // after this tick's special-shot update leaves nothing behind for the next tick.
         }
         Some(true)
     }

@@ -903,3 +903,24 @@ fn roots_refuses_a_targeted_remodulation_ordered_without_a_target() {
     }) };
     assert!(casts(&sim.step(&[order])).is_empty());
 }
+
+/// A micro drain with no tick of life cast by automatic casting (after the tick's special-shot update) leaves no shot
+/// behind: the snapshot after that tick loads and runs on as the live match (#2333).
+#[test]
+fn a_zero_life_micro_drain_cast_automatically_leaves_a_snapshot_that_loads() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let (mut sim, db, _, _) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true,
+            A2Effect::MicroDrain { system: 0, per_second: Fixed::from_int(40) }, A2Target::Immediate,
+            |w| {
+                w.a2_special.as_mut().unwrap().flight = 0;
+                w.a2_special.as_mut().unwrap().projectile = true;
+            },
+        );
+        assert!(!casts(&sim.step(&[])).is_empty(), "{profile:?}: cast automatically");
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap_or_else(|e| panic!("{profile:?}: {e:?}"));
+        for _ in 0..5 {
+            assert_eq!(restored.step(&[]).view.digest, sim.step(&[]).view.digest, "{profile:?}");
+        }
+    }
+}
