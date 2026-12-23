@@ -809,7 +809,7 @@ pub struct LatinumFreighter {
     /// craft's speed; interpolated by the load fraction.
     pub speed_fraction: Fixed,
     /// Fleet Operations Roots only: `explosionUnitsPerLatinum` holds the engine's marker value, so
-    /// a human player's stop order sends the freighter back to mining.
+    /// an idle freighter of a seat no computer player runs is sent back to mining on every update.
     pub stop_resumes_mining: bool,
 }
 

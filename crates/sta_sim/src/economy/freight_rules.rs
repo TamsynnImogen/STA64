@@ -101,21 +101,36 @@ impl Economy {
 }
 
 impl crate::Sim {
-    /// Fleet Operations Roots: the freighters among `ids` that a stop order sends back to mining
-    /// instead (a craft of a seat no computer player runs, whose data carries the marker; read
-    /// from the Roots executable, static). They are ordered to mine without a node and taken out
-    /// of `ids`; one with no node to mine waits where it is and looks again every update
-    /// (`node_choice::keeps_looking`).
-    pub(crate) fn resume_mining_on_stop(&mut self, ids: &mut Vec<EntityId>) {
+    /// Fleet Operations Roots: every update, each idle freighter whose data carries the marker
+    /// and whose seat no computer player runs is ordered to mine without a node: the craft
+    /// controller's idle routine does it on every update in its stop state, so after a stop order,
+    /// at the end of a move or once built (read from the Roots executable, static). Idle here:
+    /// alive and finished, with no order STA64 keeps (course, move target, attack, scripted job,
+    /// mining, repair, transport, decommission, rig work, wormhole passage). One with no node to
+    /// mine waits where it is and looks again every update (`node_choice::keeps_looking`).
+    pub(crate) fn resume_mining_when_idle(&mut self) {
         let Some(db) = self.content.clone().filter(|db| db.profile() == sta_content::Profile::Fo4) else { return };
-        let resume: Vec<(EntityId, PlayerId)> = ids.iter().filter_map(|&id| {
-            let u = self.units.get(id).filter(|u| u.kind == EntityKind::Craft && !self.ai_seats.contains(&u.owner))?;
-            db.unit(u.def)?.latinum_freighter.filter(|l| l.stop_resumes_mining).map(|_| (id, u.owner))
-        }).collect();
+        let resume: Vec<(EntityId, PlayerId)> = self.units.iter().filter(|u| {
+            u.kind == EntityKind::Craft
+                && !self.ai_seats.contains(&u.owner)
+                && db.unit(u.def).and_then(|d| d.latinum_freighter).is_some_and(|l| l.stop_resumes_mining)
+                && !u.flags.contains(crate::view::UnitFlags::DYING)
+                && u.progress.is_none_or(|p| p >= Fixed::ONE)
+                && u.target.is_none()
+                && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
+                && self.weapons.attack_of(u.id).is_none()
+                && self.scripted.job(u.id).is_none()
+                && !self.economy.is_mining(u.id)
+                && self.repairs.yard_of(u.id).is_none()
+                && !self.repairs.guided(u.id)
+                && self.transports.target_of(u.id).is_none()
+                && self.recycles.job_of(u.id).is_none()
+                && !self.production.is_deploying(u.id)
+                && !self.production.is_welding(u.id)
+                && !self.wormhole_transit.in_transit(u.id)
+        }).map(|u| (u.id, u.owner)).collect();
         for (id, owner) in resume {
-            if !self.economy.order_mine(&db, &self.units, owner, &[id], EntityId::NONE).is_empty() {
-                ids.retain(|&other| other != id);
-            }
+            self.economy.order_mine(&db, &self.units, owner, &[id], EntityId::NONE);
         }
     }
 }
