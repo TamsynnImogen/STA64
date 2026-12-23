@@ -500,6 +500,9 @@ pub(crate) fn unit_def_as(
     d.ferengi_role = match (d.class.0.as_str(), d.controller) {
         ("cargo_ship", Some(Controller::Trader)) => Some(crate::def::FerengiRole::Trader),
         ("scavenger", Some(Controller::Salvage)) => Some(crate::def::FerengiRole::Scavenger),
+        // The Armada II family's salvage controller never reads the class: it tows derelicts for
+        // an unowned craft of any class that carries a tractor (executable, static).
+        (_, Some(Controller::Salvage)) if profile.is_armada2() => Some(crate::def::FerengiRole::Scavenger),
         _ => None,
     };
     if d.class.0 == "cargo_ship" {
@@ -2117,6 +2120,13 @@ maxRotationSpeed = 0.5
             let text = format!("classLabel = \"{class}\"\naiName = \"{name}\"\n");
             let d = unit_def_for_profile("ship", &odf(&text), None, None, crate::Profile::Sta2Classic, false, &mut Vec::new());
             assert_eq!(d.ferengi_role, role, "{class} {name}");
+        }
+        // The salvage controller does not read the class in the Armada II family; Armada I keeps
+        // the scavenger class.
+        let text = format!("classLabel = \"craft\"\naiName = \"{salvage}\"\n");
+        for (profile, role) in [(crate::Profile::Fo4, Some(Scavenger)), (crate::Profile::Sta2Classic, Some(Scavenger)), (crate::Profile::Sta1Classic, None)] {
+            let d = unit_def_for_profile("ship", &odf(&text), None, None, profile, false, &mut Vec::new());
+            assert_eq!(d.ferengi_role, role, "{profile:?}");
         }
     }
 

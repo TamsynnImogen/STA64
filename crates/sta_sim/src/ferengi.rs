@@ -1,5 +1,24 @@
 //! Neutral encounters in legacy games. Stock ODFs select the roles, traders share
 //! the regular berth queues, and scavengers use their authored tractor weapon.
+//!
+//! The salvage controller of an unowned craft (Armada II family: stock Armada II, Fleet
+//! Operations 3.x and 4.0 and Roots run the same, unpatched routine; read from the executables,
+//! static):
+//!
+//! - Its home is where it came into play: its placement on the map, or where it became unowned.
+//! - While idle (no move under way) it looks for the nearest derelict craft (distance with
+//!   altitude, no range limit) every [`SALVAGE_SEARCH_TICKS`]; a station is never taken. Finding
+//!   none, it stays where it is.
+//! - It goes for the derelict while it may: marauders may steal, its own hull is at a fixed share
+//!   of its maximum or more (`step_salvage`), the derelict is still derelict, nobody tows it, no
+//!   hiding nebula covers it and no other scavenger going for it is closer. Otherwise it gives up
+//!   and flies home.
+//! - In range it fires its tractor and tows the derelict home. Within [`SALVAGE_HOME_REACH`] of
+//!   home the derelict is gone (stolen), its own hull and crew are restored and it stays there.
+//!
+//! The marauders STA64 sends in from the edge (`step_ferengi`) stand in for the original's
+//! off-map arrivals: they have no home row, carry their tow over the nearest edge and leave with
+//! it. Armada I keeps the earlier search and exit (its controller is not traced).
 
 use sta_content::{ContentDb, def::FerengiRole};
 use sta_core::{ContentKey, EntityId, Fixed, TICK_HZ, Tick, Vec3};
@@ -16,9 +35,17 @@ const TRADER_ODF: &str = "zfercarg";
 const SCAVENGER_ODF: &str = "zferscav";
 const SPAWN_INTERVAL: Tick = 15 * TICK_HZ as Tick;
 const MARAUDERS_PER_MATCH: u8 = 100;
+// The salvage controller's idle derelict search runs every 5 s (Armada II executable, static).
+const SALVAGE_SEARCH_TICKS: Tick = 5 * TICK_HZ as Tick;
+// A tow ends at home within 50 units on the ground plane (Armada II executable, static).
+const SALVAGE_HOME_REACH: i32 = 50;
+// A scavenger goes for a derelict only with a quarter of its hull or more (Armada II executable, static).
+const SALVAGE_HULL_SHARE: i32 = 4;
 
 type VisitRows = Vec<(EntityId, Tick)>;
 pub(crate) type FerengiRec = (bool, VisitRows);
+/// An unowned scavenger's home and the derelict it goes for (Armada II family).
+pub(crate) type SalvageRec = (Vec<(EntityId, Vec3)>, Vec<(EntityId, EntityId)>);
 
 /// The dispatch switches and the remaining marauder pool. All three defaults
 /// are read from the Armada II executable, static.
@@ -41,6 +68,10 @@ pub(crate) struct Ferengi {
     actors: Table<FerengiRole>,
     visits: Table<Tick>,
     pub(crate) policy: Policy,
+    /// Armada II family: where each unowned scavenger came into play.
+    homes: Table<Vec3>,
+    /// Armada II family: the derelict each unowned scavenger goes for.
+    pursuits: Table<EntityId>,
 }
 
 impl Ferengi {
@@ -57,12 +88,41 @@ impl Ferengi {
             && supported(db, role)
         {
             self.actors.insert(unit.id, role);
+            if role == FerengiRole::Scavenger && db.profile().is_armada2() && self.homes.get(unit.id).is_none() {
+                self.homes.insert(unit.id, unit.pos);
+            }
         }
     }
 
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.actors.remove(id);
         self.visits.remove(id);
+        self.homes.remove(id);
+        self.pursuits.remove(id);
+        let chasing: Vec<_> = self.pursuits.iter().filter(|(_, target)| **target == id).map(|(id, _)| id).collect();
+        for scavenger in chasing {
+            self.pursuits.remove(scavenger);
+        }
+    }
+
+    pub(crate) fn salvage_record(&self) -> SalvageRec {
+        (
+            self.homes.iter().map(|(id, at)| (id, *at)).collect(),
+            self.pursuits.iter().map(|(id, target)| (id, *target)).collect(),
+        )
+    }
+
+    /// Put the saved homes and pursuits back over the ones [`Ferengi::restore`] registered.
+    pub(crate) fn restore_salvage(&mut self, (homes, pursuits): SalvageRec, units: &Entities) -> Option<()> {
+        let scavenger = |id| self.actors.get(id) == Some(&FerengiRole::Scavenger);
+        if homes.iter().any(|(id, _)| !scavenger(*id))
+            || pursuits.iter().any(|(id, target)| !scavenger(*id) || !units.contains(*target))
+        {
+            return None;
+        }
+        self.homes = Table::from_rows(homes)?;
+        self.pursuits = Table::from_rows(pursuits)?;
+        Some(())
     }
 
     pub(crate) fn record(&self) -> FerengiRec {
@@ -114,6 +174,21 @@ impl Ferengi {
             h.u64(u64::from(self.policy.can_steal));
             h.u64(u64::from(self.policy.marauders));
         }
+        if !self.homes.is_empty() || !self.pursuits.is_empty() {
+            h.str("salvage");
+            h.u64(self.homes.len() as u64);
+            for (id, at) in self.homes.iter() {
+                h.u64(u64::from(id.0));
+                h.fixed(at.x);
+                h.fixed(at.y);
+                h.fixed(at.z);
+            }
+            h.u64(self.pursuits.len() as u64);
+            for (id, target) in self.pursuits.iter() {
+                h.u64(u64::from(id.0));
+                h.u64(u64::from(target.0));
+            }
+        }
     }
 }
 
@@ -152,6 +227,12 @@ pub(crate) fn exit_point(at: Vec3, (low, high): (Vec3, Vec3)) -> Vec3 {
     .expect("four map edges")
 }
 
+/// Squared distance with altitude, as the salvage search measures it.
+fn distance_sq(a: Vec3, b: Vec3) -> u128 {
+    let dy = u128::from(a.y.to_bits().abs_diff(b.y.to_bits()));
+    crate::group::dist_sq_xz(a, b).saturating_add(dy * dy)
+}
+
 fn spawn_pose((low, high): (Vec3, Vec3), side: u32) -> (Vec3, (Fixed, Fixed)) {
     let mid = Vec3 {
         x: low.x + (high.x - low.x) / Fixed::from_int(2),
@@ -186,8 +267,10 @@ impl Sim {
                     && let Some(key) = template(&db, SCAVENGER_ODF, FerengiRole::Scavenger)
                 {
                     let (pos, heading) = spawn_pose(bounds, self.units.next_id().0);
-                    if self.spawn_unqueued_def(key, NEUTRAL, pos, heading).is_some() {
+                    if let Some(id) = self.spawn_unqueued_def(key, NEUTRAL, pos, heading) {
                         self.ferengi.policy.marauders -= 1;
+                        // An arrival from the edge leaves over it again (module notes).
+                        self.ferengi.homes.remove(id);
                     }
                 }
             }
@@ -196,6 +279,10 @@ impl Sim {
             }
         }
 
+        if db.profile().is_armada2() {
+            self.step_salvage(&db, bounds);
+            return;
+        }
         // Active tows are checked each tick. Searching the unit list for a
         // new wreck is only needed twice a second.
         let search = self.clock.is_multiple_of(TICK_HZ as Tick / 2);
@@ -286,6 +373,117 @@ impl Sim {
                 self.set_target(id, Some(at));
             }
         }
+    }
+
+    /// The Armada II family's salvage controller for every unowned scavenger (module notes).
+    fn step_salvage(&mut self, db: &ContentDb, bounds: (Vec3, Vec3)) {
+        let search = self.clock.is_multiple_of(SALVAGE_SEARCH_TICKS);
+        let scavengers: Vec<_> = self
+            .ferengi
+            .actors
+            .iter()
+            .filter(|(_, role)| **role == FerengiRole::Scavenger)
+            .map(|(id, _)| id)
+            .collect();
+        for id in scavengers {
+            // Without a tractor the controller never searches.
+            let Some((slot, range, towing)) = self.scavenger_tractor(db, id) else {
+                continue;
+            };
+            let Some(ship) = self.units.get(id).filter(|ship| {
+                has_role(db, ship, FerengiRole::Scavenger)
+                    && ship.orderable()
+                    && ship.hull[0] > Fixed::ZERO
+                    && !ship.flags.contains(UnitFlags::DYING)
+            }) else {
+                continue;
+            };
+            let (pos, idle, hull) = (ship.pos, ship.target.is_none(), ship.hull);
+            let home = self.ferengi.homes.get(id).copied();
+            if let Some(wreck) = towing {
+                self.ferengi.pursuits.remove(id);
+                if self.is_derelict(wreck) != Some(true) {
+                    continue;
+                }
+                match home {
+                    Some(home) if crate::combat::weapons::flat(pos, home).1 <= Fixed::from_int(SALVAGE_HOME_REACH) => {
+                        self.release_tractor(id, slot);
+                        self.retire(wreck);
+                        let ship = self.units.get_mut(id).expect("live scavenger");
+                        ship.hull[0] = ship.hull[1];
+                        if let Some(crew) = ship.crew.as_mut() {
+                            crew[0] = crew[1];
+                        }
+                    }
+                    Some(home) => self.set_target(id, Some(home)),
+                    None => {
+                        let edge = exit_point(pos, bounds);
+                        // Navigation clamps goals inside the map. A tow can never reach
+                        // the raw edge if the boundary inset exceeds the exit tolerance.
+                        let goal = self.units.get(id).and_then(|ship| self.confinement.active_volume(ship))
+                            .map_or(edge, |volume| volume.check(edge, true).position);
+                        if crate::combat::weapons::flat(pos, goal).1 <= Fixed::from_int(40) {
+                            self.retire(wreck);
+                            self.retire(id);
+                        } else {
+                            self.set_target(id, Some(goal));
+                        }
+                    }
+                }
+                continue;
+            }
+
+            if let Some(&wreck) = self.ferengi.pursuits.get(id) {
+                let at = self.units.get(wreck).map(|unit| unit.pos);
+                let rival_closer = |at: Vec3| {
+                    let own = distance_sq(pos, at);
+                    self.ferengi.pursuits.iter().any(|(other, target)| {
+                        other != id && *target == wreck
+                            && self.units.get(other).is_some_and(|rival| distance_sq(rival.pos, at) < own)
+                    })
+                };
+                let may_go = self.ferengi.policy.can_steal
+                    && hull[1] > Fixed::ZERO
+                    && hull[0] * Fixed::from_int(SALVAGE_HULL_SHARE) >= hull[1]
+                    && at.is_some_and(|at| !rival_closer(at))
+                    && self.salvageable(db, wreck)
+                    && self.weapons.hidden().binary_search(&wreck).is_err();
+                let Some(at) = at.filter(|_| may_go) else {
+                    self.ferengi.pursuits.remove(id);
+                    self.set_target(id, Some(home.unwrap_or_else(|| exit_point(pos, bounds))));
+                    continue;
+                };
+                if crate::combat::weapons::flat(pos, at).1 > range
+                    || self.order_a2_special(db, NEUTRAL, id, slot, Target::Entity(wreck)) != Some(true)
+                {
+                    self.set_target(id, Some(at));
+                }
+                continue;
+            }
+
+            if search && idle {
+                let nearest = self
+                    .units
+                    .iter()
+                    .filter(|unit| self.salvageable(db, unit.id))
+                    .min_by_key(|unit| (distance_sq(pos, unit.pos), unit.id))
+                    .map(|unit| unit.id);
+                if let Some(wreck) = nearest {
+                    self.ferengi.pursuits.insert(id, wreck);
+                }
+            }
+        }
+    }
+
+    /// A derelict craft of a seat that nobody tows: what the salvage controller looks for.
+    fn salvageable(&self, db: &ContentDb, id: EntityId) -> bool {
+        self.units.get(id).is_some_and(|unit| {
+            unit.kind == EntityKind::Craft
+                && unit.owner.is_player()
+                && unit.hull[0] > Fixed::ZERO
+                && !unit.flags.contains(UnitFlags::DYING)
+        }) && self.active_tractor_for(db, id).is_none()
+            && self.is_derelict(id) == Some(true)
     }
 
     fn dispatch_ferengi_traders(&mut self, db: &ContentDb, bounds: (Vec3, Vec3)) {
@@ -536,7 +734,8 @@ mod tests {
             player: PlayerId::SCRIPT, seq, kind: CommandKind::Edit(Edit::UnitCrew(id, Fixed::ZERO)),
         };
         sim.step(&[disable(wreck, 1), disable(other, 2)]);
-        for _ in 0..TICK_HZ {
+        // The idle search runs on its own timer.
+        for _ in 0..(SALVAGE_SEARCH_TICKS + TICK_HZ as Tick) {
             if let Some(target) = sim.scavenger_tractor(&db, scav).and_then(|s| s.2) {
                 assert_eq!(target, wreck);
                 return;
@@ -544,6 +743,81 @@ mod tests {
             sim.step(&[]);
         }
         panic!("no tow");
+    }
+
+    /// Roots, no arrivals from the edge: a scavenger placed unowned on the map, and the wreck made
+    /// derelict.
+    fn placed(hull: i32) -> (Sim, Arc<ContentDb>, EntityId, EntityId, Vec3) {
+        let (mut sim, db, wreck) = scenario_for(Profile::Fo4);
+        sim.ferengi.spawn = false;
+        sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(wreck, Fixed::ZERO)) }]);
+        let home = Vec3 { x: Fixed::from_int(-300), z: Fixed::from_int(100), ..Vec3::ZERO };
+        let scav = sim.spawn_def(db.key(SCAVENGER_ODF).unwrap(), NEUTRAL, home, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        sim.units.get_mut(scav).unwrap().hull[0] = Fixed::from_int(hull);
+        (sim, db, scav, wreck, home)
+    }
+
+    #[test]
+    fn a_placed_unowned_scavenger_tows_a_derelict_home_and_stays() {
+        let (mut sim, db, scav, wreck, home) = placed(60);
+        assert_eq!(sim.is_derelict(wreck), Some(true));
+        assert_eq!(sim.ferengi.homes.get(scav), Some(&home));
+        let start = sim.units.get(wreck).unwrap().pos;
+        while sim.units.get(wreck).is_some_and(|unit| unit.pos == start) {
+            assert!(sim.clock < 30 * TICK_HZ as Tick, "no tow");
+            sim.step(&[]);
+        }
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(restored.digest(), sim.digest());
+        for _ in 0..(90 * TICK_HZ) {
+            if !sim.units.contains(wreck) {
+                break;
+            }
+            sim.step(&[]);
+            restored.step(&[]);
+        }
+        assert_eq!(sim.digest(), restored.digest());
+        assert!(!sim.units.contains(wreck), "the derelict was taken home");
+        let ship = sim.units.get(scav).expect("the scavenger stays");
+        assert!(crate::combat::weapons::flat(ship.pos, home).1 <= Fixed::from_int(SALVAGE_HOME_REACH));
+        assert_eq!(ship.hull[0], ship.hull[1], "repaired at home");
+        assert!(sim.ferengi.actors.get(scav).is_some());
+    }
+
+    #[test]
+    fn a_weak_or_idle_scavenger_stays_home() {
+        // Below the hull share it goes for the derelict, gives up and stays home (each search
+        // picks the derelict again and drops it on the next update).
+        let (mut sim, _, scav, wreck, home) = placed(20);
+        let start = sim.units.get(wreck).unwrap().pos;
+        for _ in 0..(20 * TICK_HZ) {
+            sim.step(&[]);
+            assert!(sim.ferengi.pursuits.is_empty() || sim.clock.is_multiple_of(SALVAGE_SEARCH_TICKS) || (sim.clock - 1).is_multiple_of(SALVAGE_SEARCH_TICKS));
+        }
+        assert_eq!(sim.units.get(wreck).map(|unit| unit.pos), Some(start));
+        assert_eq!(sim.units.get(scav).unwrap().pos, home);
+
+        // With nothing to salvage it stays where it is instead of leaving for the edge.
+        sim.retire(wreck);
+        sim.units.get_mut(scav).unwrap().hull[0] = Fixed::from_int(100);
+        for _ in 0..(20 * TICK_HZ) {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.units.get(scav).unwrap().pos, home);
+    }
+
+    #[test]
+    fn the_closer_scavenger_keeps_the_derelict() {
+        let (mut sim, db, far, wreck, _) = placed(100);
+        let near_at = Vec3 { x: Fixed::from_int(-100), ..Vec3::ZERO };
+        let near = sim.spawn_def(db.key(SCAVENGER_ODF).unwrap(), NEUTRAL, near_at, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        while sim.ferengi.pursuits.get(near).is_none() {
+            assert!(sim.clock <= SALVAGE_SEARCH_TICKS + 1, "no search");
+            sim.step(&[]);
+        }
+        assert_eq!((sim.ferengi.pursuits.get(near), sim.ferengi.pursuits.get(far)), (Some(&wreck), Some(&wreck)));
+        sim.step(&[]);
+        assert_eq!((sim.ferengi.pursuits.get(near), sim.ferengi.pursuits.get(far)), (Some(&wreck), None));
     }
 
     #[test]

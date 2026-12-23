@@ -941,6 +941,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.replacements.point_rows()).expect("snapshot serialises"));
         // Appended in the development format: whether the match is a scripted mission.
         out.extend(postcard::to_allocvec(&self.scripted_mission).expect("snapshot serialises"));
+        // Appended in the development format: the unowned scavengers' homes and pursuits.
+        out.extend(postcard::to_allocvec(&self.ferengi.salvage_record()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1661,6 +1663,13 @@ impl Sim {
         } else {
             (false, rest)
         };
+        // Appended in the development format: the unowned scavengers' homes and pursuits
+        // (`ferengi::SalvageRec`).
+        let (salvage, rest): (crate::ferengi::SalvageRec, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            ((Vec::new(), Vec::new()), rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -2055,7 +2064,8 @@ impl Sim {
         production.restore_rotations(station_rotations, &units, content.as_deref()).ok_or_else(|| corrupt("station placement rotations"))?;
         production.restore_research(research, &units, content.as_deref()).ok_or_else(|| corrupt("research pods"))?;
         production.restore_officer_upgrades(officer_upgrades, &units, content.as_deref()).ok_or_else(|| corrupt("officer upgrades"))?;
-        let ferengi = crate::ferengi::Ferengi::restore(ferengi, ferengi_policy, &units, content.as_deref(), clock).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
+        let mut ferengi = crate::ferengi::Ferengi::restore(ferengi, ferengi_policy, &units, content.as_deref(), clock).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
+        ferengi.restore_salvage(salvage, &units).ok_or_else(|| corrupt("scavenger homes"))?;
         if !fleet_match.valid(content.as_deref()) {
             return Err(corrupt("invalid Fleet Operations match rules"));
         }
@@ -2842,10 +2852,10 @@ mod tests {
         // build-time and cost handicaps (two empty lists), the unset unit cost modifier, the
         // gates' last emptied queues (an empty map) and the computer players' scouting plans (an
         // empty list), the computer seats whose plan skips the replacement tech test, the fly-by
-        // runs and the `warpIn` weapons' last points (three empty lists) and the scripted-mission
-        // mark (one byte, false).
-        assert_eq!(body[body.len() - 19], 100);
-        let mut numbered = body[..body.len() - 36].to_vec();
+        // runs and the `warpIn` weapons' last points (three empty lists), the scripted-mission
+        // mark (one byte, false) and the unowned scavengers' homes and pursuits (two empty lists).
+        assert_eq!(body[body.len() - 21], 100);
+        let mut numbered = body[..body.len() - 38].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

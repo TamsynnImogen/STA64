@@ -1,0 +1,15 @@
+# aiName: an unowned scavenger tows derelicts to its home (PR #0)
+
+## Needs your check
+
+- [?] Roots: place an unowned scavenger on a map next to a derelict and check that it tows the derelict to its starting point, repairs there and stays; and that with no derelict it does not fly to the map edge (#2400).
+
+## Follow-ups
+
+- [ ] The marauders STA64 sends in from the map edge carry their tow over the edge and leave; the original's arrive from an off-map point, take the derelict home there and stay, ready for another one, so they keep counting against the arrival limit. STA64 has no off-map space for them (#2400).
+- [ ] An owned craft with the salvage controller also looks for derelicts while idle and steals them when marauders may steal (after the craft's own idle step). No shipped data gives a seat such a craft; not modelled (#2400).
+- [ ] A scavenger that changes owner and becomes unowned again takes its home where it became unowned; the original keeps the point where it came into play (#2400).
+- [ ] When the way home fails twice, the original picks a new home off the map; STA64 keeps the old one. Its warning voice to the towed craft's owner is not played (#2400).
+- [ ] A match that disallows Ferengi removes every craft with the salvage controller as it comes into play; STA64 has no such match option (#2400).
+- [ ] The original's derelict search takes craft of a team whose setup flag is set; STA64 reads that as a seat's craft (inferred). The target's "nobody tows it" field and the target-disabling nebula (STA64: a nebula that hides its contents) are inferred readings too (#2400).
+- [ ] An unowned scavenger runs no craft update at all in the original (no idle fire, no attack state); whether STA64's neutral units ever fire on their own is not checked here (#2400).
