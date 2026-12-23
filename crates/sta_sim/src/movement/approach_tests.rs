@@ -696,3 +696,24 @@ fn a_flyby_run_lasts_its_attack_and_survives_reload() {
     sim.step(&[cmd(3, Order::Stop { units: vec![ship] })]);
     assert!(sim.flyby_runs.get(ship).is_none(), "the attack ended");
 }
+
+/// A fly-by run's target taken out of the world after the attack was steered (a kill, or the
+/// retirement of a replaced unit, both later in the tick) takes the run with it, so the snapshot
+/// of that tick loads.
+#[test]
+fn a_flyby_run_goes_with_its_target_when_it_is_removed() {
+    use crate::command::AttackMode;
+    for kill in [true, false] {
+        let mut sim = sim(db(Profile::Sta2Classic, Some(1100)));
+        let db = sim.content.clone().unwrap();
+        let ship = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let target = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(140, 220), AHEAD).unwrap();
+        let cmd = |seq, order| Command { player: PlayerId(1), seq, kind: CommandKind::Order(order) };
+        sim.step(&[cmd(1, Order::AttackMode { units: vec![ship], mode: AttackMode::FlyBy }), cmd(2, Order::Attack { units: vec![ship], target })]);
+        assert!(sim.flyby_runs.get(ship).is_some());
+        assert!(if kill { sim.despawn(target, Some(ship)) } else { sim.retire(target) });
+        assert!(sim.flyby_runs.get(ship).is_none(), "kill {kill}: the run goes with its target");
+        let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).expect("the snapshot of that tick loads");
+        assert_eq!(restored.digest(), sim.digest(), "kill {kill}");
+    }
+}
