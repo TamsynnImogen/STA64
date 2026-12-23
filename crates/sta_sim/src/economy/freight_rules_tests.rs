@@ -298,13 +298,29 @@ fn a_roots_marker_freighter_goes_back_to_mining_when_stopped() {
 /// short way and left alone: whether it is mining once the move has ended, and whether it was
 /// mining on its own before the move.
 fn idle_then_mining(profile: Profile, ai_owner: bool) -> (bool, bool) {
+    idle_then_mining_as(profile, if ai_owner { Seat::Ai } else { Seat::Human })
+}
+
+/// Who runs the freighter's seat in [`idle_then_mining_as`].
+#[derive(Clone, Copy, Debug)]
+enum Seat {
+    Human,
+    /// A skirmish computer player.
+    Ai,
+    /// A mission's computer seat (STA64's idle seat).
+    Mission,
+}
+
+fn idle_then_mining_as(profile: Profile, seat: Seat) -> (bool, bool) {
     let mut sim = game_with_content(db(profile, |u| {
         if u.odf == "fx_miner" {
             u.latinum_freighter = Some(LatinumFreighter { stop_resumes_mining: true, ..latinum(1.0, 0.0) });
         }
     }));
-    if ai_owner {
-        sim.ai_seats = vec![PlayerId(0)];
+    match seat {
+        Seat::Human => {}
+        Seat::Ai => sim.ai_seats = vec![PlayerId(0)],
+        Seat::Mission => sim.idle_seats = vec![PlayerId(0)],
     }
     let owner = PlayerId(0);
     let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
@@ -332,6 +348,15 @@ fn a_roots_marker_freighter_resumes_mining_whenever_it_is_idle() {
     assert_eq!(idle_then_mining(Profile::Fo4, false), (true, true));
     assert_eq!(idle_then_mining(Profile::FleetOps4, false), (false, false));
     assert_eq!(idle_then_mining(Profile::Fo4, true), (false, false), "a computer player's freighter");
+}
+
+/// A mission's computer seats are computer players for the marker rule too: the engine asks the
+/// seat's AI team flag, which every computer start location sets (read from the Roots
+/// executable, static).
+#[test]
+fn a_roots_marker_freighter_of_a_mission_computer_seat_stays_idle() {
+    assert_eq!(idle_then_mining_as(Profile::Fo4, Seat::Mission), (false, false));
+    assert_eq!(idle_then_mining_as(Profile::Fo4, Seat::Human), (true, true));
 }
 
 #[test]

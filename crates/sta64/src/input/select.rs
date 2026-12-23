@@ -396,45 +396,78 @@ fn push_unique(v: &mut Vec<EntityId>, id: EntityId) {
     }
 }
 
-/// UI-32, Roots' damaged-ship cycle (the patched executable's routine; read from the executable,
-/// static): every own, living, visible craft that is neither a miner nor a producer and is
-/// damaged, whether or not it has a behaviour controller. In id order. INTERIM: it is kept to
-/// ships on screen (the routine's name says so; whether the original filters by position, and
-/// whether it takes own non-producer stations, is not measured).
+/// The most objects Roots' damaged-ship key selects: the engine's plain add stops there (read
+/// from the executable, static).
+const ROOTS_DAMAGED_CAP: usize = 16;
+/// Roots' damaged-ship key: hull fraction at or below this is damaged (read from the executable, static).
+const ROOTS_HULL_EDGE: f32 = 0.9;
+/// Roots' damaged-ship key: crew fraction at or below this is damaged (read from the executable, static).
+const ROOTS_CREW_EDGE: f32 = 0.7;
+/// Roots' damaged-ship key: shield fraction at or below this is damaged (read from the executable, static).
+const ROOTS_SHIELD_EDGE: f32 = 0.6;
+/// Roots' damaged-ship key: a maximum below this counts as none (read from the executable, static).
+const ROOTS_NO_MAX: f32 = 0.01;
+
+/// UI-32, Roots' damaged-ship key (the patched executable's routine; read from the executable,
+/// static): every own, living, selectable object on screen that is neither a miner nor a
+/// producer and is damaged or slowed, whether or not it has a behaviour controller. Own stations
+/// that produce nothing (turrets, sensors) count too. Newest first (descending id, as the
+/// engine's object list runs), at most [`ROOTS_DAMAGED_CAP`]. On screen: the object's origin, not
+/// its icon centre, projected into the view rectangle, edges included, with no depth test.
+/// INTERIM: the original also asks that the object was drawn this frame; STA64 stands in for
+/// that with "the origin is in front of the camera".
 fn damaged_on_screen(link: &SimLink, content: Option<&ContentRes>, aim: Option<&AimState>, units: &Targetable) -> Vec<EntityId> {
     let Some(aim) = aim else { return Vec::new() };
     let view = link.curr();
     let mut out: Vec<EntityId> = units
         .iter()
-        .filter(|(u, _, gt, strategic, _)| {
+        .filter(|(u, _, gt, ..)| {
             is_own(link, u.0)
-                && is_ship(link, content, u.0)
                 && view.unit(u.0).is_some_and(|v| {
-                    selectable(v)
-                        && content.is_none_or(|c| c.0.unit(v.def).is_none_or(|d| !d.mines() && !d.is_producer_class()))
+                    content.is_none_or(|c| c.0.unit(v.def).is_none_or(|d| !d.mines() && !roots_select_producer(d)))
                         && (roots_damaged(v) || view.effect_bar_rows.iter().any(|r| r.unit == v.id && r.kind == sta_sim::view::EffectBarKind::Slow))
                 })
-                && aim.on_screen(visual_centre(gt, *strategic))
+                && roots_origin_in_view(aim, gt.translation())
         })
         .map(|(u, ..)| u.0)
         .collect();
-    out.sort();
+    out.sort_by(|a, b| b.cmp(a));
+    out.truncate(ROOTS_DAMAGED_CAP);
     out
 }
 
-/// Roots' "damaged" (read from the executable, static): hull at or below 90 % of its maximum,
-/// crew at or below 70 %, or shields (all facings together) below 60 % when there are any. The
-/// gravity-mine slow, the fourth case, is read from the view's effect rows by the caller.
-/// A unit without a hull maximum is never damaged: the routine's hull test would pass it at
-/// 0 <= 0 (ours).
-fn roots_damaged(u: &sta_sim::UnitView) -> bool {
-    let bits = |f: sta_sim::Fixed| i128::from(f.to_bits());
-    if bits(u.hull[1]) <= 0 {
+/// The classes the engine builds on its producer class, which Roots' damaged-ship key passes
+/// over: yards, starbases, construction ships, evolvers, mining and research stations, and the
+/// trading station, built on the mining station (read from the executable, static).
+fn roots_select_producer(d: &sta_content::UnitDef) -> bool {
+    d.is_producer_class() || d.class.0 == "trading_station"
+}
+
+/// Whether `p` projects into the view rectangle, edges included: divided by w with no depth
+/// test, as the Roots key projects (read from the executable, static). A point behind the camera
+/// is passed over as not drawn (the INTERIM in [`damaged_on_screen`]).
+fn roots_origin_in_view(aim: &AimState, p: Vec3) -> bool {
+    let c = aim.clip_from_world * p.extend(1.0);
+    if c.w <= 0.0 {
         return false;
     }
-    let (now, max) = u.shields.iter().fold((0i128, 0i128), |(n, m), s| (n + bits(s[0]), m + bits(s[1])));
-    let crew_low = u.crew.is_some_and(|[n, m]| bits(m) > 0 && bits(n) * 10 <= bits(m) * 7);
-    bits(u.hull[0]) * 10 <= bits(u.hull[1]) * 9 || crew_low || (max > 0 && now * 10 < max * 6)
+    let n = c.truncate() / c.w;
+    let s = Vec2::new((n.x + 1.0) * 0.5 * aim.size.x, (1.0 - n.y) * 0.5 * aim.size.y);
+    s.cmpge(Vec2::ZERO).all() && s.cmple(aim.size).all()
+}
+
+/// Roots' "damaged" (read from the executable, static): hull, crew or shield fraction at or below
+/// its edge. A hull maximum below [`ROOTS_NO_MAX`] counts as no hull left, so damaged; a crew
+/// maximum below it counts as a full crew; the shields (all facings together) count only with a
+/// maximum at or above it and some shields left: zero shields are not damage. The gravity-mine
+/// slow, the fourth case, is read from the view's effect rows by the caller.
+fn roots_damaged(u: &sta_sim::UnitView) -> bool {
+    let fraction = |now: f32, max: f32, none: f32| if max < ROOTS_NO_MAX { none } else { now / max };
+    let hull = fraction(u.hull[0].to_f32(), u.hull[1].to_f32(), 0.0);
+    let crew = u.crew.map_or(1.0, |[n, m]| fraction(n.to_f32(), m.to_f32(), 1.0));
+    let (now, max) = u.shields.iter().fold((0.0f32, 0.0f32), |(n, m), s| (n + s[0].to_f32(), m + s[1].to_f32()));
+    let shields = if now <= 0.0 { 1.0 } else { fraction(now, max, 1.0) };
+    hull <= ROOTS_HULL_EDGE || crew <= ROOTS_CREW_EDGE || shields <= ROOTS_SHIELD_EDGE
 }
 
 /// Elsewhere (ours; stock's own behaviour is not established): the own ship after the highest-id
@@ -473,11 +506,12 @@ pub fn select_keys(
         // Only the Roots executable is patched; Fleet Operations 4 runs the stock cycle (read from the executable, static).
         let next = if profile == sta_content::Profile::Fo4 {
             let aim = aim.as_deref().and_then(|a| a.0);
-            damaged_on_screen(&link, content, aim.as_ref(), &units)
+            // Roots clears the selection first, whether or not anything qualifies (read from the executable, static).
+            Some(damaged_on_screen(&link, content, aim.as_ref(), &units))
         } else {
-            next_own_ship(&link, content, &selection.0).into_iter().collect()
+            next_own_ship(&link, content, &selection.0).map(|id| vec![id])
         };
-        if !next.is_empty() {
+        if let Some(next) = next {
             selection.0 = next;
             cap(&mut selection.0, *max);
         }
@@ -1576,50 +1610,55 @@ mod tests {
         units.iter_mut().find(|u| u.id == id).unwrap()
     }
 
-    /// Roots: "damaged" is hull at or below 90 %, crew at or below 70 %, shields below 60 % (read from the executable).
+    /// A view fraction of `edge` (now `edge`, maximum one), and the next one up.
+    fn at(edge: f32) -> [Fixed; 2] {
+        [Fixed::from_f64(f64::from(edge)), Fixed::ONE]
+    }
+
+    fn above(edge: f32) -> [Fixed; 2] {
+        at(edge.next_up())
+    }
+
+    /// Shields `s` in the first facing, none in the others.
+    fn shields(s: [Fixed; 2]) -> [[Fixed; 2]; 4] {
+        [s, [Fixed::ZERO; 2], [Fixed::ZERO; 2], [Fixed::ZERO; 2]]
+    }
+
+    /// Roots: "damaged" is hull, crew or shields at or below their edges; zero shields and a
+    /// missing crew maximum are not damage, a missing hull maximum is (read from the executable).
     #[test]
-    fn roots_damaged_thresholds_at_the_boundaries() {
+    fn roots_damaged_edges() {
         let whole = unit(1, 0, 0, 0.0, 0.0);
         assert!(!roots_damaged(&whole));
-        let mut hull = whole.clone();
-        hull.hull = [Fixed::from_int(90), Fixed::from_int(100)];
-        assert!(roots_damaged(&hull), "90 %: damaged");
-        hull.hull = [Fixed::from_int(91), Fixed::from_int(100)];
-        assert!(!roots_damaged(&hull), "91 %: whole");
-        let mut crew = whole.clone();
-        crew.crew = Some([Fixed::from_int(70), Fixed::from_int(100)]);
-        assert!(roots_damaged(&crew), "70 % crew: damaged");
-        crew.crew = Some([Fixed::from_int(71), Fixed::from_int(100)]);
-        assert!(!roots_damaged(&crew), "71 % crew: whole");
-        crew.crew = Some([Fixed::ZERO, Fixed::ZERO]);
-        assert!(!roots_damaged(&crew), "no crew at all is not damage");
-        let mut shields = whole.clone();
-        shields.shields = [[Fixed::from_int(59), Fixed::from_int(100)]; 4];
-        assert!(roots_damaged(&shields), "59 %: damaged");
-        shields.shields = [[Fixed::from_int(60), Fixed::from_int(100)]; 4];
-        assert!(!roots_damaged(&shields), "exactly 60 %: whole");
-        let mut none = whole.clone();
-        none.shields = [[Fixed::ZERO; 2]; 4];
-        assert!(!roots_damaged(&none), "no shields at all is not damage");
-        let mut hullless = whole.clone();
-        hullless.hull = [Fixed::ZERO, Fixed::ZERO];
-        assert!(!roots_damaged(&hullless), "no hull maximum is not damage");
-        hullless.crew = Some([Fixed::from_int(10), Fixed::from_int(100)]);
-        assert!(!roots_damaged(&hullless), "no hull maximum is not damage, whatever the crew");
+        let with = |edit: &dyn Fn(&mut UnitView)| {
+            let mut u = whole.clone();
+            edit(&mut u);
+            roots_damaged(&u)
+        };
+        assert!(with(&|u| u.hull = at(ROOTS_HULL_EDGE)), "hull at its edge: damaged");
+        assert!(!with(&|u| u.hull = above(ROOTS_HULL_EDGE)), "hull above it: whole");
+        assert!(with(&|u| u.hull = [Fixed::ZERO, Fixed::ZERO]), "no hull maximum counts as no hull left");
+        assert!(with(&|u| u.crew = Some(at(ROOTS_CREW_EDGE))), "crew at its edge: damaged");
+        assert!(!with(&|u| u.crew = Some(above(ROOTS_CREW_EDGE))), "crew above it: whole");
+        assert!(!with(&|u| u.crew = Some([Fixed::ZERO, Fixed::ZERO])), "no crew maximum is a full crew");
+        assert!(with(&|u| u.shields = shields(at(ROOTS_SHIELD_EDGE))), "shields at their edge: damaged");
+        assert!(!with(&|u| u.shields = shields(above(ROOTS_SHIELD_EDGE))), "shields above it: whole");
+        assert!(!with(&|u| u.shields = shields([Fixed::ZERO, Fixed::ONE])), "shields down to zero are not damage");
+        assert!(!with(&|u| u.shields = [[Fixed::ZERO; 2]; 4]), "no shields at all are not damage");
     }
 
     #[test]
-    fn roots_next_damaged_selects_ship_at_90_percent_hull_not_91() {
+    fn roots_next_damaged_selects_hull_at_its_edge_not_above() {
         let got = next_ship_key(sta_content::Profile::Fo4, |_| {}, |us| {
-            set_hull(us, A, 90, 100);
-            set_hull(us, B, 91, 100);
+            unit_mut(us, A).hull = at(ROOTS_HULL_EDGE);
+            unit_mut(us, B).hull = above(ROOTS_HULL_EDGE);
         });
         assert_eq!(got, [A]);
     }
 
     #[test]
     fn roots_next_damaged_selects_low_crew_full_hull() {
-        let got = next_ship_key(sta_content::Profile::Fo4, |_| {}, |us| unit_mut(us, B).crew = Some([Fixed::from_int(70), Fixed::from_int(100)]));
+        let got = next_ship_key(sta_content::Profile::Fo4, |_| {}, |us| unit_mut(us, B).crew = Some(at(ROOTS_CREW_EDGE)));
         assert_eq!(got, [B]);
     }
 
@@ -1634,32 +1673,72 @@ mod tests {
         assert_eq!(sel(&app), [C]);
     }
 
-    /// A miner and a producer-class craft are left out even when damaged; the same craft class unharmed is not the point.
+    /// Miners and producers are left out even when damaged; an own station that produces nothing
+    /// is taken. Newest first.
     #[test]
-    fn roots_next_damaged_skips_a_miner_and_a_producer_craft() {
+    fn roots_next_damaged_skips_miners_and_producers_and_takes_other_stations() {
         let defs = |d: &mut sta_content::UnitDef| match d.odf.as_str() {
             "cls1" => d.miner = true,
-            "cls2" => d.class = sta_content::ClassLabel::new("producer"),
+            "cls2" => d.class = sta_content::ClassLabel::new("sensor"),
             _ => {}
         };
-        let got = next_ship_key(sta_content::Profile::Fo4, defs, |us| {
-            for id in [A, B, C] {
-                set_hull(us, id, 10, 100);
+        let damage = |us: &mut Vec<UnitView>| {
+            for id in [A, C, Y1] {
+                unit_mut(us, id).hull = at(ROOTS_HULL_EDGE);
             }
-        });
-        assert!(got.is_empty(), "every damaged candidate is a miner or producer: {got:?}");
-        let got = next_ship_key(sta_content::Profile::Fo4, |_| {}, |us| {
-            for id in [A, C] {
-                set_hull(us, id, 10, 100);
-            }
-        });
-        assert_eq!(got, [A, C], "without the exclusion both are taken, in id order");
+        };
+        assert_eq!(next_ship_key(sta_content::Profile::Fo4, defs, damage), [C], "the sensor, not the miner or the yard");
+        assert_eq!(next_ship_key(sta_content::Profile::Fo4, |_| {}, damage), [C, A], "without the exclusions both craft, newest first");
+        let trading = |d: &mut sta_content::UnitDef| if d.odf == "yard" { d.class = sta_content::ClassLabel::new("trading_station") };
+        assert!(next_ship_key(sta_content::Profile::Fo4, trading, |us| unit_mut(us, Y1).hull = at(ROOTS_HULL_EDGE)).is_empty(), "the trading station is a producer");
     }
 
     #[test]
     fn roots_next_damaged_includes_controllerless_unit() {
-        let got = next_ship_key(sta_content::Profile::Fo4, |d| d.orders_refused = d.odf == "cls2", |us| set_hull(us, C, 50, 100));
+        let got = next_ship_key(sta_content::Profile::Fo4, |d| d.orders_refused = d.odf == "cls2", |us| unit_mut(us, C).hull = at(ROOTS_HULL_EDGE));
         assert_eq!(got, [C]);
+    }
+
+    /// Only objects whose origin is in the view: the damaged ship far off screen is not taken.
+    #[test]
+    fn roots_next_damaged_keeps_to_the_view() {
+        let got = next_ship_key(sta_content::Profile::Fo4, |_| {}, |us| {
+            unit_mut(us, F).hull = at(ROOTS_HULL_EDGE);
+            unit_mut(us, D).hull = at(ROOTS_HULL_EDGE);
+        });
+        assert_eq!(got, [D]);
+    }
+
+    /// The key clears the selection first: with nothing damaged the selection ends empty.
+    #[test]
+    fn roots_next_damaged_with_nothing_damaged_clears_the_selection() {
+        let mut app = build_with_defs(false, sta_content::Profile::Fo4, |_| {});
+        click(&mut app, 100.0, 100.0);
+        assert_eq!(sel(&app), [A]);
+        aim_at(&mut app, 400.0, 300.0);
+        tap(&mut app, KeyCode::KeyW);
+        assert!(sel(&app).is_empty());
+    }
+
+    /// More damaged objects than the key takes: the newest ones, up to its cap.
+    #[test]
+    fn roots_next_damaged_takes_the_newest_up_to_the_cap() {
+        let mut app = build_with_defs(false, sta_content::Profile::Fo4, |_| {});
+        let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+        let def = view.units[0].def;
+        let first = 100;
+        let ids: Vec<EntityId> = (0..=ROOTS_DAMAGED_CAP as u32).map(|i| EntityId(first + i)).collect();
+        for &id in &ids {
+            let mut u = unit(id.0, def.0, 0, 400.0, 300.0);
+            u.hull = at(ROOTS_HULL_EDGE);
+            view.units.push(u);
+            app.world_mut().spawn((SimEntity(id), SelectRadius(50.0), GlobalTransform::from(Transform::from_xyz(400.0, 0.0, 300.0))));
+        }
+        app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+        aim_at(&mut app, 400.0, 300.0);
+        tap(&mut app, KeyCode::KeyW);
+        let want: Vec<EntityId> = ids.iter().rev().take(ROOTS_DAMAGED_CAP).copied().collect();
+        assert_eq!(sel(&app), want);
     }
 
     /// Fleet Operations 4 runs the stock executable: the next-ship cycle, not the damaged one.
