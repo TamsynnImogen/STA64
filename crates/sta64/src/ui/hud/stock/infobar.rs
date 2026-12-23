@@ -831,8 +831,6 @@ mod tests {
         assert_eq!(crew(None, 1.0), healthy_colour(), "no sheet: vanilla green");
     }
 
-    /// Roots picks the sheet's tier colour on the owner race's crew thresholds, with zero critical and
-    /// no destroyed tier; the other profiles keep the A2FOExtensions tiers.
     /// A unit's `race` finds the race named so, not the race file of that stem (#2526 review). Names invented.
     #[test]
     fn crew_tiers_find_the_units_race_by_name() {
@@ -849,6 +847,8 @@ mod tests {
         assert_eq!(style.tier("theta", Some(0.6)), Tier::Healthy);
     }
 
+    /// Roots picks the sheet's tier colour on the owner race's crew thresholds, with zero critical and
+    /// no destroyed tier; the other profiles keep the A2FOExtensions tiers.
     #[test]
     fn roots_tiers_follow_the_races_crew_thresholds() {
         let sheet = |text: &str| StockLayout::new(&sta_content::GuiCfg::parse("tiers.cfg", text).0.layout_auto(), Vec2::new(1600.0, 1200.0));
