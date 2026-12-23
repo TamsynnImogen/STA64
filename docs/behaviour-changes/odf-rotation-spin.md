@@ -1,4 +1,4 @@
-# PR #NN: Background planet spin axis follows its up vector; ion storm mesh nodes turn in their own frames
+# PR #2532: Background planet spin axis follows its up vector; ion storm mesh nodes turn in their own frames
 
 Evidence grade for every row: read from the executable, static (stock Armada II; Fleet Operations 3.x, 4.0 Evolution
 and Roots run the same routines unchanged). Armada I is not measured and keeps its earlier rule. Render only: no sim
