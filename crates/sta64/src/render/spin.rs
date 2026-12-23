@@ -23,6 +23,7 @@
 
 use crate::clock::AnimClock;
 use crate::sim_link::SimLink;
+use bevy::math::{DMat3, DQuat, DVec3};
 use bevy::prelude::*;
 use sta_sim::TICK_HZ;
 
@@ -118,7 +119,7 @@ pub fn planet_turn(key: u64, rotation_speed: Option<f32>) -> Option<f32> {
 ///
 /// Armada II family rule (read from the executable, static; stock Armada II, Fleet Operations 3.x, Evolution and
 /// Roots): a background planet (`planet_obj`; a `background_obj` never spins) turns about its own up axis at `Rotation`
-/// rad/s of game time (no key: [`BACKGROUND_DEFAULT_RATE`]), a black hole likewise (no key: [`BLACKHOLE_DEFAULT_RATE`]);
+/// rad/s of game time (upright; a tilted one follows [`UpSpin`]) (no key: [`BACKGROUND_DEFAULT_RATE`]), a black hole likewise (no key: [`BLACKHOLE_DEFAULT_RATE`]);
 /// a positive value turns counter-clockwise seen from above, which is `+rate` about Bevy's +Y. An ion storm turns the
 /// other way (clockwise), `Rotation` radians per update rather than per second ([`IONSTORM_STEP_HZ`], INTERIM). A
 /// wormhole and a utritium ball store the key and nothing applies it; every other class has no such turn.
@@ -144,17 +145,137 @@ pub fn background_rate(class: &str, rotation: Option<f32>, family: bool) -> Opti
     (rate != 0.0).then_some(rate)
 }
 
-/// The entity an object's model is spawned under: [`rock_pivot`] for a resource rock; for a
-/// background planet, black hole or ion storm a pivot child of `parent` turning about the
-/// vertical axis by [`background_rate`]; else `parent` itself. `family`: the Armada II family's rules.
-/// An ion storm turns its whole model about its up axis (INTERIM: the original turns each mesh node in its own frame,
-/// the same for a single-mesh model).
-pub fn scenery_pivot(commands: &mut Commands, parent: Entity, class: &str, odf: &sta_odf::Odf, key: u64, family: bool) -> Entity {
+/// The entity an object's model is spawned under: [`rock_pivot`] for a resource rock; for a background planet or a
+/// black hole a pivot child of `parent` turning by [`background_rate`] (an Armada II family background planet by
+/// [`UpSpin`], which needs `frame`, the object's world rotation); else `parent` itself. `family`: the Armada II
+/// family's rules. An Armada II family ion storm gets no pivot: `parent` carries [`NodeSpin`], and each mesh node of its
+/// model turns in its own frame ([`spin_mesh_nodes`]).
+pub fn scenery_pivot(commands: &mut Commands, parent: Entity, class: &str, odf: &sta_odf::Odf, key: u64, family: bool, frame: Quat) -> Entity {
     if class.eq_ignore_ascii_case("scrap") {
         return rock_pivot(commands, parent, class, odf.f32("rotationSpeed"), key);
     }
     let Some(rate) = background_rate(class, odf.f32("Rotation"), family) else { return parent };
+    if family && class.eq_ignore_ascii_case("ionstorm_obj") {
+        commands.entity(parent).insert(NodeSpin { rate });
+        return parent;
+    }
+    if family && class.eq_ignore_ascii_case("planet_obj") {
+        return commands.spawn((Transform::IDENTITY, Visibility::default(), UpSpin::new(frame, rate), ChildOf(parent))).id();
+    }
     commands.spawn((Transform::IDENTITY, Visibility::default(), Turn { base: Quat::IDENTITY, axis: Vec3::Y, rate }, ChildOf(parent))).id()
+}
+
+/// Set on an Armada II family ion storm: every mesh node of its model turns about its own up axis at `rate` rad/s
+/// ([`background_rate`]), on top of its parent node's turn, so nested meshes compound. Rule (read from the executable,
+/// static): each update turns every mesh node (plain or progressive mesh; not null, sprite or level-of-detail nodes,
+/// whose children still turn) in its own frame by the step and keeps its position.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct NodeSpin {
+    pub rate: f32,
+}
+
+/// Give each newly spawned mesh node of a model whose root carries [`NodeSpin`] its own [`Turn`] about its up axis. A
+/// node that plays a model animation keeps the animation (INTERIM: the original's order of the two is not traced).
+#[allow(clippy::type_complexity)]
+pub fn spin_mesh_nodes(
+    mut commands: Commands,
+    fresh: Query<(Entity, &crate::render::appearance::ModelNode, &Transform), (Added<crate::render::appearance::ModelNode>, With<crate::render::model_scene::MeshNode>, Without<crate::render::model_scene::NodeAnim>, Without<crate::render::anim::EventAnim>)>,
+    roots: Query<&NodeSpin>,
+) {
+    for (e, node, tf) in &fresh {
+        if let Ok(spin) = roots.get(node.root) {
+            commands.entity(e).insert(Turn { base: tf.rotation, axis: Vec3::Y, rate: spin.rate });
+        }
+    }
+}
+
+/// The engine's three-angle rotation in its row form (rows: the turned local axes): angles `a`, `b`, `c` about x, y
+/// and z, each turning by the right-hand rule in the engine's coordinates (read from the executable, static).
+fn rotate_xyz_rows(a: f64, b: f64, c: f64) -> [DVec3; 3] {
+    let ((sa, ca), (sb, cb), (sc, cc)) = (a.sin_cos(), b.sin_cos(), c.sin_cos());
+    [
+        DVec3::new(cc * cb + sc * sb * sa, ca * sc, cb * sc * sa - cc * sb),
+        DVec3::new(cc * sb * sa - cb * sc, ca * cc, cc * cb * sa + sc * sb),
+        DVec3::new(ca * sb, -sa, ca * cb),
+    ]
+}
+
+/// One update of a background planet's spin in the engine's (left-handed, unmirrored) coordinates. `frame`: the
+/// object's world-from-local rotation; `spin`: the turn so far, in its local frame; `angle`: `Rotation` times the
+/// update's game seconds. Rule (read from the executable, static; Armada II family): the turn is applied in the
+/// planet's own frame, about the axis whose local components are the world components of its current up vector. An
+/// upright planet thus turns about its up axis; a tilted one about a doubly tilted axis that moves as it turns.
+pub fn up_spin_step(frame: DMat3, spin: DMat3, angle: f64) -> DMat3 {
+    let up = (frame * spin).y_axis;
+    let [r0, r1, r2] = rotate_xyz_rows(-angle * up.x, -angle * up.y, -angle * up.z);
+    // Row form `M' = R M` is `A' = A Rᵀ` for the column (world-from-local) form A; Rᵀ has the rows as columns.
+    spin * DMat3::from_cols(r0, r1, r2)
+}
+
+/// The engine's coordinates mirrored in Z into Bevy's (both sides of a rotation: positions and model axes).
+fn mirror_z(m: DMat3) -> DMat3 {
+    let s = DMat3::from_diagonal(DVec3::new(1.0, 1.0, -1.0));
+    s * m * s
+}
+
+/// A background planet's spin in the Armada II family ([`up_spin_step`]), stepped once per sim tick of game time. The
+/// pose is a function of the match's tick: it is integrated from phase zero at tick 0 and kept, so a loaded save or a
+/// late client steps up to its tick at once, and a paused game or a planet out of sight stands still.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct UpSpin {
+    /// The object's world rotation in the engine's coordinates.
+    frame: DMat3,
+    /// `Rotation` in rad/s.
+    rate: f64,
+    /// Ticks integrated into `spin`.
+    tick: u64,
+    spin: DMat3,
+}
+
+impl UpSpin {
+    /// A spin at `rate` rad/s for an object whose world rotation (Bevy) is `frame`.
+    pub fn new(frame: Quat, rate: f32) -> Self {
+        Self { frame: mirror_z(DMat3::from_quat(frame.as_dquat())), rate: rate as f64, tick: 0, spin: DMat3::IDENTITY }
+    }
+
+    fn step(&self, spin: DMat3) -> DMat3 {
+        up_spin_step(self.frame, spin, self.rate / TICK_HZ as f64)
+    }
+
+    /// The pivot's rotation (Bevy) at sim tick `tick` and `alpha` of the next.
+    pub fn at(&mut self, tick: u64, alpha: f32) -> Quat {
+        if tick < self.tick {
+            self.tick = 0;
+            self.spin = DMat3::IDENTITY;
+        }
+        while self.tick < tick {
+            self.spin = self.step(self.spin);
+            self.tick += 1;
+        }
+        let now = DQuat::from_mat3(&mirror_z(self.spin)).as_quat();
+        if alpha <= 0.0 {
+            return now;
+        }
+        let next = DQuat::from_mat3(&mirror_z(self.step(self.spin))).as_quat();
+        now.slerp(next, alpha.min(1.0))
+    }
+}
+
+/// Step every [`UpSpin`] to the match's tick. Without a sim (a viewer) the animation clock's own time stands in.
+pub fn up_spin(clock: Res<AnimClock>, link: Option<Res<SimLink>>, mut q: Query<(&mut UpSpin, &mut Transform), Without<SpinPaused>>) {
+    let (tick, alpha) = match link.as_deref() {
+        Some(l) => (l.curr().tick, clock.alpha().clamp(0.0, 1.0)),
+        None => {
+            let t = clock.now().max(0.0) * TICK_HZ as f64;
+            (t as u64, t.fract() as f32)
+        }
+    };
+    for (mut spin, mut tf) in &mut q {
+        let want = spin.at(tick, alpha);
+        if tf.rotation != want {
+            tf.rotation = want;
+        }
+    }
 }
 
 /// The entity a rock's model is spawned under: a pivot child of `parent` carrying a [`Turn`] when
@@ -420,10 +541,12 @@ mod tests {
         let mut world = World::new();
         let parent = world.spawn_empty().id();
         let storm = odf("classLabel = \"ionstorm_obj\"\nRotation = 0.04\n");
-        let under = scenery_pivot(&mut world.commands(), parent, "ionstorm_obj", &storm, 1, true);
+        let under = scenery_pivot(&mut world.commands(), parent, "ionstorm_obj", &storm, 1, true, Quat::IDENTITY);
         world.flush();
-        assert_ne!(under, parent);
-        assert!(world.get::<Turn>(under).unwrap().rate < 0.0);
+        // No pivot: the storm's mesh nodes turn one by one (`spin_mesh_nodes`).
+        assert_eq!(under, parent);
+        assert!(world.get::<NodeSpin>(parent).unwrap().rate < 0.0);
+        assert_eq!(world.query::<&Turn>().iter(&world).count(), 0);
     }
 
     #[test]
@@ -437,7 +560,7 @@ mod tests {
         let mut world = World::new();
         let parent = world.spawn_empty().id();
         let gate = odf("classLabel = \"wormhole_obj\"\nRotation = 0.9\n");
-        let under = scenery_pivot(&mut world.commands(), parent, "wormhole_obj", &gate, 1, true);
+        let under = scenery_pivot(&mut world.commands(), parent, "wormhole_obj", &gate, 1, true, Quat::IDENTITY);
         world.flush();
         assert_eq!(under, parent);
         assert_eq!(world.query::<&Turn>().iter(&world).count(), 0);
@@ -450,24 +573,149 @@ mod tests {
         let mut world = World::new();
         let parent = world.spawn_empty().id();
         let planet = odf("classLabel = \"planet_obj\"\nRotation = 1.0\n");
-        let under = scenery_pivot(&mut world.commands(), parent, "planet_obj", &planet, 1, true);
+        let under = scenery_pivot(&mut world.commands(), parent, "planet_obj", &planet, 1, true, Quat::IDENTITY);
         world.flush();
         assert_ne!(under, parent);
-        let t = *world.get::<Turn>(under).unwrap();
-        assert_eq!(t.axis, Vec3::Y);
-        let p = t.at(0.5) * Vec3::X;
+        let mut spin = *world.get::<UpSpin>(under).unwrap();
+        // Half a second of game time.
+        let p = spin.at(TICK_HZ as u64 / 2, 0.0) * Vec3::X;
         assert!((p - Vec3::new(0.5f32.cos(), 0.0, -0.5f32.sin())).length() < 1e-5, "{p}");
         let bare = odf("classLabel = \"planet_obj\"\n");
-        let under = scenery_pivot(&mut world.commands(), parent, "planet_obj", &bare, 1, true);
+        let under = scenery_pivot(&mut world.commands(), parent, "planet_obj", &bare, 1, true, Quat::IDENTITY);
         world.flush();
-        assert_eq!(world.get::<Turn>(under).unwrap().rate, BACKGROUND_DEFAULT_RATE, "no Rotation key: the engine default");
+        assert_eq!(world.get::<UpSpin>(under).unwrap().rate, BACKGROUND_DEFAULT_RATE as f64, "no Rotation key: the engine default");
+        // A black hole turns about its own up axis whatever its tilt.
+        let hole = odf("classLabel = \"blackhole_obj\"\nRotation = 0.3\n");
+        let under = scenery_pivot(&mut world.commands(), parent, "blackhole_obj", &hole, 1, true, Quat::from_rotation_x(0.6));
+        world.flush();
+        assert_eq!(*world.get::<Turn>(under).unwrap(), Turn { base: Quat::IDENTITY, axis: Vec3::Y, rate: 0.3 });
         // A generic background object stands still in the family.
         let back = odf("classLabel = \"background_obj\"\nRotation = 1.0\n");
-        assert_eq!(scenery_pivot(&mut world.commands(), parent, "background_obj", &back, 1, true), parent);
+        assert_eq!(scenery_pivot(&mut world.commands(), parent, "background_obj", &back, 1, true, Quat::IDENTITY), parent);
         // A scrap rock keeps its own rule.
         let rock = odf("classLabel = \"scrap\"\nrotationSpeed = 0.3\n");
-        let under = scenery_pivot(&mut world.commands(), parent, "scrap", &rock, 5, true);
+        let under = scenery_pivot(&mut world.commands(), parent, "scrap", &rock, 5, true, Quat::IDENTITY);
         world.flush();
         assert!(world.get::<Turn>(under).is_some());
+    }
+
+    /// The engine's three-angle rotation turns each axis by the right-hand rule in its coordinates.
+    #[test]
+    fn the_engine_rotation_turns_each_axis_by_the_right_hand_rule() {
+        let a = 0.3f64;
+        let close = |u: DVec3, v: DVec3| (u - v).length() < 1e-12;
+        // Rows are the turned local axes.
+        let [_, y, _] = rotate_xyz_rows(a, 0.0, 0.0);
+        assert!(close(y, DVec3::new(0.0, a.cos(), a.sin())), "about x: y toward z");
+        let [_, _, z] = rotate_xyz_rows(0.0, a, 0.0);
+        assert!(close(z, DVec3::new(a.sin(), 0.0, a.cos())), "about y: z toward x");
+        let [x, _, _] = rotate_xyz_rows(0.0, 0.0, a);
+        assert!(close(x, DVec3::new(a.cos(), a.sin(), 0.0)), "about z: x toward y");
+        // A rotation in all three angles is orthonormal.
+        let [r0, r1, r2] = rotate_xyz_rows(0.2, -0.5, 0.9);
+        let m = DMat3::from_cols(r0, r1, r2);
+        assert!((m.transpose() * m - DMat3::IDENTITY).to_cols_array().iter().all(|v| v.abs() < 1e-12));
+        assert!((m.determinant() - 1.0).abs() < 1e-12);
+    }
+
+    /// An upright background planet (whatever its heading) turns exactly as a [`Turn`] of `+Rotation` about its up axis.
+    #[test]
+    fn an_upright_background_planet_turns_about_its_up_axis_at_the_declared_rate() {
+        for heading in [0.0f32, 1.1, -2.5] {
+            let mut spin = UpSpin::new(Quat::from_rotation_y(heading), 0.4);
+            let turn = Turn { base: Quat::IDENTITY, axis: Vec3::Y, rate: 0.4 };
+            // Compared by the axes they turn (f32 `angle_between` is coarse near zero).
+            let near = |a: Quat, b: Quat| [Vec3::X, Vec3::Y, Vec3::Z].iter().all(|&v| (a * v - b * v).length() < 1e-4);
+            for tick in [0u64, 1, 45, 300, 2000] {
+                assert!(near(spin.at(tick, 0.0), turn.at(game_seconds(tick, 0.0))), "heading {heading} tick {tick}");
+            }
+            // Between ticks the pose follows the interpolation.
+            assert!(near(spin.at(2000, 0.5), turn.at(game_seconds(2000, 0.5))));
+        }
+    }
+
+    /// A tilted background planet's first step turns it about the local axis whose components are the world
+    /// components of its up vector; as it turns that axis moves, so its up vector does not stay put.
+    #[test]
+    fn a_tilted_background_planet_spins_about_a_doubly_tilted_axis() {
+        // Tilted about the engine's x axis, in the engine's coordinates.
+        let tilt = 0.5f64;
+        let frame = DMat3::from_rotation_x(tilt);
+        let up = frame.y_axis;
+        let angle = 1e-4;
+        let step = up_spin_step(frame, DMat3::IDENTITY, angle);
+        // A small turn's axis (local components) is its antisymmetric part; the engine's step about +up_local turns
+        // x toward z as an upright planet's does, which is minus the right-hand turn.
+        let axis = DVec3::new(step.y_axis.z - step.z_axis.y, step.z_axis.x - step.x_axis.z, step.x_axis.y - step.y_axis.x) / 2.0;
+        let want = -up * angle;
+        // Equal up to the engine's three-angle composition, second order in the step.
+        assert!((axis - want).length() < 1e-8, "{axis} vs {want}");
+        // Not the planet's own up axis, which an upright turn would keep still in its local frame.
+        assert!((step * DVec3::Y - DVec3::Y).length() > 1e-6);
+        // Over a long run the planet's up vector wanders: no fixed axis.
+        let mut spin = UpSpin { frame, rate: 1.0, tick: 0, spin: DMat3::IDENTITY };
+        spin.at(TICK_HZ as u64 * 3, 0.0);
+        let up_now = (frame * spin.spin).y_axis;
+        assert!(up_now.angle_between(up) > 0.05, "{}", up_now.angle_between(up));
+        // Still a rotation.
+        assert!((spin.spin.determinant() - 1.0).abs() < 1e-9);
+    }
+
+    /// The pose is a function of the sim tick: a client that reaches a tick at once shows what one that stepped there
+    /// shows, and a new match starts at phase zero.
+    #[test]
+    fn a_tilted_spin_is_a_function_of_the_tick() {
+        let frame = Quat::from_rotation_z(0.7) * Quat::from_rotation_y(0.3);
+        let mut stepped = UpSpin::new(frame, 0.8);
+        for tick in 0..=120 {
+            stepped.at(tick, 0.0);
+        }
+        let mut jumped = UpSpin::new(frame, 0.8);
+        assert_eq!(stepped.at(120, 0.0), jumped.at(120, 0.0));
+        assert_eq!(jumped.at(0, 0.0), Quat::IDENTITY, "back to tick 0: phase zero");
+    }
+
+    #[test]
+    fn up_spin_follows_the_match_and_stands_while_paused() {
+        let mut app = rig();
+        app.add_systems(Update, up_spin);
+        let e = app.world_mut().spawn((Transform::IDENTITY, UpSpin::new(Quat::from_rotation_x(0.4), 1.0))).id();
+        run(&mut app, 15);
+        let before = rotation(&app, e);
+        assert!(before.angle_between(Quat::IDENTITY) > 0.1);
+        app.world_mut().resource_mut::<AnimClock>().set_paused(true);
+        run(&mut app, 30);
+        assert_eq!(rotation(&app, e), before);
+    }
+
+    /// Every mesh node of an ion storm turns about its own up axis; a nested mesh turns by its own step on top of its
+    /// parent's; a null node does not turn, but a mesh below it does; an animated node keeps its animation.
+    #[test]
+    fn each_mesh_node_of_an_ion_storm_turns_in_its_own_frame() {
+        use crate::render::appearance::ModelNode;
+        use crate::render::model_scene::MeshNode;
+        let mut app = rig();
+        app.add_systems(Update, spin_mesh_nodes.before(turn));
+        let rate = -0.6;
+        let storm = app.world_mut().spawn((Transform::IDENTITY, NodeSpin { rate })).id();
+        let tilt = Quat::from_rotation_x(0.5);
+        let outer = app.world_mut().spawn((Transform::from_rotation(tilt), ModelNode { root: storm, index: 0 }, MeshNode, ChildOf(storm))).id();
+        let inner = app.world_mut().spawn((Transform::from_xyz(2.0, 0.0, 0.0), ModelNode { root: storm, index: 1 }, MeshNode, ChildOf(outer))).id();
+        let null = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root: storm, index: 2 }, ChildOf(storm))).id();
+        let under_null = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root: storm, index: 3 }, MeshNode, ChildOf(null))).id();
+        // A model of another object is left alone.
+        let other = app.world_mut().spawn(Transform::IDENTITY).id();
+        let still = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root: other, index: 0 }, MeshNode, ChildOf(other))).id();
+        run(&mut app, 30);
+        let t = 1.0;
+        let own = |base: Quat| base * Quat::from_rotation_y(rate * t);
+        assert!(rotation(&app, outer).angle_between(own(tilt)) < 1e-4, "about its own (tilted) up axis");
+        assert!(rotation(&app, inner).angle_between(own(Quat::IDENTITY)) < 1e-4);
+        assert_eq!(app.world().get::<Transform>(inner).unwrap().translation, Vec3::new(2.0, 0.0, 0.0), "keeps its place");
+        let world = |e: Entity| app.world().get::<GlobalTransform>(e).unwrap().compute_transform().rotation;
+        assert!(world(inner).angle_between(own(tilt) * own(Quat::IDENTITY)) < 1e-4, "compounds with its parent's turn");
+        assert_eq!(rotation(&app, null), Quat::IDENTITY);
+        assert!(rotation(&app, under_null).angle_between(own(Quat::IDENTITY)) < 1e-4);
+        assert_eq!(rotation(&app, still), Quat::IDENTITY);
     }
 }

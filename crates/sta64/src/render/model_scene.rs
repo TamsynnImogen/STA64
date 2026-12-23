@@ -117,6 +117,10 @@ struct CachedPart {
 #[derive(Component)]
 pub struct TeamPart;
 
+/// A model node that holds a mesh (not a null, sprite, emitter, light or level-of-detail node).
+#[derive(Component)]
+pub struct MeshNode;
+
 /// Native static scene names do not opt into legacy damage-node conventions.
 #[derive(Component)]
 pub struct NativeNode;
@@ -396,6 +400,7 @@ fn spawn_impl(
         entities[i] = Some(id);
 
         if let NodeKind::Mesh(mesh) = &node.kind {
+            ctx.commands.entity(id).insert(MeshNode);
             let world = model.model_transform(i);
             for p in &mesh.positions {
                 let w = Vec3::from(mirror(world.transform_point(*p))) * ctx.scale;

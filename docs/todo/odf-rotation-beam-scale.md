@@ -9,8 +9,8 @@
 ## Follow-ups
 
 - [ ] INTERIM: the ion storm spins at `Rotation` radians per sim tick (`IONSTORM_STEP_HZ` in `render/spin.rs`); the original steps per drawn frame. Pick the final cadence after the bench answer.
-- [ ] INTERIM: the ion storm turns its whole model about its up axis; the original turns every mesh node in its own frame and compounds down the hierarchy (identical for a single-mesh model).
+- [x] INTERIM: the ion storm turns its whole model about its up axis; the original turns every mesh node in its own frame and compounds down the hierarchy (identical for a single-mesh model). Done in odf/rotation-spin: each mesh node turns in its own frame.
 - [ ] Armada I `Rotation` is not measured: STA64 keeps the earlier rule there (`background_obj` and black hole turn at `-Rotation`, no ion storm). Measure it and move it to the family rule if it matches. Native keeps the same rule.
 - [ ] Armada I and Native replace a model beam `lengthScale` / `radiusScale` of zero or below by their one default; not measured.
-- [ ] A planet that is tilted spins about a doubly tilted axis in the original (the world components of its up vector are used as local-frame angles); STA64 spins about the pivot's up axis.
+- [x] A planet that is tilted spins about a doubly tilted axis in the original (the world components of its up vector are used as local-frame angles); STA64 spins about the pivot's up axis. Done in odf/rotation-spin.
 - [ ] Beam drawn at zero scale: hide the entity (`Visibility::Hidden`) instead of a zero transform, so the normal matrix stays defined; check with a bench frame (review of #2501).
