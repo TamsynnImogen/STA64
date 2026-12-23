@@ -1073,8 +1073,11 @@ impl Sim {
     /// a hologram projection, ordered at a target (the same one or another). The engine then
     /// switches it off; its switch-off and the new shot land in the same weapon update and
     /// cancel out (the special-attack handler and the weapon's trigger; read from the
-    /// executable, static). The gate and fusion classes' own update is not read: their specials
-    /// keep refusing such an order, as Native does for every special.
+    /// executable, static). Out of reach the order is held whether or not the switch-off took
+    /// or the special is ready, and triggers the special once on arrival
+    /// ([`Sim::a2_special_hold_valid`], `orders::a1_special_attack`). The gate and fusion classes'
+    /// own update is not read: their specials keep refusing such an order, as Native does for
+    /// every special.
     pub(crate) fn a2_toggle_refire(&self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> bool {
         if !db.profile().is_armada2() || target == Target::None {
             return false;
@@ -1123,7 +1126,9 @@ impl Sim {
     /// `slot` may close in (not a ram, a self-destruct or regeneration, a transwarp drive, a
     /// running channel or the terrain artillery's pick of a unit), and a target it may take. Energy, ammunition and
     /// cooldown are not asked here: a held order that comes in reach without them is spent
-    /// ([`Sim::a2_special_unready`]).
+    /// ([`Sim::a2_special_unready`]). A running toggled channel ordered at a target again
+    /// ([`Sim::a2_toggle_refire`]) may close in: its switch-off was dropped by the shot timer, and
+    /// the order path keeps the order until it is in reach (read from the executable, static).
     pub(crate) fn a2_special_hold_valid(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
         if !db.features().special_order_approach || !player.is_player() {
             return false;
@@ -1135,6 +1140,7 @@ impl Sim {
         if rule.effect.is_ram() || terrain_artillery(w, rule) || w.range <= Fixed::ZERO
             || matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_) | A2Effect::TranswarpDrive { .. })
             || self.specials.a2.channels.iter().any(|c| c.source == id && c.slot == slot)
+                && !self.a2_toggle_refire(db, id, slot, target)
         {
             return false;
         }
@@ -1313,15 +1319,12 @@ impl Sim {
             self.charge_a2_special(db, &caster, def, w, slot, cooldown);
             // The drive is placed `initialDistance` ahead of the caster's nose and the caster is ordered there until
             // the jump stops it (Armada II family, read from the executables, static). With none that is a move to its
-            // own place, which STA64 gives as a stop; Armada I and Native read none (content). INTERIM: the original
-            // takes the caster's 3-D front vector; STA64 uses its flat heading at the caster's height.
+            // own place, which STA64 gives as a stop; Armada I and Native read none (content). "Ahead" is along the
+            // caster's 3-D front, so a pitched craft is sent up or down its nose (executable, static).
             // A move the caster cannot take (engines out, an order it refuses) leaves the stop.
             let moved = initial != Fixed::ZERO && {
-                let ahead = Vec3 {
-                    x: caster.pos.x + caster.heading.0 * initial,
-                    y: caster.pos.y,
-                    z: caster.pos.z + caster.heading.1 * initial,
-                };
+                let nose = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: initial };
+                let ahead = crate::combat::fire_node::on_unit(&caster, nose);
                 self.apply_command(&crate::command::Command {
                     player: caster.owner,
                     seq: 0,

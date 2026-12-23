@@ -572,6 +572,62 @@ fn beam_switch_off_after_reload_ends_it() {
     }
 }
 
+/// Steps until `caster` holds no special order (at most 30 seconds); returns the ticks taken.
+fn until_spent(sim: &mut Sim, caster: EntityId) -> u64 {
+    let mut ticks = 0;
+    while sim.scripted.a1_special_pending(caster) && ticks < 30 * 30 {
+        sim.step(&[]);
+        ticks += 1;
+    }
+    assert!(!sim.scripted.a1_special_pending(caster), "the held order is spent on arrival");
+    ticks
+}
+
+/// Out of reach, a targeted repeat whose switch-off the shot timer dropped keeps the order: the
+/// craft closes in and, in reach, triggers the running beam once more. That trigger switches it
+/// off when the timer has run out by then and is dropped otherwise; either way the order is spent
+/// and the new target is not fired at (read from the executable, static).
+#[test]
+fn a_dropped_switch_off_out_of_reach_closes_in_and_tries_again_on_arrival() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        for refire in [20, 600] {
+            let (mut sim, caster, first) = guarded_sim(profile, refire);
+            let key = sim.content.as_ref().unwrap().key("target").unwrap();
+            let far = sim.spawn_def(key, PlayerId(1), Vec3 { z: Fixed::from_int(450), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap();
+            fire(&mut sim, caster, first);
+            sim.step(&[]);
+            let reloaded = sim.specials.a2.cooling.iter().find(|r| (r.0, r.1) == (caster, 0)).unwrap().2;
+            fire(&mut sim, caster, far);
+            assert_eq!(beam_targets(&sim), [first], "{profile:?}: switch-off dropped");
+            assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held");
+            until_spent(&mut sim, caster);
+            let expected: &[EntityId] = if sim.clock > reloaded { &[] } else { &[first] };
+            assert_eq!(beam_targets(&sim), expected, "{profile:?}, reload {refire}: tried once on arrival");
+            assert!(refire == 20 || !expected.is_empty(), "{profile:?}: a long reload still runs on arrival");
+            assert!(refire == 600 || expected.is_empty(), "{profile:?}: a short reload has run out on arrival");
+        }
+    }
+}
+
+/// Out of reach, an order that switched the beam off is held even when the special cannot fire
+/// now (here: no special energy left); on arrival it is spent without a shot (read from the
+/// executable, static).
+#[test]
+fn an_unready_switch_off_out_of_reach_is_held_and_spent_on_arrival() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        let (mut sim, caster, first, second) = refire_sim(profile, true, 450);
+        fire(&mut sim, caster, first);
+        sim.step(&[]);
+        let db = sim.content.clone().unwrap();
+        assert!(sim.specials.set_energy(&sim.units, &db, caster, Fixed::ZERO), "{profile:?}");
+        fire(&mut sim, caster, second);
+        assert_eq!(beam_targets(&sim), [], "{profile:?}: switched off at the order");
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held although not ready");
+        until_spent(&mut sim, caster);
+        assert_eq!(beam_targets(&sim), [], "{profile:?}: nothing fires on arrival");
+    }
+}
+
 /// A beam with no shot delay has no guard, and Native keeps STA64's own rule: the switch-off
 /// acts at once.
 #[test]
