@@ -1,4 +1,4 @@
-# PR #NNNN: aiName: Roots idle routines, repair gates and the computer red-alert pursuit
+# PR #2521: aiName: Roots idle routines, repair gates and the computer red-alert pursuit
 
 Evidence grade: read from the executable, static (the Roots engine and hook, stock Armada II; independently verified); not measured in a running game.
 

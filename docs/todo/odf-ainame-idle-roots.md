@@ -1,4 +1,4 @@
-# aiName: Roots idle routines, repair gates and the computer red-alert pursuit (PR #NNNN)
+# aiName: Roots idle routines, repair gates and the computer red-alert pursuit (PR #2521)
 
 ## Needs your check
 
