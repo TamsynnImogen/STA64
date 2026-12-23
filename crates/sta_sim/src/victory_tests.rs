@@ -419,7 +419,7 @@ fn a_seat_with_only_a_result_warping_in_is_left_out_until_it_arrives() {
         sim.warp_ins = WarpIns::from_rows(vec![(result, flight)], |_, _| true).unwrap();
         (sim, ships, result)
     };
-    let kill = |id| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Kill(id)) };
+    let kill = |id| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Hull(id, Fixed::ZERO)) };
 
     let (mut sim, ships, result) = warping(&[(1, 1), (2, 2), (3, 3)]);
     sim.step(&[kill(ships[1])]);
@@ -461,8 +461,8 @@ fn armada_one_multiplayer_leaves_derelicts_out() {
     };
     let sim = play(ArmadaOneDiplomacy::Teams, [0, 1, 2, 3], 2);
     assert_eq!(sim.winners(), Some(vec![PlayerId(0)]));
-    // Two allies that have not agreed to share the win: the derelict's seat waits with them.
-    let sim = play(ArmadaOneDiplomacy::Alliances, [0, 0, 2, 3], 3);
+    // Allies that have not agreed to share the win: the derelict's seat waits with them.
+    let sim = play(ArmadaOneDiplomacy::Alliances, [0, 0, 0, 3], 4);
     assert_eq!(sim.winners(), None);
-    assert!(!sim.is_eliminated(PlayerId(2)));
+    assert!(!sim.is_eliminated(PlayerId(3)));
 }
