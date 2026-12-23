@@ -1,4 +1,4 @@
-# PR #NN: units a mission script hides are not drawn
+# PR #2543: units a mission script hides are not drawn
 
 Evidence grade: read from the executable, static (the original keeps one hidden flag per
 object, set from the class key and by the script call alike, and its object draw skips a
