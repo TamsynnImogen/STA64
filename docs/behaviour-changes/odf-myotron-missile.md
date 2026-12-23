@@ -1,4 +1,4 @@
-# PR #0: Myotron and missile ordnance: flight and shield contact per game
+# PR #2518: Myotron and missile ordnance: flight and shield contact per game
 
 Evidence grade: read from the executable and the hooks, static (the engine's plain missile class runs its torpedoes' missile routine; the Fleet Operations hooks leave it unpatched). Not measured.
 
