@@ -661,6 +661,9 @@ pub struct ShieldCap {
     pub dir: Vec3,
     /// Its target is visible: only then it is drawn.
     pub shown: bool,
+    /// The target's scale effects this frame, on the cap's own axes (z its pole): [`shield_draw_scale`] without the
+    /// doubling. Set by `update_caps`; [`Vec3::ONE`] until then.
+    pub drawn: Vec3,
 }
 
 /// Mounted Fleet Operations impact caps indexed by resolved model stem.
@@ -840,6 +843,7 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
                 colour: impact_colour(content.0.rules().shots.shield_damage_tint(content.0.profile()), f),
                 dir: r.dir,
                 shown: true,
+                drawn: Vec3::ONE,
             },
             Transform::IDENTITY,
             Visibility::Hidden,
@@ -906,8 +910,12 @@ pub(super) fn update_caps(
         let r_db = assets_for_cap(default, models.as_deref(), &cap).r_db;
         // A craft in warp: the cap stretches with the hull along its motion (read from the executable, static; INTERIM:
         // the hull's uniform stretch).
-        let (mut frame, turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
-        frame.scale *= cap_scale(content.0.profile(), &content.0.rules().shots) * ctx.shield_draw_scale(&link, cap.target);
+        let (mut frame, mut turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
+        // The hooks' doubling is uniform and goes on the ellipsoid frame; the scale effects go on the cap's own axes
+        // (its turned child), as the engine multiplies the cap's per-axis scale by the craft's scale vector.
+        frame.scale *= cap_scale(content.0.profile(), &content.0.rules().shots);
+        cap.drawn = ctx.shield_draw_scale(&link, cap.target);
+        turn.scale = cap.drawn;
         *tf = frame;
         if let Some(CapVisual(child)) = visual
             && let Ok(mut t) = turns.get_mut(*child)
@@ -931,7 +939,7 @@ pub(super) fn attach_visuals(
         let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::Y * style, tint: cap.colour.extend(1.0) };
         let material = mats.add(StockShotMaterial { params, texture: assets.texture.clone() });
         // The update system ran before this child existed. Face the incoming shot on its first frame too.
-        let turn = Transform::from_rotation(Quat::from_rotation_arc(POLE, cap.dir.try_normalize().unwrap_or(POLE)));
+        let turn = Transform { scale: cap.drawn, ..Transform::from_rotation(Quat::from_rotation_arc(POLE, cap.dir.try_normalize().unwrap_or(POLE))) };
         let child = cmds.spawn((CapMesh, CapSurface { root: e, layer: 0 }, Mesh3d(assets.mesh.clone()), MeshMaterial3d(material),
             turn, bevy::camera::visibility::NoFrustumCulling, ChildOf(e))).id();
         for (index, (mesh, texture, _)) in assets.extras.layers.iter().enumerate() {

@@ -1070,7 +1070,7 @@ pub(crate) fn place(
             }
             None => {
                 if effects != Vec3::ONE {
-                    cmds.entity(e).insert(DrawnScale { growth: 1.0, active: overview, effects });
+                    cmds.entity(e).try_insert(DrawnScale { growth: 1.0, active: overview, effects });
                 }
                 1.0
             }
