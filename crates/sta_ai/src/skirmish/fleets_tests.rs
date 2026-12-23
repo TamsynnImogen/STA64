@@ -33,6 +33,11 @@ const BOUNDS: (Vec3, Vec3) = (
 /// The fake content in `profile`, with invented `shipType` letters: the frigate a combat ship,
 /// the cruiser artillery, the miner a scout-letter class; the station a starbase.
 fn content(profile: Profile) -> Arc<ContentDb> {
+    content_with(profile, |_| {})
+}
+
+/// [`content`] with `edit` applied to every unit definition.
+fn content_with(profile: Profile, edit: impl Fn(&mut sta_content::UnitDef)) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let mut b = ContentDb::builder().profile(profile);
     for w in fake.weapons() {
@@ -49,6 +54,7 @@ fn content(profile: Profile) -> Arc<ContentDb> {
         if u.odf == "fx_station" {
             u.is_starbase = true;
         }
+        edit(&mut u);
         b = b.unit(u);
     }
     let settings = Settings {
@@ -654,4 +660,37 @@ fn a_damaged_explore_ship_sent_to_repair_reaches_the_yard() {
         }
     }
     assert!(repaired, "the ship reached the yard and was repaired");
+}
+
+/// Roots: a colony ship of a fleet that takes a colonize order leaves the fleet, and the fleet's
+/// next send leaves it alone; every other Armada II-family profile keeps it in the fleet. A ship
+/// of another controller ordered the same way stays in every profile.
+#[test]
+fn roots_takes_a_colony_ship_out_of_its_fleet_on_a_colonize_order() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content_with(profile, |u| {
+            if u.odf == "fx_cruiser" {
+                u.controller = Some(sta_content::Controller::ColonyShip);
+            }
+        });
+        let mut ai = controller(&db, "", false);
+        let dest = at(1000, 0);
+        found(&mut ai, FleetKind::Attack, &[1, 2], dest);
+        let units = [(1, ME, "fx_cruiser", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))];
+        let ordered = SimEvent::Ordered {
+            units: vec![EntityId(1), EntityId(2)],
+            player: ME,
+            seq: 0,
+            kind: sta_sim::OrderedKind::Colonize,
+            by_script: true,
+        };
+        let orders = fleet_step(&mut ai, &db, AI_STEP_TICKS, &units, &[ordered]);
+        let roots = profile == Profile::Fo4;
+        let ships = ai.fleets().unwrap().fleets()[0].ships.clone();
+        let expected = if roots { vec![EntityId(2)] } else { vec![EntityId(1), EntityId(2)] };
+        assert_eq!(ships, expected, "{profile:?}");
+        if roots {
+            assert!(orders.iter().all(|o| !mentions(o, EntityId(1))), "{profile:?}: {orders:?}");
+        }
+    }
 }
