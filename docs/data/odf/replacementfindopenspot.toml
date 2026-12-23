@@ -7,6 +7,6 @@ purpose = "Replacements are placed in a free spot on the map"
 
 [support]
 status = "partial"
-note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). Consumer (read from the hooks and the executables, static): the spawn point goes through the engine's open-spot search, which tries square rings around the point clamped inside the map edge, runs the class's full placement test with nothing excluded (so the source blocks its own spot) and returns the clamped point when nothing is free; Roots uses the same search. STA64 runs its own ring search (#2300)."
+note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). Consumer (read from the hooks and the executables, static): the spawn point goes through the engine's open-spot search, which tries square rings around the point clamped inside the map edge, runs the class's full placement test with nothing excluded (so the source blocks its own spot) and returns the clamped point when nothing is free; Roots uses the same search. STA64 runs its own ring search (#2300), but in the Fleet Operations profiles it moves its point inside the map edge first (`MAP_EDGE_BUFFER` plus the search's fixed margin, whole units), skips candidates not strictly inside the map shrunk by `MAP_EDGE_BUFFER`, and returns the moved point when nothing is free."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

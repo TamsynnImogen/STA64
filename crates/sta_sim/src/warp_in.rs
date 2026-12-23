@@ -6,7 +6,8 @@
 //! - The activation skips the admission test (`replacement::admission_bypass`). One point off the
 //!   map is picked per activation; each result craft starts there, its
 //!   `replacement#Class#Position` offset turned with that start's facing, then moved by
-//!   `replacementFindOpenSpot` when the weapon sets it.
+//!   `replacementFindOpenSpot` when the weapon sets it. That search keeps its point inside the
+//!   map edge (`replacement`'s open-spot search), so with the key the start is moved onto the map.
 //! - It flies to the target object when that is an enemy of the source, else the weapon's target
 //!   point when it is not the zero vector, else the owner; plus the offset in world axes; then the
 //!   open-spot search, always. Under a target object that is no enemy STA64 takes the owner
@@ -16,7 +17,8 @@
 //! - In flight it has no side (it belongs to the neutral owner and its real owner is kept here),
 //!   no collision avoidance and ordnance passes through it
 //!   ([`crate::specials::Specials::passes_ordnance`]). Its warp speed is `warpInSpeed`, unless that
-//!   is [`KEEP_OWN_SPEED`].
+//!   is [`KEEP_OWN_SPEED`]: the hooks write the craft's warp speed (not its impulse speed) and its
+//!   wish to warp, so a value at or below its impulse speed flies it at impulse, as here.
 //! - Its order done, it waits [`ARRIVAL_HOLD`], then takes the admission test again: the 3.x
 //!   fleet cap unless `replacementIgnoreFleetCap`, the 4.0 and Roots tech test (with its capacity
 //!   requirements) unless `ignoreTechtree` or (4.0 only) the plan the computer owner held at the
