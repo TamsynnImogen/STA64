@@ -82,6 +82,9 @@ pub struct ContentDb {
     race_script: Arc<[crate::RaceScriptValues]>,
     /// `insufficientOfficersEvent` by race key and ODF stem (presentation only: never in the digest).
     race_officer_events: Arc<[(String, String)]>,
+    /// Each race key with the team colour table entry its race is drawn in in a scripted mission
+    /// ([`crate::Races::mission_colour_entries`]; presentation only: never in the digest).
+    race_colour_entries: Arc<[(String, u32)]>,
     /// The install's game event names in file order (`events.dat`, else `events.odf`): an event's
     /// id is its place here. Presentation and mod-script lookups, and the Roots rear arcs, which
     /// the weapons' digest records ([`WeaponDef::rear_arc`]); the names are never digested.
@@ -249,6 +252,26 @@ impl ContentDb {
     /// the race names none (or the profile's engine has no such key).
     pub fn race_officer_event(&self, race: &str) -> Option<&str> {
         self.race_officer_events.iter().find(|(key, _)| key.eq_ignore_ascii_case(race.trim())).map(|(_, event)| event.as_str())
+    }
+
+    /// The colour a scripted mission draws an object of race `race` (a unit race key, any case) in: the team colour
+    /// table entry its race is looked up to ([`crate::Races::mission_colour_entries`]), the engine's null colour
+    /// (black, inferred) where the file does not set that entry. `None` where the profile has no such rule (Armada I
+    /// is not read, STA64's own profile has none), the race is not one of the race files', or no table is loaded:
+    /// the object keeps its team's colour. Skirmish and multiplayer never ask (the caller's test).
+    pub fn mission_race_colour(&self, race: &str) -> Option<[Fixed; 3]> {
+        let race = race.trim();
+        let &(_, entry) = self.race_colour_entries.iter().find(|(key, _)| key.eq_ignore_ascii_case(race))?;
+        if self.team_palette.is_empty() {
+            return None;
+        }
+        Some(self.team_palette.entry(entry).unwrap_or([Fixed::ZERO; 3]))
+    }
+
+    /// This database with these race colour entries, as [`crate::Races::mission_colour_entries`] would give them.
+    pub fn with_race_colour_entries(mut self, entries: Vec<(String, u32)>) -> Self {
+        self.race_colour_entries = Arc::from(entries);
+        self
     }
 
     /// This database with these race `insufficientOfficersEvent` names, as the race ODFs would give them.
@@ -440,6 +463,7 @@ impl ContentDb {
         db.race_log_labels = Arc::from(races.log_label_table());
         db.race_script = Arc::from(races.script_values());
         db.race_officer_events = Arc::from(races.officer_event_table());
+        db.race_colour_entries = Arc::from(races.mission_colour_entries(profile));
         db.set_game_events(sta_assets::audio::Events::load(vfs).block_names().iter().cloned().collect());
         if profile.has_fo_hook() {
             db.xp_denied = Arc::from(races.xp_denied_races());
@@ -1554,6 +1578,7 @@ impl ContentBuilder {
             race_log_labels: Arc::default(),
             race_script: Arc::default(),
             race_officer_events: Arc::default(),
+            race_colour_entries: Arc::default(),
             game_events: Arc::default(),
             gift_denied: Arc::default(),
             digest: ContentDigest::default(),

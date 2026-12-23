@@ -312,6 +312,7 @@ fn sync_build_visuals(
     local: Res<LocalPlayer>,
     teams: Option<Res<TeamColours>>,
     map_teams: Option<Res<crate::viewer::MapTeamColours>>,
+    mission: Option<Res<crate::game::mission_host::MissionRun>>,
     mut existing: Query<(
         Entity,
         &BuildVisual,
@@ -358,7 +359,10 @@ fn sync_build_visuals(
         if retained.contains(&next.key.builder) {
             continue;
         }
-        let colour = crate::viewer::owner_hull_colour(teams.as_deref(), map_teams.as_deref(), next.key.owner).unwrap_or(Color::WHITE);
+        // In a scripted mission the construction effect takes the race colour; what is built has its builder's race.
+        let colour = crate::render::race_colours::mission_race_hull(mission.is_some(), link.curr(), &content.0, next.key.builder)
+            .or_else(|| crate::viewer::owner_hull_colour(teams.as_deref(), map_teams.as_deref(), next.key.owner))
+            .unwrap_or(Color::WHITE);
         let mark = crate::viewer::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), next.key.owner).unwrap_or(Color::WHITE);
         let mut root = commands.spawn((
             Name::new(match next.key.kind {

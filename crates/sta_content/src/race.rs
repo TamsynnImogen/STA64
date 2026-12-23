@@ -878,6 +878,29 @@ impl Races {
         self.authored_names.iter().find(|n| n.eq_ignore_ascii_case(race)).map(String::as_str)
     }
 
+    /// The team colour table entry each race is drawn in in a scripted mission, by race key (lower case), in race
+    /// order; empty in a profile without the rule. Armada II family: a race keeps the colour of the table entry
+    /// whose lookup name equals its `name` exactly (letter case counts), the first entry when none does, and in a
+    /// scripted mission an object of that race is drawn in it instead of its team's colour (read from the
+    /// executable and the hooks, static). The table is the profile's ([`crate::team_palette::palette_names`]): the
+    /// stock Armada II list, or the Fleet Operations hooks' list in FO 3.x, FO 4 and Roots. A unit finds its race
+    /// by name, the first race of that name winning. Armada I is not read; STA64's own profile has no such rule.
+    pub fn mission_colour_entries(&self, profile: Profile) -> Vec<(String, u32)> {
+        let Some(names) = crate::team_palette::palette_names(profile) else {
+            return Vec::new();
+        };
+        let mut entries: Vec<(String, u32)> = Vec::new();
+        for authored in self.authored_names.iter().filter(|n| !n.is_empty()) {
+            let key = authored.to_ascii_lowercase();
+            if entries.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            let entry = names.iter().position(|n| n == authored).unwrap_or(0);
+            entries.push((key, u32::try_from(entry).unwrap_or(0)));
+        }
+        entries
+    }
+
     /// A Dominion War `requiredAlliedRace` value as the hook resolves it at
     /// load: the engine's race lookup, an exact case-sensitive compare with
     /// the race files' `name`, first match wins (executable, static). The race
@@ -1822,6 +1845,45 @@ mod tests {
         }
         let (races, _) = Races::load_with_profile(Profile::Sta1Classic, &mut loader(&files));
         assert!(races.officer_event_table().is_empty(), "Armada I has no such key");
+    }
+
+    /// B12: a race keeps the table entry named exactly like it (case counts), else the first entry; the table is
+    /// the profile's (stock list or the hooks' list), the first race of a name wins, and Armada I and STA64's
+    /// own profile have no such rule. Race names here are taken from the tables' constants or invented.
+    #[test]
+    fn a_race_is_drawn_in_the_table_entry_named_like_it_in_its_profile() {
+        use crate::team_palette::{ARMADA_TWO_PALETTE_NAMES, FLEET_OPS_PALETTE_NAMES, FLEET_OPS_PALETTE_READ};
+        let fo = &FLEET_OPS_PALETTE_NAMES[..FLEET_OPS_PALETTE_READ];
+        let both = *ARMADA_TWO_PALETTE_NAMES.iter().skip(1).find(|n| fo.contains(n)).expect("a name both tables have");
+        let stock_only = *ARMADA_TWO_PALETTE_NAMES.iter().skip(1).find(|n| !fo.contains(n)).expect("a stock-only name");
+        let shouted = both.to_ascii_uppercase();
+        let files = [
+            ("races", "numberOfRaces=3\nrace0=one\nrace1=two\nrace2=three".to_owned()),
+            ("one", format!("name={both}\ninstantActionSlot=1")),
+            ("two", format!("name={stock_only}\ninstantActionSlot=2")),
+            ("three", "name=hivefolk\ninstantActionSlot=3".to_owned()),
+        ];
+        let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+        let pos = |names: &[&str], name: &str| u32::try_from(names.iter().position(|n| *n == name).unwrap()).unwrap();
+        let (races, _) = Races::load_with_profile(Profile::Sta2Classic, &mut loader(&files));
+        assert_eq!(races.mission_colour_entries(Profile::Sta2Classic), [
+            (both.to_owned(), pos(&ARMADA_TWO_PALETTE_NAMES, both)),
+            (stock_only.to_owned(), pos(&ARMADA_TWO_PALETTE_NAMES, stock_only)),
+            ("hivefolk".to_owned(), 0),
+        ], "an unknown name takes the first entry");
+        // Letter case counts in the table lookup; the first race of a name is the one a unit finds.
+        let case_files = [("races", "numberOfRaces=2\nrace0=four\nrace1=one".to_owned()), ("four", format!("name={shouted}")), ("one", format!("name={both}"))];
+        let case_files: Vec<(&str, &str)> = case_files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+        let (races, _) = Races::load_with_profile(Profile::Sta2Classic, &mut loader(&case_files));
+        assert_eq!(races.mission_colour_entries(Profile::Sta2Classic), [(both.to_owned(), 0)]);
+        let (races, _) = Races::load_with_profile(Profile::Fo4, &mut loader(&files));
+        let rows = races.mission_colour_entries(Profile::Fo4);
+        assert_eq!(rows[0], (both.to_owned(), pos(fo, both)), "the hooks' list, its own positions");
+        assert_eq!(rows[1], (stock_only.to_owned(), 0), "a stock name the hooks' list lacks falls to the first entry");
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(&files));
+            assert!(races.mission_colour_entries(profile).is_empty(), "{profile:?} has no such rule");
+        }
     }
 
     #[test]

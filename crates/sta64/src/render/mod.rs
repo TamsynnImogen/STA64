@@ -34,6 +34,7 @@ pub mod planet_rules;
 pub mod post;
 pub mod profile;
 pub mod quality;
+pub mod race_colours;
 pub mod render_scale;
 pub mod reveal;
 pub mod rock;
