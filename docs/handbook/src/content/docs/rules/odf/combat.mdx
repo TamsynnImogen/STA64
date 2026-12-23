@@ -679,6 +679,13 @@ Each effect scores the position in its own way:
   position.
 - A nebula flux scores when an enemy within a square of its `range` around
   the caster sits in a nebula, aimed at that enemy.
+- A temporal (stasis) weapon scores while its caster was hit within the last
+  second, an enemy with shields is in view and the assessed enemies' summed
+  `attackPower` is above a small minimum: a fixed high score when the caster's
+  hull or crew is down to a quarter, otherwise a score that grows with that
+  summed `attackPower`, aimed at the enemies' mean position. The original's
+  second way of aiming it, at the most threatened spot of the computer team's
+  threat map, is not built yet.
 
 Other point effects are not chosen this way yet. A weapon aimed at a point
 without `AItargetLocation` is scored against the unit candidates as above and

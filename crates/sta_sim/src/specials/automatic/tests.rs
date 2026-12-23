@@ -366,6 +366,99 @@ fn a_location_special_waits_for_a_crowd_within_reach() {
     assert_eq!(point_casts(&sim.step(&[])).len(), 2);
 }
 
+/// A temporal (stasis) launcher aimed at points, with `AItargetLocation` as `flagged`.
+fn temporal(flagged: Option<bool>) -> impl FnOnce(&mut WeaponDef) {
+    move |w| {
+        w.a2_special = None;
+        let mut data = sta_content::A1SpecialDef::new(sta_content::A1SpecialKind::Stasis);
+        data.radius = Fixed::from_int(100);
+        data.duration_ticks = 10;
+        w.a1_special = Some(data);
+        w.base.targets.location = Some(true);
+        w.base.targets.ai_location = flagged;
+    }
+}
+
+/// [`scene`] with a temporal launcher on both casters and enemies of `power` each.
+fn temporal_scene(profile: Profile, bypass: bool, flagged: Option<bool>, power: f64) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
+    scene_on(
+        profile, Control::Ai("skirmish".into()), bypass, growing_field(), A2Target::Point, temporal(flagged), |_, _| {},
+        move |enemy, _| enemy.attack_power = Some(Fixed::from_f64(power)), MapDef::empty(),
+    )
+}
+
+/// Armada II family: a temporal weapon with `AItargetLocation` is cast at the mean position of the
+/// assessed enemies once its caster is under fire and their summed `attackPower` is above the minimum;
+/// without the key, or with the caster unharmed, the computer does not cast it.
+#[test]
+fn a_temporal_location_special_is_cast_under_fire_at_the_mean_enemy_position() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [first, second], foe) = temporal_scene(profile, true, Some(true), 1.0);
+        let foes = crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]]);
+        assert!(point_casts(&sim.step(&[])).is_empty(), "{profile:?}: not under fire");
+        sim.alerts.stamp(first, sim.clock);
+        sim.alerts.stamp(second, sim.clock);
+        let n = Fixed::from_int(foes.len() as i32);
+        let sum = foes.iter().map(|id| sim.units.get(*id).unwrap().pos)
+            .fold(Vec3::ZERO, |a, b| Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+        let centre = Vec3 { x: sum.x / n, y: sum.y / n, z: sum.z / n };
+        assert_eq!(point_casts(&sim.step(&[])), [(first, centre), (second, centre)], "{profile:?}");
+
+        let (mut unflagged, _, casters, _) = temporal_scene(profile, true, None, 4.0);
+        for caster in casters {
+            unflagged.alerts.stamp(caster, unflagged.clock);
+        }
+        assert!(point_casts(&unflagged.step(&[])).is_empty(), "{profile:?}: without the key");
+    }
+}
+
+/// The summed enemy `attackPower` must be strictly above the minimum, and a shielded enemy pick
+/// must exist (an enemy marked invalid for the caster's team does not count).
+#[test]
+fn a_temporal_location_special_needs_enemy_power_and_a_valid_shielded_pick() {
+    let (mut weak, _, casters, _) = temporal_scene(Profile::Fo4, true, Some(true), 1.5);
+    for caster in casters {
+        weak.alerts.stamp(caster, weak.clock);
+    }
+    assert!(point_casts(&weak.step(&[])).is_empty(), "power at the minimum");
+    let (mut marked, _, casters, foe) = temporal_scene(Profile::Fo4, true, Some(true), 2.0);
+    for caster in casters {
+        marked.alerts.stamp(caster, marked.clock);
+    }
+    marked.invalid_targets.mark_now(foe, PlayerId(0));
+    assert!(point_casts(&marked.step(&[])).is_empty(), "the only enemy marked invalid");
+    let (mut strong, _, casters, _) = temporal_scene(Profile::Fo4, true, Some(true), 2.0);
+    for caster in casters {
+        strong.alerts.stamp(caster, strong.clock);
+    }
+    assert_eq!(point_casts(&strong.step(&[])).len(), 2);
+}
+
+/// A caster with little crew left scores the fixed high score, above the power-based score of an
+/// unharmed one: it wins its team's single cast.
+#[test]
+fn a_temporal_location_special_prefers_a_caster_low_on_crew() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, [first, second], _) = temporal_scene(profile, false, Some(true), 4.0);
+        for caster in [first, second] {
+            sim.alerts.stamp(caster, sim.clock);
+            sim.units.get_mut(caster).unwrap().crew = Some([Fixed::from_int(100), Fixed::from_int(100)]);
+        }
+        sim.units.get_mut(second).unwrap().crew = Some([Fixed::from_int(20), Fixed::from_int(100)]);
+        let mut cast = Vec::new();
+        for _ in 0..=DEFAULT_READY + 2 {
+            for caster in [first, second] {
+                sim.alerts.stamp(caster, sim.clock);
+            }
+            cast = point_casts(&sim.step(&[])).into_iter().map(|(caster, _)| caster).collect();
+            if !cast.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(cast, [second], "{profile:?}");
+    }
+}
+
 const ARMADA_TWO: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 
 fn as_class(class: &'static str) -> impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>) {

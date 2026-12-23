@@ -57,6 +57,15 @@ const REPULSION_WAVE_SHIELD_WEIGHT: f64 = 0.5;
 /// executable, static; every Armada II family game).
 const NEBULA_FLUX_SCORE: Fixed = Fixed::ONE;
 
+/// The temporal weapon's location score needs the assessed enemies' summed `attackPower` above this (read
+/// from the executable, static; every Armada II family game).
+const TEMPORAL_MIN_ENEMY_POWER: f64 = 1.5;
+/// The temporal weapon scores [`TEMPORAL_DESPERATE_SCORE`] when the caster's hull or crew fraction is
+/// below this (read from the executable, static; every Armada II family game).
+const TEMPORAL_DESPERATE_FRACTION: f64 = 0.25;
+/// See [`TEMPORAL_DESPERATE_FRACTION`].
+const TEMPORAL_DESPERATE_SCORE: f64 = 3.0;
+
 /// Stands in for the float infinity of a score divided by zero (the original's x87 gives `+inf`, which
 /// beats every other score); finite so that the team multipliers cannot overflow it.
 const UNBOUNDED_SCORE: Fixed = Fixed::from_int(1 << 24);
@@ -132,6 +141,23 @@ fn enemy_centre(units: &[&Entity]) -> Vec3 {
         (x + unit.pos.x, y + unit.pos.y, z + unit.pos.z)
     });
     Vec3 { x: sum.0 / n, y: sum.1 / n, z: sum.2 / n }
+}
+
+/// Armada II family: a location special first asks that the nearest assessed enemy, surface to surface,
+/// is within the weapon's `range`, unless the weapon targets allied craft (read from the executable,
+/// static). No assessed enemy: never.
+fn location_in_reach(db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> bool {
+    if combat.enemies.is_empty() {
+        return false;
+    }
+    if weapon.base.targets.allied_craft == Some(true) {
+        return true;
+    }
+    let [_, _, closest] = combat.enemy_candidates(db);
+    let own_radius = db.unit(combat.caster.def).map_or(Fixed::ZERO, |def| def.radius);
+    closest.is_some_and(|enemy| {
+        distance(combat.caster.pos, enemy.pos) - own_radius - db.unit(enemy.def).map_or(Fixed::ZERO, |def| def.radius) <= weapon.range
+    })
 }
 
 pub(super) struct Situation<'a> {
@@ -236,6 +262,11 @@ impl Sim {
                     let Target::Entity(id) = target else { unreachable!() };
                     (*score, std::cmp::Reverse(*id))
                 })
+            }
+            // Armada II family: a temporal weapon with `AItargetLocation` has its own location score;
+            // without the key the computer does not cast it (`temporal_location_utility`).
+            Stasis if db.profile().is_armada2() && weapon.base.targets.ai_location == Some(true) => {
+                self.temporal_location_utility(db, combat, weapon)
             }
             Reflector if self.recently_attacked_for_special(combat.caster) => {
                 let (energy, max) = self.special_energy(db, combat.caster);
@@ -444,18 +475,8 @@ impl Sim {
     /// a location score here are never chosen this way (the original fires them at a position left from
     /// an earlier score).
     fn location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect) -> Option<(Fixed, Target)> {
-        if combat.enemies.is_empty() {
+        if !location_in_reach(db, combat, weapon) {
             return None;
-        }
-        if weapon.base.targets.allied_craft != Some(true) {
-            let [_, _, closest] = combat.enemy_candidates(db);
-            let own_radius = db.unit(combat.caster.def).map_or(Fixed::ZERO, |def| def.radius);
-            let surface = closest.map(|enemy| {
-                distance(combat.caster.pos, enemy.pos) - own_radius - db.unit(enemy.def).map_or(Fixed::ZERO, |def| def.radius)
-            });
-            if surface.is_none_or(|surface| surface > weapon.range) {
-                return None;
-            }
         }
         if let A2Effect::Stock(StockSpecial::NebulaFlux { .. }) = effect {
             // The first enemy within a square of the launcher's `range` around the caster that sits in a
@@ -470,6 +491,34 @@ impl Sim {
         }
         // The growing-field cannon and the repulsion wave fire at the mean position of the assessed enemies.
         area_score(db, combat, effect).map(|score| (score, Target::Point(enemy_centre(&combat.enemies))))
+    }
+
+    /// Armada II family: the computer's score of a temporal (stasis) weapon with `AItargetLocation` and the
+    /// position it fires at (read from the executable, static; no hook or Roots change). It needs the same
+    /// reach as [`Self::location_utility`]. Its first branch: while the caster was hit within the last
+    /// second, a shielded enemy pick exists and the assessed enemies' summed `attackPower` is above
+    /// [`TEMPORAL_MIN_ENEMY_POWER`], it scores [`TEMPORAL_DESPERATE_SCORE`] when the caster's hull or crew
+    /// fraction is below [`TEMPORAL_DESPERATE_FRACTION`], otherwise `2 x (power - minimum) / power`, at
+    /// the mean position of the assessed enemies. INTERIM: the second branch (the peak cell of the
+    /// team's threat map) is not built, so the weapon is not chosen outside the first branch.
+    fn temporal_location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> Option<(Fixed, Target)> {
+        if !location_in_reach(db, combat, weapon) {
+            return None;
+        }
+        let caster = combat.caster;
+        let power = combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit));
+        let minimum = Fixed::from_f64(TEMPORAL_MIN_ENEMY_POWER);
+        let [_, shielded, _] = combat.enemy_candidates_where(db, |enemy| !self.invalid_targets.marked(enemy.id, caster.owner));
+        if !self.recently_attacked_for_special(caster) || shielded.is_none() || power <= minimum {
+            return None;
+        }
+        let desperate = Fixed::from_f64(TEMPORAL_DESPERATE_FRACTION);
+        let score = if hull_ratio(caster) < desperate || crew_fraction(caster) < desperate {
+            Fixed::from_f64(TEMPORAL_DESPERATE_SCORE)
+        } else {
+            Fixed::from_int(2) * (power - minimum) / power
+        };
+        Some((score, Target::Point(enemy_centre(&combat.enemies))))
     }
 
     fn immediate_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, energy: Fixed) -> Option<Fixed> {
