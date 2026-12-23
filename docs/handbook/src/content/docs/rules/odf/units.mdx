@@ -215,7 +215,8 @@ enabled, but nothing it is told is carried out, including alert, autonomy and
 attack mode settings. It stays at red alert and shows high movement and the
 lowest special weapon autonomy. Mission scripts see it in no mode
 (`InStopMode`, `InAttackMode` and `OutOfSpecialAttackMode` answer false), with
-no current command (`GetCurrentCommand` answers 0) and at red alert whatever they set; their `Cloak`, `Decloak`, `CraftCanRecrew` and
+no current command (`GetCurrentCommand` answers 0) and at red alert whatever
+they set; their `Cloak`, `Decloak`, `CraftCanRecrew` and
 `SetCanBeDecommissioned` calls still act on it. Point defence keeps running
 while it is switched on.
 
