@@ -8,4 +8,4 @@
 ## Follow-ups
 
 - [x] Fleet Operations 4 and Roots: the requirement lists of a tech item flagged `buttonHideUnavailable` also hide the special's button while unmet (hooks, static; done in the Roots small batch PR).
-- [ ] Special-weapon hotkeys: the unit under the cursor at a press is left out of a multi-craft merge, becomes the target and filters the buttons by the weapons' target keys. Needs the special-weapon input actions first (#2052); no hotkey exists to carry the cursor unit.
+- [x] Special-weapon hotkeys: the unit under the cursor at a press is left out of a multi-craft merge, becomes the target and filters the buttons by the weapons' target keys. Needs the special-weapon input actions first (#2052); no hotkey exists to carry the cursor unit.
