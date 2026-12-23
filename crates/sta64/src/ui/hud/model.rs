@@ -366,6 +366,9 @@ pub enum TargetMode {
     /// An aimed special button (or a replace weapon whose authored `needTarget` requires a map pick), by its key as
     /// in [`Act::Special`].
     Special(u8),
+    /// An aimed special weapon's own target pick, which its input-map hotkey starts when the palette has no button of
+    /// its mode (Armada II family; `special_hotkeys`): the selected craft that carry the weapon give it.
+    WeaponPick(sta_content::ContentKey),
     /// An aimed special from an Armada I SpeedRail position.
     RailSpecial(u8),
     /// The PATROL command: pick a point; each craft loops between where it was and that point.
@@ -918,7 +921,7 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Target(TargetMode::Decommission) => (vec!["b_decom".into()], false),
         Act::Target(TargetMode::Patrol) => (vec!["b_patrol".into()], false),
         Act::Target(TargetMode::Guard) => (vec!["b_guard".into()], false),
-        Act::Target(TargetMode::Special(_) | TargetMode::RailSpecial(_)) => (Vec::new(), false),
+        Act::Target(TargetMode::Special(_) | TargetMode::WeaponPick(_) | TargetMode::RailSpecial(_)) => (Vec::new(), false),
         Act::Cancel(_) => (vec!["b_cancel".into()], false),
         Act::Formation(_) => (Vec::new(), false),
         // No verified native ID for these actions; use the existing label.

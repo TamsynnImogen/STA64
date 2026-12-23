@@ -13,7 +13,9 @@
 //!   be given by key. A pair whose command is unknown is skipped. With a table loaded, the table alone gives the
 //!   palette commands' keys.
 //! - A pair's label is a control of the install's input map (`input::input_map`), looked up with case ignored; a
-//!   label the map lacks is never pressed, and the control is pressed on the frame its chord becomes true. STA64's
+//!   label the map lacks is never pressed. The control is pressed on the frame its chord becomes true, or, when the
+//!   label is one of the engine's held controls (`input_map::HELD_CONTROLS`), on every frame its chord holds, so the
+//!   pair's command is given again each frame (read from the executable, static). STA64's
 //!   own additions: where the player rebound the order key a label stands for, that key gives the pair instead; an
 //!   install without an input map keeps STA64's own order keys for the labels it knows (and no key for the rest).
 
@@ -23,7 +25,7 @@ use sta_sim::command::{CommandKind, Order};
 
 use super::commands::NativeCommands;
 use super::{StockState, UiProfile, metadata, orders};
-use crate::input::input_map::{Control, InputMap};
+use crate::input::input_map::{Control, DoubleClicks, InputMap};
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::hud::model::{Act, TargetMode, UnitOrder};
 use crate::ui::hud::{HudFeed, commands};
@@ -98,10 +100,12 @@ pub(in crate::ui::hud) struct TableKey<'a> {
 }
 
 impl TableKey<'_> {
-    pub(in crate::ui::hud) fn just_pressed(&self, bindings: &KeyBindings, profile: sta_content::Profile, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
+    /// Whether the pair is pressed this frame: STA64's own key on its press, the input map's control as
+    /// [`Control::fires`] gives it (a held control on every frame its chord holds).
+    pub(in crate::ui::hud) fn fires(&self, bindings: &KeyBindings, profile: sta_content::Profile, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, doubles: &DoubleClicks) -> bool {
         match self.trigger {
             Trigger::Action(action) => bindings.game_just_pressed(action, profile, keys),
-            Trigger::Control(control) => control.just_pressed(keys, mouse),
+            Trigger::Control(control) => control.fires(keys, mouse, doubles),
         }
     }
 }

@@ -470,13 +470,22 @@ my_command_key {
 
 - A block is a label, `{`, up to eight lines and a line starting with `}`.
 - `+` means the key must be down, `-` that it must be up; the control is
-  pressed on the frame all lines become true, not while they hold.
+  pressed on the frame all lines become true, not while they hold. The
+  exception is a label that names one of the original engine's own held
+  controls (its camera turn, zoom and scroll controls, the three modifier
+  controls, the mouse hold controls, waypoint entry and the two save keys, as
+  the install's own input map labels them). Such a control is pressed on every
+  frame its lines hold, so a `commandHotkeys` pair with one of these labels
+  gives its command again on every frame the keys stay down.
 - The device is `keyboard` or `mouse`; key names are the original engine's
   keyboard names (case ignored), and the generic modifier names stand for
   either side's key. A mouse line (`mouse LeftBtn`, `MiddleBtn`, `RightBtn`) is tested like a key line:
-  the button must be down (`+`) or up (`-`). The double-click names never hold in
-  STA64. The mouse position and speed names are no keys: a line naming one adds no
-  condition.
+  the button must be down (`+`) or up (`-`). The double-click names
+  (`LeftBtnDblClk`, `MiddleBtnDblClk`, `RightBtnDblClk`) are down from the
+  second click of a double click until that button is released; STA64 counts
+  two presses of the same button within 0.4 seconds as a double click (the
+  original's window is not measured yet). The mouse position and speed names are
+  no keys: a line naming one adds no condition.
 - A key word that starts with a digit is a number: the place of the key in the
   original engine's key table (counted from 0, in the table's order of names), or
   of the mouse button among the three buttons and their double clicks. A place
@@ -516,8 +525,9 @@ target object:
   cursor, if its `targetEnemyCraft`, `targetEnemyBuildings`,
   `targetAlliedCraft` or `targetAlliedBuildings` key (by the object's
   relation and kind) allows it, and does nothing otherwise. Over empty space,
-  or over the first selected unit, the key starts the weapon's target pick
-  (in STA64 only when the weapon has a button).
+  or over the first selected unit, the key starts the weapon's target pick.
+  A weapon with no button of its kind on the palette gets a pick of its own,
+  which fires it from the selected units that carry it.
 - A weapon that needs no target acts only with nothing or a selected unit
   under the cursor.
 - Shift held switches the weapon on; without Shift the key switches it off

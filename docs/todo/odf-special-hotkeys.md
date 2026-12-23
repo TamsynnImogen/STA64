@@ -6,7 +6,7 @@
 
 ## Follow-ups
 
-- [ ] INTERIM: an aimed special whose weapon has no palette button (no `special`, `buttonSlot` of zero, not possible yet) does nothing when its key is pressed over empty space; the original starts that weapon's target pick. STA64's pick is the palette button's.
+- [x] An aimed special whose weapon has no palette button (no `special`, `buttonSlot` of zero, not possible yet) starts that weapon's own target pick when its key is pressed over empty space (`TargetMode::WeaponPick`; input map leftovers PR).
 - [ ] INTERIM: the hotkey's show test takes absent `targetEnemyCraft`, `targetEnemyBuildings`, `targetAlliedCraft` and `targetAlliedBuildings` keys as the generic fire test does (enemy keys on, allied off); the defaults the show test itself reads are not traced.
 - [ ] The hotkey's button state "requirements unmet" (the multi-weapon requirement) is not modelled: a press switches on whenever no giver has the weapon on.
 - [ ] Special-weapon hotkeys work where the stock HUD loaded the install's command data (the input map is read with it); STA64's own HUD look reads no input map.

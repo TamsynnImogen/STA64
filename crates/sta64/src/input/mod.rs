@@ -58,6 +58,9 @@ impl Plugin for InputPlugin {
             .init_resource::<where_point::WherePoint>()
             .init_resource::<where_point::WaypointPath>()
             .init_resource::<right_drag::OverviewDrag>()
+            .init_resource::<input_map::DoubleClicks>()
+            // The input map's double-click channels follow the mouse buttons as the input systems left them.
+            .add_systems(PreUpdate, input_map::track_double_clicks.after(bevy::input::InputSystems))
             .add_systems(Update, (right_drag::load, right_drag::collect).chain()
                 .in_set(crate::app::GameSet::Input).before(orders::order))
             .add_systems(Startup, select::spawn_select_box)

@@ -288,3 +288,42 @@ fn a_map_key_that_is_also_a_fixed_key_fires_both() {
         assert!(app.world().resource::<KeyBindings>().game_just_pressed(Action::ToggleTactical, profile, keys), "{profile:?}: so does the fixed key");
     }
 }
+
+#[test]
+fn a_pair_naming_a_held_engine_control_gives_its_command_on_every_frame_the_chord_holds() {
+    // The first of the engine's held controls, and `zz_alert`, a label the map adds.
+    let held = crate::input::input_map::HELD_CONTROLS[0];
+    let pairs = [(held, "tt_red"), ("zz_alert", "tt_red")];
+    for (label, every_frame) in [(held, true), ("zz_alert", false)] {
+        let map = format!("{label} {{\n+ keyboard J\n}}\n");
+        let mut app = app(feed(Profile::Fo4, &[1], &[], &[]), mapped(&pairs, &map));
+        assert_eq!(chord(&mut app, &[], KeyCode::KeyJ).len(), 1, "{map:?}: the press");
+        app.world_mut().resource_mut::<CommandQueue>().0.clear();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.world_mut().run_system_once(crate::ui::hud::press).unwrap();
+        assert_eq!(app.world().resource::<CommandQueue>().0.len(), usize::from(every_frame), "{map:?}: the next frame, still held");
+    }
+}
+
+#[test]
+fn a_pair_bound_to_a_double_click_fires_on_the_second_click() {
+    let pairs = [("zz_alert", "tt_red")];
+    let mut app = app(feed(Profile::Fo4, &[1], &[], &[]), mapped(&pairs, "zz_alert {\n+ mouse LeftBtnDblClk\n}\n"));
+    app.init_resource::<crate::input::input_map::DoubleClicks>();
+    let frame = |app: &mut App, press: bool, at: f64| {
+        {
+            let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            buttons.clear();
+            if press { buttons.press(MouseButton::Left) } else { buttons.release(MouseButton::Left) }
+        }
+        let world = app.world_mut();
+        let buttons = world.resource::<ButtonInput<MouseButton>>().clone();
+        world.resource_mut::<crate::input::input_map::DoubleClicks>().update(&buttons, at);
+        world.resource_mut::<CommandQueue>().0.clear();
+        world.run_system_once(crate::ui::hud::press).unwrap();
+        world.resource::<CommandQueue>().0.len()
+    };
+    assert_eq!(frame(&mut app, true, 1.0), 0, "one click");
+    assert_eq!(frame(&mut app, false, 1.1), 0);
+    assert_eq!(frame(&mut app, true, 1.2), 1, "the double click");
+}

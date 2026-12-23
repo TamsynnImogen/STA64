@@ -20,15 +20,19 @@
 //!   off where a giver has it on, and on otherwise.
 //! - A switch-off press, a weapon that needs no target, or a hovered object that is not the first selected craft
 //!   gives the order at once, aimed at the hovered object when the weapon needs a target. Otherwise (an aimed weapon
-//!   over empty space or over the first selected craft) the press starts the weapon's target pick.
+//!   over empty space or over the first selected craft) the press starts the weapon's target pick, whether or not
+//!   the palette shows a button for it.
 //!
 //! STA64's own readings: "needs a target" is the weapon's `needTarget`, or a special STA64 aims (its own aimed
 //! kinds need a target or a point to fire at all). The target keys' defaults for an absent key are those of the
 //! generic fire test (enemy keys on, allied keys off); INTERIM: the show test's defaults are not traced on their
-//! own. The target pick STA64 starts is the palette button's pick of the same mode; INTERIM: a weapon with no
-//! palette button has no pick in STA64, so its aimed press over empty space does nothing.
+//! own. The target pick STA64 starts is the palette button's pick of the same mode; a weapon with no button of its
+//! mode on the palette gets a pick of its own ([`TargetMode::WeaponPick`]), which orders the selected craft that
+//! carry that very weapon, each at its first copy.
 
+use sta_content::{ContentDb, ContentKey, WeaponDef};
 use sta_sim::command::{CommandKind, Order, Target};
+use sta_sim::specials::SpecialKind;
 use sta_sim::view::UnitFlags;
 use sta_sim::EntityId;
 use sta_sim::world::EntityKind;
@@ -91,28 +95,14 @@ pub(crate) enum SpecialHotkey {
 /// when the press does nothing. See the module notes for the rule.
 pub(crate) fn special_hotkey(feed: &HudFeed, stem: &str, hovered: Option<EntityId>, shift: bool) -> Option<SpecialHotkey> {
     let db = feed.content.as_deref().filter(|db| db.profile().is_armada2())?;
-    let own: Vec<_> = feed.selected_units().into_iter().filter(|u| u.owner == feed.player && model::finished(u)).collect();
+    let own = own_selection(feed);
     let first = own.first()?.id;
     let selected: Vec<EntityId> = own.iter().map(|u| u.id).collect();
-    // Each selected craft that carries the weapon, at its first copy.
-    let mut members = Vec::new();
-    let mut found = None;
-    for u in &own {
-        let Some(def) = db.unit(u.def) else { continue };
-        let carried = sta_sim::specials::specials_in_view(db, def, &feed.view, u.id).enumerate()
-            .find(|(_, (_, weapon))| weapon_stem(&weapon.odf) == stem);
-        if let Some((slot, (kind, weapon))) = carried
-            && let Ok(slot) = u8::try_from(slot)
-        {
-            members.push((u.id, slot));
-            found.get_or_insert((kind, weapon));
-        }
-    }
-    let (kind, weapon) = found?;
+    let (kind, weapon, mut members) = carriers(feed, db, |w| weapon_stem(&w.odf) == stem)?;
     let aimed = weapon.base.need_target == Some(true) || matches!(
         kind,
-        sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point)
-            | sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis)
+        SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point)
+            | SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis)
     );
     let hovered = hovered.and_then(|id| feed.view.unit(id)).filter(|u| !u.flags.contains(UnitFlags::DYING));
     if let Some(h) = hovered && !shown(feed, weapon, aimed, &selected, h) {
@@ -133,11 +123,47 @@ pub(crate) fn special_hotkey(feed: &HudFeed, stem: &str, hovered: Option<EntityI
         let (orders, _) = super::special_target_orders(feed, &special, Some(h.id), Some(h.pos))?;
         return Some(SpecialHotkey::Orders(orders.into_iter().map(command).collect()));
     }
-    // The pick of the palette button of the same mode.
-    let key = commands::palette_specials(feed).into_iter()
-        .find(|s| db.weapon(s.weapon).is_some_and(|w| commands::same_mode(db, w, weapon)))?.key;
-    let mode = TargetMode::Special(key);
+    // The pick of the palette button of the same mode, else the weapon's own.
+    let mode = commands::palette_specials(feed).into_iter()
+        .find(|s| db.weapon(s.weapon).is_some_and(|w| commands::same_mode(db, w, weapon)))
+        .map_or(TargetMode::WeaponPick(weapon.key), |s| TargetMode::Special(s.key));
     super::target_mode_available(feed, mode).then_some(SpecialHotkey::Pick(mode))
+}
+
+/// The own selected units that are finished, in selection order.
+fn own_selection(feed: &HudFeed) -> Vec<&sta_sim::UnitView> {
+    feed.selected_units().into_iter().filter(|u| u.owner == feed.player && model::finished(u)).collect()
+}
+
+/// A special's kind, its weapon and the craft that carry it, each with the slot of its copy.
+type Carried<'a> = (SpecialKind, &'a WeaponDef, Vec<(EntityId, u8)>);
+
+/// The first selected craft's copy of the first special `matches` takes, and every own selected craft that carries
+/// one, each at its first copy; `None` when no selected craft carries one.
+fn carriers<'a>(feed: &'a HudFeed, db: &'a ContentDb, matches: impl Fn(&WeaponDef) -> bool) -> Option<Carried<'a>> {
+    let mut members = Vec::new();
+    let mut found = None;
+    for u in own_selection(feed) {
+        let Some(def) = db.unit(u.def) else { continue };
+        let carried = sta_sim::specials::specials_in_view(db, def, &feed.view, u.id).enumerate()
+            .find(|(_, (_, weapon))| matches(weapon));
+        if let Some((slot, (kind, weapon))) = carried
+            && let Ok(slot) = u8::try_from(slot)
+        {
+            members.push((u.id, slot));
+            found.get_or_insert((kind, weapon));
+        }
+    }
+    let (kind, weapon) = found?;
+    Some((kind, weapon, members))
+}
+
+/// The special a weapon's own target pick ([`TargetMode::WeaponPick`]) orders: every own selected craft that carries
+/// the weapon `weapon`, each at its first copy (Armada II family).
+pub(super) fn weapon_special(feed: &HudFeed, weapon: ContentKey) -> Option<PaletteSpecial> {
+    let db = feed.content.as_deref().filter(|db| db.profile().is_armada2())?;
+    let (kind, weapon, members) = carriers(feed, db, |w| w.key == weapon)?;
+    Some(PaletteSpecial { key: 0, kind, weapon: weapon.key, members })
 }
 
 /// An order with the units it names.
@@ -147,7 +173,7 @@ fn command(order: Order) -> (CommandKind, Vec<EntityId>) {
 }
 
 /// The palette's show test against the hovered object `h` (see the module notes).
-fn shown(feed: &HudFeed, weapon: &sta_content::WeaponDef, aimed: bool, selected: &[EntityId], h: &sta_sim::UnitView) -> bool {
+fn shown(feed: &HudFeed, weapon: &WeaponDef, aimed: bool, selected: &[EntityId], h: &sta_sim::UnitView) -> bool {
     if selected == [h.id] {
         return true;
     }

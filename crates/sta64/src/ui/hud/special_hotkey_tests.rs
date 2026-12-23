@@ -152,3 +152,27 @@ fn shift_switches_on_even_where_the_weapon_is_on() {
         assert_eq!(orders(special_hotkey(&f, "hk_toggle", None, true)), [(vec![EntityId(1)], 0, Target::None)], "{profile:?}: Shift switches on");
     }
 }
+
+#[test]
+fn an_aimed_hotkey_without_a_palette_button_starts_the_weapons_own_pick() {
+    let ships: [&[(&str, Option<&str>, i64)]; 2] = [&[("hk_aimed", None, 2)], &[("hk_aimed", None, 2)]];
+    let hidden = |w: &mut WeaponDef| {
+        aimed(true)(w);
+        w.base.special = Some(false);
+    };
+    for profile in armada2() {
+        let f = feed(profile, &ships, &hidden);
+        assert!(palette_specials(&f).is_empty(), "{profile:?}: no button");
+        let Some(SpecialHotkey::Pick(mode @ TargetMode::WeaponPick(_))) = special_hotkey(&f, "hk_aimed", None, false) else {
+            panic!("{profile:?}: the weapon's own pick");
+        };
+        assert_eq!(special_hotkey(&f, "hk_aimed", Some(EntityId(1)), false), Some(SpecialHotkey::Pick(mode)), "{profile:?}: over the first selected craft");
+        // The pick's click at an enemy orders every selected carrier, each at its own copy.
+        let (picked, _) = super::target_order(&f, mode, Some(ENEMY), None).expect("orders");
+        let picked: Vec<_> = picked.into_iter().map(|order| match order {
+            Order::Special { units, slot, target } => (units, slot, target),
+            other => panic!("{other:?}"),
+        }).collect();
+        assert_eq!(picked, [(vec![EntityId(1), EntityId(2)], 0, Target::Entity(ENEMY))], "{profile:?}");
+    }
+}
