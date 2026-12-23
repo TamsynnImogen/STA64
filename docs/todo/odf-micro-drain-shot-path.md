@@ -1,4 +1,4 @@
-# Micro drain shot path and lost target (PR #NN)
+# Micro drain shot path and lost target (PR #2546)
 
 ## Follow-ups
 

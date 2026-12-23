@@ -1,4 +1,4 @@
-# PR #NN: Micro drain shot leads its target and flies on when it loses it
+# PR #2546: Micro drain shot leads its target and flies on when it loses it
 
 Evidence grade: read from the executable, static.
 
