@@ -1,4 +1,4 @@
-# PR #NN: Roots yard rally copy, nebula types 6 and 4, effect-bar blink and tooltip
+# PR #2523: Roots yard rally copy, nebula types 6 and 4, effect-bar blink and tooltip
 
 Evidence grade: read from the executable, static (Roots and stock Armada II); the effect bar rows also read from the hooks, static.
 

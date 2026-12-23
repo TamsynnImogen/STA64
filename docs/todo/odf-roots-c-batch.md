@@ -1,4 +1,4 @@
-# Roots: yard rally copy, nebula types 6 and 4, effect-bar blink and tooltip (PR #NN)
+# Roots: yard rally copy, nebula types 6 and 4, effect-bar blink and tooltip (PR #2523)
 
 ## Checks
 
