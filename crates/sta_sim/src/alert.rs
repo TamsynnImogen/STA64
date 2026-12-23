@@ -349,6 +349,13 @@ impl Sim {
             .is_some_and(|(db, def)| crate::controller::without_controller(db, def))
     }
 
+    /// Whether `id` takes up its commands (`controller::takes_up_commands`); true for a unit with
+    /// no content.
+    pub(crate) fn takes_up_commands(&self, id: EntityId) -> bool {
+        self.content.as_deref().zip(self.units.get(id)).and_then(|(db, u)| db.unit(u.def).map(|def| (db, def)))
+            .is_none_or(|(db, def)| crate::controller::takes_up_commands(db, def))
+    }
+
     /// `defaultGreenAlert`: a unit of such a class starts at green (read from the
     /// executables of both games, static).
     pub(crate) fn default_alert(&mut self, id: EntityId) {

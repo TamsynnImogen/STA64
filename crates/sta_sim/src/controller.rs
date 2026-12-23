@@ -31,11 +31,16 @@
 //!     joins no fight and repairs no one; it still carries out the orders it is given.
 //!   - mine: carries out no order (the order is stored and never acted on, as without a
 //!     controller), and neither fires through the craft's routine nor casts on its own; the mine
-//!     array's own chase and return home is the class's (`mine_array`).
-//!   - fighter (the Fleet Operations 4.0 and Roots hooks'): the craft's routine. Its guard of the
-//!     carrier on a class other than the fighter's is not modelled. Under Roots an idle fighter
-//!     with a carrier fires on its own only while the carrier allows it
-//!     (`Sim::fighters_holding_idle_fire`).
+//!     array's chase and return home are this controller's (`mine_array`), so a mine array that
+//!     names another controller never chases. It is no craft process: it never takes up a
+//!     command, so the mission queries see it in no mode and its current command stays none.
+//!   - fighter (the Fleet Operations 4.0 and Roots hooks'): the craft's routine plus its guard
+//!     of the carrier, which reads the carrier table and threat range from the fighter class's
+//!     own record (read from the hooks, static). On another class those places hold that class's
+//!     other data or lie past its record, so the original has no defined guard there; STA64 runs
+//!     the guard (`fleet_ops4`) only for the fighter class and the craft's routine for the rest.
+//!     Under Roots an idle fighter with a carrier fires on its own only while the carrier allows
+//!     it (`Sim::fighters_holding_idle_fire`).
 //! - A hidden helper object of class `pod` that names a controller (the original's research pod is
 //!   a craft) runs it: its specials are cast on its own as that routine allows (the starbase
 //!   controller's only for a computer player, `specials::automatic`).
@@ -113,6 +118,15 @@ pub fn fights_on_its_own(db: &ContentDb, def: &UnitDef) -> bool {
 /// orders only without a controller. STA64's own profile takes every order.
 pub fn refuses_orders(db: &ContentDb, def: &UnitDef) -> bool {
     def.orders_refused || idle_routine(db, def) == IdleRoutine::Mine
+}
+
+/// Whether `def` takes up the commands it is given as its current command, as every craft-type
+/// controller does. Armada II family: false without a controller and for the mine controller,
+/// whose current command stays the none it was created with (read from the executable, static;
+/// Roots' executable leaves both as stock), so the mission queries see such an object in no
+/// mode. Armada I and STA64's own profile: always true.
+pub fn takes_up_commands(db: &ContentDb, def: &UnitDef) -> bool {
+    !db.profile().is_armada2() || !matches!(idle_routine(db, def), IdleRoutine::Passive | IdleRoutine::Mine)
 }
 
 /// Rule: the class label of the helper object the Armada II family places as a craft (its research

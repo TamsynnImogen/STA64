@@ -194,7 +194,10 @@ controller, not the class label:
 - the trader controller never fights: it picks no target, fires nothing and
   casts no special weapon on its own, but still carries out orders;
 - the mine controller carries out no orders and fights nothing through the
-  craft's routine.
+  craft's routine. It is what makes a mine array chase and fly home: a mine
+  array that names another controller, or none, stays where it is;
+- the fighter controller (Fleet Operations 4 and Roots) guards the carrier only
+  on the fighter class. On any other class it runs the craft's routine.
 
 So a station that names the craft controller joins fights like a ship, and a
 ship that names the starbase controller holds its place. All of them follow
@@ -211,8 +214,9 @@ An object without a controller looks fully commandable: its order buttons stay
 enabled, but nothing it is told is carried out, including alert, autonomy and
 attack mode settings. It stays at red alert and shows high movement and the
 lowest special weapon autonomy. Mission scripts see it in no mode
-(`InStopMode`, `InAttackMode` and `OutOfSpecialAttackMode` answer false) and
-at red alert whatever they set; their `Cloak`, `Decloak`, `CraftCanRecrew` and
+(`InStopMode`, `InAttackMode` and `OutOfSpecialAttackMode` answer false), with
+no current command (`GetCurrentCommand` answers 0) and at red alert whatever
+they set; their `Cloak`, `Decloak`, `CraftCanRecrew` and
 `SetCanBeDecommissioned` calls still act on it. Point defence keeps running
 while it is switched on.
 

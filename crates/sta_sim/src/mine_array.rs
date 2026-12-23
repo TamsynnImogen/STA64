@@ -15,6 +15,10 @@
 //!    Going home: `returnSpeed`, scaled down linearly within `slowdownDist` of home, straight at
 //!    home, never past it; within 0.001 of home it stands.
 //!
+//! The chase and the return home are the mine controller's (`aiName`), not the class label's: a
+//! mine array that names another controller runs that controller and never chases (read from the
+//! executable, static; Roots' executable leaves the mine controller as stock).
+//!
 //! Interim (STA64's own): the first enemy is the one with the lowest id, where the engine takes the
 //! first its map grid lists; a mine array under construction does nothing.
 
@@ -80,6 +84,12 @@ fn within(a: Vec3, b: Vec3, reach: Fixed) -> bool {
     let (dx, dy, dz) = (d(a.x, b.x), d(a.y, b.y), d(a.z, b.z));
     let r = i128::from(reach.to_bits());
     dx * dx + dy * dy + dz * dz <= r * r
+}
+
+/// Whether `def` runs the mine array's chase: an Armada II family mine array whose `aiName` names
+/// the mine controller (see the module docs).
+pub(crate) fn chases(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
+    db.profile().is_armada2() && def.mine_array.is_some() && def.controller == Some(sta_content::Controller::Mine)
 }
 
 impl MineArrays {
@@ -164,7 +174,7 @@ impl Sim {
         if !db.profile().is_armada2() {
             return;
         }
-        let keys_of = |db: &ContentDb, def| db.unit(def).and_then(|d| d.mine_array);
+        let keys_of = |db: &ContentDb, def| db.unit(def).filter(|d| chases(db, d)).and_then(|d| d.mine_array);
         let finished: Vec<(EntityId, Vec3, MineArray)> = self
             .units
             .iter()

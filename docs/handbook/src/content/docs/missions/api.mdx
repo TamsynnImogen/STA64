@@ -335,9 +335,10 @@ from their executables. Several names say less than the call does:
 - `OutOfSpecialAttackMode(h)` is false for a dead unit, like `InAttackMode`
   and `InStopMode`. `GetCurrentCommand(h)` answers the engine's command number
   (3 stop, 4 go, 6 attack, 7 special attack, 31 wormhole), 0 for no live craft.
-  A unit whose `aiName` names no behaviour controller (Armada II family) is in
-  no mode: all three mode queries answer false, and `IsRedAlert` answers true
-  whatever alert a script sets.
+  A unit whose `aiName` names no behaviour controller, or the mine controller
+  (Armada II family), never takes up a command: all three mode queries answer
+  false and `GetCurrentCommand` answers 0. Without a controller `IsRedAlert`
+  also answers true whatever alert a script sets.
 - `GetMaxDilithium`, `GetMaxMetal` and `GetMaxLatinum` (Armada II) ignore their
   team and answer the maxima of `RTS_CFG.h` (`MAX_DILITHIUM`, `MAX_METAL`,
   `MAX_LATINUM`). `GetBiomatter(0)` is 0.

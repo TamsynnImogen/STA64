@@ -380,3 +380,25 @@ fn a_unit_without_a_controller_answers_the_engine_s_fixed_mode_and_alert() {
     s.step(&[]);
     assert!(eval::<bool>(&s.rt, "return A2.IsGreenAlert(a)"));
 }
+
+/// #2400: an object without a controller, or with the mine controller, never takes up a command,
+/// so its current command is the none it was created with. Before: 4 ("go").
+#[test]
+fn a_unit_that_takes_up_no_command_answers_no_current_command() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let none = scene_of(db_with(profile, |u| {
+            u.controller = None;
+            u.orders_refused = true;
+        }));
+        let mine = scene_of(db_with(profile, |u| u.controller = Some(sta_content::Controller::Mine)));
+        for (what, mut s) in [("no controller", none), ("mine controller", mine)] {
+            s.step(&[]);
+            assert_eq!(eval::<i64>(&s.rt, "return A2.GetCurrentCommand(a)"), 0, "{profile:?} {what}");
+            assert!(!eval::<bool>(&s.rt, "return A2.InStopMode(a)"), "{profile:?} {what}");
+            assert!(!eval::<bool>(&s.rt, "return A2.OutOfSpecialAttackMode(a)"), "{profile:?} {what}");
+        }
+    }
+    let mut s = scene_of(db_with(Profile::Fo4, |u| u.controller = Some(sta_content::Controller::Craft)));
+    s.step(&[]);
+    assert_eq!(eval::<i64>(&s.rt, "return A2.GetCurrentCommand(a)"), 3, "a craft controller's idle unit stops");
+}

@@ -340,6 +340,9 @@ it is gone, and its `selfDestruct` explosion goes off on the target over
 `destructRadius` the radius is 1, as in the original. Armada I has no mine
 arrays, and no other class reads these keys.
 
+The chase and the flight home belong to the mine controller, so a mine array
+needs the `aiName` that selects it. With any other `aiName` it never chases.
+
 ```ini
 classLabel = "minearray"
 selfDestruct = "my_mine_blast"
