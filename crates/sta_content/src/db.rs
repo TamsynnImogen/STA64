@@ -2727,7 +2727,10 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // torpedo class, so every other weapon keeps its text.
     let missile_flight = features.ordnance_flight && (db.profile != Profile::Sta1Classic
         || era >= ContentEra::PreInfiniteMoon || w.raw.bool("Feature_ordnance_flight") == Some(true));
-    if missile_flight && w.kind == crate::WeaponKind::Projectile && crate::weapon::TORPEDO_CLASSES.contains(&w.class.0.as_str()) {
+    // The Fleet Operations torpedo class flies since the current era.
+    let torpedo = crate::weapon::TORPEDO_CLASSES.contains(&w.class.0.as_str())
+        || (era == ContentEra::Current && crate::weapon::flies_as_torpedo(db.profile, &w.class.0));
+    if missile_flight && w.kind == crate::WeaponKind::Projectile && torpedo {
         c.raw("flight", &group(
             Canon::new()
                 .opt_fixed("life_span", w.base.life_span)
@@ -2767,7 +2770,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     c.finish()
 }
 
-/// The movement radius plus the fitted shield shape used by stock mine ordnance.
+/// The movement radius plus the fitted shield shape stock ordnance meets (Roots: and its scale).
 fn geometry_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     let mut text = Canon::new();
     text.fixed("radius", u.radius);
@@ -2778,6 +2781,12 @@ fn geometry_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     {
         let vector = |v: sta_core::Vec3| [v.x, v.y, v.z].map(fixed_text);
         text.list("shield_centre", vector(shield.centre)).list("shield_axes", vector(shield.axes));
+        // Roots: the factor its ordnance contact puts on the ellipsoid (`sta_sim::combat::ordnance_motion`).
+        if era == ContentEra::Current
+            && let Some(scale) = u.shield_contact_scale(db.profile)
+        {
+            text.fixed("shield_scale", scale);
+        }
     }
     if era >= ContentEra::PreInfiniteMoon && !u.torpedo_origins.is_empty() {
         text.list("torpedo_origins", u.torpedo_origins.iter().map(|(mount, at)| {

@@ -1567,6 +1567,19 @@ impl UnitDef {
         }
     }
 
+    /// Roots: the factor on the radii of this craft's shield ellipsoid where ordnance meets it, its
+    /// `shieldScale` (the Roots engine reads the key into the class slot stock used for `upBuffer`
+    /// and scales its ordnance collision test by it when non-zero; read from the executable,
+    /// static). `None` in every other game, which has no such key, and for an absent, zero or
+    /// negative value (STA64's rule: the engine skips only an exact zero, and a negative value
+    /// would turn the shield inside out; no shipped data sets one) or a non-finite one.
+    pub fn shield_contact_scale(&self, profile: crate::Profile) -> Option<Fixed> {
+        if profile != crate::Profile::Fo4 {
+            return None;
+        }
+        self.raw.f32("shieldScale").filter(|s| s.is_finite() && *s > 0.0).map(|s| Fixed::from_f64(f64::from(s)))
+    }
+
     /// Roots: the attack pattern this class's buffer slots choose for a ship with none ordered that a
     /// computer player controls or the neutral side owns. Each of `northBuffer` (circle), `westBuffer`
     /// (cloverleaf) and `eastBuffer` (fly-by) whose raw value is not zero bits (minus zero counts)

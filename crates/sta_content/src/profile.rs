@@ -242,8 +242,9 @@ impl Profile {
                     // flight, the warp ramp and gate, routing round warp-suppression fields,
                     // the empty shield's hold and the engines-off coast. FO's own `unibeam`
                     // and `unitorpedo` classes keep the stock beam and missile routines too;
-                    // STA64 applies these two rules to the stock classes only (not
-                    // implemented yet for the FO classes).
+                    // STA64 flies `unitorpedo` by the torpedo flight and applies the beam's
+                    // end-of-life damage to the stock classes only (not implemented yet for
+                    // `unibeam`).
                     weapon_target_damage: true,
                     weapon_target_masks: true,
                     beam_damage_at_end: true,
@@ -308,8 +309,9 @@ impl Profile {
             //   phase, the beam's damage at the end of its life, the torpedo flight, the
             //   warp ramp and gate, routing round warp-suppression fields, the empty
             //   shield's hold and the engines-off coast. FO's own `unibeam` and
-            //   `unitorpedo` classes keep the stock beam and missile routines; STA64
-            //   applies those two rules to the stock classes only (not implemented yet).
+            //   `unitorpedo` classes keep the stock beam and missile routines; STA64 flies
+            //   `unitorpedo` by the torpedo flight and applies the beam rule to the stock
+            //   classes only (not implemented yet for `unibeam`).
             // - `weapon_cloak_fire` stays off: the hook replaces the cloak test of regular
             //   fire (read from the hook, static); its rule is not implemented. `pd_energy`
             //   stays off (not implemented yet): the stock laser's routine is unchanged, but

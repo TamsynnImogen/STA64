@@ -583,3 +583,133 @@ fn the_fleet_operations_profiles_fly_a_torpedo_with_a_life() {
         assert!(!g.sim.weapons.flights_rec().is_empty(), "{profile:?}: the shot has a flight");
     }
 }
+
+/// A shooter with one torpedo of ordnance class `class` (no launch phase, a four-second life) and
+/// a shielded target 400 units ahead whose fitted shield ellipsoid sits 10 units forward of its
+/// centre with radii of 60 (and `shieldScale` = `scale` in its ODF when given). Every value is
+/// invented for these tests.
+fn shielded_torpedo(profile: sta_content::Profile, class: &str, scale: Option<&str>) -> Game {
+    let mut torpedo = WeaponDef::new("test_torpedo", class, WeaponKind::Projectile);
+    torpedo.shot_speed = Fixed::from_int(300);
+    torpedo.range = Fixed::from_int(900);
+    torpedo.damage = Fixed::from_int(50);
+    torpedo.refire = RELOAD;
+    torpedo.base.life_span = Some(Fixed::from_int(4));
+    let mut ship = sta_content::UnitDef::new("fx_torper", "craft");
+    ship.hull = Fixed::from_int(500);
+    ship.sensor = Fixed::from_int(1500);
+    let mut defender = ship.clone();
+    defender.odf = "test_target".into();
+    defender.shields.max = Fixed::from_int(400);
+    defender.shield_geometry = Some(sta_content::def::ShieldGeometry {
+        centre: Vec3 { z: Fixed::from_int(10), ..Vec3::ZERO },
+        axes: Vec3 { x: Fixed::from_int(60), y: Fixed::from_int(60), z: Fixed::from_int(60) },
+    });
+    if let Some(scale) = scale {
+        defender.raw = Arc::new(sta_odf::resolve("test_target", &mut |_| Some(format!("shieldScale = {scale}\n"))).unwrap());
+    }
+    ship.hardpoints.push(Hardpoint { weapon: DefRef::new("test_torpedo"), node: "root".into(), arc: None });
+    let mut features = profile.features();
+    features.weapon_shot_timing = false;
+    features.start_fire_hold = false;
+    let db = ContentDb::builder().profile(profile).features(features)
+        .weapon(torpedo).unit(ship).unit(defender).build().unwrap();
+    game_at(Arc::new(db), "test_target", v(2000, 2400))
+}
+
+/// Where the torpedo of `g` strikes, along the line of flight (the shooter faces +z).
+fn strike_z(g: &mut Game) -> f64 {
+    for _ in 0..200 {
+        for e in g.sim.step(&[]).events {
+            if let SimEvent::Hit { by, at, .. } = e && by == g.shooter {
+                assert_eq!((at.x, at.y), (Fixed::from_int(2000), Fixed::ZERO), "{at:?}");
+                return f64::from(at.z.to_f32());
+            }
+        }
+    }
+    panic!("no hit");
+}
+
+/// The Fleet Operations hooks build their own torpedo class on the engine's missile routine: under
+/// the Fleet Operations profiles a `unitorpedo` shot flies the stock flight (its life, the 3D
+/// launch); stock Armada II has no such class and Native keeps its own rule.
+#[test]
+fn fleet_operations_uni_torpedo_flies_the_stock_missile_flight() {
+    use sta_content::Profile;
+    for (profile, flown) in [
+        (Profile::Fo3, true),
+        (Profile::FleetOps4, true),
+        (Profile::Fo4, true),
+        (Profile::Sta2Classic, false),
+        (Profile::Native, false),
+    ] {
+        let mut g = shielded_torpedo(profile, "unitorpedo", None);
+        g.until_fired();
+        let rows = g.sim.weapons.flights_rec();
+        assert_eq!(!rows.is_empty(), flown, "{profile:?}: flown");
+        if flown {
+            // The life is counted from the launch.
+            assert!(rows[0].1.ends > g.sim.clock && rows[0].1.ends <= g.sim.clock + 4 * 30, "{profile:?} {rows:?}");
+        }
+    }
+}
+
+/// Every Armada II game's torpedo strikes the fitted shield ellipsoid on its way in, not the aim
+/// point: the Fleet Operations hooks leave the engine's shot-to-shield test alone.
+#[test]
+fn fo_torpedo_detonates_on_the_shield_ellipsoid() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for class in ["photontorpedo", "unitorpedo"] {
+            if class == "unitorpedo" && !profile.has_fo_hook() {
+                continue;
+            }
+            let mut g = shielded_torpedo(profile, class, None);
+            g.until_fired();
+            let z = strike_z(&mut g);
+            // The near pole of the fitted ellipsoid: 10 forward, radius 60.
+            assert!((z - (2400.0 + 10.0 - 60.0)).abs() < 0.01, "{profile:?} {class}: struck at {z}");
+        }
+    }
+}
+
+/// Roots scales the ellipsoid its shots meet by the craft's `shieldScale`: the test ellipsoid has
+/// radii and centre times the key, and the contact is placed at that point of the scaled radii about
+/// the fitted centre. No other game reads the key; zero or negative counts as absent.
+#[test]
+fn roots_shield_scale_widens_the_contact() {
+    use sta_content::Profile;
+    for class in ["photontorpedo", "unitorpedo"] {
+        let mut g = shielded_torpedo(Profile::Fo4, class, Some("1.5"));
+        g.until_fired();
+        let z = strike_z(&mut g);
+        assert!((z - (2400.0 + 10.0 - 1.5 * 60.0)).abs() < 0.01, "{class}: struck at {z}");
+        for absent in ["0", "-2"] {
+            let mut g = shielded_torpedo(Profile::Fo4, class, Some(absent));
+            g.until_fired();
+            let z = strike_z(&mut g);
+            assert!((z - 2350.0).abs() < 0.01, "{class} shieldScale {absent}: struck at {z}");
+        }
+    }
+}
+
+#[test]
+fn fo3_ignores_shield_scale() {
+    use sta_content::Profile;
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Sta2Classic] {
+        let mut g = shielded_torpedo(profile, "photontorpedo", Some("1.5"));
+        g.until_fired();
+        let z = strike_z(&mut g);
+        assert!((z - 2350.0).abs() < 0.01, "{profile:?}: struck at {z}");
+    }
+}
+
+/// The content hash carries `shieldScale` where the contact reads it (Roots) and nowhere else.
+#[test]
+fn the_content_hash_carries_shield_scale_under_roots_only() {
+    use sta_content::Profile;
+    let hash = |profile, scale| shielded_torpedo(profile, "photontorpedo", scale).db.hash();
+    assert_ne!(hash(Profile::Fo4, Some("1.5")), hash(Profile::Fo4, Some("1.25")));
+    assert_eq!(hash(Profile::Fo4, Some("0")), hash(Profile::Fo4, None), "zero counts as absent");
+    assert_eq!(hash(Profile::Fo3, Some("1.5")), hash(Profile::Fo3, Some("1.25")));
+}

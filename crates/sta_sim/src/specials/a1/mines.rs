@@ -157,7 +157,7 @@ impl Sim {
                     Fixed::ZERO
                 } else {
                     crate::combat::ordnance_motion::shield_hit_shape(db, target.def)
-                        .map_or_else(|| self.full_radius(target.def), |shield| max_axis(shield.axes))
+                        .map_or_else(|| self.full_radius(target.def), |shape| max_axis(shape.test().axes))
                 };
                 let gap = length(difference(target.pos, flight.at));
                 (gap <= detect + radius).then_some((gap, target.id))
@@ -411,9 +411,9 @@ mod tests {
         let target = sim.spawn_def(db.key("target").unwrap(), PlayerId(2),
             Vec3::from_f32([100.0, 0.0, 50.0]), (Fixed::ONE, Fixed::ZERO)).unwrap();
         let unit = sim.units.get(target).unwrap();
-        let shape = ShieldGeometry {
-            centre: Vec3::from_f32([2.0, 0.0, 8.0]),
-            axes: Vec3::from_f32([4.0, 2.0, 10.0]),
+        let shape = crate::combat::ordnance_motion::ShieldHitShape {
+            shield: ShieldGeometry { centre: Vec3::from_f32([2.0, 0.0, 8.0]), axes: Vec3::from_f32([4.0, 2.0, 10.0]) },
+            scale: None,
         };
         let at = Vec3::from_f32([60.0, 0.0, 48.0]);
         let shift = Vec3::from_f32([60.0, 0.0, 0.0]);

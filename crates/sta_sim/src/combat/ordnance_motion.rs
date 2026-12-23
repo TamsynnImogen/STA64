@@ -68,35 +68,74 @@ pub(crate) fn steer(heading: Vec3, aim: Vec3, limit: Fixed) -> Vec3 {
     direction(turned, length(turned))
 }
 
-/// The shield ellipsoid ordnance hits on `def`: Armada I and stock Armada II only. The Fleet
-/// Operations profiles load the ellipsoid for station collision, but their shots keep the
-/// rule they had (whether their hook changes shield hits is not established).
-pub(crate) fn shield_hit_shape(db: &sta_content::ContentDb, def: sta_core::ContentKey) -> Option<ShieldGeometry> {
-    matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
-        .then(|| db.unit(def).and_then(|d| d.shield_geometry))
-        .flatten()
+/// The shield a shot meets on a craft: the fitted ellipsoid and, under Roots, the factor its
+/// collision test puts on it ([`sta_content::UnitDef::shield_contact_scale`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShieldHitShape {
+    pub(crate) shield: ShieldGeometry,
+    pub(crate) scale: Option<Fixed>,
+}
+
+impl ShieldHitShape {
+    /// The ellipsoid the contact test uses: under a scale `s`, radii `s` times the fitted ones about
+    /// `s` times its centre (the Roots engine scales the whole test frame; read from the executable,
+    /// static).
+    pub(crate) fn test(self) -> ShieldGeometry {
+        let Some(s) = self.scale else { return self.shield };
+        let times = |v: Vec3| [v.x, v.y, v.z].map(|axis| {
+            let product = (i128::from(axis.to_bits()) * i128::from(s.to_bits())) >> 32;
+            Fixed::from_bits(product.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
+        });
+        let [cx, cy, cz] = times(self.shield.centre);
+        let [ax, ay, az] = times(self.shield.axes);
+        ShieldGeometry { centre: Vec3 { x: cx, y: cy, z: cz }, axes: Vec3 { x: ax, y: ay, z: az } }
+    }
+}
+
+/// The shield ellipsoid ordnance hits on `def`: Armada I and every Armada II game (the Fleet
+/// Operations hooks leave the engine's shot-to-shield test alone; read from the hooks and the
+/// executables, static), scaled by `shieldScale` under Roots. Native keeps its own rule.
+pub(crate) fn shield_hit_shape(db: &sta_content::ContentDb, def: sta_core::ContentKey) -> Option<ShieldHitShape> {
+    let profile = db.profile();
+    if profile != sta_content::Profile::Sta1Classic && !profile.is_armada2() {
+        return None;
+    }
+    let unit = db.unit(def)?;
+    Some(ShieldHitShape { shield: unit.shield_geometry?, scale: unit.shield_contact_scale(profile) })
 }
 
 pub(crate) fn max_axis(axes: Vec3) -> Fixed {
     axes.x.max(axes.y).max(axes.z)
 }
 
-pub(crate) fn shield_entry(at: Vec3, shift: Vec3, target: &Entity, shield: ShieldGeometry) -> Option<Vec3> {
+/// Where a shot moving by `shift` from `at` this step enters `target`'s shield, if it does. The
+/// contact is found on the test ellipsoid ([`ShieldHitShape::test`]) and placed at the same point
+/// of the scaled radii about the fitted centre, so a scaled shield moves it by (1 - s) times the
+/// centre (read from the executable, static).
+pub(crate) fn shield_entry(at: Vec3, shift: Vec3, target: &Entity, shape: ShieldHitShape) -> Option<Vec3> {
     let (x, z) = target.heading;
-    let to_local = |world| match target.a1_flight {
-        Some(flight) => {
-            let [x, y, z] = crate::kinematics::a1::flight::axes(target.heading, flight.pitch, flight.bank);
-            Vec3 { x: dot(world, x), y: dot(world, y), z: dot(world, z) }
-        }
+    let axes = target.a1_flight.map(|flight| crate::kinematics::a1::flight::axes(target.heading, flight.pitch, flight.bank));
+    let to_local = |world| match axes {
+        Some([x, y, z]) => Vec3 { x: dot(world, x), y: dot(world, y), z: dot(world, z) },
         None => crate::group::rotate_offset(world, (-x, z)),
     };
+    let shield = shape.test();
     let local = to_local(difference(at, target.pos));
     let start = difference(local, shield.centre);
     let ray = to_local(shift);
     let end = Vec3 { x: start.x + ray.x, y: start.y + ray.y, z: start.z + ray.z };
     let part = segment_ellipsoid_entry(start, end, shield.axes)?;
     let hit = travel(shift, part);
-    Some(Vec3 { x: at.x + hit.x, y: at.y + hit.y, z: at.z + hit.z })
+    let hit = Vec3 { x: at.x + hit.x, y: at.y + hit.y, z: at.z + hit.z };
+    let placed = difference(shape.shield.centre, shield.centre);
+    if placed == Vec3::ZERO {
+        return Some(hit);
+    }
+    let placed = match axes {
+        Some(axes) => crate::kinematics::a1::flight::transform(axes, placed),
+        None => crate::group::rotate_offset(placed, target.heading),
+    };
+    Some(Vec3 { x: hit.x + placed.x, y: hit.y + placed.y, z: hit.z + placed.z })
 }
 
 /// Intersect a segment with the entering surface. Clip to the axis-aligned
@@ -160,25 +199,38 @@ mod shield_hit_tests {
     use sta_content::{ContentDb, Profile, UnitDef, def::ShieldGeometry};
     use sta_core::{Fixed, Vec3};
 
-    /// Shots and mines hit the shield ellipsoid in Armada I and stock Armada II only: the Fleet
-    /// Operations profiles load it for station collision, and their hits keep their rule.
+    /// Shots meet the shield ellipsoid in Armada I and every Armada II game (the Fleet Operations
+    /// hooks keep the engine's test); Native keeps its own rule. Only Roots scales it.
     #[test]
-    fn only_armada_one_and_stock_armada_two_shots_hit_the_shield_ellipsoid() {
+    fn shots_meet_the_shield_ellipsoid_in_armada_one_and_every_armada_two_game() {
         let shield = ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([120.0, 40.0, 90.0]) };
-        for (profile, hits) in [
-            (Profile::Sta1Classic, true),
-            (Profile::Sta2Classic, true),
-            (Profile::Fo3, false),
-            (Profile::FleetOps4, false),
-            (Profile::Fo4, false),
-            (Profile::Native, false),
+        let raw = std::sync::Arc::new(sta_odf::resolve("fx_station", &mut |_| Some("shieldScale = 1.25\n".into())).unwrap());
+        for (profile, hits, scale) in [
+            (Profile::Sta1Classic, true, None),
+            (Profile::Sta2Classic, true, None),
+            (Profile::Fo3, true, None),
+            (Profile::FleetOps4, true, None),
+            (Profile::Fo4, true, Some(Fixed::from_f64(1.25))),
+            (Profile::Native, false, None),
         ] {
             let mut unit = UnitDef::new("fx_station", "starbase");
             unit.radius = Fixed::from_int(100);
             unit.shield_geometry = Some(shield);
+            unit.raw = raw.clone();
             let db = ContentDb::builder().profile(profile).unit(unit).build().unwrap();
             let key = db.key("fx_station").unwrap();
-            assert_eq!(super::shield_hit_shape(&db, key), hits.then_some(shield), "{profile:?}");
+            assert_eq!(super::shield_hit_shape(&db, key), hits.then_some(super::ShieldHitShape { shield, scale }), "{profile:?}");
         }
+    }
+
+    /// The scaled test ellipsoid: radii and centre times the scale, saturating.
+    #[test]
+    fn the_test_ellipsoid_scales_radii_and_centre() {
+        let shield = ShieldGeometry { centre: Vec3::from_f32([0.0, 4.0, -8.0]), axes: Vec3::from_f32([20.0, 10.0, 30.0]) };
+        let test = super::ShieldHitShape { shield, scale: Some(Fixed::from_int(2)) }.test();
+        assert_eq!(test, ShieldGeometry { centre: Vec3::from_f32([0.0, 8.0, -16.0]), axes: Vec3::from_f32([40.0, 20.0, 60.0]) });
+        assert_eq!(super::ShieldHitShape { shield, scale: None }.test(), shield);
+        let huge = super::ShieldHitShape { shield, scale: Some(Fixed::from_bits(i64::MAX)) }.test();
+        assert_eq!(huge.axes.x, Fixed::from_bits(i64::MAX));
     }
 }
