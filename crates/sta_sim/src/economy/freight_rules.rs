@@ -104,7 +104,11 @@ impl crate::Sim {
     /// Fleet Operations Roots: every update, each idle freighter whose data carries the marker
     /// and whose seat no computer player runs is ordered to mine without a node: the craft
     /// controller's idle routine does it on every update in its stop state, so after a stop order,
-    /// at the end of a move or once built (read from the Roots executable, static). Idle here:
+    /// at the end of a move or once built (read from the Roots executable, static). A computer
+    /// seat is the engine's AI team: a skirmish computer player or a mission's computer seat
+    /// (STA64's AI and idle seats, [`crate::Sim::computer_seat`]; read from the executable,
+    /// static). INTERIM: a script's switch of a seat's AI flag is kept by the computer player
+    /// (`sta_ai`) and not seen here. Idle here:
     /// alive and finished, with no order STA64 keeps (course, move target, attack, scripted job,
     /// mining, repair, transport, decommission, rig work, wormhole passage). One with no node to
     /// mine waits where it is and looks again every update (`node_choice::keeps_looking`).
@@ -112,7 +116,7 @@ impl crate::Sim {
         let Some(db) = self.content.clone().filter(|db| db.profile() == sta_content::Profile::Fo4) else { return };
         let resume: Vec<(EntityId, PlayerId)> = self.units.iter().filter(|u| {
             u.kind == EntityKind::Craft
-                && !self.ai_seats.contains(&u.owner)
+                && !self.computer_seat(u.owner)
                 && db.unit(u.def).and_then(|d| d.latinum_freighter).is_some_and(|l| l.stop_resumes_mining)
                 && !u.flags.contains(crate::view::UnitFlags::DYING)
                 && u.progress.is_none_or(|p| p >= Fixed::ONE)

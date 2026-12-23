@@ -330,8 +330,9 @@ Each profile reads the freighter and economy keys its original game reads:
 - **Back to work** (Fleet Operations Roots). The Roots engine tests
   `explosionUnitsPerLatinum` for one marker value. A freighter that carries it
   and does not belong to a computer player goes back to mining whenever it is
-  idle: when it is stopped, when a move ends and once it is built. With no node
-  to mine it waits and keeps looking for one.
+  idle: when it is stopped, when a move ends and once it is built. A mission's
+  computer seats count as computer players here, as skirmish ones do. With no
+  node to mine it waits and keeps looking for one.
 
 ```ini title="mymod_refinery.odf"
 classLabel = "mining"

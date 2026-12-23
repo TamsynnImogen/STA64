@@ -211,11 +211,15 @@ an unowned scavenger towing derelicts; the fighter controller guarding its
 carrier on a class other than the fighter's.
 
 The select-next-ship key differs by game. Roots runs a patched routine that
-ignores the controller and selects your own living craft that are neither
-miners nor producers and are damaged: hull at or below 90 %, crew at or below
-70 %, shields below 60 % of their maximum, or slowed by a gravity mine. STA64
-still limits this to ships on screen (interim, not yet measured), and never
-counts a craft whose maximum hull is 0 as damaged (Roots' routine would).
+ignores the controller. It first clears the selection, then takes, newest
+first and up to a fixed number, every own living object on screen that is
+neither a miner nor a producer and is damaged: hull, crew or shields at or
+below fixed fractions of their maximum, or slowed by a gravity mine. Own
+turrets and sensors count; yards, starbases, construction ships, evolvers and
+mining, research and trading stations do not. An object with no hull maximum
+counts as damaged; shields down to zero do not count. On screen means the
+object's origin is inside the view. With nothing damaged in view the key leaves
+nothing selected.
 Stock Armada II, Fleet Operations 3.x and Fleet Operations 4 step through your
 own ships and pass over one without a controller.
 
