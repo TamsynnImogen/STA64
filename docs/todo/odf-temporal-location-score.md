@@ -1,4 +1,4 @@
-# AI: temporal weapon location score, first branch (PR #NN)
+# AI: temporal weapon location score, first branch (PR #2525)
 
 ## Needs your check
 

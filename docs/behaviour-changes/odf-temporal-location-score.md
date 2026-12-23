@@ -1,4 +1,4 @@
-# PR #NN: AI temporal weapon location score
+# PR #2525: AI temporal weapon location score
 
 Evidence grade: read from the executable, static.
 
