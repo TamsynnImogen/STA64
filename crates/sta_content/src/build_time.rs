@@ -95,6 +95,52 @@ pub fn scaled_ticks(seconds: f32, factor: f32) -> sta_core::Tick {
     sta_core::seconds_to_ticks(f64::from(seconds.max(0.0) * factor))
 }
 
+/// Significand bits the Armada II family engines compute with during a game step: they set the
+/// x87 precision control to 64 bits there (read from the executables, static).
+const EXTENDED_BITS: u32 = 64;
+
+/// `factor` × `seconds` as the Armada II family engines store it in a single: the product
+/// rounded to the x87's extended precision ([`EXTENDED_BITS`]), then to single precision, both
+/// to nearest, ties to even. `factor` is a product of two singles (exact in a double), so this is
+/// the engines' single × single × single kept in a register and stored once. A non-finite or
+/// zero operand, and a result outside the normal single range (no build time comes near it),
+/// take the double product rounded to a single (STA64's choice).
+pub fn extended_product(factor: f64, seconds: f32) -> f32 {
+    let plain = (factor * f64::from(seconds)) as f32;
+    if !factor.is_finite() || !seconds.is_finite() || factor == 0.0 || seconds == 0.0 {
+        return plain;
+    }
+    // The exact product as an integer times a power of two.
+    let parts = |x: f64| {
+        let bits = x.to_bits();
+        let exp = ((bits >> 52) & 0x7ff) as i32;
+        let frac = bits & ((1 << 52) - 1);
+        if exp == 0 { (frac, -1074) } else { (frac | (1 << 52), exp - 1075) }
+    };
+    let ((ma, ea), (mb, eb)) = (parts(factor), parts(f64::from(seconds)));
+    let (mut m, mut e) = (u128::from(ma) * u128::from(mb), ea + eb);
+    for keep in [EXTENDED_BITS, f32::MANTISSA_DIGITS] {
+        let width = 128 - m.leading_zeros();
+        if width > keep {
+            let shift = width - keep;
+            let (rest, half) = (m & ((1 << shift) - 1), 1u128 << (shift - 1));
+            m >>= shift;
+            if rest > half || (rest == half && m & 1 == 1) {
+                m += 1;
+            }
+            e += shift as i32;
+        }
+    }
+    // `m` now fits a single's significand (or is a power of two one bit wider).
+    let Some(scale) = (-1022..=1023).contains(&e).then(|| f64::from_bits(((e + 1023) as u64) << 52)) else { return plain };
+    let magnitude = m as f64 * scale;
+    let single = magnitude as f32;
+    if !single.is_normal() || f64::from(single) != magnitude {
+        return plain;
+    }
+    if (factor < 0.0) != (seconds < 0.0) { -single } else { single }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,5 +182,31 @@ mod tests {
         assert_eq!(hook("trade.odf", false, false, true), SetupScale { build: false, recycle: true });
         assert_eq!(hook(UNSCALED_FILE, true, false, false), SetupScale { build: false, recycle: true });
         assert_eq!(SetupScale::of(Profile::Sta1Classic, "ship.odf", true, true, true), SetupScale::default());
+    }
+
+    /// The three singles are multiplied together and rounded once: rounding the first product
+    /// to a single on its own (STA64's earlier reading) lands one unit lower here.
+    #[test]
+    fn the_extended_product_rounds_the_three_factors_once() {
+        let (slider, handicap, seconds) = (0.1f32, 0.75f32, 22.0f32);
+        let once = extended_product(f64::from(slider) * f64::from(handicap), seconds);
+        assert_eq!(once, 1.65f32);
+        assert_eq!((slider * handicap) * seconds, f32::from_bits(1.65f32.to_bits() + 1));
+        assert_eq!(sta_core::seconds_to_ticks(f64::from(once)), 49);
+        // Exact products stay exact; signs and the edge cases pass through.
+        assert_eq!(extended_product(0.5 * 0.75, 20.0), 7.5);
+        assert_eq!(extended_product(-2.0, 3.0), -6.0);
+        assert_eq!(extended_product(0.0, 3.0), 0.0);
+        assert!(extended_product(f64::NAN, 3.0).is_nan());
+        assert_eq!(extended_product(f64::INFINITY, 3.0), f32::INFINITY);
+    }
+
+    /// The register keeps 64 bits, not a double's 53: a product whose tail a double would round
+    /// to an exact half rounds up in the register (an invented operand pair).
+    #[test]
+    fn the_extended_product_keeps_sixty_four_bits() {
+        let (factor, seconds) = (f64::from_bits(0x4164_71c5_5555_6000), f32::from_bits(0x3f80_0003));
+        assert_eq!(extended_product(factor, seconds), 10_718_767.0);
+        assert_eq!((factor * f64::from(seconds)) as f32, 10_718_766.0);
     }
 }

@@ -5,7 +5,9 @@
 //! - *Build time.* A computer team's build time is the item's `buildTime` times the match's AI
 //!   build-time slider times the level's `RTS_CFG.h` speed handicap (`EASY_`, `MEDIUM_`,
 //!   `HARD_AI_SPEED_HANDICAP`, the engine's own values when the header has none); the game-setup
-//!   build-time modifier then scales the items it scales. The engines test only whether the team
+//!   build-time modifier then scales the items it scales. The three factors are multiplied in an
+//!   x87 register at the engines' extended game-step precision and stored as a single once
+//!   ([`sta_content::build_time::extended_product`]). The engines test only whether the team
 //!   is a computer team, not the game type, so this holds in a scripted mission too. Stock Armada
 //!   II's recycle time is a share of the same team build time; the hooks' recycle time takes the
 //!   same slider and level factor ([`crate::economy::recycle`]).
@@ -54,19 +56,24 @@ pub fn difficulty(name: &str) -> AiDifficulty {
     }
 }
 
-/// One factor per computer seat, as `f32` bits, ascending seat; a seat whose factor is exactly
-/// one has no row.
-pub(crate) type Rows = Vec<(PlayerId, u32)>;
+/// One factor per computer seat, as `f32` bits (or `f64` bits for [`TimeRows`]), ascending seat;
+/// a seat whose factor is exactly one has no row.
+pub(crate) type Rows<Bits = u32> = Vec<(PlayerId, Bits)>;
+
+/// The build-time rows: each the AI build-time slider times the level's speed handicap, exact,
+/// as `f64` bits (a product of two singles fits a double).
+pub(crate) type TimeRows = Rows<u64>;
 
 /// The build-time and build-cost handicap rows of a match on `db` set up with `options`, whose
 /// seats are `seats` (seat, the AI it names, if it is a computer seat); `levels` are the levels the
 /// map's start locations fix ([`sta_content::MapDef::start_levels`]), which win over the AI's name
 /// and give a level to a seat nobody runs in the lobby; `mission` is a scripted mission, where
-/// costs take no handicap. A row's factor is the match's AI slider times the level's handicap, in single
-/// precision: the engines round the cost product to a single before they use it (read from the
-/// executables, static); the build-time product they keep at extended precision, where STA64
-/// rounds it to a single too (interim: at most one unit in the last place of the build time).
-pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, levels: &[(u8, AiDifficulty)], seats: impl Iterator<Item = (PlayerId, Option<&'a str>)>) -> (Rows, Rows) {
+/// costs take no handicap. A row's factor is the match's AI slider times the level's handicap:
+/// the engines round the cost product to a single before they use it, and keep the build-time
+/// product in an x87 register, multiply it by the item's build time there and store a single
+/// once (read from the executables and hooks, static). So the cost rows hold the single, the
+/// build-time rows the exact product ([`sta_content::build_time::extended_product`]).
+pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, levels: &[(u8, AiDifficulty)], seats: impl Iterator<Item = (PlayerId, Option<&'a str>)>) -> (TimeRows, Rows) {
     if !db.profile().is_armada2() {
         return (Vec::new(), Vec::new());
     }
@@ -75,7 +82,7 @@ pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, 
     let (mut speed, mut cost) = (Vec::new(), Vec::new());
     for (seat, name) in seats {
         let Some(level) = levels.iter().find(|l| l.0 == seat.0).map(|l| l.1).or_else(|| name.map(difficulty)) else { continue };
-        let time = time_slider * cfg.ai_speed_handicap(level);
+        let time = f64::from(time_slider) * f64::from(cfg.ai_speed_handicap(level));
         if time != 1.0 {
             speed.push((seat, time.to_bits()));
         }
@@ -84,15 +91,15 @@ pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, 
             cost.push((seat, pay.to_bits()));
         }
     }
-    for rows in [&mut speed, &mut cost] {
-        rows.sort_by_key(|r| r.0);
-        rows.dedup_by_key(|r| r.0);
-    }
+    speed.sort_by_key(|r| r.0);
+    speed.dedup_by_key(|r| r.0);
+    cost.sort_by_key(|r| r.0);
+    cost.dedup_by_key(|r| r.0);
     (speed, cost)
 }
 
 /// [`rows_of`] for a match set up as `s`: its seats, and whether its map runs a mission script.
-pub(crate) fn rows(s: &GameSetup) -> (Rows, Rows) {
+pub(crate) fn rows(s: &GameSetup) -> (TimeRows, Rows) {
     let seats = s.players.iter().map(|p| (p.id, ai_name(&p.control)));
     rows_of(&s.content, &s.options, s.map.mission.is_some(), &s.map.start_levels, seats)
 }
@@ -133,16 +140,30 @@ pub(crate) fn factor(rows: &Rows, seat: PlayerId) -> Option<f32> {
     rows.binary_search_by_key(&seat, |r| r.0).ok().map(|i| f32::from_bits(rows[i].1))
 }
 
+/// The build-time factor of `seat` in `rows`, if any.
+pub(crate) fn time_factor(rows: &TimeRows, seat: PlayerId) -> Option<f64> {
+    rows.binary_search_by_key(&seat, |r| r.0).ok().map(|i| f64::from_bits(rows[i].1))
+}
+
 /// Whether `rows` can be a match's: ascending seats, each factor finite and not one, and only
 /// in the Armada II family.
 pub(crate) fn valid(rows: &Rows, db: Option<&ContentDb>) -> bool {
+    valid_with(rows, db, |f| f64::from(f32::from_bits(f)))
+}
+
+/// [`valid`] for build-time rows.
+pub(crate) fn valid_time(rows: &TimeRows, db: Option<&ContentDb>) -> bool {
+    valid_with(rows, db, f64::from_bits)
+}
+
+fn valid_with<Bits: Copy>(rows: &Rows<Bits>, db: Option<&ContentDb>, value: impl Fn(Bits) -> f64) -> bool {
     rows.windows(2).all(|w| w[0].0 < w[1].0)
-        && rows.iter().all(|&(_, f)| f32::from_bits(f).is_finite() && f32::from_bits(f) != 1.0)
+        && rows.iter().all(|&(_, f)| value(f).is_finite() && value(f) != 1.0)
         && (rows.is_empty() || db.is_some_and(|db| db.profile().is_armada2()))
 }
 
 /// Hash `rows` under `tag`, only when any exists, so matches without them digest as before.
-pub(crate) fn hash(rows: &Rows, tag: &str, h: &mut crate::world::Fnv) {
+pub(crate) fn hash<Bits: Copy + Into<u64>>(rows: &Rows<Bits>, tag: &str, h: &mut crate::world::Fnv) {
     if rows.is_empty() {
         return;
     }
@@ -150,7 +171,7 @@ pub(crate) fn hash(rows: &Rows, tag: &str, h: &mut crate::world::Fnv) {
     h.u64(rows.len() as u64);
     for &(seat, f) in rows {
         h.u64(u64::from(seat.0));
-        h.u64(u64::from(f));
+        h.u64(f.into());
     }
 }
 

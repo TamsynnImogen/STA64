@@ -30,6 +30,7 @@ fn odfs() -> Vec<(&'static str, &'static str)> {
         ("yard", "classLabel = \"shipyard\"\nbuildTime = 20\nbuildItem0 = \"cruiser\"\n"),
         ("cruiser", "classLabel = \"wingman\"\nship = 1\nbuildTime = 20\ndilithiumCost = 100\nmetalCost = 75\ncrewCost = 7\n"),
         ("outpost", "classLabel = \"starbase\"\nbuildTime = 20\ndilithiumCost = 41\n"),
+        ("frigate", "classLabel = \"wingman\"\nbuildTime = 22\n"),
     ]
 }
 
@@ -250,13 +251,30 @@ fn the_ai_build_time_slider_scales_computer_seats_only() {
             let sim = Sim::from_setup(&setup(&db, map, sliders(percent, 100, 100)));
             assert_eq!(ticks(&sim, "cruiser", HUMAN), 600, "{profile:?}");
             for (seat, handicap) in [(EASY, 1.5f32), (MEDIUM, 0.4), (HARD, 0.25)] {
-                let want = sta_core::seconds_to_ticks(f64::from(20.0f32 * (factor * handicap)));
+                let want = sta_core::seconds_to_ticks(f64::from(sta_content::build_time::extended_product(f64::from(factor) * f64::from(handicap), 20.0)));
                 assert_eq!(ticks(&sim, "cruiser", seat), want, "{profile:?} {seat:?}");
                 assert_eq!(ticks(&sim, "outpost", seat), want, "{profile:?} {seat:?}: stations too");
             }
             // Costs do not move.
             assert_eq!(cost(&sim, "cruiser", MEDIUM), cost(&plain, "cruiser", MEDIUM), "{profile:?}");
         }
+    }
+}
+
+/// The slider, the level's handicap and the seconds are multiplied together and stored as a
+/// single once, as the engines' x87 register does: at a 10 percent slider and the engines' own
+/// medium handicap, 22 seconds come to just under 1.65 and round to 49 ticks, where rounding the
+/// slider-handicap product to a single first would give a little over 1.65 and 50 ticks.
+#[test]
+fn the_build_time_factors_are_rounded_once_at_the_end() {
+    for profile in FAMILY {
+        let db = content(profile, "");
+        let sim = Sim::from_setup(&setup(&db, MapDef::empty(), sliders(10, 100, 100)));
+        assert_eq!(ticks(&sim, "frigate", MEDIUM), 49, "{profile:?}");
+        assert_eq!(ticks(&sim, "frigate", HUMAN), 660, "{profile:?}");
+        let back = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+        assert_eq!(ticks(&back, "frigate", MEDIUM), 49, "{profile:?}");
+        assert_eq!(back.digest(), sim.digest(), "{profile:?}");
     }
 }
 

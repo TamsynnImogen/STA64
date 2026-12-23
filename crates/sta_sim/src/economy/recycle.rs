@@ -327,7 +327,7 @@ impl Sim {
             // The hooks scale the base by the owner's computer factor at the start, any class
             // (rule read from the hooks, static; `crate::ai_handicap`).
             if hooks && let Some(ai) = times.ai(u.owner) {
-                ticks = mul(ticks, Fixed::from_f64(f64::from(ai)));
+                ticks = mul(ticks, Fixed::from_f64(ai));
             }
             if hooks && def.build.setup_scale.recycle && let Some(factor) = factor {
                 ticks = mul(ticks, Fixed::from_f64(f64::from(factor)));
