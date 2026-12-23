@@ -146,10 +146,17 @@ Part of [ODF files](../). The key table is on that page.
 - **`grenade` class.** No game has a `grenade` class: its ODFs build nothing,
   in STA64 as in the originals.
 - **Micro-organism** (`micro` ordnance, Armada II family). `affectedSystem = 0`
-  damages the hull; any other value drains special energy. Without `lifeSpan`
-  the shot has no time limit and flies until it hits; a `lifeSpan` of zero or
-  below (or under half a game tick) ends it at its first update, before it
-  moves or hits.
+  damages the hull; any other value drains special energy. The shot turns
+  toward its target every update, aiming ahead of a moving target, and hits
+  within one step of it or where it crosses the target's raised shields
+  (unless the ordnance ignores shields). It loses its target for good, and then
+  hits nothing, when the target is gone, phase cloaked, or hidden in a nebula
+  that hides its contents while the firing ship is not. A hit puts the drain on
+  the craft it reaches even if the target has since become an ally or is in
+  stasis (a craft in stasis loses nothing while the stasis lasts).
+  Without `lifeSpan` the shot has no time limit and flies until it hits; a
+  `lifeSpan` of zero or below (or under half a game tick) ends it at its first
+  update, before it moves or hits.
 - **Nebula creator** (`nebcreator` ordnance, Armada II family). The cloud grows
   to `maxSize` over `growTime` seconds, holds for `stableTime` and shrinks over
   `shrinkTime`. The casting ship's engines are off while the cloud grows.

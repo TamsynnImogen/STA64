@@ -604,7 +604,7 @@ mod tests {
         for _ in 0..ticks {
             sim.clock += 1;
             sim.tick += 1;
-            sim.step_a2_specials(db);
+            sim.step_a2_specials(db, &[]);
         }
     }
 

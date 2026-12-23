@@ -1124,7 +1124,7 @@ impl Sim {
             // before its ordnance update (`combat::invalid_target`).
             self.begin_invalid_marks(&db, &hidden);
             self.specials.set_ordnance_pass(self.warp_ins.ids());
-            let mut lost = self.step_a2_specials(&db);
+            let mut lost = self.step_a2_specials(&db, &hidden);
             lost.extend(died);
             lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);

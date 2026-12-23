@@ -2723,6 +2723,104 @@ fn micro_without_life_span_flies_until_the_hit() {
     assert!(after < before, "the drain landed after a long flight");
 }
 
+/// A micro drain on the hull (system 0) cast by seat 0's `caster` at the origin at seat 1's `target` at `x`, with no
+/// `lifeSpan` and `shot_speed` units a second: the sim after the cast, the caster, the target and its hull before.
+fn micro_drain_cast(profile: Profile, shot_speed: i32, x: i32) -> (Sim, EntityId, EntityId, Fixed) {
+    let mut drain = special("drain", A2Effect::MicroDrain { system: 0, per_second: fixed(40) }, A2Target::Entity, true);
+    drain.shot_speed = fixed(shot_speed);
+    drain.range = fixed(2000);
+    drain.a2_special.as_mut().unwrap().flight = sta_core::Tick::MAX;
+    let db = ContentDb::builder().profile(profile)
+        .unit(ship("caster", &["drain"])).unit(ship("target", &[])).weapon(drain)
+        .build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, x);
+    sim.step(&[]);
+    let before = sim.units.get(target).unwrap().hull[0];
+    sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    (sim, caster, target, before)
+}
+
+/// Armada II family: a micro drain whose target is hidden in a hiding nebula while its live shooter is not loses it
+/// for good and drains nothing, even once the target is out again; with the shooter inside too it holds the target
+/// (read from the executable, static).
+#[test]
+fn a_micro_drain_loses_a_target_hidden_from_its_shooter_for_good() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        for shooter_inside in [false, true] {
+            // 300 units at 60 units a second: five seconds of flight.
+            let (mut sim, caster, target, before) = micro_drain_cast(profile, 60, 300);
+            let db = sim.content().unwrap().clone();
+            let mut hidden = vec![target];
+            if shooter_inside {
+                hidden.push(caster);
+            }
+            hidden.sort();
+            sim.clock += 1;
+            sim.tick += 1;
+            sim.step_a2_specials(&db, &hidden);
+            for _ in 0..7 * sta_core::TICK_HZ {
+                sim.step(&[]);
+            }
+            let after = sim.units.get(target).unwrap().hull[0];
+            assert_eq!(after < before, shooter_inside, "{profile:?}, shooter inside: {shooter_inside}");
+        }
+    }
+}
+
+/// Armada II family: the micro drain's hit drains the craft it reaches without testing the relation again, so a
+/// target that became an ally while the shot flew is drained; Native keeps the test at the hit.
+#[test]
+fn a_micro_drain_drains_its_target_whatever_the_relation_at_the_hit() {
+    for (profile, drains) in [(Profile::Sta2Classic, true), (Profile::Fo4, true), (Profile::Native, false)] {
+        let (mut sim, _, target, before) = micro_drain_cast(profile, 60, 300);
+        for _ in 0..10 {
+            sim.step(&[]);
+        }
+        assert!(sim.set_relation(PlayerId(0), PlayerId(1), crate::view::Relation::Ally));
+        for _ in 0..7 * sta_core::TICK_HZ {
+            sim.step(&[]);
+        }
+        let after = sim.units.get(target).unwrap().hull[0];
+        assert_eq!(after < before, drains, "{profile:?}");
+    }
+}
+
+/// Armada II family: the micro drain turns to its target led by the target's velocity every tick (read from the
+/// executable, static), so it reaches a target crossing its path sooner than Native's plain chase does.
+#[test]
+fn a_micro_drain_leads_a_target_crossing_its_path() {
+    let ticks_to_drain = |profile: Profile| {
+        let mut drain = special("drain", A2Effect::MicroDrain { system: 0, per_second: fixed(40) }, A2Target::Entity, true);
+        drain.shot_speed = fixed(150);
+        drain.range = fixed(2000);
+        drain.a2_special.as_mut().unwrap().flight = sta_core::Tick::MAX;
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drain"])).unit(ship("target", &[])).weapon(drain)
+            .build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 400);
+        let across = Vec3 { x: fixed(400), z: fixed(100_000), ..Vec3::ZERO };
+        let go = Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::Move { units: vec![target], to: across, queue: false, mode: None }) };
+        sim.step(&[go]);
+        for _ in 0..90 {
+            sim.step(&[]);
+        }
+        assert!(sim.units.get(target).unwrap().speed > fixed(50), "{profile:?}: the target is under way");
+        let before = sim.units.get(target).unwrap().hull[0];
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        (1..=30 * sta_core::TICK_HZ).find(|_| {
+            sim.step(&[]);
+            sim.units.get(target).unwrap().hull[0] < before
+        }).unwrap_or_else(|| panic!("{profile:?}: never drained"))
+    };
+    let led = ticks_to_drain(Profile::Fo4);
+    let chased = ticks_to_drain(Profile::Native);
+    assert!(led < chased, "led {led} ticks, chased {chased} ticks");
+}
+
 /// The points of engine damage a craft under a timed hyper effect (`repair` factor, `None`: no
 /// effect) mends in 60 ticks of passive repair, plus those a yard's pass (`repair_systems_and_hull`)
 /// mends in 60 ticks, plus whether the effect holds. Invented values: engines 10 seconds a point.

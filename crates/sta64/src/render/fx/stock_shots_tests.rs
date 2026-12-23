@@ -2802,7 +2802,8 @@ fn tractor_beam_model_ends_on_target_hardpoint_and_holding_beam_on_centre() {
 }
 
 /// #2333: the micro drain shot (`micro`) in the Armada II family (Stock look) flies as its `shotGeometry` model at
-/// unit scale from the firing hardpoint along a straight line at `shotSpeed`, ending at `lifeSpan` or on `Hit`.
+/// unit scale from the firing hardpoint at `shotSpeed` (along a straight line at a target that stays put), ending at
+/// `lifeSpan` or on `Hit`.
 #[test]
 fn micro_drain_flies_as_its_model_along_a_straight_line_until_life_span_or_hit() {
     use sta_content::Profile;
@@ -3032,7 +3033,9 @@ fn micro_with_zero_life_span_draws_nothing() {
 }
 
 /// #2333 (B10b): in the Armada II family a micro drain without `lifeSpan` is drawn until its hit, past the time its
-/// straight flight takes to where its target was at launch; with no hit it ends with its target.
+/// flight takes to where its target was at launch. It leads a target crossing its path and waits on the target's aim
+/// point for the hit; with its target gone and no hit it flies straight on along its last front, with no time limit
+/// (read from the executable, static).
 #[test]
 fn micro_without_life_span_is_drawn_until_the_hit() {
     use sta_content::Profile;
@@ -3044,32 +3047,69 @@ fn micro_without_life_span_is_drawn_until_the_hit() {
     });
     // 600 units to the target at launch in half a second.
     micro.shot_speed = Fixed::from_int(1200);
+    let per_tick = 1200.0 / TICK_HZ as f32;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let spec = stock_spec_in(RenderProfile::Stock, profile, &micro, &t).unwrap();
         assert_eq!((spec.path, spec.model.as_deref()), (ShotPath::Model, Some("xpod")), "{profile:?}");
         assert!(spec.life.is_infinite(), "{profile:?}");
     }
     let db = model_shot_db(Profile::Fo4, "w_micro", micro);
-    // The target moves away along x; the hit comes at tick 60.
+    // The target crosses the shot's path along x; the hit comes at tick 60.
     let (samples, other) = run_model_shot(&db, "w_micro", 3000, vec![(60, "w_micro")], 80);
     assert!(!other, "only the model is drawn");
     let last = samples.last().unwrap().0;
     assert!((55..=60).contains(&last), "drawn until the hit at tick 60, last seen at {last}");
-    // Straight: every front is the first.
-    assert!(samples.iter().all(|(_, _, d)| (d.normalize() - samples[0].2.normalize()).length() < 1e-4));
+    // It turns after its moving target (the lead itself: `micro_drain_flight_leads_stops_on_its_target_and_stays_lost`).
+    assert!(samples.iter().any(|(_, _, d)| (d.normalize() - samples[0].2.normalize()).length() > 1e-3), "it turns");
 
-    // No hit: drawn on while the target lives, ended when it is gone (tick 50).
+    // No hit: drawn on past its target's end (tick 50), straight along its last front at shotSpeed.
     let mut setup = Setup { db, events: vec![(4, "w_micro", 0, 2)], target_until: Some(50), ..Setup::new(ShotCfg::default()) };
     setup.target_x = 3000;
     let mut app = setup.app(Some(RenderProfile::Stock));
-    let mut last_tick = 0;
+    let mut after: Vec<(u64, Vec3, Vec3)> = Vec::new();
     for _ in 0..80 {
         app.update();
-        if !shots(&mut app).is_empty() {
-            last_tick = app.world().resource::<AnimClock>().tick();
+        let tick = app.world().resource::<AnimClock>().tick();
+        let mut q = app.world_mut().query::<&StockShot>();
+        for s in q.iter(app.world()) {
+            if let Geom::Model { c, dir } = s.geom && tick > 55 {
+                after.push((tick, c, dir));
+            }
         }
     }
-    assert!((40..=52).contains(&last_tick), "ended with its target at tick 50, last seen at {last_tick}");
+    assert!(after.last().is_some_and(|(tick, ..)| *tick >= 75), "drawn on after its target is gone: {:?}", after.last());
+    let (first, last) = (after.first().unwrap(), after.last().unwrap());
+    assert!(after.iter().all(|(_, _, d)| (*d - first.2).length() < 1e-4), "straight on");
+    let moved = last.1 - first.1;
+    let expected = first.2 * (per_tick * (last.0 - first.0) as f32);
+    assert!((moved - expected).length() < 1.0, "moved {moved}, expected {expected}");
+}
+
+/// The micro drain's drawn flight: it leads a moving aim point, stops on it once within a step, and once its target is
+/// lost flies straight on and never takes it back (read from the executable, static).
+#[test]
+fn micro_drain_flight_leads_stops_on_its_target_and_stays_lost() {
+    let start = ModelFlight::Seek { at: Vec3::ZERO, dir: Vec3::Z, age: 0.0, last_to: None, lost: false };
+    // A target 100 units ahead moving 5 units a tick along x; the shot flies 10 units a tick.
+    let one = start.sought(Some(Vec3::new(0.0, 0.0, 100.0)), 10.0, 1.0);
+    let two = one.sought(Some(Vec3::new(5.0, 0.0, 100.0)), 10.0, 2.0);
+    let ModelFlight::Seek { at, dir, lost, .. } = two else { panic!() };
+    assert!(!lost);
+    // The target crosses the course at half the shot's speed: the front leans ahead of the course.
+    let course = (Vec3::new(5.0, 0.0, 100.0) - Vec3::new(0.0, 0.0, 10.0)).normalize();
+    assert!(dir.x > course.x + 0.3, "front {dir}, course {course}");
+    assert!((at - Vec3::new(0.0, 0.0, 10.0) - dir * 10.0).length() < 1e-4);
+    // Within a step of its aim point it waits on it.
+    let near = ModelFlight::Seek { at: Vec3::new(0.0, 0.0, 95.0), dir: Vec3::Z, age: 5.0, last_to: Some(Vec3::new(0.0, 0.0, 100.0)), lost: false };
+    let ModelFlight::Seek { at, .. } = near.sought(Some(Vec3::new(0.0, 0.0, 100.0)), 10.0, 6.0) else { panic!() };
+    assert_eq!(at, Vec3::new(0.0, 0.0, 100.0));
+    // Lost: straight on, and a target that comes back is not taken again.
+    let gone = one.sought(None, 10.0, 2.0);
+    let back = gone.sought(Some(Vec3::new(500.0, 0.0, 0.0)), 10.0, 3.0);
+    let ModelFlight::Seek { at, dir, lost, .. } = back else { panic!() };
+    assert!(lost);
+    assert_eq!(dir, Vec3::Z);
+    assert!((at - Vec3::new(0.0, 0.0, 30.0)).length() < 1e-4, "{at}");
 }
 
 /// #2333 (B10a): in the Armada II family the commando team in flight is its `shotGeometry` model at unit scale (no
