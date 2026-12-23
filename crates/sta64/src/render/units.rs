@@ -389,6 +389,10 @@ pub fn sync_units(
     if let Some(content) = &content {
         want.retain(|_, u| content.0.unit(u.def).is_none_or(|d| !d.hidden));
     }
+    // A unit a mission script hid (`Edit::Hidden`) goes the same way until the script shows it again: the
+    // original keeps one hidden flag per object, set from the class key and by the script call alike, and
+    // its object draw skips a flagged object whole (read from the executable, static).
+    want.retain(|id, _| !curr.script_reads.is_hidden(*id));
 
     if let Some(mut copies) = copies {
         keep_station_copies(&mut commands, &link, local.0, reveal, content.as_deref(), fog.as_deref(), &want, &mut map, &mut copies, clock.as_deref());
@@ -2058,6 +2062,25 @@ mod view_tests {
         run_to(&mut app, 0);
         assert!(radius(&mut app, 1).is_none(), "the hidden unit has no root");
         assert!(radius(&mut app, 2).is_some());
+    }
+
+    /// A unit a mission script hides loses its root (no model, health bar, hover frame or pick body) and
+    /// gets it back when the script shows it again; a unit beside it stays drawn throughout.
+    #[test]
+    fn a_unit_a_script_hides_is_not_drawn_until_it_is_shown_again() {
+        let units = vec![unit(1, 1, 100, UnitFlags::default()), unit(2, 1, 100, UnitFlags::default())];
+        let seen = vec![(PlayerId(1), vec![EntityId(1), EntityId(2)])];
+        let mut hidden = view(1, units.clone(), seen.clone());
+        hidden.script_reads.hidden = vec![EntityId(1)];
+        let views = vec![view(0, units.clone(), seen.clone()), hidden, view(2, units, seen)];
+        let mut app = app_with(Box::new(Views(views, 0)), Some(PlayerId(1)));
+        app.update();
+        assert!(radius(&mut app, 1).is_some(), "drawn before the script hides it");
+        run_to(&mut app, 1);
+        assert!(radius(&mut app, 1).is_none(), "the hidden unit has no root");
+        assert!(radius(&mut app, 2).is_some(), "the other unit stays drawn");
+        run_to(&mut app, 2);
+        assert!(radius(&mut app, 1).is_some(), "shown again, it is drawn again");
     }
 
     /// A radius an entity already has (the model's, given by `attach_models` first) is kept.
