@@ -44,6 +44,11 @@ fn content(max_crew: Option<i64>) -> Arc<ContentDb> {
         u.hull = n(100);
         b = b.unit(u);
     }
+    let mut rig = UnitDef::new("fx_rig", "constructionrig");
+    rig.race = "fx".into();
+    rig.movement = sta_content::MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 0.2);
+    rig.hull = n(100);
+    b = b.unit(rig);
     let mut base = UnitDef::new("fx_base", "starbase");
     base.race = "fx".into();
     base.hull = n(500);
@@ -203,6 +208,37 @@ fn a_unit_race_set_by_a_script_survives_a_change_of_team_and_is_inherited_by_wha
     assert_eq!(sim.build_view().attrs.races, vec![(yard, "alt".to_string()), (ship, "alt".to_string())]);
     let plain = spawn(&mut sim, "fx_yard", P0);
     assert_eq!(sim.unit_race(plain), Some("fx"));
+}
+
+/// A construction rig's station takes the rig's race when the build starts, not when it completes
+/// (read from the executable, static): the unfinished station already has it, and a later re-race of
+/// the rig does not reach it.
+#[test]
+fn a_rigs_station_takes_the_rigs_race_when_the_build_starts() {
+    let mut sim = game(None);
+    let rig = spawn(&mut sim, "fx_rig", P0);
+    sim.step(&[Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Cargo(P0, 0, n(5000))) }]);
+    assert!(script(&mut sim, Edit::UnitRace(rig, "alt".into())));
+    let station = sim.units.next_id();
+    let at = Vec3 { x: n(110), y: Fixed::ZERO, z: n(100) }; // already in reach
+    let o = Order::Build { builder: rig, what: key(&sim, "fx_station"), at: Some(at) };
+    let out = sim.step(&[Command { player: P0, seq: 2, kind: CommandKind::Order(o) }]);
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{:?}", out.events);
+    assert!(sim.production.is_welding(rig));
+    assert!(sim.unit(station).unwrap().progress.is_some(), "under construction");
+    assert_eq!(sim.unit_race(station), Some("alt"), "the race is the rig's from the start");
+    let db = sim.content().unwrap().clone();
+    let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(restored.unit_race(station), Some("alt"), "kept across a save");
+    assert!(script(&mut sim, Edit::UnitRace(rig, "borg".into())));
+    let mut done = false;
+    for _ in 0..1900 {
+        done |= sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Built { id, .. } if *id == station));
+    }
+    assert!(done, "the station completed");
+    assert_eq!(sim.unit(station).unwrap().progress, None);
+    assert_eq!(sim.unit_race(station), Some("alt"), "a re-race of the rig during the build does not reach it");
+    assert_eq!(sim.unit_race(rig), Some("borg"));
 }
 
 #[test]

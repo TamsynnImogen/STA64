@@ -199,6 +199,10 @@ pub(crate) struct Completions {
     pub gate_rallies: Vec<(EntityId, Vec3)>,
     pub launches: Vec<(EntityId, EntityId, Vec3)>,
     pub replaced_pods: Vec<EntityId>,
+    /// `(station, rig)` for each station a construction rig started welding this tick.
+    pub weld_starts: Vec<(EntityId, EntityId)>,
+    /// Stations whose weld finished this tick.
+    pub welds_done: Vec<EntityId>,
 }
 
 /// `(def, owner, done, started, paid, job id)`.
@@ -959,6 +963,7 @@ impl Production {
                     units.get_mut(id).expect("completed weld").target = target;
                 }
                 events.push(SimEvent::Built { builder, id });
+                completed.welds_done.push(id);
                 if let Some(free) = free_unit::spawn(units, db, eco, id, confinement, events) {
                     completed.free_units.push((id, free));
                 }
@@ -1199,6 +1204,7 @@ impl Production {
                 what: d.def,
             });
             events.push(SimEvent::Spawned { id });
+            completed.weld_starts.push((id, rig));
         }
         completed
     }

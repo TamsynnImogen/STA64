@@ -210,6 +210,11 @@ included, or the first entry (`empty`) when no entry has that name. This
 covers the hull and the construction effect; marks and the radar keep the
 seat colour. Under the Fleet Operations hooks the table is the hooks' list, so
 only a race whose `name` spells one of its race entries gets that entry; give
-your race a `name` the list has if you want its own colour in missions. Every
+your race a `name` the list has if you want its own colour in missions. A
+unit's `race` must spell its race file's `name` exactly, letter case included:
+one that differs only in case finds no race here and keeps its team colour (the
+loader warns about such units). A station a construction rig builds takes the
+rig's race when the build starts, so it is drawn in that race's colour while it
+is under construction. Every
 race is coloured this way in Armada II, Fleet Operations and Roots; Armada I
 is not read yet and keeps the team colour.

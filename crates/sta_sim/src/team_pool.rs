@@ -9,8 +9,9 @@
 //!   build all copy the producer's race (read from the executable, static). A build whose
 //!   definition already carries the builder's race needs no row, so only a
 //!   difference is recorded in [`crate::attrs::Attrs`]. A construction rig's
-//!   station takes the rig's race when the station completes (the original
-//!   copies it when the build starts).
+//!   station takes the rig's race when the rig starts the build, as the original
+//!   copies it (read from the executable, static): a station under construction
+//!   already has it, and a re-race of the rig during the build does not reach it.
 //! - A change of team never re-races a unit. A planet does take the new
 //!   team's race (read from the executable, static); the sim stores no planet race: a colony's
 //!   growth and crew income read its owner's [`Sim::seat_race`] every tick
@@ -59,15 +60,18 @@ impl Sim {
         }
     }
 
-    /// The units the tick's production finished take their builder's race.
-    pub(crate) fn inherit_builder_races(&mut self, from: usize) {
+    /// The units the tick's production finished take their builder's race, and so do the stations
+    /// a construction rig started this tick (`weld_starts`, `(station, rig)`). A station whose weld
+    /// finished (`welds_done`) took its race at the start and is left as it is.
+    pub(crate) fn inherit_builder_races(&mut self, from: usize, weld_starts: &[(EntityId, EntityId)], welds_done: &[EntityId]) {
         let Some(db) = self.content.clone() else { return };
         let built: Vec<(EntityId, EntityId)> = self.events[from..]
             .iter()
             .filter_map(|e| match e {
-                SimEvent::Built { builder, id } => Some((*builder, *id)),
+                SimEvent::Built { builder, id } if !welds_done.contains(id) => Some((*builder, *id)),
                 _ => None,
             })
+            .chain(weld_starts.iter().map(|&(station, rig)| (rig, station)))
             .collect();
         for (builder, id) in built {
             let (Some(race), Some(def)) = (self.unit_race(builder), self.units.get(id).and_then(|u| db.unit(u.def))) else { continue };

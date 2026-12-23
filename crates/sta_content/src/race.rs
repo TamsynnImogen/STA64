@@ -399,6 +399,9 @@ pub struct Races {
     /// letter case and all (see [`Races::case_mismatch`]). One entry per `race#` slot, so the
     /// position is the engine's race number; an empty entry is a slot without a named race.
     authored_names: Vec<String>,
+    /// `(name as written, ODF stem)`, the first race of each exact name, in race order: what a
+    /// unit's `race` finds ([`Races::of_unit_race`]).
+    unit_names: Vec<(String, String)>,
     /// How the loading profile reads `track#` ([`track_rule`]).
     tracks: TrackRule,
     /// Legacy profiles and loaded catalogues are authoritative. Only a bare
@@ -511,13 +514,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new() }, warnings);
+                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new() }, warnings);
+            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
         }
         // Both stock loaders initialise the count to zero before reading it, and the Fleet
         // Operations engines run the stock loader (read from the executables, static). Native
@@ -560,6 +563,7 @@ impl Races {
         let mut officer_events: Vec<(String, String)> = Vec::new();
         let mut gift_denied = Vec::new();
         let mut authored_names = Vec::new();
+        let mut unit_names: Vec<(String, String)> = Vec::new();
         for i in entries {
             let Some(file) = list.str(&format!("race{i}")) else {
                 continue;
@@ -583,6 +587,11 @@ impl Races {
                     {
                         authored_names.resize(slot, String::new());
                         authored_names.extend(o.str("name").map(|n| n.trim().to_owned()));
+                    }
+                    if let Some(written) = o.str("name").map(str::trim)
+                        && !unit_names.iter().any(|(n, _)| n == written)
+                    {
+                        unit_names.push((written.to_owned(), s.clone()));
                     }
                     let text = |k: &str| {
                         o.str(k)
@@ -858,12 +867,18 @@ impl Races {
         collect_latinum_denied.dedup();
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, owner_suffixes, officer_text, log_labels, button_sounds, officer_events, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names }, warnings)
+        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, owner_suffixes, officer_text, log_labels, button_sounds, officer_events, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
         let authored_names = races.iter().map(|r| r.name.clone()).collect();
-        Races { authored_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
+        let mut unit_names: Vec<(String, String)> = Vec::new();
+        for r in &races {
+            if !unit_names.iter().any(|(n, _)| *n == r.name) {
+                unit_names.push((r.name.clone(), r.stem.clone()));
+            }
+        }
+        Races { authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
     }
 
     /// The race whose `name` a unit's `race` value matches only when letter case is ignored, if
@@ -878,7 +893,7 @@ impl Races {
         self.authored_names.iter().find(|n| n.eq_ignore_ascii_case(race)).map(String::as_str)
     }
 
-    /// The team colour table entry each race is drawn in in a scripted mission, by race key (lower case), in race
+    /// The team colour table entry each race is drawn in in a scripted mission, by race `name` as written, in race
     /// order; empty in a profile without the rule. Armada II family: a race keeps the colour of the table entry
     /// whose lookup name equals its `name` exactly (letter case counts), the first entry when none does, and in a
     /// scripted mission an object of that race is drawn in it instead of its team's colour (read from the
@@ -891,14 +906,23 @@ impl Races {
         };
         let mut entries: Vec<(String, u32)> = Vec::new();
         for authored in self.authored_names.iter().filter(|n| !n.is_empty()) {
-            let key = authored.to_ascii_lowercase();
-            if entries.iter().any(|(k, _)| *k == key) {
+            if entries.iter().any(|(k, _)| k == authored) {
                 continue;
             }
             let entry = names.iter().position(|n| n == authored).unwrap_or(0);
-            entries.push((key, u32::try_from(entry).unwrap_or(0)));
+            entries.push((authored.clone(), u32::try_from(entry).unwrap_or(0)));
         }
         entries
+    }
+
+    /// The race a unit's `race` value finds: the first race (in race order) whose `name` equals it
+    /// exactly, letter case included, as every original engine looks it up (read from the
+    /// executables, static). A value that matches only when case is ignored finds none (see
+    /// [`Races::case_mismatch`]). Unlike [`Races::get`], an ODF stem never matches.
+    pub fn of_unit_race(&self, race: &str) -> Option<&RaceDef> {
+        let race = race.trim();
+        let (_, stem) = self.unit_names.iter().find(|(n, _)| n == race)?;
+        self.races.iter().find(|r| r.stem == *stem)
     }
 
     /// A Dominion War `requiredAlliedRace` value as the hook resolves it at
@@ -1871,11 +1895,29 @@ mod tests {
             (stock_only.to_owned(), pos(&ARMADA_TWO_PALETTE_NAMES, stock_only)),
             ("hivefolk".to_owned(), 0),
         ], "an unknown name takes the first entry");
-        // Letter case counts in the table lookup; the first race of a name is the one a unit finds.
-        let case_files = [("races", "numberOfRaces=2\nrace0=four\nrace1=one".to_owned()), ("four", format!("name={shouted}")), ("one", format!("name={both}"))];
+        // Letter case counts in the table lookup and in a unit's race: a name in other letters is a race of its
+        // own (the first entry), and the first race of an exact name is the one a unit finds.
+        let case_files = [
+            ("races", "numberOfRaces=3\nrace0=four\nrace1=one\nrace2=five".to_owned()),
+            ("four", format!("name={shouted}")),
+            ("one", format!("name={both}")),
+            ("five", format!("name={both}")),
+        ];
         let case_files: Vec<(&str, &str)> = case_files.iter().map(|(n, t)| (*n, t.as_str())).collect();
         let (races, _) = Races::load_with_profile(Profile::Sta2Classic, &mut loader(&case_files));
-        assert_eq!(races.mission_colour_entries(Profile::Sta2Classic), [(both.to_owned(), 0)]);
+        assert_eq!(races.mission_colour_entries(Profile::Sta2Classic), [
+            (shouted.clone(), 0),
+            (both.to_owned(), pos(&ARMADA_TWO_PALETTE_NAMES, both)),
+        ]);
+        let text = format!("{} = 1 1 1\n", ARMADA_TWO_PALETTE_NAMES[0]);
+        let palette = crate::TeamPalette::from_entries(&crate::team_palette::parse(&text), Profile::Sta2Classic, None);
+        let db = crate::fake::db().with_team_palette(palette)
+            .with_race_colour_entries(races.mission_colour_entries(Profile::Sta2Classic));
+        assert!(db.mission_race_colour(both).is_some());
+        assert!(db.mission_race_colour(&shouted).is_some());
+        let other_case = format!("{}{}", both[..1].to_ascii_uppercase(), &both[1..]);
+        assert!(other_case != shouted && other_case != both);
+        assert_eq!(db.mission_race_colour(&other_case), None, "a race value in other letters finds no race: team colour");
         let (races, _) = Races::load_with_profile(Profile::Fo4, &mut loader(&files));
         let rows = races.mission_colour_entries(Profile::Fo4);
         assert_eq!(rows[0], (both.to_owned(), pos(fo, both)), "the hooks' list, its own positions");
@@ -1884,6 +1926,26 @@ mod tests {
             let (races, _) = Races::load_with_profile(profile, &mut loader(&files));
             assert!(races.mission_colour_entries(profile).is_empty(), "{profile:?} has no such rule");
         }
+    }
+
+    /// A unit's `race` finds the first race whose `name` equals it exactly; an ODF stem never matches and letter
+    /// case counts. Names invented.
+    #[test]
+    fn a_unit_race_finds_its_race_by_name_not_by_stem() {
+        let (races, _) = Races::load_with(&mut loader(&[
+            ("races", "race0=alpha\nrace1=beta\nrace2=gamma"),
+            ("alpha", "name=beta\ninstantActionSlot=1"),
+            ("beta", "name=Delta\ninstantActionSlot=2"),
+            ("gamma", "name=beta"),
+        ]));
+        assert_eq!(races.get("beta").unwrap().stem, "beta", "the stem lookup finds the file named so");
+        assert_eq!(races.of_unit_race("beta").unwrap().stem, "alpha", "a unit finds the first race named so");
+        assert_eq!(races.of_unit_race(" beta ").unwrap().stem, "alpha");
+        assert_eq!(races.of_unit_race("Delta").unwrap().stem, "beta");
+        assert_eq!(races.of_unit_race("delta"), None, "letter case counts");
+        assert_eq!(races.of_unit_race("gamma"), None, "a stem is not a name");
+        let fixed = Races::from_defs(races.iter().cloned().collect());
+        assert_eq!(fixed.of_unit_race("delta").unwrap().stem, "beta", "built from definitions: their keys");
     }
 
     #[test]

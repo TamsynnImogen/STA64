@@ -220,7 +220,7 @@ fn crew_colour(vfs: &sta_vfs::Vfs, feed: &HudFeed, unit: &sta_sim::UnitView, sto
     let ratio = if max == Fixed::ZERO { 1.0 } else { (now.to_bits() as f64 / max.to_bits() as f64).min(1.0) };
     let (index, _) = sta_content::OdfIndex::build(vfs);
     let (races, _) = sta_content::Races::load(vfs, &index);
-    let race = feed.content.as_ref().and_then(|db| db.unit(unit.def)).and_then(|def| races.get(&def.race));
+    let race = feed.content.as_ref().and_then(|db| db.unit(unit.def)).and_then(|def| races.of_unit_race(&def.race));
     let thresholds = race.map(|race| {
         let odf = sta_assets::a2fmt::odf::Odf::load_layered(&format!("{}.odf",race.stem), |name, version| index.load(vfs,name,version).map(String::into_bytes)).unwrap();
         (odf.get_f32("crewYellowStatus").filter(|v| v.is_finite()).unwrap_or(0.5) as f64,
