@@ -1,4 +1,4 @@
-# buildTime: Roots tooltip modes, exact start-location kinds and the scaled reveal (PR #NN)
+# buildTime: Roots tooltip modes, exact start-location kinds and the scaled reveal (PR #2522)
 
 ## Needs your check
 

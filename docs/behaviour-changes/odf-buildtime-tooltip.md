@@ -1,4 +1,4 @@
-# PR #NN: buildTime: Roots tooltip modes, exact start-location kinds and the scaled reveal
+# PR #2522: buildTime: Roots tooltip modes, exact start-location kinds and the scaled reveal
 
 Evidence grade for every row: read from the executables, static (stock Armada II and the
 Roots engine), except where the row says otherwise.
