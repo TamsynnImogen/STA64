@@ -10,4 +10,4 @@
 - [ ] [FO3] `selectMode`: the 3.x hook sets the group flag for the first result whatever `selectMode` is; its creation consumer is not traced, and STA64 adds no group there (#2300).
 - [ ] [Roots] An order to use a replacement weapon given during a build-queue hold's first delay survives to the release in the hook; STA64 drops it (#2300).
 - [?] [Roots] Does a stop or another order clear a kept order to use a replacement weapon (given short of special energy)? STA64 keeps it until the energy is there, the hold drops it or its target is gone (#2300).
-- [ ] [FO] `warpIn` flight, `warpInSpeed` sentinel and `replacement#Class#Position` under warp-in (#2329).
+- [x] [FO] `warpIn` flight, `warpInSpeed` sentinel and `replacement#Class#Position` under warp-in (#2329). (done in #2329 and #2529: `sta_sim` `warp_in.rs`; its interims are in docs/todo/odf-warp-in-flight.md)

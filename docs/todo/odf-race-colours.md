@@ -7,7 +7,7 @@
 ## Follow-ups
 
 - [ ] Skip conditions: the original's object draw leaves the colour unset for an object carrying either of two object flags whose meaning was not read (read from the executable, static); STA64 colours every raced object. Read what the two flags are.
-- [ ] Radar and marks: the original's radar and selection colour paths were not traced as race colour readers (the colour query's only other caller is the construction effect); STA64 keeps the seat colour there. Confirm on the bench frame.
+- [x] Radar and marks: the original's radar and selection colour paths were not traced as race colour readers (the colour query's only other caller is the construction effect); STA64 keeps the seat colour there. Confirm on the bench frame. (read since: the race colour's only readers are the mission object colour query and its inline copy in the object draw, in stock Armada II, the Roots engine and all three hooks, static; so radar and marks keep the seat colour; the frame stays the bench check above)
 - [ ] A construction rig's station: the original gives it the rig's race when the build starts, STA64 when it completes (`sta_sim::team_pool`), so a station under construction from a re-raced rig is drawn in its definition race's colour until it completes.
 - [ ] Armada I: whether its engine has the rule is not read; `Sta1Classic` keeps the team colour.
 - [ ] A race whose `name` matches a unit's `race` only when letter case is ignored: the original finds no race for the unit (team colour, and stock Armada II stops when one is built); STA64 plays it as that race, so in a mission the unit takes that race's colour.

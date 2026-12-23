@@ -8,5 +8,5 @@
 
 ## Follow-ups
 
-- [ ] FO 4 and Roots: the hook also hides a special's button while a requirement list of its tech item that is flagged to hide is unmet; STA64 applies only the item's own not-buildable flag (docs/todo/odf-button-slot-gate.md).
+- [x] FO 4 and Roots: the hook also hides a special's button while a requirement list of its tech item that is flagged to hide is unmet; STA64 applies only the item's own not-buildable flag (docs/todo/odf-button-slot-gate.md). (done in #2515: `TechTree::hidden_by_unmet_requirement`, asked by the palette in `ui/hud/commands.rs`)
 - [ ] Opt-in data flag (suggestion): a weapon without `special` set has no button in the Armada II family, as in the original; a mod flag could give such weapons their button. The same holds for the seventh special of a single craft, which falls into the never-shown first palette place: an opt-in flag could show it.
