@@ -1,4 +1,4 @@
-# aiName: marauders come from and return to a home off the map
+# aiName: marauders come from and return to a home off the map (PR #2554)
 
 ## Needs your check
 

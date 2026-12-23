@@ -1,4 +1,4 @@
-# PR #0: aiName: marauders come from and return to a home off the map
+# PR #2554: aiName: marauders come from and return to a home off the map
 
 Evidence grade: read from the Roots executable, static; the routine is the same in stock Armada II, Fleet Operations 3.x and 4.0.
 
