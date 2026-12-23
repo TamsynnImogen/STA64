@@ -1,4 +1,4 @@
-# PR #0: aiName: an unowned scavenger tows derelicts to its home
+# PR #2547: aiName: an unowned scavenger tows derelicts to its home
 
 Evidence grade: read from the executable, static (stock Armada II; Roots, Fleet Operations 3.x and 4.0 run the same routine unpatched).
 

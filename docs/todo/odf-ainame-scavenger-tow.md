@@ -1,4 +1,4 @@
-# aiName: an unowned scavenger tows derelicts to its home (PR #0)
+# aiName: an unowned scavenger tows derelicts to its home (PR #2547)
 
 ## Needs your check
 
