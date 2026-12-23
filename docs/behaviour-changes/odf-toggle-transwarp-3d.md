@@ -1,4 +1,4 @@
-# PR #NNNN: Toggle repeats out of reach and the transwarp drive's 3-D front
+# PR #2528: Toggle repeats out of reach and the transwarp drive's 3-D front
 
 Evidence grade: read from the executable, static (Armada II family; the Fleet Operations hooks and the Roots engine leave both paths unchanged).
 
