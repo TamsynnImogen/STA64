@@ -859,7 +859,7 @@ mod tests {
         use crate::render::units::DrawnScale;
         let pick = |active: bool| {
             let mut app = App::new();
-            app.world_mut().spawn((SimEntity(EntityId(1)), SelectRadius(10.0), GlobalTransform::from(Transform::from_xyz(13.0, 0.0, -50.0)), DrawnScale { growth: 1.5, active }));
+            app.world_mut().spawn((SimEntity(EntityId(1)), SelectRadius(10.0), GlobalTransform::from(Transform::from_xyz(13.0, 0.0, -50.0)), DrawnScale { growth: 1.5, active, effects: Vec3::ONE }));
             app.world_mut().run_system_once(|units: Targetable| unit_under(Vec2::ZERO, Ray3d::new(Vec3::ZERO, Dir3::NEG_Z), &units)).unwrap()
         };
         assert_eq!(pick(true), Some(EntityId(1)));

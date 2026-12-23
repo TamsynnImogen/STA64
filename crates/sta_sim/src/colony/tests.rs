@@ -1100,3 +1100,33 @@ fn fleet_operations_pods_fly_at_the_shot_speed() {
         assert_eq!(pop(&sim, planet), Fixed::ZERO, "{profile:?}: the launched pod is still in space");
     }
 }
+
+/// A landing colony ship is drawn smaller as it descends: the view carries its scale, at most 1 and falling with the
+/// clearance left, and only for that ship; the row goes when the ship does.
+#[test]
+fn a_landing_colony_ship_shrinks_in_the_view() {
+    let mut sim = game(stock_pod_content());
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+    let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+    assert!(colonize(&mut sim, 0, ship, planet));
+    for _ in 0..3000 {
+        if sim.colonies.flights.is_landing(ship) { break; }
+        assert_eq!(sim.view().appearance.landing_scale(ship), None, "no scale before the descent");
+        run(&mut sim, 1);
+    }
+    assert!(sim.colonies.flights.is_landing(ship));
+    let mut last = Fixed::ONE;
+    let mut seen = 0;
+    while sim.unit(ship).is_some() && seen < 6000 {
+        let view = sim.view();
+        assert_eq!(view.appearance.landing_scales.len(), 1, "only the landing ship has a row");
+        let s = view.appearance.landing_scale(ship).expect("a landing ship has a scale");
+        assert!(s <= last && s > Fixed::ZERO, "the scale falls and stays above zero: {s:?} after {last:?}");
+        last = s;
+        seen += 1;
+        run(&mut sim, 1);
+    }
+    assert!(sim.unit(ship).is_none(), "descent finishes");
+    assert!(last < Fixed::ONE / Fixed::from_int(2), "near the surface the ship is drawn much smaller: {last:?}");
+    assert!(sim.view().appearance.landing_scales.is_empty());
+}

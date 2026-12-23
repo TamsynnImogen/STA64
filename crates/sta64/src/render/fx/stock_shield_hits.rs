@@ -31,8 +31,9 @@
 //!   authored cap art slightly outside the model-fitted ellipsoid. The reconstructed ring sits on the same
 //!   ellipsoid where the beam ends. The roll about the pole
 //!   is not established (the shortest turn from the pole is taken, INTERIM). A craft drawn at a scale of its own (the
-//!   strategic view's growth of a small craft, `render::units::DrawnScale`) has its caps drawn at that scale too, about
-//!   the shield's centre ([`shield_draw_scale`]). Under Roots every craft's cap takes its `shieldScale` as well, whatever its drawn size
+//!   strategic view's growth of a small craft, a wormhole transit's stretch, a colony ship's landing shrink;
+//!   `render::units::DrawnScale`) has its caps drawn at that scale too, axis by axis of the cap, about the shield's
+//!   centre ([`shield_draw_scale`]). Under Roots every craft's cap takes its `shieldScale` as well, whatever its drawn size
 //!   ([`shield_collision_scale`]; read from the hook and executable, static); the key also moves where a beam ends, and
 //!   the cap's pole follows that end radially. The Fleet
 //!   Operations hooks also double the cap: FO 3.x always, FO 4 and Roots when `SHIELD_EFFECT_RESCALE` is 1
@@ -247,21 +248,27 @@ pub fn shield_collision_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
 }
 
 /// The factor the shield draw puts on a craft's caps, its shields-down drawing and its special bubbles beyond the
-/// ellipsoid fit, given the scale the craft is drawn at this frame (`drawn`, `None` at its own size;
-/// `render::units::DrawnScale`): that scale or 1, and under Roots also the craft's `shieldScale`
+/// ellipsoid fit, per axis of the drawing, given the scale effects the craft is drawn at this frame (`drawn`, `None`
+/// at its own size; `render::units::shield_drawn_scale`): that vector or 1, and under Roots also the craft's
+/// `shieldScale`
 /// ([`shield_collision_scale`]), on every craft. Read from the Roots hook and executable, static: the hook drops the
 /// "drawn scaled" gate of the shield draw and copies the craft's scale (or 1) into a fixed vector that the engine's
 /// key patch then multiplies in place, so the key never compounds over several caps and never reaches the craft's
 /// model. The hook's doubling by `SHIELD_EFFECT_RESCALE` is [`cap_scale`] and multiplies on top.
-pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>, drawn: Option<f32>) -> f32 {
-    drawn.unwrap_or(1.0) * shield_collision_scale(profile, def)
+///
+/// The vector multiplies the drawing's own per-axis scale component by component, as the engine multiplies a shield
+/// drawing's scale by the craft's scale-effect vector (read from the executable, static): for a cap that is its own
+/// axes (z its pole), whichever way the cap faces; an uneven effect (a wormhole transit's stretch) stretches every
+/// cap along its pole.
+pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>, drawn: Option<Vec3>) -> Vec3 {
+    drawn.unwrap_or(Vec3::ONE) * shield_collision_scale(profile, def)
 }
 
 /// The one factor the shield draw puts on every shield-hit drawing of a craft (caps, shields-down bands, special
 /// bubbles): the hook's doubling ([`cap_scale`]) times [`shield_draw_scale`]. Read from the hook and executable,
 /// static: they all go through the same draw. FO 3.x has its own patch of that draw, not measured for the other
 /// drawings, so there only the caps double (docs/todo/odf-roots-shield-draw.md); Roots and FO 4 share it.
-pub fn shield_shell_scale(profile: Profile, shots: &sta_content::rules::ShotCfg, def: Option<&UnitDef>, drawn: Option<f32>) -> f32 {
+pub fn shield_shell_scale(profile: Profile, shots: &sta_content::rules::ShotCfg, def: Option<&UnitDef>, drawn: Option<Vec3>) -> Vec3 {
     let doubling = if matches!(profile, Profile::Fo4 | Profile::FleetOps4) { cap_scale(profile, shots) } else { 1.0 };
     doubling * shield_draw_scale(profile, def, drawn)
 }

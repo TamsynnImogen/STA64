@@ -38,6 +38,9 @@ pub struct AppearanceView {
     /// craft and Armada II smooth-control craft that are not level.
     #[serde(default)]
     pub attitudes: Vec<(EntityId, [Fixed; 2])>,
+    /// Landing colony ships' drawn scales, in entity order ([`crate::colony`]): drawing only.
+    #[serde(default)]
+    pub landing_scales: Vec<(EntityId, Fixed)>,
     /// Draw scales missions wrote (`entity.scale`), in entity order ([`crate::script_draw`]).
     #[serde(default)]
     pub script_scales: Vec<(EntityId, [Fixed; 3])>,
@@ -106,6 +109,10 @@ impl AppearanceView {
         self.model_scales.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.model_scales[i].1)
     }
 
+    pub fn landing_scale(&self, id: EntityId) -> Option<Fixed> {
+        self.landing_scales.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.landing_scales[i].1)
+    }
+
     pub fn script_scale(&self, id: EntityId) -> Option<[Fixed; 3]> {
         self.script_scales.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.script_scales[i].1)
     }
@@ -164,6 +171,7 @@ impl Sim {
                 .or_else(|| crate::kinematics::borg::tilt(unit).map(|t| (unit.id, t)))).collect(),
             probe_scans: self.specials.probe_eyes(self.content.as_deref()).into_iter()
                 .map(|eye| ProbeScanRow { owner: eye.owner, at: eye.pos, range: eye.range }).collect(),
+            landing_scales: self.colonies.landing_scales(),
             script_scales: self.script_draw.scale_rows(),
             seat_colours: self.script_draw.colour_rows(),
         }

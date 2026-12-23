@@ -15,7 +15,7 @@
 //!   `phaser`, flare included ([`drawing_class`]; read from the hooks, static), and the hooks' own torpedo class
 //!   (`unitorpedo`) is drawn by [`hook_spec`]: its sprite when `Sprite` names an entry of the table, else its
 //!   `shotGeometry` model at its own size facing its flight, sprite and emitter nodes included ([`pose_models`];
-//!   read from the hooks, static; #2214). Every other class, and a shot
+//!   read from the hooks, static; #2214); that sprite is drawn with its own blend, additive or not. Every other class, and a shot
 //!   whose ordnance lacks the keys below or whose sprite is not an additive sprite of the
 //!   table, keeps today's drawing in both looks. The switch is [`Effect::Shots`], registered as
 //!   stock here and checked per class in `weapons::spawn_fx`; `Effect::Weapons` is not.
@@ -356,7 +356,7 @@ pub fn stock_spec_in(look: RenderProfile, profile: sta_content::Profile, def: &W
         return None;
     }
     if let Some(spec) = hook_spec(profile, def, table) {
-        return spec.ok();
+        return Some(spec);
     }
     if let Some(spec) = model_spec(profile, def) {
         return Some(spec);
@@ -425,35 +425,40 @@ pub const UNI_TORPEDO_CLASS: &str = "unitorpedo";
 /// hooks' class keeps (read from the executable and the hooks, static).
 pub const UNI_TORPEDO_DEFAULT_RADIUS: f32 = 0.05;
 
+/// Whether `def` is the Fleet Operations hooks' torpedo ([`UNI_TORPEDO_CLASS`]) in a game that runs the hooks.
+fn is_hook_torpedo(profile: sta_content::Profile, def: &WeaponDef) -> bool {
+    profile.has_fo_hook() && def.class.0 == UNI_TORPEDO_CLASS
+}
+
 /// How the Fleet Operations hooks draw their torpedo class ([`UNI_TORPEDO_CLASS`]), or `None` for any other class or
 /// a game without the hooks (read from the hooks, static, the same code in FO 3.x, FO 4 and Roots):
 ///
 /// - its `Sprite` names an entry of the sprite table: that sprite, a screen-aligned square of half size `Radius`,
 ///   always white (the hooks set white; `shotColor` is not read); without `Radius` the engine's default
-///   ([`UNI_TORPEDO_DEFAULT_RADIUS`]). STA64 needs the sprite additive, as for the other sprite shots, else the shot
-///   keeps today's drawing;
+///   ([`UNI_TORPEDO_DEFAULT_RADIUS`]). The hooks draw the sprite with its own material whatever its blend, so a sprite
+///   that blends or cuts out is drawn so too (the blend of each material name is STA64's reading, as for sprite
+///   nodes: `render::sprites`);
 /// - else (no `Sprite`, or one the table lacks): its `shotGeometry` model at the shot, the model's own size, facing
 ///   its flight, the model's sprite and emitter nodes with it;
 /// - neither: nothing (the engine draws an instance without a model; INTERIM for a model the files lack, which the
 ///   engine cannot load either: also nothing).
-pub fn hook_spec(profile: sta_content::Profile, def: &WeaponDef, table: &SpriteTable) -> Option<Result<ShotSpec, &'static str>> {
-    if !profile.has_fo_hook() || def.class.0 != UNI_TORPEDO_CLASS {
+pub fn hook_spec(profile: sta_content::Profile, def: &WeaponDef, table: &SpriteTable) -> Option<ShotSpec> {
+    if !is_hook_torpedo(profile, def) {
         return None;
     }
     let look = &def.look;
     let sprite = look.sprite.as_deref().filter(|name| table.sprite(name).is_some());
     Some(match sprite {
         Some(name) => {
-            let blend = table.sprite(name).map(|s| spr_anim::sprite_blend(&s.material));
             let radius = look.radius.unwrap_or(UNI_TORPEDO_DEFAULT_RADIUS);
-            match blend {
+            if radius <= 0.0 {
                 // A square of no size shows nothing.
-                Some(SpriteBlend::Add) if radius <= 0.0 => Ok(ShotSpec { path: ShotPath::Model, sprite: String::new(), radius: 0.0, length: 0.0, life: 0.0, travel: 0.0, model: None }),
-                Some(SpriteBlend::Add) => Ok(ShotSpec { path: ShotPath::Sprite, sprite: name.to_owned(), radius, length: 0.0, life: 0.0, travel: 0.0, model: None }),
-                _ => Err("its sprite is not additive"),
+                ShotSpec { path: ShotPath::Model, sprite: String::new(), radius: 0.0, length: 0.0, life: 0.0, travel: 0.0, model: None }
+            } else {
+                ShotSpec { path: ShotPath::Sprite, sprite: name.to_owned(), radius, length: 0.0, life: 0.0, travel: 0.0, model: None }
             }
         }
-        None => Ok(ShotSpec { path: ShotPath::Model, sprite: String::new(), radius: 0.0, length: 0.0, life: 0.0, travel: 0.0, model: model_stem(look.geometry.as_deref()) }),
+        None => ShotSpec { path: ShotPath::Model, sprite: String::new(), radius: 0.0, length: 0.0, life: 0.0, travel: 0.0, model: model_stem(look.geometry.as_deref()) },
     })
 }
 
@@ -479,6 +484,9 @@ pub struct ShotSprite {
     pub tile_u: bool,
     /// The rectangle's width in the table's texel space (the length of one repeat).
     pub rect_width: f32,
+    /// How the sprite's material blends. Only a shot that draws with its own blend ([`StockShot::own_blend`]) uses
+    /// it; every other drawing of the sprite adds.
+    pub blend: SpriteBlend,
 }
 
 impl ShotSprite {
@@ -494,7 +502,7 @@ impl ShotSprite {
         if let (Some(d), Some(first)) = (duration.filter(|d| *d > 0.0), anims.first_mut()) {
             first.length = d;
         }
-        Some(ShotSprite { texture: sprite.texture.clone(), rect, anims, tile_u: sprite.tile_u, rect_width: sprite.rect[2].max(1.0) })
+        Some(ShotSprite { texture: sprite.texture.clone(), rect, anims, tile_u: sprite.tile_u, rect_width: sprite.rect[2].max(1.0), blend: spr_anim::sprite_blend(&sprite.material) })
     }
 
     /// The texture rectangle `[u, v, w, h]` at game time `t` seconds, flipbook offsets added.
@@ -741,6 +749,9 @@ pub struct StockShot {
     pub length: f32,
     /// Linear RGB the texture is multiplied with.
     pub colour: Vec3,
+    /// The sprite is drawn with its own material's blend ([`ShotSprite::blend`]), not always added: the hooks'
+    /// torpedo ([`hook_spec`]).
+    pub own_blend: bool,
     /// The ordnance's point light (`lightColor`), if it has one.
     pub light: Option<sta_content::ShotLight>,
     /// A beam's start this frame (its ordnance's place: the light hangs there).
@@ -1065,20 +1076,25 @@ impl StockShots<'_, '_> {
         Some(Body { centre, heading, a1_rotation, radius, shield_hull: shield_hull.copied(), shields_up, planet, hardpoint, shield_scale })
     }
 
-    /// The factor on `id`'s shield caps and shields-down drawing beyond the ellipsoid fit, from the scale it is drawn
-    /// at this frame ([`super::stock_shield_hits::shield_draw_scale`]).
-    pub(super) fn shield_draw_scale(&self, link: &SimLink, id: EntityId) -> f32 {
-        let drawn = self.ents.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| crate::render::units::drawn_scale_of(self.drawn.get(*e).ok()));
-        let Some(content) = self.content.as_ref() else { return drawn.unwrap_or(1.0) };
+    /// Every scale effect `id` is drawn at this frame, per axis (`render::units::shield_drawn_scale`).
+    fn shield_drawn_scale(&self, id: EntityId) -> Option<Vec3> {
+        self.ents.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| crate::render::units::shield_drawn_scale(self.drawn.get(*e).ok()))
+    }
+
+    /// The factor on `id`'s shield caps beyond the ellipsoid fit, per cap axis, from the scale effects it is drawn at
+    /// this frame ([`super::stock_shield_hits::shield_draw_scale`]).
+    pub(super) fn shield_draw_scale(&self, link: &SimLink, id: EntityId) -> Vec3 {
+        let drawn = self.shield_drawn_scale(id);
+        let Some(content) = self.content.as_ref() else { return drawn.unwrap_or(Vec3::ONE) };
         let def = link.curr().unit(id).and_then(|u| content.0.unit(u.def));
         super::stock_shield_hits::shield_draw_scale(content.0.profile(), def, drawn)
     }
 
     /// The factor on `id`'s shields-down bands and special bubbles: the same shell as its caps
     /// ([`super::stock_shield_hits::shield_shell_scale`]).
-    pub(super) fn shield_shell_scale(&self, link: &SimLink, id: EntityId) -> f32 {
-        let drawn = self.ents.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| crate::render::units::drawn_scale_of(self.drawn.get(*e).ok()));
-        let Some(content) = self.content.as_ref() else { return drawn.unwrap_or(1.0) };
+    pub(super) fn shield_shell_scale(&self, link: &SimLink, id: EntityId) -> Vec3 {
+        let drawn = self.shield_drawn_scale(id);
+        let Some(content) = self.content.as_ref() else { return drawn.unwrap_or(Vec3::ONE) };
         let def = link.curr().unit(id).and_then(|u| content.0.unit(u.def));
         super::stock_shield_hits::shield_shell_scale(content.0.profile(), &content.0.rules().shots, def, drawn)
     }
@@ -1267,6 +1283,7 @@ impl StockShots<'_, '_> {
             radius: spec.radius,
             length: spec.length,
             colour,
+            own_blend: spec.path == ShotPath::Sprite && is_hook_torpedo(content.0.profile(), def),
             light: def.look.light.clone(),
             origin: muzzle,
             travel: spec.travel,
@@ -1835,18 +1852,30 @@ pub struct StockShotMaterial {
     pub texture: Handle<Image>,
 }
 
-/// Exactly additive, depth test as the pipeline has it, depth write off, no culling: the stock blend is
-/// source ONE, destination ONE for the colour, so the texture's alpha darkens nothing.
+/// Depth test as the pipeline has it, depth write off, no culling, and the blend source ONE, destination ONE minus the
+/// source's alpha. The shader's additive drawings output alpha 0, which makes this exactly the stock additive blend
+/// (source ONE, destination ONE: the texture's alpha darkens nothing); a shot sprite whose material blends or cuts out
+/// outputs its colour premultiplied by its alpha ([`ShotSprite::blend`]).
 pub fn additive_state(d: &mut RenderPipelineDescriptor) {
     d.primitive.cull_mode = None::<Face>;
     if let Some(ds) = d.depth_stencil.as_mut() {
         ds.depth_write_enabled = Some(false);
     }
-    let one = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add };
+    let over = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
     if let Some(f) = d.fragment.as_mut() {
         for t in f.targets.iter_mut().flatten() {
-            t.blend = Some(BlendState { color: one, alpha: one });
+            t.blend = Some(BlendState { color: over, alpha: over });
         }
+    }
+}
+
+/// The shader's blend code (`flags.w` of [`ShotParams`]) for a sprite of `blend`: 0 additive, 1 alpha blended, 2 cut
+/// out at half alpha.
+pub fn blend_code(blend: SpriteBlend) -> f32 {
+    match blend {
+        SpriteBlend::Add => 0.0,
+        SpriteBlend::Alpha => 1.0,
+        SpriteBlend::Cut => 2.0,
     }
 }
 
@@ -1938,6 +1967,30 @@ fn own_clock_key(sprite: &str) -> String {
 
 const OWN_CLOCK: char = '\u{1}';
 
+/// The batch of the shots of `sprite` drawn with its own `blend` ([`StockShot::own_blend`]): an additive one shares
+/// the sprite's batch, any other blend has a batch of its own, as the blend is the batch material's.
+fn blend_key(sprite: &str, blend: SpriteBlend) -> String {
+    match blend {
+        SpriteBlend::Add => sprite.to_owned(),
+        SpriteBlend::Alpha => format!("{sprite}{BLENDED}"),
+        SpriteBlend::Cut => format!("{sprite}{CUT_OUT}"),
+    }
+}
+
+/// A batch key's sprite name and the blend its shots are drawn with ([`blend_key`]).
+fn split_blend_key(key: &str) -> (&str, SpriteBlend) {
+    if let Some(name) = key.strip_suffix(BLENDED) {
+        (name, SpriteBlend::Alpha)
+    } else if let Some(name) = key.strip_suffix(CUT_OUT) {
+        (name, SpriteBlend::Cut)
+    } else {
+        (key, SpriteBlend::Add)
+    }
+}
+
+const BLENDED: char = '\u{2}';
+const CUT_OUT: char = '\u{3}';
+
 /// One batch per sprite: all its live shots in one mesh, rebuilt every frame.
 #[derive(Resource, Default)]
 pub struct ShotBatches {
@@ -1986,7 +2039,8 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
     let mut geo: BTreeMap<String, Geo> = BTreeMap::new();
     for s in shots {
         let Some(sprite) = sprites.get_lower(&s.sprite) else { continue };
-        let g = geo.entry(s.sprite.clone()).or_default();
+        let key = if s.own_blend { blend_key(&s.sprite, sprite.blend) } else { s.sprite.clone() };
+        let g = geo.entry(key).or_default();
         match s.geom {
             Geom::Segment { a, b } => {
                 let u_end = if s.path == ShotPath::Ribbon && sprite.tile_u { a.distance(b) / sprite.rect_width } else { 1.0 };
@@ -2037,7 +2091,8 @@ fn draw_shots(
     }
     for (key, g) in geo {
         let own_clock = key.ends_with(OWN_CLOCK);
-        let Some(sprite) = sprites.get(key.trim_end_matches(OWN_CLOCK)) else { continue };
+        let (name, blend) = split_blend_key(key.trim_end_matches(OWN_CLOCK));
+        let Some(sprite) = sprites.get(name) else { continue };
         if !batches.map.contains_key(&key) {
             if g.idx.is_empty() {
                 continue;
@@ -2061,7 +2116,7 @@ fn draw_shots(
         let params = if own_clock {
             ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: Vec4::ONE }
         } else {
-            ShotParams { rect: Vec4::from(sprite.rect_at(t)), flags: Vec4::new(f32::from(sprite.tile_u), 0.0, 0.0, 0.0), tint: Vec4::ONE }
+            ShotParams { rect: Vec4::from(sprite.rect_at(t)), flags: Vec4::new(f32::from(sprite.tile_u), 0.0, 0.0, blend_code(blend)), tint: Vec4::ONE }
         };
         if mats.get(&b.material).is_some_and(|m| m.params != params)
             && let Some(mut m) = mats.get_mut(&b.material)

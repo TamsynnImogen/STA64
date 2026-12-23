@@ -204,7 +204,8 @@ craft's shield where shots meet it: a beam ends on that larger shield, about the
 same centre, and a torpedo detonates on it; its shield hits, shields-down drawing and special-weapon shield
 bubbles are drawn `shieldScale` times larger as well, on every craft; 0, the
 default, or a negative value changes nothing. A small craft
-drawn larger in the normal view (see [Models](../models/#small-craft-in-the-normal-view))
+drawn larger in the normal view, stretched in a wormhole's transit or shrinking
+as a colony ship lands (see [Models](../models/#small-craft-in-the-normal-view))
 has them drawn at that size too, times the key. It also makes a craft's selection
 bubble (the Armada II look's selection effect) that many times larger; a station or
 other object keeps its size. Its other Roots effect, the size of the default Roots selection marker, is not
@@ -393,7 +394,9 @@ Under the Fleet Operations profiles (FO 3.x, FO 4 and Roots) a torpedo of the
 hooks' own class (`classLabel = "unitorpedo"`) is drawn the way the hooks draw
 it. When its `Sprite` names an entry of the sprite table, it is that sprite, a
 square of half size `Radius` facing the camera, always white (`shotColor` does
-not tint it). Otherwise it is its `shotGeometry` model at the model's own size,
+not tint it), drawn with the sprite's own material whatever its blend: an
+additive sprite adds, an alpha-blended one blends and an `alphathreshold` one is
+cut out at half alpha. Otherwise it is its `shotGeometry` model at the model's own size,
 its front along its flight, with the model's sprite and emitter nodes (glows,
 flares, trails). So give a torpedo its own model and leave out `Sprite` (or name
 one the table lacks) to have it drawn as that model. With neither a usable
@@ -497,8 +500,7 @@ ordnance's boarding effect (`boardingRate`), and carry it over to the new vessel
 of a replacement; both draw this bubble. A craft that already runs one gets no
 second bubble and no extra time. Captures by transporter, commando team or
 holding beam, and a derelict taken without a fight, give none. In the Roots
-profile the bubble should take `shieldScale` like every shield draw; STA64 does
-not scale it yet.
+profile the bubble takes `shieldScale` like every shield draw.
 A name that is not one of the game's effects draws the
 struck craft's `ShieldDown` model in the Roots profile when it has one, and
 otherwise the plain hit (the original games fail there). The Native profile

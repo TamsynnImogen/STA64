@@ -13,7 +13,8 @@
 //! - **Frame**: the target's transform, then the shield ellipsoid's axes divided by the model's database radius
 //!   (`stock_shield_hits::database_radius`), so a model whose vertices lie at its database radius lies on the ellipsoid (read from data, measured). The
 //!   ellipsoid is `impacts::shield_axes` (INTERIM, until SIM-32). It shares the caps' draw: a craft drawn at a scale
-//!   of its own (the strategic view's growth of a small craft) has it drawn at that scale, and under Roots every craft's is
+//!   of its own (the strategic view's growth of a small craft, a wormhole transit's stretch, a colony ship's landing
+//!   shrink) has it drawn at that scale, axis by axis of the craft, and under Roots every craft's is
 //!   also times its `shieldScale`, drawn size or not (read from the hook and executable, static;
 //!   `stock_shield_hits::shield_draw_scale`).
 //! - **When**: the bands appear in the tick a shield pool reaches zero (the sim's `ShieldsDown` event, measured) and

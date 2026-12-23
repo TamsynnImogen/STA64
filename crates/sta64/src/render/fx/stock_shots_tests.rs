@@ -384,9 +384,9 @@ fn the_material_adds_exactly_and_writes_no_depth() {
         ..default()
     };
     additive_state(&mut d);
-    let one = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add };
+    let over = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
     let target = d.fragment.as_ref().unwrap().targets[0].as_ref().unwrap();
-    assert_eq!(target.blend, Some(BlendState { color: one, alpha: one }), "source ONE, destination ONE: the texture's alpha darkens nothing");
+    assert_eq!(target.blend, Some(BlendState { color: over, alpha: over }), "premultiplied: an additive drawing outputs alpha 0 and so adds exactly");
     let ds = d.depth_stencil.as_ref().unwrap();
     assert_eq!(ds.depth_write_enabled, Some(false), "depth write off");
     assert_eq!(ds.depth_compare, Some(bevy::render::render_resource::CompareFunction::GreaterEqual), "the depth test stays as the pipeline has it");
@@ -403,6 +403,32 @@ fn the_shader_preserves_stock_colour_and_alpha_in_ldr() {
     ));
     assert!(src.contains("let emission = texel.rgb * in.color.rgb * k.tint.rgb;"));
     assert!(src.contains("vec4<f32>(emission, 0.0)"));
+    // Only the blend code (flags.w) makes a drawing other than additive: alpha 0 out, the frame's alpha untouched.
+    assert!(src.contains("vec4<f32>(emission * texel.a, texel.a)"));
+}
+
+/// The Fleet Operations hooks draw their torpedo's sprite with the sprite's own material, whatever its blend (read
+/// from the hooks, static): a hook torpedo of a blending sprite goes to a batch of that blend, while every other
+/// drawing of the same sprite (a muzzle flare, any other shot) still adds. Invented names.
+#[test]
+fn a_hook_torpedo_sprite_is_drawn_with_its_own_blend_and_nothing_else_is() {
+    let t = table();
+    let db = ContentBuilder::default().profile(sta_content::Profile::Fo4).weapon(uni_torpedo("w", None, Some("alphaspr"))).weapon(uni_torpedo("w2", None, Some("torpspr"))).build().unwrap();
+    let sprites = ShotSprites::build(&t, &db);
+    assert_eq!(sprites.get("alphaspr").map(|s| s.blend), Some(SpriteBlend::Alpha));
+    assert_eq!(sprites.get("torpspr").map(|s| s.blend), Some(SpriteBlend::Add));
+    let shot = |sprite: &str, own_blend: bool| StockShot { own_blend, ..authored_shot(ShotPath::Sprite, Geom::Billboard { c: Vec3::ZERO }, 2.0, sprite) };
+    let shots = [shot("alphaspr", true), shot("alphaspr", false), shot("torpspr", true)];
+    let geo = lay_out(shots.iter(), std::iter::empty(), std::iter::empty(), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y);
+    let blended = blend_key("alphaspr", SpriteBlend::Alpha);
+    assert_eq!(geo[&blended].idx.len(), 6, "the hook torpedo's quad, in a batch of its blend");
+    assert_eq!(geo["alphaspr"].idx.len(), 6, "the same sprite elsewhere adds");
+    assert_eq!(geo["torpspr"].idx.len(), 6, "an additive sprite stays in its sprite's batch");
+    assert_eq!(geo.len(), 3);
+    assert_eq!(split_blend_key(&blended), ("alphaspr", SpriteBlend::Alpha));
+    assert_eq!(split_blend_key(&blend_key("x", SpriteBlend::Cut)), ("x", SpriteBlend::Cut));
+    assert_eq!(split_blend_key("x"), ("x", SpriteBlend::Add));
+    assert_eq!([SpriteBlend::Add, SpriteBlend::Alpha, SpriteBlend::Cut].map(blend_code), [0.0, 1.0, 2.0]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1842,6 +1868,7 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         radius,
         length: 0.0,
         colour: Vec3::ONE,
+        own_blend: false,
         light: None,
         origin: Vec3::ZERO,
         travel: 0.0,
@@ -2373,8 +2400,9 @@ fn a_hook_torpedo_takes_its_sprite_over_its_model_and_draws_nothing_without_eith
         assert_eq!((model.path, model.model.as_deref()), (ShotPath::Model, Some("wuni_a")), "{profile:?}");
         let nothing = spec(&uni_torpedo("w", None, None)).expect("a shot that draws nothing");
         assert_eq!((nothing.path, nothing.model), (ShotPath::Model, None), "{profile:?}");
-        // A sprite STA64 cannot draw the stock way keeps today's drawing.
-        assert_eq!(spec(&uni_torpedo("w", Some("wuni_a.sod"), Some("alphaspr"))), None, "{profile:?}");
+        // A sprite whose material is not additive is still the hooks' drawing (with its own blend, `lay_out`).
+        let blended = spec(&uni_torpedo("w", Some("wuni_a.sod"), Some("alphaspr"))).expect("a sprite shot");
+        assert_eq!((blended.path, blended.sprite.as_str()), (ShotPath::Sprite, "alphaspr"), "{profile:?}");
         // The engine's own torpedo class draws its sprite and never its model, also under the hooks.
         let photon = WeaponDef { look: ShotLook { geometry: Some("wuni_a.sod".into()), ..torpedo().look }, ..torpedo() };
         assert_eq!(spec(&photon).map(|s| (s.path, s.model)), Some((ShotPath::Sprite, None)), "{profile:?}");

@@ -295,6 +295,11 @@ pub(crate) fn cancelled_population(at_start: Fixed, now: Fixed, launched: Fixed)
 }
 
 impl Colonies {
+    /// Each landing colony ship's drawn scale, in entity order (`AppearanceView::landing_scales`).
+    pub(crate) fn landing_scales(&self) -> Vec<(EntityId, Fixed)> {
+        self.flights.landing_scales()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.planets.is_empty() && self.ships.is_empty() && self.flights.is_empty()
     }

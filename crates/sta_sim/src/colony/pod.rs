@@ -60,6 +60,13 @@ impl Flights {
         self.landings.contains_key(&id)
     }
 
+    /// Each landing colony ship's drawn scale, in entity order: ((clearance left / clearance at the start) * 30 + 1)
+    /// / 31, at most 1, the same fraction that slows its descent. The engine puts it on the ship as a scale effect
+    /// every update of the landing (read from the Armada II executable, static); drawing only.
+    pub(crate) fn landing_scales(&self) -> Vec<(EntityId, Fixed)> {
+        self.landings.iter().map(|(&ship, l)| (ship, slow_fraction(l.remaining, l.initial_clearance))).collect()
+    }
+
     pub(super) fn hash_into(&self, h: &mut Fnv) {
         if self.is_empty() { return; }
         h.str("colony-flights");
