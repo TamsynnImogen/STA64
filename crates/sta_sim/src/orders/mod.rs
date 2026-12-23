@@ -174,13 +174,14 @@ pub enum A1OrderMode {
 impl Sim {
     /// Every profile: the Armada II mode queries (`InStopMode`, `InAttackMode`,
     /// `OutOfSpecialAttackMode`, `GetCurrentCommand`) read the same process state. An Armada II
-    /// family unit without a behaviour controller has no process and so no mode: it is in neither
-    /// stop nor attack mode, nor out of special attack (read from the executable, static; #2400).
+    /// family unit without a behaviour controller, or with the mine controller, has no craft
+    /// process and so no mode: it is in neither stop nor attack mode, nor out of special attack
+    /// (read from the executable, static; #2400).
     pub(crate) fn a1_order_modes(&self) -> Vec<(EntityId, A1OrderMode)> {
         self.units.iter().filter_map(|unit| {
             let id = unit.id;
             if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) || unit.hull[0] <= Fixed::ZERO
-                || unit.flags.contains(crate::view::UnitFlags::DYING) || self.without_controller(id)
+                || unit.flags.contains(crate::view::UnitFlags::DYING) || !self.takes_up_commands(id)
             {
                 return None;
             }

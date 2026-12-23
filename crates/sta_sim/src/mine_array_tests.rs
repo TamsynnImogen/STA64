@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{ContentDb, MapDef, MineArray, MoveStats, Profile, SelfDestructBlast, UnitDef};
+use sta_content::{ContentDb, Controller, MapDef, MineArray, MoveStats, Profile, SelfDestructBlast, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
 use crate::{Sim, WorldSource};
@@ -29,7 +29,12 @@ fn keys() -> MineArray {
 }
 
 fn content(profile: Profile, mine: MineArray) -> ContentDb {
+    content_with(profile, mine, Some(Controller::Mine))
+}
+
+fn content_with(profile: Profile, mine: MineArray, controller: Option<Controller>) -> ContentDb {
     let mut m = UnitDef::new("mine", "minearray");
+    m.controller = controller;
     m.hull = f(50.0);
     m.mine_array = Some(mine);
     m.self_destruct_blast = Some(SelfDestructBlast { damage: f(40.0), radius_factor: Fixed::ONE, rate: f(300.0), variance: Fixed::ZERO, crew_loss: Default::default() });
@@ -41,10 +46,14 @@ fn content(profile: Profile, mine: MineArray) -> ContentDb {
 }
 
 fn world(profile: Profile, mine: MineArray) -> Sim {
+    world_of(content(profile, mine))
+}
+
+fn world_of(content: ContentDb) -> Sim {
     let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
     Sim::from_setup(&GameSetup {
         seed: 3,
-        content: Arc::new(content(profile, mine)),
+        content: Arc::new(content),
         map: Arc::new(MapDef::empty()),
         options: GameOptions::default(),
         players: vec![seat(0), seat(1)],
@@ -249,4 +258,19 @@ fn a_mine_row_of_another_unit_is_refused() {
     let row = sim.mine_arrays.rows()[0].1;
     sim.mine_arrays = crate::mine_array::MineArrays::restore(vec![(ship, row)]).unwrap();
     assert!(Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).is_err());
+}
+
+/// The chase is the mine controller's, not the class's: a mine array that names another controller
+/// stays where it was made with an enemy in reach (Armada II family; read from the executable,
+/// static). Before: every mine array chased.
+#[test]
+fn a_mine_array_naming_another_controller_does_not_chase() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = world_of(content_with(profile, keys(), Some(Controller::Craft)));
+        let mine = spawn(&mut sim, "mine", 0, at(0));
+        spawn(&mut sim, "ship", 1, at(110));
+        run(&mut sim, 30);
+        assert_eq!(sim.units.get(mine).unwrap().pos, at(0), "{profile:?}");
+        assert!(sim.mine_arrays.is_empty(), "{profile:?}");
+    }
 }

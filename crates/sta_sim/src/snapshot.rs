@@ -2205,7 +2205,7 @@ impl Sim {
         }
         let mine_ok = |id: &EntityId| {
             sim.units.get(*id).is_some_and(|u| {
-                sim.content.as_deref().is_some_and(|db| db.profile().is_armada2() && db.unit(u.def).is_some_and(|d| d.mine_array.is_some()))
+                sim.content.as_deref().is_some_and(|db| db.unit(u.def).is_some_and(|d| crate::mine_array::chases(db, d)))
             })
         };
         if !mine_rows.iter().all(|(id, _)| mine_ok(id)) {
