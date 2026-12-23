@@ -143,28 +143,24 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
             _ => {}
         }
         if profile.is_armada2() {
-            u.build_radius = build_radius(vfs, u, profile, &mut classes, &mut table);
+            u.build_radius = build_radius(vfs, u, &mut classes, &mut table);
         }
     }
     warnings
 }
 
 /// The engine's class radius of `u` for the build exit, the fallback node and the rally (Armada II
-/// family; read from the executable, static; Fleet Operations 3.x and Evolution assumed): Roots
-/// takes a positive `collisionRadius` as the object's radius, every other engine and an unset or
-/// non-positive value take the model's class sphere radius ([`crate::model_sphere`], sprite nodes
-/// included), which `classes` keeps per model, scale and `shieldPad`. Stock Armada II, Fleet
-/// Operations 3.x and Evolution read no size from `collisionRadius` (the key file).
+/// family; read from the executables, static, the same in stock and Roots; Fleet Operations 3.x and
+/// Evolution assumed): the model's class sphere radius ([`crate::model_sphere`], the largest
+/// shield-ellipsoid radius, sprite nodes included), which `classes` keeps per model, scale and
+/// `shieldPad`. Roots' `collisionRadius` sets only the object radius its AI-agent test reads, which
+/// the exit never reads, and the other engines read no size from it.
 fn build_radius(
     vfs: &sta_vfs::Vfs,
     u: &UnitDef,
-    profile: Profile,
     classes: &mut BTreeMap<(String, u32, u32), Fixed>,
     table: &mut Option<a2fmt::spr::SpriteTable>,
 ) -> Fixed {
-    if profile == Profile::Fo4 && let Some(r) = u.stats.collision_radius.filter(|r| *r > Fixed::ZERO) {
-        return r;
-    }
     let pad = u.stats.shield_pad.map_or(Ellipsoid::DEFAULT_SHIELD_PAD, Fixed::to_f32);
     let key = (u.model.trim().to_ascii_lowercase(), u.scale.to_f32().to_bits(), pad.to_bits());
     if let Some(r) = classes.get(&key) {
@@ -509,13 +505,13 @@ mod tests {
     }
 
     /// The Armada II family measures the build fallback, exit leg and rally by the engine's class
-    /// radius: Roots takes a positive `collisionRadius`, no other profile reads a size from it, and a
-    /// definition with no model keeps no class radius (the collision radius stands in). Invented values.
+    /// radius: no profile, Roots included, takes a size from `collisionRadius`, and a definition
+    /// with no model keeps no class radius (the collision radius stands in). Invented values.
     #[test]
     fn the_build_radius_is_the_class_radius_in_the_armada_ii_family() {
         let vfs = sta_vfs::Vfs::default();
         for (profile, authored, expected) in [
-            (Profile::Fo4, Some(7.0), 7.0),
+            (Profile::Fo4, Some(7.0), 0.0),
             (Profile::Fo4, Some(0.0), 0.0),
             (Profile::Fo4, None, 0.0),
             (Profile::Sta2Classic, Some(7.0), 0.0),

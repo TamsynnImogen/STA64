@@ -683,8 +683,9 @@ Each effect scores the position in its own way:
   second, an enemy with shields is in view and the assessed enemies' summed
   `attackPower` is above a small minimum: a fixed high score when the caster's
   hull or crew is down to a quarter, otherwise a score that grows with that
-  summed `attackPower`, aimed at the enemies' mean position (not chosen while
-  that position lies beyond the weapon's `range` from the caster). The original's
+  summed `attackPower`, aimed at the enemies' mean position and fired at once,
+  even when that position lies beyond the weapon's `range` from the caster
+  (the computer's own cast has no distance test). The original's
   second way of aiming it, at the most threatened spot of the computer team's
   threat map, is not built yet.
 

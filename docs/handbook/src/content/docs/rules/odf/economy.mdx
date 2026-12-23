@@ -105,8 +105,9 @@ Each profile reads the freighter and economy keys its original game reads:
   that node is missing from the model, or the key is empty, the unit appears
   ahead of the yard along its forward axis, at a distance proportional to the
   yard's class radius, not at its centre. The class radius is the model's size
-  as the game measures it (sprite nodes included); only in Roots does a positive
-  `collisionRadius` set it instead, the other games read no size from that key.
+  as the game measures it: the largest radius of its shield ellipsoid, whose box
+  takes in every node, sprite nodes included. `collisionRadius` does not change
+  it in any game.
   The new ship then flies straight
   along the node's forward axis, climbing or diving with it, until it is 1.1
   times the two units' class radii past the node, and only then turns to

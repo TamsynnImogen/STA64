@@ -319,8 +319,10 @@ impl Sim {
             self.ready_automatic_a2(db, unit, def, weapon, cast.slot)
         };
         if ready && !self.cease_fire_holds(weapon) {
+            // The Armada II family computer fires a special at its point with no distance test.
+            let reach = if db.profile().is_armada2() { super::a1::Reach::Any } else { super::a1::Reach::Range };
             let _ = self.order_a2_special(db, owner, cast.caster, cast.slot, cast.target)
-                .or_else(|| self.order_a1_special(db, owner, cast.caster, cast.slot, cast.target));
+                .or_else(|| self.order_a1_special_within(db, owner, cast.caster, cast.slot, cast.target, reach));
         }
     }
 

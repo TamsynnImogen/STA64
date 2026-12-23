@@ -1299,7 +1299,7 @@ fn gate_run(sim: &mut Sim, first: &[Command], craft: EntityId, ticks: u32) -> Ga
 fn every_armada_two_engine_flies_the_stock_splines_and_sounds_at_the_entry_gate() {
     let ends = [(1000, 0), (5000, 5000)];
     for profile in A2_FAMILY {
-        // The entry gate has the lower id, then the higher one.
+        // The entry gate is the earlier-created one, then the later one.
         for entry in [0usize, 1] {
             let d = db_of(profile, false);
             let (mut sim, _, _) = world_of(&d, &ends, &[]);
@@ -1337,12 +1337,30 @@ fn a_stuffed_craft_opens_its_gate_and_the_partner_sounds_the_closing() {
         let d = db_of(profile, false);
         let (mut sim, a, _) = world_of(&d, &[(1000, 0), (5000, 5000)], &[]);
         let gates = [label_id(&sim, "G0"), label_id(&sim, "G1")];
-        // The stuffed gate has the lower id, so its partner's sound is not the id-order one.
+        // The stuffed gate is the earlier-created one: its partner sounds the closing by the queue rule,
+        // which the creation order would give too; the tie rule is tested apart.
         let stuff = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::Wormhole(WormholeEdit::Stuff(gates[0], a))) };
         let run = gate_run(&mut sim, &[stuff], a, 30 * 30);
         assert_eq!(run.phases, [TransitPhase::Exiting], "{profile:?}");
         assert_eq!(run.opening, [gates[0]], "{profile:?}: the stuffed gate opens");
         assert_eq!(run.closing, [gates[1]], "{profile:?}: the craft left the stuffed gate's queue, so its partner sounds");
+    }
+}
+
+/// Two craft that go into both gates of a pair on the same tick: the original steps the newest
+/// object first, so the later-created gate (STA64's higher id) sounds the opening.
+#[test]
+fn a_tie_between_both_gates_sounds_the_later_created_one() {
+    let ends = [(1000, 0), (5000, 5000)];
+    for profile in A2_FAMILY {
+        let d = db_of(profile, false);
+        let (mut sim, _, _) = world_of(&d, &ends, &[]);
+        let gates = [label_id(&sim, "G0"), label_id(&sim, "G1")];
+        assert!(gates[0] < gates[1], "{profile:?}: G0 is created first");
+        let craft = ends.map(|at| sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(at.0 - 300, at.1), (Fixed::ONE, Fixed::ZERO)).unwrap());
+        let orders = [move_order(PlayerId(1), 1, vec![craft[0]], v(ends[0].0, ends[0].1)), move_order(PlayerId(1), 2, vec![craft[1]], v(ends[1].0, ends[1].1))];
+        let run = gate_run(&mut sim, &orders, craft[0], 30 * 40);
+        assert_eq!(run.opening, [gates[1]], "{profile:?}: one opening, at the later-created gate");
     }
 }
 
