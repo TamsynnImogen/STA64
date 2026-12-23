@@ -132,6 +132,30 @@ impl Sim {
         }
     }
 
+    /// Roots: the idle hook fighters with a carrier that fire nothing on their own this tick.
+    ///
+    /// Under the Evolution and Roots hooks an idle fighter-controller craft with a carrier flies a
+    /// cloverleaf around it and picks no target of its own (read from the hooks, static). Roots'
+    /// engine adds to the cloverleaf a regular shot each update at the craft's own fire choice
+    /// for the hook's fighter class, while the craft is idle and the craft it circles, its
+    /// carrier, is neither at green alert nor scouting (read from the executable, static; that the
+    /// circled craft is the carrier follows from the hook's idle routine). The craft's own alert
+    /// still gates its fire choice, as everywhere. So an idle fighter fires on its own only while
+    /// its carrier allows it. Evolution's idle fighter, which fires nothing at all there, keeps
+    /// STA64's idle fire for now: STA64 lacks its carrier-guard attack.
+    pub(crate) fn fighters_holding_idle_fire(&self, db: &ContentDb) -> Vec<EntityId> {
+        if db.profile() != sta_content::Profile::Fo4 { return Vec::new(); }
+        self.fleet_ops4.fighters.iter().filter_map(|(&id, link)| {
+            let carrier = link.carrier?;
+            let unit = self.units.get(id)?;
+            let def = db.unit(unit.def)?;
+            let idle = unit.target.is_none() && self.weapons.attack_of(id).is_none() && self.scripted.job(id).is_none();
+            let scouting = matches!(self.scripted.job(carrier), Some(crate::orders::Job::Scout { .. } | crate::orders::Job::A1Scout(_)));
+            (def.fighter.is_some() && def.controller == Some(sta_content::Controller::Fighter) && idle
+                && (self.assist_gate(carrier) || scouting)).then_some(id)
+        }).collect()
+    }
+
     pub(crate) fn step_fighters(&mut self) {
         let Some(db) = self.content.clone().filter(|db| db.profile().has_fo_hook()) else { return };
         let fighters: Vec<_> = self.units.iter().filter(|u| db.unit(u.def).is_some_and(|d| d.fighter.is_some())).map(|u| u.id).collect();
@@ -266,6 +290,55 @@ mod tests {
         assert_eq!(sim.view().cease_fire_until, 0);
     }
 
+    /// Roots: an idle hook fighter fires on its own only while its carrier is neither at green alert
+    /// nor scouting; the other hook builds keep STA64's idle fire, and so does a fighter-class craft
+    /// that names another controller.
+    #[test]
+    fn a_roots_idle_fighter_fires_only_while_its_carrier_is_not_green() {
+        use crate::command::{AlertState, Command, CommandKind, Order};
+        use sta_content::{Controller, DefRef, Hardpoint, WeaponDef, WeaponKind};
+        for (profile, controller, holds) in [
+            (Profile::Fo4, Some(Controller::Fighter), true),
+            (Profile::Fo4, None, false),
+            (Profile::FleetOps4, Some(Controller::Fighter), false),
+        ] {
+            let fires = |green: bool| {
+                let mut gun = WeaponDef::new("fixture_gun", "phaser", WeaponKind::Beam);
+                gun.range = Fixed::from_int(600);
+                gun.damage = Fixed::ONE;
+                gun.refire = 1;
+                let mut fighter = UnitDef::new("fixture_fighter", "fighter");
+                fighter.hull = Fixed::from_int(100);
+                fighter.sensor = Fixed::from_int(800);
+                fighter.controller = controller;
+                fighter.hardpoints.push(Hardpoint { weapon: DefRef::new("fixture_gun"), node: "hp01".into(), arc: None });
+                fighter.fighter = Some(FighterDef { carriers: Lookup { base: Fixed::ZERO, rows: [("mothership".into(), Fixed::ONE)].into() },
+                    operation_range: Fixed::ZERO, clears_fog: true });
+                let mut carrier = UnitDef::new("mothership", "craft");
+                carrier.hull = Fixed::from_int(100);
+                let mut dummy = UnitDef::new("dummy", "craft");
+                dummy.hull = Fixed::from_int(1000);
+                let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+                    .weapon(gun).unit(fighter).unit(carrier).unit(dummy).build().unwrap());
+                let seats = [1, 2].map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fixture".into(), control: Control::Idle });
+                let mut sim = Sim::from_setup(&GameSetup { seed: 5, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
+                    players: seats.to_vec(), options: GameOptions::default() });
+                // Both craft face the enemy ahead of them.
+                let spawn = |sim: &mut Sim, name, (x, z), owner| sim.spawn_def(db.key(name).unwrap(), owner,
+                    Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+                let carrier = spawn(&mut sim, "mothership", (-40, 0), PlayerId(1));
+                let fighter = spawn(&mut sim, "fixture_fighter", (0, 0), PlayerId(1));
+                spawn(&mut sim, "dummy", (0, 240), PlayerId(2));
+                let alert = |units, level| Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Alert { units, level }) };
+                let carrier_level = if green { AlertState::Green } else { AlertState::Red };
+                sim.step(&[alert(vec![fighter], AlertState::Red), alert(vec![carrier], carrier_level)]);
+                (0..18 * TICK_HZ).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == fighter)))
+            };
+            assert!(fires(false), "{profile:?} {controller:?}: the carrier at red lets its idle fighter fire");
+            assert_eq!(fires(true), !holds, "{profile:?} {controller:?}: carrier at green");
+        }
+    }
+
     #[test]
     fn fighters_keep_their_carrier_and_shipyard_upgrades_belong_to_one_yard() {
         for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Sta2Classic] {
@@ -326,3 +399,4 @@ mod tests {
         assert_eq!(sim.fleet_ops4.fighters[&fighter].carrier, Some(second), "{profile:?}");
     }
 }
+

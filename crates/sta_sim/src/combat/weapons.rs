@@ -746,6 +746,10 @@ pub struct Weapons {
     /// construction ship flying to its site or building). Set by the sim
     /// before each step from production state; not state of its own.
     held: Vec<EntityId>,
+    /// Idle units that fire nothing on their own initiative this tick, whatever their alert (an idle
+    /// Roots hook fighter whose carrier is at green or scouting, `fleet_ops4`). Ascending id. Set by
+    /// the sim before each step; not state of its own.
+    quiet: Vec<EntityId>,
     /// Craft that fire one weapon alone this tick, with that weapon (a missile controller whose
     /// detonator is a regular weapon, `orders::missile_detonator`). Ascending id. Set by the sim
     /// before each step; not state of its own.
@@ -821,6 +825,7 @@ impl Weapons {
             legacy_damage_through: 0,
             pd: Pd::from_rec(r.pd)?,
             held: Vec::new(),
+            quiet: Vec::new(),
             sole: Vec::new(),
             attack_points: Vec::new(),
             hidden: Vec::new(),
@@ -1245,6 +1250,13 @@ impl Weapons {
         ids.sort();
         ids.dedup();
         self.held = ids;
+    }
+
+    /// The idle units that fire nothing on their own initiative this tick (see the field).
+    pub(crate) fn quiet_idle_fire(&mut self, mut ids: Vec<EntityId>) {
+        ids.sort_unstable();
+        ids.dedup();
+        self.quiet = ids;
     }
 
     pub(crate) fn fire_only(&mut self, rows: Vec<(EntityId, ContentKey)>) {
@@ -1791,6 +1803,7 @@ impl Weapons {
             let point_order = self.attack_points.binary_search_by_key(&u.id, |row| row.0)
                 .ok().map(|i| self.attack_points[i].1);
             let opportunity = match alerts.opportunity(u.id, tick, armada1) {
+                _ if self.quiet.binary_search(&u.id).is_ok() => Opportunity::No,
                 // Armada I: a cloaked unit at red only returns fire.
                 Opportunity::Any if armada1 && u.flags.contains(UnitFlags::CLOAKED) => Opportunity::Attackers,
                 other => other,

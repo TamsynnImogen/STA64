@@ -33,7 +33,9 @@
 //!     controller), and neither fires through the craft's routine nor casts on its own; the mine
 //!     array's own chase and return home is the class's (`mine_array`).
 //!   - fighter (the Fleet Operations 4.0 and Roots hooks'): the craft's routine. Its guard of the
-//!     carrier on a class other than the fighter's is not modelled.
+//!     carrier on a class other than the fighter's is not modelled. Under Roots an idle fighter
+//!     with a carrier fires on its own only while the carrier allows it
+//!     (`Sim::fighters_holding_idle_fire`).
 //! - A hidden helper object of class `pod` that names a controller (the original's research pod is
 //!   a craft) runs it: its specials are cast on its own as that routine allows (the starbase
 //!   controller's only for a computer player, `specials::automatic`).
