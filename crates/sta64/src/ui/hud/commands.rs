@@ -573,7 +573,7 @@ pub fn transporters(feed: &HudFeed, ids: &[EntityId], attack: bool) -> Vec<Entit
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::ui::hud::model::{Act, Page, command, grid};
     use sta_content::{DefRef, Hardpoint, PlanetRole, UnitDef, WeaponDef, WeaponKind};
@@ -850,7 +850,7 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
     }
 
     /// [`mixed_feed`] with each weapon and the profile's features adjusted.
-    fn mixed_feed_with(
+    pub(in crate::ui::hud) fn mixed_feed_with(
         profile: sta_content::Profile, ships: &[&[(&str, Option<&str>, i64)]],
         adjust: &dyn Fn(&mut WeaponDef), adjust_features: &dyn Fn(&mut sta_content::Features),
     ) -> HudFeed {

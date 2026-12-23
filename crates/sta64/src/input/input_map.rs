@@ -6,7 +6,9 @@
 //! through the mounted file system, so a mod layer's copy wins over the install's (ADR 0004 D2, D6).
 //!
 //! STA64 uses it for the command hotkey table (`ui::hud::stock::toggles`): a table pair's label is looked up among
-//! the map's controls, case ignored; a label the map lacks is never pressed (read from the executable, static).
+//! the map's controls, case ignored; a label the map lacks is never pressed (read from the executable, static). Its
+//! special-weapon controls, whose label is a fixed prefix and a weapon's file name, are the special-weapon hotkeys
+//! (`ui::hud::special_hotkeys`).
 //!
 //! The format, as the original reads it (read from the executable, static):
 //! - `#` starts a comment to the end of the line; blank lines are skipped.
@@ -95,6 +97,34 @@ impl Control {
     /// Whether one of the control's chords became true this frame.
     pub fn just_pressed(&self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
         self.chords.iter().any(|chord| holds(chord, &Now(keys, mouse)) && !holds(chord, &Before(keys, mouse)))
+    }
+}
+
+/// The input map's special-weapon controls (Armada II family; `ui::hud::special_hotkeys`), kept by the HUD while a
+/// match has them. The originals give such a control's key only the control; STA64's own fixed keys (the formation
+/// keys, the order height key) yield to it on the keys it claims.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct SpecialControls(pub Vec<Control>);
+
+/// The modifier keys, which a chord never claims from STA64's own keys.
+const MODIFIER_KEYS: [KeyCode; 6] =
+    [KeyCode::ShiftLeft, KeyCode::ShiftRight, KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight];
+
+impl SpecialControls {
+    /// Whether `key` is a `+` key (not a modifier) of a chord that became true this frame.
+    pub fn takes_press(&self, key: KeyCode, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
+        self.claims(key, |chord| holds(chord, &Now(keys, mouse)) && !holds(chord, &Before(keys, mouse)))
+    }
+
+    /// Whether `key` is a `+` key (not a modifier) of a chord that holds now.
+    pub fn holds_key(&self, key: KeyCode, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
+        self.claims(key, |chord| holds(chord, &Now(keys, mouse)))
+    }
+
+    fn claims(&self, key: KeyCode, active: impl Fn(&[ChordLine]) -> bool) -> bool {
+        !MODIFIER_KEYS.contains(&key)
+            && self.0.iter().flat_map(|control| &control.chords)
+                .any(|chord| chord.iter().any(|line| line.down && line.keys.contains(&key)) && active(chord))
     }
 }
 
@@ -194,6 +224,11 @@ impl InputMap {
             }
         }
         (map, warnings)
+    }
+
+    /// Every control, in file order (a label given in two blocks once, at its first block).
+    pub fn controls(&self) -> &[Control] {
+        &self.controls
     }
 
     /// The control of `label`, case ignored.
@@ -375,6 +410,21 @@ mod tests {
             let control = map.control(label).unwrap();
             assert!(!control.just_pressed(&input(&[], &[]), &mouse(&[], &[MouseButton::Left])), "{label}");
         }
+    }
+
+    #[test]
+    fn special_controls_claim_their_plain_keys_only() {
+        let (map, _) = InputMap::parse("wc_zz_a {\n+ keyboard F1\n}\nwc_zz_b {\n+ keyboard Backquote\n+ keyboard Shift\n}\n");
+        let special = SpecialControls(map.controls().to_vec());
+        let none = mouse(&[], &[]);
+        assert!(special.takes_press(KeyCode::F1, &input(&[], &[KeyCode::F1]), &none));
+        assert!(!special.takes_press(KeyCode::F1, &input(&[KeyCode::F1], &[]), &none), "held: no second press");
+        assert!(special.holds_key(KeyCode::F1, &input(&[KeyCode::F1], &[]), &none));
+        assert!(!special.takes_press(KeyCode::F2, &input(&[], &[KeyCode::F2]), &none), "a key no control has");
+        let both = input(&[KeyCode::ShiftLeft], &[KeyCode::Backquote]);
+        assert!(special.takes_press(KeyCode::Backquote, &both, &none));
+        assert!(!special.holds_key(KeyCode::Backquote, &input(&[], &[KeyCode::Backquote]), &none), "its chord needs Shift too");
+        assert!(!special.holds_key(KeyCode::ShiftLeft, &both, &none), "a modifier is never claimed");
     }
 
     #[test]

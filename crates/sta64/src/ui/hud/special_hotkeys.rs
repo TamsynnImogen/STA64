@@ -1,0 +1,167 @@
+//! Special-weapon hotkeys of the Armada II family (stock Armada II, Fleet Operations 3.x, Fleet Operations 4, Roots).
+//!
+//! Rules (read from the executables, static; the Roots engine and every Fleet Operations hook leave this path as the
+//! stock engine has it; Armada I and Native have no such hotkeys):
+//! - A special weapon's hotkey is an input map control whose label is [`SPECIAL_HOTKEY_PREFIX`] followed by the
+//!   weapon's file name (case ignored). The map reader gives it; nothing else declares it. A control is pressed on
+//!   the frame its chord becomes true.
+//! - A press acts while the match runs and the player has own live units selected. It does nothing unless a selected
+//!   craft carries that very weapon. It skips the rules that decide whether the palette shows the weapon's button
+//!   (`special`, the technology checks, the multi-selection flag, the palette place): a weapon with no button still
+//!   fires by its key.
+//! - The object under the cursor is the press's target object. The press is refused when the weapon needs a target,
+//!   the object is a craft or station, and the weapon's target keys for the object's relation and kind are off
+//!   (`targetEnemyCraft`, `targetEnemyBuildings`, `targetAlliedCraft`, `targetAlliedBuildings`; every object not an
+//!   enemy's counts as allied). It is refused too when the weapon needs no target or the object is no craft or
+//!   station, unless two or more are selected and the object is one of them. Nothing hovered, or the one selected
+//!   craft hovered, always passes.
+//! - The givers are the selected craft that carry the weapon, less the hovered object when two or more are
+//!   selected; then the press is the button's click: with Shift held it switches the weapon on, else it switches it
+//!   off where a giver has it on, and on otherwise.
+//! - A switch-off press, a weapon that needs no target, or a hovered object that is not the first selected craft
+//!   gives the order at once, aimed at the hovered object when the weapon needs a target. Otherwise (an aimed weapon
+//!   over empty space or over the first selected craft) the press starts the weapon's target pick.
+//!
+//! STA64's own readings: "needs a target" is the weapon's `needTarget`, or a special STA64 aims (its own aimed
+//! kinds need a target or a point to fire at all). The target keys' defaults for an absent key are those of the
+//! generic fire test (enemy keys on, allied keys off); INTERIM: the show test's defaults are not traced on their
+//! own. The target pick STA64 starts is the palette button's pick of the same mode; INTERIM: a weapon with no
+//! palette button has no pick in STA64, so its aimed press over empty space does nothing.
+
+use sta_sim::command::{CommandKind, Order, Target};
+use sta_sim::view::UnitFlags;
+use sta_sim::EntityId;
+use sta_sim::world::EntityKind;
+
+use super::HudFeed;
+use super::commands::{self, PaletteSpecial, SpecialPress};
+use super::model::{self, TargetMode};
+use bevy::prelude::{DetectChanges, Res, ResMut};
+
+use crate::input::input_map::{Control, InputMap, SpecialControls};
+
+/// The label prefix of a special-weapon control in the input map; the rest of the label is the weapon's file name
+/// (lookup prefix of the Armada II family's palette; read from the executable, static).
+pub const SPECIAL_HOTKEY_PREFIX: &str = "wc_";
+
+/// The input map's special-weapon controls, in file order, each with the weapon file name its label gives (lower
+/// case, without an `.odf` ending).
+pub(crate) fn special_controls(map: &InputMap) -> Vec<(&Control, String)> {
+    map.controls().iter().filter_map(|control| {
+        let label = control.label.as_bytes();
+        let prefix = SPECIAL_HOTKEY_PREFIX.as_bytes();
+        if label.len() <= prefix.len() || !label[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            return None;
+        }
+        Some((control, weapon_stem(&control.label[prefix.len()..])))
+    }).collect()
+}
+
+/// Keep [`SpecialControls`] to the loaded palette's input map: its special-weapon controls in the Armada II family,
+/// none elsewhere.
+pub(super) fn sync_controls(stock: Option<Res<super::stock::StockState>>, controls: Option<ResMut<SpecialControls>>) {
+    let Some(mut controls) = controls else { return };
+    if stock.as_ref().is_some_and(|stock| !stock.is_changed()) {
+        return;
+    }
+    let next: Vec<Control> = super::stock::toggles::input_map(stock.as_deref())
+        .map(|map| special_controls(map).into_iter().map(|(control, _)| control.clone()).collect())
+        .unwrap_or_default();
+    if controls.0 != next {
+        controls.0 = next;
+    }
+}
+
+/// A weapon file name as the hotkey labels and [`sta_content::WeaponDef::odf`] compare: lower case, no `.odf`.
+fn weapon_stem(name: &str) -> String {
+    let name = name.trim().to_ascii_lowercase();
+    name.strip_suffix(".odf").map_or_else(|| name.clone(), str::to_owned)
+}
+
+/// What one special-weapon hotkey press does.
+#[derive(Debug, PartialEq)]
+pub(crate) enum SpecialHotkey {
+    /// Orders given at once, each with the units it names.
+    Orders(Vec<(CommandKind, Vec<EntityId>)>),
+    /// The weapon's target pick starts.
+    Pick(TargetMode),
+}
+
+/// The effect of pressing the hotkey of the weapon `stem` with `hovered` under the cursor and Shift `shift`; `None`
+/// when the press does nothing. See the module notes for the rule.
+pub(crate) fn special_hotkey(feed: &HudFeed, stem: &str, hovered: Option<EntityId>, shift: bool) -> Option<SpecialHotkey> {
+    let db = feed.content.as_deref().filter(|db| db.profile().is_armada2())?;
+    let own: Vec<_> = feed.selected_units().into_iter().filter(|u| u.owner == feed.player && model::finished(u)).collect();
+    let first = own.first()?.id;
+    let selected: Vec<EntityId> = own.iter().map(|u| u.id).collect();
+    // Each selected craft that carries the weapon, at its first copy.
+    let mut members = Vec::new();
+    let mut found = None;
+    for u in &own {
+        let Some(def) = db.unit(u.def) else { continue };
+        let carried = sta_sim::specials::specials_in_view(db, def, &feed.view, u.id).enumerate()
+            .find(|(_, (_, weapon))| weapon_stem(&weapon.odf) == stem);
+        if let Some((slot, (kind, weapon))) = carried
+            && let Ok(slot) = u8::try_from(slot)
+        {
+            members.push((u.id, slot));
+            found.get_or_insert((kind, weapon));
+        }
+    }
+    let (kind, weapon) = found?;
+    let aimed = weapon.base.need_target == Some(true) || matches!(
+        kind,
+        sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point)
+            | sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis)
+    );
+    let hovered = hovered.and_then(|id| feed.view.unit(id)).filter(|u| !u.flags.contains(UnitFlags::DYING));
+    if let Some(h) = hovered && !shown(feed, weapon, aimed, &selected, h) {
+        return None;
+    }
+    if selected.len() >= 2 && let Some(h) = hovered {
+        members.retain(|&(id, _)| id != h.id);
+    }
+    let special = PaletteSpecial { key: 0, kind, weapon: weapon.key, members };
+    let off = !shift && special.members.iter().any(|&(id, slot)| commands::special_on(feed, id, slot));
+    if off || !aimed {
+        let press = if shift { SpecialPress::SwitchOn } else { SpecialPress::Plain };
+        let givers = commands::special_givers(feed, &special, press);
+        let orders: Vec<_> = model::special_orders(&givers, Target::None).into_iter().map(command).collect();
+        return (!orders.is_empty()).then_some(SpecialHotkey::Orders(orders));
+    }
+    if let Some(h) = hovered.filter(|h| h.id != first) {
+        let (orders, _) = super::special_target_orders(feed, &special, Some(h.id), Some(h.pos))?;
+        return Some(SpecialHotkey::Orders(orders.into_iter().map(command).collect()));
+    }
+    // The pick of the palette button of the same mode.
+    let key = commands::palette_specials(feed).into_iter()
+        .find(|s| db.weapon(s.weapon).is_some_and(|w| commands::same_mode(db, w, weapon)))?.key;
+    let mode = TargetMode::Special(key);
+    super::target_mode_available(feed, mode).then_some(SpecialHotkey::Pick(mode))
+}
+
+/// An order with the units it names.
+fn command(order: Order) -> (CommandKind, Vec<EntityId>) {
+    let units = match &order { Order::Special { units, .. } => units.clone(), _ => Vec::new() };
+    (CommandKind::Order(order), units)
+}
+
+/// The palette's show test against the hovered object `h` (see the module notes).
+fn shown(feed: &HudFeed, weapon: &sta_content::WeaponDef, aimed: bool, selected: &[EntityId], h: &sta_sim::UnitView) -> bool {
+    if selected == [h.id] {
+        return true;
+    }
+    let kind = feed.def(h).map(EntityKind::of_def);
+    let craft = matches!(kind, Some(EntityKind::Craft | EntityKind::Station)) && feed.def(h).is_some_and(|d| d.planet_role.is_none());
+    if !aimed || !craft {
+        return selected.len() >= 2 && selected.contains(&h.id);
+    }
+    let station = kind == Some(EntityKind::Station);
+    let mask = &weapon.base.targets;
+    match (super::enemy_target(feed, h.owner), station) {
+        (true, false) => mask.enemy_craft.unwrap_or(true),
+        (true, true) => mask.enemy_buildings.unwrap_or(true),
+        (false, false) => mask.allied_craft.unwrap_or(false),
+        (false, true) => mask.allied_buildings.unwrap_or(false),
+    }
+}

@@ -24,6 +24,7 @@ sources:
   - crates/sta64/src/ui/hud/stock/orders.rs
   - crates/sta64/src/ui/hud/stock/toggles.rs
   - crates/sta64/src/input/input_map.rs
+  - crates/sta64/src/ui/hud/special_hotkeys.rs
   - crates/sta64/src/ui/hud/stock/infobar.rs
   - crates/sta64/src/ui/hud/stock/info.rs
   - crates/sta64/src/ui/hud/stock/identity.rs
@@ -482,6 +483,39 @@ my_command_key {
 If the player rebinds one of STA64's own order keys under Controls, the pair
 whose label stands for that order takes the player's key instead of the map's.
 An install without an input map keeps STA64's own order keys for those labels.
+
+#### Special-weapon keys
+
+In the Armada II family (stock Armada II, Fleet Operations 3.x and 4, Roots) a
+special weapon's key is an input map control whose label is `wc_` followed by
+the weapon's ODF name, for example `wc_my_beam` for `my_beam.odf` (case does
+not matter). Nothing else declares it: give the block in the input map and the
+key fires the weapon. Armada I has no such keys. STA64 reads them only while
+the stock HUD shows the install's palette (its own HUD look reads no input map),
+and not while the match is paused. A block that requires Shift to be up (`-`)
+is not pressed with Shift held.
+
+A press acts as a click on the weapon's special-weapon button for the selected
+units that carry that very weapon, with the object under the cursor as the
+target object:
+
+- It fires even when the weapon has no button (no `special`, a `buttonSlot`
+  of zero, a technology the palette waits for, a multi-selection flag).
+- With two or more units selected, a selected unit under the cursor does not
+  take the order.
+- An aimed weapon (`needTarget`) fires at once at the object under the
+  cursor, if its `targetEnemyCraft`, `targetEnemyBuildings`,
+  `targetAlliedCraft` or `targetAlliedBuildings` key (by the object's
+  relation and kind) allows it, and does nothing otherwise. Over empty space,
+  or over the first selected unit, the key starts the weapon's target pick
+  (in STA64 only when the weapon has a button).
+- A weapon that needs no target acts only with nothing or a selected unit
+  under the cursor.
+- Shift held switches the weapon on; without Shift the key switches it off
+  where one of the units has it on, as a click does.
+- The key belongs to the control: STA64's own formation keys and order
+  height key do nothing on a key a special-weapon control uses while its
+  chord is pressed.
 
 ### Button borders
 

@@ -23,7 +23,7 @@ use sta_sim::command::{CommandKind, Order};
 
 use super::commands::NativeCommands;
 use super::{StockState, UiProfile, metadata, orders};
-use crate::input::input_map::Control;
+use crate::input::input_map::{Control, InputMap};
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::hud::model::{Act, TargetMode, UnitOrder};
 use crate::ui::hud::{HudFeed, commands};
@@ -72,6 +72,11 @@ fn command_act(native: &NativeCommands, stem: &str) -> Option<Act> {
 /// The stock palette's command data, when the HUD shows an Armada II family palette.
 fn palette(state: Option<&StockState>) -> Option<&StockState> {
     state.filter(|state| state.loaded && state.profile != Some(UiProfile::Armada1))
+}
+
+/// The install's input map, when the HUD shows an Armada II family palette.
+pub(in crate::ui::hud) fn input_map(state: Option<&StockState>) -> Option<&InputMap> {
+    palette(state)?.native.input_map.as_ref()
 }
 
 /// What presses a pair of the command hotkey table.
