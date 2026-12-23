@@ -1,4 +1,4 @@
-# PR #0000: Dogfight patterns follow each game
+# PR #2514: Dogfight patterns follow each game
 
 Evidence grade for every row: read from the executable, static (the pattern routines of stock
 Armada II, byte for byte the same in the Fleet Operations 3.x and 4.0 engines and in Roots; no hook
