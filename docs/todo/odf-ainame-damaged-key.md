@@ -1,4 +1,4 @@
-# aiName (Roots): the damaged-ship key takes only drawn units; the scavenger's warning
+# aiName (Roots): the damaged-ship key takes only drawn units; the scavenger's warning (PR #2553)
 
 ## Needs your check
 

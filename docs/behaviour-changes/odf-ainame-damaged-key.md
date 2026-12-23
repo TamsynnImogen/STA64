@@ -1,4 +1,4 @@
-# PR #0: aiName: the Roots damaged-ship key takes only drawn units; a scavenger's tow warns the owner
+# PR #2553: aiName: the Roots damaged-ship key takes only drawn units; a scavenger's tow warns the owner
 
 Evidence grade: read from the executables, static; the view rectangle also read from data.
 
