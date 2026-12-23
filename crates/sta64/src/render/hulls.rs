@@ -430,7 +430,7 @@ impl HullSource {
 
 /// The hull material made for each `StandardMaterial` (parts share materials).
 #[derive(Resource, Default)]
-struct HullMaterials(HashMap<AssetId<StandardMaterial>, (Handle<HullMaterial>, HullPart)>);
+pub(crate) struct HullMaterials(HashMap<AssetId<StandardMaterial>, (Handle<HullMaterial>, HullPart)>);
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HullApply;
@@ -711,7 +711,7 @@ fn set_source(p: &mut HullParams, m: &StandardMaterial) {
 
 /// Give new hull parts their material, and show each part the look the switch says.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn apply(
+pub(crate) fn apply(
     mut commands: Commands,
     lighting: Res<HullLighting>,
     view: Res<HullView>,

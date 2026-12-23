@@ -1780,8 +1780,9 @@ pub(super) fn update_shots(
 
 /// Place each model shot's model where the shot is this frame, its front along its flight (the hooks' torpedo is the
 /// engine's guided missile, which flies along its own front and is drawn at its own transform; read from the hooks and
-/// the executable, static), and show it only while the shot is drawn. No team colour (INTERIM, as the other ordnance
-/// models; not measured for this class).
+/// the executable, static), and show it only while the shot is drawn. Its `team*` groups take the renderer's shared
+/// team colour, as every ordnance model's (`render::shared_team_colour`; the hooks' torpedo draws its model with no
+/// colour of its own: read from the hooks, static).
 pub(super) fn pose_models(mut q: Query<(&StockShot, &mut Transform, &mut Visibility), With<super::a1::OrdnanceModel>>) {
     for (s, mut tf, mut vis) in &mut q {
         let shown = match s.geom {

@@ -174,10 +174,10 @@ pub struct UnitOwner(pub PlayerId);
 /// A Holo-Generator's temporary visual. The real unit and its selectable root
 /// keep their identity, owner and model while this child is displayed.
 #[derive(Component, Debug, Clone, Copy)]
-struct ProjectionVisual {
-    child: Entity,
-    model: ContentKey,
-    owner: PlayerId,
+pub(crate) struct ProjectionVisual {
+    pub(crate) child: Entity,
+    pub(crate) model: ContentKey,
+    pub(crate) owner: PlayerId,
 }
 
 /// Marks roots made by [`sync_units`], so they are not adopted again.
@@ -262,6 +262,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
         .init_resource::<UnitModels>()
         .init_resource::<crate::render::moons::MoonVariants>()
         .init_resource::<crate::render::station_copies::StationCopies>()
+        .init_resource::<crate::render::shared_team_colour::SharedTeamColour>()
         .add_systems(
             Update,
             (sync_units, crate::render::race_colours::apply, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
@@ -271,6 +272,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
                 .run_if(resource_exists::<SimLink>),
         )
         .add_systems(Update, place.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
+        .add_systems(Update, crate::render::shared_team_colour::update.after(place).in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, crate::render::station_copies::freeze_copies.after(sync_units))
         .add_systems(Update, hide_projected_sources.after(crate::render::appearance::AppearanceSet).run_if(resource_exists::<SimLink>));
     crate::render::anim::add_systems(app);
@@ -638,7 +640,7 @@ fn sync_projections(
         };
         let child = commands.spawn((
             Name::new(format!("projection {}", id.0)),
-            NeedsModel(model), TeamColour(colour),
+            NeedsModel(model), TeamColour(colour), crate::render::shared_team_colour::ProjectedModel,
             Transform::IDENTITY, Visibility::Inherited, ChildOf(root),
         )).id();
         commands.entity(root).insert(ProjectionVisual { child, model, owner });
@@ -2565,7 +2567,11 @@ mod view_tests {
             assert_eq!(projected.model, hologram);
             assert_eq!(projected.owner, PlayerId(1));
             assert_eq!(app.world().get::<NeedsModel>(projected.child).unwrap().0, hologram);
-            assert_eq!(app.world().get::<TeamColour>(projected.child).unwrap().0, Color::srgb(1.0, 0.0, 0.0));
+            // Not the projected owner's seat colour: both craft are projections, so no object writes the shared colour and
+            // they keep what the last pass left, the real ships' colour from before (`render::shared_team_colour`).
+            let shared = app.world().resource::<crate::render::shared_team_colour::SharedTeamColour>().0;
+            assert_eq!(app.world().get::<TeamColour>(projected.child).unwrap().0, shared);
+            assert_ne!(shared, Color::srgb(1.0, 0.0, 0.0));
             assert_eq!(app.world().get::<UnitOwner>(root).map(|o| o.0), if id == EntityId(1) { None } else { Some(PlayerId(0)) });
         }
         // The real ship remains visible until the projected model is loaded.
