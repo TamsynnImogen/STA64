@@ -1,4 +1,4 @@
-# PR #NNNN: hitSound plays on every hit, beside the impact explosion's sound
+# PR #2537: hitSound plays on every hit, beside the impact explosion's sound
 
 Evidence grade: measured (bench, 2026-12-23) on stock Armada II and Roots; FO 3.x and FO4 Evolution inferred (INTERIM, not measured); Armada I unchanged.
 

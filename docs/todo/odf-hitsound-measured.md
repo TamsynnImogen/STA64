@@ -1,4 +1,4 @@
-# hitSound on every hit, beside the impact explosion's sound (#PR)
+# hitSound on every hit, beside the impact explosion's sound (#2537)
 
 ## Needs your check
 
