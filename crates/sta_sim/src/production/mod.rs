@@ -545,10 +545,15 @@ impl Production {
     }
 
     /// Roots `transferStats`: when both objects are yards the new one takes the source's rally
-    /// point (read from the hook, static). STA64 counts as a yard any unit that can
-    /// hold a rally (INTERIM: which classes the engine builds as yards is not read).
-    pub(crate) fn copy_rally(&mut self, old: EntityId, new: &Entity, db: &ContentDb) {
-        self.rallies.copy_builder(old, new, db);
+    /// point (read from the hook, static). A yard is a unit of class label `shipyard` or
+    /// `starbase`, the two classes the engine builds as shipyards; trading and research
+    /// stations, mining stations, rigs and craft are not yards, even with a build list (read
+    /// from the executable, static).
+    pub(crate) fn copy_rally(&mut self, old: &Entity, new: &Entity, db: &ContentDb) {
+        let yard = |u: &Entity| db.unit(u.def).is_some_and(|d| matches!(d.class.0.as_str(), "shipyard" | "starbase"));
+        if yard(old) && yard(new) {
+            self.rallies.copy_builder(old.id, new, db);
+        }
     }
 
     /// The rally `id` holds, if any (tests).

@@ -2,7 +2,7 @@
 
 ## Follow-ups
 
-- [ ] `transferStats` (Roots): the rally copy needs both objects to be shipyards; STA64 counts any unit that can hold a rally as a yard, trade stations included. Read which classes the engine builds as yards and narrow the test.
+- [x] `transferStats` (Roots): the rally copy needs both objects to be shipyards; STA64 counted any unit that can hold a rally as a yard, trade stations included. Done in the Roots yard rally PR: class label `shipyard` or `starbase` on both (executable, static), tests on a starbase pair, a trading station, a craft builder and a non-yard result.
 - [ ] Replace weapon (FO3, FO4, Roots): the hooks copy a whole motion block onto a new craft with engines; STA64 carries speed and turn rate only. Check whether any other part of that block (heading rates, acceleration state) has a visible counterpart.
 - [ ] Replace weapon (FO3, FO4, Roots): the hooks copy two further cloaking-device fields whose meaning is not read; STA64 carries the cloak's state, timer, pending request and recloak wait only.
 - [ ] Replace weapon with `replacementKeepOwner` (FO3, FO4, Roots): the hooks copy a freighter's load without emptying the source's hold, so the load exists twice; STA64 does the same. Confirm nothing later in the activation empties the source.

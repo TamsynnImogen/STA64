@@ -360,7 +360,7 @@ impl Sim {
     /// - the other timed effects on the source are copied unscaled with the time they have left
     ///   ([`crate::specials::Specials::copy_timed_effects`]).
     /// - Roots only: a recrew the source has pending stays pending on the new unit, and when both
-    ///   objects are yards the new one takes the source's rally point
+    ///   objects are yards (class label `shipyard` or `starbase`) the new one takes the source's rally point
     ///   ([`crate::production::Production::copy_rally`]). Roots copies no planet state: a planet
     ///   replaced by a planet keeps its new class's colony state.
     ///
@@ -373,7 +373,7 @@ impl Sim {
         let vessel = |kind: EntityKind| matches!(kind, EntityKind::Craft | EntityKind::Station);
         let Some(unit) = self.units.get(new).cloned() else { return };
         if db.profile() == sta_content::Profile::Fo4 {
-            self.production.copy_rally(source.id, &unit, db);
+            self.production.copy_rally(source, &unit, db);
         }
         if unit.kind == EntityKind::Craft {
             self.specials.copy_slow(source.id, new, self.clock);
@@ -2693,21 +2693,66 @@ CrewCost = -30
         }
     }
 
-    /// Roots `transferStats`: when both objects are yards the new one takes the source's rally
-    /// point; the other hooks, and Roots with the key off, leave it without one (read from the
-    /// hooks, static).
+    /// Rally test for `copy_rally`: the source and the result take class labels `from` and `to`
+    /// and a build list; the source is given a rally and replaced. Answers the result's rally.
+    fn rally_after_replace(profile: sta_content::Profile, odf: &str, from: &str, to: &str) -> Option<Target> {
+        let at = Target::Point(Vec3::from_f32([500.0, 0.0, 250.0]));
+        let (mut sim, _, old, new) = fixture_class_with(Some(profile), from, odf, |d| {
+            d.build.list = vec![DefRef::new("replace_result")];
+            if d.odf == "replace_result" {
+                d.class = sta_content::ClassLabel::new(to);
+            }
+        });
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.step(&[Command { player: OWNER, seq: 0, kind: CommandKind::Order(Order::Rally { builders: vec![source], at }) }]);
+        assert_eq!(sim.production.rally_for_test(source), Some(at), "{profile:?} {from}: the source's rally");
+        let made = replace_now(&mut sim, source, new).expect("replaced");
+        sim.production.rally_for_test(made)
+    }
+
+    /// Roots `transferStats`: when both objects are yards (class label `shipyard` or `starbase`)
+    /// the new one takes the source's rally point; the other hooks, and Roots with the key off,
+    /// leave it without one (read from the hooks and the executable, static).
     #[test]
     fn roots_transfer_stats_copies_a_yard_rally_point() {
         use sta_content::Profile::{FleetOps4, Fo3, Fo4};
-        let yard = |d: &mut UnitDef| d.build.list = vec![DefRef::new("replace_result")];
         let at = Target::Point(Vec3::from_f32([500.0, 0.0, 250.0]));
-        for (profile, odf, kept) in [(Fo4, "", true), (Fo4, "transferStats = 0\n", false), (FleetOps4, "", false), (Fo3, "", false)] {
-            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", odf, yard);
-            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
-            sim.step(&[Command { player: OWNER, seq: 0, kind: CommandKind::Order(Order::Rally { builders: vec![source], at }) }]);
-            assert_eq!(sim.production.rally_for_test(source), Some(at), "{profile:?}: the source's rally");
-            let made = replace_now(&mut sim, source, new).expect("replaced");
-            assert_eq!(sim.production.rally_for_test(made), kept.then_some(at), "{profile:?} {odf:?}");
+        for (profile, odf, from, to, kept) in [
+            (Fo4, "", "starbase", "starbase", true),
+            (Fo4, "", "shipyard", "starbase", true),
+            (Fo4, "", "starbase", "shipyard", true),
+            (Fo4, "transferStats = 0\n", "starbase", "starbase", false),
+            (FleetOps4, "", "starbase", "starbase", false),
+            (Fo3, "", "shipyard", "shipyard", false),
+        ] {
+            assert_eq!(rally_after_replace(profile, odf, from, to), kept.then_some(at), "{profile:?} {odf:?} {from} -> {to}");
+        }
+    }
+
+    /// Roots `transferStats`: a trading station is not a yard, so it hands on no rally, even to
+    /// another trading station or to a starbase (read from the executable, static).
+    #[test]
+    fn roots_transfer_stats_copies_no_rally_from_a_trading_station() {
+        for to in ["trading_station", "starbase"] {
+            assert_eq!(rally_after_replace(sta_content::Profile::Fo4, "", "trading_station", to), None, "-> {to}");
+        }
+    }
+
+    /// Roots `transferStats`: a craft with a build list is not a yard (read from the
+    /// executable, static).
+    #[test]
+    fn roots_transfer_stats_copies_no_rally_from_a_craft_builder() {
+        for to in ["craft", "starbase"] {
+            assert_eq!(rally_after_replace(sta_content::Profile::Fo4, "", "craft", to), None, "-> {to}");
+        }
+    }
+
+    /// Roots `transferStats`: a yard replaced by a unit that is not a yard (a research station,
+    /// a rig) gives it no rally (read from the executable, static).
+    #[test]
+    fn roots_transfer_stats_copies_no_rally_to_a_non_yard() {
+        for to in ["research", "constructionrig"] {
+            assert_eq!(rally_after_replace(sta_content::Profile::Fo4, "", "starbase", to), None, "-> {to}");
         }
     }
 

@@ -213,6 +213,12 @@ impl Tooltip {
         self
     }
 
+    /// [`stock_class_details`](Self::stock_class_details) shown only from the verbose delay.
+    pub fn stock_verbose_class_details(mut self) -> Tooltip {
+        self.stock = Some(super::hud::stock::tooltip_text::StockTip::VerboseClassDetails);
+        self
+    }
+
     /// The key bound for `action` fills the text's hotkey slot under the stock look.
     pub fn bound_to(mut self, action: crate::input::keys::Action) -> Tooltip {
         self.bound = Some(action);
@@ -239,6 +245,7 @@ impl Tooltip {
                 look(&self.short)
             }),
             Some(StockTip::Readout(readout)) if shown => Some(readout.text(verbose, look)),
+            Some(StockTip::VerboseClassDetails) => verbose.then(|| class_details(&self.short, self.verbose.as_deref(), look)),
             // No structured composition: today's text.
             _ => self.text_at_with(rest, delays).map(look),
         }

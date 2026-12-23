@@ -18,8 +18,10 @@ use crate::ui::{gui_sprites::GuiImage, notices::Tooltip};
 const SLOTS: usize = 10;
 /// An effect with less than this many seconds left blinks.
 const BLINK_BELOW_TICKS: u64 = 5 * TICK_HZ as u64;
-/// The seconds the icon spends in each blink phase (the engine's shared flash interval).
-const BLINK_HALF_PERIOD: f32 = 0.4;
+/// The sim ticks the icon spends in each blink phase: the engine's shared flash interval of 0.4 s, counted on game
+/// rounds (the hook steps the icons by a tenth of a second per round; read from the hook and the executable, static),
+/// so the blink follows the game speed.
+const BLINK_HALF_TICKS: u64 = TICK_HZ as u64 * 2 / 5;
 /// Pixels, at scale one, between icons and between the row and the picture's bottom edge.
 const GAP: f32 = 2.0;
 // Fixed sprite names of the line-of-sight and slow icons, the prefix of a weapon's icon and its fallback (the hooks'
@@ -112,11 +114,13 @@ pub(super) fn collect(rows: &[EffectBarRow], own: &[ContentKey], flags: impl Fn(
     out
 }
 
-/// Whether the blinking icons show their normal tint at `elapsed` seconds; they alternate every half period. The
-/// engine keeps a timer in each of the ten widgets, but ticks all ten with the same frame time on every update of the
-/// display (read from the hook, static), so their phases never differ and one clock is the same behaviour.
-pub(super) fn blink_on(elapsed: f32) -> bool {
-    ((elapsed / BLINK_HALF_PERIOD).floor() as i64) % 2 == 0
+/// Whether the blinking icons show their normal tint at sim tick `tick`; they alternate every [`BLINK_HALF_TICKS`]. The
+/// engine keeps a timer in each of the ten widgets, but ticks all ten with the same step on every game round (read
+/// from the hook, static), so their phases never differ and one clock is the same behaviour. The clock is the view's
+/// tick, which also runs while a script holds the world (inferred: the engine runs its rounds then). INTERIM: whether the engine still steps the icons while
+/// the game is paused is not read; here they hold their phase, as the sim does not step.
+pub(super) fn blink_on(tick: u64) -> bool {
+    (tick / BLINK_HALF_TICKS).is_multiple_of(2)
 }
 
 /// The tint of an icon. Fleet Operations 3.x and 4: green and red, dim green and dim red in the off phase. Roots: the
@@ -170,12 +174,13 @@ pub(super) fn spawn(
     }
 }
 
-/// A weapon icon's tooltip: the title alone, or with a verbose text the title, the string table's separator and the
-/// verbose text joined in one box (Fleet Operations hooks' tooltip helper, read from the hooks, static).
-fn weapon_tooltip(title: &str, verbose: Option<&str>) -> Tooltip {
-    let tooltip = Tooltip::new(crate::ui::i18n::tooltip_key(title));
+/// An icon's tooltip: nothing at the short delay (the icons set no short text), then from the verbose delay the title
+/// alone, or with a verbose text the title, the string table's separator and the verbose text joined in one box (Fleet
+/// Operations hooks' tooltip helper, read from the hooks, static).
+fn icon_tooltip(title: &str, verbose: Option<&str>) -> Tooltip {
+    let tooltip = Tooltip::new(crate::ui::i18n::tooltip_key(title)).stock_verbose_class_details();
     match verbose {
-        Some(verbose) => tooltip.verbose(crate::ui::i18n::tooltip_key(verbose)).stock_class_details(),
+        Some(verbose) => tooltip.verbose(crate::ui::i18n::tooltip_key(verbose)),
         None => tooltip,
     }
 }
@@ -183,13 +188,13 @@ fn weapon_tooltip(title: &str, verbose: Option<&str>) -> Tooltip {
 /// The sprite names and the tooltip of an icon.
 fn describe(icon: BarIcon, db: &ContentDb) -> (Vec<String>, Tooltip) {
     match icon.kind {
-        BarKind::LineOfSight => (vec![LINE_OF_SIGHT_SPRITE.to_owned()], Tooltip::new(LINE_OF_SIGHT_TIP)),
-        BarKind::Slow => (vec![SLOW_SPRITE.to_owned()], Tooltip::new(SLOW_TIP)),
+        BarKind::LineOfSight => (vec![LINE_OF_SIGHT_SPRITE.to_owned()], icon_tooltip(LINE_OF_SIGHT_TIP, None)),
+        BarKind::Slow => (vec![SLOW_SPRITE.to_owned()], icon_tooltip(SLOW_TIP, None)),
         BarKind::Weapon(key) => {
             let Some(weapon) = db.weapon(key) else { return (vec![WEAPON_SPRITE_FALLBACK.to_owned()], Tooltip::new(String::new())) };
             let stem = super::weapon_icons::weapon_stem(&weapon.odf);
             let tip = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
-            let tooltip = weapon_tooltip(tip, weapon.raw.str("verboseTooltip"));
+            let tooltip = icon_tooltip(tip, weapon.raw.str("verboseTooltip"));
             (vec![format!("{WEAPON_SPRITE_PREFIX}{stem}"), WEAPON_SPRITE_FALLBACK.to_owned()], tooltip)
         }
     }
@@ -197,7 +202,6 @@ fn describe(icon: BarIcon, db: &ContentDb) -> (Vec<String>, Tooltip) {
 
 pub(in crate::ui::hud) fn update(
     feed: Res<HudFeed>,
-    time: Res<Time>,
     state: Option<Res<StockState>>,
     mut icons: Query<(&mut EffectBarIcon, &mut Node, &mut GuiImage, &mut Tooltip)>,
 ) {
@@ -206,7 +210,7 @@ pub(in crate::ui::hud) fn update(
     let rows: Vec<EffectBarRow> = feed.view.effect_bar_rows.iter().filter(|row| row.unit == unit).copied().collect();
     let list = collect(&rows, &own, |key| db.weapon(key).map(|w| w.effect_icon).unwrap_or_default());
     let race = state.as_deref().and_then(|s| s.layout.as_ref()).and_then(|l| l.colour(ROOTS_POSITIVE_KEY));
-    let phase_on = blink_on(time.elapsed_secs());
+    let phase_on = blink_on(feed.view.tick);
     for (mut icon, mut node, mut image, mut tooltip) in &mut icons {
         let Some(&entry) = list.get(icon.slot) else {
             if icon.active {
@@ -326,15 +330,70 @@ mod tests {
         assert_eq!(blinks, vec![true, false, false, false, true, true, false]);
     }
 
+    /// The phase follows game time: it changes every four tenths of a game second, so at double game speed (twice the
+    /// ticks per real second) twice as often in real time, and not at all while no tick passes.
     #[test]
-    fn the_blink_alternates_every_four_tenths_of_a_second() {
-        assert!(blink_on(0.0) && blink_on(0.39));
-        assert!(!blink_on(0.4) && !blink_on(0.79));
-        assert!(blink_on(0.8));
+    fn the_blink_alternates_every_four_tenths_of_a_game_second() {
+        let ticks = |secs: f64| (secs * f64::from(TICK_HZ)).round() as u64;
+        assert!(blink_on(0) && blink_on(ticks(0.4) - 1));
+        assert!(!blink_on(ticks(0.4)) && !blink_on(ticks(0.8) - 1));
+        assert!(blink_on(ticks(0.8)));
+    }
+
+    /// The blink reads the sim's tick, not the app's clock: real time passing with the tick held keeps the phase.
+    #[test]
+    fn the_blink_holds_while_the_tick_does_not_advance() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut world, db) = blink_world();
+        let colour = |world: &mut World| {
+            world.run_system_once(update).unwrap();
+            world.query::<(&EffectBarIcon, &GuiImage)>().iter(world).find(|(icon, _)| icon.active).map(|(_, image)| image.color)
+        };
+        let on = colour(&mut world);
+        world.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(0.5));
+        assert_eq!(colour(&mut world), on, "real time alone changes nothing");
+        let mut view = (*world.resource::<HudFeed>().view).clone();
+        view.tick = BLINK_HALF_TICKS;
+        world.resource_mut::<HudFeed>().view = Arc::new(view);
+        let off = colour(&mut world);
+        assert_ne!(off, on, "the next phase after 0.4 game seconds");
+        assert_eq!(off, Some(tint(db.profile(), true, true, None)));
+    }
+
+    /// A world with the bar of one craft carrying a helpful grant in its last seconds, at tick zero.
+    fn blink_world() -> (World, Arc<ContentDb>) {
+        use sta_sim::WorldSource;
+        let fake = sta_content::fake::db();
+        let mut builder = ContentDb::builder().profile(Profile::Fo3).features(fake.features().clone());
+        for weapon in fake.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in fake.units() {
+            builder = builder.unit(unit.clone());
+        }
+        let db = Arc::new(builder.build().unwrap());
+        let mut source = sta_sim::fake::ScriptedSource::from_json5(
+            "{ units: [{ id: 1, def: 'fx_cruiser', owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }] }",
+            &db,
+        )
+        .unwrap();
+        let mut view = (*source.step(&[]).view).clone();
+        view.tick = 0;
+        let granted = db.weapons().find(|w| !w.effect_icon.negative && !w.effect_icon.hidden).unwrap().key;
+        view.effect_bar_rows = vec![EffectBarRow { unit: EntityId(1), kind: EffectBarKind::ExtraWeapon { granted }, caster: ContentKey::NONE, ticks_left: Some(TICK_HZ as u64) }];
+        let unit = view.units[0].clone();
+        let mut world = World::new();
+        world.insert_resource(HudFeed { view: Arc::new(view), player: sta_sim::PlayerId(1), selected: vec![EntityId(1)], content: Some(Arc::clone(&db)), ..Default::default() });
+        world.insert_resource(Time::<()>::default());
+        let root = world.spawn_empty().id();
+        let backdrop = world.spawn_empty().id();
+        spawn(&mut world.commands(), root, (R::new(0.0, 0.0, 200.0, 100.0), R::new(0.0, 0.0, 34.0, 34.0)), 1.0, backdrop, &unit, &db);
+        world.flush();
+        (world, db)
     }
 
     #[test]
-    fn a_weapon_tooltip_joins_title_separator_and_verbose_text() {
+    fn an_icon_tooltip_shows_nothing_short_then_title_separator_and_verbose_text() {
         use crate::ui::notices::TipDelays;
         let look = |key: &str| match key {
             "TITLE" => "Title".to_owned(),
@@ -343,10 +402,11 @@ mod tests {
             other => other.to_owned(),
         };
         let delays = TipDelays { short: 0.5, verbose: 3.0 };
-        let joined = weapon_tooltip("TITLE", Some("LONG"));
-        assert_eq!(joined.stock_text_at(0.6, &delays, &look).as_deref(), Some("Title"));
+        let joined = icon_tooltip("TITLE", Some("LONG"));
+        assert_eq!(joined.stock_text_at(0.6, &delays, &look), None, "no short tooltip");
         assert_eq!(joined.stock_text_at(3.1, &delays, &look).as_deref(), Some("Title!\nLong text"));
-        let plain = weapon_tooltip("TITLE", None);
+        let plain = icon_tooltip("TITLE", None);
+        assert_eq!(plain.stock_text_at(0.6, &delays, &look), None, "no short tooltip");
         assert_eq!(plain.stock_text_at(3.1, &delays, &look).as_deref(), Some("Title"));
     }
 
