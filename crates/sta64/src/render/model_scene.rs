@@ -857,6 +857,7 @@ fn spawn_part(ctx: &mut SpawnCtx, part: &CachedPart, parent: Entity, surface: (u
             partial,
             source,
             completed,
+            build_seconds: None,
         });
     }
     if part.team {

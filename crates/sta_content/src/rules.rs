@@ -233,6 +233,8 @@ pub struct Rules {
     cine_sound_dampening: Option<Fixed>,
     /// The game-speed keys as the header sets them: see [`Rules::game_speed`].
     game_speed: (Option<i64>, Option<Fixed>),
+    /// [`BUILDTIME_TOOLTIP_KEY`], when the header sets it: see [`Rules::build_time_tooltip`].
+    build_time_tooltip: Option<i64>,
     /// The keys of the order point and its height (client input only, not digested).
     pub overview: OverviewCfg,
     /// The strategic-view growth of small craft (render only, not digested).
@@ -272,6 +274,26 @@ pub const CINE_SOUND_DAMPENING_KEY: &str = "CINE_SOUND_DAMPENING";
 /// in [`TYPED_CFG_KEYS`]. See [`Rules::game_speed`].
 pub const DEFAULT_GAMESPEED_KEY: &str = "cfgDEFAULT_GAMESPEED";
 pub const GAMESPEED_SCALING_KEY: &str = "GAMESPEED_SCALING";
+
+/// The Roots engine's build-tooltip mode ([`BuildTimeTooltip`]). Its config table entry is the one
+/// the other engines call `cfgFREIGHTERS_PER_NEBULA`, renamed; no other engine or hook reads that
+/// entry (read from the executables and hooks, static). Presentation only: not digested and not in
+/// [`TYPED_CFG_KEYS`].
+pub const BUILDTIME_TOOLTIP_KEY: &str = "cfgBUILDTIME_TOOLTIP";
+
+/// What the Roots build tooltip adds ([`Rules::build_time_tooltip`]; read from the executable,
+/// static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BuildTimeTooltip {
+    /// Nothing: the engine's value when the header leaves the entry out, any value but 1 and 2, and
+    /// every profile but Roots.
+    #[default]
+    Off,
+    /// A build-time entry with the item's build time for the user's team, scaled.
+    BuildTime,
+    /// The officer entry shows the officer cost times the game-setup build-time modifier.
+    ScaledOfficers,
+}
 
 /// The game-speed setting a profile starts a session at, and the speed factor of one setting
 /// step: setting times scaling is the speed relative to real time ([`Rules::game_speed`]).
@@ -1877,6 +1899,12 @@ impl Rules {
                 None => warnings.push(Warning::new("RTS_CFG.h", format!("{DEFAULT_GAMESPEED_KEY} is not a whole number from 1 to 1000; treated as unset"))),
             }
         }
+        if cfg.raw(BUILDTIME_TOOLTIP_KEY).is_some() {
+            match cfg.i64(BUILDTIME_TOOLTIP_KEY) {
+                Some(v) => rules.build_time_tooltip = Some(v),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{BUILDTIME_TOOLTIP_KEY} is not a whole number; treated as unset"))),
+            }
+        }
         if cfg.raw(GAMESPEED_SCALING_KEY).is_some() {
             match cfg.f32(GAMESPEED_SCALING_KEY).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1.0e3) {
                 Some(v) => rules.game_speed.1 = Some(Fixed::from_f64(f64::from(v))),
@@ -1936,6 +1964,17 @@ impl Rules {
     /// static). `None` where the header does not set the key; only the Roots engine reads it.
     pub fn cine_sound_dampening(&self) -> Option<Fixed> {
         self.cine_sound_dampening
+    }
+
+    /// What the build tooltip of `profile` adds: the Roots engine reads [`BUILDTIME_TOOLTIP_KEY`]
+    /// (1 the build time, 2 the scaled officer cost, anything else or absent nothing); no other
+    /// engine has a reader (read from the executables and hooks, static).
+    pub fn build_time_tooltip(&self, profile: crate::Profile) -> BuildTimeTooltip {
+        match (profile, self.build_time_tooltip) {
+            (crate::Profile::Fo4, Some(1)) => BuildTimeTooltip::BuildTime,
+            (crate::Profile::Fo4, Some(2)) => BuildTimeTooltip::ScaledOfficers,
+            _ => BuildTimeTooltip::Off,
+        }
     }
 
     /// The game-speed setting a session of `profile` starts at and the speed factor per setting.
@@ -2748,6 +2787,26 @@ mod shot_cfg_tests {
         assert_ne!(set, ShotCfg::default());
         assert_eq!(Rules::default().digest_entries(), Rules { shots: set, ..Rules::default() }.digest_entries());
         assert!(ShotCfg::KEYS.iter().all(|k| !TYPED_CFG_KEYS.contains(k)));
+    }
+
+    #[test]
+    fn the_build_tooltip_mode_is_read_for_roots_only_and_stays_out_of_the_digest() {
+        use crate::Profile;
+        for (text, mode) in [("1", BuildTimeTooltip::BuildTime), ("2", BuildTimeTooltip::ScaledOfficers), ("0", BuildTimeTooltip::Off), ("3", BuildTimeTooltip::Off)] {
+            let (rules, warnings) = Rules::from_header(&format!("int cfgBUILDTIME_TOOLTIP = {text};\n"));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(rules.build_time_tooltip(Profile::Fo4), mode, "{text}");
+            for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
+                assert_eq!(rules.build_time_tooltip(profile), BuildTimeTooltip::Off, "{profile:?}");
+            }
+            assert_eq!(rules.digest_entries(), Rules::default().digest_entries());
+        }
+        assert!(!TYPED_CFG_KEYS.contains(&BUILDTIME_TOOLTIP_KEY));
+        assert_eq!(Rules::default().build_time_tooltip(Profile::Fo4), BuildTimeTooltip::Off, "absent: the engine's 0");
+        // The other engines' name for the slot sets nothing here.
+        assert_eq!(Rules::from_header("int cfgFREIGHTERS_PER_NEBULA = 2;\n").0.build_time_tooltip(Profile::Fo4), BuildTimeTooltip::Off);
+        let (bad, warnings) = Rules::from_header("int cfgBUILDTIME_TOOLTIP = often;\n");
+        assert_eq!((bad.build_time_tooltip(Profile::Fo4), warnings.len()), (BuildTimeTooltip::Off, 1));
     }
 
     #[test]

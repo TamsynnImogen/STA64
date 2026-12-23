@@ -32,6 +32,11 @@ impl BuildVisual {
     pub(crate) fn def(&self) -> ContentKey {
         self.def
     }
+
+    /// Who builds it: the yard, rig or evolver.
+    pub(crate) fn builder(&self) -> EntityId {
+        self.builder
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

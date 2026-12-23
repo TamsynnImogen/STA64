@@ -170,6 +170,32 @@ pub struct CostPart {
     /// The name used when the table lacks the key: STA64's own.
     pub fallback: String,
     pub amount: f32,
+    /// When the entry is listed.
+    pub shown: Shown,
+}
+
+/// When a cost-line entry is listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Its amount is above zero: every cost in every engine but Roots, and the officer cost in Roots
+    /// too (read from the executable, static).
+    AboveZero,
+    /// Its amount is not zero, so a negative cost is listed: the Roots engine's five other costs
+    /// (read from the executable, static).
+    NonZero,
+    /// Decided when the parts were made, per form: an entry whose amount is not what its test reads
+    /// (the Roots build-time entry and scaled officer cost).
+    Forms { short: bool, verbose: bool },
+}
+
+impl Shown {
+    fn shows(self, amount: f32, full: bool) -> bool {
+        match self {
+            Shown::AboveZero => amount > 0.0,
+            Shown::NonZero => amount != 0.0,
+            Shown::Forms { short, verbose } => if full { verbose } else { short },
+        }
+    }
 }
 
 /// What a build item's tooltip is made of: the definition's keys and costs, before any key is resolved.
@@ -231,13 +257,14 @@ fn first_line(p: &BuildTipParts, look: Lookup) -> String {
 }
 
 /// The cost line: the opening bracket, entries `amount name` (the name's first letter when `full` is
-/// false) apart by the separator with a space each side, the closing bracket. Resources at or below
-/// zero are left out; no entry at all gives no line (STA64's own reading: free items show none).
+/// false) apart by the separator with a space each side, the closing bracket. An entry is listed by its
+/// [`Shown`] test (stock: above zero); no entry at all gives no line (STA64's own reading: free items
+/// show none).
 fn cost_line(p: &BuildTipParts, look: Lookup, full: bool) -> Option<String> {
     let entries: Vec<String> = p
         .cost
         .iter()
-        .filter(|c| c.amount > 0.0)
+        .filter(|c| c.shown.shows(c.amount, full))
         .map(|c| {
             let name = look(&c.key);
             let name = if name == c.key { c.fallback.clone() } else { name };
@@ -454,7 +481,7 @@ mod tests {
     }
 
     fn part(key: &'static str, amount: f32) -> CostPart {
-        CostPart { key: key.into(), fallback: format!("fb-{key}"), amount }
+        CostPart { key: key.into(), fallback: format!("fb-{key}"), amount, shown: Shown::AboveZero }
     }
 
     fn build_parts() -> BuildTipParts {

@@ -1,0 +1,16 @@
+# buildTime: Roots tooltip modes, exact start-location kinds and the scaled reveal (PR #NN)
+
+## Needs your check
+
+- [?] Roots with its shipped header: a build button's officer entry at a 50 percent build-time slider shows half the officer cost, truncated, in both the short and the verbose tooltip; at 100 percent the officer cost as written.
+- [?] A station welded by a computer player, or a yard ship at a non-default build-time slider, grows face by face over its own build time and completes as the last faces appear (no jump when the hull finishes).
+
+## Follow-ups
+
+- [ ] Where the Roots build-time entry (tooltip mode 1) sits in the cost line and in what form (STA64: after the officers, amount then name, the name's first letter in the short form) was not measured; check on a Roots tooltip with the entry set to 1.
+- [ ] Roots tooltips at the slider's ends (5 and 200 percent): the precision of the mode 1 product (STA64 multiplies in single precision as the build does) and the mode 2 product, against the original (bench; continues the open slider-precision point).
+- [ ] The verbose Roots tooltip's "listed when not zero" cost rule comes from the diff of the verbose routine and was not re-read on its own (the short routine was); re-read it statically.
+- [ ] Roots lists the five costs before the officers when they are not zero (the tooltip follows), but STA64's ODF loader reads every cost at zero or above, so a negative cost never shows: whether the engines keep a negative cost (and what charging it does) was not read.
+- [ ] Roots also switches the biomatter label of the build tooltip by a flag of the user's race; not implemented (STA64 always shows the plain label).
+- [ ] Armada I and Native keep STA64's own start-location kind reading (any case, trimmed); whether Armada I reads the kinds at all was not read.
+- [ ] Whether the Fleet Operations 3.x hook reads the build-tooltip config slot was not checked (stock and the Evolution and Roots hooks have no reader); the entry stays ignored there.

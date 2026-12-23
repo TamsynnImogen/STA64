@@ -3,6 +3,7 @@ title: Resources, yards and freighters
 description: Resource keys, freighters, yards, build lists and recycling per game.
 status: works
 sources:
+  - crates/sta64/src/ui/hud/stock/tooltip_text.rs
   - crates/sta_content/src/build_availability.rs
   - crates/sta_content/src/launch.rs
   - crates/sta_content/src/model_sphere.rs
@@ -411,6 +412,21 @@ metalRecyclingFraction = 0.5
   value. Use the minus and plus buttons in Instant Action under **Advanced**
   or in the host lobby. Guests see the host's choice. Instant Action saves
   the percentage with the other setup settings. Older presets start at 100 percent.
+- **Build tooltips.** A build button's tooltip lists the item's costs; every
+  engine lists a cost only above zero, except Roots, which lists the five costs
+  before the officers when they are not zero (the officer cost still only
+  above zero); STA64 reads costs at zero or above for now, so a negative cost
+  does not show yet. Roots reads `cfgBUILDTIME_TOOLTIP` from
+  `RTS_CFG.h`: at 1 the tooltip adds the item's build time in whole seconds
+  (truncated) for your own team, scaled by the build-time modifier where the
+  item's class takes it; the short tooltip shows it for any build time but
+  zero, the verbose one only for build times not below a short fixed
+  threshold. At 2 the officer entry shows `officerCost` times the build-time
+  modifier, truncated, for every class (useful when a mod stores the build
+  seconds in `officerCost`); the officers a build takes do not change.
+  Absent, the engine's 0 adds nothing. Other profiles ignore the entry. Where
+  the build-time entry sits in the cost line is STA64's choice for now (after
+  the officers).
 
   ```ini
   // mymod_frigate.odf: 40 seconds, 20 at a 50 percent modifier

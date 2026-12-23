@@ -204,6 +204,7 @@ pub use rules::{A1DogfightRules, A2DogfightRules};
 pub use rules::ApproachRules;
 pub use rules::AutonomyRules;
 pub use rules::CfgRules;
+pub use rules::BuildTimeTooltip;
 pub use rules::AiDifficulty;
 pub use rules::Difficulty;
 pub use rules::MapDepth;
