@@ -69,7 +69,7 @@ fn world_with_gate(profile: Profile, drain: Fixed, duration: sta_core::Tick) -> 
 }
 
 fn world_with_source(profile: Profile, drain: Fixed, duration: sta_core::Tick, edit: impl Fn(&mut UnitDef)) -> Sim {
-    world_with_fuse_switch(profile, drain, duration, edit, Some(false))
+    world_with_fuse_switch(profile, drain, duration, edit, Some(false), None)
 }
 
 fn world_with_fuse_switch(
@@ -78,11 +78,13 @@ fn world_with_fuse_switch(
     duration: sta_core::Tick,
     edit: impl Fn(&mut UnitDef),
     fuse_switch_to_attack: Option<bool>,
+    gate_need_target: Option<bool>,
 ) -> Sim {
     let mut gate = special("gate", A2Effect::TranswarpGate, A2Target::Point);
     gate.a2_special.as_mut().unwrap().duration = duration;
     // The wormhole generator class starts with `toggle` on.
     gate.toggle = true;
+    gate.base.need_target = gate_need_target;
     gate.federation = Some(FederationWeaponDef::Gate {
         portal: "portal".into(),
         drain,
@@ -281,18 +283,67 @@ fn transwarp_gate_traversal_cancel_and_snapshot() {
     assert!(sim.units.get(pairs[0].1).is_none());
 }
 
-/// An open gate whose weapon has `toggle` on, ordered at another point, stays open: the
-/// re-order rule for toggled specials that need a target covers sustained beams and the
-/// hologram projection only (the gate and fusion classes' own update is not read).
+/// A gate that stays open until it is closed, with the gate weapon's `needTarget` as given.
+fn open_gate(profile: Profile, need_target: Option<bool>) -> (Sim, EntityId) {
+    let mut sim = world_with_fuse_switch(profile, Fixed::ZERO, sta_core::Tick::MAX, |_| {}, Some(false), need_target);
+    let source = spawn(&mut sim, "source", 0, 0);
+    sim.step(&[cast(0, source, 0, Target::Point(at(300)))]);
+    assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "{profile:?}: open");
+    (sim, source)
+}
+
+/// The far end of `source`'s open gate.
+fn exit_of(sim: &Sim, source: EntityId) -> Option<Vec3> {
+    let (_, _, [_, exit]) = sim.specials.a2.federation.gate_sources(sim.tick).find(|g| g.0 == source)?;
+    sim.units.get(exit).map(|u| u.pos)
+}
+
+/// An open gate whose weapon has `toggle` and `needTarget = 1`, ordered at another point in
+/// reach, closes; the new point is not used and the order is spent. Before: the order was refused
+/// and the gate stayed open.
 #[test]
-fn a_toggled_gate_ordered_at_another_point_stays_open() {
-    for profile in [Profile::Sta2Classic, Profile::Fo4] {
-        let mut sim = world_with_gate(profile, Fixed::ZERO, sta_core::Tick::MAX);
-        let source = spawn(&mut sim, "source", 0, 0);
-        sim.step(&[cast(0, source, 0, Target::Point(at(300)))]);
-        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "{profile:?}");
+fn a_toggled_gate_ordered_at_another_point_in_reach_closes() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4] {
+        let (mut sim, source) = open_gate(profile, Some(true));
         sim.step(&[cast(0, source, 0, Target::Point(at(-300)))]);
-        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "{profile:?}: still open");
+        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 0, "{profile:?}: closed");
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 0, "{profile:?}: no gate at the new point");
+        assert!(!sim.scripted.a1_special_pending(source), "{profile:?}: the order is spent");
+    }
+}
+
+/// Out of reach the gate closes at once and the craft closes in; in reach it triggers the gate
+/// once, which opens it at the new point when it is ready.
+#[test]
+fn a_toggled_gate_ordered_at_a_point_out_of_reach_closes_and_opens_there_on_arrival() {
+    let (mut sim, source) = open_gate(Profile::Sta2Classic, Some(true));
+    let far = at(-1500);
+    sim.step(&[cast(0, source, 0, Target::Point(far))]);
+    assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 0, "closed at once");
+    assert!(sim.scripted.a1_special_pending(source), "the order is held");
+    for _ in 0..40 * TICK_HZ {
+        if exit_of(&sim, source).is_some() {
+            break;
+        }
+        sim.step(&[]);
+    }
+    let exit = exit_of(&sim, source).expect("a gate opened on arrival");
+    assert_eq!((exit.x, exit.z), (far.x, far.z), "at the new point");
+}
+
+/// With `needTarget = 0` the engine ignores the repeat; a gate weapon that leaves the key out
+/// keeps refusing it in STA64 (the class default is not read). Either way the gate stays open.
+#[test]
+fn a_toggled_gate_without_need_target_stays_open_when_ordered_again() {
+    for (profile, need_target) in [(Profile::Sta2Classic, None), (Profile::Fo4, None), (Profile::Fo4, Some(false))] {
+        let (mut sim, source) = open_gate(profile, need_target);
+        let before = exit_of(&sim, source);
+        sim.step(&[cast(0, source, 0, Target::Point(at(-300)))]);
+        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2, "{profile:?} {need_target:?}: still open");
+        assert_eq!(exit_of(&sim, source), before, "{profile:?} {need_target:?}");
     }
 }
 
@@ -428,7 +479,7 @@ fn galaxy_rendezvous_from(separation: i32) {
 /// executable, static).
 #[test]
 fn an_integration_that_switches_to_attack_takes_the_attack_and_the_fusion_lapses_without_replacement() {
-    let mut sim = world_with_fuse_switch(Profile::Sta2Classic, Fixed::ZERO, 60, |_| {}, None);
+    let mut sim = world_with_fuse_switch(Profile::Sta2Classic, Fixed::ZERO, 60, |_| {}, None, None);
     let galaxy = spawn(&mut sim, "fgalaxy", 0, 0);
     let split = sim.step(&[cast(0, galaxy, 0, Target::None)]);
     let find = |odf: &str| {

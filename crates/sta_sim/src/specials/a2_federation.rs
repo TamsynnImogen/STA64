@@ -165,6 +165,11 @@ impl Federation {
         self.projections.iter().any(|p| (p.source, p.slot) == (id, slot) && p.lapses.is_none())
     }
 
+    /// Whether `id` holds a gate open from its special in `slot`.
+    pub(super) fn holds_gate(&self, id: EntityId, slot: u8) -> bool {
+        self.gates.iter().any(|g| (g.source, g.slot) == (id, slot))
+    }
+
     pub(crate) fn gate_ends(&self) -> impl Iterator<Item = EntityId> + '_ {
         self.gates.iter().flat_map(|g| g.ends)
     }
