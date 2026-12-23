@@ -13,7 +13,8 @@
 //!   of its maximum or more (`step_salvage`), the derelict is still derelict, nobody tows it, no
 //!   hiding nebula covers it and no other scavenger going for it is closer. Otherwise it gives up
 //!   and flies home.
-//! - In range it fires its tractor and tows the derelict home. Within [`SALVAGE_HOME_REACH`] of
+//! - In range it fires its tractor and tows the derelict home; as the tow begins the computer
+//!   warns the derelict's owner ([`SimEvent::SalvageTowStarted`]). Within [`SALVAGE_HOME_REACH`] of
 //!   home the derelict is gone (stolen), its own hull and crew are restored and it stays there.
 //!
 //! The marauders STA64 sends in from the edge (`step_ferengi`) stand in for the original's
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Sim;
 use crate::command::Target;
+use crate::event::SimEvent;
 use crate::economy::trade::TradeRules;
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, EntityKind, Fnv, NEUTRAL, Table};
@@ -402,9 +404,12 @@ impl Sim {
             let (pos, idle, hull) = (ship.pos, ship.target.is_none(), ship.hull);
             let home = self.ferengi.homes.get(id).copied();
             if let Some(wreck) = towing {
-                self.ferengi.pursuits.remove(id);
+                let begins = self.ferengi.pursuits.remove(id).is_some();
                 if self.is_derelict(wreck) != Some(true) {
                     continue;
+                }
+                if begins {
+                    self.events.push(SimEvent::SalvageTowStarted { id: wreck });
                 }
                 match home {
                     Some(home) if crate::combat::weapons::flat(pos, home).1 <= Fixed::from_int(SALVAGE_HOME_REACH) => {
@@ -767,9 +772,13 @@ mod tests {
         assert_eq!(sim.is_derelict(wreck), Some(true));
         assert_eq!(sim.ferengi.homes.get(scav), Some(&home));
         let start = sim.units.get(wreck).unwrap().pos;
+        let mut warned = 0;
+        let mut step = |sim: &mut Sim| {
+            warned += sim.step(&[]).events.iter().filter(|e| matches!(e, SimEvent::SalvageTowStarted { id } if *id == wreck)).count();
+        };
         while sim.units.get(wreck).is_some_and(|unit| unit.pos == start) {
             assert!(sim.clock < 30 * TICK_HZ as Tick, "no tow");
-            sim.step(&[]);
+            step(&mut sim);
         }
         let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
         assert_eq!(restored.digest(), sim.digest());
@@ -777,9 +786,10 @@ mod tests {
             if !sim.units.contains(wreck) {
                 break;
             }
-            sim.step(&[]);
+            step(&mut sim);
             restored.step(&[]);
         }
+        assert_eq!(warned, 1, "the owner is warned once, as the tow begins");
         assert_eq!(sim.digest(), restored.digest());
         assert!(!sim.units.contains(wreck), "the derelict was taken home");
         let ship = sim.units.get(scav).expect("the scavenger stays");
