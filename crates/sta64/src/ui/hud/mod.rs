@@ -723,17 +723,21 @@ fn press(
         let no_doubles = crate::input::input_map::DoubleClicks::default();
         let doubles = doubles.as_deref().unwrap_or(&no_doubles);
         let own = actions.into_iter().filter(|(action, _)| !has_table || !action.command_table())
-            .map(|(action, act)| (Some(action), bindings.game_just_pressed(action, command_profile, keys), act));
-        let listed = table.into_iter().flatten().map(|key| (key.action, key.fires(bindings, command_profile, keys, mouse.as_deref().unwrap_or(&no_mouse), doubles), key.act));
-        let mut pressed: Vec<(Option<Action>, Act)> = Vec::new();
-        for (action, down, act) in own.chain(listed) {
-            if down && !pressed.iter().any(|(_, seen)| *seen == act) {
-                pressed.push((action, act));
+            .map(|(action, act)| (Some(action), bindings.game_just_pressed(action, command_profile, keys).then_some(stock::toggles::Fire::Press), act));
+        let listed = table.into_iter().flatten()
+            .map(|key| (key.action, key.fires(bindings, command_profile, keys, mouse.as_deref().unwrap_or(&no_mouse), doubles), key.act))
+            // A held control's later frames only re-arm a map pick: no order, no toggle (`toggles::Fire`).
+            .filter(|(_, fire, act)| *fire != Some(stock::toggles::Fire::Repeat) || stock::toggles::Fire::repeats(act));
+        let mut pressed: Vec<(Option<Action>, Act, stock::toggles::Fire)> = Vec::new();
+        for (action, fire, act) in own.chain(listed) {
+            if let Some(fire) = fire && !pressed.iter().any(|(_, seen, _)| *seen == act) {
+                pressed.push((action, act, fire));
             }
         }
         // Every command the key names is tried, as a press of its button; the selection decides which take.
         let mut gave = false;
-        for (_, act) in &pressed {
+        for (_, act, fire) in &pressed {
+            let repeat = *fire == stock::toggles::Fire::Repeat;
             // A yard has no patrol: the patrol key sets its rally point (STA64's own; the originals give rally its
             // own label on the same key).
             let act = match act {
@@ -745,7 +749,7 @@ fn press(
                     state.page = Page::Orders;
                     gave = true;
                 }
-                act if let Some(order) = stock::toggles::toggle_off(stock.as_deref(), &feed, &act) => {
+                act if !repeat && let Some(order) = stock::toggles::toggle_off(stock.as_deref(), &feed, &act) => {
                     state.targeting = None;
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                     gave = true;
@@ -757,6 +761,8 @@ fn press(
                     state.key_pick = true;
                     gave = true;
                 }
+                // A held pair's later frame that cannot re-arm its pick does nothing.
+                _ if repeat => {}
                 Act::NativeOrder(odf) => {
                     if let Some(order) = stock.as_deref().and_then(|stock| stock.command(&feed, &odf)) {
                         state.placing = None;
@@ -807,7 +813,7 @@ fn press(
                 }
             }
         }
-        if !gave && pressed.iter().any(|(action, _)| matches!(action, Some(Action::Repair | Action::PriorityRepair))) {
+        if !gave && pressed.iter().any(|(action, _, fire)| *fire == stock::toggles::Fire::Press && matches!(action, Some(Action::Repair | Action::PriorityRepair))) {
             notices.write(Notice::new(Severity::Warn, tr("Select a ship that can be repaired")));
         }
     }

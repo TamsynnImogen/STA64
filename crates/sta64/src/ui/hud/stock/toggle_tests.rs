@@ -290,18 +290,34 @@ fn a_map_key_that_is_also_a_fixed_key_fires_both() {
 }
 
 #[test]
-fn a_pair_naming_a_held_engine_control_gives_its_command_on_every_frame_the_chord_holds() {
+fn a_held_engine_control_pair_gives_its_order_once_and_re_arms_its_pick_while_held() {
     // The first of the engine's held controls, and `zz_alert`, a label the map adds.
     let held = crate::input::input_map::HELD_CONTROLS[0];
-    let pairs = [(held, "tt_red"), ("zz_alert", "tt_red")];
-    for (label, every_frame) in [(held, true), ("zz_alert", false)] {
-        let map = format!("{label} {{\n+ keyboard J\n}}\n");
-        let mut app = app(feed(Profile::Fo4, &[1], &[], &[]), mapped(&pairs, &map));
-        assert_eq!(chord(&mut app, &[], KeyCode::KeyJ).len(), 1, "{map:?}: the press");
-        app.world_mut().resource_mut::<CommandQueue>().0.clear();
+    let still_held = |app: &mut App| {
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
         app.world_mut().run_system_once(crate::ui::hud::press).unwrap();
-        assert_eq!(app.world().resource::<CommandQueue>().0.len(), usize::from(every_frame), "{map:?}: the next frame, still held");
+    };
+    // An order: given on the press only, however long the chord holds.
+    for label in [held, "zz_alert"] {
+        let map = format!("{label} {{\n+ keyboard J\n}}\n");
+        let mut app = app(feed(Profile::Fo4, &[1], &[], &[]), mapped(&[(label, "tt_red")], &map));
+        chord(&mut app, &[], KeyCode::KeyJ);
+        for _ in 0..4 {
+            still_held(&mut app);
+        }
+        assert_eq!(app.world().resource::<CommandQueue>().0.len(), 1, "{label}: one order");
+    }
+    // A map pick: armed again on every frame a held control's chord holds; an added label arms it once.
+    for (label, re_arms) in [(held, true), ("zz_alert", false)] {
+        let map = format!("{label} {{\n+ keyboard J\n}}\n");
+        let mut app = app(feed(Profile::Fo4, &[1], &[], &[]), mapped(&[(label, "tt_hit")], &map));
+        chord(&mut app, &[], KeyCode::KeyJ);
+        assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Attack), "{label}: the press arms it");
+        app.world_mut().resource_mut::<HudState>().targeting = None;
+        still_held(&mut app);
+        let armed = app.world().resource::<HudState>().targeting == Some(TargetMode::Attack);
+        assert_eq!(armed, re_arms, "{label}: the next frame, still held");
+        assert!(app.world().resource::<CommandQueue>().0.is_empty(), "{label}: no order");
     }
 }
 

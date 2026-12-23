@@ -475,8 +475,10 @@ my_command_key {
   controls (its camera turn, zoom and scroll controls, the three modifier
   controls, the mouse hold controls, waypoint entry and the two save keys, as
   the install's own input map labels them). Such a control is pressed on every
-  frame its lines hold, so a `commandHotkeys` pair with one of these labels
-  gives its command again on every frame the keys stay down.
+  frame its lines hold. The original gives a `commandHotkeys` pair with one of
+  these labels its command again on every frame the keys stay down; STA64 gives
+  an order or switches a toggle once, on the press, and only arms a map pick
+  again while the keys stay down.
 - The device is `keyboard` or `mouse`; key names are the original engine's
   keyboard names (case ignored), and the generic modifier names stand for
   either side's key. A mouse line (`mouse LeftBtn`, `MiddleBtn`, `RightBtn`) is tested like a key line:
