@@ -1,4 +1,4 @@
-# Roots idle fighter fire follows its carrier (PR #NN)
+# Roots idle fighter fire follows its carrier (PR #2530)
 
 ## Follow-ups
 

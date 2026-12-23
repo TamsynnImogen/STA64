@@ -1,4 +1,4 @@
-# PR #NN: Roots idle fighter fire follows its carrier's alert
+# PR #2530: Roots idle fighter fire follows its carrier's alert
 
 Evidence grade: read from the hooks and the executable, static (that the circled craft is the carrier is inferred from the hook's idle routine).
 
