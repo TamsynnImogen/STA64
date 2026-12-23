@@ -32,6 +32,8 @@
 //!   voice call plays an event that is not `Global` only when the craft's team is the local
 //!   player's (read from the executable, static), and neither stock event is `Global`; a craft
 //!   the warning's hit destroyed still counts as the player's.
+//! - A [`SimEvent::SalvageTowStarted`] on one of the local player's derelicts plays the computer's
+//!   scavenger line ([`SALVAGE_TOW`]).
 //! - A [`SimEvent::Hit`] by a weapon whose ordnance names a `shotInfo` event triggers that event at the unit hit
 //!   (#2020): heard when the unit is the local player's, or the event is `Global`.
 //! - A [`SimEvent::ReplacementSaid`] plays the replacement weapon's `replacementEvent` (Fleet Operations hooks),
@@ -97,6 +99,9 @@ const STATION_RECREWING: &str = "StationRecrewing";
 // executable, static): said on entering a dangerous nebula, and on low crew or shields in one.
 const ENTERING_DANGEROUS_NEBULA: &str = "EnteringDangerousNebula";
 const NEBULA_DEATH_IMMINENT: &str = "NebulaDeathImminent";
+// The computer's line as a scavenger begins to tow a derelict away (a lookup name into the
+// install's events table; read from the executable, static).
+const SALVAGE_TOW: &str = "FerengiArrives";
 
 // The fixed advisor lines a producer says as a build starts and as it ends (lookup names into the install's events
 // table; read from the executable and the Fleet Operations hooks, static).
@@ -822,7 +827,7 @@ fn run_voices(
     // The hits that announce: under Fleet Operations a beneficial weapon's hit does not (read from the hooks, static).
     let mut alert_hits = Vec::new();
     let mut cloaks = Vec::new();
-    let mut nebula = Vec::new();
+    let mut computer_lines = Vec::new();
     let mut builds = Vec::new();
     let mut separated = Vec::new();
     let mut shot_events = Vec::new();
@@ -834,8 +839,9 @@ fn run_voices(
             SimEvent::BuildStarted { builder, what } => builds.push((*builder, Some(*what), BuildPhase::Begin)),
             SimEvent::Built { builder, id } => builds.push((*builder, view.unit(*id).map(|u| u.def), BuildPhase::Complete)),
             SimEvent::Replaced { old, new, .. } => separated.push((*old, *new)),
-            SimEvent::NebulaEntered { id } => nebula.push((*id, ENTERING_DANGEROUS_NEBULA)),
-            SimEvent::NebulaWarning { id } => nebula.push((*id, NEBULA_DEATH_IMMINENT)),
+            SimEvent::NebulaEntered { id } => computer_lines.push((*id, ENTERING_DANGEROUS_NEBULA)),
+            SimEvent::NebulaWarning { id } => computer_lines.push((*id, NEBULA_DEATH_IMMINENT)),
+            SimEvent::SalvageTowStarted { id } => computer_lines.push((*id, SALVAGE_TOW)),
             SimEvent::Hit { target, by, weapon, .. } => {
                 hits.push((*target, *by));
                 if !(is_fleet_ops(profile) && db.weapon(*weapon).is_some_and(|w| w.base.beneficial == Some(true))) {
@@ -985,7 +991,7 @@ fn run_voices(
         }
     }
     // A craft the nebula's hit destroyed this tick is only in the previous view.
-    for (id, name) in nebula {
+    for (id, name) in computer_lines {
         if owned(id) {
             speak(st, id, Line::Computer(name), None);
         }
@@ -2402,6 +2408,19 @@ mod tests {
         }
         // The enemy craft say nothing; a craft with no voice keys still has the computer's line.
         assert_eq!(all, [ENTERING_DANGEROUS_NEBULA, NEBULA_DEATH_IMMINENT]);
+    }
+
+    #[test]
+    fn the_scavenger_line_is_said_for_the_local_players_derelict_only() {
+        let said = |id: u32| {
+            let mut r = rig(&r#"{ units: [
+                { id: 3, def: "mute", owner: 0, rails: [{ at: 0, pos: { x: 20, y: 0, z: 0 } }] },
+                { id: 9, def: "warbird", owner: 1, rails: [{ at: 0, pos: { x: 500, y: 0, z: 0 } }] },
+              ], events: [{ at: 20, event: { SalvageTowStarted: { id: TOWED } } }] }"#.replace("TOWED", &id.to_string()));
+            (0..60).flat_map(|_| r.frame()).collect::<Vec<_>>()
+        };
+        assert_eq!(said(3), [SALVAGE_TOW]);
+        assert!(said(9).is_empty(), "another player's derelict says nothing here");
     }
 
     #[test]

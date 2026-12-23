@@ -187,6 +187,10 @@ pub enum SimEvent {
     /// unit is gone from the view that comes with this event. Not hashed. Appended to preserve
     /// event tags.
     Lost { id: EntityId, owner: PlayerId, at: Vec3, max_shields: Fixed },
+    /// Armada II family: an unowned scavenger began to tow the derelict `id` away, and the computer
+    /// warns the derelict's owner (read from the executable, static). Not hashed. Appended to
+    /// preserve event tags.
+    SalvageTowStarted { id: EntityId },
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.

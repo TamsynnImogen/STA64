@@ -82,6 +82,11 @@ impl Strategic {
         self.size_px = silhouette_size(self.radius);
         self
     }
+
+    /// Whether the map symbol stands in for the model: the handoff itself switched the root off.
+    pub fn stands_in(&self) -> bool {
+        self.symbol && self.owned_visibility.is_some()
+    }
 }
 
 /// Midpoint of imported model bounds after ScaleSOD, mirrored into Bevy's Z convention.
@@ -753,12 +758,15 @@ mod tests {
         assert!(gate_model(&mut static_root, &mut visible, true, false));
         assert_eq!(visible, Visibility::Hidden);
         assert!(static_root.symbol);
+        assert!(static_root.stands_in());
         assert!(gate_model(&mut static_root, &mut visible, false, false));
+        assert!(!static_root.stands_in());
         assert_eq!(visible, Visibility::Visible);
         let mut hidden = Visibility::Hidden;
         assert!(!gate_model(&mut static_root, &mut hidden, true, false));
         assert_eq!(hidden, Visibility::Hidden);
         assert_eq!(static_root.owned_visibility, None);
+        assert!(!static_root.stands_in(), "a root something else hid is not drawn as its symbol either");
     }
 
     #[test]

@@ -46,6 +46,8 @@
 //! keys come from [`KeyBindings`]. Tests (and later UI-02's `Aim`) inject the
 //! cursor, ray and projection through [`Aim`].
 
+use bevy::camera::primitives::{Frustum, Sphere};
+use bevy::shape::ViewFrustum;
 use bevy::prelude::*;
 use sta_sim::event::SimEvent;
 use sta_sim::world::EntityKind;
@@ -408,26 +410,30 @@ const ROOTS_SHIELD_EDGE: f32 = 0.6;
 /// Roots' damaged-ship key: a maximum below this counts as none (read from the executable, static).
 const ROOTS_NO_MAX: f32 = 0.01;
 
+/// The unit roots as last drawn, for Roots' damaged-ship key.
+type DrawnUnits<'w, 's> = Query<'w, 's, (&'static SimEntity, &'static SelectRadius, &'static GlobalTransform, Option<&'static Strategic>, &'static InheritedVisibility)>;
+
 /// UI-32, Roots' damaged-ship key (the patched executable's routine; read from the executable,
 /// static): every own, living, selectable object on screen that is neither a miner nor a
 /// producer and is damaged or slowed, whether or not it has a behaviour controller. Own stations
 /// that produce nothing (turrets, sensors) count too. Newest first (descending id, as the
 /// engine's object list runs), at most [`ROOTS_DAMAGED_CAP`]. On screen: the object's origin, not
-/// its icon centre, projected into the view rectangle, edges included, with no depth test.
-/// INTERIM: the original also asks that the object was drawn this frame; STA64 stands in for
-/// that with "the origin is in front of the camera".
-fn damaged_on_screen(link: &SimLink, content: Option<&ContentRes>, aim: Option<&AimState>, units: &Targetable) -> Vec<EntityId> {
+/// its icon centre, projected into the view rectangle, edges included, with no depth test
+/// ([`roots_origin_in_view`]); and the object is drawn ([`roots_drawn`]).
+fn damaged_on_screen(link: &SimLink, content: Option<&ContentRes>, aim: Option<&AimState>, units: &DrawnUnits) -> Vec<EntityId> {
     let Some(aim) = aim else { return Vec::new() };
+    let frustum = Frustum(ViewFrustum::from_clip_from_world(&aim.clip_from_world));
     let view = link.curr();
     let mut out: Vec<EntityId> = units
         .iter()
-        .filter(|(u, _, gt, ..)| {
+        .filter(|&(u, radius, gt, icon, shown)| {
             is_own(link, u.0)
                 && view.unit(u.0).is_some_and(|v| {
                     content.is_none_or(|c| c.0.unit(v.def).is_none_or(|d| !d.mines() && !roots_select_producer(d)))
                         && (roots_damaged(v) || view.effect_bar_rows.iter().any(|r| r.unit == v.id && r.kind == sta_sim::view::EffectBarKind::Slow))
                 })
                 && roots_origin_in_view(aim, gt.translation())
+                && roots_drawn(&frustum, radius, gt, icon, shown)
         })
         .map(|(u, ..)| u.0)
         .collect();
@@ -443,14 +449,26 @@ fn roots_select_producer(d: &sta_content::UnitDef) -> bool {
     d.is_producer_class() || d.class.0 == "trading_station"
 }
 
-/// Whether `p` projects into the view rectangle, edges included: divided by w with no depth
-/// test, as the Roots key projects (read from the executable, static). A point behind the camera
-/// is passed over as not drawn (the INTERIM in [`damaged_on_screen`]).
+/// Whether the unit is drawn, as the Roots key asks (read from the executable, static): the engine
+/// clears a mark on every object as a frame's drawing starts and sets it on each it draws, whose
+/// bounding sphere (not its origin or its single meshes) reaches the camera's view volume. A hidden
+/// object is never marked; an own cloaked one is. Here: the unit has a drawn root (`render::units`
+/// drops hidden and unseen ones) that is not switched off, unless its map symbol stands in for it.
+/// The sphere is the one STA64 keeps for the model (half its bounds' diagonal, at most a little
+/// larger than the engine's). The far plane is left out, as no camera of play comes near it.
+fn roots_drawn(frustum: &Frustum, radius: &SelectRadius, gt: &GlobalTransform, icon: Option<&Strategic>, shown: &InheritedVisibility) -> bool {
+    let scale = gt.to_scale_rotation_translation().0.abs().max_element();
+    let sphere = Sphere { center: visual_centre(gt, icon).into(), radius: icon.map_or(radius.0, |s| s.radius) * scale };
+    (shown.get() || icon.is_some_and(Strategic::stands_in)) && frustum.intersects_sphere(&sphere, false)
+}
+
+/// Whether `p` projects into the view rectangle, edges included: divided by w with no depth test,
+/// so a point behind the camera counts where its mirrored projection falls (read from the
+/// executable, static). The rectangle is the whole window: the original takes off only panels
+/// that together span a whole screen edge as a match loads, with nothing selected, and the Roots
+/// layouts have none (read from the executable, static, and from data).
 fn roots_origin_in_view(aim: &AimState, p: Vec3) -> bool {
     let c = aim.clip_from_world * p.extend(1.0);
-    if c.w <= 0.0 {
-        return false;
-    }
     let n = c.truncate() / c.w;
     let s = Vec2::new((n.x + 1.0) * 0.5 * aim.size.x, (1.0 - n.y) * 0.5 * aim.size.y);
     s.cmpge(Vec2::ZERO).all() && s.cmple(aim.size).all()
@@ -495,7 +513,7 @@ pub fn select_keys(
     mut changed: MessageWriter<SelectionChanged>,
     mut focus: MessageWriter<CameraFocus>,
     aim: Option<Res<Aim>>,
-    units: Targetable,
+    units: DrawnUnits,
     content: Option<Res<ContentRes>>,
 ) {
     let now = time.elapsed_secs_f64();
@@ -977,7 +995,7 @@ mod tests {
         }
         for u in &view.units {
             let [x, y, z] = u.pos.to_f32();
-            app.world_mut().spawn((SimEntity(u.id), SelectRadius(50.0), GlobalTransform::from(Transform::from_xyz(x, y, -z))));
+            app.world_mut().spawn((SimEntity(u.id), SelectRadius(50.0), GlobalTransform::from(Transform::from_xyz(x, y, -z)), InheritedVisibility::VISIBLE));
         }
         app
     }
@@ -1709,6 +1727,82 @@ mod tests {
         assert_eq!(got, [D]);
     }
 
+    /// The key's pick among damaged own ships: `spots` gives units their place and radius, `clip` the camera.
+    fn roots_key_with_camera(spots: &[(EntityId, Vec3, f32)], clip: Mat4) -> Vec<EntityId> {
+        let mut app = build_with_defs(false, sta_content::Profile::Fo4, |_| {});
+        let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+        for (id, ..) in spots {
+            unit_mut(&mut view.units, *id).hull = at(ROOTS_HULL_EDGE);
+        }
+        app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+        let mut roots = app.world_mut().query::<(&SimEntity, &mut GlobalTransform, &mut SelectRadius)>();
+        for (u, mut gt, mut radius) in roots.iter_mut(app.world_mut()) {
+            if let Some((_, p, r)) = spots.iter().find(|s| s.0 == u.0) {
+                *gt = GlobalTransform::from(Transform::from_translation(*p));
+                radius.0 = *r;
+            }
+        }
+        let size = Vec2::new(800.0, 600.0);
+        app.world_mut().resource_mut::<Aim>().0 = Some(AimState { cursor: size / 2.0, ray: Ray3d::new(Vec3::ZERO, Dir3::NEG_Z), clip_from_world: clip, size });
+        tap(&mut app, KeyCode::KeyW);
+        sel(&app)
+    }
+
+    /// A camera at the origin that looks along -z.
+    fn perspective() -> Mat4 {
+        use bevy::camera::CameraProjection;
+        PerspectiveProjection { fov: 1.0, aspect_ratio: 800.0 / 600.0, near: 1.0, ..default() }.get_clip_from_view()
+    }
+
+    /// The object must be drawn, by its bounding sphere: a large model whose origin is behind the camera is taken
+    /// when the origin's mirrored projection is in the view, a small one there is not drawn.
+    #[test]
+    fn roots_next_damaged_takes_a_drawn_model_whose_origin_is_behind_the_camera() {
+        let behind = Vec3::new(2.0, 1.0, 20.0);
+        assert_eq!(roots_key_with_camera(&[(A, behind, 100.0), (B, behind, 5.0)], perspective()), [A]);
+        // Drawn as well, but the mirrored projection of its origin is off the view.
+        assert!(roots_key_with_camera(&[(A, Vec3::new(60.0, 0.0, 20.0), 100.0)], perspective()).is_empty());
+        // The origin beside the view: drawn, and still not taken.
+        assert!(roots_key_with_camera(&[(A, Vec3::new(-30.0, 0.0, -20.0), 100.0)], perspective()).is_empty());
+        assert_eq!(roots_key_with_camera(&[(A, Vec3::new(0.0, 0.0, -20.0), 5.0)], perspective()), [A]);
+    }
+
+    /// An origin exactly on the view's edges and corners is in it, just past them it is not.
+    #[test]
+    fn roots_next_damaged_counts_the_edges_of_the_view() {
+        let clip = Mat4::from_translation(Vec3::new(0.0, 0.0, 0.5)) * Mat4::from_scale(Vec3::new(1.0 / 400.0, 1.0 / 300.0, 1.0 / 1000.0));
+        let at = |x: f32, y: f32| roots_key_with_camera(&[(A, Vec3::new(x, y, 0.0), 50.0)], clip);
+        for (x, y) in [(-400.0, 0.0), (400.0, 0.0), (0.0, 300.0), (0.0, -300.0), (400.0, -300.0)] {
+            assert_eq!(at(x, y), [A], "{x} {y}");
+        }
+        for (x, y) in [(-401.0, 0.0), (401.0, 0.0), (0.0, 301.0), (0.0, -301.0)] {
+            assert!(at(x, y).is_empty(), "{x} {y}");
+        }
+    }
+
+    /// A damaged own unit that is not drawn is passed over: one without a root (`render::units` drops the hidden
+    /// ones) and one whose root is switched off. A cloaked own one is drawn, so taken.
+    #[test]
+    fn roots_next_damaged_passes_over_undrawn_units() {
+        let mut app = build_with_defs(false, sta_content::Profile::Fo4, |_| {});
+        let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+        for id in [A, B, C] {
+            unit_mut(&mut view.units, id).hull = at(ROOTS_HULL_EDGE);
+        }
+        unit_mut(&mut view.units, C).flags = UnitFlags::SELECTABLE | UnitFlags::CLOAKED;
+        app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+        aim_at(&mut app, 400.0, 300.0);
+        tap(&mut app, KeyCode::KeyW);
+        assert_eq!(sel(&app), [C, B, A]);
+        let mut roots = app.world_mut().query::<(Entity, &SimEntity)>();
+        let root = |app: &App, roots: &mut QueryState<(Entity, &SimEntity)>, id| roots.iter(app.world()).find(|(_, u)| u.0 == id).unwrap().0;
+        let (a, b) = (root(&app, &mut roots, A), root(&app, &mut roots, B));
+        app.world_mut().despawn(a);
+        app.world_mut().entity_mut(b).insert(InheritedVisibility::HIDDEN);
+        tap(&mut app, KeyCode::KeyW);
+        assert_eq!(sel(&app), [C]);
+    }
+
     /// The key clears the selection first: with nothing damaged the selection ends empty.
     #[test]
     fn roots_next_damaged_with_nothing_damaged_clears_the_selection() {
@@ -1732,7 +1826,7 @@ mod tests {
             let mut u = unit(id.0, def.0, 0, 400.0, 300.0);
             u.hull = at(ROOTS_HULL_EDGE);
             view.units.push(u);
-            app.world_mut().spawn((SimEntity(id), SelectRadius(50.0), GlobalTransform::from(Transform::from_xyz(400.0, 0.0, 300.0))));
+            app.world_mut().spawn((SimEntity(id), SelectRadius(50.0), GlobalTransform::from(Transform::from_xyz(400.0, 0.0, 300.0)), InheritedVisibility::VISIBLE));
         }
         app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
         aim_at(&mut app, 400.0, 300.0);

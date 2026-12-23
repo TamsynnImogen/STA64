@@ -161,7 +161,8 @@ looks, now and then, for the nearest derelict craft of a player (never a
 station); finding none, it waits where it is. It goes for the derelict while
 marauders may steal, its own hull is not too badly damaged, nobody else tows
 the derelict, no nebula hides it and no closer scavenger is after it; otherwise
-it flies home. It tows the derelict home, where the derelict is taken and the
+it flies home. As a tow begins, the computer warns the derelict's owner with the
+scavenger line of the events table. It tows the derelict home, where the derelict is taken and the
 scavenger repairs its hull and crew and stays. The scavengers that arrive from
 the map edge during a match still carry their tow back over the edge. Armada I
 keeps the `scavenger` class requirement.
@@ -255,7 +256,9 @@ below fixed fractions of their maximum, or slowed by a gravity mine. Own
 turrets and sensors count; yards, starbases, construction ships, evolvers and
 mining, research and trading stations do not. An object with no hull maximum
 counts as damaged; shields down to zero do not count. On screen means the
-object's origin is inside the view. With nothing damaged in view the key leaves
+object is drawn (a hidden one is not, your own cloaked ship is) and its origin
+projects into the view; a large model whose origin lies behind the camera can
+count too. With nothing damaged in view the key leaves
 nothing selected.
 Stock Armada II, Fleet Operations 3.x and Fleet Operations 4 step through your
 own ships and pass over one without a controller.
