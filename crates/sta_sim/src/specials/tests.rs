@@ -730,8 +730,9 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     // (one byte, 100), then the match's map depth (one byte, the normal one), the computer
     // players' build-time and cost handicaps (two empty lists), the unset unit cost modifier, the
     // gates' last emptied queues (an empty map), the computer players' scouting plans (an
-    // empty list) and the computer seats whose plan skips the replacement tech test (an empty
-    // list) are the very last.
+    // empty list), the computer seats whose plan skips the replacement tech test and the fly-by
+    // runs (two empty lists) are the very last.
+    assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));

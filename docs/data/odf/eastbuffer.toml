@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Per-direction adjustment of the footprint buffer on the east side"
 
 [support]
-status = { A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "partial" }
-note = "Armada II family: widens the station box on its model-local east side for every placement layer and route planning. Stock Armada II and Fleet Operations keep the box fixed; Roots and A2FOExtensions rotate it with the station. Roots also reads the slot on ships (read from the executable, static): a ship with no ordered attack pattern that is computer-controlled or belongs to the neutral side flies the fly-by pattern when the value is not zero (any non-zero bits, minus zero included); with several slots set the later test wins, east over west over north. STA64 applies that choice; the pattern's flight under Roots follows STA64's generic pattern steering (docs/todo/ai-specials-dogfight.md)."
+status = { A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Armada II family: widens the station box on its model-local east side for every placement layer and route planning. Stock Armada II and Fleet Operations keep the box fixed; Roots and A2FOExtensions rotate it with the station. Roots also reads the slot on ships (read from the executable, static): a ship with no ordered attack pattern that is computer-controlled or belongs to the neutral side flies the fly-by pattern when the value is not zero (any non-zero bits, minus zero included); with several slots set the later test wins, east over west over north. The fly-by flies as in every Armada II engine (anchor, random side, run past the target, next run on the other side). No shipped Roots ship sets a slot (only stations do, which never fly a pattern), so the choice is for mods."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

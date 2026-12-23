@@ -506,6 +506,11 @@ impl Sim {
         self.perception.remove(id);
         self.autonomy.remove(id);
         self.attack_modes.remove(id);
+        // The removed craft's own run, and every run flown against it.
+        let runs: Vec<EntityId> = self.flyby_runs.iter().filter(|(actor, run)| *actor == id || run.target == id).map(|(actor, _)| actor).collect();
+        for actor in runs {
+            self.flyby_runs.remove(actor);
+        }
         self.ferengi.remove(id);
         self.approach_warp.remove(id);
         self.watchdog.remove(id);

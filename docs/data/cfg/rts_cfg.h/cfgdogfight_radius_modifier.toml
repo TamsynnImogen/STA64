@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "cfgDOGFIGHT_RADIUS_MODIFIER"
+status = "yes"
+note = "Armada II family: the circle attack pattern orbits at this multiple of the target's bounding radius, at most the craft's longest weapon range. Without a valid value the executable's own initial value applies (read from the executable, static)."

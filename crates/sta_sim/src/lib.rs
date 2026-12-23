@@ -280,6 +280,9 @@ pub struct Sim {
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
     attack_modes: world::Table<command::AttackMode>,
+    /// The Armada II family's fly-by runs (`movement::approach::FlyByRun`), ascending id; in the
+    /// digest and the snapshot once any exists.
+    flyby_runs: world::Table<movement::approach::FlyByRun>,
     ferengi: ferengi::Ferengi,
     /// Crafts in warp on an attack approach (SIM-36); in the digest once any is.
     approach_warp: movement::approach::Warp,
@@ -432,6 +435,7 @@ impl Sim {
             black_hole_drift: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
+            flyby_runs: Default::default(),
             ferengi: Default::default(),
             approach_warp: Default::default(),
             engagement: Default::default(),
