@@ -1135,6 +1135,7 @@ impl Sim {
             }
             held.extend(nebula_holds.held.iter().copied());
             self.weapons.hold_fire(held);
+            self.weapons.quiet_idle_fire(self.fighters_holding_idle_fire(&db));
             self.weapons.set_hidden(hidden);
             let guard_fire = self.guard_fire_targets();
             self.weapons.set_guard_fire(guard_fire);
