@@ -1,4 +1,4 @@
-# PR #NNNN: transwarp drive launched at an object; damaged-ship cycle skips units without hull
+# PR #2520: transwarp drive launched at an object; damaged-ship cycle skips units without hull
 
 Evidence grade: read from the executable and the Fleet Operations hooks, static (drive rows); not measured (hull
 row, our rule).

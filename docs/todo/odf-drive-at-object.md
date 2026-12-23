@@ -1,4 +1,4 @@
-# Transwarp drive at an object and the damaged-ship hull guard (PR #NNNN)
+# Transwarp drive at an object and the damaged-ship hull guard (PR #2520)
 
 ## Needs your check
 
