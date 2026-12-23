@@ -12,6 +12,6 @@
 - [ ] Armada I: `allows_station_motion` reads `ship`, which Armada I has no reader for; gate it off in Sta1Classic.
 - [x] Computer-player build time: the AI build-time slider times `EASY_`/`MEDIUM_`/`HARD_AI_SPEED_HANDICAP` by difficulty for computer teams, on build and recycle time; only `HARD_AI_SPEED_HANDICAP` is parsed today, and none is applied. (the difficulty handicaps are applied in PR #2481; what remains, the match options and the other payouts, moved to `docs/todo/odf-ai-handicaps.md`)
 - [ ] The exempt lookup name is compared with the lower-cased file name STA64 loads by; the engine compares case by case, so a mod file named in another case is scaled there and exempt here (interim).
-- [ ] Build-time displays (HUD build tooltips, the A2FO tooltip seconds, the station reveal animation) read the unscaled `build.ticks`; whether the originals show the scaled time is not read.
+- [ ] The A2FOExtensions build-tooltip module's seconds read the unscaled `build.ticks`; whether that module shows the scaled time is not read. (The station and yard reveal and the Roots tooltip modes take the scaled time since #2522.)
 - [ ] Bench: whether the stock and each Fleet Operations shell offer the build-time slider in Instant Action or only in multiplayer.
 - [ ] Native and Armada I keep a zero `buildTime` default (one tick): Native is STA64's own; Armada I's root default was not read.

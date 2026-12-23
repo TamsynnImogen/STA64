@@ -11,5 +11,5 @@
 ## Follow-ups
 
 - [x] Special-weapon hotkeys: added from the input map (`ui/hud/special_hotkeys.rs`). The unit under the cursor at the press is left out of the givers when two or more craft are selected, an aimed special fires straight at it, and the weapon's target keys decide whether the press acts. Correction: the hotkey path skips `showInMultiSelect` and the technology checks; those apply to the palette buttons only (executable and hooks, static). The popup palette mode is in `docs/todo/odf-special-hotkeys.md`.
-- [ ] Special-weapon buttons, FO 4 and Roots: the hooks' button check asks the technology item's flagged requirement lists; which tech-tree syntax sets the flag is not read.
+- [x] Special-weapon buttons, FO 4 and Roots: the hooks' button check asks the technology item's flagged requirement lists; which tech-tree syntax sets the flag is not read. (done in #2515: the requirement's `buttonHideUnavailable` attribute, read in `sta_content` `techtree.rs` and asked by the palette)
 - [ ] The palette's button cap: stock packs the buttons that have a mode to the front of the palette and caps them at its width times its height; STA64's stock bar keeps its own cell capacity.
