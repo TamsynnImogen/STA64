@@ -529,6 +529,9 @@ fn guarded_sim(profile: Profile, refire: u32) -> (Sim, EntityId, EntityId) {
     };
     let (c, f) = (spawn("caster", 0, 0), spawn("target", 1, 100));
     assert_eq!((c, f), (caster, first));
+    // A full crew: a weakened one would stretch the shot timer (crew factor).
+    let crew = sim.units.get(caster).unwrap().crew.unwrap()[1];
+    sim.units.get_mut(caster).unwrap().crew = Some([crew, crew]);
     (sim, caster, first)
 }
 
@@ -646,4 +649,132 @@ fn zero_shot_delay_beam_switches_off_at_once() {
     assert_eq!(beam_targets(&sim), [target]);
     switch_off(&mut sim, caster);
     assert_eq!(beam_targets(&sim), [], "Native: at once");
+}
+
+/// Armada II family: a targeted repeat in reach goes through the weapon's trigger first. With the
+/// craft's weapons switched off on the same tick, the trigger refuses it and the order is kept
+/// (read from the executable, static). The switch then ends the beam on its own, and once the
+/// weapons are on again the kept order switches the beam on at its target and is spent.
+#[test]
+fn a_toggle_repeat_in_reach_refused_by_the_trigger_is_kept() {
+    for profile in A2_PROFILES {
+        let (mut sim, caster, first, _) = refire_sim(profile, true, 120);
+        fire(&mut sim, caster, first);
+        sim.step(&[]);
+        assert_eq!(beam_targets(&sim), [first], "{profile:?}");
+        // Weapons switched off (the craft's weapons system; index 1 of the switch table).
+        sim.set_system_switch(caster, 1, true);
+        fire(&mut sim, caster, first);
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: the trigger refuses, the order is kept");
+        assert_eq!(beam_targets(&sim), [], "{profile:?}: weapons off end the beam");
+        sim.step(&[]);
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: kept while the weapons are off");
+        sim.set_system_switch(caster, 1, false);
+        until_spent(&mut sim, caster);
+        assert_eq!(beam_targets(&sim), [first], "{profile:?}: the kept order fires once the trigger lets it");
+    }
+}
+
+/// A caster with a sustained-beam bore (`toggleweapon`, shot timer `refire` ticks, `edit` applied),
+/// its crew at `crew` of 100, a target in reach, and, with `pod`, a team weapons upgrade that
+/// halves reloads.
+fn timed_sim(profile: Profile, seed: u64, refire: u32, crew: i32, pod: bool, edit: impl Fn(&mut WeaponDef)) -> (Sim, EntityId, EntityId) {
+    let mut bore = WeaponDef::new("bore", "toggleweapon", WeaponKind::Beam);
+    bore.base.special = Some(true);
+    bore.range = Fixed::from_int(300);
+    bore.energy_cost = Fixed::ONE;
+    bore.toggle = true;
+    bore.refire = refire.into();
+    bore.a2_special = Some(A2SpecialDef {
+        effect: A2Effect::AutoAssimilator { rate: Fixed::ONE, attack_range: Fixed::from_int(1000) },
+        target: A2Target::Entity, duration: 0, flight: 10_000, max_targets: 1, hit_condition: 0, projectile: false,
+    });
+    edit(&mut bore);
+    let mut upgrade = UnitDef::new("upgrade", "pod");
+    upgrade.hull = Fixed::from_int(10);
+    upgrade.system_upgrade = Some(sta_content::SystemUpgrade {
+        system: sta_content::UpgradeSystem::Weapons, tier: 3, multiplier: Fixed::from_f64(0.5),
+    });
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["bore"])).unit(ship("target", &[])).unit(upgrade).weapon(bore).build().unwrap();
+    let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+        players: vec![seat(0), seat(1)],
+    });
+    let mut spawn = |name: &str, player: u8, x: i32| {
+        let key = sim.content.as_ref().unwrap().key(name).unwrap();
+        sim.spawn_def(key, PlayerId(player), Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap()
+    };
+    let caster = spawn("caster", 0, 0);
+    let target = spawn("target", 1, 100);
+    if pod {
+        spawn("upgrade", 0, -200);
+    }
+    sim.units.get_mut(caster).unwrap().crew = Some([Fixed::from_int(crew), Fixed::from_int(100)]);
+    (sim, caster, target)
+}
+
+/// Ticks of the shot timer the bore's switch-on starts.
+fn switch_on_timer(sim: &mut Sim, caster: EntityId, target: EntityId) -> u64 {
+    let before = sim.clock;
+    fire(sim, caster, target);
+    assert_eq!(beam_targets(sim), [target]);
+    sim.specials.a2.cooling.iter().find(|r| (r.0, r.1) == (caster, 0)).unwrap().2 - before
+}
+
+/// Armada II family: a toggled beam's switch-on resets its shot timer as regular weapons do, so
+/// the crew factor scales it (here crew below the yellow threshold: three times as long) unless
+/// the weapon clears `crewAffectsWeaponDelay`; the jitter adds up to 5 % (read from the
+/// executable, static). Native keeps the bare shot delay.
+#[test]
+fn a_toggled_beams_shot_timer_takes_the_crew_factor() {
+    for profile in A2_PROFILES {
+        let (mut sim, caster, target) = timed_sim(profile, 3, 60, 100, false, |_| {});
+        let full = switch_on_timer(&mut sim, caster, target);
+        assert!((60..=63).contains(&full), "{profile:?}: full crew, {full}");
+        let (mut sim, caster, target) = timed_sim(profile, 3, 60, 30, false, |_| {});
+        let short = switch_on_timer(&mut sim, caster, target);
+        assert!((180..=189).contains(&short), "{profile:?}: crew short, {short}");
+        let (mut sim, caster, target) = timed_sim(profile, 3, 60, 30, false, |w| w.base.crew_affects_weapon_delay = Some(false));
+        let unaffected = switch_on_timer(&mut sim, caster, target);
+        assert!((60..=63).contains(&unaffected), "{profile:?}: crewAffectsWeaponDelay off, {unaffected}");
+    }
+    let (mut sim, caster, target) = timed_sim(Profile::Native, 3, 60, 30, true, |_| {});
+    assert_eq!(switch_on_timer(&mut sim, caster, target), 60, "Native");
+}
+
+/// The team's weapons upgrade shortens the shot timer, except for a weapon with
+/// `ignoreShotDelayEffects` (Evolution and Roots), which also has no jitter and keeps the crew
+/// factor (read from the hooks, static).
+#[test]
+fn ignore_shot_delay_effects_drops_the_team_modifier_and_the_jitter_of_a_toggled_beam() {
+    // Fleet Operations 3.x turns a weapons upgrade into a damage upgrade (`ship_upgrades`).
+    for profile in [Profile::Sta2Classic, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, caster, target) = timed_sim(profile, 3, 60, 100, true, |_| {});
+        let upgraded = switch_on_timer(&mut sim, caster, target);
+        assert!((30..=32).contains(&upgraded), "{profile:?}: halved by the team upgrade, {upgraded}");
+    }
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        for seed in 1..=6 {
+            let (mut sim, caster, target) = timed_sim(profile, seed, 600, 100, true, |w| w.ignore_shot_delay_effects = true);
+            assert_eq!(switch_on_timer(&mut sim, caster, target), 600, "{profile:?}, seed {seed}: no modifier, no jitter");
+        }
+        let (mut sim, caster, target) = timed_sim(profile, 3, 60, 30, true, |w| w.ignore_shot_delay_effects = true);
+        assert_eq!(switch_on_timer(&mut sim, caster, target), 180, "{profile:?}: the crew factor stays");
+    }
+}
+
+/// Without `ignoreShotDelayEffects` the shot timer is jittered whether or not a team upgrade
+/// applies (read from the executable, static).
+#[test]
+fn a_toggled_beams_shot_timer_is_jittered_without_the_key() {
+    for profile in A2_PROFILES {
+        let timers: std::collections::BTreeSet<u64> = (1..=6).map(|seed| {
+            let (mut sim, caster, target) = timed_sim(profile, seed, 600, 100, false, |_| {});
+            switch_on_timer(&mut sim, caster, target)
+        }).collect();
+        assert!(timers.iter().all(|t| (600..=630).contains(t)), "{profile:?}: {timers:?}");
+        assert!(timers.len() > 1, "{profile:?}: jittered, {timers:?}");
+    }
 }

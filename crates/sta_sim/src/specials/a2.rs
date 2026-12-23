@@ -1208,12 +1208,19 @@ impl Sim {
         // off ([`Sim::a2_toggle_refire`]): in reach the order ends there, counted as fired; out of
         // reach the craft closes in and fires anew on arrival.
         // A beam whose shot timer still runs drops the switch-off ([`Sim::a2_switch_off_dropped`]).
+        // In reach the switch-off goes through the weapon's trigger first: weapons switched off or
+        // held, or a cloak that does not let the weapon fire, refuse it and the order is kept
+        // (read from the executable, static).
         if self.a2_toggle_refire(db, id, slot, target) {
+            let in_reach = self.a2_special_in_reach(db, id, slot, target);
+            if in_reach && !self.a2_trigger_allows(db, &caster, def, w, Diplomacy::new(&self.players, &self.relations)) {
+                return Some(false);
+            }
             if !self.a2_switch_off_dropped(db, id, slot, w) {
                 self.specials.a2.channels.retain(|c| (c.source, c.slot) != (id, slot));
             }
             let _ = self.cancel_federation(id, slot, Target::None);
-            if self.a2_special_in_reach(db, id, slot, target) {
+            if in_reach {
                 return Some(true);
             }
         }
@@ -1580,14 +1587,7 @@ impl Sim {
             *energy = *energy - w.energy_cost;
         }
         if w.refire > 0 {
-            let features = db.weapon_features(w);
-            let upgrade = if db.profile().is_armada2() && features.weapon_shot_timing {
-                use crate::ship_upgrades::{Effect, ShipUpgrades};
-                ShipUpgrades::collect(db, &self.units).multiplier(caster.owner, Effect::WeaponReload)
-            } else {
-                Fixed::ONE
-            };
-            let delay = if upgrade == Fixed::ONE { w.refire } else { shot_reload(true, w, upgrade, &mut self.rng) };
+            let delay = self.a2_special_reload(db, caster, w);
             let row = (id, slot, self.clock.saturating_add(delay));
             match cooldown {
                 Ok(i) => self.specials.a2.cooling[i] = row,
@@ -1595,6 +1595,31 @@ impl Sim {
             }
         }
         self.hold_regular_weapons(db, caster, def, w);
+    }
+
+    /// Ticks of the cooldown a special's cast (or a toggled weapon's switch-on) starts: the shot
+    /// timer every weapon reloads, `shotDelay` x the team's reload modifier x (1 + a 0 to 5 %
+    /// jitter) x the crew factor (Armada II family, read from the executable, static, for the
+    /// toggled-beam class; inferred for the other special classes that reset the shot timer).
+    /// `ignoreShotDelayEffects` (Evolution and Roots) drops the jitter and the team modifier and
+    /// keeps the crew factor (read from the hooks, static). Armada I and Native keep `shotDelay`.
+    fn a2_special_reload(&mut self, db: &ContentDb, caster: &Entity, w: &WeaponDef) -> u64 {
+        let features = db.weapon_features(w);
+        if !db.profile().is_armada2() || !features.weapon_shot_timing {
+            return w.refire;
+        }
+        let upgrade = if w.ignore_shot_delay_effects {
+            Fixed::ONE
+        } else {
+            use crate::ship_upgrades::{Effect, ShipUpgrades};
+            ShipUpgrades::collect(db, &self.units).multiplier(caster.owner, Effect::WeaponReload)
+        };
+        let crew = if features.crew_weapon_delay && w.base.crew_affects_weapon_delay != Some(false) {
+            self.specials.crew_delay_of(caster.id)
+        } else {
+            Fixed::ONE
+        };
+        shot_reload(true, w, upgrade * crew, &mut self.rng)
     }
 
     /// `regularWeaponDelay`: when a special fires, the reload of every weapon of the craft that is not
