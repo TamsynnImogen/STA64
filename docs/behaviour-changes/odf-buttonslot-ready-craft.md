@@ -1,4 +1,4 @@
-# PR #NN: Special-weapon buttons count only craft that may fire now
+# PR #2539: Special-weapon buttons count only craft that may fire now
 
 Evidence grade: read from the executable, static (and the hooks, static).
 

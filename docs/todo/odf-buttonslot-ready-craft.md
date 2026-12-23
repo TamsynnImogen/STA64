@@ -1,4 +1,4 @@
-# buttonSlot: special-weapon buttons count only craft that may fire now (PR #NN)
+# buttonSlot: special-weapon buttons count only craft that may fire now (PR #2539)
 
 ## Needs your check
 
