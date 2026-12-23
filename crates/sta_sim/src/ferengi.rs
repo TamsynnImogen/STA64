@@ -354,7 +354,7 @@ impl Sim {
                     let goal = self.confinement.active_volume(ship)
                         .map_or(edge, |volume| volume.check(edge, true).position);
                     if crate::combat::weapons::flat(pos, goal).1 <= Fixed::from_int(40) {
-                        self.retire(target);
+                        self.take_derelict(target);
                         self.retire(id);
                     } else {
                         self.set_target(id, Some(goal));
@@ -446,7 +446,7 @@ impl Sim {
                 }
                 if crate::combat::weapons::flat(pos, home).1 <= Fixed::from_int(SALVAGE_HOME_REACH) {
                     self.release_tractor(id, slot);
-                    self.retire(wreck);
+                    self.take_derelict(wreck);
                     let ship = self.units.get_mut(id).expect("live scavenger");
                     ship.target = None;
                     ship.hull[0] = ship.hull[1];
@@ -515,6 +515,15 @@ impl Sim {
     fn lift_map_limit(&mut self, id: EntityId) {
         if let Some(unit) = self.units.get(id) {
             self.confinement.set(unit, false);
+        }
+    }
+
+    /// Takes `wreck` out of the match without a death; its owner is out with its last one.
+    fn take_derelict(&mut self, wreck: EntityId) {
+        let owner = self.units.get(wreck).map(|unit| unit.owner);
+        self.retire(wreck);
+        if let Some(owner) = owner {
+            self.check_robbed_seat(owner);
         }
     }
 
@@ -601,13 +610,21 @@ mod tests {
         scenario_for(Profile::Sta2Classic)
     }
 
+    /// The fixture tractor's `lifeSpan`: shorter than any way home below.
+    const TRACTOR_LIFE: Tick = TICK_HZ as Tick;
+
     fn scenario_for(profile: Profile) -> (Sim, Arc<ContentDb>, EntityId) {
+        scenario_with(profile, &[1])
+    }
+
+    /// Seat 1 owns the derelict-to-be and a port; the other `seats` own nothing.
+    fn scenario_with(profile: Profile, seats: &[u8]) -> (Sim, Arc<ContentDb>, EntityId) {
         let mut tractor = WeaponDef::new("fixture_tractor", "tractor_bm", WeaponKind::Beam);
         tractor.range = Fixed::from_int(200);
         tractor.a2_special = Some(A2SpecialDef {
             effect: A2Effect::TractorBeam(Fixed::from_int(25)),
             target: A2Target::Entity,
-            flight: 30 * TICK_HZ as Tick,
+            flight: TRACTOR_LIFE,
             duration: 0,
             max_targets: 1,
             hit_condition: 0,
@@ -664,12 +681,12 @@ mod tests {
             seed: 42,
             map: Arc::new(map),
             content: db.clone(),
-            players: vec![PlayerSetup {
-                id: owner,
-                team: TeamId(1),
+            players: seats.iter().map(|&seat| PlayerSetup {
+                id: PlayerId(seat),
+                team: TeamId(seat),
                 race: String::new(),
                 control: Control::Idle,
-            }],
+            }).collect(),
             options: GameOptions::default(),
         });
         let wreck = sim
@@ -912,6 +929,63 @@ mod tests {
         sim.retire(scav);
         until(&mut sim, "the next arrival", |sim| !marauders(sim).is_empty());
         assert_eq!(sim.ferengi.policy.marauders, MARAUDERS_PER_MATCH - 2);
+    }
+
+    #[test]
+    fn a_tow_outlasts_the_tractor_ordnances_life() {
+        let (mut sim, db, scav, wreck, _) = placed(100);
+        let towing = |sim: &Sim| sim.scavenger_tractor(&db, scav).unwrap().2 == Some(wreck);
+        until(&mut sim, "the tow", |sim| towing(sim));
+        let (mut ticks, mut warned) = (0, 0);
+        while sim.units.contains(wreck) {
+            assert!(towing(&sim), "dropped after {ticks} ticks");
+            warned += sim.step(&[]).events.iter().filter(|e| matches!(e, SimEvent::SalvageTowStarted { .. })).count();
+            ticks += 1;
+        }
+        assert!(ticks > 2 * TRACTOR_LIFE, "a way home of {ticks} ticks");
+        assert_eq!(warned, 1, "one tow, one warning");
+    }
+
+    /// Three seats at war with one ship each; the first one's becomes a derelict that a marauder takes.
+    fn robbed_seat() -> (Sim, EntityId, EntityId) {
+        let (mut sim, db, wreck) = scenario_with(Profile::Fo4, &[1, 2, 3]);
+        sim.ferengi.policy.can_trade = false;
+        let port = sim.units.iter().find(|u| u.kind == EntityKind::Station).unwrap().id;
+        sim.retire(port);
+        let mut ship = |seat, z| sim.spawn_def(db.key("wreck").unwrap(), PlayerId(seat),
+            Vec3 { x: Fixed::from_int(-700), z: Fixed::from_int(z), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        ship(2, 700);
+        let last = ship(3, -700);
+        derelict(&mut sim, wreck);
+        assert!(!sim.is_eliminated(PlayerId(1)), "the others still fight, and it may be crewed again");
+        (sim, wreck, last)
+    }
+
+    #[test]
+    fn a_stolen_last_ship_eliminates_its_owner() {
+        let (mut sim, wreck, _) = robbed_seat();
+        while sim.units.contains(wreck) {
+            assert!(!sim.is_eliminated(PlayerId(1)) && sim.clock < 90 * TICK_HZ as Tick);
+            sim.step(&[]);
+        }
+        assert!(sim.is_eliminated(PlayerId(1)));
+        assert_eq!(sim.winners(), None, "two seats fight on");
+    }
+
+    #[test]
+    fn a_derelict_dropped_off_the_map_does_not_keep_its_seat_in() {
+        let (mut sim, wreck, last) = robbed_seat();
+        until(&mut sim, "the derelict crosses the edge", |sim| sim.units.get(wreck).is_some_and(|u| off_map(u.pos)));
+        sim.ferengi.spawn = false;
+        let scav = sim.ferengi.actors.iter().next().unwrap().0;
+        sim.retire(scav);
+        for _ in 0..TICK_HZ {
+            sim.step(&[]);
+        }
+        assert!(off_map(sim.units.get(wreck).unwrap().pos) && !sim.is_eliminated(PlayerId(1)));
+        derelict(&mut sim, last);
+        assert!(sim.is_eliminated(PlayerId(1)) && sim.is_eliminated(PlayerId(3)));
+        assert_eq!(sim.winners(), Some(vec![PlayerId(2)]));
     }
 
     #[test]

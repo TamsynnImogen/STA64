@@ -1493,9 +1493,11 @@ impl Sim {
                     A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::TechAssimilation { time }, .. }) => time,
                     _ => 0,
                 };
-                // TractorBeam::Simulate keeps an established flag tow active
-                // while its owner and target remain valid and within tow range.
-                let until = if matches!(rule.effect, A2Effect::TractorBeam(_)) && self.is_match_flag(target) {
+                // A tow has no time limit: the beam counts its ordnance's life down but never tests it
+                // (every game; read from the executables, static). What ends it is in
+                // [`Sim::step_a2_channel`]: a lost end, a target no longer disabled or the break
+                // distance, and here the weapon switched off.
+                let until = if matches!(rule.effect, A2Effect::TractorBeam(_)) {
                     Tick::MAX
                 } else {
                     expires
