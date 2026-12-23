@@ -3,7 +3,8 @@
 //! The rules and their grades (read from the executables, static; the same code in every game that has the class):
 //!
 //! - **What.** The ordnance's `shotGeometry` model, drawn by the units' model code (its sprite and emitter nodes
-//!   included) with no team colour, as the other ordnance models ([`super::a1::OrdnanceModel`]).
+//!   included), its `team*` groups in the renderer's shared team colour, as the other ordnance models
+//!   ([`super::a1::OrdnanceModel`], `render::shared_team_colour`).
 //! - **Size.** Uniformly `visualFactor` times the ordnance's scale, which grows from `initialScale` to `maxScale`,
 //!   holds, and shrinks back ([`sta_content::stock_special::ModelScale`]); nothing is drawn while the scale is below
 //!   [`ModelScale::DRAWN_FROM`]. The growth follows the animation clock between simulation steps, as the sim's reach

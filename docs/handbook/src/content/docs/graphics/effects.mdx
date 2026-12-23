@@ -23,6 +23,7 @@ sources:
   - crates/sta64/src/render/stock/object_lights.rs
   - crates/sta64/src/render/stock/wave_lights.rs
   - crates/sta64/src/render/fx/a1.rs
+  - crates/sta64/src/render/shared_team_colour.rs
   - crates/sta64/src/render/fx/scaled_ordnance.rs
   - crates/sta64/src/clock.rs
   - crates/sta64/src/render/fx/stock_shots.rs
@@ -402,8 +403,8 @@ flares, trails). So give a torpedo its own model and leave out `Sprite` (or name
 one the table lacks) to have it drawn as that model. With neither a usable
 sprite nor a model the torpedo is not drawn at all, but its `lightColor` light
 still shines, as in the original. Without `Radius` the sprite takes the engine's
-small default size. Its model takes no team
-colour. The engine's own torpedo classes (`photontorpedo` and the others) draw
+small default size. Its model's team groups take the shared team colour (see
+below). The engine's own torpedo classes (`photontorpedo` and the others) draw
 their sprite and never their `shotGeometry`, in every game. The Remaster look
 keeps drawing these torpedoes as bolts.
 
@@ -463,6 +464,15 @@ ordnance classes are drawn as their `shotGeometry` model at unit scale:
   `lifeSpan`. Under the Fleet Operations profiles, when the target is an object
   the destination is that object's place; otherwise it is the target point.
   Stock Armada II faces the world origin when the target is an object.
+
+In Armada II and Fleet Operations an ordnance drawn as its model has no team
+colour of its own. The engine keeps one current team colour, which only the
+drawing of objects sets, each to its own; ordnance is drawn after the objects,
+so the team groups (`team*` materials) of every ordnance model show the colour
+of the last object drawn, which is the oldest object your side can see, not the
+shooter's (green before anything is drawn). A holographic projection is drawn
+the same way: its team groups show the colour of the object drawn just before
+it. Armada I draws ordnance team groups white.
 
 A nanite shot (ordnance class `nanitesordnance`) rolls by `rollRate` (a built-in
 default when absent). While it has a target it spins steadily at `rollRate` radians a second. Once it

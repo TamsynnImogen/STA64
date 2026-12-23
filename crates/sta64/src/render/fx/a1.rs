@@ -13,7 +13,9 @@
 //!   `Sprite` is missing, not in the sprite tables or not additive, or that has no `Radius`, keeps the quad.
 //! - **Mines, the Shield Disruptor's shot and the stasis field** (`antimine`, `shieldh`, `temporal`): the ordnance's
 //!   `shotGeometry` model ([`stock_model`]), drawn by the units' model code (its sprite and emitter nodes
-//!   included), with no team colour (measured: four teams' mines look the same); `Sprite` and `Radius` draw nothing
+//!   included), its `team*` groups white under Armada I (measured: four teams' mines look the same) and in the
+//!   renderer's one shared team colour under the Armada II family (`render::shared_team_colour`, the rule of every
+//!   ordnance model there); `Sprite` and `Radius` draw nothing
 //!   for them (read from the executable, static; measured). A shot is at the flight's place at its native size
 //!   (measured), facing the way it moves (INTERIM: a mine that has not moved yet faces the map's +z; the laying
 //!   orientation is not in the view). The field is at its place, scaled uniformly by its `Radius` over the model's
@@ -261,7 +263,8 @@ fn attach_models(
             meshes: &mut meshes,
             materials: &mut materials,
             textures: crate::render::textures::Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats },
-            // No team colour (measured).
+            // Spawned white: Armada I draws no team colour (measured); under the Armada II family
+            // `render::shared_team_colour` recolours the team groups to the shared colour.
             team: Color::WHITE,
             borg: false,
             sprites: &tables.0,

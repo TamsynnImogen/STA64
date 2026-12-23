@@ -36,6 +36,7 @@ pub mod profile;
 pub mod quality;
 pub mod race_colours;
 pub mod render_scale;
+pub mod shared_team_colour;
 pub mod reveal;
 pub mod rock;
 pub mod shader_shadow;

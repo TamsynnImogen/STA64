@@ -41,7 +41,7 @@ pub(crate) fn mission_race_hull(mission: bool, view: &WorldView, content: &sta_c
     Some(Color::srgb(r, g, b))
 }
 
-fn team_hull(teams: Option<&TeamColours>, map_teams: Option<&MapTeamColours>, owner: sta_core::PlayerId) -> Color {
+pub(crate) fn team_hull(teams: Option<&TeamColours>, map_teams: Option<&MapTeamColours>, owner: sta_core::PlayerId) -> Color {
     if owner == sta_sim::world::NEUTRAL {
         return Color::WHITE;
     }
