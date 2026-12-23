@@ -1,4 +1,4 @@
-# PR #NN: unlisted specials, stored special orders, beam switch-off guard, input map keys and trade rally height
+# PR #2515: unlisted specials, stored special orders, beam switch-off guard, input map keys and trade rally height
 
 Evidence grade for every row: read from the executable, static (the Fleet Operations hooks and the Roots engine read
 the same way, static, unless the row says otherwise).
