@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] The engine skips a craft that wears a hologram effect unless one flag of that effect is set; the flag's meaning is not read, so STA64 lets a disguised computer craft pursue (its idle assist has the same gate, also not modelled).
+- [ ] The engine skips a craft that wears a hologram effect unless one flag of that effect is set. Read since (executable, static): the emitter's disguise sets it, the hologram generator's does not. So only a computer craft disguised by a hologram generator should not pursue, which STA64 still lets it do (its idle assist has the same gate, also not modelled); no Roots unit mounts the generator.
 - [ ] The engine also skips a craft whose own fleet is a bio-pulse fleet; STA64 keeps no such fleet (only the integration's fusing fleet is modelled).
 - [ ] Outside missions a drawn Roots scout gets its scout order from the computer player (`sta_ai`) a planning period later; in those ticks STA64 may send it pursuing. The draw itself stays in `sta_ai`.
 - [ ] The routine's earlier branches send a computer miner, a colony ship and the classes with one more entity flag (which answer a trade order) about their own work, unless the craft just went for an idle repair; STA64 leaves out miners and colony ships always and does not identify the third flag (stock classes with it cannot attack).

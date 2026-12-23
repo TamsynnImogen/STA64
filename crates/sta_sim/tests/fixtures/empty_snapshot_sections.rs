@@ -88,6 +88,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the scripted-mission mark (false)
     0, 0, // the unowned scavengers' homes and pursuits
     0, // the AI-team flags mission scripts wrote
+    0, // the unowned scavengers on their way home with a tow
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 
