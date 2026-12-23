@@ -7,6 +7,6 @@ purpose = "Weapon reload ignores the random spread, the team modifier and the hy
 
 [support]
 status = "yes"
-note = "Read by the Evolution and Roots hooks only, on every weapon class. The Fleet Operations cloak's recloak wait does not test it (read from the hooks, static)."
+note = "Read by the Evolution and Roots hooks only, on every weapon class. The Fleet Operations cloak's recloak wait does not test it (read from the hooks, static). It reaches the shot timer a special weapon's cast or a toggled beam's switch-on resets (the same reload routine; executable and hooks, static): STA64 applies it to the special's cooldown as to regular weapons."
 ignored = ["A1", "A2", "FO3"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

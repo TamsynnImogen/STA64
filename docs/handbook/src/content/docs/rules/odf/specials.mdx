@@ -322,8 +322,18 @@ wait. Out of reach, the order is kept even when that switch-off was ignored or
 the special could not fire now: the craft closes in and triggers the special
 once on arrival, which switches a beam still running off (or is ignored again
 while its reload runs) and fires a switched-off one at the new target when it
-is ready; either way the order is then used up. Gate and fusion specials still
-refuse such an order.
+is ready; either way the order is then used up. In reach, the order first
+needs the weapon itself to be able to fire: with the craft's weapons switched
+off or held, or a cloak that does not let it fire, it is kept and tried again
+until it can. Gate and fusion specials still refuse such an order.
+
+The reload a special's shot or a toggled weapon's switch-on starts is timed as
+a regular weapon's (Armada II family): `shotDelay`, shortened or stretched by
+the team's weapon reload upgrade, plus a random spread of up to 5 %, and
+stretched by a weakened crew unless `crewAffectsWeaponDelay = 0`. With
+`ignoreShotDelayEffects` (`fleetops4` and `fo4`) the upgrade and the spread are
+dropped and the crew still counts. Armada I and `native` keep the bare
+`shotDelay`.
 
 ```ini title="myshield_pd.odf (weapon)"
 classLabel = "ordnancedefenseweapon"
