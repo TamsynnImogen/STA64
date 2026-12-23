@@ -219,7 +219,7 @@ systems icon rectangle sets the icon size).
 A positive icon is green and a negative one red; Roots takes the positive colour from the
 `weaponIconColor` of the layout the local player's interface loaded (green where it is
 absent or black), whichever ship is selected. A timed effect with less
-than five seconds left blinks every 0.4 seconds of game time, faster at a higher game speed: to a dim green or dim red in the Fleet
+than five seconds left blinks at the engine's fixed flash interval, counted in game time (faster at a higher game speed): to a dim green or dim red in the Fleet
 Operations 3.x and 4.0 profiles, to dark grey in Roots. Slows and own flagged weapons never
 blink. A weapon's icon is the picture the sprite tables hold for its ODF file, or the generic system
 icon where there is none. Hovering shows nothing at the short delay; after the longer delay the
