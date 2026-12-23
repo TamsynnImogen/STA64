@@ -1,4 +1,4 @@
-# Race colours for raced objects in scripted missions (#NNNN)
+# Race colours for raced objects in scripted missions (#2526)
 
 ## Needs your check
 

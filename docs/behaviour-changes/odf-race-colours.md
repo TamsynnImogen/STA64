@@ -1,4 +1,4 @@
-# PR #NNNN: Race colours for raced objects in scripted missions
+# PR #2526: Race colours for raced objects in scripted missions
 
 Evidence grade: read from the executable and the Fleet Operations hooks, static (a mission frame of the original is still to come, #1772).
 
