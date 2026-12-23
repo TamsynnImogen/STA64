@@ -294,6 +294,46 @@ fn a_roots_marker_freighter_goes_back_to_mining_when_stopped() {
     assert!(!stop_then_mining(Profile::Fo4, true));
 }
 
+/// A marked freighter of `profile` (a computer player's when `ai_owner`) next to a moon, moved a
+/// short way and left alone: whether it is mining once the move has ended, and whether it was
+/// mining on its own before the move.
+fn idle_then_mining(profile: Profile, ai_owner: bool) -> (bool, bool) {
+    let mut sim = game_with_content(db(profile, |u| {
+        if u.odf == "fx_miner" {
+            u.latinum_freighter = Some(LatinumFreighter { stop_resumes_mining: true, ..latinum(1.0, 0.0) });
+        }
+    }));
+    if ai_owner {
+        sim.ai_seats = vec![PlayerId(0)];
+    }
+    let owner = PlayerId(0);
+    let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
+    spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+    sim.step(&[]);
+    let at_once = sim.economy.is_mining(miner);
+    let stop = Command { player: owner, seq: 1, kind: CommandKind::Order(Order::Stop { units: vec![miner] }) };
+    let to = v(0, 40);
+    let mv = Command { player: owner, seq: 2, kind: CommandKind::Order(Order::Move { units: vec![miner], to, queue: false, mode: None }) };
+    sim.step(&[stop, mv]);
+    assert!(!sim.economy.is_mining(miner), "{profile:?}: the move takes it off mining");
+    for _ in 0..30 * sta_core::TICK_HZ {
+        sim.step(&[]);
+        if sim.economy.is_mining(miner) {
+            return (at_once, true);
+        }
+    }
+    (at_once, false)
+}
+
+/// The Roots craft routine sends a marked freighter of a seat no computer player runs mining on
+/// every idle update: once placed, after a move ends (read from the Roots executable, static).
+#[test]
+fn a_roots_marker_freighter_resumes_mining_whenever_it_is_idle() {
+    assert_eq!(idle_then_mining(Profile::Fo4, false), (true, true));
+    assert_eq!(idle_then_mining(Profile::FleetOps4, false), (false, false));
+    assert_eq!(idle_then_mining(Profile::Fo4, true), (false, false), "a computer player's freighter");
+}
+
 #[test]
 fn a_destroyed_unit_with_a_dying_phase_pays_at_lethal_damage_once() {
     let mut sim = game_with_content(db_dying(Profile::Fo3, true, |u| {

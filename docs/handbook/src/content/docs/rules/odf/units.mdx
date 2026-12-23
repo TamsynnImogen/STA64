@@ -166,10 +166,16 @@ controller, not the class label:
 - the colony ship, cargo ship, missile, salvage and fighter controllers run
   the craft controller's routine, whatever the class label;
 - the repair ship controller runs it too and is the only one that goes to
-  repair allies on its own: at high movement autonomy, and in stock Armada II
-  and Fleet Operations 3.x and 4 only while its special weapon autonomy is
-  above the lowest (Roots, whose repair ship names the craft controller, lets
-  that one search too for now);
+  repair allies on its own, only while its special weapon autonomy is above
+  the lowest: at high movement autonomy, and in Roots at medium too. In Roots
+  a repair ship at medium movement autonomy does not move for a ship it found
+  itself: it repairs it once it is within beam range and keeps waiting for it
+  otherwise. A repair order you give closes in at every autonomy;
+- only the repair ship controller carries out a repair order: a repair ship
+  under any other controller takes the order and goes on with what it was
+  doing. A repair ship that names the craft controller (as the one Roots
+  ships does) therefore repairs nothing; give yours the repair ship
+  controller;
 - the trader controller never fights: it picks no target, fires nothing and
   casts no special weapon on its own, but still carries out orders;
 - the mine controller carries out no orders and fights nothing through the
@@ -196,8 +202,11 @@ at red alert whatever they set; their `Cloak`, `Decloak`, `CraftCanRecrew` and
 while it is switched on.
 
 Not modelled yet: Armada I's idle routine for an object without a
-controller (it still fires on its own there); Roots' own changes to the craft,
-colony ship and repair ship routines (Roots runs the stock routine in STA64);
+controller (it still fires on its own there); a computer player's idle craft
+at red alert going after the enemy it has in its sights or the one that just
+hit it (every Armada II family game; in Roots also while cloaked, and its
+scouts that are not sent scouting too); Roots' changes to the colony ship's
+routine;
 an unowned scavenger towing derelicts; the fighter controller guarding its
 carrier on a class other than the fighter's.
 

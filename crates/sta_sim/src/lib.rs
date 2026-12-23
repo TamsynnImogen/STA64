@@ -718,10 +718,6 @@ impl Sim {
                 eligible.sort();
                 eligible.dedup();
                 if eligible.is_empty() { return false; }
-                if !stand_down {
-                    self.resume_mining_on_stop(&mut eligible);
-                    if eligible.is_empty() { return true; }
-                }
                 for &id in &eligible {
                     self.recrew.cancel(id, self.clock);
                 }
@@ -1014,6 +1010,8 @@ impl Sim {
         self.hold_welding_builders();
         self.constrain_targets();
         self.watch_orders();
+        // Before the assist: a freighter sent back to mining is no longer idle.
+        self.resume_mining_when_idle();
         self.assist_idle();
         self.step_green_flee();
         self.step_ai_retreat();

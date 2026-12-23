@@ -22,8 +22,11 @@
 //!     (a station naming one does not take the starbase's routine). Their own states (colonizing,
 //!     trading, the missile's special attack, an unowned scavenger's towing) are their roles'.
 //!   - repair ship: the craft's routine, and the idle repair search is this controller's alone
-//!     (`repair::ship`); stock Armada II and the Fleet Operations 3.x and 4.0 hooks search only at
-//!     high movement autonomy with a special-weapon autonomy above the lowest.
+//!     (`repair::ship`; Roots' craft routine adds none): it runs with a special-weapon autonomy
+//!     above the lowest at high movement autonomy, under Roots at medium too. Only this
+//!     controller carries out a repair order; the craft controller accepts it and does nothing.
+//!   - Roots' craft routine also sends an idle freighter of a seat no computer player runs, whose
+//!     class carries the marker, mining on every update (`economy::freight_rules`).
 //!   - trader: never fights. It picks no target, fires nothing and casts no special on its own,
 //!     joins no fight and repairs no one; it still carries out the orders it is given.
 //!   - mine: carries out no order (the order is stored and never acted on, as without a

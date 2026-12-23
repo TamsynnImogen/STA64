@@ -76,8 +76,10 @@ pub fn reaches(db: &ContentDb) -> (Fixed, Fixed) {
 const CREW_SLACK: Fixed = Fixed::from_bits(429_496_730);
 
 /// The yard queues: `(yard, ships in arrival order)`, ascending yard; and the repair ships'
-/// beams (SIM-41): `(repair ship, target, hold)`, ascending ship; `hold`: taken on its own
-/// within range (Roots' medium autonomy), so the ship does not move for it.
+/// beams (SIM-41): `(repair ship, target, unflagged)`, ascending ship; `unflagged`: under Roots,
+/// the order came from the repair ship's own search, which gives it without the flag a player's
+/// order carries, so at medium movement autonomy the ship does not close in for it
+/// (`repair::ship`). False in every other profile, which has no such hold.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Repairs {
     queues: Vec<(EntityId, Vec<EntityId>)>,
@@ -425,6 +427,8 @@ impl Sim {
         ids.dedup();
         // SIM-41: a repair ship told to repair a ship that is not a yard for it beams it.
         let beamed = yard.filter(|_| !priority).map_or_else(Vec::new, |t| self.assign_beams(&db, player, &ids, t));
+        // Armada II family: a repair ship under another controller takes the order and does nothing.
+        let ignored = yard.filter(|_| !priority).is_some_and(|t| self.ignored_beam_orders(&db, player, &ids, t));
         ids.retain(|id| !beamed.contains(id));
         if ids.is_empty() && !beamed.is_empty() {
             return true;
@@ -481,7 +485,7 @@ impl Sim {
             taken.push(id);
         }
         if taken.is_empty() {
-            return kept;
+            return kept || ignored || !beamed.is_empty();
         }
         // Like every order that replaces what a unit is doing.
         self.weapons.stop_attack(&self.units, player, &taken);

@@ -99,9 +99,9 @@ impl W {
 }
 
 /// #2400: the idle repair search is the repair ship controller's own idle routine. In the Armada
-/// II family a repair ship that names the craft or starbase controller, or none, repairs no one on
-/// its own (Roots: the craft controller does too, interim); one that names the repair ship
-/// controller does. Native keeps the class label.
+/// II family (Roots included: its craft routine has no repair search) a repair ship that names the
+/// craft or starbase controller, or none, repairs no one on its own; one that names the repair
+/// ship controller does. Native keeps the class label.
 #[test]
 fn only_a_repair_ship_naming_the_repair_ship_controller_repairs_on_its_own() {
     use sta_content::{Controller, Profile};
@@ -118,8 +118,7 @@ fn only_a_repair_ship_naming_the_repair_ship_controller_repairs_on_its_own() {
     };
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         assert!(on_its_own(profile, Some(Controller::RepairShip)), "{profile:?}");
-        // Roots' repair ship names the craft controller and its routine is patched (interim).
-        assert_eq!(on_its_own(profile, Some(Controller::Craft)), profile == Profile::Fo4, "{profile:?}: the craft routine");
+        assert!(!on_its_own(profile, Some(Controller::Craft)), "{profile:?}: the craft routine");
         assert!(!on_its_own(profile, Some(Controller::Starbase)), "{profile:?}");
         assert!(!on_its_own(profile, None), "{profile:?}");
     }
@@ -127,12 +126,12 @@ fn only_a_repair_ship_naming_the_repair_ship_controller_repairs_on_its_own() {
     assert!(on_its_own(Profile::Native, None));
 }
 
-/// #2400: stock Armada II and the Fleet Operations 3.x and 4.0 hooks search for repair work only
-/// while the repair ship's special-weapon autonomy is above the lowest (read from the executable,
-/// static); Roots keeps searching at the lowest (its routine is changed, not read yet), and
-/// STA64's own profile has no such gate.
+/// #2400: the Armada II family searches for repair work only while the repair ship's
+/// special-weapon autonomy is above the lowest; the movement autonomy must be high, under Roots
+/// medium or high (read from the executables, static). STA64's own profile has neither gate
+/// beyond high movement autonomy.
 #[test]
-fn the_idle_repair_search_needs_special_weapon_autonomy_above_the_lowest_except_on_roots() {
+fn the_idle_repair_search_needs_special_weapon_autonomy_and_the_profiles_movement_autonomy() {
     use sta_content::Profile;
 
     let on_its_own = |profile: Profile, levels: [u8; 2]| {
@@ -141,14 +140,44 @@ fn the_idle_repair_search_needs_special_weapon_autonomy_above_the_lowest_except_
         w.sim.auto_repair();
         w.sim.repairs().beam_of(w.rship) == Some(w.ship)
     };
-    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         assert!(!on_its_own(profile, [2, 0]), "{profile:?}: lowest special-weapon autonomy");
         assert!(on_its_own(profile, [2, 1]), "{profile:?}");
         assert!(on_its_own(profile, [2, 2]), "{profile:?}");
-        assert!(!on_its_own(profile, [1, 2]), "{profile:?}: movement below high");
+        assert_eq!(on_its_own(profile, [1, 2]), profile == Profile::Fo4, "{profile:?}: medium movement autonomy");
+        assert!(!on_its_own(profile, [0, 2]), "{profile:?}: low movement autonomy");
     }
-    assert!(on_its_own(Profile::Fo4, [2, 0]));
+    assert!(!on_its_own(Profile::Fo4, [1, 0]), "Roots keeps the special-weapon gate at medium too");
     assert!(on_its_own(Profile::Native, [2, 0]));
+    assert!(!on_its_own(Profile::Native, [1, 2]));
+}
+
+/// Roots' only repair-ship class names the craft controller: a repair order to it is accepted
+/// (no refusal) and does nothing, and the unit goes on with what it was doing (read from the
+/// executables, static). The same holds in every Armada II family profile.
+#[test]
+fn a_repair_order_to_a_repair_ship_under_the_craft_controller_is_accepted_and_ignored() {
+    use sta_content::{Controller, Profile};
+
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut w = world_with(db_with(Some(profile), |u| u.controller = Some(Controller::Craft)), 150);
+        let (rship, ship) = (w.rship, w.ship);
+        let to = v(-3000, 0);
+        let mv = Command { player: PlayerId(1), seq: 8, kind: CommandKind::Order(Order::Move { units: vec![rship], to, queue: false, mode: None }) };
+        w.sim.step(&[mv]);
+        w.run(2);
+        let x0 = w.sim.unit(rship).unwrap().pos.x;
+        assert!(!rejected(&w.order(vec![rship], ship)), "{profile:?}: accepted");
+        assert!(w.sim.repairs().beam_of(rship).is_none(), "{profile:?}: no beam");
+        w.run(TICK_HZ);
+        assert_eq!(w.hull(ship), w.hull(w.foe), "{profile:?}: nothing repaired beyond the hull's own regeneration");
+        assert!(w.sim.unit(rship).unwrap().pos.x < x0, "{profile:?}: it keeps moving away");
+    }
+    // Armada I and STA64's own profile go by the class label: the same unit beams.
+    let mut w = world_with(db_with(None, |u| u.controller = Some(Controller::Craft)), 150);
+    let (rship, ship) = (w.rship, w.ship);
+    assert!(!rejected(&w.order(vec![rship], ship)));
+    assert_eq!(w.sim.repairs().beam_of(rship), Some(ship));
 }
 
 fn rejected(ev: &[SimEvent]) -> bool {
@@ -309,18 +338,48 @@ fn medium_autonomy_waits_on_stock_and_repairs_only_in_range_without_moving_on_ro
     // Roots: a ship inside the beam's 200 is repaired where the repair ship stands.
     let mut w = world_on(Some(sta_content::Profile::Fo4), 150);
     let (rship, ship) = (w.rship, w.ship);
-    w.sim.autonomy.set_for_test(rship, [1, 0]);
+    w.sim.autonomy.set_for_test(rship, [1, 1]);
     let at = w.sim.unit(rship).unwrap().pos;
     w.run(4 * TICK_HZ + 1);
     assert_eq!(w.sim.repairs().beam_of(rship), Some(ship));
     w.run(2 * TICK_HZ);
     assert!(w.hull(ship) > Fixed::from_int(600));
     assert_eq!(w.sim.unit(rship).unwrap().pos, at, "it does not move");
-    // Roots, out of the beam's range: left alone.
+}
+
+/// Roots at medium movement autonomy: the search takes a ship anywhere in its scan range, never
+/// closes in for it and keeps it while it is out of beam range (the target test has no range
+/// check); raised to high, the same order closes in (read from the Roots executable, static).
+#[test]
+fn roots_medium_autonomy_keeps_a_target_found_out_of_range_without_moving() {
     let mut w = world_on(Some(sta_content::Profile::Fo4), 1000);
-    w.sim.autonomy.set_for_test(w.rship, [1, 0]);
+    let (rship, ship) = (w.rship, w.ship);
+    w.sim.autonomy.set_for_test(rship, [1, 1]);
+    let at = w.sim.unit(rship).unwrap().pos;
     w.run(4 * TICK_HZ + 1);
-    assert!(w.sim.repairs().beam_of(w.rship).is_none());
+    assert_eq!(w.sim.repairs().beam_of(rship), Some(ship), "1000 apart, inside its 2000 scan range");
+    w.run(20 * TICK_HZ);
+    assert_eq!(w.sim.repairs().beam_of(rship), Some(ship), "kept out of range");
+    assert_eq!(w.sim.unit(rship).unwrap().pos, at, "it does not move");
+    assert_eq!(w.hull(ship), w.hull(w.foe), "out of the beam's 200: nothing repaired beyond the hull's own regeneration");
+    w.sim.autonomy.set_for_test(rship, [2, 1]);
+    w.run(30 * TICK_HZ);
+    assert!(w.hull(ship) > w.hull(w.foe), "at high autonomy it goes over and repairs");
+}
+
+/// A repair order is a player's, with the flag that makes a Roots repair ship close in at
+/// medium movement autonomy as at any other.
+#[test]
+fn roots_medium_autonomy_closes_in_for_an_ordered_repair() {
+    let mut w = world_on(Some(sta_content::Profile::Fo4), 1000);
+    let (rship, ship) = (w.rship, w.ship);
+    w.sim.autonomy.set_for_test(rship, [1, 1]);
+    assert!(!rejected(&w.order(vec![rship], ship)));
+    let z0 = w.sim.unit(rship).unwrap().pos.z;
+    w.run(2 * TICK_HZ);
+    assert!(w.sim.unit(rship).unwrap().pos.z > z0, "it moves toward the target");
+    w.run(30 * TICK_HZ);
+    assert!(w.hull(ship) > Fixed::from_int(600));
 }
 
 #[test]
