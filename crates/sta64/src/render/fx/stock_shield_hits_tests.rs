@@ -1411,6 +1411,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
         colour: cap_colour(f),
         dir,
         shown: true,
+        drawn: Vec3::ONE,
     };
     let set_tick = |app: &mut App, tick: u64| {
         let mut clock = AnimClock::new(crate::clock::ClockMode::Wall, 0);
@@ -1597,19 +1598,20 @@ fn roots_shield_draw_takes_shield_scale_on_every_craft() {
         unit
     };
     let (keyed, plain, negative) = (with("shieldScale = 1.2"), with("maxShields = 10"), with("shieldScale = -1.2"));
-    let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    let close = |a: Vec3, b: f32| (a - Vec3::splat(b)).abs().max_element() < 1e-6;
+    let drawn = Some(Vec3::splat(1.5));
     // A craft at its own size takes the key under Roots.
     assert!(close(shield_draw_scale(Profile::Fo4, Some(&keyed), None), 1.2));
     // A drawn-scaled craft: the scale times the key, and asking again gives the same (the key is not applied in place).
-    assert!(close(shield_draw_scale(Profile::Fo4, Some(&keyed), Some(1.5)), 1.8));
-    assert!(close(shield_draw_scale(Profile::Fo4, Some(&keyed), Some(1.5)), 1.8));
+    assert!(close(shield_draw_scale(Profile::Fo4, Some(&keyed), drawn), 1.8));
+    assert!(close(shield_draw_scale(Profile::Fo4, Some(&keyed), drawn), 1.8));
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
-        assert_eq!(shield_draw_scale(profile, Some(&keyed), None), 1.0, "own size, only Roots reads the key: {profile:?}");
-        assert_eq!(shield_draw_scale(profile, Some(&keyed), Some(1.5)), 1.5, "{profile:?}");
+        assert_eq!(shield_draw_scale(profile, Some(&keyed), None), Vec3::ONE, "own size, only Roots reads the key: {profile:?}");
+        assert_eq!(shield_draw_scale(profile, Some(&keyed), drawn), Vec3::splat(1.5), "{profile:?}");
     }
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        assert_eq!(shield_draw_scale(profile, Some(&plain), None), 1.0, "{profile:?}");
-        assert_eq!(shield_draw_scale(profile, Some(&negative), Some(1.5)), 1.5, "{profile:?}");
+        assert_eq!(shield_draw_scale(profile, Some(&plain), None), Vec3::ONE, "{profile:?}");
+        assert_eq!(shield_draw_scale(profile, Some(&negative), drawn), Vec3::splat(1.5), "{profile:?}");
     }
 }
 
@@ -1648,7 +1650,7 @@ fn simultaneous_hits_face_their_own_contact_on_the_first_frame() {
         let id = app.world_mut().spawn(ShieldCap {
             target: EntityId(4), shooter: EntityId(3), weapon: ContentKey(2),
             follows: None, sector: None, born: 0.0, life: 10.0, model: None,
-            fraction: 0.3, colour: Vec3::ONE, dir, shown: true,
+            fraction: 0.3, colour: Vec3::ONE, dir, shown: true, drawn: Vec3::ONE,
         }).id();
         (id, dir)
     });
@@ -1692,7 +1694,7 @@ fn roots_cap_takes_the_doubling_and_the_key_together() {
     let mut unit = UnitDef::new("fixture", "craft");
     unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("shieldScale = 1.25".to_owned())).unwrap());
     let shots = ShotCfg { shield_effect_rescale: Some(true), ..ShotCfg::default() };
-    let total = |profile, drawn| cap_scale(profile, &shots) * shield_draw_scale(profile, Some(&unit), drawn);
+    let total = |profile, drawn: Option<f32>| (cap_scale(profile, &shots) * shield_draw_scale(profile, Some(&unit), drawn.map(Vec3::splat))).x;
     assert!((total(Profile::Fo4, None) - 2.5).abs() < 1e-6);
     assert!((total(Profile::Fo4, Some(1.5)) - 3.75).abs() < 1e-6);
     assert!((total(Profile::FleetOps4, None) - 2.0).abs() < 1e-6);
@@ -1708,12 +1710,46 @@ fn caps_and_shields_down_share_one_shell() {
     let mut unit = UnitDef::new("fixture", "craft");
     unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("shieldScale = 1.25".to_owned())).unwrap());
     let shots = ShotCfg { shield_effect_rescale: Some(true), ..ShotCfg::default() };
-    for drawn in [None, Some(1.5)] {
+    for drawn in [None, Some(Vec3::splat(1.5)), Some(Vec3::new(0.5, 0.5, 2.0))] {
         for profile in [Profile::Fo4, Profile::FleetOps4] {
             let cap = cap_scale(profile, &shots) * shield_draw_scale(profile, Some(&unit), drawn);
-            assert!((shield_shell_scale(profile, &shots, Some(&unit), drawn) - cap).abs() < 1e-6, "{profile:?} {drawn:?}");
+            assert!((shield_shell_scale(profile, &shots, Some(&unit), drawn) - cap).abs().max_element() < 1e-6, "{profile:?} {drawn:?}");
         }
     }
-    assert!((shield_shell_scale(Profile::Fo3, &shots, Some(&unit), None) - 1.0).abs() < 1e-6);
-    assert!((shield_shell_scale(Profile::Sta2Classic, &shots, Some(&unit), None) - 1.0).abs() < 1e-6);
+    assert_eq!(shield_shell_scale(Profile::Fo3, &shots, Some(&unit), None), Vec3::ONE);
+    assert_eq!(shield_shell_scale(Profile::Sta2Classic, &shots, Some(&unit), None), Vec3::ONE);
+}
+
+/// An uneven scale effect (a wormhole transit's stretch along the craft's length) stretches each cap along its own
+/// pole, whichever way the cap faces, not the ellipsoid along the craft's length: a cap whose pole points across the
+/// craft is drawn longer across the craft. The new cap's child carries the scale from its first frame.
+#[test]
+fn an_uneven_drawn_scale_stretches_each_cap_along_its_own_pole() {
+    let stretch = Vec3::new(0.5, 0.5, 2.0);
+    let (frame, turn) = cap_frame(Vec3::ZERO, Quat::IDENTITY, Vec3::splat(10.0), 10.0, Vec3::X);
+    let turn = Transform { scale: stretch, ..turn };
+    let world = frame.to_matrix() * turn.to_matrix();
+    // The cap's pole (its own z) now points across the craft (x) and is the stretched axis.
+    let pole = world.transform_vector3(POLE);
+    assert!((pole.normalize() - Vec3::X).length() < 1e-5, "{pole}");
+    assert!((pole.length() - 2.0).abs() < 1e-5, "the pole is stretched: {pole}");
+    let side = world.transform_vector3(Vec3::X);
+    assert!((side.length() - 0.5).abs() < 1e-5, "across the pole it is thinned: {side}");
+    assert!(world.transform_vector3(Vec3::Y).length() < 0.51, "nothing along the craft's length grows");
+    // A new cap's visual takes the stored scale on its turned child at once.
+    let mut app = App::new();
+    app.init_resource::<Assets<StockShotMaterial>>()
+        .insert_resource(ShieldCapAssets {
+            mesh: default(), texture: default(), flipbook: None, r_db: 5.0,
+            smooth_ripple: false, extras: CapExtras { legacy: true, ..default() },
+        })
+        .add_systems(Update, attach_visuals);
+    let root = app.world_mut().spawn(ShieldCap {
+        target: EntityId(4), shooter: EntityId(3), weapon: ContentKey(2),
+        follows: None, sector: None, born: 0.0, life: 10.0, model: None,
+        fraction: 0.3, colour: Vec3::ONE, dir: Vec3::X, shown: true, drawn: stretch,
+    }).id();
+    app.update();
+    let visual = app.world().get::<CapVisual>(root).unwrap().0;
+    assert_eq!(app.world().get::<Transform>(visual).unwrap().scale, stretch);
 }

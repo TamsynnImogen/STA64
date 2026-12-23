@@ -47,28 +47,37 @@ mod defiant_tests;
 #[derive(Component)]
 pub struct SelectRadius(pub f32);
 
-/// A unit drawn at a scale of its own beyond its model's (#2304): today the Armada II family's strategic-view growth
-/// of small craft, the one such scale STA64 draws. The wormhole queue's, a colony ship's and an evolver's
-/// construction scales are further ones the original keeps in the same place; they are not joined here yet.
+/// A unit drawn at a scale of its own beyond its model's (#2304): the scale effects the original keeps on a craft and
+/// multiplies together each time it draws it (read from the Armada II executable, static; unchanged in the Fleet
+/// Operations builds and hooks, read, static). STA64 draws three of them: the strategic view's growth of a small
+/// craft ([`DrawnScale::growth`]), a craft's stretch in a wormhole queue's transit and a colony ship's shrink while it
+/// lands ([`DrawnScale::effects`]). An evolver's construction scale is a further one, not drawn yet.
 ///
-/// The rule (read from the Armada II executable, static; the Roots build leaves it as it is, read, static; the other
+/// The growth (read from the Armada II executable, static; the Roots build leaves it as it is, read, static; the other
 /// Fleet Operations builds derived): when a craft is created (any class the engine builds on its craft class, which
 /// includes the stations), a craft whose model radius is below the header's minimum gets the growth
 /// [`sta_content::StrategicViewCfg::growth`] on all three axes. It is applied while the normal camera is on, and
-/// not under the tactical camera or a cineractive ([`overview_camera`]). The radius is the model's database radius
-/// (the largest vertex distance from its bounding box's centre, the size the shield caps measure against) after
-/// `scaleSOD` (INTERIM: that the instance radius the engine compares is this one is inferred, not traced).
+/// not under the tactical camera or a cineractive ([`overview_camera`]); the other effects apply under every camera.
+/// The radius is the model's database radius (the largest vertex distance from its bounding box's centre, the size
+/// the shield caps measure against) after `scaleSOD` (INTERIM: that the instance radius the engine compares is this
+/// one is inferred, not traced).
 ///
-/// [`place`] multiplies the root's scale by it, so the model and everything drawn in the unit's frame (the
-/// selection ring or bubble, the bars sized by the model's bounds, the strategic icon's size test) follow it;
-/// picking multiplies the click radius by it ([`drawn_scale`]); the shield caps and the shields-down drawing,
-/// drawn in the world, multiply by it too (`stock_shield_hits::shield_draw_scale`). The simulation never sees it.
+/// [`place`] multiplies the root's scale by all of them, so the model and everything drawn in the unit's frame (the
+/// selection ring or bubble, the bars sized by the model's bounds, the strategic icon's size test) follow them;
+/// picking multiplies the click radius by the growth only ([`drawn_scale`]; INTERIM for the other effects, which
+/// last a few seconds and stretch unevenly); the shield caps, the shields-down drawing and the special bubbles,
+/// drawn in the world, multiply by them all, axis by axis ([`shield_drawn_scale`],
+/// `stock_shield_hits::shield_draw_scale`). The simulation never sees them.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct DrawnScale {
-    /// The growth registered when the model was attached.
+    /// The growth registered when the model was attached (1 for a unit [`place`] gave the component for its other
+    /// effects only).
     pub growth: f32,
-    /// Whether it applies this frame (the normal camera is on).
+    /// Whether the growth applies this frame (the normal camera is on).
     pub active: bool,
+    /// The other scale effects this frame, multiplied, per model axis (x across, y up, z along the front): the
+    /// wormhole transit's stretch and the colony landing's shrink. [`Vec3::ONE`] when there are none.
+    pub effects: Vec3,
 }
 
 impl DrawnScale {
@@ -83,14 +92,24 @@ impl DrawnScale {
             return None;
         }
         let radius = crate::render::fx::stock_shield_hits::database_radius(model)? * model_scale;
-        cfg.growth(profile, radius).map(|growth| DrawnScale { growth, active: false })
+        cfg.growth(profile, radius).map(|growth| DrawnScale { growth, active: false, effects: Vec3::ONE })
     }
 }
 
-/// The scale `unit` is drawn at beyond its model's this frame, or `None` when it is drawn at its own size. The one
-/// place the render side asks it, so further scales join here.
+/// The strategic-view growth `unit` is drawn at this frame, or `None` when it is drawn at its own size or only its
+/// other effects scale it ([`DrawnScale::effects`]).
 pub fn drawn_scale_of(unit: Option<&DrawnScale>) -> Option<f32> {
-    unit.filter(|d| d.active).map(|d| d.growth)
+    unit.filter(|d| d.active && d.growth != 1.0).map(|d| d.growth)
+}
+
+/// Every scale effect `unit` is drawn at this frame, multiplied per model axis (the growth when it applies, times the
+/// other effects), or `None` when it is drawn at its own size. The engine multiplies a shield drawing's own per-axis
+/// scale by this vector component by component (read from the Armada II executable, static), which is what the
+/// shield draw does with it.
+pub fn shield_drawn_scale(unit: Option<&DrawnScale>) -> Option<Vec3> {
+    let d = unit?;
+    let total = d.effects * drawn_scale_of(Some(d)).unwrap_or(1.0);
+    (total != Vec3::ONE).then_some(total)
 }
 
 /// [`drawn_scale_of`], 1 at the unit's own size: the factor on its click radius.
@@ -1024,6 +1043,7 @@ pub(crate) fn place(
     tactical: Option<Res<crate::input::camera_tactical::TacticalView>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     mut scaled: Local<HashSet<Entity>>,
+    mut cmds: Commands,
     mut q: Query<(Entity, &SimEntity, &mut Transform, Option<&mut DrawnScale>)>,
 ) {
     let alpha = clock.alpha().clamp(0.0, 1.0);
@@ -1035,17 +1055,30 @@ pub(crate) fn place(
         .collect();
     for (e, u, mut tf, drawn) in &mut q {
         let Some((pos, h)) = link.interpolate(u.0, alpha) else { continue };
-        let drawn = drawn.map_or(1.0, |mut d| {
-            if d.active != overview {
-                d.active = overview;
+        let pose = wormhole_pose(link.prev(), link.curr(), u.0, alpha);
+        let landing = landing_scale(link.prev(), link.curr(), u.0, alpha);
+        let effects = transit_stretch(link.curr(), pose, u.0) * landing;
+        let drawn = match drawn {
+            Some(mut d) => {
+                if d.active != overview {
+                    d.active = overview;
+                }
+                if d.effects != effects {
+                    d.effects = effects;
+                }
+                drawn_scale(Some(&d))
             }
-            drawn_scale(Some(&d))
-        });
+            None => {
+                if effects != Vec3::ONE {
+                    cmds.entity(e).try_insert(DrawnScale { growth: 1.0, active: overview, effects });
+                }
+                1.0
+            }
+        };
         tf.translation = to_bevy(editing.as_ref().and_then(|editing| editing.preview_position(u.0))
             .map_or(pos, |at| at.to_f32()));
         // The model's front (+Z in the files) is Bevy's -Z after the mirror, which
         // is what `looking_to` points along the heading.
-        let pose = wormhole_pose(link.prev(), link.curr(), u.0, alpha);
         let pitch = pose.map_or(0.0, |p| p.0);
         tf.rotation = pod_axes.get(&u.0).copied().map_or_else(
             || {
@@ -1070,9 +1103,10 @@ pub(crate) fn place(
         // The strategic-view growth multiplies whatever else scales the unit, as the engine multiplies a craft's
         // scale effects together (read from the executable, static; with the script's and a class's own scale
         // INTERIM: not traced).
-        let scale = if pose.is_some() || model_scale.is_some() || script_scale.is_some() || drawn != 1.0 {
+        // A colony ship's landing shrink multiplies in as well (the transit stretch is the pose's own scale).
+        let scale = if pose.is_some() || model_scale.is_some() || script_scale.is_some() || drawn != 1.0 || landing != 1.0 {
             scaled.insert(e);
-            Some(pose.map_or(Vec3::ONE, |(_, scale)| scale) * model_scale.or(script_scale).unwrap_or(Vec3::ONE) * drawn)
+            Some(pose.map_or(Vec3::ONE, |(_, scale)| scale) * model_scale.or(script_scale).unwrap_or(Vec3::ONE) * drawn * landing)
         } else {
             scaled.remove(&e).then_some(Vec3::ONE)
         };
@@ -1081,6 +1115,25 @@ pub(crate) fn place(
         {
             tf.scale = scale;
         }
+    }
+}
+
+/// A colony ship's drawn shrink while it lands, blended between the two views, or 1 (read from the Armada II
+/// executable, static: the landing sets it as the craft's scale effect every update; `sta_sim::colony`).
+fn landing_scale(prev: &WorldView, curr: &WorldView, id: EntityId, alpha: f32) -> f32 {
+    curr.appearance.landing_scale(id).map_or(1.0, |now| {
+        let then = prev.appearance.landing_scale(id).unwrap_or(sta_sim::Fixed::ONE).to_f32();
+        (then + (now.to_f32() - then) * alpha).max(f32::EPSILON)
+    })
+}
+
+/// The transit stretch in `pose` ([`wormhole_pose`]) when `id` is a craft in a wormhole queue, else [`Vec3::ONE`]
+/// (a gate's own opening scale is the gate's, not a scale effect on a craft). With [`landing_scale`] it makes
+/// [`DrawnScale::effects`].
+fn transit_stretch(curr: &WorldView, pose: Option<(f32, Vec3)>, id: EntityId) -> Vec3 {
+    match pose {
+        Some((_, stretch)) if curr.wormhole_gate(id).is_none() => stretch,
+        _ => Vec3::ONE,
     }
 }
 
@@ -1502,7 +1555,7 @@ mod view_tests {
             .insert_resource(SimLink::new(Box::new(Views(vec![plain.clone()], 0)), Box::new(LocalRouter::new()), PlayerId::BENCH))
             .insert_resource(AnimClock::new(crate::clock::ClockMode::Bench { step: 0.0 }, 0))
             .add_systems(Update, place);
-        let grown = app.world_mut().spawn((SimEntity(id), Transform::IDENTITY, DrawnScale { growth: 1.5, active: false })).id();
+        let grown = app.world_mut().spawn((SimEntity(id), Transform::IDENTITY, DrawnScale { growth: 1.5, active: false, effects: Vec3::ONE })).id();
         let other = app.world_mut().spawn((SimEntity(EntityId(2)), Transform::IDENTITY)).id();
         let scale = |app: &App, e| app.world().get::<Transform>(e).unwrap().scale;
         let click = |app: &App| drawn_scale(app.world().get::<DrawnScale>(grown)) * 10.0;
@@ -1603,6 +1656,11 @@ mod view_tests {
         show(&mut app, 1);
         assert_eq!(tf(&app, g).scale, Vec3::splat(2.5), "open");
         assert_eq!(tf(&app, c).scale, Vec3::new(0.5, 0.5, 2.0), "longer along the forward axis, thinner across it");
+        // The stretch is a scale effect on the craft (its shield drawings follow it), not the gate's opening.
+        let effects = |app: &App, e| shield_drawn_scale(app.world().get::<DrawnScale>(e));
+        assert_eq!(effects(&app, c), Some(Vec3::new(0.5, 0.5, 2.0)));
+        assert_eq!(effects(&app, g), None);
+        assert_eq!(drawn_scale(app.world().get::<DrawnScale>(c)), 1.0, "the click radius keeps the craft's size");
         assert!(((tf(&app, c).rotation * Vec3::NEG_Z).y + 0.5).abs() < 1e-3, "nose down on the way in");
         // Mid-frame after the transport: at the far gate, not half way there.
         frame(&mut app, 2, 0.5);
@@ -1610,8 +1668,64 @@ mod view_tests {
         assert!(((tf(&app, c).rotation * Vec3::NEG_Z).y - 0.5).abs() < 1e-3, "nose up on the way out");
         show(&mut app, 3);
         assert_eq!(tf(&app, c).scale, Vec3::ONE, "set back");
+        assert_eq!(effects(&app, c), None);
         assert!((tf(&app, c).rotation * Vec3::NEG_Z).y.abs() < 1e-3, "level");
         assert_eq!(tf(&app, g).scale, Vec3::splat(0.5), "closed again");
+    }
+
+    /// A colony ship that lands is drawn smaller by its landing scale (blended between the views), under every camera,
+    /// on top of its strategic-view growth; its shield drawings take the same factor, and both go when the row does.
+    #[test]
+    fn a_landing_colony_ship_is_drawn_at_its_landing_scale() {
+        let id = EntityId(1);
+        let step = |tick: u64, landing: Option<Fixed>| {
+            let mut v = view(tick, vec![unit(1, 0, 100, UnitFlags::default())], Vec::new());
+            v.appearance.landing_scales = landing.map(|s| (id, s)).into_iter().collect();
+            v
+        };
+        let half = Fixed::ONE / Fixed::from_int(2);
+        let views = vec![step(0, None), step(1, Some(Fixed::ONE)), step(2, Some(half)), step(3, None)];
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SimLink::new(Box::new(Views(views.clone(), 0)), Box::new(LocalRouter::new()), PlayerId::BENCH))
+            .add_systems(Update, place);
+        let plain = app.world_mut().spawn((SimEntity(id), Transform::IDENTITY)).id();
+        let frame = |app: &mut App, i: usize, alpha: f64| {
+            let mut clock = AnimClock::new(crate::clock::ClockMode::Bench { step: alpha / 30.0 }, 0);
+            clock.begin_frame(0.0);
+            clock.end_frame();
+            app.insert_resource(clock);
+            app.world_mut().resource_mut::<SimLink>().feed(Arc::new(views[i].clone()));
+            app.update();
+        };
+        let again = |app: &mut App| {
+            let mut clock = AnimClock::new(crate::clock::ClockMode::Bench { step: 1.0 / 30.0 }, 0);
+            clock.begin_frame(0.0);
+            clock.end_frame();
+            app.insert_resource(clock);
+            app.update();
+        };
+        let scale = |app: &App| app.world().get::<Transform>(plain).unwrap().scale;
+        let effects = |app: &App| shield_drawn_scale(app.world().get::<DrawnScale>(plain));
+        frame(&mut app, 0, 1.0);
+        frame(&mut app, 1, 1.0);
+        assert_eq!(scale(&app), Vec3::ONE);
+        frame(&mut app, 2, 0.5);
+        assert!((scale(&app) - Vec3::splat(0.75)).abs().max_element() < 1e-4, "half way between the two views: {}", scale(&app));
+        again(&mut app);
+        assert_eq!(scale(&app), Vec3::splat(0.5));
+        assert_eq!(effects(&app), Some(Vec3::splat(0.5)), "the shield draw follows it");
+        app.insert_resource(crate::input::camera_tactical::TacticalView::active_for_test());
+        again(&mut app);
+        assert_eq!(scale(&app), Vec3::splat(0.5), "under the tactical camera too");
+        app.insert_resource(crate::input::camera_tactical::TacticalView::default());
+        app.world_mut().entity_mut(plain).insert(DrawnScale { growth: 1.5, active: false, effects: Vec3::ONE });
+        again(&mut app);
+        assert_eq!(scale(&app), Vec3::splat(0.75), "times the strategic growth");
+        assert_eq!(effects(&app), Some(Vec3::splat(0.75)));
+        frame(&mut app, 3, 1.0);
+        assert_eq!(scale(&app), Vec3::splat(1.5), "landing over, the growth stays");
+        assert_eq!(effects(&app), Some(Vec3::splat(1.5)));
     }
 
     /// One view of unit 1 at `hull` of 100, with system `off` (view order) offline, if any.

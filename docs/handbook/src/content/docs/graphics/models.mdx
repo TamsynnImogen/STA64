@@ -183,6 +183,14 @@ its shield hits follow the drawn size. In the Roots profile every craft's
 shield hits are also scaled by its `shieldScale`, drawn larger or not. Armada I and STA64's own content draw
 every model at its own size.
 
+Two more drawn scales follow the same rule, in every camera: a craft in a
+wormhole's transit is stretched along its length and thinned across it, and a
+colony ship that lands on its planet shrinks as it descends, smallest at the
+surface. Its shield hits, shields-down drawing and
+special-weapon shield bubbles are drawn at these scales too, axis by axis of the
+drawing (so a shield hit on a craft in transit is stretched along the hit's
+direction, as in the original). Its click area keeps the craft's own size.
+
 ## Armada I compatibility mods
 
 The `a1_compat` switch applies selected Armada I rules on an Armada II

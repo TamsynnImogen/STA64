@@ -31,8 +31,9 @@
 //!   authored cap art slightly outside the model-fitted ellipsoid. The reconstructed ring sits on the same
 //!   ellipsoid where the beam ends. The roll about the pole
 //!   is not established (the shortest turn from the pole is taken, INTERIM). A craft drawn at a scale of its own (the
-//!   strategic view's growth of a small craft, `render::units::DrawnScale`) has its caps drawn at that scale too, about
-//!   the shield's centre ([`shield_draw_scale`]). Under Roots every craft's cap takes its `shieldScale` as well, whatever its drawn size
+//!   strategic view's growth of a small craft, a wormhole transit's stretch, a colony ship's landing shrink;
+//!   `render::units::DrawnScale`) has its caps drawn at that scale too, axis by axis of the cap, about the shield's
+//!   centre ([`shield_draw_scale`]). Under Roots every craft's cap takes its `shieldScale` as well, whatever its drawn size
 //!   ([`shield_collision_scale`]; read from the hook and executable, static); the key also moves where a beam ends, and
 //!   the cap's pole follows that end radially. The Fleet
 //!   Operations hooks also double the cap: FO 3.x always, FO 4 and Roots when `SHIELD_EFFECT_RESCALE` is 1
@@ -247,21 +248,27 @@ pub fn shield_collision_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
 }
 
 /// The factor the shield draw puts on a craft's caps, its shields-down drawing and its special bubbles beyond the
-/// ellipsoid fit, given the scale the craft is drawn at this frame (`drawn`, `None` at its own size;
-/// `render::units::DrawnScale`): that scale or 1, and under Roots also the craft's `shieldScale`
+/// ellipsoid fit, per axis of the drawing, given the scale effects the craft is drawn at this frame (`drawn`, `None`
+/// at its own size; `render::units::shield_drawn_scale`): that vector or 1, and under Roots also the craft's
+/// `shieldScale`
 /// ([`shield_collision_scale`]), on every craft. Read from the Roots hook and executable, static: the hook drops the
 /// "drawn scaled" gate of the shield draw and copies the craft's scale (or 1) into a fixed vector that the engine's
 /// key patch then multiplies in place, so the key never compounds over several caps and never reaches the craft's
 /// model. The hook's doubling by `SHIELD_EFFECT_RESCALE` is [`cap_scale`] and multiplies on top.
-pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>, drawn: Option<f32>) -> f32 {
-    drawn.unwrap_or(1.0) * shield_collision_scale(profile, def)
+///
+/// The vector multiplies the drawing's own per-axis scale component by component, as the engine multiplies a shield
+/// drawing's scale by the craft's scale-effect vector (read from the executable, static): for a cap that is its own
+/// axes (z its pole), whichever way the cap faces; an uneven effect (a wormhole transit's stretch) stretches every
+/// cap along its pole.
+pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>, drawn: Option<Vec3>) -> Vec3 {
+    drawn.unwrap_or(Vec3::ONE) * shield_collision_scale(profile, def)
 }
 
 /// The one factor the shield draw puts on every shield-hit drawing of a craft (caps, shields-down bands, special
 /// bubbles): the hook's doubling ([`cap_scale`]) times [`shield_draw_scale`]. Read from the hook and executable,
 /// static: they all go through the same draw. FO 3.x has its own patch of that draw, not measured for the other
 /// drawings, so there only the caps double (docs/todo/odf-roots-shield-draw.md); Roots and FO 4 share it.
-pub fn shield_shell_scale(profile: Profile, shots: &sta_content::rules::ShotCfg, def: Option<&UnitDef>, drawn: Option<f32>) -> f32 {
+pub fn shield_shell_scale(profile: Profile, shots: &sta_content::rules::ShotCfg, def: Option<&UnitDef>, drawn: Option<Vec3>) -> Vec3 {
     let doubling = if matches!(profile, Profile::Fo4 | Profile::FleetOps4) { cap_scale(profile, shots) } else { 1.0 };
     doubling * shield_draw_scale(profile, def, drawn)
 }
@@ -654,6 +661,9 @@ pub struct ShieldCap {
     pub dir: Vec3,
     /// Its target is visible: only then it is drawn.
     pub shown: bool,
+    /// The target's scale effects this frame, on the cap's own axes (z its pole): [`shield_draw_scale`] without the
+    /// doubling. Set by `update_caps`; [`Vec3::ONE`] until then.
+    pub drawn: Vec3,
 }
 
 /// Mounted Fleet Operations impact caps indexed by resolved model stem.
@@ -833,6 +843,7 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
                 colour: impact_colour(content.0.rules().shots.shield_damage_tint(content.0.profile()), f),
                 dir: r.dir,
                 shown: true,
+                drawn: Vec3::ONE,
             },
             Transform::IDENTITY,
             Visibility::Hidden,
@@ -899,8 +910,12 @@ pub(super) fn update_caps(
         let r_db = assets_for_cap(default, models.as_deref(), &cap).r_db;
         // A craft in warp: the cap stretches with the hull along its motion (read from the executable, static; INTERIM:
         // the hull's uniform stretch).
-        let (mut frame, turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
-        frame.scale *= cap_scale(content.0.profile(), &content.0.rules().shots) * ctx.shield_draw_scale(&link, cap.target);
+        let (mut frame, mut turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
+        // The hooks' doubling is uniform and goes on the ellipsoid frame; the scale effects go on the cap's own axes
+        // (its turned child), as the engine multiplies the cap's per-axis scale by the craft's scale vector.
+        frame.scale *= cap_scale(content.0.profile(), &content.0.rules().shots);
+        cap.drawn = ctx.shield_draw_scale(&link, cap.target);
+        turn.scale = cap.drawn;
         *tf = frame;
         if let Some(CapVisual(child)) = visual
             && let Ok(mut t) = turns.get_mut(*child)
@@ -924,7 +939,7 @@ pub(super) fn attach_visuals(
         let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::Y * style, tint: cap.colour.extend(1.0) };
         let material = mats.add(StockShotMaterial { params, texture: assets.texture.clone() });
         // The update system ran before this child existed. Face the incoming shot on its first frame too.
-        let turn = Transform::from_rotation(Quat::from_rotation_arc(POLE, cap.dir.try_normalize().unwrap_or(POLE)));
+        let turn = Transform { scale: cap.drawn, ..Transform::from_rotation(Quat::from_rotation_arc(POLE, cap.dir.try_normalize().unwrap_or(POLE))) };
         let child = cmds.spawn((CapMesh, CapSurface { root: e, layer: 0 }, Mesh3d(assets.mesh.clone()), MeshMaterial3d(material),
             turn, bevy::camera::visibility::NoFrustumCulling, ChildOf(e))).id();
         for (index, (mesh, texture, _)) in assets.extras.layers.iter().enumerate() {

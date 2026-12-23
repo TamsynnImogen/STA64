@@ -1,6 +1,9 @@
 // The Stock look's weapon shots: a textured quad, unlit, texture times vertex colour,
-// added to the frame (the blend is set in `stock_shots.rs`, ONE, ONE, so the texture's
-// alpha darkens nothing and the output's alpha is never read).
+// added to the frame. The pipeline blends source ONE, destination ONE minus the source's
+// alpha (`stock_shots.rs`); an additive drawing outputs alpha 0, so it adds exactly and the
+// texture's alpha darkens nothing. A shot sprite whose material blends (flags.w 1) outputs
+// its colour times its alpha with that alpha; one that cuts out (flags.w 2) drops texels
+// below half alpha and covers the frame with the rest.
 //
 // The mesh carries the quad's own coordinates: u along a ribbon or streak (0..1, or
 // 0..n repeats for a tiled sprite), v across it; a billboard 0..1 both ways. The
@@ -13,6 +16,7 @@ struct Params {
     // Texture rectangle u, v, width, height in texture space.
     rect: vec4<f32>,
     // x: 1 when u repeats. y: 1 for a textured cap, 2 for a smooth ripple. z: ripple age (0..1).
+    // w: the sprite's blend: 0 additive, 1 alpha blended, 2 cut out at half alpha.
     flags: vec4<f32>,
     // rgb multiplies the texture and the vertex colour (white for a shot; the shield cap's colour and gain).
     tint: vec4<f32>,
@@ -69,5 +73,14 @@ fn fragment(in: FragIn) -> @location(0) vec4<f32> {
         return vec4<f32>(light * k.tint.rgb * fade, 0.0);
     }
     let emission = texel.rgb * in.color.rgb * k.tint.rgb;
+    if k.flags.w > 1.5 {
+        if texel.a < 0.5 {
+            discard;
+        }
+        return vec4<f32>(emission, 1.0);
+    }
+    if k.flags.w > 0.5 {
+        return vec4<f32>(emission * texel.a, texel.a);
+    }
     return vec4<f32>(emission, 0.0);
 }
