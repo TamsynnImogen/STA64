@@ -131,7 +131,9 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # On main the Windows and macOS runners take most of 90 minutes for the
+    # shipped build plus the test build, and often ran into that limit mid-test.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - name: Linux deps
