@@ -166,7 +166,14 @@ pub(super) fn adopt(profile: Profile, features: &Features, w: &WeaponDef, from: 
 
 /// Cannon aim corrects for the component of target velocity across its line of sight.
 fn lead(at: Vec3, target: &Entity, speed: Fixed) -> Vec3 {
-    let difference_to_target = difference(target.pos, at);
+    lead_to(at, target.pos, target, speed)
+}
+
+/// The engine's lead for a shot at `at` flying at `speed` toward `goal` on `target`: the course to `goal` turned by the
+/// part of the target's velocity across it (read from the executable, static; the torpedo launch and the micro drain's
+/// every-tick aim share the routine).
+pub(crate) fn lead_to(at: Vec3, goal: Vec3, target: &Entity, speed: Fixed) -> Vec3 {
+    let difference_to_target = difference(goal, at);
     let distance = length(difference_to_target);
     let epsilon = Fixed::from_f64(0.001);
     if distance < epsilon {
@@ -289,6 +296,6 @@ fn turn(heading: (Fixed, Fixed), dir: (Fixed, Fixed), max: Fixed) -> (Fixed, Fix
 /// The target of a shot as the flight sees it: present, including a dying
 /// craft, with phase cloak and a unit ordnance passes through
 /// ([`crate::specials::Specials::passes_ordnance`]) excluded. The weapons step handles nebula cover.
-pub(super) fn valid<'a>(units: &'a Entities, specials: &crate::specials::Specials, db: &ContentDb, id: EntityId) -> Option<&'a Entity> {
+pub(crate) fn valid<'a>(units: &'a Entities, specials: &crate::specials::Specials, db: &ContentDb, id: EntityId) -> Option<&'a Entity> {
     units.get(id).filter(|u| u.hull[1] > Fixed::ZERO && !specials.phased(db, u) && !specials.passes_ordnance(u.id))
 }

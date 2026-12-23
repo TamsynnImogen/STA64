@@ -377,10 +377,13 @@ pub const COMMANDO_CLASS: &str = "klingoncommandoteam";
 /// and [`COMMANDO_CLASS`]), or `None` for any other class, a game outside the Armada II family, or an ordnance without
 /// `shotGeometry` (or, for the transwarp drive, without a positive `lifeSpan`):
 ///
-/// - **Micro drain** (`micro`): its `shotGeometry` model at unit scale, leaving the firing hardpoint along a straight
-///   flight at `shotSpeed`, shown until `lifeSpan` or the hit; without `lifeSpan` until the hit (the class default is
-///   a time no match reaches), and a `lifeSpan` that gives no tick expires the shot before it is drawn: nothing, model
-///   or not (read from the executable, static). Its `life` is then [`f32::INFINITY`] and zero.
+/// - **Micro drain** (`micro`): its `shotGeometry` model at unit scale, leaving the firing hardpoint at `shotSpeed`,
+///   turning every tick to its target's aim point led by the target's velocity while it holds the target, and flying
+///   straight on along its last front once the target is gone, phase cloaked or hidden in a hiding nebula from a live
+///   shooter outside one (lost for good); shown until `lifeSpan` or the hit; without `lifeSpan` until the hit, or with
+///   a lost target for as long as the match runs (the class default is a time no match reaches), and a `lifeSpan`
+///   that gives no tick expires the shot before it is drawn: nothing, model or not (read from the executable,
+///   static). Its `life` is then [`f32::INFINITY`] and zero.
 /// - **Commando team** (`klingoncommandoteam`) in flight: its `shotGeometry` model at unit scale, front along its
 ///   flight, heading at its target's aim point each step at `shotSpeed`, until `lifeSpan` or the hit (read from the
 ///   executable, static); after the hit `commando_fall` draws it.
@@ -710,8 +713,11 @@ pub enum Geom {
 enum ModelFlight {
     /// Lerps from `muzzle` to `to` over `life` (every model shot that is neither the micro drain nor the transwarp drive).
     TargetLerp,
-    /// Leaves `muzzle` along a straight line at `per_tick` units/tick (`micro`) until `life` (`lifeSpan`) or `Hit`.
-    Straight { dir: Vec3 },
+    /// At `at` (drawn at `age` ticks), facing `dir` (`micro`): while it holds its target it turns to the target's aim
+    /// point led by the target's velocity (from the aim point's last place, `last_to`) and moves `per_tick` units/tick
+    /// along its front, and stops on the aim point once within a step of it; once `lost`, it flies straight on along
+    /// `dir`. Until `life` (`lifeSpan`) or `Hit`.
+    Seek { at: Vec3, dir: Vec3, age: f32, last_to: Option<Vec3>, lost: bool },
     /// Fixed at `at`, facing `dir`, for `life` (`lifeSpan`) (`transwarpdrive`).
     Fixed { at: Vec3, dir: Vec3 },
     /// At `at` (drawn at `age` ticks), facing `dir`, its last step toward the target's aim point at `per_tick` units/tick
@@ -720,6 +726,26 @@ enum ModelFlight {
 }
 
 impl ModelFlight {
+    /// A micro drain ([`ModelFlight::Seek`]) moved on to `age` ticks at `per_tick` units/tick, toward `to` while it holds
+    /// its target (`None`: lost, for good).
+    fn sought(self, to: Option<Vec3>, per_tick: f32, age: f32) -> ModelFlight {
+        let ModelFlight::Seek { at, dir, age: was, last_to, lost } = self else { return self };
+        let elapsed = (age - was).max(0.0);
+        let age = age.max(was);
+        match to.filter(|_| !lost) {
+            None => ModelFlight::Seek { at: at + dir * (per_tick * elapsed), dir, age, last_to: None, lost: true },
+            Some(to) if to.distance(at) < per_tick => ModelFlight::Seek { at: to, dir, age, last_to: Some(to), lost: false },
+            Some(to) => {
+                let velocity = match last_to {
+                    Some(last) if elapsed > 0.0 => (to - last) / elapsed,
+                    _ => Vec3::ZERO,
+                };
+                let dir = lead_direction(at, to, velocity, per_tick).unwrap_or(dir);
+                ModelFlight::Seek { at: at + dir * (per_tick * elapsed), dir, age, last_to: Some(to), lost: false }
+            }
+        }
+    }
+
     /// A homing shot moved on to `age` ticks toward `to` at `per_tick` units/tick: it steps straight at `to` and stops
     /// on it, its front along its step (kept while it does not move).
     fn homed(self, to: Vec3, per_tick: f32, age: f32) -> ModelFlight {
@@ -731,6 +757,37 @@ impl ModelFlight {
         let at = if length <= step { to } else { at + dir * step };
         ModelFlight::Homing { at, dir, age: age.max(was) }
     }
+}
+
+/// The engine's lead for a shot at `at` flying `speed` units a tick at `to`, which moves `velocity` units a tick: the
+/// course to `to` turned by the part of the velocity across it, as the sim's (read from the executable, static); `None`
+/// on the point itself.
+fn lead_direction(at: Vec3, to: Vec3, velocity: Vec3, speed: f32) -> Option<Vec3> {
+    let course = (to - at).try_normalize()?;
+    // The engine aims straight at a shot slower than a thousandth of a unit a second.
+    if speed * (TICK_HZ as f32) < 0.001 {
+        return Some(course);
+    }
+    let across = (velocity - course * course.dot(velocity)) / speed;
+    let share = across.length_squared();
+    // Across the course at nearly the shot's speed the engine's lead degenerates; the sim takes the course plus the
+    // velocity (read from the executable, static).
+    if share >= 0.99 {
+        return (to - at + velocity).try_normalize().or(Some(course));
+    }
+    Some(course * (1.0 - share).sqrt() + across)
+}
+
+/// Whether a micro drain of `shooter` still holds `target` in `view`: present, not phase cloaked, and not hidden in a
+/// hiding nebula while its live shooter is not (read from the executable, static; the sim's rule).
+fn micro_holds_target(view: &sta_sim::WorldView, db: Option<&sta_content::ContentDb>, shooter: EntityId, target: EntityId) -> bool {
+    let Some(t) = view.unit(target) else { return false };
+    let phased = view.cloak_of(target).is_some_and(|row| row.phase == sta_sim::view::CloakPhase::Cloaked)
+        && db.and_then(|db| Some((db, db.unit(t.def)?))).is_some_and(|(db, def)| sta_sim::specials::cloak_def(db, def).is_some_and(|c| c.phased));
+    let tests = &view.target_tests;
+    let hidden = tests.in_hiding_nebula(target) && !tests.in_hiding_nebula(shooter)
+        && view.unit(shooter).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING));
+    !phased && !hidden
 }
 
 /// One shot drawn the Stock way. Tests key on `(shooter, weapon, fired)`, never on the Bevy `Entity`.
@@ -1226,7 +1283,7 @@ impl StockShots<'_, '_> {
                     Target::Entity(id) => self.body(link, *id, alpha, offsets, target_node).map_or(to, |b| b.hardpoint.unwrap_or(b.centre)),
                     _ => to,
                 };
-                ModelFlight::Straight { dir: (aim - muzzle).normalize_or(Vec3::Z) }
+                ModelFlight::Seek { at: muzzle, dir: (aim - muzzle).normalize_or(Vec3::Z), age: 0.0, last_to: None, lost: false }
             }
             TRANSWARP_DRIVE_CLASS if spec.path == ShotPath::Model => {
                 let initial = match def.a2_special.map(|s| s.effect) {
@@ -1443,15 +1500,6 @@ pub(super) fn update_shots(
             s.unbound_fallback = true;
         }
         if age >= s.life && s.bound.is_none() && !(s.flown && !s.unbound_fallback) {
-            cmds.entity(e).try_despawn();
-            continue;
-        }
-        // A shot with no time limit (a micro drain without `lifeSpan`) ends with its target: the sim drops a special's
-        // shot whose target is gone or dying, with no hit (INTERIM: what the original's shot does then was not read).
-        if s.life.is_infinite()
-            && let Target::Entity(id) = s.target
-            && link.real_curr().unit(id).is_none_or(|u| u.flags.contains(sta_sim::view::UnitFlags::DYING))
-        {
             cmds.entity(e).try_despawn();
             continue;
         }
@@ -1734,7 +1782,15 @@ pub(super) fn update_shots(
                     continue;
                 }
                 None => match s.model_flight {
-                    ModelFlight::Straight { dir } => (s.muzzle + dir * (s.per_tick * age.max(0.0)), dir),
+                    ModelFlight::Seek { .. } => {
+                        let held = match s.target {
+                            Target::Entity(id) => micro_holds_target(link.real_curr(), ctx.content.as_ref().map(|c| &*c.0), s.shooter, id),
+                            _ => false,
+                        };
+                        let flight = s.model_flight.sought(held.then_some(s.to), s.per_tick, age);
+                        s.model_flight = flight;
+                        if let ModelFlight::Seek { at, dir, .. } = flight { (at, dir) } else { (s.muzzle, s.flight_dir()) }
+                    }
                     ModelFlight::Fixed { at, dir } => (at, dir),
                     ModelFlight::Homing { .. } => {
                         let flight = s.model_flight.homed(s.to, s.per_tick, age);

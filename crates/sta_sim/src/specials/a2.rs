@@ -191,6 +191,13 @@ fn shot_life(profile: Profile, rule: A2SpecialDef) -> Tick {
     rule.flight.max(1)
 }
 
+/// Whether a shot of `rule` flies as the Armada II family's micro drain: it turns to its target led by the target's
+/// velocity every tick and flies on along its front once the target is lost (read from the executable, static; Roots'
+/// engine and the Fleet Operations engines leave the routines alone). Armada I and Native keep the plain chase.
+fn micro_drain_seeks(profile: Profile, rule: A2SpecialDef) -> bool {
+    profile.is_armada2() && rule.projectile && matches!(rule.effect, A2Effect::MicroDrain { .. })
+}
+
 fn terrain_artillery(weapon: &WeaponDef, rule: A2SpecialDef) -> bool {
     weapon.fleet_policy.terrain_only && matches!(rule.effect, A2Effect::FleetOps(ability)
         if ability.kind == sta_content::def::FleetSpecialKind::TerrainArtillery)
@@ -1655,7 +1662,8 @@ impl Sim {
         }
     }
 
-    pub(crate) fn step_a2_specials(&mut self, db: &ContentDb) -> Vec<PlayerId> {
+    /// One tick of the special effects and shots. `hidden`: the units inside a hiding nebula this tick (ascending).
+    pub(crate) fn step_a2_specials(&mut self, db: &ContentDb, hidden: &[EntityId]) -> Vec<PlayerId> {
         let mut lost = Vec::new();
         if self.specials.a2.is_empty() {
             return lost;
@@ -1768,6 +1776,10 @@ impl Sim {
                     continue;
                 }
             }
+            if micro_drain_seeks(db.profile(), rule) {
+                self.step_micro_drain(db, w, rule, shot, hidden);
+                continue;
+            }
             let Some(t) = self
                 .units
                 .get(shot.target)
@@ -1795,6 +1807,50 @@ impl Sim {
             }
         }
         lost
+    }
+
+    /// One tick of an Armada II family micro drain in flight ([`micro_drain_seeks`]). Its target is held while it is
+    /// present and neither phase cloaked nor hidden in a hiding nebula from a live shooter outside one; a target lost
+    /// is lost for good, and the shot then hits nothing (it flies on only in the drawing). While held, the hit comes
+    /// when the shot is within one step of the target, or its step crosses the raised shield of a target whose
+    /// ordnance does not ignore shields; otherwise it turns to the target led by its velocity and moves one step (read
+    /// from the executable, static). A dying target is still followed and reached, and takes no drain.
+    fn step_micro_drain(&mut self, db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, mut shot: Shot, hidden: &[EntityId]) {
+        use crate::combat::ordnance_motion::{shield_entry, shield_hit_shape, travel};
+        let inside = |id: EntityId| hidden.binary_search(&id).is_ok();
+        let hidden = inside(shot.target) && !inside(shot.source)
+            && self.units.get(shot.source).is_some_and(|u| !u.flags.contains(UnitFlags::DYING));
+        let Some(t) = crate::combat::flight::valid(&self.units, &self.specials, db, shot.target).filter(|_| !hidden) else {
+            return;
+        };
+        let step = w.shot_speed / Fixed::from_int(TICK_HZ as i32);
+        // The sim flies the shot at its caster's height: it aims and moves in the plane.
+        let goal = Vec3 { y: shot.at.y, ..t.pos };
+        let shift = travel(crate::combat::flight::lead_to(shot.at, goal, t, w.shot_speed), step);
+        let shielded = t.shields.now[0] > Fixed::ZERO && w.base.ignore_shield != Some(true);
+        let crosses_shield = shielded
+            && shield_hit_shape(db, t.def).and_then(|shape| shield_entry(shot.at, shift, t, shape)).is_some();
+        if crosses_shield || flat(shot.at, t.pos).1 < step {
+            // The hit drains whatever craft it reaches: no relation, target or stasis test (read from the executable,
+            // static). A dying craft takes no drain; the hit still ends the shot (its drawing ends on it).
+            if t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING) {
+                self.a2_impact(db, w, rule, shot);
+            } else {
+                self.events.push(SimEvent::Hit {
+                    target: t.id,
+                    by: shot.source,
+                    weapon: w.key,
+                    facing: shield_facing(t, shot.at),
+                    shield: Fixed::ZERO,
+                    hull: Fixed::ZERO,
+                    at: t.pos,
+                });
+            }
+            return;
+        }
+        shot.at.x = shot.at.x + shift.x;
+        shot.at.z = shot.at.z + shift.z;
+        self.specials.a2.shots.push(shot);
     }
 
     /// A commando team boards its target now: a boarding party of the team's race.
