@@ -395,6 +395,7 @@ fn a_unit_that_takes_up_no_command_answers_no_current_command() {
             s.step(&[]);
             assert_eq!(eval::<i64>(&s.rt, "return A2.GetCurrentCommand(a)"), 0, "{profile:?} {what}");
             assert!(!eval::<bool>(&s.rt, "return A2.InStopMode(a)"), "{profile:?} {what}");
+            assert!(!eval::<bool>(&s.rt, "return A2.OutOfSpecialAttackMode(a)"), "{profile:?} {what}");
         }
     }
     let mut s = scene_of(db_with(Profile::Fo4, |u| u.controller = Some(sta_content::Controller::Craft)));

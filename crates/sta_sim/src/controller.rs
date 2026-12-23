@@ -38,9 +38,9 @@
 //!     of the carrier, which reads the carrier table and threat range from the fighter class's
 //!     own record (read from the hooks, static). On another class those places hold that class's
 //!     other data or lie past its record, so the original has no defined guard there; STA64 runs
-//!     the craft's routine and the guard (`fleet_ops4`) only for the fighter class. Under Roots an idle fighter
-//!     with a carrier fires on its own only while the carrier allows it
-//!     (`Sim::fighters_holding_idle_fire`).
+//!     the guard (`fleet_ops4`) only for the fighter class and the craft's routine for the rest.
+//!     Under Roots an idle fighter with a carrier fires on its own only while the carrier allows
+//!     it (`Sim::fighters_holding_idle_fire`).
 //! - A hidden helper object of class `pod` that names a controller (the original's research pod is
 //!   a craft) runs it: its specials are cast on its own as that routine allows (the starbase
 //!   controller's only for a computer player, `specials::automatic`).

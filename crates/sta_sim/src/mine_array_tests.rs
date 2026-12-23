@@ -274,3 +274,20 @@ fn a_mine_array_naming_another_controller_does_not_chase() {
         assert!(sim.mine_arrays.is_empty(), "{profile:?}");
     }
 }
+
+/// The snapshot check asks the same question as the step: a row of a mine array that names another
+/// controller is refused, while one of a mine controller's loads.
+#[test]
+fn a_mine_row_of_a_mine_array_naming_another_controller_is_refused() {
+    let mut chasing = world(Profile::Fo4, keys());
+    spawn(&mut chasing, "mine", 0, at(0));
+    chasing.step(&[]);
+    let row = chasing.mine_arrays.rows()[0].1;
+    assert!(Sim::from_snapshot(&chasing.snapshot(), chasing.content.clone()).is_ok());
+    let mut sim = world_of(content_with(Profile::Fo4, keys(), Some(Controller::Craft)));
+    let mine = spawn(&mut sim, "mine", 0, at(0));
+    sim.step(&[]);
+    assert!(Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).is_ok(), "without the row");
+    sim.mine_arrays = crate::mine_array::MineArrays::restore(vec![(mine, row)]).unwrap();
+    assert!(Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).is_err());
+}
