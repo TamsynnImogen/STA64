@@ -6,10 +6,10 @@
 
 ## Follow-ups
 
-- [ ] The marauders STA64 sends in from the map edge carry their tow over the edge and leave; the original's arrive from an off-map point, take the derelict home there and stay, ready for another one, so they keep counting against the arrival limit. STA64 has no off-map space for them (#2400).
+- [ ] The marauders STA64 sends in from the map edge carry their tow over the edge and leave; the original's arrive from an off-map point, take the derelict home there and stay, ready for another one, so they keep counting against the arrival limit. Until a derelict turns up STA64's wait in plain sight at the map's edge, the original's outside it. The sim can already do this: `Sim::off_map_pose` (`warp_in.rs`) is the original's pick of the point, a craft that comes into play outside the map is not confined to it, and homes are saved; so an arrival only has to start there and keep its home row (#2400).
 - [ ] An owned craft with the salvage controller also looks for derelicts while idle and steals them when marauders may steal (after the craft's own idle step). No shipped data gives a seat such a craft; not modelled (#2400).
 - [ ] A scavenger that changes owner and becomes unowned again takes its home where it became unowned; the original keeps the point where it came into play (#2400).
-- [ ] When the way home fails again after a retry, the original picks a new home off the map; STA64 keeps the old one. It needs a saved retry mark and an off-map space (#2400).
+- [ ] When the way home fails again after a retry, the original picks a new home off the map; STA64 keeps the old one. It needs one saved mark per scavenger; the point is `Sim::off_map_pose`'s (#2400).
 - [x] The salvage controller's warning voice to the towed craft's owner is not played (#2400). (done in `odf-ainame-damaged-key.md`'s PR: `SimEvent::SalvageTowStarted`)
 - [ ] A match that disallows Ferengi removes every craft with the salvage controller as it comes into play; STA64 has no such match option (#2400).
 - [ ] The original's derelict search takes craft of a team whose setup flag is set; STA64 reads that as a seat's craft (inferred). The target's "nobody tows it" field and the target-disabling nebula (STA64: a nebula that hides its contents) are inferred readings too (#2400).
