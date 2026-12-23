@@ -223,10 +223,16 @@ pub struct Sim {
     /// engine's generic fire test passes it (`economy::ships`). Not part of the state.
     mine_cast: bool,
     /// The seats whose setup said `Control::Idle`, ascending: nobody sends their
-    /// commands, so like the AI seats they are computer seats for the Armada I
-    /// idle rule (`alert::a1`). Session state like `ai_seats`; in the digest
-    /// under Armada I once any exists (snapshot format 65).
+    /// commands, so like the AI seats they are computer seats ([`Sim::computer_seat`])
+    /// for the computer seats' idle rules (`alert::a1`, `alert::a2`, Roots' marker
+    /// freighter). Session state like `ai_seats`; in the digest under Armada I once
+    /// any exists (snapshot format 65; fixed by the setup, see `hash_idle_seats`).
     idle_seats: Vec<PlayerId>,
+    /// Whether the match is a scripted mission (its map names a mission script). The Armada II
+    /// family pursuit (`alert::a2`) takes idle seats as computer seats only then, where they stand
+    /// in for the mission's own computer sides. Fixed by the setup; not hashed (like `idle_seats`
+    /// outside Armada I).
+    scripted_mission: bool,
     /// What spawns resolve against; `None` for a sim made with [`Sim::new`].
     content: Option<Arc<ContentDb>>,
     /// A1 match rule for using dogfight movement in combat.
@@ -406,6 +412,7 @@ impl Sim {
             script_order: false,
             mine_cast: false,
             idle_seats: Vec::new(),
+            scripted_mission: false,
             content: None,
             directors_cut: false,
             a1_maneuvers: Default::default(),
@@ -1016,6 +1023,8 @@ impl Sim {
         self.watch_orders();
         // Before the assist: a freighter sent back to mining is no longer idle.
         self.resume_mining_when_idle();
+        // The computer seats' red-alert pursuit comes before the assist in the idle routine.
+        self.step_computer_pursuit();
         self.assist_idle();
         self.step_green_flee();
         self.step_ai_retreat();

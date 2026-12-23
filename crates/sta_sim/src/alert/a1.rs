@@ -74,7 +74,10 @@ impl Sim {
         self.ai_seats.contains(&seat) || self.idle_seats.contains(&seat)
     }
 
-    /// The idle seats are read only by the Armada I idle rule: hashed under Armada I, once any exists.
+    /// The idle seats are read by the computer seats' idle rules (Armada I's engagement, the
+    /// Armada II family's pursuit, Roots' marker freighter). They are fixed by the setup, which
+    /// every peer and replay shares, so leaving them out of the digest hides no desync; they are
+    /// hashed under Armada I only, as they were before the other readers came.
     pub(crate) fn hash_idle_seats(&self, h: &mut Fnv) {
         if self.armada1() && !self.idle_seats.is_empty() {
             h.str("a1-idle-seats");

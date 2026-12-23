@@ -410,7 +410,7 @@ pub(crate) fn unit_def_as(
         d.auto_expire = hooked && !ball && crate::lifecycle::auto_expire_ticks(odf).is_some();
         crate::lifecycle::life_ticks(odf, &d.class.0, hooked)
     };
-    d.a1_scout = odf.bool("scout") == Some(true);
+    d.scout = odf.bool("scout") == Some(true);
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
     let mut r = Reader { odf, file: &file, warnings };
 

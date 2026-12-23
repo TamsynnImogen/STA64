@@ -101,6 +101,11 @@ impl Federation {
         self.gates.is_empty() && self.projections.is_empty() && self.fusions.is_empty()
     }
 
+    /// Whether `id` is one half of a running integration (the engine's fusing fleet).
+    pub(crate) fn fusing(&self, id: EntityId) -> bool {
+        self.fusions.iter().any(|f| f.ships.contains(&id))
+    }
+
     pub(super) fn valid(&self, tick: Tick, units: &Entities, db: Option<&ContentDb>) -> bool {
         let effect = |id, slot| {
             let db = db?;

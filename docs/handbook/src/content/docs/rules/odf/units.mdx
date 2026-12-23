@@ -27,6 +27,7 @@ sources:
   - crates/sta_sim/src/repair/ship.rs
   - crates/sta_sim/src/specials/automatic.rs
   - crates/sta_sim/src/alert.rs
+  - crates/sta_sim/src/alert/a2.rs
   - crates/sta_mission/src/api/alert.rs
 adr:
   - "0004 D1"
@@ -201,12 +202,20 @@ at red alert whatever they set; their `Cloak`, `Decloak`, `CraftCanRecrew` and
 `SetCanBeDecommissioned` calls still act on it. Point defence keeps running
 while it is switched on.
 
+A computer player's idle craft at red alert goes after the enemy its weapons
+have picked within its scan range, or else after the enemy that hit it in the
+last second (every Armada II family game; also in missions, for the mission's
+computer sides). A craft waiting at a yard for repair does not. It needs the craft controller's routine (or one of the
+controllers that run it) and `canAttack`; miners and colony ships never do it,
+nor a cloaked craft except in Roots. Outside missions a class with `scout`
+does it only in Roots. Movement autonomy and the special forces flag do not
+stop it, so in Roots, where the idle assist acts only at high movement
+autonomy, this is how a computer craft at medium or low autonomy answers an
+attacker.
+
 Not modelled yet: Armada I's idle routine for an object without a
-controller (it still fires on its own there); a computer player's idle craft
-at red alert going after the enemy it has in its sights or the one that just
-hit it (every Armada II family game; in Roots also while cloaked, and its
-scouts that are not sent scouting too); Roots' changes to the colony ship's
-routine;
+controller (it still fires on its own there); Roots' changes to the colony
+ship's routine;
 an unowned scavenger towing derelicts; the fighter controller guarding its
 carrier on a class other than the fighter's.
 
