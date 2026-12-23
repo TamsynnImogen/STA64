@@ -1,4 +1,4 @@
-# aiName: a mission script's switch of a seat's AI team flag reaches the computer-seat idle rules (PR #NN)
+# aiName: a mission script's switch of a seat's AI team flag reaches the computer-seat idle rules (PR #2549)
 
 ## Needs your check
 

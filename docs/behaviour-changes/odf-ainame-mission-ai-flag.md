@@ -1,4 +1,4 @@
-# PR #NN: aiName: a mission script's switch of a seat's AI team flag reaches the computer-seat idle rules
+# PR #2549: aiName: a mission script's switch of a seat's AI team flag reaches the computer-seat idle rules
 
 Evidence grade: read from the executables, static (Roots; stock Armada II, Fleet Operations 3.x and 4.0 share the flag and its flag-back).
 
