@@ -1,8 +1,9 @@
 //! The flight of a torpedo under `ordnance_flight` (issue #1068, stock Armada II).
 //!
-//! A shot of a torpedo class ([`sta_content::weapon::TORPEDO_CLASSES`], and under the Fleet
-//! Operations profiles the hooks' [`sta_content::weapon::UNI_TORPEDO_CLASS`], which runs the same
-//! stock missile routine: read from the hooks, static) whose ordnance names a `lifeSpan` is flown
+//! A shot of a torpedo class ([`sta_content::weapon::TORPEDO_CLASSES`], in the Armada II family the
+//! engine's plain [`sta_content::weapon::MISSILE_CLASS`], and under the Fleet Operations profiles the
+//! hooks' [`sta_content::weapon::UNI_TORPEDO_CLASS`], which run the same stock missile routine: read
+//! from the executable and the hooks, static) whose ordnance names a `lifeSpan` is flown
 //! as the original flies it, instead of homing on its target's current position every tick:
 //!
 //! - It has a life, `lifeSpan`, counted from the tick it was fired. On the tick the life has

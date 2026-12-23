@@ -217,7 +217,8 @@ pub struct Features {
     /// target is gone. Measured and read from the executable (static) on stock Armada II. On
     /// for stock Armada II, Armada I and the Fleet Operations family, whose engines keep the
     /// stock missile routine (read from the executable and the hook, static; FO's own
-    /// `unitorpedo` class runs it too and flies by it there); off in Native: a shot homes on its
+    /// `unitorpedo` class runs it too and flies by it there, and in the Armada II family the
+    /// engine's plain `missile` class does); off in Native: a shot homes on its
     /// target's current position every tick and has no life.
     pub ordnance_flight: bool,
     /// A craft that wants warp plans its way round the warp-suppression fields of planets
