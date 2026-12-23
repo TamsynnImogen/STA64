@@ -1320,6 +1320,8 @@ pub struct UnitStatsDef {
     pub move_below_combat_area: Option<bool>,
     /// `shieldPad`.
     pub shield_pad: Option<Fixed>,
+    /// `shieldScale` as written; only Roots reads it ([`UnitDef::shield_contact_scale`]).
+    pub shield_scale: Option<Fixed>,
     /// `maxExtraWeapons` (Armada II).
     pub max_extra_weapons: Option<i32>,
     /// `extraWeaponHardpoints`, as written. Only the Fleet Operations profiles use it
@@ -1572,12 +1574,12 @@ impl UnitDef {
     /// and scales its ordnance collision test by it when non-zero; read from the executable,
     /// static). `None` in every other game, which has no such key, and for an absent, zero or
     /// negative value (STA64's rule: the engine skips only an exact zero, and a negative value
-    /// would turn the shield inside out; no shipped data sets one) or a non-finite one.
+    /// would turn the shield inside out; no shipped data sets one).
     pub fn shield_contact_scale(&self, profile: crate::Profile) -> Option<Fixed> {
         if profile != crate::Profile::Fo4 {
             return None;
         }
-        self.raw.f32("shieldScale").filter(|s| s.is_finite() && *s > 0.0).map(|s| Fixed::from_f64(f64::from(s)))
+        self.stats.shield_scale.filter(|s| *s > Fixed::ZERO)
     }
 
     /// Roots: the attack pattern this class's buffer slots choose for a ship with none ordered that a

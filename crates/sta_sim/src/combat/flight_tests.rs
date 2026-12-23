@@ -588,7 +588,7 @@ fn the_fleet_operations_profiles_fly_a_torpedo_with_a_life() {
 /// a shielded target 400 units ahead whose fitted shield ellipsoid sits 10 units forward of its
 /// centre with radii of 60 (and `shieldScale` = `scale` in its ODF when given). Every value is
 /// invented for these tests.
-fn shielded_torpedo(profile: sta_content::Profile, class: &str, scale: Option<&str>) -> Game {
+fn shielded_torpedo(profile: sta_content::Profile, class: &str, scale: Option<f64>) -> Game {
     let mut torpedo = WeaponDef::new("test_torpedo", class, WeaponKind::Projectile);
     torpedo.shot_speed = Fixed::from_int(300);
     torpedo.range = Fixed::from_int(900);
@@ -606,7 +606,7 @@ fn shielded_torpedo(profile: sta_content::Profile, class: &str, scale: Option<&s
         axes: Vec3 { x: Fixed::from_int(60), y: Fixed::from_int(60), z: Fixed::from_int(60) },
     });
     if let Some(scale) = scale {
-        defender.raw = Arc::new(sta_odf::resolve("test_target", &mut |_| Some(format!("shieldScale = {scale}\n"))).unwrap());
+        defender.stats.shield_scale = Some(Fixed::from_f64(scale));
     }
     ship.hardpoints.push(Hardpoint { weapon: DefRef::new("test_torpedo"), node: "root".into(), arc: None });
     let mut features = profile.features();
@@ -680,11 +680,11 @@ fn fo_torpedo_detonates_on_the_shield_ellipsoid() {
 fn roots_shield_scale_widens_the_contact() {
     use sta_content::Profile;
     for class in ["photontorpedo", "unitorpedo"] {
-        let mut g = shielded_torpedo(Profile::Fo4, class, Some("1.5"));
+        let mut g = shielded_torpedo(Profile::Fo4, class, Some(1.5));
         g.until_fired();
         let z = strike_z(&mut g);
         assert!((z - (2400.0 + 10.0 - 1.5 * 60.0)).abs() < 0.01, "{class}: struck at {z}");
-        for absent in ["0", "-2"] {
+        for absent in [0.0, -2.0] {
             let mut g = shielded_torpedo(Profile::Fo4, class, Some(absent));
             g.until_fired();
             let z = strike_z(&mut g);
@@ -697,7 +697,7 @@ fn roots_shield_scale_widens_the_contact() {
 fn fo3_ignores_shield_scale() {
     use sta_content::Profile;
     for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Sta2Classic] {
-        let mut g = shielded_torpedo(profile, "photontorpedo", Some("1.5"));
+        let mut g = shielded_torpedo(profile, "photontorpedo", Some(1.5));
         g.until_fired();
         let z = strike_z(&mut g);
         assert!((z - 2350.0).abs() < 0.01, "{profile:?}: struck at {z}");
@@ -709,7 +709,7 @@ fn fo3_ignores_shield_scale() {
 fn the_content_hash_carries_shield_scale_under_roots_only() {
     use sta_content::Profile;
     let hash = |profile, scale| shielded_torpedo(profile, "photontorpedo", scale).db.hash();
-    assert_ne!(hash(Profile::Fo4, Some("1.5")), hash(Profile::Fo4, Some("1.25")));
-    assert_eq!(hash(Profile::Fo4, Some("0")), hash(Profile::Fo4, None), "zero counts as absent");
-    assert_eq!(hash(Profile::Fo3, Some("1.5")), hash(Profile::Fo3, Some("1.25")));
+    assert_ne!(hash(Profile::Fo4, Some(1.5)), hash(Profile::Fo4, Some(1.25)));
+    assert_eq!(hash(Profile::Fo4, Some(0.0)), hash(Profile::Fo4, None), "zero counts as absent");
+    assert_eq!(hash(Profile::Fo3, Some(1.5)), hash(Profile::Fo3, Some(1.25)));
 }

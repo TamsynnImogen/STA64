@@ -204,7 +204,6 @@ mod shield_hit_tests {
     #[test]
     fn shots_meet_the_shield_ellipsoid_in_armada_one_and_every_armada_two_game() {
         let shield = ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([120.0, 40.0, 90.0]) };
-        let raw = std::sync::Arc::new(sta_odf::resolve("fx_station", &mut |_| Some("shieldScale = 1.25\n".into())).unwrap());
         for (profile, hits, scale) in [
             (Profile::Sta1Classic, true, None),
             (Profile::Sta2Classic, true, None),
@@ -216,7 +215,7 @@ mod shield_hit_tests {
             let mut unit = UnitDef::new("fx_station", "starbase");
             unit.radius = Fixed::from_int(100);
             unit.shield_geometry = Some(shield);
-            unit.raw = raw.clone();
+            unit.stats.shield_scale = Some(Fixed::from_f64(1.25));
             let db = ContentDb::builder().profile(profile).unit(unit).build().unwrap();
             let key = db.key("fx_station").unwrap();
             assert_eq!(super::shield_hit_shape(&db, key), hits.then_some(super::ShieldHitShape { shield, scale }), "{profile:?}");
