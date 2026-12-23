@@ -1,4 +1,4 @@
-# warpIn: arrival speed and map-edge clamp (PR #NN)
+# warpIn: arrival speed and map-edge clamp (PR #2529)
 
 ## Follow-ups
 

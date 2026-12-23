@@ -1,4 +1,4 @@
-# PR #NN: warpIn: arrival speed and map-edge clamp
+# PR #2529: warpIn: arrival speed and map-edge clamp
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
