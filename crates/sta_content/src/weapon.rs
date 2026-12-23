@@ -55,10 +55,18 @@ pub const TORPEDO_CLASSES: &[&str] = &["photontorpedo", "polerontorpedo", "shiel
 /// (the hooks build its class on the missile's init, control and flight; read from the hooks, static).
 pub const UNI_TORPEDO_CLASS: &str = "unitorpedo";
 
+/// The Armada II engine's plain missile class, the base of its torpedoes: its shots run the same
+/// missile routine as theirs, flight and shield contact (read from the executable, static; the Fleet
+/// Operations hooks leave it unpatched). Armada I is not established and keeps it unflown.
+pub const MISSILE_CLASS: &str = "missile";
+
 /// Whether a shot of ordnance class `class` (lower case) flies under `ordnance_flight` in `profile`:
-/// one of [`TORPEDO_CLASSES`], or [`UNI_TORPEDO_CLASS`] where a Fleet Operations hook defines it.
+/// one of [`TORPEDO_CLASSES`], [`MISSILE_CLASS`] in the Armada II family, or [`UNI_TORPEDO_CLASS`]
+/// where a Fleet Operations hook defines it.
 pub fn flies_as_torpedo(profile: crate::Profile, class: &str) -> bool {
-    TORPEDO_CLASSES.contains(&class) || (profile.has_fo_hook() && class == UNI_TORPEDO_CLASS)
+    TORPEDO_CLASSES.contains(&class)
+        || (profile.is_armada2() && class == MISSILE_CLASS)
+        || (profile.has_fo_hook() && class == UNI_TORPEDO_CLASS)
 }
 
 /// The ordnance class of a mining beam (freighters' and orbital stations').
@@ -2984,6 +2992,19 @@ mod look_tests {
             assert_eq!(d.base.life_span, read.then(|| Fixed::from_int(3)), "{profile:?}");
             assert_eq!(flies_as_torpedo(profile, "unitorpedo"), read, "{profile:?}");
             assert!(flies_as_torpedo(profile, "photontorpedo"), "{profile:?}");
+        }
+    }
+
+    /// The Armada II engine's plain missile class runs its torpedoes' missile routine: its `lifeSpan`
+    /// is read for the flight in every Armada II game, not in Armada I or Native.
+    #[test]
+    fn missile_life_is_read_in_the_armada2_family() {
+        for profile in crate::Profile::ALL {
+            let d = def_in(profile, "missile", "lifeSpan = 3\n");
+            assert_eq!(d.kind, WeaponKind::Projectile, "{profile:?}");
+            let read = profile.is_armada2();
+            assert_eq!(d.base.life_span, read.then(|| Fixed::from_int(3)), "{profile:?}");
+            assert_eq!(flies_as_torpedo(profile, "missile"), read, "{profile:?}");
         }
     }
 }

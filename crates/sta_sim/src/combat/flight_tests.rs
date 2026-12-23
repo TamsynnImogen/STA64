@@ -654,6 +654,26 @@ fn fleet_operations_uni_torpedo_flies_the_stock_missile_flight() {
     }
 }
 
+/// The Armada II engine's plain missile class runs its torpedoes' missile routine: in every Armada II
+/// game a `missile` shot flies the stock flight and detonates on the fitted shield ellipsoid; Armada I
+/// (not established) and Native keep it a plain homing shot.
+#[test]
+fn armada2_missile_class_flies_the_stock_flight_and_meets_the_shield() {
+    use sta_content::Profile;
+    for profile in Profile::ALL {
+        let flown = profile.is_armada2();
+        let mut g = shielded_torpedo(profile, "missile", None);
+        g.until_fired();
+        let rows = g.sim.weapons.flights_rec();
+        assert_eq!(!rows.is_empty(), flown, "{profile:?}: flown");
+        if flown {
+            assert!(rows[0].1.ends > g.sim.clock && rows[0].1.ends <= g.sim.clock + 4 * 30, "{profile:?} {rows:?}");
+            let z = strike_z(&mut g);
+            assert!((z - (2400.0 + 10.0 - 60.0)).abs() < 0.01, "{profile:?}: struck at {z}");
+        }
+    }
+}
+
 /// Every Armada II game's torpedo strikes the fitted shield ellipsoid on its way in, not the aim
 /// point: the Fleet Operations hooks leave the engine's shot-to-shield test alone.
 #[test]
