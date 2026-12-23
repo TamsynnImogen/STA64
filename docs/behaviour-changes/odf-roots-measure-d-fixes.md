@@ -1,4 +1,4 @@
-# PR #NNNN: gate sound ties, the Roots build exit radius and the computer's stasis cast beyond range
+# PR #2534: gate sound ties, the Roots build exit radius and the computer's stasis cast beyond range
 
 Evidence grade for every row: read from the executables, static (stock Armada II and Roots run the same routines; no
 hook patch found).
