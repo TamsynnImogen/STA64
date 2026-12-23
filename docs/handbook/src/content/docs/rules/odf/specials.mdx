@@ -108,6 +108,13 @@ Part of [ODF files](../). The key table is on that page.
   `switchToAttack` off, `needTarget` on gives a stop that replaces it too. The
   drive's own model is not drawn yet. STA64's Armada I profile keeps the stop
   (not yet applied).
+  A launcher with `targetLocation = 0` (and `needTarget = 1`) fires the drive
+  at a unit instead of a point. Under the Fleet Operations profiles and Native
+  the caster then jumps to where that unit is at the moment of the jump, so a
+  moving unit is followed; if the unit is gone by then, the caster stops
+  without jumping. Stock Armada II jumps the caster to the map point nearest
+  the world origin instead, wherever the unit is: an engine defect STA64 keeps
+  in that profile. STA64's Armada I profile refuses the launch at a unit.
 - **Micro-organism and psionic disruption** `particleArt`: the originals draw
   that model at the target's centre while the drain or the disruption lasts.
   STA64 does not draw it yet.

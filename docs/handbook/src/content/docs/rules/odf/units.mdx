@@ -205,7 +205,8 @@ The select-next-ship key differs by game. Roots runs a patched routine that
 ignores the controller and selects your own living craft that are neither
 miners nor producers and are damaged: hull at or below 90 %, crew at or below
 70 %, shields below 60 % of their maximum, or slowed by a gravity mine. STA64
-still limits this to ships on screen (interim, not yet measured).
+still limits this to ships on screen (interim, not yet measured), and never
+counts a craft whose maximum hull is 0 as damaged (Roots' routine would).
 Stock Armada II, Fleet Operations 3.x and Fleet Operations 4 step through your
 own ships and pass over one without a controller.
 

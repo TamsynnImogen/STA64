@@ -677,6 +677,7 @@ impl Sim {
                 weapon: weapon.key,
                 at,
                 expires: self.clock.saturating_add(delay),
+                aim: EntityId::NONE,
             });
         };
         match effect {
@@ -1535,6 +1536,7 @@ impl Sim {
                         weapon: w.key,
                         at: unit.pos,
                         expires: effect.until,
+                        aim: EntityId::NONE,
                     };
                     self.stock_area_damage(field, radius, damage, |u| {
                         kind == FieldKind::IonStorm || u.owner != field.owner

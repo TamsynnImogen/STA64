@@ -55,6 +55,24 @@ struct Shot {
     // occupy the same fields as a travelling shot's position and expiry.
     at: Vec3,
     expires: Tick,
+    /// A transwarp drive launched at an object that the caster follows to the jump
+    /// ([`drive_follows_object`]); `EntityId::NONE` for every other shot.
+    aim: EntityId,
+}
+
+/// A transwarp drive launched at an object (its launcher's `targetLocation` clear): under the Fleet Operations hooks
+/// the caster jumps to that object's place at the jump, re-read then; with the object gone it stops where it is (the
+/// hooks fall back to the weapon's target, else the caster's own place; read from the hooks, static). Native follows
+/// the hooks (ours).
+fn drive_follows_object(profile: Profile) -> bool {
+    profile.has_fo_hook() || profile == Profile::Native
+}
+
+/// Stock Armada II's drive reads only its target point, which an object launch leaves at the zero vector: the caster
+/// jumps to the world origin, forced onto the map (read from the executable, static; an engine defect kept
+/// bug-compatible). Armada I is not measured and keeps refusing the object launch.
+fn drive_jumps_to_origin(profile: Profile) -> bool {
+    profile == Profile::Sta2Classic
 }
 
 /// A self-destruct shockwave: its ring grows at twice the shockwave's `rate` and, on every tick
@@ -752,7 +770,7 @@ impl Specials {
         let distance = (x * x + y * y + z * z).sqrt().to_bits() as u64;
         let flight = distance / step.to_bits() as u64 + 1;
         if round.life == 0 || flight <= round.life {
-            self.a2.shots.push(Shot { source: caster.id, owner: caster.owner, target: EntityId::NONE, weapon: weapon.key, at, expires: tick.saturating_add(flight) });
+            self.a2.shots.push(Shot { source: caster.id, owner: caster.owner, target: EntityId::NONE, weapon: weapon.key, at, expires: tick.saturating_add(flight), aim: EntityId::NONE });
         }
     }
 
@@ -1275,7 +1293,19 @@ impl Sim {
             return Some(false);
         }
         if let A2Effect::TranswarpDrive { initial } = rule.effect {
-            if caster.kind != EntityKind::Craft || !matches!(target, Target::Point(_))
+            // A launcher with `targetLocation` clear fires the drive at an object ([`drive_follows_object`],
+            // [`drive_jumps_to_origin`]); shipped data sets it on every launcher.
+            let (at, aim) = match target {
+                Target::Point(_) => (at, EntityId::NONE),
+                Target::Entity(object) if drive_follows_object(db.profile()) => (at, object),
+                Target::Entity(_) if drive_jumps_to_origin(db.profile()) => (self.bounds.map_or(Vec3::ZERO, |(min, max)| Vec3 {
+                    x: Fixed::ZERO.clamp(min.x, max.x),
+                    y: Fixed::ZERO,
+                    z: Fixed::ZERO.clamp(min.z, max.z),
+                }), EntityId::NONE),
+                _ => return Some(false),
+            };
+            if caster.kind != EntityKind::Craft
                 || self.specials.a2.shots.iter().any(|s| s.source == id && s.target == id && s.weapon == w.key)
             {
                 return Some(false);
@@ -1303,7 +1333,7 @@ impl Sim {
             }
             self.specials.a2.shots.push(Shot {
                 source: id, owner: caster.owner, target: id, weapon: w.key, at,
-                expires: self.clock.saturating_add(rule.flight.max(1)),
+                expires: self.clock.saturating_add(rule.flight.max(1)), aim,
             });
             self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
             return Some(true);
@@ -1467,6 +1497,7 @@ impl Sim {
                     weapon: w.key,
                     at: caster.pos,
                     expires,
+                    aim: EntityId::NONE,
                 });
             }
             // A shot with no tick of life ([`shot_life`]) is fired and spent at once: it is never held, so a cast made
@@ -1677,11 +1708,18 @@ impl Sim {
                     self.specials.a2.shots.push(shot);
                 } else if self.units.get(shot.source)
                     .is_some_and(|u| u.owner == shot.owner && u.hull[0] > Fixed::ZERO)
-                    && self.edit_position(shot.source, shot.at)
                 {
+                    // A drive at an object jumps to where the object is now; with it gone the caster stays.
+                    let to = if shot.aim == EntityId::NONE {
+                        Some(shot.at)
+                    } else {
+                        self.units.get(shot.aim).filter(|t| t.hull[0] > Fixed::ZERO).map(|t| t.pos)
+                    };
                     // The native drive sets a movement command at launch and
                     // stops on arrival. Use Stop for charge-up in STA64.
-                    self.stop_for_transwarp(shot.owner, shot.source);
+                    if to.is_none_or(|to| self.edit_position(shot.source, to)) {
+                        self.stop_for_transwarp(shot.owner, shot.source);
+                    }
                 }
                 continue;
             }

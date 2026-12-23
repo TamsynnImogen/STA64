@@ -2852,7 +2852,7 @@ fn micro_drain_flies_as_its_model_along_a_straight_line_until_life_span_or_hit()
 /// #2333: the transwarp drive ordnance (`transwarpdrive`) in the Armada II family (Stock look) places its
 /// `shotGeometry` model at unit scale `initialDistance` ahead of the shooter, facing the destination, for `lifeSpan`.
 /// Under the Fleet Operations hooks the destination is the target object's place when there is one, else the target
-/// point; stock Armada II uses the target point only.
+/// point; stock Armada II uses the target point only, the world origin for an object launch.
 #[test]
 fn transwarp_drive_places_its_model_ahead_of_the_shooter_facing_the_destination() {
     use sta_content::Profile;
@@ -2931,15 +2931,16 @@ fn transwarp_drive_places_its_model_ahead_of_the_shooter_facing_the_destination(
         }
     }
 
-    // Target::Entity(2) at (0, 0, -600): under Fleet Operations hooks faces the target entity (-Z); in stock A2 keeps
-    // shooter's forward (+X).
+    // Target::Entity(2) at (0, 0, -600): under Fleet Operations hooks faces the target entity (-Z); in stock A2 faces
+    // the world origin, behind the drive (-X).
     let fo_poses = run_drive(Profile::Fo4, 2);
     assert!(!fo_poses.is_empty());
     assert!(fo_poses[0].1.z < -0.9, "FO hook transwarp drive should face the target entity (-Z), got {:?}", fo_poses[0].1);
 
     let a2_poses = run_drive(Profile::Sta2Classic, 2);
     assert!(!a2_poses.is_empty());
-    assert!((a2_poses[0].1 - Vec3::X).length() < 1e-3, "stock A2 transwarp drive should ignore target entity and keep forward (+X), got {:?}", a2_poses[0].1);
+    let to_origin = (Vec3::ZERO - a2_poses[0].0).normalize();
+    assert!((a2_poses[0].1 - to_origin).length() < 1e-3, "stock A2 transwarp drive at an object should face the world origin, got {:?}", a2_poses[0].1);
 }
 
 /// One special-weapon model shot of `w` from unit 1's hardpoint 0 at unit 2, fired at tick 4: per update the tick and

@@ -6,4 +6,4 @@
 - [?] Roots: the key binding for the select-next-ship action is W for Roots and FO 4 in STA64; confirm the binding for FO 4 (it runs the stock cycle now).
 - [?] Roots: `UnitDef::is_producer_class` is a class-name list reused from the yard rule, not the engine's producer flag itself; check the list (mining, research, planet) and the miner test (`mines()`, which includes the freighter class) against the executable (static).
 - [?] Roots: the shield test sums the four facings against the summed maximum; the routine reads one shield value. Check how the single value relates to the facings.
-- [ ] `roots_damaged`: a unit whose hull maximum is 0 counts as damaged (0 <= 0). Guard it if such a unit can reach the view.
+- [x] `roots_damaged`: a unit whose hull maximum is 0 counts as damaged (0 <= 0). Guard it if such a unit can reach the view. (done: such a unit is never damaged in STA64, behaviour-change row in `docs/behaviour-changes/odf-drive-at-object.md`)

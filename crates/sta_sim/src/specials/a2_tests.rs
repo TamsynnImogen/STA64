@@ -913,6 +913,95 @@ fn transwarp_drive_orders_its_caster_initial_distance_ahead_until_the_jump() {
     }
 }
 
+/// A drive whose launcher clears `targetLocation`, fired at an enemy craft, as `profile` reads it.
+fn drive_at_object(profile: Profile) -> (Sim, EntityId, EntityId) {
+    let mut drive = special("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Entity, false);
+    drive.a2_special.as_mut().unwrap().flight = 3;
+    let db = ContentDb::builder().profile(profile)
+        .unit(ship("caster", &["drive"])).unit(ship("target", &[]))
+        .weapon(drive).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 100);
+    let target = spawn(&mut sim, "target", 1, 250);
+    (sim, caster, target)
+}
+
+fn fired_at(out: &crate::TickOutput, caster: EntityId, target: EntityId) -> bool {
+    out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, target: Target::Entity(t), .. } if *shooter == caster && *t == target))
+}
+
+/// Fleet Operations hooks (read from the hooks, static) and Native (ours): a drive launched at an object jumps the
+/// caster to that object's place at the jump, re-read then, so a moving object is followed; a snapshot in flight
+/// carries the object.
+#[test]
+fn fo_transwarp_at_unit_jumps_to_its_place_at_the_jump() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let (mut sim, caster, target) = drive_at_object(profile);
+        let fire = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        assert!(fired_at(&fire, caster, target), "{profile:?}");
+        let moved = Vec3 { x: fixed(180), y: fixed(5), z: fixed(-40) };
+        assert!(sim.edit_position(target, moved));
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for tick in 1..=3 {
+            let a = sim.step(&[]);
+            let b = restored.step(&[]);
+            assert_eq!(a.view.digest, b.view.digest, "{profile:?}");
+            assert_eq!(a.view.unit(caster).unwrap().pos, if tick == 3 { moved } else { pos(100) }, "{profile:?}: tick {tick}");
+        }
+        assert_eq!(sim.unit(caster).unwrap().target, None, "{profile:?}: the jump stops it");
+    }
+}
+
+/// Fleet Operations hooks: with the object gone before the jump the caster does not jump and is stopped.
+#[test]
+fn fo_transwarp_at_a_vanished_unit_stops_without_a_jump() {
+    let (mut sim, caster, target) = drive_at_object(Profile::Fo4);
+    let fire = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    assert!(fired_at(&fire, caster, target));
+    sim.units.get_mut(target).unwrap().hull[0] = Fixed::ZERO;
+    for _ in 1..=3 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.unit(caster).unwrap().pos, pos(100));
+    assert_eq!(sim.unit(caster).unwrap().target, None);
+}
+
+/// Stock Armada II (read from the executable, static; bug-compatible): a drive launched at an object jumps the
+/// caster to the world origin, forced onto the map, wherever the object is.
+#[test]
+fn stock_transwarp_at_unit_jumps_toward_the_world_origin() {
+    let (mut sim, caster, target) = drive_at_object(Profile::Sta2Classic);
+    sim.bounds = Some((Vec3 { x: fixed(50), y: fixed(-500), z: fixed(-1000) }, Vec3 { x: fixed(2000), y: fixed(500), z: fixed(1000) }));
+    let fire = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    assert!(fired_at(&fire, caster, target));
+    for _ in 1..=3 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.unit(caster).unwrap().pos, pos(50), "the map point nearest the origin");
+    assert_eq!(sim.unit(target).unwrap().pos, pos(250));
+    assert_eq!(sim.unit(caster).unwrap().target, None);
+}
+
+/// Armada I is not measured for an object launch: the drive keeps refusing one. A launcher that sets
+/// `targetLocation` refuses a unit in every profile.
+#[test]
+fn transwarp_location_weapon_still_refuses_units() {
+    let (mut sim, caster, target) = drive_at_object(Profile::Sta1Classic);
+    let out = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Fired { .. })));
+    for profile in Profile::ALL {
+        let drive = special("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Point, false);
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drive"])).unit(ship("target", &[]))
+            .weapon(drive).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 100);
+        let target = spawn(&mut sim, "target", 1, 250);
+        let out = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Fired { .. })), "{profile:?}");
+    }
+}
+
 #[test]
 fn targeted_special_phaser_fires_only_on_a_valid_cast() {
     let mut beam = special("special_beam", A2Effect::Damage, A2Target::Entity, false);

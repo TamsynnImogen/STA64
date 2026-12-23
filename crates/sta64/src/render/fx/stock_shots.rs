@@ -386,7 +386,8 @@ pub const COMMANDO_CLASS: &str = "klingoncommandoteam";
 ///   executable, static); after the hit `commando_fall` draws it.
 /// - **Transwarp drive** (`transwarpdrive`): its `shotGeometry` model at unit scale, `initialDistance` ahead of the
 ///   shooter, facing the destination, for `lifeSpan`. Under the Fleet Operations hooks the destination is the target
-///   object's place when there is one, else the target point (read from the executable and the hooks, static).
+///   object's place when there is one, else the target point; stock Armada II faces the world origin for an object
+///   launch (read from the executable and the hooks, static).
 pub fn model_spec(profile: sta_content::Profile, def: &WeaponDef) -> Option<ShotSpec> {
     if !profile.is_armada2() {
         return None;
@@ -1221,11 +1222,12 @@ impl StockShots<'_, '_> {
                     .unwrap_or_else(|| Vec3::new(shooter_view.heading.0.to_f32(), 0.0, -shooter_view.heading.1.to_f32()).normalize_or(Vec3::NEG_Z));
                 let at = from + forward * initial;
                 // Under the Fleet Operations hooks the destination is the target object's place when there is one,
-                // else the target point; stock Armada II uses the target point only (read from the executable and
-                // hooks, static).
+                // else the target point; stock Armada II uses the target point only, which an object launch leaves
+                // at the world origin (read from the executable and hooks, static).
                 let dest = match target {
                     Target::Point(_) => Some(to),
                     Target::Entity(_) if content.0.profile().has_fo_hook() => Some(to),
+                    Target::Entity(_) => Some(to_bevy([0.0; 3])),
                     _ => None,
                 };
                 let dir = dest.and_then(|d| (d - at).try_normalize()).unwrap_or(forward);

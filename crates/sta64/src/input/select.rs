@@ -425,8 +425,13 @@ fn damaged_on_screen(link: &SimLink, content: Option<&ContentRes>, aim: Option<&
 /// Roots' "damaged" (read from the executable, static): hull at or below 90 % of its maximum,
 /// crew at or below 70 %, or shields (all facings together) below 60 % when there are any. The
 /// gravity-mine slow, the fourth case, is read from the view's effect rows by the caller.
+/// A unit without a hull maximum is never damaged: the routine's hull test would pass it at
+/// 0 <= 0 (ours).
 fn roots_damaged(u: &sta_sim::UnitView) -> bool {
     let bits = |f: sta_sim::Fixed| i128::from(f.to_bits());
+    if bits(u.hull[1]) <= 0 {
+        return false;
+    }
     let (now, max) = u.shields.iter().fold((0i128, 0i128), |(n, m), s| (n + bits(s[0]), m + bits(s[1])));
     let crew_low = u.crew.is_some_and(|[n, m]| bits(m) > 0 && bits(n) * 10 <= bits(m) * 7);
     bits(u.hull[0]) * 10 <= bits(u.hull[1]) * 9 || crew_low || (max > 0 && now * 10 < max * 6)
@@ -1596,6 +1601,11 @@ mod tests {
         let mut none = whole.clone();
         none.shields = [[Fixed::ZERO; 2]; 4];
         assert!(!roots_damaged(&none), "no shields at all is not damage");
+        let mut hullless = whole.clone();
+        hullless.hull = [Fixed::ZERO, Fixed::ZERO];
+        assert!(!roots_damaged(&hullless), "no hull maximum is not damage");
+        hullless.crew = Some([Fixed::from_int(10), Fixed::from_int(100)]);
+        assert!(!roots_damaged(&hullless), "no hull maximum is not damage, whatever the crew");
     }
 
     #[test]
