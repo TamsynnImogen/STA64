@@ -1329,6 +1329,12 @@ fn a2_special(
                     // TimedDrain divides the authored total by its duration.
                     per_second: Fixed::from_f64(if seconds > 0.0 { total / seconds } else { 0.0 }),
                 };
+                // The Armada II family's ordnance class defaults `lifeSpan` to a time no match reaches: a micro drain
+                // without the key flies until it hits (read from the executable, static; the Fleet Operations engines
+                // and hooks leave it alone). A `lifeSpan` of no tick expires it at its first update (the sim).
+                if armada2 && o.odf.raw("lifeSpan").is_none() {
+                    data.flight = sta_core::Tick::MAX;
+                }
             }
             // Absent, `targetRange` takes the tractor class's built-in tow distance (read from the executables,
             // static; dormant: every shipped tractor sets it).
@@ -2586,6 +2592,25 @@ mod look_tests {
                 assert_eq!(read, system, "{profile:?} affectedSystem = {value:?}");
             }
         }
+    }
+
+    /// The Armada II family's micro drain without `lifeSpan` flies with no time limit (`Tick::MAX`); a `lifeSpan` of
+    /// zero or below gives no tick. Armada I keeps a flight of zero without the key.
+    #[test]
+    fn micro_drain_without_life_span_has_no_time_limit_in_the_armada_ii_family() {
+        let launcher = sta_odf::resolve("fixture", &mut |_| Some("classLabel = \"areamissile\"\nspecial = 1\n".to_owned())).unwrap();
+        let flight = |profile, life: Option<&str>| {
+            let text = format!("classLabel = \"micro\"\nDrainTime = 5\nDrainRate = 100\n{}", life.map_or(String::new(), |v| format!("lifeSpan = {v}\n")));
+            let ordnance = sta_odf::resolve("shot", &mut |_| Some(text.clone())).unwrap();
+            weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0.a2_special.unwrap().flight
+        };
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            assert_eq!(flight(profile, None), sta_core::Tick::MAX, "{profile:?}");
+            assert_eq!(flight(profile, Some("0")), 0, "{profile:?}");
+            assert_eq!(flight(profile, Some("-2")), 0, "{profile:?}");
+            assert_eq!(flight(profile, Some("2")), sta_core::seconds_to_ticks(2.0), "{profile:?}");
+        }
+        assert_eq!(flight(crate::Profile::Sta1Classic, None), 0);
     }
 
     /// No game reads `duration` for the borg bore: without a life span its flight stays zero.

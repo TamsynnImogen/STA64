@@ -2566,6 +2566,50 @@ fn an_invincible_craft_loses_crew_to_a_crew_drain_but_no_hull_to_a_hull_drain() 
     }
 }
 
+/// The hull a micro drain on the hull (system 0) leaves its target after `steps` updates, in `profile`, with the
+/// shot's `flight` (ticks of `lifeSpan`, `Tick::MAX`: the key absent) and `shot_speed` units a second.
+fn micro_drain_hull_after(profile: Profile, flight: sta_core::Tick, shot_speed: i32, x: i32, steps: usize) -> (Fixed, Fixed) {
+    let mut drain = special("drain", A2Effect::MicroDrain { system: 0, per_second: fixed(40) }, A2Target::Entity, true);
+    drain.shot_speed = fixed(shot_speed);
+    drain.range = fixed(2000);
+    drain.a2_special.as_mut().unwrap().flight = flight;
+    let db = ContentDb::builder().profile(profile)
+        .unit(ship("caster", &["drain"])).unit(ship("target", &[])).weapon(drain)
+        .build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, x);
+    sim.step(&[]);
+    let before = sim.units.get(target).unwrap().hull[0];
+    sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    for _ in 0..steps {
+        sim.step(&[]);
+    }
+    (before, sim.units.get(target).unwrap().hull[0])
+}
+
+/// Armada II family: a micro drain whose `lifeSpan` gives no tick expires at its first update, before it moves or
+/// hits, even next to its target (read from the executable, static).
+#[test]
+fn micro_with_zero_life_span_never_drains() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (before, after) = micro_drain_hull_after(profile, 0, 1000, 10, 30);
+        assert_eq!(after, before, "{profile:?}");
+        // The same shot with a life of a second drains.
+        let (before, after) = micro_drain_hull_after(profile, 60, 1000, 10, 30);
+        assert!(after < before, "{profile:?}: a living shot drains");
+    }
+}
+
+/// Armada II family: a micro drain without `lifeSpan` (`flight` at `Tick::MAX`, read so by the content) flies until it
+/// hits, however long the flight takes.
+#[test]
+fn micro_without_life_span_flies_until_the_hit() {
+    // 600 units at 60 units a second: ten seconds of flight.
+    let (before, after) = micro_drain_hull_after(Profile::Fo4, sta_core::Tick::MAX, 60, 600, 11 * sta_core::TICK_HZ as usize);
+    assert!(after < before, "the drain landed after a long flight");
+}
+
 /// The points of engine damage a craft under a timed hyper effect (`repair` factor, `None`: no
 /// effect) mends in 60 ticks of passive repair, plus those a yard's pass (`repair_systems_and_hull`)
 /// mends in 60 ticks, plus whether the effect holds. Invented values: engines 10 seconds a point.

@@ -374,8 +374,9 @@ model on the ship it hits. The model stays on the ship, moving with it, for
 units a second straight down, its pitch turned by `rotationRate` radians each game
 update, and is gone. The pitch step is per update, as in the originals, not per
 second. A key the ordnance leaves out counts as 0, so a team with neither time set
-leaves nothing behind. In flight the team is still drawn as a plain bolt. All
-games read the four keys.
+leaves nothing behind. In flight, in Armada II and Fleet Operations under the
+Stock look, the team is its `shotGeometry` model at unit scale (see below);
+Armada I still draws a plain bolt. All games read the four keys.
 
 ```ini title="mymod_boarders.odf"
 classLabel = "klingoncommandoteam"
@@ -441,12 +442,17 @@ radiusScale = 3.0
 lengthScale = 8.0
 ```
 
-In Armada II and Fleet Operations, under the Stock look, two other special
+In Armada II and Fleet Operations, under the Stock look, three other special
 ordnance classes are drawn as their `shotGeometry` model at unit scale:
 
 - A micro drain shot (`classLabel = "micro"`) leaves the firing hardpoint along
   a straight line at `shotSpeed`, facing its flight, until `lifeSpan` or its
-  hit.
+  hit. Without `lifeSpan` it has no time limit: it flies until it hits (the
+  simulation too). A `lifeSpan` of zero or below, or one shorter than half a
+  game tick, ends the shot at once: nothing is drawn and it drains nothing.
+- A commando team in flight (`classLabel = "klingoncommandoteam"`) heads for
+  its target at `shotSpeed`, its front along each step, until `lifeSpan` or its
+  hit; then its stay and fall above take over.
 - A transwarp drive ordnance (`classLabel = "transwarpdrive"`) appears
   `initialDistance` ahead of the firing ship, facing its destination, for
   `lifeSpan`. Under the Fleet Operations profiles, when the target is an object
