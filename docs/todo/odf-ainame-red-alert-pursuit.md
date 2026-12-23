@@ -1,4 +1,4 @@
-# aiName: the computer player's red-alert idle pursuit (PR #NN)
+# aiName: the computer player's red-alert idle pursuit (PR #2544)
 
 ## Needs your check
 

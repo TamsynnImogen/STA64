@@ -1,4 +1,4 @@
-# PR #NN: aiName: the computer player's red-alert idle pursuit
+# PR #2544: aiName: the computer player's red-alert idle pursuit
 
 Evidence grade: read from the executable, static (stock Armada II and the Roots engine; the Fleet Operations 3.x and 4.0 hooks leave the routine as stock); not measured.
 
