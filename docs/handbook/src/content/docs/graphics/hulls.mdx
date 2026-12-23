@@ -18,6 +18,7 @@ sources:
   - crates/sta64/src/ui/hud/craft_names.rs
   - crates/sta64/src/viewer/mod.rs
   - crates/sta_content/src/team_palette.rs
+  - crates/sta64/src/render/race_colours.rs
 adr:
   - "0004 D1"
   - "0004 D2"
@@ -201,3 +202,14 @@ seat keys (`mpColor01` through `mpColor16`), STA64 logs a warning. Check
 the selected install and mod when you expect Fleet Operations colours. The ODF key table shows which colour keys each
 game reads. Under STA64's own profile the file is used as written, in file
 order.
+
+In a scripted mission (not in a skirmish or a multiplayer match), an object
+that has a race is drawn in its race's colour instead of its team's: the
+table entry whose name equals the race file's `name` exactly, letter case
+included, or the first entry (`empty`) when no entry has that name. This
+covers the hull and the construction effect; marks and the radar keep the
+seat colour. Under the Fleet Operations hooks the table is the hooks' list, so
+only a race whose `name` spells one of its race entries gets that entry; give
+your race a `name` the list has if you want its own colour in missions. Every
+race is coloured this way in Armada II, Fleet Operations and Roots; Armada I
+is not read yet and keeps the team colour.

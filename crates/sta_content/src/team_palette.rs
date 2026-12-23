@@ -115,6 +115,11 @@ impl TeamPalette {
         TeamPalette { entries, file }
     }
 
+    /// No table: the mount has no file (or the content was built in code without one).
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     /// Entry `index`: `None` past the table or for a name the file does not set.
     pub fn entry(&self, index: u32) -> Option<[Fixed; 3]> {
         self.entries.get(usize::try_from(index).ok()?).copied().flatten()

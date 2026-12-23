@@ -245,7 +245,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
         .init_resource::<crate::render::station_copies::StationCopies>()
         .add_systems(
             Update,
-            (sync_units, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
+            (sync_units, crate::render::race_colours::apply, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
                 .chain()
                 .before(place)
                 .in_set(GameSet::Interpolate)
