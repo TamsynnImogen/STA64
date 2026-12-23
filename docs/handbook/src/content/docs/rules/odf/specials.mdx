@@ -205,11 +205,14 @@ free place. A second ship can therefore bring a mode from its hidden place
 0 into view when the first ship already occupies place 0 in the selection.
 
 A press orders every selected ship that carries the mode and can fire it now.
-Each ship fires its own first weapon of that mode. If any ship has the weapon
-switched on, a press switches it off on those ships and leaves the others
-alone. Hold Shift to switch it on instead. In stock Armada II all ships with
-the mode must have it on for the button to light up. In Fleet Operations
-one is enough.
+Each ship fires its own first weapon of that mode. If any of those ships has
+the weapon switched on, a press switches it off on those ships and leaves the
+others alone. Hold Shift to switch it on instead. Only ships that can fire the
+weapon now count for the button's light: in stock Armada II all of them must
+have it on for the button to light up, in Fleet Operations one is enough. A
+ship that cannot fire it now (out of energy, recharging, weapons down) neither
+lights the button nor keeps it dark. STA64 counts a ship whose weapon is on as
+able to fire it; the original's answer for that case is not known yet.
 
 ```ini title="mylight_net.odf and myheavy_net.odf (weapons)"
 ; Same class and ordnance: one button in stock Armada II.

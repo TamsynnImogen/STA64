@@ -349,29 +349,48 @@ pub(crate) enum SpecialPress {
     Aimed,
 }
 
-/// The units a press of `special` orders. Armada II family (read from the executables and the hooks, static): a
-/// press goes to the selected craft whose weapon of the button's mode may fire now. A plain press while any of them
-/// has it on switches it off: STA64 orders only those that have it on, and the others take no order. With Shift
-/// held, or at the pick of an aimed special, the press switches it on: craft that have it on already keep it.
-/// Native and Armada I: every member, each toggling on its own.
-pub(crate) fn special_givers(feed: &HudFeed, special: &PaletteSpecial, press: SpecialPress) -> Vec<(EntityId, u8)> {
-    let Some(db) = feed.content.as_deref() else { return Vec::new() };
-    let mut members = special.members.clone();
-    if !db.profile().is_armada2() {
-        return members;
-    }
-    let on = |&(id, slot): &(EntityId, u8)| special_on(feed, id, slot);
-    let ready = |&(id, slot): &(EntityId, u8)| match special.kind {
+/// Whether a craft may fire its special of `kind` at `slot` now: the original's test that makes a craft a giver of
+/// a palette button. A weapon that is on counts as able to fire (INTERIM: the sim's ready tests answer yes for an
+/// active special; whether the original's test does for an active toggle drained of energy is not read).
+pub(crate) fn special_ready(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> bool {
+    let Some(db) = feed.content.as_deref() else { return false };
+    match kind {
         SpecialKind::A2(_) => sta_sim::specials::a2_special_ready(&feed.view, db, id, slot),
         SpecialKind::A1(_) => sta_sim::specials::a1_special_ready(&feed.view, db, id, slot),
         _ => true,
-    };
-    match press {
-        SpecialPress::Plain if members.iter().any(on) => members.retain(on),
-        SpecialPress::SwitchOn => members.retain(|m| !on(m) && ready(m)),
-        SpecialPress::Plain | SpecialPress::Aimed => members.retain(ready),
+    }
+}
+
+/// The givers of `special`: Armada II family (read from the executables and the hooks, static), the members that
+/// may fire its weapon now ([`special_ready`]); a member that may not counts neither for the press nor for the
+/// button's lit state. Native and Armada I: every member.
+pub(crate) fn special_ready_members(feed: &HudFeed, special: &PaletteSpecial) -> Vec<(EntityId, u8)> {
+    let mut members = special.members.clone();
+    if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        members.retain(|&(id, slot)| special_ready(feed, special.kind, id, slot));
     }
     members
+}
+
+/// The units a press of `special` orders. Armada II family (read from the executables and the hooks, static): a
+/// press goes to the givers, the selected craft whose weapon of the button's mode may fire now
+/// ([`special_ready_members`]). A plain press while any giver has it on switches it off: STA64 orders only those
+/// that have it on, and the others take no order. With Shift held, or at the pick of an aimed special, the press
+/// switches it on: givers that have it on already keep it. Native and Armada I: every member, each toggling on its
+/// own.
+pub(crate) fn special_givers(feed: &HudFeed, special: &PaletteSpecial, press: SpecialPress) -> Vec<(EntityId, u8)> {
+    let Some(db) = feed.content.as_deref() else { return Vec::new() };
+    if !db.profile().is_armada2() {
+        return special.members.clone();
+    }
+    let mut givers = special_ready_members(feed, special);
+    let on = |&(id, slot): &(EntityId, u8)| special_on(feed, id, slot);
+    match press {
+        SpecialPress::Plain if givers.iter().any(on) => givers.retain(on),
+        SpecialPress::SwitchOn => givers.retain(|m| !on(m)),
+        SpecialPress::Plain | SpecialPress::Aimed => {}
+    }
+    givers
 }
 
 /// The units a palette special's press orders, each with its own `Order::Special` slot (see [`palette_specials`]).
@@ -1119,6 +1138,44 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             assert_eq!(crate::ui::hud::stock::special_lit(&feed, key), profile != Profile::Sta2Classic, "{profile:?}");
             Arc::make_mut(&mut feed.view).a1_specials.active = vec![(EntityId(1), 0), (EntityId(2), 0)];
             assert!(crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn only_craft_that_may_fire_now_light_a_button() {
+        use sta_content::Profile;
+        let ships: [&[(&str, Option<&str>, i64)]; 2] = [&[("mix_toggle", None, 2)], &[("mix_toggle", None, 2)]];
+        for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
+            let mut feed = mixed_feed(profile, &ships);
+            let key = shared(&feed).specials[0].0;
+            // The first craft is recharging, so it may not fire now: only the second, which has it on, counts.
+            Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0)];
+            Arc::make_mut(&mut feed.view).a1_specials.active = vec![(EntityId(2), 0)];
+            assert!(crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
+            // A plain press switches it off on the craft that has it on; Shift orders no one.
+            assert_eq!(press(&feed, key), vec![(vec![EntityId(2)], 0)], "{profile:?}");
+            let on: Vec<_> = crate::ui::hud::model::special_press(&feed, key, SpecialPress::SwitchOn).into_iter().map(|(_, units)| units).collect();
+            assert!(on.is_empty(), "{profile:?}: {on:?}");
+            // With the weapon off everywhere a plain press goes to the craft that may fire.
+            Arc::make_mut(&mut feed.view).a1_specials.active.clear();
+            assert!(!crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
+            assert_eq!(press(&feed, key), vec![(vec![EntityId(2)], 0)], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_weapon_that_starts_on_lights_its_button_only_through_craft_that_may_fire_now() {
+        use sta_content::Profile;
+        let ships: [&[(&str, Option<&str>, i64)]; 2] = [&[("mix_toggle", None, 2)], &[("mix_toggle", None, 2)]];
+        let starts_on = |w: &mut WeaponDef| w.starts_toggled_on = true;
+        for profile in Profile::ALL.into_iter().filter(|p| p.has_fo_hook()) {
+            let mut feed = mixed_feed_with(profile, &ships, &starts_on, &|_| {});
+            let key = shared(&feed).specials[0].0;
+            assert!(crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
+            Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0)];
+            assert!(crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}: the second craft may fire");
+            Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0), (EntityId(2), 0)];
+            assert!(!crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}: no craft may fire");
         }
     }
 
