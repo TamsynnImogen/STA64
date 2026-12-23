@@ -48,7 +48,7 @@ fn duel(profile: Profile, nodes: Vec<Vec3>, resolved: bool) -> Duel {
     w.shot_speed = Fixed::from_int(30);
     w.refire = 30;
     let d = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(u).unit(hulk).unit(planet).weapon(w).build().unwrap());
-    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Remote };
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: Arc::clone(&d), players: vec![seat(0), seat(1)], options: GameOptions::default() });
     let shooter = sim.spawn_def(d.key("ship").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
     let target = sim.spawn_def(d.key("hulk").unwrap(), PlayerId(1), v3(0, 200), (Fixed::ZERO, Fixed::ONE)).unwrap();
@@ -231,7 +231,7 @@ fn rebuild(db: &ContentDb, weapon: WeaponDef) -> Arc<ContentDb> {
 
 /// A sim on `db` with the shooter and target of [`duel`] at their places.
 fn duel_sim(db: &Arc<ContentDb>) -> Sim {
-    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Remote };
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: Arc::clone(db), players: vec![seat(0), seat(1)], options: GameOptions::default() });
     sim.spawn_def(db.key("ship").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
     sim.spawn_def(db.key("hulk").unwrap(), PlayerId(1), v3(0, 200), (Fixed::ZERO, Fixed::ONE)).unwrap();

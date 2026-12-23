@@ -67,13 +67,13 @@ fn db(profile: Profile, help: WeaponDef, allied_gun: bool) -> ContentDb {
 
 fn sim(db: ContentDb, computer: bool) -> Sim {
     let seat = |p: u8, control| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "fx".into(), control };
-    let first = if computer { Control::Ai("test".into()) } else { Control::Remote };
+    let first = if computer { Control::Ai("test".into()) } else { Control::Idle };
     Sim::from_setup(&GameSetup {
         seed: 3,
         content: Arc::new(db),
         map: Arc::new(MapDef::empty()),
         options: GameOptions::default(),
-        players: vec![seat(0, first), seat(1, Control::Remote)],
+        players: vec![seat(0, first), seat(1, Control::Idle)],
     })
 }
 
@@ -396,17 +396,17 @@ fn bad_last_special_rows_are_refused() {
     let with_rows = |sim: &Sim, rows: &[EntityId]| {
         let bytes = sim.snapshot();
         let end = bytes.len() - crate::fingerprint::LEN;
-        // The record is the twelfth last before the fingerprint, here empty (one byte), before
+        // The record is the thirteenth last before the fingerprint, here empty (one byte), before
         // the empty kept replacement weapon orders, the empty flights of warping-in results,
         // the match's map depth (one byte, the normal one), the two empty lists of computer
         // players' handicaps, the unset unit cost modifier, the gates' last emptied queues (empty),
         // the computer players' scouting plans (empty) and the computer seats whose plan skips the
-        // replacement tech test (empty), the fly-by runs (empty) and the `warpIn` weapons' last
-        // points (empty).
-        assert_eq!(bytes[end - 12..end], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut out = bytes[..end - 12].to_vec();
+        // replacement tech test (empty), the fly-by runs (empty), the `warpIn` weapons' last
+        // points (empty) and the scripted-mission mark (false).
+        assert_eq!(bytes[end - 13..end], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut out = bytes[..end - 13].to_vec();
         out.extend(postcard::to_allocvec(&rows.to_vec()).unwrap());
-        out.extend_from_slice(&bytes[end - 11..]);
+        out.extend_from_slice(&bytes[end - 12..]);
         Sim::from_snapshot(&out, sim.content.clone())
     };
     let (sim, caster, friend, _) = two_specials(Profile::Fo4);

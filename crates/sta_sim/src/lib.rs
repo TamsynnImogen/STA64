@@ -228,6 +228,11 @@ pub struct Sim {
     /// freighter). Session state like `ai_seats`; in the digest under Armada I once
     /// any exists (snapshot format 65; fixed by the setup, see `hash_idle_seats`).
     idle_seats: Vec<PlayerId>,
+    /// Whether the match is a scripted mission (its map names a mission script). The Armada II
+    /// family pursuit (`alert::a2`) takes idle seats as computer seats only then, where they stand
+    /// in for the mission's own computer sides. Fixed by the setup; not hashed (like `idle_seats`
+    /// outside Armada I).
+    scripted_mission: bool,
     /// What spawns resolve against; `None` for a sim made with [`Sim::new`].
     content: Option<Arc<ContentDb>>,
     /// A1 match rule for using dogfight movement in combat.
@@ -407,6 +412,7 @@ impl Sim {
             script_order: false,
             mine_cast: false,
             idle_seats: Vec::new(),
+            scripted_mission: false,
             content: None,
             directors_cut: false,
             a1_maneuvers: Default::default(),

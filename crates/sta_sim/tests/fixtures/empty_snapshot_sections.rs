@@ -85,6 +85,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the computer seats whose plan skips the replacement tech test
     0, // the fly-by runs
     0, // the `warpIn` weapons' last points
+    0, // the scripted-mission mark (false)
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

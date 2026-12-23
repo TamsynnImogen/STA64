@@ -38,7 +38,7 @@ fn content_decloaking(profile: Profile, class: Option<i32>, decloaks: bool) -> A
 }
 
 fn setup(db: &Arc<ContentDb>, map: MapDef) -> GameSetup {
-    let seat = |id: u8| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Remote };
+    let seat = |id: u8| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
     GameSetup { seed: 3, map: Arc::new(map), content: Arc::clone(db), players: vec![seat(1), seat(2)], options: GameOptions::default() }
 }
 

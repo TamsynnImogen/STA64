@@ -320,7 +320,7 @@ mod tests {
                 dummy.hull = Fixed::from_int(1000);
                 let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
                     .weapon(gun).unit(fighter).unit(carrier).unit(dummy).build().unwrap());
-                let seats = [1, 2].map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fixture".into(), control: Control::Remote });
+                let seats = [1, 2].map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fixture".into(), control: Control::Idle });
                 let mut sim = Sim::from_setup(&GameSetup { seed: 5, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
                     players: seats.to_vec(), options: GameOptions::default() });
                 // Both craft face the enemy ahead of them.

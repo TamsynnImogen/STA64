@@ -132,8 +132,9 @@ fn retreating_ai_craft_reaches_yard_while_skirmish_controller_runs() {
     let ahead = (Fixed::ZERO, Fixed::ONE);
     let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(0), v(0, 0), ahead).unwrap();
     let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), v(0, 600), ahead).unwrap();
-    // Beyond the ship's scan radius: an enemy its idle pick held would send it pursuing instead of
-    // retreating (the engine's idle repair runs only without a pick; `sta_sim` `alert::a2`).
+    // Beyond the ship's scan radius: an enemy its idle pick held would send it pursuing on the
+    // first idle tick, before it is queued for repair (the engine's idle repair runs only without
+    // a pick, and then the pursuit; `sta_sim` `alert::a2`).
     let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 1700), ahead).unwrap();
     // Damage shields and hull below retreatStrength so idle repair queues the ship at `yard`.
     sim.step(&[

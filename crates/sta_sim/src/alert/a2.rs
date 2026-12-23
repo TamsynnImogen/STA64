@@ -5,10 +5,12 @@
 //!
 //! - The craft controller's idle routine (the colony ship, cargo ship, missile, salvage, fighter
 //!   and repair ship controllers run it too, [`crate::controller::IdleRoutine::assists`]) runs a
-//!   branch of its own for a unit of a computer seat ([`Sim::computer_seat`]: a skirmish computer
-//!   player or a mission's computer seat) before the idle assist. It runs per craft inside the
+//!   branch of its own for a unit of a computer seat (a computer player's seat; in a scripted
+//!   mission also an idle seat, which stands in for the mission's own computer sides, see
+//!   `Sim::pursuit_seat`) before the idle assist. It runs per craft inside the
 //!   engine's craft update, not in the computer player's planner, so it lives here.
-//! - Gate: the unit is idle (no order STA64 keeps), at red alert, its class may attack
+//! - Gate: the unit is idle (no order STA64 keeps, not queued or docked at a yard for repair: the
+//!   routine runs only in the stop state), at red alert, its class may attack
 //!   (`canAttack`, default 1) and it is not one half of a running Galaxy integration (the
 //!   engine skips a craft whose own fleet is a fusing fleet). Stock Armada II and the 3.x and 4.0
 //!   hooks also skip a cloaked craft; Roots' engine dropped that test, so there a cloaked craft
@@ -43,11 +45,20 @@ use crate::command::AlertState;
 use crate::view::UnitFlags;
 
 impl Sim {
+    /// Whether `seat` takes the pursuit: a computer player's seat, or in a scripted mission also
+    /// an idle seat, which stands in for the mission's own computer sides (the engine's AI-team
+    /// flag, which every computer start location and the script's switch set). Outside missions
+    /// STA64's idle seats (an Idle or agent-played seat, a computer seat whose AI was switched
+    /// off, a bench scene's seats) have no counterpart in the original and do not pursue.
+    fn pursuit_seat(&self, seat: sta_core::PlayerId) -> bool {
+        self.ai_seats.contains(&seat) || (self.scripted_mission && self.idle_seats.contains(&seat))
+    }
+
     /// Computer seats' idle craft at red take up the pursuit (see the module docs). Runs before
     /// the idle assist, as in the engine's idle routine.
     pub(crate) fn step_computer_pursuit(&mut self) {
         let Some(db) = self.content.clone().filter(|db| db.profile().is_armada2()) else { return };
-        if self.ai_seats.is_empty() && self.idle_seats.is_empty() {
+        if self.ai_seats.is_empty() && !(self.scripted_mission && !self.idle_seats.is_empty()) {
             return;
         }
         let roots = db.profile() == sta_content::Profile::Fo4;
@@ -56,7 +67,7 @@ impl Sim {
             .units
             .iter()
             .filter(|u| {
-                self.computer_seat(u.owner)
+                self.pursuit_seat(u.owner)
                     && !u.is_unfinished()
                     && !u.flags.contains(UnitFlags::DYING)
                     && (roots || !u.flags.contains(UnitFlags::CLOAKED))
@@ -71,6 +82,8 @@ impl Sim {
                     && !self.economy.is_mining(u.id)
                     && (!stock_gates || !self.wormhole_transit.in_transit(u.id))
                     && !self.specials.a2.federation.fusing(u.id)
+                    // A craft queued or docked at a yard for repair is not in the stop state.
+                    && self.repairs.yard_of(u.id).is_none()
             })
             .filter(|u| {
                 db.unit(u.def).is_some_and(|def| {

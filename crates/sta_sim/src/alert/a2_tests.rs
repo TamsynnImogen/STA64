@@ -68,9 +68,17 @@ fn db(profile: Profile) -> Arc<ContentDb> {
     )
 }
 
-/// Seat 1 is a human, seat 2 under `control`.
+/// Seat 1 is a human, seat 2 under `control`; a skirmish.
 fn game(profile: Profile, control: Control) -> Sim {
+    game_in(profile, control, false)
+}
+
+/// [`game`], in a scripted mission when `mission`.
+fn game_in(profile: Profile, control: Control, mission: bool) -> Sim {
     let mut map = MapDef::empty();
+    if mission {
+        map.mission = Some("pu_mission.lua".into());
+    }
     map.bounds = (Vec3 { x: Fixed::ZERO, y: Fixed::from_int(-500), z: Fixed::ZERO }, Vec3 { x: Fixed::from_int(8000), y: Fixed::from_int(500), z: Fixed::from_int(8000) });
     let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "pu".into(), control };
     Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(map), content: db(profile), players: vec![seat(1, Control::Human), seat(2, control)], options: GameOptions::default() })
@@ -95,7 +103,11 @@ fn run(sim: &mut Sim, ticks: u32) {
 /// gun range. `setup` runs before the first step. Whether the unit takes an attack order on the
 /// enemy within a second.
 fn pursues_scanned_enemy(profile: Profile, control: Control, odf: &str, setup: impl FnOnce(&mut Sim, EntityId)) -> bool {
-    let mut sim = game(profile, control);
+    pursues_scanned_enemy_in(profile, control, false, odf, setup)
+}
+
+fn pursues_scanned_enemy_in(profile: Profile, control: Control, mission: bool, odf: &str, setup: impl FnOnce(&mut Sim, EntityId)) -> bool {
+    let mut sim = game_in(profile, control, mission);
     let ship = put(&mut sim, odf, 2, v(3000, 3000));
     let enemy = put(&mut sim, "pu_target", 1, v(3800, 3000));
     setup(&mut sim, ship);
@@ -106,12 +118,79 @@ fn pursues_scanned_enemy(profile: Profile, control: Control, odf: &str, setup: i
 #[test]
 fn an_idle_computer_craft_at_red_attacks_the_enemy_its_idle_pick_holds_out_of_gun_range() {
     for profile in A2_FAMILY {
-        for control in [computer(), Control::Idle] {
-            assert!(pursues_scanned_enemy(profile, control.clone(), "pu_ship", |_, _| {}), "{profile:?} {control:?}");
+        for mission in [false, true] {
+            assert!(pursues_scanned_enemy_in(profile, computer(), mission, "pu_ship", |_, _| {}), "{profile:?} mission {mission}");
+            // A human seat's craft has no such branch, and the assist has nothing to answer.
+            assert!(!pursues_scanned_enemy_in(profile, Control::Remote, mission, "pu_ship", |_, _| {}), "{profile:?} mission {mission}");
         }
-        // A human seat's craft has no such branch, and the assist has nothing to answer.
-        assert!(!pursues_scanned_enemy(profile, Control::Remote, "pu_ship", |_, _| {}), "{profile:?}");
     }
+}
+
+/// An idle seat stands in for a mission's own computer side: it pursues in a scripted mission
+/// only, not in a skirmish (an Idle or agent-played seat, a seat whose AI was switched off).
+#[test]
+fn an_idle_seat_pursues_only_in_a_scripted_mission() {
+    for profile in A2_FAMILY {
+        assert!(pursues_scanned_enemy_in(profile, Control::Idle, true, "pu_ship", |_, _| {}), "{profile:?}");
+        assert!(!pursues_scanned_enemy_in(profile, Control::Idle, false, "pu_ship", |_, _| {}), "{profile:?}");
+    }
+}
+
+/// The scripted-mission mark survives a snapshot.
+#[test]
+fn the_scripted_mission_mark_survives_a_snapshot() {
+    for mission in [false, true] {
+        let sim = game_in(Profile::Fo4, Control::Idle, mission);
+        let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("loads");
+        assert_eq!(back.scripted_mission, mission);
+    }
+}
+
+/// A computer craft queued or docked at a yard for repair is not in the stop state and does not
+/// leave to pursue an enemy in its scan radius.
+#[test]
+fn a_computer_craft_at_a_yard_for_repair_does_not_pursue() {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_yard" {
+            u.repair.repair_facility = Some(true);
+        }
+        b = b.unit(u);
+    }
+    let db = Arc::new(b.build().unwrap().with_rules(fake.rules().clone()));
+    let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 5,
+        map: Arc::new(sta_content::fake::two_bases()),
+        content: Arc::clone(&db),
+        players: vec![seat(0, computer()), seat(1, Control::Remote)],
+        options: GameOptions::default(),
+    });
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(0), v(0, 0), ahead).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), v(0, 300), ahead).unwrap();
+    // Within the ship's scan radius, unarmed and still.
+    let enemy = sim.spawn_def(db.key("fx_miner").unwrap(), PlayerId(1), v(0, 1000), ahead).unwrap();
+    let u = sim.units.get_mut(enemy).unwrap();
+    u.flags = u.flags.with(UnitFlags::ENGINES_OFF, true);
+    sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(1);
+    assert!(sim.apply_repair(PlayerId::SCRIPT, &[ship], Some(yard), false));
+    let mut held = false;
+    for _ in 0..30 * 60 {
+        WorldSource::step(&mut sim, &[]);
+        let queued = sim.repairs.yard_of(ship).is_some();
+        if !queued {
+            break;
+        }
+        held |= sim.movement.course(ship).is_none_or(|c| c.waypoints.is_empty()) && sim.unit(ship).unwrap().target.is_none();
+        assert_eq!(sim.weapons.attack_of(ship), None, "pursued from the yard");
+    }
+    assert!(held, "the ship sat at the yard with no course of its own");
 }
 
 #[test]

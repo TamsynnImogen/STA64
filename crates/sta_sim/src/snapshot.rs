@@ -939,6 +939,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&flyby_runs).expect("snapshot serialises"));
         // Appended in the development format: the `warpIn` weapons' last points.
         out.extend(postcard::to_allocvec(&self.replacements.point_rows()).expect("snapshot serialises"));
+        // Appended in the development format: whether the match is a scripted mission.
+        out.extend(postcard::to_allocvec(&self.scripted_mission).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1653,6 +1655,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: whether the match is a scripted mission.
+        let (scripted_mission, rest): (bool, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (false, rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -2067,6 +2075,7 @@ impl Sim {
             script_order: false,
             mine_cast: false,
             idle_seats,
+            scripted_mission,
             content,
             directors_cut,
             a1_maneuvers,
@@ -2833,9 +2842,10 @@ mod tests {
         // build-time and cost handicaps (two empty lists), the unset unit cost modifier, the
         // gates' last emptied queues (an empty map) and the computer players' scouting plans (an
         // empty list), the computer seats whose plan skips the replacement tech test, the fly-by
-        // runs and the `warpIn` weapons' last points (three empty lists).
-        assert_eq!(body[body.len() - 18], 100);
-        let mut numbered = body[..body.len() - 35].to_vec();
+        // runs and the `warpIn` weapons' last points (three empty lists) and the scripted-mission
+        // mark (one byte, false).
+        assert_eq!(body[body.len() - 19], 100);
+        let mut numbered = body[..body.len() - 36].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
