@@ -1,4 +1,4 @@
-# PR #NNNN: Model ordnance and holo projections take the renderer's shared team colour
+# PR #2545: Model ordnance and holo projections take the renderer's shared team colour
 
 Evidence grade: read from the executable and the hooks, static (which objects count and the colour carried between frames: not measured, INTERIM).
 
