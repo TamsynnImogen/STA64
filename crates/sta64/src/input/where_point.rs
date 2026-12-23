@@ -188,7 +188,7 @@ pub fn track(
     targets: Res<OrderTargets>,
     camera: Query<(&GlobalTransform, Option<&crate::viewer::Orbit>), crate::map::MainCamera>,
     mut point: ResMut<WherePoint>,
-    special: Option<Res<super::input_map::SpecialControls>>,
+    (special, doubles): (Option<Res<super::input_map::SpecialControls>>, Option<Res<super::input_map::DoubleClicks>>),
 ) {
     let view = link.curr();
     let rule = WhereRule::of(content.as_deref().map(|c| &*c.0), view.attrs.map_depth);
@@ -198,8 +198,10 @@ pub fn track(
     }
     let cam = camera.single().ok();
     // A key the input map gives a special-weapon control does not lift the point while that control holds.
+    let no_doubles = super::input_map::DoubleClicks::default();
+    let doubles = doubles.as_deref().unwrap_or(&no_doubles);
     let claimed = special.as_deref().is_some_and(|special| bindings.keys(bindings.height_action()).iter()
-        .any(|&key| keys.pressed(key) && special.holds_key(key, &keys, &buttons)));
+        .any(|&key| keys.pressed(key) && special.holds_key(key, &keys, &buttons, doubles)));
     if rule.lifting(&bindings, &keys, &buttons)
         && !claimed
         && let (Some(a), Some(anchor), Some((gt, _))) = (aim.0, point.point, cam)

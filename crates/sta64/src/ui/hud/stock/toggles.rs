@@ -13,7 +13,10 @@
 //!   be given by key. A pair whose command is unknown is skipped. With a table loaded, the table alone gives the
 //!   palette commands' keys.
 //! - A pair's label is a control of the install's input map (`input::input_map`), looked up with case ignored; a
-//!   label the map lacks is never pressed, and the control is pressed on the frame its chord becomes true. STA64's
+//!   label the map lacks is never pressed. The control is pressed on the frame its chord becomes true, or, when the
+//!   label is one of the engine's held controls (`input_map::HELD_CONTROLS`), on every frame its chord holds, so the
+//!   pair's command is given again each frame (read from the executable, static); STA64 repeats only a map pick
+//!   ([`Fire`]). STA64's
 //!   own additions: where the player rebound the order key a label stands for, that key gives the pair instead; an
 //!   install without an input map keeps STA64's own order keys for the labels it knows (and no key for the rest).
 
@@ -23,7 +26,7 @@ use sta_sim::command::{CommandKind, Order};
 
 use super::commands::NativeCommands;
 use super::{StockState, UiProfile, metadata, orders};
-use crate::input::input_map::{Control, InputMap};
+use crate::input::input_map::{Control, DoubleClicks, InputMap};
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::hud::model::{Act, TargetMode, UnitOrder};
 use crate::ui::hud::{HudFeed, commands};
@@ -98,11 +101,32 @@ pub(in crate::ui::hud) struct TableKey<'a> {
 }
 
 impl TableKey<'_> {
-    pub(in crate::ui::hud) fn just_pressed(&self, bindings: &KeyBindings, profile: sta_content::Profile, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
+    /// How the pair is pressed this frame: STA64's own key on its press; the input map's control as
+    /// [`Control::fires`] gives it, a held control's later frames as [`Fire::Repeat`].
+    pub(in crate::ui::hud) fn fires(&self, bindings: &KeyBindings, profile: sta_content::Profile, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, doubles: &DoubleClicks) -> Option<Fire> {
         match self.trigger {
-            Trigger::Action(action) => bindings.game_just_pressed(action, profile, keys),
-            Trigger::Control(control) => control.just_pressed(keys, mouse),
+            Trigger::Action(action) => bindings.game_just_pressed(action, profile, keys).then_some(Fire::Press),
+            Trigger::Control(control) if control.just_pressed(keys, mouse, doubles) => Some(Fire::Press),
+            Trigger::Control(control) => control.fires(keys, mouse, doubles).then_some(Fire::Repeat),
         }
+    }
+}
+
+/// How a pair of the command hotkey table is pressed on a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui::hud) enum Fire {
+    /// The frame its chord becomes true.
+    Press,
+    /// A later frame of a held control's chord. The original gives the command again on each; STA64 only re-arms a
+    /// map pick then and gives no order and no toggle, so a held key does not send one sim command per drawn frame
+    /// (STA64's own rule; [`Fire::repeats`]).
+    Repeat,
+}
+
+impl Fire {
+    /// Whether a repeat of a held pair still acts with `act`: only a map pick, armed again.
+    pub(in crate::ui::hud) fn repeats(act: &Act) -> bool {
+        matches!(act, Act::Target(_))
     }
 }
 

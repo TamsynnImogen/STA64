@@ -534,12 +534,13 @@ fn press(
     tiles: Query<&GroupTile>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     bindings: Option<Res<crate::input::keys::KeyBindings>>,
-    (menu, scene, profile, windows, capture): (
+    (menu, scene, profile, windows, capture, doubles): (
         Option<Res<crate::ui::ingame_menu::InGameMenu>>,
         Option<Res<crate::frontend::scene::MenuScene>>,
         Option<Res<crate::ui::profile::UiProfile>>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<crate::ui::theme::KitCapture>>,
+        Option<Res<crate::input::input_map::DoubleClicks>>,
     ),
     (feed, stock, avatar, mouse, hovered, paused): (
         Res<HudFeed>,
@@ -719,18 +720,24 @@ fn press(
         let table = stock::toggles::hotkey_acts(stock.as_deref(), bindings);
         let has_table = table.is_some();
         let no_mouse = ButtonInput::<MouseButton>::default();
+        let no_doubles = crate::input::input_map::DoubleClicks::default();
+        let doubles = doubles.as_deref().unwrap_or(&no_doubles);
         let own = actions.into_iter().filter(|(action, _)| !has_table || !action.command_table())
-            .map(|(action, act)| (Some(action), bindings.game_just_pressed(action, command_profile, keys), act));
-        let listed = table.into_iter().flatten().map(|key| (key.action, key.just_pressed(bindings, command_profile, keys, mouse.as_deref().unwrap_or(&no_mouse)), key.act));
-        let mut pressed: Vec<(Option<Action>, Act)> = Vec::new();
-        for (action, down, act) in own.chain(listed) {
-            if down && !pressed.iter().any(|(_, seen)| *seen == act) {
-                pressed.push((action, act));
+            .map(|(action, act)| (Some(action), bindings.game_just_pressed(action, command_profile, keys).then_some(stock::toggles::Fire::Press), act));
+        let listed = table.into_iter().flatten()
+            .map(|key| (key.action, key.fires(bindings, command_profile, keys, mouse.as_deref().unwrap_or(&no_mouse), doubles), key.act))
+            // A held control's later frames only re-arm a map pick: no order, no toggle (`toggles::Fire`).
+            .filter(|(_, fire, act)| *fire != Some(stock::toggles::Fire::Repeat) || stock::toggles::Fire::repeats(act));
+        let mut pressed: Vec<(Option<Action>, Act, stock::toggles::Fire)> = Vec::new();
+        for (action, fire, act) in own.chain(listed) {
+            if let Some(fire) = fire && !pressed.iter().any(|(_, seen, _)| *seen == act) {
+                pressed.push((action, act, fire));
             }
         }
         // Every command the key names is tried, as a press of its button; the selection decides which take.
         let mut gave = false;
-        for (_, act) in &pressed {
+        for (_, act, fire) in &pressed {
+            let repeat = *fire == stock::toggles::Fire::Repeat;
             // A yard has no patrol: the patrol key sets its rally point (STA64's own; the originals give rally its
             // own label on the same key).
             let act = match act {
@@ -742,7 +749,7 @@ fn press(
                     state.page = Page::Orders;
                     gave = true;
                 }
-                act if let Some(order) = stock::toggles::toggle_off(stock.as_deref(), &feed, &act) => {
+                act if !repeat && let Some(order) = stock::toggles::toggle_off(stock.as_deref(), &feed, &act) => {
                     state.targeting = None;
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                     gave = true;
@@ -754,6 +761,8 @@ fn press(
                     state.key_pick = true;
                     gave = true;
                 }
+                // A held pair's later frame that cannot re-arm its pick does nothing.
+                _ if repeat => {}
                 Act::NativeOrder(odf) => {
                     if let Some(order) = stock.as_deref().and_then(|stock| stock.command(&feed, &odf)) {
                         state.placing = None;
@@ -783,7 +792,7 @@ fn press(
             let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
             let hovered = hovered.as_deref().and_then(|h| h.0);
             for (control, stem) in special_hotkeys::special_controls(map) {
-                if control.just_pressed(keys, mouse.as_deref().unwrap_or(&no_mouse)) {
+                if control.just_pressed(keys, mouse.as_deref().unwrap_or(&no_mouse), doubles) {
                     special_keys.extend(special_hotkeys::special_hotkey(&feed, &stem, hovered, shift));
                 }
             }
@@ -804,7 +813,7 @@ fn press(
                 }
             }
         }
-        if !gave && pressed.iter().any(|(action, _)| matches!(action, Some(Action::Repair | Action::PriorityRepair))) {
+        if !gave && pressed.iter().any(|(action, _, fire)| *fire == stock::toggles::Fire::Press && matches!(action, Some(Action::Repair | Action::PriorityRepair))) {
             notices.write(Notice::new(Severity::Warn, tr("Select a ship that can be repaired")));
         }
     }
@@ -1203,7 +1212,7 @@ pub(crate) fn armed_cursor_name(mode: TargetMode, valid: bool) -> &'static str {
         TargetMode::TradeDestination => Some(A::EndTrade),
         TargetMode::Rally => Some(A::SetRallyPoint),
         TargetMode::Decommission => Some(A::Decommission),
-        TargetMode::Special(_) | TargetMode::RailSpecial(_) => None,
+        TargetMode::Special(_) | TargetMode::WeaponPick(_) | TargetMode::RailSpecial(_) => None,
     };
     match (mode, row, valid) {
         // INTERIM: the table has no invalid name for these two rows (the first row's cursor is drawn for them
@@ -1257,6 +1266,17 @@ fn target_user(feed: &HudFeed, mode: TargetMode, unit: &sta_sim::UnitView) -> bo
         })
 }
 
+/// Whether a special of `kind` is aimed by a map pick and one of `members` (unit and slot) may fire it now.
+fn aimed_ready(feed: &HudFeed, kind: sta_sim::specials::SpecialKind, members: &[(EntityId, u8)]) -> bool {
+    matches!(kind, sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
+        && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
+            sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)))
+        || matches!(kind, sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
+            && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
+                sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)))
+        || (kind == sta_sim::specials::SpecialKind::Replace && model::special_targeted(feed, members) == Some(true))
+}
+
 fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
     if matches!(mode, TargetMode::Guard | TargetMode::Patrol | TargetMode::RepairOther) {
         return feed.selected_units().into_iter().any(|unit| target_user(feed, mode, unit));
@@ -1277,16 +1297,9 @@ fn target_mode_available(feed: &HudFeed, mode: TargetMode) -> bool {
         TargetMode::Repair => c.repair,
         TargetMode::Decommission => c.decommission,
         TargetMode::RailSpecial(position) => stock::a1::speed::special_can_aim(feed, position),
-        TargetMode::Special(key) => c.specials.iter().any(|(s, kind)| *s == key && {
-            let members = commands::special_members(feed, key);
-            matches!(*kind, sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
-                && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
-                    sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)))
-                || matches!(*kind, sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
-                    && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
-                        sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)))
-                || (*kind == sta_sim::specials::SpecialKind::Replace && model::special_targeted(feed, &members) == Some(true))
-        }),
+        TargetMode::Special(key) => c.specials.iter().any(|&(s, kind)| s == key && aimed_ready(feed, kind, &commands::special_members(feed, key))),
+        TargetMode::WeaponPick(weapon) => special_hotkeys::weapon_special(feed, weapon)
+            .is_some_and(|special| aimed_ready(feed, special.kind, &special.members)),
         TargetMode::TradeSource | TargetMode::TradeDestination => feed.own_selection().iter().any(|id| {
             feed.view.unit(*id).is_some_and(|u| feed.cargo_ship(u))
         }),
@@ -1496,6 +1509,7 @@ fn target_order(
             let special = commands::palette_specials(feed).into_iter().find(|s| s.key == key)?;
             return special_target_orders(feed, &special, target, point);
         }
+        TargetMode::WeaponPick(weapon) => return special_target_orders(feed, &special_hotkeys::weapon_special(feed, weapon)?, target, point),
         TargetMode::RailSpecial(position) => return stock::a1::speed::special_orders(feed, position, target, point),
     };
     Some((orders, ids))

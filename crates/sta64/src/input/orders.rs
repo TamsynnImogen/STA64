@@ -38,6 +38,14 @@ type OrderPointer<'w> = (
     Option<Res<'w, super::right_drag::OverviewDrag>>,
 );
 
+/// The order point, the waypoint path and the input map's special-weapon controls and double clicks.
+type OrderPath<'w> = (
+    Res<'w, WherePoint>,
+    ResMut<'w, WaypointPath>,
+    Option<Res<'w, super::input_map::SpecialControls>>,
+    Option<Res<'w, super::input_map::DoubleClicks>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub fn order(
     buttons: Res<ButtonInput<MouseButton>>,
@@ -53,7 +61,7 @@ pub fn order(
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
-    (where_point, mut path, special): (Res<WherePoint>, ResMut<WaypointPath>, Option<Res<super::input_map::SpecialControls>>),
+    (where_point, mut path, special, doubles): OrderPath,
 ) {
     if bindings.just_pressed(Action::EnterWaypoint, &keys) {
         path.laid = false;
@@ -78,8 +86,10 @@ pub fn order(
     // The build page owns the function keys: an item's key must not also set a formation.
     let building = hud.as_deref().is_some_and(|hud| hud.page == crate::ui::hud::Page::Build);
     // A key the input map gives a special-weapon control gives only that control (Armada II family).
+    let no_doubles = super::input_map::DoubleClicks::default();
+    let doubles = doubles.as_deref().unwrap_or(&no_doubles);
     let claimed = |a: Action| special.as_deref().is_some_and(|special| bindings.game_keys(a, profile).iter()
-        .any(|&key| keys.just_pressed(key) && special.takes_press(key, &keys, &buttons)));
+        .any(|&key| keys.just_pressed(key) && special.takes_press(key, &keys, &buttons, doubles)));
     let form = Action::ALL.into_iter().filter(|_| !building).find_map(|a| match a {
         Action::Formation(kind) if bindings.game_just_pressed(a, profile, &keys) && !claimed(a) => Some(kind),
         _ => None,
