@@ -6,7 +6,7 @@
 - [?] Bench (#1772): what "on" means for a special that is not a toggle, and what a plain press on its lit button does; STA64 reads "on" as the sim's active special or point-defence state.
 - [?] Bench (#1772): which weapon classes build the hooks' ranged object affector family, whose mode test leaves out `buttonSlot`; STA64 compares `buttonSlot` for every class in the Fleet Operations builds.
 - [?] Bench (#1772): what happens when more craft carry a button's weapon than the press's order holds (the order's fixed capacity); STA64 orders all of them.
-- [?] Stock Armada II lights a button when every craft that may fire its weapon now has it on, and a plain press switches it off on those of them that have it on; STA64 counts every selected craft that carries it, ready or not, for both. Whether a craft with the weapon on counts as able to fire it (an active toggle drained of energy) decides the difference.
+- [x] Stock Armada II lights a button when every craft that may fire its weapon now has it on, and a plain press switches it off on those of them that have it on; STA64 counts every selected craft that carries it, ready or not, for both. Whether a craft with the weapon on counts as able to fire it (an active toggle drained of energy) decides the difference. (done in odf/buttonslot-ready-craft for every Armada II profile: only the craft that may fire now count; the open question is in docs/todo/odf-buttonslot-ready-craft.md)
 
 ## Follow-ups
 

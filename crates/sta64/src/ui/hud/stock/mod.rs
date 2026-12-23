@@ -599,14 +599,20 @@ fn button_colors(native: &NativeCommands) -> GuiButtonColors {
 
 /// Whether a special's button is lit: its units have it on ([`super::commands::special_on`]: a switch such as a
 /// yard's repeat build, a toggled point defence, a channelled special), or its weapon starts toggled on
-/// (`isToggledOn`, #2021). Stock Armada II needs every unit, the others any.
+/// (`isToggledOn`, #2021). Stock Armada II needs every unit, the others any. In the Armada II family only the craft
+/// that may fire the weapon now count ([`super::commands::special_ready_members`]).
 pub(in crate::ui::hud) fn special_lit(feed: &HudFeed, key: u8) -> bool {
-    let members = super::commands::special_members(feed, key);
+    let members = if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        super::commands::palette_specials(feed).into_iter().find(|s| s.key == key)
+            .map(|s| super::commands::special_ready_members(feed, &s)).unwrap_or_default()
+    } else {
+        super::commands::special_members(feed, key)
+    };
     let on = |&(id, slot): &(sta_sim::EntityId, u8)| {
         // `isToggledOn` only lights the button (see below); the press does not read it.
         super::commands::special_on(feed, id, slot) || starts_toggled_on(feed, id, slot)
     };
-    // Stock Armada II draws a button only some of whose craft have the weapon on like an enabled one, and lights
+    // Stock Armada II draws a button only some of whose givers have the weapon on like an enabled one, and lights
     // it when all of them have; the Fleet Operations hooks light it when any has (read from the executables and the
     // hooks, static).
     if feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic) {

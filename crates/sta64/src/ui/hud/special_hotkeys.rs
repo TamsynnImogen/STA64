@@ -112,7 +112,7 @@ pub(crate) fn special_hotkey(feed: &HudFeed, stem: &str, hovered: Option<EntityI
         members.retain(|&(id, _)| id != h.id);
     }
     let special = PaletteSpecial { key: 0, kind, weapon: weapon.key, members };
-    let off = !shift && special.members.iter().any(|&(id, slot)| commands::special_on(feed, id, slot));
+    let off = !shift && commands::special_ready_members(feed, &special).iter().any(|&(id, slot)| commands::special_on(feed, id, slot));
     if off || !aimed {
         let press = if shift { SpecialPress::SwitchOn } else { SpecialPress::Plain };
         let givers = commands::special_givers(feed, &special, press);
