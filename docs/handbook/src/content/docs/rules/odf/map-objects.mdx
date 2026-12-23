@@ -124,6 +124,8 @@ Part of [ODF files](../). The key table is on that page.
   nebula class with `disableWeapons = 1`, `craft_speed_coefficient = 1.0` and
   `pathing_cost = 900` is flown straight through; with
   `pathingCostAuthoritative = 1` as well, routes go round it as in the original.
+  Routing by time and danger instead of the declared cost is by design (ADR 0011
+  G15); the flag is the way to get the original cost back.
   A ship that is cloaked or engaging its cloak treats a nebula with
   `disableCloak = 1` as it treats a damaging one: it goes round with the
   safety margin, enters it only when the destination is inside or there is no
