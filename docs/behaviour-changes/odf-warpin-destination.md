@@ -1,4 +1,4 @@
-# PR #NNNN: warpIn results fly to the weapon's last point under a friendly target
+# PR #2540: warpIn results fly to the weapon's last point under a friendly target
 
 Evidence grade: read from the executable and the Roots hook, static (the 3.x and
 Evolution hooks: same rule, inferred from the earlier reading of all three hooks).
