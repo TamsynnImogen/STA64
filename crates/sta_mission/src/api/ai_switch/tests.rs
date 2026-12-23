@@ -251,3 +251,34 @@ fn set_is_ai_false_on_a_computer_seat_switches_its_travel_back_on() {
         assert!(travel(&mut rt).is_empty(), "{profile:?}");
     }
 }
+
+/// `SetIsAITeam` and the Roots loader's `isAI = b` also reach the simulation as the seat's AI team
+/// flag (`Edit::AiTeam`) in the Armada II family, where the computer seats' idle rules read it;
+/// the simulation decides whether the write lasts (`sta_sim::ai_team`). Not outside that family.
+#[test]
+fn the_ai_team_flag_reaches_the_simulation_in_the_armada_two_family() {
+    use sta_sim::command::{CommandKind, Edit};
+    for (profile, sent) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::Sta2Classic, true), (sta_content::Profile::Native, false)] {
+        let db = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+        let cfg = MissionConfig { seat: Some(P0), content: Some(db), ..MissionConfig::default() };
+        let mut rt = MissionRuntime::from_source_with("t.lua", "", 1, cfg);
+        let hub = MissionAiHub::new(sta_ai::AipLibrary::new());
+        let _ai = hub.controller(&setup(), P1);
+        rt.attach_ai_hub(hub.clone());
+        rt.eval::<()>("A2.SetIsAITeam(0, true); A2.SetIsAITeam(1, false); Player(1).isAI = false").unwrap();
+        let edits: Vec<Edit> = rt.take_commands().into_iter().filter_map(|c| match c.kind {
+            CommandKind::Edit(e @ Edit::AiTeam { .. }) => Some(e),
+            _ => None,
+        }).collect();
+        let want = if sent {
+            vec![
+                Edit::AiTeam { seat: P0, ai: true, lobby: false },
+                Edit::AiTeam { seat: P1, ai: false, lobby: false },
+                Edit::AiTeam { seat: P1, ai: false, lobby: true },
+            ]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(edits, want, "{profile:?}");
+    }
+}

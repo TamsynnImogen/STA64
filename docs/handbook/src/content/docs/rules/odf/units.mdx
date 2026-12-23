@@ -14,6 +14,7 @@ sources:
   - crates/sta_sim/src/tech.rs
   - crates/sta_content/src/profile.rs
   - crates/sta_sim/src/spawn.rs
+  - crates/sta_sim/src/ai_team.rs
   - crates/sta_sim/src/production/research.rs
   - crates/sta_mission/src/api/spawn.rs
   - crates/sta_content/src/def.rs
@@ -225,6 +226,15 @@ does it only in Roots. Movement autonomy and the special forces flag do not
 stop it, so in Roots, where the idle assist acts only at high movement
 autonomy, this is how a computer craft at medium or low autonomy answers an
 attacker.
+
+Who counts as a computer player for these idle rules (the pursuit, Roots'
+back-to-work freighters and Roots' buffer attack patterns) is the seat's AI
+team flag, which a mission script can switch (every Armada II family game).
+`SetIsAITeam(team, true)` on the human's seat makes its craft act as a
+computer player's until the script sets it false again. On a computer seat the
+engine turns the flag back on at once, so `SetIsAITeam(team, false)` alone
+changes nothing there; Roots' `player.isAI = false` makes the seat a human one,
+after which `SetIsAITeam` on it lasts. Armada I keeps the setup's seats.
 
 Not modelled yet: Armada I's idle routine for an object without a
 controller (it still fires on its own there); Roots' changes to the colony

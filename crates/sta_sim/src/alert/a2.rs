@@ -49,16 +49,19 @@ impl Sim {
     /// an idle seat, which stands in for the mission's own computer sides (the engine's AI-team
     /// flag, which every computer start location and the script's switch set). Outside missions
     /// STA64's idle seats (an Idle or agent-played seat, a computer seat whose AI was switched
-    /// off, a bench scene's seats) have no counterpart in the original and do not pursue.
+    /// off, a bench scene's seats) have no counterpart in the original and do not pursue. A flag
+    /// a mission script left on the seat decides instead ([`crate::ai_team`]).
     fn pursuit_seat(&self, seat: sta_core::PlayerId) -> bool {
-        self.ai_seats.contains(&seat) || (self.scripted_mission && self.idle_seats.contains(&seat))
+        self.script_ai_team(seat).unwrap_or_else(|| {
+            self.ai_seats.contains(&seat) || (self.scripted_mission && self.idle_seats.contains(&seat))
+        })
     }
 
     /// Computer seats' idle craft at red take up the pursuit (see the module docs). Runs before
     /// the idle assist, as in the engine's idle routine.
     pub(crate) fn step_computer_pursuit(&mut self) {
         let Some(db) = self.content.clone().filter(|db| db.profile().is_armada2()) else { return };
-        if self.ai_seats.is_empty() && !(self.scripted_mission && !self.idle_seats.is_empty()) {
+        if !self.players.iter().any(|&(p, _)| self.pursuit_seat(p)) {
             return;
         }
         let roots = db.profile() == sta_content::Profile::Fo4;

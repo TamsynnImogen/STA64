@@ -396,18 +396,18 @@ fn bad_last_special_rows_are_refused() {
     let with_rows = |sim: &Sim, rows: &[EntityId]| {
         let bytes = sim.snapshot();
         let end = bytes.len() - crate::fingerprint::LEN;
-        // The record is the fifteenth last before the fingerprint, here empty (one byte), before
+        // The record is the sixteenth last before the fingerprint, here empty (one byte), before
         // the empty kept replacement weapon orders, the empty flights of warping-in results,
         // the match's map depth (one byte, the normal one), the two empty lists of computer
         // players' handicaps, the unset unit cost modifier, the gates' last emptied queues (empty),
         // the computer players' scouting plans (empty) and the computer seats whose plan skips the
         // replacement tech test (empty), the fly-by runs (empty), the `warpIn` weapons' last
-        // points (empty), the scripted-mission mark (false) and the unowned scavengers' homes and
-        // pursuits (two empty lists).
-        assert_eq!(bytes[end - 15..end], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut out = bytes[..end - 15].to_vec();
+        // points (empty), the scripted-mission mark (false), the unowned scavengers' homes and
+        // pursuits (two empty lists) and the script AI-team flags (empty).
+        assert_eq!(bytes[end - 16..end], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut out = bytes[..end - 16].to_vec();
         out.extend(postcard::to_allocvec(&rows.to_vec()).unwrap());
-        out.extend_from_slice(&bytes[end - 14..]);
+        out.extend_from_slice(&bytes[end - 15..]);
         Sim::from_snapshot(&out, sim.content.clone())
     };
     let (sim, caster, friend, _) = two_specials(Profile::Fo4);

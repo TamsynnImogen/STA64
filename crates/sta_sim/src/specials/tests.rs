@@ -732,7 +732,9 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     // gates' last emptied queues (an empty map), the computer players' scouting plans (an
     // empty list), the computer seats whose plan skips the replacement tech test, the fly-by
     // runs and the `warpIn` weapons' last points (three empty lists), the scripted-mission mark
-    // (false) and the unowned scavengers' homes and pursuits (two empty lists) are the very last.
+    // (false), the unowned scavengers' homes and pursuits (two empty lists) and the script AI-team
+    // flags (an empty list) are the very last.
+    assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));

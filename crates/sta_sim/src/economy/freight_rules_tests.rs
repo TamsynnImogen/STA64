@@ -312,6 +312,11 @@ enum Seat {
 }
 
 fn idle_then_mining_as(profile: Profile, seat: Seat) -> (bool, bool) {
+    idle_then_mining_with(profile, seat, &[])
+}
+
+/// [`idle_then_mining_as`] with mission script edits applied to the new game first.
+fn idle_then_mining_with(profile: Profile, seat: Seat, edits: &[Edit]) -> (bool, bool) {
     let mut sim = game_with_content(db(profile, |u| {
         if u.odf == "fx_miner" {
             u.latinum_freighter = Some(LatinumFreighter { stop_resumes_mining: true, ..latinum(1.0, 0.0) });
@@ -321,6 +326,9 @@ fn idle_then_mining_as(profile: Profile, seat: Seat) -> (bool, bool) {
         Seat::Human => {}
         Seat::Ai => sim.ai_seats = vec![PlayerId(0)],
         Seat::Mission => sim.idle_seats = vec![PlayerId(0)],
+    }
+    for e in edits {
+        assert!(sim.apply_edit(PlayerId::SCRIPT, e), "{e:?}");
     }
     let owner = PlayerId(0);
     let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
@@ -357,6 +365,22 @@ fn a_roots_marker_freighter_resumes_mining_whenever_it_is_idle() {
 fn a_roots_marker_freighter_of_a_mission_computer_seat_stays_idle() {
     assert_eq!(idle_then_mining_as(Profile::Fo4, Seat::Mission), (false, false));
     assert_eq!(idle_then_mining_as(Profile::Fo4, Seat::Human), (true, true));
+}
+
+/// A mission script's switch of the seat's AI team flag decides instead (`ai_team`; read from the
+/// Roots executable, static): `SetIsAITeam(human seat, true)` stops the rule for the human's
+/// freighter, `Player.isAI = false` on a computer seat starts it; `SetIsAITeam(computer seat,
+/// false)` alone is forced back and changes nothing.
+#[test]
+fn a_roots_marker_freighter_follows_the_ai_team_flag_a_mission_script_writes() {
+    let set = |ai, lobby| Edit::AiTeam { seat: PlayerId(0), ai, lobby };
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Human, &[set(true, false)]), (false, false));
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Human, &[set(true, false), set(false, false)]), (true, true));
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Mission, &[set(false, false)]), (false, false));
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Mission, &[set(false, true)]), (true, true));
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Ai, &[set(false, true)]), (true, true));
+    // A seat made human keeps what `SetIsAITeam` gives it.
+    assert_eq!(idle_then_mining_with(Profile::Fo4, Seat::Mission, &[set(false, true), set(true, false)]), (false, false));
 }
 
 #[test]
