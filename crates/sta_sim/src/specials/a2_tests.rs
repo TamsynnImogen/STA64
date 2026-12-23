@@ -2037,6 +2037,28 @@ fn held_special_unready_on_arrival_is_spent() {
     }
 }
 
+/// A held special whose trigger itself refuses (weapons switched off) is not spent on arrival:
+/// the engine's trigger returns false and the order is retried (read from the executable,
+/// static). Unreadiness alone (a running cooldown) spends it.
+#[test]
+fn a_trigger_refusal_keeps_a_held_special_unready_or_not() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["jammer"])).unit(ship("target", &[]))
+            .weapon(special("jammer", A2Effect::SensorJammer, A2Target::Entity, false))
+            .build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let db = sim.content.clone().unwrap();
+        let until = sim.clock + 2000;
+        sim.specials.a2.set_cooldown_for_test(caster, 0, until);
+        assert!(sim.a2_special_unready(&db, caster, 0), "{profile:?}: cooling, trigger open");
+        // Weapons switched off (the craft's weapons system; index 1 of the switch table).
+        sim.set_system_switch(caster, 1, true);
+        assert!(!sim.a2_special_unready(&db, caster, 0), "{profile:?}: the trigger refuses, the order stays");
+    }
+}
+
 /// #1769: a held special closes in until the target is in reach in 3D (here above the caster's
 /// plane) and then fires; a snapshot taken while it closes in plays on to the same digest.
 #[test]

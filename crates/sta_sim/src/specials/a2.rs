@@ -988,7 +988,9 @@ impl Specials {
 }
 
 impl Sim {
-    fn ready_a2_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
+    /// Whether the weapon trigger itself lets `caster` fire `weapon`: its weapons are not switched off or
+    /// held (unless the weapon bypasses that), and a cloak lets it fire.
+    fn a2_trigger_allows(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, dip: Diplomacy<'_>) -> bool {
         let id = caster.id;
         let bypass = weapon.fleet_policy.override_subsystem && !weapon.fleet_policy.terrain_only;
         let enabled = !caster.flags.contains(UnitFlags::WEAPONS_OFF)
@@ -996,6 +998,11 @@ impl Sim {
         (bypass || enabled && !self.specials.a2_held(id, Subsystem::Weapons, self.clock))
             && super::cloak_lets_special(caster.flags, weapon, || self.specials.cloak_fire_open(db, caster)
                 || self.specials.enhanced_by_cloak_aura(db, &self.units, self.clock, dip, caster))
+    }
+
+    fn ready_a2_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
+        let id = caster.id;
+        self.a2_trigger_allows(db, caster, def, weapon, dip)
             && !self.specials.stasis(id, self.clock)
             && !self.specials.is_gemini(id)
             && !cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
@@ -1066,8 +1073,9 @@ impl Sim {
                 .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
     }
 
-    /// Armada II family: whether `id`'s special in `slot` lacks only what its own update asks
-    /// when it is triggered: its cooldown still runs, or it lacks special energy or ammunition.
+    /// Armada II family: whether `id`'s special in `slot` would be triggered but lacks what its
+    /// own update asks: the trigger lets it fire (weapons on and not held, no cloak in the way),
+    /// and its cooldown still runs, or it lacks special energy or ammunition.
     /// The order path asks none of these, so a held order that comes in reach is spent whether
     /// or not they allow the shot (read from the executable, static; see
     /// `orders::a1_special_attack`).
@@ -1075,10 +1083,12 @@ impl Sim {
         let Some(caster) = self.units.get(id) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
-        self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
+        // The trigger's own refusals (weapons off or held, a cloak that does not let it fire) keep the order.
+        self.a2_trigger_allows(db, caster, def, w, Diplomacy::new(&self.players, &self.relations))
+            && (self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
             .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
             || self.specials.energy_of(id).unwrap_or(def.special_energy_max) < w.energy_cost
-            || self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) == 0
+            || self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) == 0)
     }
 
     /// Whether a held special order of `id` stands: a mobile craft of `player` whose special in

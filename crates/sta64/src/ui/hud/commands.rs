@@ -183,7 +183,11 @@ fn possible(db: &ContentDb, weapon: &sta_content::WeaponDef, granted: bool, view
     let Some(tree) = db.tech_tree().filter(|_| !granted) else { return true };
     match db.profile() {
         Profile::Sta2Classic | Profile::Fo3 => tree.possible(&weapon.odf),
-        Profile::FleetOps4 | Profile::Fo4 => tree.entry(&weapon.odf).is_some_and(|e| !e.withheld) && {
+        Profile::FleetOps4 | Profile::Fo4 => {
+            let Some(entry) = tree.entry(&weapon.odf).filter(|e| !e.withheld) else { return false };
+            if !entry.requirements.iter().any(|r| r.hide_unavailable) {
+                return true;
+            }
             // The hook's tree belongs to the owning team: its race is the seat's (STA64 reading; the unit's
             // own race where the view names no seat race).
             let owner = view.unit(id).map(|u| u.owner);
