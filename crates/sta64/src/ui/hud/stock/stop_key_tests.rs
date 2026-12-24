@@ -8,6 +8,7 @@ use sta_sim::{EntityId, Sim, Vec3 as SimVec3};
 use super::cancel_capture_tests::{FAMILY, ME, feed};
 use super::commands::{CommandHotkey, NativeCommands};
 use super::toggle_tests::{app, record};
+use crate::ui::hud::HudState;
 use super::*;
 use crate::input::input_map::{CancelControls, InputMap, SpecialControls, StopControls, WithheldStop};
 use crate::input::keys::{Action, KeyBindings};
@@ -84,11 +85,43 @@ fn the_input_maps_key_stops_once_and_the_own_keys_do_not() {
     }
 }
 
+/// One selected unit with the command's source flags is enough: every own selected unit then gets the stop, a yard
+/// losing its current build only. By key and by button, whose rule it is.
 #[test]
-fn the_maps_stop_key_is_the_commands_so_a_yard_without_the_ship_flag_takes_none() {
-    // As the button and every other pair: the command's source flags decide, whether its button shows or not.
-    let mut app = game(Profile::Sta2Classic, native(Some(STOP_ON_N)), &[1, 6], &[(1, &[11])]);
-    assert_eq!(press(&mut app, &[], KeyCode::KeyN), [stop(&[6])]);
+fn a_ship_in_the_selection_stops_the_yards_too_and_yards_alone_take_no_stop() {
+    let cancel = |yard, job| CommandKind::Order(Order::CancelBuild { builder: EntityId(yard), slot: 0, job: BuildQueueId(job) });
+    let jobs: &[(u32, &[u64])] = &[(1, &[11, 12]), (4, &[41])];
+    for profile in FAMILY {
+        for (selected, given) in [
+            (&[1, 2, 6, 4][..], vec![stop(&[2, 6]), cancel(1, 11)]),
+            (&[1, 2][..], Vec::new()),
+        ] {
+            let mut by_key = game(profile, native(Some(STOP_ON_N)), selected, jobs);
+            assert_eq!(press(&mut by_key, &[], KeyCode::KeyN), given, "{profile:?} {selected:?}");
+            let mut by_button = game(profile, native(Some(STOP_ON_N)), selected, jobs);
+            assert_eq!(super::toggle_tests::click(&mut by_button, Act::Stop), given, "{profile:?} {selected:?}: button");
+        }
+        // A second quick press takes the next build; a rig's site is dropped by its stop.
+        let mut again = game(profile, native(Some(STOP_ON_N)), &[1, 6], jobs);
+        press(&mut again, &[], KeyCode::KeyN);
+        assert_eq!(press(&mut again, &[], KeyCode::KeyN), [stop(&[6]), cancel(1, 12)], "{profile:?}");
+        let mut rig = game(profile, native(Some(STOP_ON_N)), &[3], &[(3, &[])]);
+        assert_eq!(press(&mut rig, &[], KeyCode::KeyN), [stop(&[3])], "{profile:?}");
+    }
+}
+
+#[test]
+fn a_stop_leaves_an_armed_pick_and_placement() {
+    for profile in FAMILY {
+        let mut app = game(profile, native(Some(STOP_ON_N)), &[6], &[]);
+        let what = app.world().resource::<HudFeed>().content.as_deref().unwrap().key("cc_yard").unwrap();
+        let mut state = app.world_mut().resource_mut::<HudState>();
+        state.targeting = Some(TargetMode::Rally);
+        state.placing = Some(crate::ui::hud::Armed { turns: 0, builder: EntityId(3), what, odf: "cc_yard".into() });
+        assert_eq!(press(&mut app, &[], KeyCode::KeyN), [stop(&[6])], "{profile:?}");
+        let state = app.world().resource::<HudState>();
+        assert!(state.targeting == Some(TargetMode::Rally) && state.placing.is_some(), "{profile:?}");
+    }
 }
 
 #[test]

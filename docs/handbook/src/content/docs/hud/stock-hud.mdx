@@ -514,9 +514,11 @@ An install without an input map keeps STA64's own order keys for those labels.
 
 The stop command's pair works the same way: the map's key stops, and STA64's
 own stop keys (S and Space) do nothing. If the map gives the pair no key STA64
-can press, or there is no map, S and Space stop as in Armada I. The Controls
-page shows the map's key for Stop until the player types another one; "Reset
-keys" goes back to the map's key.
+can press, or there is no map, S and Space stop as in Armada I. The stop
+command, by key or button, needs one selected unit with the command's `source`
+flags; every own selected unit then stops, and a producer loses only its
+current build. The Controls page shows the map's key for Stop until the player
+types another one; "Reset keys" goes back to the map's key.
 
 #### Special-weapon keys
 

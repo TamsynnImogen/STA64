@@ -689,6 +689,11 @@ fn press(
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                 }
             }
+            Act::Stop if cancel::one_at_a_time(&feed) => {
+                for order in cancel::stop(&feed, stock.as_deref(), false, &mut state) {
+                    issue_command(order, &mut queue, &mut issued, &mut targets);
+                }
+            }
             other => {
                 if let Act::Special(slot) = other
                     && Some(*slot) == pd_hotkey_slot
@@ -787,6 +792,13 @@ fn press(
                         gave = true;
                     }
                 }
+                // So does a stop; a producer whose build the same press cancels takes the cancel only.
+                Act::Stop if cancel::one_at_a_time(&feed) => {
+                    for order in cancel::stop(&feed, stock.as_deref(), cancels, &mut state) {
+                        issue_command(order, &mut queue, &mut issued, &mut targets);
+                        gave = true;
+                    }
+                }
                 Act::NativeOrder(odf) => {
                     if let Some(order) = stock.as_deref().and_then(|stock| stock.command(&feed, &odf)) {
                         state.placing = None;
@@ -796,8 +808,6 @@ fn press(
                     }
                 }
                 other => {
-                    // A producer whose build the same press cancels takes no stop.
-                    let feed = if other == Act::Stop && cancels { cancel::without_builders(&feed) } else { std::borrow::Cow::Borrowed(&*feed) };
                     let orders = model::press_commands(&stock::action_feed(stock.as_deref(), &feed, &other), &other);
                     if !orders.is_empty() {
                         state.placing = None;

@@ -103,11 +103,28 @@ pub(crate) fn order(production: &[ProductionView], builder: EntityId) -> Option<
     }))
 }
 
-/// `feed` with the producers that have a build to cancel out of the selection: what a stop on the cancel's own key
-/// press goes to, as it would drop their whole queue.
-pub(super) fn without_builders(feed: &HudFeed) -> Cow<'_, HudFeed> {
-    let selected: Vec<_> = feed.selected.iter().copied().filter(|&id| order(&feed.production, id).is_none()).collect();
-    if selected == feed.selected { Cow::Borrowed(feed) } else { Cow::Owned(HudFeed { selected, ..feed.clone() }) }
+/// One press of the stop command, by its button or its key: every unit it goes to stops, but a producer with a queue
+/// loses only its current build, where [`Order::Stop`] would drop the queue (read from the executable, static).
+/// `cancels`: the same press gives the cancel command too, which then ends that build.
+pub(super) fn stop(feed: &HudFeed, stock: Option<&stock::StockState>, cancels: bool, state: &mut HudState) -> Vec<(CommandKind, Vec<EntityId>)> {
+    let feed = state.cancelled.hide(feed);
+    let units = stock::action_feed(stock, &feed, &Act::Stop).own_selection();
+    let mut idle = Vec::new();
+    let mut orders = Vec::new();
+    for id in units {
+        match order(&feed.production, id) {
+            Some(_) if cancels => {}
+            Some(kind @ CommandKind::Order(Order::CancelBuild { .. })) => orders.push((kind, vec![id])),
+            _ => idle.push(id),
+        }
+    }
+    for (order, _) in &orders {
+        state.cancelled.note(&feed, order);
+    }
+    if !idle.is_empty() {
+        orders.insert(0, (CommandKind::Order(Order::Stop { units: idle.clone() }), idle));
+    }
+    orders
 }
 
 /// The cancel orders of every own selected producer, in selection order.

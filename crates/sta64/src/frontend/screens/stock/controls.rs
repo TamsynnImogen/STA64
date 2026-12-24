@@ -74,6 +74,16 @@ impl ControlsDraft {
                 return None;
             }
         }
+        // The defaults have more keys than the map may give (Space), which the player may have given another action:
+        // then the keys as shown are bound.
+        if !candidate.rebound(Action::Stop) && candidate.conflict().is_some()
+            && let Some(text) = self.stop.text()
+        {
+            let mut literal = candidate.clone();
+            if literal.bind_from_text(Action::Stop, &text).is_ok() && literal.conflict().is_none() {
+                candidate = literal;
+            }
+        }
         self.error = candidate.conflict().map(|(_, _, description)| description)
             .or_else(|| candidate.map_stop_conflict(&self.stop));
         self.error.is_none().then_some(candidate)
@@ -342,6 +352,32 @@ mod tests {
         draft.stop = StopControls::default();
         draft.reload(&KeyBindings::default());
         assert_eq!(draft.text[stop], "KeyS, Space");
+    }
+
+    #[test]
+    fn space_can_go_to_another_action_where_the_map_gives_stop() {
+        let row = |action| Action::ALL.iter().position(|&a| a == action).unwrap();
+        let map = crate::input::input_map::InputMap::parse("stop {\n+ keyboard S\n}\n").0;
+        let mut draft = ControlsDraft { stop: StopControls(map.controls().to_vec()), ..default() };
+        // Stop as shown, never rebound.
+        draft.reload(&KeyBindings::default());
+        draft.text[row(Action::SelectType)] = "Space".into();
+        let bindings = draft.validate(&KeyBindings::default()).expect("no conflict");
+        assert_eq!((bindings.keys(Action::Stop), bindings.keys(Action::SelectType)), (&[KeyCode::KeyS][..], &[KeyCode::Space][..]));
+        // An older settings file that freed Space the same way: it loads as written and other edits still apply.
+        let (old, warnings) = crate::ui::settings::Stored::parse("stop = KeyS\nselect_type = Space\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(old.bindings.keys(Action::Stop), [KeyCode::KeyS]);
+        draft.reload(&old.bindings);
+        draft.text[row(Action::BuildMenu)] = "KeyL".into();
+        let applied = draft.validate(&old.bindings).expect("no conflict");
+        assert_eq!(applied.keys(Action::BuildMenu), [KeyCode::KeyL]);
+        assert_eq!((applied.keys(Action::Stop), applied.keys(Action::SelectType)), (&[KeyCode::KeyS][..], &[KeyCode::Space][..]));
+        // Without a map the default keys still conflict.
+        draft.stop = StopControls::default();
+        draft.reload(&KeyBindings::default());
+        draft.text[row(Action::SelectType)] = "Space".into();
+        assert!(draft.validate(&KeyBindings::default()).is_none());
     }
 
     #[test]
