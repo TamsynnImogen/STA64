@@ -1,4 +1,4 @@
-# PR #0: The tactical view goes on with a replaced ship that keeps its name
+# PR #2658: The tactical view goes on with a replaced ship that keeps its name
 
 Evidence grade: read from the three Fleet Operations hooks and the engine's name setter, static. How a kept name meets the name lists was measured in Roots and already matched. Synthetic regression tests.
 
