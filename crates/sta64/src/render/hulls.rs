@@ -1860,6 +1860,10 @@ mod gpu {
 }
 
 #[cfg(test)]
+#[path = "hulls/bump_gpu.rs"]
+mod bump_gpu;
+
+#[cfg(test)]
 #[path = "hulls/cutout_gpu.rs"]
 mod cutout_gpu;
 

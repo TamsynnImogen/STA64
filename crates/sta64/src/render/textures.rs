@@ -99,7 +99,8 @@ impl Loader<'_> {
         handle
     }
 
-    /// A normal map built from the height map `name`.
+    /// The normal map of the bump texture `name`: a DDS is one, any other file is a height map
+    /// ([`Self::height_image`]).
     pub fn normal_from_height(&mut self, name: &str) -> Option<Handle<Image>> {
         self.height_image(format!("n:{}", name.to_ascii_lowercase()), |vfs| sta_assets::find_texture(vfs, name))
     }
@@ -110,6 +111,10 @@ impl Loader<'_> {
         self.height_image(format!("m:h:{}", name.to_ascii_lowercase()), |vfs| sta_assets::find_legacy_texture(vfs, name))
     }
 
+    /// The file type decides what a SOD bump texture holds, never its content: a DDS is a ready normal map
+    /// in Direct3D's convention (red towards +u, green towards +v, down the picture), so a grey one is not a
+    /// height map; a TGA is a height map. Measured on the Roots engine; the Fleet Operations hooks load a DDS
+    /// the same way (read from the executables, static). The Armada games read no DDS of their own.
     fn height_image(&mut self, key: String, find: impl FnOnce(&sta_vfs::Vfs) -> Option<(String, sta_assets::TextureFormat)>) -> Option<Handle<Image>> {
         if let Some(h) = self.cache.map.get(&key) {
             return h.clone();
@@ -118,9 +123,14 @@ impl Loader<'_> {
             sta_assets::decode_rgba(self.vfs, &path, fmt)
                 .map_err(|e| warn!("{e}"))
                 .ok()
-                .map(|h| {
-                    let normal = sta_assets::pixels::height_to_normal(&h);
-                    upload(&sta_assets::pixels::generate_mips(&normal), false)
+                .map(|mut px| {
+                    let normal = if fmt == Fmt::Dds {
+                        sta_assets::pixels::convert_direct3d_normal_map(&mut px);
+                        px
+                    } else {
+                        sta_assets::pixels::height_to_normal(&px)
+                    };
+                    upload(&sta_assets::pixels::generate_normal_mips(&normal), false)
                 })
         });
         let handle = img.map(|i| self.images.add(i));
@@ -142,7 +152,7 @@ impl Loader<'_> {
             } else {
                 sta_assets::pixels::height_to_normal(&px)
             };
-            upload(&sta_assets::pixels::generate_mips(&normal), false)
+            upload(&sta_assets::pixels::generate_normal_mips(&normal), false)
         });
         let handle = img.map(|i| self.images.add(i));
         self.cache.map.insert(key, handle.clone());

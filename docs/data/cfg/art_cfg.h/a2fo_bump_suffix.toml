@@ -1,4 +1,4 @@
 file = "ART_CFG.h"
 entry = "A2FO_BUMP_SUFFIX"
 status = "partial"
-note = "SOD height map suffix (alias BumpTextureSuffix). Uses native DDS/TGA discovery when no explicit height slot exists. Lighting approximates DOT3 with STA64's hull normals. Read from A2FOExtensions, not measured."
+note = "SOD bump map suffix (alias BumpTextureSuffix). A DDS is a Direct3D normal map, a TGA a height map. Uses native DDS/TGA discovery when no explicit height slot exists. Lit as plain N.L without ambient, per pixel on STA64's hull normals. Suffix read from A2FOExtensions; the light and the file types measured on the Roots engine."
