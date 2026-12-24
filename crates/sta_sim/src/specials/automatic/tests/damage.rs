@@ -15,22 +15,25 @@ fn damage_scene(profile: Profile, damage: i32, energy: i32, edit: impl FnOnce(&m
     })
 }
 
-/// The weapons the first step's shots came from, for casters that carry a special of (damage, energy) `first`
-/// and one of `second`.
-fn chosen(profile: Profile, first: (i32, i32), second: (i32, i32)) -> Vec<String> {
-    let set = |w: &mut WeaponDef, (damage, energy): (i32, i32)| {
+/// A special's effect, base damage and energy cost.
+type Mount = (A2Effect, i32, i32);
+
+/// The weapons the first step's shots came from, for casters that carry the special `first` ("automatic") and the
+/// special `second` ("other").
+fn chosen(profile: Profile, first: Mount, second: Mount) -> Vec<String> {
+    let set = |w: &mut WeaponDef, (_, damage, energy): Mount| {
         w.damage = n(damage);
         w.energy_cost = n(energy);
     };
     let (mut sim, db, _, _) = scene_with(
-        profile, Control::Ai("skirmish".into()), true, A2Effect::Damage, A2Target::Entity, |w| set(w, first),
+        profile, Control::Ai("skirmish".into()), true, first.0, A2Target::Entity, |w| set(w, first),
         |user, extra| {
             let mut other = WeaponDef::new("other", "cannon", WeaponKind::Projectile);
             other.initial_shot_delay_modifier = Some(Fixed::ZERO);
             other.range = n(360);
             other.refire = Tick::from(TICK_HZ) * 20;
             other.a2_special = Some(A2SpecialDef {
-                target: A2Target::Entity, effect: A2Effect::Damage, duration: 1, flight: 1, max_targets: 1, hit_condition: 2, projectile: false,
+                target: A2Target::Entity, effect: second.0, duration: 1, flight: 1, max_targets: 1, hit_condition: 2, projectile: false,
             });
             set(&mut other, second);
             extra.push(other);
@@ -43,7 +46,7 @@ fn chosen(profile: Profile, first: (i32, i32), second: (i32, i32)) -> Vec<String
     }).collect()
 }
 
-/// Whether the computer uses a special that only does damage: the Armada II family does, by damage per energy;
+/// Whether the automatic choice takes a special that only does damage: in the Armada II family it does, by damage per energy;
 /// Armada I and the native rules do not.
 #[test]
 fn the_armada_two_family_scores_a_damage_special_by_damage_per_energy() {
@@ -69,14 +72,64 @@ fn the_armada_two_family_scores_a_damage_special_by_damage_per_energy() {
     }
 }
 
-/// Armada II family: more damage per energy wins, not more damage, whichever hardpoint it sits on; a special that
-/// costs nothing beats every other.
+/// Armada II family: more damage per energy wins, not more damage, whichever hardpoint it sits on. A damage special
+/// that costs nothing beats every other special, also one of another kind, which beats a poor damage special.
 #[test]
 fn the_better_damage_per_energy_is_cast() {
+    let damage = |damage, energy| (A2Effect::Damage, damage, energy);
+    let polaron = (A2Effect::Polaron, 0, 10);
     for profile in ARMADA_TWO {
-        for (better, worse) in [((60, 20), (90, 45)), ((1, 0), (90, 30))] {
-            assert_eq!(chosen(profile, better, worse), ["automatic"; 2], "{profile:?} {better:?}");
-            assert_eq!(chosen(profile, worse, better), ["other"; 2], "{profile:?} {better:?}");
+        for (better, worse) in [
+            (damage(60, 20), damage(90, 45)), (damage(1, 0), damage(90, 30)), (damage(1, 0), polaron), (polaron, damage(1, 50)),
+        ] {
+            assert_eq!(chosen(profile, better, worse), ["automatic"; 2], "{profile:?} {better:?} {worse:?}");
+            assert_eq!(chosen(profile, worse, better), ["other"; 2], "{profile:?} {better:?} {worse:?}");
+        }
+    }
+}
+
+/// Armada II family: a free special's score is the original's infinity, which the team's multipliers for a wounded
+/// or attacking caster leave equal, so the first caster keeps the team's slot. A costly special's score does grow.
+#[test]
+fn multipliers_do_not_lift_one_free_special_over_another() {
+    for profile in ARMADA_TWO {
+        for (energy, first_wins) in [(0, true), (20, false)] {
+            for wounded in [true, false] {
+                let (mut sim, _, [first, second], foe) = scene_with_weapon(
+                    profile, Control::Ai("skirmish".into()), false, A2Effect::Damage, A2Target::Entity,
+                    |w| (w.damage, w.energy_cost) = (n(50), n(energy)),
+                );
+                if wounded {
+                    sim.units.get_mut(second).unwrap().hull[0] = n(150);
+                } else {
+                    sim.weapons.set_attack(second, foe);
+                }
+                while sim.automatic_specials.get(PlayerId(0)).queued.is_none() {
+                    assert!(sim.clock <= DEFAULT_READY + 1, "{profile:?}: nothing chosen");
+                    sim.step(&[]);
+                }
+                let expected = if first_wins { first } else { second };
+                assert_eq!(sim.automatic_specials.get(PlayerId(0)).queued.unwrap().caster, expected, "{profile:?} cost {energy} wounded {wounded}");
+            }
+        }
+    }
+}
+
+/// Armada II family: a human player's craft cast it on their own too, at high special-weapon autonomy, at medium
+/// with more than half of their energy, never at low; both on the same tick, without the team's interval.
+#[test]
+fn a_human_players_craft_cast_it_by_their_autonomy() {
+    for profile in ARMADA_TWO {
+        for (level, energy, expected) in [(2, 30.0, true), (1, 51.0, true), (1, 50.0, false), (0, 100.0, false)] {
+            let (mut sim, db, casters, _) = scene_with_weapon(
+                profile, Control::Human, false, A2Effect::Damage, A2Target::Entity, |w| (w.damage, w.energy_cost) = (n(50), n(20)),
+            );
+            for unit in casters {
+                sim.autonomy.set_for_test(unit, [1, level]);
+                set_energy(&mut sim, &db, unit, energy);
+            }
+            let expected = if expected { casters.to_vec() } else { vec![] };
+            assert_eq!(casts(&sim.step(&[])), expected, "{profile:?} level {level} energy {energy}");
         }
     }
 }

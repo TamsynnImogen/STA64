@@ -75,8 +75,9 @@ const MIN_THREAT_PEAK: i32 = 1500;
 const THREAT_PEAK_DIVISOR: i32 = 2000;
 
 /// Stands in for the float infinity of a score divided by zero (the original's x87 gives `+inf`, which
-/// beats every other score); finite so that the team multipliers cannot overflow it.
-const UNBOUNDED_SCORE: Fixed = Fixed::from_int(1 << 24);
+/// beats every other score); finite so that the team multipliers cannot overflow it. A multiplied score is capped
+/// here again, so two unbounded ones stay equal, as two infinities do.
+pub(super) const UNBOUNDED_SCORE: Fixed = Fixed::from_int(1 << 24);
 
 /// `a / b` for a score: [`UNBOUNDED_SCORE`] when `b` is zero and `a` is not, `None` for `0 / 0` (a NaN in
 /// the original, which never compares higher), otherwise the quotient capped at [`UNBOUNDED_SCORE`].
