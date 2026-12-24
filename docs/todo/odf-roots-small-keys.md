@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] Shield inversion (bench, #1772): against a target with few shields left, the beam ends on the tick that cannot be covered and the last shield points stay on the target (read from the executables, static; Roots and the hooks run the same routine).
+- [?] Shield inversion (bench, #1772): against a target with few shields left, the uncovered tick drains nothing and the last shield points stay on the target (read from the executables, static; Roots and the hooks run the same routine). Does the beam then end (as in STA64), or only skip that tick's transfer?
 - [?] Roots affector pulse ring (bench, #1772): the ring beats an eighth of a second sooner than `timeBetween` (read from the executable, static).
 
 ## Follow-ups

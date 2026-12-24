@@ -1,6 +1,6 @@
 # Follow-ups from `miningRate` live-shot tail behaviour
 
-- [?] Redirecting a freighter mid-shot to a second node of the same resource: without a per-shot target node in the snapshot record, the remaining ticks of a shot already in flight credit from the freighter's current node instead of the previous node.
+- [ ] A mining shot should keep the node it was fired at until its life ends; STA64's live shots credit from the freighter's current node (wrong after a redirect mid-shot) and are cut when the node is cleared by `drop_nodes` or a no-node dock run. Store the node per shot (new snapshot data).
 - [?] First-tick hit delay and end-frame rounding of a mining-beam shot: STA64 mines from the fire tick for `lifeSpan` ticks (at least one); the original's first-hit frame and end-frame boundary are not measured.
 - [ ] No test saves and restores mid-tail: stop a freighter with live shots, snapshot, restore, and check the shots keep crediting (the idle Miner record and the beam row both have to survive); `roots_zero_sprite_duration_credits_the_selected_pool_once_and_survives_restore` restores only before the stop.
 - [?] `Economy::drop_nodes` and a no-node dock run set the node to none; `tidy_beams` then ends the live shots at once, where the original's shot keeps its own target node until its life runs out (same root as the per-shot node item above).

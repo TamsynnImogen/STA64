@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] Crew-status reloads (#2049): in stock Armada II, a ship at red crew status should fire about as often as the race's `weaponRed` factor slows it, against the same ship at full crew. Bench (#1772).
+- [?] Crew-status reloads (#2049): in stock Armada II, a ship at yellow or red crew status should fire slower by the race's `weaponYellow` or `weaponRed` factor, against the same ship at full crew; a weapon with `crewAffectsWeaponDelay = 0` is not slowed. Bench (#1772).
 
 ## Follow-ups
 

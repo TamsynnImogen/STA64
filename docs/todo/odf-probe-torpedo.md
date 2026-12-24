@@ -8,7 +8,7 @@
 
 - [ ] A non-special area launcher fires only probe ordnance in STA64: its other ordnance (and a hidden effect object's other weapons) fire nothing or fire as a plain weapon in the Armada II family (#2250).
 - [ ] The Fleet Operations hooks give the area launcher's `hitCondition` further modes (3 to 8, combined tests); STA64 lets every craft through for them. A probe that does not move scans the same ground whichever craft it was aimed at (read from the hooks, static) (#2250).
-- [ ] The area launcher fires only while its owner's special energy covers the launcher's cost and its toggle is on (read from the executable, static); STA64 fires probes on the shot timer alone (#2250).
+- [ ] The area launcher fires only while its owner's special energy covers the launcher's cost and its toggle is on, and each shot subtracts the cost (read from the executable, static); STA64 fires probes on the shot timer alone (#2250).
 - [ ] With no craft in reach the launcher fires at a point its range away: the original draws X and Z uniformly in -1..1 with a fixed Y and normalises (read from the executable, static); STA64 draws the same on the ground plane from the sim's RNG (INTERIM: the fixed Y value and the original's random stream are open) (#2250).
 - [ ] A probe is built at the carrier's hardpoint; STA64 builds it at the carrier's centre (#2250).
 - [ ] A probe aims at its target's hardpoint with a lead; STA64 aims at the target's centre without one (read from the executable, static) (#2250).

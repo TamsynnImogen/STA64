@@ -56,7 +56,7 @@
 - [ ] CON-47: meaning of `pathType` 2 (patrol-like in fed03 `pat_1`, `pat_2`) once SIM-56 patrol lands (#554) (fix: The patrol value of a map path's pathType means a loop: a craft sent along such a path goes back to the first point after the last instead of stopping, and every other value is one-way. Patrol marks the named path itself as a loop, so later Goto orders on that same path loop too; STA64 should read the map's pathType for path orders and make Patrol's change shared by the path; read from the executable, static)
 - [ ] LUA-11: a2_tutorial6 `Run_Tutorial` holds on a wait the stand-in host does not report; find which (#554)
 - [ ] SIM-39 hull-hit crew law, low-hull life-support drain and boarding losses measured on stock A2 (paired scene), then implemented (#548)
-- [ ] The capture rules for unfinished units and research attachments in every game. (settled: Not read: what happens per game to a captured yard's unfinished unit and to research attached to a captured station; -)
+- [ ] Read per game what happens to an unfinished unit in a captured yard, and to an unfinished research attachment and research in progress when their station is captured; compare with `transfer_research_pods` (#539).
 - [ ] SIM-54 Player/Entity race and crew clamps (MAX_CREW, officer cap) measured on stock A2 and Roots, then applied (#548)
 - [ ] SIM-55 effect of a disabled/damaged shield generator, life support and sensors measured on stock A2 (#548)
 - [ ] `cargo test -p sta_net --test rejoin` stays green 5 times in a row on a loaded machine (socket tests wait on conditions, never on sleeps). (#564)
@@ -88,7 +88,7 @@
 - [ ] LUA-14 follow-up: Check the rest of the per-call table in the research note (counting, queue and other calls) against the Armada I bindings. (fix: Armada I guards each object call the way Armada II does: a gone, stale, dying or wrong-kind handle makes the call answer a fixed constant or do nothing, never raise. STA64 follows this for the order calls and the distance, shield, crew and location reads; a pending built object still raises, which is STA64's own rule; read from the executable, static)
 - [x] SIM-36 follow-up: join SIM-58's per-team targetable mask into `combat::targeting::candidate`. (done: `candidate` takes the switch table and skips `blocked_for` targets)
 - [ ] SIM-36 follow-up: run `sta-bench pair attack-approach` both sides (STA64 side on install content) and set its tolerances from the report.
-- [ ] SIM-36 follow-up: measure the Roots construction ship in transit, and the stock assist through the HUD autonomy buttons.
+- [ ] SIM-36 follow-up, bench: the Roots construction ship in transit, and the stock assist at LOW movement autonomy, set with the HUD button (does an idle ship still move in to help an attacked ally?).
 - [ ] Referee: run `relay`, `netplay host --referee`, `netplay join` and `referee` as in the recipe on a second machine over a real network.
 - [ ] Referee against real content: wire `Referee::new` into the game's referee entry point once INT has a headless content loader.
 - [ ] Mission Lua across a host resync (`RefereePolicy::resync_host`), then flip the default.
@@ -131,7 +131,7 @@
 - [ ] Bench: measure the original's orbital placement ghost (snap position, bearing source, facing side, `orbitTime`) and implement orbiting (SIM-62 follow-up). (bench: A2 only (orbital stations exist only in stock Armada II data; FO, Roots and A1 have none): placement snaps to the picked planet (within its radius plus a margin) at the planet radius plus a fixed altitude, one station per planet; the station then circles once per `orbitTime` keeping the same side to the planet (executable, static); orbiting is on main. Bench questions: whether the snap bearing comes from the cursor or from the builder; which side faces the planet; that one orbit takes exactly `orbitTime`)
 - [ ] NET: a stopped peer that cannot reach the differing tick (records missing) writes its report after 10 s, but the match then still waits for `RepairOverdue`; consider the host ending the match with a reason when no repair request comes.
 - [ ] Armada I fed1 in a real window: intro plays its shots, Space jumps to the zoom-out, camera control returns, start view at the original's height.
-- [ ] Wire `SetCameraZoom` and `OVERVIEW_MIN/MAX_HEIGHT` zoom limits to the orbit camera.
+- [ ] `SetCameraZoom` and SetZoomLevel from mission scripts do nothing in the client (`camera_cinematic.rs`); apply them to the orbit camera.
 - [ ] Audio lane: play cineractive voice/music so A1 intros keep their original length in the client.
 - [x] Graphics section in the options screen for `RenderQuality` (shadows, MSAA, nebula steps), persisted in the UI-29 store. (done: OptionsPage::Graphics and nebula steps in crates/sta64/src/ui/graphics.rs)
 - [ ] Options -> Graphics on a real desktop: change Windowed size, toggle Fullscreen (monitor resolution), Vertical sync and Show FPS, then restart and confirm the choices persist. Repeat from an in-game Options menu, including a match launched directly, and check returning from fullscreen after manually resizing/maximizing the window. Window-component tests and windowless GPU captures cover these display controls; compositor/HiDPI behavior still needs manual acceptance. Android retains its native window size/mode.

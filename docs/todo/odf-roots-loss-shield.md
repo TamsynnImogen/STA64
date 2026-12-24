@@ -6,7 +6,7 @@
 - [x] #1772 #1681 Roots repeat build (zero-ratio missile reflector): what a repeated job does at the head of the queue when resources run short (waits or is dropped). (done: it waits like any other job and blocks the jobs behind it, dropped only when its prerequisites fail; read from the executable and hooks, static; STA64 already does this)
 - [x] #1772 `missileDetonator`: how the original's commanded special-weapon task approaches the target and whether the attack order ends once the weapon has fired (STA64 runs the attack approach with the weapon's range and ends the order after the shot, interim). (done: read from the executable, static; the shipped detonator craft run the engine's missile controller instead, which keeps the order after the shot; the work is a follow-up in docs/todo/odf-roots-leftovers-loss-shield-voices.md, #1735)
 - [?] #1772 #883 A Fleet Operations repair special on a remodulated unit: STA64 drops the remodulation with the other timed effects it clears and clears the invincible flag with it; whether the original's repair deletes the timed invincibility effect is not traced.
-- [?] #1772 #883 A second shield remodulation on an object already remodulated: STA64 extends the running one to the later end; the original creates no second timed effect (the static reading leaves open whether a short-lived second one clears the flag at once).
+- [?] #1772 #883 A second shield remodulation on an object already remodulated: STA64 extends the running one to the later end; the original creates no second timed effect and gives the second one no time (whether it clears the flag at once is not read). The same question for a craft an FO boarding party has just taken.
 
 ## Follow-ups
 

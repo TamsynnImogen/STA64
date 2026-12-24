@@ -2,7 +2,7 @@
 
 - [ ] Armada I music (#762): ambient versus battle selection in the original (which key or event; STA64 plays the track list as calm only); Armada I menu music (`flow.rs` reads only the single-player key); the mission script `Music`/`StopMusic` calls are still unhandled in `ui/presentation.rs`.
 - [ ] Armada I health (#790): an empty pool does not kill (bench a1-9 agrees with the static read and STA64); mods must later be able to choose another health model (shield plus hull) per profile or content; not modelled: zero-pool shield delay (modelled for the stock Armada II rules since #1114), repair-facility regeneration, the unread Armada I target-score rule.
-- [ ] Umbrella of the Armada I stock HUD gaps (#795): track each element in its own line (speed rail, system icons, dialogs and tooltips, officers readout and dilithium bar, build-list paging, locked orders, transport and upgrade slots, a station's Orders page) and drop this line. (build-ready: No per-game rule needed: umbrella; the per-element rules live in their own lines)
+- [ ] Armada I stock HUD: draw the Transport Special, Upgrade and Research Upgrade buttons (`crates/sta64/src/ui/hud/stock/a1/control.rs`).
 - [ ] Armada I stock HUD: resource readout text alignment (fix in work).
 - [ ] Clips (#799, #815): measure where the original's bridge scene puts its clip during play and during a cineractive, then replace `HudLayout::viewscreen`; draw the bridge backdrop and layers if wanted. Accepted for now: a clip keeps playing unseen while the HUD briefly has no panel, and keeps playing while paused; `BridgeScene::from_call` runs twice per call.
 - [ ] Clips (#815, #1548): check in a playtest that the wide shot after the first Federation mission's wormhole exit and its clip follow without a pause.
