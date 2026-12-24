@@ -3,9 +3,10 @@
 //! In the original a seat is computer-controlled when its AI team's flag is set; the setup sets it
 //! for every computer start location (a skirmish computer player or a mission's computer side) and
 //! a mission script switches it at run time (read from the executables, static; Roots runs the
-//! same rule). The computer seats' idle rules read the flag: the red-alert pursuit
-//! ([`crate::alert::a2`]), Roots' marker freighter (`economy::freight_rules`) and Roots' buffer
-//! attack pattern (`movement::approach`). STA64 keeps the setup's kind in `ai_seats` and
+//! same rule). The computer seats' rules that read the flag: the red-alert pursuit
+//! ([`crate::alert::a2`]), a freighter's choice of its node (`economy::node_choice`), Roots' marker
+//! freighter (`economy::freight_rules`) and Roots' buffer attack pattern
+//! (`movement::approach`). STA64 keeps the setup's kind in `ai_seats` and
 //! `idle_seats` and the script's writes here, which override it per seat:
 //!
 //! * `SetIsAITeam(team, ai)` ([`Edit::AiTeam`] with `lobby` false): the AI step forces the flag

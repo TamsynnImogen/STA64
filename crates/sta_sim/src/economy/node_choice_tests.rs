@@ -3,7 +3,7 @@
 
 use super::tests::{spawn, v};
 use super::*;
-use crate::command::{Command, CommandKind, Order};
+use crate::command::{Command, CommandKind, Edit, Order};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::world::NEUTRAL;
 use crate::{Sim, WorldSource};
@@ -748,4 +748,112 @@ fn freighters_that_kept_their_node_count_for_the_computer_cap() {
     }
     assert!(mine_anywhere(&mut sim, AI, f));
     assert_eq!(node_of(&sim, f), Some(far));
+}
+
+/// How the seat [`AI`] is run in the tests below, and whether its AI-team flag is then set.
+#[derive(Clone, Copy, Debug)]
+enum Run {
+    Skirmish,
+    /// A mission's own computer side (an idle seat).
+    Mission,
+    /// The same, after a mission script made it a human's (`Player.isAI = false`).
+    MissionMadeHuman,
+    Human,
+    /// A human's seat a mission script gave the flag (`SetIsAITeam`).
+    HumanFlagged,
+}
+
+const RUNS: [(Run, bool); 5] = [(Run::Skirmish, true), (Run::Mission, true), (Run::MissionMadeHuman, false), (Run::Human, false), (Run::HumanFlagged, true)];
+
+fn run_as(sim: &mut Sim, run: Run) {
+    sim.ai_seats = if matches!(run, Run::Skirmish) { vec![AI] } else { Vec::new() };
+    sim.idle_seats = if matches!(run, Run::Mission | Run::MissionMadeHuman) { vec![AI] } else { Vec::new() };
+    let flag = match run {
+        Run::MissionMadeHuman => Edit::AiTeam { seat: AI, ai: false, lobby: true },
+        Run::HumanFlagged => Edit::AiTeam { seat: AI, ai: true, lobby: false },
+        Run::Skirmish | Run::Mission | Run::Human => return,
+    };
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &flag), "{run:?}");
+}
+
+/// Which way a freighter chooses hangs on its owner's AI-team flag alone, however it came to be
+/// set: a mission's own computer side counts, and a mission script's switch decides.
+#[test]
+fn the_ai_team_flag_decides_how_a_freighter_picks_its_node() {
+    for profile in node_choice_tests_a2() {
+        for (run, computer) in RUNS {
+            // The cap on a node counts for a computer player's freighter only.
+            let (mut sim, f, near, far) = cap_setup(profile, Some(2), 2, false);
+            spawn(&mut sim, "fx_station", AI, v(0, 0));
+            run_as(&mut sim, run);
+            assert!(mine_anywhere(&mut sim, AI, f));
+            assert_eq!(node_of(&sim, f), Some(if computer { far } else { near }), "{profile:?} {run:?}: cap");
+
+            // A node its team never saw is open to a computer player's freighter only.
+            let mut sim = game(content(profile, |_| {}));
+            run_as(&mut sim, run);
+            let hidden = spawn(&mut sim, "fx_moon", NEUTRAL, v(9000, 0));
+            let f = spawn(&mut sim, "fx_miner", AI, v(0, 0));
+            assert!(mine_anywhere(&mut sim, AI, f));
+            assert_eq!(node_of(&sim, f) == Some(hidden), computer, "{profile:?} {run:?}: unseen node");
+        }
+    }
+}
+
+/// With no node left, the freighter of a seat with the flag waits and mines the next node that
+/// appears; without the flag its work ends.
+#[test]
+fn a_mission_sides_freighter_looks_again_when_no_node_is_left() {
+    for profile in node_choice_tests_a2() {
+        for (run, computer) in RUNS {
+            let mut sim = game(content(profile, |_| {}));
+            run_as(&mut sim, run);
+            spawn(&mut sim, "fx_station", AI, v(0, 0));
+            let f = spawn(&mut sim, "fx_miner", AI, v(0, 100));
+            assert!(mine_anywhere(&mut sim, AI, f));
+            for _ in 0..5 {
+                sim.step(&[]);
+            }
+            let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+            for _ in 0..5 {
+                sim.step(&[]);
+            }
+            assert_eq!(node_of(&sim, f) == Some(moon), computer, "{profile:?} {run:?}");
+        }
+    }
+}
+
+/// A freighter aimed at a station keeps its node, and one that docks drops it, only where the
+/// flag is set.
+#[test]
+fn a_mission_sides_freighter_treats_its_node_as_a_computer_players() {
+    for profile in node_choice_tests_a2() {
+        for (run, computer) in RUNS {
+            let mut sim = game(content(profile, |_| {}));
+            run_as(&mut sim, run);
+            let station = spawn(&mut sim, "fx_station", AI, v(0, 0));
+            let far = spawn(&mut sim, "fx_moon", NEUTRAL, v(1500, 0));
+            let near = spawn(&mut sim, "fx_moon", NEUTRAL, v(400, 0));
+            let f = spawn(&mut sim, "fx_miner", AI, v(1500, 200));
+            let mine = |sim: &mut Sim, node| {
+                sim.step(&[Command { player: AI, seq: 1, kind: CommandKind::Order(Order::Mine { units: vec![f], node }) }]);
+            };
+            mine(&mut sim, far);
+            // Full: it goes home and picks where to go from there.
+            let hold = cfg_of(&sim.content.clone().unwrap(), sim.units.get(f).unwrap().def).unwrap().capacity;
+            sim.economy.miners.insert(f, Miner { node: far, res: 0, cargo: hold, unloaded: Fixed::ZERO, phase: Phase::ToDock });
+            let docked = (0..20_000).any(|_| {
+                sim.step(&[]);
+                sim.economy.miners.get(f).is_some_and(|m| m.cargo == Fixed::ZERO && m.phase == Phase::ToNode)
+            });
+            assert!(docked, "{profile:?} {run:?}: unloaded");
+            assert_eq!(node_of(&sim, f), Some(if computer { near } else { far }), "{profile:?} {run:?}: after unloading");
+
+            mine(&mut sim, far);
+            let db = sim.content.clone().unwrap();
+            let seats = sim.computer_seats();
+            sim.economy.order_mine_station(&db, &sim.units, AI, &[f], station, &seats);
+            assert_eq!(node_of(&sim, f), Some(if computer { far } else { EntityId::NONE }), "{profile:?} {run:?}: aimed at a station");
+        }
+    }
 }

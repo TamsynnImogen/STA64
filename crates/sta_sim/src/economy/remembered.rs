@@ -154,8 +154,9 @@ impl Economy {
     }
 
     /// An `Order::Mine` aimed at the transfer station `station` ([`is_drop_off_target`]): the
-    /// freighters among `ids` (own units for players) remember it. `ai_seats` keep their node.
-    pub(crate) fn order_mine_station(&mut self, db: &ContentDb, units: &Entities, player: PlayerId, ids: &[EntityId], station: EntityId, ai_seats: &[PlayerId]) -> Vec<EntityId> {
+    /// freighters among `ids` (own units for players) remember it. The freighters of `computer_seats`
+    /// ([`crate::Sim::computer_seats`]) keep their node.
+    pub(crate) fn order_mine_station(&mut self, db: &ContentDb, units: &Entities, player: PlayerId, ids: &[EntityId], station: EntityId, computer_seats: &[PlayerId]) -> Vec<EntityId> {
         let mut ids: Vec<EntityId> = ids
             .iter()
             .copied()
@@ -172,7 +173,7 @@ impl Economy {
             let u = units.get(id).expect("checked above");
             self.remembered.insert(id, station);
             let old = self.miners.get(id).copied();
-            let keeps_node = ai_seats.contains(&u.owner) && old.is_some_and(|m| m.node != EntityId::NONE);
+            let keeps_node = computer_seats.contains(&u.owner) && old.is_some_and(|m| m.node != EntityId::NONE);
             let mut m = old.unwrap_or(Miner {
                 node: EntityId::NONE,
                 res: script_world::default_slot(db, u.def),

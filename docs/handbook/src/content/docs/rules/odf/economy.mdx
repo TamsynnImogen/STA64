@@ -302,6 +302,9 @@ Each profile reads the freighter and economy keys its original game reads:
   removed). The original reverses that order each time a saved game loads;
   STA64 keeps creation order, so a loaded game goes on exactly as it would have
   without the save, and only an exact tie can come out differently.
+  - Which of the two ways below a freighter chooses by hangs on its owner's AI
+    team flag alone (on the units page): it is set for a skirmish computer player and for a
+    mission's own computer sides, and a mission script can switch it.
   - A freighter of a human team takes the nearest node its team has seen that
     holds something it can carry. The Fleet Operations engines also count a node
     that a higher-numbered team has seen.

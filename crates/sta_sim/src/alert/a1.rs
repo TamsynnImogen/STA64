@@ -75,8 +75,13 @@ impl Sim {
         self.script_ai_team(seat).unwrap_or_else(|| self.setup_computer_seat(seat))
     }
 
+    /// The match's seats no human drives ([`Sim::computer_seat`]), ascending.
+    pub(crate) fn computer_seats(&self) -> Vec<PlayerId> {
+        self.players.iter().map(|p| p.0).filter(|&seat| self.computer_seat(seat)).collect()
+    }
+
     /// The idle seats are read by the computer seats' idle rules (Armada I's engagement, the
-    /// Armada II family's pursuit, Roots' marker freighter). They are fixed by the setup, which
+    /// Armada II family's pursuit and freighters). They are fixed by the setup, which
     /// every peer and replay shares, so leaving them out of the digest hides no desync; they are
     /// hashed under Armada I only, as they were before the other readers came.
     pub(crate) fn hash_idle_seats(&self, h: &mut Fnv) {

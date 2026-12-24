@@ -717,7 +717,7 @@ impl Sim {
                     && self.units.get(*node).is_some_and(|t| t.kind != world::EntityKind::Resource
                         || !db.unit(t.def).is_none_or(world::EntityKind::mineable_def));
                 let takers = if drop_off {
-                    self.economy.order_mine_station(&db, &self.units, c.player, &unlocked, *node, &self.ai_seats)
+                    self.economy.order_mine_station(&db, &self.units, c.player, &unlocked, *node, &self.computer_seats())
                 } else if no_node {
                     self.economy.order_mine_keeping(&db, &self.units, c.player, &unlocked)
                 } else {
@@ -1276,8 +1276,9 @@ impl Sim {
         }
         if let Some(content) = self.content.clone() {
             let db = &content;
+            let computer_seats = self.computer_seats();
             let world = economy::ChoiceWorld {
-                ai_seats: &self.ai_seats,
+                computer_seats: &computer_seats,
                 diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
                 subsystems: &self.subsystems,
                 bounds: self.bounds,

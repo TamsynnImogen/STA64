@@ -1125,7 +1125,7 @@ impl Economy {
                             m.phase = Phase::ToNode;
                         }
                         None if m.cargo > Fixed::ZERO
-                            && node_choice::keeps_looking(db, def, owner, world.ai_seats)
+                            && node_choice::keeps_looking(db, def, owner, world.computer_seats)
                             && self.no_node_drop_off(db, units, id, &Miner { node: EntityId::NONE, ..m }, def) =>
                         {
                             // Cargo aboard and a station that takes it (the remembered one, else
@@ -1134,7 +1134,7 @@ impl Economy {
                             m.node = EntityId::NONE;
                             m.phase = Phase::ToDock;
                         }
-                        None if node_choice::keeps_looking(db, def, owner, world.ai_seats) => {
+                        None if node_choice::keeps_looking(db, def, owner, world.computer_seats) => {
                             // Its stop handler orders it to mine again without a node: it waits
                             // where it is with any load and looks again next update.
                             set_target(units, id, None);
@@ -1367,7 +1367,7 @@ impl Economy {
                         m.phase = Phase::Unloading;
                         // A computer player's freighter drops its node as it docks and picks
                         // again from here once empty (`node_choice`).
-                        if pick.is_some() && world.ai_seats.contains(&owner) {
+                        if pick.is_some() && world.computer_seats.contains(&owner) {
                             m.node = EntityId::NONE;
                         }
                     }
@@ -1440,7 +1440,7 @@ impl Economy {
                             // Empty with no node, it forgets its station at its next step; a
                             // computer player's freighter dropped its node on arrival
                             // (`remembered`).
-                            if m.node == EntityId::NONE || (pick.is_some() && world.ai_seats.contains(&owner)) {
+                            if m.node == EntityId::NONE || (pick.is_some() && world.computer_seats.contains(&owner)) {
                                 self.forget_station(id);
                             }
                             // The Armada II family keeps a node that is still worth mining, else
@@ -1455,7 +1455,7 @@ impl Economy {
                                         m.res = res;
                                         m.phase = Phase::ToNode;
                                     }
-                                    None if node_choice::keeps_looking(db, def, owner, world.ai_seats) => {
+                                    None if node_choice::keeps_looking(db, def, owner, world.computer_seats) => {
                                         // It mines again without a node and looks every update.
                                         self.forget_station(id);
                                         m.node = EntityId::NONE;
