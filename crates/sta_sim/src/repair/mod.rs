@@ -8,7 +8,7 @@ pub mod ship;
 pub mod time;
 pub mod yard;
 
-pub use dock::{DockBounds, a2_dock_offset};
+pub use dock::{DockBounds, a2_dock_offset, repair_side};
 pub use service::{Repairs, RepairsRec};
 pub(crate) use service::DockMotionsRec;
 pub use time::{RepairTimeFactors, a2_modified_system_time, seconds_per_hit_point};

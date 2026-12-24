@@ -7,5 +7,5 @@ purpose = "Which side of the shipyard (centre, left, right, aft variants, below)
 
 [support]
 status = "yes"
-note = "Shipyard side ships approach for repair; inherited from the parent class. Armada I reads it too. Absent through the whole chain: the stock default side in the Armada II family, side zero in Roots, whose shipyard prototype leaves the value unset (read from the executables, static). STA64 uses the stock default in Roots too; Roots data sets the key on every class that repairs, so it does not show there."
+note = "Shipyard side ships approach for repair; inherited from the parent class. Armada I reads it too. Absent through the whole chain: the stock default side in the Armada II family, side zero in Roots, whose shipyard prototype leaves the value unset (read from the executables, static). STA64 follows both; Roots data sets the key on every class that repairs, so the default does not show there."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
