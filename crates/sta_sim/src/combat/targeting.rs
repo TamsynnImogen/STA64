@@ -24,7 +24,8 @@
 //! craft's fire while a worse one sits in reach (read from the executable,
 //! stock and the Roots engine alike, static; not measured). STA64 keeps the
 //! idle craft where it is; whether the original's idle manoeuvring turns or
-//! closes on that target is not established. Armada I and Native pick within
+//! closes on that target is not established. A planet in the way does not count in the
+//! choice, only for the shot, so an enemy behind one holds the fire as well (the same grade). Armada I and Native pick within
 //! weapon reach on the map plane.
 //!
 //! **Assist** (`idle_assist`). An idle craft with regular weapons, finding
@@ -50,6 +51,7 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::damage::Subsystems;
+use super::rules;
 use crate::event::SimEvent;
 use crate::relations::Side;
 use crate::view::UnitFlags;
@@ -254,26 +256,38 @@ fn distance_3d(a: sta_core::Vec3, b: sta_core::Vec3) -> Fixed {
     Fixed::from_bits(sq.min(i128::from(i64::MAX)) as i64).sqrt()
 }
 
-/// The derelicts automatic target picks pass over. Armada I (`a1_compat`): a unit of a seat a
-/// human drives never picks a derelict on its own, a computer seat's unit does (read from the
-/// executable, static; measured on the original). An explicit attack order is not a pick and
-/// still fires. The other games' rule is not established, so nothing is passed over there.
+/// Which derelicts a unit's own target picks leave alone ([`rules::derelict_picks`]).
 #[derive(Clone, Copy)]
 pub(crate) struct Derelicts<'a> {
-    rows: Option<&'a Subsystems>,
+    rows: &'a Subsystems,
+    attrs: &'a crate::attrs::Attrs,
     ai: &'a [PlayerId],
     idle: &'a [PlayerId],
+    searching: bool,
 }
 
 impl<'a> Derelicts<'a> {
     /// From the sim's fields, so a caller may hold other fields mutably.
-    pub(crate) fn of(db: &ContentDb, rows: &'a Subsystems, ai: &'a [PlayerId], idle: &'a [PlayerId]) -> Self {
-        Derelicts { rows: db.features().a1_compat.then_some(rows), ai, idle }
+    pub(crate) fn of(rows: &'a Subsystems, attrs: &'a crate::attrs::Attrs, ai: &'a [PlayerId], idle: &'a [PlayerId]) -> Self {
+        Derelicts { rows, attrs, ai, idle, searching: false }
     }
 
-    /// Whether a unit of `picker` leaves `target` alone.
-    pub(crate) fn spares(&self, picker: PlayerId, target: EntityId) -> bool {
-        self.rows.is_some_and(|rows| rows.get(target).is_some_and(|r| r.derelict)) && !self.ai.contains(&picker) && !self.idle.contains(&picker)
+    /// The same for a unit on search and destroy.
+    pub(crate) fn searching(self) -> Self {
+        Derelicts { searching: true, ..self }
+    }
+
+    /// Whether `picker` leaves `target` alone.
+    pub(crate) fn spares(&self, db: &ContentDb, picker: &Entity, target: EntityId) -> bool {
+        if !self.rows.get(target).is_some_and(|r| r.derelict) {
+            return false;
+        }
+        let rule = rules::derelict_picks(db.profile());
+        let computer = self.ai.contains(&picker.owner) || self.idle.contains(&picker.owner);
+        let race = self.attrs.race(picker.id).or_else(|| db.unit(picker.def).map(|d| d.race.as_str()));
+        (if computer { rule.computers_leave } else { rule.humans_leave })
+            && !(self.searching && rule.searching_takes)
+            && !rule.race_takes.is_some_and(|takes| race.is_some_and(|race| race.trim().eq_ignore_ascii_case(takes)))
     }
 }
 
@@ -303,10 +317,15 @@ pub(crate) fn candidate(
         && seen.is_none_or(|ids| ids.binary_search(&t.id).is_ok())
         && !db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target)
         && !switches.is_some_and(|s| s.blocked_for(t.id, u.owner))
-        && !derelicts.spares(u.owner, t.id)
+        && !derelicts.spares(db, u, t.id)
 }
 
 impl Sim {
+    /// Whether a hiding nebula keeps `t` from `u`'s own picks ([`rules::every_pick_asks_the_nebula`]).
+    pub(crate) fn nebula_hides(&self, db: &ContentDb, u: &Entity, t: &Entity) -> bool {
+        rules::every_pick_asks_the_nebula(db.profile()) && self.weapons.screened(u.id, t.id)
+    }
+
     /// Idle crafts take up the fight near them (see the module docs). Runs
     /// before the attack approach.
     pub(crate) fn assist_idle(&mut self) {
@@ -316,7 +335,7 @@ impl Sim {
             return;
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
-        let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared;
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         let stock_gates = self.a2_gate_transit();
@@ -361,7 +380,7 @@ impl Sim {
                     continue;
                 }
                 if let Some((_, by)) = self.engagement.hit.get(a.id)
-                    && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None, derelicts))
+                    && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None, derelicts) && !self.nebula_hides(&db, u, t))
                 {
                     pick = Some(t.id);
                     break;
@@ -370,7 +389,7 @@ impl Sim {
                     let reach = def.sensor.max(range);
                     // The idle craft's own pick passes over a target marked invalid for its team
                     // (`invalid_target`; the engine's valid-target test).
-                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t))).map(|t| t.id);
+                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t))).map(|t| t.id);
                     if pick.is_some() {
                         break;
                     }

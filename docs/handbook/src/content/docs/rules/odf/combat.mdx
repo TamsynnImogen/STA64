@@ -483,9 +483,11 @@ centre, the first listed winning a tie. That node is where the shot starts,
 where its muzzle is drawn, and the firing node its hit location measures from.
 Range and arc are tested once for the weapon, from the ship's centre.
 
-- A weapon with no usable node does not fire and does not reload. A ship does not
-  pick a target that lies behind a planet; a ship ordered to attack one keeps
-  closing until it has a line of fire, even when the target is in range.
+- A weapon with no usable node does not fire and does not reload. Choosing a
+  target does not ask for planets: a ship whose best target lies behind one
+  holds its fire, even with a worse target in the open. A ship ordered to
+  attack a target behind a planet keeps closing until it has a line of fire,
+  even when the target is in range.
 - Only the planet class blocks, by its bounding sphere; background planets and
   moons do not. A planet never blocks a shot at itself.
 - A slot without `weaponHardpoints#`, or one naming only nodes the model lacks,
@@ -543,8 +545,18 @@ scan radius, `rangeScan` or its longest weapon range if that is longer,
 counted from centre to centre in 3D (height included). The best of them is
 kept even when it is out of weapon reach: the craft then holds its fire and
 stays where it is, even while a lower-scoring enemy sits in reach. Under
-Armada I and Native rules only enemies in weapon reach are candidates. The
-score:
+Armada I and Native rules only enemies in weapon reach are candidates.
+
+Two kinds of enemy are no candidates in any Armada II profile, nor for an assist,
+a guard, an automatic special or an attack order without a target:
+
+- A derelict. An attack order on it still fires, and a craft on search and
+  destroy takes it. One race the original names is exempt and shoots derelicts
+  too. Under Armada I rules only a computer player's craft picks derelicts.
+- A unit inside a nebula with `hideContents` while the craft is outside, even
+  when a friend in the nebula sees it.
+
+The score:
 
 - Stock Armada II: `attackPower` divided by the candidate's current shields,
   or `attackPower` alone while its shields are below one point. A dangerous

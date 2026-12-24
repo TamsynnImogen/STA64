@@ -1640,8 +1640,9 @@ impl Weapons {
         events: &mut Vec<SimEvent>,
     ) {
         let (mut specials, mut rng) = (Specials::default(), Rng::new(1));
+        let (subsystems, attrs) = (Subsystems::default(), crate::attrs::Attrs::default());
         let mut alerts = crate::alert::Alerts::default();
-        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &[], &Table::new(), &mut specials, &Default::default(), &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), (&[], &[]), false, None);
+        self.step_with_perception(tick, units, db, crate::relations::Diplomacy::plain(teams), &[], &Table::new(), &mut specials, &subsystems, &mut rng, &Default::default(), &mut alerts, events, &mut Default::default(), super::targeting::Derelicts::of(&subsystems, &attrs, &[], &[]), false, None);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1660,15 +1661,13 @@ impl Weapons {
         alerts: &mut crate::alert::Alerts,
         events: &mut Vec<SimEvent>,
         sight: &mut crate::sensors::Memo,
-        // The AI and the idle seats: whose picks may be derelicts.
-        (ai_seats, idle_seats): (&[PlayerId], &[PlayerId]),
+        derelicts: super::targeting::Derelicts<'_>,
         cease_fire: bool,
         bounds: Option<(Vec3, Vec3)>,
     ) -> Vec<(usize, super::damage::ImpactRule)> {
         use super::damage::ImpactRule;
 
         self.ammunition.reload(tick, units, db);
-        let derelicts = super::targeting::Derelicts::of(db, subsystems, ai_seats, idle_seats);
         let upgrades = ShipUpgrades::collect(db, units);
         let stock_upgrades = db.profile().is_armada2();
         let normal_weapon_tree = db.tech_tree().filter(|_| db.rules().normal_weapon_tech());
@@ -2007,7 +2006,7 @@ impl Weapons {
                             && arc.allows(u, target.pos))
                 } else if trigger {
                     let primary_only = arc.custom.is_some() && w.cannon_targets.is_some_and(|rule| rule.primary);
-                    self.pick(db, u, w.range * range_factor, arc, &|t| fires_from(t).is_some(), planets(), units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, primary_only, &mut scored)
+                    self.pick(db, u, w.range * range_factor, arc, &|t| fires_from(t).is_some(), units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, primary_only, &mut scored)
                 } else {
                     None
                 };
@@ -2026,7 +2025,7 @@ impl Weapons {
                     grid.targets(u, rule, w.range * range_factor, specials.holographic_team(u.id, tick), affordable,
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
-                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), (switches, derelicts), teams, perception, seen, w.range * range_factor, affordable, rng)
+                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen, w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
                 };
@@ -2393,7 +2392,6 @@ impl Weapons {
         arc: ArcGate,
         // Whether a node of the mount can fire at the target (`fire_node`).
         clear: &dyn Fn(&Entity) -> bool,
-        planets: &super::fire_node::Planets,
         units: &'a Entities,
         teams: crate::relations::Diplomacy<'_>,
         perception: &Table<PlayerId>,
@@ -2479,13 +2477,13 @@ impl Weapons {
             let best = match *scored {
                 Some((r, best)) if r == reach => best.and_then(|id| units.get(id)),
                 _ => {
-                    // Armada II family: a candidate behind a planet (from the unit's centre) is
-                    // passed over before the best is chosen (read from the executable, static).
+                    // A planet in the way does not count here: the best one is held, and the shot waits
+                    // for a clear line (`clear`; Armada II family, read from the executable, static).
                     // The ordered target stays a candidate there (Roots, closing on it out of
                     // reach): when it scores best, the fire is held (read from the executable,
                     // static). Armada I and Native leave it out.
                     let left_out = |t: &Entity| !db.profile().is_armada2() && Some(t.id) == ordered;
-                    let candidates = units.iter().filter(|t| !left_out(t) && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t) && !invalid(t) && !planets.block(u.pos, t.pos, t.id));
+                    let candidates = units.iter().filter(|t| !left_out(t) && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t) && !invalid(t));
                     let best = super::targeting::best(db, u, reach, fire, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));
                     best
@@ -2496,7 +2494,7 @@ impl Weapons {
         let mut best: Option<(Fixed, &Entity)> = None;
         for t in units.iter() {
             let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
-            if !teams.units_enemy(Side::of(u, u.owner), Side::of(t, perceived)) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(u.owner, t.id) || !returns(t) || invalid(t) {
+            if !teams.units_enemy(Side::of(u, u.owner), Side::of(t, perceived)) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(db, u, t.id) || !returns(t) || invalid(t) {
                 continue;
             }
             let d = flat(u.pos, t.pos).1;

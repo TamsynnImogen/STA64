@@ -328,7 +328,12 @@ impl Sim {
             // team; a weapon with `ignoreValidAsTarget` picks among all enemies (read from the
             // executable, static; `combat::invalid_target`).
             let ignores = weapon.base.ignore_valid_as_target == Some(true);
-            combat.enemy_candidates_where(db, |enemy| ignores || !self.invalid_targets.marked(enemy.id, caster.owner))
+            // No derelicts, unless the caster is on search and destroy or of the exempt race.
+            let derelicts = crate::combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+            let derelicts = if matches!(self.scripted.job(caster.id), Some(crate::orders::Job::SearchAndDestroy)) { derelicts.searching() } else { derelicts };
+            combat.enemy_candidates_where(db, |enemy| {
+                (ignores || !self.invalid_targets.marked(enemy.id, caster.owner)) && (armada_one || !derelicts.spares(db, caster, enemy.id))
+            })
         } else {
             return None;
         };
