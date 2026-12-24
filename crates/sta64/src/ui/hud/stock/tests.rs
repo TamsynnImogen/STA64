@@ -3153,8 +3153,9 @@ fn the_trade_menu_needs_a_race_that_trades() {
     let opener = |denied: &[&str]| {
         let mut ship = sta_content::UnitDef::new("fx_cruiser", "craft");
         ship.raw = Arc::new(sta_odf::resolve("fx_cruiser", &mut |_| Some("cargo_ship = 1\n".to_owned())).unwrap());
-        let db = ContentDb::builder().profile(sta_content::Profile::Fo4).unit(ship).build().unwrap()
-            .with_trade_denied(denied.iter().map(|race| (*race).to_owned()).collect());
+        let db = ContentDb::builder().profile(sta_content::Profile::Fo4).unit(ship).build().unwrap();
+        let rules = db.rules().clone().with_trade_denied(denied.iter().map(|race| (*race).to_owned()).collect());
+        let db = db.with_rules(rules);
         let mut feed = feed(&Arc::new(db));
         Arc::make_mut(&mut feed.view).attrs.seats = vec![sta_sim::attrs::SeatView { player: feed.player, race: Some("alphan".into()), ..Default::default() }];
         fixed_opener(&feed, "trade")

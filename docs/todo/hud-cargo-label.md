@@ -6,6 +6,6 @@
 
 ## Follow-ups
 
-- [ ] An empty hold that last carried traded crew has the plain text colour; the original keeps the crew colour (static).
+- [x] An empty cargo ship has the palette's colour for a hold without a resource, not the crew's: the original drops the cargo with its last unit (static).
 - [ ] A cargo ship with mission goods: the original names the goods by a string key the mission gives (static); STA64 says "Cargo".
 - [ ] STA64's own HUD look names biomatter by its ordinary name for every race.

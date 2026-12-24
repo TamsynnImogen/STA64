@@ -7,6 +7,6 @@ purpose = "Whether faction may use trading stations and cargo ship trade menus"
 
 [support]
 status = "yes"
-note = "Race flag (default on): trade needs the cargo ship's race and the station's race to allow it. Armada I has no such key."
+note = "Race flag (default on): trade needs the cargo ship's race and the station's race to allow it, and the palette has the trade menu only when the player's race does. Armada I has no such key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
