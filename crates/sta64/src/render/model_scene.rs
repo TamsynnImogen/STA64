@@ -790,6 +790,8 @@ fn spawn_mesh(
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
             team,
+            // An effect model carries its material colour in the unlit base colour (`diffuse_tint`) and keeps it.
+            blend: if ctx.diffuse_tint { Default::default() } else { crate::render::hulls::HullBlend::from_name(drawn_blend(group, glow_mesh)) },
         },
         );
         // Read off the local mesh, before it is handed to the renderer; only a hull part's death sparks use it.

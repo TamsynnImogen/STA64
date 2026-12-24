@@ -41,7 +41,7 @@ struct HullParams {
     mhl: vec4<f32>,   // the highlight of a part with a specular map: colour and exponent (zero: none)
     emission_a: vec4<f32>,
     emission_b: vec4<f32>, // xy: sensors and weapons; zw: warp and impulse bloom boost
-    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it
+    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha (0: solid)
     bmin: vec4<f32>,  // a faded unit's part (hulls/fade.rs): its bounding box's lowest corner in its own space; w: 1 when known
     bsize: vec4<f32>, // the box's size
     // The game's ghost lighting material (#2244, `light.odf`), for a copy out of sight: in place of mamb, mdif, mspc.
@@ -503,5 +503,14 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         fade_here = unit_fade_at(local);
     }
     let c = shade(n, wp, t, sm, em);
-    return vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
+    let out = vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
+    // An additive group adds its lit colour whatever the texture's alpha holds (zero alpha: the premultiplied blend
+    // then only adds); a blended one covers by the texture's alpha.
+    if k.nmod.y > 1.5 {
+        return vec4<f32>(out.rgb, out.a * t.a);
+    }
+    if k.nmod.y > 0.5 {
+        return vec4<f32>(out.rgb * out.a, 0.0);
+    }
+    return out;
 }

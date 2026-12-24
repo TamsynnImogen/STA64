@@ -28,7 +28,8 @@ const fn spec(alpha_mode: AlphaMode, unlit: bool, double_sided: bool, reflectanc
 
 const OPAQUE: MaterialSpec = spec(AlphaMode::Opaque, false, false, 0.3);
 const BLEND: MaterialSpec = spec(AlphaMode::Blend, false, false, 0.3);
-/// Additive glow, e.g. engine and shield effects.
+/// Additive glow, e.g. engine and shield effects. Under the Stock look an `additive` group is lit as the hull is
+/// (`hulls::HullBlend`); this is the Refit look's and the skies'.
 const GLOW: MaterialSpec = spec(AlphaMode::Add, true, false, 0.0);
 /// Additive weapon or effect part seen from every side (beams, coils, cores).
 const EFFECT: MaterialSpec = spec(AlphaMode::Add, true, true, 0.0);
