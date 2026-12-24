@@ -220,8 +220,9 @@ pub struct BuildTipParts {
 pub enum StockTip {
     /// A build item: class text, hotkey label and cost line.
     Build(BuildTipParts),
-    /// A special-weapon button: its text, then the text of the weapon's `hotkeyLabel` key when it has one.
-    Special(Option<String>),
+    /// A special-weapon button: its text, then the text of the weapon's `hotkeyLabel` key when it has one, and what the
+    /// player's technology lacks for it.
+    Special { hotkey: Option<String>, requirements: Vec<sta_content::techtree::Unmet> },
     /// A resource template with two native `%d` number slots (crew stock and capacity).
     TwoNumbers(i64, i64),
     /// Fleet Operations system detail: class tooltip followed by its authored verbose text.
@@ -242,17 +243,22 @@ pub fn class_details(short: &str, verbose: Option<&str>, look: Lookup) -> String
 }
 
 /// A special-weapon button's tooltip: the weapon's text and, after a space, its `hotkeyLabel` text. The verbose form
-/// goes on with the colon string, a line break and the weapon's `verboseTooltip` text when it has one. Read from the
-/// executable, static; the original also lists the technology the weapon lacks there, which STA64 does not.
-pub fn special(short: &str, label: Option<&str>, verbose: Option<&str>, look: Lookup) -> String {
+/// goes on with the colon string, a line break and the weapon's `verboseTooltip` text when it has one,
+/// and then a line for each unmet requirement (`None`: the short form). Read from the executable, static.
+pub fn special(short: &str, label: Option<&str>, verbose: Option<(Option<&str>, &[sta_content::techtree::Unmet])>, look: Lookup) -> String {
     let mut out = look(short);
     if let Some(label) = label {
         push_label(&mut out, label, look);
     }
-    if let Some(verbose) = verbose.filter(|key| !key.trim().is_empty()) {
+    let Some((text, requirements)) = verbose else { return out };
+    if let Some(text) = text.filter(|key| !key.trim().is_empty()) {
         out.push_str(&separator(look, TOOLTIP_SEPARATE_KEY, TOOLTIP_SEPARATOR_FALLBACK));
         out.push('\n');
-        out.push_str(&look(verbose));
+        out.push_str(&look(text));
+    }
+    for unmet in requirements {
+        out.push('\n');
+        out.push_str(&requirement(unmet, look));
     }
     out
 }
@@ -550,9 +556,11 @@ mod tests {
             other => other.to_owned(),
         };
         assert_eq!(special("K_BEAM", Some("K_KEY"), None, &look), "Zed Beam <F4>", "no separator before the label");
-        assert_eq!(special("K_BEAM", Some("K_KEY"), Some("K_ABOUT"), &look), "Zed Beam <F4>!\nAbout the beam.");
+        assert_eq!(special("K_BEAM", Some("K_KEY"), Some((Some("K_ABOUT"), &[])), &look), "Zed Beam <F4>!\nAbout the beam.");
         assert_eq!(special("K_BEAM", Some("K_NONE"), None, &look), "Zed Beam", "a label the table lacks");
-        assert_eq!(special("K_BEAM", None, Some("K_ABOUT"), &look), "Zed Beam!\nAbout the beam.");
+        assert_eq!(special("K_BEAM", None, Some((Some("K_ABOUT"), &[])), &look), "Zed Beam!\nAbout the beam.");
+        let lacks = [sta_content::techtree::Unmet::Missing("K_LAB".into())];
+        assert_eq!(special("K_BEAM", None, Some((None, &lacks)), &look), "Zed Beam\nneeds K_LAB");
     }
 
     #[test]

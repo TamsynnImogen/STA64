@@ -134,6 +134,8 @@ pub(crate) struct CargoStatus {
     pub amount: Fixed,
     pub capacity: Fixed,
     pub resource: Option<u8>,
+    /// The resource last carried, also with an empty hold.
+    pub carried: Option<u8>,
     pub fraction: f32,
 }
 
@@ -214,6 +216,7 @@ pub(crate) fn selected(feed: &HudFeed, source: &StatusFeed) -> SelectedStatus {
             amount: c.amount,
             capacity: c.capacity,
             resource: c.resource,
+            carried: c.carried,
             fraction: if capacity > 0.0 {
                 (c.amount.to_f32() / capacity).clamp(0.0, 1.0)
             } else {

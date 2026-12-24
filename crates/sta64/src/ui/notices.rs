@@ -235,7 +235,10 @@ impl Tooltip {
         let shown = rest >= delays.short;
         match &self.stock {
             Some(StockTip::Build(p)) if shown => Some(if verbose { build_verbose(p, look) } else { build_short(p, look) }),
-            Some(StockTip::Special(label)) if shown => Some(special(&self.short, label.as_deref(), self.verbose.as_deref().filter(|_| verbose), look)),
+            Some(StockTip::Special { hotkey, requirements }) if shown => {
+                let more = verbose.then(|| (self.verbose.as_deref(), requirements.as_slice()));
+                Some(special(&self.short, hotkey.as_deref(), more, look))
+            }
             Some(StockTip::TwoNumbers(first, second)) if shown => {
                 let key = if verbose { self.verbose.as_deref().unwrap_or(&self.short) } else { &self.short };
                 Some(two_numbers(key, *first, *second, look))

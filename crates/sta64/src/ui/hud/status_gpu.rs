@@ -8,6 +8,7 @@ use sta_sim::{EntityId, Fixed};
 
 use super::layout::R;
 use super::model::{self, HudFeed, Info};
+use super::cargo_label;
 use super::status::{self, JobState, QueueItem, SelectedStatus, StatusFeed};
 use super::stock::{self, layout::StockLayout};
 use super::{HudConfig, HudLayoutRes, HudRoot};
@@ -54,7 +55,10 @@ pub(super) enum LiveValue {
     Construction(f32),
     ConstructionPercent,
     Cargo(f32),
+    /// STA64's own cargo text.
     CargoAmount,
+    /// The mounted game's cargo text ([`cargo_label`]).
+    CargoLabel,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +69,7 @@ struct Shape {
     queue: Vec<QueueShape>,
     cargo: bool,
     cargo_resource: Option<u8>,
+    cargo_carried: Option<u8>,
     construction: bool,
     slots: Vec<(usize, R)>,
     speed_queue: bool,
@@ -372,6 +377,7 @@ fn stock_shape(
             .collect(),
         cargo: status.cargo.is_some(),
         cargo_resource: status.cargo.and_then(|c| c.resource),
+        cargo_carried: status.cargo.and_then(|c| c.carried),
         construction: status.construction.is_some(),
         slots,
         speed_queue,
@@ -418,6 +424,7 @@ fn lcars_shape(
             .collect(),
         cargo: status.cargo.is_some(),
         cargo_resource: status.cargo.and_then(|c| c.resource),
+        cargo_carried: status.cargo.and_then(|c| c.carried),
         construction: status.construction.is_some(),
         slots: Vec::new(),
         speed_queue: false,
@@ -588,6 +595,11 @@ fn draw_stock(
             LiveValue::Construction(r.w),
         );
     }
+    // The game's cargo text has the captain's area, unless the craft has a captain's name to show there.
+    let captain = matches!(info, Info::Single(single) if single.captain.as_deref().is_some_and(|name| !name.trim().is_empty()));
+    let native_label = status.cargo.filter(|_| !captain).and_then(|cargo| cargo_label::text(feed, &cargo))
+        .zip(layout.at(origin, "infoSingleCaptainTextArea"))
+        .map(|(value, r)| (r, value));
     if let Some(cargo) = status.cargo
         && let Some(r) = shape.cargo_bar
     {
@@ -603,17 +615,21 @@ fn draw_stock(
         );
         // Thin native bars keep their fill; add the optional numeric label
         // only when a full line fits inside the authored rectangle.
-        if r.h >= theme.micro_size.max(16.0) {
-            text(
-                commands,
-                root,
-                R::new(r.x, r.y, r.w, r.h),
-                cargo_text(feed, cargo.amount, cargo.capacity, cargo.resource),
-                theme,
-                Some(LiveValue::CargoAmount),
-                true,
-            );
+        if native_label.is_none() && r.h >= theme.micro_size.max(16.0) {
+            let (value, live) = match cargo_label::text(feed, &cargo) {
+                Some(label) => (label, LiveValue::CargoLabel),
+                None => (cargo_text(feed, cargo.amount, cargo.capacity, cargo.resource), LiveValue::CargoAmount),
+            };
+            text(commands, root, R::new(r.x, r.y, r.w, r.h), value, theme, Some(live), true);
         }
+    }
+    if let Some(cargo) = status.cargo
+        && let Some((r, value)) = native_label
+    {
+        let colour = cargo.resource.or(cargo.carried)
+            .map_or(theme.text, |slot| stock::resource_colour(layout, usize::from(slot) + 2, theme.text));
+        let entity = stock::info_text(commands, root, r, value, colour, theme.small_size, None);
+        commands.entity(entity).insert(LiveValue::CargoLabel);
     }
 }
 
@@ -896,6 +912,7 @@ pub(super) fn update_values(
             LiveValue::CargoAmount => status
                 .cargo
                 .map(|c| cargo_text(&feed, c.amount, c.capacity, c.resource)),
+            LiveValue::CargoLabel => status.cargo.and_then(|c| cargo_label::text(&feed, &c)),
             _ => None,
         };
         if let Some(value) = value
@@ -1344,6 +1361,7 @@ mod tests {
             amount: Fixed::ZERO,
             capacity: Fixed::from_int(150),
             resource: None,
+            carried: None,
             fraction: 0.0,
         });
         let shape = stock_shape(EntityId(7), &status, &layout, &info(true), false);
@@ -1403,6 +1421,47 @@ mod tests {
         );
     }
 
+    /// The Armada II family's cargo text stands in the captain's area in the resource's colour, and the bar has none;
+    /// Armada I keeps STA64's own text in the bar, and so does a craft with a captain's name.
+    #[test]
+    fn the_games_cargo_text_takes_the_captains_area() {
+        use bevy::ecs::system::RunSystemOnce;
+        use sta_content::Profile;
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        cfg.panels.insert("info".into(), Panel { area: Some(Rect { x: 20, y: 800, w: 800, h: 300 }), ..Default::default() });
+        cfg.rects.insert("infoSingleDilithiumBarArea".into(), Rect { x: 100, y: 100, w: 400, h: 64 });
+        cfg.rects.insert("infoSingleCaptainTextArea".into(), Rect { x: 100, y: 200, w: 400, h: 40 });
+        for (profile, captain, own_area) in [
+            (Profile::Sta2Classic, None, true), (Profile::Fo3, None, true), (Profile::FleetOps4, None, true),
+            (Profile::Fo4, None, true), (Profile::Fo4, Some("Ada"), false), (Profile::Sta1Classic, None, false),
+        ] {
+            let db = sta_content::ContentDb::builder().profile(profile).features(profile.features()).build().unwrap();
+            let feed = HudFeed { content: Some(std::sync::Arc::new(db)), ..Default::default() };
+            let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+            let status = SelectedStatus {
+                cargo: Some(status::CargoStatus {
+                    amount: Fixed::from_int(50), capacity: Fixed::from_int(100), resource: Some(2), carried: Some(2), fraction: 0.5,
+                }),
+                ..Default::default()
+            };
+            let mut selected = info(false);
+            if let Info::Single(single) = &mut selected { single.captain = captain.map(str::to_owned); }
+            let shape = stock_shape(EntityId(7), &status, &layout, &selected, false);
+            let metal = stock::resource_colour(&layout, 4, Color::BLACK);
+            let mut world = World::new();
+            let root = world.spawn_empty().id();
+            world.run_system_once(move |mut commands: Commands| {
+                draw_stock(&mut commands, root, &feed, &status, &shape, &layout, &Theme::default(), &selected);
+            }).unwrap();
+            let texts: Vec<_> = world.query::<(&LiveValue, &SpriteText)>().iter(&world).map(|(live, text)| (*live, text.text.clone(), text.color)).collect();
+            let [(live, text, colour)] = &texts[..] else { panic!("{profile:?}: {} texts", texts.len()) };
+            let own = profile == Profile::Sta1Classic;
+            assert_eq!(matches!(live, LiveValue::CargoAmount), own, "{profile:?}");
+            assert_eq!(text, if own { "METAL 50/100" } else { "Metal: 50" }, "{profile:?}");
+            assert_eq!(*colour == metal, own_area, "{profile:?} {captain:?}");
+        }
+    }
+
     #[test]
     fn thin_native_cargo_bar_keeps_its_fill_without_overflowing_text() {
         use bevy::ecs::system::RunSystemOnce;
@@ -1438,6 +1497,7 @@ mod tests {
                     amount: Fixed::from_int(50),
                     capacity: Fixed::from_int(100),
                     resource: Some(0),
+                    carried: Some(0),
                     fraction: 0.5,
                 }),
                 ..Default::default()
@@ -1709,6 +1769,7 @@ mod tests {
             queue: Vec::new(),
             cargo: false,
             cargo_resource: None,
+            cargo_carried: None,
             construction: false,
             slots: Vec::new(),
             speed_queue: false,

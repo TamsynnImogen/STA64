@@ -147,7 +147,7 @@ fn one(unit: u32, odf: &str) -> (u32, String) {
 #[test]
 fn an_items_key_builds_it_whatever_page_is_open_once_per_press() {
     for profile in FAMILY {
-        for page in [Page::Top, Page::Build, Page::Formations] {
+        for page in [Page::Top, Page::Build, Page::VesselLog] {
             let mut app = game(profile, &[YARD]);
             app.world_mut().resource_mut::<HudState>().page = page;
             assert_eq!(built(&mut app, &[], KeyCode::KeyJ), [one(YARD, "bk_scout")], "{profile:?} {page:?}: the yard has no barge");
@@ -257,6 +257,27 @@ fn a_rigs_key_starts_the_placement_and_closes_the_build_menu() {
             let state = app.world().resource::<HudState>();
             assert!(matches!(&state.placing, Some(Armed { builder: EntityId(RIG), odf, .. }) if odf == "bk_yard"), "{profile:?}");
             assert_eq!((state.targeting, state.page), (None, Page::Top), "{profile:?}");
+        }
+    }
+}
+
+#[test]
+fn a_press_closes_the_palettes_other_menus_but_the_ai_menu() {
+    for profile in FAMILY {
+        for (unit, page, after) in [
+            (YARD, Page::Formations, Page::Top), (YARD, Page::Native(1), Page::Top), (YARD, Page::Native(2), Page::Native(2)),
+            (LAB, Page::Build, Page::Top), (YARD, Page::Build, Page::Build),
+        ] {
+            let mut native = native(Some(MAP));
+            native.groups = vec!["normal".into(), "orders".into(), "ai".into()];
+            let mut app = game_of(feed(profile, &[unit]), native);
+            app.world_mut().resource_mut::<HudState>().page = page;
+            assert_eq!(built(&mut app, &[], KeyCode::KeyJ), [one(unit, "bk_scout")], "{profile:?} {page:?}");
+            assert_eq!(app.world().resource::<HudState>().page, after, "{profile:?} {page:?}");
+            // A key without an item closes nothing.
+            app.world_mut().resource_mut::<HudState>().page = page;
+            press(&mut app, &[], KeyCode::KeyQ);
+            assert_eq!(app.world().resource::<HudState>().page, page, "{profile:?} {page:?}");
         }
     }
 }

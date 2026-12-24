@@ -51,6 +51,7 @@ pub(in crate::ui) mod readouts;
 pub mod stock;
 mod special_hotkeys;
 mod build_hotkeys;
+mod cargo_label;
 mod status;
 mod status_gpu;
 
@@ -849,8 +850,7 @@ fn press(
                 if *site {
                     state.arm_placement(*builder, *what, odf.clone());
                 }
-                // A construction ship's or an evolving craft's press closes the build menu; a yard's leaves it.
-                if state.page == Page::Build && (*site || model::builder(&feed).and_then(|first| feed.def(first)).is_some_and(sta_content::UnitDef::is_evolver)) {
+                if build_hotkeys::closes(stock.as_deref(), &feed, state.page, *site) {
                     state.page = Page::Top;
                 }
                 if *site {

@@ -58,6 +58,12 @@ impl HudFeed {
             .filter(|u| crate::input::select::selectable(u)).collect()
     }
 
+    /// Whether the player's race calls biomatter by its other name (Roots; read from the executable, static).
+    pub(super) fn alternative_biomatter(&self) -> bool {
+        let race = self.view.attrs.seats.iter().find(|s| s.player == self.player).and_then(|s| s.race.as_deref()).unwrap_or("");
+        self.content.as_deref().is_some_and(|db| db.race_alternative_biomatter(race))
+    }
+
     pub(super) fn def(&self, u: &UnitView) -> Option<&UnitDef> {
         self.content.as_deref().and_then(|c| c.unit(u.def))
     }
@@ -800,8 +806,20 @@ pub(super) fn ready_item(feed: &HudFeed, producer: &UnitView, odf: &str) -> Opti
 pub(super) fn special_tip(feed: &HudFeed, act: &Act) -> Option<super::stock::tooltip_text::StockTip> {
     let (Act::Special(key) | Act::Target(TargetMode::Special(key))) = act else { return None };
     super::build_hotkeys::rules::BuildKeyRules::of(feed.content.as_deref()?.profile())?;
-    let label = selected_special_weapon(feed, *key)?.raw.str("hotkeyLabel").map(str::trim).filter(|label| !label.is_empty());
-    Some(super::stock::tooltip_text::StockTip::Special(label.map(str::to_owned)))
+    let weapon = selected_special_weapon(feed, *key)?;
+    let label = weapon.raw.str("hotkeyLabel").map(str::trim).filter(|label| !label.is_empty());
+    let hotkey = label.map(str::to_owned);
+    Some(super::stock::tooltip_text::StockTip::Special { hotkey, requirements: weapon_requirements(feed, weapon) })
+}
+
+/// What the player's technology still lacks for `weapon`, by the technology tree.
+fn weapon_requirements(feed: &HudFeed, weapon: &sta_content::WeaponDef) -> Vec<Unmet> {
+    let Some(db) = feed.content.as_deref() else { return Vec::new() };
+    let race = feed.selected_units().first().and_then(|unit| feed.def(unit)).map_or("", |def| def.race.as_str());
+    match db.tech_tree().map(|tree| tree.availability(&weapon.odf, &tech_state(feed, db, race, feed.player))) {
+        Some(Availability::Locked { unmet, .. }) => unmet.into_iter().map(|unmet| name_requirement(db, &feed.texts, unmet)).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Index of the first build item that is not locked whose hotkey label names a key `pressed` reports.
@@ -850,7 +868,7 @@ pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[
     let player_race = feed.view.attrs.seats.iter().find(|s| s.player == feed.player).and_then(|s| s.race.as_deref()).unwrap_or("");
     let officers = crate::ui::hud::officer_text::res_key(Some(db), player_race);
     // Roots: the user team's race may call biomatter by its other name (read from the executable, static).
-    let biomatter = if db.race_alternative_biomatter(player_race) { "GUI_CP_BIOMA_ALT_RES" } else { "GUI_CP_BIOMATTER_RES" };
+    let biomatter = if feed.alternative_biomatter() { "GUI_CP_BIOMA_ALT_RES" } else { "GUI_CP_BIOMATTER_RES" };
     let roots = db.profile() == sta_content::Profile::Fo4;
     let cost_shown = if roots { Shown::NonZero } else { Shown::AboveZero };
     let slot = |slot: usize, key: &'static str| CostPart {

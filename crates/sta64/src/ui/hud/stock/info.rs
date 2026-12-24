@@ -33,7 +33,7 @@ pub(in crate::ui::hud) enum StockText {
 
 /// Mod-authored captions belong to the mounted game. Keep explicit empty
 /// translations and fall back to STA64 strings only for absent game keys.
-fn magazine_caption(feed: &HudFeed, key: &str, fallback: &str) -> String {
+pub(in crate::ui::hud) fn magazine_caption(feed: &HudFeed, key: &str, fallback: &str) -> String {
     if let Some(value) = feed.texts.get(key) {
         return value.to_owned();
     }
@@ -278,7 +278,7 @@ pub(super) fn picture(commands: &mut Commands, root: Entity, r: R, name: &str, f
         .with_child((node(r), Pickable::IGNORE, GuiImage::new(name).with_frame(frame)));
 }
 
-pub(super) fn text(commands: &mut Commands, root: Entity, r: R, value: String, color: Color, size: f32, kind: Option<StockText>) -> Entity {
+pub(in crate::ui::hud) fn text(commands: &mut Commands, root: Entity, r: R, value: String, color: Color, size: f32, kind: Option<StockText>) -> Entity {
     // Name and class lines and the numbers beside the bars: left, vertically centred (the
     // original's rule for these elements; grade in `stock_font::StockPlace`).
     let style = SpriteTextStyle::default().stock_label().placed(HAlign::Left, VAlign::Centre);
@@ -533,8 +533,7 @@ fn resource_tip(feed: &HudFeed, layout: Option<&StockLayout>, id: usize) -> Opti
         4 => "METAL",
         5 => {
             // Roots: the player's race may call it by its other name (read from the executable, static).
-            let race = feed.view.attrs.seats.iter().find(|s| s.player == feed.player).and_then(|s| s.race.as_deref()).unwrap_or("");
-            if feed.content.as_deref().is_some_and(|db| db.race_alternative_biomatter(race)) { "BIOMA_ALT" } else { "BIOMATTER" }
+            if feed.alternative_biomatter() { "BIOMA_ALT" } else { "BIOMATTER" }
         }
         _ => return None,
     };
@@ -543,7 +542,7 @@ fn resource_tip(feed: &HudFeed, layout: Option<&StockLayout>, id: usize) -> Opti
 
 /// Stock A2's resource palette (read from the executable, static). Roots' authored
 /// resource_N_color overrides take priority, including white or black.
-fn resource_colour(layout: &StockLayout, id: usize, fallback: Color) -> Color {
+pub(in crate::ui::hud) fn resource_colour(layout: &StockLayout, id: usize, fallback: Color) -> Color {
     if let Some(colour) = layout.colour(&format!("resource_{id}_color")) {
         return colour;
     }
