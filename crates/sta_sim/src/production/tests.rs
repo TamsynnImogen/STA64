@@ -113,6 +113,24 @@ fn evolution_charges_once_and_consumes_the_embryo_at_completion() {
     assert_eq!(dilithium(&sim), Fixed::from_int(40));
 }
 
+/// What an evolver turns into, a ship or a station, takes its name by the name setter's rule.
+#[test]
+fn what_an_evolver_turns_into_keeps_its_name() {
+    use crate::craft_names_handover_tests::{row, set_names, shown};
+    let mut sim = evolution_game();
+    set_names(&mut sim, &[("fx_embryo", &["Aster"]), ("fx_evolved_ship", &["Birch", "Aster"]), ("fx_evolved_station", &["Cedar"])]);
+    for (product, at, want_row) in [("fx_evolved_ship", None, Some(1)), ("fx_evolved_station", Some(v(100, 220)), None)] {
+        let embryo = spawn(&mut sim, "fx_embryo", v(100, 220));
+        assert_eq!(shown(&sim, embryo), "Aster");
+        assert!(build(&mut sim, embryo, product, at));
+        let new = (0..40).find_map(|_| sim.step(&[]).events.iter().find_map(|e| match e {
+            SimEvent::Replaced { old, new, .. } if *old == embryo => Some(*new),
+            _ => None,
+        })).expect("evolution completed");
+        assert_eq!((shown(&sim, new).as_str(), row(&sim, new).map(|n| n.row)), ("Aster", want_row), "{product}");
+    }
+}
+
 #[test]
 fn a_built_research_pod_keeps_its_inherited_race_across_saves() {
     let mut yard = UnitDef::new("fixture_yard", "shipyard");

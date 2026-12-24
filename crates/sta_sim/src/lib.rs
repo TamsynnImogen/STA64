@@ -57,6 +57,8 @@ pub mod alert;
 #[cfg(test)]
 mod craft_names_tests;
 #[cfg(test)]
+mod craft_names_handover_tests;
+#[cfg(test)]
 mod alert_tests;
 pub mod mission_objects;
 pub mod mission_switches;

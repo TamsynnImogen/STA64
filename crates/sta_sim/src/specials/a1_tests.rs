@@ -670,3 +670,25 @@ fn the_engineering_team_raises_each_shield_facing_to_its_own_cap() {
     sim.a1_engineering(&db, id, Fixed::ONE / Fixed::from_int(2));
     assert_eq!(sim.units.get(id).unwrap().shields.now, [20, 10, 10, 10].map(Fixed::from_int));
 }
+
+/// A combat copy carries its original's name: Armada I hands it the entry, with no letter; the
+/// Armada II family sets the name, and the original counts.
+#[test]
+fn a_combat_copy_carries_the_name_of_its_original() {
+    use crate::craft_names::CraftName;
+    use crate::craft_names_handover_tests::{row, set_names, shown};
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = world_reflecting_in(profile, None, &[K::Gemini], Fixed::from_int(6000), None);
+        set_names(&mut sim, &[("ship", &["Aster", "Birch", "Cedar"])]);
+        let caster = spawn(&mut sim, "caster", 1, 0);
+        let ship = spawn(&mut sim, "ship", 3, 130);
+        let name = row(&sim, ship).unwrap();
+        let out = sim.step(&[special(caster, 0, Target::Entity(ship))]);
+        let copy = *out.view.a1_specials.copies.first().expect("a copy");
+        let a1 = profile == Profile::Sta1Classic;
+        assert_eq!(row(&sim, copy), Some(CraftName { row: name.row, repeat: u32::from(!a1) }), "{profile:?}");
+        if !a1 {
+            assert_eq!(shown(&sim, copy), format!("{}-A", shown(&sim, ship)));
+        }
+    }
+}
