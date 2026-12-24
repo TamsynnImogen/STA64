@@ -20,6 +20,7 @@ use crate::Sim;
 
 use super::SpecialKind;
 
+mod rules;
 mod utility;
 use utility::{Situation, distance, hull_ratio};
 

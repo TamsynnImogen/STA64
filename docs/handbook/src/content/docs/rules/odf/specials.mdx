@@ -18,6 +18,8 @@ sources:
   - crates/sta_sim/src/specials/stock.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/specials/a2/
+  - crates/sta_sim/src/specials/automatic/rules.rs
+  - crates/sta_sim/src/specials/automatic/utility.rs
   - crates/sta_sim/src/combat/boarding.rs
   - crates/sta_sim/src/specials/fleet_ops4.rs
   - crates/sta_sim/src/specials/a2_federation.rs
@@ -241,6 +243,15 @@ Two specials are the same mode when they have the same weapon class and the
 same ordnance (or neither has one); every Fleet Operations build also asks for
 the same `buttonSlot`. A weapon of a mode already in the list takes no place of
 its own.
+
+### What a computer player casts
+
+A computer player compares its ready specials and casts the one with the
+highest score. In Armada II, Fleet Operations and Roots, a special that only
+does damage scores its ordnance's `damageBase` divided by the
+`specialEnergyCost`. One that costs nothing comes before every other special,
+so give a strong damage special a cost if the computer should keep using the
+ship's other specials.
 
 ### Several ships selected
 

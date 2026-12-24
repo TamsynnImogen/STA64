@@ -11,6 +11,8 @@ use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
 
+use super::rules::scores_damage_specials;
+
 pub(super) fn distance(a: Vec3, b: Vec3) -> Fixed {
     let squared = [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter()
         .map(|(a, b)| u128::from(a.to_bits().abs_diff(b.to_bits())).pow(2))
@@ -145,6 +147,16 @@ fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect, rng: &mu
 pub(super) fn growing_field_draw(rng: &mut crate::Rng) -> Fixed {
     const STEPS: u64 = 100_000;
     Fixed::from_int((rng.next_u64() % (STEPS + 1)) as i32) / Fixed::from_int(4 * STEPS as i32)
+}
+
+/// The score of a special that only does damage: its base damage per point of special energy a shot costs,
+/// whatever its target. A shot that costs nothing beats every other special ([`score_ratio`]); one without
+/// damage, or one that gives energy, has no score.
+fn damage_per_energy(weapon: &WeaponDef) -> Option<Fixed> {
+    if weapon.energy_cost < Fixed::ZERO {
+        return None;
+    }
+    score_ratio(weapon.damage, weapon.energy_cost).filter(|score| *score > Fixed::ZERO)
 }
 
 /// The mean position of `units` (not empty).
@@ -410,6 +422,7 @@ impl Sim {
                     Fixed::ONE
                 }
             }
+            A2Effect::Damage if scores_damage_specials(db.profile()) => damage_per_energy(weapon)?,
             // Armada II family: the growing-field cannon and the repulsion wave score the situation
             // and not the unit (read from the executable, static).
             effect if !armada_one => area_score(db, combat, effect, rng)?,
