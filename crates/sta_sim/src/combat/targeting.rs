@@ -325,22 +325,38 @@ pub(crate) fn candidate(
 }
 
 impl Sim {
-    /// The attacks that end because their target lost its crew since the last call
-    /// ([`rules::a_lost_crew_ends_a_humans_attack`]). An order on a unit that was a derelict already is not one.
+    /// The attacks on units that lost their crew since the last call ([`rules::a_lost_crew_ends_a_humans_attack`]).
+    /// A human's end. One that goes on has lost the target it was ordered or picked for, and becomes an attack
+    /// without a target, which goes for a living enemy in reach and else stays on the derelict
+    /// ([`Self::keeps_derelict`]). Called after every order and at the end of the tick, so an order given on a unit
+    /// that is a derelict already stands.
     pub(crate) fn end_attacks_on_lost_crews(&mut self) {
         let lost = self.subsystems.take_lost_crews();
-        let Some(db) = self.content.clone().filter(|db| !lost.is_empty() && rules::a_lost_crew_ends_a_humans_attack(db.profile())) else { return };
+        if lost.is_empty() {
+            return;
+        }
+        let Some(db) = self.content.clone().filter(|db| rules::a_lost_crew_ends_a_humans_attack(db.profile())) else { return };
         let rule = rules::derelict_picks(db.profile());
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
-        let ended: Vec<_> = lost.into_iter().flat_map(|target| self.weapons.attackers_of(target)).filter(|&id| {
+        let (go_on, ended): (Vec<_>, Vec<_>) = lost.into_iter().flat_map(|target| self.weapons.attackers_of(target)).partition(|&id| {
             self.units.get(id).is_some_and(|unit| {
-                let computer = self.script_ai_team(unit.owner).unwrap_or_else(|| self.setup_computer_seat(unit.owner));
                 let searches = matches!(self.scripted.job(id), Some(crate::orders::Job::SearchAndDestroy));
                 let derelicts = if searches { derelicts.searching() } else { derelicts };
-                !computer && !derelicts.exempt(&db, unit, &rule)
+                self.a2_computer_seat(unit.owner) || derelicts.exempt(&db, unit, &rule)
             })
-        }).collect();
+        });
         self.end_attacks(&ended);
+        for id in go_on {
+            self.scripted.attack_on_without_a_target(id);
+        }
+    }
+
+    /// Whether `u`, attacking without a target, stays on `t` for want of a living enemy although it leaves
+    /// derelicts alone in its picks: a computer's unit in the Armada II family (read from the executable, static).
+    pub(crate) fn keeps_derelict(&self, db: &ContentDb, u: &Entity, t: EntityId) -> bool {
+        rules::a_lost_crew_ends_a_humans_attack(db.profile())
+            && self.a2_computer_seat(u.owner)
+            && self.subsystems.get(t).is_some_and(|row| row.derelict)
     }
 
     /// Whether a hiding nebula keeps `t` from `u`'s own picks ([`rules::every_pick_asks_the_nebula`]).

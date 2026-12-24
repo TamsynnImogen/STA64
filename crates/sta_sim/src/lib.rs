@@ -1857,17 +1857,18 @@ impl WorldSource for Sim {
             {
                 captured.push(owner);
             }
+            // A later order of the batch on the same unit stands.
+            self.end_attacks_on_lost_crews();
         }
         if !self.script_paused {
             for c in std::mem::take(&mut self.held_orders) {
                 if !self.apply(&c) {
                     self.events.push(SimEvent::Rejected { player: c.player, seq: c.seq });
                 }
+                self.end_attacks_on_lost_crews();
             }
         }
         self.resolve_owner_changes();
-        // The crews the orders and scripts of this tick took, before anything fires.
-        self.end_attacks_on_lost_crews();
         // Resolve only after the complete ordered batch: another transfer in
         // this batch can restore an asset. No transient candidate is persisted.
         let undecided = self.only_stranded_seats_left(&captured);

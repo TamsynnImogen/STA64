@@ -129,6 +129,8 @@ impl Sim {
         sim.refresh_seat_rules();
         sim.refresh_ship_upgrades();
         sim.assign_craft_names();
+        // The map's own derelicts: nothing attacks them yet, and the first order on one stands.
+        sim.end_attacks_on_lost_crews();
         (sim, warnings)
     }
 

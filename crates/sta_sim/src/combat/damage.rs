@@ -632,7 +632,8 @@ impl SubsystemRow {
 pub struct Subsystems {
     rows: Table<SubsystemRow>,
     a1_remainders: Table<Fixed>,
-    /// The units that became derelicts since [`Self::take_lost_crews`]; empty between ticks, so not saved.
+    /// The units that became derelicts since [`Self::take_lost_crews`]. Emptied after the setup, after every order
+    /// and at the end of the tick, so it is not saved.
     lost_crews: Vec<EntityId>,
 }
 

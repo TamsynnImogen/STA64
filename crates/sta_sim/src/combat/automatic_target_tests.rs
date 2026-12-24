@@ -100,6 +100,39 @@ fn the_armada_two_family_leaves_derelicts_alone_without_an_order() {
     }
 }
 
+/// An attack without a target (a computer player's free attack, a script's) and an ordered one: when the target
+/// loses its crew, a computer's unit stays on it until a living enemy is in reach, and a human's stops (read from
+/// the executable, static).
+#[test]
+fn a_computers_attack_stays_on_its_new_derelict_until_a_living_enemy_is_in_reach() {
+    for profile in ARMADA_TWO {
+        for (control, computer) in [(Control::Ai("any".into()), true), (Control::Human, false), (Control::Idle, false)] {
+            for ordered in [false, true] {
+                let what = format!("{profile:?} {control:?} ordered {ordered}");
+                let mut sim = game(profile, control.clone(), false);
+                let target = put(&mut sim, "st_target", PlayerId(2), v(0, 250));
+                sim.units.get_mut(target).unwrap().crew = Some([Fixed::from_int(50); 2]);
+                let shooter = put(&mut sim, "st_destroy", PlayerId(1), v(0, 0));
+                let units = vec![shooter];
+                order(&mut sim, if ordered { Order::Attack { units, target } } else { Order::AttackAny { units } });
+                assert_eq!(sim.weapons.attack_of(shooter), Some(target), "{what}: before");
+                WorldSource::step(&mut sim, &[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(target, Fixed::ZERO)) }]);
+                for _ in 0..10 {
+                    WorldSource::step(&mut sim, &[]);
+                }
+                assert_eq!(sim.weapons.attack_of(shooter), computer.then_some(target), "{what}: after");
+                if computer {
+                    let crewed = put(&mut sim, "st_target", PlayerId(2), v(100, 300));
+                    for _ in 0..10 {
+                        WorldSource::step(&mut sim, &[]);
+                    }
+                    assert_eq!(sim.weapons.attack_of(shooter), Some(crewed), "{what}: a living enemy");
+                }
+            }
+        }
+    }
+}
+
 /// The attack of a unit on search and destroy, and that of the exempt race, outlasts the crew of its target on a
 /// human's seat too (read from the executable, static).
 #[test]

@@ -472,23 +472,25 @@ fn an_attack_goes_on_when_only_the_real_owner_changes() {
 
 /// The Armada II family: when its target loses its crew, by a script or by fire, the attack of a human's craft
 /// ends, ordered or picked, and that of a computer's goes on (measured in Roots). A mission's computer side counts
-/// as a computer, and the AI-team flag a script leaves on a seat decides.
+/// as a computer, an idle seat elsewhere as a human, and the AI-team flag a script leaves on a seat decides.
 #[test]
 fn a_target_that_loses_its_crew_ends_only_a_humans_attack() {
     use sta_content::Profile;
     let (me, _, enemy) = DUEL_SEATS;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        for (control, flag, ends) in [
-            (Control::Human, None, true),
-            (Control::Ai("any".into()), None, false),
-            (Control::Idle, None, false),
-            (Control::Human, Some((true, false)), false),
-            (Control::Idle, Some((false, true)), true),
+        for (control, mission, flag, ends) in [
+            (Control::Human, true, None, true),
+            (Control::Ai("any".into()), false, None, false),
+            (Control::Idle, true, None, false),
+            // A seat nobody or an agent plays outside a mission.
+            (Control::Idle, false, None, true),
+            (Control::Human, true, Some((true, false)), false),
+            (Control::Idle, true, Some((false, true)), true),
         ] {
             for by in [Some(me), Some(PlayerId::SCRIPT), None] {
                 for shot in [false, true] {
-                    let what = format!("{profile:?}, {control:?}, flag {flag:?}, by {by:?}, shot {shot}");
-                    let (mut sim, shooter, target) = duel_of(profile, enemy, control.clone(), true);
+                    let what = format!("{profile:?}, {control:?}, mission {mission}, flag {flag:?}, by {by:?}, shot {shot}");
+                    let (mut sim, shooter, target) = duel_of(profile, enemy, control.clone(), mission);
                     if let Some((ai, lobby)) = flag {
                         sim.step(&[script(Edit::AiTeam { seat: me, ai, lobby })]);
                     }
@@ -511,7 +513,7 @@ fn a_target_that_loses_its_crew_ends_only_a_humans_attack() {
     }
 }
 
-/// Native keeps shooting. (Armada I ends every attack: `casualty_tests`.)
+/// Native keeps shooting. (Armada I ends every attack: `a1_derelict_tests`.)
 #[test]
 fn a_target_that_loses_its_crew_stays_the_target_in_native() {
     use sta_content::Profile;
@@ -521,6 +523,42 @@ fn a_target_that_loses_its_crew_stays_the_target_in_native() {
         sim.step(&[Command { player: me, seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) }]);
         lose_crew_to_a_hit(&mut sim, target);
         assert_eq!(sim.weapons.attack_of(shooter), Some(target), "{control:?}");
+    }
+}
+
+/// An order on a unit that is a derelict already stands on a human's seat too: on one the map placed so, from the
+/// first tick, and on one whose crew went earlier in the same batch. An order before the loss ends.
+#[test]
+fn an_order_on_a_unit_already_derelict_stands() {
+    use sta_content::Profile;
+    let (me, _, enemy) = DUEL_SEATS;
+    let attack = |player, seq, shooter, target| Command { player, seq, kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = in_profile(profile, |_| {});
+        let cruiser = db.key("fx_cruiser").unwrap();
+        let mut map = sta_content::MapDef::empty();
+        let hull = Fixed::from_int(1_000_000);
+        map.objects = vec![sta_content::MapObject {
+            odf: "fx_frigate".into(), owner: Some(enemy.0), pos: v(2000, 2300), heading: (Fixed::ZERO, Fixed::ONE), label: None,
+            initial: Some(sta_content::InitialState { crew: Fixed::ZERO, hull, max_hull: hull }),
+        }];
+        let seat = |id: PlayerId| PlayerSetup { id, team: TeamId(id.0), race: "fx".into(), control: Control::Human };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 7, map: Arc::new(map), content: Arc::new(db), players: vec![seat(me), seat(enemy)], options: GameOptions::default() });
+        let target = sim.units.iter().next().expect("the map's frigate").id;
+        assert!(sim.subsystems.get(target).is_some_and(|r| r.derelict), "{profile:?}");
+        assert!(sim.subsystems.take_lost_crews().is_empty(), "{profile:?}: nothing waits after the setup");
+        let shooter = sim.spawn_def(cruiser, me, v(2000, 2000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        sim.step(&[attack(me, 0, shooter, target)]);
+        assert_eq!(sim.weapons.attack_of(shooter), Some(target), "{profile:?}: the map's derelict");
+        assert!(duel_damage(&mut sim, shooter, target, &[]) > Fixed::ZERO, "{profile:?}: the map's derelict");
+
+        for (crew_first, stands) in [(true, true), (false, false)] {
+            let (mut sim, shooter, target) = duel_of(profile, enemy, Control::Human, false);
+            let crew = Command { player: PlayerId::SCRIPT, seq: u32::from(!crew_first), kind: CommandKind::Edit(Edit::UnitCrew(target, Fixed::ZERO)) };
+            sim.step(&[crew, attack(PlayerId::SCRIPT, u32::from(crew_first), shooter, target)]);
+            assert!(sim.subsystems.get(target).is_some_and(|r| r.derelict), "{profile:?}");
+            assert_eq!(sim.weapons.attack_of(shooter), stands.then_some(target), "{profile:?}: crew first {crew_first}");
+        }
     }
 }
 
