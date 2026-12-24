@@ -557,14 +557,14 @@ pub(super) fn build_holes(feed: &HudFeed, builder: &UnitView) -> Vec<usize> {
 fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
     let Some(db) = feed.content.as_deref() else { return (Vec::new(), 0) };
     let Some(def) = db.unit(builder.def) else { return (Vec::new(), 0) };
-    let stock: Vec<f32> = feed.view.player(feed.player).map(|p| p.resources.iter().map(|f| f.to_f32()).collect()).unwrap_or_default();
-    let poor = |cost: &[f32]| cost.iter().enumerate().any(|(i, c)| *c > stock.get(i).copied().unwrap_or(0.0));
     let research = feed.production.iter().find(|row| row.builder == builder.id).and_then(|row| row.research.as_ref());
     let item = |odf: &str, key: ContentKey, avail: Option<&Availability>, slot: usize| -> Option<BuildItem> {
         let u = db.unit(key)?;
-        let cost: Vec<f32> = u.build.cost.iter().map(|c| c.to_f32()).collect();
+        // What the player pays, as the sim charges it.
+        let cost: Vec<f32> = feed.view.build_cost(feed.player, &u.build.cost).iter().map(|c| c.to_f32()).collect();
+        let poor = sta_sim::production::afford::resource_short(&feed.view, feed.player, u).is_some();
         let (mut look, mut why) = match avail {
-            None | Some(Availability::Available) => (if poor(&cost) { Look::Poor } else { Look::Ready }, None),
+            None | Some(Availability::Available) => (if poor { Look::Poor } else { Look::Ready }, None),
             Some(Availability::Locked { hidden: true, .. }) => return None,
             Some(Availability::Locked { unmet, .. }) => (Look::Locked, Some(unmet.iter()
                 .map(|u| super::stock::tooltip_text::requirement(u, &str::to_owned)).collect::<Vec<_>>().join(", "))),
@@ -853,10 +853,13 @@ pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[
     let biomatter = if db.race_alternative_biomatter(player_race) { "GUI_CP_BIOMA_ALT_RES" } else { "GUI_CP_BIOMATTER_RES" };
     let roots = db.profile() == sta_content::Profile::Fo4;
     let cost_shown = if roots { Shown::NonZero } else { Shown::AboveZero };
+    // The resource costs are the user team's, from the same getters a build is charged by; crew and
+    // officers are the class's own (read from the executable, static).
+    let paid = feed.view.build_cost(feed.player, &def.build.cost);
     let slot = |slot: usize, key: &'static str| CostPart {
         key: key.into(),
         fallback: names.name(slot).to_lowercase(),
-        amount: def.build.cost.get(slot).map_or(0.0, |c| c.to_f32()),
+        amount: paid.get(slot).map_or(0.0, |c| c.to_f32()),
         shown: cost_shown,
     };
     let build_seconds = if db.rules().a2fo_build_tooltips() {
@@ -3434,6 +3437,54 @@ mod tests {
         }
         if ran == 0 {
             eprintln!("SKIP: set STA64_TEST_A1_INSTALL, STA64_TEST_A2_STOCK_INSTALL, or STA64_TEST_ROOTS_INSTALL");
+        }
+    }
+
+    /// The button, its tooltip and the placement test follow the price the sim charges: the unit cost
+    /// option, and a resource the player's race does not use.
+    #[test]
+    fn build_buttons_tooltips_and_placement_follow_the_price_the_player_pays() {
+        use crate::ui::hud::{Armed, ghost};
+        let fake = sta_content::fake::db();
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+            for w in fake.weapons() { b = b.weapon(w.clone()); }
+            for u in fake.units() {
+                let mut u = u.clone();
+                if u.odf == "fx_frigate" { u.build.cost = vec![Fixed::from_int(250)]; }
+                b = b.unit(u);
+            }
+            let db = b.build().unwrap();
+            let yard = unit(&db, 2, "fx_yard", 1, 100.0, None);
+            let mut f = feed(db, vec![yard], &[2]);
+            let what = f.content.as_ref().unwrap().key("fx_frigate").unwrap();
+            let armed = Armed { turns: 0, builder: EntityId(2), what, odf: "fx_frigate".into() };
+            // (unit cost factor, dilithium not used, stock, the price, whether the player can pay)
+            for (factor, unused, stock, price, pays) in [
+                (None, false, 249, 250.0, false),
+                (Some(0.5f32), false, 125, 125.0, true),
+                (Some(0.5), false, 124, 125.0, false),
+                (Some(1.5), false, 374, 375.0, false),
+                (Some(1.5), false, 375, 375.0, true),
+                (None, true, 0, 0.0, true),
+            ] {
+                let view = Arc::make_mut(&mut f.view);
+                view.players[0].resources = vec![Fixed::from_int(stock); 4];
+                view.cost_rules = vec![sta_sim::view::CostRule {
+                    player: ME,
+                    latinum_scale: Fixed::ONE,
+                    unused: vec![unused, false, false, false],
+                    factor: None,
+                    unit_cost: factor.map(f32::to_bits),
+                }];
+                let label = format!("{profile:?}: {factor:?}, unused {unused}, stock {stock}");
+                let items = build_items(&f, builder(&f).unwrap());
+                let item = items.iter().find(|i| i.key == what).unwrap();
+                assert_eq!(item.look, if pays { Look::Ready } else { Look::Poor }, "{label}");
+                assert_eq!(item.cost, [price], "{label}");
+                assert_eq!(build_tip_parts(&f, what, &[]).unwrap().cost[0].amount, price, "{label}");
+                assert_eq!(ghost::affordable(&f, &armed), pays, "{label}");
+            }
         }
     }
 

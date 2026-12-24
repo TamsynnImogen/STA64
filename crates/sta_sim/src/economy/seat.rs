@@ -38,6 +38,11 @@ pub(crate) fn handicapped_cost(cost: Fixed, unit: f32, handicap: f32) -> Fixed {
     Fixed::from_bits(whole << 32)
 }
 
+/// An authored amount times [`Economy::amount_factor`], in single precision and not truncated.
+pub(crate) fn scaled_amount(amount: Fixed, factor: Option<f32>) -> Fixed {
+    factor.map_or(amount, |m| Fixed::from_f64(f64::from(amount.to_f32() * m)))
+}
+
 /// `cost` per resource id with the seat race's latinum factor and unused resources applied
 /// ([`Economy::scaled_cost`]).
 pub(crate) fn scaled_by(latinum_scale: Fixed, unused: &[bool], cost: &[Fixed]) -> Vec<Fixed> {
@@ -174,6 +179,14 @@ impl Economy {
         let handicap = self.cost_handicap(player);
         let unit = self.unit_cost.map(f32::from_bits);
         (handicap.is_some() || unit.is_some()).then(|| (unit.unwrap_or(1.0), handicap.unwrap_or(1.0)))
+    }
+
+    /// The factor the Fleet Operations hooks scale a unit's authored `destroyed*Cost` and
+    /// `recycle<Resource>` amounts by: the match's unit cost modifier times a computer seat's cost
+    /// handicap, that product rounded to single precision (read from the hooks, static); `None`
+    /// for one.
+    pub(crate) fn amount_factor(&self, player: PlayerId) -> Option<f32> {
+        self.cost_factors(player).map(|(unit, handicap)| unit * handicap)
     }
 
     /// `cost` per resource id as `player` pays it for a build ([`Economy::scaled_cost`]), times the
