@@ -142,3 +142,27 @@ fn a_reorder_takes_effect_at_the_next_shot_without_resetting_the_timer() {
     let mine: Vec<(u64, EntityId)> = f.iter().filter(|x| x.1 == a).map(|x| (x.0, x.2)).collect();
     assert_eq!(mine, vec![(0, near), (refire, near), (2 * refire, far), (3 * refire, far)]);
 }
+
+/// A cannon with numbered delays takes its first wait from `shotDelay`, never from the first numbered one, in the
+/// two hooks that run the cycle; Native starts the cycle at once.
+#[test]
+fn a_numbered_cannons_first_wait_comes_from_shot_delay() {
+    use sta_content::{DefRef, Hardpoint, Profile, UnitDef, WeaponDef, WeaponKind};
+    for (profile, want) in [(Profile::FleetOps4, 5), (Profile::Fo4, 5), (Profile::Native, 7)] {
+        let mut features = profile.features();
+        features.weapon_shot_timing = true;
+        let mut gun = WeaponDef::new("fx_numbered", "cannonimp", WeaponKind::Projectile);
+        gun.refire = 10;
+        gun.initial_shot_delay_modifier = Some(Fixed::from_f64(0.5));
+        gun.cannon_cycle = Some(sta_content::def::CannonCycleDef { delays: vec![7, 9], repeat_at: 0, ready_idle_reset: 0 });
+        let mut ship = UnitDef::new("fx_gunship", "craft");
+        ship.hull = Fixed::from_int(100);
+        ship.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_numbered"), node: "hp01".into(), arc: None });
+        let db = Arc::new(ContentDb::builder().profile(profile).features(features).weapon(gun).unit(ship).build().unwrap());
+        let mut s = sim(&db);
+        let id = s.spawn_def(db.key("fx_gunship").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let made = s.clock;
+        s.step(&[]);
+        assert_eq!(s.weapons.mount_ready(id, 0), Some(made + want), "{profile:?}");
+    }
+}

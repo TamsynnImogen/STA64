@@ -339,8 +339,9 @@ with exactly two arguments: an unsigned live positive-hull entity ID with a
 defined energy pool, and a finite Lua number in absolute energy units. Invalid
 types, arity, missing/dying/zero-hull targets and undefined pools raise errors
 without commands. Valid writes queue SCRIPT `Edit::SetEnergy`; finite values
-saturate at the fixed-point conversion boundary, then clamp to zero through
-maximum energy. Normal regeneration and cloak cost/drain still apply in their
+saturate at the fixed-point conversion boundary and are stored as given, also
+above the maximum or below zero (Armada II family, as the engine does), until the
+next refill brings them back within the pool. Normal regeneration and cloak cost/drain still apply in their
 usual command/tick phases; the resulting tick energy can differ from the input.
 
 Configure each unit through its resolved ODF `maxSpecialEnergy` and

@@ -35,6 +35,7 @@ fn scene_on(
     build: impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>), enemy_build: impl FnOnce(&mut UnitDef, &mut Vec<UnitDef>), map: MapDef,
 ) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
     let mut weapon = WeaponDef::new("automatic", "launcher", WeaponKind::Projectile);
+    weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     weapon.range = Fixed::from_int(360);
     if !matches!(effect, A2Effect::Regeneration(_)) {
         weapon.refire = Tick::from(TICK_HZ) * 20;
@@ -226,6 +227,26 @@ fn allowing_multiple_or_using_an_always_special_class_bypasses_the_team_timer() 
         assert!(sim.automatic_specials.get(PlayerId(0)).queued.is_none());
         let (mut by_class, _, casters, _) = scene(profile, Control::Ai("skirmish".into()), true);
         assert_eq!(casts(&by_class.step(&[])), casters);
+    }
+}
+
+/// A computer player's new craft fires no special before its first wait (`shotDelay` here) is over, alone or through
+/// the team's timer.
+#[test]
+fn a_new_crafts_automatic_special_waits_its_first_wait() {
+    const WAIT: Tick = 20 * TICK_HZ as Tick;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for bypass in [true, false] {
+            let (mut sim, _, casters, _) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), bypass, A2Effect::Polaron, A2Target::Entity,
+                |w| w.initial_shot_delay_modifier = Some(Fixed::ONE),
+            );
+            for tick in 0..WAIT {
+                assert!(casts(&sim.step(&[])).is_empty(), "{profile:?}, bypass {bypass}: at {tick}");
+            }
+            let fired: Vec<_> = (0..5).flat_map(|_| casts(&sim.step(&[]))).collect();
+            assert!(fired.contains(&casters[0]), "{profile:?}, bypass {bypass}: {fired:?}");
+        }
     }
 }
 

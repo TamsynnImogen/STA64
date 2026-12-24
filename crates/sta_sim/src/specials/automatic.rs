@@ -376,6 +376,10 @@ impl Sim {
         if casters.is_empty() {
             return;
         }
+        // A craft made this tick has no weapon timers yet: its specials would look ready.
+        for &(id, _) in &casters {
+            self.make_first_waits(db, id);
+        }
         let dip = Diplomacy::new(&self.players, &self.relations);
         let sight = crate::sensors::compute_memo(
             &mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock,

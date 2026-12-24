@@ -608,6 +608,22 @@ impl State {
             .is_ok_and(|i| self.ready[i].2 > now)
     }
 
+    /// Put the first use of a new special off to `until`; a wait it already has is kept.
+    pub(super) fn seed_wait(&mut self, id: EntityId, slot: u8, until: Tick) {
+        if let Err(i) = self.ready.binary_search_by_key(&(id, slot), |r| (r.0, r.1)) {
+            self.ready.insert(i, (id, slot, until));
+        }
+    }
+
+    /// `preserveStatus`: the wait of `old`'s special `from` replaces that of `new`'s special `to`.
+    pub(super) fn copy_wait(&mut self, old: EntityId, new: EntityId, from: u8, to: u8) {
+        let until = self.ready.binary_search_by_key(&(old, from), |r| (r.0, r.1)).ok().map(|i| self.ready[i].2);
+        match until {
+            Some(until) => self.cooldown(new, to, until),
+            None => self.ready.retain(|r| (r.0, r.1) != (new, to)),
+        }
+    }
+
     fn cooldown(&mut self, id: EntityId, slot: u8, until: Tick) {
         match self.ready.binary_search_by_key(&(id, slot), |r| (r.0, r.1)) {
             Ok(i) => self.ready[i].2 = until,
@@ -812,6 +828,7 @@ impl Sim {
             return Some(false);
         }
         let caster = u.clone();
+        self.make_first_waits(db, id);
         if data.kind == Kind::Reflector
             && self
                 .specials

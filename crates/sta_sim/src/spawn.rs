@@ -734,7 +734,7 @@ impl Sim {
                 let Some(db) = self.content.as_deref() else {
                     return false;
                 };
-                self.specials.set_energy(&self.units, db, id, to)
+                self.specials.write_energy(&self.units, db, id, to)
             }
             Edit::Engines(id, on) => {
                 if on && self.a2_enable_clears_flag(id, crate::command::Subsystem::Engines) {
