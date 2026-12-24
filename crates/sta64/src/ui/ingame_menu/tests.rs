@@ -169,6 +169,48 @@ fn escape_opens_and_closes_the_menu_and_steps_back_one_page() {
     assert_eq!(state(&app), AppState::InGame);
 }
 
+/// The menu's key closes an open dropdown list first and leaves the page with the next press; the kit, which
+/// gets the same Esc later in the frame, must not add a step of its own.
+#[test]
+fn the_menu_key_closes_an_open_options_list_before_it_leaves_the_page() {
+    use crate::frontend::screens::view::WindowSizeSelect;
+    use crate::ui::theme::{DropdownPopup, KitFocus, kit_click};
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    for menu_key in [KeyCode::Escape, KeyCode::F9] {
+        let mut app = app();
+        start_match(&mut app);
+        app.world_mut().resource_mut::<KeyBindings>().rebind(Action::GameMenu, menu_key);
+        let press = |app: &mut App| {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: menu_key,
+                logical_key: if menu_key == KeyCode::Escape { Key::Escape } else { Key::F9 },
+                state: bevy::input::ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+            key(app, menu_key);
+        };
+        press(&mut app);
+        app.world_mut().resource_mut::<OptionsTab>().0 = 2;
+        button(&mut app, MenuAct::Options);
+        let field = app.world_mut().query_filtered::<Entity, With<WindowSizeSelect>>().single(app.world()).unwrap();
+        app.world_mut().resource_mut::<KitFocus>().0 = Some(field);
+        kit_click(app.world_mut(), field);
+        settle(&mut app, 2);
+        let lists = |app: &mut App| app.world_mut().query::<&DropdownPopup>().iter(app.world()).count();
+        assert_eq!(lists(&mut app), 1);
+        let selected = app.world().get::<Dropdown>(field).unwrap().selected;
+
+        press(&mut app);
+        assert_eq!(lists(&mut app), 0, "{menu_key:?} closes the list");
+        assert!(menu(&app).open && menu(&app).page == MenuPage::Options, "{menu_key:?} keeps the page");
+        assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, selected, "nothing is chosen");
+        press(&mut app);
+        assert!(menu(&app).open && menu(&app).page == MenuPage::Main, "{menu_key:?} then leaves the page");
+    }
+}
+
 /// Give the player a selected craft that can move and build a station, and hold the world still.
 fn select_a_builder(app: &mut App, profile: sta_content::Profile) -> sta_sim::EntityId {
     use sta_sim::Fixed;

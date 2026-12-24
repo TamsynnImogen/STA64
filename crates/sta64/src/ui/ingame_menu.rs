@@ -67,7 +67,7 @@ use crate::frontend::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING
 use crate::game::flow::LeaveMatch;
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::i18n::{Strings, tr};
-use crate::ui::theme::{ButtonClicked, Theme, ThemePlugin, kit_button, kit_text};
+use crate::ui::theme::{ButtonClicked, Dropdown, Theme, ThemePlugin, kit_button, kit_text};
 use crate::viewer::Mounted;
 
 /// Open the in-game menu. The HUD's menu button (UI-20) writes this; so does Esc.
@@ -705,6 +705,7 @@ fn keys_and_requests(
     screen: Option<Res<crate::ui::save_menu::SaveScreen>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
+    mut lists: Query<&mut Dropdown>,
 ) {
     let asked = requests.read().count() > 0;
     // Esc belongs to the Save or Load screen while it is over the menu (UI-56).
@@ -716,7 +717,19 @@ fn keys_and_requests(
     let pressed = !crate::ui::presentation::cutscene_running(cine) && keys.as_deref().is_some_and(|k| menu_key_pressed(k, bindings.as_deref()));
     if menu.open {
         if pressed {
-            // One step back: a question or subpage to the menu, the menu to the match.
+            // An open dropdown list is the first step back. The kit's own Esc runs later in the frame and
+            // finds it closed; a rebound menu key, which the kit does not know, closes it here too.
+            let mut closed = false;
+            for mut list in &mut lists {
+                if list.open {
+                    list.open = false;
+                    closed = true;
+                }
+            }
+            if closed {
+                return;
+            }
+            // Then a question or subpage to the menu, the menu to the match.
             if menu.page == MenuPage::Main {
                 menu.open = false;
             } else {
