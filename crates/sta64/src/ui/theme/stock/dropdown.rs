@@ -2,18 +2,21 @@
 //! choice that opens a list over everything below it. The list is a root UI node that
 //! only points back at its field ([`DropdownPopup::owner`]), so an ancestor of the
 //! field that clips (`Overflow`, a scrolling page) cannot clip it. It is placed from
-//! the field's laid-out rectangle each frame, drawn on a global z layer, scrolls past
-//! [`Dropdown::max_rows`] rows, opens
-//! below the field (above it when it would leave the window), and closes on a choice,
-//! on Escape and on a press outside the field and its list.
+//! the field's laid-out rectangle each frame, drawn on a global z layer, and closes on a
+//! choice, on Escape and on a press outside the field and its list.
+//!
+//! The list shows every option while they fit the window: below the field, else above it,
+//! else moved up over it. Only a list taller than the window scrolls; it then has a scroll
+//! bar and also answers the wheel and the keyboard.
 //!
 //! Mouse: press the field to open, press a row to choose. Keyboard (field focused):
 //! Up/Down change the choice while closed; Enter or Space opens; open, Up/Down/Home/End
 //! move the highlight, Enter or Space chooses, Escape closes.
 
 use bevy::picking::Pickable;
+use bevy::picking::pointer::{PointerId, PointerLocation};
 use bevy::prelude::*;
-use bevy::ui::{ComputedUiRenderTargetInfo, ComputedUiTargetCamera, UiTargetCamera};
+use bevy::ui::{ComputedUiRenderTargetInfo, ComputedUiTargetCamera, IgnoreScroll, RelativeCursorPosition, UiTargetCamera};
 use bevy::window::PrimaryWindow;
 
 use super::focus::{KitKey, is_within};
@@ -22,8 +25,13 @@ use super::{Focusable, Theme, WidgetState, kit_text};
 use crate::ui::sprite_font::SpriteText;
 use crate::ui::theme::{row_colour, state_colour};
 
-/// Rows an open list shows before it scrolls (Refit's dropdown shows eight).
-pub const MAX_ROWS: usize = 8;
+/// Space kept between an open list and its field, and the window's edges (logical px).
+const GAP: f32 = 2.0;
+/// The list's own border, both sides together.
+const BORDER: f32 = 2.0;
+/// The scroll bar's width and its thumb's least height.
+const BAR_W: f32 = 10.0;
+const THUMB_MIN: f32 = 16.0;
 
 #[derive(Component, Debug, Clone)]
 pub struct Dropdown {
@@ -32,7 +40,9 @@ pub struct Dropdown {
     pub open: bool,
     /// The row Enter would choose while open.
     pub highlight: usize,
-    pub max_rows: usize,
+    /// Where the pointer was when the list opened or a key last moved the highlight.
+    /// Until it moves, the row under it does not take the highlight.
+    pub pointer_held: Option<Vec2>,
 }
 
 /// Optional mounted artwork for a field and the rows of its open list.
@@ -83,6 +93,11 @@ fn signature(options: &[String]) -> u64 {
 }
 #[derive(Component, Debug, Clone, Copy)]
 pub struct DropdownOption(pub usize);
+/// The scroll bar of a list taller than the window: a child of the list, there only then.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct DropdownScrollBar;
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct DropdownScrollThumb;
 
 fn row_h(theme: &Theme) -> f32 {
     theme.list_row_h.max(theme.small_size + 8.0)
@@ -94,7 +109,7 @@ pub fn dropdown<'a>(theme: &'a Theme, options: &[&str], selected: usize, w: f32)
     let shown = options.get(selected).copied().unwrap_or("").to_owned();
     let r = theme.corners.min(theme.button_h / 2.0);
     (
-        Dropdown { options: options.iter().map(|s| (*s).to_owned()).collect(), selected, open: false, highlight: selected, max_rows: MAX_ROWS },
+        Dropdown { options: options.iter().map(|s| (*s).to_owned()).collect(), selected, open: false, highlight: selected, pointer_held: None },
         Focusable,
         WidgetState::Normal,
         Node {
@@ -128,14 +143,22 @@ pub fn dropdown<'a>(theme: &'a Theme, options: &[&str], selected: usize, w: f32)
     )
 }
 
+/// Where the mouse pointer is on its target, if there is one.
+fn pointer_at(w: &mut World) -> Option<Vec2> {
+    let mut pointers = w.query::<(&PointerId, &PointerLocation)>();
+    pointers.iter(w).find(|(id, _)| **id == PointerId::Mouse).and_then(|(_, at)| at.location.as_ref()).map(|at| at.position)
+}
+
 /// Open or close a field by hand (the click uses this).
 pub fn set_open(w: &mut World, e: Entity, open: bool) {
+    let at = pointer_at(w);
     if let Some(mut d) = w.get_mut::<Dropdown>(e)
         && d.open != open
     {
         d.open = open;
         if open {
             d.highlight = d.selected;
+            d.pointer_held = at;
         }
     }
 }
@@ -204,17 +227,22 @@ pub fn key(w: &mut World, e: Entity, k: &KitKey) {
     }
     let activate = matches!(k.code, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space);
     if d.open {
+        let mut lists = w.query::<(&DropdownPopup, &ScrollArea)>();
+        let page = lists.iter(w).find(|(list, _)| list.owner == e).map_or(1, |(_, area)| area.rows);
         let to = match k.code {
             KeyCode::ArrowDown => Some((d.highlight + 1).min(n - 1)),
             KeyCode::ArrowUp => Some(d.highlight.saturating_sub(1)),
             KeyCode::Home => Some(0),
             KeyCode::End => Some(n - 1),
-            KeyCode::PageDown => Some((d.highlight + d.max_rows).min(n - 1)),
-            KeyCode::PageUp => Some(d.highlight.saturating_sub(d.max_rows)),
+            KeyCode::PageDown => Some((d.highlight + page).min(n - 1)),
+            KeyCode::PageUp => Some(d.highlight.saturating_sub(page)),
             _ => None,
         };
         if let Some(to) = to {
-            w.get_mut::<Dropdown>(e).unwrap().highlight = to;
+            let at = pointer_at(w);
+            let mut d = w.get_mut::<Dropdown>(e).unwrap();
+            d.highlight = to;
+            d.pointer_held = at;
         } else if activate {
             choose(w, e, d.highlight);
         } else if k.code == KeyCode::Escape {
@@ -270,7 +298,8 @@ pub(super) fn sync(
 }
 
 fn spawn_popup(commands: &mut Commands, theme: &Theme, owner: Entity, d: &Dropdown) {
-    let rows = d.options.len().min(d.max_rows).max(1);
+    // `place_popups` cuts this to what the window holds.
+    let rows = d.options.len().max(1);
     let h = row_h(theme);
     let area = ScrollArea { row_h: h, rows, count: d.options.len() };
     let mut pos = ScrollPosition::default();
@@ -289,7 +318,7 @@ fn spawn_popup(commands: &mut Commands, theme: &Theme, owner: Entity, d: &Dropdo
                 top: Val::Px(0.0),
                 width: Val::Px(0.0),
                 min_width: Val::Px(0.0),
-                height: Val::Px(h * rows as f32 + 2.0),
+                height: Val::Px(h * rows as f32 + BORDER),
                 flex_direction: FlexDirection::Column,
                 overflow: Overflow::scroll_y(),
                 border: UiRect::all(Val::Px(1.0)),
@@ -317,20 +346,30 @@ fn spawn_popup(commands: &mut Commands, theme: &Theme, owner: Entity, d: &Dropdo
     }
 }
 
-/// The pointer resting on a row highlights it.
+/// The pointer moving onto a row highlights it. A row that comes under a resting pointer
+/// (the list opened there, or a key scrolled it) does not.
 pub(super) fn hover_highlight(
-    rows: Query<(&DropdownOption, &WidgetState, &ChildOf), Changed<WidgetState>>,
+    rows: Query<(&DropdownOption, Ref<WidgetState>, &ChildOf)>,
     popups: Query<&DropdownPopup>,
+    pointers: Query<(&PointerId, &PointerLocation)>,
     mut dropdowns: Query<&mut Dropdown>,
 ) {
+    let at = pointers.iter().find(|(id, _)| **id == PointerId::Mouse).and_then(|(_, at)| at.location.as_ref()).map(|at| at.position);
     for (DropdownOption(i), state, parent) in &rows {
         if *state != WidgetState::Hovered {
             continue;
         }
-        if let Ok(popup) = popups.get(parent.parent())
-            && let Ok(mut d) = dropdowns.get_mut(popup.owner)
-            && d.highlight != *i
-        {
+        let Ok(popup) = popups.get(parent.parent()) else { continue };
+        let Ok(mut d) = dropdowns.get_mut(popup.owner) else { continue };
+        if d.pointer_held.is_some() {
+            if d.pointer_held == at {
+                continue;
+            }
+            d.pointer_held = None;
+        } else if !state.is_changed() {
+            continue;
+        }
+        if d.highlight != *i {
             d.highlight = *i;
         }
     }
@@ -452,29 +491,41 @@ pub(super) fn paint(
     }
 }
 
+/// How many of `count` rows a list can show in a window `win_h` logical pixels high.
+pub fn fit_rows(count: usize, row_h: f32, win_h: f32) -> usize {
+    let room = win_h - 2.0 * GAP - BORDER;
+    ((room / row_h).floor().max(1.0) as usize).min(count.max(1))
+}
+
 /// Where a list goes, in logical pixels, from its field's physical rectangle
 /// (`field_top`, `field_bottom`, `left`, `width`), the list's physical height, the
 /// window's physical height and the physical-to-logical factor: below the field, above
-/// it when it would leave the window and fits there. Returns `(left, top, width)`.
+/// it when it would leave the window and fits there, else at the window's bottom edge,
+/// over the field. Returns `(left, top, width)`.
 pub fn popup_place(left: f32, field_top: f32, field_bottom: f32, width: f32, popup_h: f32, win_h: f32, inverse_scale: f32) -> (f32, f32, f32) {
-    let gap = 2.0 / inverse_scale;
-    let above = field_bottom + gap + popup_h > win_h && field_top - gap - popup_h >= 0.0;
-    let top = if above { field_top - gap - popup_h } else { field_bottom + gap };
+    let gap = GAP / inverse_scale;
+    let top = if field_bottom + gap + popup_h <= win_h {
+        field_bottom + gap
+    } else if field_top - gap - popup_h >= 0.0 {
+        field_top - gap - popup_h
+    } else {
+        (win_h - gap - popup_h).max(0.0)
+    };
     // The list's 1 px border frames the field's width (1 px out on each side).
-    (left * inverse_scale - 1.0, top * inverse_scale, width * inverse_scale + 2.0)
+    (left * inverse_scale - 1.0, top * inverse_scale, width * inverse_scale + BORDER)
 }
 
-/// Keep every open list at its field: remove lists whose field is gone or closed,
-/// and put the others below (or above, near the window's bottom) the field's
-/// laid-out rectangle, as wide as the field.
+/// Keep every open list at its field: remove lists whose field is gone or closed, cut
+/// the others to the rows the window holds and put them at the field's laid-out
+/// rectangle ([`popup_place`]), as wide as the field.
 #[allow(clippy::type_complexity)]
 pub(super) fn place_popups(
     mut commands: Commands,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut popups: Query<(Entity, &DropdownPopup, &ComputedNode, &mut Node, &mut Visibility, Option<&UiTargetCamera>)>,
+    mut popups: Query<(Entity, &DropdownPopup, &ComputedNode, &mut Node, &mut Visibility, Option<&UiTargetCamera>, &mut ScrollArea, &mut ScrollPosition)>,
     fields: Query<(&Dropdown, &ComputedNode, &UiGlobalTransform, &InheritedVisibility, &ComputedUiTargetCamera, &ComputedUiRenderTargetInfo), Without<DropdownPopup>>,
 ) {
-    for (e, popup, own, mut node, mut vis, target) in &mut popups {
+    for (e, popup, own, mut node, mut vis, target, mut area, mut pos) in &mut popups {
         let Ok((d, field, at, shown, camera, info)) = fields.get(popup.owner) else {
             commands.entity(e).despawn();
             continue;
@@ -502,23 +553,118 @@ pub(super) fn place_popups(
             0 => window.single().map_or(f32::MAX, |w| w.physical_height() as f32),
             h => h as f32,
         };
+        let inverse_scale = field.inverse_scale_factor();
+        let rows = fit_rows(area.count, area.row_h, win_h * inverse_scale);
+        if area.rows != rows {
+            area.rows = rows;
+            scroll_to_row(&area, &mut pos, d.highlight);
+        }
+        let height = area.row_h * rows as f32 + BORDER;
         let (left, top, width) = popup_place(
             at.translation.x - size.x / 2.0,
             at.translation.y - size.y / 2.0,
             at.translation.y + size.y / 2.0,
             size.x,
-            own.size().y,
+            height / inverse_scale,
             win_h,
-            field.inverse_scale_factor(),
+            inverse_scale,
         );
-        let (l, t, w) = (Val::Px(left), Val::Px(top), Val::Px(width));
-        if node.left != l || node.top != t || node.width != w {
+        let (l, t, w, h) = (Val::Px(left), Val::Px(top), Val::Px(width), Val::Px(height));
+        if node.left != l || node.top != t || node.width != w || node.height != h {
             node.left = l;
             node.top = t;
             node.width = w;
+            node.height = h;
         }
         if *vis != Visibility::Inherited {
             *vis = Visibility::Inherited;
+        }
+    }
+}
+
+/// The scroll bar's thumb for a list: its height, and how far it travels.
+fn thumb(area: &ScrollArea) -> (f32, f32) {
+    let view = area.rows as f32 * area.row_h;
+    let h = (view * area.rows as f32 / area.count.max(1) as f32).max(THUMB_MIN).min(view);
+    (h, view - h)
+}
+
+/// Give a list that scrolls its bar, keep the thumb at the list's position, and move the
+/// list where the bar is pressed or dragged.
+#[allow(clippy::type_complexity)]
+pub(super) fn scroll_bars(
+    mut commands: Commands,
+    theme: Res<Theme>,
+    mut popups: Query<(Entity, &ScrollArea, &mut ScrollPosition, &Children), With<DropdownPopup>>,
+    mut bars: Query<(&WidgetState, &RelativeCursorPosition, &Children, &mut BackgroundColor), With<DropdownScrollBar>>,
+    mut thumbs: Query<&mut Node, With<DropdownScrollThumb>>,
+) {
+    for (popup, area, mut pos, kids) in &mut popups {
+        let bar = kids.iter().find(|kid| bars.contains(*kid));
+        let max = area.max_offset();
+        let (thumb_h, travel) = thumb(area);
+        let top = |y: f32| Val::Px(if max > 0.0 { (y / max).clamp(0.0, 1.0) * travel } else { 0.0 });
+        let Some(bar) = bar else {
+            if max > 0.0 {
+                commands.spawn((
+                    DropdownScrollBar,
+                    WidgetState::Normal,
+                    RelativeCursorPosition::default(),
+                    // It stays in place while the rows move.
+                    IgnoreScroll(BVec2::TRUE),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        top: Val::Px(0.0),
+                        right: Val::Px(0.0),
+                        width: Val::Px(BAR_W),
+                        height: Val::Px(thumb_h + travel),
+                        ..default()
+                    },
+                    BackgroundColor(theme.track),
+                    ChildOf(popup),
+                    children![(
+                        DropdownScrollThumb,
+                        Pickable::IGNORE,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            top: top(pos.0.y),
+                            width: Val::Percent(100.0),
+                            height: Val::Px(thumb_h),
+                            ..default()
+                        },
+                        BackgroundColor(theme.accent),
+                    )],
+                ));
+            }
+            continue;
+        };
+        if max <= 0.0 {
+            commands.entity(bar).despawn();
+            continue;
+        }
+        let Ok((state, cursor, thumb_of, mut track)) = bars.get_mut(bar) else { continue };
+        // The kit's painter colours every widget as a button; a bar keeps its track.
+        if track.0 != theme.track {
+            track.0 = theme.track;
+        }
+        if *state == WidgetState::Pressed
+            && travel > 0.0
+            && let Some(at) = cursor.normalized
+        {
+            let y = ((at.y + 0.5) * (thumb_h + travel) - thumb_h / 2.0) / travel;
+            let to = y.clamp(0.0, 1.0) * max;
+            if pos.0.y != to {
+                pos.0.y = to;
+            }
+        }
+        for kid in thumb_of.iter() {
+            if let Ok(mut node) = thumbs.get_mut(kid) {
+                let (t, h) = (top(pos.0.y), Val::Px(thumb_h));
+                if node.top != t || node.height != h {
+                    node.top = t;
+                    node.height = h;
+                }
+            }
         }
     }
 }

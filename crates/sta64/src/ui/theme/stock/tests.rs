@@ -155,20 +155,150 @@ fn dropdown_keyboard() {
     assert_eq!(label_of(&app, d), "D");
 }
 
+/// The windowless app has no layout pass: open `d` in a window `win_h` high with its field
+/// (200 x 30) at `field_top`, laid out by hand. One logical pixel is one physical pixel.
+fn open_at(app: &mut App, d: Entity, field_top: f32, win_h: u32) -> Entity {
+    use bevy::ui::UiGlobalTransform;
+    use bevy::window::{PrimaryWindow, WindowResolution};
+    app.world_mut().spawn((Window { resolution: WindowResolution::new(800, win_h), ..default() }, PrimaryWindow));
+    app.world_mut().entity_mut(d).insert((
+        ComputedNode { size: Vec2::new(200.0, 30.0), ..ComputedNode::DEFAULT },
+        UiGlobalTransform::from_xy(200.0, field_top + 15.0),
+        InheritedVisibility::VISIBLE,
+    ));
+    press(app.world_mut(), &[d]);
+    kit_click(app.world_mut(), d);
+    app.update();
+    let popup = popup_entity(app);
+    app.world_mut().get_mut::<ComputedNode>(popup).unwrap().size = Vec2::ONE;
+    app.update();
+    assert_eq!(app.world().get::<Visibility>(popup), Some(&Visibility::Inherited));
+    popup
+}
+
+fn popup_entity(app: &mut App) -> Entity {
+    app.world_mut().query_filtered::<Entity, With<DropdownPopup>>().single(app.world()).unwrap()
+}
+
+/// The list's top and bottom edge, logical px.
+fn popup_span(app: &App, popup: Entity) -> (f32, f32) {
+    let node = app.world().get::<Node>(popup).unwrap();
+    let (Val::Px(top), Val::Px(height)) = (node.top, node.height) else { panic!("not placed") };
+    (top, top + height)
+}
+
+fn names(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("Row {i}")).collect()
+}
+
+fn scroll_bar(app: &mut App) -> Option<Entity> {
+    app.world_mut().query_filtered::<Entity, With<super::dropdown::DropdownScrollBar>>().iter(app.world()).next()
+}
+
 #[test]
-fn a_long_dropdown_scrolls_to_keep_the_highlight_in_view() {
+fn an_open_list_shows_every_option_that_fits_the_window() {
+    // Field near the top, near the bottom, and in the middle of a window too low for the
+    // list on either side of it.
+    for (count, field_top, win_h) in [(9, 100.0, 1080), (10, 1000.0, 1080), (23, 500.0, 1080)] {
+        let mut app = app();
+        let names = names(count);
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let d = open_dropdown(&mut app, &refs);
+        let popup = open_at(&mut app, d, field_top, win_h);
+        let row_h = app.world().get::<ScrollArea>(popup).unwrap().row_h;
+        assert!(row_h * count as f32 + 6.0 <= win_h as f32, "the case is meant to fit");
+        assert_eq!(popup_rows(&mut app).len(), count);
+        let (top, bottom) = popup_span(&app, popup);
+        assert_eq!(bottom - top, row_h * count as f32 + 2.0, "every row is in view");
+        assert!(top >= 0.0 && bottom <= win_h as f32, "{count} rows at {field_top}: {top}..{bottom}");
+        let area = *app.world().get::<ScrollArea>(popup).unwrap();
+        assert_eq!((area.rows, area.max_offset()), (count, 0.0));
+        assert!(scroll_bar(&mut app).is_none(), "nothing to scroll");
+        // What is under the list gets no press: nothing in it lets the pointer through.
+        for e in std::iter::once(popup).chain(popup_rows(&mut app).into_iter().map(|(_, row)| row)) {
+            assert!(app.world().get::<bevy::picking::Pickable>(e).is_none_or(|p| p.should_block_lower));
+        }
+    }
+}
+
+#[test]
+fn a_list_taller_than_the_window_scrolls_and_shows_a_bar() {
     let mut app = app();
-    let names: Vec<String> = (0..20).map(|i| format!("Row {i}")).collect();
+    let names = names(60);
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let d = open_dropdown(&mut app, &refs);
-    press(app.world_mut(), &[d]);
-    kit_key(app.world_mut(), KitKey::code(KeyCode::Enter));
-    kit_key(app.world_mut(), KitKey::code(KeyCode::End));
+    app.world_mut().get_mut::<Dropdown>(d).unwrap().selected = 40;
+    let popup = open_at(&mut app, d, 100.0, 600);
+    let area = *app.world().get::<ScrollArea>(popup).unwrap();
+    assert!(area.rows > 1 && area.rows < 60);
+    let (top, bottom) = popup_span(&app, popup);
+    assert!(top >= 0.0 && bottom <= 600.0);
+    let offset = |app: &App| app.world().get::<ScrollPosition>(popup).unwrap().0.y;
+    let in_view = |app: &App, row: usize| {
+        let y = row as f32 * area.row_h;
+        y >= offset(app) && y + area.row_h <= offset(app) + area.rows as f32 * area.row_h
+    };
+    assert!(in_view(&app, 40), "the selected row is in view when the list opens");
+    let bar = scroll_bar(&mut app).expect("a list that scrolls shows a bar");
+    let thumb = app.world().get::<Children>(bar).unwrap()[0];
+    let thumb_top = |app: &App| match app.world().get::<Node>(thumb).unwrap().top {
+        Val::Px(y) => y,
+        other => panic!("not px: {other:?}"),
+    };
+    // Keyboard: the ends, and a page is what the list shows.
+    let key = |app: &mut App, k: KeyCode| {
+        kit_key(app.world_mut(), KitKey::code(k));
+        app.update();
+    };
+    key(&mut app, KeyCode::End);
+    assert_eq!(offset(&app), area.max_offset());
+    let low = thumb_top(&app);
+    key(&mut app, KeyCode::Home);
+    assert_eq!((offset(&app), thumb_top(&app)), (0.0, 0.0));
+    assert!(low > 0.0, "the thumb follows the list");
+    key(&mut app, KeyCode::PageDown);
+    assert_eq!(app.world().get::<Dropdown>(d).unwrap().highlight, area.rows);
+    assert!(in_view(&app, area.rows));
+    // Pressing the bar's lower end moves the list there and leaves it open.
+    press(app.world_mut(), &[bar]);
+    *app.world_mut().get_mut::<WidgetState>(bar).unwrap() = WidgetState::Pressed;
+    app.world_mut().get_mut::<bevy::ui::RelativeCursorPosition>(bar).unwrap().normalized = Some(Vec2::new(0.0, 0.5));
     app.update();
-    let (area, pos) = app.world_mut().query::<(&ScrollArea, &ScrollPosition)>().single(app.world()).unwrap();
-    assert_eq!(area.rows, MAX_ROWS, "an open list shows at most eight rows");
-    assert_eq!(pos.0.y, area.max_offset());
-    assert!(pos.0.y > 0.0);
+    assert_eq!(offset(&app), area.max_offset());
+    assert!(app.world().get::<Dropdown>(d).unwrap().open);
+    // A larger window shows all of it again, without the bar.
+    app.world_mut().query::<&mut Window>().single_mut(app.world_mut()).unwrap().resolution.set(800.0, 4000.0);
+    app.update();
+    app.update();
+    assert_eq!(app.world().get::<ScrollArea>(popup).unwrap().rows, 60);
+    assert_eq!(offset(&app), 0.0);
+    assert!(scroll_bar(&mut app).is_none());
+}
+
+#[test]
+fn a_resting_pointer_does_not_take_the_highlight() {
+    use bevy::picking::pointer::{Location, PointerLocation};
+    let mut app = app();
+    let at = |x: f32| {
+        PointerLocation::new(Location { target: bevy::camera::NormalizedRenderTarget::None { width: 1, height: 1 }, position: Vec2::new(x, 0.0) })
+    };
+    let pointer = app.world_mut().spawn((PointerId::Mouse, at(10.0))).id();
+    let d = open_dropdown(&mut app, &["A", "B", "C"]);
+    press(app.world_mut(), &[d]);
+    kit_click(app.world_mut(), d);
+    app.update();
+    let row = popup_rows(&mut app)[2].1;
+    // The list opened under the pointer.
+    *app.world_mut().get_mut::<WidgetState>(row).unwrap() = WidgetState::Hovered;
+    app.update();
+    let highlight = |app: &App| app.world().get::<Dropdown>(d).unwrap().highlight;
+    assert_eq!(highlight(&app), 0);
+    kit_key(app.world_mut(), KitKey::code(KeyCode::ArrowDown));
+    app.update();
+    assert_eq!(highlight(&app), 1);
+    app.world_mut().entity_mut(pointer).insert(at(11.0));
+    app.update();
+    assert_eq!(highlight(&app), 2, "moving the pointer hands it the highlight");
 }
 
 #[test]
@@ -770,8 +900,8 @@ fn list_placement_follows_the_field_at_every_scale_and_flips_near_the_bottom() {
         // Near the bottom it goes above, ending before the field starts.
         let (_, t, _) = popup_place(40.0, 1350.0, 1390.0, 200.0, 160.0, 1440.0, inv);
         assert!(t + 160.0 * inv < 1350.0 * inv, "above the field at inverse scale {inv}");
-        // With no room either way it stays below.
-        let (_, t, _) = popup_place(40.0, 20.0, 60.0, 200.0, 1500.0, 1440.0, inv);
-        assert!(t > 60.0 * inv);
+        // With no room either way it moves up over the field and ends inside the window.
+        let (_, t, _) = popup_place(40.0, 700.0, 740.0, 200.0, 1400.0, 1440.0, inv);
+        assert!(t >= 0.0 && t + 1400.0 * inv < 1440.0 * inv, "over the field at inverse scale {inv}");
     }
 }

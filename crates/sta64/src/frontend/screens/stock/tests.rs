@@ -886,6 +886,47 @@ fn the_faction_dropdown_lists_the_playable_factions_in_skirmish_order() {
     }
 }
 
+/// Eight sides and Random, and eight teams and Observer, are nine rows each.
+#[test]
+fn a_full_side_or_team_list_opens_without_scrolling() {
+    use crate::ui::theme::{DropdownPopup, ScrollArea};
+    let mut data = ScreenData::fake();
+    data.races = Arc::new(Races::from_defs((0..8).map(|i| race(&format!("side{i}"), i)).collect()));
+    let map = Arc::make_mut(&mut data.maps[0].def);
+    let first = map.starts[0].clone();
+    map.starts = (0..8).map(|slot| sta_content::StartPos { slot, ..first.clone() }).collect();
+    let mut app = app_with(data, None, 1.0);
+    go(&mut app, Screen::Setup);
+    for col in [Col::Race, Col::Team] {
+        let field = dropdown_of(&mut app, 0, col);
+        kit_click(app.world_mut(), field);
+        settle(&mut app);
+        let area = *app.world_mut().query_filtered::<&ScrollArea, With<DropdownPopup>>().single(app.world()).unwrap();
+        assert_eq!((area.count, area.rows), (9, 9), "{col:?}");
+        kit_click(app.world_mut(), field);
+        settle(&mut app);
+    }
+}
+
+#[test]
+fn escape_on_an_open_list_keeps_the_options_page() {
+    use crate::ui::theme::{DropdownPopup, KitFocus, KitKey, kit_key};
+    let mut app = app();
+    let graphics = Screen::SettingsPage(OptionsPage::Graphics);
+    go(&mut app, graphics);
+    let field = app.world_mut().query_filtered::<Entity, With<Dropdown>>().iter(app.world()).next().unwrap();
+    app.world_mut().resource_mut::<KitFocus>().0 = Some(field);
+    kit_click(app.world_mut(), field);
+    settle(&mut app);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    app.update();
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    kit_key(app.world_mut(), KitKey::code(KeyCode::Escape));
+    settle(&mut app);
+    assert_eq!(*app.world().resource::<State<Screen>>().get(), graphics);
+    assert!(app.world_mut().query::<&DropdownPopup>().iter(app.world()).next().is_none());
+}
+
 #[test]
 fn setup_dropdowns_edit_the_draft_and_launch_round_trips() {
     let mut app = app_with(four_races(), None, 1.0);
