@@ -1,4 +1,4 @@
-# PR #0: Build keys come from the game's own key file
+# PR #2642: Build keys come from the game's own key file
 
 Armada I and STA64's own content are unchanged. Evidence for the original's side: read from the executables and the Fleet Operations hooks, static. Not measured in a running game.
 
