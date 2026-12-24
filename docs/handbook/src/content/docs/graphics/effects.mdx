@@ -189,12 +189,27 @@ unit that sets it is revealed in that many spatial slices along the model's
 longest axis instead, each slice's boundary edges getting the sparks. The Native
 profile uses the slices by default.
 
+### Colour and animation of a shield hit
+
+In every original game's profile a shield hit is drawn with its texture's stored
+colour numbers doubled and tinted from green (full shields) to red (empty),
+clamped at full: a texel stored as 64 shows as 128. The shields-down model and
+the special weapons' shield bubbles are doubled the same way, untinted. In the
+Fleet Operations profiles (FO 3.x, FO 4 and Roots) the texture animation of each
+hit starts at its first cell when the shot lands; in Armada I and Armada II all
+hits show the same cell of one running animation.
+
+A hit model that is missing or cannot be drawn gives the default hit, and a part
+whose texture is missing is left out. The log names each such model and texture
+once (`shield hits: …`).
+
 ### Shields down and shield size
 
 In the Fleet Operations profiles (FO 3.x, FO 4 and Roots) a craft's `ShieldDown`
 names the model drawn on its shield while the shields are held at zero, in place
 of the default one. Without the key, or if the model is not in the mounted files,
-the default model is drawn. Armada I and Armada II do not read the key.
+the default model is drawn; the log names a model that does not load. Armada I and
+Armada II do not read the key.
 
 ```ini title="mymod_cruiser.odf"
 ShieldDown = "sample_shields_down"

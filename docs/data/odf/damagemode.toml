@@ -7,5 +7,6 @@ purpose = "Selects how damage splits between shields and hull (shield-first, hul
 
 [support]
 status = "yes"
+note = "A torpedo with damageMode 1 (hull only) that meets raised shields still draws its shield hit, with or without damage (Fleet Operations hooks; read from the executable and the hooks, static). Whether the hooks' pulse and other classes do is not established."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

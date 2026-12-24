@@ -826,6 +826,9 @@ it enters the target's shield ellipsoid, in Armada I and in every Armada II
 game, Fleet Operations and Roots included; in Roots a positive `shieldScale` on
 the target makes that shield larger (see
 [Shields down and shield size](../../../graphics/effects/#shields-down-and-shield-size)).
+In the Fleet Operations profiles a torpedo with `damageMode = 1`, whose damage
+goes past the shields to the hull, still shows the shield hit there, even when it
+does no damage.
 
 ```ini title="mymod_bolt.odf"
 classLabel = "unitorpedo"
