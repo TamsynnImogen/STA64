@@ -10,7 +10,9 @@ pub(super) fn cancel(feed: &HudFeed, act: &Act, pending: &[CommandKind]) -> Opti
     if !matches!(act, Act::Cancel(_) | Act::CancelBuild) || !super::cancel::one_at_a_time(feed) {
         return None;
     }
-    let rows = candidates(feed, pending)?;
+    // The cancels given so far are already out of the feed (`cancel::Given`).
+    let pending: Vec<_> = pending.iter().filter(|c| !matches!(c, CommandKind::Order(Order::CancelBuild { .. }))).cloned().collect();
+    let rows = candidates(feed, &pending)?;
     rows.iter().rev().max_by_key(|row| row.1).map(|row| Act::Cancel(row.0))
 }
 

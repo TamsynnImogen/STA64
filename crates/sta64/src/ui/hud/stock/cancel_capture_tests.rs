@@ -185,3 +185,83 @@ fn a_routed_yard_selection_cancels_in_the_first_longest_queue_only() {
     assert_eq!(key(&mut app(routed.clone(), native()), KeyCode::KeyJ), [cancel(2, 21)]);
     assert_eq!(click(&mut app(routed, native()), Act::Cancel(EntityId(1))), [cancel(2, 21)]);
 }
+
+/// The key's next press, with nothing drained and no newer view.
+fn again(app: &mut App, code: KeyCode) -> Vec<CommandKind> {
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.release(code);
+    keys.clear();
+    // The helpers run the system afresh each time: it would read an earlier click again.
+    app.world_mut().resource_mut::<Messages<crate::ui::theme::ButtonClicked>>().clear();
+    key(app, code)
+}
+
+#[test]
+fn a_second_quick_cancel_takes_the_next_build() {
+    for profile in FAMILY {
+        let mut yard = app(feed(profile, &[1], &[(1, &[11, 12, 13])]), native());
+        key(&mut yard, KeyCode::KeyJ);
+        assert_eq!(again(&mut yard, KeyCode::KeyJ), [cancel(1, 11), cancel(1, 12)], "{profile:?}: before the view shows the first");
+        assert_eq!(click(&mut yard, Act::Cancel(EntityId(1))).last(), Some(&cancel(1, 13)), "{profile:?}: the button too");
+        assert_eq!(again(&mut yard, KeyCode::KeyJ).len(), 3, "{profile:?}: nothing left");
+        // Still shown a second later: the sim refused it, so it is the head again.
+        std::sync::Arc::make_mut(&mut yard.world_mut().resource_mut::<HudFeed>().view).tick += 30;
+        assert_eq!(again(&mut yard, KeyCode::KeyJ).last(), Some(&cancel(1, 11)), "{profile:?}");
+    }
+    // A build whose class refuses the cancel stays the head: the next press names it again.
+    let mut locked = feed(Profile::Fo4, &[1], &[(1, &[11, 12])]);
+    let db = locked.content.take().unwrap();
+    let content = db.units().fold(ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features()), |b, u| {
+        let mut u = u.clone();
+        u.fleet_policy.lock_queue = u.odf == "cc_ship";
+        b.unit(u)
+    }).build().unwrap();
+    locked.content = Some(Arc::new(content));
+    let mut yard = app(locked, native());
+    key(&mut yard, KeyCode::KeyJ);
+    assert_eq!(again(&mut yard, KeyCode::KeyJ), [cancel(1, 11), cancel(1, 11)]);
+}
+
+#[test]
+fn a_cancel_closes_the_build_menu_unless_the_first_producer_had_more_queued() {
+    for profile in FAMILY {
+        for (jobs, page) in [
+            (&[(1, &[11][..]), (2, &[21, 22][..])][..], Page::Top),
+            (&[(1, &[11, 12][..]), (2, &[21][..])][..], Page::Build),
+            (&[][..], Page::Build),
+        ] {
+            for by_key in [true, false] {
+                let mut app = app(feed(profile, &[1, 2], jobs), native());
+                app.world_mut().resource_mut::<HudState>().page = Page::Build;
+                if by_key { key(&mut app, KeyCode::KeyJ) } else { click(&mut app, Act::Cancel(EntityId(1))) };
+                assert_eq!(app.world().resource::<HudState>().page, page, "{profile:?} {jobs:?} key {by_key}");
+            }
+        }
+        // Another menu stays open.
+        let mut app = app(feed(profile, &[1], &[(1, &[11])]), native());
+        app.world_mut().resource_mut::<HudState>().page = Page::Orders;
+        key(&mut app, KeyCode::KeyJ);
+        assert_eq!(app.world().resource::<HudState>().page, Page::Orders, "{profile:?}");
+    }
+}
+
+/// A stop the orders system left to the cancel key is honoured also on a frame whose key press the HUD does not
+/// read itself: the cancel for a producer with a build, the stop for one that has none any more.
+#[test]
+fn a_producer_left_to_the_cancel_gets_it_or_the_stop() {
+    use crate::{input::input_map::WithheldStop, sim_link::CommandQueue};
+    use bevy::ecs::system::RunSystemOnce;
+    let stop = CommandKind::Order(Order::Stop { units: vec![EntityId(7)] });
+    for profile in FAMILY {
+        let withheld = || {
+            let mut app = app(feed(profile, &[1, 7], &[(1, &[11, 12])]), native());
+            app.insert_resource(WithheldStop(vec![EntityId(1), EntityId(7)]));
+            app
+        };
+        let mut unread = withheld();
+        unread.world_mut().run_system_once(crate::ui::hud::press).unwrap();
+        assert_eq!(unread.world().resource::<CommandQueue>().0, [cancel(1, 11), stop.clone()], "{profile:?}");
+        assert!(unread.world().resource::<WithheldStop>().0.is_empty(), "{profile:?}");
+        assert_eq!(key(&mut withheld(), KeyCode::KeyJ), [cancel(1, 11), stop.clone()], "{profile:?}: once each");
+    }
+}

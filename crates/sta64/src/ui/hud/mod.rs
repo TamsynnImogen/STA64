@@ -124,6 +124,8 @@ pub struct HudState {
     /// the cursor is one the command takes ([`stock::key_executes_at_once`]), else it waits for a click.
     key_pick: bool,
     last_build_yard: Option<EntityId>,
+    /// The builds the cancel command took that the view may still show.
+    cancelled: cancel::Given,
     /// The points laid for an armed Patrol while the waypoint key is held ([`patrol_waypoints`]).
     waypoints: Vec<SimVec3>,
     /// Last selection drawn by either HUD layout. View updates alone do not close a menu.
@@ -180,6 +182,7 @@ impl Plugin for HudPlugin {
             .init_resource::<stock::StockState>()
             .init_resource::<crate::input::input_map::SpecialControls>()
             .init_resource::<crate::input::input_map::CancelControls>()
+            .init_resource::<crate::input::input_map::WithheldStop>()
             .init_resource::<stock::buttons::ShowMore>()
             .init_resource::<stock::drift::DriftState>()
             .init_resource::<status::StatusFeed>()
@@ -536,13 +539,14 @@ fn press(
     tiles: Query<&GroupTile>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     bindings: Option<Res<crate::input::keys::KeyBindings>>,
-    (menu, scene, profile, windows, capture, doubles): (
+    (menu, scene, profile, windows, capture, doubles, withheld): (
         Option<Res<crate::ui::ingame_menu::InGameMenu>>,
         Option<Res<crate::frontend::scene::MenuScene>>,
         Option<Res<crate::ui::profile::UiProfile>>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<crate::ui::theme::KitCapture>>,
         Option<Res<crate::input::input_map::DoubleClicks>>,
+        Option<ResMut<crate::input::input_map::WithheldStop>>,
     ),
     (feed, stock, avatar, mouse, hovered, paused): (
         Res<HudFeed>,
@@ -561,6 +565,8 @@ fn press(
     mut targets: ResMut<OrderTargets>,
     mut cheat: Option<ResMut<crate::cheats::input::CheatInput>>,
 ) {
+    let withheld = withheld.map(|mut stop| std::mem::take(&mut stop.0)).unwrap_or_default();
+    let mut cancelled: Vec<EntityId> = Vec::new();
     if avatar.is_some_and(|state| state.is_open()) || cheat.as_deref().is_some_and(|c| c.open || c.blocked_this_frame) {
         clicks.read().for_each(drop);
         return;
@@ -676,14 +682,18 @@ fn press(
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                 }
             }
+            act @ (Act::Cancel(_) | Act::CancelBuild) if cancel::one_at_a_time(&feed) => {
+                for order in cancel::press(&feed, stock.as_deref(), act, &mut state, &queue.0) {
+                    cancelled.extend(&order.1);
+                    issue_command(order, &mut queue, &mut issued, &mut targets);
+                }
+            }
             other => {
                 if let Act::Special(slot) = other
                     && Some(*slot) == pd_hotkey_slot
                 {
                     clicked_pd_slot = Some(*slot);
                 }
-                let routed = yard_routing::cancel(&feed, other, &queue.0);
-                let other = routed.as_ref().unwrap_or(other);
                 let sources = stock::action_feed(stock.as_deref(), &feed, other);
                 // Shift with a special's button switches the weapon on (Armada II family; read from the executables
                 // and the hooks, static).
@@ -769,8 +779,8 @@ fn press(
                 _ if repeat => {}
                 // A cancel ends a build only: an armed pick or placement stays (`cancel`).
                 Act::CancelBuild => {
-                    let act = yard_routing::cancel(&feed, &Act::CancelBuild, &queue.0).unwrap_or(Act::CancelBuild);
-                    for order in model::press_commands(&stock::action_feed(stock.as_deref(), &feed, &act), &act) {
+                    for order in cancel::press(&feed, stock.as_deref(), &Act::CancelBuild, &mut state, &queue.0) {
+                        cancelled.extend(&order.1);
                         issue_command(order, &mut queue, &mut issued, &mut targets);
                         gave = true;
                     }
@@ -828,6 +838,9 @@ fn press(
         if !gave && pressed.iter().any(|(action, _, fire)| *fire == stock::toggles::Fire::Press && matches!(action, Some(Action::Repair | Action::PriorityRepair))) {
             notices.write(Notice::new(Severity::Warn, tr("Select a ship that can be repaired")));
         }
+    }
+    for order in cancel::owed(&feed, stock.as_deref(), &withheld, &cancelled, &mut state, &queue.0) {
+        issue_command(order, &mut queue, &mut issued, &mut targets);
     }
     if let Some(slot) = pd_hotkey_slot
         && clicked_pd_slot != Some(slot)
