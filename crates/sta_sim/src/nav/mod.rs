@@ -155,8 +155,9 @@ const POCKET: u32 = 16;
 const GRIDS: usize = 24;
 const FIELD_CELLS: usize = 8 << 20;
 const NEAREST: usize = 256;
-/// Path cells kept in all (about 4 MB; a [`Way`]).
-const WAY_CELLS: usize = 1 << 18;
+/// Paths kept (a [`Way`], up to 3 KB each): more than the craft that plan in one tick, and few
+/// enough to look through.
+const WAYS: usize = 1024;
 /// The most cells one of them holds: several looks ahead, so it serves the craft along it.
 const WAY: usize = 4 * LOOK;
 /// The highest cell cost (a modded `pathing_cost` of 1e9 stays ordered).
@@ -343,13 +344,7 @@ impl Cache {
             k = n;
         }
         self.ways.insert(0, Arc::new(Way { grid: id, goal, cells }));
-        // Keep the newest within the cell budget (the newest always stays).
-        let mut kept = 0;
-        let keep = self.ways.iter().position(|w| {
-            kept += w.cells.len();
-            kept > WAY_CELLS
-        });
-        self.ways.truncate(keep.unwrap_or(self.ways.len()).max(1));
+        self.ways.truncate(WAYS);
         Some((self.ways[0].clone(), 0))
     }
 
