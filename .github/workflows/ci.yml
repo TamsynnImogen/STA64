@@ -2,7 +2,9 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    # Drafts run too, so marking a pull request ready starts no second run of the
+    # same head. `labeled` is here for `full-ci`.
+    types: [opened, synchronize, reopened, labeled]
     paths-ignore: ['docs/**', '.changeset/**', 'CHANGELOG.md']
   push:
     branches: [main]
