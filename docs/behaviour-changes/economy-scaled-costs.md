@@ -1,4 +1,4 @@
-# PR #0: Prices and recycling refunds follow the cost options
+# PR #2647: Prices and recycling refunds follow the cost options
 
 Evidence grade for every row: read from the executables and hooks, static. Not measured in game.
 
