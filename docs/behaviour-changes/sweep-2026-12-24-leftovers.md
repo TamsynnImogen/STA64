@@ -1,4 +1,4 @@
-# PR #0: Sweep: match end with derelicts, cancel command and unready specials
+# PR #2560: Sweep: match end with derelicts, cancel command and unready specials
 
 Evidence grade: read from the executables and the Fleet Operations hooks, static, unless a row says otherwise. Not measured in a running game. Armada I and Native are unchanged unless a row names them.
 
