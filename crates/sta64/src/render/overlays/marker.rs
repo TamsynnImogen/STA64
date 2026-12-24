@@ -104,6 +104,7 @@ pub(super) fn uv_of(rect: Rect, size: UVec2) -> Affine2 {
     Affine2 { matrix2: Mat2::from_diagonal(Vec2::new(rect.width() / w, rect.height() / h)), translation: Vec2::new(rect.min.x / w, rect.min.y / h) }
 }
 
+#[allow(clippy::type_complexity)]
 pub(super) fn load_art(
     mut art: ResMut<MarkerArt>,
     profile: Option<Res<UiProfile>>,
