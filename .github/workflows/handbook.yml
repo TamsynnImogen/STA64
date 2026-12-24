@@ -21,9 +21,11 @@ on:
 permissions:
   contents: read
 
+# Each pull request has its own group; a new push replaces its older run. One group for all would let
+# GitHub cancel a waiting run whenever another pull request queues. Main keeps one group: deploys run in turn.
 concurrency:
-  group: handbook-pages
-  cancel-in-progress: false
+  group: handbook-${{ github.event.pull_request.number || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Deploying needs GitHub Pages enabled with "GitHub Actions" as the source and
 # the repository variable HANDBOOK_PAGES set to true; until then main only builds.
