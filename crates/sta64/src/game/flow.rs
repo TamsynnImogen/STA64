@@ -15,7 +15,7 @@
 //! - **Loading.** Waits for the build to put a [`SimLink`] up and for the loading
 //!   screen to finish, then `InGame`. A build that fails returns to the front end
 //!   with a notice.
-//! - **InGame.** F10 (or Enter/Esc once the match is decided) writes
+//! - **InGame.** F10 (or Enter or the game menu's key, Esc unless rebound, once the match is decided) writes
 //!   [`LeaveMatch`]; the state returns to `FrontEnd`, [`clear_match`] takes the
 //!   match's resources down (the map's own entities go in `map::clear_match`)
 //!   and the scene and the menu music come back with the state.
@@ -31,7 +31,7 @@ use sta_content::MapDef;
 use sta_sim::PlayerId;
 use sta_sim::setup::{Control, GameSetup};
 
-use super::{LocalRace, SkirmishCfg, verdict};
+use super::{LocalRace, MatchOutcome, SkirmishCfg};
 use crate::app::{AppState, GameSet};
 use crate::frontend::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
 use crate::frontend::loading_stock::StockLoadScreen;
@@ -359,17 +359,16 @@ fn drive_load(
     }
 }
 
-/// F10 leaves the match at any time; Enter or Esc once it is decided.
-pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, link: Option<Res<SimLink>>, mission: Option<Res<super::mission_host::MissionRun>>,
-    (editor, document): (Option<Res<crate::editor::Editing>>, Option<Res<crate::editor::AuthoringRun>>),
+/// F10 leaves the match at any time; Enter or the game menu's key (Esc unless rebound) once it is decided.
+pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, outcome: MatchOutcome,
     mut leave: MessageWriter<LeaveMatch>,
     log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
+    bindings: Option<Res<crate::input::keys::KeyBindings>>,
 ) {
     if log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::is_open) { return; }
-    let (Some(keys), Some(link)) = (keys, link) else { return };
-    // A mission ends by its script, not by elimination.
-    let decided = mission.is_none() && editor.is_none() && document.is_none() && verdict(link.curr(), link.player()).is_some();
-    if keys.just_pressed(KeyCode::F10) || (decided && keys.any_just_pressed([KeyCode::Enter, KeyCode::Escape])) {
+    let Some(keys) = keys.filter(|_| outcome.link.is_some()) else { return };
+    let decided = outcome.verdict().is_some();
+    if keys.just_pressed(KeyCode::F10) || (decided && (keys.just_pressed(KeyCode::Enter) || crate::ui::ingame_menu::menu_key_pressed(&keys, bindings.as_deref()))) {
         leave.write(LeaveMatch);
     }
 }
