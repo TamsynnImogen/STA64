@@ -1360,7 +1360,7 @@ impl Weapons {
     }
 
     /// The probe launchers of `u` (Armada II family; [`crate::specials::probe`]): each ready one hits every craft
-    /// and station in its reach but `u` itself, up to its `maxTargets` and past its `hitCondition`, and puts a probe
+    /// and station in its reach but `u` itself, up to its `maxTargets` and past its `hitCondition` and `validTargets`, and puts a probe
     /// at `u` aimed at each; with none it fires one probe at a point its range away. A launcher is ready on its shot
     /// timer, as any weapon's; a unit that is dying, has its weapons off or is held fires none. The reach test is
     /// the engine's: the centre distance less both radii against the range squared (read from the executable,
@@ -1391,12 +1391,10 @@ impl Weapons {
                 {
                     continue;
                 }
-                // `hitCondition` 1 skips enemies and 2 allies, as in every area launcher; the hooks add further
-                // modes, which STA64 does not tell apart yet and lets every craft through (INTERIM: a probe that
-                // does not move scans the same ground whichever craft it was aimed at).
                 let relation = teams.view(u.owner, t.owner);
-                if probe.hit_condition == 1 && relation == crate::view::Relation::Enemy
-                    || probe.hit_condition == 2 && relation == crate::view::Relation::Ally
+                if super::hit_condition::hit_condition(db, w, probe.hit_condition, relation, t) == super::hit_condition::Condition::Skip
+                    || super::hit_condition::passes_over(db.profile(), w, probe.hit_condition, relation, specials.cloak_state(t.id), self.invalid_for(t.id, u.owner))
+                    || !super::hit_roll::valid_target(db, w, t)
                 {
                     continue;
                 }

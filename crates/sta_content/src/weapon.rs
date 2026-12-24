@@ -797,7 +797,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.probe = Some(crate::def::ProbeDef {
             scan, life, sees_cloaked,
             max_targets: r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32),
-            hit_condition: r.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32),
+            hit_condition: hit_condition(&mut r, &own),
         });
     }
     if profile == crate::Profile::Sta1Classic && own == "areacannon" {
@@ -1159,6 +1159,15 @@ fn fleet_cloak(r: &mut Reader) -> crate::def::FleetCloak {
         disable_weapons: r.flag("disableWeapons").unwrap_or(true), drain: r.fixed("energyDrainRate") }
 }
 
+/// An area launcher's `hitCondition`. A negative one names no value: the area cannon keeps it as one no table knows,
+/// for the area missile it stands for 0.
+fn hit_condition(l: &mut Reader, own: &str) -> u32 {
+    match l.num("hitCondition") {
+        Some(n) if n < 0.0 => if own == "areacannon" { u32::MAX } else { 0 },
+        n => n.map_or(0, |n| n.min(u32::MAX as f64) as u32),
+    }
+}
+
 /// The area cannon and area missile launcher classes: the only classes that read `maxTargets` and
 /// `hitCondition`, in every game (read from the executables, static; the hooks add no reader).
 fn is_area_launcher(class: &str) -> bool {
@@ -1266,7 +1275,7 @@ fn a2_special(
         u32::MAX
     };
     let hit_condition = if area {
-        l.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32)
+        hit_condition(&mut l, own)
     } else {
         0
     };
@@ -1409,7 +1418,7 @@ fn a1_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
     // and `hitCondition` (read from the executable, static); any other launcher takes every target it finds.
     if is_area_launcher(own) {
         s.limit = l.num("maxTargets").filter(|n| *n >= 0.0).map_or(AREA_LAUNCHER_TARGETS, |n| n.min(u32::MAX as f64) as u32);
-        s.hit_condition = l.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
+        s.hit_condition = hit_condition(&mut l, own);
     } else {
         s.limit = u32::MAX;
     }
@@ -2630,6 +2639,9 @@ mod look_tests {
                 assert_eq!(rule(class, "maxTargets = 3\nhitCondition = 1\n", profile), (true, Some((3, 1))), "{profile:?} {class}");
             }
             assert_eq!(rule("cannon", "maxTargets = 3\nhitCondition = 1\n", profile), (false, Some((u32::MAX, 0))), "{profile:?}");
+            // A negative value is one the area cannon does not know; for the missile it is 0.
+            assert_eq!(rule("areacannon", "hitCondition = -1\n", profile).1, Some((20, u32::MAX)), "{profile:?}");
+            assert_eq!(rule("areamissile", "hitCondition = -1\n", profile).1, Some((20, 0)), "{profile:?}");
         }
     }
 
