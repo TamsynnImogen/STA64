@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] Check whether stock Armada II inherits `buildItem#` from a parent ODF (its loader clears the list per class; STA64 takes the inherited keys).
+- [ ] Check whether stock Armada II inherits `buildItem#` from a parent ODF (its loader clears the list per class; STA64 takes the inherited keys). (#1787)

@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] Give the Fleet Operations hook classes' special ordnance its `lightColor` light in flight; check which other Armada II family special ordnance is still not tracked.
+- [ ] Give the Fleet Operations hook classes' special ordnance its `lightColor` light in flight; check which other Armada II family special ordnance is still not tracked. (#1989)
 - [ ] Point-light cap: Light every hull with every point light whose range reaches it, without a count cap (or, if a renderer limit must stay, pick the lights per object by range rather than the sixteen nearest the camera, and log it as a change). (fix: The original has no point-light limit: for every mesh chunk it walks all registered lights and applies each one whose range reaches the chunk (per chunk, no count cap); the same holds in the per-light pass of the bump-mapped mesh path. STA64 lights the hulls with only the sixteen point lights nearest the camera; read from the executable, static)
 - [x] Object lights: an object hidden from the player sheds no light, and the light follows the drawn place one frame late (INTERIM, STA64's choice) (#1989). (accepted: hidden object sheds no light; STA64 choice)
 - [x] `lightColor` numbers above 1 are taken as written (they saturate); whether the engine rescales them is not traced (#1989). (matches: The engine does not rescale `lightColor`: a point light adds its colour as written (times the falloff, the surface term and the material colour) to a floating-point sum per vertex, so values above 1 simply brighten further until the final colour saturates; STA64 takes the numbers as written too; read from the executable, static)

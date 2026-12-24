@@ -5,7 +5,7 @@
 - [?] Bench (#1772): a map-placed nebula with `lifeTimer` above 0: is it removed cleanly when the timer runs out, or does the game crash?
 - [?] Bench (#1772): under a Fleet Operations hook, does a craft that cannot die (`CraftCannotDie`) in a black-hole core pay its destroyed cost again on every update? STA64 charges nothing there: such a unit cannot fall in at all.
 - [?] Bench (#1772): is an ion storm with `lifeTimer` 0 visible at all before it ends?
-- [?] FO profiles: does an assimilation or conversion by a special weapon charge the `destroyed*Cost`? STA64 charges nothing.
+- [?] FO profiles: does an assimilation or conversion by a special weapon charge the `destroyed*Cost`? STA64 charges nothing. (#1772)
 - [?] A ball a special weapon made goes when the weapon's field effect ends (`specials/stock.rs`), a ball of any other origin in its `lifeTimer`-th update (`start_effects.rs`); the two may differ by one tick. Bench (#1772): the tick a special-made ball goes after it appears, against its `lifeTimer`.
 - [?] Bench (#1772): in Roots, do the visible utritium balls (a warp-in visual, a drone-end visual, an ion-storm effect) vanish on time in game?
 
