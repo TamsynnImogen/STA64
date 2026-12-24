@@ -150,7 +150,9 @@ pub fn update(
     mut draft: ResMut<ControlsDraft>,
     mut render: ResMut<ControlsRender>,
     mut bindings: ResMut<KeyBindings>,
-    (hud_stop, mounted, profile): (Option<Res<StopControls>>, Option<Res<crate::viewer::Mounted>>, Option<Res<crate::ui::profile::UiProfile>>),
+    hud_stop: Option<Res<StopControls>>,
+    mounted: Option<Res<crate::viewer::Mounted>>,
+    profile: Option<Res<crate::ui::profile::UiProfile>>,
 ) {
     let open = match state.get() {
         AppState::FrontEnd => screen
