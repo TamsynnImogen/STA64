@@ -18,7 +18,7 @@
   - [x] Planet glow lights and nebula lights (Refit `lights.rs`) — 8a95cee
   - [x] Planet city lights (need colony population) (accepted: city lights need colony population; deferred feature)
 - [?] Nebula billboards meanwhile: near fade, occlusion intensity — RND-05, #141
-  - [?] Check on a map with a stock nebula (no gas recipe): puffs fade out as the camera flies into them (no hard near-plane cut) and a nebula seen through another is dimmer, not doubly bright. The fade and occlusion rules are our reading, not stock's formula
+  - [?] Nebula billboards (RND-05, #141): check on a map with a stock nebula (no gas recipe): puffs fade out as the camera flies into them (no hard near-plane cut) and a nebula seen through another is dimmer, not doubly bright. The fade and occlusion rules are our reading, not stock's formula (possibly part of #1622).
 - [x] Asteroid fields: rocks from the engine's table (`master*`), count/radius/speeds from the ODF
 - [x] Map lights aimed by `dlight` markers; `hidden = 1` editor markers not drawn
 - [x] Select units (click / drag box) in the map view

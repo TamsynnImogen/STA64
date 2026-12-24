@@ -7,7 +7,7 @@
 - [?] `dockedFerengi` turns nil once the Ferengi trader has unloaded; the engine clears it when the trader leaves the berth (one exit step later).
 - [?] `dockingState` reads 3 (Exit) while a trader leaves the berth; the engine holds 3 for one update and then resets to 0, while STA64's trader holds the berth until it is clear.
 - [?] `transferRates.crew` and `.officers` read 0: STA64 reads no crew or officer transfer rate from the ODF, which the engine does.
-- [?] `repairTarget = craft` gives the beam's systems, hull (and, where the beam repairs shields, shield) work for one update; the engine's routine also fires the repair weapon at the craft, which STA64 does not show.
+- [ ] `repairTarget = craft` from a mission script repairs for one update but shows no repair shot; the original also fires the repair weapon at the craft.
 - [?] `buildFreighter()`'s freighter starts as the free freighter after a weld does (it heads for the nearest resource node); the engine's routine adds it to the station's berth line and orders it to queue there (review of #2092).
 
 ## Follow-ups

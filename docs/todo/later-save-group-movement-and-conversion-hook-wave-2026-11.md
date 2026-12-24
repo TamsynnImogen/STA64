@@ -8,7 +8,7 @@
 - [x] LUA-15i (#1319): the cache's key is still read-and-hashed per mission even when only the cache is asked; a run with a warm cache reads every DLL once and parses none. (accepted: Performance nit)
 - [x] SIM-81 (#1320, seam #1318): the container version (`CONTAINER_VERSION` = 1) is not from a ledger: confirm the number or have the steward assign it. (accepted: Ledger number confirmation, no behaviour)
 - [ ] SIM-81 (#1320): an empty reserved save file is never cleaned up when a save is refused after the name was reserved; remove it on every refusal path.
-- [ ] SIM-81: matches without a map file (random maps, the editor's test-play map) are refused at save; needs a decision (generator inputs recorded in the header and the map regenerated at load fits V3).
+- [ ] The editor's test-play map has no file and still cannot be saved (`SaveBlock::NoMapFile`); keep the refusal or write the map into the save.
 - [x] SIM-81: AI-07 should state whether the skirmish AI reads events across a save point (the saved tick's events are handed back by `Loaded::events`). (accepted: Doc statement for AI work)
 - [x] SIM-81: the load list judges content from the header; a changed map or damage after the header shows only at load (`load` reports it). UI-56 may want a "check" step for the selected save. (accepted: UI wish for later step)
 - [x] SIM-81: the interrupted-write test uses a supplied failing rename; a real rename failure (open file on Windows) is not exercised. (accepted: Test gap for rename failure)

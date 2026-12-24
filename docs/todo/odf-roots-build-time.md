@@ -14,4 +14,4 @@
 - [ ] The exempt lookup name is compared with the lower-cased file name STA64 loads by; the engine compares case by case, so a mod file named in another case is scaled there and exempt here (interim).
 - [ ] The A2FOExtensions build-tooltip module's seconds read the unscaled `build.ticks`; whether that module shows the scaled time is not read. (The station and yard reveal and the Roots tooltip modes take the scaled time since #2522.)
 - [ ] Bench: whether the stock and each Fleet Operations shell offer the build-time slider in Instant Action or only in multiplayer.
-- [ ] Native and Armada I keep a zero `buildTime` default (one tick): Native is STA64's own; Armada I's root default was not read.
+- [ ] Armada I: read the root default of an absent `buildTime`; STA64 uses one tick there.

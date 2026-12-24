@@ -8,8 +8,7 @@
 - [ ] `[A1 A2]` Physics cascade: Armada I movement keys come from the shared
   physics file first, then the ship ODF; Armada II reads 48 keys in the same
   order. Check `sta_content` applies that order per profile.
-- [ ] `[A1 A2]` the install's sound event table (ODF and DAT forms): sounds and `SoundPriority` are parsed;
-  `Marker` (radius, shrink, time, colour) and `Text` lines are not.
+- [ ] `[A1 A2]` Sound events: put a radar mark on the minimap for events that carry Marker (not parsed today) and show an event's Text (parsed, unused).
 - [ ] `[A1 A2 FO]` Table values (`"name" value` rows after a key): check a reader
   for each of `hitChance`, `damageBase`, `possibleCraftNames`,
   `<system>TargetHardpoints`, `weaponHardpoints#`, `commandHotkeys`,

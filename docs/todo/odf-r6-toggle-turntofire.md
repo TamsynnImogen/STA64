@@ -2,7 +2,7 @@
 
 ## Follow-ups
 
-- [ ] `toggle`: only point defence reads it. Other specials keep STA64's own switch-off rules: self-destruct (a class that does not force the key, so off in shipped data) is cancelled by a repeated order, which the original does only if its fire path cancels; check on the bench and align (#1772). The toggle-cannon cycle of the Fleet Operations hooks is not applied. Listed on #1971.
+- [ ] The hooks' toggle for a cannon (the toggle-cannon cycle) is not applied.
 - [x] `toggle`: the Armada I classes that force it on are not resolved; Armada I takes the Armada II family's list (INTERIM, no effect while only point defence reads it). (accepted: Interim with no effect while only point defence reads it)
 - [?] `toggle = 0` on the Roots base game's point defence: at high special-weapon autonomy it fires from the first torpedo without an order, and a later order does not switch an ordinary craft's point defence off (bench r3). Still open: the start state at low autonomy (no bench setter) and why a station's point defence never fired.
 - [x] `turnToFire`: the hooks also skip the stand-and-shoot turn for every craft while it is fully cloaked by the Fleet Operations cloak; not applied. Listed on #1971. (build-ready: FO 3.x, FO 4, Roots: the hooks also skip the stand-and-shoot turn for every craft while it is fully cloaked by the Fleet Operations cloak, whatever `turnToFire` says (hook, static). A2, A1: no such skip. Listed on #1971) (done: `Specials::fleet_fully_cloaked` in the stand-and-shoot turn; test `a_craft_fully_cloaked_by_the_fleet_operations_cloak_holds_its_heading_in_range`, odf/cloak-sweep)

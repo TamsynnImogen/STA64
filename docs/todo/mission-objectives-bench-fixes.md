@@ -6,7 +6,7 @@
 - [?] Admiral's Log entries of `RemoveFromAdLog` / `AddToAdLog`: how the log shows a ship taken out or put back is not established (the original's log pane did not draw on the bench); the calls stay retained requests with no effect. Bench item for #1772.
 - [?] `MessageDisplay_Set_Text_From_File` (Armada II): the message panel's look and its pause are not established; the call stays a retained request with no effect. Bench item for #1772.
 - [?] `Starfield_Load_New_Background_Geometry` (Armada II): what it changes on screen is not established; the call stays a retained request with no effect. Bench item for #1772.
-- [?] `UI:addMessage` (Roots Lua): the text's font, placement and fade are not established; it stays an unbound name. Bench item for #1772.
+- [?] Compare the font, placement and fade of Roots `UI:addMessage` text with the original.
 - [?] Armada I `SucceedMission` / `FailMission` end timing is read from the executable only (the Armada I bench has no scene harness yet): confirm a later time delays the end screen on the original (#1772).
 
 ## Follow-ups

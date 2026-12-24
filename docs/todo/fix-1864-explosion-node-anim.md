@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] Roots bench: a ship's and a station's death glows fade out as in Roots; bench checklist #1772.
+- [?] Roots bench (#1772): a station's and a ship's death glows fade out over the time Roots takes, and none is left at full brightness.
 - [?] Fleet Operations 3.x and 4.0 bench: a flipbook explosion sprite whose node fade ends before its flipbook is cut at the fade's end, and the death glows fade in and out; bench checklist #1772.
 
 ## Follow-ups
