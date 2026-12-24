@@ -7,7 +7,7 @@ use sta_content::{A2Effect, A2SpecialDef, A2Target, ContentDb, DefRef, Hardpoint
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use super::{CarriedOrder, OrderRecords};
-use crate::command::{Command, CommandKind, MoveMode, Order, Target};
+use crate::command::{Command, CommandKind, Edit, MoveMode, Order, Target};
 use crate::orders::Job;
 use crate::replacement::script_replace_tests::{content_with, spawn, world_of};
 use crate::{Sim, WorldSource};
@@ -201,6 +201,62 @@ fn a_record_is_dropped_with_the_craft_it_names() {
     assert!(!load(rows, Some(&*stock)), "a game without the hook");
     sim.replacements.remove(ward);
     assert!(sim.replacements.orders.is_empty());
+}
+
+/// What an order names may leave in the tick's commands, before the orders are recorded and while
+/// the craft's job still names it: the save made then loads.
+#[test]
+fn an_order_naming_something_gone_is_not_recorded() {
+    let removed = |mut sim: Sim, db: &Arc<ContentDb>, old: EntityId, gone: EntityId| {
+        assert_eq!(sim.replacements.orders.rows().len(), 1, "recorded");
+        sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Remove(gone)) }]);
+        assert!(!sim.units.contains(gone));
+        assert!(sim.replacements.orders.rows().iter().all(|(id, order)| *id == old && order.target().is_none()));
+        let loaded = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).expect("the save loads");
+        assert_eq!(loaded.digest(), sim.digest());
+    };
+    for profile in HOOKS {
+        let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |_| {});
+        let old = spawn(&mut sim, &db, "fx_cruiser", 1, 0);
+        let ward = spawn(&mut sim, &db, "fx_frigate", 1, 500);
+        give(&mut sim, Order::Guard { units: vec![old], ward });
+        removed(sim, &db, old, ward);
+
+        let (mut sim, db) = swap_world(profile, "fx_miner", KEEP, |_| {});
+        let old = spawn(&mut sim, &db, "fx_miner", 1, 0);
+        let moon = spawn(&mut sim, &db, "fx_moon", 0, 4000);
+        give(&mut sim, Order::Mine { units: vec![old], node: moon });
+        removed(sim, &db, old, moon);
+    }
+}
+
+/// A transport and the wait in a gate's queue are not recorded in 4.0 and Roots: the move before
+/// them stays.
+#[test]
+fn a_transport_and_a_gates_queue_leave_the_order_before_them() {
+    let goal = at(0, 8000);
+    for profile in BY_KIND {
+        for transport in [true, false] {
+            let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |u| {
+                u.crew = n(500);
+                u.maximum_crew = Some(n(500));
+            });
+            let old = spawn(&mut sim, &db, "fx_cruiser", 1, 0);
+            let other = spawn(&mut sim, &db, "fx_frigate", 0, 100);
+            give(&mut sim, Order::move_to(vec![old], goal, false));
+            if transport {
+                let hulk = sim.units.get_mut(other).unwrap();
+                hulk.crew = Some([n(10), n(100_000)]);
+                hulk.shields.now = [Fixed::ZERO; 4];
+                assert!(sim.apply_transport(OWNER, &[old], other, false), "{profile:?}: transport ordered");
+            } else {
+                sim.wormhole_transit.stuffed.push(crate::wormholes::transit::StuffedCraft { gate: other, craft: old, origin: Vec3::ZERO });
+            }
+            sim.set_target(old, None);
+            sim.record_carried_orders(&db);
+            assert_eq!(sim.replacements.orders.rows(), [(old, CarriedOrder::Move(goal))], "{profile:?} {transport}");
+        }
+    }
 }
 
 /// Repair trips: the priority stays, and only 3.x keeps the yard; a craft that has just left its

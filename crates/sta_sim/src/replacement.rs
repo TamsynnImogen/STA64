@@ -1922,7 +1922,7 @@ CrewCost = -30
         def.movement.max_speed = Fixed::from_int(10);
     }
 
-    /// `replacementMaintainOrders` hands on the one current command: a move without its queued
+    /// `replacementMaintainOrders` hands on the one current command: a move to the last of its
     /// waypoints, a guard order.
     #[test]
     fn maintained_orders_carry_one_command() {
@@ -1931,10 +1931,11 @@ CrewCost = -30
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             let goal = Vec3 { x: Fixed::from_int(800), ..Vec3::ZERO };
             sim.set_target(source, Some(goal));
-            sim.movement.set_waypoints(source, vec![Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO }]);
+            let last = Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO };
+            sim.movement.set_waypoints(source, vec![Vec3 { x: Fixed::from_int(900), ..Vec3::ZERO }, last]);
             sim.step(&[use_weapon(source, Target::None)]);
             let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
-            assert_eq!(sim.units.get(result).unwrap().target, Some(goal), "{profile:?}");
+            assert_eq!(sim.units.get(result).unwrap().target, Some(last), "{profile:?}");
             assert!(sim.movement.course(result).is_none_or(|c| c.waypoints.is_empty()), "{profile:?}: no queued waypoint");
 
             let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "replacementMaintainOrders = 1\n", mobile);

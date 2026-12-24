@@ -7,8 +7,9 @@
 //!
 //! While the owner carries out something the hook does not record, its last record stays: a craft
 //! that was flying somewhere and is then told to use a special weapon hands on the flight. What is
-//! recorded differs per game ([`CarryRules`]). Only the order itself is recorded: queued waypoints
-//! are not, and a route through a wormhole gate is the flight to the gate, as in the original.
+//! recorded differs per game ([`CarryRules`]). A move is recorded with the last point of its course,
+//! in every hook: queued waypoints are points of one move, so the new craft flies straight to the
+//! last. A route through a wormhole gate is the flight to the gate.
 //!
 //! The engine's follow order is what the ships behind the leader of a formation move carry out. The
 //! hooks of 4.0 and Roots hand it on without its hold-station flag, and without that flag the engine
@@ -211,7 +212,7 @@ impl Sim {
                 points.last().copied().map(if *by_script { CarriedOrder::Move } else { CarriedOrder::Patrol })
             }
             Some(Job::AttackPoint { at }) => Some(CarriedOrder::AttackPoint(*at)),
-            Some(Job::Warp) if rules.whole_order => source.target.map(CarriedOrder::Warp),
+            Some(Job::Warp) if rules.whole_order => self.course_end(id).map(CarriedOrder::Warp),
             // An attack without a target is recorded once it has found one.
             Some(Job::AttackAny) if attacked.is_none() => return Current::Unrecorded,
             _ => if let Some(target) = attacked {
@@ -225,12 +226,18 @@ impl Sim {
             } else if let Some(leader) = self.formation_leader(id) {
                 // A follow order, which the new craft turns into a flight of its own to the leader's
                 // goal; its own target is only its slot beside the leader.
-                self.units.get(leader).and_then(|unit| unit.target).map(CarriedOrder::Move)
+                self.course_end(leader).map(CarriedOrder::Move)
             } else {
-                source.target.map(CarriedOrder::Move)
+                self.course_end(id).map(CarriedOrder::Move)
             },
         };
-        Current::Recorded(order)
+        // What a job names may have left the world since the last tick: then the order is over.
+        Current::Recorded(order.filter(|order| order.target().is_none_or(|target| self.units.contains(target))))
+    }
+
+    /// Where `id` ends up: its last queued waypoint, else its target.
+    fn course_end(&self, id: EntityId) -> Option<Vec3> {
+        self.movement.course(id).and_then(|course| course.waypoints.last().copied()).or(self.units.get(id)?.target)
     }
 
     /// The leader `id` holds station on in a formation move.
