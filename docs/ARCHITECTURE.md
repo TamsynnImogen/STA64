@@ -149,8 +149,8 @@ Profiles set default rules. Mods can enable implemented features at the mod or
 ODF level.
 
 Where the games differ inside one subject, a `rules.rs` beside the code says so
-once: a small struct of named behaviours, built in one `match` that names every
-profile. The rest of the subject asks the rule, not the profile. Unit and mod
+once: small structs of named behaviours, one per question, each built in one
+`match` that names every profile. The rest of the subject asks the rule, not the profile. Unit and mod
 keys lie on top. `crates/sta_sim/src/repair/rules.rs` is the example to copy;
 its module docs say how. Subjects without such a file still test the profile
 where they need it.

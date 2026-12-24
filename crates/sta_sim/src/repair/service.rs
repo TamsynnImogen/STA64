@@ -7,18 +7,20 @@
 //! game):
 //!
 //! - *Yards (D, S).* A finished, live station whose ODF says
-//!   `repairFacility = 1`, whose owner lets the ship in
-//!   ([`super::rules::YardAccess`]).
+//!   `repairFacility = 1`, of the ship's owner or, by game, of a
+//!   team mate or ally ([`super::rules::YardAccess`]).
 //! - *Ships (D).* A live craft that can move, owned by the ordering player
 //!   (any for scripts), whose ODF does not say `canShipyardRepair = 0`, and
 //!   that needs repair (below).
-//! - *Which yard (S).* The order's yard when it is eligible, else the game's
-//!   choice among the eligible ones ([`super::rules::YardChoice`]).
+//! - *Which yard (S).* The order's yard when it is eligible, else, by
+//!   game, the nearest or the one with the shortest travel and queue
+//!   ([`super::rules::YardChoice`]).
 //! - *Needs repair (S).* Hull below maximum, shields below maximum, a damaged
 //!   system, or at least 0.1 crew missing that the team pool can give.
 //! - *Queue (S, ours).* Ships approach the yard's repair hardpoint in queue
-//!   order and receive service once aligned ([`super::rules::Berth`]). Without
-//!   a berth the ship is served near the yard.
+//!   order and receive service once aligned. Without a berth, by game or for
+//!   want of geometry, the ship is served near the yard
+//!   ([`super::rules::Berth`]).
 //! - *Service per second (S).* Crew: `BASE_CREW_PER_SEC` (`yard_crew_per_sec`)
 //!   from the team pool, up to the missing crew. Shields: 50 x the unit's
 //!   `shieldRate`. Each damaged system: 100 / its modified repair time per
@@ -27,7 +29,8 @@
 //!   `repairYellow`, `repairRed`, `crewYellowStatus`, `crewRedStatus`; the
 //!   engine's defaults 1, 2, 4, 0.5, 0.25 when the race leaves them out, S).
 //!   Hull: 100 x `healthRate`, which defaults to 0.2 x `shieldRate` (S).
-//! - *A system with no `<system>RepairTime`*: [`super::rules::UntimedSystem`].
+//! - *A system with no `<system>RepairTime`*: by game whole at once or at the
+//!   engine's built-in time per point ([`super::rules::WithoutRepairTime`]).
 //! - *End.* A docked ship clears the yard before taking its rally order.
 //!   Any other order, Stop, the yard's loss or a change of owner of either
 //!   ends it; nothing is refunded (there is no cost).
@@ -38,7 +41,7 @@ use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::{RepairTimeFactors, YardCandidate};
 use super::dock::{DockFrame, DockMotion};
-use super::rules::{RepairRules, ShieldRepair, YardOwner};
+use super::rules::{ShieldRepair, YardOwner, YardRules};
 use crate::Sim;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
@@ -56,7 +59,7 @@ pub const ROOTS_EXTRA_REACH: Fixed = Fixed::from_bits(50 << 32);
 
 /// The dock and wait reaches of `db`'s profile.
 pub fn reaches(db: &ContentDb) -> (Fixed, Fixed) {
-    let extra = RepairRules::of(db.profile()).extra_reach;
+    let extra = YardRules::of(db.profile()).extra_reach;
     (DOCK_REACH + extra, WAIT_REACH + extra)
 }
 
@@ -370,11 +373,11 @@ impl Sim {
                 && alive(y)
                 && y.progress.is_none_or(|p| p >= Fixed::ONE)
                 && def.is_repair_facility(db.profile())
-                && RepairRules::of(db.profile()).yards.admits(YardOwner {
+                && YardRules::of(db.profile()).access.allows(YardOwner {
                     own: y.owner == owner,
                     team_mate: self.repair_team(y.owner, owner),
                     confirmed_ally: crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(owner, y.owner),
-                    opened: self.fleet_ops4.ally_yards.contains(&yard)
+                    upgrade_opens: self.fleet_ops4.ally_yards.contains(&yard)
                         || (def.repair.allied_upgrade.is_some() && self.ai_seats.contains(&y.owner)),
                 })
         })
@@ -418,7 +421,7 @@ impl Sim {
         }
         let mut taken = Vec::new();
         let mut kept = false;
-        let rules = RepairRules::of(db.profile());
+        let rules = YardRules::of(db.profile());
         for id in ids {
             let Some(u) = self.units.get(id) else { continue };
             let Some(def) = db.unit(u.def) else { continue };
@@ -432,7 +435,7 @@ impl Sim {
                 continue;
             }
             // A second order to a ship already queued, at the named yard or at any when none is named.
-            if (rules.reorder_keeps_place || priority) && let Some(at) = self.repairs.yard_of(id) && yard.is_none_or(|y| y == at) {
+            if (rules.second_order_keeps_place || priority) && let Some(at) = self.repairs.yard_of(id) && yard.is_none_or(|y| y == at) {
                 if priority { self.repairs.prioritize(id); }
                 kept = true;
                 continue;
@@ -453,7 +456,7 @@ impl Sim {
                             queued: self.repairs.len_at(y.id),
                         })
                         .collect();
-                    rules.yard_choice.pick(&candidates, speed)
+                    rules.choice.pick(&candidates, speed)
                 }
             };
             let Some(y) = chosen else { continue };
@@ -576,7 +579,7 @@ impl Sim {
                     && self.units.get(ship).is_some_and(|u| alive(u) && u.kind == EntityKind::Craft);
                 if !valid || !self.needs_repair(&db, ship) {
                     // The ship the yard just finished is the docked head of its queue.
-                    if valid && head && RepairRules::of(db.profile()).refills_energy {
+                    if valid && head && YardRules::of(db.profile()).refills_special_energy {
                         self.specials.set_energy(&self.units, &db, ship, Fixed::from_int(i32::MAX));
                     }
                     self.repairs.end(ship);
@@ -731,7 +734,7 @@ impl Sim {
         let shield_rate = def.shields.recharge * Fixed::from_int(TICK_HZ as i32);
         let below = u.shields.now.iter().zip(u.shields.caps()).take(if u.shields.directional { 4 } else { 1 }).any(|(now, max)| *now < max);
         let full = mul(SHIELD_REPAIR_PACE, scale);
-        let ticks = match RepairRules::of(db.profile()).shields {
+        let ticks = match YardRules::of(db.profile()).shields {
             ShieldRepair::AtOnce => full,
             ShieldRepair::AfterShieldDelay if below && def.shields.recharge > Fixed::ZERO => self.dock_shield_countdown(db, id, full),
             ShieldRepair::AfterShieldDelay => return,

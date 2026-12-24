@@ -16,16 +16,17 @@
 //! - *End (S).* A target that no longer qualifies (repaired, dead, gone, no longer allied)
 //!   ends the order and the repair ship stops. Any other order ends it too. Roots' test has no
 //!   range check (read from the Roots hook, static): a target out of range is kept.
-//! - *Which controller (S).* [`super::rules::RepairShips`]. Where the controller decides, a unit
-//!   under another one accepts the order and goes on with what it was doing (Roots' only
-//!   repair-ship class names the craft controller, so it repairs nothing; bench pending).
+//! - *Which controller (S).* By game the class label is enough, or the unit must be under the
+//!   repair ship controller (`needs_repair_controller` in [`RepairShipRules`]); a repair ship under
+//!   another one accepts the order and goes on with what it was doing (Roots' only repair-ship
+//!   class names the craft controller, so it repairs nothing; bench pending).
 //!
 //! - *On its own (S).* Every [`AUTO_REPAIR_SECS`] an idle repair ship (no order, course, attack
 //!   or beam) takes the first damaged allied ship within its scan range (`rangeScan`), its own
-//!   player's before an ally's (lowest id first: ours), and goes to it. Whose idle routine
-//!   searches (#2400) and at which autonomy: [`super::rules::RepairShips`] and [`OwnSearch`].
-//!   The search gives its order without the flag a player's order carries; under
-//!   [`OwnSearch::MediumInPlace`] the ship at medium movement autonomy never closes in for an
+//!   player's before an ally's (lowest id first: ours), and goes to it. It does so at
+//!   high movement autonomy, by game at medium too, and by game only under the repair ship
+//!   controller (#2400). The search gives its order without the flag a player's order carries; under
+//!   [`AtMediumAutonomy::SearchesInPlace`] the ship at medium movement autonomy never closes in for an
 //!   unflagged order: it beams while the target is in range and otherwise waits, keeping the
 //!   target until it no longer qualifies. A player's order (and STA64 treats every
 //!   `Order::Repair` so) closes in as above.
@@ -43,9 +44,10 @@
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
-use super::rules::{OwnSearch, RepairRules};
+use super::rules::{AtMediumAutonomy, RepairShipRules};
 use super::service::{alive, surface};
 use crate::Sim;
+use crate::controller::IdleRoutine;
 use crate::view::UnitFlags;
 use crate::world::EntityKind;
 
@@ -84,7 +86,7 @@ impl Sim {
     fn beam_target_ok(&self, db: &ContentDb, ship: EntityId, target: EntityId) -> bool {
         let (Some(s), Some(t)) = (self.units.get(ship), self.units.get(target)) else { return false };
         ship != target
-            && (RepairRules::of(db.profile()).beams_while_cloaked || !s.flags.contains(UnitFlags::CLOAKED))
+            && (RepairShipRules::of(db.profile()).beams_while_cloaked || !s.flags.contains(UnitFlags::CLOAKED))
             && t.kind == EntityKind::Craft
             // FO hooks: a target class with `canRepairshipRepair = 0` is never beamed (S; the
             // loader reads the key only where a game does).
@@ -116,10 +118,10 @@ impl Sim {
         taken
     }
 
-    /// Whether the repair ship `id` acts on a repair order ([`super::rules::RepairShips`]).
+    /// Whether the repair ship `id` acts on a repair order (see the module docs).
     fn carries_out_repair_order(&self, db: &ContentDb, id: EntityId) -> bool {
-        self.units.get(id).and_then(|u| db.unit(u.def))
-            .is_some_and(|def| RepairRules::of(db.profile()).repair_ships.follows_order(crate::controller::idle_routine(db, def)))
+        let routine = self.units.get(id).and_then(|u| db.unit(u.def)).map(|def| crate::controller::idle_routine(db, def));
+        !RepairShipRules::of(db.profile()).needs_repair_controller || routine == Some(IdleRoutine::Repair)
     }
 
     /// `Order::Repair` naming `target`, which is not a yard for them: the repair ships among `units`
@@ -143,14 +145,21 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
-        let rules = RepairRules::of(db.profile());
+        let rules = RepairShipRules::of(db.profile());
+        let searches_in_place = rules.at_medium_autonomy == AtMediumAutonomy::SearchesInPlace;
         let ships: Vec<EntityId> = self.units.iter().map(|u| u.id).collect();
         for ship in ships {
             let Some((rate, _)) = self.repair_ship(&db, ship) else { continue };
             let Some(u) = self.units.get(ship) else { continue };
             let Some(def) = db.unit(u.def) else { continue };
-            let [level, special] = self.autonomy.levels(ship);
-            if !rules.repair_ships.looks_for_work(crate::controller::idle_routine(&db, def), special) || !rules.own_search.runs_at(level) {
+            let [movement, special] = self.autonomy.levels(ship);
+            let routine = crate::controller::idle_routine(&db, def);
+            let on_duty = if rules.needs_repair_controller {
+                routine == IdleRoutine::Repair && special > 0
+            } else {
+                routine == IdleRoutine::Craft
+            };
+            if !on_duty || !(movement >= 2 || movement == 1 && searches_in_place) {
                 continue;
             }
             let idle = rate > Fixed::ZERO
@@ -182,7 +191,7 @@ impl Sim {
             }
             if let Some((_, target)) = best {
                 // The flag is part of the match's state, so only where `step_beams` reads it.
-                self.repairs.set_beam(ship, target, rules.own_search == OwnSearch::MediumInPlace);
+                self.repairs.set_beam(ship, target, searches_in_place);
             }
         }
     }
@@ -222,7 +231,9 @@ impl Sim {
             let gap = surface(s, sr, t, tr);
             if gap > BEAM_APPROACH {
                 // The target is kept out of range (read from the Roots executable and hook, static).
-                let holds = unflagged && RepairRules::of(db.profile()).own_search.stays_put_at(self.autonomy.levels(ship)[0]);
+                let holds = unflagged
+                    && RepairShipRules::of(db.profile()).at_medium_autonomy == AtMediumAutonomy::SearchesInPlace
+                    && self.autonomy.levels(ship)[0] == 1;
                 if !holds {
                     let to = approach_point(t.pos, s.pos, sr + tr + BEAM_APPROACH);
                     self.set_target(ship, Some(to));

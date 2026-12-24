@@ -48,7 +48,7 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed};
 
 use crate::command::{Order, Target, TradeAction};
-use crate::repair::rules::{RepairRules, YardOwner};
+use crate::repair::rules::{YardOwner, YardRules};
 use crate::view::{Relation, UnitFlags, WorldView};
 use crate::world::EntityKind;
 use crate::PlayerId;
@@ -152,16 +152,16 @@ fn is_repair_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.class.0.eq_ignore_ascii_case("repairship"))
 }
 
-/// Client-side yard admission (`yards_offered` in [`RepairRules`]). The sim rechecks ownership, completion and
+/// Client-side yard admission (`offered_access` in [`YardRules`]). The sim rechecks ownership, completion and
 /// need when the order arrives.
 pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, target: EntityId) -> bool {
     view.unit(target).is_some_and(|yard| {
         let Some(def) = db.unit(yard.def) else { return false };
-        let offered = RepairRules::of(db.profile()).yards_offered.admits(YardOwner {
+        let offered = YardRules::of(db.profile()).offered_access.allows(YardOwner {
             own: yard.owner == player,
             team_mate: matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
             confirmed_ally: is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player),
-            opened: view.allied_repair_yards.binary_search(&target).is_ok()
+            upgrade_opens: view.allied_repair_yards.binary_search(&target).is_ok()
                 || (def.repair.allied_upgrade.is_some() && view.ai_seats.contains(&yard.owner)),
         });
         offered && yard.hull[0] > Fixed::ZERO && !yard.flags.contains(UnitFlags::DYING)

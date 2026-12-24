@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use sta_content::{UnitDef, repair_geometry::scale_position};
 
-use super::rules::{Berth, RepairRules};
+use super::rules::{Berth, YardRules};
 use crate::{Fixed, Vec3, world::Entity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,10 +31,10 @@ impl DockFrame {
     }
 
     pub fn new(profile: sta_content::Profile, yard: &Entity, bay: &UnitDef, craft: &UnitDef, waiting: Fixed) -> Option<Self> {
-        match RepairRules::of(profile).berth {
+        match YardRules::of(profile).berth {
             Berth::None => None,
             Berth::Behind => Self::behind_hardpoint(yard, bay, craft, waiting),
-            Berth::Beside => Self::beside_hardpoint(repair_side(profile, bay), yard, bay, craft, waiting),
+            Berth::Beside { .. } => Self::beside_hardpoint(repair_side(profile, bay), yard, bay, craft, waiting),
         }
     }
 
@@ -237,9 +237,12 @@ pub struct DockBounds {
     pub max: Vec3,
 }
 
-/// A yard's `repairSide`, or the game's default.
+/// A yard's `repairSide`, or the game's default; where a berth has no side, the left one, which nothing reads.
 pub fn repair_side(profile: sta_content::Profile, bay: &UnitDef) -> i32 {
-    bay.repair.repair_side.unwrap_or(RepairRules::of(profile).default_side)
+    bay.repair.repair_side.unwrap_or(match YardRules::of(profile).berth {
+        Berth::Beside { default_side } => default_side,
+        Berth::None | Berth::Behind => 2,
+    })
 }
 
 /// Compute the craft offset selected by an authored `repairSide` mask.

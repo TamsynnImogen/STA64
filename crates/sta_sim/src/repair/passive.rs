@@ -18,12 +18,12 @@
 //!
 //! Both: a system whose ODF leaves `<system>RepairTime` out takes
 //! [`ABSENT_SECONDS_PER_POINT`] a point (at yards and repair ships it is
-//! [`super::rules::UntimedSystem`]'s question).
+//! [`super::rules::WithoutRepairTime`]'s question).
 
 use sta_content::{ContentDb, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
-use super::rules::{PassiveRepair, RepairRules, UntimedSystem};
+use super::rules::{PassiveRepair, SystemRules, WithoutRepairTime};
 use super::{RepairTimeFactors, a2_modified_system_time, seconds_per_hit_point};
 use crate::Sim;
 use crate::command::Subsystem;
@@ -35,7 +35,7 @@ use crate::world::EntityKind;
 pub(crate) const ABSENT_SECONDS_PER_POINT: Fixed = Fixed::ONE;
 
 /// System `n`'s modified seconds per hit point, `None` for an instant repair (an authored time
-/// of zero or less, or no key at a yard or repair ship under [`UntimedSystem::Instant`]). A time too large for the fixed-point
+/// of zero or less, or no key at a yard or repair ship under [`WithoutRepairTime::WholeAtOnce`]). A time too large for the fixed-point
 /// range is the slowest repair, never an instant one. `service`: a yard's or repair ship's repair.
 /// `hyper`: the repair factor of the craft's timed hyper effect that divides the time (see
 /// [`Sim::hyper_repair_factor`]).
@@ -43,7 +43,7 @@ pub(crate) fn modified_seconds_per_point(def: &UnitDef, n: usize, profile: Profi
     let hp = def.system_hit_points[n];
     let per_point = match def.repair.system_times[n] {
         Some(authored) => seconds_per_hit_point(authored, hp, profile),
-        None if service && RepairRules::of(profile).untimed_system == UntimedSystem::Instant => return None,
+        None if service && SystemRules::of(profile).without_repair_time == WithoutRepairTime::WholeAtOnce => return None,
         None => Some(ABSENT_SECONDS_PER_POINT),
     };
     let slowest = Fixed::from_bits(i64::MAX);
@@ -69,8 +69,8 @@ impl Sim {
     /// One tick of passive system repair.
     pub(crate) fn step_passive_repair(&mut self, db: &ContentDb) {
         let profile = db.profile();
-        let rule = RepairRules::of(profile).passive;
-        if rule == PassiveRepair::Never || self.subsystems.is_empty() {
+        let passive = SystemRules::of(profile).passive;
+        if passive == PassiveRepair::Never || self.subsystems.is_empty() {
             return;
         }
         let tick = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
@@ -90,7 +90,7 @@ impl Sim {
             let (factors, crew_fraction) = self.repair_factors(db, id);
             // The timed hyper effect divides the modified time in passive repair too (read from
             // the executable, static: one routine serves all three repair paths).
-            let hyper = if rule == PassiveRepair::HeedsEffects { self.hyper_repair_factor(db, id) } else { None };
+            let hyper = if passive == PassiveRepair::HeedsEffects { self.hyper_repair_factor(db, id) } else { None };
             for n in 0..5 {
                 let hp = def.system_hit_points[n];
                 let on = match n {
@@ -101,7 +101,7 @@ impl Sim {
                 if hp <= Fixed::ZERO || row.damage[n] <= 0 {
                     continue;
                 }
-                let held = match rule {
+                let held = match passive {
                     PassiveRepair::Never => true,
                     // Only what a hit destroyed and switched off, or a damaged working system, mends.
                     PassiveRepair::IgnoresEffects => on && row.damage[n] >= hp.to_bits(),

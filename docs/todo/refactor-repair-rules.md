@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] Stock Armada II repair yards: `yards` and `yards_offered` in `crates/sta_sim/src/repair/rules.rs` disagree about a team mate's yard. Once the original is checked, correct the wrong one in a PR of its own and drop `yards_offered`: every other game has the same answer in both.
+- [ ] Stock Armada II repair yards: `access` and `offered_access` in `crates/sta_sim/src/repair/rules.rs` disagree about a team mate's yard. Once the original is checked, correct the wrong one in a PR of its own and drop `offered_access`: every other game has the same answer in both.

@@ -1,99 +1,80 @@
-//! What each game does about repair. [`RepairRules::of`] is the only place that knows the games; the rest of
-//! the repair code asks the rule and never the game.
+//! What each game does about repair, one struct per question. The repair code asks these rules and never the
+//! game. One repair answer per game lives elsewhere, because the content layer needs it too: whether a station
+//! is a repair yard at all, `UnitDef::is_repair_facility` in `sta_content`.
 //!
-//! Unless a rule says otherwise it is read from the game's executable or hook, static; **ours** is STA64's own
-//! choice.
+//! Each value carries its evidence:
+//! **S** read from the game's executable or hook, static; **M** measured on the running game;
+//! **C** from the mod's changelog, not measured; **interim** a stand-in until the original is known;
+//! **ours** STA64's own choice; **?** kept from before these rules, no evidence written down.
 //!
 //! # The next subject's `rules.rs`
 //!
 //! 1. List every place in the subject that asks for the game, and what each game gets there.
-//! 2. Write one field per question, not per place. Name an enum variant for what happens, not for a game. A
-//!    number is a number; a bool is only for something a game has or has not.
-//! 3. Answers that always change together because one engine does them together are one enum.
-//! 4. Write one game out in full, and the others as the difference from their closest relative
-//!    (`..ARMADA_2`). The `match` in `of` names every game and has no `_`, so the compiler asks about a new one.
-//! 5. Where a few facts decide, the decision is a method here ([`YardAccess::admits`]) and its test names no
-//!    game. Where it needs the whole match, `match` on the rule where it is used. Do not build a struct of
-//!    facts for one caller.
-//! 6. A key a unit or a mod sets stays where it is read, on top of the rule:
-//!    `key.unwrap_or(rules.default_side)`.
-//! 7. Two places that disagree today get two fields, next to each other, and a line in `docs/todo/`. The
-//!    conversion changes no behaviour.
+//! 2. **Split by question.** Several small structs, each with its own `match` that names every game and has no
+//!    `_`, so the compiler asks about a new one.
+//! 3. **Inherit only from a real relative.** `..FLEET_OPS` for Roots, which is built on it. A game that is
+//!    nobody's variant is written out in full, so that a new field makes someone choose for it.
+//! 4. **Grade each value where it is set**, never for the whole file: weak evidence must not look strong.
+//! 5. Name fields and variants for what happens, so that the line that asks reads without this file. A bool is
+//!    fine where the question is yes or no. Compare where the rule is used; write a method only where two
+//!    callers share it or the test would otherwise need a whole match ([`YardAccess::allows`]).
+//! 6. A value that only one behaviour uses belongs into that variant ([`Berth::Beside`]).
+//! 7. A key that a unit or a mod sets stays where it is read, on top of the rule.
+//! 8. Two places that disagree today get two fields next to each other, a test at each place, and a line in
+//!    `docs/todo/`. The conversion changes no behaviour.
 
 use sta_content::Profile;
 use sta_core::{EntityId, Fixed};
 
 use super::service::ROOTS_EXTRA_REACH;
 use super::yard::{FLEET_OPS_QUEUE_WEIGHT, STOCK_QUEUE_WEIGHT, YardCandidate, select_repair_yard};
-use crate::controller::IdleRoutine;
+
+// At a yard.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RepairRules {
-    // At a yard.
-    /// The yards a ship may repair at: what the simulation does.
-    pub yards: YardAccess,
-    /// The yards the pointer, the HUD and a right-click offer. It should equal `yards`. In stock Armada II it
-    /// does not: a team mate's yard is offered and then refused. Kept as it was until the original is checked.
-    pub yards_offered: YardAccess,
+pub(crate) struct YardRules {
+    /// Whose yards take a ship in: what the simulation does.
+    pub access: YardAccess,
+    /// Whose yards the pointer, the HUD and a right-click offer. It should equal `access`; in stock Armada II it
+    /// does not. Kept as it was until the original is checked.
+    pub offered_access: YardAccess,
     /// Which yard a ship takes when the order names none.
-    pub yard_choice: YardChoice,
+    pub choice: YardChoice,
     /// How much further out a yard serves a ship and lets it wait.
     pub extra_reach: Fixed,
-    /// A second repair order leaves a queued ship its yard and its place (changelog, not measured).
-    pub reorder_keeps_place: bool,
-    /// The yard fills up the special energy of a ship it has finished (changelog, not measured).
-    pub refills_energy: bool,
+    pub second_order_keeps_place: bool,
+    pub refills_special_energy: bool,
     pub berth: Berth,
-    /// The `repairSide` of a yard whose ODF has none (2 the left one, 0 none: [`super::a2_dock_offset`]); only
-    /// [`Berth::Beside`] uses it.
-    pub default_side: i32,
     pub shields: ShieldRepair,
-
-    // Systems.
-    pub system_time: SystemTime,
-    /// A system whose ODF has no `<system>RepairTime`, at a yard or under a repair ship's beam.
-    pub untimed_system: UntimedSystem,
-    pub passive: PassiveRepair,
-
-    // Repair ships.
-    pub repair_ships: RepairShips,
-    pub own_search: OwnSearch,
-    pub beams_while_cloaked: bool,
-
-    // The computer player's damaged ships.
-    pub retreat: Retreat,
-    pub retreat_measure: RetreatMeasure,
-    pub without_yard: WithoutYard,
 }
 
 /// Whose yards a ship may repair at. Its own always.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum YardAccess {
     OwnOnly,
-    /// Those of every player on the team (ours).
     TeamMates,
     ConfirmedAllies,
     /// A confirmed ally's once its `alliedRepairUpgrade` is built; at a computer player's yard whose class
     /// names one, at once.
-    OpenedByAllies,
+    AlliesWithUpgrade,
 }
 
-/// What [`YardAccess`] asks about a yard's owner and the ship's.
+/// The yard's owner as the ship's owner sees them.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct YardOwner {
     pub own: bool,
     pub team_mate: bool,
     pub confirmed_ally: bool,
-    pub opened: bool,
+    pub upgrade_opens: bool,
 }
 
 impl YardAccess {
-    pub fn admits(self, yard: YardOwner) -> bool {
+    pub fn allows(self, yard: YardOwner) -> bool {
         yard.own || match self {
             YardAccess::OwnOnly => false,
             YardAccess::TeamMates => yard.team_mate,
             YardAccess::ConfirmedAllies => yard.confirmed_ally,
-            YardAccess::OpenedByAllies => yard.confirmed_ally && yard.opened,
+            YardAccess::AlliesWithUpgrade => yard.confirmed_ally && yard.upgrade_opens,
         }
     }
 }
@@ -117,12 +98,13 @@ impl YardChoice {
 /// How a ship lies at the yard's repair hardpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Berth {
-    /// No berth: a ship is served near the yard (ours).
+    /// No berth: a ship is served near the yard.
     None,
     /// The yard's docking buffer behind the hardpoint, and only at a yard that has one.
     Behind,
-    /// Beside the hardpoint, on the side `repairSide` names; without a hardpoint, ahead of the yard.
-    Beside,
+    /// Beside the hardpoint, on the side `repairSide` names, else `default_side` ([`super::a2_dock_offset`]'s
+    /// mask: 2 left, 0 no side); without a hardpoint, ahead of the yard.
+    Beside { default_side: i32 },
 }
 
 /// Shields at a yard and under a beam that restores them.
@@ -133,17 +115,87 @@ pub(crate) enum ShieldRepair {
     AfterShieldDelay,
 }
 
-/// What `<system>RepairTime` is the time for.
+impl YardRules {
+    const ARMADA_1: YardRules = YardRules {
+        access: YardAccess::ConfirmedAllies, // ?
+        offered_access: YardAccess::ConfirmedAllies, // ?
+        choice: YardChoice::Nearest, // ?
+        extra_reach: Fixed::ZERO, // ours, as the reach itself
+        second_order_keeps_place: false, // ?
+        refills_special_energy: false, // ?
+        berth: Berth::Behind, // S; without `dockingBuffer` interim
+        shields: ShieldRepair::AtOnce, // ?
+    };
+
+    const ARMADA_2: YardRules = YardRules {
+        access: YardAccess::OwnOnly, // S
+        offered_access: YardAccess::TeamMates, // ?; contradicts `access`
+        choice: YardChoice::ShortestWait { queue_weight: STOCK_QUEUE_WEIGHT }, // S
+        extra_reach: Fixed::ZERO, // ours, as the reach itself
+        second_order_keeps_place: false, // ?
+        refills_special_energy: false, // ?
+        berth: Berth::Beside { default_side: 2 }, // S
+        shields: ShieldRepair::AfterShieldDelay, // S
+    };
+
+    const FLEET_OPS: YardRules = YardRules {
+        access: YardAccess::AlliesWithUpgrade, // S
+        offered_access: YardAccess::AlliesWithUpgrade, // S
+        choice: YardChoice::ShortestWait { queue_weight: FLEET_OPS_QUEUE_WEIGHT }, // S
+        ..YardRules::ARMADA_2
+    };
+
+    const ROOTS: YardRules = YardRules {
+        extra_reach: ROOTS_EXTRA_REACH, // C
+        second_order_keeps_place: true, // C
+        refills_special_energy: true, // C
+        berth: Berth::Beside { default_side: 0 }, // S
+        ..YardRules::FLEET_OPS
+    };
+
+    /// All ours.
+    const NATIVE: YardRules = YardRules {
+        access: YardAccess::TeamMates,
+        offered_access: YardAccess::TeamMates,
+        choice: YardChoice::ShortestWait { queue_weight: STOCK_QUEUE_WEIGHT },
+        extra_reach: Fixed::ZERO,
+        second_order_keeps_place: false,
+        refills_special_energy: false,
+        berth: Berth::None,
+        shields: ShieldRepair::AtOnce,
+    };
+
+    pub fn of(profile: Profile) -> &'static YardRules {
+        match profile {
+            Profile::Sta1Classic => &Self::ARMADA_1,
+            Profile::Sta2Classic => &Self::ARMADA_2,
+            Profile::Fo3 | Profile::FleetOps4 => &Self::FLEET_OPS,
+            Profile::Fo4 => &Self::ROOTS,
+            Profile::Native => &Self::NATIVE,
+        }
+    }
+}
+
+// Damaged systems, wherever they are repaired.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SystemTime {
+pub(crate) struct SystemRules {
+    /// What `<system>RepairTime` is the time for.
+    pub repair_time: RepairTime,
+    /// A system whose ODF has no `<system>RepairTime`, at a yard or under a repair ship's beam.
+    pub without_repair_time: WithoutRepairTime,
+    pub passive: PassiveRepair,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepairTime {
     PerHitPoint,
     WholeSystem,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UntimedSystem {
-    /// Whole at once (not measured).
-    Instant,
+pub(crate) enum WithoutRepairTime {
+    WholeAtOnce,
     /// The engine's built-in time per point (`super::passive::ABSENT_SECONDS_PER_POINT`).
     BuiltInTime,
 }
@@ -153,63 +205,120 @@ pub(crate) enum UntimedSystem {
 pub(crate) enum PassiveRepair {
     Never,
     /// Special weapons neither stop it nor speed it up. A system at no hit points that a script left switched
-    /// on does not mend (measured).
+    /// on does not mend.
     IgnoresEffects,
     /// A timed or permanent switch-off stops it, the timed hyper effect speeds it up.
     HeedsEffects,
 }
 
-/// What makes a unit of the repair ship class act as one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RepairShips {
-    /// The class label is enough.
-    ByClass,
-    /// Only the repair ship controller carries out a repair order and looks for work, the latter with
-    /// special-weapon autonomy above the lowest. Any other controller accepts the order and does nothing.
-    ByController,
-}
+impl SystemRules {
+    const ARMADA_1: SystemRules = SystemRules {
+        repair_time: RepairTime::WholeSystem, // S
+        without_repair_time: WithoutRepairTime::WholeAtOnce, // ?
+        passive: PassiveRepair::IgnoresEffects, // M
+    };
 
-impl RepairShips {
-    pub fn follows_order(self, routine: IdleRoutine) -> bool {
-        self == RepairShips::ByClass || routine == IdleRoutine::Repair
-    }
+    const ARMADA_2: SystemRules = SystemRules {
+        repair_time: RepairTime::PerHitPoint, // S
+        without_repair_time: WithoutRepairTime::BuiltInTime, // S
+        passive: PassiveRepair::HeedsEffects, // S
+    };
 
-    pub fn looks_for_work(self, routine: IdleRoutine, special_autonomy: u8) -> bool {
-        match self {
-            RepairShips::ByClass => routine == IdleRoutine::Craft,
-            RepairShips::ByController => routine == IdleRoutine::Repair && special_autonomy > 0,
+    /// All ours.
+    const NATIVE: SystemRules = SystemRules {
+        repair_time: RepairTime::PerHitPoint,
+        without_repair_time: WithoutRepairTime::WholeAtOnce,
+        passive: PassiveRepair::Never,
+    };
+
+    pub fn of(profile: Profile) -> &'static SystemRules {
+        match profile {
+            Profile::Sta1Classic => &Self::ARMADA_1,
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::ARMADA_2,
+            Profile::Native => &Self::NATIVE,
         }
     }
 }
 
-/// The movement autonomy (0 to 2) at which an idle repair ship looks for work.
+// Repair ships.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OwnSearch {
-    High,
-    /// At medium too, where it does not move for what it found: it beams while the target is in range.
-    MediumInPlace,
+pub(crate) struct RepairShipRules {
+    /// Only the repair ship controller carries out a repair order and looks for work, and it looks for work
+    /// only with special-weapon autonomy above the lowest. Else the class label is enough for an order, and
+    /// the craft controller looks for work.
+    pub needs_repair_controller: bool,
+    /// What an idle repair ship does at medium movement autonomy. At high it looks for work, at low never.
+    pub at_medium_autonomy: AtMediumAutonomy,
+    pub beams_while_cloaked: bool,
 }
 
-impl OwnSearch {
-    pub fn runs_at(self, autonomy: u8) -> bool {
-        autonomy >= 2 || self.stays_put_at(autonomy)
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AtMediumAutonomy {
+    NoSearch,
+    /// It looks for work but does not move for what it found: it beams while the target is in range.
+    SearchesInPlace,
+}
 
-    /// Whether the ship keeps its place for a target it found itself.
-    pub fn stays_put_at(self, autonomy: u8) -> bool {
-        self == OwnSearch::MediumInPlace && autonomy == 1
+impl RepairShipRules {
+    const ARMADA_1: RepairShipRules = RepairShipRules {
+        needs_repair_controller: false, // ?
+        at_medium_autonomy: AtMediumAutonomy::NoSearch, // ?
+        beams_while_cloaked: true, // ?
+    };
+
+    const ARMADA_2: RepairShipRules = RepairShipRules {
+        needs_repair_controller: true, // S
+        at_medium_autonomy: AtMediumAutonomy::NoSearch, // S
+        beams_while_cloaked: true, // ?
+    };
+
+    const FLEET_OPS: RepairShipRules = RepairShipRules {
+        beams_while_cloaked: false, // S
+        ..RepairShipRules::ARMADA_2
+    };
+
+    const ROOTS: RepairShipRules = RepairShipRules {
+        at_medium_autonomy: AtMediumAutonomy::SearchesInPlace, // S
+        ..RepairShipRules::FLEET_OPS
+    };
+
+    /// All ours.
+    const NATIVE: RepairShipRules = RepairShipRules {
+        needs_repair_controller: false,
+        at_medium_autonomy: AtMediumAutonomy::NoSearch,
+        beams_while_cloaked: true,
+    };
+
+    pub fn of(profile: Profile) -> &'static RepairShipRules {
+        match profile {
+            Profile::Sta1Classic => &Self::ARMADA_1,
+            Profile::Sta2Classic => &Self::ARMADA_2,
+            Profile::Fo3 | Profile::FleetOps4 => &Self::FLEET_OPS,
+            Profile::Fo4 => &Self::ROOTS,
+            Profile::Native => &Self::NATIVE,
+        }
     }
+}
+
+// The computer player's damaged ships.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RetreatRules {
+    pub retreats: Retreats,
+    pub measured_by: RetreatMeasure,
+    pub without_yard: WithoutYard,
 }
 
 /// When a computer player's damaged ship leaves for repair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Retreat {
+pub(crate) enum Retreats {
     Never,
     WhileAttacking,
-    AttackingOrIdle,
+    WhileAttackingOrIdle,
 }
 
-/// Which pool tells that a ship is damaged enough to retreat.
+/// Which pool tells that a ship is damaged enough.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RetreatMeasure {
     Shields,
@@ -217,93 +326,45 @@ pub(crate) enum RetreatMeasure {
     LargerPool,
 }
 
-impl RetreatMeasure {
-    pub fn is_hull(self, max_shields: Fixed, max_hull: Fixed) -> bool {
-        self == RetreatMeasure::LargerPool && max_shields <= max_hull
-    }
-}
-
 /// What a retreating ship does when no yard takes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WithoutYard {
-    CarryOn,
-    WarpToBase,
+    CarriesOn,
+    WarpsToBase,
 }
 
-const ARMADA_2: RepairRules = RepairRules {
-    yards: YardAccess::OwnOnly,
-    yards_offered: YardAccess::TeamMates, // Not what `yards` says: see the field.
-    yard_choice: YardChoice::ShortestWait { queue_weight: STOCK_QUEUE_WEIGHT },
-    extra_reach: Fixed::ZERO,
-    reorder_keeps_place: false,
-    refills_energy: false,
-    berth: Berth::Beside,
-    default_side: 2,
-    shields: ShieldRepair::AfterShieldDelay,
-    system_time: SystemTime::PerHitPoint,
-    untimed_system: UntimedSystem::BuiltInTime,
-    passive: PassiveRepair::HeedsEffects,
-    repair_ships: RepairShips::ByController,
-    own_search: OwnSearch::High,
-    beams_while_cloaked: true,
-    retreat: Retreat::AttackingOrIdle,
-    retreat_measure: RetreatMeasure::Shields,
-    without_yard: WithoutYard::CarryOn,
-};
+impl RetreatRules {
+    const ARMADA_1: RetreatRules = RetreatRules {
+        retreats: Retreats::WhileAttacking, // S
+        measured_by: RetreatMeasure::Shields, // S
+        without_yard: WithoutYard::CarriesOn, // S
+    };
 
-const FLEET_OPS: RepairRules = RepairRules {
-    yards: YardAccess::OpenedByAllies,
-    yards_offered: YardAccess::OpenedByAllies,
-    yard_choice: YardChoice::ShortestWait { queue_weight: FLEET_OPS_QUEUE_WEIGHT },
-    beams_while_cloaked: false,
-    retreat_measure: RetreatMeasure::LargerPool,
-    without_yard: WithoutYard::WarpToBase,
-    ..ARMADA_2
-};
+    const ARMADA_2: RetreatRules = RetreatRules {
+        retreats: Retreats::WhileAttackingOrIdle, // S
+        measured_by: RetreatMeasure::Shields, // S
+        without_yard: WithoutYard::CarriesOn, // S
+    };
 
-const ROOTS: RepairRules = RepairRules {
-    extra_reach: ROOTS_EXTRA_REACH,
-    reorder_keeps_place: true,
-    refills_energy: true,
-    default_side: 0,
-    own_search: OwnSearch::MediumInPlace,
-    ..FLEET_OPS
-};
+    const FLEET_OPS: RetreatRules = RetreatRules {
+        measured_by: RetreatMeasure::LargerPool, // S
+        without_yard: WithoutYard::WarpsToBase, // S that it warps; interim which point it warps to
+        ..RetreatRules::ARMADA_2
+    };
 
-const ARMADA_1: RepairRules = RepairRules {
-    yards: YardAccess::ConfirmedAllies,
-    yards_offered: YardAccess::ConfirmedAllies,
-    yard_choice: YardChoice::Nearest,
-    berth: Berth::Behind,
-    shields: ShieldRepair::AtOnce,
-    system_time: SystemTime::WholeSystem,
-    untimed_system: UntimedSystem::Instant,
-    passive: PassiveRepair::IgnoresEffects,
-    repair_ships: RepairShips::ByClass,
-    retreat: Retreat::WhileAttacking,
-    ..ARMADA_2
-};
+    /// All ours. With `Never`, the other two are not asked.
+    const NATIVE: RetreatRules = RetreatRules {
+        retreats: Retreats::Never,
+        measured_by: RetreatMeasure::Shields,
+        without_yard: WithoutYard::CarriesOn,
+    };
 
-/// STA64's own profile (ours).
-const NATIVE: RepairRules = RepairRules {
-    yards: YardAccess::TeamMates,
-    berth: Berth::None,
-    shields: ShieldRepair::AtOnce,
-    untimed_system: UntimedSystem::Instant,
-    passive: PassiveRepair::Never,
-    repair_ships: RepairShips::ByClass,
-    retreat: Retreat::Never,
-    ..ARMADA_2
-};
-
-impl RepairRules {
-    pub fn of(profile: Profile) -> &'static RepairRules {
+    pub fn of(profile: Profile) -> &'static RetreatRules {
         match profile {
-            Profile::Sta1Classic => &ARMADA_1,
-            Profile::Sta2Classic => &ARMADA_2,
-            Profile::Fo3 | Profile::FleetOps4 => &FLEET_OPS,
-            Profile::Fo4 => &ROOTS,
-            Profile::Native => &NATIVE,
+            Profile::Sta1Classic => &Self::ARMADA_1,
+            Profile::Sta2Classic => &Self::ARMADA_2,
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::FLEET_OPS,
+            Profile::Native => &Self::NATIVE,
         }
     }
 }
