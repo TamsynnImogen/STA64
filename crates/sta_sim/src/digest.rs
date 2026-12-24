@@ -515,6 +515,12 @@ impl Sim {
                         ));
                     }
                 }
+                for g in self.groups.iter() {
+                    for f in &g.files {
+                        let p = |at| v3(at).map(fx).join(", ");
+                        group_rows.push((g.leader, format!("id={} file from=({}) to=({}) gap={}", g.id.0, p(f.from), p(f.to), fx(f.gap))));
+                    }
+                }
                 group_rows.sort_by_key(|(id, _)| *id);
                 for (id, value) in group_rows {
                     row(Some(id), "group", value);

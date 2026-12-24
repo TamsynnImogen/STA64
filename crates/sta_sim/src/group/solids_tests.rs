@@ -291,3 +291,38 @@ fn a_file_never_waits_for_a_craft_out_of_the_move_and_holds_only_on_its_stretch(
         assert_eq!(held(&other), [], "{why} the file");
     }
 }
+
+/// Armada I's plain moves warp on a long way: a craft at warp beside another gives way in file as
+/// one at impulse does.
+#[test]
+fn an_armada_one_craft_at_warp_gives_way_in_file() {
+    let mut ship = UnitDef::new("ship", "craft");
+    ship.hull = fx(100);
+    ship.radius = fx(4);
+    ship.movement = MoveStats::from_f32(24.0, 1.0, 3.0, 1.0, 2.0);
+    ship.movement.warp_speed = fx(96);
+    let content = ContentDb::builder().profile(Profile::Sta1Classic).a1_play_physics(Some(crate::kinematics::a1_tests::play())).unit(ship).build().unwrap();
+    let key = content.key("ship").unwrap();
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 7, map: Arc::new(MapDef::empty()), content: Arc::new(content), players: vec![seat], options: GameOptions::default() });
+    let ids = [v(-8, 1), v(8, 0)].map(|p| sim.spawn_def(key, PlayerId(0), p, (Fixed::ZERO, Fixed::ONE)).unwrap());
+    sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Move { units: ids.to_vec(), to: v(0, 20000), queue: false, mode: Some(MoveMode::Group) }) }]);
+    for _ in 0..200 {
+        sim.step(&[]);
+    }
+    let at = |sim: &Sim, i: usize| sim.units.get(ids[i]).unwrap().pos.z;
+    assert!(ids.iter().all(|&id| sim.units.get(id).unwrap().speed > fx(24)), "both at warp");
+    for (i, id) in ids.into_iter().enumerate() {
+        let u = sim.units.get_mut(id).unwrap();
+        (u.pos, u.target) = (v(16 * i as i32 - 8, 5000 - i as i32), Some(v(0, 20000)));
+    }
+    let mut free = sim.clone();
+    sim.groups.groups[0].files = vec![Stretch { from: v(0, 0), to: v(0, 19000), gap: fx(40) }];
+    for _ in 0..300 {
+        sim.step(&[]);
+        free.step(&[]);
+    }
+    let gap = |sim: &Sim| at(sim, 0) - at(sim, 1);
+    assert!(gap(&free) < fx(5), "side by side without a file: {:?}", gap(&free));
+    assert!(gap(&sim) > fx(30), "the one behind drops back: {:?}", gap(&sim));
+}

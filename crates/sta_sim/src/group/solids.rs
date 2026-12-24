@@ -341,11 +341,22 @@ impl Sim {
     /// (dead, disabled, captured, under another order): that one is not in the file.
     pub(crate) fn file_pace(&self, routed: &[(EntityId, Vec3)]) -> Vec<(EntityId, Fixed)> {
         let mut out = Vec::new();
+        if self.groups.groups.iter().all(|g| g.files.is_empty()) {
+            return out;
+        }
+        let mut routed: Vec<(EntityId, Vec3)> = routed.to_vec();
+        routed.sort_by_key(|r| r.0);
+        let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
+        // The speed a craft cruises at now: Armada I's plain moves fly at warp on a long way.
+        let cruise = |u: &crate::world::Entity| if armada_one && u.speed > u.stats.max_speed { u.stats.warp_speed.max(u.stats.max_speed) } else { u.stats.max_speed };
         for g in self.groups.groups.iter().filter(|g| !g.files.is_empty()) {
+            // A member may have become a larger class since the order.
+            let largest = g.members.iter().filter_map(|m| self.units.get(m.entity)).map(|u| self.full_radius(u.def)).fold(Fixed::ZERO, Fixed::max);
             let owner = self.units.get(g.leader).map(|u| u.owner);
             for file in &g.files {
                 let Some(dir) = unit_vec_xz(file.to.x - file.from.x, file.to.z - file.from.z) else { continue };
                 let length = along(file.to, file.from, dir);
+                let gap = file.gap.max(largest * Fixed::from_int(2));
                 let beside = |p: Vec3| ((p.x - file.from.x) * dir.1 - (p.z - file.from.z) * dir.0).abs();
                 // Foremost first: how far along the stretch, and its cruise speed.
                 let mut line: Vec<(Fixed, EntityId, Fixed)> = g
@@ -353,20 +364,21 @@ impl Sim {
                     .iter()
                     .filter_map(|m| self.units.get(m.entity))
                     .filter(|u| {
-                        let goal = routed.iter().find(|r| r.0 == u.id).map(|r| r.1).or(u.target);
-                        let bound = if u.id == g.leader { beside(u.pos) <= file.gap } else { goal.is_some_and(|t| beside(t) <= Fixed::from_int(ON_TRACK)) };
+                        let goal = routed.binary_search_by_key(&u.id, |r| r.0).ok().map(|i| routed[i].1).or(u.target);
+                        let bound = if u.id == g.leader { beside(u.pos) <= gap } else { goal.is_some_and(|t| beside(t) <= Fixed::from_int(ON_TRACK)) };
                         goal.is_some() && bound && Some(u.owner) == owner && u.mobile() && !self.dying.contains(u.id)
                             && !self.specials.engines_held(u.id, self.clock) && !self.is_group_member_warping(u)
                     })
-                    .map(|u| (along(u.pos, file.from, dir), u.id, u.stats.max_speed))
+                    .map(|u| (along(u.pos, file.from, dir), u.id, cruise(u)))
                     .filter(|(s, ..)| *s >= Fixed::ZERO && *s <= length)
                     .collect();
                 line.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
                 for (i, &(s, id, speed)) in line.iter().enumerate() {
                     let held = line[..i]
                         .iter()
-                        .filter(|o| o.0 - s < file.gap)
-                        .map(|o| speed.min(o.2) * (Fixed::from_f64(0.2) + Fixed::from_f64(0.8) * ((o.0 - s) / file.gap)))
+                        .rev()
+                        .take_while(|o| o.0 - s < gap)
+                        .map(|o| speed.min(o.2) * (Fixed::from_f64(0.2) + Fixed::from_f64(0.8) * ((o.0 - s) / gap)))
                         .min();
                     out.extend(held.map(|cap| (id, cap)));
                 }
@@ -375,14 +387,17 @@ impl Sim {
         out
     }
 
-    /// Adds [`Sim::file_pace`]'s caps to the tick's pace caps; a slower cap stays.
+    /// Adds [`Sim::file_pace`]'s caps to the tick's pace caps; a slower cap stays. In Armada I the
+    /// cap is on the speed flown: lowering the impulse alone leaves its warp as it is.
     pub(crate) fn add_file_pace(&self, out: &mut Vec<(EntityId, crate::group::pace::PaceCap)>) {
         use crate::group::pace::PaceCap;
+        let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
         for &(id, cap) in &self.nav.file_pace {
+            let held = if armada_one { PaceCap::A1FollowerSpeed(cap) } else { PaceCap::MaxSpeeds { impulse: Some(cap), warp: None } };
             match out.iter_mut().find(|c| c.0 == id) {
-                Some((_, PaceCap::MaxSpeeds { impulse, .. })) => *impulse = Some(impulse.map_or(cap, |i| i.min(cap))),
-                Some(other) => other.1 = PaceCap::MaxSpeeds { impulse: Some(cap), warp: None },
-                None => out.push((id, PaceCap::MaxSpeeds { impulse: Some(cap), warp: None })),
+                Some((_, PaceCap::MaxSpeeds { impulse, .. })) if !armada_one => *impulse = Some(impulse.map_or(cap, |i| i.min(cap))),
+                Some(other) => other.1 = held,
+                None => out.push((id, held)),
             }
         }
         out.sort_by_key(|(id, _)| *id);

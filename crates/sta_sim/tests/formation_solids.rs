@@ -406,3 +406,52 @@ fn a_file_goes_on_after_a_load() {
         assert_eq!(sim.step(&[]).view.digest, loaded.step(&[]).view.digest, "tick {tick}");
     }
 }
+
+/// Steps until every craft of `ids` still in the game is past `done`, at most `ticks`.
+fn all_arrive(sim: &mut Sim, ids: &[EntityId], ticks: u32, done: impl Fn(EntityId, Vec3) -> bool) -> Vec<(EntityId, [f32; 3])> {
+    let late = |sim: &Sim| ids.iter().filter_map(|&id| sim.unit(id).map(|u| (id, u.pos))).filter(|&(id, p)| !done(id, p)).map(|(id, p)| (id, p.to_f32())).collect::<Vec<_>>();
+    for _ in 0..ticks {
+        sim.step(&[]);
+        if late(sim).is_empty() {
+            break;
+        }
+    }
+    late(sim)
+}
+
+/// Two groups that meet in one gap, one behind the other or head on, both get through.
+#[test]
+fn two_groups_meeting_in_one_gap_both_arrive() {
+    for (start, end) in [(-900, 5600), (5200, -900)] {
+        let (mut sim, first) = before_gap(50, 6, 24, MoveMode::Group);
+        let row = |i: i32| if start < end { -(i / 3) * 122 } else { (i / 3) * 122 };
+        let second: Vec<EntityId> = (0..6).map(|i| spawn(&mut sim, "fx_light", 0, v(24 + (i % 3 - 1) * 122, start + row(i)))).collect();
+        sim.step(&[order(1, Order::Move { units: second.clone(), to: v(24, end), queue: false, mode: Some(MoveMode::Group) })]);
+        let ids: Vec<EntityId> = first.iter().chain(&second).copied().collect();
+        let north = |id: EntityId| start < end || first.contains(&id);
+        let late = all_arrive(&mut sim, &ids, 6000, |id, p| if north(id) { p.z > fx(4000) } else { p.z < fx(400) });
+        assert!(late.is_empty(), "second group from {start} to {end}: not there {late:?}");
+    }
+}
+
+/// The leader's death in the file neither stops nor splits the rest of it.
+#[test]
+fn a_file_goes_on_when_its_leader_dies() {
+    let (mut sim, ids) = before_gap(50, 9, 24, MoveMode::Group);
+    let leader = sim.group_of(ids[0]).expect("group").leader;
+    while sim.unit(leader).unwrap().pos.z < fx(1900) {
+        sim.step(&[]);
+    }
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(sta_sim::command::Edit::Remove(leader)) }]);
+    assert!(sim.unit(leader).is_none(), "the leader is gone");
+    let rest: Vec<EntityId> = ids.iter().copied().filter(|&id| id != leader).collect();
+    let outside = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let late = all_arrive(&mut sim, &rest, 1500, |id, p| {
+        if (p.z - fx(2200)).abs() < fx(60) && (p.x - fx(24)).abs() > fx(70) {
+            outside.borrow_mut().insert(id);
+        }
+        p.z > fx(4000)
+    });
+    assert!(late.is_empty(), "not there: {late:?}");
+    assert!(outside.borrow().is_empty(), "round the outside: {outside:?}");
+}
