@@ -113,8 +113,9 @@ impl Loader<'_> {
 
     /// The file type decides what a SOD bump texture holds, never its content: a DDS is a ready normal map
     /// in Direct3D's convention (red towards +u, green towards +v, down the picture), so a grey one is not a
-    /// height map; a TGA is a height map. Measured on the Roots engine; the Fleet Operations hooks load a DDS
-    /// the same way (read from the executables, static). The Armada games read no DDS of their own.
+    /// height map; a TGA is a height map. DDS measured on the Roots engine, TGA on it and on Armada II; the Fleet
+    /// Operations hooks load a DDS the same way (read from the executables, static). The Armada games read no
+    /// DDS of their own.
     fn height_image(&mut self, key: String, find: impl FnOnce(&sta_vfs::Vfs) -> Option<(String, sta_assets::TextureFormat)>) -> Option<Handle<Image>> {
         if let Some(h) = self.cache.map.get(&key) {
             return h.clone();
@@ -139,7 +140,8 @@ impl Loader<'_> {
     }
 
     /// An M3D bump texture as a normal map: used directly when it already is one
-    /// (green flipped from Direct3D's convention), else treated as a height map.
+    /// (green flipped from Direct3D's convention), else treated as a height map. The format comes from a
+    /// Direct3D game, hence green towards +v; inferred, not measured. Red towards +u holds in either convention.
     pub fn normal_from_bump(&mut self, name: &str) -> Option<Handle<Image>> {
         let key = format!("b:{}", name.to_ascii_lowercase());
         if let Some(h) = self.cache.map.get(&key) {

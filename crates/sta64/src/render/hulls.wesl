@@ -341,7 +341,7 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     // mamb.a 2 (Armada I): the vertex starts from scene ambient + material ambient; else their product.
     var sum = select(mat_amb() * k.amb.rgb, mat_amb() + k.amb.rgb, k.mamb.a > 1.5);
     // A bump-mapped part of the Armada II family takes no ambient light, the scene's or the material's (measured on
-    // the Roots engine; the same draw routine in the family, read from the executables, static).
+    // Armada II and the Roots engine; Fleet Operations 3.x and 4 read from the executables, static).
     if k.cut.y > 0.0 && k.mamb.a < 1.5 {
         sum = vec3<f32>(0.0);
     }
@@ -501,7 +501,9 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         let nb = tu / max(length(tu), 1e-20) * m.x - tv / max(length(tv), 1e-20) * m.y + nn * m.z;
         let l = length(nb);
         relief = l;
-        if l > 1e-5 {
+        // A texel that holds no direction (mid grey) keeps the surface's own normal: its few hundredths of length
+        // are rounding, not a slope. Only the Refit look shows it, Stock multiplies by the length.
+        if l > 0.05 {
             n = nb / l;
         }
     }

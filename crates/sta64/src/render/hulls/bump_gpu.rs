@@ -1,7 +1,7 @@
 //! Headless GPU check of the light on bump-mapped hulls: tiles of a constant slope under one light, each held
 //! to the rule's own formula. The normal is (red, green, blue) of a Direct3D normal map along the directions in
 //! which u and v grow and the surface normal; the colour is the material's diffuse times N.L, with no strength
-//! factor and no ambient light (measured on the Roots engine). A height map's normal is (-dh/du, -dh/dv, 1).
+//! factor and no ambient light (measured on Armada II and the Roots engine). A height map's normal is (-dh/du, -dh/dv, 1).
 //! Everything is authored. Needs `STA64_GPU_TESTS=1` and a hardware adapter; skips otherwise. `STA64_GPU_OUT`
 //! keeps the frame.
 use super::*;
@@ -19,8 +19,11 @@ use std::sync::{Arc, Mutex};
 
 const SIZE: u32 = 256;
 /// Tiles per row, one world unit apart; the camera shows exactly the grid.
-const GRID: usize = 5;
+const GRID: usize = 6;
 const DIFFUSE: f32 = 0.8;
+/// A tile's size: not square, so u and v stretch differently over it.
+const TILE: Vec2 = Vec2::new(0.9, 0.6);
+const BACK: &str = "back face";
 
 fn shoot(app: &mut App, target: &Handle<Image>) -> Vec<u8> {
     let out = Arc::new(Mutex::new(None::<Image>));
@@ -103,47 +106,52 @@ fn relief_is_lit_from_the_side_the_light_is_on() {
     let light = light.with_z((1.0 - light.length_squared()).sqrt());
     app.world_mut().spawn((DirectionalLight { color: Color::WHITE, illuminance: 6000.0, ..default() }, Transform::from_translation(light).looking_at(Vec3::ZERO, Vec3::Y)));
 
-    // (name, map, the normal in (u, v, out), the UVs' mirror, a specular map)
-    let mut tiles: Vec<(String, Option<Image>, Vec3, Vec2, bool)> = Vec::new();
+    // (name, map, the normal in (u, v, out), the UVs' transform, a specular map)
+    let mut tiles: Vec<(String, Option<Image>, Vec3, Mat2, bool)> = Vec::new();
     for a in [0.0, 15.0, -15.0, 30.0, -30.0] {
         let (map, n) = slope(a, 0.0);
-        tiles.push((format!("u{a:+}"), Some(map), n, Vec2::ONE, false));
+        tiles.push((format!("u{a:+}"), Some(map), n, Mat2::IDENTITY, false));
         let (map, n) = slope(0.0, a);
-        tiles.push((format!("v{a:+}"), Some(map), n, Vec2::ONE, false));
+        tiles.push((format!("v{a:+}"), Some(map), n, Mat2::IDENTITY, false));
     }
     for (name, mirror) in [("mirrored u", Vec2::new(-1.0, 1.0)), ("mirrored v", Vec2::new(1.0, -1.0)), ("mirrored u and v", -Vec2::ONE)] {
         for a in [25.0, -25.0] {
             let (map, n) = slope(a, 0.4 * a);
-            tiles.push((format!("{name} {a:+}"), Some(map), n, mirror, false));
+            tiles.push((format!("{name} {a:+}"), Some(map), n, Mat2::from_diagonal(mirror), false));
         }
     }
+    // Turned and skewed UVs: the directions of u and v are no longer the tile's own, nor square to each other.
+    let (map, n) = slope(25.0, -15.0);
+    tiles.push(("turned".into(), Some(map.clone()), n, Mat2::from_angle(0.7), false));
+    tiles.push(("skewed".into(), Some(map.clone()), n, Mat2::from_cols(Vec2::X, Vec2::new(0.4, 1.0)), false));
+    // Seen from behind (a two-sided part): turned about the upright axis, so u runs to the left.
+    tiles.push((BACK.into(), Some(map), n, Mat2::IDENTITY, false));
     for step in [8, -8] {
         let (map, n) = ramp(step);
-        tiles.push((format!("height step {step:+}"), Some(map), n, Vec2::ONE, false));
+        tiles.push((format!("height step {step:+}"), Some(map), n, Mat2::IDENTITY, false));
     }
     // A grey normal map holds no direction: black, not lit as some slope.
-    tiles.push(("grey".into(), Some(normal_map([128; 3])), Vec3::ZERO, Vec2::ONE, false));
+    tiles.push(("grey".into(), Some(normal_map([128; 3])), Vec3::ZERO, Mat2::IDENTITY, false));
     let half = (light + Vec3::Z).normalize();
     // The normal half way to the light in (u, v, out), and the opposite slope: only the first shines.
     for (name, sign) in [("shine", 1.0), ("no shine", -1.0)] {
         let n = Vec3::new(half.x * sign, -half.y * sign, half.z);
         let texel = ((n * 0.5 + 0.5) * 255.0).round();
         for spec in [false, true] {
-            tiles.push((format!("{name} {spec}"), Some(normal_map([texel.x as u8, texel.y as u8, texel.z as u8])), n, Vec2::ONE, spec));
+            tiles.push((format!("{name} {spec}"), Some(normal_map([texel.x as u8, texel.y as u8, texel.z as u8])), n, Mat2::IDENTITY, spec));
         }
     }
-    tiles.push(("no map".into(), None, Vec3::Z, Vec2::ONE, false));
+    tiles.push(("no map".into(), None, Vec3::Z, Mat2::IDENTITY, false));
     assert!(tiles.len() <= GRID * GRID);
 
     let white = Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![255; 4], TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
     let white = app.world_mut().resource_mut::<Assets<Image>>().add(white);
     let centre = |i: usize| ((i % GRID) as f32 + 0.5, (i / GRID) as f32 + 0.5);
-    for (i, (_, map, _, mirror, spec)) in tiles.iter().enumerate() {
-        // Not square, so u and v stretch differently over the tile.
-        let mut mesh = Mesh::from(Rectangle::new(0.9, 0.6));
+    for (i, (name, map, _, uv_of, spec)) in tiles.iter().enumerate() {
+        let mut mesh = Mesh::from(Rectangle::from_size(TILE));
         if let Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
             for uv in uvs {
-                *uv = ((Vec2::from(*uv) - 0.5) * *mirror + 0.5).to_array();
+                *uv = (*uv_of * (Vec2::from(*uv) - 0.5) + 0.5).to_array();
             }
         }
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
@@ -153,9 +161,10 @@ fn relief_is_lit_from_the_side_the_light_is_on() {
             stock: Some(StockLight { ambient: [0.2; 3], diffuse: [DIFFUSE; 3], specular: [0.0; 3], power: 1.0, model: 1 }),
             ..default()
         };
-        let source = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { normal_map_texture: map, ..default() });
+        let source = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { normal_map_texture: map, double_sided: true, cull_mode: None, ..default() });
         let (x, y) = centre(i);
         let at = Transform::from_xyz(x - GRID as f32 / 2.0, GRID as f32 / 2.0 - y, 0.0);
+        let at = if name == BACK { at.with_rotation(Quat::from_rotation_y(std::f32::consts::PI)) } else { at };
         let mut tile = app.world_mut().spawn((Mesh3d(mesh), MeshMaterial3d(source), part, at));
         if *spec {
             tile.insert(HullMaps { specular: Some(white.clone()), emissive: None });
@@ -191,9 +200,13 @@ fn relief_is_lit_from_the_side_the_light_is_on() {
         frame[(((y * scale) as u32 * SIZE + (x * scale) as u32) * 4) as usize]
     };
     let mut wrong = Vec::new();
-    for (i, (name, map, n, mirror, spec)) in tiles.iter().enumerate() {
-        // u grows to the right and v down the picture, the other way where mirrored.
-        let normal = Vec3::new(n.x * mirror.x, -n.y * mirror.y, n.z);
+    for (i, (name, map, n, uv_of, spec)) in tiles.iter().enumerate() {
+        // The way over the tile (right, down) along which only u, or only v, grows.
+        let way = Mat2::from_diagonal(TILE) * uv_of.inverse();
+        let side = if name == BACK { -1.0 } else { 1.0 };
+        let along = |c: Vec2| Vec3::new(c.x * side, -c.y, 0.0).normalize();
+        let normal = along(way.x_axis) * n.x + along(way.y_axis) * n.y + Vec3::Z * n.z;
+        // Shorter or longer only where u and v are not square to each other; the light takes it as it is.
         let ambient = if map.is_some() { 0.0 } else { 0.2 };
         let want = 255.0 * (ambient + DIFFUSE * normal.dot(light).max(0.0)).min(1.0);
         let got = f32::from(shown(i));

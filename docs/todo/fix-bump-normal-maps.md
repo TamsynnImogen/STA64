@@ -5,11 +5,13 @@ Related: #2217.
 ## Needs your check
 
 - [?] A mod hull with a `_Bump` DDS in Stock: panel lines and lettering have a bright edge on the side facing the light, as in the original, and the edges follow when the ship turns.
-- [?] A bump-mapped M3D hull and the Refit look: the relief changed sides there too; raised details look raised.
+- [?] The Refit look on a SOD hull with relief: raised details look raised.
+- [?] An M3D hull with a normal map (Refit look): the relief changed sides. Left and right are certain; up and down assume green towards +v (Direct3D), which no file or game at hand confirms. If raised details are lit from below, green runs up the picture in these files.
 
 ## Follow-ups
 
 - [ ] A bump-mapped group whose lighting material is model 0 is still drawn unlit in Stock, so it shows no relief; the original's bump path lights it (read from the executable, static). Goes with the general hull light sum.
 - [ ] Stock draws relief only when a mod declares a bump suffix; the original draws it for every SOD bump slot.
 - [ ] The Fleet Operations and Roots hooks sharpen the diffuse texture of bump-mapped hulls with a level-of-detail bias (read from the executable, static); STA64 sets none.
+- [ ] DDS normal maps in BC5 (ATI2) are not decoded, and DXT5nm (red kept in alpha) is read channel by channel without unswizzling; both are common exports of normal map tools.
 - [ ] The level files of a normal map (a DDS's own levels, a TGA's numbered files) are dropped and generated from the largest level; the original uses them.
