@@ -251,12 +251,16 @@ impl Sim {
     }
 
     /// Armada II family: whether `unit` has a special switched on or running that stops the
-    /// computer's special-weapon choice for it this update. Any special counts but the craft's
-    /// cloak (read from the executable, static); the Fleet Operations hooks and Roots also pass
+    /// computer's special-weapon choice for it this update. Any special counts, a reflect weapon and
+    /// a `special` point defence too, but not the craft's cloak (read from the executable, static); the Fleet Operations hooks and Roots also pass
     /// over [`HOOK_NOT_IN_USE_CLASSES`] (read from the hooks, static).
     pub(crate) fn special_in_use(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
         let hook = db.profile().has_fo_hook();
-        self.specials.a2.active_slots(self.clock).filter(|&(id, _)| id == unit.id).any(|(_, slot)| {
+        let point_defence = || def.hardpoints.iter().enumerate().any(|(mount, hardpoint)| {
+            self.weapons.pd_is_on(unit.id, mount)
+                && db.weapon(hardpoint.weapon.key).is_some_and(|weapon| weapon.base.special == Some(true))
+        });
+        self.specials.a1.reflector_of(unit.id).is_some() || point_defence() || self.specials.a2.active_slots(self.clock).filter(|&(id, _)| id == unit.id).any(|(_, slot)| {
             super::with_assimilated(db, def, self.specials.assimilated(unit.id)).nth(usize::from(slot))
                 .is_some_and(|(_, kind, weapon)| kind != SpecialKind::Cloak
                     && !(hook && HOOK_NOT_IN_USE_CLASSES.contains(&weapon.class.0.as_str())))
