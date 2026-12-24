@@ -586,11 +586,13 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     d.range = if a2 && odf.raw("range").is_none() { Fixed::from_int(WEAPON_RANGE_DEFAULT) } else { r.fixed("range") };
     let absent_delay = if a2 { sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT) } else { 0 };
     // Numbered `shotDelay#` keys exist only in the Fleet Operations hooks; Armada I and stock
-    // Armada II read the plain key alone (read from the executable and hooks, static).
+    // Armada II read the plain key alone (read from the executable and hooks, static). The Evolution and Roots
+    // hooks keep the class's own delay beside them: it alone times a weapon's first shot, one second when absent
+    // (measured in Roots; Evolution's hook static), and the numbers are the cycle's (`cannon_cycle`).
     let numbered_delays = profile.has_fo_hook() || profile == crate::Profile::Native;
     d.refire = if odf.raw("shotDelay").is_some() {
         r.ticks("shotDelay")
-    } else if !numbered_delays {
+    } else if !numbered_delays || matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
         absent_delay
     } else {
         match numbered(odf, "shotdelay").first() {
@@ -2120,8 +2122,12 @@ mod tests {
         use crate::Profile::*;
         let gun = sta_odf::resolve("gun", &mut |_| Some("[WeaponClass]\nclassLabel = \"cannon\"\nshotDelay0 = 2.5\n".to_owned())).unwrap();
         let read = |profile| weapon_def_for_profile("gun", &gun, None, profile, false, &mut Vec::new()).0.refire;
-        for profile in [Fo3, FleetOps4, Fo4, Native] {
+        for profile in [Fo3, Native] {
             assert_eq!(read(profile), sta_core::seconds_to_ticks(2.5), "{profile:?}");
+        }
+        // Evolution and Roots keep the class's own delay, here absent, beside the cycle.
+        for profile in [FleetOps4, Fo4] {
+            assert_eq!(read(profile), sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT), "{profile:?}");
         }
         // The plain key alone: absent, Armada II takes the class default (Armada I paused: zero).
         assert_eq!(read(Sta2Classic), sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT), "reads the plain key only");

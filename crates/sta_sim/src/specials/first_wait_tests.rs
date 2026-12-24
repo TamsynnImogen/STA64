@@ -20,7 +20,8 @@ fn reads_modifier(profile: Profile) -> bool {
     matches!(profile, Profile::FleetOps4 | Profile::Fo4)
 }
 
-/// A craft with a self-destruct (special slot 0) and a replacement weapon (slot 1), both with `shotDelay` and, when
+/// A craft with a self-destruct (special slot 0), a reflector (slot 1, one of the kinds shared with Armada I) and a
+/// replacement weapon (slot 2), all with `shotDelay` and, when
 /// given, `initialShotDelayModifier`; and the class the latter builds.
 fn sim(profile: Profile, modifier: Option<f64>) -> (Sim, Arc<ContentDb>) {
     let modifier = modifier.map_or(String::new(), |m| format!("initialShotDelayModifier = {m}\n"));
@@ -28,12 +29,13 @@ fn sim(profile: Profile, modifier: Option<f64>) -> (Sim, Arc<ContentDb>) {
     let ai = sta_content::Controller::Craft.ai_name();
     let files = [
         ("carrier", format!("classLabel = \"wingman\"\nunitName = \"Carrier\"\naiName = \"{ai}\"\nmaxHealth = 500\nmaxSpecialEnergy = 100\nspecialEnergyRate = 1\n\
-            weapon1 = \"destruct\"\nweapon2 = \"swap\"\n")),
+            weapon1 = \"destruct\"\nweapon2 = \"mirror\"\nweapon3 = \"swap\"\n")),
         ("other", "classLabel = \"wingman\"\nunitName = \"Other\"\nmaxHealth = 500\n".to_owned()),
         ("destruct", format!("classLabel = \"selfdestruct\"\nwpnName = \"Destruct\"\nspecial = 1\nspecialEnergyCost = 0\nradius = 300\ntimer = 60\nshotDelay = {SECONDS}\n{modifier}")),
+        ("mirror", format!("classLabel = \"reflectweapon\"\nwpnName = \"Mirror\"\nspecial = 1\nspecialEnergyCost = 0\nshotDelay = {SECONDS}\n{modifier}")),
         ("swap", format!("classLabel = \"replaceweapon\"\nwpnName = \"Swap\"\nspecial = 1\nreplacement0Class0 = \"other\"\nshotDelay = {SECONDS}\n{modifier}")),
     ];
-    let stems: Vec<String> = ["carrier", "other", "destruct", "swap"].map(String::from).to_vec();
+    let stems: Vec<String> = ["carrier", "other", "destruct", "mirror", "swap"].map(String::from).to_vec();
     let (db, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &stems, &mut |file, layer| {
         let name = file.trim_end_matches(".odf");
         files.iter().find(|(stem, _)| layer == 0 && stem.eq_ignore_ascii_case(name)).map(|(_, text)| text.clone())
@@ -63,14 +65,19 @@ fn counting_down(sim: &Sim, id: EntityId) -> bool {
     sim.specials.a2.effects.iter().any(|e| e.target == id && matches!(e.status, super::Status::Destruct(_)))
 }
 
-/// The waits of `count` new craft's self-destructs, in ticks from their creation.
-fn waits(profile: Profile, modifier: Option<f64>, count: i32) -> Vec<u64> {
+/// Whether the special at `slot` (the self-destruct or the reflector) of `id` runs.
+fn runs(sim: &Sim, id: EntityId, slot: u8) -> bool {
+    if slot == 0 { counting_down(sim, id) } else { crate::specials::a1_special_active(&sim.view(), id, slot) }
+}
+
+/// The waits of 24 new craft's specials at `slot`, in ticks from their creation.
+fn waits(profile: Profile, modifier: Option<f64>, slot: u8) -> Vec<u64> {
     let (mut sim, db) = sim(profile, modifier);
-    let ids: Vec<EntityId> = (0..count).map(|i| spawn(&mut sim, &db, i * 300)).collect();
+    let ids: Vec<EntityId> = (0..24).map(|i| spawn(&mut sim, &db, i * 300)).collect();
     sim.step(&[]);
     let view = sim.view();
     // The view is one tick on from the creation.
-    ids.iter().map(|&id| a2_special_wait_left(&view, id, 0)).map(|left| if left == 0 { 0 } else { left + 1 }).collect()
+    ids.iter().map(|&id| a2_special_wait_left(&view, id, slot)).map(|left| if left == 0 { 0 } else { left + 1 }).collect()
 }
 
 #[test]
@@ -79,10 +86,10 @@ fn a_new_specials_wait_is_a_random_share_or_what_the_modifier_says_where_it_is_r
         assert!(waits.iter().all(|w| *w <= up_to), "{what}: {waits:?}");
         assert!(waits.iter().any(|w| *w > up_to / 2) && waits.iter().any(|w| *w < up_to / 2), "{what}: spread, {waits:?}");
     };
-    for profile in FAMILY {
-        random(&waits(profile, None, 24), DELAY, &format!("{profile:?} without the key"));
+    for (profile, slot) in FAMILY.into_iter().flat_map(|p| [(p, 0), (p, 1)]) {
+        random(&waits(profile, None, slot), DELAY, &format!("{profile:?} without the key"));
         for (modifier, fixed) in [(0.0, 0), (0.5, DELAY / 2), (1.0, DELAY)] {
-            let waits = waits(profile, Some(modifier), 24);
+            let waits = waits(profile, Some(modifier), slot);
             if reads_modifier(profile) {
                 assert!(waits.iter().all(|w| *w == fixed), "{profile:?} at {modifier}: {waits:?}");
             } else {
@@ -90,28 +97,28 @@ fn a_new_specials_wait_is_a_random_share_or_what_the_modifier_says_where_it_is_r
             }
         }
         let up_to = if reads_modifier(profile) { DELAY / 2 } else { DELAY };
-        random(&waits(profile, Some(-0.5), 24), up_to, &format!("{profile:?} at -0.5"));
+        random(&waits(profile, Some(-0.5), slot), up_to, &format!("{profile:?} at -0.5"));
     }
 }
 
 #[test]
 fn a_new_special_is_refused_until_its_first_wait_is_over() {
-    for profile in FAMILY {
+    for (profile, slot) in FAMILY.into_iter().flat_map(|p| [(p, 0), (p, 1)]) {
         let (mut sim, db) = sim(profile, reads_modifier(profile).then_some(0.5));
         // Ordered on the tick it is made, before its weapons ever ran.
         let ids: Vec<EntityId> = (0..8).map(|i| spawn(&mut sim, &db, i * 300)).collect();
-        sim.step(&ids.iter().map(|&id| special(id, 0)).collect::<Vec<_>>());
-        let id = *ids.iter().max_by_key(|&&id| a2_special_wait_left(&sim.view(), id, 0)).unwrap();
-        let left = a2_special_wait_left(&sim.view(), id, 0);
+        sim.step(&ids.iter().map(|&id| special(id, slot)).collect::<Vec<_>>());
+        let id = *ids.iter().max_by_key(|&&id| a2_special_wait_left(&sim.view(), id, slot)).unwrap();
+        let left = a2_special_wait_left(&sim.view(), id, slot);
         assert!(left > 1, "{profile:?}: {left}");
-        assert!(!counting_down(&sim, id), "{profile:?}: at once");
+        assert!(!runs(&sim, id, slot), "{profile:?}: at once");
         for _ in 1..left {
             sim.step(&[]);
         }
-        sim.step(&[special(id, 0)]);
-        assert!(!counting_down(&sim, id), "{profile:?}: a tick early");
-        sim.step(&[special(id, 0)]);
-        assert!(counting_down(&sim, id), "{profile:?}: the wait is over");
+        sim.step(&[special(id, slot)]);
+        assert!(!runs(&sim, id, slot), "{profile:?}: a tick early");
+        sim.step(&[special(id, slot)]);
+        assert!(runs(&sim, id, slot), "{profile:?}: the wait is over");
     }
 }
 
@@ -121,12 +128,12 @@ fn a_new_replacement_weapon_waits_too() {
     for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let (mut sim, db) = sim(profile, reads_modifier(profile).then_some(1.0));
         let ids: Vec<EntityId> = (0..8).map(|i| spawn(&mut sim, &db, i * 300)).collect();
-        sim.step(&ids.iter().map(|&id| special(id, 1)).collect::<Vec<_>>());
+        sim.step(&ids.iter().map(|&id| special(id, 2)).collect::<Vec<_>>());
         assert!(ids.iter().any(|&id| sim.unit(id).is_some()), "{profile:?}: refused during the wait");
         for _ in 0..DELAY {
             sim.step(&[]);
         }
-        sim.step(&ids.iter().map(|&id| special(id, 1)).collect::<Vec<_>>());
+        sim.step(&ids.iter().map(|&id| special(id, 2)).collect::<Vec<_>>());
         for _ in 0..5 {
             sim.step(&[]);
         }
@@ -141,8 +148,8 @@ fn a_snapshot_taken_during_the_first_wait_restores_it() {
         let ids: Vec<EntityId> = (0..8).map(|i| spawn(&mut live, &db, i * 300)).collect();
         live.step(&[]);
         let mut loaded = Sim::from_snapshot(&live.snapshot(), Some(Arc::clone(&db))).unwrap();
-        for &id in &ids {
-            assert_eq!(a2_special_wait_left(&loaded.view(), id, 0), a2_special_wait_left(&live.view(), id, 0), "{profile:?}");
+        for (&id, slot) in ids.iter().flat_map(|id| [(id, 0), (id, 1)]) {
+            assert_eq!(a2_special_wait_left(&loaded.view(), id, slot), a2_special_wait_left(&live.view(), id, slot), "{profile:?}");
         }
         let mut started = vec![false; ids.len()];
         for tick in 0..DELAY + 10 {

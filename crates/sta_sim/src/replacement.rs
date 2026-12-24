@@ -341,15 +341,18 @@ impl Sim {
         if old_def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|weapon| weapon.preserve_status)) {
             self.make_first_waits(db, new);
         }
-        let special_slot = |def, mount| specials_indexed(db, def)
-            .position(|(i, kind, _)| i == mount && matches!(kind, SpecialKind::A2(_))).and_then(|slot| u8::try_from(slot).ok());
+        let special_slot = |def, mount| specials_indexed(db, def).enumerate()
+            .find(|(_, (i, kind, _))| *i == mount && matches!(kind, SpecialKind::A1(_) | SpecialKind::A2(_)))
+            .and_then(|(slot, (_, kind, _))| Some((u8::try_from(slot).ok()?, matches!(kind, SpecialKind::A2(_)))));
         for (from, old_mount) in old_def.hardpoints.iter().enumerate() {
             let Some(old_weapon) = db.weapon(old_mount.weapon.key).filter(|weapon| weapon.preserve_status) else { continue };
             for (to, new_mount) in new_def.hardpoints.iter().enumerate() {
                 let Some(new_weapon) = db.weapon(new_mount.weapon.key).filter(|weapon| old_weapon.equivalent(weapon)) else { continue };
                 self.weapons.copy_preserved_mount(source.id, new, from, to, new_def.hardpoints.len());
-                if let (Some(from), Some(to)) = (special_slot(old_def, from), special_slot(new_def, to)) {
-                    self.specials.copy_preserved_a2(source.id, new, from, to);
+                match (special_slot(old_def, from), special_slot(new_def, to)) {
+                    (Some((from, true)), Some((to, true))) => self.specials.copy_preserved_a2(source.id, new, from, to),
+                    (Some((from, false)), Some((to, false))) => self.specials.copy_preserved_a1(source.id, new, from, to),
+                    _ => {}
                 }
                 if let (Some(old_rule), Some(new_rule)) = (&old_weapon.replace, &new_weapon.replace) {
                     let mut mount = self.replacements.mount(source.id, from).cloned().unwrap_or_default();

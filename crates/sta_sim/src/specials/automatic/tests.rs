@@ -230,6 +230,26 @@ fn allowing_multiple_or_using_an_always_special_class_bypasses_the_team_timer() 
     }
 }
 
+/// A computer player's new craft fires no special before its first wait (`shotDelay` here) is over, alone or through
+/// the team's timer.
+#[test]
+fn a_new_crafts_automatic_special_waits_its_first_wait() {
+    const WAIT: Tick = 20 * TICK_HZ as Tick;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for bypass in [true, false] {
+            let (mut sim, _, casters, _) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), bypass, A2Effect::Polaron, A2Target::Entity,
+                |w| w.initial_shot_delay_modifier = Some(Fixed::ONE),
+            );
+            for tick in 0..WAIT {
+                assert!(casts(&sim.step(&[])).is_empty(), "{profile:?}, bypass {bypass}: at {tick}");
+            }
+            let fired: Vec<_> = (0..5).flat_map(|_| casts(&sim.step(&[]))).collect();
+            assert!(fired.contains(&casters[0]), "{profile:?}, bypass {bypass}: {fired:?}");
+        }
+    }
+}
+
 #[test]
 fn commanded_specials_are_independent_of_cadence_and_a2_autonomy() {
     let (mut sim, _, casters, foe) = scene(Profile::Sta2Classic, Control::Human, false);

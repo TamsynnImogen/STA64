@@ -876,6 +876,11 @@ impl Specials {
         &mut self.a2.cooling
     }
 
+    /// [`Self::copy_preserved_a2`] for the specials Armada II shares with Armada I.
+    pub(crate) fn copy_preserved_a1(&mut self, old: EntityId, new: EntityId, from: u8, to: u8) {
+        self.a1.copy_wait(old, new, from, to);
+    }
+
     /// Carries a special's recharge; an old special that is ready makes the new one ready.
     pub(crate) fn copy_preserved_a2(&mut self, old: EntityId, new: EntityId, from: u8, to: u8) {
         let until = self.a2.cooling.binary_search_by_key(&(old, from), |row| (row.0, row.1)).ok().map(|index| self.a2.cooling[index].2);
@@ -1173,8 +1178,15 @@ impl Sim {
                         self.specials.a2.cooling.insert(i, (id, slot, until));
                     }
                 }
+                // A passive detector is never fired.
+                SpecialKind::A1(sta_content::A1SpecialKind::DetectCloak) => {}
+                SpecialKind::A1(_) => {
+                    let Ok(slot) = u8::try_from(slot) else { continue };
+                    self.specials.a1.seed_wait(id, slot, until);
+                }
                 SpecialKind::Replace => self.replacements.seed_wait(id, mount, until),
-                _ => {}
+                // These read the mount itself, or have no shot timer: a resource weapon works by its own clock.
+                SpecialKind::Cloak | SpecialKind::PointDefence | SpecialKind::Resource => {}
             }
         }
     }
