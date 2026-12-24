@@ -7,6 +7,6 @@ purpose = "Weapon picks a new target after every shot"
 
 [support]
 status = "yes"
-note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles."
+note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to regular fire. A special weapon of the class does not use it yet: see `special` (#2674)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
