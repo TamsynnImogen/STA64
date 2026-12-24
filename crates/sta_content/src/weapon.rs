@@ -241,7 +241,8 @@ fn signed(r: &mut Reader, key: &str) -> Option<Fixed> {
 
 /// `key` with its table rows (`"name" value`). `None` when the key is absent.
 ///
-/// Rows may follow the base value on the key's own line; a row without a number counts as zero (the Armada II
+/// Rows may follow the base value on the key's own line; a row without a number counts as zero and a name
+/// given twice keeps its last value (the Armada II
 /// engine's reader, which the hooks share, takes each quoted name in the value's text, then a number or zero; read from
 /// the executable, static; Armada I's is not read and taken as the same). A value that is one quoted text and nothing else is a base value, not a row.
 pub(crate) fn lookup(r: &mut Reader, key: &str) -> Option<Lookup> {
@@ -264,7 +265,10 @@ pub(crate) fn lookup(r: &mut Reader, key: &str) -> Option<Lookup> {
                 r.warnings.push(Warning::new(r.file, format!("{key} row \"{name}\" has no number; read as 0")));
                 Fixed::ZERO
             });
-            rows.push((std::sync::Arc::<str>::from(name), value));
+            match rows.iter_mut().find(|(known, _): &&mut (std::sync::Arc<str>, Fixed)| **known == *name) {
+                Some(row) => row.1 = value,
+                None => rows.push((std::sync::Arc::<str>::from(name), value)),
+            }
         }
     }
     Some(Lookup { base, rows: rows.into() })
@@ -2285,6 +2289,7 @@ mod look_tests {
         assert_eq!(read("validTargets = 1 \"fx_a.odf\" 0.5\n\"fx_b\" 0"), (1.0, vec![row("fx_a.odf", 0.5), row("fx_b", 0.0)]));
         assert_eq!(read("validTargets = \"fx_a\" 1 \"fx_b\" 0.25"), (0.0, vec![row("fx_a", 1.0), row("fx_b", 0.25)]));
         assert_eq!(read("validTargets = 1\n\"fx_a\"\n\"fx_b\" 0"), (1.0, vec![row("fx_a", 0.0), row("fx_b", 0.0)]));
+        assert_eq!(read("validTargets = 0\n\"fx_a\" 1\n\"fx_b\" 1\n\"fx_a\" 0"), (0.0, vec![row("fx_a", 0.0), row("fx_b", 1.0)]));
         assert_eq!(read("validTargets = 1"), (1.0, vec![]));
     }
 

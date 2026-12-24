@@ -770,7 +770,8 @@ class's own value. Only a value of exactly `1` allows the shot. A row covers the
 named class alone: a class that includes it has its own name and needs its own
 row. Without the key a weapon may shoot everything its other keys allow. As in
 every table of this kind (`hitChance`, `damageBase`), rows may start on the key's
-own line, and a row without a number counts as `0`.
+own line, a row without a number counts as `0`, and of two rows with one name the
+last counts.
 
 ```ini title="mydrain.odf (weapon)"
 classLabel = "cannon"
