@@ -132,8 +132,27 @@ its lighting material, as in the original engine:
   no team colour, over the lit surface where alpha is 0, and the mesh draws
   opaque whatever blend it names (no cutout, no blending). Armada I ignores the mesh flag and the whole-mesh rule: only a group's own
   self-illuminating lighting material glows there, on that group alone.
-- Otherwise, including `default` and `opaque`: the alpha is ignored and the
-  mesh draws whole. To make holes in a hull, use `alphathreshold`.
+- `alpha`, `atmosphere` and `translucent`: the mesh is laid over what is behind
+  it by the texture's alpha.
+- Otherwise, including `default`, `opaque` and, in the Stock look, `additive`:
+  the alpha is ignored and the mesh draws whole. To make holes in a hull, use
+  `alphathreshold`; to dim an additive part, darken its texture.
+
+### Light on additive and blended parts
+
+In the Stock look an `additive`, `alpha`, `atmosphere` or `translucent` group is
+lit by its lighting material like the rest of the model, as in the original
+engine: it gets darker as it turns away from the map's lights, and a `diffuse`
+colour tints it. A glow that must keep its colour from every side needs a
+lighting material of model 0 (constant): it draws the texture times `diffuse`,
+with no light and no ambient. The Remaster look draws `additive` groups without
+light, and there their texture's alpha scales them.
+
+An `.m3d` model's groups are not covered by this rule yet: its `additive` groups
+draw without light and their texture's alpha scales them.
+
+Checked against stock Armada II and Roots; for Armada I and Fleet Operations the
+rule is read from the executables.
 
 ### M3D
 
@@ -142,6 +161,51 @@ nodes and the light payload are kept in the model as typed nodes. The client
 always draws the finest LOD branch: distance-based LOD switching and light
 playback are not implemented (`docs/M3D_NODE_SUPPORT.md`). Other `.m3d` files of the same family
 (chunk-material or database files) are not whole models and are not read as one.
+
+### Damage, crew and hardpoint nodes
+
+In a SOD or M3D model of a ship or station some node names decide when the parts
+below them are drawn. Names are not case sensitive.
+
+| Parts under the node | Drawn |
+|---|---|
+| `damage`, directly | always, at any hull value and with every system on or off |
+| `engines`, `target` (weapons), `shields`, `life` (life support), `sensors` | only while that system is off: destroyed, disabled or held off |
+| `crew` | not drawn yet. In the original the steps inside it appear one by one as crew is lost. In Armada I STA64 shows the node below half the hull points (a stand-in) |
+| `borg` | not drawn: STA64 has no assimilated look in a match yet |
+| `hardpoints`, at any depth | never: these nodes only give positions |
+
+```text
+root
+  hull              always drawn
+  damage
+    pylons          always drawn: part of the ship
+    engines
+      e_breach      drawn while the engines are off
+  hardpoints
+    hp01            a position; a mesh under it is not drawn
+```
+
+So use `damage` only as the group for the system nodes, and do not expect a part
+placed directly under it to wait for damage: put it under a system node for that.
+
+In Armada II, Fleet Operations and Roots a class that gives a system no hit points
+(`enginesHitPoints = 0`, `weaponsHitPoints = 0`, ...) has that system off from the
+start, so the parts under its node show all the time, on an undamaged station too.
+Leave such a node out of the model, or give the system hit points, if you do not
+want that. In Armada I and STA64's own profile such a system does not count as off.
+
+While a ship or station is being built, parts directly under `damage` appear with
+the rest of the hull and the system nodes stay hidden. A placement ghost and a
+holographic disguise leave the whole `damage` group out.
+
+How sure this is: the `damage` and `hardpoints` rows and a station without engine
+and weapon hit points were measured in Armada II, Fleet Operations 4 and Roots. The
+system nodes were measured on a ship for all five systems in Armada II, for engines
+and weapons in Fleet Operations 4 and for engines in Roots. The rest, and Fleet
+Operations 3, is inferred from the shared engine; Armada I was not run.
+
+glTF models have none of these rules: every node is drawn.
 
 ### Where model parts are named
 

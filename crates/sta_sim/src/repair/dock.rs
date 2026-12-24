@@ -60,7 +60,7 @@ impl DockFrame {
             min: scale_position(b.min, craft.scale),
             max: scale_position(b.max, craft.scale),
         });
-        let offset = a2_dock_offset(bay.repair.repair_side.unwrap_or(2), forward, bounds, craft.radius, false)
+        let offset = a2_dock_offset(repair_side(profile, bay), forward, bounds, craft.radius, false)
             .unwrap_or(Vec3::ZERO);
         use crate::group::{rotate_offset, unit_vec_xz};
         let forward = rotate_offset(forward, yard.heading);
@@ -227,6 +227,12 @@ fn length(a: Vec3) -> Fixed { dot(a, a).max(Fixed::ZERO).sqrt() }
 pub struct DockBounds {
     pub min: Vec3,
     pub max: Vec3,
+}
+
+/// A yard's `repairSide` in the Armada II family; absent, Roots takes no side and every other game the left one (2)
+/// (read from the executables, static).
+pub fn repair_side(profile: sta_content::Profile, bay: &UnitDef) -> i32 {
+    bay.repair.repair_side.unwrap_or(if profile == sta_content::Profile::Fo4 { 0 } else { 2 })
 }
 
 /// Compute the craft offset selected by an authored `repairSide` mask.

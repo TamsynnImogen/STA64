@@ -15,7 +15,8 @@ import bevy_pbr::render::mesh_view_bindings::view;
 struct Params {
     // Texture rectangle u, v, width, height in texture space.
     rect: vec4<f32>,
-    // x: 1 when u repeats. y: 1 for a textured cap, 2 for a smooth ripple. z: ripple age (0..1).
+    // x: 1 when u repeats. y: 1 for a textured cap, 2 for a smooth ripple, 3 for an original shield effect (the tint
+    // multiplies the texture's stored numbers, not its light). z: ripple age (0..1).
     // w: the sprite's blend: 0 additive, 1 alpha blended, 2 cut out at half alpha.
     flags: vec4<f32>,
     // rgb multiplies the texture and the vertex colour (white for a shot; the shield cap's colour and gain).
@@ -34,9 +35,18 @@ struct FragIn {
     @location(5) color: vec4<f32>,
 };
 
+// The stored (display) number of a linear value, and back.
+fn to_srgb(c: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3<f32>(0.0031308));
+}
+
+fn from_srgb(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
 @fragment
 fn fragment(in: FragIn) -> @location(0) vec4<f32> {
-    if k.flags.y > 1.5 {
+    if k.flags.y > 1.5 && k.flags.y < 2.5 {
         // Axial falloff is proportional to the squared chord distance from the cap's pole.
         let radial = sqrt(max(0.0, 1.0 - in.color.r));
         let phase = k.flags.z;
@@ -62,6 +72,11 @@ fn fragment(in: FragIn) -> @location(0) vec4<f32> {
     }
     let uv = k.rect.xy + local * k.rect.zw;
     let texel = textureSampleGrad(shot_texture, shot_sampler, uv, dx, dy);
+    if k.flags.y > 2.5 {
+        // The original engines multiply colours as stored and clamp at full.
+        let stored = to_srgb(texel.rgb) * in.color.rgb * k.tint.rgb;
+        return vec4<f32>(from_srgb(clamp(stored, vec3<f32>(0.0), vec3<f32>(1.0))), 0.0);
+    }
     if k.flags.y > 0.5 {
         let size = vec2<f32>(textureDimensions(shot_texture));
         let footprint = max(length(dx * size), length(dy * size));

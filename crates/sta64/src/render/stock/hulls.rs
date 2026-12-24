@@ -35,6 +35,11 @@
 //! to every model 0 material of Armada II, Fleet Operations and Roots by inference; Armada I not measured,
 //! lit as before: interim). See [`apply_material`].
 //!
+//! Rule: an additive or blended group is lit as the hull is, model 0 staying flat (measured on Armada II and the
+//! Roots engine; Armada I and Fleet Operations read from the executables, static). Such a group starts from scene
+//! ambient plus material ambient, and a team face among them from the scene ambient alone (measured, same games); the
+//! solid groups of the Armada II family still take the product (interim, see TODO).
+//!
 //! Data keys read: per SOD lighting material `ambient`, `diffuse`, `specular`, `power`,
 //! `self_illuminating`; the mesh's glow flag (value 4) and bump flag (relief with an extension declaration); the map's ambient colour (`GlobalAmbientLight`) and its `dlight`
 //! colours (the scene's directional lights).
@@ -83,7 +88,12 @@ impl StockLight {
         } else {
             m.ambient
         };
-        StockLight { ambient, diffuse, specular: m.specular, power: m.power, model: m.model }
+        StockLight { ambient, diffuse, ..StockLight::authored(m) }
+    }
+
+    /// The material's own colours, a team material's placeholders included.
+    pub fn authored(m: &sta_assets::model::LightingMaterial) -> StockLight {
+        StockLight { ambient: m.ambient, diffuse: m.diffuse, specular: m.specular, power: m.power, model: m.model }
     }
 }
 
@@ -117,11 +127,13 @@ impl Plugin for StockHullsPlugin {
 /// Writes the stock look into a hull material's parameters (a part with no lighting
 /// material, e.g. a glTF, takes the engine's default white one; an M3D's material carries
 /// no ambient colour, so only the lights reach it).
-pub fn apply_material(p: &mut crate::render::hulls::HullParams, _m: &StandardMaterial, part: &crate::render::hulls::HullPart, armada_one: bool) {
+pub fn apply_material(p: &mut crate::render::hulls::HullParams, m: &StandardMaterial, part: &crate::render::hulls::HullPart, armada_one: bool) {
+    let see_through = part.drawn_blend(m) != crate::render::hulls::HullBlend::Solid;
     let l = part.stock.unwrap_or(StockLight { ambient: [0.0; 3], diffuse: [1.0; 3], specular: [0.0; 3], power: 1.0, model: 2 });
     // `mamb.w` 1: the scene's ambient light multiplies the material's ambient colour; 2 (an Armada I
     // install): the two are added, as the engine's vertex lighting starts each vertex from their sum
-    // (read from the executable, static; see `hulls.wesl`'s `shade_stock`).
+    // (read from the executable, static; see `hulls.wesl`'s `shade_stock`). A bump-mapped part of the
+    // Armada II family takes neither (there).
     p.mamb = Vec3::from(l.ambient).extend(if armada_one { 2.0 } else { 1.0 });
     p.mdif = Vec3::from(l.diffuse).extend(0.0);
     if armada_one && part.team_face {
@@ -149,8 +161,8 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, _m: &StandardMat
     // (`hulls.wesl`'s `shade_stock`, `cut.w` 1). Measured on the original for one material of an Armada II
     // 1.1 install; applied to every model 0 material of the Armada II family
     // (Armada II, Fleet Operations, Roots) by inference from that one. Armada I is not measured and keeps
-    // lighting them (interim, see TODO).
-    p.cut.w = if l.model == 0 && !armada_one { 1.0 } else { 0.0 };
+    // lighting them (interim, see TODO), but for an additive or blended group (read from the executable, static).
+    p.cut.w = if l.model == 0 && (!armada_one || see_through) { 1.0 } else { 0.0 };
     // The lighting model also picks how a nebula's light reaches the group (`stock/nebula_light.rs`).
     p.nmod.x = f32::from(l.model);
     // Preserve the measured flat Borg surfaces (hull-borg pairs) unless the
@@ -158,6 +170,15 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, _m: &StandardMat
     // normal strength on the presence of a usable texture and tangent frame.
     if !part.mapped_bump {
         p.cut.y = 0.0;
+    }
+    // An additive or blended group without relief: the ambient terms add up (`mamb.w` 2).
+    if see_through && p.cut.y == 0.0 {
+        p.mamb.w = 2.0;
+        if part.team_face {
+            // The team colour tints the diffuse light only; a flat (model 0) face is the team colour alone.
+            p.mamb = Vec4::new(0.0, 0.0, 0.0, 2.0);
+            p.mdif = Vec3::ONE.extend(if l.model == 0 { 0.0 } else { 1.0 });
+        }
     }
 }
 
@@ -235,6 +256,31 @@ mod tests {
         // Whitespace-insensitive: a Windows checkout turns the shader's LF into CRLF.
         let shader = include_str!("../hulls.wesl").split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(shader.contains("if k.cut.w > 0.5 { sum = mat_dif();"));
+    }
+
+    /// An additive or blended group is lit as the hull (model 0 flat, on every install), its ambient terms added; a
+    /// team face among them takes the scene's ambient alone.
+    #[test]
+    fn additive_and_blended_groups_are_lit_and_model_zero_stays_flat() {
+        use crate::render::hulls::HullBlend;
+        for (blend, alpha_mode) in [(HullBlend::Add, AlphaMode::Add), (HullBlend::Alpha, AlphaMode::Blend)] {
+            let std = StandardMaterial { alpha_mode, ..default() };
+            for armada_one in [false, true] {
+                let mut view = HullView::default();
+                view.set_stock(true);
+                view.set_armada_one(armada_one);
+                for model in 0u8..=2 {
+                    let part = HullPart { stock: Some(StockLight { model, ..lit() }), blend, ..default() };
+                    let p = hull_material(&std, &part, &view).params;
+                    assert_eq!(p.cut.w, if model == 0 { 1.0 } else { 0.0 }, "{blend:?} model {model}");
+                    assert_eq!(p.mamb, Vec4::new(0.5, 0.5, 0.5, 2.0), "{blend:?} model {model}");
+                    assert_eq!(p.mdif, Vec4::new(0.9, 0.8, 0.7, 0.0), "{blend:?} model {model}");
+                    let team = hull_material(&std, &HullPart { team_face: true, ..part }, &view).params;
+                    assert_eq!(team.mamb, Vec4::new(0.0, 0.0, 0.0, 2.0));
+                    assert_eq!(team.mdif, Vec3::ONE.extend(if model == 0 { 0.0 } else { 1.0 }));
+                }
+            }
+        }
     }
 
     /// Every install's Stock look clamps the summed light to [0, 1] before the texture, not only Armada I's:

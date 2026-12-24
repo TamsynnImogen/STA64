@@ -46,12 +46,18 @@ use bevy::prelude::*;
 /// The info overlay's two mount lines: the install and the layers mounted over it.
 /// The install, the mounted layer chain and the detected profile with the
 /// step and file that decided it (#2213: testers report this line, so a mod
-/// running under a profile inherited from its parent or host shows here).
+/// running under a profile inherited from its parent or host shows here). A mod
+/// often has its host's name and version, so the profile line names the active
+/// mod chain itself.
 pub(crate) fn mount_summary(root: &std::path::Path, vfs: &sta_vfs::Vfs) -> String {
     let chain: Vec<_> = vfs.layers().iter().map(|l| l.name()).collect();
     let archives = vfs.layers().iter().map(|l| l.archives.len()).sum::<usize>();
     let profile = sta_content::Profile::detect_with_source(vfs);
-    format!("Install: {}\nMounted: {}  ({} FPQ archives)\nProfile: {profile}", root.display(), chain.join(" -> "), archives)
+    let mods = match vfs.mod_names() {
+        mods if mods.is_empty() => "no mod active".to_owned(),
+        mods => format!("active mod {}", mods.join(" over ")),
+    };
+    format!("Install: {}\nMounted: {}  ({} FPQ archives)\nProfile: {profile}; {mods}", root.display(), chain.join(" -> "), archives)
 }
 
 /// The detection's hint for the modder, for the log only: the summary above is also drawn on screen.

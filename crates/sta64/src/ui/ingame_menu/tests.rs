@@ -20,6 +20,10 @@ use crate::frontend::scene::{MenuMap, MenuScene, MenuSceneConfig, MenuSceneCoreP
 use crate::frontend::screens::{Act, Screen, ScreenData, ScreensConfig, ScreensPlugin, SettingKey};
 use crate::game::flow::{ActiveMatch, FlowPlugin, MenuSceneSource};
 use crate::game::LocalRace;
+use crate::sim_link::SimLink;
+use crate::input::where_point::WaypointPath;
+use crate::ui::hud::HudState;
+use crate::ui::hud::model::TargetMode;
 use crate::ui::theme::click;
 
 /// The map view's part, as in `game::flow_tests`: make the sim from the setup once the scene is gone.
@@ -163,6 +167,230 @@ fn escape_opens_and_closes_the_menu_and_steps_back_one_page() {
     button(&mut app, MenuAct::Resume);
     assert!(!menu(&app).open);
     assert_eq!(state(&app), AppState::InGame);
+}
+
+/// The menu's key closes an open dropdown list first and leaves the page with the next press; the kit, which
+/// gets the same key later in the frame, must not undo that (Space opens a focused, closed list).
+#[test]
+fn the_menu_key_closes_an_open_options_list_before_it_leaves_the_page() {
+    use crate::frontend::screens::view::WindowSizeSelect;
+    use crate::ui::theme::{DropdownPopup, KitFocus, kit_click};
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    for (menu_key, logical) in [
+        (KeyCode::Escape, Key::Escape), (KeyCode::KeyL, Key::Character("l".into())), (KeyCode::Space, Key::Space),
+    ] {
+        let mut app = app();
+        start_match(&mut app);
+        let mut bindings = app.world_mut().resource_mut::<KeyBindings>();
+        // Space is one of the Stop key's defaults.
+        bindings.rebind(Action::Stop, KeyCode::KeyS);
+        bindings.rebind(Action::GameMenu, menu_key);
+        assert!(bindings.conflict().is_none(), "a player can bind {menu_key:?}");
+        let press = |app: &mut App| {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: menu_key,
+                logical_key: logical.clone(),
+                state: bevy::input::ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+            key(app, menu_key);
+        };
+        press(&mut app);
+        app.world_mut().resource_mut::<OptionsTab>().0 = 2;
+        button(&mut app, MenuAct::Options);
+        let field = app.world_mut().query_filtered::<Entity, With<WindowSizeSelect>>().single(app.world()).unwrap();
+        app.world_mut().resource_mut::<KitFocus>().0 = Some(field);
+        kit_click(app.world_mut(), field);
+        settle(&mut app, 2);
+        let lists = |app: &mut App| app.world_mut().query::<&DropdownPopup>().iter(app.world()).count();
+        assert_eq!(lists(&mut app), 1);
+        let selected = app.world().get::<Dropdown>(field).unwrap().selected;
+
+        press(&mut app);
+        assert_eq!(lists(&mut app), 0, "{menu_key:?} closes the list");
+        assert!(menu(&app).open && menu(&app).page == MenuPage::Options, "{menu_key:?} keeps the page");
+        assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, selected, "nothing is chosen");
+        press(&mut app);
+        assert!(menu(&app).open && menu(&app).page == MenuPage::Main, "{menu_key:?} then leaves the page");
+    }
+}
+
+/// Give the player a selected craft that can move and build a station, and hold the world still.
+fn select_a_builder(app: &mut App, profile: sta_content::Profile) -> sta_sim::EntityId {
+    use sta_sim::Fixed;
+    let fake = app.world().resource::<ScreenData>().content.clone();
+    let mut db = sta_content::ContentDb::builder().profile(profile).features(profile.features());
+    for weapon in fake.weapons() {
+        db = db.weapon(weapon.clone());
+    }
+    for unit in fake.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_cruiser" {
+            unit.build.list = vec![sta_content::DefRef::new("fx_station")];
+        }
+        db = db.unit(unit);
+    }
+    let db = db.build().unwrap();
+    let id = sta_sim::EntityId(9000);
+    let mut link = app.world_mut().resource_mut::<SimLink>();
+    let mut view = (**link.real_curr()).clone();
+    view.units.push(sta_sim::view::UnitView {
+        id, def: db.key("fx_cruiser").unwrap(), owner: link.player(),
+        pos: sta_sim::Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
+        hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4], crew: None, energy: None, autonomy: None,
+        flags: sta_sim::view::UnitFlags::SELECTABLE, progress: None,
+    });
+    link.feed(std::sync::Arc::new(view));
+    app.insert_resource(crate::sim_link::BenchDriven);
+    app.insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(db)));
+    app.world_mut().resource_mut::<crate::sim_link::Selection>().0 = vec![id];
+    settle(app, 2);
+    id
+}
+
+#[test]
+fn one_escape_opens_the_menu_over_an_armed_command_which_is_still_armed_afterwards() {
+    let mut app = app();
+    start_match(&mut app);
+    select_a_builder(&mut app, sta_content::Profile::Native);
+    app.world_mut().resource_mut::<HudState>().targeting = Some(TargetMode::Move);
+    settle(&mut app, 2);
+    let armed = |app: &App| app.world().resource::<HudState>().targeting == Some(TargetMode::Move);
+    assert!(armed(&app), "waiting for a click");
+    key(&mut app, KeyCode::Escape);
+    assert!(menu(&app).open, "the first press opens the menu");
+    assert!(armed(&app));
+    // The press that closes the menu does not disarm either.
+    key(&mut app, KeyCode::Escape);
+    assert!(!menu(&app).open);
+    settle(&mut app, 2);
+    assert!(armed(&app));
+    // Nor does the HUD's menu button, or Resume, whose click is not the command's.
+    app.world_mut().write_message(OpenInGameMenu);
+    settle(&mut app, 2);
+    assert!(menu(&app).open && armed(&app));
+    button(&mut app, MenuAct::Resume);
+    assert!(!menu(&app).open && armed(&app));
+    assert!(app.world().resource::<crate::input::orders::OrderTargets>().0.is_empty(), "nothing was ordered");
+}
+
+#[test]
+fn one_escape_opens_the_menu_over_a_placement_and_keeps_it() {
+    let mut app = app();
+    start_match(&mut app);
+    let builder = select_a_builder(&mut app, sta_content::Profile::Native);
+    let what = app.world().resource::<crate::sim_link::ContentRes>().0.key("fx_station").unwrap();
+    let armed = crate::ui::hud::Armed { turns: 1, builder, what, odf: "fx_station".into() };
+    app.world_mut().resource_mut::<HudState>().placing = Some(armed.clone());
+    settle(&mut app, 2);
+    for open in [true, false] {
+        key(&mut app, KeyCode::Escape);
+        settle(&mut app, 2);
+        assert_eq!(menu(&app).open, open);
+        assert_eq!(app.world().resource::<HudState>().placing.as_ref(), Some(&armed));
+    }
+}
+
+/// Points laid with the waypoint key held go out when it is let go, but not when that happens under the menu.
+#[test]
+fn laid_waypoints_are_dropped_when_the_menu_opens_and_give_no_order_on_return() {
+    let at = sta_sim::Vec3::from_f32([500.0, 0.0, 300.0]);
+    for patrol in [false, true] {
+        let mut app = app();
+        start_match(&mut app);
+        select_a_builder(&mut app, if patrol { sta_content::Profile::Sta1Classic } else { sta_content::Profile::Native });
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        if patrol {
+            app.world_mut().resource_mut::<HudState>().targeting = Some(TargetMode::Patrol);
+            app.world_mut().resource_mut::<HudState>().waypoints.push(at);
+        } else {
+            app.world_mut().resource_mut::<WaypointPath>().points.push((at, false));
+        }
+        let laid = |app: &App| app.world().resource::<HudState>().waypoints.len() + app.world().resource::<WaypointPath>().points.len();
+        settle(&mut app, 2);
+        assert_eq!(laid(&app), 1, "kept while the key is held");
+        key(&mut app, KeyCode::Escape);
+        assert!(menu(&app).open);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Tab);
+        settle(&mut app, 1);
+        button(&mut app, MenuAct::Resume);
+        assert!(!menu(&app).open);
+        settle(&mut app, 2);
+        assert_eq!(laid(&app), 0);
+        // The world is held still, so an order given would still be queued.
+        assert!(app.world().resource::<crate::sim_link::CommandQueue>().0.is_empty(), "patrol {patrol}");
+        assert_eq!(app.world().resource::<HudState>().targeting, patrol.then_some(TargetMode::Patrol), "still armed");
+    }
+}
+
+/// A cutscene keeps the key: Esc is its skip, not the menu's.
+#[test]
+fn escape_in_a_cutscene_does_not_open_the_menu() {
+    let mut app = app();
+    start_match(&mut app);
+    app.insert_resource(crate::ui::presentation::CineractiveState { on: true, ..default() });
+    key(&mut app, KeyCode::Escape);
+    assert!(app.world().resource::<crate::ui::presentation::CineractiveState>().on, "the press fell into the cutscene");
+    assert!(!menu(&app).open);
+    // The same press opens the menu once the cutscene is over: nothing else held it back.
+    app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+    key(&mut app, KeyCode::Escape);
+    assert!(menu(&app).open);
+}
+
+/// Escape leaves a decided match; in a session started from the map editor, where elimination ends nothing,
+/// it opens the menu. It must always do one of the two.
+#[test]
+fn escape_works_after_a_side_is_eliminated_in_a_match_and_in_an_editor_session() {
+    menu_key_after_an_elimination(&[Session::Match, Session::TestPlay, Session::Editing]);
+}
+
+#[test]
+fn a_rebound_menu_key_leaves_a_decided_match() {
+    menu_key_after_an_elimination(&[Session::ReboundKey]);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Session { Match, ReboundKey, TestPlay, Editing }
+
+fn menu_key_after_an_elimination(sessions: &[Session]) {
+    for &session in sessions {
+        let mut app = app();
+        start_match(&mut app);
+        // The view below is not replaced by the next tick's.
+        app.insert_resource(crate::sim_link::BenchDriven);
+        let mut view = (**app.world().resource::<SimLink>().real_curr()).clone();
+        let me = app.world().resource::<SimLink>().player();
+        for p in view.players.iter_mut().filter(|p| p.id != me) {
+            p.eliminated = true;
+        }
+        assert!(crate::game::verdict(&view, me).is_some());
+        app.world_mut().resource_mut::<SimLink>().feed(std::sync::Arc::new(view));
+        match session {
+            Session::Match => {}
+            Session::ReboundKey => app.world_mut().resource_mut::<KeyBindings>().rebind(Action::GameMenu, KeyCode::F9),
+            Session::TestPlay => app.insert_resource(crate::editor::AuthoringRun).update(),
+            Session::Editing => app.init_resource::<crate::editor::Editing>().update(),
+        }
+        if session == Session::ReboundKey {
+            key(&mut app, KeyCode::Escape);
+            assert_eq!(state(&app), AppState::InGame, "Esc is no longer the key");
+            key(&mut app, KeyCode::F9);
+        } else {
+            key(&mut app, KeyCode::Escape);
+        }
+        settle(&mut app, 2);
+        if matches!(session, Session::Match | Session::ReboundKey) {
+            assert!(!menu(&app).open);
+            assert_eq!(state(&app), AppState::FrontEnd, "{session:?}: the menu's key leaves a decided match");
+        } else {
+            assert!(menu(&app).open, "{session:?}");
+            assert_eq!(state(&app), AppState::InGame, "{session:?}");
+        }
+    }
 }
 
 #[test]

@@ -195,7 +195,7 @@ fn face_valid(mesh: &sta_assets::model::Mesh, face: &[(u32, u32); 3]) -> bool {
 
 /// The model's nodes in the original engine's draw order (read from the executables, static): from the root, the last
 /// node without a parent, depth first, a node before its children, children in reverse file order; nodes outside the
-/// root's subtree are never drawn. Only `visible` nodes (the level of detail drawn, no damage nodes) and their subtrees
+/// root's subtree are never drawn. Only `visible` nodes (the level of detail drawn; no system, crew or hardpoint nodes) and their subtrees
 /// count. A glTF model (STA64's own format) walks every root in file order.
 fn draw_order(model: &sta_assets::model::Model, visible: &HashSet<usize>) -> Vec<usize> {
     let mut stack: Vec<usize> = if model.format == sta_assets::model::SourceFormat::Gltf {

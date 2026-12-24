@@ -11,6 +11,8 @@
 //! - the options screen's volumes (`master`, `music`, `effects`, `voice`, `0..=100`),
 //!   `scroll_speed`, `window_size`, `fullscreen`, `vsync`, `show_fps`, `cinematic_window` ([`Settings`]);
 //! - `strategic_icons = true | false`, ships and stations as map icons when zoomed far out (default off);
+//! - `team_colors = true | false`, the Team Colors option of Fleet Operations 4 and Roots (default off; no other game
+//!   reads it; `roots_team_colors`, its first name, is still read);
 //! - optional graphics choices (`msaa`, `graphics_detail`, `shadows`, `bloom`);
 //! - `render_scale = auto | 100 | 75 | 50`, the resolution of the 3D view ([`crate::render::render_scale::RenderScale`]);
 //! - `cursor_scale = 0.5 ..= 3` (UI-45), the mouse cursor's size factor; out-of-range values clamp;
@@ -85,7 +87,7 @@ impl Default for Stored {
 }
 
 const NUMBERS: [&str; 7] = ["master", "music", "effects", "voice", "button_volume", "scroll_speed", "keyboard_scroll_speed"];
-const FLAGS: [&str; 5] = ["fullscreen", "vsync", "show_fps", "cinematic_window", "strategic_icons"];
+const FLAGS: [&str; 6] = ["fullscreen", "vsync", "show_fps", "cinematic_window", "strategic_icons", "team_colors"];
 
 fn parse_bool(v: &str) -> Option<bool> {
     match v.trim().to_ascii_lowercase().as_str() {
@@ -160,6 +162,7 @@ impl Stored {
                     }
                     _ => false,
                 },
+                "roots_team_colors" => parse_bool(value).map(|b| s.settings.team_colors = b).is_some(),
                 "deployment_cinematics" => parse_bool(value).map(|b| s.settings.deployment.cinematics = b).is_some(),
                 "deployment_auto_entry" => parse_bool(value).map(|b| s.settings.deployment.auto_entry = b).is_some(),
                 "deployment_arrival" => parse_bool(value).map(|b| s.settings.deployment.arrival = b).is_some(),
@@ -248,7 +251,7 @@ impl Stored {
         if let Some(speed) = st.keyboard_scroll_speed {
             let _ = writeln!(t, "keyboard_scroll_speed = {speed}");
         }
-        for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window), ("strategic_icons", st.strategic_icons)] {
+        for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window), ("strategic_icons", st.strategic_icons), ("team_colors", st.team_colors)] {
             let _ = writeln!(t, "{name} = {v}");
         }
         let _ = writeln!(t, "deployment_cinematics = {}", st.deployment.cinematics);
@@ -299,6 +302,7 @@ fn flag_key(name: &str) -> crate::frontend::screens::SettingKey {
         "vsync" => K::Vsync,
         "cinematic_window" => K::CinematicWindow,
         "strategic_icons" => K::StrategicIcons,
+        "team_colors" => K::TeamColors,
         _ => K::ShowFps,
     }
 }
@@ -611,6 +615,43 @@ mod tests {
         assert!(on.to_text().contains("strategic_icons = true"));
         assert!(Stored::parse(&on.to_text()).0.settings.strategic_icons);
         assert!(!Stored::parse("strategic_icons = maybe\n").0.settings.strategic_icons);
+    }
+
+    /// Team Colors of Fleet Operations 4 and Roots: off without a file and in a file from before it existed; written,
+    /// read back, and never touching another game's colours.
+    #[test]
+    fn team_colors_default_off_and_round_trip() {
+        use crate::render::team_colour_option::hidden;
+        use sta_content::Profile;
+        let hides = |s: &Stored, profile| {
+            let content = crate::sim_link::ContentRes(std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap()));
+            hidden(Some(&content), Some(&s.settings))
+        };
+        let older = Stored::parse("version = 2\nvsync = false\n").0;
+        let (on, warnings) = Stored::parse("team_colors = on\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let back = Stored::parse(&on.to_text()).0;
+        let off = Stored::parse("team_colors = false\n").0;
+        // A choice stored under the option's first name is kept, and written under the new one.
+        let (kept, warnings) = Stored::parse("roots_team_colors = true\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let kept_text = kept.to_text();
+        assert!(kept_text.contains("\nteam_colors = true\n") && !kept_text.contains("roots_team_colors"), "{kept_text}");
+        assert!(back.settings.team_colors && on.to_text().contains("team_colors = true"));
+        for (s, hidden) in [(&Stored::default(), true), (&older, true), (&off, true), (&back, false), (&kept, false)] {
+            assert_eq!([Profile::FleetOps4, Profile::Fo4].map(|p| hides(s, p)), [hidden; 2]);
+            for other in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
+                assert!(!hides(s, other), "{other:?}");
+            }
+        }
+        let dir = temp_dir("teamcolors");
+        let file = dir.join("settings.cfg");
+        let mut a = app(&file, false, false);
+        a.world_mut().resource_mut::<Settings>().set_flag(SettingKey::TeamColors, true);
+        a.update();
+        drop(a);
+        assert_eq!(app(&file, false, false).world().resource::<Settings>().flag(SettingKey::TeamColors), Some(true));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The Armada II window's switch is on by default, is read and written as `cinematic_window`, and a bad value keeps

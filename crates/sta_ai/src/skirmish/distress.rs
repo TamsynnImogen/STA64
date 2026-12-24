@@ -176,7 +176,8 @@ impl SkirmishController {
         let hooks = self.cfg.content.profile().has_fo_hook();
         let hard = self.difficulty == Difficulty::Hard;
         for event in events {
-            let SimEvent::Hit { target, by, .. } = *event else { continue; };
+            let SimEvent::Hit { target, by, weapon, .. } = *event else { continue; };
+            if !self.cfg.content.registers_target_hit(weapon) { continue; }
             let (Some(struck), Some(attacker)) = (view.unit(target), view.unit(by)) else { continue; };
             if struck.owner != seat || struck.flags.contains(UnitFlags::DYING) || !combat_ready(attacker)
                 || !me.relations.contains(&(attacker.owner, Relation::Enemy))

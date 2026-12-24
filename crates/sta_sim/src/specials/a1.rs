@@ -382,7 +382,7 @@ pub fn a1_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
         || data.kind != Kind::DetectCloak
             && u.hull[0] > Fixed::ZERO
             && u.progress.is_none_or(|p| p >= Fixed::ONE)
-            && !u.flags.contains(UnitFlags::WEAPONS_OFF)
+            && (!u.flags.contains(UnitFlags::WEAPONS_OFF) || super::weapon_hold::overrides(w))
             && view.a1_specials.stasis.binary_search(&unit).is_err()
             && view.a1_specials.copies.binary_search(&unit).is_err()
             && view
@@ -579,6 +579,14 @@ impl State {
         self.edit_hold(id, |h| h.stasis = until);
     }
 
+    /// Switch off `id`'s reflect weapon when it sets `overrideSubSystem` ([`super::weapon_hold`]).
+    pub(super) fn drop_override_reflector(&mut self, db: &ContentDb, id: EntityId) {
+        let on = self.holds.get(id).and_then(|hold| hold.reflector);
+        if on.and_then(|(_, key)| db.weapon(key)).is_some_and(super::weapon_hold::overrides) {
+            self.edit_hold(id, |hold| hold.reflector = None);
+        }
+    }
+
     fn edit_hold(&mut self, id: EntityId, edit: impl FnOnce(&mut Hold)) {
         let mut hold = self.holds.get(id).copied().unwrap_or_default();
         edit(&mut hold);
@@ -751,9 +759,10 @@ impl Specials {
 impl Sim {
     fn ready_a1_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
         let id = caster.id;
-        !caster.flags.contains(UnitFlags::WEAPONS_OFF)
+        (super::weapon_hold::overrides(weapon)
+            || !caster.flags.contains(UnitFlags::WEAPONS_OFF)
+                && !self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock))
             && !self.specials.stasis(id, self.clock)
-            && !self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock)
             && !self.specials.is_gemini(id)
             && !self.specials.a1.cooling(id, slot, self.clock)
             && (self.specials.assimilated(id).any(|key| key == weapon.key)
@@ -1025,11 +1034,14 @@ impl Sim {
             }
             let mut reflector = hold.reflector;
             if let Some((_, key)) = reflector {
+                // With `overrideSubSystem` it goes off once when the weapons go down
+                // ([`super::weapon_hold`]), not on every tick they are.
+                let held = u.flags.contains(UnitFlags::WEAPONS_OFF) && !db.weapon(key).is_some_and(super::weapon_hold::overrides);
                 let drain = db.weapon(key).map_or(Fixed::ZERO, |w| {
                     w.energy_cost / Fixed::from_int(TICK_HZ as i32)
                 });
                 let energy = self.specials.energy_of(id).unwrap_or(Fixed::ZERO);
-                if energy < drain || u.flags.contains(UnitFlags::WEAPONS_OFF) {
+                if energy < drain || held {
                     reflector = None;
                 } else if hold.stasis <= tick
                     && let Some(e) = self.specials.energy_mut(id)

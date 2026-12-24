@@ -511,6 +511,44 @@ mod tests {
         assert_eq!(drawn(&app, p).unwrap().alpha_mode(), AlphaMode::Opaque);
     }
 
+    /// Under the Stock look an additive part is hull-lit and stays additive while its unit is cloaked; leaving the
+    /// look gives it its own material back, and a part still cloaked then takes a faded copy of that.
+    #[test]
+    fn an_additive_part_is_hull_lit_in_stock_only_and_fades_as_light() {
+        use super::super::HullBlend;
+        use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
+        let mut app = app();
+        let mut effects = ProfileEffects::default();
+        effects.register_stock(Effect::Hulls);
+        app.insert_resource(effects).insert_resource(RenderProfile::Stock);
+        let mat = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { alpha_mode: AlphaMode::Add, unlit: true, ..default() });
+        let u = unit(&mut app, CLOAKED);
+        let p = app.world_mut().spawn((HullPart { blend: HullBlend::Add, ..default() }, MeshMaterial3d(mat.clone()), ChildOf(u))).id();
+        app.update();
+        app.update();
+        let m = drawn(&app, p).expect("the hull look");
+        assert_eq!(m.alpha_mode(), AlphaMode::Add);
+        assert!((opacity(&app, &m) - 0.2).abs() < 1e-6);
+
+        app.insert_resource(RenderProfile::Refit);
+        app.update();
+        app.update();
+        assert!(drawn(&app, p).is_none(), "Refit keeps the part's own material");
+        let std = app.world().get::<MeshMaterial3d<StandardMaterial>>(p).unwrap().0.clone();
+        assert_ne!(std, mat, "a faded copy");
+        assert!(app.world().get::<FadedHull>(p).is_none());
+
+        // Back to Stock while cloaked: the faded copy is not taken for the part's material.
+        app.insert_resource(RenderProfile::Stock);
+        app.update();
+        assert!(drawn(&app, p).is_none());
+        set(&mut app, u, OPAQUE);
+        app.update();
+        app.update();
+        let m = drawn(&app, p).expect("the hull look again");
+        assert_eq!((m.alpha_mode(), opacity(&app, &m)), (AlphaMode::Add, 1.0));
+    }
+
     #[test]
     fn a_faded_part_that_leaves_its_unit_returns_to_the_shared_material() {
         let mut app = app();

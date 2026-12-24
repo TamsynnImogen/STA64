@@ -383,7 +383,10 @@ fn status_lines(ctx: &Ctx, s: &Session, view: &LobbyView) -> Vec<(String, Color)
         Phase::Launched => out.push((tr("The game is starting."), t.good)),
         Phase::Ended(e) => out.push((e.text(), t.bad)),
         Phase::Open => {
-            if s.is_host() {
+            // The session knows the side by its id; the screen names it as its lists do.
+            if let Some(race) = s.barred_side() {
+                out.push((super::barred_text(&race_caption(ctx, &race)), t.bad));
+            } else if s.is_host() {
                 match s.launch_block() {
                     Some(why) => out.push((why, t.text_dim)),
                     None => out.push((tr("Everyone is ready. Launch when you are."), t.good)),

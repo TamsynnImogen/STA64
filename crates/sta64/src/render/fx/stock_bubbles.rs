@@ -288,6 +288,7 @@ pub(super) fn reset_on_remount(mut assets: ResMut<BubbleAssets>) {
 /// Load each wanted kind's model and textures from the mounted files, once per mount.
 pub(super) fn load_assets(
     vfs: Res<crate::viewer::Mounted>,
+    content: Res<ContentRes>,
     mut loader: crate::render::textures::LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
@@ -298,7 +299,7 @@ pub(super) fn load_assets(
     for model in wanted {
         let loaded = super::mining_beam::load_named_model(&vfs.0, model, "special bubble model").and_then(|(_, m)| band_geometry(&m)).and_then(|geo| {
             let mut tex = |name: &str| loader.loader().colour(name, false);
-            build_assets(geo, &mut tex, &mut meshes, &mut mats)
+            build_assets(content.0.profile(), geo, &mut tex, &mut meshes, &mut mats)
         });
         if loaded.is_none() {
             warn!("stock special bubble: the model {model} or a texture of it is not in the mounted files; nothing is drawn");

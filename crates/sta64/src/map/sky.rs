@@ -79,7 +79,7 @@ pub(super) fn apply_script_background(
         team: Color::WHITE,
         borg: false,
         sprites: &tables.0,
-        damaged: false,
+        damage: crate::render::model_scene::DamageNodes::LeftOut,
         normal_maps: false,
         parts: Some(&mut parts),
         model_key: String::new(),

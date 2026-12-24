@@ -195,6 +195,8 @@ impl ScreenData {
         sta_content::race::skirmish_races(&self.races, &self.content)
     }
 
+    /// The races a match on this map may use. The setup lists all of [`races`](Self::races)
+    /// and refuses the launch while a barred one is chosen (executable, static).
     pub(crate) fn races_for_map(&self, row: usize) -> Vec<String> {
         let mut races = self.races();
         if let Some(map) = self.maps.get(row) {
@@ -696,13 +698,20 @@ impl SetupDraft {
 
     pub fn cycle_race(&mut self, data: &ScreenData, row: usize) {
         if self.assault_lock(data, row).is_some_and(|lock| lock.race.is_some()) { return; }
-        let races = data.races_for_map(self.map);
+        let races = data.races();
         let Some(seat) = self.seats.get_mut(row) else { return };
         if let Some(i) = races.iter().position(|r| *r == seat.race) {
             seat.race = races.get(i + 1).map_or_else(|| RANDOM_SIDE.to_owned(), String::clone);
         } else if let Some(r) = races.first() {
             seat.race = r.clone();
         }
+    }
+
+    /// The first chosen side that the map's game type bars, which blocks the launch.
+    pub fn barred_race(&self, data: &ScreenData) -> Option<&str> {
+        let objective = &data.maps.get(self.map)?.def.objective;
+        self.seats.iter().map(|seat| seat.race.as_str())
+            .find(|race| *race != RANDOM_SIDE && !data.races.can_play_objective(race, objective))
     }
 
     pub fn choose_team(&mut self, row: usize, index: usize) {
@@ -863,6 +872,8 @@ pub enum SettingKey {
     CinematicWindow,
     /// Ships and stations drawn as icons when zoomed far out (off by default).
     StrategicIcons,
+    /// Fleet Operations 4's and Roots' team colours on ships and stations (off by default).
+    TeamColors,
 }
 
 /// Window size to request while windowed. Automatic leaves the current size alone.
@@ -970,6 +981,9 @@ pub struct Settings {
     /// Ships and stations become map icons when the camera is far out (STA64's own addition; default off for every game
     /// and look, the stock games draw models at every zoom). Off: no icons and no Tab icon mode.
     pub strategic_icons: bool,
+    /// Fleet Operations 4 and Roots only: models show their player's (in scripted missions their race's) colour. Off by default, as in the
+    /// originals; the other games have no such option and keep their colours (`render::team_colour_option`).
+    pub team_colors: bool,
     /// The level a single-player campaign mission starts on (`GameOptions::campaign_difficulty`;
     /// the settings file's `campaign_difficulty`, default normal). No options screen shows it yet.
     pub campaign_difficulty: sta_content::Difficulty,
@@ -978,7 +992,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: crate::render::render_scale::RenderScale::Automatic, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, strategic_icons: false, campaign_difficulty: sta_content::Difficulty::Normal, deployment: Default::default() }
+        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: crate::render::render_scale::RenderScale::Automatic, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, strategic_icons: false, team_colors: false, campaign_difficulty: sta_content::Difficulty::Normal, deployment: Default::default() }
     }
 }
 
@@ -1005,6 +1019,7 @@ impl Settings {
             SettingKey::LcarsUi => self.lcars_ui,
             SettingKey::CinematicWindow => self.cinematic_window,
             SettingKey::StrategicIcons => self.strategic_icons,
+            SettingKey::TeamColors => self.team_colors,
             SettingKey::Shadows => return self.shadows,
             SettingKey::Bloom => return self.bloom,
             _ => return None,
@@ -1042,6 +1057,7 @@ impl Settings {
             SettingKey::LcarsUi => self.lcars_ui = on,
             SettingKey::CinematicWindow => self.cinematic_window = on,
             SettingKey::StrategicIcons => self.strategic_icons = on,
+            SettingKey::TeamColors => self.team_colors = on,
             SettingKey::Shadows => self.shadows = Some(on),
             SettingKey::Bloom => self.bloom = Some(on),
             _ => {}

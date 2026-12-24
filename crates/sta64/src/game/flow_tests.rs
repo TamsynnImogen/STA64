@@ -674,38 +674,125 @@ fn a_remount_invalidates_the_name_caches() {
     assert!(app.world().resource::<TextureCache>().map.is_empty(), "the old mount's misses do not survive");
 }
 
+/// Two races, the second not playable, each with a music file.
+fn musical_races(profile: sta_content::Profile) -> sta_content::Races {
+    let files = [
+        ("races", "numberOfRaces=2\nrace0=red\nrace1=watcher"),
+        ("red", "name=red\ninstantActionSlot=0\nsinglePlayerMusic=\"audio-test:310\"\nmultiPlayerMusic=\"audio-test:320\"\ntrack0=\"audio-test:330\""),
+        ("watcher", "name=watcher\nsinglePlayerMusic=\"audio-test:340\"\nmultiPlayerMusic=\"gone.ogg\""),
+    ];
+    let mut load = |name: &str, layer: usize| {
+        let name = name.to_ascii_lowercase();
+        files.iter().find(|(n, _)| layer == 0 && *n == name.trim_end_matches(".odf")).map(|(_, text)| (*text).to_owned())
+    };
+    sta_content::Races::load_with_profile(profile, &mut load).0
+}
+
+fn header(text: &str) -> sta_assets::cfg_h::CfgH {
+    sta_assets::cfg_h::CfgH::parse(text)
+}
+
+fn sorted(list: &[String]) -> Vec<String> {
+    let mut list = list.to_vec();
+    list.sort();
+    list
+}
+
 #[test]
-fn the_fleet_ops_hooks_play_the_headers_shell_music_on_the_menus() {
-    use sta_assets::cfg_h::CfgH;
+fn each_game_has_its_own_menu_music_rule() {
     use sta_content::Profile;
-    let borg = || Some("race_theme.ogg".to_owned());
-    let fo4 = CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"menu_theme.ogg\"\n#define cfgSOUND_LOADING_MUSIC \"load_theme.mp3\"\n");
-    let other_mod = CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"alt_theme.wav\"\n");
-    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        assert_eq!(menu_music(profile, Some(&fo4), borg()).loading.as_deref(), Some("load_theme.mp3"));
-        assert_eq!(menu_music(profile, Some(&other_mod), borg()).loading, None);
-        assert_eq!(menu_music(profile, Some(&fo4), borg()).shell, vec!["menu_theme.ogg".to_owned()], "{profile:?}");
-        assert_eq!(menu_music(profile, Some(&other_mod), borg()).shell, vec!["alt_theme.wav".to_owned()], "{profile:?}");
-        // Absent or empty key, or no header: the race track as before.
-        assert_eq!(menu_music(profile, Some(&CfgH::parse("")), borg()).shell, vec!["race_theme.ogg".to_owned()]);
-        assert_eq!(menu_music(profile, Some(&CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"\"\n")), borg()).shell, vec!["race_theme.ogg".to_owned()]);
-        assert_eq!(menu_music(profile, None, borg()).shell, vec!["race_theme.ogg".to_owned()]);
+    let cfg = header("#define cfgSOUND_SHELL_MUSIC \"menu_theme.ogg\"\n#define cfgSOUND_LOADING_MUSIC \"load_theme.mp3\"\n");
+    let exists = |name: &str| name != "gone.ogg";
+    let list = |m: &MenuMusic| m.playlist(1);
+    for profile in Profile::ALL {
+        let races = musical_races(profile);
+        let with = menu_music(profile, Some(&cfg), &races, &exists);
+        let without = menu_music(profile, Some(&header("")), &races, &exists);
+        let blank = menu_music(profile, Some(&header("#define cfgSOUND_SHELL_MUSIC \"\"\n#define cfgSOUND_LOADING_MUSIC \"\"\n")), &races, &exists);
+        assert_eq!(without, menu_music(profile, None, &races, &exists), "{profile:?}: no header reads as no key");
+        match profile {
+            Profile::Sta1Classic | Profile::Sta2Classic => {
+                for m in [&with, &without, &blank] {
+                    assert_eq!(list(m), ["shellsd0.wav"], "{profile:?}");
+                    assert_eq!(m.loading, None, "{profile:?}");
+                }
+            }
+            Profile::Native => {
+                assert_eq!(list(&with), ["audio-test:310"]);
+                assert_eq!(with.loading, None);
+            }
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+                assert_eq!(with.shell.as_deref(), Some("menu_theme.ogg"), "{profile:?}");
+                assert_eq!(without.shell.as_deref(), Some("shellsd0.wav"), "{profile:?}");
+                assert_eq!(blank.shell, None, "{profile:?}");
+                assert_eq!(with.loading.as_deref(), Some("load_theme.mp3"), "{profile:?}");
+                assert_eq!(without.loading.as_deref(), Some("loading.wav"), "{profile:?}");
+                assert_eq!(blank.loading, None, "{profile:?}");
+                // Every race's tracks, the unplayable one's too, without the file the mount lacks.
+                let pool: &[&str] = if profile == Profile::Fo3 { &[] } else { &["audio-test:310", "audio-test:320", "audio-test:330", "audio-test:340"] };
+                assert_eq!(with.pool, pool, "{profile:?}");
+                assert_eq!(list(&with).len(), 1 + pool.len(), "{profile:?}");
+            }
+        }
+        let nothing = menu_music(profile, Some(&cfg), &races, &|_| false);
+        assert_eq!(nothing, MenuMusic::default(), "{profile:?}: files the mount lacks are left out");
     }
-    // The key is a hook key: the stock executables and Native keep their rule.
-    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
-        assert_eq!(menu_music(profile, Some(&fo4), borg()).loading, None);
-        assert_eq!(menu_music(profile, Some(&fo4), borg()).shell, vec!["race_theme.ogg".to_owned()], "{profile:?}");
+}
+
+#[test]
+fn the_menu_playlist_keeps_the_shell_track_first_and_shuffles_the_rest() {
+    let menu = MenuMusic { shell: Some("shell".into()), pool: ["a", "b", "b", "c", "d"].map(String::from).to_vec(), loading: None };
+    let lists: Vec<_> = (0..64).map(|seed| menu.playlist(seed)).collect();
+    for list in &lists {
+        assert_eq!(list[0], "shell");
+        assert_eq!(sorted(&list[1..]), menu.pool, "every track once per mention");
     }
-    assert!(menu_music(Profile::Sta2Classic, None, None).shell.is_empty());
+    for want in ["a", "b", "c", "d"] {
+        assert!(lists.iter().any(|l| l[1] == want), "{want} can follow the shell track");
+    }
+    assert_eq!(menu.playlist(7), menu.playlist(7));
+}
+
+/// Start, a match and the way back: the list opens with the shell track both times, in an order of
+/// its own, wraps after its last track, and loading does not draw again.
+#[test]
+fn the_menu_playlist_is_drawn_again_after_a_match_and_wraps() {
+    let (mut app, log) = app();
+    let pool: Vec<String> = (0..24).map(|i| format!("audio-test:{}", 300 + i)).collect();
+    app.insert_resource(MenuMusic { shell: Some("audio-test:110".into()), pool: pool.clone(), loading: None });
+    settle(&mut app, 4);
+    let first = app.world().resource::<MusicConfig>().menu.clone();
+    assert_eq!((first[0].as_str(), sorted(&first[1..])), ("audio-test:110", pool.clone()));
+    // A tone lasts 0.4 s, a frame 0.1 s.
+    settle(&mut app, 200);
+    let heard = plays(&log);
+    assert_eq!(heard[..first.len()], first[..], "the list plays in its order");
+    assert_eq!(heard[first.len()..first.len() + 2], first[..2], "and wraps to the shell track, in the same order");
+
+    press(&mut app, Act::Goto(Screen::Setup));
+    assert_eq!(app.world().resource::<MusicConfig>().menu, first, "another menu page draws nothing");
+    press(&mut app, Act::Launch);
+    assert_eq!(state(&app), AppState::Loading);
+    assert_eq!(app.world().resource::<MusicConfig>().menu, first, "loading without a cue leaves the list alone");
+    for _ in 0..200 {
+        if state(&app) == AppState::InGame { break; }
+        app.update();
+    }
+    assert_eq!(state(&app), AppState::InGame);
+    plays(&log);
+    app.world_mut().write_message(LeaveMatch);
+    settle(&mut app, 4);
+    let second = app.world().resource::<MusicConfig>().menu.clone();
+    assert_eq!(sorted(&second), sorted(&first));
+    assert_ne!(second, first, "a new order (the same one again: 1 in 24!)");
+    assert_eq!(plays(&log).last().map(String::as_str), Some("audio-test:110"), "from the shell track again");
 }
 
 #[test]
 fn authored_loading_track_plays_between_the_shell_and_the_match() {
     let (mut app, log) = app();
-    let header = sta_assets::cfg_h::CfgH::parse(
-        "#define cfgSOUND_SHELL_MUSIC \"audio-test:110\"\n#define cfgSOUND_LOADING_MUSIC \"audio-test:120\"\n",
-    );
-    app.insert_resource(menu_music(sta_content::Profile::FleetOps4, Some(&header), None));
+    let header = header("#define cfgSOUND_SHELL_MUSIC \"audio-test:110\"\n#define cfgSOUND_LOADING_MUSIC \"audio-test:120\"\n");
+    app.insert_resource(menu_music(sta_content::Profile::FleetOps4, Some(&header), &sta_content::Races::default(), &|_| true));
     settle(&mut app, 4);
     assert_eq!(plays(&log).first().map(String::as_str), Some("audio-test:110"));
     press(&mut app, Act::Goto(Screen::Setup));

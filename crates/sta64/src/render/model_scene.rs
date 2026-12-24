@@ -8,6 +8,7 @@
 //! already stores its faces in SOD order).
 
 use crate::render::sprites::{self, Billboard, SpriteFx, UvFlipbook};
+use crate::render::team_colour_option::{PlainLook, PlainTexture};
 use crate::render::textures::Loader;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::Indices;
@@ -111,6 +112,8 @@ struct CachedPart {
     pieces: Option<crate::render::hulls::HullTriangles>,
     /// The part belongs to a dilithium moon (its rock or its `glowdmoon` shell): `rock::MoonPart`.
     moon: Option<crate::render::rock::MoonKind>,
+    /// What the part shows with team colours off, where that differs.
+    plain: Option<PlainLook>,
 }
 
 /// Face groups that take the owner's team colour.
@@ -199,8 +202,8 @@ pub struct SpawnCtx<'a, 'w, 's> {
     /// Use Borg-assimilated `_b` texture variants where they exist.
     pub borg: bool,
     pub sprites: &'a SpriteTable,
-    /// Show damage-state nodes (breaches, fires, venting) as on a crippled craft.
-    pub damaged: bool,
+    /// The model's `damage` group and state nodes (breaches, fires, venting).
+    pub damage: DamageNodes,
     /// Use normal maps (N in the viewer, for comparing).
     pub normal_maps: bool,
     /// Share built parts between copies of the same model (`model_key`).
@@ -215,6 +218,22 @@ pub struct SpawnCtx<'a, 'w, 's> {
     /// texture), instead of white. The values are taken as sRGB (gamma-space) numbers, as the lit hull path does. Off for every spawn but an effect model that carries its colour
     /// in the lighting material (a mining beam).
     pub diffuse_tint: bool,
+}
+
+/// What a spawned SOD model does with its `damage` group and with the nodes a craft's state switches
+/// ([`Model::state_nodes`]). Nothing under a `hardpoints` node is ever drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DamageNodes {
+    /// Not a craft (an effect, a rock, a placement ghost, another craft's picture on a projection):
+    /// the group and the state nodes are left out. Read from the executables, static.
+    LeftOut,
+    /// A picture of a healthy craft: what hangs directly under `damage` is drawn, the state nodes are left out.
+    Whole,
+    /// A craft of the sim: as `Whole`, with the state nodes in the tree, hidden until
+    /// `units::show_damage` shows the ones its state calls for.
+    Live,
+    /// Everything shown at once (the viewer's damage switch).
+    All,
 }
 
 /// Spawn `model` under `root`. Only the finest LOD level of each LOD switch is shown.
@@ -275,15 +294,18 @@ fn spawn_impl(
     // Hide every LOD level except the most detailed.
     let legacy = model.format != sta_assets::model::SourceFormat::Gltf;
     let mut hidden: HashSet<usize> = if legacy { model.coarse_lods().into_iter().collect() } else { HashSet::new() };
-    if legacy && !ctx.damaged {
-        hidden.extend(model.damage_nodes());
+    if matches!(ctx.damage, DamageNodes::LeftOut | DamageNodes::Whole) {
+        hidden.extend(model.state_nodes());
+    }
+    if ctx.damage == DamageNodes::LeftOut {
+        hidden.extend(model.damage_group());
     }
     if legacy && !ctx.borg {
         hidden.extend(model.borg_node());
     }
-    // Damage-state nodes kept in the tree start hidden: `units::show_damage` shows the ones the unit's
-    // systems and hull call for, so none (nor its emitters) shows for a frame before the state arrives.
-    let start_hidden: HashSet<usize> = if legacy && ctx.damaged { model.damage_nodes().into_iter().collect() } else { HashSet::new() };
+    // State nodes kept in the tree start hidden: `units::show_damage` shows the ones the unit's
+    // systems call for, so none (nor its emitters) shows for a frame before the state arrives.
+    let start_hidden: HashSet<usize> = if ctx.damage == DamageNodes::Live { model.state_nodes().into_iter().collect() } else { HashSet::new() };
     let mut visible_nodes = HashSet::new();
     let mut visible_stack: Vec<usize> = model.roots().collect();
     while let Some(index) = visible_stack.pop() {
@@ -293,17 +315,14 @@ fn spawn_impl(
         visible_nodes.insert(index);
         visible_stack.extend(model.nodes[index].children.iter().copied());
     }
-    // Unit attachment keeps damage geometry in the tree for show_damage. It
-    // remains opaque/hidden through construction and is not part of the reveal.
-    let mut damage_stack = if legacy {
-        model.damage_nodes()
-    } else {
-        Vec::new()
-    };
-    while let Some(index) = damage_stack.pop() {
+    // The state nodes stay hidden through construction and are not part of the reveal; what hangs
+    // directly under `damage` is. Nothing under `hardpoints` is drawn.
+    let mut state_stack = model.state_nodes();
+    while let Some(index) = state_stack.pop() {
         visible_nodes.remove(&index);
-        damage_stack.extend(model.nodes[index].children.iter().copied());
+        state_stack.extend(model.nodes[index].children.iter().copied());
     }
+    visible_nodes.retain(|&index| !model.under_hardpoints(index));
     let plan = construction.and_then(|(reveal, _)| {
         crate::render::construction::ConstructionPlan::build(
             model,
@@ -399,7 +418,9 @@ fn spawn_impl(
         let id = e.id();
         entities[i] = Some(id);
 
-        if let NodeKind::Mesh(mesh) = &node.kind {
+        // The node itself stays: shots, beams and docking look it up.
+        let drawn = !model.under_hardpoints(i);
+        if drawn && let NodeKind::Mesh(mesh) = &node.kind {
             ctx.commands.entity(id).insert(MeshNode);
             let world = model.model_transform(i);
             for p in &mesh.positions {
@@ -414,10 +435,10 @@ fn spawn_impl(
             );
         }
         match &node.kind {
-            NodeKind::Sprite => {
+            NodeKind::Sprite if drawn => {
                 spawn_sprite_node(ctx, node.sprite_node_id(), id, &quad, construction.map(|_| root), &mut stats);
             }
-            NodeKind::Emitter(emitter) => {
+            NodeKind::Emitter(emitter) if drawn => {
                 match crate::render::particles::Template::new(ctx.sprites, emitter) {
                 Some(tpl) => {
                     ctx.commands.entity(id).insert(crate::render::particles::Emitter {
@@ -622,7 +643,7 @@ fn spawn_mesh(
         };
         let diffuse = maps.diffuse.as_deref().and_then(|n| ctx.textures.colour(n, ctx.borg));
         let texture = want(&maps.diffuse, diffuse, stats);
-        // SOD bump path: height map. M3D: bump map, normal or height by content.
+        // SOD bump path: a normal map or a height map by file type (DDS or TGA). M3D: by content.
         let mut mapped_bump = false;
         let normal = match (&maps.height, &maps.bump) {
             _ if !ctx.normal_maps => None,
@@ -635,6 +656,17 @@ fn spawn_mesh(
             (None, Some(b)) => want(&maps.bump, ctx.textures.normal_from_bump(b), stats),
             _ => None,
         };
+        // The textures that replace these while team colours are off (`team_colour_option`); not for a drawn Borg variant.
+        let swap = |coloured: &Option<Handle<Image>>, plain: Option<Handle<Image>>| {
+            coloured.clone().zip(plain).map(|(coloured, plain)| PlainTexture { coloured, plain })
+        };
+        let plain_name = maps.diffuse.as_deref()
+            .filter(|_| model.format == sta_assets::model::SourceFormat::Sod && !ctx.borg)
+            .map(crate::render::team_colour_option::plain_texture_name);
+        let plain_texture = plain_name.as_deref().and_then(|n| swap(&texture, ctx.textures.colour(n, false)));
+        let plain_bump = plain_texture.as_ref().filter(|_| normal.is_some() && maps.height.is_none()).and_then(|_| {
+            swap(&normal, ctx.textures.sod_height(&sta_assets::model::Maps { diffuse: plain_name.clone(), ..default() }).0)
+        });
         let spec = maps.specular.as_deref().and_then(|n| ctx.textures.roughness_from_specular(n));
         let spec = want(&maps.specular, spec, stats);
         let glow = maps.glow.as_deref().and_then(|n| ctx.textures.colour(n, false));
@@ -708,9 +740,7 @@ fn spawn_mesh(
         // mesh keeps the lit Bevy material wherever the hull look is not drawn.
         let unlit_group = additive || lm.is_some_and(|m| m.self_illuminating) || ctx.unlit;
         let self_illum = lm.is_some_and(|m| m.self_illuminating);
-        let base_color = if team {
-            ctx.team
-        } else if let (true, true, Some(m)) = (ctx.diffuse_tint, unlit_group, lm) {
+        let own_color = if let (true, true, Some(m)) = (ctx.diffuse_tint, unlit_group, lm) {
             let [r, g, b] = m.diffuse;
             // The lit hull path multiplies these numbers as stored (gamma space, `hulls.wesl`); the
             // sRGB-decoded value times the (sRGB-decoded) texture is that multiply for a pure power law.
@@ -718,6 +748,7 @@ fn spawn_mesh(
         } else {
             Color::WHITE
         };
+        let base_color = if team { ctx.team } else { own_color };
         let mut material = if let Some((pbr_model, source)) = native {
             pbr::material(&mut ctx.textures, pbr_model, source, ctx.normal_maps, ctx.unlit, stats,
             )
@@ -783,18 +814,35 @@ fn spawn_mesh(
         } else {
             rock.as_ref().filter(|r| r.moon).map(|_| crate::render::rock::MoonKind::Rock)
         };
+        // Only a SOD's additive and blended groups follow the original's rule for them; an M3D's keep Bevy's materials
+        // (nothing measured or read for that format).
+        use crate::render::hulls::HullBlend;
+        let blend = if model.format == sta_assets::model::SourceFormat::Sod { HullBlend::from_name(drawn_blend(group, glow_mesh)) } else { HullBlend::Solid };
         let hull = (native.is_none() && !ctx.unlit && (rock.is_none() || moon.is_some())).then_some(crate::render::hulls::HullPart {
             self_illum,
             mesh_glow: glow_mesh,
             mapped_bump,
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
+            own: lm.filter(|_| team).map(crate::render::stock::hulls::StockLight::authored),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
             team,
+            blend,
+            effect: false,
         },
         );
+        // An effect model's additive group (a model beam) is flat in the colour its base colour carries (`diffuse_tint`):
+        // a white model 0 material under that tint.
+        let hull = if native.is_none() && ctx.diffuse_tint && unlit_group && blend == HullBlend::Add {
+            let flat = crate::render::stock::hulls::StockLight { diffuse: [1.0; 3], power: 1.0, ..default() };
+            Some(crate::render::hulls::HullPart { stock: Some(flat), blend, effect: true, ..default() })
+        } else {
+            hull
+        };
         // Read off the local mesh, before it is handed to the renderer; only a hull part's death sparks use it.
-        let sample = hull.and_then(|_| bevy_mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3().map(crate::render::hulls::hull_sample));
-        let pieces = hull.and_then(|_| crate::render::hulls::hull_triangles(&bevy_mesh));
+        let sample = hull.filter(|h| !h.effect).and_then(|_| bevy_mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3().map(crate::render::hulls::hull_sample));
+        let pieces = hull.filter(|h| !h.effect).and_then(|_| crate::render::hulls::hull_triangles(&bevy_mesh));
+        let plain = PlainLook { colour: team.then_some(own_color), texture: plain_texture, bump: plain_bump };
+        let plain = (plain != PlainLook::default()).then_some(plain);
         let part = CachedPart {
             mesh: ctx.meshes.add(bevy_mesh),
             material: ctx.materials.add(material),
@@ -806,6 +854,7 @@ fn spawn_mesh(
             sample,
             pieces,
             moon,
+            plain,
         };
         if let Some(cache) = ctx.parts.as_mut() {
             cache.map.insert(cache_key, part.clone());
@@ -867,6 +916,9 @@ fn spawn_part(ctx: &mut SpawnCtx, part: &CachedPart, parent: Entity, surface: (u
     }
     if part.team {
         e.insert(TeamPart);
+    }
+    if let Some(plain) = &part.plain {
+        e.insert(plain.clone());
     }
     if let Some(r) = &part.rock {
         e.insert(r.clone());
@@ -1042,7 +1094,7 @@ mod tests {
             let mut ctx = SpawnCtx {
                 commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
                 textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
-                team: Color::WHITE, borg: false, sprites: &sprites, damaged: false,
+                team: Color::WHITE, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
                 normal_maps: false, parts: None, model_key: "pod".into(), unlit: false,
                 scale: 1.0, diffuse_tint: false,
             };
@@ -1147,7 +1199,7 @@ mod tests {
             let mut ctx = SpawnCtx {
                 commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
                 textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
-                team: Color::WHITE, borg: false, sprites: &sprites, damaged: false,
+                team: Color::WHITE, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
                 normal_maps: false, parts: None, model_key: "written".into(), unlit: false,
                 scale: 1.0, diffuse_tint: false,
             };
@@ -1198,7 +1250,7 @@ mod tests {
             let mut ctx = SpawnCtx {
                 commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
                 textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
-                team: Color::srgb(1.0, 0.0, 0.0), borg: false, sprites: &sprites, damaged: false,
+                team: Color::srgb(1.0, 0.0, 0.0), borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
                 normal_maps: false, parts: None, model_key: "glow".into(), unlit: false,
                 scale: 1.0, diffuse_tint: false,
             };
@@ -1277,7 +1329,7 @@ mod tests {
                 let mut ctx = SpawnCtx {
                     commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
                     textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
-                    team, borg: false, sprites: &sprites, damaged: false,
+                    team, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
                     normal_maps: false, parts: Some(&mut parts), model_key: "striped".into(), unlit: false,
                     scale: 1.0, diffuse_tint: false,
                 };
@@ -1311,6 +1363,56 @@ mod tests {
         }
     }
 
+    /// What a part is drawn with while team colours are off is made with the model: a team group's own colour, and the
+    /// `_ntc` texture where the content has one, on any group.
+    #[test]
+    fn a_model_knows_its_look_without_team_colours() {
+        use bevy::ecs::world::CommandQueue;
+        let root_dir = std::env::temp_dir().join(format!("sta64-plain-look-{}", std::process::id()));
+        let textures = root_dir.join("Data/Textures/RGB");
+        std::fs::create_dir_all(&textures).unwrap();
+        // One-texel 24-bit TGAs.
+        for name in ["panel.tga", "panel_ntc.tga", "trim.tga"] {
+            std::fs::write(textures.join(name), [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0x20, 9, 9, 9]).unwrap();
+        }
+        let vfs = sta_vfs::Vfs::mount_install(&root_dir, None).unwrap();
+        let sod = sta_assets::a2fmt::sod::Sod::parse(&sod_with_texture_materials(&["default"])).unwrap();
+        let mut model = Model::from_sod(&sod);
+        let mut paint = model.materials[0].clone();
+        paint.name = "team_stripe".into();
+        paint.diffuse = [0.25, 0.5, 0.75];
+        model.materials.push(paint);
+        let NodeKind::Mesh(mesh) = &mut model.nodes[1].kind else { panic!("fixture mesh") };
+        let group = mesh.groups[0].clone();
+        let with = |material: &str, texture: &str| Group { material: material.into(), maps: sta_assets::model::Maps { diffuse: Some(texture.into()), ..default() }, ..group.clone() };
+        mesh.groups = vec![with("team_stripe", "panel"), with("plain", "panel"), with("team_stripe", "trim"), with("plain", "trim")];
+        let sprites = SpriteTable::default();
+        let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+        let mut cache = crate::render::textures::TextureCache::default();
+        let mut world = World::new();
+        let root = world.spawn_empty().id();
+        let mut queue = CommandQueue::default();
+        {
+            let mut commands = Commands::new(&mut queue, &world);
+            let mut ctx = SpawnCtx {
+                commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: bevy::image::CompressedImageFormats::NONE },
+                team: Color::srgb(1.0, 0.0, 0.0), borg: false, sprites: &sprites, damage: DamageNodes::LeftOut,
+                normal_maps: false, parts: None, model_key: "panelled".into(), unlit: false,
+                scale: 1.0, diffuse_tint: false,
+            };
+            spawn(&mut ctx, &model, root);
+        }
+        queue.apply(&mut world);
+        let mut found: Vec<_> = world.query::<(&crate::render::appearance::ModelPart, Option<&PlainLook>, &crate::render::hulls::HullPart)>().iter(&world)
+            .map(|(p, look, hull)| (p.group, look.and_then(|l| l.colour), look.is_some_and(|l| l.texture.is_some()), hull.own.map(|o| o.diffuse)))
+            .collect();
+        found.sort_by_key(|f| f.0);
+        let own = Some([0.25, 0.5, 0.75]);
+        assert_eq!(found, [(0, Some(Color::WHITE), true, own), (1, None, true, None), (2, Some(Color::WHITE), false, own), (3, None, false, None)]);
+        let _ = std::fs::remove_dir_all(root_dir);
+    }
+
     /// A planet's nimbus is the sprite node named by its model (synthetic table, no game data):
     /// one with a matching node gets a hidden-until-Stock additive billboard of that node's size and
     /// colour; a model with none (the table has no such id) gets nothing.
@@ -1337,7 +1439,7 @@ mod tests {
                 team: Color::WHITE,
                 borg: false,
                 sprites: &table,
-                damaged: false,
+                damage: crate::render::model_scene::DamageNodes::LeftOut,
                 normal_maps: false,
                 parts: None,
                 model_key: "mplan.sod".into(),
@@ -1364,11 +1466,11 @@ mod tests {
         assert!(!nimbus.on, "hidden until the Stock look turns it on");
     }
 
-    /// A model spawned with `damaged` keeps its damage-state nodes in the tree hidden, so none shows
-    /// (nor its emitters) before `units::show_damage` has the unit's state; without `damaged` they are
-    /// not spawned. Authored data, no install.
+    /// A live craft's model keeps its state nodes in the tree hidden, so none shows (nor its emitters)
+    /// before `units::show_damage` has the unit's state; a picture of a craft leaves them out, and what is
+    /// no craft the `damage` group too. Authored data, no install.
     #[test]
-    fn damage_nodes_start_hidden_and_are_left_out_unless_damaged() {
+    fn state_nodes_start_hidden_on_a_live_craft_and_are_left_out_of_a_picture() {
         use bevy::ecs::world::CommandQueue;
         use bevy::image::CompressedImageFormats;
         let node = |name: &str| sta_assets::model::Node {
@@ -1396,7 +1498,7 @@ mod tests {
         };
         let sprites = SpriteTable::default();
         let vfs = sta_vfs::Vfs::default();
-        for damaged in [false, true] {
+        for damage in [DamageNodes::LeftOut, DamageNodes::Whole, DamageNodes::Live, DamageNodes::All] {
             let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
             let mut cache = crate::render::textures::TextureCache::default();
             let mut world = World::new();
@@ -1412,7 +1514,7 @@ mod tests {
                     team: Color::WHITE,
                     borg: false,
                     sprites: &sprites,
-                    damaged,
+                    damage,
                     normal_maps: false,
                     parts: None,
                     model_key: "authored_damage".into(),
@@ -1425,9 +1527,15 @@ mod tests {
             queue.apply(&mut world);
             let mut q = world.query::<(&Name, &Visibility)>();
             let seen: std::collections::BTreeMap<String, Visibility> = q.iter(&world).map(|(n, v)| (n.to_string(), *v)).collect();
-            assert_eq!(seen.get("hull"), Some(&Visibility::Inherited), "damaged={damaged}: the hull is not a damage node");
-            for n in ["damage", "engines", "life"] {
-                assert_eq!(seen.get(n), damaged.then_some(&Visibility::Hidden), "damaged={damaged}: {n}");
+            assert_eq!(seen.get("hull"), Some(&Visibility::Inherited), "{damage:?}: the hull");
+            assert_eq!(seen.get("damage"), (damage != DamageNodes::LeftOut).then_some(&Visibility::Inherited), "{damage:?}: damage");
+            let state = match damage {
+                DamageNodes::LeftOut | DamageNodes::Whole => None,
+                DamageNodes::Live => Some(&Visibility::Hidden),
+                DamageNodes::All => Some(&Visibility::Inherited),
+            };
+            for n in ["engines", "life"] {
+                assert_eq!(seen.get(n), state, "{damage:?}: {n}");
             }
         }
     }

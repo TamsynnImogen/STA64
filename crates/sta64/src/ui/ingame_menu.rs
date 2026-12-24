@@ -18,7 +18,8 @@
 //!   the original's behaviour, not measured here). A networked match must not pause (lockstep):
 //!   whoever starts one inserts [`NetworkedMatch`] and the menu then leaves the clock alone.
 //! - The map's selection, orders, camera and the HUD placement modes do not see the mouse or keys
-//!   while it is open (the overlay takes the pointer; the input chains wait on [`menu_closed`]).
+//!   while it is open (the overlay takes the pointer; the input chains wait on [`menu_closed`]). An armed
+//!   command or placement neither takes the Esc that opens the menu nor is lost by it.
 //!
 //! # Leaving
 //!
@@ -65,9 +66,8 @@ use crate::frontend::screens::stock::{self, Grade, OptionsTab, Region, StockBox}
 use crate::frontend::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::game::flow::LeaveMatch;
 use crate::input::keys::{Action, KeyBindings};
-use crate::sim_link::SimLink;
 use crate::ui::i18n::{Strings, tr};
-use crate::ui::theme::{ButtonClicked, Theme, ThemePlugin, kit_button, kit_text};
+use crate::ui::theme::{ButtonClicked, Dropdown, KitFocus, Theme, ThemePlugin, kit_button, kit_text};
 use crate::viewer::Mounted;
 
 /// Open the in-game menu. The HUD's menu button (UI-20) writes this; so does Esc.
@@ -685,20 +685,27 @@ fn rebuild(
     spawn_menu(&mut commands, menu.page, &parts, stock_box.0);
 }
 
+/// Whether the game menu's key, Esc unless rebound, went down this frame.
+pub(crate) fn menu_key_pressed(keys: &ButtonInput<KeyCode>, bindings: Option<&KeyBindings>) -> bool {
+    match bindings {
+        Some(b) => b.game_just_pressed(Action::GameMenu, sta_content::Profile::Native, keys),
+        None => crate::input::keys::plain_modifiers(keys) && keys.just_pressed(KeyCode::Escape),
+    }
+}
+
 /// Esc (the bound key) and [`OpenInGameMenu`]: open, close, or go back one page.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn keys_and_requests(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     bindings: Option<Res<KeyBindings>>,
     mut requests: MessageReader<OpenInGameMenu>,
     mut menu: ResMut<InGameMenu>,
-    link: Option<Res<SimLink>>,
-    mission: Option<Res<crate::game::mission_host::MissionRun>>,
-    hud: Option<ResMut<crate::ui::hud::HudState>>,
-    drag: Option<ResMut<crate::input::select::Drag>>,
+    outcome: crate::game::MatchOutcome,
+    (drag, hud, path): (Option<ResMut<crate::input::select::Drag>>, Option<ResMut<crate::ui::hud::HudState>>, Option<ResMut<crate::input::where_point::WaypointPath>>),
     screen: Option<Res<crate::ui::save_menu::SaveScreen>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
+    (mut lists, focus): (Query<&mut Dropdown>, Option<ResMut<KitFocus>>),
 ) {
     let asked = requests.read().count() > 0;
     // Esc belongs to the Save or Load screen while it is over the menu (UI-56).
@@ -707,13 +714,26 @@ fn keys_and_requests(
     {
         return;
     }
-    let pressed = !crate::ui::presentation::cutscene_running(cine) && keys.as_deref().is_some_and(|k| match bindings.as_deref() {
-        Some(b) => b.game_just_pressed(Action::GameMenu, sta_content::Profile::Native, k),
-        None => crate::input::keys::plain_modifiers(k) && k.just_pressed(KeyCode::Escape),
-    });
+    let pressed = !crate::ui::presentation::cutscene_running(cine) && keys.as_deref().is_some_and(|k| menu_key_pressed(k, bindings.as_deref()));
     if menu.open {
         if pressed {
-            // One step back: a question or subpage to the menu, the menu to the match.
+            // An open dropdown list is the first step back, also for a rebound menu key, which the kit does not
+            // know. The kit gets the same key later in the frame: with the field still focused, Space or Enter
+            // as the menu key would open the list again, so the focus goes with the list.
+            let mut closed = false;
+            for mut list in &mut lists {
+                if list.open {
+                    list.open = false;
+                    closed = true;
+                }
+            }
+            if closed {
+                if let Some(mut focus) = focus {
+                    focus.0 = None;
+                }
+                return;
+            }
+            // Then a question or subpage to the menu, the menu to the match.
             if menu.page == MenuPage::Main {
                 menu.open = false;
             } else {
@@ -722,25 +742,25 @@ fn keys_and_requests(
         }
         return;
     }
-    // While a HUD command is armed, Esc belongs to its cancel action.
-    if !asked && keys.as_deref().is_some_and(|k| k.just_pressed(KeyCode::Escape))
-        && hud.as_deref().is_some_and(|h| h.placing.is_some() || h.targeting.is_some())
-    {
-        return;
-    }
-    // A decided match ends on Esc or Enter (`flow::leave_keys`), not in a menu; a mission ends by its script.
-    let decided = mission.is_none() && link.is_some_and(|l| crate::game::verdict(l.curr(), l.player()).is_some());
-    if asked || (pressed && !decided) {
+    // A decided match ends on this key or Enter (`flow::leave_keys`), not in a menu.
+    if asked || (pressed && outcome.verdict().is_none()) {
+        // An armed command or placement does not take the key and is still armed when the menu closes. Armada II
+        // family: that one press opens the menu is read from data and from the executable, static; that the command
+        // is still armed afterwards is inferred from the same reading, not measured. Armada I does not bind Esc in
+        // a match: STA64's convenience there. The HUD takes no map click while the menu is open.
         menu.open = true;
         menu.page = MenuPage::Main;
-        // A placement or a target waiting for a click must not take the click on a menu button.
-        if let Some(mut h) = hud {
-            h.placing = None;
-            h.targeting = None;
-        }
         // A drag in progress must not end as a box select at a menu button.
         if let Some(mut d) = drag {
             *d = default();
+        }
+        // Points laid with the waypoint key held go out when it is let go. Let go under the menu, nobody sees it,
+        // and they would go out on return; so they are dropped (STA64's rule). An armed Patrol stays armed.
+        if let Some(mut hud) = hud {
+            hud.waypoints.clear();
+        }
+        if let Some(mut path) = path {
+            path.points.clear();
         }
     }
 }

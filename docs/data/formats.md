@@ -172,15 +172,16 @@ was measured. Do not infer runtime support from a materialised field.
 
 Guide p. 113 gives separate filenames for the shell and loading screen.
 On FO3, FO4 and Roots, `sta_content::layered::cfg_h` resolves the mounted
-header. `sta64/game/flow.rs` selects `cfgSOUND_SHELL_MUSIC` and temporarily
+header. `sta64/game/flow.rs` plays `cfgSOUND_SHELL_MUSIC` (FO3 loops it, FO4
+and Roots follow it with every race's music, shuffled) and temporarily
 uses `cfgSOUND_LOADING_MUSIC` while loading. The music director restarts
 after a successful mount change even when both layers use the same name.
 The flow tests exercise the menu, loading, match and return with a test
-mixer. Stock Armada and Native retain their existing selection.
-Both keys remain partial. With absent or empty values STA64 retains the
-race fallback for the shell and continues the menu playlist during loading.
-Compare the guide's implicit filenames and original playback before changing
-those fallbacks. A valid silent clip can win a mounted lookup.
+mixer. Stock Armada loops one sound its executable names; Native plays the
+first playable race's track. Both keys remain partial: the rules are read from
+the executables, static, and await a measurement. An absent key uses the
+hooks' default file name, an empty one names no file; with no loading track
+the menu playlist continues. A valid silent clip can win a mounted lookup.
 
 ## Discrepancies to retain in testing
 

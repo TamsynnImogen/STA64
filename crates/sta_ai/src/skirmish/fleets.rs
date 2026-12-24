@@ -377,10 +377,10 @@ impl Fleets {
     }
 
     /// Note the hits of the last tick at game clock `clock`, and forget those older than any
-    /// window reads.
-    fn note_hits(&mut self, clock: Tick, events: &[SimEvent]) {
+    /// window reads. A hit its target does not register counts for nothing here.
+    fn note_hits(&mut self, db: &ContentDb, clock: Tick, events: &[SimEvent]) {
         for e in events {
-            if let SimEvent::Hit { by, target, .. } = e {
+            if let SimEvent::Hit { by, target, weapon, .. } = e && db.registers_target_hit(*weapon) {
                 self.hits.insert(*target, (clock, *by));
             }
         }
@@ -965,7 +965,7 @@ impl SkirmishController {
     pub(crate) fn observe_fleets(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         let seat = self.cfg.player;
         let Some(fleets) = self.fleets.as_mut() else { return };
-        fleets.note_hits(view.clock, events);
+        fleets.note_hits(&self.cfg.content, view.clock, events);
         // Roots: a craft running the colony ship controller leaves its AI fleet when it takes a
         // colonize order, from whoever gave it. Stock and the Fleet Operations engines keep it in
         // the fleet (read from the executables, static). STA64 keeps a strike-force member's mark
