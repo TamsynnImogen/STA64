@@ -326,6 +326,8 @@ fn every_armada_two_game_tallies_crew_dilithium_and_metal_deliveries() {
             let ship = spawn(&mut sim, "merchant", HOME, 10);
             assert!(command(&mut sim, ship, TradeAction::Load(resource)));
             until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount == n(40)));
+            let shown = sim.cargo_view().into_iter().find(|row| row.entity == ship).unwrap();
+            assert_eq!((shown.crew, shown.resource), (resource == TradeResource::Crew, resource.stock_slot()));
             assert!(command(&mut sim, ship, TradeAction::Destination(away)));
             until(&mut sim, |sim| hold(sim, ship).is_none());
         }

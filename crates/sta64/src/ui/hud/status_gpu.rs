@@ -8,6 +8,7 @@ use sta_sim::{EntityId, Fixed};
 
 use super::layout::R;
 use super::model::{self, HudFeed, Info};
+use super::cargo_label;
 use super::status::{self, JobState, QueueItem, SelectedStatus, StatusFeed};
 use super::stock::{self, layout::StockLayout};
 use super::{HudConfig, HudLayoutRes, HudRoot};
@@ -54,7 +55,10 @@ pub(super) enum LiveValue {
     Construction(f32),
     ConstructionPercent,
     Cargo(f32),
+    /// STA64's own cargo text.
     CargoAmount,
+    /// The mounted game's cargo text ([`cargo_label`]).
+    CargoLabel,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,11 +69,15 @@ struct Shape {
     queue: Vec<QueueShape>,
     cargo: bool,
     cargo_resource: Option<u8>,
+    cargo_carried: Option<u8>,
+    cargo_crew: bool,
     construction: bool,
     slots: Vec<(usize, R)>,
     speed_queue: bool,
     progress: Option<R>,
     cargo_bar: Option<R>,
+    /// Where the mounted game's own cargo text goes ([`cargo_label`]).
+    cargo_label: Option<R>,
     lcars_card: Option<R>,
 }
 
@@ -268,12 +276,14 @@ fn queue_card_height(width: f32, count: usize, extra_rows: usize) -> f32 {
     rows as f32 * (cell + 12.0) + extra_rows as f32 * 26.0 + 10.0
 }
 
+/// `writes_cargo`: the mounted game writes its own cargo text ([`cargo_label::written`]).
 fn stock_shape(
     selected: EntityId,
     status: &SelectedStatus,
     layout: &StockLayout,
     info: &Info,
     armada_one: bool,
+    writes_cargo: bool,
 ) -> Shape {
     let variant = layout.info_variant(info);
     let origin = layout.info_origin(variant);
@@ -330,7 +340,10 @@ fn stock_shape(
     let fallback_construction = status.construction.is_some()
         && layout.at(origin, "infoSingleConstructionBarArea").is_none()
         && layout.at(origin, "infoSingleConstructionArea").is_none();
-    let fallback_cargo = status.cargo.is_some() && cargo_bar.is_none();
+    // The game's cargo text has the captain's area, unless the craft has a captain's name to show there.
+    let captain = matches!(info, Info::Single(single) if single.captain.as_deref().is_some_and(|name| !name.trim().is_empty()));
+    let cargo_label = layout.at(origin, "infoSingleCaptainTextArea").filter(|_| status.cargo.is_some() && writes_cargo && !captain);
+    let fallback_cargo = status.cargo.is_some() && cargo_bar.is_none() && cargo_label.is_none();
     // Some stock sheets, notably A1, omit queue slots. Other sheets may omit
     // individual bars. Only the missing widgets use the adjacent card.
     let lcars_card =
@@ -372,11 +385,14 @@ fn stock_shape(
             .collect(),
         cargo: status.cargo.is_some(),
         cargo_resource: status.cargo.and_then(|c| c.resource),
+        cargo_carried: status.cargo.and_then(|c| c.carried),
+        cargo_crew: status.cargo.is_some_and(|c| c.crew),
         construction: status.construction.is_some(),
         slots,
         speed_queue,
         progress,
         cargo_bar,
+        cargo_label,
         lcars_card,
     }
 }
@@ -418,11 +434,14 @@ fn lcars_shape(
             .collect(),
         cargo: status.cargo.is_some(),
         cargo_resource: status.cargo.and_then(|c| c.resource),
+        cargo_carried: status.cargo.and_then(|c| c.carried),
+        cargo_crew: status.cargo.is_some_and(|c| c.crew),
         construction: status.construction.is_some(),
         slots: Vec::new(),
         speed_queue: false,
         progress: None,
         cargo_bar: None,
+        cargo_label: None,
         lcars_card: card,
     }
 }
@@ -504,7 +523,7 @@ fn draw_stock(
                 layout.at(origin, "infoSingleConstructionBarArea").is_none()
                     && layout.at(origin, "infoSingleConstructionArea").is_none()
             }),
-            cargo: status.cargo.filter(|_| shape.cargo_bar.is_none()),
+            cargo: status.cargo.filter(|_| shape.cargo_bar.is_none() && shape.cargo_label.is_none()),
             ..Default::default()
         };
         draw_lcars(commands, root, feed, &fallback, shape, theme);
@@ -603,17 +622,23 @@ fn draw_stock(
         );
         // Thin native bars keep their fill; add the optional numeric label
         // only when a full line fits inside the authored rectangle.
-        if r.h >= theme.micro_size.max(16.0) {
-            text(
-                commands,
-                root,
-                R::new(r.x, r.y, r.w, r.h),
-                cargo_text(feed, cargo.amount, cargo.capacity, cargo.resource),
-                theme,
-                Some(LiveValue::CargoAmount),
-                true,
-            );
+        if shape.cargo_label.is_none() && r.h >= theme.micro_size.max(16.0) {
+            let (value, live) = match cargo_label::text(feed, &cargo) {
+                Some(label) => (label, LiveValue::CargoLabel),
+                None => (cargo_text(feed, cargo.amount, cargo.capacity, cargo.resource), LiveValue::CargoAmount),
+            };
+            text(commands, root, R::new(r.x, r.y, r.w, r.h), value, theme, Some(live), true);
         }
+    }
+    if let Some(cargo) = status.cargo
+        && let Some(r) = shape.cargo_label
+        && let Some(value) = cargo_label::text(feed, &cargo)
+    {
+        // The readout numbers crew 0 and officers 1 before the hold's slots.
+        let readout = if cargo.crew { Some(0) } else { cargo.resource.or(cargo.carried).map(|slot| usize::from(slot) + 2) };
+        let colour = readout.map_or(theme.text, |id| stock::resource_colour(layout, id, theme.text));
+        let entity = stock::info_text(commands, root, r, value, colour, theme.small_size, None);
+        commands.entity(entity).insert(LiveValue::CargoLabel);
     }
 }
 
@@ -802,6 +827,7 @@ pub(super) fn refresh(
             stock_layout,
             &Info::Single(info.clone()),
             armada_one,
+            feed.content.as_deref().is_some_and(|db| cargo_label::written(db.profile())),
         )
     } else {
         lcars_shape(
@@ -896,6 +922,7 @@ pub(super) fn update_values(
             LiveValue::CargoAmount => status
                 .cargo
                 .map(|c| cargo_text(&feed, c.amount, c.capacity, c.resource)),
+            LiveValue::CargoLabel => status.cargo.and_then(|c| cargo_label::text(&feed, &c)),
             _ => None,
         };
         if let Some(value) = value
@@ -1109,7 +1136,7 @@ mod tests {
                 },
             );
             let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
-            let shape = stock_shape(EntityId(7), &status, &layout, &selected, false);
+            let shape = stock_shape(EntityId(7), &status, &layout, &selected, false, false);
             app.world_mut()
                 .run_system_once(move |mut commands: Commands, feed: Res<HudFeed>| {
                     draw_stock(
@@ -1267,7 +1294,7 @@ mod tests {
             },
         );
         let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
-        let shape = stock_shape(EntityId(7), &queued(), &layout, &info(true), false);
+        let shape = stock_shape(EntityId(7), &queued(), &layout, &info(true), false, false);
         assert_eq!(shape.slots.len(), 1);
         assert_eq!(shape.queue.len(), 2); // caller renders the extra-count badge
         assert!(shape.progress.is_some());
@@ -1295,7 +1322,7 @@ mod tests {
         );
         let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
         assert!(
-            stock_shape(EntityId(7), &queued(), &layout, &info(true), false)
+            stock_shape(EntityId(7), &queued(), &layout, &info(true), false, false)
                 .lcars_card
                 .is_some()
         );
@@ -1344,9 +1371,11 @@ mod tests {
             amount: Fixed::ZERO,
             capacity: Fixed::from_int(150),
             resource: None,
+            carried: None,
+            crew: false,
             fraction: 0.0,
         });
-        let shape = stock_shape(EntityId(7), &status, &layout, &info(true), false);
+        let shape = stock_shape(EntityId(7), &status, &layout, &info(true), false, false);
         assert_eq!(shape.slots.len(), 1);
         assert!(shape.cargo_bar.is_none());
         assert!(shape.lcars_card.is_some());
@@ -1382,7 +1411,7 @@ mod tests {
         );
         let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
         assert!(
-            stock_shape(EntityId(7), &queued(), &layout, &info(true), false)
+            stock_shape(EntityId(7), &queued(), &layout, &info(true), false, false)
                 .lcars_card
                 .is_some()
         );
@@ -1397,10 +1426,91 @@ mod tests {
         );
         let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
         assert!(
-            stock_shape(EntityId(7), &queued(), &layout, &info(true), false)
+            stock_shape(EntityId(7), &queued(), &layout, &info(true), false, false)
                 .lcars_card
                 .is_none()
         );
+    }
+
+    /// The Armada II family's cargo text stands in the captain's area in the resource's colour, and the bar has none;
+    /// Armada I keeps STA64's own text in the bar, and so does a craft with a captain's name.
+    #[test]
+    fn the_games_cargo_text_takes_the_captains_area() {
+        use bevy::ecs::system::RunSystemOnce;
+        use sta_content::Profile;
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        cfg.panels.insert("info".into(), Panel { area: Some(Rect { x: 20, y: 800, w: 800, h: 300 }), ..Default::default() });
+        cfg.rects.insert("infoSingleDilithiumBarArea".into(), Rect { x: 100, y: 100, w: 400, h: 64 });
+        cfg.rects.insert("infoSingleCaptainTextArea".into(), Rect { x: 100, y: 200, w: 400, h: 40 });
+        for (profile, captain, own_area) in [
+            (Profile::Sta2Classic, None, true), (Profile::Fo3, None, true), (Profile::FleetOps4, None, true),
+            (Profile::Fo4, None, true), (Profile::Fo4, Some("Ada"), false), (Profile::Sta1Classic, None, false),
+        ] {
+            let db = sta_content::ContentDb::builder().profile(profile).features(profile.features()).build().unwrap();
+            let feed = HudFeed { content: Some(std::sync::Arc::new(db)), ..Default::default() };
+            let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+            let status = SelectedStatus {
+                cargo: Some(status::CargoStatus {
+                    amount: Fixed::from_int(50), capacity: Fixed::from_int(100), resource: Some(2), carried: Some(2), crew: false, fraction: 0.5,
+                }),
+                ..Default::default()
+            };
+            let mut selected = info(false);
+            if let Info::Single(single) = &mut selected { single.captain = captain.map(str::to_owned); }
+            let shape = stock_shape(EntityId(7), &status, &layout, &selected, false, cargo_label::written(profile));
+            let metal = stock::resource_colour(&layout, 4, Color::BLACK);
+            let mut world = World::new();
+            let root = world.spawn_empty().id();
+            world.run_system_once(move |mut commands: Commands| {
+                draw_stock(&mut commands, root, &feed, &status, &shape, &layout, &Theme::default(), &selected);
+            }).unwrap();
+            let texts: Vec<_> = world.query::<(&LiveValue, &SpriteText)>().iter(&world).map(|(live, text)| (*live, text.text.clone(), text.color)).collect();
+            let [(live, text, colour)] = &texts[..] else { panic!("{profile:?}: {} texts", texts.len()) };
+            let own = profile == Profile::Sta1Classic;
+            assert_eq!(matches!(live, LiveValue::CargoAmount), own, "{profile:?}");
+            assert_eq!(text, if own { "METAL 50/100" } else { "Metal: 50" }, "{profile:?}");
+            assert_eq!(*colour == metal, own_area, "{profile:?} {captain:?}");
+        }
+    }
+
+    /// A sheet with the captain's area but no cargo bar shows the hold once: the game's text there, else STA64's card.
+    #[test]
+    fn a_sheet_without_a_cargo_bar_shows_the_hold_once() {
+        use bevy::ecs::system::RunSystemOnce;
+        use sta_content::Profile;
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        cfg.panels.insert("info".into(), Panel { area: Some(Rect { x: 20, y: 800, w: 800, h: 300 }), ..Default::default() });
+        cfg.rects.insert("infoSingleCaptainTextArea".into(), Rect { x: 100, y: 200, w: 400, h: 40 });
+        for (profile, captain, label) in [
+            (Profile::Sta2Classic, None, true), (Profile::Fo3, None, true), (Profile::FleetOps4, None, true), (Profile::Fo4, None, true),
+            (Profile::Fo4, Some("Ada"), false), (Profile::Sta1Classic, None, false), (Profile::Native, None, false),
+        ] {
+            let db = sta_content::ContentDb::builder().profile(profile).features(profile.features()).build().unwrap();
+            let feed = HudFeed { content: Some(std::sync::Arc::new(db)), ..Default::default() };
+            let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+            let status = SelectedStatus {
+                cargo: Some(status::CargoStatus {
+                    amount: Fixed::from_int(50), capacity: Fixed::from_int(100), resource: None, carried: None, crew: true, fraction: 0.5,
+                }),
+                ..Default::default()
+            };
+            let mut selected = info(false);
+            if let Info::Single(single) = &mut selected { single.captain = captain.map(str::to_owned); }
+            let shape = stock_shape(EntityId(7), &status, &layout, &selected, false, cargo_label::written(profile));
+            assert_eq!(shape.lcars_card.is_none(), label, "{profile:?} {captain:?}");
+            let crew = stock::resource_colour(&layout, 0, Color::BLACK);
+            let mut world = World::new();
+            let root = world.spawn_empty().id();
+            world.run_system_once(move |mut commands: Commands| {
+                draw_stock(&mut commands, root, &feed, &status, &shape, &layout, &Theme::default(), &selected);
+            }).unwrap();
+            let texts: Vec<_> = world.query::<(&LiveValue, &SpriteText)>().iter(&world)
+                .filter(|(live, _)| matches!(live, LiveValue::CargoAmount | LiveValue::CargoLabel))
+                .map(|(live, text)| (matches!(live, LiveValue::CargoLabel), text.color)).collect();
+            let [(own_text, colour)] = texts[..] else { panic!("{profile:?} {captain:?}: {} texts", texts.len()) };
+            assert_eq!(own_text, label, "{profile:?} {captain:?}");
+            assert!(!label || colour == crew, "{profile:?}: the crew readout's colour");
+        }
     }
 
     #[test]
@@ -1438,12 +1548,14 @@ mod tests {
                     amount: Fixed::from_int(50),
                     capacity: Fixed::from_int(100),
                     resource: Some(0),
+                    carried: Some(0),
+                    crew: false,
                     fraction: 0.5,
                 }),
                 ..Default::default()
             };
             let selected = info(false);
-            let shape = stock_shape(EntityId(7), &status, &layout, &selected, false);
+            let shape = stock_shape(EntityId(7), &status, &layout, &selected, false, false);
             let mut world = World::new();
             let root = world.spawn_empty().id();
             world
@@ -1523,7 +1635,7 @@ mod tests {
         let mut status = queued();
         status.queue.truncate(1);
         let selected = info(true);
-        let shape = stock_shape(EntityId(7), &status, &layout, &selected, false);
+        let shape = stock_shape(EntityId(7), &status, &layout, &selected, false, false);
         let slot_rect = shape.slots[0].1;
         let progress_rect = shape.progress.unwrap();
         let mut world = World::new();
@@ -1638,7 +1750,7 @@ mod tests {
         for queue in [Vec::new(), vec![welding]] {
             let working = !queue.is_empty();
             let status = SelectedStatus { construction_rig: true, queue, ..Default::default() };
-            let shape = stock_shape(EntityId(7), &status, &layout, &selected, false);
+            let shape = stock_shape(EntityId(7), &status, &layout, &selected, false, false);
             assert_eq!(shape.progress, Some(expected));
             assert!(shape.native_construction_meter);
             assert!(shape.slots.is_empty() && shape.lcars_card.is_none());
@@ -1679,14 +1791,14 @@ mod tests {
         status.queue.truncate(1);
         status.construction_rig = true;
         status.queue[0].queue_id = None;
-        let shape = stock_shape(EntityId(7), &status, &layout, &info(false), false);
+        let shape = stock_shape(EntityId(7), &status, &layout, &info(false), false, false);
         assert_eq!(shape.progress, Some(R::new(786.0, 1150.0, 340.0, 20.0)));
         assert!(shape.native_construction_meter);
         assert!(shape.slots.is_empty() && shape.lcars_card.is_none());
 
         // A rig capable of producing a real queued unit keeps its queue slot.
         status.queue[0].queue_id = Some(BuildQueueId(1));
-        let shape = stock_shape(EntityId(7), &status, &layout, &info(false), false);
+        let shape = stock_shape(EntityId(7), &status, &layout, &info(false), false, false);
         assert!(!shape.native_construction_meter);
         assert_eq!(shape.slots.len(), 1);
     }
@@ -1709,11 +1821,14 @@ mod tests {
             queue: Vec::new(),
             cargo: false,
             cargo_resource: None,
+            cargo_carried: None,
+            cargo_crew: false,
             construction: false,
             slots: Vec::new(),
             speed_queue: false,
             progress: None,
             cargo_bar: None,
+            cargo_label: None,
             lcars_card: Some(card),
         };
         let mut world = World::new();
@@ -1760,8 +1875,8 @@ mod tests {
         let mut after = before.clone();
         after.queue[0].model = Some("models/replacement.sod".into());
         assert_ne!(
-            stock_shape(EntityId(7), &before, &layout, &info(true), false),
-            stock_shape(EntityId(7), &after, &layout, &info(true), false)
+            stock_shape(EntityId(7), &before, &layout, &info(true), false, false),
+            stock_shape(EntityId(7), &after, &layout, &info(true), false, false)
         );
     }
 
@@ -1815,6 +1930,7 @@ mod tests {
                 capacity: Fixed::from_int(150),
                 resource: None,
                 carried: None,
+                crew: false,
             }],
             ..Default::default()
         });

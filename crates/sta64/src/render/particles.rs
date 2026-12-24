@@ -496,7 +496,7 @@ mod tests {
         use sta_sim::{EntityId, Fixed, economy::view::CargoView};
         let strength = |resource, amount, capacity| latinum_strength(Some(&CargoView {
             entity: EntityId(8), resource, amount: Fixed::from_int(amount), capacity: Fixed::from_int(capacity),
-            carried: resource,
+            carried: resource, crew: false,
         }));
         assert_eq!(latinum_strength(None), 0.0);
         assert_eq!(strength(Some(1), 6, 8), 0.75);

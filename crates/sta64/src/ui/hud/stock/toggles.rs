@@ -80,6 +80,11 @@ fn palette(state: Option<&StockState>) -> Option<&StockState> {
     state.filter(|state| state.loaded && state.profile != Some(UiProfile::Armada1))
 }
 
+/// Whether the loaded palette's menu `id` is the AI menu.
+pub(in crate::ui::hud) fn ai_menu(stock: &StockState, id: u32) -> bool {
+    stock.native.menu_name(id).is_some_and(|name| name.eq_ignore_ascii_case("ai"))
+}
+
 /// The install's input map, when the HUD shows an Armada II family palette.
 pub(in crate::ui::hud) fn input_map(state: Option<&StockState>) -> Option<&InputMap> {
     palette(state)?.native.input_map.as_ref()

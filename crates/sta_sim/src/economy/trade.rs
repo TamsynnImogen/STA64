@@ -1184,6 +1184,7 @@ impl Economy {
             // A craft that both trades and mines: its mining record's resource when the trade
             // hold names none.
             carried: resource.or_else(|| self.miners.get(unit.id).map(|m| m.res)),
+            crew: hold.is_some_and(|h| h.cargo == Cargo::Resource(TradeResource::Crew)),
         })
     }
 }
