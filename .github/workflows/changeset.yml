@@ -24,6 +24,7 @@ jobs:
         with:
           fetch-depth: 2
       - run: python3 tools/test_changesets.py
+      - run: python3 tools/test_release.py
       - run: python3 tools/changesets.py check
       - run: python3 tools/changesets.py status --since HEAD^1 || echo "::warning title=No changeset::Add one with python3 tools/changesets.py add (--empty when there is nothing to tell users), see .changeset/README.md"
       - run: python3 tools/test_profile_guard.py
