@@ -731,16 +731,10 @@ fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, 
     }
 }
 
-/// One frame of a shockwave blast: `d` damage, already varied by the blast, with the shockwave's
-/// own crew law `lc`; the location is rolled now, as for a weapon hit that carries none (read
-/// from the executables, static).
-#[allow(clippy::too_many_arguments, reason = "the blast passes the same hit state as a weapon hit")]
-pub(super) fn blast_hit(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss, channels: Option<super::damage::DamageChannels>) -> (Fixed, Fixed, bool) {
-    resolve_after_variance(t, def, db, ctx, pool, d, lc, channels, None)
-}
-
-/// [`hit`] after the variance draw: `d` damage with the crew law `lc`. Nebula
-/// damage (SIM-75) enters here with the nebula's own crew-law keys.
+/// [`hit`] after the variance draw: `d` damage with the crew law `lc` and no weapon. Nebula
+/// damage (SIM-75) enters here with the nebula's own crew-law keys, and each frame of a shockwave
+/// blast with the shockwave's; the location is rolled now, as for a weapon hit that carries none
+/// (read from the executables, static).
 pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss) -> (Fixed, Fixed, bool) {
     resolve_after_variance(t, def, db, ctx, pool, d, lc, None, None)
 }

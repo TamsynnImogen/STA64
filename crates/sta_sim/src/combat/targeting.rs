@@ -86,17 +86,14 @@ impl Engagement {
     }
 
     /// Note this tick's hits and shots; forget what is older than the window. A hit its target does not
-    /// register ([`ContentDb::registers_target_hit`]) is not noted.
+    /// register ([`SimEvent::registered_hit`]) is not noted.
     pub(crate) fn record(&mut self, db: Option<&ContentDb>, tick: u64, events: &[SimEvent]) {
         for e in events {
-            match *e {
-                SimEvent::Hit { target, by, weapon, .. } if target != by && db.is_none_or(|db| db.registers_target_hit(weapon)) => {
-                    self.hit.insert(target, (tick, by));
-                }
-                SimEvent::Fired { shooter, .. } => {
-                    self.fired.insert(shooter, tick);
-                }
-                _ => {}
+            if let Some((target, by)) = e.registered_hit(db).filter(|(target, by)| target != by) {
+                self.hit.insert(target, (tick, by));
+            }
+            if let SimEvent::Fired { shooter, .. } = *e {
+                self.fired.insert(shooter, tick);
             }
         }
         let old = |t: u64| tick >= t.saturating_add(window());

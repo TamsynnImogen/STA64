@@ -134,7 +134,7 @@ fn world() -> Sim {
         radius_factor: Fixed::ONE,
         rate: fixed(300),
         variance: Fixed::ZERO,
-        crew_loss: Default::default(),
+        crew_loss: Default::default(), rows: None,
     });
     let profile = Profile::Sta2Classic;
     let db = ContentDb::builder()
@@ -1288,7 +1288,7 @@ fn shockwave_hits(profile: Profile, variance: Fixed) -> Vec<Fixed> {
         radius_factor: fixed(2),
         rate: fixed(10),
         variance,
-        crew_loss: Default::default(),
+        crew_loss: Default::default(), rows: None,
     });
     let mut target = ship("target", &[]);
     target.hull = fixed(1000);
@@ -1304,7 +1304,8 @@ fn shockwave_hits(profile: Profile, variance: Fixed) -> Vec<Fixed> {
     let mut hits = Vec::new();
     for _ in 0..(30 * sta_core::TICK_HZ) {
         for event in sim.step(&[]).events {
-            if let SimEvent::Hit { target, by, hull, .. } = event && target == enemy && by == caster {
+            if let SimEvent::Hit { target, by, hull, .. } = event && target == enemy {
+                assert_eq!(by, EntityId::NONE, "{profile:?}: the ring names no shooter");
                 hits.push(hull);
             }
         }
@@ -1322,7 +1323,7 @@ fn shockwave_crew(profile: Profile, law: sta_content::OrdnanceCrewLoss) -> (Fixe
         radius_factor: fixed(2),
         rate: fixed(10),
         variance: Fixed::ZERO,
-        crew_loss: law,
+        crew_loss: law, rows: None,
     });
     let mut target = ship("target", &[]);
     target.hull = fixed(1000);
@@ -1401,7 +1402,7 @@ fn self_destruct_shockwave_falls_off_with_distance_and_hurts_friends() {
             radius_factor: fixed(2),
             rate: fixed(10),
             variance: Fixed::ZERO,
-            crew_loss: Default::default(),
+            crew_loss: Default::default(), rows: None,
         });
         let mut target = ship("target", &[]);
         target.hull = fixed(1000);
@@ -1428,7 +1429,7 @@ fn self_destruct_shockwave_falls_off_with_distance_and_hurts_friends() {
             assert_eq!(original.events, loaded.events);
             assert_eq!(original.view.digest, loaded.view.digest);
             assert!(original.view.tick <= end + 1);
-            assert!(original.events.iter().all(|e| !matches!(e, SimEvent::Hit { by, .. } if *by == caster)));
+            assert!(original.events.iter().all(|e| !matches!(e, SimEvent::Hit { .. })));
         }
         let start = sim.view().tick;
         assert_eq!(start, end + 1);
@@ -1468,7 +1469,7 @@ fn a_self_destruct_ends_in_the_dying_phase_where_the_game_has_one() {
         let mut caster = ship("caster", &["destruct"]);
         caster.destroyed_cost = Some(sta_content::DestroyedCost { resources, crew: Fixed::ZERO });
         caster.self_destruct_blast = Some(sta_content::SelfDestructBlast {
-            damage: fixed(40), radius_factor: Fixed::ONE, rate: fixed(300), variance: Fixed::ZERO, crew_loss: Default::default(),
+            damage: fixed(40), radius_factor: Fixed::ONE, rate: fixed(300), variance: Fixed::ZERO, crew_loss: Default::default(), rows: None,
         });
         let mut destruct = special("destruct", A2Effect::SelfDestruct(fixed(200)), A2Target::Immediate, false);
         destruct.energy_cost = Fixed::ZERO;

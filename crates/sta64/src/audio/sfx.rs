@@ -442,6 +442,8 @@ fn run_sfx(
                     want.push(Want::placed(sound, *at));
                 }
             }
+            // An explosion ring's hit names no weapon and has no sound of its own; the explosion has.
+            SimEvent::Hit { weapon, .. } if *weapon == sta_sim::ContentKey::NONE => {}
             SimEvent::Hit { target, by, weapon, shield, at, .. } => {
                 // The impact explosion's sound goes with the explosion: a torpedo's at its hit, by the shields right
                 // after it (`HitShields`; Roots: a class whose hit effects see full shields takes the shield one); a
@@ -1287,6 +1289,19 @@ mod tests {
             let names: Vec<String> = run(&mut app, &log, 30).into_iter().map(|p| p.0).filter(|n| n.contains("hit")).collect();
             let expected = if profile.is_armada2() { ["fx_beam_hit.wav", "fx_torpedo_hit.wav"] } else { ["xhit_pulse1.wav", "fx_torpedo_hit.wav"] };
             assert_eq!(names, expected, "{profile:?}");
+        }
+    }
+
+    /// An explosion ring's hits name no weapon and are silent in every game. Before: each played the plain hit sound.
+    #[test]
+    fn a_rings_hits_make_no_sound() {
+        let ring = FIRING.replace("by: 1, weapon: BEAM", &format!("by: 0, weapon: {}", sta_sim::ContentKey::NONE.0));
+        for profile in sta_content::Profile::ALL {
+            let count = |timeline: &str| {
+                let (mut app, log) = scene_in(fake_as(profile, |_| {}), timeline, Some(PlayerId(0)));
+                run(&mut app, &log, 30).len()
+            };
+            assert_eq!(count(&ring) + 1, count(FIRING), "{profile:?}: the beam's hit sounds, the ring's does not");
         }
     }
 

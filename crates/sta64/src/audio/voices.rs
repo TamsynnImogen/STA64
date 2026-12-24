@@ -846,7 +846,7 @@ fn run_voices(
             SimEvent::NebulaWarning { id } => computer_lines.push((*id, NEBULA_DEATH_IMMINENT)),
             SimEvent::SalvageTowStarted { id } => computer_lines.push((*id, SALVAGE_TOW)),
             SimEvent::Hit { target, by, weapon, .. } => {
-                let registered = db.registers_target_hit(*weapon);
+                let registered = ev.registered_hit(Some(&**db)).is_some();
                 if registered {
                     hits.push((*target, *by));
                 }
@@ -2346,6 +2346,24 @@ mod tests {
             }
             assert_eq!(all.first().map(String::as_str), line, "{weapon}");
             assert_eq!(r.app.world().resource::<VoiceState>().last_combat.contains_key(&EntityId(1)), fought, "{weapon}");
+        }
+    }
+
+    /// The ring of a self-destruct, a latinum load or a mine array names neither weapon nor shooter: it says no
+    /// under-attack line and is no fight. An artillery round's names its shooter and does both. Before: every ring did.
+    #[test]
+    fn only_a_blast_with_a_shooter_says_the_under_attack_line() {
+        for profile in ALL_PROFILES {
+            for (by, fought) in [(9, true), (0, false)] {
+                let event = format!("{{ at: 20, event: {{ Hit: {{ target: 1, by: {by}, weapon: {}, facing: 0, shield: 0, hull: 5, at: {{ x: 0, y: 0, z: 0 }} }} }} }}", sta_sim::ContentKey::NONE.0);
+                let mut r = rig_as(&WORLD.replace("events: []", &format!("events: [{event}]")), profile);
+                let mut all = Vec::new();
+                for _ in 0..40 {
+                    all.extend(r.frame());
+                }
+                assert_eq!(all, if fought { vec!["EnemyEngaged".to_owned()] } else { Vec::new() }, "{profile:?}: by {by}");
+                assert_eq!(r.app.world().resource::<VoiceState>().last_combat.contains_key(&EntityId(1)), fought, "{profile:?}: by {by}");
+            }
         }
     }
 

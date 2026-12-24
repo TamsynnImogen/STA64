@@ -466,6 +466,33 @@ fn an_attack_fleet_attacks_once_under_a_quarter_is_far_and_one_is_close_then_for
     assert!(w.ticks(10 * HZ).is_empty());
 }
 
+/// Only an enemy's hit keeps an attack fleet fighting, and a blast that names no shooter is nobody's hit. Before: every
+/// hit did.
+#[test]
+fn an_attack_fleet_counts_only_enemy_hits() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (by, counts) in [(6, true), (1, false), (EntityId::NONE.0, false)] {
+            let mut w = attack(profile);
+            let enemy = unit(&w.db.clone(), "fx_cruiser", 6, 1, p(9000.0, 0.0));
+            w.view.units.push(enemy);
+            w.ticks(4 * HZ + 1);
+            for id in 1..=5 {
+                w.place(id, p(4800.0, 0.0));
+            }
+            assert!(attacks_any(&w.ticks(3)), "{profile:?}: fighting");
+            // A hit late in the quiet period: only one that counts starts it again.
+            w.ticks(15 * HZ);
+            w.hit(2, by);
+            let formed = w.ticks(10 * HZ).iter().any(|(_, o)| matches!(o, Order::Formation { .. }));
+            assert_eq!(!formed, counts, "{profile:?}: by {by}");
+        }
+    }
+}
+
+fn attacks_any(orders: &[(PlayerId, Order)]) -> bool {
+    orders.iter().any(|(_, o)| matches!(o, Order::AttackAny { .. }))
+}
+
 // ---- defend fleet ----
 
 #[test]

@@ -171,7 +171,7 @@ pub(super) struct Live {
 pub(super) struct Store {
     next: u32,
     pub fleets: BTreeMap<u32, Fleet>,
-    /// The last hit each object took (game clock tick) and by whom.
+    /// The last enemy hit each object took (game clock tick) and by whom.
     pub hits: BTreeMap<EntityId, (u64, EntityId)>,
 }
 
@@ -227,9 +227,12 @@ pub(crate) fn tick(lua: &Lua, ctx: &Shared) {
     let mut store = st.borrow_mut();
     let mut c = ctx.borrow_mut();
     let now = c.view.clock;
-    for event in &c.events {
-        if let SimEvent::Hit { target, by, .. } = event {
-            store.hits.insert(*target, (now, *by));
+    // Only a registered hit by an enemy of the object's team counts (read from the executable, static); one whose
+    // attacker is already gone counts too, as the original's shot carries its team.
+    for (target, by) in c.events.iter().filter_map(|e| e.registered_hit(c.content.as_deref())) {
+        let owner = |id: EntityId| c.view.unit(id).map(|u| u.owner);
+        if owner(target).zip(owner(by)).is_none_or(|(of, from)| c.relation(of, from) == Relation::Enemy) {
+            store.hits.insert(target, (now, by));
         }
     }
     // Only the longest window is ever asked for.

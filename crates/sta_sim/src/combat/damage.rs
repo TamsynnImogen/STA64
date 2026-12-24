@@ -430,6 +430,8 @@ pub(crate) fn apply(
             let blast = rule.and_then(ImpactRule::blast);
             let blast_model = def.zip(blast).filter(|(def, _)| db.unit_features(def).crew_loss_on_hit);
             let model = def.zip(weapon_def).filter(|(_, w)| blast.is_none() && db.weapon_features(w).crew_loss_on_hit);
+            // A blast hit names no weapon, so no weapon's damage channels and no uni-ordnance shield
+            // bypass reach it (read from the executables, static; the hooks leave the shockwave alone).
             let channels = weapon_def.zip(def).and_then(|(weapon, target)| {
                 DamageChannels::resolve(weapon, target, t.shields.now[pool] > Fixed::ZERO)
             });
@@ -445,7 +447,7 @@ pub(crate) fn apply(
                 (None, _, Some((def, law))) => {
                     let saved = t.shields.now[pool];
                     if bypass { t.shields.now[pool] = Fixed::ZERO; }
-                    let (s, h, d) = super::casualty::blast_hit(t, def, db, ctx, pool, damage, law, channels);
+                    let (s, h, d) = super::casualty::after_variance(t, def, db, ctx, pool, damage, law);
                     if bypass { t.shields.now[pool] = saved; }
                     (shield, down) = (s, d);
                     h

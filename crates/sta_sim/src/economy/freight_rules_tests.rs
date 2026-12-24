@@ -113,7 +113,7 @@ fn blast_hits(units: f64, res: usize) -> usize {
                 radius_factor: Fixed::ONE,
                 rate: Fixed::from_int(400),
                 variance: Fixed::ZERO,
-                crew_loss: Default::default(),
+                crew_loss: Default::default(), rows: None,
             });
         }
     }));
@@ -124,7 +124,7 @@ fn blast_hits(units: f64, res: usize) -> usize {
     let kill = Command { player: PlayerId::BENCH, seq: 9, kind: CommandKind::Edit(Edit::Kill(miner)) };
     for t in 0..60 {
         let out = sim.step(if t == 0 { std::slice::from_ref(&kill) } else { &[] });
-        hits += out.events.iter().filter(|e| matches!(e, SimEvent::Hit { target, by, .. } if target == &victim && by == &miner)).count();
+        hits += out.events.iter().filter(|e| matches!(e, SimEvent::Hit { target, by, .. } if target == &victim && *by == EntityId::NONE)).count();
     }
     hits
 }
@@ -150,7 +150,7 @@ fn a_save_during_a_latinum_blast_loads() {
                 radius_factor: Fixed::ONE,
                 rate: Fixed::from_int(400),
                 variance: Fixed::ZERO,
-                crew_loss: Default::default(),
+                crew_loss: Default::default(), rows: None,
             });
         }
     }));
@@ -176,7 +176,7 @@ fn a_self_destruct_with_latinum_aboard_makes_the_latinum_blast_alone() {
             u.latinum_freighter = Some(latinum(1.0, 2.0));
             u.self_destruct_blast = Some(SelfDestructBlast {
                 damage: Fixed::from_int(100), radius_factor: Fixed::ONE, rate: Fixed::from_int(100),
-                variance: Fixed::ZERO, crew_loss: Default::default(),
+                variance: Fixed::ZERO, crew_loss: Default::default(), rows: None,
             });
         });
         let mut destruct = WeaponDef::new("fx_destruct", "selfdestruct", WeaponKind::Beam);
@@ -213,7 +213,7 @@ fn a_self_destruct_with_latinum_aboard_makes_the_latinum_blast_alone() {
         assert!(sim.unit(miner).is_none(), "{profile:?}: the countdown ends it");
         assert_eq!(sim.specials.a2.growing_blasts(), 1, "{profile:?}");
         let hit = (0..30).any(|_| sim.step(&[]).events.iter()
-            .any(|e| matches!(e, SimEvent::Hit { target, by, .. } if *target == victim && *by == miner)));
+            .any(|e| matches!(e, SimEvent::Hit { target, by, .. } if *target == victim && *by == EntityId::NONE)));
         assert!(hit, "{profile:?}: the blast is the load's");
     }
 }

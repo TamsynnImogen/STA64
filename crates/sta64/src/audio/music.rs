@@ -292,7 +292,7 @@ pub fn threat_weight(ev: &SimEvent, local: PlayerId, owner: &dyn Fn(EntityId) ->
     match ev {
         SimEvent::Fired { shooter, target: Target::Entity(t), .. } if hostile(*shooter, *t) => 0.25,
         SimEvent::Fired { shooter, target: Target::None | Target::Point(_), .. } if mine(*shooter) => 0.25,
-        SimEvent::Hit { target, by, .. } if hostile(*target, *by) => 1.0,
+        SimEvent::Hit { target, by, .. } if *by != EntityId::NONE && hostile(*target, *by) => 1.0,
         SimEvent::ShieldsDown { id, .. } if mine(*id) => 1.0,
         SimEvent::Destroyed { id, by, .. } => match by {
             Some(b) if hostile(*id, *b) => 3.0,
@@ -669,6 +669,7 @@ mod tests {
         assert_eq!(w(hit(1, 11)), 1.0);
         assert_eq!(w(hit(11, 1)), 1.0);
         assert_eq!(w(hit(1, 2)), 0.0, "friendly fire");
+        assert_eq!(w(hit(1, 0)), 0.0, "a blast that names no shooter");
         assert_eq!(w(hit(11, 12)), 0.0, "others fighting each other");
         assert_eq!(w(SimEvent::Destroyed { id: id(1), by: Some(id(11)), cause: sta_sim::Removal::Exploded }), 3.0);
         assert_eq!(w(SimEvent::Destroyed { id: id(11), by: Some(id(1)), cause: sta_sim::Removal::Exploded }), 3.0);

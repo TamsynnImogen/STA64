@@ -40,6 +40,8 @@ impl SkirmishController {
     pub(super) fn note_attack(&mut self, tick: Tick, event: &SimEvent) {
         self.pd_attacked.retain(|_, (t, _)| tick.saturating_sub(*t) < QUIET);
         match event {
+            // A blast without a shooter is nobody's attack.
+            SimEvent::Hit { by, .. } if *by == EntityId::NONE => {}
             SimEvent::Fired { shooter, target: Target::Entity(t), .. } | SimEvent::Hit { by: shooter, target: t, .. } => {
                 self.pd_attacked.insert(*t, (tick, *shooter));
             }
