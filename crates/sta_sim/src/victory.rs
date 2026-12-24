@@ -412,10 +412,11 @@ impl crate::Sim {
         mode.winners = Some(alive);
     }
 
-    /// The seats not eliminated, as (stranded, in play) (module docs); a seat with nothing at all is
-    /// in neither. `None` where no seat can be stranded: without a derelict or a flight, in a scripted
-    /// mission, whose script alone ends it, under [`ArmadaOneVictory`], which has its own test, and in
-    /// Native, which keeps STA64's rule that a derelict counts.
+    /// The seats not eliminated, as (stranded, in play) (module docs); a seat that never had
+    /// anything, so that it was never taken out, counts as in play. `None` where no seat can be
+    /// stranded: without a derelict or a flight, in a scripted mission, whose script alone ends it,
+    /// under [`ArmadaOneVictory`], which has its own test, and in Native, which keeps STA64's rule
+    /// that a derelict counts.
     fn seat_standing(&self) -> Option<(Vec<PlayerId>, Vec<PlayerId>)> {
         let db = self.content.as_deref().filter(|db| db.profile() != sta_content::Profile::Native)?;
         if self.scripted_mission || self.victory.armada_one.is_some() {
