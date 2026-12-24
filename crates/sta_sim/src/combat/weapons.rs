@@ -504,15 +504,19 @@ const BEAMS_TAG: u64 = 0x6265_616d_735f_3031;
 /// Public so the client's drawing breaks a beam at the same distance (one source).
 pub const BEAM_BREAK_RANGE_FACTOR: i32 = 2;
 
-/// The ordnance class of the regular beam, the one class the evidence for
+/// The ordnance class of the regular beam, the one class the measurement of
 /// `beam_damage_at_end` covers (a data key value, as in `sta_content::weapon::BEAM_CLASSES`).
 pub(crate) const REGULAR_BEAM_CLASS: &str = "phaser";
 
+/// The Fleet Operations hooks' own beam class, which keeps the engine's beam update (read from the hooks, static).
+const HOOK_BEAM_CLASS: &str = "unibeam";
+
 /// Regular phasers with a lifetime land at expiry in Armada I and under
-/// `beam_damage_at_end`. Beams with no lifetime and other beam classes hit on firing.
+/// `beam_damage_at_end`, and so do the hooks' own beams in their profiles. Beams with no lifetime and other beam classes hit on firing.
 pub fn lands_at_end(profile: sta_content::Profile, features: &sta_content::Features, w: &sta_content::WeaponDef) -> bool {
     (profile == sta_content::Profile::Sta1Classic || features.beam_damage_at_end)
-        && w.kind == WeaponKind::Beam && w.class.0 == REGULAR_BEAM_CLASS && w.duration > 0
+        && w.kind == WeaponKind::Beam && w.duration > 0
+        && (w.class.0 == REGULAR_BEAM_CLASS || profile.has_fo_hook() && w.class.0 == HOOK_BEAM_CLASS)
 }
 
 /// Whether a beam in flight still holds on this tick, and between what: its shooter and its

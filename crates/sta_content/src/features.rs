@@ -176,8 +176,7 @@ pub struct Features {
     /// #1068; the timing is measured on stock Armada II and read from its executable,
     /// static). On for stock Armada II and the Fleet Operations family, whose engines keep the
     /// stock beam routine (read from the executable and the hook, static; FO's own `unibeam`
-    /// class keeps it too, but STA64 applies the rule to the regular beam class only, not
-    /// implemented yet for it); Armada I lands its beams at the end by profile; off elsewhere:
+    /// class keeps it too and lands the same way in those profiles); Armada I lands its beams at the end by profile; off elsewhere:
     /// a beam hits on the tick it fires.
     pub beam_damage_at_end: bool,
     /// A craft may enter or stay at warp only while its engines system has its share of hit

@@ -463,6 +463,18 @@ fn armada_two_breaks_an_active_beam_on_nebula_cover_or_a_planet() {
     }
 }
 
+/// The Fleet Operations hooks' own beam class lands at the end of its life in their profiles alone.
+#[test]
+fn the_hooks_own_beam_lands_at_its_end_under_the_hooks() {
+    let mut beam = WeaponDef::new("fx_uni", "unibeam", WeaponKind::Beam);
+    for profile in Profile::ALL {
+        beam.duration = 5;
+        assert_eq!(lands_at_end(profile, &profile.features(), &beam), profile.has_fo_hook(), "{profile:?}");
+        beam.duration = 0;
+        assert!(!lands_at_end(profile, &profile.features(), &beam), "{profile:?}: no life");
+    }
+}
+
 #[test]
 fn only_a_regular_beam_with_a_life_lands_at_its_end() {
     let mut on = sta_content::Features::default();
