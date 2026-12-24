@@ -1,4 +1,4 @@
-# PR #0000: A ship keeps the name its map gave it when it is replaced
+# PR #2663: A ship keeps the name its map gave it when it is replaced
 
 Evidence grade: read from the executable, static (how a craft's name is loaded from the map and set). Synthetic regression tests.
 
