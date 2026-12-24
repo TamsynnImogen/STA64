@@ -1888,12 +1888,14 @@ impl Sim {
             }
             unit.stats.warp_speed = v;
         }
-        let can_store_craft_state = |unit: &Entity| {
+        // A craft, a station, or a producer planet where the profile's scripts `reach` planets.
+        let craft_or_planet = |unit: &Entity, reach: fn(sta_content::Profile) -> bool| {
             matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
-                || content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+                || content.as_deref().filter(|db| reach(db.profile()))
                     .and_then(|db| db.unit(unit.def))
                     .is_some_and(|def| def.planet_role == Some(sta_content::PlanetRole::Producer))
         };
+        let can_store_craft_state = |unit: &Entity| craft_or_planet(unit, crate::colony::scripts_crew_planets);
         if crew_rows.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
             return Err(corrupt("unit crew rows"));
         }
@@ -1948,7 +1950,7 @@ impl Sim {
             let v = attrs.view();
             // Production also gives research pods their builder's race.
             let can_store_race = |unit: &Entity| {
-                can_store_craft_state(unit)
+                craft_or_planet(unit, crate::colony::scripts_set_planet_race)
                     || (unit.kind == EntityKind::Prop
                         && content.as_deref().and_then(|db| db.unit(unit.def))
                             .is_some_and(|def| def.class.0 == "pod"))

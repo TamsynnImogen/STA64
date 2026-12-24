@@ -20,7 +20,14 @@ struct Scene {
 }
 
 fn scene() -> Scene {
-    let db = Arc::new(fake::db());
+    scene_on(sta_content::Profile::Native)
+}
+
+fn scene_on(profile: sta_content::Profile) -> Scene {
+    let mut builder = ContentDb::builder().profile(profile).features(fake::db().features().clone());
+    for weapon in fake::db().weapons() { builder = builder.weapon(weapon.clone()); }
+    for unit in fake::db().units() { builder = builder.unit(unit.clone()); }
+    let db = Arc::new(builder.build().unwrap());
     let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "fx".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 3,
@@ -164,16 +171,34 @@ fn advance_commands(rt: &mut MissionRuntime, sim: &mut Sim, commands: Vec<Comman
 fn stations_and_unknown_objects_are_not_gated_and_the_flag_calls_reject_them() {
     let s = scene();
     let mut rt = runtime(&s);
-    // A station is not a craft: the order gate does not read a flag it can never have.
+    // The order gate does not ask a station's flag.
     rt.eval::<()>("A2.Stop(s, 0)").unwrap();
     assert_eq!(orders(&rt.take_commands()).len(), 1);
-    // The flag call on a station returns 0 and queues nothing (a Craft only, as in the engine); on
+    // In Native the flag call on a station returns 0 and queues nothing; on
     // a craft it returns the handle.
     assert_eq!(rt.eval::<i64>("return A2.SetSpecialForcesFlag(s, true)").unwrap(), 0);
     assert!(rt.take_commands().is_empty());
     assert_eq!(rt.eval::<i64>("return A2.SetSpecialForcesFlag(a, true)").unwrap(), i64::from(s.ids[0].0));
     rt.eval::<()>("A1.SetSpecialForcesFlag(s, true)").unwrap();
     assert_eq!(rt.take_commands().len(), 1, "only the A2 craft flag was queued");
+}
+
+/// The Armada II family's flag calls take a station as they take a craft.
+#[test]
+fn the_flag_calls_take_a_station_in_the_armada_two_family() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut s = scene_on(profile);
+        let station = i64::from(s.ids[2].0);
+        let mut rt = runtime(&s);
+        assert_eq!(rt.eval::<i64>("return A2.SetSpecialForcesFlag(s, true)").unwrap(), station, "{profile:?}");
+        advance(&mut rt, &mut s.sim);
+        assert!(s.sim.switches(s.ids[2]).unwrap().special_forces, "{profile:?}");
+        rt.eval::<()>("A2.SetSpecialForcesFlag(s, false)").unwrap();
+        advance(&mut rt, &mut s.sim);
+        let r: (bool, i64) = rt.eval("return A2.RecruitSpecialForces('fx_station', 0, 0)").unwrap();
+        assert_eq!(r, (true, station), "{profile:?}");
+    }
 }
 
 #[test]

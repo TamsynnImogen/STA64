@@ -618,7 +618,7 @@ impl Sim {
                     t.shields.now[0] = t.shields.now[0] - taken;
                     d - taken
                 };
-                let floor = crate::combat::damage::hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
+                let floor = crate::combat::damage::hull_floor(t, crate::combat::rules::CannotDieRules::of(db.profile()));
                 let hull = wanted.min((t.hull[0] - floor).max(Fixed::ZERO));
                 t.hull[0] = t.hull[0] - hull;
                 if t.hull[0] <= Fixed::ZERO {

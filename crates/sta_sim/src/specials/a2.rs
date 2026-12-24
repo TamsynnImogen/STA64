@@ -1061,6 +1061,19 @@ impl Specials {
         self.a1.hold_shields_for_test(id, until);
     }
 
+    /// End the timed switch-off of the engines of every craft `safe` names. A repulsion wave goes on
+    /// pushing such a craft.
+    pub(crate) fn free_engines(&mut self, safe: impl Fn(EntityId) -> bool) {
+        for e in &mut self.a2.effects {
+            if let Status::Stock(stock::Status::Drift { holds, .. }) = &mut e.status
+                && *holds && safe(e.target)
+            {
+                *holds = false;
+            }
+        }
+        self.a2.effects.retain(|e| e.status != Status::Disable(Subsystem::Engines) || !safe(e.target));
+    }
+
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
         self.a2
             .effects
@@ -1070,7 +1083,7 @@ impl Specials {
                     || sub == Subsystem::Weapons && e.status == Status::Fleet(fleet_ops4::Status::Repair)
                     || sub == Subsystem::Weapons && matches!(e.status, Status::Fleet(fleet_ops4::Status::Ramming(_)))
                     || sub == Subsystem::Shields && e.status == Status::Fleet(fleet_ops4::Status::CloakShield)
-                    || sub == Subsystem::Engines && matches!(e.status, Status::Stock(stock::Status::Drift { .. }))))
+                    || sub == Subsystem::Engines && matches!(e.status, Status::Stock(stock::Status::Drift { holds: true, .. }))))
             || sub == Subsystem::Engines
                 && self
                     .a2
@@ -1118,7 +1131,7 @@ impl Specials {
         self.a2
             .effects
             .iter()
-            .filter_map(|e| matches!(e.status, Status::Disable(_) | Status::Stock(stock::Status::Drift { .. })).then_some(e.target))
+            .filter_map(|e| matches!(e.status, Status::Disable(_) | Status::Stock(stock::Status::Drift { holds: true, .. })).then_some(e.target))
             .chain(
                 self.a2
                     .channels
@@ -2395,12 +2408,9 @@ impl Sim {
             }
             // Type 10 takes the same hull-damage path as type 0 (read from the executable, static).
             0 | 10 if !self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock)) => {
+                let rules = crate::combat::rules::CannotDieRules::of(self.content.as_deref()?.profile());
                 let u = self.units.get_mut(id)?;
-                let floor = if u.flags.contains(UnitFlags::IMMORTAL) {
-                    Fixed::ONE
-                } else {
-                    Fixed::ZERO
-                };
+                let floor = crate::combat::damage::hull_floor(u, rules).min(u.hull[0]);
                 u.hull[0] = (u.hull[0] - amount).max(floor);
                 if u.hull[0] == Fixed::ZERO {
                     let owner = u.owner;

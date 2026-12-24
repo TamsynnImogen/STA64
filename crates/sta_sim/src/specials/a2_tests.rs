@@ -575,6 +575,15 @@ fn a_nebula_creator_holds_its_casters_engines_while_the_cloud_grows() {
         .weapon(raise).build().unwrap();
     let mut sim = setup(db);
     let caster = spawn(&mut sim, "caster", 0, 0);
+    let protected = spawn(&mut sim, "caster", 0, 1000);
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(protected, true)));
+    let ordered = Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::move_to(vec![protected], pos(5000), false)) };
+    sim.step(&[ordered]);
+    for _ in 0..10 { sim.step(&[]); }
+    let before = sim.unit(protected).unwrap().pos;
+    sim.step(&[cast(0, protected, 0, Target::None)]);
+    assert_ne!(sim.unit(protected).unwrap().pos, before, "a caster that cannot die does not halt for a tick");
+    assert!(!sim.specials.engines_held(protected, sim.clock));
     let cast_at = sim.clock;
     sim.step(&[cast(0, caster, 0, Target::None)]);
     // Before: the caster could fly away from the cloud it was raising.
@@ -582,6 +591,39 @@ fn a_nebula_creator_holds_its_casters_engines_while_the_cloud_grows() {
     assert!(!sim.specials.engines_held(caster, cast_at + growth + 1));
     let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
     assert!(loaded.specials.engines_held(caster, cast_at + growth - 1));
+}
+
+/// Armada II family: a repulsion wave pushes a craft that cannot die and leaves its engines on, whether
+/// the protection came before the wave or during the push.
+#[test]
+fn a_repulsion_wave_pushes_a_craft_that_cannot_die_with_its_engines_on() {
+    use crate::command::Subsystem;
+    use sta_content::stock_special::StockSpecial;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (before, during) in [(false, false), (true, false), (false, true)] {
+            let mut wave = special("push", A2Effect::Stock(StockSpecial::Repulsion { force: fixed(60), cone_cos: Some(Fixed::ZERO) }),
+                A2Target::Point, false);
+            wave.a2_special.as_mut().unwrap().flight = 1;
+            let db = ContentDb::builder().profile(profile)
+                .unit(ship("caster", &["push"])).unit(ship("target", &[])).weapon(wave).build().unwrap();
+            let mut sim = setup(db);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 50);
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(target, before)));
+            sim.step(&[cast(0, caster, 0, Target::Point(pos(100)))]);
+            sim.step(&[]);
+            let engines = |sim: &Sim| sim.subsystem_state(target, Subsystem::Engines).unwrap().0;
+            assert_eq!(engines(&sim), before, "{profile:?} before {before}");
+            if during {
+                assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(target, true)));
+                sim.step(&[]);
+            }
+            let at = sim.unit(target).unwrap().pos.x;
+            sim.step(&[]);
+            assert!(sim.unit(target).unwrap().pos.x > at, "{profile:?}: pushed on");
+            assert_eq!(engines(&sim), before || during, "{profile:?} before {before} during {during}");
+        }
+    }
 }
 
 #[test]
@@ -3602,5 +3644,30 @@ fn a_ready_drive_out_of_reach_closes_in_and_jumps() {
         assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held");
         let jumped = (0..900).any(|_| { sim.step(&[]); sim.unit(caster).unwrap().pos == pos(700) });
         assert!(jumped, "{profile:?}");
+    }
+}
+
+/// A timed hull drain on a craft that cannot die stops at a tenth of its maximum, in the whole Armada II
+/// family.
+#[test]
+fn a_hull_drain_leaves_a_craft_that_cannot_die_a_tenth_of_its_hull() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let drain = special("drain", A2Effect::MicroDrain { system: 10, per_second: fixed(40) }, A2Target::Entity, false);
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drain"])).unit(ship("target", &[])).weapon(drain)
+            .build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 50);
+        sim.step(&[script_edit(Edit::Immortal(target, true))]);
+        let hull = &mut sim.units.get_mut(target).unwrap().hull;
+        let floor = hull[1] / fixed(10);
+        hull[0] = floor + Fixed::ONE;
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        for _ in 0..6 {
+            sim.step(&[]);
+        }
+        let left = sim.units.get(target).unwrap().hull[0];
+        assert!(left >= floor && left < floor + Fixed::ONE, "{profile:?}: {left:?} of {floor:?}");
     }
 }

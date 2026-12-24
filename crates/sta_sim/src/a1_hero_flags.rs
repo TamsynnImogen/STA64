@@ -307,6 +307,8 @@ mod tests {
             flag(4, Edit::Restrict { id: 1, mask: HANDLE | (ENEMY << REQUIRED_SHIFT), recipient: Some(Recipient::Handle(target)) }),
         ]);
         assert!(!valid_target(&sim.view(), &db, PlayerId(0), source, ally));
+        // The switched-off generator keeps the shot-down shields from coming back.
+        sim.units.get_mut(target).unwrap().shields.now.fill(Fixed::ZERO);
         sim.step(&[edit(5, SimEdit::Subsystem(target, Subsystem::Shields, false))]);
         assert!(!valid_target(&sim.view(), &db, PlayerId(0), source, target), "altitude still puts the target beyond reach");
         sim.step(&[edit(6, SimEdit::Position(target, Vec3::from_f32([180.0, 240.0, 0.0])))]);

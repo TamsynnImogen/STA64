@@ -549,30 +549,76 @@ fn edit_other(s: &mut Sim, id: EntityId) {
     s.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(id, fx(5.0))) }]);
 }
 
+/// The Armada II family: a craft that cannot die keeps its engines and a tenth of its hull, until it may
+/// become derelict (the engines) or for good (the hull).
 #[test]
-fn stock_a2_cannot_die_protects_engines_and_keeps_the_native_hull_floor() {
+fn the_armada_two_family_protects_the_engines_and_a_tenth_of_the_hull_of_a_craft_that_cannot_die() {
     use crate::command::{Edit, Subsystem};
 
-    let d = db(&Cfg { hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0], hp: 20.0, ..Cfg::default() });
-    let (mut s, id) = sim(&d, 1);
-    s.units.get_mut(id).unwrap().shields.now.fill(Fixed::ZERO);
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(id, true)));
-    hit(&mut s, &d, id, 60.0);
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::SubsystemDamage(id, Subsystem::Engines, fx(60.0))));
-    assert_eq!(s.subsystem_state(id, Subsystem::Engines), Some((true, Fixed::ZERO)));
-    assert_eq!(hull(&s, id), 100_000.0);
-    assert_eq!(crew(&s, id), 250.0);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let d = db(&Cfg { profile, hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0], hp: 20.0, ..Cfg::default() });
+        let (mut s, id) = sim(&d, 1);
+        s.units.get_mut(id).unwrap().shields.now.fill(Fixed::ZERO);
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(id, true)));
+        hit(&mut s, &d, id, 60.0);
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::SubsystemDamage(id, Subsystem::Engines, fx(60.0))));
+        assert_eq!(s.subsystem_state(id, Subsystem::Engines), Some((true, Fixed::ZERO)), "{profile:?}");
+        assert_eq!(hull(&s, id), 100_000.0, "{profile:?}");
+        assert_eq!(crew(&s, id), 250.0, "{profile:?}");
 
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(150_000.0))));
-    assert_eq!(hull(&s, id), 150_000.0);
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, Fixed::ZERO)));
-    assert_eq!(hull(&s, id), 10_000.0);
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(50_000.0))));
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::DerelictAllowed(id, true)));
-    hit(&mut s, &d, id, 60.0);
-    assert!(!s.subsystem_state(id, Subsystem::Engines).unwrap().0);
-    hit(&mut s, &d, id, 60_000.0);
-    assert_eq!(hull(&s, id), 10_000.0);
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(150_000.0))));
+        assert_eq!(hull(&s, id), 150_000.0, "{profile:?}: a health write has no upper limit");
+        for write in [Edit::Hull(id, Fixed::ZERO), Edit::Damage(id, fx(500_000.0)), Edit::HullValue(id, Fixed::ONE)] {
+            s.units.get_mut(id).unwrap().hull[0] = fx(100_000.0);
+            assert!(s.apply_edit(PlayerId::SCRIPT, &write));
+            assert_eq!(hull(&s, id), 10_000.0, "{profile:?} {write:?}");
+        }
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(50_000.0))));
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::DerelictAllowed(id, true)));
+        hit(&mut s, &d, id, 60.0);
+        assert!(!s.subsystem_state(id, Subsystem::Engines).unwrap().0, "{profile:?}");
+        hit(&mut s, &d, id, 60_000.0);
+        assert_eq!(hull(&s, id), 10_000.0, "{profile:?}");
+    }
+}
+
+/// Elsewhere a craft that cannot die goes down to one point, and Native's engines take the hits.
+#[test]
+fn outside_the_armada_two_family_a_craft_that_cannot_die_keeps_one_point() {
+    use crate::command::Edit;
+
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let d = db(&Cfg { profile, hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0], hp: 20.0, ..Cfg::default() });
+        let (mut s, id) = sim(&d, 1);
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(id, true)));
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Damage(id, fx(500_000.0))));
+        assert_eq!(hull(&s, id), 1.0, "{profile:?}");
+    }
+}
+
+/// The Armada II family: no timed effect switches off the engines of a craft that cannot die, even one
+/// that may become derelict; its other systems go off.
+#[test]
+fn a_timed_effect_leaves_the_engines_of_a_craft_that_cannot_die_running() {
+    use crate::command::{Edit, Subsystem};
+
+    for profile in Profile::ALL {
+        for derelict in [false, true] {
+            let d = db(&Cfg { profile, hp: 20.0, ..Cfg::default() });
+            let (mut s, id) = sim(&d, 1);
+            assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::DerelictAllowed(id, derelict)));
+            for cannot_die in [false, true] {
+                assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(id, cannot_die)));
+                let until = s.clock + 20;
+                s.specials.hold_a2_for_test(id, Subsystem::Engines, until);
+                s.specials.hold_a2_for_test(id, Subsystem::Sensors, until);
+                s.step(&[]);
+                let on = |sub| s.subsystem_state(id, sub).unwrap().0;
+                assert_eq!(on(Subsystem::Engines), cannot_die && profile.is_armada2(), "{profile:?} derelict {derelict}, cannot die {cannot_die}");
+                assert!(!on(Subsystem::Sensors), "{profile:?}");
+            }
+        }
+    }
 }
 
 #[test]

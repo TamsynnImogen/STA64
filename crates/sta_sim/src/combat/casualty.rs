@@ -788,7 +788,7 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
             Spot::Crew => {
                 kill_crew(t, ctx, percent_of(mul(lc.hull, crew), h) + h.min(Fixed::ONE));
             }
-            Spot::System(ENGINES) if db.profile() == sta_content::Profile::Sta2Classic
+            Spot::System(ENGINES) if super::rules::CannotDieRules::of(db.profile()).engines_take_no_damage
                 && super::damage::protects_engines(t, ctx.switches) => {}
             // INTERIM: a location rolled at fire whose system died before the hit landed. What
             // the original does then is not traced (not measured); the hit goes to the hull, and

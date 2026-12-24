@@ -467,3 +467,23 @@ fn a_class_with_no_life_support_hit_points_drains_crew_from_the_start() {
         assert_eq!(crew < Fixed::from_int(100), drains, "loss {loss}");
     }
 }
+
+/// The mission switches of a craft reach a station in the Armada II family; in Armada I only the
+/// special-forces flag does, in Native none.
+#[test]
+fn a_stations_mission_switches_by_game() {
+    for profile in Profile::ALL {
+        let mut station = UnitDef::new("t_station", "research");
+        station.hull = Fixed::from_int(100);
+        let db = Arc::new(ContentDb::builder().profile(profile).unit(station).build().unwrap());
+        let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "t".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() });
+        let id = sim.spawn_def(db.key("t_station").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+        for edit in [Edit::CraftCanRepair(id, false), Edit::DerelictAllowed(id, true), Edit::SpecialForces(id, true)] {
+            sim.apply_edit(PlayerId::SCRIPT, &edit);
+        }
+        let s = sim.switches(id).unwrap();
+        let family = profile.is_armada2();
+        assert_eq!((s.no_repair, s.derelict_ok, s.special_forces), (family, family, family || profile == Profile::Sta1Classic), "{profile:?}");
+    }
+}

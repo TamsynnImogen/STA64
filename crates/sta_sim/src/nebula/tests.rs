@@ -190,6 +190,23 @@ fn damage_goes_to_the_hull_once_per_kind() {
     assert!(near(burn(&["fx_burn", "fx_burn2"]), Fixed::from_int(120)), "two kinds both act");
 }
 
+/// A craft that cannot die keeps a tenth of its hull in a damaging nebula in the Armada II family, one
+/// point in Native.
+#[test]
+fn a_nebula_leaves_a_craft_that_cannot_die_its_floor() {
+    let at = v(1000, 1000);
+    for (profile, tenth) in [(Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, false)] {
+        let mut s = sim_with(vec![neb("fx_burn", at, 300)], content_in(false, Some(profile)));
+        let id = put(&mut s, "fx_cruiser", 1, at);
+        assert!(s.apply_edit(PlayerId::SCRIPT, &crate::command::Edit::Immortal(id, true)));
+        let floor = if tenth { s.unit(id).unwrap().hull[1] / Fixed::from_int(10) } else { Fixed::ONE };
+        s.units.get_mut(id).unwrap().hull[0] = floor + Fixed::from_int(20);
+        run(&mut s, 60);
+        let left = hull(&s, id);
+        assert!(left >= floor && left < floor + Fixed::ONE, "{profile:?}: {left:?} of {floor:?}");
+    }
+}
+
 #[test]
 fn each_tick_s_damage_varies_by_damage_variance() {
     let at = v(1000, 1000);

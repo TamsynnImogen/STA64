@@ -36,9 +36,9 @@ Original mission chat-opening restrictions such as `DisableChat`, an Enter-waiti
 and the objectives display are not modeled by this input. It is a single-player testing input;
 campaign mission endings retain LUA-29's exact string and already-ended checks.
 
-The shield switch now has a real effect instead of only recording its state: shields drop,
-stay down, and resume their authored recharge when enabled. Existing saved off-state shields
-are zeroed before the next combat tick. The optional A2FOCheats module's 10,000-second automatic
+`dis` takes the shields down and switches the generator off, so they do not recharge until a script
+enables it again. In the original games' profiles the switch alone, as a mission uses it, only stops
+the recharge and the shields left still absorb hits; the Native profile drops them. The optional A2FOCheats module's 10,000-second automatic
 shield recovery and its configurable five-resource money override are not implemented here.
 `dis` uses the persistent boolean mission switch. The `elim` behavior follows the guide and
 the repaired handler, rather than reproducing FO 3.2.7's accidental explosion-handler alias.

@@ -131,6 +131,33 @@ pub(crate) fn pod_of(db: &ContentDb, def: &sta_content::UnitDef) -> Option<Pod> 
     Some(Pod { party: c.party_size, orbit_range: c.orbit_range, delay: w.refire.max(1), speed })
 }
 
+/// Whether a script's crew write reaches a planet that has no crew yet (`SetCrew`).
+pub(crate) fn scripts_crew_planets(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // The call asks only whether the object is a craft, and planets are (read from the executable,
+        // static; the Fleet Operations hooks and Roots keep it).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not established.
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
+/// Whether a script's race write reaches a producer planet (`SetRace`).
+pub(crate) fn scripts_set_planet_race(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executable, static.
+        Profile::Sta2Classic => true,
+        // Not established.
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 /// Whether a unit definition is a pod colony ship.
 pub fn is_pod_ship(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
     pod_of(db, def).is_some()

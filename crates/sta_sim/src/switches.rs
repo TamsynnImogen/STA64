@@ -44,6 +44,32 @@ use crate::Sim;
 /// Longest name a script may give a unit, in UTF-8 bytes.
 pub const MAX_NAME_BYTES: usize = 64;
 
+/// The switches a station takes as a craft does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StationSwitches {
+    /// `CraftCanRepair`.
+    pub repair: bool,
+    /// `ButItCanBeDerelicted`.
+    pub derelict: bool,
+    /// `SetSpecialForcesFlag`.
+    pub special_forces: bool,
+}
+
+impl StationSwitches {
+    pub fn of(profile: sta_content::Profile) -> Self {
+        use sta_content::Profile;
+        match profile {
+            // The engine's calls ask only whether the object is a craft, and its stations are (read
+            // from the executable, static; the Fleet Operations hooks and Roots keep them).
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self { repair: true, derelict: true, special_forces: true },
+            // Special forces read from the executable, static; the other two are not established.
+            Profile::Sta1Classic => Self { repair: false, derelict: false, special_forces: true },
+            // Ours, not chosen.
+            Profile::Native => Self { repair: false, derelict: false, special_forces: false },
+        }
+    }
+}
+
 /// One unit's switches; the default row is never stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switches {
@@ -173,26 +199,10 @@ impl Sim {
                 true
             }
             Edit::CraftCanRepair(id, on) => {
-                // The stock Armada II repair flag belongs to Craft, including stations.
-                let a2_station = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
-                    && self.units.get(*id).is_some_and(|u| u.kind == crate::world::EntityKind::Station);
-                if a2_station && live(self, *id) {
-                    self.switches.edit(*id, |s| s.no_repair = !on);
-                    true
-                } else {
-                    self.craft_switch(*id, |s| s.no_repair = !on)
-                }
+                self.craft_switch(*id, |r| r.repair, |s| s.no_repair = !on)
             }
             Edit::DerelictAllowed(id, on) => {
-                // A2's producers and research stations inherit the native Craft flag.
-                let a2_station = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
-                    && self.units.get(*id).is_some_and(|u| u.kind == crate::world::EntityKind::Station);
-                if a2_station && live(self, *id) {
-                    self.switches.edit(*id, |s| s.derelict_ok = *on);
-                    true
-                } else {
-                    self.craft_switch(*id, |s| s.derelict_ok = *on)
-                }
+                self.craft_switch(*id, |r| r.derelict, |s| s.derelict_ok = *on)
             }
             Edit::CanRecrew(id, on) => {
                 let ok = self.units.get(*id).is_some_and(|u| {
@@ -210,14 +220,7 @@ impl Sim {
                 true
             },
             Edit::SpecialForces(id, on) => {
-                let a1_station = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
-                    && self.units.get(*id).is_some_and(|unit| unit.kind == crate::world::EntityKind::Station);
-                if a1_station && live(self, *id) {
-                    self.switches.edit(*id, |s| s.special_forces = *on);
-                    true
-                } else {
-                    self.craft_switch(*id, |s| s.special_forces = *on)
-                }
+                self.craft_switch(*id, |r| r.special_forces, |s| s.special_forces = *on)
             }
             // The engine's stations are crafts and carry the same flag (read from the executable, static).
             Edit::Decommissionable(id, on) => {
@@ -251,10 +254,11 @@ impl Sim {
         })
     }
 
-    /// A switch only crafts have (the engine's calls act on a `Craft`).
-    fn craft_switch(&mut self, id: EntityId, f: impl FnOnce(&mut Switches)) -> bool {
+    /// A switch of a craft, and of a station where `station` says so.
+    fn craft_switch(&mut self, id: EntityId, station: impl FnOnce(StationSwitches) -> bool, f: impl FnOnce(&mut Switches)) -> bool {
+        let station = self.content.as_deref().is_some_and(|db| station(StationSwitches::of(db.profile())));
         let ok = self.units.get(id).is_some_and(|u| {
-            u.kind == crate::world::EntityKind::Craft && u.hull[0] > sta_core::Fixed::ZERO && !u.flags.contains(crate::view::UnitFlags::DYING)
+            (u.kind == crate::world::EntityKind::Craft || station && u.kind == crate::world::EntityKind::Station) && u.hull[0] > sta_core::Fixed::ZERO && !u.flags.contains(crate::view::UnitFlags::DYING)
         });
         if ok {
             self.switches.edit(id, f);
