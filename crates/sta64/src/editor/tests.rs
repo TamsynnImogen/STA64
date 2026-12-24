@@ -14,7 +14,7 @@ pub(super) fn app() -> (App, EntityId) {
     app_with_content(sta_content::fake::db())
 }
 
-fn app_with_content(content: sta_content::ContentDb) -> (App, EntityId) {
+pub(super) fn app_with_content(content: sta_content::ContentDb) -> (App, EntityId) {
     let content = Arc::new(content);
     let setup = GameSetup {
         seed: 1,
@@ -693,12 +693,12 @@ fn localized_editor_captions_do_not_become_instance_names() {
     let link = world.resource::<SimLink>();
     let content = world.resource::<ContentRes>();
     assert_eq!(editing.caption(Some(&content.0), "unknown"), "unknown");
-    let rows = inspector::rows(id, link, Some(content), None, None, true, &editing.strings);
+    let rows = inspector::rows(id, link, Some(content), None, None, true, false, &editing.strings);
     assert_eq!(rows.iter().find(|row| row.key == Some("name")).unwrap().value, "Kreuzer");
     let inputs = BTreeMap::from([("name", "Kreuzer")]);
     let plan = inspector::plan(id, link, content, None, None, None, true, &inputs, false, &editing.strings).unwrap();
     assert!(plan.edit.name.is_none());
     let object = sta_bzn::MapObject { instance_name: "Aurora".into(), ..default() };
-    let rows = inspector::rows(id, link, Some(content), Some(&object), None, true, &editing.strings);
+    let rows = inspector::rows(id, link, Some(content), Some(&object), None, true, true, &editing.strings);
     assert_eq!(rows.iter().find(|row| row.key == Some("name")).unwrap().value, "Aurora");
 }
