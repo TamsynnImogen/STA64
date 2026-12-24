@@ -1,10 +1,11 @@
 # ADR 0014: Desktop maintenance
 
-- **Status:** proposed; accepted once Tammy and Cedric have both approved #2563
-- **Date:** 2026-12-14, amended 2026-12-24 (source of updates, signing, reports)
-- **Deciders:** Tammy and Cedric for the optional mod metadata. Cedric did not
-  approve the first version; the source of updates, signing and the way
-  reports are sent are Cedric's decisions of 2026-12-24.
+- **Status:** accepted
+- **Date:** 2026-12-14, amended 2026-12-24 (source of updates, signing, reports),
+  accepted 2026-12-24
+- **Deciders:** Cedric (2026-12-24); accepted with the merge of #2563.
+  Cedric did not approve the first version; the source of updates, signing and the
+  way reports are sent were decided on 2026-12-24.
 - **Relates to:** ADR 0001 and ADR 0004 D1, D2, D4, D6 and D10; issue #1990
 
 ## Context
@@ -13,7 +14,7 @@ A failed renderer must not take the diagnostic UI down with it. The current
 desktop entry is the game itself. The existing mod manifest preserves unknown
 tables and the VFS already verifies Ed25519 signatures.
 
-## Decision proposed
+## Decision
 
 **Source of updates.** Engine updates come from the GitHub Releases of the
 STA64 repository. The project runs no update server.
@@ -83,10 +84,9 @@ toolkit adds platform packages and another graphics startup path. A browser
 requires a functioning local browser, loopback network access, origin checks
 and secret handling. The launcher retains a recovery path at the cost of
 duplicate disk space. See [desktop maintenance](../MAINTENANCE.md) for the
-data, approval and recovery contracts. The optional mod surface requires both
-maintainers' review before adoption.
+data, approval and recovery contracts.
 
 ## Open questions
 
 None. Both questions of the first 2026-12-24 text were decided by Cedric on the
-same day: signing (yes) and a relay for reports (no); see "Decision proposed".
+same day: signing (yes) and a relay for reports (no); see "Decision".

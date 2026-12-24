@@ -1,17 +1,12 @@
 # ADR 0010: Save and load
 
-- **Status:** proposed; approved by Cedric 2026-12-24; accepted once Tammy
-  approves the pull request that records this (#2563)
+- **Status:** accepted
 - **Date:** 2026-11-27, brought up to date and extended to mission saves
-  2026-12-15 (V8 to V10, the amendments under V4 and V5).
-- **Deciders:** the project lead and the repository owner.
+  2026-12-15 (V8 to V10, the amendments under V4 and V5), accepted 2026-12-24
+- **Deciders:** Cedric (2026-12-24); accepted with the merge of #2563.
   The file was merged as proposed in #1275 and its decisions recorded in #1314.
-  The recommendations of #1275 were accepted by the project lead on
-  2026-11-27, the open points on 2026-12-15 and the ADR as a whole on
-  2026-12-24; the repository owner's decision is pending. Accepted when both
-  have approved, the repository owner by approving #2563 (the 2026-12-15 pull
-  request was merged with the ADR still proposed); not binding before. V9 touches
-  mission Lua (ADR 0004 D13), so both approve it in any case.
+  Cedric accepted the recommendations of #1275 on 2026-11-27 and decided the
+  open points on 2026-12-15.
 - **Relates to:** issue #1032; [ADR 0002](0002-deterministic-simulation.md); [ADR 0003](0003-clean-room-content-policy.md); [ADR 0004](0004-modding-v1.md) D10, D13; [ADR 0005](0005-network-after-net-01.md) N2, N5; [ADR 0012](0012-vendored-patched-lua.md); WORKPLAN SIM-10, SIM-11, SIM-61, SIM-81, SIM-83, UI-20, UI-55, UI-56, AI-07, LUA-15, LUA-43, LUA-44, LUA-45, CON-40, CON-57
 
 ## Context
@@ -49,7 +44,7 @@ What STA64 has now (2026-12-15), built on this ADR while it was proposed:
   requests); a load rebuilds the game from tick 0 with the script attached,
   off the render thread and cancellable, checks every tick's digest and every
   controller output against the save, and refuses on any difference.
-- **Reproducible mission Lua** (#1303; ADR 0012, proposed): the same script
+- **Reproducible mission Lua** (#1303; ADR 0012): the same script
   with the same inputs does the same thing in every Lua state and process.
 
 What a save needs beyond the snapshot:
@@ -109,8 +104,7 @@ saves (Instant Action against computer players), saved and loaded by hand;
 mission saves follow once V4's conditions hold (see "Not in v1"). The
 container, the controller state and the client's load path are built for the
 skirmish and reused by missions.
-*Accepted by the project lead on 2026-11-27; the repository owner's decision
-is pending.*
+*Accepted by the project lead on 2026-11-27.*
 *Status 2026-12-15:* skirmish saves shipped first (#1320, #1322, #1344);
 single-player mission saves followed in #1654 and #1655, by V4. V8 to V10
 state the rules mission saves keep to.
@@ -128,9 +122,8 @@ current rate several a week, for a feature that is not the product);
 loading on a content mismatch (D10; the sim reads content by index).
 Revisited by a later ADR when the formats are declared stable.
 *No migration, refusal with the reason: accepted by the project lead on
-2026-11-27; the repository owner's decision is pending.*
-*Amended 2026-12-14 (frozen formats; approved by Cedric, pending Tammy's
-review) and 2026-12-24 (Cedric, #2563: the freeze lasts until the beta, not
+2026-11-27.*
+*Amended 2026-12-14 (frozen formats; Cedric) and 2026-12-24 (Cedric, #2563: the freeze lasts until the beta, not
 until the first alpha; until then saves and replays need not load in another
 version):* until the beta the snapshot and replay format
 numbers no longer move per change (parallel pull requests formed rebase
@@ -175,8 +168,7 @@ load (ADR 0003). No thumbnail in v1.
 *Rejected:* a folder per mod (a save already names its content, and the list
 can explain a refusal); a thumbnail (an image rendered from game art in a
 file players share).
-*No thumbnail in v1: accepted by the project lead on 2026-11-27; the
-repository owner's decision is pending.*
+*No thumbnail in v1: accepted by the project lead on 2026-11-27.*
 
 **V4. A mission's script state is restored by re-running it, not by serialising Lua.**
 A mission save carries the game's full journal from tick 0 (the replay, plus
@@ -196,10 +188,9 @@ original missions do (possible later as a faster load for converted
 missions, since STA64 writes the converter; it cannot cover hand-written
 mission scripts).
 *Accepted cost:* load time grows with the time played.
-*Re-run over serialising Lua: accepted by the project lead on 2026-11-27; the
-repository owner's decision is pending. Open questions 1 and 2 below were
+*Re-run over serialising Lua: accepted by the project lead on 2026-11-27. Open questions 1 and 2 below were
 decided with it.*
-*Amended 2026-12-15 (status of the conditions; proposed in the pull request
+*Amended 2026-12-15 (status of the conditions; written in the pull request
 that adds V8 to V10):* mission saves are built and enabled (#1654, #1655).
 Condition (a) holds: every client answer to a script, and text typed for a
 script, is a command in the journal (the purpose of SIM-61, met by the
@@ -220,7 +211,7 @@ name, the pending replan) are serialised into the controller section and
 restored so the game continues as an uninterrupted one would.
 *Rejected:* new controllers after a load (they plan afresh, so the game
 diverges from the one saved).
-*Amended 2026-12-15 (proposed; answers open question 3):* the mission AI hub
+*Amended 2026-12-15 (answers open question 3):* the mission AI hub
 is not saved as data. It is rebuilt by V4's re-run: the plan loads and AI
 switches the script asks for are in the mission's trace and are checked
 against the re-run on every tick, as #1654 does. V5's data record stays for
@@ -241,7 +232,7 @@ switch (the Armada I and II calls that disable and enable saving, and the
 Lua loader's save property) also shows Save as not allowed while it is off.
 
 **V8. A mission's script state comes back by the re-run only.**
-*(Proposed 2026-12-15; the save buffer's place decided by the project lead 2026-12-15.)* Nothing of the mission runtime is serialised: not
+*(Proposed 2026-12-15, accepted 2026-12-24; the save buffer's place decided by the project lead 2026-12-15.)* Nothing of the mission runtime is serialised: not
 the Lua state, and not the runtime's own records (objectives, timers,
 monitors and hooks, the per-handle field store, cineractive and presentation
 state, the script's random stream, the save buffer of V9). Each of them is a
@@ -269,7 +260,7 @@ Rust state no Lua persistence library can write, and saves would depend on
 the patched VM's internals (ADR 0012).
 
 **V9. Script save calls keep their rules; their data lives with the script.**
-*(Proposed 2026-12-15; resume and the save buffer decided by the project lead 2026-12-15.)*
+*(Proposed 2026-12-15, accepted 2026-12-24; resume and the save buffer decided by the project lead 2026-12-15.)*
 
 - *Lua loader (Fleet Operations, Roots):* the save object's write calls
   (string, number, boolean), its position and its overflow answer, the commit
@@ -292,7 +283,7 @@ the patched VM's internals (ADR 0012).
   implements them (LUA-45).
 
 **V10. Shared game data a mission changes is simulation state.**
-*(Proposed 2026-12-15.)* When a mission changes data that is not its own
+*(Proposed 2026-12-15, accepted 2026-12-24.)* When a mission changes data that is not its own
 during a match (a class's values or build list, a class's name, the map's
 bounds, as the project lead ruled on 2026-12-15 that missions may), the
 change is a per-match override held in the simulation: made only through a
@@ -346,15 +337,13 @@ shared data follows the same rule (SIM-83).
 1. V4 (b): if the measurement shows commands depend on per-process hashing,
    is fixing the seed in the bundled Lua build acceptable, or do mission saves
    wait for the script-declared state of the rejected alternative?
-   **Decided 2026-11-27 (the project lead; the repository owner's decision is
-   pending):** fix the seed in the bundled Lua build first, measure again, then
+   **Decided 2026-11-27 (the project lead):** fix the seed in the bundled Lua build first, measure again, then
    decide.
 2. Is a load time of minutes for a long mission acceptable for v2, with a
    progress display, or is a bound on it a condition for enabling mission saves?
-   **Decided 2026-11-27 (the project lead; the repository owner's decision is
-   pending):** acceptable for v2 with a progress display; a bound is revisited
+   **Decided 2026-11-27 (the project lead):** acceptable for v2 with a progress display; a bound is revisited
    once the load time has been measured end to end.
-3. *Answered 2026-12-15 by V5's amendment (proposed): the hub is rebuilt by
+3. *Answered 2026-12-15 by V5's amendment: the hub is rebuilt by
    the re-run and checked against the trace, as #1654 built it.*
    V5 and V4 on the mission AI hub: V5 serialises the hub (per-seat flags,
    loaded plans by file name, the pending replan) into the controller
@@ -399,7 +388,7 @@ and V5.
   PR #1303 makes it reproducible by vendoring and patching the Lua runtime
   (ordered traversal, stable sort, no weak tables, stable reference printing).
   This is a precondition for re-running a mission on load (V4 b). It has its
-  own ADR, 0012 (proposed).
+  own ADR, 0012.
 - **Skirmish AI.** *(2026-11-27)* Its state had no serialisation, and its
   folder was under an open claim of the repository owner. *(2026-12-15)* The
   repository owner added it in #1654 (`sta_ai` `skirmish/save.rs`), with

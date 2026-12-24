@@ -9,18 +9,18 @@ stated in AGENTS.md, "Decisions: ADRs and experiments".
 |---|---|---|---|
 | [0001](0001-engine-choice.md) | Bevy for the client; simulation, formats and tools independent of it | accepted (foundational) | 2026-11-07 |
 | [0002](0002-deterministic-simulation.md) | Deterministic simulation rules | accepted (foundational) | 2026-11-07 |
-| [0003](0003-clean-room-content-policy.md) | No game content, converted content or research in the repository or a release | accepted | 2026-11-07, extended 2026-11-13; amendment proposed 2026-12-24 (#2563) |
+| [0003](0003-clean-room-content-policy.md) | No game content, converted content or research in the repository or a release | accepted | 2026-11-07, extended 2026-11-13; amended 2026-12-24 |
 | [0004](0004-modding-v1.md) | Modding v1, D1 to D13 (formerly `docs/MODDING_DECISIONS.md`) | accepted | 2026-11-11, amended 2026-11-12 |
 | [0005](0005-network-after-net-01.md) | Network model after NET-01, N1 to N6 (formerly `docs/NET_DECISIONS.md`) | accepted | 2026-11-12 |
 | [0006](0006-fo-profile-detection-order.md) | Profile detection order for Fleet Operations installs | accepted | 2026-11-12 |
-| [0007](0007-ui-text-and-icons.md) | UI text, markup and icon formats, T1 to T8 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #2563 | 2026-11-13 |
-| [0008](0008-stock-hud-aspect.md) | Stock HUD on windows wider or narrower than its layout sheet, H1 to H7 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #2563 | 2026-11-14 |
-| [0009](0009-sprite-colours-in-a-storage-buffer.md) | Sprite colour and fade in a storage buffer instead of per-node materials, S1 to S6 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #2563 | 2026-11-20, S2 and S3 amended 2026-11-23 |
-| [0010](0010-save-and-load.md) | Save and load: compatibility, container, mission script state, scope of v1, mission saves by re-run, script save calls, mission-made overrides as sim state, V1 to V10 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #2563 | 2026-11-27, extended 2026-12-15 |
+| [0007](0007-ui-text-and-icons.md) | UI text, markup and icon formats, T1 to T8 | accepted | 2026-11-13, accepted 2026-12-24 |
+| [0008](0008-stock-hud-aspect.md) | Stock HUD on windows wider or narrower than its layout sheet, H1 to H7 | accepted | 2026-11-14, accepted 2026-12-24 |
+| [0009](0009-sprite-colours-in-a-storage-buffer.md) | Sprite colour and fade in a storage buffer instead of per-node materials, S1 to S6 | accepted | 2026-11-20, S2 and S3 amended 2026-11-23, accepted 2026-12-24 |
+| [0010](0010-save-and-load.md) | Save and load: compatibility, container, mission script state, scope of v1, mission saves by re-run, script save calls, mission-made overrides as sim state, V1 to V10 | accepted | 2026-11-27, extended 2026-12-15, accepted 2026-12-24 |
 | [0011](0011-group-movement.md) | Group movement: formations per base game, pace by the slowest member, one route per group, G1 to G14 | accepted | 2026-11-27 |
-| [0012](0012-vendored-patched-lua.md) | A vendored, patched Lua for reproducible mission scripts, L1 to L3 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #2563 | 2026-11-27 |
+| [0012](0012-vendored-patched-lua.md) | A vendored, patched Lua for reproducible mission scripts, L1 to L3 | accepted | 2026-11-27, accepted 2026-12-24 |
 | [0013](0013-presentation-as-data.md) | Presentation is data (style keys, a presentation ODF, layout ODFs, no player look setting); Armada II Refit is a separate mod, P1 to P12; proposes amendments to 0004 D11, D12 and 0008 H5 | proposed | 2026-12-13 |
-| [0014](0014-desktop-maintenance.md) | Desktop maintenance, updates from GitHub Releases, optional mod update metadata | proposed | 2026-12-14, amended 2026-12-24 (still proposed) |
+| [0014](0014-desktop-maintenance.md) | Desktop maintenance, updates from GitHub Releases, optional mod update metadata | accepted | 2026-12-14, amended and accepted 2026-12-24 |
 | [0015](0015-enforced-simulation-determinism.md) | Enforcing ADR 0002 mechanically: clippy rules per simulation crate, constants as `Fixed`, a mission golden scenario, E1 to E7 | proposed | 2026-12-17 |
 | [0016](0016-split-the-sta64-crate.md) | Splitting `sta64` into `sta64_core`, `sta64_render` and `sta64_ui` in measured stages, K1 to K9 | proposed | 2026-12-17 |
 | [0017](0017-simulation-state-and-profile-rules.md) | Simulation state in owned parts, per-profile rules resolved once, `sta_sim` crate split deferred, R1 to R12 | proposed | 2026-12-17 |
@@ -42,11 +42,11 @@ recorded" instead of supplying one.
 - **Decision ids inside an ADR** (D1 to D13, N1 to N6, T1 to T8, H1 to H7, V1 to V10, G1 to G14, L1 to L3, P1 to P12, E1 to E7, K1 to K9, R1 to R12, B1 to B3) are stable
   and are what issues, pull requests and code comments cite (`Implements D7`).
 - **Status** is one of: proposed, accepted, superseded by ADR NNNN. A proposed
-  ADR binds nothing. Who has to approve is stated in the ADR; decisions on
-  modding need both Tammy and Cedric.
+  ADR binds nothing. Merging the pull request that proposes or changes an ADR is
+  the approval; no separate review, comment or follow-up commit is needed.
 - **Changing an accepted ADR:** as the ADR itself says. Where it says nothing,
   through a pull request that edits it, states which decision changes and why,
-  is approved by the people who accepted it, and leaves a dated amendment note
+  and leaves a dated amendment note
   under the decision (as D5 and D10 of ADR 0004 do). A decision that is
   replaced is marked "Superseded by ..." and kept.
 - **Content rules of the repository apply** (ADR 0003): the rule, the data
@@ -60,7 +60,7 @@ recorded" instead of supplying one.
 
 - **Status:** proposed | accepted | superseded by ADR NNNN
 - **Date:** YYYY-MM-DD
-- **Deciders:** who approves, and the pull request that records it
+- **Deciders:** who decided, and the pull request whose merge accepts it
 - **Relates to:** other ADRs, documents, WORKPLAN packages
 
 ## Context

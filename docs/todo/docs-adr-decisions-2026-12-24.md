@@ -8,8 +8,7 @@
 - [ ] ADR 0014: the release script proposed in #2512 removes the update packages when it publishes; it has to keep them once updates are enabled.
 - [ ] ADR 0014: macOS has no update package; build one or say in the menu that macOS updates are installed by hand.
 - [ ] ADR 0014: add a button that opens a pre-filled GitHub issue, and remove the relay (`tools/maintenance/relay.py`, its tests, the submit path in `crates/sta_maintenance/src/web.rs` and the `STA64_REPORT_URL` build variable).
-- [ ] ADR 0014, once accepted: update `docs/MAINTENANCE.md` and `tools/maintenance/README.md` (GitHub Releases as the source, no relay).
-- [ ] ADR 0003, once the 2026-12-24 amendment is accepted: add the same sentence to AGENTS.md ("Research and game files" and the clean-room line of "Modder's handbook"). AGENTS.md is followed where the two differ, so the amendment has no effect before that.
+- [ ] ADR 0014: update `docs/MAINTENANCE.md` and `tools/maintenance/README.md` (GitHub Releases as the source, no relay).
 - [ ] NET.md questions 5 and 9: on a final leave the host schedules the drop with AI takeover and starts a computer player for the seat (`crates/sta64/src/game/net_match.rs` records an elimination without effect today); remove the unused vote message at the next protocol change. Continues the two INT-M5 lines in `later.md`.
 - [ ] ADR 0007 T4: characters a sprite font lacks are drawn with the ordinary TTF text for now; the SDF text material is not built.
-- [ ] ADR 0010 V1, once accepted: the freeze of the replay and snapshot numbers lasts until the beta. Change "until the first alpha" in AGENTS.md ("Finishing"), ADR 0015 (the golden mission scenario) and the comments and test messages in `crates/sta_sim`.
+- [ ] ADR 0010 V1: the freeze of the replay and snapshot numbers lasts until the beta. Change "until the first alpha" in ADR 0015 (the golden mission scenario) and the comments and test messages in `crates/sta_sim`.

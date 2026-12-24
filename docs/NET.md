@@ -388,7 +388,7 @@ joiner                         host
   can vote (`DropVote`: wait, eliminate, AI takeover). The host decides once
   every connected human has voted for one outcome, or by its own choice when
   it is the only one voting.
-  *Decided 2026-12-24, in effect once Tammy approves #2563 (open question 5):* no
+  *Decided 2026-12-24 (#2563, open question 5):* no
   vote when a player leaves for good; the computer player takes over. The vote
   above is not built.
 - **Drop, without a race.** A peer may already have run turns the host has
@@ -791,7 +791,7 @@ Every peer is untrusted, and so is anything relayed.
 5. **Drops.** Default outcome when a seat leaves or times out with no votes:
    AI takeover (with which AI) or elimination? And is "every connected human
    agrees, else the host decides" the right rule?
-   **Decided by Cedric 2026-12-24, in effect once Tammy approves #2563:** when a
+   **Decided (Cedric 2026-12-24, #2563):** when a
    player leaves for good, the computer player takes over their forces. There
    is no vote. Not built yet: today the forces stay on the map without orders.
    Still open:
@@ -817,7 +817,6 @@ Every peer is untrusted, and so is anything relayed.
 9. **Elimination as a command.** Agree that NET-02 adds an S2 command (a
    `SCRIPT` edit) that eliminates a player, so a dropped seat's elimination
    is in the replay?
-   **Decided with question 5 (Cedric 2026-12-24, in effect once Tammy approves
-   #2563):** a player who leaves for good is not eliminated, so leaving needs no
+   **Decided with question 5 (Cedric 2026-12-24, #2563):** a player who leaves for good is not eliminated, so leaving needs no
    such command. Whether matches without computer players need it is open with
    question 5.
