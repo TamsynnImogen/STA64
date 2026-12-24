@@ -270,6 +270,8 @@ mod tests {
         weapon.base.detect_radius = Some(Fixed::from_int(100));
         weapon.a1_special = Some(A1SpecialDef { flight_ticks: 150, radius: Fixed::from_int(100), ..A1SpecialDef::new(Kind::Mines) });
         arm(&mut weapon);
+        // A device the target may carry; no unit has it unless `edit` mounts it.
+        let cloak = crate::specials::fixture::stock_defs().1.into_iter().find(|w| w.odf == "fx_cloak_plain").unwrap();
         let mut ship = UnitDef::new("minelayer", "craft");
         ship.hull = Fixed::from_int(250);
         ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("mine"), node: "hp01".into(), arc: None }];
@@ -279,7 +281,7 @@ mod tests {
         target.mine_aim = Some(sta_content::target_hardpoints::LocationAims { hull: Vec3::from_f32([0.0, 10.0, 20.0]), ..Default::default() });
         edit(&mut target);
         let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
-            .weapon(weapon).unit(ship).unit(target).build().unwrap());
+            .weapon(weapon).weapon(cloak).unit(ship).unit(target).build().unwrap());
         let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "test".into(), control: Control::Human };
         let mut sim = Sim::from_setup(&GameSetup {
             seed: 7, map: Arc::new(MapDef::empty()), content: db.clone(),
@@ -460,6 +462,9 @@ mod tests {
                 });
             }
         }, |t| {
+            if beside == Beside::Engaging {
+                t.hardpoints = vec![Hardpoint { weapon: DefRef::new("fx_cloak_plain"), node: "hp01".into(), arc: None }];
+            }
             if matches!(beside, Beside::Starbase | Beside::Outpost) {
                 t.class.0 = "starbase".into();
                 t.is_starbase = beside == Beside::Starbase;
