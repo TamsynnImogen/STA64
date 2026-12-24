@@ -268,6 +268,9 @@ fn through_gap(n: usize, x: i32, mode: MoveMode) -> (usize, usize) {
 /// A planner's aim point is no place to arrive at. In a gap little wider than the craft it lies
 /// nearer a solid than a destination may, but has the planner's own room: the craft flies on
 /// through it instead of halting before the gap as if its order were done there.
+///
+/// Gap positions 24 to 44 are left out here and below: no planner cell has its centre in the
+/// passable strip there, so the planner sees no gap and its way leads round, whatever steering does.
 #[test]
 fn a_craft_does_not_halt_at_the_planners_aim_point_in_a_narrow_gap() {
     for x in [0, 4, 20, 48] {

@@ -252,8 +252,9 @@ impl Sim {
     /// the blocker. Returns the real targets to put back after kinematics.
     /// `caps` are the tick's speed caps (nebulae, freighters), ascending id.
     /// `plans` are the tick's attack approach plans, ascending id.
-    /// `routed` are the craft flying an aim point of the planner or a formation slot this tick,
-    /// with the real target each stands in for. Such a point is no place to arrive at: with the
+    /// `routed` are the craft flying an aim point of the planner this tick, with the real target
+    /// (a formation follower's slot point, for one) each stands in for; a follower flying
+    /// straight at its slot point is not among them. An aim point is no place to arrive at: with the
     /// planner's own room round it ([`clearance_margin`]) it is flown to as it is. Moved out to
     /// the full margin like a destination, it would end the leg within deploy reach, and a craft
     /// before a narrow gap would halt there every tick.
@@ -290,7 +291,8 @@ impl Sim {
             // A destination inside a solid ends at its edge: a margin beyond
             // it, so arriving there is neither touching (pushed back) nor a
             // leg that grazes the solid (steered round for ever).
-            let passes = on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real)
+            let passes = mine().any(|o| o.near(real, ur + margin))
+                && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real)
                 && mine().all(|o| crate::boundary::contact::keeps_clear(real, &o.shape(), ur + clearance_margin()));
             for o in mine().filter(|o| !passes && o.near(real, ur + margin)) {
                 let (dx, dz) = push_from_shape(t, ur + margin, &o.shape());
