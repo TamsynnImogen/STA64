@@ -1,4 +1,4 @@
-# PR #0: A mission's own freighters choose nodes like a computer player's
+# PR #2650: A mission's own freighters choose nodes like a computer player's
 
 Evidence grade: read from the executable, static (the owner's AI-team flag, the same question in stock Armada II, Fleet Operations 3.x and 4.0 and Roots); not measured.
 
