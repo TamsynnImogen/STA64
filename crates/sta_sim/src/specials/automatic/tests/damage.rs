@@ -97,3 +97,36 @@ fn a_damage_special_needs_damage_range_and_energy() {
         assert_eq!(casts(&sim.step(&[])), [ready], "{profile:?} energy");
     }
 }
+
+/// Armada II family: a cloaking craft casts it only with `cloakEnable`.
+#[test]
+fn a_cloaking_craft_needs_the_key_for_a_damage_special() {
+    for profile in ARMADA_TWO {
+        for cloak_enable in [None, Some(true)] {
+            let (mut sim, db, [cloaking, open], _) = scene_with(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Damage, A2Target::Entity,
+                |w| {
+                    (w.damage, w.energy_cost, w.base.cloak_enable) = (n(50), n(20), cloak_enable);
+                },
+                |user, extra| {
+                    let mut cloak = WeaponDef::new("fx_cloak", "cloakingdevice", WeaponKind::Beam);
+                    cloak.effect_ticks = 300;
+                    extra.push(cloak);
+                    user.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_cloak"), node: "hp02".into(), arc: None });
+                },
+            );
+            // Out of energy until one of them is cloaking.
+            for unit in [cloaking, open] {
+                set_energy(&mut sim, &db, unit, 0.0);
+            }
+            let order = CommandKind::Order(Order::Cloak { units: vec![cloaking], on: true });
+            assert!(casts(&sim.step(&[Command { player: PlayerId(0), seq: 0, kind: order }])).is_empty(), "{profile:?}");
+            assert!(sim.specials.cloak_state(cloaking).is_some(), "{profile:?}");
+            for unit in [cloaking, open] {
+                set_energy(&mut sim, &db, unit, 100.0);
+            }
+            let expected = if cloak_enable.is_some() { vec![cloaking, open] } else { vec![open] };
+            assert_eq!(casts(&sim.step(&[])), expected, "{profile:?} cloakEnable {cloak_enable:?}");
+        }
+    }
+}
