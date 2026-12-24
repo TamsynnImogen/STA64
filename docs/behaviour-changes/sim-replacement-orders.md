@@ -2,9 +2,9 @@
 
 Evidence grade: read from the three Fleet Operations hooks and the engine's order handling (static); that a finished move is not handed on and that a running move and a repair trip are was measured in Roots. Synthetic regression tests.
 
-`replacementMaintainOrders = 1`:
+All rows: `replacementMaintainOrders = 1`, by the order the old ship was carrying out.
 
-| order of the old ship | profiles | before (STA64) | after | why |
+| key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | priority repair | FO3, FO4, Roots | became a plain repair | stays a priority repair | the hooks record the order as it is |
 | decommission | FO3, FO4, Roots | became a move to the yard | the new ship is decommissioned | as above |
