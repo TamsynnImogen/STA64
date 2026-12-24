@@ -15,12 +15,14 @@ use std::path::{Path, PathBuf};
 
 use bevy::{input::InputSystems, prelude::*};
 use sta_sim::source::PlacementEdit;
-use sta_sim::{EntityId, PlayerId, Vec3 as SimVec3};
+use sta_sim::{EntityId, Fixed, PlayerId, Vec3 as SimVec3};
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod gesture_tests;
+#[cfg(test)]
+mod tilt_tests;
 
 pub(crate) use document::Document;
 use palette::{EntryKind, Palette};
@@ -135,6 +137,40 @@ pub(crate) fn play_mode(editing: Option<Res<Editing>>) -> bool {
 pub(crate) fn canvas_input_free(editing: Option<Res<Editing>>) -> bool {
     editing.is_none_or(|editing| editing.inspected.is_none() && !editing.map_settings)
 }
+
+/// Where and how the editor draws a unit when that differs from the simulation.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct EditedPose<'w> {
+    editing: Option<Res<'w, Editing>>,
+    document: Option<Res<'w, Document>>,
+    ids: Option<Res<'w, AuthoredIds>>,
+}
+
+impl EditedPose<'_> {
+    pub(crate) fn position(&self, id: EntityId) -> Option<SimVec3> {
+        self.editing.as_ref()?.preview_position(id)
+    }
+
+    /// The drawn rotation of a unit whose map record has a pitch or a roll, while editing. The simulation has a
+    /// heading only, and in play that is what is drawn.
+    pub(crate) fn rotation(&self, id: EntityId, heading: [f32; 2]) -> Option<Quat> {
+        self.editing.as_ref()?;
+        let object = self.document.as_ref()?.object(*self.ids.as_ref()?.0.get(&id)?)?;
+        let [_, pitch, roll] = inspector::angles(Some(object), (Fixed::ZERO, Fixed::ONE));
+        if pitch.abs() < LEVEL_DEGREES && roll.abs() < LEVEL_DEGREES {
+            return None;
+        }
+        if pitch.abs() > 90.0 - LEVEL_DEGREES {
+            // Straight up or down, yaw and roll are one angle: only the matrix has both.
+            return Some(crate::render::model_scene::to_bevy(&sta_assets::a2fmt::Matrix34 { m: object.transform }).rotation);
+        }
+        // The map's axes are mirrored in z, which turns the pitch's sign but not the roll's.
+        Some(crate::render::units::flight_rotation(heading, [-pitch.to_radians(), roll.to_radians()]))
+    }
+}
+
+/// Angles below this are rounding left by reading them back from the matrix.
+const LEVEL_DEGREES: f32 = 0.01;
 
 impl Editing {
     pub(crate) fn preview_position(&self, id: EntityId) -> Option<SimVec3> {

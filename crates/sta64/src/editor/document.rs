@@ -147,11 +147,11 @@ impl Document {
         };
         let turns = quarter_turns.rem_euclid(4);
         for _ in 0..turns {
-            // Matrix34's first and third basis rows are right and front.
-            for axis in 0..3 {
-                let right = object.transform[axis];
-                object.transform[axis] = -object.transform[6 + axis];
-                object.transform[6 + axis] = right;
+            // About the map's vertical axis, as the simulation turns the heading: a tilted object keeps its
+            // pitch and roll.
+            for basis in object.transform[..9].as_chunks_mut::<3>().0 {
+                let [x, _, z] = *basis;
+                (basis[0], basis[2]) = (z, -x);
             }
         }
         true
