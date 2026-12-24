@@ -78,6 +78,13 @@ fn feed(profile: Profile, selected: &[u32]) -> HudFeed {
     HudFeed { view: Arc::new(view), player: ME, selected: selected.iter().copied().map(EntityId).collect(), content: Some(db), ..Default::default() }
 }
 
+#[allow(clippy::field_reassign_with_default)] // The struct has private fields.
+fn open_chat(world: &mut World) {
+    let mut chat = crate::cheats::input::CheatInput::default();
+    chat.open = true;
+    world.insert_resource(chat);
+}
+
 /// F10 presses STA64's own function key saw.
 #[derive(Resource, Default)]
 struct OwnTen(usize);
@@ -341,9 +348,10 @@ fn the_plugin_takes_an_items_key_before_the_games_own_keys_and_only_in_play() {
         (builds(&app, &given), app.world().resource::<OwnTen>().0)
     };
     assert_eq!(ten(&|_| {}), (vec![one(YARD, "bk_ten")], 0));
-    let closed: [(&str, &dyn Fn(&mut World)); 5] = [
+    type Change<'a> = (&'a str, &'a dyn Fn(&mut World));
+    let closed: [Change; 5] = [
         ("in-game menu", &|w| w.insert_resource(crate::ui::ingame_menu::InGameMenu { open: true, ..Default::default() })),
-        ("chat", &|w| w.insert_resource(crate::cheats::input::CheatInput { open: true, ..Default::default() })),
+        ("chat", &|w| open_chat(w)),
         ("pause", &|w| w.insert_resource(PlayerPause(true))),
         ("cutscene", &|w| w.insert_resource(crate::ui::presentation::CineractiveState { on: true, ..Default::default() })),
         ("editor", &|w| w.insert_resource(crate::editor::Editing::default())),
@@ -374,7 +382,7 @@ fn nothing_is_built_while_paused_typing_or_in_the_menu() {
         menu.insert_resource(crate::ui::ingame_menu::InGameMenu { open: true, ..Default::default() });
         assert!(press(&mut menu, &[], KeyCode::KeyK).is_empty(), "{profile:?}");
         let mut chat = game(profile, &[YARD]);
-        chat.insert_resource(crate::cheats::input::CheatInput { open: true, ..Default::default() });
+        open_chat(chat.world_mut());
         assert!(press(&mut chat, &[], KeyCode::KeyK).is_empty(), "{profile:?}");
         let mut field = game(profile, &[YARD]);
         field.insert_resource(crate::ui::theme::KitCapture { keyboard: true, ..Default::default() });

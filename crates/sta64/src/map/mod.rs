@@ -2220,6 +2220,7 @@ fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Opti
 /// The map view's debug text sits where a match puts its command grid, so a match
 /// starts with it hidden; F11 shows or hides it (and debug overlays such as move-order lines).
 /// The bare map view starts with debug overlays visible.
+#[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 pub(crate) fn hud_toggle(
     keys: Res<ButtonInput<KeyCode>>,
     function_keys: crate::input::input_map::FunctionKeys,
