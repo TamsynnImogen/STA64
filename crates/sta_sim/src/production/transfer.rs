@@ -1,6 +1,7 @@
 //! Checked queue/deploy/weld ownership cleanup (SIM-19).
 
 use super::Production;
+use super::rules::BuildCrewRules;
 use crate::economy::{Economy, RESOURCES};
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, EntityKind};
@@ -14,8 +15,7 @@ pub(crate) struct TransferPlan {
     attached_yards: Vec<EntityId>,
     refund: Option<(PlayerId, [Fixed; RESOURCES])>,
     crew_refund: Option<(PlayerId, Fixed)>,
-    /// `Some` in the Armada II family: the crew capacity the refund clamps to, taken before the
-    /// transfer.
+    /// `Some` where a refund stops at the crew capacity: that capacity, taken before the transfer.
     crew_capacity: Option<Option<Fixed>>,
     children: Vec<EntityId>,
 }
@@ -37,13 +37,11 @@ impl Production {
             attached_yards: Vec::new(),
             refund: None,
             crew_refund: None,
-            crew_capacity: None,
+            crew_capacity: db
+                .filter(|db| BuildCrewRules::of(db.profile()).refund_stops_at_capacity)
+                .map(|db| eco.crew_capacity(units, db, unit.owner)),
             children: Vec::new(),
         };
-        let armada2 = db.is_some_and(|db| db.profile().is_armada2());
-        if let Some(db) = db.filter(|_| armada2) {
-            plan.crew_capacity = Some(eco.crew_capacity(units, db, unit.owner));
-        }
         let stock = eco.stock_of(unit.owner);
         let mut balance = std::array::from_fn(|i| stock.get(i).copied().unwrap_or(Fixed::ZERO));
         if let Some(deploy) = self.deploys.get(id) {
@@ -53,9 +51,7 @@ impl Production {
             let def = db?.unit(deploy.def)?;
             if deploy.paid {
                 plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), true)?;
-                if armada2 {
-                    plan.owe_crew(unit.owner, def.crew)?;
-                }
+                plan.owe_crew(unit.owner, BuildCrewRules::of(db?.profile()).charge.of_build(def))?;
             }
         }
         for (child, weld) in self.welds.iter().filter(|(_, w)| w.builder == id) {
@@ -85,8 +81,8 @@ impl Production {
             }
             let prepaid = db?.unit_features(db?.unit(unit.def)?).pay_on_queue;
             plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), prepaid)?;
-            if prepaid && armada2 {
-                plan.owe_crew(unit.owner, def.crew)?;
+            if prepaid {
+                plan.owe_crew(unit.owner, BuildCrewRules::of(db?.profile()).charge.of_build(def))?;
             }
             plan.children.push(child);
         }
@@ -109,7 +105,6 @@ impl Production {
         plan: &mut TransferPlan, balance: &mut [Fixed; RESOURCES],
     ) -> Option<()> {
         let id = unit.id;
-        let armada2 = db.is_some_and(|db| db.profile().is_armada2());
         let Some(queue) = self.queues.get(id) else {
             return Some(());
         };
@@ -146,11 +141,8 @@ impl Production {
                 true
             };
             plan.credit(balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), refundable)?;
-            // The Armada II family gives back each refunded job's `crewCost` with the other costs;
-            // Armada I only its officer quarters' crew.
-            let crew = if armada2 { def.crew } else { super::officer_upgrades::crew_cost(def) };
             if refundable {
-                plan.owe_crew(unit.owner, crew)?;
+                plan.owe_crew(unit.owner, BuildCrewRules::of(db?.profile()).charge.of_build(def))?;
             }
         }
         Some(())

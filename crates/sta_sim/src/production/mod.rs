@@ -55,9 +55,10 @@
 //!   must include it. It is in the digest once any exists.
 
 use serde::{Deserialize, Serialize};
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
+use self::rules::{BuildCrewRules, CrewCharge, DefaultRallyRules, LaunchRules};
 use crate::command::BuildQueueId;
 use crate::economy::Economy;
 use crate::event::SimEvent;
@@ -68,6 +69,7 @@ mod free_unit;
 #[cfg(test)]
 mod afford_tests;
 mod launch;
+mod rules;
 pub(crate) mod officers;
 pub mod orbit;
 pub(crate) mod research;
@@ -319,11 +321,13 @@ fn job_ticks(db: &ContentDb, job: &Item, times: &BuildTimes) -> u64 {
 /// only its officer quarters' crew ([`officer_upgrades::crew_cost`]); Native none.
 fn can_pay(eco: &Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool {
     let Some(d) = db.unit(def) else { return false };
-    let crew_ok = if db.profile().is_armada2() {
-        !afford::crew_short(db, d, eco.crew_of(p))
-    } else {
-        let crew = officer_upgrades::crew_cost(d);
-        crew == Fixed::ZERO || eco.crew_of(p).is_some_and(|pool| pool >= crew)
+    let charge = BuildCrewRules::of(db.profile()).charge;
+    let crew_ok = match charge {
+        CrewCharge::WholeCrewCost => !afford::crew_short(db, d, eco.crew_of(p)),
+        CrewCharge::OfficerQuartersOnly => {
+            let crew = charge.of_build(d);
+            crew == Fixed::ZERO || eco.crew_of(p).is_some_and(|pool| pool >= crew)
+        }
     };
     afford::first_short(&eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
 }
@@ -340,14 +344,14 @@ fn pay(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: Co
             debug_assert!(ok);
         }
     }
-    if db.profile().is_armada2() {
-        add_build_crew(eco, db, units, p, Fixed::from_bits(d.crew.to_bits().saturating_neg()));
-        return true;
-    }
-    let crew = officer_upgrades::crew_cost(d);
-    if crew > Fixed::ZERO {
-        let paid = eco.withdraw_crew(p, crew);
-        debug_assert_eq!(paid, crew);
+    let charge = BuildCrewRules::of(db.profile()).charge;
+    let crew = charge.of_build(d);
+    match charge {
+        CrewCharge::WholeCrewCost => add_build_crew(eco, db, units, p, Fixed::from_bits(crew.to_bits().saturating_neg())),
+        CrewCharge::OfficerQuartersOnly => {
+            let paid = eco.withdraw_crew(p, crew);
+            debug_assert_eq!(paid, crew);
+        }
     }
     true
 }
@@ -373,10 +377,12 @@ fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def:
             eco.credit_stock(Some(db), p, i as u8, c);
         }
     }
-    if db.profile().is_armada2() {
-        add_build_crew(eco, db, units, p, d.crew);
+    let rules = BuildCrewRules::of(db.profile());
+    let crew = rules.charge.of_build(d);
+    if rules.refund_stops_at_capacity {
+        add_build_crew(eco, db, units, p, crew);
     } else {
-        officer_upgrades::credit_crew(eco, p, officer_upgrades::crew_cost(d));
+        officer_upgrades::credit_crew(eco, p, crew);
     }
 }
 
@@ -442,8 +448,13 @@ impl Production {
         // `priorityBuild` under the Fleet Operations hooks: with two or more jobs queued the hook
         // takes the jobs behind the one in progress out, queues the new one and queues them again
         // through the engine's capped push, so a full queue takes the new job and loses its last
-        // one (read from the hooks and the executable, static). Native refuses it like any job.
-        let bumps = priority && queued >= 2 && db.profile().has_fo_hook();
+        // one (read from the hooks and the executable, static). The stock games do not read the key (static);
+        // Native refuses it like any job.
+        let priority_bumps_last = match db.profile() {
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native => false,
+        };
+        let bumps = priority && queued >= 2 && priority_bumps_last;
         if queued >= limit && !bumps {
             return false;
         }
@@ -578,7 +589,7 @@ impl Production {
     ) -> Option<Vec3> {
         let station = units.get(yard)?;
         self.rallies.destination(yard, station.owner, units).or_else(|| {
-            let def = db.unit(station.def)?;
+            let def = db.unit(station.def).filter(|_| DefaultRallyRules::of(db.profile()).repaired_ship)?;
             let out = launch::place(def, station.pos, station.heading);
             launch::default_rally(def, station.pos, out.heading, bounds)
         })
@@ -589,7 +600,7 @@ impl Production {
         berth_heading: (Fixed, Fixed), bounds: Option<(Vec3, Vec3)>,
     ) -> Option<Vec3> {
         self.rallies.destination(station.id, station.owner, units).or_else(|| {
-            let heading = db.profile().is_armada2().then_some(berth_heading)?;
+            let heading = DefaultRallyRules::of(db.profile()).loaded_cargo_ship.then_some(berth_heading)?;
             launch::default_rally(db.unit(station.def)?, station.pos, heading, bounds)
         })
     }
@@ -1019,7 +1030,13 @@ impl Production {
             let evolves = builder.is_some_and(sta_content::UnitDef::is_evolver);
             let single_use = builder.is_some_and(|def| db.is_single_use_yard(def));
             let portal = builder.and_then(|d| db.launch_wormhole(d));
-            let deferred = matches!(db.profile(), sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4)
+            // An unpaid job at the head is tested again before it starts, and may repeat (FO4 and Roots read from
+            // the hooks, static; no evidence for the others, Native ours).
+            let retests_unpaid_head = match db.profile() {
+                Profile::FleetOps4 | Profile::Fo4 => true,
+                Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::Native => false,
+            };
+            let deferred = retests_unpaid_head
                 && !db.rules().legacy_fo_queues()
                 && builder.is_some_and(|d| !db.unit_features(d).pay_on_queue);
             let q = self.queues.get_mut(yard).expect("listed");
@@ -1069,8 +1086,7 @@ impl Production {
                         }
                         if unit.orderable() && !evolves {
                             let rally = self.rallies.destination(yard, owner, units).or_else(|| {
-                                let a2 = db.profile().is_armada2();
-                                builder.filter(|_| a2)
+                                builder.filter(|_| DefaultRallyRules::of(db.profile()).new_ship)
                                     .and_then(|b| launch::default_rally(b, pos, out.heading, bounds))
                             }).map(|p| clamp_combat_y(combat_band, p));
                             let exit = out.exit.map(|p| clamp_combat_y(combat_band, p));
@@ -1081,7 +1097,7 @@ impl Production {
                                 unit.target = rally.or(exit);
                             }
                         }
-                        let guide = db.profile() != sta_content::Profile::Native && portal.is_none()
+                        let guide = LaunchRules::of(db.profile()).guided_out && portal.is_none()
                             && !single_use && y.kind == EntityKind::Station && unit.kind == EntityKind::Craft
                             && unit.orderable() && builder.and_then(|b| b.launch.as_ref()).is_some_and(|p| p.node.is_some());
                         let id = units.spawn(unit);
@@ -1419,6 +1435,9 @@ fn clamp_combat_y(band: Option<(Fixed, Fixed)>, mut p: Vec3) -> Vec3 {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod rules_tests;
 
 #[cfg(test)]
 mod charge_tests;
