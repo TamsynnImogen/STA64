@@ -223,10 +223,8 @@ impl Sim {
                 Some(CarriedOrder::Decommission(job.yard.and_then(named)))
             } else if let Some(yard) = self.repairs.yard_of(id) {
                 Some(CarriedOrder::Repair { yard: named(yard), priority: self.repairs.is_priority(id) })
-            } else if let Some(leader) = self.formation_leader(id) {
-                // A follow order, which the new craft turns into a flight of its own to the leader's
-                // goal; its own target is only its slot beside the leader.
-                self.course_end(leader).map(CarriedOrder::Move)
+            } else if let Some(goal) = self.formation_goal(id) {
+                goal.map(CarriedOrder::Move)
             } else {
                 self.course_end(id).map(CarriedOrder::Move)
             },
@@ -240,9 +238,13 @@ impl Sim {
         self.movement.course(id).and_then(|course| course.waypoints.last().copied()).or(self.units.get(id)?.target)
     }
 
-    /// The leader `id` holds station on in a formation move.
-    fn formation_leader(&self, id: EntityId) -> Option<EntityId> {
-        self.groups.of_entity(id).filter(|group| group.mode == MoveMode::Formation && group.leader != id).map(|group| group.leader)
+    /// For a craft in a formation move, the point the move was ordered to, while the leader is under
+    /// way: neither the craft's slot nor the leader's (measured in Roots).
+    fn formation_goal(&self, id: EntityId) -> Option<Option<Vec3>> {
+        let group = self.groups.of_entity(id).filter(|group| group.mode == MoveMode::Formation)?;
+        let queued = self.movement.course(group.leader).and_then(|course| course.waypoints.last().copied());
+        let under_way = self.units.get(group.leader).is_some_and(|leader| leader.target.is_some());
+        Some(queued.or(under_way.then_some(group.destination)))
     }
 
     /// Give `new` what its source handed on.

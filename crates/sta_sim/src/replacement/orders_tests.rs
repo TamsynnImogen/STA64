@@ -137,21 +137,25 @@ fn a_scripts_patrol_goes_on_as_a_move() {
     }
 }
 
-/// A ship that holds station in a formation move hands on a flight to the leader's goal, not to its
-/// slot beside the leader.
+/// A ship of a formation move, leader or not, goes on to the plain point of the last order: not to its
+/// slot beside the leader, and not shifted by an earlier move (measured in Roots).
 #[test]
-fn a_follower_goes_on_to_the_leaders_goal() {
+fn a_formation_ship_goes_on_to_the_ordered_point() {
+    let goal = at(0, 7000);
     for profile in HOOKS {
-        let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |_| {});
-        let units: Vec<EntityId> = [0, 300].map(|x| spawn(&mut sim, &db, "fx_cruiser", 1, x)).to_vec();
-        give(&mut sim, Order::Move { units: units.clone(), to: at(0, 20000), queue: false, mode: Some(MoveMode::Formation) });
-        for _ in 0..60 { sim.step(&[]); }
-        let leader = sim.groups.of_entity(units[0]).expect("a group").leader;
-        let old = *units.iter().find(|&&id| id != leader).unwrap();
-        let goal = target(&sim, leader);
-        assert!(goal.is_some() && target(&sim, old) != goal, "{profile:?}: the follower flies to its slot");
-        let new = swap(&mut sim, &db, old);
-        assert_eq!(target(&sim, new), goal, "{profile:?}");
+        for (earlier, replace_leader) in [(false, false), (true, false), (true, true)] {
+            let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |_| {});
+            let units: Vec<EntityId> = [0, 300, 600].map(|x| spawn(&mut sim, &db, "fx_cruiser", 1, x)).to_vec();
+            for to in earlier.then(|| at(3000, 3000)).into_iter().chain([goal]) {
+                give(&mut sim, Order::Move { units: units.clone(), to, queue: false, mode: Some(MoveMode::Formation) });
+                for _ in 0..60 { sim.step(&[]); }
+            }
+            let leader = sim.groups.of_entity(units[0]).expect("a group").leader;
+            let old = *units.iter().find(|&&id| (id == leader) == replace_leader).unwrap();
+            assert!(replace_leader || target(&sim, old) != Some(goal), "{profile:?}: the follower flies to its slot");
+            let new = swap(&mut sim, &db, old);
+            assert_eq!(target(&sim, new), Some(goal), "{profile:?}, earlier move {earlier}, leader {replace_leader}");
+        }
     }
 }
 
