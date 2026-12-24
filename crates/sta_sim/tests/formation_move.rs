@@ -526,6 +526,9 @@ fn flies_on(sim: &Sim, id: EntityId) -> bool {
     sim.unit(id).unwrap().target.is_some_and(|to| dist_xz(to, OLD_GOAL) < 1500.0)
 }
 
+/// An order for these units, given a friend, an enemy and a place.
+type MakeOrder = fn(Vec<EntityId>, [EntityId; 2], Vec3) -> Order;
+
 /// An order given to a whole group ends the old move for every craft: none is handed the old
 /// destination as the next leader. A player's order and a script's, in both move modes.
 #[test]
@@ -534,7 +537,7 @@ fn an_order_to_the_whole_group_ends_its_move_for_every_craft() {
     for profile in Profile::ALL {
         for mode in [MoveMode::Formation, MoveMode::Group] {
             for by_script in [false, true] {
-                let orders: [fn(Vec<EntityId>, [EntityId; 2], Vec3) -> Order; 8] = [
+                let orders: [MakeOrder; 8] = [
                     |units, _, _| Order::Stop { units },
                     |units, _, _| Order::StandDown { units },
                     |units, _, to| Order::Move { units, to, queue: false, mode: None },
