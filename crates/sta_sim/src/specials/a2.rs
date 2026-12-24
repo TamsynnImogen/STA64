@@ -1753,11 +1753,22 @@ impl Sim {
     /// `regularWeaponDelay`: when a special fires, the reload of every weapon of the craft that is not
     /// itself `special` grows by the special's value, whether a player or the computer fired it (Armada
     /// II family, read from the executable, static; Armada I the same, measured on the original).
-    /// Point defence keeps its own cycle here.
+    /// Point defence is among them, but only Roots' point defence has a reload to grow; the other Armada II
+    /// family games' never reads it (read from the executables and the hooks, static). Armada I's keeps its own
+    /// cycle here.
     fn hold_regular_weapons(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef) {
         let hold = w.base.regular_weapon_delay.map_or(0, crate::combat::boarding::ticks);
         if hold == 0 {
             return;
+        }
+        if db.profile() == Profile::Fo4 {
+            for (index, hp) in def.hardpoints.iter().enumerate() {
+                if db.weapon(hp.weapon.key).is_some_and(|weapon| weapon.base.special != Some(true)
+                    && weapon.kind == sta_content::WeaponKind::PointDefence && weapon.cannon_cycle.is_none())
+                {
+                    self.weapons.delay_point_defence(caster.id, def.hardpoints.len(), index, hold);
+                }
+            }
         }
         let regular: Vec<usize> = def.hardpoints.iter().enumerate()
             .filter(|(_, hp)| db.weapon(hp.weapon.key).is_some_and(|weapon| {

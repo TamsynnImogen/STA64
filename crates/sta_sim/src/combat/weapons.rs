@@ -1388,6 +1388,16 @@ impl Weapons {
         }
     }
 
+    /// The ticks left on the timer of the point defence at hardpoint `index` of `id` (tests).
+    #[cfg(test)]
+    pub(crate) fn pd_reload(&self, id: EntityId, index: usize) -> Fixed {
+        self.pd.reload(id, index)
+    }
+
+    pub(crate) fn delay_point_defence(&mut self, id: EntityId, mount_count: usize, index: usize, delay: u64) {
+        self.pd.delay(id, mount_count, index, delay);
+    }
+
     pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {
         if index >= mount_count {
             return;

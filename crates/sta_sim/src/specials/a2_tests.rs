@@ -2007,6 +2007,28 @@ fn regular_weapon_delay_holds_the_other_weapons_after_a_special_fires() {
     }
 }
 
+/// Only Roots' point defence has a reload the hold can grow; a point defence that is itself special is left out.
+#[test]
+fn regular_weapon_delay_grows_the_reload_of_roots_point_defence() {
+    for profile in A2_FAMILY {
+        for own_special in [None, Some(true)] {
+            let mut screen = WeaponDef::new("screen", "pointdefenselaser", WeaponKind::PointDefence);
+            screen.base.special = own_special;
+            let mut zap = special("zap", A2Effect::Damage, A2Target::Entity, false);
+            zap.base.regular_weapon_delay = Some(fixed(2));
+            let db = ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ship("caster", &["zap", "screen"])).unit(ship("target", &[]))
+                .weapon(screen).weapon(zap).build().unwrap();
+            let mut sim = setup(db);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 100);
+            sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            let held = profile == Profile::Fo4 && own_special.is_none();
+            assert_eq!(sim.weapons.pd_reload(caster, 1), if held { fixed(60) } else { Fixed::ZERO }, "{profile:?} {own_special:?}");
+        }
+    }
+}
+
 /// A black hole creator or flux wave weapon (#1989): reach 40 at its initial scale, 400 at full size.
 fn scaled_special(name: &str, flux: bool, centred: bool) -> WeaponDef {
     use sta_content::stock_special::{ModelScale, StockSpecial};

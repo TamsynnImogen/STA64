@@ -238,6 +238,22 @@ impl Pd {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn reload(&self, id: EntityId, i: usize) -> Fixed {
+        self.ready.get(id).and_then(|row| row.get(i)).map_or(Fixed::ZERO, |mount| mount.timer)
+    }
+
+    /// Adds `hold` ticks to what is left of the reload of the point defence at hardpoint `i` of `id` (a craft of
+    /// `mounts` hardpoints); a debt is forgotten first.
+    pub(crate) fn delay(&mut self, id: EntityId, mounts: usize, i: usize, hold: u64) {
+        if self.ready.get(id).is_none() {
+            self.ready.insert(id, vec![Mount::default(); mounts]);
+        }
+        if let Some(mount) = self.ready.get_mut(id).and_then(|row| row.get_mut(i)) {
+            mount.timer = mount.timer.max(Fixed::ZERO) + Fixed::from_int(hold.min(i32::MAX as u64) as i32);
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.ready.is_empty()
     }
