@@ -3,7 +3,6 @@
 ## Needs your check
 
 - [?] Bench (#1772), Armada II family: a test-mod `planet_obj` placed tilted on a test map with a large `Rotation`: does its tilt wander as it turns (no fixed axis)?
-- [?] Bench: a test-mod ion storm model with a mesh nested under another mesh: does the inner one turn faster than the outer one?
 
 ## To do
 

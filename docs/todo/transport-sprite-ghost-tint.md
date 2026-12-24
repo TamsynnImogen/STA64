@@ -11,4 +11,3 @@
 - [ ] Transport glow: the original clears the target's glow on a transport's end only when the target is a craft that is not dying; STA64 clears it in every case.
 - [ ] `ghostTeamColorFactor`: applies to team groups of copies; copies of owned stations and ships come with the station-copy step (#1144). The original also draws copies at a global half intensity while it renders them (see the #1146 item on the copies' global intensity).
 - [x] #1790 Armada I start modes and fleet lists, including `minimalUnits#` and the numbered start slots.
-- [ ] #1790 Check Fo3 fleet-cap defaults (#1779), `lotsSupply` / `normalSupply` must-stop, the `cityTextureName` default, `normal*` / `lots*` absent defaults and the `fleetCapClass#` index cap.

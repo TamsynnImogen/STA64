@@ -2,10 +2,8 @@
 
 ## Needs your check
 
-- [?] Bench (#1772): in stock Armada II, a craft sitting in a damaging nebula loses hull in small uneven steps, not a steady drain.
 - [?] Bench (#1772): a nebula flux fired so that a craft sits near a corner of the `damage_range` square (outside the circle) still hits it, and a craft in two different kinds of nebula takes two hits.
 - [?] Bench (#1772): a quantum singularity opens its gate in a random direction from the caster, never within 100 of the map edge.
-- [?] Bench (#1772): in Roots, a latinum-class debris field disappears when its `lifeTimer` runs out.
 
 ## Follow-ups
 

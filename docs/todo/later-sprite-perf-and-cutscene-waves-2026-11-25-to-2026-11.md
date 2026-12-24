@@ -1,6 +1,5 @@
 # Later: Follow-ups from the sprite, perf and cutscene waves (2026-11-25 to 2026-11-26)
 
-- [ ] Hull-hit sparks, Stock look (#1041, not built): particle count, per-object cap and lifetime rules: read from the executable, static; not measured. The size basis is settled (the padded shield radius, #1981); still blocked on a hit point or node for shots other than stock beams (the hit event carries the target's centre only). Hit sparks take their slots from `NodeParticles` (see the #1083 line).
 - [ ] Read whether Armada I also hides the map grid, overlays, fog and shroud in a cutscene, then drop the INTERIM marks (#1142, #1143).
 - [ ] Read whether the permanent hull and shield bars and order lines are drawn in a cutscene; drop the INTERIM marks (`overlays.rs`, `systems.rs`).
 - [ ] Cutscene shroud (#1143): Armada I only, whether fog and shroud are hidden and sight does not become explored ground; the Armada II family's rule is in. Same read as the map grid line of this file.

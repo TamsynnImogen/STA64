@@ -3,7 +3,6 @@
 ## Needs your check
 
 - [?] Roots: queue several ships at a yard and press the key the install's input map gives the cancel command. One build should go per press, with its refund, and the rest of the queue should go on. With ships selected along with the yard, the same press should also stop the ships.
-- [?] Stock Armada II: the cancel key and the Cancel button take one build per press; the button is greyed while nothing is being built or queued.
 
 ## Follow-ups
 

@@ -4,7 +4,6 @@
 
 - [?] Roots: the repair drone (the install's only repair-ship class, which names the craft controller) no longer searches or repairs, idle or ordered; confirm on the bench that it repairs nothing next to a damaged ally, idle and ordered (#1772).
 - [?] Roots: a repair ship naming the repair ship controller at medium movement autonomy with a damaged ally just outside beam range stays put and keeps the target indefinitely; confirm on the bench (#1772).
-- [?] Roots: a marked freighter of a human player now goes back to mining after every finished move and once built, not only after a stop; confirm in a skirmish that freighters moved by hand return to mining at once (#1772).
 
 ## Follow-ups
 

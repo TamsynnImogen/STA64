@@ -3,7 +3,6 @@
 ## Follow-ups
 
 - [ ] Armada II family: the number of miners the computer keeps still comes from `min_resource_force` in the loaded files (`params.rs`, `mod.rs`); replace it with the engine's own rule for building freighters.
-- [ ] The plan model is built but only the scout odds and resource tendencies read it; the strategic map, goals, scheduler and fleets that read the rest are still to come (#2050).
 - [ ] A whole-number plan key written with a fraction counts as absent, and one beyond 32 bits saturates (STA64's rules; how the engines' parser treats either was not read).
 - [ ] The freighter node choice still treats an absent spread coefficient as 0; the engine's parser gives -1, which spreads nothing as well, so nothing differs, but the code comment's interim note can go when the strategic map lands (`sta_sim` economy/node_choice.rs).
 - [ ] What a plan file of zero bytes does in the engines (some Fleet Operations and Roots installs blank stock files that way) was not read; STA64 loads it as a file that defines nothing.

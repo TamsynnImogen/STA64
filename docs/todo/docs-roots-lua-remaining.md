@@ -71,7 +71,6 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 - [ ] `rallyPoint` with none set reads the yard's geometry default (out along its flattened build direction by a multiple of its radius, kept on the map), recomputed on placement and owner change; a class with `alwaysRecomputeRallyPoint` recomputes it on every use, so a script write lasts until then; otherwise a write steers every later build. Read from the executable, static. Add a test. (#2028, P1)
 - [ ] `BuildQueue:push(class)` appends while the queue is under the engine's cap, with none of the checks or charges of a player order (one new build-queue sub-edit for the unchecked push); evolvers accept it too, and what an evolver then does with a pushed class is still to be read. Read from the executable and the hook, static. Add a test. (#2028, P1)
 - [ ] Ignored on purpose: after `BuildQueue:pop()` or `clear()` while a build runs, `items` lists the running item until it finishes, where the original drops it from the list at once; the outcome is the same. Read from the executable, static. Covered by `production::script_tests::pop_and_clear_keep_the_build_in_progress_and_refund_nothing`; add a test of the `items` read. (#2028, P1)
-- [ ] Ignored on purpose: construction site `builder`, `buildClass` and the rig's `constructionObject` answer from the station being welded, which stands in for the separate site object of the original. Read from the executable, static. Covered by `producers::a_weld_links_the_rig_the_site_and_the_class_being_built`. (#2028, P1)
 
 ### Batch P2: docks, berth lines and repair (no new edit)
 
@@ -81,7 +80,6 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 - [ ] `transferRates` reads crew and officers from the class's own transfer-rate keys, like the other resources (today they read 0). Read from the executable and the loader, static. Add a test. (#2028, P2)
 - [ ] `buildFreighter()`'s freighter joins the station's berth line and queues there, and gets the spawn-cloak step; its handle still resolves on the next update (kept). Read from the executable, static. Add a test. (#2028, P2)
 - [ ] `dockingState` reads Exit for one update at the end of a visit and then 0, and the berth (`dockedShip`, `isShipDocked`, `dockedFerengi`) reads empty from then, while the trader still drives clear. Read from the executable, static. Add a test. (#2028, P2)
-- [ ] Ignored on purpose: `repairTarget = craft` repairs without showing the repair weapon's shot; the shot needs shot handles, which mission Lua v1 does not have (#2124). Covered by `docks::a_repair_target_write_on_a_craft_is_a_one_shot_repair`. (#2028, P2)
 
 ### Batch H1: client presentation (two new edits, presentation sub-variants)
 

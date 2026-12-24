@@ -3,7 +3,6 @@
 - [?] Strategic view (#365): zoom out/in in Classic and FO4. Each ship/station should switch exclusively between its hull and an icon (a solid team-colour silhouette) at the hull centre; small zoom changes near the handoff should not flicker. Check resized windows/HUD scaling, icon clicks and box selection on icons, the mark on selected icons, fleet count/folding, Tab Auto/Always/Off and constructor/station selection. Grid/height bars and stacking already exist; broader RND-27 distance-LOD/culling remains planned. See [handoff contract](docs/STRATEGIC_HANDOFF.md).
 - [x] Custom SOD blend names mapped in `render/materials.rs` (table-driven; our reading of the effect names, not engine source; unknown names log once) — #80
 - [?] Ships with weapon/effect parts (`wtractor`, `whobber`, `wtranscoil`, `xcritical05`) show them as additive glow, not plain opaque — #80
-- [?] Fog of war and shroud (RND-13): the draw is ready but the map view does not insert `FogBounds` or a `LocalPlayer` yet, so nothing shows in `--map`; `sta64 --headless --clock bench --frames 0,60 --frame-dir out --scene bench/scenes/fog.ini` (needs a GPU) shows unseen ground dimmed, never-seen ground black, round edges, and the discs following the sensors (compare `fog-off.ini`)
 
 - [x] Refit map objects, in order: (accepted: section heading line only)
   - [x] Planet look (Lighting.asi via Refit's world_planet shader) — 4fc4a88
@@ -17,8 +16,7 @@
   - [x] Background objects (suns, wrecks, gates) drawn about the eye — dee4e4b
   - [x] Planet glow lights and nebula lights (Refit `lights.rs`) — 8a95cee
   - [x] Planet city lights (need colony population) (accepted: city lights need colony population; deferred feature)
-- [?] Nebula billboards meanwhile: near fade, occlusion intensity — RND-05, #141
-  - [?] Nebula billboards (RND-05, #141): check on a map with a stock nebula (no gas recipe): puffs fade out as the camera flies into them (no hard near-plane cut) and a nebula seen through another is dimmer, not doubly bright. The fade and occlusion rules are our reading, not stock's formula (possibly part of #1622).
+- [?] Nebula billboards (RND-05, #141): check on a map with a stock nebula (no gas recipe): puffs fade out as the camera flies into them (no hard near-plane cut) and a nebula seen through another is dimmer, not doubly bright. The fade and occlusion rules are our reading, not stock's formula (possibly part of #1622).
 - [x] Asteroid fields: rocks from the engine's table (`master*`), count/radius/speeds from the ODF
 - [x] Map lights aimed by `dlight` markers; `hidden = 1` editor markers not drawn
 - [x] Select units (click / drag box) in the map view

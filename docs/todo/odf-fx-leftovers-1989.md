@@ -4,7 +4,6 @@
 
 - [?] Shot lights (Stock look): a torpedo or pulse that sets `lightColor` now lights the hulls it passes. Bench (#1772): a torpedo passing close to a ship in stock Armada II, the lit side's colour and how far it reaches, against the original.
 - [?] Fleet Operations object lights: a map object that sets `lightColor` (a glowing moon) now lights the ships near it. Bench (#1772): one such object in an Evolution map against the original, and whether a hidden object (fog) still lights.
-- [?] Point-light cap (Stock look, INTERIM): the hulls take the sixteen point lights nearest the camera, so in a fight with many lit shots a nebula's light can drop out of a hull while they fly. Bench (#1772): many torpedoes fired inside a nebula in stock Armada II; does the original keep the nebula's colour on the hulls, and how many point lights light one hull at once?
 
 ## Follow-ups
 

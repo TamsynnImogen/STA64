@@ -6,7 +6,6 @@
 
 ## Follow-ups
 
-- [ ] Formation followers and solids (ADR 0011 open question 4): a follower's slot point inside a solid's clearance that the leader's matching point is not near could fall back to the leader's track, as #1543 does for hazard nebulae. Needs a G5 amendment.
 - [ ] Goal displacement (`goal_obstacles`) could use the shield ellipsoid's bounding sphere instead of the model circle.
 - [ ] The planner blocks stations outright; the originals give their footprint a very high but finite cost. Not changed here.
 - [ ] When no straightened leg keeps the clearance, string pulling falls back to the grid's own path, whose diagonal step round a box corner can pass up to a unit or two inside the clearance (SIM-21 still steers round it).

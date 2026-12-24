@@ -4,12 +4,10 @@
 
 - [x] #1156 (bench, #1772): a nebula patch's shape on the minimap is a rounded square with a short soft edge and a flat interior, each kind in its own colour (measured, stock Armada II); drawn that way since #1861. The corner radius and edge width are invented fractions of the patch size (INTERIM, `docs/todo/fix-1861-minimap-nebula-shape.md`).
 - [?] #1156: on an Armada II map with nebulae (stock or Fleet Operations), the minimap's nebula patches are sized by the nebula model, and overlapping same-kind nebulae do not brighten where they meet (unsettled: the measured scene had one brighter strip; needs a clean scene with only two same-kind patches).
-- [?] #1156: Armada I minimap, a nebula a mission script moves: the original keeps its patch where it was until any object whose class has a `mapSprite` is created or destroyed, and then redraws the whole picture with the nebula at its new place. STA64 already behaves this way for Armada I; no change, drop the item (keep a test: moving a nebula alone does not redraw). (build-ready: A1: the minimap's map picture holds every in-bounds object whose class has a `mapSprite`; it is rebuilt on the next minimap step after any such object is constructed or destroyed, never on a move (executable, static). A2, FO 3.x, FO 4, Roots: same rebuild trigger (construction or destruction; executable, static, issue-1156 note). No per-profile change)
 
 ## Follow-ups
 
 - [x] #1156 (bench, #1772): one isolated nebula on a map of known size, at two window sizes: does the footprint side match the model sphere rule? No: the shield-ellipsoid radius does (#1808).
-- [ ] #1156 (bench, #1772): a nebula moved by a script: does its footprint wait for the next rebuild?
 - [ ] #1156 (bench, #1772): Armada I map sprite (bench): give a craft a non-uniform map sprite and compare which texture row and columns its minimap cross shows with STA64. (settled: Armada I's dot blend for a map sprite is read statically, but only with low to medium confidence: a square that is brightest on the centre cross and halves per texel away from it. Which texture row and columns the cross reads for a non-uniform sprite is the item's own bench question; read from the executable, static)
 - [ ] #1156 (bench, #1772): Armada I minimap: does a class with a map sprite always show the sprite instead of its icon? Same run as the map sprite line of this file.
 - [ ] #1156 (bench, #1772): a Fleet Operations hook-built craft class with a map sprite and no `mapSize`: the craft default or one texel.

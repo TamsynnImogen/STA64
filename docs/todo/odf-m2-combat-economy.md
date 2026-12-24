@@ -4,7 +4,6 @@
 
 - [?] Roots hit roll: in Roots, ships now miss sometimes (they always hit before); a weapon with `hitChanceMod` 1 or 2 can also miss a station. Bench (#1772): hit rates of a few weapons against a moving and a stopped ship, and a mode 1 or 2 weapon against a station, against the original.
 - [?] Roots cannon cycle: multi-delay cannons in Roots now fire in their numbered rhythm instead of one fixed delay; the spacing matches the original (bench). Still open: whether an idle pause restarts the cycle or continues it (both bench pauses fell at the cycle's end; needs a pause right after the first shot of a pair).
-- [?] `regularWeaponDelay`: after a special with the key fires, the ship's regular weapons pause. Bench (#1772): the pause length in stock Armada II against the original.
 - [?] Black holes in Fo3, FleetOps4 and Fo4: a ship with dead engines is pulled in and lost at the horizon, warp is suppressed near it. Bench (#1772): one Fleet Operations build against the original.
 
 ## Follow-ups

@@ -3,7 +3,6 @@
 ## Needs your check
 
 - [?] Every Armada II family game: a computer player's idle ship at red alert now flies after an enemy that enters its scan range (not only its weapon range), and after the enemy that hit it; in a skirmish, check that computer ships parked at their base go after a passing enemy scout, and in Roots that one at medium autonomy turns on a long-range attacker (#1772).
-- [?] Roots: a cloaked computer ship at red alert pursues too, and a scout-flagged computer ship that is not sent scouting takes part; confirm in a Roots skirmish (#1772).
 
 ## Follow-ups
 

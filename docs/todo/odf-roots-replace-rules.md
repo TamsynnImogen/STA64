@@ -6,7 +6,6 @@
 
 ## Follow-ups
 
-- [ ] `replacementEnemyOfAll` (Fleet Operations hooks): the enemy-of-all-unlike relation is not modelled; the key is read and has no effect (#2251).
 - [ ] `replacementDontRemoveFootprint` (Fleet Operations hooks): a station replacement without the key loses its grid block where the old box was in the original; STA64 keeps it. With the key, an old `destroyFootprint` footprint is not kept in the original; STA64 keeps it. Starbases are passed over by the placement test's object layer, so nothing else keeps a station off the cleared area.
 - [ ] `priorityBuild` for a race that pays on queueing (4.0 hook): the cost of the jobs the hook takes out and puts back is not traced; STA64 charges the priority job and refunds the lost one. The 3.x profile never pays on queueing (#2254).
 - [ ] Replacement weapon fire sound: the hooks play the weapon's `fireSound` after the voice line; STA64 plays none. Whether it plays at the new or the old object depends on an engine flag that is not traced.

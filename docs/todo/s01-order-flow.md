@@ -2,12 +2,10 @@
 
 ## Needs your check
 
-- [?] Bench: an armed craft without the bit refuses an attack order and still auto-fires.
 - [x] Bench: a special ordered during warp drops the warp (measured, #1772 batch 4; kept and closes in: `special_order_approach`).
 
 ## Follow-ups
 
-- [ ] `canAttack` (#1766): drop the refusal: an armed craft with `canAttack = 0` accepts and carries out a player attack order and auto-fires (measured, stock A2); the key only stops the idle/stop handler's own self-engagement and the computer player's queue/repair handlers (AI, #2050). Show the attack button in every profile. Armada I has the reader only, no consumer found. (build-ready: A2: order accepted, approach and fire, auto-fire on (measured, bench C1900-1). FO 3.x, FO 4, Roots: same idle-only reader; the hooks replace the queue handler and patch the stop handler but add no order refusal (executable, static). A1: reader, no consumer found (executable, static))
 - [ ] Attack patterns: an absent `combat` key must count as off, as for orders (`attack_modes_off`, `sta_content/src/unit.rs`, is off only for an explicit 0). Also check: Roots' transport attack without the assault test.
 - [ ] Switching off a running special without a target (speed boost, area effect, sustained beam) still runs the follow-up of a cast: with `switchToAttack` on (the default) the craft gets an attack order without a target and loses its move. Give the untargeted switch-off no follow-up.
 - [x] `warpEnable` (#1769): the cancel ends the craft's orders as a stop does; the engine keeps the order and only stops the warp (the special order replaces the craft's orders and is kept out of reach: `special_order_approach`).

@@ -7,6 +7,5 @@
 - [?] Bench check of the hook order with hook ids that share a bucket in the loader's map, before and after the map grows: do they run in the order `hook_buckets.rs` emulates? (#2028)
 - [ ] `Camera.target` reads the last Vector a script centred on; centring on an entity or a path point leaves it as it was. Decide whether those centres should read back too (still deterministic: the scripted place, not the live camera). (#2028)
 - [ ] `Entity.Type.BackgroundPlanet` and `Entity.Type.ConstructionObject` match no class label yet; the trading station, repair ship and mine array follow the loader's class tree because their engine constructors were not traced. Read the labels from the executable. (#2028)
-- [ ] Read-only shot handles after alpha (#2124): `EntityFinder`, the entity hooks and `isType` over the shots, and the shot members as reads. Until then the shot classes read nil and are counted. (#2124)
 - [ ] `Debug.commandLine` answers `mods/` without the folder, as the folder name is local. If the host's pack list ever reaches the mission in the session setup (and the replay), answer `mods/<folder>/` from it. (#2028)
 - [x] `entity.name` of a wormhole answers a script-written name, else the name its map file gives it, else "" (`Sim::name_map_wormholes`, `roots_world::gate_name`; test `world_names::a_map_wormhole_answers_the_name_its_map_gives_it`). (#2028)

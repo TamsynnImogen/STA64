@@ -15,7 +15,6 @@
 - [ ] The launcher's reach search runs over the engine's search grid, whose cells round the square outward; STA64 tests the exact square (INTERIM) (#2250).
 - [ ] A launcher with `waveEffect` set fires no probe at a point when nothing is in reach; STA64 always does (read from the executable, static) (#2250).
 - [ ] The launcher's planet target keys (`targetEnemyPlanets` and its `Only` form) make it skip craft; STA64 does not read them for a probe launcher (read from the executable, static) (#2250).
-- [ ] Each fire subtracts the launcher's special energy cost from its owner (read from the executable, static); STA64 subtracts none (#2250).
 - [ ] The launcher takes its targets in its search grid's order, which matters only where `maxTargets` cuts the list; STA64 takes them by ascending id (#2250).
 - [ ] Presentation: a probe draws its sprite and the launcher plays its fire sound in the original; STA64 draws no probe and raises no fire event for it (#2250).
 - [ ] Roots: the cloak flag is copied into the probe's scanner when it is built only, so a probe loaded from a save may no longer see cloaked craft in the original (inferred); STA64 keeps it (#2250).

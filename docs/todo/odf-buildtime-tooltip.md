@@ -2,7 +2,6 @@
 
 ## Needs your check
 
-- [?] Roots with its shipped header: a build button's officer entry at a 50 percent build-time slider shows half the officer cost, truncated, in both the short and the verbose tooltip; at 100 percent the officer cost as written.
 - [?] A station welded by a computer player, or a yard ship at a non-default build-time slider, grows face by face over its own build time and completes as the last faces appear (no jump when the hull finishes).
 
 ## Follow-ups

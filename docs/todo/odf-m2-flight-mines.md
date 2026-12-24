@@ -2,7 +2,6 @@
 
 ## Needs your check
 
-- [?] Stock Armada II, Fleet Operations: order a ship to a point well above or below it and watch the climb: STA64 now flies it level for one tick, then pitches the nose toward the point at the `pitchOmega` / `pitchAlpha` limits and climbs along the nose (read from the executable, static; bench question in #1772).
 - [?] Stock Armada II, Fleet Operations: a ship banks into its turns by `rollCoupling` (read from the executable, static; how far it banks on screen is not measured).
 - [x] Inside the too-close-to-turn band the yaw stops; STA64 keeps the pitch servo aiming at the point there so the craft still reaches the point's height. Whether the original keeps it on is not traced (bench question in #1772). (done: odf-roots-pitch-roll, #2256; settled statically: no direction servo runs there, the pitch takes the idle rule)
 
@@ -16,4 +15,3 @@
 - [x] Steep approaches in the original: how the engine handles a height left over at arrival is not traced; replace the interim settle when it is. (done: odf-roots-pitch-roll, #2256)
 - [x] Renderer at a vertical pitch: `flight_rotation` now composes the heading's yaw, the pitch and the bank as separate rotations, so the heading survives a pitch of 90 degrees; test `the_flight_rotation_keeps_the_heading_at_a_vertical_pitch` (review of #2005).
 - [x] When a pitched craft faces a target in range, pass the target's elevation (the angle from the horizontal distance and height difference) to the pitch servo as its goal instead of running the idle pitch rule. (fix: Settled: a smooth craft standing still and shooting steers its direction toward the target, which sets both the pitch goal (the target's elevation angle) and the yaw goal; so a craft facing a target in range pitches toward it. STA64's facing step runs the idle pitch rule instead; read from the executable, static) (done: odf-roots-hit-and-arcs)
-- [ ] Deferred from this slice (#2004): the mine array keys (`acceleration`, `drag`, `returnSpeed`, `slowDownDist`, `accelCont`) and the asteroid force model (`orbitingSpeed`) are done on main; left are `trekPhysicsFile` with its match option and Armada I's docking turn cap (`yawRotationRate`), each on its own line. (build-ready: Mine array keys and orbitingSpeed: implemented (key files status yes). trekPhysicsFile and yawRotationRate: see their own items)

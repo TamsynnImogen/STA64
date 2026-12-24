@@ -7,7 +7,6 @@
 
 ## Follow-ups
 
-- [ ] A mining shot still alive when its freighter stops working the node (a stop, a full hold, the trip to the dock) mines nothing more in STA64; the originals' shot mines on for the rest of its life, even from afar (interim).
 - [ ] The mining weapon's shot delay is the weapon's own: the crew and effect factors the engine's shot delay applies to combat weapons are not applied to mining weapons (the shipped mining weapons turn the crew factor off; effects not checked).
 - [ ] Campaign difficulty control: STA64 reads the level from the settings file only. Where each original's menus set the single-player difficulty is not measured; add the control there (and a hardcore choice where the game has one).
 - [ ] The campaign difficulty's other readers (damage, special-weapon fire, computer-player handicaps) are not applied; only mining reads it.

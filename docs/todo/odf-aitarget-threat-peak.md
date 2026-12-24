@@ -1,9 +1,5 @@
 # AItargetLocation: the temporal weapon's threat-peak score (PR #2556)
 
-## Needs your check
-
-- [?] Armada II family: a computer ship with a temporal (stasis) weapon that is not under fire now casts it at the most threatening enemy group its team has seen, also far beyond the weapon's range, as long as one enemy is within reach. Confirm in a Roots skirmish.
-
 ## Follow-ups
 
 - [ ] Which AI step carries a team's map pass, interim: where the original's step count starts against the game clock is not measured, so STA64 counts from clock zero (`map_pass_due` in `crates/sta_sim/src/threat_peak.rs`); it shifts when a peak is refreshed, never what it holds.
