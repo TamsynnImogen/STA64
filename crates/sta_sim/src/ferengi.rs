@@ -6,6 +6,10 @@
 //! static):
 //!
 //! - Its home is where it came into play: its placement on the map, or where it became unowned.
+//!   The marauders a match sends in come into play at a random point off the map
+//!   ([`Sim::off_map_pose`]), one at a time while there are fewer scavengers than seats, so an
+//!   arrival counts until it is destroyed.
+//! - No map edge holds it, nor a derelict from the moment it is towed (every tick, and for good).
 //! - While idle (no move under way) it looks for the nearest derelict craft (distance with
 //!   altitude, no range limit) every [`SALVAGE_SEARCH_TICKS`]; a station is never taken. Finding
 //!   none, it stays where it is.
@@ -13,13 +17,17 @@
 //!   of its maximum or more (`step_salvage`), the derelict is still derelict, nobody tows it, no
 //!   hiding nebula covers it and no other scavenger going for it is closer. Otherwise it gives up
 //!   and flies home.
-//! - In range it fires its tractor and tows the derelict home; as the tow begins the computer
-//!   warns the derelict's owner ([`SimEvent::SalvageTowStarted`]). Within [`SALVAGE_HOME_REACH`] of
-//!   home the derelict is gone (stolen), its own hull and crew are restored and it stays there.
+//! - In range it fires its tractor. Whenever it holds a derelict and has no move under way:
+//!   within [`SALVAGE_HOME_REACH`] of home the derelict is gone (stolen), its own hull and crew
+//!   are restored and it stays there; else it sets off home and the computer warns the derelict's
+//!   owner ([`SimEvent::SalvageTowStarted`]). When a way home of the same tow ended elsewhere, it
+//!   first takes a new home at a random point off the map.
 //!
-//! The marauders STA64 sends in from the edge (`step_ferengi`) stand in for the original's
-//! off-map arrivals: they have no home row, carry their tow over the nearest edge and leave with
-//! it. Armada I keeps the earlier search and exit (its controller is not traced).
+//! Armada I keeps the earlier search and leaves over the nearest map edge with its tow (its
+//! controller is not traced). The traders still come and go at the map edge (`spawn_pose`,
+//! [`exit_point`]).
+
+use std::collections::BTreeSet;
 
 use sta_content::{ContentDb, def::FerengiRole};
 use sta_core::{ContentKey, EntityId, Fixed, TICK_HZ, Tick, Vec3};
@@ -48,6 +56,8 @@ type VisitRows = Vec<(EntityId, Tick)>;
 pub(crate) type FerengiRec = (bool, VisitRows);
 /// An unowned scavenger's home and the derelict it goes for (Armada II family).
 pub(crate) type SalvageRec = (Vec<(EntityId, Vec3)>, Vec<(EntityId, EntityId)>);
+/// The unowned scavengers on their way home with a tow ([`Ferengi::homebound`]).
+pub(crate) type HomeboundRec = Vec<EntityId>;
 
 /// The dispatch switches and the remaining marauder pool. All three defaults
 /// are read from the Armada II executable, static.
@@ -74,6 +84,8 @@ pub(crate) struct Ferengi {
     homes: Table<Vec3>,
     /// Armada II family: the derelict each unowned scavenger goes for.
     pursuits: Table<EntityId>,
+    /// Armada II family: the unowned scavengers that set off home with the derelict they tow.
+    homebound: BTreeSet<EntityId>,
 }
 
 impl Ferengi {
@@ -101,6 +113,7 @@ impl Ferengi {
         self.visits.remove(id);
         self.homes.remove(id);
         self.pursuits.remove(id);
+        self.homebound.remove(&id);
         let chasing: Vec<_> = self.pursuits.iter().filter(|(_, target)| **target == id).map(|(id, _)| id).collect();
         for scavenger in chasing {
             self.pursuits.remove(scavenger);
@@ -124,6 +137,20 @@ impl Ferengi {
         }
         self.homes = Table::from_rows(homes)?;
         self.pursuits = Table::from_rows(pursuits)?;
+        Some(())
+    }
+
+    /// The save record of the scavengers on their way home with a tow, ascending id.
+    pub(crate) fn homebound_record(&self) -> HomeboundRec {
+        self.homebound.iter().copied().collect()
+    }
+
+    /// `None` for rows out of order or repeated, or for one that is no unowned scavenger.
+    pub(crate) fn restore_homebound(&mut self, rows: HomeboundRec) -> Option<()> {
+        if rows.windows(2).any(|w| w[0] >= w[1]) || rows.iter().any(|&id| self.actors.get(id) != Some(&FerengiRole::Scavenger)) {
+            return None;
+        }
+        self.homebound = rows.into_iter().collect();
         Some(())
     }
 
@@ -189,6 +216,13 @@ impl Ferengi {
             for (id, target) in self.pursuits.iter() {
                 h.u64(u64::from(id.0));
                 h.u64(u64::from(target.0));
+            }
+        }
+        if !self.homebound.is_empty() {
+            h.str("salvage homebound");
+            h.u64(self.homebound.len() as u64);
+            for id in &self.homebound {
+                h.u64(u64::from(id.0));
             }
         }
     }
@@ -268,11 +302,9 @@ impl Sim {
                 if count < self.players.len().min(21)
                     && let Some(key) = template(&db, SCAVENGER_ODF, FerengiRole::Scavenger)
                 {
-                    let (pos, heading) = spawn_pose(bounds, self.units.next_id().0);
-                    if let Some(id) = self.spawn_unqueued_def(key, NEUTRAL, pos, heading) {
+                    let (pos, heading) = self.off_map_pose().expect("the map has bounds");
+                    if self.spawn_unqueued_def(key, NEUTRAL, pos, heading).is_some() {
                         self.ferengi.policy.marauders -= 1;
-                        // An arrival from the edge leaves over it again (module notes).
-                        self.ferengi.homes.remove(id);
                     }
                 }
             }
@@ -282,13 +314,13 @@ impl Sim {
         }
 
         if db.profile().is_armada2() {
-            self.step_salvage(&db, bounds);
+            self.step_salvage(&db);
             return;
         }
         // Active tows are checked each tick. Searching the unit list for a
         // new wreck is only needed twice a second.
         let search = self.clock.is_multiple_of(TICK_HZ as Tick / 2);
-        let mut claimed = std::collections::BTreeSet::new();
+        let mut claimed = BTreeSet::new();
         let scavengers: Vec<_> = self
             .ferengi
             .actors
@@ -322,7 +354,7 @@ impl Sim {
                     let goal = self.confinement.active_volume(ship)
                         .map_or(edge, |volume| volume.check(edge, true).position);
                     if crate::combat::weapons::flat(pos, goal).1 <= Fixed::from_int(40) {
-                        self.retire(target);
+                        self.take_derelict(target);
                         self.retire(id);
                     } else {
                         self.set_target(id, Some(goal));
@@ -378,7 +410,7 @@ impl Sim {
     }
 
     /// The Armada II family's salvage controller for every unowned scavenger (module notes).
-    fn step_salvage(&mut self, db: &ContentDb, bounds: (Vec3, Vec3)) {
+    fn step_salvage(&mut self, db: &ContentDb) {
         // INTERIM: one match-wide search phase; the original times each scavenger from its start.
         let search = self.clock.is_multiple_of(SALVAGE_SEARCH_TICKS);
         let scavengers: Vec<_> = self
@@ -389,6 +421,7 @@ impl Sim {
             .map(|(id, _)| id)
             .collect();
         for id in scavengers {
+            self.lift_map_limit(id);
             // Without a tractor the controller never searches.
             let Some((slot, range, towing)) = self.scavenger_tractor(db, id) else {
                 continue;
@@ -402,40 +435,35 @@ impl Sim {
                 continue;
             };
             let (pos, idle, hull) = (ship.pos, ship.target.is_none(), ship.hull);
-            let home = self.ferengi.homes.get(id).copied();
+            // Every scavenger has a home from the moment it came into play.
+            let Some(&home) = self.ferengi.homes.get(id) else { continue };
             if let Some(wreck) = towing {
+                self.lift_map_limit(wreck);
+                // Taking the derelict in tow ends the flight to it.
                 let begins = self.ferengi.pursuits.remove(id).is_some();
-                if self.is_derelict(wreck) != Some(true) {
+                if self.is_derelict(wreck) != Some(true) || !(begins || idle) {
                     continue;
                 }
-                if begins {
-                    self.events.push(SimEvent::SalvageTowStarted { id: wreck });
-                }
-                match home {
-                    Some(home) if crate::combat::weapons::flat(pos, home).1 <= Fixed::from_int(SALVAGE_HOME_REACH) => {
-                        self.release_tractor(id, slot);
-                        self.retire(wreck);
-                        let ship = self.units.get_mut(id).expect("live scavenger");
-                        ship.hull[0] = ship.hull[1];
-                        if let Some(crew) = ship.crew.as_mut() {
-                            crew[0] = crew[1];
-                        }
+                if crate::combat::weapons::flat(pos, home).1 <= Fixed::from_int(SALVAGE_HOME_REACH) {
+                    self.release_tractor(id, slot);
+                    self.take_derelict(wreck);
+                    let ship = self.units.get_mut(id).expect("live scavenger");
+                    ship.target = None;
+                    ship.hull[0] = ship.hull[1];
+                    if let Some(crew) = ship.crew.as_mut() {
+                        crew[0] = crew[1];
                     }
-                    Some(home) => self.set_target(id, Some(home)),
-                    None => {
-                        let edge = exit_point(pos, bounds);
-                        // Navigation clamps goals inside the map. A tow can never reach
-                        // the raw edge if the boundary inset exceeds the exit tolerance.
-                        let goal = self.units.get(id).and_then(|ship| self.confinement.active_volume(ship))
-                            .map_or(edge, |volume| volume.check(edge, true).position);
-                        if crate::combat::weapons::flat(pos, goal).1 <= Fixed::from_int(40) {
-                            self.retire(wreck);
-                            self.retire(id);
-                        } else {
-                            self.set_target(id, Some(goal));
-                        }
-                    }
+                    continue;
                 }
+                let mut goal = home;
+                if !self.ferengi.homebound.insert(id)
+                    && let Some((new, _)) = self.off_map_pose()
+                {
+                    self.ferengi.homes.insert(id, new);
+                    goal = new;
+                }
+                self.set_target(id, Some(goal));
+                self.events.push(SimEvent::SalvageTowStarted { id: wreck });
                 continue;
             }
 
@@ -457,7 +485,7 @@ impl Sim {
                     && self.weapons.hidden().binary_search(&wreck).is_err();
                 let Some(at) = at.filter(|_| may_go) else {
                     self.ferengi.pursuits.remove(id);
-                    self.set_target(id, Some(home.unwrap_or_else(|| exit_point(pos, bounds))));
+                    self.set_target(id, Some(home));
                     continue;
                 };
                 if crate::combat::weapons::flat(pos, at).1 > range
@@ -477,8 +505,25 @@ impl Sim {
                     .map(|unit| unit.id);
                 if let Some(wreck) = nearest {
                     self.ferengi.pursuits.insert(id, wreck);
+                    self.ferengi.homebound.remove(&id);
                 }
             }
+        }
+    }
+
+    /// No map edge holds `id` any more.
+    fn lift_map_limit(&mut self, id: EntityId) {
+        if let Some(unit) = self.units.get(id) {
+            self.confinement.set(unit, false);
+        }
+    }
+
+    /// Takes `wreck` out of the match without a death; its owner is out with its last one.
+    fn take_derelict(&mut self, wreck: EntityId) {
+        let owner = self.units.get(wreck).map(|unit| unit.owner);
+        self.retire(wreck);
+        if let Some(owner) = owner {
+            self.check_robbed_seat(owner);
         }
     }
 
@@ -565,13 +610,21 @@ mod tests {
         scenario_for(Profile::Sta2Classic)
     }
 
+    /// The fixture tractor's `lifeSpan`: shorter than any way home below.
+    const TRACTOR_LIFE: Tick = TICK_HZ as Tick;
+
     fn scenario_for(profile: Profile) -> (Sim, Arc<ContentDb>, EntityId) {
+        scenario_with(profile, &[1])
+    }
+
+    /// Seat 1 owns the derelict-to-be and a port; the other `seats` own nothing.
+    fn scenario_with(profile: Profile, seats: &[u8]) -> (Sim, Arc<ContentDb>, EntityId) {
         let mut tractor = WeaponDef::new("fixture_tractor", "tractor_bm", WeaponKind::Beam);
         tractor.range = Fixed::from_int(200);
         tractor.a2_special = Some(A2SpecialDef {
             effect: A2Effect::TractorBeam(Fixed::from_int(25)),
             target: A2Target::Entity,
-            flight: 30 * TICK_HZ as Tick,
+            flight: TRACTOR_LIFE,
             duration: 0,
             max_targets: 1,
             hit_condition: 0,
@@ -628,12 +681,12 @@ mod tests {
             seed: 42,
             map: Arc::new(map),
             content: db.clone(),
-            players: vec![PlayerSetup {
-                id: owner,
-                team: TeamId(1),
+            players: seats.iter().map(|&seat| PlayerSetup {
+                id: PlayerId(seat),
+                team: TeamId(seat),
                 race: String::new(),
                 control: Control::Idle,
-            }],
+            }).collect(),
             options: GameOptions::default(),
         });
         let wreck = sim
@@ -669,7 +722,7 @@ mod tests {
         assert_eq!(sim.is_derelict(wreck), Some(true));
         assert_eq!(sim.ferengi.actors.len(), 2);
         let start = sim.units.get(wreck).unwrap().pos;
-        for _ in 0..(12 * TICK_HZ) {
+        for _ in 0..(30 * TICK_HZ) {
             sim.step(&[]);
             if sim.units.get(wreck).is_some_and(|unit| unit.pos != start) {
                 break;
@@ -678,14 +731,14 @@ mod tests {
         assert_ne!(sim.units.get(wreck).expect("wreck in tow").pos, start);
         let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
 
-        for _ in 0..(14 * TICK_HZ) {
+        for _ in 0..(40 * TICK_HZ) {
             sim.step(&[]);
             restored.step(&[]);
         }
         assert_eq!(sim.digest(), restored.digest());
         assert!(
             !sim.units.contains(wreck),
-            "the tractor towed the derelict to the edge"
+            "the tractor towed the derelict off the map"
         );
         assert!(
             sim.economy
@@ -726,9 +779,10 @@ mod tests {
     #[test]
     fn a_late_derelict_is_found_by_distance_including_altitude() {
         let (mut sim, db, wreck) = scenario();
-        sim.step(&[]);
-        let scav = sim.ferengi.actors.iter().find(|(_, role)| **role == FerengiRole::Scavenger).unwrap().0;
-        let origin = sim.units.get(scav).unwrap().pos;
+        // On the map, whose edges would hold the wrecks beside an arrival.
+        sim.ferengi.spawn = false;
+        let origin = Vec3 { x: Fixed::from_int(-600), ..Vec3::ZERO };
+        let scav = sim.spawn_def(db.key(SCAVENGER_ODF).unwrap(), NEUTRAL, origin, (Fixed::ZERO, Fixed::ONE)).unwrap();
         let other = sim.spawn_def(db.key("wreck").unwrap(), PlayerId(1), origin, (Fixed::ZERO, Fixed::ONE)).unwrap();
         sim.units.get_mut(other).unwrap().pos.y = Fixed::from_int(180);
         sim.units.get_mut(wreck).unwrap().pos = Vec3 {
@@ -818,6 +872,174 @@ mod tests {
             sim.step(&[]);
         }
         assert_eq!(sim.units.get(scav).unwrap().pos, home);
+    }
+
+    /// Whether `at` lies outside the test map.
+    fn off_map(at: Vec3) -> bool {
+        let edge = Fixed::from_int(800);
+        at.x < -edge || at.x > edge || at.z < -edge || at.z > edge
+    }
+
+    fn derelict(sim: &mut Sim, id: EntityId) {
+        sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(id, Fixed::ZERO)) }]);
+    }
+
+    /// Steps until `done`, at most a minute and a half.
+    fn until(sim: &mut Sim, what: &str, done: impl Fn(&Sim) -> bool) {
+        for _ in 0..(90 * TICK_HZ) {
+            if done(sim) {
+                return;
+            }
+            sim.step(&[]);
+        }
+        panic!("never: {what}");
+    }
+
+    #[test]
+    fn a_marauder_waits_off_the_map_steals_from_there_and_keeps_counting() {
+        let (mut sim, db, wreck) = scenario_for(Profile::Fo4);
+        sim.ferengi.policy.can_trade = false;
+        sim.step(&[]);
+        let marauders = |sim: &Sim| sim.ferengi.actors.iter().map(|(id, _)| id).collect::<Vec<_>>();
+        let [scav] = marauders(&sim)[..] else { panic!("one arrival") };
+        let home = sim.units.get(scav).unwrap().pos;
+        assert!(off_map(home));
+        assert_eq!(sim.ferengi.homes.get(scav), Some(&home));
+        // Nothing to salvage: it waits there, and with one seat no other one comes.
+        for _ in 0..(2 * SPAWN_INTERVAL) {
+            sim.step(&[]);
+        }
+        assert_eq!((marauders(&sim), sim.units.get(scav).unwrap().pos), (vec![scav], home));
+
+        // The map edge held the derelict until it was towed.
+        assert_eq!(sim.confinement.flag(sim.units.get(wreck).unwrap()), Some(true));
+        derelict(&mut sim, wreck);
+        until(&mut sim, "the derelict crosses the edge", |sim| sim.units.get(wreck).is_some_and(|u| off_map(u.pos)));
+        until(&mut sim, "the derelict is taken", |sim| !sim.units.contains(wreck));
+        let ship = sim.units.get(scav).expect("the marauder stays");
+        assert!(crate::combat::weapons::flat(ship.pos, home).1 <= Fixed::from_int(SALVAGE_HOME_REACH));
+
+        // It comes back for another one, and is still the only one.
+        let second = sim.spawn_def(db.key("wreck").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        derelict(&mut sim, second);
+        until(&mut sim, "the second derelict is taken", |sim| !sim.units.contains(second));
+        assert_eq!(marauders(&sim), [scav]);
+        assert_eq!(sim.ferengi.policy.marauders, MARAUDERS_PER_MATCH - 1);
+        // Only its end makes room for the next.
+        sim.retire(scav);
+        until(&mut sim, "the next arrival", |sim| !marauders(sim).is_empty());
+        assert_eq!(sim.ferengi.policy.marauders, MARAUDERS_PER_MATCH - 2);
+    }
+
+    #[test]
+    fn a_tow_outlasts_the_tractor_ordnances_life() {
+        let (mut sim, db, scav, wreck, _) = placed(100);
+        let towing = |sim: &Sim| sim.scavenger_tractor(&db, scav).unwrap().2 == Some(wreck);
+        until(&mut sim, "the tow", |sim| towing(sim));
+        let (mut ticks, mut warned) = (0, 0);
+        while sim.units.contains(wreck) {
+            assert!(towing(&sim), "dropped after {ticks} ticks");
+            warned += sim.step(&[]).events.iter().filter(|e| matches!(e, SimEvent::SalvageTowStarted { .. })).count();
+            ticks += 1;
+        }
+        assert!(ticks > 2 * TRACTOR_LIFE, "a way home of {ticks} ticks");
+        assert_eq!(warned, 1, "one tow, one warning");
+    }
+
+    /// Three seats at war with one ship each; the first one's becomes a derelict that a marauder takes.
+    fn robbed_seat() -> (Sim, EntityId, EntityId) {
+        let (mut sim, db, wreck) = scenario_with(Profile::Fo4, &[1, 2, 3]);
+        sim.ferengi.policy.can_trade = false;
+        let port = sim.units.iter().find(|u| u.kind == EntityKind::Station).unwrap().id;
+        sim.retire(port);
+        let mut ship = |seat, z| sim.spawn_def(db.key("wreck").unwrap(), PlayerId(seat),
+            Vec3 { x: Fixed::from_int(-700), z: Fixed::from_int(z), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        ship(2, 700);
+        let last = ship(3, -700);
+        derelict(&mut sim, wreck);
+        assert!(!sim.is_eliminated(PlayerId(1)), "the others still fight, and it may be crewed again");
+        (sim, wreck, last)
+    }
+
+    #[test]
+    fn a_stolen_last_ship_eliminates_its_owner() {
+        let (mut sim, wreck, _) = robbed_seat();
+        while sim.units.contains(wreck) {
+            assert!(!sim.is_eliminated(PlayerId(1)) && sim.clock < 90 * TICK_HZ as Tick);
+            sim.step(&[]);
+        }
+        assert!(sim.is_eliminated(PlayerId(1)));
+        assert_eq!(sim.winners(), None, "two seats fight on");
+    }
+
+    #[test]
+    fn a_derelict_dropped_off_the_map_does_not_keep_its_seat_in() {
+        let (mut sim, wreck, last) = robbed_seat();
+        until(&mut sim, "the derelict crosses the edge", |sim| sim.units.get(wreck).is_some_and(|u| off_map(u.pos)));
+        sim.ferengi.spawn = false;
+        let scav = sim.ferengi.actors.iter().next().unwrap().0;
+        sim.retire(scav);
+        for _ in 0..TICK_HZ {
+            sim.step(&[]);
+        }
+        assert!(off_map(sim.units.get(wreck).unwrap().pos) && !sim.is_eliminated(PlayerId(1)));
+        derelict(&mut sim, last);
+        assert!(sim.is_eliminated(PlayerId(1)) && sim.is_eliminated(PlayerId(3)));
+        assert_eq!(sim.winners(), Some(vec![PlayerId(2)]));
+    }
+
+    #[test]
+    fn a_failed_way_home_takes_a_new_home_off_the_map_and_warns_again() {
+        let (mut sim, db, scav, wreck, home) = placed(100);
+        until(&mut sim, "the way home", |sim| sim.ferengi.homebound.contains(&scav));
+        assert_eq!(sim.ferengi.homes.get(scav), Some(&home));
+        // The way home ends short of it.
+        sim.set_target(scav, None);
+        let mut back = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+        assert_eq!(back.digest(), sim.digest());
+        let mut unmarked = back.clone();
+        unmarked.ferengi.homebound.clear();
+        assert_ne!(unmarked.digest(), sim.digest(), "the mark is hashed");
+
+        let warned = |sim: &mut Sim| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::SalvageTowStarted { id } if *id == wreck));
+        assert!(warned(&mut sim) && warned(&mut back), "the owner is warned again, after a load too");
+        let new = *sim.ferengi.homes.get(scav).unwrap();
+        assert!(off_map(new));
+        assert_eq!(back.ferengi.homes.get(scav), Some(&new));
+        until(&mut sim, "the derelict is taken", |sim| !sim.units.contains(wreck));
+        let at = sim.units.get(scav).unwrap().pos;
+        assert!(crate::combat::weapons::flat(at, new).1 <= Fixed::from_int(SALVAGE_HOME_REACH));
+        // The next tow starts afresh: its first way home keeps that home.
+        let second = sim.spawn_def(db.key("wreck").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        derelict(&mut sim, second);
+        until(&mut sim, "the second derelict is taken", |sim| !sim.units.contains(second));
+        assert_eq!(sim.ferengi.homes.get(scav), Some(&new));
+    }
+
+    #[test]
+    fn a_derelict_within_reach_of_home_is_taken_without_a_warning() {
+        let (mut sim, db, scav, wreck, _) = placed(100);
+        sim.retire(scav);
+        // The derelict is in the tractor's range from here.
+        let home = Vec3 { x: Fixed::from_int(150), ..Vec3::ZERO };
+        let scav = sim.spawn_def(db.key(SCAVENGER_ODF).unwrap(), NEUTRAL, home, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let mut warned = false;
+        for _ in 0..(20 * TICK_HZ) {
+            warned |= sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::SalvageTowStarted { .. }));
+        }
+        assert!(!sim.units.contains(wreck));
+        assert_eq!(sim.units.get(scav).unwrap().pos, home);
+        assert!(!warned);
+    }
+
+    #[test]
+    fn a_snapshot_with_bad_homebound_rows_is_refused() {
+        use crate::snapshot::chain;
+        let (sim, db, scav, wreck, _) = placed(100);
+        let load = |rows: Vec<EntityId>| Sim::from_snapshot(&chain::with(&sim.snapshot(), chain::HOMEBOUND, postcard::to_allocvec(&rows).unwrap()), Some(db.clone()));
+        assert!(load(vec![scav]).is_ok());
+        assert!(load(vec![wreck]).is_err(), "no scavenger");
+        assert!(load(vec![scav, scav]).is_err(), "a repeated row");
     }
 
     #[test]

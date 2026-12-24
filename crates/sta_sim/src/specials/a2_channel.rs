@@ -281,7 +281,8 @@ impl Sim {
 }
 
 /// Rule: a tractor beam ends once its target's centre is more than this multiple of the weapon's
-/// `range` from its owner's, in three dimensions, in every game (read from the executables, static).
+/// `range` from its owner's, in three dimensions (Armada II family, read from the executables, static).
+/// INTERIM for Armada I, whose tractor beam update has no such test (static).
 const TRACTOR_BREAK_RANGES: (i32, i32) = (5, 2);
 
 fn tractor_broken(owner: sta_core::Vec3, target: sta_core::Vec3, range: Fixed) -> bool {

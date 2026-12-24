@@ -294,3 +294,175 @@ fn mission_allies_on_different_teams_win_together_only_when_mutual() {
     sim.step(&[rel(3, 1)]);
     assert_eq!(sim.winners(), Some(vec![PlayerId(1), PlayerId(3)]));
 }
+
+use sta_content::Profile;
+
+const ORIGINALS: [Profile; 5] =
+    [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// Seats `(player, team)` with one crewed ship each, in seat order.
+fn crewed(profile: Profile, seats: &[(u8, u8)]) -> (Sim, Vec<EntityId>) {
+    let unit = |name, class| {
+        let mut def = sta_content::UnitDef::new(name, class);
+        def.hull = Fixed::from_int(100);
+        def.crew = Fixed::from_int(20);
+        def.maximum_crew = Some(def.crew);
+        def
+    };
+    // Native has no derelicts of its own; a mount that turns crew losses on gives it some.
+    let features = if profile == Profile::Native { Profile::Sta2Classic } else { profile }.features();
+    let content = Arc::new(sta_content::ContentDb::builder().profile(profile).features(features)
+        .unit(unit("ship", "craft")).unit(unit("base", "starbase")).build().unwrap());
+    let key = content.key("ship").unwrap();
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 7, content, map: Arc::new(sta_content::MapDef::empty()),
+        players: seats.iter().map(|&(id, team)| PlayerSetup {
+            id: PlayerId(id), team: TeamId(team), race: String::new(), control: Control::Idle,
+        }).collect(),
+        options: GameOptions::default(),
+    });
+    let ships = seats.iter().map(|&(id, _)| {
+        sim.spawn_def(key, PlayerId(id), p(4000 * i32::from(id), 2000), (Fixed::ZERO, Fixed::ONE)).unwrap()
+    }).collect();
+    (sim, ships)
+}
+
+/// Sets a unit's crew; the seats eliminated on that tick.
+fn crew(sim: &mut Sim, id: EntityId, crew: i32) -> Vec<PlayerId> {
+    let out = sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(id, Fixed::from_int(crew))) }]);
+    assert_eq!(sim.is_derelict(id), Some(crew == 0), "{:?}", sim.content.as_ref().unwrap().profile());
+    out.events.iter().filter_map(|e| match e { SimEvent::PlayerEliminated { player } => Some(*player), _ => None }).collect()
+}
+
+#[test]
+fn a_seat_left_with_derelicts_alone_loses_at_once_in_every_original() {
+    for profile in ORIGINALS {
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2)]);
+        let base = sim.content.as_ref().unwrap().key("base").unwrap();
+        let base = sim.spawn_def(base, PlayerId(2), p(8000, 6000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        assert!(crew(&mut sim, ships[1], 0).is_empty(), "{profile:?}: the station is crewed");
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.winners(), None, "{profile:?}: a derelict and a crewed station stay in");
+        assert_eq!(crew(&mut sim, base, 0), [PlayerId(2)], "{profile:?}: a derelict station does not count either");
+        assert_eq!(sim.winners(), Some(vec![PlayerId(1)]), "{profile:?}");
+    }
+    let (mut sim, ships) = crewed(Profile::Native, &[(1, 1), (2, 2)]);
+    assert!(crew(&mut sim, ships[1], 0).is_empty());
+    assert_eq!(sim.winners(), None, "Native keeps its rule");
+}
+
+#[test]
+fn a_seat_with_a_derelict_and_one_crewed_ship_stays_in() {
+    for profile in ORIGINALS {
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2)]);
+        let key = sim.unit(ships[1]).unwrap().def;
+        let second = sim.spawn_def(key, PlayerId(2), p(8000, 6000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        assert!(crew(&mut sim, ships[1], 0).is_empty());
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        assert!(!sim.is_eliminated(PlayerId(2)) && sim.winners().is_none(), "{profile:?}");
+        assert_eq!(crew(&mut sim, second, 0), [PlayerId(2)], "{profile:?}");
+    }
+}
+
+/// While others still fight, a seat of derelicts is only left out: re-crewed, it counts again.
+#[test]
+fn a_re_crewed_derelict_brings_its_seat_back() {
+    for profile in ORIGINALS {
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2), (3, 3)]);
+        assert!(crew(&mut sim, ships[1], 0).is_empty(), "{profile:?}");
+        let order = player_order(2, 1, Order::Stop { units: vec![ships[1]] });
+        let refused = SimEvent::Rejected { player: PlayerId(2), seq: 1 };
+        assert!(!sim.step(&[order]).events.contains(&refused), "{profile:?}: it keeps its orders");
+
+        let mut back = sim.clone();
+        assert!(crew(&mut back, ships[1], 10).is_empty());
+        assert_eq!(crew(&mut back, ships[2], 0), [], "{profile:?}: two crewed seats left");
+        assert_eq!(back.winners(), None);
+
+        assert_eq!(crew(&mut sim, ships[2], 0), [PlayerId(2), PlayerId(3)], "{profile:?}: one crewed seat left");
+        assert_eq!(sim.winners(), Some(vec![PlayerId(1)]));
+        crew(&mut sim, ships[1], 10);
+        assert_eq!(sim.winners(), Some(vec![PlayerId(1)]), "{profile:?}: the match stays over");
+    }
+}
+
+#[test]
+fn derelicts_end_no_mission_and_no_match_without_a_crewed_seat() {
+    for profile in ORIGINALS {
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2)]);
+        sim.scripted_mission = true;
+        assert!(crew(&mut sim, ships[1], 0).is_empty(), "{profile:?}: the script decides");
+
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2)]);
+        let both: Vec<_> = ships.iter().enumerate().map(|(i, &id)| Command {
+            player: PlayerId::SCRIPT, seq: i as u32, kind: CommandKind::Edit(Edit::UnitCrew(id, Fixed::ZERO)),
+        }).collect();
+        sim.step(&both);
+        assert_eq!(sim.winners(), None, "{profile:?}: nobody has won");
+        assert!(sim.victory.eliminated().is_empty());
+    }
+}
+
+/// A result still warping in has no side: it does not keep its seat in, and does not end it either.
+#[test]
+fn a_seat_with_only_a_result_warping_in_is_left_out_until_it_arrives() {
+    use crate::warp_in::{Flight, Phase, WarpIns};
+    let warping = |seats: &[(u8, u8)]| {
+        let (mut sim, ships) = crewed(Profile::Fo4, seats);
+        let key = sim.unit(ships[0]).unwrap().def;
+        let result = sim.spawn_def(key, crate::world::NEUTRAL, p(-9000, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let flight = Flight { owner: PlayerId(2), phase: Phase::Holding { until: 60 }, tested: false, speed_set: false };
+        sim.warp_ins = WarpIns::from_rows(vec![(result, flight)], |_, _| true).unwrap();
+        (sim, ships, result)
+    };
+    let kill = |id| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Hull(id, Fixed::ZERO)) };
+
+    let (mut sim, ships, result) = warping(&[(1, 1), (2, 2), (3, 3)]);
+    sim.step(&[kill(ships[1])]);
+    for _ in 0..90 {
+        sim.step(&[]);
+    }
+    assert!(!sim.units.contains(ships[1]) && !sim.is_eliminated(PlayerId(2)));
+    assert_eq!(sim.unit(result).unwrap().owner, PlayerId(2), "it arrives");
+    assert_eq!(crew(&mut sim, ships[2], 0), [], "and counts");
+
+    let (mut sim, ships, _) = warping(&[(1, 1), (2, 2)]);
+    sim.step(&[kill(ships[1])]);
+    sim.step(&[]);
+    assert!(sim.is_eliminated(PlayerId(2)));
+    assert_eq!(sim.winners(), Some(vec![PlayerId(1)]));
+}
+
+#[test]
+fn armada_one_multiplayer_leaves_derelicts_out() {
+    let mut ship = sta_content::UnitDef::new("ship", "craft");
+    ship.hull = Fixed::from_int(100);
+    ship.crew = Fixed::from_int(20);
+    ship.maximum_crew = Some(ship.crew);
+    let content = Arc::new(sta_content::ContentDb::builder().profile(Profile::Sta1Classic)
+        .features(Profile::Sta1Classic.features()).unit(ship).build().unwrap());
+    let play = |mode, teams, ships: usize| {
+        let (cfg, mut spawn) = armada_one_setup(mode, teams);
+        for command in &mut spawn {
+            if let CommandKind::Edit(Edit::Spawn { odf, .. }) = &mut command.kind {
+                *odf = content.key("ship").unwrap();
+            }
+        }
+        let mut sim = Sim::from_setup(&GameSetup { content: content.clone(), ..cfg });
+        sim.step(&spawn[..ships]);
+        assert_eq!(sim.winners(), None);
+        let last = sim.units.iter().find(|u| usize::from(u.owner.0) == ships - 1).unwrap().id;
+        crew(&mut sim, last, 0);
+        sim
+    };
+    let sim = play(ArmadaOneDiplomacy::Teams, [0, 1, 2, 3], 2);
+    assert_eq!(sim.winners(), Some(vec![PlayerId(0)]));
+    // Allies that have not agreed to share the win: the derelict's seat waits with them.
+    let sim = play(ArmadaOneDiplomacy::Alliances, [0, 0, 0, 3], 4);
+    assert_eq!(sim.winners(), None);
+    assert!(!sim.is_eliminated(PlayerId(3)));
+}

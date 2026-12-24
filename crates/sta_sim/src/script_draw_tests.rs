@@ -107,6 +107,7 @@ fn load_with(sim: &Sim, rows: &ScriptDrawRows) -> Result<Sim, SnapshotError> {
     after.extend(postcard::to_allocvec(&sim.scripted_mission).unwrap());
     after.extend(postcard::to_allocvec(&sim.ferengi.salvage_record()).unwrap());
     after.extend(postcard::to_allocvec(&sim.ai_team_rows()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.ferengi.homebound_record()).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later record is last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before it").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());

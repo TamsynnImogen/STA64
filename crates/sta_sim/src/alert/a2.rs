@@ -31,10 +31,10 @@
 //! Under Roots, whose assist attacks only at high movement autonomy, this branch is a computer
 //! craft's only answer to an attacker at medium or low autonomy.
 //!
-//! Not modelled: the engine also skips a craft wearing a hologram effect unless a flag of that
-//! effect is set (the flag's meaning is not read; STA64's assist does not model it either), and a
-//! craft in a bio-pulse fleet (STA64 keeps no such fleet). A drawn Roots scout that is idle for
-//! the ticks before its seat's scout order arrives may pursue in STA64. The engine's routine also
+//! Not modelled: the engine also skips a craft disguised by a hologram generator (an emitter's
+//! disguise lets it pursue; STA64's assist does not model it either), and a craft in a bio-pulse
+//! fleet (STA64 keeps no such fleet). A drawn Roots scout that is idle for the ticks before its
+//! seat's scout order arrives may pursue in STA64. The engine's routine also
 //! needs the craft on the map's ground plan. TODO `docs/todo/odf-ainame-red-alert-pursuit.md`.
 
 use sta_core::{EntityId, TICK_HZ};

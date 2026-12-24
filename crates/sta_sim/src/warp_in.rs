@@ -104,6 +104,11 @@ impl WarpIns {
         self.0.get(id).copied()
     }
 
+    /// Whether a result of `player` is in flight.
+    pub(crate) fn any_of(&self, player: PlayerId) -> bool {
+        self.0.iter().any(|(_, flight)| flight.owner == player)
+    }
+
     /// The units in flight, ascending id.
     pub(crate) fn ids(&self) -> Vec<EntityId> {
         self.0.iter().map(|(id, _)| id).collect()

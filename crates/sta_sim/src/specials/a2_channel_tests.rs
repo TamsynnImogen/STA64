@@ -227,12 +227,16 @@ fn a_clairvoyant_links_target_has_a_view_row_while_the_link_runs() {
 
 /// A tractor of weapon range 300 and tow distance 50, cast at a target 200 away whose engines are off.
 fn tractor(profile: Profile) -> (Sim, EntityId, EntityId) {
+    tractor_with_life(profile, 10_000)
+}
+
+fn tractor_with_life(profile: Profile, life: sta_core::Tick) -> (Sim, EntityId, EntityId) {
     let mut beam = WeaponDef::new("tractor", "tractor_bm", WeaponKind::Beam);
     beam.base.special = Some(true);
     beam.range = Fixed::from_int(300);
     beam.a2_special = Some(A2SpecialDef {
         effect: A2Effect::TractorBeam(Fixed::from_int(50)),
-        target: A2Target::Entity, duration: 0, flight: 10_000, max_targets: 1, hit_condition: 0, projectile: false,
+        target: A2Target::Entity, duration: 0, flight: life, max_targets: 1, hit_condition: 0, projectile: false,
     });
     let db = ContentDb::builder().profile(profile).features(profile.features())
         .unit(ship("caster", &["tractor"])).unit(ship("target", &[])).weapon(beam).build().unwrap();
@@ -272,6 +276,28 @@ fn a_tractor_tows_in_three_dimensions_at_the_excess_distance_per_second_in_every
         assert!((gone - step).abs() < Fixed::from_f64(0.01), "{profile:?}: moved {gone:?}, not {step:?}");
         assert!(pos.y < Fixed::from_int(400), "{profile:?}: height counts");
         assert_eq!(beams(&sim), 1, "{profile:?}");
+    }
+}
+
+/// A tow runs past its ordnance's `lifeSpan` in every game and ends when the target's engines work
+/// again or when the player switches the weapon off (before: at the `lifeSpan`).
+#[test]
+fn a_tow_has_no_time_limit_and_ends_with_the_targets_engines_or_the_weapon() {
+    for profile in PROFILES {
+        let (mut sim, caster, target) = tractor_with_life(profile, 5);
+        for _ in 0..100 {
+            sim.step(&[]);
+        }
+        assert_eq!(beams(&sim), 1, "{profile:?}: past its life");
+        let mut off = sim.clone();
+        off.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special {
+            units: vec![caster], slot: 0, target: Target::None,
+        }) }]);
+        assert_eq!(beams(&off), 0, "{profile:?}: switched off");
+        sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(
+            crate::command::Edit::Subsystem(target, crate::command::Subsystem::Engines, true)) }]);
+        sim.step(&[]);
+        assert_eq!(beams(&sim), 0, "{profile:?}: engines back");
     }
 }
 

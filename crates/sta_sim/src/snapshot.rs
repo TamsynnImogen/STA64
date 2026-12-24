@@ -945,6 +945,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.ferengi.salvage_record()).expect("snapshot serialises"));
         // Appended in the development format: the AI-team flags mission scripts wrote.
         out.extend(postcard::to_allocvec(&self.ai_team_rows()).expect("snapshot serialises"));
+        // Appended in the development format: the unowned scavengers on their way home with a tow.
+        out.extend(postcard::to_allocvec(&self.ferengi.homebound_record()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1679,6 +1681,13 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the unowned scavengers on their way home with a tow
+        // (`ferengi::HomeboundRec`).
+        let (homebound, rest): (crate::ferengi::HomeboundRec, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -2082,6 +2091,7 @@ impl Sim {
         production.restore_officer_upgrades(officer_upgrades, &units, content.as_deref()).ok_or_else(|| corrupt("officer upgrades"))?;
         let mut ferengi = crate::ferengi::Ferengi::restore(ferengi, ferengi_policy, &units, content.as_deref(), clock).ok_or_else(|| corrupt("Ferengi lifecycle"))?;
         ferengi.restore_salvage(salvage, &units).ok_or_else(|| corrupt("scavenger homes"))?;
+        ferengi.restore_homebound(homebound).ok_or_else(|| corrupt("scavengers on their way home"))?;
         if !fleet_match.valid(content.as_deref()) {
             return Err(corrupt("invalid Fleet Operations match rules"));
         }
@@ -2870,10 +2880,10 @@ mod tests {
         // gates' last emptied queues (an empty map) and the computer players' scouting plans (an
         // empty list), the computer seats whose plan skips the replacement tech test, the fly-by
         // runs and the `warpIn` weapons' last points (three empty lists), the scripted-mission
-        // mark (one byte, false), the unowned scavengers' homes and pursuits (two empty lists) and the
-        // script AI-team flags (an empty list).
-        assert_eq!(body[body.len() - 22], 100);
-        let mut numbered = body[..body.len() - 39].to_vec();
+        // mark (one byte, false), the unowned scavengers' homes and pursuits (two empty lists), the
+        // script AI-team flags and the unowned scavengers on their way home with a tow (two empty lists).
+        assert_eq!(body[body.len() - 23], 100);
+        let mut numbered = body[..body.len() - 40].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

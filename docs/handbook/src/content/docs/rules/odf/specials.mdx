@@ -84,7 +84,9 @@ Part of [ODF files](../). The key table is on that page.
   it: each tick it pulls the target towards the owner, in three dimensions, by
   the distance beyond `targetRange` per second, and the beam ends once the two
   centres are more than a fixed multiple of the weapon's `range` apart (also
-  in three dimensions). Without the key the tractor class's own tow distance
+  in three dimensions), the target's engines work again or the weapon is
+  switched off. A tow has no time limit: the ordnance's `lifeSpan` does not end
+  it. Without the key the tractor class's own tow distance
   applies, not zero. STA64 ignores the key on the other beams.
 - **Holding beam** (`holding_bm` ordnance, every game). The first boarding
   pulse comes `boardingDelay` seconds after the beam takes hold, then one every
