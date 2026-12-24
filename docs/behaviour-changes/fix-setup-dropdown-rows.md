@@ -1,6 +1,6 @@
 # PR #TBD: open selection lists show every entry
 
-| what | profiles | before (STA64) | after | why |
+| key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | open selection list (setup sides, teams, control, lobby, options, map editor) | all | at most eight rows, the rest only by wheel or keyboard and with no sign of them | every row while the list fits the window; only a taller list scrolls, with a scroll bar | the original's list grows with its entries (read from the executable, static) |
 | where the list opens | all | below the field, above it when only that fits, else below and cut off by the window | below, else above, else moved up over the field so that it ends inside the window | follows from showing every row |

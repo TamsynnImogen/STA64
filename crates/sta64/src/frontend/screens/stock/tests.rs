@@ -914,6 +914,7 @@ fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
         assert!(!app.world_mut().query::<&Act>().iter(app.world()).any(|act| *act == Act::Launch), "{layout:?}");
         let says = |app: &mut App| {
             app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).any(|t| t.text.contains("barred cannot be played"))
+                || app.world_mut().query::<&Text>().iter(app.world()).any(|t| t.0.contains("barred cannot be played"))
         };
         assert!(says(&mut app), "{layout:?}");
         // Random never draws it.
