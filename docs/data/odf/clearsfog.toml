@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "If false the object does not clear fog or shroud"
 
 [support]
-status = { FO3 = "yes", FO4 = "yes", Roots = "partial" }
-note = "Two rules of the Fleet Operations hooks, for every class of object (read from the hooks, static): an object whose class sets the key to 0 is passed over by the fog scan, so it reveals nothing; and its own team's sight of it is not granted, so its owner sees it only through another scanner. Not so for effect objects in Roots: they give no sight, live or explored, with the key at 0 or 1, so it has no visible effect there (measured). For craft in Roots, and for every object in FO 3.x and FO 4, the grade is static. STA64 applies the first rule and keeps Roots' effect objects blind; the second rule is missing."
+status = "partial"
+note = "Two rules of the Fleet Operations hooks, for every class of object (read from the hooks, static): an object whose class sets the key to 0 is passed over by the fog scan, so it clears no live fog, while the scan that uncovers explored ground has no such test and still uncovers it; and its own team's sight of it is not granted, so its owner sees it only through another scanner. Not so for effect objects in Roots: they give no sight, live or explored, with the key at 0 or 1, so it has no visible effect there (measured). For craft in Roots, and for every object in FO 3.x and FO 4, the grade is static. STA64 follows the live and the explored scan and keeps Roots' effect objects blind; the second rule is missing."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "bench" }

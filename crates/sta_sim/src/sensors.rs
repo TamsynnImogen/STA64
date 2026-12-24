@@ -23,7 +23,9 @@
 //!   ([`crate::specials::probe`]).
 //! - Cloaked entities require a researched Armada I tachyon detector, a Roots probe that detects
 //!   cloaks, or shared allied sight.
-//! - An effect object sees nothing in Roots ([`effect_object_is_blind`]).
+//! - An object with `clearsFog = 0` (Fleet Operations hooks) sees nothing, but uncovers explored ground
+//!   ([`SightMap::explored`]).
+//! - An effect object sees nothing in Roots, and explores nothing ([`effect_object_is_blind`]).
 //! - Neutral entities (owner not seated) see nothing and are seen like any
 //!   other non-allied entity.
 //!
@@ -134,6 +136,9 @@ pub struct SightMap {
     /// confirmed allies and the old owner of a starbase it has just taken by boarding
     /// ([`Specials::capture_views`]), in seat order.
     pub shares: Vec<(PlayerId, Vec<PlayerId>)>,
+    /// Each seat's discs that uncover explored ground only, in seat order: its entities with `clearsFog = 0`.
+    #[serde(default)]
+    pub explored: Vec<(PlayerId, Vec<SightDisc>)>,
 }
 
 impl SightMap {
@@ -141,10 +146,17 @@ impl SightMap {
         let n = inputs.players.len();
         SightMap {
             own: inputs.players.iter().enumerate().map(|(q, &player)| (player, inputs.own_discs(q).collect())).collect(),
+            explored: inputs.players.iter().enumerate().map(|(q, &player)| (player, inputs.explored_discs(q).collect())).collect(),
             shares: inputs.players.iter().enumerate()
                 .map(|(p, &player)| (player, inputs.players.iter().enumerate().filter(|&(q, _)| inputs.allies[p * n + q]).map(|(_, &q)| q).collect()))
                 .collect(),
         }
+    }
+
+    /// The discs that uncover explored ground for `player` without showing it live (its own and its allies').
+    pub fn exploring_discs(&self, player: PlayerId) -> impl Iterator<Item = SightDisc> + '_ {
+        let shared = self.shares.iter().find(|(p, _)| *p == player).map_or(&[][..], |(_, seats)| seats.as_slice());
+        self.explored.iter().filter(move |(seat, _)| shared.contains(seat)).flat_map(|(_, discs)| discs.iter().copied())
     }
 
     /// Every disc `player` sees the ground through (its own and its allies'); none for a player
@@ -173,6 +185,9 @@ struct Seer {
     /// failed or jammed sensor system, times its owner's upgrades; zero for a projectile or a
     /// blind definition.
     range: Fixed,
+    /// How far it uncovers explored ground without seeing it live (`clearsFog = 0`); zero for one that sees,
+    /// whose sight explores as well. No rule of the sim asks it.
+    explores: Fixed,
     /// It sees cloaked entities (only asked of an entity that sees at all).
     detector: bool,
 }
@@ -216,13 +231,18 @@ impl Inputs {
             .iter()
             .map(|e| {
                 let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
-                let sees = content.filter(|db| db.profile().has_fo_hook()).is_none_or(|db| {
-                    db.unit(e.def).is_none_or(|def| !effect_object_is_blind(db, def) && def.clears_fog)
-                });
-                let range = if sees { base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner)) } else { Fixed::ZERO };
+                let base = base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner));
+                let def = content.filter(|db| db.profile().has_fo_hook()).and_then(|db| Some((db, db.unit(e.def)?)));
+                // With `clearsFog = 0` the live scan passes the object over; the one that uncovers explored ground
+                // has no such test (read from the hooks and the executables, static).
+                let (range, explores) = match def {
+                    Some((db, def)) if effect_object_is_blind(db, def) => (Fixed::ZERO, Fixed::ZERO),
+                    Some((_, def)) if !def.clears_fog => (Fixed::ZERO, base),
+                    _ => (base, Fixed::ZERO),
+                };
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
                 Seer { id: e.id, owner: e.owner, pos: e.pos,
-                    cloaked: e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err(), range, detector }
+                    cloaked: e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err(), range, explores, detector }
             })
             .collect();
         let players: Vec<PlayerId> = dip.players.iter().map(|&(p, _)| p).collect();
@@ -254,6 +274,13 @@ impl Inputs {
             })
             .collect();
         Inputs { seers, players, allies, intel, eyes: specials.probe_eyes(content) }
+    }
+
+    /// The discs of seat `q` that explore without clearing ([`SightMap::explored`]).
+    fn explored_discs(&self, q: usize) -> impl Iterator<Item = SightDisc> + '_ {
+        let owner = self.players[q];
+        self.seers.iter().filter(move |e| e.owner == owner && e.explores > Fixed::ZERO)
+            .map(|e| SightDisc { x: e.pos.x, z: e.pos.z, range: e.explores })
     }
 
     /// The discs of seat `q`'s own scan ([`SightMap::own`]): what the pass stamps for it.
@@ -566,8 +593,8 @@ mod tests {
         assert_eq!(plain.nav.sight.counts.0, 0, "the comparison run never used its memo");
     }
 
-    /// `clearsFog = 0` on any class: the craft's sensors clear nothing, for its owner or an ally who shares its sight;
-    /// a craft without the key does both. Loading a save changes nothing. Read from the hooks, static.
+    /// `clearsFog = 0` on any class: the craft's sensors clear nothing, for its owner or an ally who shares its sight,
+    /// but uncover explored ground for both; a craft without the key sees. Loading a save changes nothing. Read from the hooks, static.
     #[test]
     fn an_object_without_clears_fog_reveals_nothing_under_every_fleet_operations_hook() {
         use sta_content::{ContentDb, MapDef, Profile, UnitDef};
@@ -594,6 +621,8 @@ mod tests {
                     for viewer in [0, 1] {
                         let sees = |id| view.visible_to(PlayerId(viewer)).iter().any(|u| u.id == id);
                         assert_eq!(sees(near_blind), !profile.has_fo_hook(), "{profile:?} {class}: seat {viewer} beside the blind one");
+                        let explores = view.sight.as_ref().unwrap().exploring_discs(PlayerId(viewer)).any(|d| d.covers(Fixed::from_int(50), Fixed::ZERO));
+                        assert_eq!(explores, profile.has_fo_hook(), "{profile:?} {class}: seat {viewer} explores by the blind one");
                         assert!(sees(near_plain), "{profile:?} {class}: seat {viewer} beside the plain one");
                     }
                 }
@@ -618,6 +647,8 @@ mod tests {
                 assert_eq!(inputs.seers.len(), 1);
                 let sees = clears && (class == "craft" || profile != Profile::Fo4);
                 assert_eq!(inputs.seers[0].range > Fixed::ZERO, sees, "{profile:?} {class} {clears}");
+                let explores = !clears && profile != Profile::Fo4;
+                assert_eq!(inputs.explored_discs(0).count(), usize::from(explores), "{profile:?} {class} {clears}: explores");
             }
         }
     }
