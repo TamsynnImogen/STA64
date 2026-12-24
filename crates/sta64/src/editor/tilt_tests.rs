@@ -242,6 +242,9 @@ fn a_pitch_past_the_vertical_keeps_heading_and_front_together() {
     assert!(same(drawn(&app, entity), authored(&app, id)));
     inspect(&mut app, id, &[("yaw", "0"), ("pitch", "90"), ("roll", "0")]);
     assert!(same(drawn(&app, entity), authored(&app, id)), "straight up");
+    // Straight up there is no horizontal front: the heading is the yaw's, not its opposite.
+    let heading = app.world().resource::<SimLink>().real_curr().unit(id).unwrap().heading;
+    assert_eq!(heading, (Fixed::ZERO, Fixed::ONE));
 }
 
 /// Editing inside a match has no map record to keep a tilt in, so the rows do not take one.
