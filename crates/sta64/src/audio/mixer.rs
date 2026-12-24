@@ -829,7 +829,7 @@ mod distance_tests {
                 assert!((m.gain(d) - want).abs() < 1e-5, "{profile:?} {d}: {}", m.gain(d));
             }
             // The roll-off factor has no part in it.
-            let steep = DistanceModel::from_params(&sta_assets::audio::AudioParams { rolloff_factor: 9.0, ..p.clone() }, Some(profile));
+            let steep = DistanceModel::from_params(&sta_assets::audio::AudioParams { rolloff_factor: 9.0, ..p }, Some(profile));
             assert_eq!(steep.gain(700.0), m.gain(700.0));
             assert_eq!(DistanceModel { max: 100.0, ..m }.gain(5000.0), 1.0, "a maximum inside the minimum: no fade");
         }

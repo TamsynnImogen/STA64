@@ -570,6 +570,8 @@ fn run_sfx(
 }
 
 #[cfg(test)]
+// The ticks an object is seen on are often one range.
+#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::super::{AudioPlugin, Call, CallLog, Mixer, NullAudio, Resolver, Sound, SoundResolver};
     use super::*;
