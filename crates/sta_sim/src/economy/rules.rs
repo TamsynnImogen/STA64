@@ -8,6 +8,7 @@
 //! How to write such a file for another subject: `docs/ARCHITECTURE.md`, "Rules that differ between the games".
 
 use sta_content::Profile;
+use sta_core::Fixed;
 
 // How a freighter runs its job.
 
@@ -15,8 +16,8 @@ use sta_content::Profile;
 pub(crate) struct FreighterRules {
     pub work: FreighterWork,
     /// A loaded freighter without a node picks one at once instead of unloading first, and when none is left it
-    /// stops with its load aboard, unless it remembers a station. Else it takes the load to the nearest station that
-    /// accepts it.
+    /// stops with its load aboard, unless it remembers a station; one that is dying or no longer takes the load counts
+    /// only with a full hold. Else it takes the load to the nearest station that accepts it.
     pub keeps_load_without_node: bool,
     /// An idle freighter of a marked class (`LatinumFreighter::stop_resumes_mining`) goes back to mining, and one
     /// that finds no node goes on looking, where no computer player runs its seat.
@@ -41,7 +42,7 @@ pub(crate) enum FreighterWork {
 impl FreighterRules {
     const ARMADA_1: FreighterRules = FreighterRules {
         work: FreighterWork::SetByOrder, // ?
-        keeps_load_without_node: false, // not reached
+        keeps_load_without_node: false, // no effect: it never looks for a node itself
         marked_freighters_resume_mining: false, // ?
     };
 
@@ -57,7 +58,7 @@ impl FreighterRules {
         ..FreighterRules::ARMADA_2
     };
 
-    /// All ours. `keeps_load_without_node` is not reached.
+    /// All ours. `keeps_load_without_node` has no effect, as in Armada I.
     const NATIVE: FreighterRules = FreighterRules {
         work: FreighterWork::SetByOrder,
         keeps_load_without_node: false,
@@ -139,6 +140,67 @@ impl MiningYield {
             Profile::Sta1Classic => MiningYield::FreighterRateEveryTick,
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => MiningYield::NodeRatePerBeamShot,
             Profile::Native => MiningYield::FreighterRateEveryTick, // ours
+        }
+    }
+}
+
+/// What a finished mining station in a planet's orbit yields. One enum for several parts, because an engine does them
+/// together or not at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OrbitalYield {
+    /// The station mines the planet's own resource into that resource, during one beam pulse a shot delay, and only
+    /// from a planet with its own `miningRate`.
+    OwnResourcePerPulse,
+    /// Each part S:
+    /// - every living shot of the station's mining beam yields the rate, so shots that outlive the delay add up;
+    /// - it drains the first resource, in the engine's order, that it handles and the planet still holds;
+    /// - whatever it drains, its owner gets metal;
+    /// - a planet without `miningRate` counts as one with the engine's default.
+    FirstHandledAsMetalPerShot,
+}
+
+impl OrbitalYield {
+    pub fn of(profile: Profile) -> OrbitalYield {
+        match profile {
+            // No effect: the game does not read the keys that make a station mine.
+            Profile::Sta1Classic => OrbitalYield::OwnResourcePerPulse,
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => OrbitalYield::FirstHandledAsMetalPerShot,
+            Profile::Native => OrbitalYield::OwnResourcePerPulse, // ours
+        }
+    }
+}
+
+// Unloading.
+
+/// How a freighter gets to the berth of a station whose model has a node for it. One enum, because an engine has one
+/// way in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BerthApproach {
+    /// The berth lies the station's `dockingBuffer` behind the node: S, and so is the distance without the key. The
+    /// last leg is guided: interim, its length and motion too. Its speed is the freighter's own docking speed: S; its
+    /// turn limit without the key: ?
+    GuidedWithBuffer,
+    /// The berth is the node: S (no engine of the family reads `dockingBuffer`). The last leg is guided: interim, its
+    /// length and motion too.
+    GuidedToNode,
+    /// The berth is the node, and the freighter steers there itself.
+    SteeredToNode,
+}
+
+impl BerthApproach {
+    pub fn of(profile: Profile) -> BerthApproach {
+        match profile {
+            Profile::Sta1Classic => BerthApproach::GuidedWithBuffer,
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => BerthApproach::GuidedToNode,
+            Profile::Native => BerthApproach::SteeredToNode, // ours
+        }
+    }
+
+    /// How far behind the node the berth lies, for a station with this `dockingBuffer`.
+    pub fn behind_node(self, docking_buffer: Option<Fixed>) -> Fixed {
+        match self {
+            BerthApproach::GuidedWithBuffer => docking_buffer.unwrap_or(Fixed::from_int(70)), // S
+            BerthApproach::GuidedToNode | BerthApproach::SteeredToNode => Fixed::ZERO,
         }
     }
 }
