@@ -1,4 +1,4 @@
-# PR #0: buttonSlot: a special press orders every craft with the weapon, ready or not
+# PR #2559: buttonSlot: a special press orders every craft with the weapon, ready or not
 
 Evidence grade: read from the executables and the Fleet Operations hooks, static. Not measured in a running game. Armada I, Native, computer players and mission scripts are unchanged.
 

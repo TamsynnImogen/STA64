@@ -1,4 +1,4 @@
-# buttonSlot: a special press orders every craft with the weapon, ready or not
+# buttonSlot: a special press orders every craft with the weapon, ready or not (PR #2559)
 
 ## Needs your check
 
