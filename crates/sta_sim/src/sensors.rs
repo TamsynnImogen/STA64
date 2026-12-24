@@ -23,6 +23,7 @@
 //!   ([`crate::specials::probe`]).
 //! - Cloaked entities require a researched Armada I tachyon detector, a Roots probe that detects
 //!   cloaks, or shared allied sight.
+//! - An effect object sees nothing in Roots ([`effect_object_is_blind`]).
 //! - Neutral entities (owner not seated) see nothing and are seen like any
 //!   other non-allied entity.
 //!
@@ -57,6 +58,12 @@ pub fn range(e: &Entity, content: Option<&ContentDb>) -> Fixed {
         Some(def) => def.sensor,
         None => Fixed::from_int(DEFAULT_SENSOR),
     }
+}
+
+/// Whether `def` is an effect object (`u_ball_obj`) of Roots: it gives no sight, live or explored, whatever its
+/// `rangeScan` and `clearsFog` say (measured on Roots). The other games were not measured.
+fn effect_object_is_blind(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
+    db.profile() == sta_content::Profile::Fo4 && def.class.0 == sta_content::lifecycle::U_BALL_CLASS
 }
 
 /// Stock craft fall back to `damagedScan` when their sensors fail. Armada II
@@ -209,9 +216,10 @@ impl Inputs {
             .iter()
             .map(|e| {
                 let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
-                let clears_fog = content.filter(|db| db.profile().has_fo_hook())
-                    .and_then(|db| db.unit(e.def)).is_none_or(|def| def.clears_fog);
-                let range = if clears_fog { base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner)) } else { Fixed::ZERO };
+                let sees = content.filter(|db| db.profile().has_fo_hook()).is_none_or(|db| {
+                    db.unit(e.def).is_none_or(|def| !effect_object_is_blind(db, def) && def.clears_fog)
+                });
+                let range = if sees { base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner)) } else { Fixed::ZERO };
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
                 Seer { id: e.id, owner: e.owner, pos: e.pos,
                     cloaked: e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err(), range, detector }
@@ -589,6 +597,27 @@ mod tests {
                         assert!(sees(near_plain), "{profile:?} {class}: seat {viewer} beside the plain one");
                     }
                 }
+            }
+        }
+    }
+
+    /// Roots: an effect object with a sensor range gives no sight, with `clearsFog` on or off; a craft with the same
+    /// range does (measured). In the other hook games `clearsFog` alone decides (read from the hooks, static).
+    #[test]
+    fn a_roots_effect_object_sees_nothing_whatever_clears_fog_says() {
+        use sta_content::{ContentDb, MapDef, Profile, UnitDef};
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            for (class, clears) in [("u_ball_obj", true), ("u_ball_obj", false), ("craft", true)] {
+                let mut def = UnitDef::new("fx_seer", class);
+                (def.hull, def.sensor, def.clears_fog) = (Fixed::from_int(10), Fixed::from_int(100), clears);
+                let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(def).build().unwrap());
+                let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
+                    players: vec![seat(0, 0)], options: GameOptions::default() });
+                sim.spawn_def(db.key("fx_seer").unwrap(), PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+                let inputs = Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick);
+                assert_eq!(inputs.seers.len(), 1);
+                let sees = clears && (class == "craft" || profile != Profile::Fo4);
+                assert_eq!(inputs.seers[0].range > Fixed::ZERO, sees, "{profile:?} {class} {clears}");
             }
         }
     }
