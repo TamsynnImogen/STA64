@@ -3,10 +3,10 @@ key = "hotkeyLabel"
 [manual]
 engine = "A2"
 kind = "string"
-purpose = "Hotkey label looked up in the input map for this object"
+purpose = "Tooltip text that names the key of a build item or a special weapon"
 
 [support]
-status = { A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "partial" }
-note = "Armada II family: a build item's hotkey and the hotkey part of its tooltip. No effect in Armada I, which has no such key. The host engine still reads this key under a1_compat. Fleet Operations and Roots write the label in another spelling than stock, which STA64 does not turn into a key: there the build keys come from the input map's `bc_` controls, which STA64 does not read, and the label is text only. The engine also adds a weapon's label to its special-weapon button's text (read from the executable, static); STA64 does not."
+status = { A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Armada II family: display text only, on a build item's tooltip and at the end of a special-weapon button's text (read from the executable, static; not seen in a running game). It binds no key: an item's key is its `bc_` control in `Input.map`, a weapon's its `wc_` control. No effect in Armada I, which has no such key. The host engine still reads this key under a1_compat. STA64's own: where no input map is loaded, a label spelled `HOTKEY_` and a function key, letter or digit still gives the open build page's key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

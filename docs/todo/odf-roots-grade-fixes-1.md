@@ -8,7 +8,7 @@ Keys an audit found graded "yes" for Roots although a rule its data reaches is m
 - [ ] `extraWeapon`: a gained regeneration or area weapon without `special` gets no special rule in STA64, so it does nothing even once it is granted.
 - [ ] `hitMode`: STA64 also requires the target to be in the owner's sight; the hook's test does not (read from the Roots hook, static).
 - [ ] `hitCondition` of 3 and up in Roots: relation and damage tests, a different table for the area cannon and the area missile (static). Bench one shipped area missile first: the static table does not fit its target flags.
-- [ ] `hotkeyLabel` in Roots: build keys from the input map's `bc_` controls (see also `odf-special-hotkeys.md`), and the label at the end of a special-weapon button's text.
+- [x] `hotkeyLabel` in Roots: the build keys come from the input map's `bc_` controls, and a special-weapon button's text ends with the label.
 - [ ] `special`: launcher and ordnance pairs STA64 does not know have no button, order or computer use: an area missile with a holo-emitter ordnance, a Fleet Operations cannon with an ultritium beam, a plain launcher with a uni torpedo, an area missile with an energy converter.
 - [ ] `specialEnergyCost` in Roots: regular shots need and spend it too; only effect objects have such weapons in Roots data (#2250).
 - [ ] `showRange`, `visibleRange` under the Fleet Operations hooks: the ring for the weapon icons of the selected-unit panel, each craft's own matching weapon (none for a craft without it), a `visibleRange` of zero or below as written, and the fixed colours (read from the hooks, static).

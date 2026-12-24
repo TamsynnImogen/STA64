@@ -2222,6 +2222,7 @@ fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Opti
 /// The bare map view starts with debug overlays visible.
 pub(crate) fn hud_toggle(
     keys: Res<ButtonInput<KeyCode>>,
+    function_keys: crate::input::input_map::FunctionKeys,
     skirmish: Option<Res<crate::game::SkirmishCfg>>,
     instant: Option<Res<ActiveMatch>>,
     editor: Option<Res<crate::editor::AuthoringRun>>,
@@ -2234,7 +2235,7 @@ pub(crate) fn hud_toggle(
         debug.0 = skirmish.is_none() && instant.is_none();
     }
     // Shift+F11 and Ctrl+F11 pick the path debug overlay's layers (`render::path_debug`).
-    if crate::render::path_debug::plain_f11(&keys) {
+    if crate::render::path_debug::plain_f11(&keys) && function_keys.just_pressed(KeyCode::F11) {
         debug.0 = !debug.0;
     }
     let want = if debug.0 && editor.is_none() { Visibility::Inherited } else { Visibility::Hidden };

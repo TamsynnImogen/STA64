@@ -51,10 +51,15 @@ pub const SPECIAL_HOTKEY_PREFIX: &str = "wc_";
 /// The input map's special-weapon controls, in file order, each with the weapon file name its label gives (lower
 /// case, without an `.odf` ending).
 pub(crate) fn special_controls(map: &InputMap) -> Vec<(&Control, String)> {
+    named_controls(map, SPECIAL_HOTKEY_PREFIX)
+}
+
+/// The controls whose label is `prefix` (case ignored) and an ODF file name, in file order, each with that name (lower
+/// case, without an `.odf` ending).
+pub(super) fn named_controls<'a>(map: &'a InputMap, prefix: &str) -> Vec<(&'a Control, String)> {
     map.controls().iter().filter_map(|control| {
         let label = control.label.as_bytes();
-        let prefix = SPECIAL_HOTKEY_PREFIX.as_bytes();
-        if label.len() <= prefix.len() || !label[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        if label.len() <= prefix.len() || !label[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes()) {
             return None;
         }
         Some((control, weapon_stem(&control.label[prefix.len()..])))
@@ -143,7 +148,7 @@ pub(crate) fn special_hotkey(feed: &HudFeed, stem: &str, hovered: Option<EntityI
 }
 
 /// The own selected units that are finished, in selection order.
-fn own_selection(feed: &HudFeed) -> Vec<&sta_sim::UnitView> {
+pub(super) fn own_selection(feed: &HudFeed) -> Vec<&sta_sim::UnitView> {
     feed.selected_units().into_iter().filter(|u| u.owner == feed.player && model::finished(u)).collect()
 }
 

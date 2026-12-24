@@ -16,6 +16,11 @@ pub(super) fn cancel(feed: &HudFeed, act: &Act, pending: &[CommandKind]) -> Opti
     rows.iter().rev().max_by_key(|row| row.1).map(|row| Act::Cancel(row.0))
 }
 
+/// Whether A2FOMultiYardBuild sends a build of this selection to one of its yards.
+pub(super) fn routes(feed: &HudFeed, pending: &[CommandKind]) -> bool {
+    candidates(feed, pending).is_some()
+}
+
 fn candidates(feed: &HudFeed, pending: &[CommandKind]) -> Option<Vec<(EntityId, usize)>> {
     if !(2..=30).contains(&feed.selected.len())
         || !feed.content.as_ref()?.rules().a2fo_yard_routing()

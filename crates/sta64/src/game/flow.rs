@@ -380,8 +380,8 @@ fn drive_load(
     }
 }
 
-/// F10 leaves the match at any time; Enter or the game menu's key (Esc unless rebound) once it is decided.
-pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, outcome: MatchOutcome,
+/// F10 leaves the match at any time, unless a selected producer builds with that key; Enter or the game menu's key (Esc unless rebound) once it is decided.
+pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, function_keys: crate::input::input_map::FunctionKeys, outcome: MatchOutcome,
     mut leave: MessageWriter<LeaveMatch>,
     log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
     bindings: Option<Res<crate::input::keys::KeyBindings>>,
@@ -389,7 +389,7 @@ pub(crate) fn leave_keys(keys: Option<Res<ButtonInput<KeyCode>>>, outcome: Match
     if log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::is_open) { return; }
     let Some(keys) = keys.filter(|_| outcome.link.is_some()) else { return };
     let decided = outcome.verdict().is_some();
-    if keys.just_pressed(KeyCode::F10) || (decided && (keys.just_pressed(KeyCode::Enter) || crate::ui::ingame_menu::menu_key_pressed(&keys, bindings.as_deref()))) {
+    if function_keys.just_pressed(KeyCode::F10) || (decided && (keys.just_pressed(KeyCode::Enter) || crate::ui::ingame_menu::menu_key_pressed(&keys, bindings.as_deref()))) {
         leave.write(LeaveMatch);
     }
 }

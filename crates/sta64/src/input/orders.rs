@@ -40,7 +40,7 @@ type OrderPointer<'w> = (
 );
 
 /// The order point, the waypoint path and the input map's special-weapon controls, double clicks, cancel controls,
-/// the stops left to the HUD's cancel and the input map's stop controls.
+/// the stops left to the HUD's cancel, the input map's stop controls and the keys that press an item.
 type OrderPath<'w> = (
     Res<'w, WherePoint>,
     ResMut<'w, WaypointPath>,
@@ -49,6 +49,7 @@ type OrderPath<'w> = (
     Option<Res<'w, super::input_map::CancelControls>>,
     Option<ResMut<'w, super::input_map::WithheldStop>>,
     Option<Res<'w, super::input_map::StopControls>>,
+    Option<Res<'w, super::input_map::BuildKeys>>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -66,7 +67,7 @@ pub fn order(
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
-    (where_point, mut path, special, doubles, cancel, mut withheld, map_stop): OrderPath,
+    (where_point, mut path, special, doubles, cancel, mut withheld, map_stop, build_keys): OrderPath,
 ) {
     if let Some(withheld) = withheld.as_mut().filter(|w| !w.0.is_empty()) {
         withheld.0.clear();
@@ -87,7 +88,9 @@ pub fn order(
     let no_doubles = super::input_map::DoubleClicks::default();
     let doubles = doubles.as_deref().unwrap_or(&no_doubles);
     let own_stop = !map_stop.as_deref().is_some_and(|stop| stop.give_stop(&bindings));
-    if own_stop && bindings.game_just_pressed(Action::Stop, profile, &keys) {
+    // A key that presses an item of the selected producers gives only that.
+    let builds = |a: Action| build_keys.as_deref().is_some_and(|build| build.take(a, &bindings, profile));
+    if own_stop && !builds(Action::Stop) && bindings.game_just_pressed(Action::Stop, profile, &keys) {
         // A producer whose build the same press cancels takes no stop (`CancelControls`).
         let cancels = cancel.as_deref().is_some_and(|cancel| cancel.just_pressed(&keys, &buttons, doubles));
         let (units, building): (Vec<_>, Vec<_>) = own.iter().copied()
@@ -109,7 +112,7 @@ pub fn order(
     let claimed = |a: Action| special.as_deref().is_some_and(|special| bindings.game_keys(a, profile).iter()
         .any(|&key| keys.just_pressed(key) && special.takes_press(key, &keys, &buttons, doubles)));
     let form = Action::ALL.into_iter().filter(|_| !building).find_map(|a| match a {
-        Action::Formation(kind) if bindings.game_just_pressed(a, profile, &keys) && !claimed(a) => Some(kind),
+        Action::Formation(kind) if bindings.game_just_pressed(a, profile, &keys) && !claimed(a) && !builds(a) => Some(kind),
         _ => None,
     });
     if let Some(kind) = form {
