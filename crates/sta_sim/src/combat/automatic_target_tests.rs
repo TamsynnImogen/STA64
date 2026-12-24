@@ -100,6 +100,26 @@ fn the_armada_two_family_leaves_derelicts_alone_without_an_order() {
     }
 }
 
+/// The attack of a unit on search and destroy, and that of the exempt race, outlasts the crew of its target on a
+/// human's seat too (read from the executable, static).
+#[test]
+fn the_exempt_attacks_outlast_the_targets_crew_in_the_armada_two_family() {
+    for profile in ARMADA_TWO {
+        for (odf, searching, goes_on) in [("st_destroy", false, false), ("st_destroy", true, true), ("st_exempt", false, true)] {
+            let mut sim = game(profile, Control::Human, false);
+            let target = put(&mut sim, "st_target", PlayerId(2), v(0, 250));
+            sim.units.get_mut(target).unwrap().crew = Some([Fixed::from_int(50); 2]);
+            let shooter = put(&mut sim, odf, PlayerId(1), v(0, 0));
+            let units = vec![shooter];
+            order(&mut sim, if searching { Order::SearchAndDestroy { units } } else { Order::Attack { units, target } });
+            assert_eq!(sim.weapons.attack_of(shooter), Some(target), "{profile:?} {odf} {searching}");
+            WorldSource::step(&mut sim, &[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(target, Fixed::ZERO)) }]);
+            assert!(sim.subsystems.get(target).is_some_and(|r| r.derelict), "{profile:?} {odf}: derelict");
+            assert_eq!(sim.weapons.attack_of(shooter), goes_on.then_some(target), "{profile:?} {odf} {searching}: after");
+        }
+    }
+}
+
 /// One race's units take derelicts all the same, by definition or by a mission script's change of race (read
 /// from the executable, static).
 #[test]

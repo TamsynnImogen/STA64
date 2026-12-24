@@ -632,6 +632,8 @@ impl SubsystemRow {
 pub struct Subsystems {
     rows: Table<SubsystemRow>,
     a1_remainders: Table<Fixed>,
+    /// The units that became derelicts since [`Self::take_lost_crews`]; empty between ticks, so not saved.
+    lost_crews: Vec<EntityId>,
 }
 
 impl Subsystems {
@@ -680,6 +682,14 @@ impl Subsystems {
         self.edit(id, |r| r.set_destroyed(n, true));
     }
 
+    pub(super) fn note_lost_crew(&mut self, id: EntityId) {
+        self.lost_crews.push(id);
+    }
+
+    pub(super) fn take_lost_crews(&mut self) -> Vec<EntityId> {
+        std::mem::take(&mut self.lost_crews)
+    }
+
     /// Give `id` the destroyed latches of `from` (a copy of a unit).
     pub(crate) fn copy_destroyed(&mut self, id: EntityId, from: SubsystemRow) {
         let latches = from.off & !from.switches();
@@ -706,7 +716,7 @@ impl Subsystems {
         // is set only while its system has damage left to mend.
         let latches_hold_damage = |r: &SubsystemRow| (0..5).all(|n| !r.destroyed(n) || r.damage[n] > 0);
         let valid = rows.iter().all(|(_, r)| r.damage.iter().all(|d| *d >= 0) && latches_hold_damage(r) && *r != SubsystemRow::default());
-        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, a1_remainders: Table::default() })
+        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, a1_remainders: Table::default(), lost_crews: Vec::new() })
     }
 
     pub(crate) fn a1_remainder_rows(&self) -> Vec<(EntityId, Fixed)> {

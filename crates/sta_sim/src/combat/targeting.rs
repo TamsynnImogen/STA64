@@ -284,10 +284,14 @@ impl<'a> Derelicts<'a> {
         }
         let rule = rules::derelict_picks(db.profile());
         let computer = self.ai.contains(&picker.owner) || self.idle.contains(&picker.owner);
+        (if computer { rule.computers_leave } else { rule.humans_leave }) && !self.exempt(db, picker, &rule)
+    }
+
+    /// Whether the rule lets `picker` take a derelict whoever owns it: on search and destroy, or by its race.
+    fn exempt(&self, db: &ContentDb, picker: &Entity, rule: &rules::DerelictPicks) -> bool {
         let race = self.attrs.race(picker.id).or_else(|| db.unit(picker.def).map(|d| d.race.as_str()));
-        (if computer { rule.computers_leave } else { rule.humans_leave })
-            && !(self.searching && rule.searching_takes)
-            && !rule.race_takes.is_some_and(|takes| race.is_some_and(|race| race.trim().eq_ignore_ascii_case(takes)))
+        self.searching && rule.searching_takes
+            || rule.race_takes.is_some_and(|takes| race.is_some_and(|race| race.trim().eq_ignore_ascii_case(takes)))
     }
 }
 
@@ -321,6 +325,24 @@ pub(crate) fn candidate(
 }
 
 impl Sim {
+    /// The attacks that end because their target lost its crew since the last call
+    /// ([`rules::a_lost_crew_ends_a_humans_attack`]). An order on a unit that was a derelict already is not one.
+    pub(crate) fn end_attacks_on_lost_crews(&mut self) {
+        let lost = self.subsystems.take_lost_crews();
+        let Some(db) = self.content.clone().filter(|db| !lost.is_empty() && rules::a_lost_crew_ends_a_humans_attack(db.profile())) else { return };
+        let rule = rules::derelict_picks(db.profile());
+        let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+        let ended: Vec<_> = lost.into_iter().flat_map(|target| self.weapons.attackers_of(target)).filter(|&id| {
+            self.units.get(id).is_some_and(|unit| {
+                let computer = self.script_ai_team(unit.owner).unwrap_or_else(|| self.setup_computer_seat(unit.owner));
+                let searches = matches!(self.scripted.job(id), Some(crate::orders::Job::SearchAndDestroy));
+                let derelicts = if searches { derelicts.searching() } else { derelicts };
+                !computer && !derelicts.exempt(&db, unit, &rule)
+            })
+        }).collect();
+        self.end_attacks(&ended);
+    }
+
     /// Whether a hiding nebula keeps `t` from `u`'s own picks ([`rules::every_pick_asks_the_nebula`]).
     pub(crate) fn nebula_hides(&self, db: &ContentDb, u: &Entity, t: &Entity) -> bool {
         rules::every_pick_asks_the_nebula(db.profile()) && self.weapons.screened(u.id, t.id)

@@ -31,6 +31,21 @@ pub(crate) fn derelict_picks(profile: Profile) -> DerelictPicks {
     }
 }
 
+/// Whether an attack that is under way, ordered or picked, ends when its target loses the last of its crew: the
+/// attacks of a human's units. A computer's go on, and so do those that [`DerelictPicks`] exempts.
+pub(crate) fn a_lost_crew_ends_a_humans_attack(profile: Profile) -> bool {
+    match profile {
+        // Measured, both kinds of seat; the exempt race and search and destroy read from the executable, static.
+        Profile::Fo4 => true,
+        // Read from the executable, static: the Fleet Operations hooks leave the test alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => true,
+        // Every attack ends there, a computer's too (`Sim::a1_drop_attacks_on`).
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 /// Whether every own pick of a target (assist, guard, attack without a target, search and destroy) leaves out a
 /// unit inside a hiding nebula the picker is outside of, not only the idle one.
 pub(crate) fn every_pick_asks_the_nebula(profile: Profile) -> bool {

@@ -1378,6 +1378,7 @@ impl Sim {
 
     /// Counts the tick and hands out its view and events.
     fn end_tick(&mut self) -> TickOutput {
+        self.end_attacks_on_lost_crews();
         // Script-written fields of units that are dying or gone go with them.
         self.script_objects.retain_live(&self.units);
         self.script_draw.retain_live(&self.units);
@@ -1865,6 +1866,8 @@ impl WorldSource for Sim {
             }
         }
         self.resolve_owner_changes();
+        // The crews the orders and scripts of this tick took, before anything fires.
+        self.end_attacks_on_lost_crews();
         // Resolve only after the complete ordered batch: another transfer in
         // this batch can restore an asset. No transient candidate is persisted.
         let undecided = self.only_stranded_seats_left(&captured);
