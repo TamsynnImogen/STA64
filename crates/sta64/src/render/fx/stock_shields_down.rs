@@ -422,11 +422,13 @@ pub(super) fn load_assets(
     let names: BTreeSet<String> = content.0.units().filter_map(|u| down_model_name(profile, u)).filter(|n| n != default_model(profile)).collect();
     let mut own = HashMap::new();
     for name in names {
-        let Some((_, model)) = super::mining_beam::load_named_model(&vfs.0, &name, "shields-down model") else { continue };
-        let Some(geo) = band_geometry(&model) else { continue };
+        let geo = super::mining_beam::load_named_model(&vfs.0, &name, "shields-down model").and_then(|(_, model)| band_geometry(&model));
         let mut tex = |n: &str| loader.loader().colour(n, false);
-        if let Some(a) = build_assets(geo, &mut tex, &mut meshes, &mut mats) {
-            own.insert(name, a);
+        match geo.and_then(|geo| build_assets(geo, &mut tex, &mut meshes, &mut mats)) {
+            Some(a) => {
+                own.insert(name, a);
+            }
+            None => warn!("shields down: the model {name} or a texture of it is missing or cannot be drawn; the crafts that name it draw the default {}", default_model(profile)),
         }
     }
     if !own.is_empty() {

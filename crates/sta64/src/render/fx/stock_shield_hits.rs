@@ -76,7 +76,7 @@
 //!   A type other than the plain hit draws that type's stock model, under a Fleet Operations hook the target craft's
 //!   key for the type (`ShieldDown`, `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `4`) when it has one (read from
 //!   the executables and hooks, static). Colour and life are the plain hit's; a model that cannot be loaded as a cap
-//!   draws the default cap (INTERIM).
+//!   draws the default cap (INTERIM), and the log names it once per mount.
 //! - **Not drawn here**: the shields-down bands (they wait for the sim's zero-shield hold, issue #1101), the
 //!   types a special raises as a whole-shield bubble (reflector, remodulation, gemini, clairvoyant link:
 //!   `stock_bubbles.rs`, with the same per-craft model through [`special_type_model`]), the special weapons that raise
@@ -1060,6 +1060,37 @@ pub(super) fn reset_on_remount(mut cmds: Commands, mut state: ResMut<CapLoadStat
     cmds.remove_resource::<ShieldCapModels>();
 }
 
+/// The parts whose texture `find` gives; one that is named but not found goes into `problems`.
+fn textured<T>(parts: Vec<CapGeometry>, mut find: impl FnMut(&str) -> Option<T>, problems: &mut BTreeSet<String>) -> Vec<(CapGeometry, T)> {
+    let mut found = Vec::new();
+    for part in parts {
+        let Some(name) = part.texture.clone() else { continue };
+        match find(&name) {
+            Some(texture) => found.push((part, texture)),
+            None => {
+                problems.insert(format!("the texture {} is missing or unreadable; the part of a shield hit model that names it is not drawn", name.to_ascii_lowercase()));
+            }
+        }
+    }
+    found
+}
+
+/// The caps `load` gives for the models the crafts and ordnance name; one that gives none goes into `problems`.
+fn named_caps<A>(names: BTreeSet<String>, default: &str, problems: &mut BTreeSet<String>, mut load: impl FnMut(&str, &mut BTreeSet<String>) -> Option<A>) -> HashMap<String, A> {
+    let mut caps = HashMap::new();
+    for name in names {
+        match load(&name, problems) {
+            Some(cap) => {
+                caps.insert(name, cap);
+            }
+            None => {
+                problems.insert(format!("the model {name} is missing or cannot be drawn; the hits that name it draw the default {default}"));
+            }
+        }
+    }
+    caps
+}
+
 /// Resolve the cap once per mount, before the first hit needs a visual.
 pub(super) fn load_assets(
     mut cmds: Commands,
@@ -1075,12 +1106,11 @@ pub(super) fn load_assets(
     let default = default_cap_model(profile);
     let mut sprite_cache = super::stock_explosions::ExplosionAssets::default();
     let mut quad = None;
-    let mut load = |name: &str| {
+    // One message for each name, however many crafts use it.
+    let mut problems = BTreeSet::new();
+    let mut load = |name: &str, problems: &mut BTreeSet<String>| {
         let (_, model) = super::mining_beam::load_named_model(&vfs.0, name, "shield hit model")?;
-        let mut parts = cap_parts(&model, profile).into_iter().filter_map(|geo| {
-            let texture = loader.loader().colour(geo.texture.as_deref()?, false)?;
-            Some((geo, texture))
-        });
+        let mut parts = textured(cap_parts(&model, profile), |texture| loader.loader().colour(texture, false), problems).into_iter();
         let (geo, texture) = parts.next()?;
         let layers = parts.map(|(g, t)| (meshes.add(g.mesh), t, g.flipbook)).collect();
         let sprites = tables.as_ref().filter(|_| profile.has_fo_hook()).map_or_else(Vec::new, |tables| {
@@ -1093,7 +1123,7 @@ pub(super) fn load_assets(
             extras: CapExtras { layers, sprites, quad, legacy: profile != Profile::Native, from_hit: flipbook_starts_at_hit(profile) },
         })
     };
-    let Some(assets) = load(default) else {
+    let Some(assets) = load(default, &mut problems) else {
         debug!("stock shield hits: no usable {default} cap; using the procedural ripple");
         return;
     };
@@ -1104,10 +1134,10 @@ pub(super) fn load_assets(
         names.extend(content.0.units().flat_map(|unit| FLEET_OPS_HIT_KEYS.into_iter().filter_map(|key| cap_model_name(unit, key))));
     }
     names.remove(default);
-    let models = names.into_iter().filter_map(|name| {
-        let assets = load(&name)?;
-        Some((name, assets))
-    }).collect();
+    let models = named_caps(names, default, &mut problems, load);
+    for problem in &problems {
+        warn!("shield hits: {problem}");
+    }
     cmds.insert_resource(ShieldCapModels(models));
 }
 

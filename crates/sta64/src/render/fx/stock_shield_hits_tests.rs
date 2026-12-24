@@ -1649,6 +1649,34 @@ fn install_the_default_model_resolves_loads_and_every_vertex_lies_within_its_dat
     assert!(table.animation(anim).is_some(), "the flipbook {anim} is in no sprite table");
 }
 
+/// A named model or texture that cannot be loaded falls back to the default cap, and is reported once by its name,
+/// however many crafts or parts use it. Before: silently.
+#[test]
+fn a_named_cap_or_texture_that_does_not_load_is_reported_once() {
+    let part = |texture: Option<&str>| {
+        let mut part = cap_geometry(&authored_model()).unwrap();
+        part.texture = texture.map(Into::into);
+        part
+    };
+    let mut problems = BTreeSet::new();
+    let load = |name: &str, problems: &mut BTreeSet<String>| {
+        let parts = match name {
+            "whole" => vec![part(Some("there"))],
+            "partly" => vec![part(Some("Gone")), part(Some("there")), part(None)],
+            "bare" => vec![part(Some("gone"))],
+            _ => return None,
+        };
+        let drawn = textured(parts, |texture| (texture == "there").then_some(()), problems).len();
+        (drawn > 0).then_some(drawn)
+    };
+    let names = ["whole", "partly", "bare", "absent"].map(str::to_owned).into();
+    let caps = named_caps(names, "plain", &mut problems, load);
+    assert_eq!((caps.len(), caps["whole"], caps["partly"]), (2, 1, 1));
+    let naming = |name: &str| problems.iter().filter(|p| p.contains(&format!(" {name} "))).count();
+    assert_eq!((naming("gone"), naming("bare"), naming("absent"), problems.len()), (1, 1, 1, 3), "{problems:?}");
+    assert!(problems.iter().filter(|p| p.contains("the model")).all(|p| p.ends_with("plain")), "{problems:?}");
+}
+
 /// The cap's mesh carries the attributes the stock shot material reads (#1418).
 #[test]
 fn the_cap_mesh_carries_the_attributes_the_material_reads() {
