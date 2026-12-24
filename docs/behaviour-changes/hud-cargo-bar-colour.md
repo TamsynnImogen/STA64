@@ -1,0 +1,14 @@
+# PR #2668: The cargo bar has the colour of its text, and a menu button without a picture is blank
+
+Armada I and STA64's own content keep `infoSingleDilithiumBarColor`; the second row is all that changes for them. Evidence for the original's side: read from the executables, static, and the installs' own sprite tables (read from data). Not measured in a running game, except what a missing texture looks like (measured).
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Colour of the cargo bar of one selected freighter or cargo ship, stock HUD | Sta2Classic, Fo3, FleetOps4, Fo4 | `infoSingleDilithiumBarColor`, `infoSingleLatinumBarColor` or `infoSingleMetalBarColor`, and the theme's colour for biomatter where the sheet gives none. | The resource's colour in the readout (`resource_N_color`, else the game's own palette), as the text has. | The original has one palette for both and reads none of these keys. |
+| `infoSingleLatinumBarColor`, `infoSingleMetalBarColor`, `infoSingleBiomatterBarColor` | Sta1Classic, Native | Coloured the bar of a hold with that resource. | Not read: the bar takes `resource_N_color`, else the theme's colour. | No game reads them; Armada I has a key for dilithium only. |
+| Colour of a dilithium moon's bar, stock HUD | Sta2Classic, Fo3, FleetOps4, Fo4 | `infoSingleDilithiumBarColor`. | The resource's colour in the readout. | The original draws it with the cargo bar. |
+| Colour of the cargo text of an empty cargo ship and of mission goods | Sta2Classic, Fo3, FleetOps4, Fo4 | The plain text colour. | The palette's colour for a hold without a resource. | As the original. |
+| Menu button that no sprite table of the install has an entry for | Sta2Classic, Fo3, FleetOps4, Fo4 | An empty square in STA64's button colour. | Nothing is drawn; the place can still be clicked and has its tooltip. A button with an entry whose texture is missing keeps the square. | As the original, which draws nothing without an entry and a plain white square without the texture. |
+| Trade menu button of a player whose race has `canTrade = 0` | Sta2Classic, Fo3, FleetOps4, Fo4 | Shown when the menu has a command for the selection. | Not shown. A command a mod puts into that menu, such as Capture, has no button for that race. | The original asks the player's race first. |
+| Trade menu button with neither a cargo ship nor a trading station selected (by class) | Sta2Classic, Fo3, FleetOps4, Fo4 | Shown when the menu has a command for the selection, such as a mod's Capture. | Not shown, so such a command has no button for a warship alone. | The original goes by the selected units, not by the menu's commands. |
+| Trade menu button with a cargo ship or a trading station selected (by class) | Sta2Classic, Fo3, FleetOps4, Fo4 | Shown when the menu has a command for the selection. | Shown whenever the install has the menu and the player's race can trade. | As the original. |

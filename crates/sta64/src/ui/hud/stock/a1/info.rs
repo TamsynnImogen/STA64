@@ -343,7 +343,7 @@ fn single_card(
     let node_def = def.filter(|d| crate::ui::hud::status::node_slot(d).is_some());
     let shield_rect = layout.at(origin, "infoSingleShieldBarArea");
     if let Some(def) = node_def {
-        super::super::info::spawn_node_bar(commands, root, layout, origin, def, shield_rect, theme, single.id);
+        super::super::info::spawn_node_bar(commands, root, layout, origin, def, shield_rect, theme, single.id, false);
     } else if let Some(r) = shield_rect {
         let name = layout.name("infoSingleShieldBar").unwrap_or("large_shield_bar");
         let (value, kind) = match single.shield {

@@ -268,7 +268,10 @@ another player's, writes its hold into `infoSingleCaptainTextArea`: the name of 
 the units aboard, or a text for an empty hold. The words come from the string
 table: `GUI_SD_CARGO_DILITHIUM`, `GUI_SD_CARGO_LATINUM`, `GUI_SD_CARGO_METAL`,
 `GUI_SD_CARGO_BIOMATTER`, `GUI_SD_CARGO_CREW` and `GUI_SD_CARGO_EMPTY`; the colour is the resource
-readout's (`resource_N_color`). In Roots a player whose race sets
+readout's (`resource_N_color`). The cargo bar and a dilithium moon's bar have
+that colour too, so `infoSingleDilithiumBarColor`, `infoSingleLatinumBarColor`
+and `infoSingleMetalBarColor` do nothing in these games; Armada I reads the
+first of them, and no game the other two. In Roots a player whose race sets
 `planetCrewAccumulationModifier = 0` reads `GUI_SD_CARGO_BIOMA_ALT` for
 biomatter. A craft with a captain's name keeps the name there, and the cargo
 text stands in the cargo bar if the bar is tall enough for it.
@@ -444,7 +447,10 @@ in its ODF: its table then wins for those names. The original engines do not
 read that key, so a mod that sets it still runs on them (with the global art).
 STA64 never scans other races' tables and never derives
 a file name from the race or config name. Missing art leaves a readable text
-button, not a crash. A mount or skin change invalidates cached art.
+button, not a crash. A menu button has no text: without an entry in either
+table it is blank, as in the original, but still works and has its tooltip. If
+the entry is there and its texture is not, STA64 shows its plain button face
+(the original a white square). A mount or skin change invalidates cached art.
 
 Button art is looked up by a sprite id with a `b_` prefix, one per command.
 Build items try `b_` plus their model's base name, then the ODF stem; formations
@@ -474,7 +480,11 @@ the ODF leaves out is off, except `can_guard` and `can_repair` (on),
 and `alert` (on for producer classes). The orders menu opens for a selection
 with any `ship` or `facility` unit, the formations menu when the first
 selected unit has `ship`, and the AI menu with any `alert` unit, whatever the
-menus hold. A ship or station with both `facility = 1` and `has_crew = 1` can
+menus hold. The trade menu opens with any selected unit of `classLabel`
+`cargo_ship` or `trading_station`, if the player's race can trade (`canTrade`,
+on by default). A command moved into a menu is therefore only on the palette
+when that menu opens: Capture in the trade menu has no button for a warship
+alone or for a race with `canTrade = 0`. A ship or station with both `facility = 1` and `has_crew = 1` can
 recrew. The `transporter` flag decides whether the palette offers the
 transport command; orders that arrive otherwise (scripts) are taken without
 it. Armada I has no command ODFs and reads none of these flags.
