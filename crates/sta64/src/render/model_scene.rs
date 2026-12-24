@@ -796,6 +796,10 @@ fn spawn_mesh(
         } else {
             rock.as_ref().filter(|r| r.moon).map(|_| crate::render::rock::MoonKind::Rock)
         };
+        // Only a SOD's additive and blended groups follow the original's rule for them; an M3D's keep Bevy's materials
+        // (nothing measured or read for that format).
+        use crate::render::hulls::HullBlend;
+        let blend = if model.format == sta_assets::model::SourceFormat::Sod { HullBlend::from_name(drawn_blend(group, glow_mesh)) } else { HullBlend::Solid };
         let hull = (native.is_none() && !ctx.unlit && (rock.is_none() || moon.is_some())).then_some(crate::render::hulls::HullPart {
             self_illum,
             mesh_glow: glow_mesh,
@@ -804,11 +808,21 @@ fn spawn_mesh(
             own: lm.filter(|_| team).map(crate::render::stock::hulls::StockLight::authored),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
             team,
+            blend,
+            effect: false,
         },
         );
+        // An effect model's additive group (a model beam) is flat in the colour its base colour carries (`diffuse_tint`):
+        // a white model 0 material under that tint.
+        let hull = if native.is_none() && ctx.diffuse_tint && unlit_group && blend == HullBlend::Add {
+            let flat = crate::render::stock::hulls::StockLight { diffuse: [1.0; 3], power: 1.0, ..default() };
+            Some(crate::render::hulls::HullPart { stock: Some(flat), blend, effect: true, ..default() })
+        } else {
+            hull
+        };
         // Read off the local mesh, before it is handed to the renderer; only a hull part's death sparks use it.
-        let sample = hull.and_then(|_| bevy_mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3().map(crate::render::hulls::hull_sample));
-        let pieces = hull.and_then(|_| crate::render::hulls::hull_triangles(&bevy_mesh));
+        let sample = hull.filter(|h| !h.effect).and_then(|_| bevy_mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3().map(crate::render::hulls::hull_sample));
+        let pieces = hull.filter(|h| !h.effect).and_then(|_| crate::render::hulls::hull_triangles(&bevy_mesh));
         let plain = PlainLook { colour: team.then_some(own_color), texture: plain_texture, bump: plain_bump };
         let plain = (plain != PlainLook::default()).then_some(plain);
         let part = CachedPart {

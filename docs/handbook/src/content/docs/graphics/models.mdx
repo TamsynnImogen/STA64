@@ -132,8 +132,27 @@ its lighting material, as in the original engine:
   no team colour, over the lit surface where alpha is 0, and the mesh draws
   opaque whatever blend it names (no cutout, no blending). Armada I ignores the mesh flag and the whole-mesh rule: only a group's own
   self-illuminating lighting material glows there, on that group alone.
-- Otherwise, including `default` and `opaque`: the alpha is ignored and the
-  mesh draws whole. To make holes in a hull, use `alphathreshold`.
+- `alpha`, `atmosphere` and `translucent`: the mesh is laid over what is behind
+  it by the texture's alpha.
+- Otherwise, including `default`, `opaque` and, in the Stock look, `additive`:
+  the alpha is ignored and the mesh draws whole. To make holes in a hull, use
+  `alphathreshold`; to dim an additive part, darken its texture.
+
+### Light on additive and blended parts
+
+In the Stock look an `additive`, `alpha`, `atmosphere` or `translucent` group is
+lit by its lighting material like the rest of the model, as in the original
+engine: it gets darker as it turns away from the map's lights, and a `diffuse`
+colour tints it. A glow that must keep its colour from every side needs a
+lighting material of model 0 (constant): it draws the texture times `diffuse`,
+with no light and no ambient. The Remaster look draws `additive` groups without
+light, and there their texture's alpha scales them.
+
+An `.m3d` model's groups are not covered by this rule yet: its `additive` groups
+draw without light and their texture's alpha scales them.
+
+Checked against stock Armada II and Roots; for Armada I and Fleet Operations the
+rule is read from the executables.
 
 ### M3D
 

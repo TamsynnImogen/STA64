@@ -108,8 +108,8 @@ pub(super) fn shot_look(profile: Option<&RenderProfile>, effects: Option<&Profil
     }
 }
 
-/// A beam is drawn unlit: that also keeps it out of the hull look, whose parts the shadow system turns
-/// into shadow casters (a beam casts no shadow).
+/// A beam is drawn unlit. Its additive groups take the hull look under Stock only for the blend (the texture's alpha is
+/// ignored), marked `HullPart::effect`, which keeps them out of the ship shadows.
 const BEAM_UNLIT: bool = true;
 
 /// The render assets the model beams need exist (not in windowless tests).
@@ -272,12 +272,18 @@ mod tests {
     /// An authored one-triangle beam model whose colour lives in its lighting material (the texture is
     /// absent, so white), spawned as `spawn` says; returns the hull parts made and the material colours.
     fn spawn_authored(unlit: bool, diffuse_tint: bool, diffuse: [f32; 3]) -> (usize, Vec<LinearRgba>) {
+        let (parts, colours) = spawn_authored_as(sta_assets::model::SourceFormat::M3d, unlit, diffuse_tint, diffuse);
+        (parts.len(), colours)
+    }
+
+    /// The same, of a model of `format`; returns the hull parts themselves.
+    fn spawn_authored_as(format: sta_assets::model::SourceFormat, unlit: bool, diffuse_tint: bool, diffuse: [f32; 3]) -> (Vec<crate::render::hulls::HullPart>, Vec<LinearRgba>) {
         use crate::render::hulls::HullPart;
         use bevy::ecs::world::CommandQueue;
         use bevy::image::CompressedImageFormats;
-        use sta_assets::model::{Group, LightingMaterial, Mesh as M, Node, NodeKind, SourceFormat};
+        use sta_assets::model::{Group, LightingMaterial, Mesh as M, Node, NodeKind};
         let model = Model {
-            format: SourceFormat::M3d,
+            format,
             version: 2.06,
             materials: vec![LightingMaterial { name: "m".into(), ambient: [0.5; 3], diffuse, specular: [1.0; 3], power: 50.0, model: 0, self_illuminating: false }],
             nodes: vec![Node {
@@ -326,7 +332,7 @@ mod tests {
             model_scene::spawn(&mut ctx, &model, root);
         }
         queue.apply(&mut world);
-        let hulls = world.query::<&HullPart>().iter(&world).count();
+        let hulls = world.query::<&HullPart>().iter(&world).copied().collect();
         (hulls, materials.iter().map(|(_, m)| m.base_color.to_linear()).collect())
     }
 
@@ -336,6 +342,28 @@ mod tests {
     fn a_beam_model_has_no_hull_part_and_so_casts_no_shadow() {
         assert_eq!(spawn_authored(BEAM_UNLIT, true, [0.2, 0.4, 1.0]).0, 0);
         assert!(spawn_authored(false, false, [0.2, 0.4, 1.0]).0 > 0, "a unit-style spawn of the same model has a hull part");
+    }
+
+    /// A SOD beam's additive group takes the hull look for its blend, marked as an effect (no shadow) and flat: white
+    /// under the tint its base colour carries, whatever lighting model the file names. An M3D's stays as it was.
+    #[test]
+    fn a_sod_beam_adds_its_colour_flat_and_is_marked_as_an_effect() {
+        use crate::render::hulls::{HullBlend, HullView, hull_material};
+        use sta_assets::model::SourceFormat;
+        let (parts, colours) = spawn_authored_as(SourceFormat::Sod, BEAM_UNLIT, true, [0.2, 0.4, 1.0]);
+        let [part] = parts[..] else { panic!("one hull part, not {parts:?}") };
+        assert_eq!((part.effect, part.blend), (true, HullBlend::Add));
+        let mut view = HullView::default();
+        view.set_stock(true);
+        let std = StandardMaterial { base_color: Color::from(colours[0]), alpha_mode: AlphaMode::Add, unlit: true, ..default() };
+        let m = hull_material(&std, &part, &view);
+        assert_eq!((m.params.cut.w, m.params.mdif), (1.0, Vec4::new(1.0, 1.0, 1.0, 0.0)), "flat, white under the tint");
+        let c = Color::srgb(0.2, 0.4, 1.0).to_linear();
+        assert_eq!(m.params.tint.truncate(), Vec3::new(c.red, c.green, c.blue));
+        let (unit, _) = spawn_authored_as(SourceFormat::Sod, false, false, [0.2, 0.4, 1.0]);
+        assert_eq!((unit[0].effect, unit[0].blend), (false, HullBlend::Add), "a unit's part is a hull part");
+        let (m3d, _) = spawn_authored_as(SourceFormat::M3d, false, false, [0.2, 0.4, 1.0]);
+        assert_eq!(m3d[0].blend, HullBlend::Solid, "an M3D's group keeps Bevy's material");
     }
 
     /// The colour of a beam whose model carries it in the lighting material reaches the drawn material:
