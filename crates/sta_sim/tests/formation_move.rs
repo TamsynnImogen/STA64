@@ -14,7 +14,7 @@ use sta_sim::group::rotate_offset;
 use sta_sim::movement::FORM_LINE;
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::snapshot::FORMAT_VERSION;
-use sta_sim::{Sim, WorldSource};
+use sta_sim::{Sim, SimEvent, WorldSource};
 
 fn fx(n: i32) -> Fixed {
     Fixed::from_int(n)
@@ -485,5 +485,112 @@ fn eight_line_eight_column_and_six_bunch_arrive_without_crossing() {
     }
     for &id in &bunch {
         assert!(sim.unit(id).unwrap().pos.z > fx(1700), "bunch member {id:?} arrived");
+    }
+}
+
+/// Four escorts under way in one group on `profile`, the leader first, and a friend and an enemy off the course.
+fn group_under_way(profile: Profile, mode: MoveMode) -> (Sim, Vec<EntityId>, [EntityId; 2]) {
+    let base = authored_a2_db();
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    let armed = base.units().find(|u| u.odf == "fx_frigate").expect("an armed class").hardpoints.clone();
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_light" {
+            u.hardpoints = armed.clone();
+        }
+        b = b.unit(u);
+    }
+    let db = b.build().expect("builds").with_formations(base.formations().clone()).with_rules(Rules::default());
+    let mut sim = sim_with(Arc::new(db));
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let mut ids: Vec<EntityId> = (0..4).map(|i| spawn(&mut sim, "fx_light", 0, v(i * 100, 0), ahead)).collect();
+    let others = [spawn(&mut sim, "fx_light", 0, v(-6000, 0), ahead), spawn(&mut sim, "fx_light", 1, v(-6000, -5000), ahead)];
+    sim.step(&[mv(0, &ids, OLD_GOAL, Some(mode))]);
+    for _ in 0..30 {
+        sim.step(&[]);
+    }
+    let group = sim.group_of(ids[0]).expect("one group").clone();
+    assert_eq!(group.members.len(), 4, "{profile:?}");
+    ids.sort_by_key(|&id| (id != group.leader, id));
+    (sim, ids, others)
+}
+
+const OLD_GOAL: Vec3 = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(7000) };
+
+/// Whether `id` is on its way to its place at the old goal.
+fn flies_on(sim: &Sim, id: EntityId) -> bool {
+    sim.unit(id).unwrap().target.is_some_and(|to| dist_xz(to, OLD_GOAL) < 1500.0)
+}
+
+/// An order given to a whole group ends the old move for every craft: none is handed the old
+/// destination as the next leader. A player's order and a script's, in both move modes.
+#[test]
+fn an_order_to_the_whole_group_ends_its_move_for_every_craft() {
+    let goal = v(-3000, -3000);
+    for profile in Profile::ALL {
+        for mode in [MoveMode::Formation, MoveMode::Group] {
+            for by_script in [false, true] {
+                let orders: [fn(Vec<EntityId>, [EntityId; 2], Vec3) -> Order; 8] = [
+                    |units, _, _| Order::Stop { units },
+                    |units, _, _| Order::StandDown { units },
+                    |units, _, to| Order::Move { units, to, queue: false, mode: None },
+                    |units, _, to| Order::Patrol { units, points: vec![to, Vec3::ZERO] },
+                    |units, [_, target], _| Order::Attack { units, target },
+                    |units, [ward, _], _| Order::Guard { units, ward },
+                    |units, _, _| Order::SearchAndDestroy { units },
+                    |units, _, _| Order::Scout { units },
+                ];
+                for make in orders {
+                    let (mut sim, ids, others) = group_under_way(profile, mode);
+                    let given = make(ids.clone(), others, goal);
+                    // Only the Armada I family knows the order to stand down.
+                    if matches!(given, Order::StandDown { .. }) && !profile.features().a1_compat {
+                        continue;
+                    }
+                    let what = format!("{profile:?} {mode:?}, script {by_script}: {given:?}");
+                    let stop = matches!(given, Order::Stop { .. });
+                    let kind = if by_script { CommandKind::ScriptOrder(given) } else { CommandKind::Order(given) };
+                    let out = sim.step(&[Command { player: PlayerId(0), seq: 1, kind }]);
+                    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{what}: taken");
+                    for &id in &ids {
+                        assert!(!flies_on(&sim, id), "{what}");
+                    }
+                    if stop {
+                        for _ in 0..200 {
+                            sim.step(&[]);
+                        }
+                        for &id in &ids {
+                            let unit = sim.unit(id).unwrap();
+                            assert!(unit.target.is_none() && unit.speed == Fixed::ZERO, "{what}: at rest");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// When some of a group are stopped, the leader among them, the others fly on under a new leader.
+#[test]
+fn the_rest_of_a_group_flies_on_when_some_are_stopped() {
+    for profile in Profile::ALL {
+        for mode in [MoveMode::Formation, MoveMode::Group] {
+            let (mut sim, ids, _) = group_under_way(profile, mode);
+            sim.step(&[order(1, Order::Stop { units: ids[..2].to_vec() })]);
+            for _ in 0..60 {
+                sim.step(&[]);
+            }
+            for &id in &ids[..2] {
+                assert_eq!(sim.unit(id).unwrap().target, None, "{profile:?} {mode:?}: stopped");
+            }
+            let leader = sim.group_of(ids[2]).expect("the rest stay a group").leader;
+            assert!(ids[2..].contains(&leader), "{profile:?} {mode:?}");
+            for &id in &ids[2..] {
+                assert!(flies_on(&sim, id), "{profile:?} {mode:?}: flies on");
+            }
+        }
     }
 }
