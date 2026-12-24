@@ -38,12 +38,13 @@ type OrderPointer<'w> = (
     Option<Res<'w, super::right_drag::OverviewDrag>>,
 );
 
-/// The order point, the waypoint path and the input map's special-weapon controls and double clicks.
+/// The order point, the waypoint path and the input map's special-weapon controls, double clicks and cancel controls.
 type OrderPath<'w> = (
     Res<'w, WherePoint>,
     ResMut<'w, WaypointPath>,
     Option<Res<'w, super::input_map::SpecialControls>>,
     Option<Res<'w, super::input_map::DoubleClicks>>,
+    Option<Res<'w, super::input_map::CancelControls>>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -61,7 +62,7 @@ pub fn order(
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
-    (where_point, mut path, special, doubles): OrderPath,
+    (where_point, mut path, special, doubles, cancel): OrderPath,
 ) {
     if bindings.just_pressed(Action::EnterWaypoint, &keys) {
         path.laid = false;
@@ -76,18 +77,25 @@ pub fn order(
     let rule = WhereRule::of(db, link.curr().attrs.map_depth);
     let laying = bindings.pressed(Action::EnterWaypoint, &keys);
     let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
+    let no_doubles = super::input_map::DoubleClicks::default();
+    let doubles = doubles.as_deref().unwrap_or(&no_doubles);
     if bindings.game_just_pressed(Action::Stop, profile, &keys) {
-        for id in &own {
-            targets.0.remove(id);
+        // A producer whose build the same press cancels takes no stop (`CancelControls`).
+        let cancels = cancel.as_deref().is_some_and(|cancel| cancel.just_pressed(&keys, &buttons, doubles));
+        let units: Vec<_> = own.iter().copied()
+            .filter(|&id| !cancels || crate::ui::hud::cancel::order(link.production(), id).is_none())
+            .collect();
+        if !units.is_empty() {
+            for id in &units {
+                targets.0.remove(id);
+            }
+            queue.0.push(CommandKind::Order(Order::Stop { units: units.clone() }));
+            issued.write(OrderIssued { units, kind: OrderKind::Stop, to: None });
         }
-        queue.0.push(CommandKind::Order(Order::Stop { units: own.clone() }));
-        issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Stop, to: None });
     }
     // The build page owns the function keys: an item's key must not also set a formation.
     let building = hud.as_deref().is_some_and(|hud| hud.page == crate::ui::hud::Page::Build);
     // A key the input map gives a special-weapon control gives only that control (Armada II family).
-    let no_doubles = super::input_map::DoubleClicks::default();
-    let doubles = doubles.as_deref().unwrap_or(&no_doubles);
     let claimed = |a: Action| special.as_deref().is_some_and(|special| bindings.game_keys(a, profile).iter()
         .any(|&key| keys.just_pressed(key) && special.takes_press(key, &keys, &buttons, doubles)));
     let form = Action::ALL.into_iter().filter(|_| !building).find_map(|a| match a {
@@ -656,6 +664,36 @@ mod tests {
         let (cmds, msgs) = run(&mut app);
         assert_eq!(cmds, [CommandKind::Order(Order::Stop { units: vec![a] })]);
         assert_eq!(msgs[0].kind, OrderKind::Stop);
+    }
+
+    /// A press that is both STA64's stop key and the palette's cancel key: a producer with a build takes the cancel
+    /// (the HUD gives it) and not the stop, which would drop its whole queue; the rest of the selection stops.
+    #[test]
+    fn a_stop_press_that_is_also_the_cancel_key_leaves_a_builder_to_the_cancel() {
+        use super::super::input_map::{CancelControls, InputMap};
+        use sta_sim::production::view::{ProductionJobView, ProductionView};
+        let stop = |units: Vec<EntityId>| CommandKind::Order(Order::Stop { units });
+        for (map, builds, selected, stops) in [
+            ("zz_drop {\n+ keyboard S\n}\n", true, 2, 1),
+            ("zz_drop {\n+ keyboard S\n}\n", true, 1, 0),
+            ("zz_drop {\n+ keyboard S\n}\n", false, 2, 2),
+            ("zz_drop {\n+ keyboard C\n}\n", true, 2, 2),
+        ] {
+            let (mut app, [ship, yard, _]) = app();
+            app.insert_resource(CancelControls(InputMap::parse(map).0.controls().to_vec()));
+            app.insert_resource(Selection([yard, ship][..selected].to_vec()));
+            let view = app.world().resource::<SimLink>().curr().clone();
+            let job = ProductionJobView { queue_id: Some(sta_sim::command::BuildQueueId(3)), def: sta_content::fake::db().key("fx_cruiser").unwrap(), progress: Fixed::ZERO, paid: true, started: true };
+            let row = ProductionView { builder: yard, jobs: vec![job], site: None, portal: None, research: None, officer_upgrades: None };
+            app.world_mut().resource_mut::<SimLink>().feed_with_production(view, if builds { vec![row] } else { Vec::new() });
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyS);
+            let expected: Vec<_> = match stops {
+                0 => vec![],
+                1 => vec![stop(vec![ship])],
+                _ => vec![stop(vec![yard, ship])],
+            };
+            assert_eq!(run(&mut app).0, expected, "{map} builds {builds} selected {selected}");
+        }
     }
 
     #[test]

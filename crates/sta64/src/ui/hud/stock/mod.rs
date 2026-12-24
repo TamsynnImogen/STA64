@@ -149,7 +149,7 @@ fn command_of(act: &Act) -> Option<(&'static str, &'static str)> {
         Act::Order(model::UnitOrder::SearchAndDestroy) => ("sandd", "SEARCH_AND_DESTROY"),
         Act::Stop => ("stop", "STOP"),
         Act::Recrew => ("recrew", "RECREW"),
-        Act::Cancel(_) => ("cancelbuild", "CANCEL_BUILD"),
+        Act::Cancel(_) | Act::CancelBuild => ("cancelbuild", "CANCEL_BUILD"),
         _ => return None,
     })
 }
@@ -1199,6 +1199,8 @@ mod tests;
 mod palette_flags_tests;
 #[cfg(test)]
 mod toggle_tests;
+#[cfg(test)]
+mod cancel_capture_tests;
 
 #[cfg(test)]
 mod recrew_tests {

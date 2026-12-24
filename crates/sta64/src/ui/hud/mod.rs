@@ -29,6 +29,7 @@
 #![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
 
 mod avatar;
+pub(crate) mod cancel;
 mod yard_routing;
 pub(crate) use avatar::closed as avatar_choice_closed;
 mod cinematic;
@@ -178,6 +179,7 @@ impl Plugin for HudPlugin {
             .init_resource::<crate::input::hover::HoveredUnit>()
             .init_resource::<stock::StockState>()
             .init_resource::<crate::input::input_map::SpecialControls>()
+            .init_resource::<crate::input::input_map::CancelControls>()
             .init_resource::<stock::buttons::ShowMore>()
             .init_resource::<stock::drift::DriftState>()
             .init_resource::<status::StatusFeed>()
@@ -680,6 +682,8 @@ fn press(
                 {
                     clicked_pd_slot = Some(*slot);
                 }
+                let routed = yard_routing::cancel(&feed, other, &queue.0);
+                let other = routed.as_ref().unwrap_or(other);
                 let sources = stock::action_feed(stock.as_deref(), &feed, other);
                 // Shift with a special's button switches the weapon on (Armada II family; read from the executables
                 // and the hooks, static).
@@ -763,6 +767,14 @@ fn press(
                 }
                 // A held pair's later frame that cannot re-arm its pick does nothing.
                 _ if repeat => {}
+                // A cancel ends a build only: an armed pick or placement stays (`cancel`).
+                Act::CancelBuild => {
+                    let act = yard_routing::cancel(&feed, &Act::CancelBuild, &queue.0).unwrap_or(Act::CancelBuild);
+                    for order in model::press_commands(&stock::action_feed(stock.as_deref(), &feed, &act), &act) {
+                        issue_command(order, &mut queue, &mut issued, &mut targets);
+                        gave = true;
+                    }
+                }
                 Act::NativeOrder(odf) => {
                     if let Some(order) = stock.as_deref().and_then(|stock| stock.command(&feed, &odf)) {
                         state.placing = None;

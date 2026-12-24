@@ -52,7 +52,7 @@ fn feed(profile: Profile, selected: &[u32], transporting: &[u32], recrewing: &[u
     HudFeed { view: Arc::new(view), player: ME, selected: selected.iter().copied().map(EntityId).collect(), content: Some(db), ..Default::default() }
 }
 
-fn record(odf: &str, command: &str, needs_target: bool, is_toggle: bool) -> NativeCommand {
+pub(super) fn record(odf: &str, command: &str, needs_target: bool, is_toggle: bool) -> NativeCommand {
     NativeCommand { odf: format!("{odf}.odf"), command: command.into(), button: odf.into(), needs_target, is_toggle, ..Default::default() }
 }
 
@@ -71,7 +71,7 @@ fn native(transport_toggle: bool, recrew_toggle: bool, hotkeys: Option<&[(&str, 
     native
 }
 
-fn app(f: HudFeed, native: NativeCommands) -> App {
+pub(super) fn app(f: HudFeed, native: NativeCommands) -> App {
     let mut app = App::new();
     app.add_message::<OrderIssued>()
         .add_message::<Notice>()
@@ -90,14 +90,14 @@ fn app(f: HudFeed, native: NativeCommands) -> App {
 }
 
 /// Press `key` once and run the HUD's press system.
-fn key(app: &mut App, key: KeyCode) -> Vec<CommandKind> {
+pub(super) fn key(app: &mut App, key: KeyCode) -> Vec<CommandKind> {
     app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
     app.world_mut().run_system_once(crate::ui::hud::press).unwrap();
     app.world().resource::<CommandQueue>().0.clone()
 }
 
 /// Click a palette button carrying `act` and run the HUD's press system.
-fn click(app: &mut App, act: Act) -> Vec<CommandKind> {
+pub(super) fn click(app: &mut App, act: Act) -> Vec<CommandKind> {
     let button = app.world_mut().spawn(GridCell(act)).id();
     app.world_mut().write_message(ButtonClicked(button));
     app.world_mut().run_system_once(crate::ui::hud::press).unwrap();

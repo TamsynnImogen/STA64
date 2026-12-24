@@ -206,6 +206,19 @@ impl Control {
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct SpecialControls(pub Vec<Control>);
 
+/// The input map's controls that press the palette's cancel command (Armada II family; `ui::hud::cancel`), kept by
+/// the HUD while a match has them. Where one of them shares STA64's stop key, a producer with a build takes the
+/// cancel and not the stop, which would drop its whole queue.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct CancelControls(pub Vec<Control>);
+
+impl CancelControls {
+    /// Whether one of the controls is pressed this frame.
+    pub fn just_pressed(&self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, doubles: &DoubleClicks) -> bool {
+        self.0.iter().any(|control| control.just_pressed(keys, mouse, doubles))
+    }
+}
+
 /// The modifier keys, which a chord never claims from STA64's own keys.
 const MODIFIER_KEYS: [KeyCode; 6] =
     [KeyCode::ShiftLeft, KeyCode::ShiftRight, KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight];
