@@ -870,6 +870,42 @@ fn a_creeping_solid_is_built_once_while_its_cells_hold_and_again_when_they_chang
     assert!(cache.builds < 200, "{} builds for 2560 creeping steps", cache.builds);
 }
 
+/// More goals than the fields kept (a large group move: each follower has its own) do not search
+/// every field again each tick (#2669), and a kept path is the one the field gives, from its
+/// start and from every cell on it.
+#[test]
+fn more_goals_than_kept_fields_are_searched_once() {
+    use super::{Cache, FIELD_CELLS, LOOK};
+    let mut cache = Cache::default();
+    let mut spec = creep_spec(sphere_at(Fixed::from_int(6000), Fixed::from_int(6000)));
+    (spec.origin, spec.width, spec.height) = ((0, 0), 512, 512);
+    let (id, grid) = cache.grid(spec);
+    let start = grid.cell_of(v(100, 100));
+    let goals: Vec<u32> = (0..40).map(|i| grid.cell_of(v(16_000, 4000 + i * 100))).collect();
+    assert!(goals.len() * grid.len() > FIELD_CELLS, "the fields of these goals do not fit");
+    for _tick in 0..5 {
+        for &goal in &goals {
+            cache.way(id, &grid, goal, start).expect("reached");
+        }
+    }
+    assert_eq!(cache.searches, goals.len() as u64);
+
+    let goal = goals[0];
+    let field = Cache::default().field(id, &grid, goal, start);
+    let mut k = start;
+    for step in 0..LOOK {
+        let (way, at) = cache.way(id, &grid, goal, k).expect("reached");
+        assert!(way.cells.len() - at > LOOK, "step {step}: a whole look ahead");
+        let mut cell = k;
+        for &(n, rest) in &way.cells[at + 1..] {
+            cell = grid.descend(&field, cell).expect("not at the goal");
+            assert_eq!((n, rest), (cell, field.dist(cell)), "step {step}");
+        }
+        k = grid.descend(&field, k).expect("not at the goal");
+    }
+    assert_eq!(cache.searches, goals.len() as u64, "the cells on the path need no field");
+}
+
 /// The same for a box (axis-aligned, the only other obstacle shape), and a move that changes the
 /// cells builds.
 #[test]
