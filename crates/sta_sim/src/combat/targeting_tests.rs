@@ -192,6 +192,26 @@ fn roots_idle_ships_assist_only_at_high_autonomy_at_impulse() {
     assert!(top > Fixed::from_int(130), "{top:?}");
 }
 
+/// A hit of a weapon with `registerTargetHit = 0` leaves no last attacker; the shot itself is still one.
+#[test]
+fn a_hit_the_target_does_not_register_leaves_no_attacker() {
+    for registers in [true, false] {
+        let mut weapon = sta_content::WeaponDef::new("fx_quiet", "phaser", sta_content::WeaponKind::Beam);
+        weapon.fleet_policy.suppress_retaliation = !registers;
+        let db = ContentDb::builder().profile(Profile::Fo4).weapon(weapon).build().unwrap();
+        let weapon = db.key("fx_quiet").unwrap();
+        let (target, by) = (EntityId(1), EntityId(2));
+        let events = [
+            SimEvent::Fired { shooter: by, weapon, hardpoint: 0, target: Target::Entity(target) },
+            SimEvent::Hit { target, by, weapon, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: v(0, 0) },
+        ];
+        let mut engagement = super::targeting::Engagement::default();
+        engagement.record(Some(&db), 5, &events);
+        assert_eq!(engagement.hit_of(target), registers.then_some((5, by)));
+        assert!(!engagement.is_empty());
+    }
+}
+
 #[test]
 fn the_best_target_has_the_highest_attack_power_per_shield_point_then_is_nearer() {
     let mut sim = approach_tests::sim(approach_tests::db(Profile::Sta2Classic, Some(1100)));

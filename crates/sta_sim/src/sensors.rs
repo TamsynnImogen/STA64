@@ -23,6 +23,9 @@
 //!   ([`crate::specials::probe`]).
 //! - Cloaked entities require a researched Armada I tachyon detector, a Roots probe that detects
 //!   cloaks, or shared allied sight.
+//! - An object with `clearsFog = 0` (Fleet Operations hooks) sees nothing, but uncovers explored ground
+//!   ([`SightMap::explored`]).
+//! - An effect object sees nothing in Roots, and explores nothing ([`effect_object_is_blind`]).
 //! - Neutral entities (owner not seated) see nothing and are seen like any
 //!   other non-allied entity.
 //!
@@ -57,6 +60,12 @@ pub fn range(e: &Entity, content: Option<&ContentDb>) -> Fixed {
         Some(def) => def.sensor,
         None => Fixed::from_int(DEFAULT_SENSOR),
     }
+}
+
+/// Whether `def` is an effect object (`u_ball_obj`) of Roots: it gives no sight, live or explored, whatever its
+/// `rangeScan` and `clearsFog` say (measured on Roots). The other games were not measured.
+fn effect_object_is_blind(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
+    db.profile() == sta_content::Profile::Fo4 && def.class.0 == sta_content::lifecycle::U_BALL_CLASS
 }
 
 /// Stock craft fall back to `damagedScan` when their sensors fail. Armada II
@@ -127,6 +136,9 @@ pub struct SightMap {
     /// confirmed allies and the old owner of a starbase it has just taken by boarding
     /// ([`Specials::capture_views`]), in seat order.
     pub shares: Vec<(PlayerId, Vec<PlayerId>)>,
+    /// Each seat's discs that uncover explored ground only, in seat order: its entities with `clearsFog = 0`.
+    #[serde(default)]
+    pub explored: Vec<(PlayerId, Vec<SightDisc>)>,
 }
 
 impl SightMap {
@@ -134,10 +146,17 @@ impl SightMap {
         let n = inputs.players.len();
         SightMap {
             own: inputs.players.iter().enumerate().map(|(q, &player)| (player, inputs.own_discs(q).collect())).collect(),
+            explored: inputs.players.iter().enumerate().map(|(q, &player)| (player, inputs.explored_discs(q).collect())).collect(),
             shares: inputs.players.iter().enumerate()
                 .map(|(p, &player)| (player, inputs.players.iter().enumerate().filter(|&(q, _)| inputs.allies[p * n + q]).map(|(_, &q)| q).collect()))
                 .collect(),
         }
+    }
+
+    /// The discs that uncover explored ground for `player` without showing it live (its own and its allies').
+    pub fn exploring_discs(&self, player: PlayerId) -> impl Iterator<Item = SightDisc> + '_ {
+        let shared = self.shares.iter().find(|(p, _)| *p == player).map_or(&[][..], |(_, seats)| seats.as_slice());
+        self.explored.iter().filter(move |(seat, _)| shared.contains(seat)).flat_map(|(_, discs)| discs.iter().copied())
     }
 
     /// Every disc `player` sees the ground through (its own and its allies'); none for a player
@@ -166,6 +185,9 @@ struct Seer {
     /// failed or jammed sensor system, times its owner's upgrades; zero for a projectile or a
     /// blind definition.
     range: Fixed,
+    /// How far it uncovers explored ground without seeing it live (`clearsFog = 0`); zero for one that sees,
+    /// whose sight explores as well. No rule of the sim asks it.
+    explores: Fixed,
     /// It sees cloaked entities (only asked of an entity that sees at all).
     detector: bool,
 }
@@ -209,12 +231,18 @@ impl Inputs {
             .iter()
             .map(|e| {
                 let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
-                let clears_fog = content.filter(|db| db.profile().has_fo_hook())
-                    .and_then(|db| db.unit(e.def)).and_then(|def| def.fighter.as_ref()).is_none_or(|fighter| fighter.clears_fog);
-                let range = if clears_fog { base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner)) } else { Fixed::ZERO };
+                let base = base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner));
+                let def = content.filter(|db| db.profile().has_fo_hook()).and_then(|db| Some((db, db.unit(e.def)?)));
+                // With `clearsFog = 0` the live scan passes the object over; the one that uncovers explored ground
+                // has no such test (read from the hooks and the executables, static).
+                let (range, explores) = match def {
+                    Some((db, def)) if effect_object_is_blind(db, def) => (Fixed::ZERO, Fixed::ZERO),
+                    Some((_, def)) if !def.clears_fog => (Fixed::ZERO, base),
+                    _ => (base, Fixed::ZERO),
+                };
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
                 Seer { id: e.id, owner: e.owner, pos: e.pos,
-                    cloaked: e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err(), range, detector }
+                    cloaked: e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err(), range, explores, detector }
             })
             .collect();
         let players: Vec<PlayerId> = dip.players.iter().map(|&(p, _)| p).collect();
@@ -246,6 +274,13 @@ impl Inputs {
             })
             .collect();
         Inputs { seers, players, allies, intel, eyes: specials.probe_eyes(content) }
+    }
+
+    /// The discs of seat `q` that explore without clearing ([`SightMap::explored`]).
+    fn explored_discs(&self, q: usize) -> impl Iterator<Item = SightDisc> + '_ {
+        let owner = self.players[q];
+        self.seers.iter().filter(move |e| e.owner == owner && e.explores > Fixed::ZERO)
+            .map(|e| SightDisc { x: e.pos.x, z: e.pos.z, range: e.explores })
     }
 
     /// The discs of seat `q`'s own scan ([`SightMap::own`]): what the pass stamps for it.
@@ -558,21 +593,63 @@ mod tests {
         assert_eq!(plain.nav.sight.counts.0, 0, "the comparison run never used its memo");
     }
 
+    /// `clearsFog = 0` on any class: the craft's sensors clear nothing, for its owner or an ally who shares its sight,
+    /// but uncover explored ground for both; a craft without the key sees. Loading a save changes nothing. Read from the hooks, static.
     #[test]
-    fn a_fighter_without_clears_fog_sees_nothing_under_every_fleet_operations_hook() {
-        use sta_content::{ContentDb, Lookup, MapDef, Profile, UnitDef, def::FighterDef};
+    fn an_object_without_clears_fog_reveals_nothing_under_every_fleet_operations_hook() {
+        use sta_content::{ContentDb, MapDef, Profile, UnitDef};
         for profile in Profile::ALL {
-            let mut fighter = UnitDef::new("fixture_fighter", "fighter");
-            fighter.hull = Fixed::from_int(10);
-            fighter.sensor = Fixed::from_int(100);
-            fighter.fighter = Some(FighterDef { carriers: Lookup::default(), operation_range: Fixed::from_int(25), clears_fog: false });
-            let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(fighter).build().unwrap());
-            let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
-                players: vec![seat(0, 0)], options: GameOptions::default() });
-            sim.spawn_def(db.key("fixture_fighter").unwrap(), PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
-            let inputs = Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick);
-            let blind = inputs.seers.iter().all(|seer| seer.range == Fixed::ZERO);
-            assert_eq!(blind, profile.has_fo_hook(), "{profile:?}");
+            for class in ["fighter", "craft", "starbase"] {
+                let scout = |name: &str, clears| {
+                    let mut unit = UnitDef::new(name, class);
+                    (unit.hull, unit.sensor, unit.clears_fog) = (Fixed::from_int(10), Fixed::from_int(100), clears);
+                    unit
+                };
+                let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+                    .unit(scout("fx_blind", false)).unit(scout("fx_plain", true)).build().unwrap());
+                let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
+                    players: vec![seat(0, 0), seat(1, 0), seat(2, 1)], options: GameOptions::default() });
+                let mut spawn = |name: &str, owner, x| sim.spawn_def(db.key(name).unwrap(), PlayerId(owner), at(x, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+                spawn("fx_blind", 0, 0);
+                let near_blind = spawn("fx_blind", 2, 50);
+                spawn("fx_plain", 0, 5000);
+                let near_plain = spawn("fx_blind", 2, 5050);
+                sim.step(&[]);
+                let loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+                for sim in [&sim, &loaded] {
+                    let view = sim.view();
+                    for viewer in [0, 1] {
+                        let sees = |id| view.visible_to(PlayerId(viewer)).iter().any(|u| u.id == id);
+                        assert_eq!(sees(near_blind), !profile.has_fo_hook(), "{profile:?} {class}: seat {viewer} beside the blind one");
+                        let explores = view.sight.as_ref().unwrap().exploring_discs(PlayerId(viewer)).any(|d| d.covers(Fixed::from_int(50), Fixed::ZERO));
+                        assert_eq!(explores, profile.has_fo_hook(), "{profile:?} {class}: seat {viewer} explores by the blind one");
+                        assert!(sees(near_plain), "{profile:?} {class}: seat {viewer} beside the plain one");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Roots: an effect object with a sensor range gives no sight, with `clearsFog` on or off; a craft with the same
+    /// range does (measured). In the other hook games `clearsFog` alone decides (read from the hooks, static).
+    #[test]
+    fn a_roots_effect_object_sees_nothing_whatever_clears_fog_says() {
+        use sta_content::{ContentDb, MapDef, Profile, UnitDef};
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            for (class, clears) in [("u_ball_obj", true), ("u_ball_obj", false), ("craft", true)] {
+                let mut def = UnitDef::new("fx_seer", class);
+                (def.hull, def.sensor, def.clears_fog) = (Fixed::from_int(10), Fixed::from_int(100), clears);
+                let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(def).build().unwrap());
+                let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
+                    players: vec![seat(0, 0)], options: GameOptions::default() });
+                sim.spawn_def(db.key("fx_seer").unwrap(), PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+                let inputs = Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick);
+                assert_eq!(inputs.seers.len(), 1);
+                let sees = clears && (class == "craft" || profile != Profile::Fo4);
+                assert_eq!(inputs.seers[0].range > Fixed::ZERO, sees, "{profile:?} {class} {clears}");
+                let explores = !clears && profile != Profile::Fo4;
+                assert_eq!(inputs.explored_discs(0).count(), usize::from(explores), "{profile:?} {class} {clears}: explores");
+            }
         }
     }
 

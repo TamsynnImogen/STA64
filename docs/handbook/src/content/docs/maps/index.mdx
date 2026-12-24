@@ -90,6 +90,10 @@ textures) still come from the parent.
   unit back on the map with `forceOntoMap`. See `docs/MAP_CONFINEMENT.md`.
 - **Map editor.** A local map editor lives in the client with a palette, an
   inspector and map settings, and works on the running view. It is incomplete.
+  The inspector's pitch and roll are saved with the map and drawn while you
+  edit. In play STA64 draws ships, stations, moons and wormholes from their
+  heading alone. Editing inside a running match has no map to save to, so pitch
+  and roll are read-only there.
   :::note[Unverified]
   How to open the editor from the menus, and what it saves today, was not
   checked for this page.

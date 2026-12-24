@@ -127,7 +127,7 @@ pub struct HudState {
     /// The builds the cancel command took that the view may still show.
     cancelled: cancel::Given,
     /// The points laid for an armed Patrol while the waypoint key is held ([`patrol_waypoints`]).
-    waypoints: Vec<SimVec3>,
+    pub(crate) waypoints: Vec<SimVec3>,
     /// Last selection drawn by either HUD layout. View updates alone do not close a menu.
     selected: Vec<EntityId>,
     drawn: Option<Models>,
@@ -240,13 +240,13 @@ impl Plugin for HudPlugin {
                     (
                         armed_from_minimap.run_if(crate::editor::play_mode).run_if(not(crate::ui::presentation::cutscene_running)).run_if(crate::cheats::input::game_input_free),
                         place_on_click.run_if(crate::editor::play_mode).run_if(resource_exists::<Aim>).run_if(not(crate::ui::presentation::cutscene_running)).run_if(crate::cheats::input::game_input_free),
-                    ).chain(),
+                    ).chain().distributive_run_if(crate::ui::ingame_menu::menu_closed),
                     armed_cursor.run_if(resource_exists::<Aim>)
                         .run_if(not(crate::ui::presentation::cutscene_running))
                         .run_if(not(resource_exists::<crate::frontend::scene::MenuScene>))
                         .run_if(crate::ui::ingame_menu::menu_closed)
                         .run_if(crate::cheats::input::game_input_free),
-                    ghost::update_ghost,
+                    ghost::update_ghost.run_if(crate::ui::ingame_menu::menu_closed),
                     ghost::tint_ghost,
                     (ghost::sync_footprints, object_footprints::sync_object_footprints).chain(),
                     (stock::update_weapon_icon_tint, stock::update_effect_bar, stock::tint_ammunition, stock::shield_ring::update, super::gui_sprites::paint.after(super::theme::WidgetPaint), stock::shield_ring::orient, stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility, stock::update_effect_bar_visibility).chain(),
@@ -896,9 +896,9 @@ fn arm_order(state: &mut HudState, notices: &mut MessageWriter<Notice>, mode: Ta
     state.targeting = Some(mode);
     state.key_pick = false;
     let text = match mode {
-        TargetMode::Repair => tr("Repair: click a repair yard, or click empty space to choose a yard (Esc cancels)"),
-        TargetMode::HeroTransport => tr("Click a destination for special transport (Esc cancels)"),
-        _ => trf("{0}: click the map (Esc cancels)", &[&tr(&format!("{mode:?}"))]),
+        TargetMode::Repair => tr("Repair: click a repair yard, or click empty space to choose a yard"),
+        TargetMode::HeroTransport => tr("Click a destination for special transport"),
+        _ => trf("{0}: click the map", &[&tr(&format!("{mode:?}"))]),
     };
     notices.write(Notice::new(Severity::Info, text));
 }
@@ -969,12 +969,10 @@ fn place_on_click(
         state.waypoints.clear();
     }
     let laying = patrol_waypoints(&feed, state.targeting) && keys.as_ref().is_some_and(|k| k.pressed(KeyCode::Tab));
-    if keys
+    // The command button disarms. Esc does not: it opens the in-game menu, and the command stays armed.
+    if buttons
         .as_ref()
-        .is_some_and(|k| k.just_pressed(KeyCode::Escape))
-        || buttons
-            .as_ref()
-            .is_some_and(|b| b.just_pressed(MouseButton::Right) && !on_minimap && !laying)
+        .is_some_and(|b| b.just_pressed(MouseButton::Right) && !on_minimap && !laying)
     {
         state.placing = None;
         state.targeting = None;
@@ -2244,9 +2242,42 @@ mod target_tests {
         app.world_mut().run_system_once(place_on_click).unwrap();
         assert!(app.world().resource::<HudState>().targeting.is_none());
         app.world_mut().resource_mut::<HudState>().targeting = Some(TargetMode::Attack);
+        app.world_mut().resource_mut::<HudFeed>().selected = vec![EntityId(1)];
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
         app.world_mut().run_system_once(place_on_click).unwrap();
+        assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Attack), "Esc is the menu's key");
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+        app.world_mut().run_system_once(place_on_click).unwrap();
         assert!(app.world().resource::<HudState>().targeting.is_none());
+    }
+
+    /// Esc disarms nothing, so the command button must, in every profile, for a command and for a placement.
+    #[test]
+    fn a_right_click_disarms_a_command_and_a_placement_in_every_profile() {
+        use sta_content::Profile;
+        for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let mut feed = feed(&[1]);
+            let fake = feed.content.take().unwrap();
+            let mut builder = sta_content::ContentDb::builder().profile(profile).features(profile.features());
+            for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
+            for unit in fake.units() { builder = builder.unit(unit.clone()); }
+            feed.content = Some(Arc::new(builder.build().unwrap()));
+            let what = feed.content.as_ref().unwrap().key("fx_station").unwrap();
+            let placing = || Some(Armed { turns: 0, builder: EntityId(1), what, odf: "fx_station".into() });
+            for state in [
+                HudState { targeting: Some(TargetMode::Attack), ..Default::default() },
+                HudState { targeting: Some(TargetMode::Move), ..Default::default() },
+                HudState { placing: placing(), ..Default::default() },
+            ] {
+                let mut app = click_app(feed.clone(), state, 500.0);
+                app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+                app.world_mut().run_system_once(place_on_click).unwrap();
+                let state = app.world().resource::<HudState>();
+                assert!(state.targeting.is_none() && state.placing.is_none(), "{profile:?}");
+                assert!(app.world().resource::<CommandQueue>().0.is_empty(), "{profile:?}: the cancel gives no order");
+            }
+        }
     }
 
     #[test]
@@ -2285,8 +2316,7 @@ mod target_tests {
     }
 
     /// The rally point is set only through the armed Rally command: the rally cursor shows, one left
-    /// click on the map queues the rally and disarms, and Escape or a right-click cancel without an
-    /// order. INTERIM, not established: what cancels the armed command in the original, and whether a
+    /// click on the map queues the rally and disarms, and a right-click cancels without an order. INTERIM, not established: what cancels the armed command in the original, and whether a
     /// click on a unit sets the rally on that unit (STA64 does, as today). Armada I and the Fleet
     /// Operations family follow this rule until shown otherwise.
     #[test]
@@ -2309,18 +2339,12 @@ mod target_tests {
         app.world_mut().run_system_once(place_on_click).unwrap();
         assert!(app.world().resource::<CommandQueue>().0.is_empty());
 
-        // Escape and a right-click cancel without an order.
-        for cancel in [true, false] {
-            let mut app = click_app(feed(&[3]), HudState { targeting: Some(TargetMode::Rally), ..Default::default() }, 500.0);
-            if cancel {
-                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
-            } else {
-                app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
-            }
-            app.world_mut().run_system_once(place_on_click).unwrap();
-            assert!(app.world().resource::<HudState>().targeting.is_none());
-            assert!(app.world().resource::<CommandQueue>().0.is_empty());
-        }
+        // A right-click cancels without an order.
+        let mut app = click_app(feed(&[3]), HudState { targeting: Some(TargetMode::Rally), ..Default::default() }, 500.0);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+        app.world_mut().run_system_once(place_on_click).unwrap();
+        assert!(app.world().resource::<HudState>().targeting.is_none());
+        assert!(app.world().resource::<CommandQueue>().0.is_empty());
     }
 
     /// The feed of `feed()` under Armada II's profile (the minimap's armed rule is read for that game only).

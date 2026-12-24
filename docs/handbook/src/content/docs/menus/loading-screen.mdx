@@ -30,7 +30,7 @@ unchanged, even if a mod mounts a copy.
 | Leave a key out | the hook's own default applies per key; an absent colour is black, and an absent end colour does not copy the start colour | works |
 | Give the screen tips | the same ODF: a count, and per tip a string key and a sprite name; the text comes from the game's string table, the sprite from the sprite files | works |
 | Choose how long the full bar stays up | the load delay in the content's art config, in milliseconds, held in real time | works |
-| Replace the picture | the logo model and its textures, drawn in a 4:3 box centred on black | partial |
+| Replace the picture | the logo model and its textures; see "How the picture is placed" | works |
 | Pick the tip's font, colour or size | not in the ODF; STA64 draws white text at a fixed size | not in v1 |
 
 The ODF is found like any other: a mod's copy replaces the one below it as a whole,
@@ -53,8 +53,21 @@ The file, key and sprite names are the ones the original engine opens, so copy
 them from a mod that already has a loading screen. They are deliberately not
 listed in this handbook.
 
+## How the picture is placed
+
+The picture is the logo model seen straight on, its origin in the middle of the window.
+The window's height alone sets the scale, so the picture is never squeezed: a wider
+window shows black beside it, a narrower one cuts its sides. Each texture fills its
+quad whatever its size in pixels, and any number of quads works. For the picture to
+have no gaps, neighbouring quads must share their edges.
+
+The bar and the tip are placed in fractions of the window, not of the picture. A frame
+painted into the picture for the bar therefore fits only at the window shape it was
+painted for. This is how the original behaves too; pick the shape most players use.
+
 ## Not yet decided
 
-The picture may be stretched or cropped to the 4:3 box, the tip's anchor and the
-bar's own artwork are not read from the content yet. These are marked interim in
-the code.
+How the original places the picture is read from its executable and checked at 4:3
+only; wide windows follow the same rule in STA64 but are not compared yet. The
+original's sky beside the picture is not drawn, and the tip's font is STA64's own size.
+These are marked interim in the code or listed as open.

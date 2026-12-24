@@ -1025,7 +1025,7 @@ pub(super) fn research_rotation(axes: [sta_sim::Vec3; 3]) -> Quat {
 /// yaw, then the pitch about the craft's own right axis, then the bank about its nose. Composed
 /// rotation by rotation so the heading survives a vertical pitch (a look-at with world up loses
 /// it there).
-pub(super) fn flight_rotation(heading: [f32; 2], [pitch, bank]: [f32; 2]) -> Quat {
+pub(crate) fn flight_rotation(heading: [f32; 2], [pitch, bank]: [f32; 2]) -> Quat {
     // The model's front is Bevy's -Z; the yaw turns -Z onto the heading `(x, -z)` after the mirror.
     let yaw = Quat::from_rotation_y((-heading[0]).atan2(heading[1]));
     yaw * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(bank)
@@ -1047,7 +1047,7 @@ pub(super) fn interpolated_attitude(link: &SimLink, id: EntityId, alpha: f32) ->
 pub(crate) fn place(
     link: Res<SimLink>,
     clock: Res<AnimClock>,
-    editing: Option<Res<crate::editor::Editing>>,
+    edited: crate::editor::EditedPose,
     tactical: Option<Res<crate::input::camera_tactical::TacticalView>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     mut scaled: Local<HashSet<Entity>>,
@@ -1083,13 +1083,15 @@ pub(crate) fn place(
                 1.0
             }
         };
-        tf.translation = to_bevy(editing.as_ref().and_then(|editing| editing.preview_position(u.0))
-            .map_or(pos, |at| at.to_f32()));
+        tf.translation = to_bevy(edited.position(u.0).map_or(pos, |at| at.to_f32()));
         // The model's front (+Z in the files) is Bevy's -Z after the mirror, which
         // is what `looking_to` points along the heading.
         let pitch = pose.map_or(0.0, |p| p.0);
         tf.rotation = pod_axes.get(&u.0).copied().map_or_else(
             || {
+                if link.curr().transit(u.0).is_none() && let Some(rotation) = edited.rotation(u.0, h) {
+                    return rotation;
+                }
                 if pose.is_none() && let Some(attitude) = interpolated_attitude(&link, u.0, alpha) {
                     return flight_rotation(h, attitude);
                 }
@@ -2188,6 +2190,7 @@ mod view_tests {
             covered.sight = Some(sta_sim::sensors::SightMap {
                 own: vec![(PlayerId(1), vec![sta_sim::sensors::SightDisc { x: Fixed::from_int(900), z: Fixed::ZERO, range: Fixed::from_int(200) }])],
                 shares: vec![(PlayerId(1), vec![PlayerId(1)])],
+                ..Default::default()
             });
             views.push(covered);
             let mut app = app_with(Box::new(Views(views, 0)), Some(PlayerId(1)));

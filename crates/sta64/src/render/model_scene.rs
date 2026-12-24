@@ -8,6 +8,7 @@
 //! already stores its faces in SOD order).
 
 use crate::render::sprites::{self, Billboard, SpriteFx, UvFlipbook};
+use crate::render::team_colour_option::{PlainLook, PlainTexture};
 use crate::render::textures::Loader;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::Indices;
@@ -111,6 +112,8 @@ struct CachedPart {
     pieces: Option<crate::render::hulls::HullTriangles>,
     /// The part belongs to a dilithium moon (its rock or its `glowdmoon` shell): `rock::MoonPart`.
     moon: Option<crate::render::rock::MoonKind>,
+    /// What the part shows with team colours off, where that differs.
+    plain: Option<PlainLook>,
 }
 
 /// Face groups that take the owner's team colour.
@@ -635,6 +638,17 @@ fn spawn_mesh(
             (None, Some(b)) => want(&maps.bump, ctx.textures.normal_from_bump(b), stats),
             _ => None,
         };
+        // The textures that replace these while team colours are off (`team_colour_option`); not for a drawn Borg variant.
+        let swap = |coloured: &Option<Handle<Image>>, plain: Option<Handle<Image>>| {
+            coloured.clone().zip(plain).map(|(coloured, plain)| PlainTexture { coloured, plain })
+        };
+        let plain_name = maps.diffuse.as_deref()
+            .filter(|_| model.format == sta_assets::model::SourceFormat::Sod && !ctx.borg)
+            .map(crate::render::team_colour_option::plain_texture_name);
+        let plain_texture = plain_name.as_deref().and_then(|n| swap(&texture, ctx.textures.colour(n, false)));
+        let plain_bump = plain_texture.as_ref().filter(|_| normal.is_some() && maps.height.is_none()).and_then(|_| {
+            swap(&normal, ctx.textures.sod_height(&sta_assets::model::Maps { diffuse: plain_name.clone(), ..default() }).0)
+        });
         let spec = maps.specular.as_deref().and_then(|n| ctx.textures.roughness_from_specular(n));
         let spec = want(&maps.specular, spec, stats);
         let glow = maps.glow.as_deref().and_then(|n| ctx.textures.colour(n, false));
@@ -708,9 +722,7 @@ fn spawn_mesh(
         // mesh keeps the lit Bevy material wherever the hull look is not drawn.
         let unlit_group = additive || lm.is_some_and(|m| m.self_illuminating) || ctx.unlit;
         let self_illum = lm.is_some_and(|m| m.self_illuminating);
-        let base_color = if team {
-            ctx.team
-        } else if let (true, true, Some(m)) = (ctx.diffuse_tint, unlit_group, lm) {
+        let own_color = if let (true, true, Some(m)) = (ctx.diffuse_tint, unlit_group, lm) {
             let [r, g, b] = m.diffuse;
             // The lit hull path multiplies these numbers as stored (gamma space, `hulls.wesl`); the
             // sRGB-decoded value times the (sRGB-decoded) texture is that multiply for a pure power law.
@@ -718,6 +730,7 @@ fn spawn_mesh(
         } else {
             Color::WHITE
         };
+        let base_color = if team { ctx.team } else { own_color };
         let mut material = if let Some((pbr_model, source)) = native {
             pbr::material(&mut ctx.textures, pbr_model, source, ctx.normal_maps, ctx.unlit, stats,
             )
@@ -783,18 +796,35 @@ fn spawn_mesh(
         } else {
             rock.as_ref().filter(|r| r.moon).map(|_| crate::render::rock::MoonKind::Rock)
         };
+        // Only a SOD's additive and blended groups follow the original's rule for them; an M3D's keep Bevy's materials
+        // (nothing measured or read for that format).
+        use crate::render::hulls::HullBlend;
+        let blend = if model.format == sta_assets::model::SourceFormat::Sod { HullBlend::from_name(drawn_blend(group, glow_mesh)) } else { HullBlend::Solid };
         let hull = (native.is_none() && !ctx.unlit && (rock.is_none() || moon.is_some())).then_some(crate::render::hulls::HullPart {
             self_illum,
             mesh_glow: glow_mesh,
             mapped_bump,
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
+            own: lm.filter(|_| team).map(crate::render::stock::hulls::StockLight::authored),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
             team,
+            blend,
+            effect: false,
         },
         );
+        // An effect model's additive group (a model beam) is flat in the colour its base colour carries (`diffuse_tint`):
+        // a white model 0 material under that tint.
+        let hull = if native.is_none() && ctx.diffuse_tint && unlit_group && blend == HullBlend::Add {
+            let flat = crate::render::stock::hulls::StockLight { diffuse: [1.0; 3], power: 1.0, ..default() };
+            Some(crate::render::hulls::HullPart { stock: Some(flat), blend, effect: true, ..default() })
+        } else {
+            hull
+        };
         // Read off the local mesh, before it is handed to the renderer; only a hull part's death sparks use it.
-        let sample = hull.and_then(|_| bevy_mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3().map(crate::render::hulls::hull_sample));
-        let pieces = hull.and_then(|_| crate::render::hulls::hull_triangles(&bevy_mesh));
+        let sample = hull.filter(|h| !h.effect).and_then(|_| bevy_mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3().map(crate::render::hulls::hull_sample));
+        let pieces = hull.filter(|h| !h.effect).and_then(|_| crate::render::hulls::hull_triangles(&bevy_mesh));
+        let plain = PlainLook { colour: team.then_some(own_color), texture: plain_texture, bump: plain_bump };
+        let plain = (plain != PlainLook::default()).then_some(plain);
         let part = CachedPart {
             mesh: ctx.meshes.add(bevy_mesh),
             material: ctx.materials.add(material),
@@ -806,6 +836,7 @@ fn spawn_mesh(
             sample,
             pieces,
             moon,
+            plain,
         };
         if let Some(cache) = ctx.parts.as_mut() {
             cache.map.insert(cache_key, part.clone());
@@ -867,6 +898,9 @@ fn spawn_part(ctx: &mut SpawnCtx, part: &CachedPart, parent: Entity, surface: (u
     }
     if part.team {
         e.insert(TeamPart);
+    }
+    if let Some(plain) = &part.plain {
+        e.insert(plain.clone());
     }
     if let Some(r) = &part.rock {
         e.insert(r.clone());
@@ -1309,6 +1343,56 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What a part is drawn with while team colours are off is made with the model: a team group's own colour, and the
+    /// `_ntc` texture where the content has one, on any group.
+    #[test]
+    fn a_model_knows_its_look_without_team_colours() {
+        use bevy::ecs::world::CommandQueue;
+        let root_dir = std::env::temp_dir().join(format!("sta64-plain-look-{}", std::process::id()));
+        let textures = root_dir.join("Data/Textures/RGB");
+        std::fs::create_dir_all(&textures).unwrap();
+        // One-texel 24-bit TGAs.
+        for name in ["panel.tga", "panel_ntc.tga", "trim.tga"] {
+            std::fs::write(textures.join(name), [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0x20, 9, 9, 9]).unwrap();
+        }
+        let vfs = sta_vfs::Vfs::mount_install(&root_dir, None).unwrap();
+        let sod = sta_assets::a2fmt::sod::Sod::parse(&sod_with_texture_materials(&["default"])).unwrap();
+        let mut model = Model::from_sod(&sod);
+        let mut paint = model.materials[0].clone();
+        paint.name = "team_stripe".into();
+        paint.diffuse = [0.25, 0.5, 0.75];
+        model.materials.push(paint);
+        let NodeKind::Mesh(mesh) = &mut model.nodes[1].kind else { panic!("fixture mesh") };
+        let group = mesh.groups[0].clone();
+        let with = |material: &str, texture: &str| Group { material: material.into(), maps: sta_assets::model::Maps { diffuse: Some(texture.into()), ..default() }, ..group.clone() };
+        mesh.groups = vec![with("team_stripe", "panel"), with("plain", "panel"), with("team_stripe", "trim"), with("plain", "trim")];
+        let sprites = SpriteTable::default();
+        let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+        let mut cache = crate::render::textures::TextureCache::default();
+        let mut world = World::new();
+        let root = world.spawn_empty().id();
+        let mut queue = CommandQueue::default();
+        {
+            let mut commands = Commands::new(&mut queue, &world);
+            let mut ctx = SpawnCtx {
+                commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: bevy::image::CompressedImageFormats::NONE },
+                team: Color::srgb(1.0, 0.0, 0.0), borg: false, sprites: &sprites, damaged: false,
+                normal_maps: false, parts: None, model_key: "panelled".into(), unlit: false,
+                scale: 1.0, diffuse_tint: false,
+            };
+            spawn(&mut ctx, &model, root);
+        }
+        queue.apply(&mut world);
+        let mut found: Vec<_> = world.query::<(&crate::render::appearance::ModelPart, Option<&PlainLook>, &crate::render::hulls::HullPart)>().iter(&world)
+            .map(|(p, look, hull)| (p.group, look.and_then(|l| l.colour), look.is_some_and(|l| l.texture.is_some()), hull.own.map(|o| o.diffuse)))
+            .collect();
+        found.sort_by_key(|f| f.0);
+        let own = Some([0.25, 0.5, 0.75]);
+        assert_eq!(found, [(0, Some(Color::WHITE), true, own), (1, None, true, None), (2, Some(Color::WHITE), false, own), (3, None, false, None)]);
+        let _ = std::fs::remove_dir_all(root_dir);
     }
 
     /// A planet's nimbus is the sprite node named by its model (synthetic table, no game data):

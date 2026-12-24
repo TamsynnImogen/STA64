@@ -151,9 +151,11 @@ pub(crate) fn read_graphics_info(
     monitors: Query<&bevy::window::Monitor>,
     quality: Option<Res<crate::render::quality::RenderQuality>>,
     post: Option<Res<crate::render::post::PostFx>>,
+    data: Option<Res<crate::frontend::screens::ScreenData>>,
     mut info: ResMut<GraphicsInfo>,
 ) {
-    let mut next = GraphicsInfo::default();
+    let team_colors = data.is_some_and(|d| crate::render::team_colour_option::offered(d.content.profile()));
+    let mut next = GraphicsInfo { team_colors, ..default() };
     if let Some(adapter) = adapter {
         next.adapter = adapter.name.clone();
         next.renderer = format!("{:?}", adapter.backend);

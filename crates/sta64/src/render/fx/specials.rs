@@ -1243,6 +1243,7 @@ pub(crate) fn apply_fade(
     mut meshes: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&FadeMat>)>,
     unconverted: Query<&crate::render::hulls::HullPart, Without<crate::render::hulls::HullSource>>,
     lighting: Option<Res<crate::render::hulls::HullLighting>>,
+    view: Option<Res<crate::render::hulls::HullView>>,
     mut sprites: crate::render::sprites::material::SpriteDemotion,
 ) {
     let Some(mut mats) = mats else { return };
@@ -1278,7 +1279,8 @@ pub(crate) fn apply_fade(
                 && saved.is_none()
                 && hull_look
                 && let Ok(part) = unconverted.get(d)
-                && mats.get(&m.0).is_some_and(|std| crate::render::hulls::takes_hull_look(std, part))
+                && let Some(view) = &view
+                && mats.get(&m.0).is_some_and(|std| crate::render::hulls::takes_hull_look(std, part, view))
             {
                 continue;
             }

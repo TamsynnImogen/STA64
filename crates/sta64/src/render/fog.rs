@@ -433,6 +433,14 @@ impl FogGrid {
                 *e = (*e).min(*p);
             }
             self.pending.copy_from_slice(&self.visible);
+            // Objects with `clearsFog = 0` uncover explored ground without lighting it.
+            if let Some(map) = &view.sight {
+                std::mem::swap(&mut self.visible, &mut self.pending);
+                for disc in map.exploring_discs(player) {
+                    self.reveal(disc);
+                }
+                std::mem::swap(&mut self.visible, &mut self.pending);
+            }
         } else {
             self.pending.fill(255);
         }
@@ -971,7 +979,7 @@ mod tests {
     #[test]
     fn a_point_past_the_range_in_a_cell_drawn_in_sight_is_out_of_sight() {
         let disc = SightDisc { x: fx(-40), z: fx(0), range: fx(800) };
-        let map = sta_sim::sensors::SightMap { own: vec![(PlayerId(1), vec![disc]), (PlayerId(2), vec![])], shares: vec![(PlayerId(1), vec![PlayerId(1)]), (PlayerId(2), vec![PlayerId(2)])] };
+        let map = sta_sim::sensors::SightMap { own: vec![(PlayerId(1), vec![disc]), (PlayerId(2), vec![])], shares: vec![(PlayerId(1), vec![PlayerId(1)]), (PlayerId(2), vec![PlayerId(2)])], ..Default::default() };
         // No units: the discs come from the view's sight, not from the units.
         let v = WorldView { sight: Some(map), ..view(vec![]) };
         let mut g = grid();
@@ -1120,6 +1128,25 @@ mod tests {
         assert_eq!((m[at(0.0, 0.0)], s[at(0.0, 0.0)]), (255, 0), "fogged but not shrouded");
         assert_eq!((m[at(3000.0, 0.0)], s[at(3000.0, 0.0)]), (0, 0), "in sight");
         assert_eq!((m[at(-3000.0, 0.0)], s[at(-3000.0, 0.0)]), (255, 255), "never seen");
+    }
+
+    /// `clearsFog = 0`: the ground around the object becomes explored, for its owner and an ally, and is not in sight.
+    #[test]
+    fn an_object_that_clears_no_fog_still_explores() {
+        let map = sta_sim::sensors::SightMap {
+            own: vec![(PlayerId(1), vec![]), (PlayerId(2), vec![])],
+            shares: vec![(PlayerId(1), vec![PlayerId(1)]), (PlayerId(2), vec![PlayerId(1), PlayerId(2)]), (PlayerId(3), vec![PlayerId(3)])],
+            explored: vec![(PlayerId(1), vec![SightDisc { x: fx(0), z: fx(0), range: fx(800) }])],
+        };
+        let v = WorldView { sight: Some(map), ..view(vec![unit(9, 3, 3000, 0)]) };
+        for (player, explores) in [(1, true), (2, true), (3, false)] {
+            let mut g = grid();
+            g.observe(&v, PlayerId(player), None);
+            g.observe(&v, PlayerId(player), None);
+            assert!(!g.visible_at(0.0, 0.0), "seat {player}");
+            assert_eq!(g.explored_at(0.0, 0.0), explores, "seat {player}");
+            assert!(!g.explored_at(2000.0, 0.0), "seat {player}");
+        }
     }
 
     #[test]

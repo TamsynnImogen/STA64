@@ -261,10 +261,20 @@ impl Pd {
     /// Switch off every point-defence mount of `id` that is on, except the Fleet Operations
     /// ordnance defence, which is not a toggled weapon. Returns whether any went off.
     pub(crate) fn switch_off_toggled(&mut self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef) -> bool {
+        self.switch_off(db, id, def, |w| !w.ordnance_defence)
+    }
+
+    /// Switch off every point-defence mount of `id` that is on and sets `overrideSubSystem`, the
+    /// ordnance defence included (`specials::weapon_hold`). Returns whether any went off.
+    pub(crate) fn switch_off_override(&mut self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef) -> bool {
+        self.switch_off(db, id, def, crate::specials::weapon_hold::overrides)
+    }
+
+    fn switch_off(&mut self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, which: impl Fn(&sta_content::WeaponDef) -> bool) -> bool {
         let Some(mounts) = self.ready.get_mut(id) else { return false };
         let mut any = false;
         for (m, hp) in mounts.iter_mut().zip(&def.hardpoints) {
-            if m.on && db.weapon(hp.weapon.key).is_some_and(|w| !w.ordnance_defence) {
+            if m.on && db.weapon(hp.weapon.key).is_some_and(&which) {
                 m.on = false;
                 m.missed.clear();
                 any = true;
@@ -322,25 +332,26 @@ impl Pd {
         }
         for u in units.iter() {
             if u.hull[1] <= Fixed::ZERO
-                || (u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) && !specials.point_defence_under_cloak(db, u, subsystems))
                 || u.is_unfinished()
                 || specials.stasis(u.id, tick)
-                || specials.a2_held(u.id, crate::command::Subsystem::Weapons, tick)
             {
                 continue;
             }
+            // Weapons down but by the unit's own cloak: only a mount with `overrideSubSystem` works.
+            let down = u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) && !specials.point_defence_under_cloak(db, u, subsystems)
+                || specials.a2_held(u.id, crate::command::Subsystem::Weapons, tick);
             let Some(def) = db.unit(u.def) else { continue };
             for (i, hp) in def.hardpoints.iter().enumerate() {
                 let Some(w) = db.weapon(hp.weapon.key) else {
                     continue;
                 };
-                if w.kind != WeaponKind::PointDefence {
+                if w.kind != WeaponKind::PointDefence || down && !crate::specials::weapon_hold::overrides(w) {
                     continue;
                 }
                 // Under the cloak's own hold (`Specials::point_defence_under_cloak`) the ordnance
                 // defence fires and a toggled point defence follows its switch; a mount STA64 does
                 // not model as toggled stays held with the other weapons.
-                if u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) && !(w.ordnance_defence || crate::specials::pd_enabled(db, w)) {
+                if !down && u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) && !(w.ordnance_defence || crate::specials::pd_enabled(db, w)) {
                     continue;
                 }
                 let feats = db.weapon_features(w);
