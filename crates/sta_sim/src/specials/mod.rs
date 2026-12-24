@@ -30,9 +30,13 @@
 //! `SimEvent::CloakChanged { on: true }` comes when the unit becomes cloaked,
 //! `{ on: false }` when it stops being so (the start of disengaging). Running
 //! out of energy disengages. Special energy does not refill in any cloak
-//! state. A toggle (`Order::Special`, the cloak button) is ignored while any
-//! cloak engages or disengages (the Fleet Operations device, too, acts on a
-//! trigger only while off or fully cloaked); a decloak order (`Order::Cloak`) is
+//! state. A toggle (`Order::Special`, the cloak button) made while a cloak
+//! engages or disengages is kept and acts once the device is fully cloaked or
+//! off (measured in Roots for the plain device while it engages, otherwise read
+//! from the executables and the hook DLLs, static). A cloak has no reload,
+//! except the Fleet Operations device: after a decloak it waits `shotDelay`
+//! before it engages again, and drops a press made meanwhile. A decloak order
+//! (`Order::Cloak`) is
 //! ignored while engaging in Armada I and II and finishes the engage and
 //! starts a full disengage in the Fleet Operations profiles (all read from
 //! the executable, static). Cloaked units are not picked as targets by other
@@ -263,8 +267,9 @@ pub struct Specials {
     /// flag otherwise ([`Specials::invincible`]).
     invincible: Table<bool>,
     cloak: Table<CloakState>,
-    /// Fleet Operations cloaks asked to engage with too little special energy: the request stays
-    /// and engages once the pool holds the cost (the hooks keep the trigger; stock drops it).
+    /// Cloaks with a request they have not acted on: a press made while the device engages or
+    /// disengages, a phase device short of energy, a Fleet Operations cloak asked to engage with too
+    /// little special energy (the stock devices drop that one).
     pending: Table<()>,
     /// Ticks left before a Fleet Operations cloak may engage again after a decloak.
     recloak: Table<Tick>,
@@ -281,6 +286,9 @@ pub struct Specials {
     /// The crew reload factor of each slowed unit, ascending id (`Sim::crew_weapon_delays`). Set by
     /// the sim at the start of each tick; not state of its own (neither hashed nor saved).
     crew_delay: Vec<(EntityId, Fixed)>,
+    /// The craft a cloak enhancer covers, ascending ([`Specials::cloak_enhanced`]), for the orders of
+    /// this tick. Set by the sim before them; not state of its own (neither hashed nor saved).
+    enhanced_for_orders: Vec<EntityId>,
     /// The units ordnance passes through, ascending id: the replacement results still warping in
     /// ([`crate::warp_in`]). Set by the sim before each tick's combat; not state of its own
     /// (neither hashed nor saved).
@@ -637,6 +645,7 @@ impl Specials {
             invincible: Table::default(),
             started: Vec::new(),
             crew_delay: Vec::new(),
+            enhanced_for_orders: Vec::new(),
             ordnance_pass: Vec::new(),
             a1: a1::State::from_rec(r.a1)?,
             a2: r.a2,
@@ -712,11 +721,11 @@ impl Specials {
             }
         }
         let state = self.cloak.get(id).copied();
-        // The Fleet Operations cloak keeps a button press made while it engages or disengages
-        // as a request, cleared only when the device acts on it (off or fully cloaked) or when
-        // the recloak wait drops it ([`Specials::step`]; read from the hook DLLs, static). The
-        // stock devices ignore it.
-        if on.is_none() && def.fleet && matches!(state, Some(CloakState::Engaging(_) | CloakState::Disengaging(_))) {
+        // A button press made while the device engages or disengages is kept until the device acts on
+        // it, off or fully cloaked ([`Specials::step`]). The Fleet Operations cloak drops it while its
+        // recloak wait runs. Read from the executables and the hook DLLs, static; measured in Roots
+        // for a plain device that engages.
+        if on.is_none() && matches!(state, Some(CloakState::Engaging(_) | CloakState::Disengaging(_))) {
             if self.recloak_running(id) {
                 return false;
             }
@@ -738,16 +747,12 @@ impl Specials {
                 Some(CloakState::Engaging(_)) if on == Some(false) && decloak_aborts_engage(db.profile()) => {
                     // The Fleet Operations hooks' decloak finishes the engage and decloaks at
                     // once, so the full disengage time runs (read from a hook DLL, static).
-                    self.cloak.insert(id, CloakState::Disengaging(def.ticks));
-                    self.started.push((id, false, def));
-                    self.start_recloak(id, def);
+                    self.start_decloak(id, def);
                     true
                 }
                 Some(CloakState::Cloaked) => {
                     // The flag drops and the event comes with the next step.
-                    self.cloak.insert(id, CloakState::Disengaging(def.ticks));
-                    self.started.push((id, false, def));
-                    self.start_recloak(id, def);
+                    self.start_decloak(id, def);
                     true
                 }
                 _ => false,
@@ -802,13 +807,9 @@ impl Specials {
         {
             self.energy.insert(id, e.max);
         }
-        // The Fleet Operations device keeps a pending request in the trigger it uses for every
-        // request, and the jump does not clear it: on its next step the now fully cloaked device
-        // takes it as a decloak, or drops it while the recloak timer runs (read from the hook
-        // DLLs and the executable, static). The stock devices hold no request.
-        if !def.fleet {
-            self.pending.remove(id);
-        }
+        // The jump does not clear a request the device holds: on its next step the now fully cloaked
+        // device takes it as a decloak, or, a Fleet Operations one, drops it while its recloak wait
+        // runs (read from the executables and the hook DLLs, static).
         self.cloak.insert(id, CloakState::Cloaked);
         if def.disable_weapons && !flags.contains(UnitFlags::WEAPONS_OFF) {
             self.muted.insert(id, ());
@@ -890,6 +891,14 @@ impl Specials {
         self.crew_delay = rows;
     }
 
+    /// Start the disengage. It uses up any request the device still held.
+    fn start_decloak(&mut self, id: EntityId, def: CloakDef) {
+        self.pending.remove(id);
+        self.cloak.insert(id, CloakState::Disengaging(def.ticks));
+        self.started.push((id, false, def));
+        self.start_recloak(id, def);
+    }
+
     /// Start the recloak timer of a Fleet Operations cloak that begins to decloak; the sim times
     /// it ([`crate::Sim::time_recloaks`]) before anything reads it.
     fn start_recloak(&mut self, id: EntityId, def: CloakDef) {
@@ -902,6 +911,27 @@ impl Specials {
     /// The Fleet Operations cloak's recloak wait runs, or was started this tick.
     fn recloak_running(&self, id: EntityId) -> bool {
         self.recloak.get(id).is_some() || self.recloak_due.iter().any(|r| r.0 == id)
+    }
+
+    /// The craft a cloak enhancer covers during this tick's orders (see [`Specials::enhanced_for_orders`]).
+    pub(crate) fn set_enhanced_for_orders(&mut self, ids: Vec<EntityId>) {
+        self.enhanced_for_orders = ids;
+    }
+
+    /// Every cloak fire gate of the craft is open to an order given now: a cloak enhancer covers it,
+    /// or its Fleet Operations cloak leaves the weapons on.
+    pub(crate) fn cloak_gate_open_to_orders(&self, db: &ContentDb, unit: &crate::world::Entity) -> bool {
+        self.enhanced_for_orders.binary_search(&unit.id).is_ok() || self.cloak_fire_open(db, unit)
+    }
+
+    /// The running recloak waits as (unit, special slot, the tick the cloak may engage again),
+    /// ascending: what the Fleet Operations hooks' button sweep measures.
+    pub(crate) fn recloak_ready(&self, db: &ContentDb, units: &Entities, tick: Tick) -> Vec<(EntityId, u8, Tick)> {
+        self.recloak.iter().filter_map(|(id, left)| {
+            let def = db.unit(units.get(id)?.def)?;
+            let slot = specials_of(db, def).position(|(kind, _)| kind == SpecialKind::Cloak)?;
+            Some((id, u8::try_from(slot).ok()?, tick.saturating_add(*left)))
+        }).collect()
     }
 
     /// The recloak timers started since the last call, for [`crate::Sim::time_recloaks`].
@@ -1002,10 +1032,10 @@ impl Specials {
         // Requests the device takes on its step (read from the executables and the hook DLLs,
         // static): a fully cloaked device decloaks (a phase device or Fleet Operations cloak short
         // of energy, a Fleet Operations cloak whose research is gone, or a press it kept); an off
-        // device engages (a Fleet Operations request kept for lack of energy or made while it
-        // disengaged; it waits while the research is missing). The Fleet Operations cloak keeps a
-        // request made while it engages or disengages, and drops any while its recloak timer
-        // runs; the stock devices drop what they do not act on.
+        // device engages (a Fleet Operations request it cannot pay for or whose research is
+        // missing waits; a stock one is dropped). A request made while the device engages or
+        // disengages waits for the end of that; the Fleet Operations cloak drops any while its
+        // recloak timer runs.
         let waiting: Vec<EntityId> = self.pending.iter().map(|r| r.0).collect();
         for id in waiting {
             let def = units.get(id).and_then(|u| self.effective_cloak(db, u));
@@ -1029,16 +1059,9 @@ impl Specials {
                     }
                 }
                 Some(CloakState::Cloaked) => {
-                    self.pending.remove(id);
-                    self.cloak.insert(id, CloakState::Disengaging(def.ticks));
-                    self.started.push((id, false, def));
-                    self.start_recloak(id, def);
+                    self.start_decloak(id, def);
                 }
-                Some(CloakState::Engaging(_) | CloakState::Disengaging(_)) => {
-                    if !def.fleet {
-                        self.pending.remove(id);
-                    }
-                }
+                Some(CloakState::Engaging(_) | CloakState::Disengaging(_)) => {}
             }
         }
         let cloaking: Vec<(EntityId, CloakState)> =
@@ -1203,9 +1226,7 @@ impl Specials {
                 self.cloak.get(id),
                 Some(CloakState::Engaging(_) | CloakState::Cloaked)
             ) {
-                self.cloak.insert(id, CloakState::Disengaging(def.ticks));
-                self.started.push((id, false, def));
-                self.start_recloak(id, def);
+                self.start_decloak(id, def);
                 self.settle_visible(units, id, events);
             }
         }

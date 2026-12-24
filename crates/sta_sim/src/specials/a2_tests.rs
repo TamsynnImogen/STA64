@@ -1544,10 +1544,18 @@ fn the_sensor_memo_follows_intel_and_jamming() {
 /// no craft. Read from the executable, static.
 #[test]
 fn a_cloak_aura_lets_cloaked_allies_fire_and_hides_no_one() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        cloaked_ally_fires_inside_the_aura_only(profile);
+    }
+}
+
+/// The gun does not set `cloakEnable`: no game asks it for an ordinary weapon.
+fn cloaked_ally_fires_inside_the_aura_only(profile: Profile) {
     use sta_content::stock_special::{Aura, StockSpecial};
     let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
     gun.range = fixed(200);
     gun.refire = 1;
+    gun.initial_shot_delay_modifier = Some(Fixed::ZERO);
     let mut device = WeaponDef::new("cloak", "cloakingdeviceimp", WeaponKind::Beam);
     device.effect_ticks = 1;
     device.disable_weapons = true;
@@ -1556,7 +1564,9 @@ fn a_cloak_aura_lets_cloaked_allies_fire_and_hides_no_one() {
     aura.range = fixed(300);
     // The area-effect class forces `toggle` on when its ODF is read.
     aura.toggle = true;
-    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+    let mut features = profile.features();
+    features.start_fire_hold = false;
+    let db = ContentDb::builder().profile(profile).features(features)
         .unit(ship("cloaker", &["gun", "cloak"])).unit(ship("booster", &["aura"])).unit(ship("target", &[]))
         .weapon(gun).weapon(device).weapon(aura).build().unwrap();
     let mut sim = setup(db);
@@ -1586,6 +1596,44 @@ fn a_cloak_aura_lets_cloaked_allies_fire_and_hides_no_one() {
         assert_eq!(sim.step(&[]).view.digest, restored.step(&[]).view.digest);
     }
     assert_eq!(fired(&mut sim, &[cast(0, booster, 0, Target::None)], 6), 0, "the aura switched off: weapons held off again");
+}
+
+/// A toggled point defence without `cloakEnable` is switched on from a full cloak only inside an
+/// allied cloak aura (read from the executable, static).
+#[test]
+fn a_cloak_aura_lets_a_cloaked_ally_switch_its_point_defence_on() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut device = WeaponDef::new("cloak", "cloakingdevice", WeaponKind::Beam);
+        device.effect_ticks = 1;
+        device.disable_weapons = true;
+        let mut laser = WeaponDef::new("laser", "pointdefenselaser", WeaponKind::PointDefence);
+        laser.toggle = true;
+        laser.range = fixed(100);
+        let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
+        aura.energy_cost = Fixed::ZERO;
+        aura.range = fixed(300);
+        aura.toggle = true;
+        let mut features = profile.features();
+        features.pd_energy = true;
+        let db = ContentDb::builder().profile(profile).features(features)
+            .unit(ship("cloaker", &["cloak", "laser"])).unit(ship("booster", &["aura"]))
+            .weapon(device).weapon(laser).weapon(aura).build().unwrap();
+        let mut sim = setup(db);
+        let cloaker = spawn(&mut sim, "cloaker", 0, 0);
+        let booster = spawn(&mut sim, "booster", 0, -50);
+        let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![cloaker], on: true }) };
+        sim.step(&[cloak]);
+        sim.step(&[]);
+        assert_eq!(sim.specials.cloak_state(cloaker), Some(crate::specials::CloakState::Cloaked), "{profile:?}");
+        sim.step(&[cast(0, cloaker, 1, Target::None)]);
+        assert!(!sim.weapons.pd_is_on(cloaker, 1), "{profile:?}: outside an aura");
+        sim.step(&[cast(0, booster, 0, Target::None)]);
+        // The aura reaches a loaded game's first orders too.
+        let mut sim = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        sim.step(&[cast(0, cloaker, 1, Target::None)]);
+        assert!(sim.weapons.pd_is_on(cloaker, 1), "{profile:?}: inside it");
+    }
 }
 
 /// A weapon-enhancer aura multiplies the damage of an allied craft's phaser and torpedo

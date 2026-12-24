@@ -707,7 +707,8 @@ pub(crate) struct Beam {
     /// (measured, repeated, no spread; a beam with no `duration` hits on the fire tick and
     /// is never kept).
     pub(super) ends: u64,
-    /// Armada I rolls the base damage at launch and applies team upgrades at impact.
+    /// Armada I rolls the base damage at launch. There and in the Armada II family the team's
+    /// upgrade applies at impact and is not in here.
     pub(super) damage: Fixed,
     /// The weapon's range. INTERIM: as it was at fire (when it is read is not settled).
     pub(super) range: Fixed,
@@ -1802,10 +1803,13 @@ impl Weapons {
                 impact_rules.push((events.len(), ImpactRule::A1Beam(location)));
                 b.damage * upgrades.multiplier(s.owner, Effect::WeaponDamage)
             } else {
-                if let Some(rule) = ImpactRule::for_hit(Fixed::ONE, b.location) {
+                // Armada II family: the team's upgrade scales the damage with its random part
+                // when the beam lands, as for a projectile (read from the executable, static).
+                let multiplier = if stock_upgrades { ordnance_damage_multiplier(units, &upgrades, b.shooter) } else { Fixed::ONE };
+                if let Some(rule) = ImpactRule::for_hit(multiplier, b.location) {
                     impact_rules.push((events.len(), rule));
                 }
-                b.damage
+                b.damage * multiplier
             };
             events.push(SimEvent::Hit {
                 target: b.target,
@@ -1937,7 +1941,7 @@ impl Weapons {
                 if tick < START_HOLD_TICKS && db.weapon_features(w).start_fire_hold {
                     continue;
                 }
-                // SIM-73 `weapon_cloak_fire` (off by default): from a cloak only `cloakEnable` weapons fire.
+                // SIM-73 `weapon_cloak_fire` (off in every profile): from a cloak only `cloakEnable` weapons fire.
                 if db.weapon_features(w).weapon_cloak_fire && u.flags.contains(UnitFlags::CLOAKED) && !super::hit_roll::fires_from_cloak(w) {
                     continue;
                 }
@@ -2177,7 +2181,7 @@ impl Weapons {
                     }
                     events.extend(shot_nodes(rolled.and_then(|(_, node)| node)));
                     let base_damage = if features.weapon_target_damage { super::hit_roll::damage_for(db, w, t) } else { w.damage };
-                    let team_damage = if stock_upgrades && w.kind == WeaponKind::Projectile {
+                    let team_damage = if stock_upgrades && (w.kind == WeaponKind::Projectile || lands_at_end(db.profile(), features, w)) {
                         Fixed::ONE
                     } else {
                         upgrades.multiplier(u.owner, Effect::WeaponDamage)
@@ -2255,9 +2259,10 @@ impl Weapons {
 
     /// An `Order::Special` (SIM-34, SIM-35): `slot` counts the unit's
     /// specials in hardpoint order. A point-defence slot is toggled here; any
-    /// other goes to `specials`. Under `weapon_shot_timing` an order that
-    /// arrives while the special's weapon is reloading is refused, not
-    /// queued; an accepted one starts the reload. True when one unit took it.
+    /// other goes to `specials`. Neither waits for the weapon's shot timer: a
+    /// plain cloak can be pressed at any time (measured in Roots; read from
+    /// the executables, static), and the Fleet Operations one keeps its wait
+    /// after a decloak itself ([`Specials`]). True when one unit took it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn order_special(
         &mut self,
@@ -2272,7 +2277,6 @@ impl Weapons {
         slot: u8,
     ) -> bool {
         let mut any = false;
-        let upgrades = db.profile().is_armada2().then(|| ShipUpgrades::collect(db, units));
         for &id in ids {
             let Some(u) = units.get(id).filter(|u| (!player.is_player() || u.owner == player) && u.hull[0] > Fixed::ZERO && !u.is_unfinished()) else {
                 continue;
@@ -2281,18 +2285,14 @@ impl Weapons {
             let Some((i, kind, w)) = specials::specials_indexed(db, def).nth(slot as usize) else { continue };
             if kind == specials::SpecialKind::Replace { continue; }
             self.init_mounts(tick, db, id, def, rng);
-            let timing = db.weapon_features(w).weapon_shot_timing;
-            if timing && self.mounts.get(id).is_some_and(|m| m[i].ready > tick) {
-                continue;
-            }
-            let ok = match kind {
+            any |= match kind {
                 specials::SpecialKind::PointDefence => {
                     specials.ensure_pool(id, def);
                     // Armada II family: from a full cloak only a `cloakEnable` weapon may be
-                    // switched on (read from the executable, static). INTERIM: the cloak
-                    // enhancer's opening of this gate is not applied to point defence here.
+                    // switched on, unless a cloak enhancer covers the craft (read from the
+                    // executable, static).
                     let barred = db.profile().is_armada2() && !self.pd.is_on(id, i)
-                        && !specials::cloak_lets_special(u.flags, w, || specials.cloak_fire_open(db, u));
+                        && !specials::cloak_lets_special(u.flags, w, || specials.cloak_gate_open_to_orders(db, u));
                     let took = !barred && self.pd.toggle(db, specials, id, def, i);
                     if took {
                         events.push(SimEvent::PointDefenceChanged { id, on: self.pd.is_on(id, i) });
@@ -2301,18 +2301,6 @@ impl Weapons {
                 }
                 _ => specials.order_special(db, units, player, &[id], slot),
             };
-            if ok {
-                any = true;
-                if timing && kind != specials::SpecialKind::PointDefence {
-                    if self.mounts.get(id).is_none() {
-                        self.mounts.insert(id, vec![Mount { ready: 0 }; def.hardpoints.len()]);
-                    }
-                    if let Some(m) = self.mounts.get_mut(id) {
-                        let factor = upgrades.as_ref().map_or(Fixed::ONE, |upgrades| upgrades.multiplier(u.owner, Effect::WeaponReload));
-                        m[i].ready = tick.saturating_add(shot_reload(true, w, factor, rng));
-                    }
-                }
-            }
         }
         any
     }

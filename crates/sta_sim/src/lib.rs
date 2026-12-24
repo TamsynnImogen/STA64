@@ -1819,6 +1819,8 @@ impl WorldSource for Sim {
         // Before the orders: a cloak order may start a recloak wait the crew factor scales.
         let crew_delay = self.content.clone().map(|db| self.crew_weapon_delays(&db)).unwrap_or_default();
         self.specials.set_crew_delay(crew_delay);
+        let enhanced = self.content.clone().map(|db| self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations)));
+        self.specials.set_enhanced_for_orders(enhanced.unwrap_or_default());
         let mut batch: Vec<&command::Command> = commands.iter().collect();
         batch.sort_by_key(|c| c.sort_key());
         let mut captured = Vec::new();

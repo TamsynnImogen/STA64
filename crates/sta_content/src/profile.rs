@@ -272,8 +272,6 @@ impl Profile {
                     // delay (read from the executable and the hook, static).
                     crew_weapon_delay: true,
                     dying_phase: true,
-                    // `weapon_cloak_fire` stays off: the hook replaces the cloak test of
-                    // regular fire (read from the hook, static); its rule is not implemented.
                     ..off
                 }
             }
@@ -310,9 +308,7 @@ impl Profile {
             //   shield's hold and the engines-off coast. FO's own `unibeam` and
             //   `unitorpedo` classes keep the stock beam and missile routines; STA64 flies
             //   `unitorpedo` by the torpedo flight and lands `unibeam` at the end of its life.
-            // - `weapon_cloak_fire` stays off: the hook replaces the cloak test of regular
-            //   fire (read from the hook, static); its rule is not implemented. `pd_energy`
-            //   stays off (not implemented yet): the stock laser's routine is unchanged, but
+            // - `pd_energy` stays off (not implemented yet): the stock laser's routine is unchanged, but
             //   the 3.x data's PD weapons are mostly the hook's own ordnance-defence class,
             //   which `sta_sim` would then run through the stock toggle; its own path is for
             //   FO 4 and Roots only.
@@ -376,7 +372,6 @@ impl Profile {
                 weapon_hit_roll: true,
                 weapon_target_damage: true,
                 weapon_target_masks: true,
-                weapon_cloak_fire: true,
                 crew_weapon_delay: true,
                 // Measured on the stock Armada II bench (#1772 batch 4): weapon reach with both
                 // radii, a special ordered out of reach closes in, an attack order decloaks.
@@ -1380,7 +1375,7 @@ mod tests {
         let roots = Profile::Fo4.features();
         assert!(!roots.pay_on_queue);
         // Roots' executable rewrites the hit roll and the death timer (their variants are in the sim);
-        // the hook replaces the cloak test of regular fire (not implemented).
+        // no original asks `cloakEnable` for regular fire.
         assert!(roots.weapon_hit_roll && roots.dying_phase && !roots.weapon_cloak_fire);
         let clean = Profile::FleetOps4.features();
         assert!(clean.pd_energy && !clean.pd_debt_timer);
@@ -1425,7 +1420,7 @@ mod tests {
             ]
         );
         let f = Profile::Fo3.features();
-        assert!(!f.weapon_cloak_fire, "the hook replaces the cloak test of regular fire");
+        assert!(!f.weapon_cloak_fire, "no original asks `cloakEnable` for regular fire");
         assert!(!f.weapon_damage_controls && !f.pd_energy && !f.pd_debt_timer && !f.pay_on_queue, "no Roots rule is assumed for 3.2.7");
         assert_eq!(Profile::from_name("FO 3.2.7"), None, "only the listed names parse");
         assert_eq!([Profile::from_name("fo3"), Profile::from_name("FO327"), Profile::from_name("fleetops-3")], [Some(Profile::Fo3); 3]);
@@ -1448,7 +1443,6 @@ mod tests {
             "weapon_hit_roll",
             "weapon_target_damage",
             "weapon_target_masks",
-            "weapon_cloak_fire",
             "crew_weapon_delay",
             "shield_zero_hold",
             "beam_damage_at_end",
