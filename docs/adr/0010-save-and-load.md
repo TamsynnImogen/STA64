@@ -72,8 +72,8 @@ The formats move fast: the snapshot format went from 1 to 51 in its first
 19 days (49 commits changed the number), the network protocol number changed
 in 22 commits and the replay format in 7. The one migration
 that exists (snapshot 50 read by 51) needed its own content-hash variant.
-Since 2026-12-14 the snapshot and replay numbers are frozen until the first
-alpha and a build fingerprint refuses other builds' files instead (V1's
+Since 2026-12-14 the snapshot and replay numbers are frozen until the
+beta and a build fingerprint refuses other builds' files instead (V1's
 amendment).
 
 The original games save single-player games from the in-game menu and load
@@ -129,8 +129,10 @@ loading on a content mismatch (D10; the sim reads content by index).
 Revisited by a later ADR when the formats are declared stable.
 *No migration, refusal with the reason: accepted by the project lead on
 2026-11-27; the repository owner's decision is pending.*
-*Amended 2026-12-14 (frozen formats until alpha; approved by Cedric, pending
-Tammy's review):* until the first alpha the snapshot and replay format
+*Amended 2026-12-14 (frozen formats; approved by Cedric, pending Tammy's
+review) and 2026-12-24 (Cedric, #2563: the freeze lasts until the beta, not
+until the first alpha; until then saves and replays need not load in another
+version):* until the beta the snapshot and replay format
 numbers no longer move per change (parallel pull requests formed rebase
 chains over them). A save, snapshot or replay made by a development build
 instead carries that build's sim fingerprint, a digest of the simulation
@@ -141,7 +143,7 @@ made it. A developer may force such a file open to debug it (the tools'
 `--allow-other-build` flag or `STA64_ALLOW_OTHER_BUILD=1`; the in-game load
 list refuses by default): only the fingerprint check is waived, the file must
 still be in this build's format and parse with it, and the load logs both
-fingerprints and warns that the game may diverge. At the first alpha the
+fingerprints and warns that the game may diverge. At the beta the
 numbers move per change again.
 
 **V2. A save is its own container with its own version number.**
@@ -311,7 +313,7 @@ shared data follows the same rule (SIM-83).
   those of an uninterrupted run. Refusal tests for each mismatch named in V1.
 - A container, snapshot or replay change that touches saves runs the
   ordinary pull request checks; `full-ci` is for platform risk only (AGENTS.md,
-  "Finishing"; a file format as such is not one). Pre-alpha, V1's amendment
+  "Finishing"; a file format as such is not one). Until the beta, V1's amendment
   applies: no compatibility work for older saves, the container number still
   moves when its form changes.
 - A mission save is as long-lived as its script: a changed script, include or
