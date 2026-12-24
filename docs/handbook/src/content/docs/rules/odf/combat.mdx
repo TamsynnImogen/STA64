@@ -613,7 +613,9 @@ targets among the units in range. `hitMode` decides how:
   `hitCloaked` do nothing here.
 - `1` every unit, `2` all but allies, `3` all but enemies, `4` enemies, `5`
   allies, `6` the owner's own units. These modes ask the two keys below, and not
-  whether a mission has taken the unit off limits.
+  whether a mission has taken the unit off limits. Unlike the original, STA64 still
+  wants the ship's side to see the target in these modes, except a cloaked unit that
+  `hitCloaked` lets through and every unit with `hitInvalid` at `1` or `2`.
 
 | value | `hitInvalid` | `hitCloaked` |
 |---|---|---|

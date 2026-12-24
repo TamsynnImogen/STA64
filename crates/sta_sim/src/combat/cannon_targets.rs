@@ -169,6 +169,8 @@ mod tests {
         class: Option<i32>,
         /// The target's class sets `invalidAsTarget`.
         invalid_class: bool,
+        /// The target is seat 0's own instead, and everyone's enemy (the enemy-of-all-unlike flag).
+        everyones_enemy: bool,
     }
 
     fn takes(profile: Profile, meets: &Meets) -> bool {
@@ -187,7 +189,11 @@ mod tests {
         let mut units = Entities::default();
         let mut spawn = |odf: &str, player, z| units.spawn(Entity::from_def(db.unit(db.key(odf).unwrap()).unwrap(), db.features(), PlayerId(player),
             Vec3 { z: Fixed::from_int(z), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)));
-        let (source, target) = (spawn("fighter_fixture", 0, 0), spawn("victim_fixture", 1, 10));
+        let (source, target) = (spawn("fighter_fixture", 0, 0), spawn("victim_fixture", u8::from(!meets.everyones_enemy), 10));
+        let mut unlike = crate::relations::EnemyOfAll::default();
+        if meets.everyones_enemy {
+            unlike.insert(target);
+        }
         if meets.hidden {
             let unit = units.get_mut(target).unwrap();
             unit.flags = unit.flags.with(UnitFlags::CLOAKED, true);
@@ -203,7 +209,7 @@ mod tests {
         let (relations, rows) = (Default::default(), Subsystems::default());
         let armament = db.weapon(db.key("fixture_burst").unwrap()).unwrap();
         let hit = weapons.cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, 0, Default::default(), None, &|_| true,
-            (&switches, no_derelicts(&db, &rows)), Diplomacy::new(&seats, &relations), &Default::default(), Some(&seen),
+            (&switches, no_derelicts(&db, &rows)), Diplomacy::new(&seats, &relations).with_unlike(&unlike), &Default::default(), Some(&seen),
             Fixed::from_int(30), usize::MAX, &mut Rng::new(3));
         !hit.is_empty()
     }
@@ -227,6 +233,16 @@ mod tests {
                 assert!(!takes(profile, &base()), "{profile:?} {cloaked}: cloaked and unseen");
                 assert!(takes(profile, &Meets { detected: true, ..base() }), "{profile:?} {cloaked}: cloaked and detected");
             }
+        }
+    }
+
+    /// `hitMode` 0 asks the two units whether they are enemies, so one that is everyone's enemy counts
+    /// although its owner is no enemy; `hitMode` 4 asks the owners.
+    #[test]
+    fn hit_mode_zero_takes_a_unit_that_is_everyones_enemy() {
+        for profile in HOOKS {
+            assert!(takes(profile, &Meets { everyones_enemy: true, ..Meets::default() }), "{profile:?}");
+            assert!(!takes(profile, &Meets { mode: 4, everyones_enemy: true, ..Meets::default() }), "{profile:?}: hitMode 4");
         }
     }
 
