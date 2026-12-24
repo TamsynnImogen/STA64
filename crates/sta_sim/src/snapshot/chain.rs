@@ -203,7 +203,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<(EntityId, u32, crate::command::Target)>>(&mut rest, &mut out);
     cut::<Vec<(EntityId, crate::warp_in::Flight)>>(&mut rest, &mut out);
     cut::<sta_content::MapDepth>(&mut rest, &mut out);
-    cut::<crate::ai_handicap::Rows>(&mut rest, &mut out);
+    cut::<crate::ai_handicap::TimeRows>(&mut rest, &mut out);
     cut::<crate::ai_handicap::Rows>(&mut rest, &mut out);
     cut::<Option<u32>>(&mut rest, &mut out);
     cut::<std::collections::BTreeMap<EntityId, u64>>(&mut rest, &mut out);
