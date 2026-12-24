@@ -889,7 +889,7 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
     });
     // As in the moment before the host's table arrives: the room is open, no seat is known, and the
     // screen and the joiner's actions do without one.
-    {
+    let table = {
         let mut mp = g.world_mut().resource_mut::<Multiplayer>();
         let s = mp.session.as_mut().unwrap();
         let table = s.lobby.take();
@@ -898,9 +898,11 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
         assert!(s.view().seats.is_empty() && !seat_is(s, 1, |_| true));
         assert!(s.ready_block().is_some());
         s.set_ready(true);
-        drop(mp);
-        g.update();
-        assert!(in_screen(&g, Screen::Lobby));
+        table
+    };
+    g.update();
+    assert!(in_screen(&g, Screen::Lobby));
+    {
         let mut mp = g.world_mut().resource_mut::<Multiplayer>();
         let s = mp.session.as_mut().unwrap();
         if s.lobby.is_none() {
