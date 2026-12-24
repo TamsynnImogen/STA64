@@ -91,6 +91,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the unowned scavengers on their way home with a tow
     0, // the computer players' base sites
     0, // the teams' peak threats
+    0, // the seats out once the match is decided
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 
