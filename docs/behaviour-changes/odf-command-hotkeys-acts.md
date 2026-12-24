@@ -1,4 +1,4 @@
-# PR #0: commandHotkeys: the cancel command takes one build and has its key
+# PR #2557: commandHotkeys: the cancel command takes one build and has its key
 
 Evidence grade for every row: read from the executable, static (stock Armada II and the Roots engine; no Fleet Operations hook replaces it). The rows about capture are also read from data. Not measured in a running game. Armada I and Native are unchanged.
 
