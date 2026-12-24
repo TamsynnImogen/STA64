@@ -400,8 +400,8 @@ fn run_music(
             Out::Stop => mixer.backend.stop_bus(Bus::Music),
             Out::Play { name, mode } => {
                 let now = (mode == Mode::Menu).then(|| name.clone());
-                if let Some(old) = std::mem::replace(&mut st.menu_track, now).filter(|old| *old != name) {
-                    resolver.0.forget(&old);
+                if let Some(old) = std::mem::replace(&mut st.menu_track, now) {
+                    resolver.0.forget(&old, &name);
                 }
                 if let Some(s) = super::builtin(&name).or_else(|| resolver.0.resolve(&name)) {
                     mixer.backend.play(&s, Bus::Music, None);
@@ -758,6 +758,31 @@ mod tests {
         assert_eq!(plays(&log), ["audio-test:300"]);
         app.update();
         assert_eq!(plays(&log), ["audio-test:200"]);
+    }
+
+    #[test]
+    fn a_full_screen_movie_holds_the_menu_music_but_not_a_match() {
+        use crate::media::Movies;
+        let c = MusicConfig { menu: list(&["audio-test:100", "audio-test:110"]), calm: list(&["audio-test:200"]), ..Default::default() };
+        let (mut app, log) = app(c, Context::Silent);
+        app.insert_resource(Movies::busy_for_test());
+        *app.world_mut().resource_mut::<Context>() = Context::Menu;
+        app.update();
+        app.update();
+        assert!(plays(&log).is_empty(), "the menu list waits for the movie");
+        app.insert_resource(Movies::default());
+        app.update();
+        assert_eq!(plays(&log), ["audio-test:100"], "and starts from its first track");
+        app.insert_resource(Movies::busy_for_test());
+        app.update();
+        assert!(log.drain().contains(&Call::StopBus { bus: Bus::Music }));
+        app.insert_resource(Movies::default());
+        app.update();
+        assert_eq!(plays(&log), ["audio-test:100"], "again from the first track");
+        app.insert_resource(Movies::busy_for_test());
+        *app.world_mut().resource_mut::<Context>() = Context::Game;
+        app.update();
+        assert_eq!(plays(&log), ["audio-test:200"], "a match's music is not held");
     }
 
     #[test]
