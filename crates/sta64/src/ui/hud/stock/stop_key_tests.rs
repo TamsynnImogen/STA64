@@ -31,7 +31,7 @@ fn native(map: Option<&str>) -> NativeCommands {
 }
 
 /// A match with the orders system and the HUD's press system; units as [`feed`] numbers them (1 and 2 yards, 4 an
-/// enemy's, 5 and 6 ships), each with an order line.
+/// enemy's, 3 a rig, 6 a ship), each with an order line.
 fn game(profile: Profile, native: NativeCommands, selected: &[u32], jobs: &[(u32, &[u64])]) -> App {
     let feed = feed(profile, selected, jobs);
     let mut link = SimLink::new(Box::new(Sim::new(1)), Box::new(LocalRouter::new()), ME);
@@ -70,46 +70,46 @@ fn stop(units: &[u32]) -> CommandKind {
 #[test]
 fn the_input_maps_key_stops_once_and_the_own_keys_do_not() {
     for profile in FAMILY {
-        let mut app = game(profile, native(Some(STOP_ON_N)), &[5, 6, 4], &[]);
+        let mut app = game(profile, native(Some(STOP_ON_N)), &[3, 6, 4], &[]);
         for own in [KeyCode::KeyS, KeyCode::Space] {
             assert!(press(&mut app, &[], own).is_empty(), "{profile:?} {own:?}");
         }
         assert!(press(&mut app, &[KeyCode::ShiftRight], KeyCode::KeyN).is_empty(), "{profile:?}: a `-` key held");
         app.world_mut().resource_mut::<Messages<OrderIssued>>().clear();
-        assert_eq!(press(&mut app, &[], KeyCode::KeyN), [stop(&[5, 6])], "{profile:?}: one order, own craft only");
+        assert_eq!(press(&mut app, &[], KeyCode::KeyN), [stop(&[3, 6])], "{profile:?}: one order, own craft only");
         let issued: Vec<_> = app.world_mut().resource_mut::<Messages<OrderIssued>>().drain().map(|m| (m.kind, m.units)).collect();
-        assert_eq!(issued, [(OrderKind::Stop, vec![EntityId(5), EntityId(6)])], "{profile:?}: acknowledged once");
+        assert_eq!(issued, [(OrderKind::Stop, vec![EntityId(3), EntityId(6)])], "{profile:?}: acknowledged once");
         let lines: Vec<_> = app.world().resource::<OrderTargets>().0.keys().map(|id| id.0).collect();
-        assert!(!lines.contains(&5) && !lines.contains(&6) && lines.contains(&4), "{profile:?}: {lines:?}");
+        assert!(!lines.contains(&3) && !lines.contains(&6) && lines.contains(&4), "{profile:?}: {lines:?}");
     }
 }
 
 #[test]
 fn the_maps_stop_key_is_the_commands_so_a_yard_without_the_ship_flag_takes_none() {
     // As the button and every other pair: the command's source flags decide, whether its button shows or not.
-    let mut app = game(Profile::Sta2Classic, native(Some(STOP_ON_N)), &[1, 5], &[(1, &[11])]);
-    assert_eq!(press(&mut app, &[], KeyCode::KeyN), [stop(&[5])]);
+    let mut app = game(Profile::Sta2Classic, native(Some(STOP_ON_N)), &[1, 6], &[(1, &[11])]);
+    assert_eq!(press(&mut app, &[], KeyCode::KeyN), [stop(&[6])]);
 }
 
 #[test]
 fn a_map_that_moves_stop_onto_an_own_key_or_a_chord_is_followed() {
     for profile in FAMILY {
-        let mut plain = game(profile, native(Some("stop {\n+ keyboard S\n}\n")), &[5], &[]);
-        assert_eq!(press(&mut plain, &[], KeyCode::KeyS), [stop(&[5])], "{profile:?}: once, though both have the key");
+        let mut plain = game(profile, native(Some("stop {\n+ keyboard S\n}\n")), &[6], &[]);
+        assert_eq!(press(&mut plain, &[], KeyCode::KeyS), [stop(&[6])], "{profile:?}: once, though both have the key");
         assert!(press(&mut plain, &[], KeyCode::Space).is_empty(), "{profile:?}");
-        let mut chord = game(profile, native(Some("stop {\n+ keyboard J\n+ keyboard Control\n}\n")), &[5], &[]);
+        let mut chord = game(profile, native(Some("stop {\n+ keyboard J\n+ keyboard Control\n}\n")), &[6], &[]);
         assert!(press(&mut chord, &[], KeyCode::KeyJ).is_empty(), "{profile:?}");
-        assert_eq!(press(&mut chord, &[KeyCode::ControlLeft], KeyCode::KeyJ), [stop(&[5])], "{profile:?}");
+        assert_eq!(press(&mut chord, &[KeyCode::ControlLeft], KeyCode::KeyJ), [stop(&[6])], "{profile:?}");
     }
 }
 
 #[test]
 fn a_players_rebinding_wins_over_the_maps_stop() {
     for profile in FAMILY {
-        let mut app = game(profile, native(Some(STOP_ON_N)), &[5], &[]);
+        let mut app = game(profile, native(Some(STOP_ON_N)), &[6], &[]);
         app.world_mut().resource_mut::<KeyBindings>().rebind(Action::Stop, KeyCode::KeyK);
         assert!(press(&mut app, &[], KeyCode::KeyN).is_empty(), "{profile:?}");
-        assert_eq!(press(&mut app, &[], KeyCode::KeyK), [stop(&[5])], "{profile:?}");
+        assert_eq!(press(&mut app, &[], KeyCode::KeyK), [stop(&[6])], "{profile:?}");
     }
 }
 
@@ -117,25 +117,25 @@ fn a_players_rebinding_wins_over_the_maps_stop() {
 fn without_a_usable_stop_control_and_outside_the_family_the_own_keys_stop() {
     let own_keys = |mut app: App, what: &str| {
         for key in [KeyCode::KeyS, KeyCode::Space] {
-            assert_eq!(press(&mut app, &[], key), [stop(&[5])], "{what} {key:?}");
+            assert_eq!(press(&mut app, &[], key), [stop(&[6])], "{what} {key:?}");
         }
         assert!(press(&mut app, &[], KeyCode::KeyN).is_empty(), "{what}");
     };
     for profile in FAMILY {
         // No map, a map without the label, a control of a key STA64 has no input for.
         for map in [None, Some("zz_other {\n+ keyboard N\n}\n"), Some("stop {\n+ keyboard F24\n}\n")] {
-            own_keys(game(profile, native(map), &[5], &[]), &format!("{profile:?} {map:?}"));
+            own_keys(game(profile, native(map), &[6], &[]), &format!("{profile:?} {map:?}"));
         }
     }
-    own_keys(game(Profile::Sta1Classic, native(Some(STOP_ON_N)), &[5], &[]), "Armada I");
-    own_keys(game(Profile::Native, NativeCommands::default(), &[5], &[]), "Native");
+    own_keys(game(Profile::Sta1Classic, native(Some(STOP_ON_N)), &[6], &[]), "Armada I");
+    own_keys(game(Profile::Native, NativeCommands::default(), &[6], &[]), "Native");
 }
 
 #[test]
 fn on_a_key_shared_with_cancel_a_building_yard_cancels_and_the_ships_stop() {
     let cancel = CommandKind::Order(Order::CancelBuild { builder: EntityId(1), slot: 0, job: BuildQueueId(11) });
     for profile in FAMILY {
-        for (selected, given) in [(&[1, 5, 6][..], vec![stop(&[5, 6]), cancel.clone()]), (&[1], vec![cancel.clone()])] {
+        for (selected, given) in [(&[1, 3, 6][..], vec![stop(&[3, 6]), cancel.clone()]), (&[1], vec![cancel.clone()])] {
             // Also with a stop command that yards take: the stop would drop the whole queue.
             for source in [vec!["ship".to_owned()], Vec::new()] {
                 let mut commands = native(Some(SHARED));

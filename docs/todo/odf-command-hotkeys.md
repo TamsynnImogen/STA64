@@ -8,7 +8,7 @@
 ## Follow-ups
 
 - [x] `commandHotkeys` pairs whose command STA64 could not give from the palette: the cancel command has its act and pair now; capture already had both (command acts PR, leftovers in `docs/todo/odf-command-hotkeys-acts.md`).
-- [ ] `commandHotkeys` stop pair: STA64's own stop key gives stop, so the table's stop pair is not bound from the input map; a mod that moves stop in its input map keeps STA64's key. Decide whether the map's stop key should replace STA64's in the Armada II family.
+- [x] `commandHotkeys` stop pair: decided to follow the original. The input map's stop key replaces STA64's own in the Armada II family; a player's rebinding wins (`docs/todo/odf-stop-key-input-map.md`).
 - [x] Input map mouse lines: the left, middle and right button lines are tested like key lines.
 - [x] Input map mouse position and speed channels are no key of a chord: a line naming one adds no condition (executable, static; Roots small batch PR). The double-click channels are held from the second click (input map leftovers PR; window in `docs/todo/odf-input-map-leftovers.md`).
 - [x] Input map keys given by their place in the engine's key table: a key word starting with a digit is a place in the table, whose full order is now in code (executable, static; Roots small batch PR).

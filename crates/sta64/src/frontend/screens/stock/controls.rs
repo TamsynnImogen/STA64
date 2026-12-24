@@ -314,11 +314,11 @@ mod tests {
     #[test]
     fn stop_shows_the_input_maps_key_and_stays_unbound_until_the_player_changes_it() {
         let stop = Action::ALL.iter().position(|&action| action == Action::Stop).unwrap();
-        let map = crate::input::input_map::InputMap::parse("stop {\n+ keyboard N\n+ keyboard Shift\n}\n").0;
+        let map = crate::input::input_map::InputMap::parse("stop {\n+ keyboard H\n+ keyboard Shift\n}\n").0;
         let mut draft = ControlsDraft { stop: StopControls(map.controls().to_vec()), ..default() };
         let mut bindings = KeyBindings::default();
         draft.reload(&bindings);
-        assert_eq!(draft.text[stop], "Shift+KeyN");
+        assert_eq!(draft.text[stop], "Shift+KeyH");
         bindings = draft.validate(&bindings).unwrap();
         assert!(!bindings.rebound(Action::Stop), "left as shown: no rebinding is saved");
         draft.text[stop] = "KeyJ".into();
@@ -327,15 +327,15 @@ mod tests {
         draft.reload(&bindings);
         assert_eq!(draft.text[stop], "KeyJ");
         // The map's keys typed back, or a reset, follow the map again.
-        draft.text[stop] = "Shift+KeyN".into();
+        draft.text[stop] = "Shift+KeyH".into();
         assert!(!draft.validate(&bindings).unwrap().rebound(Action::Stop));
         // A key given to another action that the map gives stop.
-        draft.stop = StopControls(crate::input::input_map::InputMap::parse("stop {\n+ keyboard N\n}\n").0.controls().to_vec());
+        draft.stop = StopControls(crate::input::input_map::InputMap::parse("stop {\n+ keyboard H\n}\n").0.controls().to_vec());
         draft.reload(&KeyBindings::default());
         let select = Action::ALL.iter().position(|&action| action == Action::SelectType).unwrap();
-        draft.text[select] = "KeyN".into();
+        draft.text[select] = "KeyH".into();
         assert!(draft.validate(&KeyBindings::default()).is_none());
-        assert!(draft.error.as_ref().unwrap().contains("KeyN"));
+        assert!(draft.error.as_ref().unwrap().contains("KeyH"));
         // Without a map: STA64's own keys.
         draft.stop = StopControls::default();
         draft.reload(&KeyBindings::default());

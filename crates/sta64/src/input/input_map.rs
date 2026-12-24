@@ -270,11 +270,13 @@ impl StopControls {
         }
     }
 
-    /// The chords as the Controls page writes keys (`KeyN`, `Shift+KeyN`, `MouseMiddle`), `None` without one. The
-    /// keys that must be up are not named.
+    /// The chords as the Controls page writes keys (`KeyN`, `Shift+KeyN`, `MouseMiddle`), modifiers
+    /// first, `None` without one. The keys that must be up are not named.
     pub fn text(&self) -> Option<String> {
         let chords: Vec<_> = self.chords().map(|chord| {
-            chord.iter().filter(|line| line.down).map(ChordLine::name).collect::<Vec<_>>().join("+")
+            let (modifiers, rest): (Vec<_>, Vec<_>) = chord.iter().filter(|line| line.down)
+                .partition(|line| line.keys.iter().any(|key| MODIFIER_KEYS.contains(key)));
+            modifiers.into_iter().chain(rest).map(ChordLine::name).collect::<Vec<_>>().join("+")
         }).collect();
         (!chords.is_empty()).then(|| chords.join(", "))
     }
