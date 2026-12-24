@@ -1,4 +1,4 @@
-# AItargetLocation: the temporal weapon's threat-peak score (PR #0)
+# AItargetLocation: the temporal weapon's threat-peak score (PR #2556)
 
 ## Needs your check
 
