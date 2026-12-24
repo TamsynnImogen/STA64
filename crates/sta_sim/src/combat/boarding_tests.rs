@@ -1066,6 +1066,20 @@ fn a_starbase_taken_by_fighting_shares_the_old_owners_sight_with_the_capturer_fo
     }
 }
 
+/// Boarders take a unit their own side is shooting at: the attack of the capturer's ship ends with the capture
+/// (Armada II family; read from the executable, static).
+#[test]
+fn a_capture_ends_the_capturers_attack_on_the_unit() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut w = world_with(capture_db(profile, false), PlayerId(1), "beta", 300);
+        let alpha = w.db.key("alpha").unwrap();
+        let shooter = w.sim.spawn_def(alpha, PlayerId(0), at(-20_000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        w.sim.weapons.set_attack(shooter, w.target);
+        take_by_fight(&mut w);
+        assert_eq!(w.sim.weapons.attack_of(shooter), None, "{profile:?}");
+    }
+}
+
 /// The shared view ends at once when the starbase changes hands again; the new capturer gets its own.
 #[test]
 fn a_starbase_shared_view_ends_when_it_is_taken_back() {
