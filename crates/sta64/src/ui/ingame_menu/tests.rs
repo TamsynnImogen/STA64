@@ -297,9 +297,19 @@ fn escape_in_a_cutscene_does_not_open_the_menu() {
 /// it opens the menu. It must always do one of the two.
 #[test]
 fn escape_works_after_a_side_is_eliminated_in_a_match_and_in_an_editor_session() {
-    #[derive(Debug, Clone, Copy, PartialEq)]
-    enum Session { Match, ReboundKey, TestPlay, Editing }
-    for session in [Session::Match, Session::ReboundKey, Session::TestPlay, Session::Editing] {
+    menu_key_after_an_elimination(&[Session::Match, Session::TestPlay, Session::Editing]);
+}
+
+#[test]
+fn a_rebound_menu_key_leaves_a_decided_match() {
+    menu_key_after_an_elimination(&[Session::ReboundKey]);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Session { Match, ReboundKey, TestPlay, Editing }
+
+fn menu_key_after_an_elimination(sessions: &[Session]) {
+    for &session in sessions {
         let mut app = app();
         start_match(&mut app);
         // The view below is not replaced by the next tick's.
