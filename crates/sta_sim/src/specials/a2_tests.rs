@@ -1435,9 +1435,7 @@ fn a_self_destruct_ends_in_the_dying_phase_where_the_game_has_one() {
         let mut sim = setup(db);
         let caster = spawn(&mut sim, "caster", 0, 0);
         let enemy = spawn(&mut sim, "target", 1, 60);
-        let mut stock = sim.economy.stock_of(PlayerId(0));
-        stock[0] = fixed(100);
-        sim.economy.set_stock(PlayerId(0), stock);
+        sim.economy.set_stock(PlayerId(0), [fixed(100), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
         sim.step(&[cast(0, caster, 0, Target::None)]);
         let mut started = None;
         for _ in 0..8 {
