@@ -259,13 +259,14 @@ fn graphics_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
         (checkbox(&compact, &tr("Windowed Mode"), !s.fullscreen), WindowedMode),
     );
     // Roots shows its Team Colors box at (372, 396) (the form definition, static); STA64's Shadows moves up for it.
+    // Fleet Operations 4 hides its box; STA64 shows it in the same place.
     let team_colors = crate::render::team_colour_option::offered(ctx.data.content.profile());
     if team_colors {
         at(
             p,
             scale,
             [372.0, 396.0, 250.0, 24.0],
-            (checkbox(&compact, &tr("Team Colors"), s.roots_team_colors), SettingToggle(TeamColors)),
+            (checkbox(&compact, &tr("Team Colors"), s.team_colors), SettingToggle(TeamColors)),
         );
     }
     at(
@@ -481,15 +482,15 @@ mod tests {
         }
     }
 
-    /// Only Roots shows the Team Colors box, unticked by default, and no two boxes share a place.
+    /// Fleet Operations 4 and Roots show the Team Colors box, unticked by default, and no two boxes share a place.
     #[test]
-    fn only_roots_offers_team_colors() {
+    fn fleet_operations_4_and_roots_offer_team_colors() {
         for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
             let mut app = test_app(profile, Screen::SettingsPage(OptionsPage::Graphics), Vec2::new(1200.0, 900.0));
             let boxes: Vec<(SettingKey, bool, Entity)> = app.world_mut().query::<(&SettingToggle, &crate::ui::theme::Checkbox, &ChildOf)>()
                 .iter(app.world()).map(|(k, c, p)| (k.0, c.on, p.parent())).collect();
             let team: Vec<bool> = boxes.iter().filter(|b| b.0 == SettingKey::TeamColors).map(|b| b.1).collect();
-            assert_eq!(team, if profile == sta_content::Profile::Fo4 { vec![false] } else { vec![] }, "{profile:?}");
+            assert_eq!(team, if profile == sta_content::Profile::Fo3 { vec![] } else { vec![false] }, "{profile:?}");
             let places: Vec<(Val, Val)> = boxes.iter().map(|b| app.world().get::<Node>(b.2).map(|n| (n.left, n.top)).unwrap()).collect();
             for (i, p) in places.iter().enumerate() {
                 assert!(!places[..i].contains(p), "{profile:?}: {:?} shares its place", boxes[i].0);
@@ -497,9 +498,9 @@ mod tests {
         }
     }
 
-    /// The page shared with the in-game menu and the LCARS interface offers the box in the same game only.
+    /// The page shared with the in-game menu and the LCARS interface offers the box in the same games only.
     #[test]
-    fn the_shared_graphics_page_offers_team_colors_in_roots_only() {
+    fn the_shared_graphics_page_offers_team_colors_in_the_same_games() {
         for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
             let mut app = App::new();
             let mut data = ScreenData::fake();
@@ -511,7 +512,7 @@ mod tests {
             app.world_mut().commands().spawn(Node::default()).with_children(|p| graphics::body(p, &theme, &Settings::default(), &info, 900.0));
             app.world_mut().flush();
             let offered = app.world_mut().query::<&SettingToggle>().iter(app.world()).filter(|k| k.0 == SettingKey::TeamColors).count();
-            assert_eq!(offered, usize::from(profile == sta_content::Profile::Fo4), "{profile:?}");
+            assert_eq!(offered, usize::from(profile != sta_content::Profile::Sta2Classic), "{profile:?}");
         }
     }
 
