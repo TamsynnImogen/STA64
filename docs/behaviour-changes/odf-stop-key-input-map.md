@@ -1,4 +1,4 @@
-# PR #0: commandHotkeys: the stop key comes from the install's input map
+# PR #2562: commandHotkeys: the stop key comes from the install's input map
 
 Armada I and STA64's own content are unchanged. Evidence for the original's side: read from the executable, static; the stop command's source flags are read from data. Not measured in a running game.
 
