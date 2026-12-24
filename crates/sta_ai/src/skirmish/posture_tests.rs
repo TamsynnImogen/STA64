@@ -333,7 +333,8 @@ fn a_restored_posture_reloads_its_plans_and_continues_alike() {
     let saved = ai.save_state().unwrap();
     let tail = postcard::to_allocvec(&(&ai.posture, ai.forced_pass, &ai.engaged)).unwrap().len()
         + postcard::to_allocvec(&ai.scout_plan_sent).unwrap().len()
-        + postcard::to_allocvec(&ai.tech_skip_sent).unwrap().len();
+        + postcard::to_allocvec(&ai.tech_skip_sent).unwrap().len()
+        + postcard::to_allocvec(&ai.base_sites).unwrap().len();
     let mut restored = controller(&db, Difficulty::Hard, true);
     restored.restore_state(&saved).unwrap();
     assert_eq!(restored.posture(), ai.posture());

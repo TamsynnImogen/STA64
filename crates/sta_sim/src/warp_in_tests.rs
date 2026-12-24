@@ -282,16 +282,129 @@ fn an_order_at_the_zero_vector_forgets_the_point() {
     assert!(lands_near(&mut sim, result, v(-200, -300), 120), "beside the owner");
 }
 
-/// A computer owner's results go to its latest founded base site in the original; STA64's computer
-/// players keep no such site, so with no point they fly to the owner (INTERIM).
+fn computer() -> Control {
+    Control::Ai("wi".into())
+}
+
+/// A computer player's report of its current base site, with a height the sim must drop.
+fn base_site(player: PlayerId, x: i32, z: i32) -> Command {
+    Command { player, seq: 1, kind: CommandKind::BaseSite(Vec3 { y: n(90), ..v(x, z) }) }
+}
+
+/// Where a result called with a friendly target object (no enemy, no point) is headed.
+fn call_at_a_friend(sim: &mut Sim) -> Vec3 {
+    let source = spawn(sim, "wi_caller", OWNER, v(-200, -300));
+    let friend = spawn(sim, "wi_gunship", OWNER, v(700, 700));
+    sim.step(&[call_in(source, Target::Entity(friend))]);
+    let result = newest(sim);
+    run_until(sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
+    sim.units.get(result).unwrap().pos
+}
+
+fn beside(at: Vec3, goal: Vec3) -> bool {
+    (at.x - goal.x).abs() <= n(40) && (at.z - goal.z).abs() <= n(40)
+}
+
+/// A computer owner's results, with no point, fly to its current base site at height zero, plus
+/// the offset in world axes. Before: to the owner.
 #[test]
-fn a_computer_owner_with_no_point_sends_the_results_to_the_owner() {
-    let mut sim = game_with(Profile::Fo4, "warpInSpeed = 900\n", false, 7, Control::Ai("wi".into()));
+fn a_computer_owner_with_no_point_sends_the_results_to_its_base_site() {
+    for profile in FLEET_OPS {
+        let mut sim = game_with(profile, "replacement0Class0Position = 100, 0, 0\nwarpInSpeed = 900\n", false, 7, computer());
+        sim.step(&[base_site(OWNER, 500, -800)]);
+        let at = call_at_a_friend(&mut sim);
+        assert!(beside(at, v(600, -800)), "{profile:?}: the site plus the world offset, at {at:?}");
+        assert!(at.y.abs() <= n(1), "{profile:?}: at height zero, at {at:?}");
+    }
+}
+
+/// The last reported of two sites is the one that counts.
+#[test]
+fn the_latest_base_site_wins() {
+    let mut sim = game_with(Profile::Fo4, "warpInSpeed = 900\n", false, 7, computer());
+    sim.step(&[base_site(OWNER, 500, -800)]);
+    sim.step(&[base_site(OWNER, -900, 600)]);
+    let at = call_at_a_friend(&mut sim);
+    assert!(beside(at, v(-900, 600)), "{at:?}");
+}
+
+/// The base site is the last choice: an enemy target object and the weapon's own point go first.
+#[test]
+fn an_enemy_target_and_the_weapons_point_go_before_the_base_site() {
+    let mut sim = game_with(Profile::Fo4, "warpInSpeed = 900\n", false, 7, computer());
     let source = spawn(&mut sim, "wi_caller", OWNER, v(-200, -300));
+    let mark = spawn(&mut sim, "wi_gunship", ENEMY, v(-600, 500));
     let friend = spawn(&mut sim, "wi_gunship", OWNER, v(700, 700));
+    sim.step(&[base_site(OWNER, 500, -800)]);
+    sim.step(&[call_in(source, Target::Entity(mark))]);
+    let result = newest(&sim);
+    assert!(lands_near(&mut sim, result, v(-600, 500), 60), "the enemy");
+    reload(&mut sim);
+    sim.step(&[call_in(source, Target::Point(v(400, -600)))]);
+    reload(&mut sim);
     sim.step(&[call_in(source, Target::Entity(friend))]);
     let result = newest(&sim);
-    assert!(lands_near(&mut sim, result, v(-200, -300), 80), "beside the owner");
+    assert!(lands_near(&mut sim, result, v(400, -600), 120), "the weapon's point");
+}
+
+/// The results fly to the owner for a computer side that has founded no base (another seat's site is
+/// not its own), for a human side, whose report is refused, and for a computer seat a mission script
+/// made human.
+#[test]
+fn without_a_base_site_the_results_go_to_the_owner() {
+    let owner = v(-200, -300);
+    let mut none = game_with(Profile::Fo4, "warpInSpeed = 900\n", false, 7, computer());
+    none.step(&[base_site(ENEMY, 500, -800)]);
+    let mut human = game(Profile::Fo4, "warpInSpeed = 900\n", false);
+    let refused = human.step(&[base_site(OWNER, 500, -800)]);
+    assert!(refused.events.iter().any(|e| matches!(e, SimEvent::Rejected { player: OWNER, .. })), "a human seat has no site");
+    let mut switched = game_with(Profile::Fo4, "warpInSpeed = 900\n", false, 7, computer());
+    switched.step(&[base_site(OWNER, 500, -800)]);
+    assert!(switched.edit_ai_team(OWNER, false, true));
+    for (name, mut sim) in [("no base", none), ("human", human), ("made human", switched)] {
+        let at = call_at_a_friend(&mut sim);
+        assert!((at.x - owner.x).abs() <= n(80) && (at.z - owner.z).abs() <= n(80), "{name}: beside the owner, at {at:?}");
+    }
+}
+
+/// Only the Fleet Operations hooks read the site, so no other game takes a report.
+#[test]
+fn games_without_the_hooks_refuse_a_base_site() {
+    for profile in [Profile::Native, Profile::Sta2Classic] {
+        let mut sim = game_with(profile, "", false, 7, computer());
+        let out = sim.step(&[base_site(OWNER, 500, -800)]);
+        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { player: OWNER, .. })), "{profile:?}");
+        assert!(sim.base_sites.is_empty(), "{profile:?}");
+    }
+}
+
+/// The site is in the digest, a save keeps it, and the loaded match and one played again from the
+/// same commands send the results where the running one does.
+#[test]
+fn a_base_site_survives_save_and_replay() {
+    let play = || {
+        let mut sim = game_with(Profile::Fo4, "warpInSpeed = 900\n", false, 7, computer());
+        sim.step(&[base_site(OWNER, 500, -800)]);
+        sim
+    };
+    let mut sim = play();
+    let mut plain = game_with(Profile::Fo4, "warpInSpeed = 900\n", false, 7, computer());
+    plain.step(&[]);
+    assert_ne!(sim.digest(), plain.digest(), "in the digest");
+    let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("the site loads");
+    assert_eq!((back.digest(), back.snapshot()), (sim.digest(), sim.snapshot()));
+    let mut again = play();
+    let at = call_at_a_friend(&mut sim);
+    assert!(beside(at, v(500, -800)), "{at:?}");
+    assert_eq!(call_at_a_friend(&mut back), at, "loaded");
+    assert_eq!(call_at_a_friend(&mut again), at, "played again");
+    assert_eq!((back.digest(), again.digest()), (sim.digest(), sim.digest()));
+
+    let rows = |rows: &[(PlayerId, Vec3)]| crate::base_sites::BaseSites::from_rows(rows.to_vec(), |p| p == OWNER);
+    assert!(rows(&[(OWNER, v(1, 2))]).is_some());
+    assert!(rows(&[(ENEMY, v(1, 2))]).is_none(), "not a computer seat");
+    assert!(rows(&[(OWNER, v(1, 2)), (OWNER, v(3, 4))]).is_none(), "a repeated seat");
+    assert!(rows(&[(OWNER, Vec3 { y: n(5), ..v(1, 2) })]).is_none(), "off height zero");
 }
 
 /// The weapon's point survives save and load, digest and all, and outside the Fleet Operations

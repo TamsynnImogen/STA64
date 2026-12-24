@@ -947,6 +947,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.ai_team_rows()).expect("snapshot serialises"));
         // Appended in the development format: the unowned scavengers on their way home with a tow.
         out.extend(postcard::to_allocvec(&self.ferengi.homebound_record()).expect("snapshot serialises"));
+        // Appended in the development format: the computer players' current base sites.
+        out.extend(postcard::to_allocvec(self.base_sites.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1688,6 +1690,13 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the computer players' current base sites
+        // (`base_sites`).
+        let (base_site_rows, rest): (Vec<(PlayerId, Vec3)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -1697,6 +1706,11 @@ impl Sim {
         if plan_skips_tech.windows(2).any(|w| w[0] >= w[1]) || plan_skips_tech.iter().any(|p| !b.ai_seats.contains(p) && idle_seats.binary_search(p).is_err()) {
             return Err(corrupt("invalid computer player plan state"));
         }
+        let fo_hook = content.as_deref().is_some_and(|db| db.profile().has_fo_hook());
+        let base_sites = crate::base_sites::BaseSites::from_rows(base_site_rows, |p| {
+            fo_hook && (b.ai_seats.contains(&p) || idle_seats.binary_search(&p).is_ok())
+        })
+        .ok_or_else(|| corrupt("invalid computer base sites"))?;
         let ai_team = crate::ai_team::restore(
             ai_team_rows,
             &b.players,
@@ -2108,6 +2122,7 @@ impl Sim {
             players: b.players,
             ai_seats: b.ai_seats,
             plan_skips_tech,
+            base_sites,
             script_order: false,
             mine_cast: false,
             idle_seats,
@@ -2881,9 +2896,10 @@ mod tests {
         // empty list), the computer seats whose plan skips the replacement tech test, the fly-by
         // runs and the `warpIn` weapons' last points (three empty lists), the scripted-mission
         // mark (one byte, false), the unowned scavengers' homes and pursuits (two empty lists), the
-        // script AI-team flags and the unowned scavengers on their way home with a tow (two empty lists).
-        assert_eq!(body[body.len() - 23], 100);
-        let mut numbered = body[..body.len() - 40].to_vec();
+        // script AI-team flags, the unowned scavengers on their way home with a tow and the computer
+        // players' base sites (three empty lists).
+        assert_eq!(body[body.len() - 24], 100);
+        let mut numbered = body[..body.len() - 41].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

@@ -23,6 +23,7 @@
 
 pub mod ai_handicap;
 mod ai_team;
+mod base_sites;
 pub mod a1_hero_flags;
 pub mod autonomy;
 pub mod appearance;
@@ -217,6 +218,9 @@ pub struct Sim {
     /// ([`command::CommandKind::PlanSkipsTech`]) whenever it changes (`replacement`). Saved; in the
     /// digest once any exists.
     plan_skips_tech: Vec<PlayerId>,
+    /// The base site each computer player last worked at (`warpIn`), as its planner reports it
+    /// ([`command::CommandKind::BaseSite`]). Saved; in the digest once any exists.
+    base_sites: base_sites::BaseSites,
     /// Whether the command being applied is a mission script's order (a `ScriptOrder`, or an
     /// order of no seat). Set and cleared around each command; not state.
     script_order: bool,
@@ -413,6 +417,7 @@ impl Sim {
             players: Vec::new(),
             ai_seats: Vec::new(),
             plan_skips_tech: Vec::new(),
+            base_sites: Default::default(),
             script_order: false,
             mine_cast: false,
             idle_seats: Vec::new(),
@@ -634,6 +639,7 @@ impl Sim {
                 // seats are idle seats here). A human seat is refused.
                 return self.setup_computer_seat(c.player) && self.set_plan_skips_tech(c.player, *skips);
             }
+            CommandKind::BaseSite(at) => return self.set_base_site(c.player, *at),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,
@@ -1540,6 +1546,7 @@ impl Sim {
         }
         self.hash_idle_seats(&mut h);
         self.hash_plan_skips_tech(&mut h);
+        self.base_sites.hash_into(&mut h);
         self.hash_ai_team(&mut h);
         self.units.hash_into(&mut h);
         self.movement.hash_into(&mut h);

@@ -67,6 +67,11 @@ pub enum CommandKind {
     /// player off), so every peer holds the same value. Only a seat a computer player runs may
     /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 8.
     PlanSkipsTech(bool),
+    /// The base site a computer player's station building now works at, for the Fleet Operations
+    /// `warpIn` (`base_sites`; the height is not used): sent by the seat's computer player whenever
+    /// that changes, so every peer holds the same value. Only a seat a computer player runs may
+    /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 9.
+    BaseSite(Vec3),
 }
 
 /// How a computer player's craft on the scout order pick their points outside missions, in the
@@ -1215,6 +1220,15 @@ mod tests {
         let kind = CommandKind::PlanSkipsTech(true);
         let bytes = postcard::to_allocvec(&kind).unwrap();
         assert_eq!(bytes, [8, 1]);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
+        assert_eq!(kind.order(), None);
+    }
+
+    #[test]
+    fn base_site_appends_command_tag_9() {
+        let kind = CommandKind::BaseSite(Vec3 { x: Fixed::ONE, y: Fixed::ZERO, z: -Fixed::ONE });
+        let bytes = postcard::to_allocvec(&kind).unwrap();
+        assert_eq!(bytes[0], 9);
         assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
         assert_eq!(kind.order(), None);
     }
