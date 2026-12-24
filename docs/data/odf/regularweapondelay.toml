@@ -7,5 +7,5 @@ purpose = "Delay imposed on regular weapons after this one fires"
 
 [support]
 status = "yes"
-note = "When a special fires, every weapon of the craft that is not itself special waits that many more seconds before its next shot, whoever fired it. Measured in Armada I (stock and a larger value), read from the executable in the Armada II family; STA64 applies it in every game profile. Point defence keeps its own cycle."
+note = "When a special fires, every weapon of the craft that is not itself special waits that many more seconds before its next shot, whoever fired it. Measured in Armada I (stock and a larger value), read from the executable in the Armada II family; STA64 applies it in every game profile. The hold also grows the reload of a point defence that is not special, which only Roots' point defence reads (executables and hooks, static); a Roots point defence with a numbered fire cycle is left out, and Armada I's point defence keeps its own cycle (not read)."
 verified = { A1 = "bench", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

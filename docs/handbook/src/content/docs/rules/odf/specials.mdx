@@ -375,6 +375,12 @@ special = 1
 toggle = 1
 ```
 
+An `ordnancedefenseweapon` shoots down the ordnance flying at its craft or an
+ally in range. `validTargets` and `hitChance` go by the class of that ordnance,
+ordnance with `beneficial = 1` is left alone, and one it missed is not tried
+again. In `fleetops4` it takes all it can reach at once; in `fo4` it waits
+`shotDelay` after every attempt, hit or missed.
+
 `isToggledOn` (absent: off) starts a Fleet Operations replacement weapon or
 utility weapon toggled on: its special button is lit from the start and stays
 lit. It is a look only: the weapon does not act because of it, and a
