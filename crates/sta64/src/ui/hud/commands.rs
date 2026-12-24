@@ -105,7 +105,7 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
         transport_family: t.family,
         transport_ready: t.ready && transport_has_crew,
         transport_has_crew,
-        transport_attack_ready: t.ready && sta_sim::combat::boarding::attack_capable(db, def),
+        transport_attack_ready: t.attack,
         recrew,
         recrew_ready,
         specials,
@@ -407,15 +407,23 @@ pub(crate) fn special_members(feed: &HudFeed, key: u8) -> Vec<(EntityId, u8)> {
 /// palette's `transporter` flag, [`palette_transporter`]), and whether the unit is ready (allowed and live crew
 /// above both floors). The sim's answers are its own (`sta_sim::combat::boarding::{transport_allowed,
 /// can_transport}`); the client adds only the palette flag.
-struct TransportState { shown: bool, family: bool, ready: bool }
+///
+/// The capture command (`TRANSPORT_ATTACK`) has flags of its own in its command ODF, so it does not ask for the
+/// `transporter` flag (`attack`; read from the executable and data, static).
+struct TransportState { shown: bool, family: bool, ready: bool, attack: bool }
 
 fn transport_state(db: &ContentDb, def: &sta_content::UnitDef, kind: EntityKind, u: &UnitView) -> TransportState {
     let crew_max = u.crew.map_or(Fixed::ZERO, |c| c[1]);
     let shown = matches!(kind, EntityKind::Craft | EntityKind::Station) && def.planet_role.is_none() && crew_max > Fixed::ZERO;
     let palette = palette_transporter(db, def, crew_max);
-    let family = shown && palette && sta_sim::combat::boarding::transport_allowed(db, def, crew_max);
-    let ready = family && u.crew.is_some_and(|c| sta_sim::combat::boarding::can_transport(db, def, c));
-    TransportState { shown, family, ready }
+    let allowed = shown && sta_sim::combat::boarding::transport_allowed(db, def, crew_max);
+    let crewed = u.crew.is_some_and(|c| sta_sim::combat::boarding::can_transport(db, def, c));
+    TransportState {
+        shown,
+        family: allowed && palette,
+        ready: allowed && palette && crewed,
+        attack: allowed && crewed && sta_sim::combat::boarding::attack_capable(db, def),
+    }
 }
 
 /// Whether the player's palette offers the transport command for a unit: in the Armada II family the unit's
