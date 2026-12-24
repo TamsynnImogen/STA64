@@ -192,6 +192,21 @@ fn an_attack_fleet_waits_moves_in_fights_and_stands_down() {
     }
 }
 
+/// A hit of a weapon with `registerTargetHit = 0` is no attack for a fleet; one of the same weapon without it is.
+#[test]
+fn a_hit_the_target_does_not_register_is_no_attack_for_a_fleet() {
+    for registers in [true, false] {
+        let mut weapon = sta_content::WeaponDef::new("fx_quiet", "phaser", sta_content::WeaponKind::Beam);
+        weapon.fleet_policy.suppress_retaliation = !registers;
+        let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).weapon(weapon).build().unwrap());
+        let mut ai = controller(&content(Profile::Fo4), "", false);
+        let fleets = ai.fleets.as_mut().unwrap();
+        let hit = SimEvent::Hit { target: EntityId(2), by: EntityId(9), weapon: db.key("fx_quiet").unwrap(), facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(0, 0) };
+        fleets.note_hits(&db, 10, &[hit]);
+        assert_eq!(fleets.under_attack(EntityId(2), 10, ATTACK_HIT_WINDOW), registers);
+    }
+}
+
 #[test]
 fn a_defend_fleet_rallies_defends_its_stations_and_moves_within_its_region() {
     // Roots changes no defend stage: the same steps in every Armada II profile.

@@ -19,6 +19,7 @@ sources:
   - crates/sta64/src/viewer/mod.rs
   - crates/sta_content/src/team_palette.rs
   - crates/sta64/src/render/race_colours.rs
+  - crates/sta64/src/render/team_colour_option.rs
 adr:
   - "0004 D1"
   - "0004 D2"
@@ -202,6 +203,23 @@ switch. Dock and yard repair exists (`crates/sta_sim/src/repair`). See
 `docs/HULL_CUSTOMIZATION.md`.
 
 ### Team colours
+
+In Roots, hulls show no team or race colour until the player turns on **Team
+Colors** (Options, Graphics page; `roots_team_colors = true` in `settings.cfg`).
+It is off by default, as in the original. While it is off:
+
+- the team groups (`team*` materials) of every model (ships, stations,
+  construction, placement ghosts, last-seen copies, holographic projections,
+  model ordnance) use the colours their material has in the SOD, so give a team
+  material the colours you want seen without a team colour;
+- a hull texture that has a version named `<name>_ntc` ("no team colour") in the
+  texture folders is replaced by it: for `myship.tga`, add `myship_ntc.tga` (or
+  `.dds`) with the colour painted in.
+
+The minimap, race icons, selection marks and the set-up screen's swatches keep
+their colours. Mission scripts can still set a player's colour; hulls show it
+when the option is on. The other profiles have no such option and always draw
+team colours. The rest of this section describes the colours themselves.
 
 Hulls, marks and the set-up screen's swatches take their colours from the
 install's team colour ODF, loose in `odf/other/` or `odf/system/`, or packed

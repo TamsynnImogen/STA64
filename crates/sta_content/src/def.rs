@@ -905,6 +905,9 @@ pub struct UnitDef {
     /// an empty list (see `target_hardpoints::weapon_nodes`).
     pub mount_nodes: Vec<(u32, Vec<String>)>,
     pub fighter: Option<FighterDef>,
+    /// `clearsFog` (Fleet Operations hooks, any game object; default 1): off, the object's sensors
+    /// clear no fog for anyone (read from the hooks, static).
+    pub clears_fog: bool,
     pub yard_vanish: u8,
     pub yard_research: bool,
     /// `originalClass` (Fleet Operations hooks and Native): the class a double click treats this
@@ -1250,7 +1253,6 @@ pub struct UnitDef {
 pub struct FighterDef {
     pub carriers: Lookup,
     pub operation_range: Fixed,
-    pub clears_fog: bool,
 }
 
 /// One `buildItem#Provided` grant of a research station (read from the hooks, static): value 1
@@ -1777,6 +1779,7 @@ impl UnitDef {
         UnitDef {
             ammunition: crate::ammunition::Config::default(),
             fighter: None,
+            clears_fog: true,
             yard_vanish: 0,
             yard_research: false,
             original_class: None,

@@ -373,26 +373,38 @@ pub fn verdict(view: &sta_sim::WorldView, me: PlayerId) -> Option<Verdict> {
 #[derive(Component)]
 pub struct EndBanner;
 
+/// Whether the running match is decided for the local player. The one check behind the result banner, the
+/// keys that leave a decided match and the in-game menu's key: were they to disagree, a decided match could
+/// have neither a menu nor a way out by Esc.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct MatchOutcome<'w> {
+    link: Option<Res<'w, SimLink>>,
+    mission: Option<Res<'w, mission_host::MissionRun>>,
+    editing: Option<Res<'w, crate::editor::Editing>>,
+    authoring: Option<Res<'w, crate::editor::AuthoringRun>>,
+}
+
+impl MatchOutcome<'_> {
+    /// None as well where elimination ends nothing: a mission ends by its script, and a session started from
+    /// the map editor, its test play included, goes on.
+    pub(crate) fn verdict(&self) -> Option<Verdict> {
+        if self.mission.is_some() || self.editing.is_some() || self.authoring.is_some() {
+            return None;
+        }
+        self.link.as_ref().and_then(|link| verdict(link.curr(), link.player()))
+    }
+}
+
 /// Shows the result once: a notice, a log line and a banner. A new match
 /// (a new view that is undecided again) clears it.
 pub(crate) fn outcome(
     mut commands: Commands,
-    link: Option<Res<SimLink>>,
+    outcome: MatchOutcome,
     mut shown: Local<Option<Verdict>>,
     mut notices: MessageWriter<Notice>,
     banner: Query<Entity, With<EndBanner>>,
-    mission: Option<Res<mission_host::MissionRun>>,
-    (editor, document): (Option<Res<crate::editor::Editing>>, Option<Res<crate::editor::AuthoringRun>>),
 ) {
-    let link = link.filter(|_| mission.is_none() && editor.is_none() && document.is_none());
-    let Some(link) = link else {
-        for e in &banner {
-            commands.entity(e).despawn();
-        }
-        *shown = None;
-        return;
-    };
-    let now = verdict(link.curr(), link.player());
+    let now = outcome.verdict();
     if now == *shown {
         return;
     }
@@ -400,7 +412,7 @@ pub(crate) fn outcome(
         commands.entity(e).despawn();
     }
     *shown = now;
-    let Some(v) = now else { return };
+    let (Some(v), Some(link)) = (now, &outcome.link) else { return };
     let collected = link.curr().collect_latinum.as_ref().is_some_and(|mode| mode.winners.is_some());
     let colonized = link.curr().planet_majority.as_ref().is_some_and(|mode| mode.winners.is_some());
     let defended = link.curr().assault.as_ref().is_some_and(|mode| mode.winners.is_some());

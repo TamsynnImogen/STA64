@@ -288,6 +288,11 @@ Refit's names (`fire.end obj=shooter`, `cloak.done obj=warbird`).
   scenes with beams within the usual 1-3 levels); held frames do not advance the
   animation clock. Two shots taken at the same tick are the same file.
 
+  **The loading screen** (`STA64_UI_LOADING=1`, without `--install-content`) is
+  drawn over the frame at the point `STA64_UI_LOADING_AT=<stage>:<done>/<total>`
+  names. With `--install-root` (and `--mod`) it is the screen that content
+  defines, at `--frame-size`; `STA64_UI_LOADING_SEED=<n>` picks its tip.
+
   **Screenshot steps** (tier 2, `sta-bench run NAME --tier 2`):
 
   ```markdown
