@@ -1391,8 +1391,8 @@ impl crate::Sim {
 
 /// The `avoidanceClass` whose units Roots lets fire from a full cloak. Rule (read from the Roots
 /// executable, static): its fully-cloaked test reads false for a unit of this class in regular
-/// and artillery fire and in the attack order.
-const ROOTS_FIRE_FROM_CLOAK_CLASS: i32 = 151;
+/// and artillery fire, in the attack order and where an area weapon asks `hitCloaked`.
+pub(crate) const ROOTS_FIRE_FROM_CLOAK_CLASS: i32 = 151;
 
 /// Roots (`Fo4`): a unit whose `avoidanceClass` is [`ROOTS_FIRE_FROM_CLOAK_CLASS`] fires its regular
 /// weapons from a full cloak and stays cloaked. The special weapons keep their own cloak gate

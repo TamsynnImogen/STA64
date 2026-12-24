@@ -1255,7 +1255,7 @@ impl Weapons {
 
     /// Is `target` marked invalid for `team` (`super::invalid_target`)? The engine's regular fire
     /// refuses such a target, also an explicit attack target.
-    fn invalid_for(&self, target: EntityId, team: PlayerId) -> bool {
+    pub(super) fn invalid_for(&self, target: EntityId, team: PlayerId) -> bool {
         team.0 < 32 && self.invalid.binary_search_by_key(&target, |r| r.0).is_ok_and(|i| self.invalid[i].1 & (1 << team.0) != 0)
     }
 
@@ -1999,7 +1999,7 @@ impl Weapons {
                     grid.targets(u, rule, w.range * range_factor, specials.holographic_team(u.id, tick), affordable,
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
-                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), teams, perception, seen, w.range * range_factor, affordable, rng)
+                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), (switches, derelicts), teams, perception, seen, w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
                 };
