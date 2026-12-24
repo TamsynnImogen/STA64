@@ -58,10 +58,18 @@ impl HudFeed {
             .filter(|u| crate::input::select::selectable(u)).collect()
     }
 
+    fn player_race(&self) -> &str {
+        self.view.attrs.seats.iter().find(|s| s.player == self.player).and_then(|s| s.race.as_deref()).unwrap_or("")
+    }
+
+    /// Whether the player's race may trade (`canTrade`, on by default).
+    pub(super) fn player_race_trades(&self) -> bool {
+        self.content.as_deref().is_none_or(|db| db.can_trade(self.player_race()))
+    }
+
     /// Whether the player's race calls biomatter by its other name (Roots; read from the executable, static).
     pub(super) fn alternative_biomatter(&self) -> bool {
-        let race = self.view.attrs.seats.iter().find(|s| s.player == self.player).and_then(|s| s.race.as_deref()).unwrap_or("");
-        self.content.as_deref().is_some_and(|db| db.race_alternative_biomatter(race))
+        self.content.as_deref().is_some_and(|db| db.race_alternative_biomatter(self.player_race()))
     }
 
     pub(super) fn def(&self, u: &UnitView) -> Option<&UnitDef> {
@@ -84,12 +92,7 @@ impl HudFeed {
     }
 
     pub(super) fn can_trade(&self, unit: &UnitView) -> bool {
-        self.content.as_deref().is_some_and(|db| {
-            let Some(def) = db.unit(unit.def) else { return false };
-            let race = self.view.attrs.races.binary_search_by_key(&unit.id, |row| row.0)
-                .ok().map_or(def.race.as_str(), |i| self.view.attrs.races[i].1.as_str());
-            db.can_trade(race)
-        })
+        self.content.as_deref().is_some_and(|db| sta_sim::context::may_trade(db, &self.view, unit.id))
     }
 
     pub(super) fn cargo_ship(&self, unit: &UnitView) -> bool {

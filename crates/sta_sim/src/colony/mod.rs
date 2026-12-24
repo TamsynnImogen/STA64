@@ -61,9 +61,8 @@ use sta_content::{ContentDb, PlanetRole, PopulationRules};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::command::Order;
-use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
-use crate::world::{Entity, EntityKind, Fnv, NEUTRAL};
+use crate::world::{Entity, Fnv, NEUTRAL};
 use crate::Sim;
 
 mod beam;
@@ -771,35 +770,12 @@ impl Sim {
     /// the executable, static; measured on stock Armada II for the neutralized
     /// planet: ordered and automatic fire stop).
     pub(crate) fn hand_planet(&mut self, planet: EntityId, to: PlayerId) -> bool {
-        let relations = |sim: &Sim| -> Vec<(EntityId, (bool, bool))> {
-            let Some(seen) = sim.perceived_owner(planet) else { return Vec::new() };
-            let teams = Diplomacy::new(&sim.players, &sim.relations);
-            sim.weapons
-                .attacks()
-                .into_iter()
-                .filter(|&(_, target)| target == planet)
-                .filter_map(|(id, _)| {
-                    let owner = sim.units.get(id)?.owner;
-                    Some((id, (teams.is_enemy(owner, seen), teams.confirmed_ally(owner, seen))))
-                })
-                .collect()
-        };
-        let before = relations(self);
+        let before = self.views_of_target(planet);
         if !self.transfer_owner(PlayerId::SCRIPT, planet, to) {
             return false;
         }
         self.perception.remove(planet);
-        let after = relations(self);
-        for (id, relation) in before {
-            if after.contains(&(id, relation)) {
-                continue;
-            }
-            self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
-            if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft) {
-                u.target = None;
-            }
-            self.approach_warp.end(id);
-        }
+        self.end_attacks_under_a_new_view(planet, &before);
         true
     }
 

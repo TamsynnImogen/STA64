@@ -1,4 +1,5 @@
-//! AI-05: the skirmish AI does not attack an enemy derelict. Fake content, authored scene.
+//! AI-05: the skirmish AI does not attack an enemy derelict, nor (without the Armada II family planner)
+//! an enemy in its own colours. Fake content, authored scene.
 
 use std::sync::Arc;
 
@@ -10,8 +11,8 @@ use sta_sim::{Sim, SimEvent, WorldSource};
 use crate::Registry;
 
 /// Attack orders the AI aims at an enemy cruiser parked by its base over `minutes`; the
-/// cruiser is a derelict (no crew) when `derelict`.
-fn attacks_on_intruder(derelict: bool, minutes: u64) -> usize {
+/// cruiser is a derelict (no crew) when `derelict`, and shows `shown` as its owner.
+fn attacks_on_intruder(derelict: bool, shown: PlayerId, minutes: u64) -> usize {
     let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
     let setup = GameSetup {
         seed: 5,
@@ -48,7 +49,10 @@ fn attacks_on_intruder(derelict: bool, minutes: u64) -> usize {
     let mut ctl = Registry::builtin().create_for_seat(super::SKIRMISH, &setup, PlayerId(0)).unwrap();
     let (mut events, mut hits) = (Vec::<SimEvent>::new(), 0);
     for _ in 0..minutes * 60 * u64::from(TICK_HZ) {
-        let view = sim.view();
+        let mut view = (*sim.view()).clone();
+        if view.unit(intruder).is_some() {
+            view.perceived_owners = vec![(intruder, shown)];
+        }
         let mut out = Vec::new();
         ctl.think(&view, &events, &mut out);
         hits += out.iter().filter(|c| matches!(&c.kind, CommandKind::Order(Order::Attack { target, .. }) if *target == intruder)).count();
@@ -59,6 +63,11 @@ fn attacks_on_intruder(derelict: bool, minutes: u64) -> usize {
 
 #[test]
 fn an_enemy_derelict_by_the_base_is_not_attacked_and_a_crewed_one_is() {
-    assert!(attacks_on_intruder(false, 6) > 0, "control: the AI attacks a crewed intruder");
-    assert_eq!(attacks_on_intruder(true, 6), 0, "no attack order on a derelict");
+    assert!(attacks_on_intruder(false, PlayerId(1), 6) > 0, "control: the AI attacks a crewed intruder");
+    assert_eq!(attacks_on_intruder(true, PlayerId(1), 6), 0, "no attack order on a derelict");
+}
+
+#[test]
+fn an_enemy_in_the_seats_own_colours_is_not_attacked() {
+    assert_eq!(attacks_on_intruder(false, PlayerId(0), 6), 0);
 }

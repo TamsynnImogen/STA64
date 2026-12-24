@@ -33,6 +33,19 @@ fn each_game_gets_its_mining_yield() {
 }
 
 #[test]
+fn each_game_gets_its_orbital_yield() {
+    assert_eq!(games(|p| OrbitalYield::of(p) == OrbitalYield::FirstHandledAsMetalPerShot), ARMADA_2_FAMILY);
+}
+
+#[test]
+fn each_game_gets_its_way_to_the_berth() {
+    let approach = |a: BerthApproach| games(|p| BerthApproach::of(p) == a);
+    assert_eq!(approach(BerthApproach::GuidedWithBuffer), [Sta1Classic]);
+    assert_eq!(approach(BerthApproach::GuidedToNode), ARMADA_2_FAMILY);
+    assert_eq!(approach(BerthApproach::SteeredToNode), [Native]);
+}
+
+#[test]
 fn only_armada_one_limits_its_dilithium_store() {
     assert_eq!(games(dilithium_store_is_limited), [Sta1Classic]);
 }
@@ -60,4 +73,17 @@ fn mining_yields_the_freighters_rate_or_the_nodes() {
     let shot = rate(MiningYield::NodeRatePerBeamShot, None);
     assert_eq!(shot, per_tick(node_rate(&db, node)));
     assert_eq!(rate(MiningYield::NodeRatePerBeamShot, two), per_tick(node_rate(&db, node) * Fixed::from_int(4)));
+}
+
+#[test]
+fn only_a_berth_behind_the_node_reads_the_docking_buffer() {
+    use BerthApproach::*;
+    let keys = [Some(Fixed::from_int(20)), Some(Fixed::ZERO)];
+    let behind = |a: BerthApproach| keys.map(|k| a.behind_node(k));
+    assert_eq!(behind(GuidedWithBuffer), [Fixed::from_int(20), Fixed::ZERO]);
+    assert!(GuidedWithBuffer.behind_node(None) > Fixed::ZERO, "a station without the key keeps a distance");
+    for at_node in [GuidedToNode, SteeredToNode] {
+        assert_eq!(behind(at_node), [Fixed::ZERO; 2]);
+        assert_eq!(at_node.behind_node(None), Fixed::ZERO);
+    }
 }

@@ -30,7 +30,7 @@ Games: the stock data of Armada I (A1), Armada II (A2) and Fleet Operations (FO)
 | info panel, build and research | 15 | 15 | 0 | 0 | 0 |
 | info panel, multi selection | 20 | 12 | 0 | 4 | 4 |
 | info panel, other | 36 | 24 | 0 | 8 | 4 |
-| info panel, single selection | 62 | 48 | 0 | 7 | 7 |
+| info panel, single selection | 62 | 46 | 0 | 7 | 9 |
 | loading box | 9 | 0 | 0 | 8 | 1 |
 | minimap | 12 | 6 | 0 | 4 | 2 |
 | objectives | 24 | 14 | 0 | 9 | 1 |
@@ -40,15 +40,15 @@ Games: the stock data of Armada I (A1), Armada II (A2) and Fleet Operations (FO)
 | screen | 2 | 0 | 2 | 0 | 0 |
 | speed rail | 10 | 4 | 0 | 6 | 0 |
 | tooltip and cursor | 7 | 2 | 0 | 0 | 5 |
-| **all** | **581** | **185** | **5** | **220** | **171** |
+| **all** | **581** | **183** | **5** | **220** | **173** |
 
 By game (a key set by several games counts in each):
 
 | game | keys | drawn | typed | built | missing |
 |---|---:|---:|---:|---:|---:|
 | A1 | 351 | 77 | 1 | 158 | 115 |
-| A2 | 443 | 137 | 4 | 149 | 153 |
-| FO | 474 | 157 | 5 | 159 | 153 |
+| A2 | 443 | 135 | 4 | 149 | 155 |
+| FO | 474 | 155 | 5 | 159 | 155 |
 
 ## avatar box
 
@@ -520,8 +520,8 @@ By game (a key set by several games counts in each):
 | `infoSingleEnergyBarDisableColor` | A1 | drawn |
 | `infoSingleHullBar` | FO | drawn |
 | `infoSingleHullBarArea` | FO | drawn |
-| `infoSingleLatinumBarColor` | A2 FO | drawn |
-| `infoSingleMetalBarColor` | A2 FO | drawn |
+| `infoSingleLatinumBarColor` | A2 FO | missing (No original reads it: a hold has one colour for its bar and its text.) |
+| `infoSingleMetalBarColor` | A2 FO | missing (No original reads it: a hold has one colour for its bar and its text.) |
 | `infoSingleNameTextArea` | A1 A2 FO | drawn |
 | `infoSingleNameTextBackgroound` | A1 | missing |
 | `infoSingleNameTextBackground` | A1 | drawn |

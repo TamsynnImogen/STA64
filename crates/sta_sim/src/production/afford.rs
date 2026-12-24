@@ -63,16 +63,21 @@ pub fn resource_short(view: &WorldView, player: PlayerId, d: &UnitDef) -> Option
 
 /// Why `player` cannot start building `def` now, `None` when they can (or the view does not hold
 /// them). A view limit of 0 reads as "no officer limit" (the view shows `[0, 0]` for a seat
-/// without one).
+/// without one). What is named first is what the game's own start test names.
 pub fn build_shortfall(db: &ContentDb, view: &WorldView, player: PlayerId, def: ContentKey) -> Option<Shortfall> {
+    use sta_content::Profile;
     let (d, p) = (db.unit(def)?, view.player(player)?);
-    if let Some(i) = resource_short(view, player, d) {
-        return Some(Shortfall::Resource(i));
-    }
-    if crew_short(db, d, p.crew) {
-        return Some(Shortfall::Crew);
-    }
-    let cost = d.build.officers.max(Fixed::ZERO);
+    let officers = d.build.officers.max(Fixed::ZERO);
     let [census, limit] = p.officers;
-    (limit > Fixed::ZERO && cost > Fixed::ZERO && Fixed::from_bits(census.to_bits().saturating_add(cost.to_bits())) > limit).then_some(Shortfall::Officers)
+    let officers_short = limit > Fixed::ZERO && officers > Fixed::ZERO && Fixed::from_bits(census.to_bits().saturating_add(officers.to_bits())) > limit;
+    match db.profile() {
+        // The order of the start itself (read from the executable and the hooks, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            start_shortfall(&p.resources, &view.build_cost(player, &d.build.cost), officers_short, crew_short(db, d, p.crew))
+        }
+        // Every resource, then officers. Armada I: its order is not established; Native: ours, not chosen.
+        Profile::Sta1Classic | Profile::Native => {
+            resource_short(view, player, d).map(Shortfall::Resource).or(officers_short.then_some(Shortfall::Officers))
+        }
+    }
 }

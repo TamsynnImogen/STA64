@@ -269,6 +269,12 @@ Not yet in STA64: the unit under the cursor when a special's hotkey is pressed
 is left out of the merge and taken as the target, and decides by the weapon's
 target keys whether the button shows.
 
+Also not yet in STA64: a special weapon has a button and an effect only when
+STA64 knows its launcher class together with its ordnance class. In the
+originals any launcher with `special = 1` gets a button and fires the ordnance
+it names. Missing are mainly a plain `launcher` or a `cannonimp` with an
+ordinary damaging shot.
+
 Armada I places its specials on the rail at 1 to 5 instead, and Native shows
 every special except one with `buttonSlot = -1`, ordered by slot, and a
 selection of several ships shows only the specials every ship has at the same

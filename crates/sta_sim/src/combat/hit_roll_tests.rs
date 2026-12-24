@@ -338,6 +338,142 @@ fn the_fleet_operations_profiles_keep_the_stock_rows_masks_and_hit_roll() {
     }
 }
 
+/// The shooter's seat, its ally and an enemy of both ([`duel`]).
+const DUEL_SEATS: (PlayerId, PlayerId, PlayerId) = (PlayerId(1), PlayerId(2), PlayerId(3));
+
+/// A cruiser of the first seat with a frigate of `owner` 300 units ahead.
+fn duel(profile: sta_content::Profile, owner: PlayerId) -> (Sim, EntityId, EntityId) {
+    let (me, ally, enemy) = DUEL_SEATS;
+    let db = in_profile(profile, |_| {});
+    let seat = |id: PlayerId| PlayerSetup { id, team: TeamId(id.0), race: "fx".into(), control: Control::Idle };
+    let (cruiser, frigate) = (db.key("fx_cruiser").unwrap(), db.key("fx_frigate").unwrap());
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 7, map: Arc::new(sta_content::MapDef::empty()), content: Arc::new(db),
+        players: vec![seat(me), seat(ally), seat(enemy)], options: GameOptions::default(),
+    });
+    for (a, b) in [(me, ally), (ally, me)] {
+        sim.set_relation(a, b, crate::view::Relation::Ally);
+    }
+    let shooter = sim.spawn_def(cruiser, me, v(2000, 2000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let target = sim.spawn_def(frigate, owner, v(2000, 2300), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    // It outlives every test here.
+    sim.units.get_mut(target).unwrap().hull = [Fixed::from_int(1_000_000); 2];
+    (sim, shooter, target)
+}
+
+/// What `shooter` does to `target` in [`TICKS`] ticks after `commands`.
+fn duel_damage(sim: &mut Sim, shooter: EntityId, target: EntityId, commands: &[Command]) -> Fixed {
+    let mut damage = Fixed::ZERO;
+    for t in 0..TICKS {
+        for e in sim.step(if t == 0 { commands } else { &[] }).events {
+            if let SimEvent::Hit { target: hit, by, shield, hull, .. } = e && hit == target && by == shooter {
+                damage = damage + shield + hull;
+            }
+        }
+    }
+    damage
+}
+
+/// The Armada II family: an attack, ordered by a player or a script or picked by the craft itself, ends when
+/// the attacker comes to see its target otherwise: taken by the attacker's side or its ally, showing the
+/// attacker's colours, or its owner now an ally. One taken by another enemy stays the target, and so does an
+/// own ship that was ordered attacked and has not changed.
+#[test]
+fn an_attack_ends_when_its_target_turns_friendly_in_the_armada_two_family() {
+    use sta_content::Profile;
+    let (me, ally, enemy) = DUEL_SEATS;
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Turn { Taken(PlayerId), Shows(PlayerId), Alliance, Nothing }
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for by in [Some(me), Some(PlayerId::SCRIPT), None] {
+            for (owner, turn, ends) in [
+                (enemy, Turn::Taken(me), true),
+                (enemy, Turn::Taken(ally), true),
+                (enemy, Turn::Shows(me), true),
+                (enemy, Turn::Alliance, true),
+                (enemy, Turn::Nothing, false),
+                (me, Turn::Nothing, false),
+                (me, Turn::Shows(me), false),
+            ] {
+                if by.is_none() && owner == me {
+                    continue;
+                }
+                let what = format!("{profile:?}, by {by:?}, {owner:?}, {turn:?}");
+                let (mut sim, shooter, target) = duel(profile, owner);
+                let order: Vec<Command> = by.map(|player| Command { player, seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) }).into_iter().collect();
+                assert!(duel_damage(&mut sim, shooter, target, &order) > Fixed::ZERO, "{what}: before");
+                match turn {
+                    Turn::Taken(to) => {
+                        assert!(sim.transfer_owner(PlayerId::SCRIPT, target, to), "{what}");
+                        assert!(sim.set_perceived_owner(target, to), "{what}");
+                    }
+                    Turn::Shows(as_owner) => assert!(sim.set_perceived_owner(target, as_owner), "{what}"),
+                    Turn::Alliance => assert!(sim.set_relation(me, enemy, crate::view::Relation::Ally), "{what}"),
+                    Turn::Nothing => {}
+                }
+                assert!(!ends || sim.weapons.attack_of(shooter).is_none(), "{what}: ends at once");
+                // What was in flight or burning at the change still lands.
+                for _ in 0..60 {
+                    sim.step(&[]);
+                }
+                assert_eq!(duel_damage(&mut sim, shooter, target, &[]) == Fixed::ZERO, ends, "{what}: after");
+            }
+        }
+    }
+}
+
+/// The Armada II family: an ordered target taken by another enemy looks no different and stays the target.
+#[test]
+fn an_attack_goes_on_when_another_enemy_takes_the_target() {
+    use sta_content::Profile;
+    let (me, former, enemy) = DUEL_SEATS;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, shooter, target) = duel(profile, enemy);
+        assert!(sim.set_relation(me, former, crate::view::Relation::Enemy));
+        let order = Command { player: me, seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) };
+        sim.step(&[order]);
+        assert!(sim.transfer_owner(PlayerId::SCRIPT, target, former) && sim.set_perceived_owner(target, former));
+        assert_eq!(sim.weapons.attack_of(shooter), Some(target), "{profile:?}");
+    }
+}
+
+/// The Armada II family: an attack order is carried out on any craft, whoever owns it or seems to, without the
+/// `targetAllied...` keys: an own, an allied or a neutral one, an own one that shows an enemy, an enemy that shows
+/// the shooter's colours, and a derelict; ordered by a player or a mission script. Without an order an ally is
+/// left alone.
+#[test]
+fn an_ordered_target_takes_damage_whoever_owns_it_in_the_armada_two_family() {
+    use sta_content::Profile;
+    let (me, ally, enemy) = DUEL_SEATS;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (what, owner, shows, derelict) in [
+            ("own", me, None, false),
+            ("allied", ally, None, false),
+            ("neutral", crate::world::NEUTRAL, None, false),
+            ("own showing an enemy", me, Some(enemy), false),
+            ("enemy showing us", enemy, Some(me), false),
+            ("own derelict", me, None, true),
+        ] {
+            for by in [Some(me), Some(PlayerId::SCRIPT), None] {
+                let (mut sim, shooter, target) = duel(profile, owner);
+                if let Some(shows) = shows {
+                    assert!(sim.set_perceived_owner(target, shows));
+                }
+                if derelict {
+                    sim.subsystems.edit(target, |r| r.derelict = true);
+                }
+                let order = by.map(|player| Command { player, seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) });
+                let damage = duel_damage(&mut sim, shooter, target, &order.into_iter().collect::<Vec<_>>());
+                if by.is_some() {
+                    assert!(damage > Fixed::ZERO, "{profile:?}: {what}, ordered by {by:?}");
+                } else if shows != Some(enemy) {
+                    assert_eq!(damage, Fixed::ZERO, "{profile:?}: {what}, no order");
+                }
+            }
+        }
+    }
+}
+
 /// Roots' `hitChanceMod` 1 or 2 rolls a target that cannot move as a stopped one; any other mode
 /// keeps it always hit, and no other game reads the mode.
 #[test]

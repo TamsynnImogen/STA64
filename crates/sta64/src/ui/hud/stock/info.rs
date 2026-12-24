@@ -151,19 +151,25 @@ fn node_bar(def: &sta_content::UnitDef) -> Option<(&'static str, &'static str, &
     }
 }
 
+/// The cfg keys of a node bar's fill; none leaves the resource palette's colour. Outside the family the authored
+/// dilithium fill is for slot 0, and other resources in the same rectangle keep their palette colour.
+fn node_fill(area: &str, fill: &'static str, slot: usize, family: bool) -> Vec<&'static str> {
+    if area == "infoSinglePlanetMetalBarArea" || slot == 0 && !family { vec![fill] } else { Vec::new() }
+}
+
+/// `family`: an Armada II family game, whose dilithium bar takes the resource palette's colour and reads no key for it
+/// (read from the executable, static); the planet-metal bar has its key.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_node_bar(
     commands: &mut Commands, root: Entity, layout: &StockLayout, origin: Vec2,
-    def: &sta_content::UnitDef, fallback: Option<R>, theme: &Theme, unit: EntityId,
+    def: &sta_content::UnitDef, fallback: Option<R>, theme: &Theme, unit: EntityId, family: bool,
 ) {
     let Some((area, track, fill)) = node_bar(def) else { return };
     let Some(r) = layout.at(origin, area).or_else(|| layout.raw_rect(area).is_none().then_some(fallback).flatten()) else { return };
     let slot = super::super::status::node_slot(def).expect("node bar has a resource");
-    // The authored dilithium fill is for slot 0. Other resources sharing the
-    // rectangle retain their own palette if the game has no dedicated panel.
-    let fill_keys: &[&str] = if slot == 0 || area == "infoSinglePlanetMetalBarArea" { &[fill] } else { &[] };
+    let fill_keys = node_fill(area, fill, slot, family);
     let fallback_tint = resource_colour(layout, slot + 2, theme.accent);
-    cfg_bar(commands, root, layout, r, 1.0, (&[track], fill_keys, fallback_tint), StockBar::Node(r.w), area.trim_end_matches("Area"));
+    cfg_bar(commands, root, layout, r, 1.0, (&[track], &fill_keys, fallback_tint), StockBar::Node(r.w), area.trim_end_matches("Area"));
     readouts::at(commands, root, r, unit, Readout::Deposit);
 }
 
@@ -543,6 +549,9 @@ fn resource_tip(feed: &HudFeed, layout: Option<&StockLayout>, id: usize) -> Opti
     Some(Tooltip::new(format!("GUI_RD_{stem}_TOOLTIP")).verbose(format!("GUI_RD_{stem}_VTOOLTIP")))
 }
 
+/// The palette's entry after the resources: a hold without one (read from the executable, static).
+pub(in crate::ui::hud) const NO_RESOURCE: usize = 6;
+
 /// Stock A2's resource palette (read from the executable, static). Roots' authored
 /// resource_N_color overrides take priority, including white or black.
 pub(in crate::ui::hud) fn resource_colour(layout: &StockLayout, id: usize, fallback: Color) -> Color {
@@ -556,6 +565,7 @@ pub(in crate::ui::hud) fn resource_colour(layout: &StockLayout, id: usize, fallb
         3 => [1.0, 1.0, 0.0],
         4 => [0.8, 0.8, 0.8],
         5 => [1.0, 0.0, 0.0],
+        NO_RESOURCE => [1.0, 0.5, 0.5],
         _ => return fallback,
     };
     Color::srgb(r, g, b)
@@ -989,7 +999,8 @@ fn spawn_single(
         readouts::at(commands, root, r, single.id, Readout::Construction);
     }
     if let Some(def) = def {
-        spawn_node_bar(commands, root, layout, origin, def, hull_rect, theme, single.id);
+        spawn_node_bar(commands, root, layout, origin, def, hull_rect, theme, single.id,
+            feed.content.as_deref().is_some_and(|db| crate::ui::hud::cargo_label::written(db.profile())));
     }
     if let Some(population) = super::super::status::population_text(feed, single.id) {
         // Reuse alignment from the planet owner row when present. A separate
@@ -2188,6 +2199,12 @@ mod tests {
         planet.resource = Some(2);
         assert_eq!(node_bar(&planet).map(|b| b.0), Some("infoSinglePlanetMetalBarArea"));
         assert!(node_bar(&UnitDef::new("c", "craft")).is_none());
+        // The family's dilithium bar reads no colour key; its planet-metal bar does.
+        let (area, _, fill) = node_bar(&moon).unwrap();
+        assert!(node_fill(area, fill, 0, true).is_empty());
+        assert_eq!(node_fill(area, fill, 0, false), [fill]);
+        let (area, _, fill) = node_bar(&planet).unwrap();
+        assert_eq!(node_fill(area, fill, 2, true), [fill]);
         let node = |amount: i32, infinite| sta_sim::economy::view::NodeView { entity: EntityId(5), resource: 0, amount: Fixed::from_int(amount), start: Fixed::from_int(400), infinite };
         let feed = |n| crate::ui::hud::status::StatusFeed { nodes: vec![n], ..Default::default() };
         assert_eq!(node_fraction(Some(&feed(node(100, false))), EntityId(5)), 0.25);

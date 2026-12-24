@@ -699,7 +699,8 @@ fn defend(fleet: &mut Fleet, fleets: &Fleets, defenders: &[EntityId], protect: &
     }
 }
 
-/// Send `defenders` after `victim`'s last attacker: a live craft that is no starbase and an enemy.
+/// Send `defenders` after `victim`'s last attacker: a live craft that is no starbase and shows an
+/// enemy owner (read from the executable, static).
 /// Within [`DEFENDERS_GUARD`] of sending them for the same victim nothing new goes (but the victim
 /// counts as answered).
 fn send_defenders(fleet: &mut Fleet, fleets: &Fleets, defenders: &[EntityId], victim: EntityId, s: &mut Step) -> bool {
@@ -713,7 +714,7 @@ fn send_defenders(fleet: &mut Fleet, fleets: &Fleets, defenders: &[EntityId], vi
         return true;
     }
     fleet.defended = Some((victim, s.clock));
-    if !s.enemy(a.owner) {
+    if !s.enemy(s.view.perceived_owner(attacker).unwrap_or(a.owner)) {
         return true;
     }
     let hooks = s.db.profile().has_fo_hook();
@@ -846,7 +847,8 @@ fn rally_siege(fleet: &mut Fleet, dest: Vec3, s: &mut Step) {
 /// The enemy stations (starbase classes) in the square of the rally distance plus
 /// [`SIEGE_TURRET_BUFFER`] around the rally point, nearest the rally point first, every recheck
 /// time or when `force`d. The engines' two round tests compare a distance with a squared radius
-/// and so pass everything the square holds (bug-compatible).
+/// and so pass everything the square holds (bug-compatible). They ask the station's real owner, so a
+/// disguise does not spare it (read from the executable, static).
 fn list_defences(fleet: &mut Fleet, s: &Step, force: bool) {
     let recheck = if s.roots { ROOTS_SIEGE_RECHECK } else { SIEGE_RECHECK };
     if !force && s.clock.saturating_sub(fleet.listed_at) < recheck {

@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
-use sta_content::{ContentDb, MapDef};
+use sta_content::{ContentDb, DefRef, Hardpoint, MapDef, Profile, UnitDef};
 
 use super::context_order;
 use crate::command::{Command, CommandKind, Order};
+use crate::view::Relation;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{EntityId, Fixed, PlayerId, Sim, TeamId, Vec3, WorldSource};
 
@@ -258,9 +259,89 @@ fn a_freighter_with_a_weapon_for_ships_votes_mine_on_an_enemy_ship_only() {
         Vec3::from_f32([x, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
     let (with, without) = (spawn("harvester", 0, 0.0), spawn("plain", 0, 50.0));
     let (own, enemy) = (spawn("ship", 0, -500.0), spawn("ship", 1, 500.0));
-    let v = sim.view();
+    let mut v = (*sim.view()).clone();
     assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[with], enemy), Some(Order::Mine { units: vec![with], node: enemy }));
     assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[with], own), None);
     assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[without], enemy), None);
     assert_eq!(super::takers(Some(&db), &v, &Order::Mine { units: vec![with, without], node: enemy }), vec![with]);
+    v.perceived_owners = vec![(own, PlayerId(1)), (enemy, PlayerId(0))];
+    assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[with], enemy), None, "an enemy that shows our colours");
+    assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[with], own), Some(Order::Mine { units: vec![with], node: own }), "our ship that shows an enemy");
+}
+
+/// Two seats at war with one unit of `mine` for seat 0 and one of `theirs` for seat 1.
+fn face_off(profile: Profile, mine: UnitDef, theirs: UnitDef, denied: &[&str]) -> (Sim, Arc<ContentDb>, EntityId, EntityId) {
+    let gun = sta_content::fake::db().weapons().next().unwrap().clone();
+    let (a, b) = (mine.odf.clone(), theirs.odf.clone());
+    let rules = sta_content::Rules::default().with_trade_denied(denied.iter().map(|r| r.to_string()).collect());
+    let db = Arc::new(ContentDb::builder().profile(profile).weapon(gun).unit(mine).unit(theirs).build().unwrap().with_rules(rules));
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 5,
+        map: Arc::new(MapDef::empty()),
+        content: db.clone(),
+        players: [0, 1].map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle }).to_vec(),
+        options: GameOptions::default(),
+    });
+    let mut spawn = |odf: &str, owner: u8, x: f32| {
+        sim.spawn_def(db.key(odf).unwrap(), PlayerId(owner), Vec3::from_f32([x, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)).unwrap()
+    };
+    let (a, b) = (spawn(&a, 0, 0.0), spawn(&b, 1, 500.0));
+    (sim, db, a, b)
+}
+
+/// A right-click asks the owner a unit shows in the Armada II family, so a disguise holds; Armada I
+/// and Native ask the real one.
+#[test]
+fn a_right_click_does_not_give_away_a_disguised_ship_in_the_armada_two_family() {
+    for profile in Profile::ALL {
+        let ship = |name: &str| {
+            let mut d = UnitDef::new(name, "craft");
+            d.hull = Fixed::from_int(100);
+            d
+        };
+        let mut armed = ship("armed");
+        let gun = sta_content::fake::db().weapons().next().unwrap().odf.clone();
+        armed.hardpoints.push(Hardpoint { weapon: DefRef::new(gun), node: String::new(), arc: None });
+        let (sim, db, own, other) = face_off(profile, armed, ship("spy"), &[]);
+        let attack = |view: &crate::WorldView| matches!(context_order(Some(&db), view, PlayerId(0), &[own], other), Some(Order::Attack { .. }));
+        let mut view = (*sim.view()).clone();
+        assert!(attack(&view), "{profile:?}: an open enemy");
+        view.perceived_owners = vec![(other, PlayerId(0))];
+        assert_eq!(attack(&view), !profile.is_armada2(), "{profile:?}: an enemy that shows our colours");
+        // Our own ship and an ally's, showing an enemy: no test of the real owner comes first.
+        for (owner, relation) in [(PlayerId(0), None), (PlayerId(2), Some(Relation::Ally))] {
+            let mut view = (*sim.view()).clone();
+            view.units.iter_mut().find(|u| u.id == other).unwrap().owner = owner;
+            if let Some(relation) = relation {
+                view.players.iter_mut().find(|p| p.id == PlayerId(0)).unwrap().relations.push((owner, relation));
+            }
+            assert!(!attack(&view), "{profile:?}: a friend, {owner:?},");
+            view.perceived_owners = vec![(other, PlayerId(1))];
+            assert_eq!(attack(&view), profile.is_armada2(), "{profile:?}: a friend, {owner:?}, that shows an enemy");
+        }
+    }
+}
+
+/// The offer to trade asks each unit's current race, as the sim does: a ship or a station that
+/// changed race trades by its new one.
+#[test]
+fn a_right_click_offers_trade_by_the_units_current_race() {
+    for profile in Profile::ALL {
+        let mut ship = UnitDef::new("hauler", "craft");
+        ship.race = "open".into();
+        ship.trade_cargo_capacity = Some(Fixed::from_int(100));
+        let mut station = UnitDef::new("market", "starbase");
+        station.race = "open".into();
+        station.trade_station = Some(sta_content::TradeStationDef { transfer_rate: Fixed::ONE, profit_share: Fixed::ZERO, goods: Vec::new() });
+        let (sim, db, own, market) = face_off(profile, ship, station, &["closed"]);
+        let trade = |races: Vec<(EntityId, &str)>| {
+            let mut view = (*sim.view()).clone();
+            view.attrs.races = races.into_iter().map(|(id, race)| (id, race.to_string())).collect();
+            matches!(context_order(Some(&db), &view, PlayerId(0), &[own], market), Some(Order::Trade { .. }))
+        };
+        assert!(trade(vec![]), "{profile:?}: the classes' race trades");
+        assert!(!trade(vec![(own, "closed")]), "{profile:?}: the ship's new race does not");
+        assert!(!trade(vec![(market, "closed")]), "{profile:?}: the station's new race does not");
+        assert!(trade(vec![(own, "other"), (market, "other")]), "{profile:?}: another race that trades");
+    }
 }

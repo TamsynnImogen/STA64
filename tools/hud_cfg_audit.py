@@ -50,13 +50,16 @@ PANELS = [
 ]
 STATES = ["drawn", "typed", "built", "missing"]
 
-# Known limits recorded by the Armada I action-window implementation.
+# Known limits recorded by the Armada I action-window implementation, and keys no original reads.
 # Keep these separate from source detection so missing keys stay in the totals.
 MISSING_REASONS = {
     "cinematiccommborder": "Placement still needs an original-game reference.",
     "cinematicmenuborder": "Placement still needs an original-game reference.",
     "cinematicminimizedpanel": "Armada I panel minimization is pending.",
     "cinematicminimizedpanel_#": "Armada I panel minimization is pending.",
+    # No game's executable names these two keys (read from the executables, static).
+    "infosinglelatinumbarcolor": "No original reads it: a hold has one colour for its bar and its text.",
+    "infosinglemetalbarcolor": "No original reads it: a hold has one colour for its bar and its text.",
 }
 
 

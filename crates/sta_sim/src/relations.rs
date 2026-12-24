@@ -344,15 +344,51 @@ impl Sim {
                 })
                 .map(|(shooter, _)| shooter)
                 .collect();
-            self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &dropped);
-            for id in dropped {
-                if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == crate::world::EntityKind::Craft) {
-                    u.target = None;
-                }
-                self.approach_warp.end(id);
-            }
+            self.end_attacks(&dropped);
         }
         true
+    }
+
+    /// How each craft that attacks `target`, by order or on its own, sees the owner it shows.
+    pub(crate) fn views_of_target(&self, target: EntityId) -> Vec<(EntityId, Relation)> {
+        let Some(shown) = self.perceived_owner(target) else { return Vec::new() };
+        let teams = Diplomacy::new(&self.players, &self.relations);
+        self.weapons.attackers_of(target).into_iter()
+            .filter_map(|id| Some((id, teams.view(self.units.get(id)?.owner, shown))))
+            .collect()
+    }
+
+    /// After `target` shows another owner: the attacks on it end whose craft now sees it otherwise than in
+    /// `before` ([`Self::views_of_target`] from before the change).
+    pub(crate) fn end_attacks_under_a_new_view(&mut self, target: EntityId, before: &[(EntityId, Relation)]) {
+        let after = self.views_of_target(target);
+        let ended: Vec<_> = before.iter().filter(|row| !after.contains(row)).map(|row| row.0).collect();
+        self.end_attacks(&ended);
+    }
+
+    fn end_attacks(&mut self, ids: &[EntityId]) {
+        self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, ids);
+        for &id in ids {
+            if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == crate::world::EntityKind::Craft) {
+                u.target = None;
+            }
+            self.approach_warp.end(id);
+        }
+    }
+}
+
+/// An attack on a craft or station ends when the attacker comes to see the owner it shows otherwise (enemy,
+/// neutral, ally) than when the attack began, as after a capture or a change of the shown owner.
+pub(crate) fn attack_ends_with_the_view(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // The attack state compares the two at every step (read from the executable, static; the Fleet Operations
+        // hooks and Roots keep it).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not established.
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
     }
 }
 

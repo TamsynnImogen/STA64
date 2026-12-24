@@ -14,7 +14,7 @@ pub(super) use selection_readouts::update_race_icon;
 pub(super) use window::apply_switch as apply_cinematic_switch;
 pub(super) use info::update_backdrop_fallback;
 pub(super) use info::tint_ammunition;
-pub(super) use info::{magazine_caption, resource_colour, text as info_text};
+pub(super) use info::{magazine_caption, NO_RESOURCE, resource_colour, text as info_text};
 mod weapon_icons;
 mod effect_bar;
 pub(super) use effect_bar::update as update_effect_bar;
@@ -181,7 +181,8 @@ fn menu_button(id: u32, name: &str) -> Button {
     };
     Button {
         cell: 0,
-        // The original draws an opener with a missing sprite as an empty cell, with no label.
+        // The original draws nothing for an opener with a missing sprite, no face and no label; the cell stays and
+        // can be clicked (`BlankWithoutArt`).
         label: if opener_table(name).is_some() { String::new() } else { name.to_uppercase() },
         act: Act::OpenNativeMenu(id),
         look: Look::Ready,
@@ -343,7 +344,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
             }
         }
     });
-    // The orders, formations and AI openers follow fixed rules of the engine, not the menu's contents.
+    // The orders, formations, AI and trade openers follow fixed rules of the engine, not the menu's contents.
     groups.retain(|&id| native.menu_name(id).and_then(|name| fixed_opener(feed, name)) != Some(false));
     if page == Page::Top {
         for (id, name) in native.groups.iter().enumerate() {
@@ -429,10 +430,22 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     buttons
 }
 
+/// Whether the trade menu goes by the selected units and the player's race instead of its contents. Armada I has no
+/// trade menu.
+fn trade_menu_needs_a_trader(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Native => false,
+    }
+}
+
 /// Whether the engine shows the opener of the menu `name` for the selection, by its fixed rule: the orders menu
 /// when any selected unit has `ship` or `facility`, the formations menu when the first one has `ship`, the AI menu
-/// when any has `alert` (read from the executable, static; the same in every Armada II family profile). `None`
-/// for a menu the engine has no such rule for, which opens by its contents.
+/// when any has `alert`, the trade menu when the player's race can trade (`canTrade`) and any selected unit is of the
+/// class `cargo_ship` or `trading_station` (read from the executables, static; the same in every Armada II family
+/// profile). `None` for a menu that opens by its contents: one the engine has no such rule for, and the trade menu
+/// outside the Armada II family.
 fn fixed_opener(feed: &HudFeed, name: &str) -> Option<bool> {
     let own: Vec<_> = feed.selected_units().into_iter().filter(|u| u.owner == feed.player).collect();
     let any = |key: &str| own.iter().any(|u| orders::has_flag(feed, u, key));
@@ -440,6 +453,9 @@ fn fixed_opener(feed: &HudFeed, name: &str) -> Option<bool> {
         "orders" => any("ship") || any("facility"),
         "formations" => own.first().is_some_and(|u| orders::has_flag(feed, u, "ship")),
         "ai" => any("alert"),
+        // The classes count here, not the flags of the same purpose, which only gate the menu's commands.
+        "trade" if feed.content.as_deref().is_some_and(|db| trade_menu_needs_a_trader(db.profile())) => feed.player_race_trades()
+            && own.iter().any(|u| feed.def(u).is_some_and(|def| def.trade_cargo_capacity.is_some() || def.trade_station.is_some())),
         _ => return None,
     })
 }
@@ -734,6 +750,9 @@ fn spawn_button(
             )],
         )],
     )).id();
+    if b.label.is_empty() {
+        commands.entity(button).insert(crate::ui::gui_sprites::BlankWithoutArt);
+    }
     if let Some(name) = border {
         crate::ui::hud::button_border::attach(commands, button, name);
     }
@@ -1269,14 +1288,18 @@ mod capture_tests {
     use sta_sim::{EntityId, Fixed, PlayerId, Vec3, WorldView};
     use sta_sim::view::{UnitFlags, UnitView};
 
+    /// Capture in the trade menu is reached as the menu is: through the opener, which needs a cargo ship or a trading
+    /// station in the selection and a race that trades. A carrier alone has neither the opener nor a Capture button.
     #[test]
     fn authored_capture_stays_in_trade_menu_and_uses_localized_keys() {
         let mut carrier = sta_content::UnitDef::new("ui_carrier", "craft");
         carrier.transport.welding_anim_speed = Some(Fixed::ZERO);
+        let mut freight = sta_content::UnitDef::new("ui_freight", "cargo_ship");
+        freight.trade_cargo_capacity = Some(Fixed::from_int(10));
         let db = Arc::new(sta_content::ContentDb::builder()
             .profile(sta_content::Profile::Fo4)
             .features(sta_content::Profile::Fo4.features())
-            .unit(carrier).build().unwrap());
+            .unit(carrier).unit(freight).build().unwrap());
         let unit = UnitView {
             id: EntityId(1), def: db.key("ui_carrier").unwrap(), owner: PlayerId(1),
             pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
@@ -1284,9 +1307,12 @@ mod capture_tests {
             crew: Some([Fixed::from_int(40), Fixed::from_int(50)]), energy: None, autonomy: None,
             flags: UnitFlags::SELECTABLE, progress: None,
         };
-        let feed = HudFeed {
-            view: Arc::new(WorldView { units: vec![unit], ..Default::default() }),
-            player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db), ..Default::default()
+        let hauler = UnitView { id: EntityId(2), def: db.key("ui_freight").unwrap(), ..unit.clone() };
+        let mut view = WorldView { units: vec![unit, hauler], ..Default::default() };
+        view.attrs.seats = vec![sta_sim::attrs::SeatView { player: PlayerId(1), race: Some("alphan".into()), ..Default::default() }];
+        let mut feed = HudFeed {
+            view: Arc::new(view),
+            player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db.clone()), ..Default::default()
         };
         let mut native = NativeCommands::default();
         native.groups.push("trade".into());
@@ -1298,6 +1324,12 @@ mod capture_tests {
             verbose: Some("GUI_CP_TRANSPORT_ATTACK_VTOOLTIP".into()),
             ..Default::default()
         });
+        let capture_or_menu = |b: &Button| matches!(b.act, Act::OpenNativeMenu(0) | Act::Target(TargetMode::TransportAttack));
+        assert!(!buttons(&feed, Page::Top, &native).iter().any(capture_or_menu), "a carrier alone");
+        feed.selected = vec![EntityId(1), EntityId(2)];
+        let denied = db.rules().clone().with_trade_denied(vec!["alphan".into()]);
+        let no_trade = HudFeed { content: Some(Arc::new((*db).clone().with_rules(denied))), ..feed.clone() };
+        assert!(!buttons(&no_trade, Page::Top, &native).iter().any(capture_or_menu), "a race that cannot trade");
         let top = buttons(&feed, Page::Top, &native);
         assert!(top.iter().any(|b| b.act == Act::OpenNativeMenu(0)));
         assert!(!top.iter().any(|b| b.act == Act::Target(TargetMode::TransportAttack)));

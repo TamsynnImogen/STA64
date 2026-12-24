@@ -1412,10 +1412,14 @@ fn target_order(
         TargetMode::Attack => match target.filter(|&id| !(ids.len() == 1 && ids[0] == id)) {
             Some(id) => {
                 let u = feed.view.unit(id)?;
-                // An own unit is attacked as an enemy is (measured on stock Armada II: the ship fired at it and its hull
-                // fell). INTERIM, not measured: an ally's or a neutral's unit stays refused.
-                let own = u.owner == feed.player;
-                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO || !(own || enemy_target(feed, u.owner)) { return None; }
+                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO { return None; }
+                let any_owner = feed.content.as_deref().filter(|db| sta_sim::context::armed_attack_takes_any_owner(db.profile()));
+                let refused = match any_owner {
+                    Some(db) => sta_sim::context::attack_refuses_planet(db, &feed.view, &ids, id),
+                    // An own unit is attacked as an enemy is. INTERIM, not established: an ally's or a neutral's stays refused.
+                    None => u.owner != feed.player && !enemy_target(feed, u.owner),
+                };
+                if refused { return None; }
                 vec![Order::Attack { units: ids.clone(), target: id }]
             }
             // Open space, or the one selected unit itself: an attack at the point under the pointer (Armada II:
@@ -2079,6 +2083,34 @@ mod target_tests {
         assert!(target_order(&f, TargetMode::Attack, Some(EntityId(4)), p).is_some());
         Arc::make_mut(&mut f.view).units.iter_mut().find(|u| u.id == EntityId(4)).unwrap().owner = sta_sim::PlayerId(253);
         assert!(target_order(&f, TargetMode::Attack, Some(EntityId(4)), p).is_none(), "nonplayer neutral");
+    }
+
+    /// The Armada II family's armed Attack takes a unit of any owner, so its cursor gives no disguise
+    /// away; a planet only with a craft that may attack planets.
+    #[test]
+    fn armed_attack_takes_every_owner_in_the_armada_two_family() {
+        use sta_content::Profile;
+        let p = Some(SimVec3::ZERO);
+        let fake = sta_content::fake::db();
+        for profile in Profile::ALL {
+            for bombards in [false, true] {
+                let mut builder = sta_content::ContentDb::builder().profile(profile).features(profile.features());
+                for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
+                for unit in fake.units() {
+                    let mut unit = unit.clone();
+                    unit.stats.can_attack_planets = Some(bombards);
+                    if unit.odf == "fx_moon" { unit.class.0 = "planet".into(); }
+                    builder = builder.unit(unit);
+                }
+                let mut f = HudFeed { content: Some(Arc::new(builder.build().unwrap())), ..feed(&[1]) };
+                let takes = |f: &HudFeed, id| target_order(f, TargetMode::Attack, Some(EntityId(id)), p).is_some();
+                for relation in [Relation::Ally, Relation::Neutral, Relation::Enemy] {
+                    Arc::make_mut(&mut f.view).players = vec![player(1, 1, Some(relation)), player(2, 2, None)];
+                    assert_eq!(takes(&f, 4), profile.is_armada2() || relation == Relation::Enemy, "{profile:?} {relation:?}");
+                }
+                assert_eq!(takes(&f, 5), profile.is_armada2() && bombards, "{profile:?}: a planet, bombards {bombards}");
+            }
+        }
     }
 
     #[test]
