@@ -719,7 +719,7 @@ impl MapDef {
                             map.wormhole_names.push(WormholeName { gate, name: o.instance_name_raw.clone() });
                         }
                     } else if let (false, Ok(object)) = (o.instance_name.is_empty(), u32::try_from(map.objects.len())) {
-                        map.object_names.push(ObjectName { object, name: o.instance_name.clone() });
+                        map.object_names.push(ObjectName { object, name: object_name(o) });
                     }
                     map.objects.push(MapObject {
                         odf: placed_odf,
@@ -934,6 +934,16 @@ pub fn moon_variants(db: &ContentDb, def: &crate::UnitDef, odfs: &mut OdfLookup)
         }
     }
     out
+}
+
+/// The name the map gives `o`, its bytes read as the class files are
+/// ([`crate::strings::decode_text`]), so that it meets the same entry of the class's name list. A
+/// name edited since the map was read no longer goes with its bytes and is taken as it is.
+fn object_name(o: &sta_bzn::MapObject) -> String {
+    if String::from_utf8_lossy(&o.instance_name_raw).trim() != o.instance_name {
+        return o.instance_name.clone();
+    }
+    crate::strings::decode_text(&o.instance_name_raw).trim().to_owned()
 }
 
 #[cfg(test)]
@@ -1209,7 +1219,7 @@ mod tests {
             min_extent: [0.0, -500.0, 0.0],
             size: [10000.0, 1000.0, 10000.0],
             objects: vec![
-                named("fx_moon", 1.0, b"Moon Name"),
+                named("fx_moon", 1.0, b"Mo\xF6n Name "),
                 named("nonesuch", 2.0, b"Lost"),
                 named("fx_gate", 3.0, b"Quux Rift"),
                 named("fx_gate", 4.0, b""),
@@ -1224,7 +1234,10 @@ mod tests {
             c.map.wormhole_names,
             [WormholeName { gate: 1, name: b"Quux Rift".to_vec() }, WormholeName { gate: 3, name: b" Corge\xFF ".to_vec() }]
         );
-        assert_eq!(c.map.object_names, [ObjectName { object: 0, name: "Moon Name".into() }]);
+        assert_eq!(c.map.object_names, [ObjectName { object: 0, name: "Moön Name".into() }]);
+        // A name edited since wins over the stored bytes.
+        m.objects[0].instance_name = "Edited".into();
+        assert_eq!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.object_names[0].name, "Edited");
         // At or below the version that added the buffer, the engine reads no name.
         m.version = WORMHOLE_NAME_VERSION;
         assert!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_names.is_empty());
