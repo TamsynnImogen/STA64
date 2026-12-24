@@ -305,7 +305,7 @@ impl Sim {
             return Vec::new();
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
-        let derelicts = crate::combat::targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let derelicts = crate::combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
         let planets = crate::combat::fire_node::Planets::of(db, &self.units);
         let mut rows = Vec::new();
@@ -330,6 +330,7 @@ impl Sim {
                 && seen.is_none_or(|ids| ids.binary_search(&ordered).is_ok())
                 && dip.units_enemy(crate::relations::Side::of(u, u.owner), side(o))
                 && !self.marked_for(u, o)
+                && !self.nebula_hides(db, u, o)
                 && !planets.block(u.pos, o.pos, ordered)
                 && (!targeting_me_only || self.weapons.current_target(ordered) == Some(id));
             if valid {
@@ -338,7 +339,7 @@ impl Sim {
             let reach = def.sensor.max(range);
             let candidates = self.units.iter().filter(|t| crate::combat::weapons::within_3d(u.pos, t.pos, reach)
                 && crate::combat::targeting::candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
-                && !self.marked_for(u, t));
+                && !self.marked_for(u, t) && !self.nebula_hides(db, u, t));
             match crate::combat::targeting::best(db, u, reach, false, candidates) {
                 Some(pick) if pick.id == ordered => {}
                 pick => rows.push((id, pick.map(|p| p.id))),

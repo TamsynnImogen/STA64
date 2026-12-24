@@ -106,7 +106,7 @@ impl Sim {
         }
         let picks = self.idle_picks(&db, ready.clone());
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
-        let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for id in ready {
             let Some(u) = self.units.get(id) else { continue };
@@ -115,7 +115,7 @@ impl Sim {
             let answer = || {
                 let hit = self.alerts.since_hit(u.id, self.clock).is_some_and(|age| age < u64::from(TICK_HZ));
                 let (_, by) = self.engagement.hit_of(u.id).filter(|_| hit)?;
-                self.units.get(by).filter(|t| candidate(&db, u, t, dip, &self.perception, None, None, derelicts)).map(|t| t.id)
+                self.units.get(by).filter(|t| candidate(&db, u, t, dip, &self.perception, None, None, derelicts) && !self.nebula_hides(&db, u, t)).map(|t| t.id)
             };
             if let Some(t) = pick.or_else(answer) {
                 orders.push((u.id, t));
@@ -134,7 +134,7 @@ impl Sim {
             return Vec::new();
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
-        let derelicts = Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
         let pick = |id: EntityId| {
             let u = self.units.get(id)?;

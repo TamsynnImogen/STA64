@@ -413,7 +413,10 @@ impl Sim {
                     && hidden.binary_search(&target.id).is_err() && !self.wormhole_transit.is_stuffed(target.id)
                     && (caster.pos.x - target.pos.x).abs() <= scan && (caster.pos.z - target.pos.z).abs() <= scan
             });
-            let arms = Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+            let arms = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+            // The Armada II family counts derelicts in the situation and leaves them out of the target choice
+            // (`utility`; read from the executable, static).
+            let arms = if armada_two { arms.searching() } else { arms };
             let enemies: Vec<_> = nearby.clone().filter(|target| {
                 (armada_two || distance(caster.pos, target.pos) < scan)
                     && targeting::candidate(db, caster, target, dip, &self.perception, Some(seen), Some(&self.switches), arms)

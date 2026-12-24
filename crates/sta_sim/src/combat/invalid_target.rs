@@ -311,7 +311,7 @@ impl Sim {
             derelicts,
             barred: self.switches.barred_rows(),
             invalid_marks: self.invalid_targets.rows(),
-            nebula_hidden: self.weapons.hidden().to_vec(),
+            nebula_hidden: self.nebula_hidden_now(),
             searching,
         }
     }

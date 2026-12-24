@@ -239,8 +239,8 @@ impl Sim {
         if !dip.is_seat(u.owner) {
             return None;
         }
-        let derelicts = targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
-        let ok = |t: &Entity| targeting::candidate(db, u, t, dip, &self.perception, seen, None, derelicts) && !self.marked_for(u, t);
+        let derelicts = targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+        let ok = |t: &Entity| targeting::candidate(db, u, t, dip, &self.perception, seen, None, derelicts) && !self.marked_for(u, t) && !self.nebula_hides(db, u, t);
         let hit = self.alerts.since_hit(w.id, self.clock).is_some_and(|age| age < ATTACKER_WINDOW);
         if hit {
             // INTERIM: STA64 keeps no last-attacker record; the nearest enemy aiming at the ward
@@ -286,7 +286,7 @@ impl Sim {
 
         // The ward's attacker: the nearest enemy craft within the leash that
         // has the ward as its attack target (nobody is picked by a seatless unit).
-        let derelicts = targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let derelicts = targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         // A target marked invalid for the guard's team is no pick (`combat::invalid_target`).
         let ok = |t: &Entity| targeting::candidate(db, &u, t, dip, &self.perception, seen, None, derelicts) && !self.marked_for(&u, t);
         let attacker = if dip.is_seat(u.owner) {

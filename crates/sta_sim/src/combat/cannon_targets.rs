@@ -144,8 +144,8 @@ mod tests {
     /// Every profile with the Fleet Operations hooks.
     const HOOKS: [Profile; 3] = [Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 
-    fn no_derelicts<'a>(db: &ContentDb, rows: &'a Subsystems) -> Derelicts<'a> {
-        Derelicts::of(db, rows, &[], &[])
+    fn no_derelicts(rows: &Subsystems) -> Derelicts<'_> {
+        Derelicts::of(rows, Box::leak(Box::default()), &[], &[])
     }
 
     /// What an area weapon's target test meets in [`takes`]: one enemy unit of seat 1 in range of a
@@ -209,7 +209,7 @@ mod tests {
         let (relations, rows) = (Default::default(), Subsystems::default());
         let armament = db.weapon(db.key("fixture_burst").unwrap()).unwrap();
         let hit = weapons.cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, 0, Default::default(), None, &|_| true,
-            (&switches, no_derelicts(&db, &rows)), Diplomacy::new(&seats, &relations).with_unlike(&unlike), &Default::default(), Some(&seen),
+            (&switches, no_derelicts(&rows)), Diplomacy::new(&seats, &relations).with_unlike(&unlike), &Default::default(), Some(&seen),
             Fixed::from_int(30), usize::MAX, &mut Rng::new(3));
         !hit.is_empty()
     }
@@ -315,7 +315,7 @@ mod tests {
         let mut weapons = Weapons::default();
         let mut rng = Rng::new(3);
         let mut fire = |weapons: &mut Weapons, tick| weapons.cannon_targets(tick, &db, &units, units.get(source).unwrap(), armament, 0,
-            Default::default(), None, &|_| true, (&Default::default(), no_derelicts(&db, &Default::default())), diplomacy, &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
+            Default::default(), None, &|_| true, (&Default::default(), no_derelicts(&Default::default())), diplomacy, &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(fire(&mut weapons, 0), [near]);
         assert_eq!(fire(&mut weapons, 1), [distant]);
         // Visited near first, then distant: the rows are kept sorted by id, which is the reverse.
@@ -352,7 +352,7 @@ mod tests {
         let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
         let relations = Default::default();
         let pick = |clear: &dyn Fn(&Entity) -> bool| Weapons::default().cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, 0,
-            Default::default(), None, clear, (&Default::default(), no_derelicts(&db, &Default::default())), Diplomacy::new(&seats, &relations), &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut Rng::new(3))
+            Default::default(), None, clear, (&Default::default(), no_derelicts(&Default::default())), Diplomacy::new(&seats, &relations), &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut Rng::new(3))
             .iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(pick(&|_| true), [near]);
         assert_eq!(pick(&|unit| unit.id != near), [distant]);

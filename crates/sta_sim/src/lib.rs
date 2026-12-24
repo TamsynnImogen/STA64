@@ -1051,6 +1051,12 @@ impl Sim {
         self.hold_welding_builders();
         self.constrain_targets();
         self.watch_orders();
+        // SIM-75: who is in which nebula, from the positions at the tick's start. Before the target
+        // picks, which leave out what a nebula hides, and before the warp decisions: a cap that
+        // leaves no room above impulse blocks warp (#1102).
+        let nebulae = self.nebula_contents();
+        let hidden = if nebulae.is_empty() { Vec::new() } else { self.nebula_hidden(&nebulae) };
+        self.weapons.set_hidden(hidden.clone());
         // Before the assist: a freighter sent back to mining is no longer idle.
         self.resume_mining_when_idle();
         // The computer seats' red-alert pursuit comes before the assist in the idle routine.
@@ -1062,10 +1068,6 @@ impl Sim {
         self.step_fighters();
         self.step_ferengi();
         let gravity_wells = self.gravity_wells();
-        // SIM-75: who is in which nebula, from the positions at the tick's start. Before the
-        // warp decisions: a cap that leaves no room above impulse blocks warp (#1102).
-        let nebulae = self.nebula_contents();
-        let hidden = if nebulae.is_empty() { Vec::new() } else { self.nebula_hidden(&nebulae) };
         let nebulae = self.nebula_effects_skip_phased(nebulae);
         self.hold_nebula_sensors(&nebulae);
         let mut speed_caps = if nebulae.is_empty() { Vec::new() } else { self.nebula_speed_caps(&nebulae) };
@@ -1176,7 +1178,6 @@ impl Sim {
             held.extend(nebula_holds.held.iter().copied());
             self.weapons.hold_fire(held);
             self.weapons.quiet_idle_fire(self.fighters_holding_idle_fire(&db));
-            self.weapons.set_hidden(hidden);
             let guard_fire = self.guard_fire_targets();
             self.weapons.set_guard_fire(guard_fire);
             let special_fire = self.special_fire_targets(&db);
@@ -1187,7 +1188,7 @@ impl Sim {
             let cease_fire = self.fleet_cease_fire();
             // The probes fired on earlier ticks fly on or go before this tick's launchers fire.
             self.specials.step_probes(&db, &self.units, self.clock);
-            let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
+            let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
             self.seed_first_waits(&db);
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {

@@ -402,13 +402,29 @@ impl Sim {
     /// Who is in which kind of nebula, from the current positions.
     pub(crate) fn nebula_contents(&mut self) -> Inside {
         let Some(db) = self.content.clone() else { return Inside::default() };
-        let memo = match self.nav.nebula_fields.take() {
-            Some(m) if m.holds(&db, self.bounds, &self.regions, &self.region_states) => m,
-            _ => Arc::new(FieldMemo::new(Arc::clone(&db), self.bounds, &self.regions, &self.region_states)),
-        };
+        let memo = self.nebula_field_memo(&db);
         self.nav.nebula_fields = Some(Arc::clone(&memo));
+        self.contents_of(&db, &memo)
+    }
+
+    /// The units inside a hiding nebula, from the current positions: for the view, which a loaded
+    /// game must show as the saved one did.
+    pub(crate) fn nebula_hidden_now(&self) -> Vec<EntityId> {
+        let Some(db) = self.content.as_ref() else { return Vec::new() };
+        self.nebula_hidden(&self.contents_of(db, &self.nebula_field_memo(db)))
+    }
+
+    /// The map's nebula fields, the kept ones while they still hold.
+    fn nebula_field_memo(&self, db: &Arc<ContentDb>) -> Arc<FieldMemo> {
+        match &self.nav.nebula_fields {
+            Some(m) if m.holds(db, self.bounds, &self.regions, &self.region_states) => Arc::clone(m),
+            _ => Arc::new(FieldMemo::new(Arc::clone(db), self.bounds, &self.regions, &self.region_states)),
+        }
+    }
+
+    fn contents_of(&self, db: &ContentDb, memo: &FieldMemo) -> Inside {
         let index = &memo.index;
-        let generated: Vec<Field> = self.generated_fields(&db).collect();
+        let generated: Vec<Field> = self.generated_fields(db).collect();
         if index.fields.is_empty() && generated.is_empty() {
             return Inside::default();
         }
