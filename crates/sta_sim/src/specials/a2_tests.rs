@@ -3604,3 +3604,28 @@ fn a_ready_drive_out_of_reach_closes_in_and_jumps() {
         assert!(jumped, "{profile:?}");
     }
 }
+
+/// A timed hull drain on a craft that cannot die stops at a tenth of its maximum, in the whole Armada II
+/// family.
+#[test]
+fn a_hull_drain_leaves_a_craft_that_cannot_die_a_tenth_of_its_hull() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let drain = special("drain", A2Effect::MicroDrain { system: 10, per_second: fixed(40) }, A2Target::Entity, false);
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drain"])).unit(ship("target", &[])).weapon(drain)
+            .build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 50);
+        sim.step(&[script_edit(Edit::Immortal(target, true))]);
+        let hull = &mut sim.units.get_mut(target).unwrap().hull;
+        let floor = hull[1] / fixed(10);
+        hull[0] = floor + Fixed::ONE;
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        for _ in 0..6 {
+            sim.step(&[]);
+        }
+        let left = sim.units.get(target).unwrap().hull[0];
+        assert!(left >= floor && left < floor + Fixed::ONE, "{profile:?}: {left:?} of {floor:?}");
+    }
+}
