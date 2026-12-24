@@ -663,10 +663,6 @@ pub(crate) fn unit_def_as(
         d.fighter = Some(crate::def::FighterDef {
             carriers: crate::weapon::lookup(&mut r, "supplyClasses").unwrap_or_default(),
             operation_range: r.num("operationRange").map_or(Fixed::from_int(1_000), Fixed::from_f64).max(Fixed::ZERO),
-            // The three FO hooks read only the plural spelling (static).
-            clears_fog: r.flag("clearsFog")
-                .or_else(|| (profile == crate::Profile::Native).then(|| r.flag("clearFog")).flatten())
-                .unwrap_or(true),
         });
     }
     if class.eq_ignore_ascii_case("buildyard") {
@@ -679,6 +675,10 @@ pub(crate) fn unit_def_as(
     // (read from the executables and hooks, static). Native keeps them.
     if profile.has_fo_hook() || profile == crate::Profile::Native {
         d.fleet_policy.invincible = r.flag("invincible") == Some(true);
+        // The three hooks read only the plural spelling (static).
+        d.clears_fog = r.flag("clearsFog")
+            .or_else(|| (profile == crate::Profile::Native).then(|| r.flag("clearFog")).flatten())
+            .unwrap_or(true);
         d.fleet_policy.priority_build = r.flag("priorityBuild") == Some(true);
         d.original_class = r.text("originalClass").map(|name| stem(&name))
             .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("null"));
@@ -1657,17 +1657,21 @@ maxRotationSpeed = 0.5
     }
 
     #[test]
-    fn only_native_accepts_the_fighter_fog_alias() {
+    fn clears_fog_is_a_key_of_every_object_under_the_hooks_and_only_native_accepts_its_alias() {
         use crate::Profile::*;
-        let clears = |profile, keys| {
-            let ship = odf(&format!("classLabel = \"fighter\"\n{keys}"));
-            unit_def_for_profile("ship", &ship, None, None, profile, false, &mut Vec::new())
-                .fighter.unwrap().clears_fog
-        };
-        for profile in [Fo3, FleetOps4, Fo4, Native] {
-            assert!(clears(profile, ""));
-            assert_eq!(clears(profile, "clearFog = 0"), profile != Native);
-            assert!(!clears(profile, "clearsFog = 0\nclearFog = 1"));
+        for class in ["fighter", "craft", "starbase"] {
+            let clears = |profile, keys| {
+                let ship = odf(&format!("classLabel = \"{class}\"\n{keys}"));
+                unit_def_for_profile("ship", &ship, None, None, profile, false, &mut Vec::new()).clears_fog
+            };
+            for profile in [Fo3, FleetOps4, Fo4, Native] {
+                assert!(clears(profile, ""));
+                assert_eq!(clears(profile, "clearFog = 0"), profile != Native);
+                assert!(!clears(profile, "clearsFog = 0\nclearFog = 1"), "{class} {profile:?}");
+            }
+            for profile in [Sta1Classic, Sta2Classic] {
+                assert!(clears(profile, "clearsFog = 0"), "{profile:?} has no such key");
+            }
         }
     }
 

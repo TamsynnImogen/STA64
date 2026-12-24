@@ -417,7 +417,7 @@ pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
         return false;
     };
     a1::a1_special_active(view, unit, slot)
-        || (!u.flags.contains(UnitFlags::WEAPONS_OFF) || w.fleet_policy.override_subsystem && !w.fleet_policy.terrain_only
+        || (!u.flags.contains(UnitFlags::WEAPONS_OFF) || super::weapon_hold::overrides(w)
                 || super::passes_cloak_hold(db, w) && view.a1_specials.cloak_weapon_holds.binary_search(&unit).is_ok())
             && super::cloak_lets_special(u.flags, w, || view.a1_specials.cloak_enhanced.binary_search(&unit).is_ok()
                 || view.a1_specials.cloak_fire_open.binary_search(&unit).is_ok())
@@ -577,6 +577,19 @@ impl State {
     pub(crate) fn end_toggles(&mut self, id: EntityId) {
         self.effects.retain(|e| e.source != id || !matches!(e.status, Status::Stock(stock::Status::Aura(_) | stock::Status::Boost(_))));
         self.channels.retain(|c| c.source != id);
+    }
+
+    /// End the switched-on specials of `id` whose weapon sets `overrideSubSystem`: its boosts,
+    /// auras and regeneration ([`super::weapon_hold`]).
+    pub(super) fn drop_override_toggles(&mut self, db: &ContentDb, id: EntityId) {
+        self.effects.retain(|e| e.source != id || e.target != id
+            || !matches!(e.status, Status::Regenerate(_) | Status::Stock(stock::Status::Aura(_) | stock::Status::Boost(_)))
+            || !db.weapon(e.weapon).is_some_and(super::weapon_hold::overrides));
+    }
+
+    /// The units some timed effect runs on, in the list's order; a unit may be listed twice.
+    pub(super) fn affected(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.effects.iter().map(|e| e.target)
     }
 
     /// How many switched-on auras and boosts `id` runs ([`State::end_toggles`]' tests).
@@ -974,6 +987,7 @@ impl Specials {
     #[cfg(test)]
     pub(crate) fn hold_effect_for_test(&mut self, id: EntityId, status: &str, until: Tick) {
         let status = match status {
+            "weapons" => Status::Disable(Subsystem::Weapons),
             "drain" => Status::Drain,
             "remodulate" => Status::Remodulate,
             "chant" => Status::Chant,
@@ -1142,7 +1156,7 @@ impl Sim {
     /// held (unless the weapon bypasses that), and a cloak lets it fire.
     fn a2_trigger_allows(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, dip: Diplomacy<'_>) -> bool {
         let id = caster.id;
-        let bypass = weapon.fleet_policy.override_subsystem && !weapon.fleet_policy.terrain_only;
+        let bypass = super::weapon_hold::overrides(weapon);
         let enabled = !caster.flags.contains(UnitFlags::WEAPONS_OFF)
             || super::passes_cloak_hold(db, weapon) && self.specials.cloak_only_weapon_hold(db, id, def, &self.subsystems);
         (bypass || enabled && !self.specials.a2_held(id, Subsystem::Weapons, self.clock))
@@ -2325,7 +2339,7 @@ impl Sim {
         let Some(u) = self.units.get(id) else {
             return false;
         };
-        if u.hull[0] <= Fixed::ZERO || u.flags.contains(UnitFlags::WEAPONS_OFF) {
+        if u.hull[0] <= Fixed::ZERO || u.flags.contains(UnitFlags::WEAPONS_OFF) && !super::weapon_hold::overrides(w) {
             return false;
         }
         if self.specials.stasis(id, self.clock) {

@@ -59,6 +59,7 @@ mod a2;
 mod a1_support;
 pub(crate) mod automatic;
 pub(crate) mod probe;
+pub(crate) mod weapon_hold;
 pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
 pub use a1::researched_in_view as a1_weapon_researched;
 pub(crate) use a1::pd_enabled;
@@ -287,6 +288,9 @@ pub struct Specials {
     pub(crate) a2: a2::State,
     /// The live probe torpedoes, in launch order ([`probe`]); saved as a record of their own.
     probes: Vec<probe::Probe>,
+    /// Craft whose weapons are down and whose running `overrideSubSystem` weapons went off for
+    /// it, ascending ([`weapon_hold`]); saved as a record of their own.
+    pub(crate) weapons_dropped: Vec<EntityId>,
 }
 
 /// The Fleet Operations cloak's pending requests and recloak timers (snapshot format 122).
@@ -375,7 +379,7 @@ impl Specials {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty() && self.probes.is_empty()
+        self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty() && self.probes.is_empty() && self.weapons_dropped.is_empty()
     }
 
     pub fn energy_of(&self, id: EntityId) -> Option<Fixed> {
@@ -581,6 +585,14 @@ impl Specials {
             }
         }
         self.hash_probes(h);
+        // Absent while no such craft is down, so digests without one stay as they were.
+        if !self.weapons_dropped.is_empty() {
+            h.str("weapons-dropped");
+            h.u64(self.weapons_dropped.len() as u64);
+            for id in &self.weapons_dropped {
+                h.u64(id.0 as u64);
+            }
+        }
     }
 
     pub(crate) fn to_rec(&self) -> SpecialsRec {
@@ -612,6 +624,7 @@ impl Specials {
             a1: a1::State::from_rec(r.a1)?,
             a2: r.a2,
             probes: Vec::new(),
+            weapons_dropped: Vec::new(),
         })
     }
 
@@ -1430,3 +1443,5 @@ mod a1_tests;
 mod a2_tests;
 #[cfg(test)]
 mod probe_tests;
+#[cfg(test)]
+mod weapon_hold_tests;

@@ -7,5 +7,5 @@ purpose = "Plays the model animation: none, once, looping, or once then freeze"
 
 [support]
 status = "yes"
-note = "Model animation switch: zero and three off, one plays once and holds, two loops, other values change nothing. Armada I is identical. Read in all five games."
+note = "Model animation switch: zero and three off, one plays once and holds, two loops, other values change nothing. Armada I is identical. Read in all five games. Off, the engine rests a looping track of any unit; STA64 rests it on drop-off stations only (no Roots class with the key off has such a track)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

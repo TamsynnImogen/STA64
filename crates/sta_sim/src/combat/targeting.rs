@@ -83,11 +83,12 @@ impl Engagement {
         self.fired.remove(id);
     }
 
-    /// Note this tick's hits and shots; forget what is older than the window.
-    pub(crate) fn record(&mut self, tick: u64, events: &[SimEvent]) {
+    /// Note this tick's hits and shots; forget what is older than the window. A hit its target does not
+    /// register ([`ContentDb::registers_target_hit`]) is not noted.
+    pub(crate) fn record(&mut self, db: Option<&ContentDb>, tick: u64, events: &[SimEvent]) {
         for e in events {
             match *e {
-                SimEvent::Hit { target, by, .. } if target != by => {
+                SimEvent::Hit { target, by, weapon, .. } if target != by && db.is_none_or(|db| db.registers_target_hit(weapon)) => {
                     self.hit.insert(target, (tick, by));
                 }
                 SimEvent::Fired { shooter, .. } => {
@@ -390,7 +391,7 @@ impl Sim {
         if self.content.as_deref().is_some_and(|db| db.features().idle_assist) || self.a1_keeps_attackers() {
             let tick = self.clock;
             let events = std::mem::take(&mut self.events);
-            self.engagement.record(tick, &events[from..]);
+            self.engagement.record(self.content.as_deref(), tick, &events[from..]);
             self.events = events;
         }
     }

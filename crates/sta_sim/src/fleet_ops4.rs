@@ -313,7 +313,7 @@ mod tests {
                 fighter.controller = controller;
                 fighter.hardpoints.push(Hardpoint { weapon: DefRef::new("fixture_gun"), node: "hp01".into(), arc: None });
                 fighter.fighter = Some(FighterDef { carriers: Lookup { base: Fixed::ZERO, rows: [("mothership".into(), Fixed::ONE)].into() },
-                    operation_range: Fixed::ZERO, clears_fog: true });
+                    operation_range: Fixed::ZERO });
                 let mut carrier = UnitDef::new("mothership", "craft");
                 carrier.hull = Fixed::from_int(100);
                 let mut dummy = UnitDef::new("dummy", "craft");
@@ -357,7 +357,8 @@ mod tests {
         fighter.hull = Fixed::from_int(10);
         fighter.sensor = Fixed::from_int(100);
         fighter.fighter = Some(FighterDef { carriers: Lookup { base: Fixed::ZERO, rows: [("carrier".into(), Fixed::ONE)].into() },
-            operation_range: Fixed::from_int(25), clears_fog: false });
+            operation_range: Fixed::from_int(25) });
+        fighter.clears_fog = false;
         let upgrade = UnitDef::new("upgrade", "pod");
         let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
             .unit(fighter).unit(carrier).unit(upgrade).build().unwrap());
