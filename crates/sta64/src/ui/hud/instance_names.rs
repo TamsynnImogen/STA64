@@ -1,10 +1,11 @@
 //! The display identity a map gives its objects (host-only, never in the sim).
 //!
 //! Armada II binary maps carry a name buffer per object beside the script label
-//! (`sta_bzn::MapObject::instance_name`, read from data). The sim does not keep it: a
-//! `MapDef` field would change the replay and the snapshot formats. The host joins it to
-//! the running sim's entity ids once, when the map is loaded, through the label the sim
-//! already holds for every labelled object, and the HUD reads the result.
+//! (`sta_bzn::MapObject::instance_name`, read from data). The sim gives its craft and stations
+//! theirs (`MapDef::object_names`); the names of everything else, a planet's above all, are only
+//! shown, so the sim does not keep them. The host joins those to the running sim's entity ids
+//! once, when the map is loaded, through the label the sim already holds for every labelled
+//! object, and the HUD reads the result.
 //!
 //! Limits: only the map file this machine loaded is read, so a saved game or a network
 //! client shows the names only when it has the same map file (a client that loads another
@@ -66,6 +67,13 @@ impl InstanceNames {
             names: Arc::new(rows.collect()),
             ..Default::default()
         }
+    }
+
+    /// [`InstanceNames::of`] for the objects of `sim` whose names the sim does not hold itself.
+    pub fn of_map(map: &sta_bzn::Map, sim: &sta_sim::Sim) -> InstanceNames {
+        use sta_sim::world::EntityKind;
+        let shown_only = |id| !sim.unit(id).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station));
+        Self::of(map, sim.labels.iter().filter(|(id, _)| shown_only(*id)).map(|(id, label)| (id, label.as_str())))
     }
 
     pub fn get(&self, id: EntityId) -> Option<&str> {
@@ -158,6 +166,35 @@ mod tests {
             assert_eq!(names.get(EntityId(id)), None);
         }
         assert!(InstanceNames::of(&sta_bzn::Map::default(), labels).is_empty());
+    }
+
+    /// A craft's name is the sim's, which may have moved on since the map was read.
+    #[test]
+    fn a_craft_is_left_to_the_sim() {
+        let content = std::sync::Arc::new(sta_content::fake::db());
+        let mut def = sta_content::MapDef::empty();
+        def.objects = ["fx_cruiser", "fx_moon"].map(|odf| sta_content::MapObject {
+            odf: odf.into(),
+            owner: None,
+            pos: sta_sim::Vec3::ZERO,
+            heading: (sta_sim::Fixed::ZERO, sta_sim::Fixed::ONE),
+            label: Some(odf.into()),
+            initial: None,
+        }).to_vec();
+        let sim = sta_sim::Sim::from_setup(&sta_sim::setup::GameSetup {
+            seed: 1,
+            map: std::sync::Arc::new(def),
+            content,
+            players: Vec::new(),
+            options: Default::default(),
+        });
+        let map = sta_bzn::Map {
+            objects: vec![object("fx_cruiser", "Aurelia Test"), object("fx_moon", "Orsino")],
+            ..Default::default()
+        };
+        let id = |label: &str| sim.labels.iter().find(|(_, l)| l.as_str() == label).unwrap().0;
+        let names = InstanceNames::of_map(&map, &sim);
+        assert_eq!((names.get(id("fx_cruiser")), names.get(id("fx_moon"))), (None, Some("Orsino")));
     }
 
     #[test]

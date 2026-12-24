@@ -960,7 +960,7 @@ impl Sim {
         // Appended in the development format: the shield points of craft whose shield generator is off.
         out.extend(postcard::to_allocvec(&self.downed_shields.rows()).expect("snapshot serialises"));
         // Appended in the development format: the orders `replacementMaintainOrders` hands on.
-        out.extend(postcard::to_allocvec(&self.replacements.orders.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.replacements.orders.saved()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1740,10 +1740,10 @@ impl Sim {
             (Vec::new(), rest)
         };
         // Appended in the development format: the orders `replacementMaintainOrders` hands on.
-        let (carried_order_rows, rest): (Vec<(EntityId, crate::replacement::orders::CarriedOrder)>, _) = if format > PRE_DEV_FORMAT {
+        let (carried_order_rows, rest): (crate::replacement::orders::SavedOrders, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
         } else {
-            (Vec::new(), rest)
+            (Default::default(), rest)
         };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
@@ -2135,7 +2135,7 @@ impl Sim {
             .ok_or_else(|| corrupt("kept replacement weapon orders"))?;
         replacements.restore_points(replacement_point_rows, content.as_deref())
             .ok_or_else(|| corrupt("replacement weapon points"))?;
-        replacements.orders = crate::replacement::orders::OrderRecords::from_rows(carried_order_rows, &units, content.as_deref())
+        replacements.orders = crate::replacement::orders::OrderRecords::from_saved(carried_order_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("orders replacements hand on"))?;
         if !warp_in_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
             return Err(corrupt("replacement results warping in outside the Fleet Operations profiles"));
@@ -2968,9 +2968,9 @@ mod tests {
         // script AI-team flags, the unowned scavengers on their way home with a tow, the computer
         // players' base sites, the teams' peak threats, the seats out once the match is decided, the
         // flights of Roots' artillery rounds, the craft whose weapons went down, the downed shields
-        // and the orders replacements hand on (nine empty lists).
-        assert_eq!(body[body.len() - 30], 100);
-        let mut numbered = body[..body.len() - 47].to_vec();
+        // and the orders replacements hand on (ten empty lists, the last record having two).
+        assert_eq!(body[body.len() - 31], 100);
+        let mut numbered = body[..body.len() - 48].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

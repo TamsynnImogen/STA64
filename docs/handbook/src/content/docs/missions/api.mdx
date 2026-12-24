@@ -460,7 +460,8 @@ These follow the original engines, read from their executables:
   takes the same three forms or a `bool` (no target: the camera looks along
   the eye's path, or along the offset's path when `true`). An unknown path or
   point ignores the whole call. Each shot is a hard cut and resets both
-  offsets.
+  offsets. When an object of the shot is destroyed, removed or replaced, the shot
+  stays at its last place; place a new shot to go on with a replacement.
 - `CineractiveCameraOffset(x, y, z, rel)` / `(path, speed, rel)` moves the eye,
   and `CineractiveTargetOffset` with the same forms moves the point looked at;
   `rel` turns the offset with the eye (or the target), and the path form runs

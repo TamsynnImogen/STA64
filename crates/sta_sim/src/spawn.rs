@@ -87,7 +87,7 @@ impl Sim {
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;
         let mut placed = Vec::with_capacity(s.map.objects.len());
-        for o in &s.map.objects {
+        for (index, o) in s.map.objects.iter().enumerate() {
             let Some(key) = s
                 .content
                 .key(&o.odf)
@@ -118,6 +118,13 @@ impl Sim {
             // same; read from the executables, static, Armada I and II).
             if let Some(label) = o.label.as_ref().or(s.content.unit(key).and_then(|def| def.stats.label.as_ref())) {
                 sim.labels.insert(id, label.clone());
+            }
+            // The engine reads a craft's or station's name from the map after its class's draw and
+            // sets it as a script would (read from the executable, static).
+            if let Some(named) = s.map.object_names.iter().find(|named| named.object as usize == index)
+                && sim.units.get(id).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station))
+            {
+                sim.set_craft_name(id, &named.name);
             }
             placed.push(Some(id));
         }

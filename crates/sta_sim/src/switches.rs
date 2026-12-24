@@ -244,7 +244,6 @@ impl Sim {
                     self.switches.set_name(*id, (!name.is_empty()).then(|| name.clone()));
                 } else {
                     self.set_craft_name(*id, name);
-                    self.show_entry_as_text(*id);
                 }
                 true
             }

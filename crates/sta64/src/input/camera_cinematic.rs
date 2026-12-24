@@ -19,8 +19,9 @@
 //!   `ui::presentation`, a script fault, the mission's end) gives it back too. A player's
 //!   skip ([`ScriptReply::CineractiveSkipped`]) does not: it sets `isCineractiveCancel`
 //!   and the script ends the cineractive (fed1 plays its zoom-out first).
-//! - A unit a shot follows that is replaced (`SimEvent::Replaced`: a refit, an evolution) is
-//!   followed on its replacement, as the selection is.
+//! - A unit a shot follows that is dying or gone, replaced ones included, is kept at its last place until the
+//!   next shot: the shot neither ends nor goes over to the replacement (Armada II family; read from
+//!   the executables, static, and measured in Roots).
 //! - A `Presentation::Shot` outside a cineractive moves the camera once (at most once a
 //!   second) and holds nothing; `A1.CenterCamera` and `A2.CenterCamera` move the focus there.
 //!
@@ -34,8 +35,8 @@
 //! not wired to the orbit camera), offsets outside a cineractive.
 
 use bevy::prelude::*;
-use sta_mission::cineractive::{Cineractive, V3};
-use sta_sim::SimEvent;
+use sta_mission::cineractive::{Cineractive, Track, V3};
+use sta_sim::{EntityId, SimEvent};
 use sta_sim::present::{Arg, Presentation, Spot};
 
 use crate::sim_link::{SimLink, SimMsg};
@@ -72,6 +73,9 @@ fn of(o: &Orbit) -> Pose {
     Pose { focus: o.focus, yaw: o.yaw, pitch: o.pitch, dist: o.dist }
 }
 
+/// Where a unit is and the way it faces, in the shot model's space.
+type Place = (V3, V3);
+
 /// The scripted camera's state.
 #[derive(Resource, Default, Debug, Clone)]
 pub struct CinematicCamera {
@@ -87,10 +91,8 @@ pub struct CinematicCamera {
     loose_at: Option<f32>,
     /// The shot model, fed the same requests as the mission's.
     pub model: Cineractive,
-    /// Units replaced (old, new) in the view these requests come with, and that view's tick: a
-    /// script names a unit it found in the view before, so a shot raised in the same tick as the
-    /// unit's replacement still names the old one.
-    replaced: (u64, Vec<(sta_sim::EntityId, sta_sim::EntityId)>),
+    /// The last place of each unit the running shot follows.
+    last: Vec<(EntityId, Place)>,
 }
 
 /// A shot outside a cineractive moves the camera at most this often (real seconds): a script that
@@ -122,20 +124,17 @@ fn release(cam: &mut CinematicCamera, orbit: &mut Query<&mut Orbit>) {
     }
 }
 
-/// Units the shot follows that were replaced by others (a refit, an evolution: `SimEvent::Replaced`):
-/// the shot follows the replacements, as the selection does. Without this the followed object is
-/// gone from the view, the shot has no pose and the camera holds where it was, the play view
-/// (#1252: the original's shot stays on the ship, stated by a player).
-fn follow_replacements(model: &mut Cineractive, replaced: &[(sta_sim::EntityId, sta_sim::EntityId)]) {
-    use sta_mission::cineractive::Track;
-    let Some(shot) = model.shot.as_mut() else { return };
-    for track in std::iter::once(&mut shot.eye).chain(shot.target.as_mut()) {
-        for &(old, new) in replaced {
-            if track.what == Track::Object(old) {
-                track.what = Track::Object(new);
-            }
-        }
-    }
+/// The units the running shot follows.
+fn followed(model: &Cineractive) -> impl Iterator<Item = EntityId> + '_ {
+    model.shot.iter().flat_map(|shot| std::iter::once(&shot.eye).chain(shot.target.as_ref())).filter_map(|track| match &track.what {
+        Track::Object(id) => Some(*id),
+        Track::Lead(lead) => Some(lead.object),
+        Track::Fixed(_) | Track::Path(_) => None,
+    })
+}
+
+fn place_of(unit: &sta_sim::UnitView) -> Place {
+    (unit.pos.to_f32().map(f64::from), [f64::from(unit.heading.0.to_f32()), 0.0, f64::from(unit.heading.1.to_f32())])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -156,21 +155,20 @@ pub(crate) fn consume(
     }
     // The script raised these on the tick before the view that carries them.
     let tick = link.as_deref().map_or(0, |l| l.curr().tick.saturating_sub(1));
-    if cam.replaced.0 != tick {
-        cam.replaced = (tick, Vec::new());
-    }
     for SimMsg(e) in events.read() {
+        // A frame that ran several ticks may never have seen the old unit where a shot asks for it: its
+        // replacement stands in its place.
         if let SimEvent::Replaced { old, new, .. } = e {
-            cam.replaced.1.push((*old, *new));
-            let CinematicCamera { model, replaced, .. } = &mut *cam;
-            follow_replacements(model, &replaced.1);
+            if let Some(unit) = link.as_deref().and_then(|l| l.curr().unit(*new))
+                && !cam.last.iter().any(|(id, _)| id == old)
+            {
+                cam.last.push((*old, place_of(unit)));
+            }
             continue;
         }
         let SimEvent::Present(p) = e else { continue };
         let placed = cam.model.shot_placed.then(|| cam.model.shot.clone());
         cam.model.observe(p, tick, &paths.0);
-        let CinematicCamera { model, replaced, .. } = &mut *cam;
-        follow_replacements(model, &replaced.1);
         if cam.model.shot_placed && placed != Some(cam.model.shot.clone()) {
             cam.shots += 1;
         }
@@ -259,16 +257,33 @@ pub(crate) fn consume(
 /// While a cineractive holds the camera, put it at the shot's pose, over what input just did.
 fn hold(link: Option<Res<SimLink>>, clock: Option<Res<crate::clock::AnimClock>>, mut cam: ResMut<CinematicCamera>, mut q: Query<(&mut Orbit, &mut Transform)>) {
     if !cam.locked {
+        if !cam.last.is_empty() {
+            cam.last.clear();
+        }
         return;
     }
     let alpha = clock.map_or(1.0, |c| c.alpha().clamp(0.0, 1.0));
     // The interpolated sim time, in ticks: units are drawn between the last two views.
     let now = link.as_deref().map_or(0.0, |l| l.curr().tick as f64 - 1.0 + f64::from(alpha));
-    let locate = |id| {
-        let (p, h) = link.as_deref()?.interpolate(id, alpha)?;
-        Some(([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])], [f64::from(h[0]), 0.0, f64::from(h[1])]))
-    };
-    if let Some((eye, look)) = cam.model.pose(now, &locate) {
+    let CinematicCamera { model, last, .. } = &mut *cam;
+    let ids: Vec<EntityId> = followed(model).collect();
+    last.retain(|(id, _)| ids.contains(id));
+    for id in ids {
+        // A dying unit is gone for the shot too.
+        let alive = |unit: &&sta_sim::UnitView| !unit.flags.contains(sta_sim::view::UnitFlags::DYING);
+        let place = link.as_deref().and_then(|link| match link.curr().unit(id).filter(alive).and_then(|_| link.interpolate(id, alpha)) {
+            Some((p, h)) => Some((p.map(f64::from), [f64::from(h[0]), 0.0, f64::from(h[1])])),
+            None => link.prev().unit(id).filter(alive)
+                .or_else(|| link.curr().unit(id).filter(|_| !last.iter().any(|(known, _)| *known == id)))
+                .map(place_of),
+        });
+        if let Some(place) = place {
+            last.retain(|(known, _)| *known != id);
+            last.push((id, place));
+        }
+    }
+    let locate = |id| last.iter().find(|(known, _)| *known == id).map(|(_, place)| *place);
+    if let Some((eye, look)) = model.pose(now, &locate) {
         cam.target = Some(pose_looking(bevy(eye), bevy(look)));
     }
     let Some(pose) = cam.target else { return };
@@ -447,57 +462,112 @@ mod tests {
         assert!(ahead.dot(want) > 0.999, "{ahead:?} {want:?}");
     }
 
+    /// A unit in view at `pos`, for the shots below.
+    fn unit_at(id: EntityId, pos: sta_core::Vec3) -> sta_sim::UnitView {
+        sta_sim::UnitView {
+            id,
+            def: sta_content::fake::db().key("fx_cruiser").unwrap(),
+            owner: sta_sim::PlayerId(0),
+            pos,
+            heading: (Fixed::ZERO, Fixed::ONE),
+            speed: Fixed::ZERO,
+            hull: [Fixed::ONE; 2],
+            shields: [[Fixed::ZERO; 2]; 4],
+            crew: None,
+            energy: None,
+            autonomy: None,
+            flags: sta_sim::view::UnitFlags::SELECTABLE,
+            progress: None,
+        }
+    }
+
+    fn feed(app: &mut App, tick: u64, unit: sta_sim::UnitView) {
+        let view = sta_sim::WorldView { tick, units: vec![unit], ..default() };
+        app.world_mut().resource_mut::<SimLink>().feed(std::sync::Arc::new(view));
+    }
+
+    fn linked() -> App {
+        let mut app = app();
+        app.insert_resource(SimLink::new(Box::new(sta_sim::Sim::new(1)), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)));
+        app
+    }
+
+    /// Where the camera is and whether it looks at `at` (map space).
+    fn looks(app: &mut App, from: sta_core::Vec3, at: sta_core::Vec3) -> bool {
+        let tf = *app.world_mut().query::<&Transform>().single(app.world()).unwrap();
+        let [from, at] = [from, at].map(|p| crate::render::units::to_bevy(p.to_f32()));
+        tf.translation.distance(from) < 1e-2 && tf.forward().as_vec3().dot((at - tf.translation).normalize()) > 0.999
+    }
+
     /// #1252: a cutscene's first update places a shot on a unit that a refit replaces in the same
     /// update (the replacement's event before or after the shot's request). The first frame drawn
-    /// is that shot, on the replacement, not the play camera.
+    /// is that shot, at the unit's place, not the play camera; also when the frame ran several ticks
+    /// and no view kept shows the old unit.
     #[test]
-    fn the_first_shot_follows_a_unit_replaced_in_the_same_update() {
-        use sta_sim::command::LocalRouter;
-        use sta_sim::view::UnitFlags;
-        use sta_sim::{EntityId, PlayerId, Sim, UnitView, WorldView};
+    fn the_first_shot_shows_a_unit_replaced_in_the_same_update() {
         let (old, new) = (EntityId(7), EntityId(9));
-        let from = sv(100, 50, 40);
+        let (from, was) = (sv(100, 50, 40), sv(300, 0, 200));
         let on = SimEvent::Present(Presentation::Cineractive { on: true, skippable: true });
         let shot = SimEvent::Present(Presentation::Shot { from: Spot::Position(from), at: Spot::Entity(old), seconds: Fixed::ZERO });
         let refit = SimEvent::Replaced { old, new, select: true };
-        for order in [[on.clone(), shot.clone(), refit.clone()], [refit.clone(), on.clone(), shot.clone()]] {
-            let mut app = app();
-            let before = orbit(&mut app);
-            let def = sta_content::fake::db().key("fx_cruiser").unwrap();
-            // The view after the refit: only the replacement is there.
-            let view = WorldView {
-                tick: 4,
-                units: vec![UnitView {
-                    id: new,
-                    def,
-                    owner: PlayerId(0),
-                    pos: sv(300, 0, 200),
-                    heading: (Fixed::ZERO, Fixed::ONE),
-                    speed: Fixed::ZERO,
-                    hull: [Fixed::ONE; 2],
-                    shields: [[Fixed::ZERO; 2]; 4],
-                    crew: None,
-                    energy: None,
-                    autonomy: None,
-                    flags: UnitFlags::SELECTABLE,
-                    progress: None,
-                }],
-                ..default()
-            };
-            let mut link = SimLink::new(Box::new(Sim::new(1)), Box::new(LocalRouter::new()), PlayerId(0));
-            link.feed(std::sync::Arc::new(view));
-            app.insert_resource(link);
-            // One update: the cutscene starts, its shot looks at `old`, and the sim replaces `old`.
-            for e in order {
-                app.world_mut().write_message(SimMsg(e));
+        for seen in [true, false] {
+            for order in [[on.clone(), shot.clone(), refit.clone()], [refit.clone(), on.clone(), shot.clone()]] {
+                let mut app = linked();
+                if seen {
+                    feed(&mut app, 3, unit_at(old, was));
+                }
+                feed(&mut app, 4, unit_at(new, if seen { sv(900, 0, -700) } else { was }));
+                for e in order {
+                    app.world_mut().write_message(SimMsg(e));
+                }
+                app.update();
+                assert!(app.world().resource::<CinematicCamera>().locked);
+                assert!(looks(&mut app, from, was), "seen {seen}: the shot, at the old unit's place");
             }
+        }
+    }
+
+    /// A shot on a unit that dies stays where it was then, while the wreck drifts on.
+    #[test]
+    fn a_running_shot_stays_where_a_unit_died() {
+        let id = EntityId(7);
+        let (from, was) = (sv(100, 50, 40), sv(300, 0, 200));
+        let mut app = linked();
+        feed(&mut app, 1, unit_at(id, was));
+        send(&mut app, Presentation::Cineractive { on: true, skippable: true });
+        send(&mut app, Presentation::Shot { from: Spot::Position(from), at: Spot::Entity(id), seconds: Fixed::ZERO });
+        for (tick, x) in [(2, 500), (3, 900)] {
+            let mut wreck = unit_at(id, sv(x, 0, -400));
+            wreck.flags = wreck.flags | sta_sim::view::UnitFlags::DYING;
+            feed(&mut app, tick, wreck);
             app.update();
-            assert!(app.world().resource::<CinematicCamera>().locked);
-            assert_ne!(orbit(&mut app), before, "the first frame is the shot, not the play camera");
-            let tf = *app.world_mut().query::<&Transform>().single(app.world()).unwrap();
-            assert!(tf.translation.distance(Vec3::new(100.0, 50.0, -40.0)) < 1e-2, "{:?}", tf.translation);
-            let want = (Vec3::new(300.0, 0.0, -200.0) - tf.translation).normalize();
-            assert!(tf.forward().as_vec3().dot(want) > 0.999, "looks at the replacement");
+            assert!(looks(&mut app, from, was), "tick {tick}");
+        }
+    }
+
+    /// A shot on a unit that is replaced later stays at the unit's last place, whether the
+    /// replacement took its name or not, while the replacement flies on.
+    #[test]
+    fn a_running_shot_stays_where_a_replaced_unit_was() {
+        let (old, new) = (EntityId(7), EntityId(9));
+        let (from, was) = (sv(100, 50, 40), sv(300, 0, 200));
+        for named in [true, false] {
+            let mut app = linked();
+            feed(&mut app, 1, unit_at(old, sv(250, 0, 200)));
+            send(&mut app, Presentation::Cineractive { on: true, skippable: true });
+            send(&mut app, Presentation::Shot { from: Spot::Position(from), at: Spot::Entity(old), seconds: Fixed::ZERO });
+            feed(&mut app, 2, unit_at(old, was));
+            app.update();
+            if named {
+                app.world_mut().write_message(SimMsg(SimEvent::NameHandedOn { old, new }));
+            }
+            app.world_mut().write_message(SimMsg(SimEvent::Replaced { old, new, select: false }));
+            for (tick, x) in [(3, 300), (4, 500), (5, 900)] {
+                feed(&mut app, tick, unit_at(new, sv(x, 0, -400)));
+                app.update();
+                assert!(looks(&mut app, from, was), "named {named}, tick {tick}: at the old unit's last place");
+            }
+            assert!(app.world().resource::<CinematicCamera>().locked, "the cutscene goes on");
         }
     }
 
