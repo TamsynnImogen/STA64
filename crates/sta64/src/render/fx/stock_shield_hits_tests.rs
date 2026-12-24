@@ -1444,7 +1444,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
     let geo = cap_parts(&authored_model(), Profile::Sta2Classic).into_iter().next().unwrap();
     let r_db = geo.r_db;
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(geo.mesh);
-    app.insert_resource(ShieldCapAssets { extras: CapExtras { legacy: true, ..default() }, mesh, texture, flipbook: geo.flipbook, r_db, smooth_ripple: geo.smooth_ripple });
+    app.insert_resource(ShieldCapAssets { extras: CapExtras { legacy: true, tint_style: shield_tint_style(Profile::Sta2Classic), ..default() }, mesh, texture, flipbook: geo.flipbook, r_db, smooth_ripple: geo.smooth_ripple });
     app.insert_resource(SpriteTables(Arc::new(flipbook_table())));
     app.insert_resource(AnimClock::new(crate::clock::ClockMode::Wall, 0));
     // The production visual spawn and flipbook, and the production frame and cut (`cap_frame`, `cap_live`).
@@ -1772,16 +1772,21 @@ fn legacy_caps_keep_their_uvs_and_never_paint_the_hit_atlas_on_another_surface()
     }
 }
 
-/// An original game's cap multiplies the texture's stored numbers, Native content's its linear light. Before: every cap
-/// multiplied linear light, so the original games' caps were too dim.
+/// The caps of Armada II, Fleet Operations and Roots multiply the texture's stored numbers; Armada I's (not measured) and
+/// Native content's multiply its linear light. Before: every cap multiplied linear light.
 #[test]
-fn a_legacy_caps_tint_multiplies_stored_numbers_and_a_native_ones_light() {
-    for (legacy, want) in [(true, STORED_TINT), (false, 1.0)] {
+fn a_caps_tint_multiplies_stored_numbers_only_where_the_engine_is_known_to() {
+    let cases = [
+        (Profile::Sta1Classic, 0.0), (Profile::Native, 1.0), (Profile::Sta2Classic, 3.0),
+        (Profile::Fo3, 3.0), (Profile::FleetOps4, 3.0), (Profile::Fo4, 3.0),
+    ];
+    for (profile, want) in cases {
+        let (legacy, tint_style) = (profile != Profile::Native, shield_tint_style(profile));
         let mut app = App::new();
         app.init_resource::<Assets<StockShotMaterial>>()
             .insert_resource(ShieldCapAssets {
                 mesh: default(), texture: default(), flipbook: None, r_db: 5.0, smooth_ripple: false,
-                extras: CapExtras { legacy, layers: vec![default()], ..default() },
+                extras: CapExtras { legacy, tint_style, layers: vec![default()], ..default() },
             })
             .add_systems(Update, attach_visuals);
         app.world_mut().spawn(ShieldCap {
@@ -1791,7 +1796,7 @@ fn a_legacy_caps_tint_multiplies_stored_numbers_and_a_native_ones_light() {
         });
         app.update();
         let styles: Vec<f32> = app.world().resource::<Assets<StockShotMaterial>>().iter().map(|(_, m)| m.params.flags.y).collect();
-        assert_eq!(styles, [want; 2], "legacy {legacy}: the cap and its second surface");
+        assert_eq!(styles, [want; 2], "{profile:?}: the cap and its second surface");
     }
 }
 

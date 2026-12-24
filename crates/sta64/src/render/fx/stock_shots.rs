@@ -1893,6 +1893,13 @@ pub(super) fn collect_lights(shots: Query<&StockShot>, mut lights: ResMut<crate:
 /// original engines multiply colours; every other tint multiplies linear light.
 pub const STORED_TINT: f32 = 3.0;
 
+/// `flags.y` of a shield drawing with the engine's gain: [`STORED_TINT`] where the product of stored numbers is measured
+/// (Armada II) or its unchanged draw routines are used (Fleet Operations and Roots, static), else the plain linear
+/// product (Armada I, not measured: INTERIM; Native, STA64's own).
+pub(super) fn shield_tint_style(profile: sta_content::Profile) -> f32 {
+    if profile == sta_content::Profile::Sta2Classic || profile.has_fo_hook() { STORED_TINT } else { 0.0 }
+}
+
 #[derive(Clone, Copy, ShaderType, Debug, PartialEq)]
 pub struct ShotParams {
     /// The texture rectangle `u, v, w, h`.

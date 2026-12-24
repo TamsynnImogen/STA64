@@ -47,9 +47,10 @@
 //!   sector. The effect ends when the sector empties, even while another sector
 //!   remains charged. See `shield_sectors` for the resolved-weapon rule.
 //! - **Colour** (read from the executable, static; the gain measured on Armada II's frames): unlit, texel times [`GAIN`]
-//!   times (1 - f, f, 0), where f is the shield fraction. The product is of the stored numbers, clamped at full, not of
-//!   linear light ([`STORED_TINT`]; Roots draws with the same unchanged engine routines, read from the executable, static;
-//!   the gain is not measured in Armada I, Fleet Operations and Roots). Native content keeps the linear product. Fleet Operations 4 and Roots use the mounted
+//!   times (1 - f, f, 0), where f is the shield fraction. In Armada II, Fleet Operations and Roots the product is of the stored
+//!   numbers, clamped at full, not of linear light ([`shield_tint_style`]; Roots draws with the same unchanged engine
+//!   routines, read from the executable, static; the gain is not measured in Armada I, Fleet Operations and Roots).
+//!   Armada I (INTERIM) and Native content keep the linear product. Fleet Operations 4 and Roots use the mounted
 //!   texture without a damage tint when `SHIELD_EFFECT_DAMAGE_COLORED` differs from 1.
 //!   Projectiles take f after their damage: the view's pool after that tick. Beams take f before their
 //!   damage (the original applies a beam's damage at the end of its life): under `beam_damage_at_end`, where the
@@ -97,7 +98,7 @@ use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
 use super::impacts::facing_dir;
 use super::shield_sectors::Sector;
-use super::stock_shots::{STORED_TINT, ShotParams, ShotPath, StockShot, StockShotMaterial, StockShots, update_shots};
+use super::stock_shots::{ShotParams, ShotPath, StockShot, StockShotMaterial, StockShots, shield_tint_style, update_shots};
 use super::weapons::{point, shifted};
 use crate::app::GameSet;
 use crate::clock::AnimClock;
@@ -585,6 +586,8 @@ pub(super) struct CapExtras {
     sprites: Vec<super::stock_explosions::ClusterNode>,
     quad: Option<Handle<Mesh>>,
     legacy: bool,
+    /// A legacy cap's `flags.y` ([`shield_tint_style`]).
+    tint_style: f32,
     /// [`flipbook_starts_at_hit`].
     from_hit: bool,
 }
@@ -979,7 +982,7 @@ pub(super) fn attach_visuals(
 ) {
     for (e, cap) in &caps {
         let assets = assets_for_cap(&assets, models.as_deref(), cap);
-        let style = if assets.extras.legacy { STORED_TINT } else if assets.smooth_ripple { 2.0 } else { 1.0 };
+        let style = if assets.extras.legacy { assets.extras.tint_style } else if assets.smooth_ripple { 2.0 } else { 1.0 };
         let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::Y * style, tint: cap.colour.extend(1.0) };
         let material = mats.add(StockShotMaterial { params, texture: assets.texture.clone() });
         // The update system ran before this child existed. Face the incoming shot on its first frame too.
@@ -1091,6 +1094,12 @@ fn named_caps<A>(names: BTreeSet<String>, default: &str, problems: &mut BTreeSet
     caps
 }
 
+fn report(problems: &BTreeSet<String>) {
+    for problem in problems {
+        warn!("shield hits: {problem}");
+    }
+}
+
 /// Resolve the cap once per mount, before the first hit needs a visual.
 pub(super) fn load_assets(
     mut cmds: Commands,
@@ -1120,10 +1129,11 @@ pub(super) fn load_assets(
         Some(ShieldCapAssets {
             mesh: meshes.add(geo.mesh), texture, flipbook: geo.flipbook,
             r_db: geo.r_db, smooth_ripple: geo.smooth_ripple,
-            extras: CapExtras { layers, sprites, quad, legacy: profile != Profile::Native, from_hit: flipbook_starts_at_hit(profile) },
+            extras: CapExtras { layers, sprites, quad, legacy: profile != Profile::Native, tint_style: shield_tint_style(profile), from_hit: flipbook_starts_at_hit(profile) },
         })
     };
     let Some(assets) = load(default, &mut problems) else {
+        report(&problems);
         debug!("stock shield hits: no usable {default} cap; using the procedural ripple");
         return;
     };
@@ -1135,9 +1145,7 @@ pub(super) fn load_assets(
     }
     names.remove(default);
     let models = named_caps(names, default, &mut problems, load);
-    for problem in &problems {
-        warn!("shield hits: {problem}");
-    }
+    report(&problems);
     cmds.insert_resource(ShieldCapModels(models));
 }
 

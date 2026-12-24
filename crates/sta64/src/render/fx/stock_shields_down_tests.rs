@@ -404,7 +404,7 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
     let texture = app.world_mut().resource_mut::<Assets<Image>>().add(sheet);
     let geo = band_geometry(&authored_model()).unwrap();
     let assets = app.world_mut().resource_scope(|w, mut meshes: Mut<Assets<Mesh>>| {
-        w.resource_scope(|_, mut mats: Mut<Assets<StockShotMaterial>>| build_assets(geo, &mut |_| Some(texture.clone()), &mut meshes, &mut mats).unwrap())
+        w.resource_scope(|_, mut mats: Mut<Assets<StockShotMaterial>>| build_assets(sta_content::Profile::Sta2Classic, geo, &mut |_| Some(texture.clone()), &mut meshes, &mut mats).unwrap())
     });
     app.insert_resource(assets);
     app.insert_resource(SpriteTables(Arc::new(sheet_table())));
@@ -559,7 +559,7 @@ fn a_crafts_own_model_draws_when_the_mount_lacks_the_default() {
     let geo = band_geometry(&authored_model()).unwrap();
     let count = geo.bands.len();
     let own = app.world_mut().resource_scope(|w, mut meshes: Mut<Assets<Mesh>>| {
-        w.resource_scope(|_, mut mats: Mut<Assets<StockShotMaterial>>| build_assets(geo, &mut |_| Some(Handle::default()), &mut meshes, &mut mats).unwrap())
+        w.resource_scope(|_, mut mats: Mut<Assets<StockShotMaterial>>| build_assets(sta_content::Profile::Sta2Classic, geo, &mut |_| Some(Handle::default()), &mut meshes, &mut mats).unwrap())
     });
     app.insert_resource(ShieldsDownModels([("own".to_owned(), own)].into_iter().collect()));
     app.add_systems(Update, attach_visuals.run_if(has_assets));

@@ -3,8 +3,8 @@
 ## Needs your check
 
 - [?] Roots, Stock look, shields up: shield hits are clearly brighter than before, each ripple starts small at the hit, and a torpedo whose damage goes only to the hull flashes the shield too. Compare with the original side by side (#1621).
-- [?] #1772 bench scene, Fleet Operations hooks: one ship fires a `unitorpedo` with `damageMode` 1 (once with damage, once with none) and then a `unipulse` with the same keys at a target with full shields. Does each draw a shield hit, and does the hull also spark?
-- [?] #1772 bench scene, Armada I and Roots: a shield hit over black, to measure the doubling there (measured in Armada II only).
+- [?] #1772 bench scene, Fleet Operations hooks: one ship fires a `unitorpedo` with `damageMode` 1 (once with damage, once with none) and then a `unipulse` with the same keys at a target with full shields. Does each draw a shield hit, and does the hull also spark? Also a pair fired together, one torpedo with damage and one invisible without: does the shield flash twice, as STA64 draws it?
+- [?] #1772 bench scene, Armada I and Roots: a shield hit over black, to measure the doubling there (measured in Armada II only). Armada I keeps the dimmer linear product until then.
 
 ## Follow-ups
 
