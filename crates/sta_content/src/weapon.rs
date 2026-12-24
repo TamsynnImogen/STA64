@@ -240,30 +240,45 @@ fn signed(r: &mut Reader, key: &str) -> Option<Fixed> {
 }
 
 /// `key` with its table rows (`"name" value`). `None` when the key is absent.
-/// A row that is not a quoted name and a number warns and is skipped.
+///
+/// Rows may follow the base value on the key's own line; a row without a number counts as zero (every engine's
+/// reader of these tables takes each quoted name in the value's text, then a number or zero; read from the
+/// executable, static). A value that is one quoted text and nothing else is a base value, not a row.
 pub(crate) fn lookup(r: &mut Reader, key: &str) -> Option<Lookup> {
-    r.odf.raw(key)?;
-    let base = signed(r, key).unwrap_or(Fixed::ZERO);
+    let raw = r.odf.raw(key)?.trim();
+    let own_line = raw.find('"').filter(|&at| at > 0 || raw[1..].split_once('"').is_some_and(|(_, value)| !value.trim().is_empty()));
+    let base = match own_line {
+        Some(at) => row_number(&raw[..at]).unwrap_or(Fixed::ZERO),
+        None => signed(r, key).unwrap_or(Fixed::ZERO),
+    };
     let mut rows = Vec::new();
     let odf = r.odf;
-    for row in odf.rows(key) {
-        let parsed = row.trim().strip_prefix('"').and_then(|rest| rest.split_once('"')).and_then(|(name, value)| {
-            let number = value.split_whitespace().next()?.trim_end_matches(';').trim_end_matches(['f', 'F']);
-            let v = number.parse::<f64>().ok().filter(|v| v.is_finite())?;
+    for line in own_line.map(|at| &raw[at..]).into_iter().chain(odf.rows(key)) {
+        let mut fields = line.split('"').skip(1);
+        while let (Some(name), Some(value)) = (fields.next(), fields.next()) {
             let name = name.trim().to_ascii_lowercase();
-            (!name.is_empty()).then(|| (std::sync::Arc::<str>::from(name), Fixed::from_f64(v.clamp(-1.0e9, 1.0e9))))
-        });
-        match parsed {
-            Some(pair) => rows.push(pair),
-            None => r.warnings.push(Warning::new(r.file, format!("{key} row {row} is not a quoted name and a number; skipped"))),
+            if name.is_empty() {
+                continue;
+            }
+            let value = row_number(value).unwrap_or_else(|| {
+                r.warnings.push(Warning::new(r.file, format!("{key} row \"{name}\" has no number; read as 0")));
+                Fixed::ZERO
+            });
+            rows.push((std::sync::Arc::<str>::from(name), value));
         }
     }
     Some(Lookup { base, rows: rows.into() })
 }
 
+/// The number a table value starts with.
+fn row_number(text: &str) -> Option<Fixed> {
+    let value = sta_odf::leading_number(text)?.0.parse::<f64>().ok().filter(|v| v.is_finite())?;
+    Some(Fixed::from_f64(value.clamp(-1.0e9, 1.0e9)))
+}
+
 /// As [`lookup`], kept only when the key has rows.
 fn rows_only(r: &mut Reader, key: &str) -> Option<Lookup> {
-    if r.odf.has_rows(key) { lookup(r, key).filter(|l| !l.rows.is_empty()) } else { None }
+    lookup(r, key).filter(|l| !l.rows.is_empty())
 }
 
 fn damage_controls(r: &mut Reader) -> Option<Box<crate::def::WeaponDamageControls>> {
@@ -2256,6 +2271,21 @@ mod look_tests {
             }
             assert_eq!(load(profile, "plain"), None, "{profile:?}");
         }
+    }
+
+    /// A table may start on the key's own line, and a row without a number is zero, not missing.
+    #[test]
+    fn a_lookup_takes_rows_of_its_own_line_and_a_row_without_a_number_as_zero() {
+        let read = |text: &str| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(format!("classLabel = \"cannon\"\n{text}\n"))).unwrap();
+            let table = weapon_def_for_profile("w", &odf, None, crate::Profile::Fo4, false, &mut Vec::new()).0.valid_targets.unwrap();
+            (table.base.to_f32(), table.iter().map(|(n, v)| (n.to_string(), v.to_f32())).collect::<Vec<_>>())
+        };
+        let row = |name: &str, value| (name.to_owned(), value);
+        assert_eq!(read("validTargets = 1 \"fx_a.odf\" 0.5\n\"fx_b\" 0"), (1.0, vec![row("fx_a.odf", 0.5), row("fx_b", 0.0)]));
+        assert_eq!(read("validTargets = \"fx_a\" 1 \"fx_b\" 0.25"), (0.0, vec![row("fx_a", 1.0), row("fx_b", 0.25)]));
+        assert_eq!(read("validTargets = 1\n\"fx_a\"\n\"fx_b\" 0"), (1.0, vec![row("fx_a", 0.0), row("fx_b", 0.0)]));
+        assert_eq!(read("validTargets = 1"), (1.0, vec![]));
     }
 
     /// #1958: `showOnlyIfHasTech` is read by the 3.x hook only; Evolution, Roots and the stock games have no reader.

@@ -297,6 +297,10 @@ impl Sim {
                     if rule.flight == 0 || flight <= rule.flight {
                         self.specials.a2.shots.push(Shot { source: caster.id, owner: caster.owner,
                             target: EntityId::NONE, weapon: weapon.key, at: point, expires: self.clock.saturating_add(flight), aim: EntityId::NONE });
+                        if super::follows_artillery(db.profile()) {
+                            let id = self.weapons.number_shot();
+                            self.specials.a2.rounds.push(super::Round { id, from: caster.pos, launched: self.clock });
+                        }
                     }
                 }
             }

@@ -1067,6 +1067,21 @@ impl Weapons {
     }
 
     /// The flown shots as the view shows them, by shot id (derived, not state).
+    /// The number of the next shot in flight.
+    pub(crate) fn number_shot(&mut self) -> u32 {
+        self.next_shot += 1;
+        self.next_shot
+    }
+
+    /// The last number given to a shot, and whether a torpedo in flight has `id`.
+    pub(crate) fn last_shot(&self) -> u32 {
+        self.next_shot
+    }
+
+    pub(crate) fn has_shot(&self, id: u32) -> bool {
+        self.shots.binary_search_by_key(&id, |shot| shot.id).is_ok()
+    }
+
     pub(crate) fn shot_rows(&self) -> Vec<crate::view::ShotRow> {
         self.shots
             .iter()
@@ -1665,7 +1680,7 @@ impl Weapons {
         self.shift_nodes.retain(|&(id, _), _| units.contains(id));
 
         self.pd
-            .step(tick, units, db, teams, &mut self.shots, specials, subsystems, &mut self.ammunition, &mut self.cannon_cycles, rng, events);
+            .step(tick, units, db, teams, &mut self.shots, specials, subsystems, &mut self.ammunition, &mut self.cannon_cycles, bounds, rng, events);
 
         // Shots in flight home on the target's current position.
         let mut flying = Vec::with_capacity(self.shots.len());
@@ -1918,8 +1933,8 @@ impl Weapons {
                 let skip = self.shift_nodes.get(&(u.id, i as u8)).map(|&(_, node)| node).filter(|_| shift
                     && !self.cannon_cycles.get(&(u.id, i as u8)).and_then(|p| p.reset_at).is_some_and(|reset| tick >= reset));
                 // The node a shot at `t` leaves from; `None`: no usable node, no shot (`fire_node`).
-                // `validTargets` is part of the same test; artillery fires at a point, which has no class.
-                let fires_from = |t: &Entity| (artillery || super::hit_roll::valid_target(db, w, t))
+                // `validTargets` is part of the same test.
+                let fires_from = |t: &Entity| super::hit_roll::valid_target(db, w, t)
                     .then(|| super::fire_node::choose(db, def, i, u, t, planets(), skip)).flatten();
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 use sta_content::stock_special::Aura;
@@ -1990,7 +2005,12 @@ impl Weapons {
                 };
                 // A target no node can fire at gets no shot (artillery fires at a point).
                 let mut targets = spread.into_iter().chain(target.filter(|_| !cannon_search && a1_area.is_none()))
-                    .filter_map(|t| Some((t, if artillery { super::fire_node::Muzzle::Centre } else { fires_from(t)? })));
+                    .filter_map(|t| Some((t, if artillery {
+                        // The target is an object, so its class is asked; an ordered point has none.
+                        super::hit_roll::valid_target(db, w, t).then_some(super::fire_node::Muzzle::Centre)?
+                    } else {
+                        fires_from(t)?
+                    })));
                 let first = targets.next();
                 let impact = if artillery {
                     point_aim.or_else(|| first.map(|(target, _)| target.pos)).filter(|&at| {
@@ -2064,7 +2084,11 @@ impl Weapons {
                 }
                 if let Some(at) = impact {
                     if self.ammunition.spend(u, def, w.ammunition_cost) {
-                        specials.launch_stock_artillery(tick, u, w, at);
+                        let id = crate::specials::follows_artillery(db.profile()).then(|| {
+                            self.next_shot += 1;
+                            self.next_shot
+                        });
+                        specials.launch_stock_artillery(tick, u, w, at, id);
                         events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
                     }
                     continue;

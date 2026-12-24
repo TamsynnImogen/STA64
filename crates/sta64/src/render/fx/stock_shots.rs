@@ -1363,7 +1363,8 @@ impl StockShots<'_, '_> {
             impact_flare,
             arrived: !phaser_timeline,
             hook_explosion: spec.path == ShotPath::Ribbon && phaser_timeline && def.look.impact_duration.is_some() && def.hull_impact.is_some(),
-            flown: spec.path != ShotPath::Ribbon && sta_sim::combat::flight::flies(content.0.profile(), content.0.weapon_features(def), def),
+            flown: spec.path != ShotPath::Ribbon && (sta_sim::combat::flight::flies(content.0.profile(), content.0.weapon_features(def), def)
+                    || def.ground_ordnance.is_some() && matches!(target, Target::Point(_)) && sta_sim::specials::follows_artillery(content.0.profile())),
             bound: None,
             start_distance: 0.0,
             progress: 0.0,
@@ -1484,7 +1485,12 @@ pub(super) fn update_shots(
     let mut found: BTreeMap<Entity, u32> = BTreeMap::new();
     for (_, e) in waiting {
         let Ok((_, s)) = q.get(e) else { continue };
-        let Target::Entity(target) = s.target else { continue };
+        // An artillery round flies at a point; its row has no target.
+        let target = match s.target {
+            Target::Entity(target) => target,
+            Target::Point(_) => EntityId::NONE,
+            _ => continue,
+        };
         if let Some(row) = link.real_curr().shot_rows.iter().find(|r| !rows_taken.contains(&r.id) && r.shooter == s.shooter && r.weapon == s.weapon && r.target == target) {
             rows_taken.insert(row.id);
             found.insert(e, row.id);
@@ -1748,15 +1754,16 @@ pub(super) fn update_shots(
                     let sim_at = before.map_or(now, |b| b.lerp(now, alpha));
                     let target_at = match s.target {
                         Target::Entity(t) => point(&link, t, alpha).map(|p| p + shifted(&offsets, t)),
+                        Target::Point(p) => Some(to_bevy(p.to_f32())),
                         _ => None,
                     };
                     if s.start_distance == 0.0 {
                         s.start_distance = target_at.map_or(1.0, |c| (sim_at - c).with_y(0.0).length()).max(1.0);
                         s.muzzle_offset = s.muzzle - now;
                     }
-                    if let (Some(c), Target::Entity(t)) = (target_at, s.target) {
+                    if let Some(c) = target_at {
                         s.progress = (1.0 - (sim_at - c).with_y(0.0).length() / s.start_distance).clamp(0.0, 1.0);
-                        if let Some(body) = ctx.body(&link, t, alpha, &offsets, s.target_node) {
+                        if let Target::Entity(t) = s.target && let Some(body) = ctx.body(&link, t, alpha, &offsets, s.target_node) {
                             s.aim_offset = s.aim(&body) - body.centre;
                             s.end_height = Some(s.aim(&body).y);
                         }

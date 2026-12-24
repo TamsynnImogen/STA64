@@ -43,6 +43,37 @@ pub(crate) struct State {
     /// between ticks.
     #[serde(skip)]
     pub(crate) blast_hits: Vec<(usize, sta_content::OrdnanceCrewLoss, Option<EntityId>)>,
+    /// Roots: the flight of each artillery round in `shots`, in their order, for its ordnance defence
+    /// ([`State::artillery`]). A snapshot record of its own; empty in every other game.
+    #[serde(skip)]
+    rounds: Vec<Round>,
+}
+
+/// Where and when an artillery round was fired: its craft moves on, so the way it flies cannot be told from the round's
+/// end alone.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Round {
+    /// Numbered with the torpedoes (`Weapons::next_shot`), so a point defence remembers either kind it missed.
+    pub(crate) id: u32,
+    pub(crate) from: Vec3,
+    pub(crate) launched: Tick,
+}
+
+/// An artillery round in flight, as the ordnance defence and the view see it.
+pub(crate) struct Artillery {
+    pub(crate) id: u32,
+    pub(crate) source: EntityId,
+    pub(crate) owner: PlayerId,
+    pub(crate) weapon: ContentKey,
+    pub(crate) pos: Vec3,
+    /// The unit direction of the flight.
+    pub(crate) dir: Vec3,
+}
+
+/// Whether the sim follows artillery rounds in flight: only Roots' ordnance defence takes them (read from the hooks,
+/// static).
+pub fn follows_artillery(profile: Profile) -> bool {
+    profile == Profile::Fo4
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -460,6 +491,52 @@ pub fn a2_special_target_ok(
 }
 
 impl State {
+    /// The rounds `follows_artillery` covers, ascending by number, at their place on tick `now`: straight from where they
+    /// were fired to their point at the weapon's speed (read from the executable, static).
+    pub(crate) fn artillery<'a>(&'a self, db: &'a ContentDb, now: Tick) -> impl Iterator<Item = Artillery> + 'a {
+        self.shots.iter().filter_map(|shot| Some((shot, db.weapon(shot.weapon).filter(|w| w.ground_ordnance.is_some())?)))
+            .zip(&self.rounds)
+            .map(move |((shot, w), round)| {
+                let way = Vec3 { x: shot.at.x - round.from.x, y: shot.at.y - round.from.y, z: shot.at.z - round.from.z };
+                let length = (way.x * way.x + way.y * way.y + way.z * way.z).sqrt();
+                let dir = if length > Fixed::ZERO {
+                    Vec3 { x: way.x / length, y: way.y / length, z: way.z / length }
+                } else {
+                    Vec3::ZERO
+                };
+                let age = Fixed::from_int(now.saturating_sub(round.launched).min(i32::MAX as u64) as i32);
+                let gone = (w.shot_speed / Fixed::from_int(TICK_HZ as i32) * age).min(length);
+                let pos = Vec3 { x: round.from.x + dir.x * gone, y: round.from.y + dir.y * gone, z: round.from.z + dir.z * gone };
+                Artillery { id: round.id, source: shot.source, owner: shot.owner, weapon: shot.weapon, pos, dir }
+            })
+    }
+
+    /// The round `id` was shot down: it is gone without an explosion (read from the executable, static).
+    pub(crate) fn intercept_artillery(&mut self, db: &ContentDb, id: u32) {
+        let Ok(at) = self.rounds.binary_search_by_key(&id, |round| round.id) else { return };
+        self.rounds.remove(at);
+        if let Some((index, _)) = self.shots.iter().enumerate()
+            .filter(|(_, shot)| db.weapon(shot.weapon).is_some_and(|w| w.ground_ordnance.is_some())).nth(at)
+        {
+            self.shots.remove(index);
+        }
+    }
+
+    pub(crate) fn rounds(&self) -> &[Round] {
+        &self.rounds
+    }
+
+    /// Takes the saved rounds: one for each artillery round in flight where the game follows them, ascending, numbered
+    /// apart from the torpedoes `taken` up to `last`, and none fired after `now`.
+    pub(crate) fn restore_rounds(&mut self, rounds: Vec<Round>, db: Option<&ContentDb>, now: Tick, last: u32, taken: impl Fn(u32) -> bool) -> Option<()> {
+        let flying = db.filter(|db| follows_artillery(db.profile())).map_or(0, |db| {
+            self.shots.iter().filter(|shot| db.weapon(shot.weapon).is_some_and(|w| w.ground_ordnance.is_some())).count()
+        });
+        let good = rounds.len() == flying && rounds.windows(2).all(|pair| pair[0].id < pair[1].id)
+            && rounds.iter().all(|round| round.id != 0 && round.id <= last && round.launched <= now && !taken(round.id));
+        good.then(|| self.rounds = rounds)
+    }
+
     /// Set the cooldown of `id`'s special in `slot` to run until `until` (tests).
     #[cfg(test)]
     pub(crate) fn set_cooldown_for_test(&mut self, id: EntityId, slot: u8, until: Tick) {
@@ -542,6 +619,18 @@ impl State {
             let mut word = [0; 8];
             word[..chunk.len()].copy_from_slice(chunk);
             h.u64(u64::from_le_bytes(word));
+        }
+        // Absent without a round, so digests without any stay as they were.
+        if !self.rounds.is_empty() {
+            h.str("a2-artillery-rounds");
+            h.u64(self.rounds.len() as u64);
+            for round in &self.rounds {
+                h.u64(u64::from(round.id));
+                for part in [round.from.x, round.from.y, round.from.z] {
+                    h.fixed(part);
+                }
+                h.u64(round.launched);
+            }
         }
     }
 
@@ -784,7 +873,15 @@ impl Specials {
             (Err(_), None) => {}
         }
     }
-    pub(crate) fn launch_stock_artillery(&mut self, tick: Tick, caster: &Entity, weapon: &WeaponDef, at: Vec3) {
+    /// The view's rows of the followed artillery rounds, whose target is [`EntityId::NONE`].
+    pub(crate) fn artillery_rows(&self, db: &ContentDb, now: Tick) -> Vec<crate::view::ShotRow> {
+        self.a2.artillery(db, now).map(|round| crate::view::ShotRow {
+            id: round.id, shooter: round.source, weapon: round.weapon, target: EntityId::NONE, pos: round.pos,
+            heading: (round.dir.x, round.dir.z), heading_y: round.dir.y,
+        }).collect()
+    }
+
+    pub(crate) fn launch_stock_artillery(&mut self, tick: Tick, caster: &Entity, weapon: &WeaponDef, at: Vec3, id: Option<u32>) {
         let Some(round) = &weapon.ground_ordnance else { return };
         let step = weapon.shot_speed / Fixed::from_int(TICK_HZ as i32);
         if step <= Fixed::ZERO {
@@ -795,6 +892,7 @@ impl Specials {
         let flight = distance / step.to_bits() as u64 + 1;
         if round.life == 0 || flight <= round.life {
             self.a2.shots.push(Shot { source: caster.id, owner: caster.owner, target: EntityId::NONE, weapon: weapon.key, at, expires: tick.saturating_add(flight), aim: EntityId::NONE });
+            self.a2.rounds.extend(id.map(|id| Round { id, from: caster.pos, launched: tick }));
         }
     }
 
@@ -1153,6 +1251,16 @@ impl Sim {
             .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
             || self.specials.energy_of(id).unwrap_or(def.special_energy_max) < w.energy_cost
             || self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) == 0)
+    }
+
+    /// The view's flown shots, ascending by number: the torpedoes and the followed artillery rounds.
+    pub(crate) fn shot_rows(&self) -> Vec<crate::view::ShotRow> {
+        let mut rows = self.weapons.shot_rows();
+        if let Some(db) = self.content.as_deref().filter(|_| !self.specials.a2.rounds.is_empty()) {
+            rows.extend(self.specials.artillery_rows(db, self.clock));
+            rows.sort_unstable_by_key(|row| row.id);
+        }
+        rows
     }
 
     /// Whether a held special order of `id` stands: a mobile craft of `player` (or, for an order
@@ -1839,13 +1947,16 @@ impl Sim {
                 self.specials.a2.channels.push(channel);
             }
         }
+        let mut rounds = std::mem::take(&mut self.specials.a2.rounds).into_iter();
         for mut shot in std::mem::take(&mut self.specials.a2.shots) {
             let Some(w) = db.weapon(shot.weapon) else {
                 continue;
             };
             if let Some(ground) = &w.ground_ordnance {
+                let round = rounds.next();
                 if self.clock < shot.expires {
                     self.specials.a2.shots.push(shot);
+                    self.specials.a2.rounds.extend(round);
                 } else {
                     self.events.push(SimEvent::GroundImpact { weapon: w.key, at: shot.at });
                     if let Some(blast) = ground.blast {
