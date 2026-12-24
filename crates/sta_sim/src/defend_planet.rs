@@ -46,7 +46,7 @@ impl Sim {
             let preserved = planet.and_then(|id| self.units.get(id)).is_some_and(|unit| {
                 unit.owner == owner && unit.hull[0] > Fixed::ZERO && !unit.flags.contains(UnitFlags::DYING)
             });
-            if !preserved && !self.victory.is_eliminated(owner) {
+            if !preserved && !self.victory.is_out(owner) {
                 self.events.push(SimEvent::DefendedPlanetLost { owner });
                 self.eliminate_objective_fleet(owner);
             }

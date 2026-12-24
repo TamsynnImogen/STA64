@@ -466,3 +466,121 @@ fn armada_one_multiplayer_leaves_derelicts_out() {
     assert_eq!(sim.winners(), None);
     assert!(!sim.is_eliminated(PlayerId(3)));
 }
+
+/// Destroys a unit in play, as combat does: it dies out its phase. The ticks until it is gone.
+fn destroy(sim: &mut Sim, id: EntityId) -> usize {
+    let db = sim.content.clone().unwrap();
+    assert!(sim.start_dying(&db, vec![(id, None)]).is_empty(), "every original has a dying phase");
+    let mut ahead = sim.clone();
+    (1..1000).find(|_| { ahead.step(&[]); !ahead.units.contains(id) }).expect("it goes")
+}
+
+fn empty(id: EntityId) -> Command {
+    Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::UnitCrew(id, Fixed::ZERO)) }
+}
+
+const FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// Armada II family: with derelicts alone left nobody has won, also when one seat then loses its
+/// last one. The match is decided once a derelict is crewed again; the state is saved and hashed.
+#[test]
+fn a_seat_that_loses_its_last_derelict_among_derelicts_makes_no_winner() {
+    for profile in FAMILY {
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2)]);
+        sim.step(&[empty(ships[0]), empty(ships[1])]);
+        for _ in 0..destroy(&mut sim, ships[1]) {
+            sim.step(&[]);
+        }
+        assert!(!sim.units.contains(ships[1]), "{profile:?}");
+        assert_eq!((sim.winners(), sim.victory.eliminated()), (None, &[][..]), "{profile:?}: nobody has won");
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert_eq!(back.digest(), sim.digest(), "{profile:?}");
+        for sim in [&mut sim, &mut back] {
+            assert_eq!(crew(sim, ships[0], 10), [PlayerId(2)], "{profile:?}: decided");
+            assert_eq!(sim.winners(), Some(vec![PlayerId(1)]), "{profile:?}");
+        }
+        assert_eq!(back.digest(), sim.digest(), "{profile:?}");
+    }
+}
+
+/// One seat loses its last crewed ship on the tick the other's last ship becomes a derelict.
+#[test]
+fn a_last_ship_lost_as_the_other_seat_becomes_a_derelict_makes_no_winner() {
+    for profile in FAMILY {
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2)]);
+        for _ in 1..destroy(&mut sim, ships[0]) {
+            sim.step(&[]);
+        }
+        assert!(sim.units.contains(ships[0]) && sim.winners().is_none(), "{profile:?}");
+        sim.step(&[empty(ships[1])]);
+        assert!(!sim.units.contains(ships[0]), "{profile:?}");
+        assert_eq!((sim.winners(), sim.victory.undecided()), (None, &[PlayerId(1)][..]), "{profile:?}");
+        // The derelict goes too: nothing is left to decide the match, so both seats are out.
+        for _ in 0..destroy(&mut sim, ships[1]) {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.winners(), Some(vec![]), "{profile:?}: a draw");
+        assert!(sim.victory.undecided().is_empty());
+    }
+}
+
+/// Allies and an enemy: the enemy's loss gives allied derelicts no win either; the one crewed again
+/// wins alone, as the seat still stranded then is out.
+#[test]
+fn allied_derelicts_do_not_win_until_one_is_crewed_again() {
+    for profile in FAMILY {
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2), (3, 2)]);
+        sim.step(&[empty(ships[1]), empty(ships[2])]);
+        sim.step(&[]);
+        // Seat 1 is in play alone here, so the two are out: the plain case.
+        assert_eq!(sim.winners(), Some(vec![PlayerId(1)]), "{profile:?}");
+
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2), (3, 2)]);
+        for _ in 1..destroy(&mut sim, ships[0]) {
+            sim.step(&[]);
+        }
+        sim.step(&[empty(ships[1]), empty(ships[2])]);
+        assert_eq!((sim.winners(), sim.victory.undecided()), (None, &[PlayerId(1)][..]), "{profile:?}");
+        assert_eq!(crew(&mut sim, ships[1], 10), [PlayerId(1), PlayerId(3)], "{profile:?}");
+        assert_eq!(sim.winners(), Some(vec![PlayerId(2)]), "{profile:?}");
+
+        // A crewed ally keeps the pair in play: the enemy's loss is a win at once.
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2), (3, 2)]);
+        for _ in 0..destroy(&mut sim, ships[0]) {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.winners(), Some(vec![PlayerId(2), PlayerId(3)]), "{profile:?}");
+    }
+}
+
+/// A match mode that takes a seat out does so before the stranded seats are tested: a stranded ally
+/// of the winner is never among the winners. With the winner stranded too, nobody wins.
+#[test]
+fn a_lost_planet_leaves_the_winners_stranded_ally_out_on_the_same_tick() {
+    for profile in FAMILY {
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2), (3, 2)]);
+        assert!(crew(&mut sim, ships[2], 0).is_empty(), "{profile:?}: two seats fight on");
+        sim.defended_planets = vec![(PlayerId(1), None)];
+        sim.step(&[]);
+        assert_eq!(sim.winners(), Some(vec![PlayerId(2)]), "{profile:?}");
+
+        let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2)]);
+        sim.defended_planets = vec![(PlayerId(1), None)];
+        let lost = |out: &crate::TickOutput| out.events.iter().filter(|e| matches!(e, SimEvent::DefendedPlanetLost { .. })).count();
+        assert_eq!(lost(&sim.step(&[empty(ships[1])])), 1, "{profile:?}");
+        assert_eq!(sim.winners(), None, "{profile:?}");
+        assert_eq!(lost(&sim.step(&[])), 0, "{profile:?}: lost once");
+    }
+}
+
+#[test]
+fn bad_undecided_seats_are_refused() {
+    let (sim, _) = crewed(Profile::Fo4, &[(1, 1), (2, 2)]);
+    for (seats, good) in [(vec![1, 2], true), (vec![2, 1], false), (vec![2, 2], false), (vec![7], false)] {
+        let seats: Vec<_> = seats.into_iter().map(PlayerId).collect();
+        assert_eq!(sim.victory.clone().restore_undecided(seats.clone(), &sim.players), good, "{seats:?}");
+    }
+    let mut victory = sim.victory.clone();
+    victory.eliminate(PlayerId(2), &mut Vec::new());
+    assert!(!victory.restore_undecided(vec![PlayerId(2)], &sim.players), "already eliminated");
+}

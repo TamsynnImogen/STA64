@@ -95,7 +95,7 @@ impl Sim {
         let Some(db) = self.content.clone() else { return };
         for index in 0..self.match_flags.len() {
             let flag = self.match_flags[index];
-            if self.victory.is_eliminated(flag.owner) { continue; }
+            if self.victory.is_out(flag.owner) { continue; }
             let Some(unit) = self.units.get(flag.id).filter(|u| !u.flags.contains(UnitFlags::DYING)) else {
                 self.eliminate_objective_fleet(flag.owner);
                 continue;

@@ -15,8 +15,11 @@
 //!   the executables, static). Such a seat is *stranded*. While the other seats still fight each
 //!   other it is only left out: it keeps its orders and counts again once one of its derelicts is
 //!   crewed or a result arrives. Once the seats that do count are all allied the match is over, and
-//!   the stranded seats are eliminated then ([`Sim::check_stranded_seats`]). When every seat is
-//!   stranded at once nobody has won and the match goes on (Armada II family).
+//!   the stranded seats are eliminated then ([`Sim::check_stranded_seats`]). With stranded seats
+//!   alone left nobody has won and the match goes on (Armada II family; read from the executable,
+//!   static): a seat that then loses everything, its last derelict towed away included, is
+//!   *undecided*. It is eliminated once a seat counts again, or once no seat has anything left.
+//!   The test runs at the end of the tick, after the match modes that eliminate a seat.
 //! - The game is over when at most one team has seats left that are not
 //!   eliminated, and at least one seat has been eliminated.
 //!   The seam has no game-over event, so [`Sim::winners`] is the query.
@@ -162,6 +165,9 @@ impl CollectLatinum {
 #[derive(Debug, Clone, Default)]
 pub struct Victory {
     eliminated: Vec<PlayerId>,
+    /// Seats that lost everything while only stranded seats were left, ascending: out once somebody
+    /// has won. Saved in a record of its own, and in the digest once any exists.
+    undecided: Vec<PlayerId>,
     pub(crate) armada_one: Option<ArmadaOneVictory>,
 }
 
@@ -218,7 +224,25 @@ impl Victory {
     /// Nothing recorded yet: no seat eliminated and no Armada I mode. An empty one is left
     /// out of the digest.
     pub fn is_empty(&self) -> bool {
-        self.eliminated.is_empty() && self.armada_one.is_none()
+        self.eliminated.is_empty() && self.undecided.is_empty() && self.armada_one.is_none()
+    }
+
+    /// Whether `p` has lost everything: eliminated, or waiting for the match to be decided.
+    pub(crate) fn is_out(&self, p: PlayerId) -> bool {
+        self.is_eliminated(p) || self.undecided.contains(&p)
+    }
+
+    /// The undecided seats for the snapshot.
+    pub(crate) fn undecided(&self) -> &[PlayerId] {
+        &self.undecided
+    }
+
+    /// Takes the saved undecided seats: false unless ascending, of `players` and not eliminated.
+    pub(crate) fn restore_undecided(&mut self, seats: Vec<PlayerId>, players: &[(PlayerId, TeamId)]) -> bool {
+        let valid = seats.windows(2).all(|w| w[0] < w[1])
+            && seats.iter().all(|&p| players.iter().any(|&(id, _)| id == p) && !self.is_eliminated(p));
+        self.undecided = seats;
+        valid
     }
 
     /// Whether `p` has been eliminated (permanent).
@@ -247,13 +271,16 @@ impl Victory {
     }
 
     /// Eliminate those of `lost` (seats that lost a unit this tick) that have
-    /// nothing left, ascending id, once each.
+    /// nothing left, ascending id, once each. `undecided`: only stranded seats are left, so they
+    /// wait for the match to be decided ([`crate::Sim::only_stranded_seats_left`]).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(
         &mut self,
         units: &Entities,
         db: Option<&sta_content::ContentDb>,
         flights: &WarpIns,
         lost: &mut Vec<PlayerId>,
+        undecided: bool,
         events: &mut Vec<SimEvent>,
         previous: impl Fn(&crate::world::Entity) -> Option<PlayerId>,
     ) {
@@ -263,7 +290,16 @@ impl Victory {
             if self.is_eliminated(p) || Self::has_assets(units, db, flights, p, &previous) {
                 continue;
             }
-            self.eliminate(p, events);
+            self.take_out(p, undecided, events);
+        }
+    }
+
+    /// Takes `player` out: eliminated, or `undecided` while nobody can win.
+    fn take_out(&mut self, player: PlayerId, undecided: bool, events: &mut Vec<SimEvent>) {
+        if !undecided {
+            self.eliminate(player, events);
+        } else if let Err(at) = self.undecided.binary_search(&player) {
+            self.undecided.insert(at, player);
         }
     }
 
@@ -301,6 +337,13 @@ impl Victory {
         for p in &self.eliminated {
             h.u64(p.0 as u64);
         }
+        if !self.undecided.is_empty() {
+            h.str("undecided seats");
+            h.u64(self.undecided.len() as u64);
+            for p in &self.undecided {
+                h.u64(u64::from(p.0));
+            }
+        }
         if let Some(mode) = self.armada_one {
             h.str("Armada I multiplayer diplomacy");
             h.u64(u64::from(mode.mode == ArmadaOneDiplomacy::Teams));
@@ -321,7 +364,7 @@ impl Victory {
         let mut eliminated: Vec<PlayerId> = r.eliminated.iter().map(|&p| PlayerId(p)).collect();
         eliminated.sort();
         eliminated.dedup();
-        Victory { eliminated, armada_one: None }
+        Victory { eliminated, undecided: Vec::new(), armada_one: None }
     }
 }
 
@@ -369,26 +412,53 @@ impl crate::Sim {
         mode.winners = Some(alive);
     }
 
-    /// Eliminates the stranded seats (module docs) once the seats still in the match are all
-    /// allied. Not in a scripted mission, whose script alone ends it, nor under
-    /// [`ArmadaOneVictory`], which has its own test; Native keeps STA64's rule, where a derelict counts.
-    pub(crate) fn check_stranded_seats(&mut self) {
-        let Some(db) = self.content.as_deref().filter(|db| db.profile() != sta_content::Profile::Native) else { return };
+    /// The seats not eliminated, as (stranded, in play) (module docs); a seat with nothing at all is
+    /// in neither. `None` where no seat can be stranded: without a derelict or a flight, in a scripted
+    /// mission, whose script alone ends it, under [`ArmadaOneVictory`], which has its own test, and in
+    /// Native, which keeps STA64's rule that a derelict counts.
+    fn seat_standing(&self) -> Option<(Vec<PlayerId>, Vec<PlayerId>)> {
+        let db = self.content.as_deref().filter(|db| db.profile() != sta_content::Profile::Native)?;
         if self.scripted_mission || self.victory.armada_one.is_some() {
-            return;
+            return None;
         }
         let owner = |unit: &crate::world::Entity| self.specials.temporarily_controlled_by(unit, self.clock).unwrap_or(unit.owner);
         let derelict = |id| self.subsystems.get(id).is_some_and(|row| row.derelict);
         let assets = || self.units.iter().filter(|unit| Victory::counts_as_asset(Some(db), unit));
         if self.warp_ins.is_empty() && !assets().any(|unit| derelict(unit.id)) {
-            return;
+            return None;
         }
-        let (stranded, in_play): (Vec<PlayerId>, Vec<PlayerId>) = self.players.iter().map(|&(p, _)| p)
-            .filter(|&p| !self.victory.is_eliminated(p))
-            .partition(|&p| {
-                !assets().any(|unit| !derelict(unit.id) && owner(unit) == p)
-                    && (self.warp_ins.any_of(p) || assets().any(|unit| owner(unit) == p))
-            });
+        Some(self.players.iter().map(|&(p, _)| p)
+            .filter(|&p| !self.victory.is_out(p))
+            .partition(|&p| !assets().any(|unit| !derelict(unit.id) && owner(unit) == p) && self.has_assets(p)))
+    }
+
+    fn has_assets(&self, player: PlayerId) -> bool {
+        Victory::has_assets(&self.units, self.content.as_deref(), &self.warp_ins, player,
+            &|u: &crate::world::Entity| self.specials.temporarily_controlled_by(u, self.clock))
+    }
+
+    /// Armada II family: whether, without those of `lost` that have nothing left, only stranded
+    /// seats are left, so that nobody can win now (module docs).
+    pub(crate) fn only_stranded_seats_left(&self, lost: &[PlayerId]) -> bool {
+        self.content.as_deref().is_some_and(|db| db.profile().is_armada2())
+            && self.seat_standing().is_some_and(|(stranded, in_play)| {
+                !stranded.is_empty() && in_play.iter().all(|p| lost.contains(p) && !self.has_assets(*p))
+            })
+    }
+
+    /// Eliminates the undecided and the stranded seats (module docs): the former once a seat is in
+    /// play again or none has anything left, the latter once the seats in play are all allied.
+    pub(crate) fn check_stranded_seats(&mut self) {
+        let mut undecided = std::mem::take(&mut self.victory.undecided);
+        undecided.retain(|&p| !self.has_assets(p));
+        self.victory.undecided = undecided;
+        let standing = self.seat_standing();
+        if !standing.as_ref().is_some_and(|(stranded, in_play)| in_play.is_empty() && !stranded.is_empty()) {
+            for player in std::mem::take(&mut self.victory.undecided) {
+                self.victory.eliminate(player, &mut self.events);
+            }
+        }
+        let Some((stranded, in_play)) = standing else { return };
         let dip = Diplomacy::new(&self.players, &self.relations);
         if in_play.is_empty() || in_play.iter().any(|&a| in_play.iter().any(|&b| !dip.confirmed_ally(a, b))) {
             return;
@@ -401,7 +471,8 @@ impl crate::Sim {
     /// Eliminates `player` if the craft or station just taken from it without a fight was its last.
     pub(crate) fn check_robbed_seat(&mut self, player: PlayerId) {
         if self.players.iter().any(|&(p, _)| p == player) {
-            self.victory.step(&self.units, self.content.as_deref(), &self.warp_ins, &mut vec![player], &mut self.events,
+            let undecided = self.only_stranded_seats_left(&[player]);
+            self.victory.step(&self.units, self.content.as_deref(), &self.warp_ins, &mut vec![player], undecided, &mut self.events,
                 |u| self.specials.temporarily_controlled_by(u, self.clock));
         }
     }
@@ -451,7 +522,8 @@ impl crate::Sim {
         for id in fleet {
             self.despawn_eliminated(id);
         }
-        self.victory.eliminate(player, &mut self.events);
+        let undecided = self.only_stranded_seats_left(&[player]);
+        self.victory.take_out(player, undecided, &mut self.events);
     }
 
     /// Armada II Colonize Planets: records the colonisable planets present at map load,
