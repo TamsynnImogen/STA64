@@ -16,24 +16,19 @@
 //! - *End (S).* A target that no longer qualifies (repaired, dead, gone, no longer allied)
 //!   ends the order and the repair ship stops. Any other order ends it too. Roots' test has no
 //!   range check (read from the Roots hook, static): a target out of range is kept.
-//! - *Which controller (S).* In the Armada II family only a repair ship naming the repair ship
-//!   controller carries the order out: the craft controller (and every other) takes the repair
-//!   command, accepts it and does nothing with it, so the unit goes on with what it was doing
-//!   (read from the executables, static; Roots' only repair-ship class names the craft
-//!   controller, so it repairs nothing; bench pending). Armada I and STA64's own profile go by
-//!   the class label.
+//! - *Which controller (S).* [`super::rules::RepairShips`]. Where the controller decides, a unit
+//!   under another one accepts the order and goes on with what it was doing (Roots' only
+//!   repair-ship class names the craft controller, so it repairs nothing; bench pending).
 //!
 //! - *On its own (S).* Every [`AUTO_REPAIR_SECS`] an idle repair ship (no order, course, attack
 //!   or beam) takes the first damaged allied ship within its scan range (`rangeScan`), its own
-//!   player's before an ally's (lowest id first: ours), and goes to it. In the Armada II family
-//!   the search is the repair ship controller's idle routine alone (#2400), and runs only while
-//!   the special-weapon autonomy is above the lowest and the movement autonomy is high (stock
-//!   Armada II, Fleet Operations 3.x and 4.0) or medium or high (Roots); the FO hooks skip a
-//!   cloaked repair ship. Elsewhere it is the craft routine's, at high movement autonomy.
-//!   The search gives its order without the flag a player's order carries; at medium movement
-//!   autonomy Roots never closes in for an unflagged order: the ship beams while the target is
-//!   in range and otherwise waits, keeping the target until it no longer qualifies. A player's
-//!   order (and STA64 treats every `Order::Repair` so) closes in as above.
+//!   player's before an ally's (lowest id first: ours), and goes to it. Whose idle routine
+//!   searches (#2400) and at which autonomy: [`super::rules::RepairShips`] and [`OwnSearch`].
+//!   The search gives its order without the flag a player's order carries; under
+//!   [`OwnSearch::MediumInPlace`] the ship at medium movement autonomy never closes in for an
+//!   unflagged order: it beams while the target is in range and otherwise waits, keeping the
+//!   target until it no longer qualifies. A player's order (and STA64 treats every
+//!   `Order::Repair` so) closes in as above.
 
 //! - *Shields (S).* A repair ship with `repairsShields = 1` (the three FO hooks; Armada I and
 //!   stock Armada II do not read the key) also restores shields, at a yard's shield rate times
@@ -45,12 +40,12 @@
 //! / `esconverter` auto-fire gates, the beam's own effect on screen. Not measured: rate and range
 //! against the original (WORKPLAN's paired scene).
 
-use sta_content::{ContentDb, Profile};
+use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
+use super::rules::{OwnSearch, RepairRules};
 use super::service::{alive, surface};
 use crate::Sim;
-use crate::controller::IdleRoutine;
 use crate::view::UnitFlags;
 use crate::world::EntityKind;
 
@@ -89,9 +84,7 @@ impl Sim {
     fn beam_target_ok(&self, db: &ContentDb, ship: EntityId, target: EntityId) -> bool {
         let (Some(s), Some(t)) = (self.units.get(ship), self.units.get(target)) else { return false };
         ship != target
-            // The three FO hooks reject a cloaked repair ship in both the repair eligibility and
-            // the target search callbacks (S).
-            && !(db.profile().has_fo_hook() && s.flags.contains(UnitFlags::CLOAKED))
+            && (RepairRules::of(db.profile()).beams_while_cloaked || !s.flags.contains(UnitFlags::CLOAKED))
             && t.kind == EntityKind::Craft
             // FO hooks: a target class with `canRepairshipRepair = 0` is never beamed (S; the
             // loader reads the key only where a game does).
@@ -123,16 +116,15 @@ impl Sim {
         taken
     }
 
-    /// Whether the repair ship `id` acts on a repair order: in the Armada II family only under the
-    /// repair ship controller (see the module docs).
+    /// Whether the repair ship `id` acts on a repair order ([`super::rules::RepairShips`]).
     fn carries_out_repair_order(&self, db: &ContentDb, id: EntityId) -> bool {
-        let routine = self.units.get(id).and_then(|u| db.unit(u.def)).map(|def| crate::controller::idle_routine(db, def));
-        !db.profile().is_armada2() || routine == Some(IdleRoutine::Repair)
+        self.units.get(id).and_then(|u| db.unit(u.def))
+            .is_some_and(|def| RepairRules::of(db.profile()).repair_ships.follows_order(crate::controller::idle_routine(db, def)))
     }
 
     /// `Order::Repair` naming `target`, which is not a yard for them: the repair ships among `units`
-    /// that take the order and do nothing with it (Armada II family, a controller other than the
-    /// repair ship's that still takes orders; see the module docs). The order counts as accepted
+    /// that take the order and do nothing with it (under a controller that still takes orders but
+    /// does not repair; see the module docs). The order counts as accepted
     /// for them; what they were doing goes on.
     pub(super) fn ignored_beam_orders(&self, db: &ContentDb, player: PlayerId, units: &[EntityId], target: EntityId) -> bool {
         units.iter().any(|&id| {
@@ -151,28 +143,16 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
-        let profile = db.profile();
+        let rules = RepairRules::of(db.profile());
         let ships: Vec<EntityId> = self.units.iter().map(|u| u.id).collect();
         for ship in ships {
             let Some((rate, _)) = self.repair_ship(&db, ship) else { continue };
-            // #2400: in the Armada II family the idle repair search is the repair ship controller's
-            // own (Roots included: the craft routine has no repair search, read from the Roots
-            // executable, static); elsewhere the craft routine's (`controller`).
-            if self.units.get(ship).and_then(|u| db.unit(u.def))
-                .is_none_or(|def| !searches(profile, crate::controller::idle_routine(&db, def)))
-            {
-                continue;
-            }
-            let [level, special] = self.autonomy.levels(ship);
-            // Stock Armada II, the FO 3.x and 4.0 hooks and Roots: special-weapon autonomy above
-            // the lowest; movement high, Roots medium too (read from the executables, static).
-            if profile.is_armada2() && special == 0 {
-                continue;
-            }
-            if level < 2 && !(level == 1 && profile == Profile::Fo4) {
-                continue;
-            }
             let Some(u) = self.units.get(ship) else { continue };
+            let Some(def) = db.unit(u.def) else { continue };
+            let [level, special] = self.autonomy.levels(ship);
+            if !rules.repair_ships.looks_for_work(crate::controller::idle_routine(&db, def), special) || !rules.own_search.runs_at(level) {
+                continue;
+            }
             let idle = rate > Fixed::ZERO
                 && self.repairs.beam_of(ship).is_none()
                 && self.repairs.yard_of(ship).is_none()
@@ -201,8 +181,8 @@ impl Sim {
                 }
             }
             if let Some((_, target)) = best {
-                // Only Roots reads the order's flag (`step_beams`).
-                self.repairs.set_beam(ship, target, profile == Profile::Fo4);
+                // The flag is part of the match's state, so only where `step_beams` reads it.
+                self.repairs.set_beam(ship, target, rules.own_search == OwnSearch::MediumInPlace);
             }
         }
     }
@@ -241,9 +221,8 @@ impl Sim {
             let (sr, tr) = (radius(s), radius(t));
             let gap = surface(s, sr, t, tr);
             if gap > BEAM_APPROACH {
-                // Roots: an unflagged order at medium movement autonomy is never closed in on, and
-                // the target is kept out of range (read from the Roots executable and hook, static).
-                let holds = unflagged && db.profile() == Profile::Fo4 && self.autonomy.levels(ship)[0] == 1;
+                // The target is kept out of range (read from the Roots executable and hook, static).
+                let holds = unflagged && RepairRules::of(db.profile()).own_search.stays_put_at(self.autonomy.levels(ship)[0]);
                 if !holds {
                     let to = approach_point(t.pos, s.pos, sr + tr + BEAM_APPROACH);
                     self.set_target(ship, Some(to));
@@ -271,10 +250,4 @@ fn approach_point(target: Vec3, from: Vec3, reach: Fixed) -> Vec3 {
         return Vec3 { x: target.x, y: target.y, z: target.z + reach };
     }
     Vec3 { x: target.x + dx * reach / d, y: target.y, z: target.z + dz * reach / d }
-}
-
-/// Whether a repair ship running `routine` searches for repair work on its own under `profile`
-/// (see the module docs).
-fn searches(profile: Profile, routine: IdleRoutine) -> bool {
-    if profile.is_armada2() { routine == IdleRoutine::Repair } else { routine == IdleRoutine::Craft }
 }

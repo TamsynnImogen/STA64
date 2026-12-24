@@ -4,11 +4,10 @@
 //!   last second and its health measure is below the race's `retreatStrength`, or otherwise if its
 //!   crew share is below the race's `crewRetreatRatio` (for classes with a positive crew cost) and
 //!   its team's crew stock exceeds the minimum reserve.
-//! - While idle (Armada II and Fleet Operations profiles only): the same check without the
+//! - While idle ([`Retreat::AttackingOrIdle`]): the same check without the
 //!   recent-hit requirement, using the race's `crewRedStatus` in place of `crewRetreatRatio`.
-//! - Measure: shield ratio in Armada I and stock Armada II; under the Fleet Operations hooks,
-//!   shield ratio when maximum shields exceed maximum hull, otherwise hull ratio.
-//! - Fallback: under the Fleet Operations hooks, if no eligible repair yard is available (or
+//! - Measure: the shield or hull ratio ([`super::rules::RetreatMeasure`]).
+//! - Fallback ([`WithoutYard::WarpToBase`]): if no eligible repair yard is available (or
 //!   `canShipyardRepair = 0`), the craft warps to the team's most recently founded finished base
 //!   (else the team's start position). Interim: what sets the original's point is not established
 //!   (bench #1772), so this is STA64's stand-in.
@@ -16,9 +15,9 @@
 //!   immobile/dying/unfinished craft, and craft already queued for repair. Armada I applies to
 //!   AI-owned craft only until bench-confirmed.
 
-use sta_content::Profile;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
+use super::rules::{RepairRules, Retreat, WithoutYard};
 use crate::command::Order;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind};
@@ -76,15 +75,10 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
-        let profile = db.profile();
-        if !matches!(
-            profile,
-            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4
-        ) {
+        let rules = RepairRules::of(db.profile());
+        if rules.retreat == Retreat::Never {
             return;
         }
-        let a1 = profile == Profile::Sta1Classic;
-        let fo_hook = profile.has_fo_hook();
 
         let mut retreaters: Vec<(PlayerId, EntityId)> = Vec::new();
         for u in self.units.iter() {
@@ -112,7 +106,7 @@ impl Sim {
                 && !self.production.is_deploying(u.id)
                 && !self.production.is_welding(u.id)
                 && !self.economy.is_mining(u.id);
-            if !attacking && !(idle && !a1) {
+            if !attacking && !(idle && rules.retreat == Retreat::AttackingOrIdle) {
                 continue;
             }
 
@@ -125,7 +119,7 @@ impl Sim {
                 db.rules().race_repair_of(race).and_then(|r| r.crew_red_status).unwrap_or(DEFAULT_CREW_RED)
             };
 
-            let measure = if fo_hook && u.shields.max <= u.hull[1] {
+            let measure = if rules.retreat_measure.is_hull(u.shields.max, u.hull[1]) {
                 hull_ratio(u)
             } else {
                 shield_ratio(u)
@@ -155,7 +149,7 @@ impl Sim {
             if self.apply_repair(owner, &[id], None, false) {
                 continue;
             }
-            if fo_hook {
+            if rules.without_yard == WithoutYard::WarpToBase {
                 // Interim stand-in: most recently founded finished starbase of the team, else its
                 // start position (bench #1772 for what sets the original's point).
                 let fallback = self
