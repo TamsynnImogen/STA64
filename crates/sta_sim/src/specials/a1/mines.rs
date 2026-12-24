@@ -3,11 +3,12 @@
 use serde::{Deserialize, Serialize};
 use sta_content::{A2Effect, ContentDb, Profile, WeaponDef};
 use sta_content::stock_special::StockSpecial;
-use sta_core::{ContentKey, Fixed, TICK_HZ, Tick, Vec3};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::Sim;
 use crate::combat::ordnance_motion::{difference, direction, dot, length, max_axis, shield_entry, steer, travel};
 use crate::relations::Diplomacy;
+use crate::specials::rules;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
 
@@ -121,6 +122,37 @@ impl State {
 }
 
 impl Sim {
+    /// The nearest unit a mine of the Armada II family at `at` takes; `valid` is the caller's test of the unit's class.
+    pub(in crate::specials) fn mine_takes(
+        &self,
+        db: &ContentDb,
+        weapon: &WeaponDef,
+        (layer, owner): (EntityId, PlayerId),
+        at: Vec3,
+        detect: Fixed,
+        valid: impl Fn(&Entity) -> bool,
+    ) -> Option<EntityId> {
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        self.units.iter().filter(|target| {
+            target.id != layer
+                && matches!(target.kind, EntityKind::Craft | EntityKind::Station)
+                && target.hull[0] > Fixed::ZERO
+                && !target.is_unfinished()
+                && valid(target)
+                && !self.wormhole_transit.is_stuffed(target.id)
+                // The unit is asked whether the mine is its enemy, not the other way round.
+                && dip.is_enemy(target.owner, owner)
+                && !self.specials.hidden_from_mines(db, target)
+                && !self.subsystems.get(target.id).is_some_and(|row| row.derelict)
+                && (weapon.base.can_attack_stations != Some(false) || !db.unit(target.def).is_some_and(|def| def.is_starbase))
+        }).filter_map(|target| {
+            let radius = crate::combat::ordnance_motion::shield_hit_shape(db, target.def)
+                .map_or_else(|| self.full_radius(target.def), |shape| max_axis(shape.test().axes));
+            let gap = length(difference(target.pos, at));
+            (gap <= detect + radius).then_some((gap, target.id))
+        }).min().map(|(_, id)| id)
+    }
+
     pub(super) fn step_stock_mine(&mut self, db: &ContentDb, flight: &mut Flight, weapon: &WeaponDef, motion: &mut MineMotion) -> bool {
         if self.clock < motion.arm_at {
             return true;
@@ -128,39 +160,25 @@ impl Sim {
         let armada_one = db.profile() == Profile::Sta1Classic;
         let gravity = gravity(weapon);
         let Some(id) = flight.target else {
-            let dip = Diplomacy::new(&self.players, &self.relations);
             let detect = weapon.base.detect_radius
                 .or_else(|| gravity.map(|(_, radius)| radius))
                 .or_else(|| weapon.a1_special.map(|data| data.radius).filter(|r| *r > Fixed::ZERO))
                 .unwrap_or(Fixed::from_int(50));
+            if rules::mine_picks_enemies(db.profile()) {
+                flight.target = self.mine_takes(db, weapon, (flight.caster, flight.owner), flight.at, detect, |target| eligible(target, db));
+                return true;
+            }
+            let dip = Diplomacy::new(&self.players, &self.relations);
             flight.target = self.units.iter().filter(|target| {
-                let valid = if armada_one {
-                    matches!(target.kind, EntityKind::Craft | EntityKind::Station)
-                        && !target.flags.contains(UnitFlags::DYING) && !target.is_unfinished()
-                        && !db.unit(target.def).is_some_and(|def| def.invalid_as_target)
-                } else {
-                    eligible(target, db)
-                };
-                if target.id == flight.caster || !valid || self.wormhole_transit.is_stuffed(target.id) {
-                    return false;
-                }
-                if armada_one {
-                    !dip.confirmed_ally(flight.owner, target.owner)
-                } else {
-                    dip.is_enemy(flight.owner, target.owner)
-                        && !self.specials.hidden_from_mines(db, target)
-                        && !self.subsystems.get(target.id).is_some_and(|row| row.derelict)
-                        && (target.kind == EntityKind::Craft || weapon.base.can_attack_stations != Some(false))
-                }
+                target.id != flight.caster
+                    && matches!(target.kind, EntityKind::Craft | EntityKind::Station)
+                    && !target.flags.contains(UnitFlags::DYING) && !target.is_unfinished()
+                    && !db.unit(target.def).is_some_and(|def| def.invalid_as_target)
+                    && !self.wormhole_transit.is_stuffed(target.id)
+                    && !dip.confirmed_ally(flight.owner, target.owner)
             }).filter_map(|target| {
-                let radius = if armada_one {
-                    Fixed::ZERO
-                } else {
-                    crate::combat::ordnance_motion::shield_hit_shape(db, target.def)
-                        .map_or_else(|| self.full_radius(target.def), |shape| max_axis(shape.test().axes))
-                };
                 let gap = length(difference(target.pos, flight.at));
-                (gap <= detect + radius).then_some((gap, target.id))
+                (gap <= detect).then_some((gap, target.id))
             }).min().map(|(_, id)| id);
             return true;
         };
@@ -240,6 +258,10 @@ mod tests {
     }
 
     fn fixture_with(profile: Profile, edit: impl FnOnce(&mut UnitDef)) -> (Sim, Arc<ContentDb>, EntityId) {
+        fixture_weapon(profile, |_| {}, edit)
+    }
+
+    fn fixture_weapon(profile: Profile, arm: impl FnOnce(&mut WeaponDef), edit: impl FnOnce(&mut UnitDef)) -> (Sim, Arc<ContentDb>, EntityId) {
         let mut weapon = WeaponDef::new("mine", "antimine", WeaponKind::Projectile);
         weapon.damage = Fixed::from_int(40);
         weapon.shot_speed = Fixed::from_int(60);
@@ -247,6 +269,7 @@ mod tests {
         weapon.base.shot_accel = Some(Fixed::from_int(120));
         weapon.base.detect_radius = Some(Fixed::from_int(100));
         weapon.a1_special = Some(A1SpecialDef { flight_ticks: 150, radius: Fixed::from_int(100), ..A1SpecialDef::new(Kind::Mines) });
+        arm(&mut weapon);
         let mut ship = UnitDef::new("minelayer", "craft");
         ship.hull = Fixed::from_int(250);
         ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("mine"), node: "hp01".into(), arc: None }];
@@ -403,6 +426,99 @@ mod tests {
         }
         let native = course(Profile::Native, &sideways);
         assert_eq!(native.z, Fixed::ZERO, "the native profile keeps the centre: {native:?}");
+    }
+
+    /// What a unit beside a waiting mine is, apart from an ordinary enemy craft.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Beside {
+        Enemy,
+        /// Its hull reaches into the mine's radius, its centre does not.
+        HullInReach,
+        Neutral,
+        Derelict,
+        Engaging,
+        /// It counts the layer as an ally, and the layer counts it as an enemy.
+        Friendly,
+        /// It counts the layer as an enemy, and the layer counts it as an ally.
+        Hostile,
+        Starbase,
+        /// A station without `is_starbase`.
+        Outpost,
+    }
+
+    /// Whether a mine takes the unit; `stations` is the mine's `canAttackStations`.
+    fn takes(profile: Profile, gravity: bool, beside: Beside, stations: Option<bool>) -> bool {
+        let (mut sim, db, caster) = fixture_weapon(profile, |w| {
+            w.base.can_attack_stations = stations;
+            if gravity {
+                w.class.0 = "gravmine".into();
+                w.a1_special = None;
+                w.base.special = Some(true);
+                w.a2_special = Some(sta_content::A2SpecialDef {
+                    effect: A2Effect::Stock(StockSpecial::GravityMine { fraction: Fixed::from_f64(0.5), radius: Fixed::from_int(100) }),
+                    target: sta_content::A2Target::Immediate, duration: 7, flight: 150, max_targets: 1, hit_condition: 0, projectile: true,
+                });
+            }
+        }, |t| {
+            if matches!(beside, Beside::Starbase | Beside::Outpost) {
+                t.class.0 = "starbase".into();
+                t.is_starbase = beside == Beside::Starbase;
+            }
+        });
+        // The first special of a new ship waits.
+        for _ in 0..60 {
+            sim.step(&[]);
+        }
+        let owner = PlayerId(if beside == Beside::Neutral { 7 } else { 2 });
+        let x = if beside == Beside::HullInReach { 110.0 } else { 60.0 };
+        let target = sim.spawn_def(db.key("target").unwrap(), owner, Vec3::from_f32([x, 0.0, 0.0]), (Fixed::ONE, Fixed::ZERO)).unwrap();
+        let ally = |sim: &mut Sim, a, b| sim.relations.set(PlayerId(a), PlayerId(b), crate::view::Relation::Ally, crate::view::Relation::Enemy);
+        match beside {
+            Beside::Derelict => sim.subsystems.edit(target, |row| row.derelict = true),
+            Beside::Friendly => ally(&mut sim, 2, 1),
+            Beside::Hostile => ally(&mut sim, 1, 2),
+            _ => {}
+        }
+        let mut commands = vec![launch(caster)];
+        (0..140).any(|_| {
+            if beside == Beside::Engaging {
+                sim.specials.cloak.insert(target, crate::specials::CloakState::Engaging(100));
+            }
+            let out = sim.step(&commands);
+            commands.clear();
+            assert!(!out.events.iter().any(|e| matches!(e, crate::SimEvent::Rejected { .. })), "{profile:?}: laid");
+            sim.specials.gravity_slow(target, sim.clock).is_some()
+                || out.events.iter().any(|e| matches!(e, crate::SimEvent::Hit { target: hit, .. } if *hit == target))
+        })
+    }
+
+    #[test]
+    fn a_mine_of_the_armada_two_family_takes_enemies_only() {
+        use Beside::*;
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            for gravity in [false, true] {
+                for (beside, stations, taken) in [
+                    (Enemy, None, true), (HullInReach, None, true), (Hostile, None, true),
+                    (Neutral, None, false), (Derelict, None, false), (Engaging, None, false), (Friendly, None, false),
+                    (Starbase, None, true), (Starbase, Some(true), true), (Starbase, Some(false), false),
+                    (Outpost, Some(false), true),
+                ] {
+                    assert_eq!(takes(profile, gravity, beside, stations), taken, "{profile:?}, gravity {gravity}: {beside:?}, canAttackStations {stations:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_native_mine_keeps_its_own_choice() {
+        use Beside::*;
+        for beside in [Enemy, Neutral, Derelict, Engaging, Friendly, Hostile, Starbase] {
+            assert!(takes(Profile::Native, false, beside, None), "{beside:?}");
+        }
+        assert!(!takes(Profile::Native, false, HullInReach, None));
+        assert!(takes(Profile::Native, true, Derelict, None));
+        assert!(!takes(Profile::Native, true, Starbase, None), "a native gravity mine wants the key set");
+        assert!(takes(Profile::Native, true, Starbase, Some(true)));
     }
 
     #[test]

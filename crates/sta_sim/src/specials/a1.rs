@@ -218,7 +218,7 @@ enum Pick {
     NotAlly,
     /// `hitCondition` 1: every owner but enemies, neutrals included.
     NotEnemy,
-    /// Armada I mines: every owner except a mutual ally, so neutral owners
+    /// Armada I and native mines: every owner except a mutual ally, so neutral owners
     /// and one-sided allies too (read from the executable, static; measured).
     NotConfirmedAlly,
     Any,
@@ -1127,10 +1127,11 @@ impl Sim {
             } else {
                 (w.range, Pick::Enemy)
             };
-            f.target = self
-                .a1_area_targets(db, f.owner, f.caster, f.at, radius, pick)
-                .into_iter()
-                .find(|id| !f.visited.contains(id));
+            f.target = if data.kind == Kind::Mines && super::rules::mine_picks_enemies(db.profile()) {
+                self.mine_takes(db, w, (f.caster, f.owner), f.at, radius, |target| eligible(target, db))
+            } else {
+                self.a1_area_targets(db, f.owner, f.caster, f.at, radius, pick).into_iter().find(|id| !f.visited.contains(id))
+            };
         }
         let Some(id) = f.target else {
             return f.visited.is_empty();

@@ -481,8 +481,12 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   gate open in every cloak state, and firing does not decloak it. The original
   keeps this a short time after the ship leaves the range; STA64 ends it at
   once for now.
-- Mines in `sta2classic`, `fo3`, `fleetops4` and `fo4` ignore a ship whose
-  cloak engages, is cloaked or disengages.
+- Mines in `sta2classic`, `fo3`, `fleetops4` and `fo4`, anti-matter and gravity
+  mines alike, ignore a ship whose cloak engages, is cloaked or disengages.
+  They also ignore neutral units, derelicts and units that do not count the
+  mine's owner as an enemy. `detectRadius` is measured to the target's hull,
+  not its centre. With `canAttackStations = 0` on the mine they leave out
+  units whose class sets `is_starbase`; without the key they take them too.
 - A nebula with `disableCloak` decloaks a fully cloaked ship. An engaging ship
   finishes its engage first in `sta2classic`; the Fleet Operations profiles
   take an engaging cloak straight into a full disengage; `sta1classic` stops

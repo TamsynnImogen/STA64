@@ -21,3 +21,14 @@ pub(crate) fn weapon_start(profile: Profile) -> WeaponStart {
         }
     }
 }
+
+/// A mine waits for an enemy it may take ([`crate::Sim::mine_takes`]) and measures to the unit's hull, not its centre.
+pub(crate) fn mine_picks_enemies(profile: Profile) -> bool {
+    match profile {
+        Profile::Native => false,
+        // Every owner but a mutual ally: read from the executable, static; measured.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; the hooks leave the search alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
