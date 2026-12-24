@@ -500,6 +500,7 @@ fn group_under_way(profile: Profile, mode: MoveMode) -> (Sim, Vec<EntityId>, [En
         let mut u = u.clone();
         if u.odf == "fx_light" {
             u.hardpoints = armed.clone();
+            u.sensor = fx(20_000);
         }
         b = b.unit(u);
     }
@@ -555,6 +556,10 @@ fn an_order_to_the_whole_group_ends_its_move_for_every_craft() {
                     let kind = if by_script { CommandKind::ScriptOrder(given) } else { CommandKind::Order(given) };
                     let out = sim.step(&[Command { player: PlayerId(0), seq: 1, kind }]);
                     assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{what}: taken");
+                    // The course of an attack is set by its approach, some ticks after the order.
+                    for _ in 0..30 {
+                        sim.step(&[]);
+                    }
                     for &id in &ids {
                         assert!(!flies_on(&sim, id), "{what}");
                     }
