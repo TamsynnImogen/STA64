@@ -10,3 +10,4 @@
 - [ ] A planet that came with the map shows an edited pitch or roll only after the saved copy is opened again (`map/mod.rs` spawns its body from the file); planets placed in the session tilt at once.
 - [ ] The inspector reads the angles back from the map's matrix, so a pitch beyond 90 degrees comes back as other numbers for the same orientation.
 - [ ] Copy and paste takes the class and the team only; heading, pitch and roll of the source are not copied.
+- [ ] At a pitch of exactly 90 degrees the heading is lost when the map is opened again: the front has no horizontal part, so the loader falls back to a fixed heading (`unit_xz` in `crates/sta_content/src/map.rs`). The matrix in the map stays right.
