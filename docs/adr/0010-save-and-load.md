@@ -1,14 +1,16 @@
 # ADR 0010: Save and load
 
-- **Status:** proposed; accepted by the project lead (2026-11-27, open points
-  2026-12-15); accepted once the repository owner approves this PR.
+- **Status:** proposed; approved by Cedric 2026-12-24; accepted once Tammy
+  approves the pull request that records this (#PRNUM)
 - **Date:** 2026-11-27, brought up to date and extended to mission saves
   2026-12-15 (V8 to V10, the amendments under V4 and V5).
 - **Deciders:** the project lead and the repository owner.
   The file was merged as proposed in #1275 and its decisions recorded in #1314.
   The recommendations of #1275 were accepted by the project lead on
-  2026-11-27; the repository owner's decision is pending. Accepted when both
-  have approved the 2026-12-15 pull request; not binding before. V9 touches
+  2026-11-27, the open points on 2026-12-15 and the ADR as a whole on
+  2026-12-24; the repository owner's decision is pending. Accepted when both
+  have approved, the repository owner by approving #PRNUM (the 2026-12-15 pull
+  request was merged with the ADR still proposed); not binding before. V9 touches
   mission Lua (ADR 0004 D13), so both approve it in any case.
 - **Relates to:** issue #1032; [ADR 0002](0002-deterministic-simulation.md); [ADR 0003](0003-clean-room-content-policy.md); [ADR 0004](0004-modding-v1.md) D10, D13; [ADR 0005](0005-network-after-net-01.md) N2, N5; [ADR 0012](0012-vendored-patched-lua.md); WORKPLAN SIM-10, SIM-11, SIM-61, SIM-81, SIM-83, UI-20, UI-55, UI-56, AI-07, LUA-15, LUA-43, LUA-44, LUA-45, CON-40, CON-57
 

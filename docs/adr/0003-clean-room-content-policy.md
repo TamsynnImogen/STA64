@@ -1,7 +1,7 @@
 # ADR 0003: Clean-room content policy
 
 - **Status:** accepted
-- **Date:** 2026-11-07 (first "Legal boundary" text, foundation commit e25f1c1); extended 2026-11-13 (#469, research and game assets) and 2026-11-13 (#636, mission conversion); clarification on engine lookup names, decision of Cedric as an easily reversible one, in use from 2026-11-28
+- **Date:** 2026-11-07 (first "Legal boundary" text, foundation commit e25f1c1); extended 2026-11-13 (#469, research and game assets) and 2026-11-13 (#636, mission conversion); clarification on engine lookup names, decision of Cedric as an easily reversible one, in use from 2026-11-28; amendment on words a modder types, proposed 2026-12-24
 - **Deciders:** "Legal boundary": not recorded. Research and game-asset rules (#469): not recorded (the commit message names no approver). Mission conversion rule (#636): decision of Cedric, agreed by Tammy on 2026-11-13 (commit message of #636 and the WORKPLAN note under the LUA table)
 - **Relates to:** [AGENTS.md](../../AGENTS.md) ("Research and game files", the operative wording for agents), [ARCHITECTURE.md](../ARCHITECTURE.md) ("Legal boundary"), [MISSIONS.md](../MISSIONS.md), WORKPLAN LUA-15
 
@@ -72,6 +72,12 @@ Alternatives considered and not chosen:
 - A mod-facing key written on the player's machine at first-run import: clean, but a new mechanism for a handful of names.
 
 Consequences: a follow-up package draws the hull-hit effect under the Stock look once the dying phase (#1100) is in; it waits for nothing else. AGENTS.md, "Research and game files", carries one matching sentence with the same limits.
+
+### Amendment 2026-12-24 (proposed): words a modder types
+
+*Proposed by Cedric on 2026-12-24; in effect once Tammy approves the pull request that records it (#PRNUM). Until then the rules above apply unchanged.*
+
+The modder's handbook may print the fixed words a modder has to type into a file for the game to understand it, such as class labels and the words for the kinds of start position. Names of units, maps and missions stay out.
 
 ## Alternatives considered
 
