@@ -34,7 +34,7 @@ impl DockFrame {
         match YardRules::of(profile).berth {
             Berth::None => None,
             Berth::Behind => Self::behind_hardpoint(yard, bay, craft, waiting),
-            Berth::Beside { .. } => Self::beside_hardpoint(repair_side(profile, bay), yard, bay, craft, waiting),
+            Berth::Beside => Self::beside_hardpoint(repair_side(profile, bay), yard, bay, craft, waiting),
         }
     }
 
@@ -237,12 +237,9 @@ pub struct DockBounds {
     pub max: Vec3,
 }
 
-/// A yard's `repairSide`, or the game's default; where a berth has no side, the left one, which nothing reads.
+/// A yard's `repairSide`, or the game's default.
 pub fn repair_side(profile: sta_content::Profile, bay: &UnitDef) -> i32 {
-    bay.repair.repair_side.unwrap_or(match YardRules::of(profile).berth {
-        Berth::Beside { default_side } => default_side,
-        Berth::None | Berth::Behind => 2,
-    })
+    bay.repair.repair_side.unwrap_or(YardRules::of(profile).default_side)
 }
 
 /// Compute the craft offset selected by an authored `repairSide` mask.

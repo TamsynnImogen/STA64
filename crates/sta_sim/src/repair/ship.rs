@@ -25,8 +25,8 @@
 //!   or beam) takes the first damaged allied ship within its scan range (`rangeScan`), its own
 //!   player's before an ally's (lowest id first: ours), and goes to it. It does so at
 //!   high movement autonomy, by game at medium too, and by game only under the repair ship
-//!   controller (#2400). The search gives its order without the flag a player's order carries; under
-//!   [`AtMediumAutonomy::SearchesInPlace`] the ship at medium movement autonomy never closes in for an
+//!   controller (#2400). The search gives its order without the flag a player's order carries; where a
+//!   game searches at medium movement autonomy, the ship there never closes in for an
 //!   unflagged order: it beams while the target is in range and otherwise waits, keeping the
 //!   target until it no longer qualifies. A player's order (and STA64 treats every
 //!   `Order::Repair` so) closes in as above.
@@ -44,7 +44,7 @@
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
-use super::rules::{AtMediumAutonomy, RepairShipRules};
+use super::rules::RepairShipRules;
 use super::service::{alive, surface};
 use crate::Sim;
 use crate::controller::IdleRoutine;
@@ -146,7 +146,7 @@ impl Sim {
         }
         let Some(db) = self.content.clone() else { return };
         let rules = RepairShipRules::of(db.profile());
-        let searches_in_place = rules.at_medium_autonomy == AtMediumAutonomy::SearchesInPlace;
+        let searches_in_place = rules.searches_in_place_at_medium_autonomy;
         let ships: Vec<EntityId> = self.units.iter().map(|u| u.id).collect();
         for ship in ships {
             let Some((rate, _)) = self.repair_ship(&db, ship) else { continue };
@@ -232,7 +232,7 @@ impl Sim {
             if gap > BEAM_APPROACH {
                 // The target is kept out of range (read from the Roots executable and hook, static).
                 let holds = unflagged
-                    && RepairShipRules::of(db.profile()).at_medium_autonomy == AtMediumAutonomy::SearchesInPlace
+                    && RepairShipRules::of(db.profile()).searches_in_place_at_medium_autonomy
                     && self.autonomy.levels(ship)[0] == 1;
                 if !holds {
                     let to = approach_point(t.pos, s.pos, sr + tr + BEAM_APPROACH);

@@ -30,7 +30,7 @@
 //!   engine's defaults 1, 2, 4, 0.5, 0.25 when the race leaves them out, S).
 //!   Hull: 100 x `healthRate`, which defaults to 0.2 x `shieldRate` (S).
 //! - *A system with no `<system>RepairTime`*: by game whole at once or at the
-//!   engine's built-in time per point ([`super::rules::WithoutRepairTime`]).
+//!   engine's built-in time per point ([`super::rules::SystemRules`]).
 //! - *End.* A docked ship clears the yard before taking its rally order.
 //!   Any other order, Stop, the yard's loss or a change of owner of either
 //!   ends it; nothing is refunded (there is no cost).

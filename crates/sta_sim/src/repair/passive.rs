@@ -18,12 +18,12 @@
 //!
 //! Both: a system whose ODF leaves `<system>RepairTime` out takes
 //! [`ABSENT_SECONDS_PER_POINT`] a point (at yards and repair ships it is
-//! [`super::rules::WithoutRepairTime`]'s question).
+//! `untimed_systems_whole_at_once` in [`SystemRules`]).
 
 use sta_content::{ContentDb, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
-use super::rules::{PassiveRepair, SystemRules, WithoutRepairTime};
+use super::rules::{PassiveRepair, SystemRules};
 use super::{RepairTimeFactors, a2_modified_system_time, seconds_per_hit_point};
 use crate::Sim;
 use crate::command::Subsystem;
@@ -35,7 +35,7 @@ use crate::world::EntityKind;
 pub(crate) const ABSENT_SECONDS_PER_POINT: Fixed = Fixed::ONE;
 
 /// System `n`'s modified seconds per hit point, `None` for an instant repair (an authored time
-/// of zero or less, or no key at a yard or repair ship under [`WithoutRepairTime::WholeAtOnce`]). A time too large for the fixed-point
+/// of zero or less, or no key at a yard or repair ship where the game then repairs at once). A time too large for the fixed-point
 /// range is the slowest repair, never an instant one. `service`: a yard's or repair ship's repair.
 /// `hyper`: the repair factor of the craft's timed hyper effect that divides the time (see
 /// [`Sim::hyper_repair_factor`]).
@@ -43,7 +43,7 @@ pub(crate) fn modified_seconds_per_point(def: &UnitDef, n: usize, profile: Profi
     let hp = def.system_hit_points[n];
     let per_point = match def.repair.system_times[n] {
         Some(authored) => seconds_per_hit_point(authored, hp, profile),
-        None if service && SystemRules::of(profile).without_repair_time == WithoutRepairTime::WholeAtOnce => return None,
+        None if service && SystemRules::of(profile).untimed_systems_whole_at_once => return None,
         None => Some(ABSENT_SECONDS_PER_POINT),
     };
     let slowest = Fixed::from_bits(i64::MAX);

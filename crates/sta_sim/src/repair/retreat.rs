@@ -7,7 +7,7 @@
 //! - While idle ([`Retreats::WhileAttackingOrIdle`]): the same check without the
 //!   recent-hit requirement, using the race's `crewRedStatus` in place of `crewRetreatRatio`.
 //! - Measure: the shield or hull ratio ([`RetreatMeasure`]).
-//! - Fallback ([`WithoutYard::WarpsToBase`]): if no eligible repair yard is available (or
+//! - Fallback (`warps_to_base_without_yard` in [`RetreatRules`]): if no eligible repair yard is available (or
 //!   `canShipyardRepair = 0`), the craft warps to the team's most recently founded finished base
 //!   (else the team's start position). Interim: what sets the original's point is not established
 //!   (bench #1772), so this is STA64's stand-in.
@@ -17,7 +17,7 @@
 
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
-use super::rules::{RetreatMeasure, RetreatRules, Retreats, WithoutYard};
+use super::rules::{RetreatMeasure, RetreatRules, Retreats};
 use crate::command::Order;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind};
@@ -149,7 +149,7 @@ impl Sim {
             if self.apply_repair(owner, &[id], None, false) {
                 continue;
             }
-            if rules.without_yard == WithoutYard::WarpsToBase {
+            if rules.warps_to_base_without_yard {
                 // Interim stand-in: most recently founded finished starbase of the team, else its
                 // start position (bench #1772 for what sets the original's point).
                 let fallback = self

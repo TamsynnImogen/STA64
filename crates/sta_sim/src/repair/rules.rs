@@ -7,21 +7,7 @@
 //! **C** from the mod's changelog, not measured; **interim** a stand-in until the original is known;
 //! **ours** STA64's own choice; **?** kept from before these rules, no evidence written down.
 //!
-//! # The next subject's `rules.rs`
-//!
-//! 1. List every place in the subject that asks for the game, and what each game gets there.
-//! 2. **Split by question.** Several small structs, each with its own `match` that names every game and has no
-//!    `_`, so the compiler asks about a new one.
-//! 3. **Inherit only from a real relative.** `..FLEET_OPS` for Roots, which is built on it. A game that is
-//!    nobody's variant is written out in full, so that a new field makes someone choose for it.
-//! 4. **Grade each value where it is set**, never for the whole file: weak evidence must not look strong.
-//! 5. Name fields and variants for what happens, so that the line that asks reads without this file. A bool is
-//!    fine where the question is yes or no. Compare where the rule is used; write a method only where two
-//!    callers share it or the test would otherwise need a whole match ([`YardAccess::allows`]).
-//! 6. A value that only one behaviour uses belongs into that variant ([`Berth::Beside`]).
-//! 7. A key that a unit or a mod sets stays where it is read, on top of the rule.
-//! 8. Two places that disagree today get two fields next to each other, a test at each place, and a line in
-//!    `docs/todo/`. The conversion changes no behaviour.
+//! How to write such a file for another subject: `docs/ARCHITECTURE.md`, "Rules that differ between the games".
 
 use sta_content::Profile;
 use sta_core::{EntityId, Fixed};
@@ -45,6 +31,9 @@ pub(crate) struct YardRules {
     pub second_order_keeps_place: bool,
     pub refills_special_energy: bool,
     pub berth: Berth,
+    /// The side of [`Berth::Beside`] at a yard without `repairSide` ([`super::a2_dock_offset`]'s mask: 2 left,
+    /// 0 no side). The other berths have no side.
+    pub default_side: i32,
     pub shields: ShieldRepair,
 }
 
@@ -102,9 +91,8 @@ pub(crate) enum Berth {
     None,
     /// The yard's docking buffer behind the hardpoint, and only at a yard that has one.
     Behind,
-    /// Beside the hardpoint, on the side `repairSide` names, else `default_side` ([`super::a2_dock_offset`]'s
-    /// mask: 2 left, 0 no side); without a hardpoint, ahead of the yard.
-    Beside { default_side: i32 },
+    /// Beside the hardpoint, on the side `repairSide` names; without a hardpoint, ahead of the yard.
+    Beside,
 }
 
 /// Shields at a yard and under a beam that restores them.
@@ -124,6 +112,7 @@ impl YardRules {
         second_order_keeps_place: false, // ?
         refills_special_energy: false, // ?
         berth: Berth::Behind, // S; without `dockingBuffer` interim
+        default_side: 2, // not read
         shields: ShieldRepair::AtOnce, // ?
     };
 
@@ -134,7 +123,8 @@ impl YardRules {
         extra_reach: Fixed::ZERO, // ours, as the reach itself
         second_order_keeps_place: false, // ?
         refills_special_energy: false, // ?
-        berth: Berth::Beside { default_side: 2 }, // S
+        berth: Berth::Beside, // S
+        default_side: 2, // S
         shields: ShieldRepair::AfterShieldDelay, // S
     };
 
@@ -149,7 +139,7 @@ impl YardRules {
         extra_reach: ROOTS_EXTRA_REACH, // C
         second_order_keeps_place: true, // C
         refills_special_energy: true, // C
-        berth: Berth::Beside { default_side: 0 }, // S
+        default_side: 0, // S
         ..YardRules::FLEET_OPS
     };
 
@@ -162,6 +152,7 @@ impl YardRules {
         second_order_keeps_place: false,
         refills_special_energy: false,
         berth: Berth::None,
+        default_side: 2,
         shields: ShieldRepair::AtOnce,
     };
 
@@ -182,8 +173,9 @@ impl YardRules {
 pub(crate) struct SystemRules {
     /// What `<system>RepairTime` is the time for.
     pub repair_time: RepairTime,
-    /// A system whose ODF has no `<system>RepairTime`, at a yard or under a repair ship's beam.
-    pub without_repair_time: WithoutRepairTime,
+    /// At a yard or under a repair ship's beam, a system whose ODF has no `<system>RepairTime` is whole at once.
+    /// Else it takes the engine's built-in time per point (`super::passive::ABSENT_SECONDS_PER_POINT`).
+    pub untimed_systems_whole_at_once: bool,
     pub passive: PassiveRepair,
 }
 
@@ -191,13 +183,6 @@ pub(crate) struct SystemRules {
 pub(crate) enum RepairTime {
     PerHitPoint,
     WholeSystem,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WithoutRepairTime {
-    WholeAtOnce,
-    /// The engine's built-in time per point (`super::passive::ABSENT_SECONDS_PER_POINT`).
-    BuiltInTime,
 }
 
 /// Damaged systems mending on their own, without a yard or a repair ship.
@@ -214,20 +199,20 @@ pub(crate) enum PassiveRepair {
 impl SystemRules {
     const ARMADA_1: SystemRules = SystemRules {
         repair_time: RepairTime::WholeSystem, // S
-        without_repair_time: WithoutRepairTime::WholeAtOnce, // ?
+        untimed_systems_whole_at_once: true, // ?
         passive: PassiveRepair::IgnoresEffects, // M
     };
 
     const ARMADA_2: SystemRules = SystemRules {
         repair_time: RepairTime::PerHitPoint, // S
-        without_repair_time: WithoutRepairTime::BuiltInTime, // S
+        untimed_systems_whole_at_once: false, // S
         passive: PassiveRepair::HeedsEffects, // S
     };
 
     /// All ours.
     const NATIVE: SystemRules = SystemRules {
         repair_time: RepairTime::PerHitPoint,
-        without_repair_time: WithoutRepairTime::WholeAtOnce,
+        untimed_systems_whole_at_once: true,
         passive: PassiveRepair::Never,
     };
 
@@ -248,28 +233,22 @@ pub(crate) struct RepairShipRules {
     /// only with special-weapon autonomy above the lowest. Else the class label is enough for an order, and
     /// the craft controller looks for work.
     pub needs_repair_controller: bool,
-    /// What an idle repair ship does at medium movement autonomy. At high it looks for work, at low never.
-    pub at_medium_autonomy: AtMediumAutonomy,
+    /// An idle repair ship looks for work at high movement autonomy, and with this at medium too. There it does
+    /// not move for what it found: it beams while the target is in range.
+    pub searches_in_place_at_medium_autonomy: bool,
     pub beams_while_cloaked: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AtMediumAutonomy {
-    NoSearch,
-    /// It looks for work but does not move for what it found: it beams while the target is in range.
-    SearchesInPlace,
 }
 
 impl RepairShipRules {
     const ARMADA_1: RepairShipRules = RepairShipRules {
         needs_repair_controller: false, // ?
-        at_medium_autonomy: AtMediumAutonomy::NoSearch, // ?
+        searches_in_place_at_medium_autonomy: false, // ?
         beams_while_cloaked: true, // ?
     };
 
     const ARMADA_2: RepairShipRules = RepairShipRules {
         needs_repair_controller: true, // S
-        at_medium_autonomy: AtMediumAutonomy::NoSearch, // S
+        searches_in_place_at_medium_autonomy: false, // S
         beams_while_cloaked: true, // ?
     };
 
@@ -279,14 +258,14 @@ impl RepairShipRules {
     };
 
     const ROOTS: RepairShipRules = RepairShipRules {
-        at_medium_autonomy: AtMediumAutonomy::SearchesInPlace, // S
+        searches_in_place_at_medium_autonomy: true, // S
         ..RepairShipRules::FLEET_OPS
     };
 
     /// All ours.
     const NATIVE: RepairShipRules = RepairShipRules {
         needs_repair_controller: false,
-        at_medium_autonomy: AtMediumAutonomy::NoSearch,
+        searches_in_place_at_medium_autonomy: false,
         beams_while_cloaked: true,
     };
 
@@ -307,7 +286,8 @@ impl RepairShipRules {
 pub(crate) struct RetreatRules {
     pub retreats: Retreats,
     pub measured_by: RetreatMeasure,
-    pub without_yard: WithoutYard,
+    /// When no yard takes the ship, it warps to a base. Else it carries on.
+    pub warps_to_base_without_yard: bool,
 }
 
 /// When a computer player's damaged ship leaves for repair.
@@ -326,29 +306,22 @@ pub(crate) enum RetreatMeasure {
     LargerPool,
 }
 
-/// What a retreating ship does when no yard takes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WithoutYard {
-    CarriesOn,
-    WarpsToBase,
-}
-
 impl RetreatRules {
     const ARMADA_1: RetreatRules = RetreatRules {
         retreats: Retreats::WhileAttacking, // S
         measured_by: RetreatMeasure::Shields, // S
-        without_yard: WithoutYard::CarriesOn, // S
+        warps_to_base_without_yard: false, // S
     };
 
     const ARMADA_2: RetreatRules = RetreatRules {
         retreats: Retreats::WhileAttackingOrIdle, // S
         measured_by: RetreatMeasure::Shields, // S
-        without_yard: WithoutYard::CarriesOn, // S
+        warps_to_base_without_yard: false, // S
     };
 
     const FLEET_OPS: RetreatRules = RetreatRules {
         measured_by: RetreatMeasure::LargerPool, // S
-        without_yard: WithoutYard::WarpsToBase, // S that it warps; interim which point it warps to
+        warps_to_base_without_yard: true, // S that it warps; interim which point it warps to
         ..RetreatRules::ARMADA_2
     };
 
@@ -356,7 +329,7 @@ impl RetreatRules {
     const NATIVE: RetreatRules = RetreatRules {
         retreats: Retreats::Never,
         measured_by: RetreatMeasure::Shields,
-        without_yard: WithoutYard::CarriesOn,
+        warps_to_base_without_yard: false,
     };
 
     pub fn of(profile: Profile) -> &'static RetreatRules {

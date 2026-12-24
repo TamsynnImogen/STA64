@@ -37,8 +37,9 @@ fn each_game_gets_its_yard_rules() {
 
     assert_eq!(yard(|r| r.berth == Berth::None), [Native]);
     assert_eq!(yard(|r| r.berth == Berth::Behind), [Sta1Classic]);
-    assert_eq!(yard(|r| r.berth == Berth::Beside { default_side: 0 }), [Fo4]);
-    assert_eq!(yard(|r| r.berth == Berth::Beside { default_side: 2 }), [FleetOps4, Fo3, Sta2Classic]);
+    assert_eq!(yard(|r| r.berth == Berth::Beside), ARMADA_2_FAMILY);
+    assert_eq!(yard(|r| r.default_side == 0), [Fo4]);
+    assert_eq!(yard(|r| r.default_side == 2), [Native, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
     assert_eq!(yard(|r| r.shields == ShieldRepair::AtOnce), [Native, Sta1Classic]);
 }
 
@@ -46,7 +47,7 @@ fn each_game_gets_its_yard_rules() {
 fn each_game_gets_its_system_repair() {
     let system = |test: fn(&SystemRules) -> bool| games(|p| test(SystemRules::of(p)));
     assert_eq!(system(|r| r.repair_time == RepairTime::WholeSystem), [Sta1Classic]);
-    assert_eq!(system(|r| r.without_repair_time == WithoutRepairTime::WholeAtOnce), [Native, Sta1Classic]);
+    assert_eq!(system(|r| r.untimed_systems_whole_at_once), [Native, Sta1Classic]);
     assert_eq!(system(|r| r.passive == PassiveRepair::Never), [Native]);
     assert_eq!(system(|r| r.passive == PassiveRepair::IgnoresEffects), [Sta1Classic]);
     assert_eq!(system(|r| r.passive == PassiveRepair::HeedsEffects), ARMADA_2_FAMILY);
@@ -56,7 +57,7 @@ fn each_game_gets_its_system_repair() {
 fn each_game_gets_its_repair_ships() {
     let ship = |test: fn(&RepairShipRules) -> bool| games(|p| test(RepairShipRules::of(p)));
     assert_eq!(ship(|r| r.needs_repair_controller), ARMADA_2_FAMILY);
-    assert_eq!(ship(|r| r.at_medium_autonomy == AtMediumAutonomy::SearchesInPlace), [Fo4]);
+    assert_eq!(ship(|r| r.searches_in_place_at_medium_autonomy), [Fo4]);
     assert_eq!(ship(|r| r.beams_while_cloaked), [Native, Sta2Classic, Sta1Classic]);
 }
 
@@ -67,7 +68,7 @@ fn each_game_gets_its_retreat() {
     assert_eq!(retreat(|r| r.retreats == Retreats::WhileAttacking), [Sta1Classic]);
     assert_eq!(retreat(|r| r.retreats == Retreats::WhileAttackingOrIdle), ARMADA_2_FAMILY);
     assert_eq!(retreat(|r| r.measured_by == RetreatMeasure::LargerPool), FLEET_OPS_HOOKS);
-    assert_eq!(retreat(|r| r.without_yard == WithoutYard::WarpsToBase), FLEET_OPS_HOOKS);
+    assert_eq!(retreat(|r| r.warps_to_base_without_yard), FLEET_OPS_HOOKS);
 }
 
 /// Every access rule that lets a ship into a yard like this.
