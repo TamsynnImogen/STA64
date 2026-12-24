@@ -174,3 +174,14 @@ fn the_hud_hands_the_cancel_pairs_control_to_the_stop_key() {
     let labels: Vec<_> = app.world().resource::<CancelControls>().0.iter().map(|c| c.label.clone()).collect();
     assert_eq!(labels, ["zz_drop"], "the capture pair is not one");
 }
+
+#[test]
+fn a_routed_yard_selection_cancels_in_the_first_longest_queue_only() {
+    // A2FOMultiYardBuild: one yard takes the cancel, by key and by button.
+    let mut routed = feed(Profile::Fo4, &[1, 2, 7], &[(1, &[11]), (2, &[21, 22])]);
+    let db = routed.content.take().unwrap();
+    let rules = db.rules().clone().with_a2fo_yard_routing(true);
+    routed.content = Some(Arc::new((*db).clone().with_rules(rules)));
+    assert_eq!(key(&mut app(routed.clone(), native()), KeyCode::KeyJ), [cancel(2, 21)]);
+    assert_eq!(click(&mut app(routed, native()), Act::Cancel(EntityId(1))), [cancel(2, 21)]);
+}
