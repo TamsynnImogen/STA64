@@ -5,19 +5,21 @@
 //! point when the player switches back.
 //!
 //! The original shot director can compose shots from several entities and tracks.
-//! This camera follows one subject using the recovered viewing distance.
+//! This camera follows one subject using the recovered viewing distance, and goes on with the ship
+//! that takes the subject's place and name ([`SimEvent::NameHandedOn`]); a replacement that does
+//! not keep the name leaves it where it is (read from the Fleet Operations hooks, static).
 
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use sta_sim::view::UnitFlags;
-use sta_sim::{EntityId, PlayerId, UnitView, WorldView};
+use sta_sim::{EntityId, PlayerId, SimEvent, UnitView, WorldView};
 
 use super::camera_cinematic::{self, Pose};
 use super::keys::{Action, KeyBindings};
 use super::select::CameraFocus;
 use crate::map::{CameraLimits, MainCamera};
 use crate::render::units::{LocalPlayer, to_bevy};
-use crate::sim_link::{ContentRes, SimLink};
+use crate::sim_link::{ContentRes, SimLink, SimMsg};
 use crate::viewer::Orbit;
 
 // The tactical camera's default pitch is this fraction of a right angle (read from the executable, static).
@@ -259,8 +261,17 @@ pub(crate) fn update(
     editing: Option<Res<crate::editor::Editing>>,
     mut focus_events: MessageReader<CameraFocus>,
     mut radar_events: MessageReader<crate::ui::radar::RadarClick>,
+    mut events: MessageReader<SimMsg>,
     mut camera: Query<(&mut Orbit, &mut Transform), MainCamera>,
 ) {
+    for SimMsg(event) in events.read() {
+        if let SimEvent::NameHandedOn { old, new } = *event
+            && let Some(shot) = mode.shot.as_mut()
+            && shot.subject == Some(old)
+        {
+            shot.subject = Some(new);
+        }
+    }
     let radar_focus = radar_events
         .read()
         .filter_map(crate::ui::radar::camera_point)
@@ -357,15 +368,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn tactical_view_snaps_follows_and_returns_interest_without_changing_overview_zoom() {
-        let db = sta_content::fake::db();
-        let def = db.key("fx_cruiser").unwrap();
-        let view = WorldView {
-            units: vec![unit(1, def, 20), unit(2, def, 180), unit(3, def, 350)],
-            visibility: vec![(PlayerId(0), vec![EntityId(2), EntityId(3)])],
-            ..default()
-        };
+    /// An app with the tactical camera over `view`, and its camera.
+    fn app_over(db: sta_content::ContentDb, view: &WorldView) -> (App, Entity) {
         let mut link = SimLink::new(
             Box::new(Sim::new(1)),
             Box::new(LocalRouter::new()),
@@ -386,6 +390,7 @@ mod tests {
             .init_resource::<AccumulatedMouseScroll>()
             .add_message::<CameraFocus>()
             .add_message::<crate::ui::radar::RadarClick>()
+            .add_message::<SimMsg>()
             .add_systems(
                 Update,
                 (update, crate::viewer::orbit_camera.run_if(overview_active)).chain(),
@@ -403,6 +408,44 @@ mod tests {
                 },
             ))
             .id();
+        (app, cam)
+    }
+
+    /// The camera goes on with the ship that takes its subject's place and name, and with no other.
+    #[test]
+    fn tactical_view_goes_on_with_the_ship_that_takes_the_name() {
+        for named in [false, true] {
+            let db = sta_content::fake::db();
+            let def = db.key("fx_cruiser").unwrap();
+            let sight = |id| vec![(PlayerId(0), vec![EntityId(id)])];
+            let before = WorldView { units: vec![unit(2, def, 180)], visibility: sight(2), ..default() };
+            let (mut app, _) = app_over(db, &before);
+            app.world_mut().resource_mut::<TacticalView>().request_toggle();
+            app.update();
+            let subject = |app: &App| app.world().resource::<TacticalView>().shot.as_ref().unwrap().subject;
+            assert_eq!(subject(&app), Some(EntityId(2)));
+            let after = WorldView { units: vec![unit(9, def, 200)], visibility: sight(9), ..default() };
+            app.world_mut().resource_mut::<SimLink>().feed(std::sync::Arc::new(after));
+            let (old, new) = (EntityId(2), EntityId(9));
+            app.world_mut().write_message(SimMsg(SimEvent::Replaced { old, new, select: false }));
+            if named {
+                app.world_mut().write_message(SimMsg(SimEvent::NameHandedOn { old, new }));
+            }
+            app.update();
+            assert_eq!(subject(&app), named.then_some(new));
+        }
+    }
+
+    #[test]
+    fn tactical_view_snaps_follows_and_returns_interest_without_changing_overview_zoom() {
+        let db = sta_content::fake::db();
+        let def = db.key("fx_cruiser").unwrap();
+        let view = WorldView {
+            units: vec![unit(1, def, 20), unit(2, def, 180), unit(3, def, 350)],
+            visibility: vec![(PlayerId(0), vec![EntityId(2), EntityId(3)])],
+            ..default()
+        };
+        let (mut app, cam) = app_over(db, &view);
 
         let toggle = |app: &mut App| {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();

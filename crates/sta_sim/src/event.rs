@@ -196,6 +196,10 @@ pub enum SimEvent {
     /// (Armada II family; read from the executables, static). Before the [`SimEvent::Replaced`] of
     /// the same change. Not hashed. Appended to preserve event tags.
     Transformed { old: Vec<EntityId>, new: Vec<EntityId>, how: sta_content::def::LogOrigin },
+    /// `new` took the name of `old`, whose place it takes (`replacementKeepName`, a promotion): a
+    /// tactical camera on `old` goes on with `new` (read from the hooks, static). The first ship or
+    /// station of several. Not hashed. Appended to preserve event tags.
+    NameHandedOn { old: EntityId, new: EntityId },
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.
