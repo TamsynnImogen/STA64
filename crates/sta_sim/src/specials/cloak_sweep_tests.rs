@@ -348,6 +348,39 @@ fn a_destroyed_weapons_system_stays_off_when_the_cloak_hold_lifts() {
     }
 }
 
+/// Weapons that were off when the cloak engaged and come back on under it do not fire: the cloak holds them until
+/// the ship is visible again.
+#[test]
+fn weapons_that_come_back_on_under_a_cloak_stay_held() {
+    use crate::command::Subsystem;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for repaired in [true, false] {
+            let what = format!("{profile:?}, repaired {repaired}");
+            let db = content_tweaked(profile, |_| {}, |u| if u.odf == "fx_cloaker_plain" {
+                u.system_hit_points[crate::combat::damage::system(Subsystem::Weapons)] = Fixed::from_int(40);
+            });
+            let (mut sim, c, _, _) = scene_with(world_with(db), "fx_cloaker_plain", 300);
+            let off = if repaired {
+                Edit::SubsystemDamage(c, Subsystem::Weapons, Fixed::from_int(40))
+            } else {
+                Edit::Subsystem(c, Subsystem::Weapons, false)
+            };
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &off), "{what}");
+            run(&mut sim, &[cloak(1, c, true)], 40);
+            assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{what}");
+            assert!(sim.specials.muted.is_empty(), "{what}: the engage had nothing to hold");
+            if repaired {
+                sim.yard_repair_system(c, crate::combat::damage::system(Subsystem::Weapons), Fixed::from_int(40));
+            } else {
+                assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(c, Subsystem::Weapons, true)), "{what}");
+            }
+            assert!(!sim.unit(c).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), "{what}: back on");
+            assert!(fired_by(&run(&mut sim, &[], 200), c).is_empty(), "{what}: held");
+            assert!(!fired_by(&run(&mut sim, &[cloak(1, c, false)], 300), c).is_empty(), "{what}: fires once visible");
+        }
+    }
+}
+
 #[test]
 fn the_roots_spawn_engage_runs_only_when_the_craft_can_cloak() {
     let roots = |gate: bool| {

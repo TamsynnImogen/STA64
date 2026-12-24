@@ -1804,7 +1804,8 @@ impl Weapons {
                 b.damage * upgrades.multiplier(s.owner, Effect::WeaponDamage)
             } else {
                 // Armada II family: the team's upgrade scales the damage with its random part
-                // when the beam lands, as for a projectile (read from the executable, static).
+                // when the beam lands, as for a projectile (read from the executable, static, for
+                // projectiles; inferred for beams).
                 let multiplier = if stock_upgrades { ordnance_damage_multiplier(units, &upgrades, b.shooter) } else { Fixed::ONE };
                 if let Some(rule) = ImpactRule::for_hit(multiplier, b.location) {
                     impact_rules.push((events.len(), rule));

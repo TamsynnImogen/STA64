@@ -1074,7 +1074,8 @@ impl Specials {
                 self.cloak.remove(id);
                 continue;
             };
-            if db.profile().has_fo_hook() && matches!(state, CloakState::Engaging(_) | CloakState::Cloaked) {
+            // Weapons that come back on under the cloak (a repair, a script) are held anew.
+            if db.profile().is_armada2() && matches!(state, CloakState::Engaging(_) | CloakState::Cloaked) {
                 if def.disable_weapons && units.get(id).is_some_and(|unit| !unit.flags.contains(UnitFlags::WEAPONS_OFF)) {
                     self.muted.insert(id, ());
                 } else if !def.disable_weapons && self.muted.remove(id).is_some() {
