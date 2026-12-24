@@ -589,6 +589,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     // Armada II read the plain key alone (read from the executable and hooks, static). The Evolution and Roots
     // hooks keep the class's own delay beside them: it alone times a weapon's first shot, one second when absent
     // (measured in Roots; Evolution's hook static), and the numbers are the cycle's (`cannon_cycle`).
+    // Only their cannon class reads the numbers; any other weapon has the plain key alone (static).
     let numbered_delays = profile.has_fo_hook() || profile == crate::Profile::Native;
     d.refire = if odf.raw("shotDelay").is_some() {
         r.ticks("shotDelay")
@@ -2120,14 +2121,21 @@ mod tests {
     #[test]
     fn numbered_shot_delays_are_read_only_where_a_fleet_operations_hook_runs() {
         use crate::Profile::*;
-        let gun = sta_odf::resolve("gun", &mut |_| Some("[WeaponClass]\nclassLabel = \"cannon\"\nshotDelay0 = 2.5\n".to_owned())).unwrap();
-        let read = |profile| weapon_def_for_profile("gun", &gun, None, profile, false, &mut Vec::new()).0.refire;
+        let read_as = |class: &str, profile| {
+            let gun = sta_odf::resolve("gun", &mut |_| Some(format!("[WeaponClass]\nclassLabel = \"{class}\"\nshotDelay0 = 2.5\n"))).unwrap();
+            let def = weapon_def_for_profile("gun", &gun, None, profile, false, &mut Vec::new()).0;
+            (def.refire, def.cannon_cycle.is_some())
+        };
+        let read = |profile| read_as("cannon", profile).0;
         for profile in [Fo3, Native] {
             assert_eq!(read(profile), sta_core::seconds_to_ticks(2.5), "{profile:?}");
         }
-        // Evolution and Roots keep the class's own delay, here absent, beside the cycle.
+        // Evolution and Roots keep the class's own delay, here absent. Only the hooks' cannon class has the cycle
+        // beside it; any other weapon reloads by the class's own delay.
         for profile in [FleetOps4, Fo4] {
-            assert_eq!(read(profile), sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT), "{profile:?}");
+            let absent = sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT);
+            assert_eq!(read_as("cannon", profile), (absent, false), "{profile:?}");
+            assert_eq!(read_as("cannonimp", profile), (absent, true), "{profile:?}");
         }
         // The plain key alone: absent, Armada II takes the class default (Armada I paused: zero).
         assert_eq!(read(Sta2Classic), sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT), "reads the plain key only");

@@ -1330,13 +1330,14 @@ impl Weapons {
         if !def.hardpoints.iter().any(|hp| timed(hp).is_some()) {
             return;
         }
+        let cycle_first = crate::specials::rules::weapon_start(db.profile()).cycle_times_first_shot;
         let ready: Vec<Mount> = def
             .hardpoints
             .iter()
             .map(|hp| Mount { ready: tick.saturating_add(timed(hp).map_or(0, |w| {
                 // The first shot comes from `shotDelay`, never from the numbered cycle (measured in Roots on
                 // effect objects); Native starts its cycle at the first delay.
-                match fleet_ops_cycle(db, w).filter(|_| db.profile() == sta_content::Profile::Native) {
+                match fleet_ops_cycle(db, w).filter(|_| cycle_first) {
                     Some(cycle) => cycle.delays[0],
                     None => initial_reload(w, rng),
                 }

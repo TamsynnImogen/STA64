@@ -59,6 +59,7 @@ mod a2;
 mod a1_support;
 pub(crate) mod automatic;
 pub(crate) mod probe;
+pub(crate) mod rules;
 pub(crate) mod weapon_hold;
 pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
 pub use a1::researched_in_view as a1_weapon_researched;
@@ -472,7 +473,7 @@ impl Specials {
         if !self.set_energy(units, db, id, to) {
             return false;
         }
-        if db.profile().is_armada2() {
+        if rules::weapon_start(db.profile()).energy_as_written {
             let bound = Fixed::from_int(1_000_000_000);
             self.energy.insert(id, to.max(-bound).min(bound));
         }

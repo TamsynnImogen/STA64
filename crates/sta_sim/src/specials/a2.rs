@@ -1164,7 +1164,7 @@ impl Sim {
     /// call to where a special and a replacement weapon keep their wait.
     pub(crate) fn seed_first_waits(&mut self, db: &ContentDb) {
         let waits = self.weapons.take_first_waits();
-        if !db.profile().is_armada2() {
+        if !super::rules::weapon_start(db.profile()).specials_wait {
             return;
         }
         for (id, mount, until) in waits {
@@ -1194,7 +1194,7 @@ impl Sim {
     /// Make the weapons of `id` now when an order or a carried weapon state meets it before its first weapon
     /// update, so that its specials' first waits count at once.
     pub(crate) fn make_first_waits(&mut self, db: &ContentDb, id: EntityId) {
-        if !db.profile().is_armada2() {
+        if !super::rules::weapon_start(db.profile()).specials_wait {
             return;
         }
         let Some(def) = self.units.get(id).filter(|u| !u.is_unfinished()).and_then(|u| db.unit(u.def)) else { return };
