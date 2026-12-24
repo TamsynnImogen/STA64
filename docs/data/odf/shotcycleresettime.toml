@@ -7,6 +7,6 @@ purpose = "Out-of-battle seconds after which the shot cycle resets"
 
 [support]
 status = { A2 = "partial", FO3 = "yes", FO4 = "yes", Roots = "yes" }
-note = "Fleet Operations hooks read numbered cannon delays. Evolution and Roots cycle, 3.x uses the first delay. The native point defence extension also supports contiguous shotDelay0 through shotDelay63 on Armada II family data. Invalid cycles revert to the plain delay. Original timer comparison pending."
+note = "Fleet Operations hooks read numbered cannon delays. Evolution and Roots cycle, 3.x uses the first delay. The native point defence extension also supports contiguous shotDelay0 through shotDelay63 on Armada II family data. Invalid cycles revert to the plain delay. The cannon timer of the Roots hook was read (static) and matches; no bench comparison."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

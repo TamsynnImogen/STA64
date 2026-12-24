@@ -1424,7 +1424,7 @@ impl Sim {
                 };
                 let cloak_only = db.profile().is_armada2() && db.unit(u.def)
                     .is_some_and(|def| self.specials.cloak_only_weapon_hold(db, u.id, def, &self.subsystems));
-                if u.flags.contains(UnitFlags::WEAPONS_OFF) && !cloak_only || u.hull[0] <= Fixed::ZERO {
+                if u.flags.contains(UnitFlags::WEAPONS_OFF) && !cloak_only && !super::super::weapon_hold::overrides(w) || u.hull[0] <= Fixed::ZERO {
                     return false;
                 }
                 if !self.specials.stasis(u.id, self.clock) {

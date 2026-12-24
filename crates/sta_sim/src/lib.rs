@@ -1264,6 +1264,7 @@ impl Sim {
             self.time_recloaks(&db);
             self.resolve_owner_changes();
             self.step_rank_promotions(&db);
+            self.drop_weapons_gone_down(&db);
             let undecided = self.only_stranded_seats_left(&lost);
             self.victory.step(&self.units, Some(&db), &self.warp_ins, &mut lost, undecided, &mut self.events,
                 |u| self.specials.temporarily_controlled_by(u, self.clock));

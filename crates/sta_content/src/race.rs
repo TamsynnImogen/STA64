@@ -192,8 +192,8 @@ pub struct Loadout {
 /// The crew keys of a race ODF: crew added to the team per second per
 /// starbase, and `planetCrewAccumulationModifier`, the multiplier for a starbase
 /// built while a planet exists. Only Armada I applies the modifier (measured on
-/// the original); the Armada II family stores it and never reads it (read from the
-/// executables, static), so it is `None` there.
+/// the original), so it is `None` in the Armada II family (read from the executables,
+/// static); Roots reads a zero for something else ([`Races::alternative_biomatter`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RaceCrew {
     pub accumulation_rate: Fixed,
@@ -394,6 +394,8 @@ pub struct Races {
     button_sounds: Vec<(String, RaceButtonSounds)>,
     /// `insufficientOfficersEvent` by race key and by ODF stem, races that author one (Armada II family only).
     officer_events: Vec<(String, String)>,
+    /// Races (key and ODF stem) that call the biomatter resource by its other name ([`Races::alternative_biomatter`]).
+    alternative_biomatter: Vec<String>,
     gift_denied: Vec<(String, u8)>,
     /// Each race's `name` as written, trimmed: the original engines match a unit's `race` to it
     /// letter case and all (see [`Races::case_mismatch`]). One entry per `race#` slot, so the
@@ -514,13 +516,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
+                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
+            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
         }
         // Both stock loaders initialise the count to zero before reading it, and the Fleet
         // Operations engines run the stock loader (read from the executables, static). Native
@@ -561,6 +563,7 @@ impl Races {
         let mut log_labels: Vec<(String, RaceLogLabels)> = Vec::new();
         let mut button_sounds: Vec<(String, RaceButtonSounds)> = Vec::new();
         let mut officer_events: Vec<(String, String)> = Vec::new();
+        let mut alternative_biomatter: Vec<String> = Vec::new();
         let mut gift_denied = Vec::new();
         let mut authored_names = Vec::new();
         let mut unit_names: Vec<(String, String)> = Vec::new();
@@ -794,6 +797,14 @@ impl Races {
                         };
                         button_sounds.push((name.clone(), sounds));
                     }
+                    // Roots tests this multiplier for exactly zero, and nothing else; absent it is not zero (read from
+                    // the executable, static). The other Armada II family games never read it.
+                    if profile == Profile::Fo4 && o.f32("planetcrewaccumulationmodifier") == Some(0.0) {
+                        alternative_biomatter.push(name.clone());
+                        if s != name {
+                            alternative_biomatter.push(s.clone());
+                        }
+                    }
                     // The event a producer of the race's team says when a build waits for officers: the Armada II
                     // family reads it from the race ODF; Armada I has no such key (read from the executable, static).
                     if profile != Profile::Sta1Classic
@@ -867,7 +878,7 @@ impl Races {
         collect_latinum_denied.dedup();
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, owner_suffixes, officer_text, log_labels, button_sounds, officer_events, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
+        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, owner_suffixes, officer_text, log_labels, button_sounds, officer_events, alternative_biomatter, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
@@ -878,7 +889,7 @@ impl Races {
                 unit_names.push((r.name.clone(), r.stem.clone()));
             }
         }
-        Races { authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
+        Races { authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
     }
 
     /// The race whose `name` a unit's `race` value matches only when letter case is ignored, if
@@ -1020,6 +1031,12 @@ impl Races {
         &self.officer_events
     }
 
+    /// The races, by key and by ODF stem, whose `planetCrewAccumulationModifier` is zero in Roots: a player of one
+    /// reads the biomatter resource under its other name (`ContentDb::race_alternative_biomatter`).
+    pub(crate) fn alternative_biomatter(&self) -> &[String] {
+        &self.alternative_biomatter
+    }
+
     /// Every race's authored officer text keys, for the content database.
     pub(crate) fn officer_texts(&self) -> &[(String, RaceOfficerText)] {
         &self.officer_text
@@ -1104,6 +1121,18 @@ impl Races {
             TrackRule::AfterFile => file.into_iter().chain(def.music_tracks.iter().cloned()).collect(),
             _ => file.into_iter().collect(),
         }
+    }
+
+    /// The tracks the Fleet Operations 4 engines draw the menu music from, unshuffled: every race of the
+    /// race list in its order, unplayable ones included, with both of its music files and then its
+    /// numbered tracks. A track named more than once stays in more than once (read from the
+    /// executable, static; that both files count after a match as well is inferred).
+    pub fn menu_pool(&self) -> Vec<String> {
+        self.races
+            .iter()
+            .flat_map(|r| r.single_player_music.iter().chain(&r.multiplayer_music).chain(&r.music_tracks))
+            .cloned()
+            .collect()
     }
 
     fn slotted(&self) -> Vec<&RaceDef> {
@@ -1604,6 +1633,21 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_pool_takes_every_race_in_list_order_and_keeps_repeats() {
+        let files: &[(&str, &str)] = &[
+            ("races", "numberOfRaces=3\nrace0=late\nrace1=watcher\nrace2=early"),
+            ("late", "name=qa\ninstantActionSlot=5\nsinglePlayerMusic=\"solo.ogg\"\nmultiPlayerMusic=\"group.ogg\"\ntrack0=\"t0.ogg\"\ntrack1=\"t1.ogg\""),
+            ("watcher", "name=qb\nsinglePlayerMusic=\"\"\ntrack0=\"solo.ogg\"\ntrack1=\"w1.ogg\""),
+            ("early", "name=qc\ninstantActionSlot=0\nmultiPlayerMusic=\"last.ogg\""),
+        ];
+        for profile in [Profile::FleetOps4, Profile::Fo4] {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(files));
+            assert_eq!(races.menu_pool(), ["solo.ogg", "group.ogg", "t0.ogg", "t1.ogg", "solo.ogg", "w1.ogg", "last.ogg"], "{profile:?}");
+        }
+        assert!(Races::default().menu_pool().is_empty());
+    }
+
+    #[test]
     fn reads_races_and_start_keys() {
         let r = races();
         assert_eq!(r.iter().count(), 3);
@@ -1869,6 +1913,25 @@ mod tests {
         }
         let (races, _) = Races::load_with_profile(Profile::Sta1Classic, &mut loader(&files));
         assert!(races.officer_event_table().is_empty(), "Armada I has no such key");
+    }
+
+    /// Roots: a `planetCrewAccumulationModifier` of zero, and only that, picks the biomatter resource's other name;
+    /// no other game reads it that way.
+    #[test]
+    fn a_zero_planet_crew_modifier_names_the_biomatter_resource_differently_in_roots_only() {
+        let files = [
+            ("races", "numberOfRaces=3\nrace0=alpha_odf\nrace1=plain\nrace2=one"),
+            ("alpha_odf", "name=Alpha\ninstantActionSlot=0\nplanetCrewAccumulationModifier = 0"),
+            ("plain", "name=plain\ninstantActionSlot=1"),
+            ("one", "name=one\ninstantActionSlot=2\nplanetCrewAccumulationModifier = 1"),
+        ];
+        for profile in Profile::ALL {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(&files));
+            let db = crate::fake::db().with_alternative_biomatter(races.alternative_biomatter().to_vec());
+            for (race, alternative) in [("ALPHA", true), ("alpha_odf", true), ("plain", false), ("one", false)] {
+                assert_eq!(db.race_alternative_biomatter(race), alternative && profile == Profile::Fo4, "{profile:?} {race}");
+            }
+        }
     }
 
     /// B12: a race keeps the table entry named exactly like it (case counts), else the first entry; the table is

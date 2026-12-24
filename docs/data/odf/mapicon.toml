@@ -7,5 +7,5 @@ purpose = "Minimap icon of constant size; hidden by fog until first explored"
 
 [support]
 status = "yes"
-note = "Read by the object class reader in every game. The consumer was not re-traced."
+note = "Read by the object class reader in every game; the sprite the minimap draws for the object."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

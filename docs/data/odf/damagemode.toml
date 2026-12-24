@@ -6,7 +6,7 @@ kind = "enum;int"
 purpose = "Selects how damage splits between shields and hull (shield-first, hull-only, other modes)"
 
 [support]
-status = "yes"
-note = "A torpedo with damageMode 1 (hull only) that meets raised shields still draws its shield hit, with or without damage (Fleet Operations hooks; read from the executable and the hooks, static). Whether the hooks' pulse and other classes do is not established."
+status = "partial"
+note = "Limit under all three hooks: ordnance a craft fires is complete, but an effect object (class `u_ball_obj`) that carries the weapon fires nothing in STA64, while the engine triggers its weapons on every update (read from the executable, static; #2250). A torpedo with damageMode 1 (hull only) that meets raised shields still draws its shield hit, with or without damage (Fleet Operations hooks; read from the executable and the hooks, static). Whether the hooks' pulse and other classes do is not established."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

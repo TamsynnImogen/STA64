@@ -111,6 +111,28 @@ fn answered(ai: &mut SkirmishController, v: &WorldView, events: &[SimEvent]) -> 
     }).flatten().map(|id| id.0).collect()
 }
 
+/// A hit of a weapon with `registerTargetHit = 0` makes nobody call for help.
+#[test]
+fn a_hit_the_target_does_not_register_calls_no_help() {
+    let db = content(Profile::Fo4);
+    let mut quiet = db.weapons().next().unwrap().clone();
+    quiet.fleet_policy.suppress_retaliation = true;
+    let weapon = db.key(&quiet.odf).unwrap();
+    let mut b = ContentDb::builder().profile(Profile::Fo4);
+    for w in db.weapons() { b = b.weapon(if w.odf == quiet.odf { quiet.clone() } else { w.clone() }); }
+    for u in db.units() { b = b.unit(u.clone()); }
+    let silent = Arc::new(b.build().unwrap());
+    assert_eq!(silent.key(&quiet.odf), Some(weapon));
+    let SimEvent::Hit { target, by, facing, shield, hull, at, .. } = hit(STATION) else { unreachable!() };
+    let hit = SimEvent::Hit { target, by, weapon, facing, shield, hull, at };
+    for (db, calls) in [(&db, true), (&silent, false)] {
+        let mut ai = controller(db, Difficulty::Normal, true);
+        let v = view(db, 30, &field());
+        answered(&mut ai, &v, std::slice::from_ref(&hit));
+        assert_eq!(ai.forced_pass, calls);
+    }
+}
+
 #[test]
 fn a_station_call_forces_a_pass_and_sends_the_idle_strike_forces() {
     let db = content(Profile::Sta2Classic);

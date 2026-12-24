@@ -7,5 +7,5 @@ purpose = "Weapon ODF carried, numbered from 1 with no gaps, paired with a hardp
 
 [support]
 status = "yes"
-note = "Weapon slots are armed from index 1 upward and the reading stops at the first missing index: index 0 and every slot after a gap are never armed (every game; the Fleet Operations hooks stop their slot icon loop at the same place; executable and hooks, static). STA64 follows this in every game profile; Native arms every numbered slot. What an unknown weapon name in a present slot does is not read; STA64 skips it (interim)."
+note = "Weapon slots are armed from index 1 upward and the reading stops at the first missing index: index 0 and every slot after a gap are never armed (every game; the Fleet Operations hooks stop their slot icon loop at the same place; executable and hooks, static). STA64 follows this in every game profile; Native arms every numbered slot. A present slot that names no known weapon stays in the engine's list as an empty entry, so later slots keep their numbers, and it cannot fire (read from the executable, static); STA64 skips it."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

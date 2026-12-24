@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "Replacement gets its own new log entry rather than continuing the original's"
 
 [support]
-status = "yes"
+status = "partial"
+note = "0 continues the old craft's entry in the after-match log, otherwise a new entry starts (read from the hooks, static). STA64 follows it in the vessel log palette; the Admiral's Log ignores replacements."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -531,7 +531,11 @@ fn resource_tip(feed: &HudFeed, layout: Option<&StockLayout>, id: usize) -> Opti
         2 => "DILITHIUM",
         3 => "LATINUM",
         4 => "METAL",
-        5 => "BIOMATTER",
+        5 => {
+            // Roots: the player's race may call it by its other name (read from the executable, static).
+            let race = feed.view.attrs.seats.iter().find(|s| s.player == feed.player).and_then(|s| s.race.as_deref()).unwrap_or("");
+            if feed.content.as_deref().is_some_and(|db| db.race_alternative_biomatter(race)) { "BIOMA_ALT" } else { "BIOMATTER" }
+        }
         _ => return None,
     };
     Some(Tooltip::new(format!("GUI_RD_{stem}_TOOLTIP")).verbose(format!("GUI_RD_{stem}_VTOOLTIP")))
@@ -1452,6 +1456,17 @@ mod tests {
             let other = resource_tip(&officer_feed(profile, "someone"), None, 1).unwrap();
             assert_eq!((other.short.as_str(), other.verbose.as_deref()), ("GUI_RD_OFFICERS_TOOLTIP", Some("GUI_RD_OFFICERS_VTOOLTIP")));
         }
+    }
+
+    /// Roots: the biomatter readout's tooltip keys follow the player's race.
+    #[test]
+    fn the_biomatter_readout_tooltip_takes_the_other_name_for_a_race_that_has_it() {
+        let mut feed = officer_feed(sta_content::Profile::Fo4, "alphan");
+        let tip = |feed: &HudFeed| resource_tip(feed, None, 5).map(|t| (t.short, t.verbose.unwrap())).unwrap();
+        assert_eq!(tip(&feed), ("GUI_RD_BIOMATTER_TOOLTIP".into(), "GUI_RD_BIOMATTER_VTOOLTIP".into()));
+        let db = feed.content.as_deref().unwrap().clone().with_alternative_biomatter(vec!["alphan".into()]);
+        feed.content = Some(Arc::new(db));
+        assert_eq!(tip(&feed), ("GUI_RD_BIOMA_ALT_TOOLTIP".into(), "GUI_RD_BIOMA_ALT_VTOOLTIP".into()));
     }
 
     #[test]
