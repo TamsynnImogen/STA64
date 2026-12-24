@@ -51,8 +51,17 @@ pub const KEY_LOAD_DELAY: &str = "LOAD_DELAY";
 /// own name in the install's model folder).
 pub const LOGO_MODEL: &str = "logo";
 
-/// The original draws a 4:3 picture (data: measured on a frame, pillarboxed on wide windows).
-pub const PICTURE_ASPECT: f32 = 4.0 / 3.0;
+/// The engine shows the logo model straight ahead through a camera with this vertical field of
+/// view, at this distance from the model's origin (exe, static; the resulting size and place
+/// checked on one frame of the original at 4:3). So the window's height alone sets the scale:
+/// the picture is never squeezed, a wide window shows more beside it and a narrow one cuts its
+/// sides. INTERIM for other shapes: that a wide window behaves so is inferred from the camera and
+/// from where mods paint the bar's frame, not yet seen on a wide frame of the original.
+const PICTURE_FOV: f32 = std::f32::consts::FRAC_PI_4;
+const PICTURE_DISTANCE: f32 = 700.0;
+
+/// Tile edges closer than this (model units, well under a pixel) are one edge.
+const EDGE_WELD: f32 = 0.25;
 
 /// INTERIM: the tip face and colour are not in the ODF; white, at a size whose line pitch
 /// is about 0.021 of the picture's height (measured on one frame), in 1080-line UI units.
@@ -285,17 +294,17 @@ pub struct LogoPart {
     pub texture: String,
 }
 
-/// A backdrop quad: its texture and where it sits in the 4:3 box, `[left, top, width, height]`
-/// as fractions of the box.
+/// A backdrop quad: its texture and where it sits, `[left, top, right, bottom]` in model units
+/// from the model's origin (the middle of the window), right and down positive.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LogoQuad {
     pub texture: String,
-    pub rect: [f32; 4],
+    pub edges: [f32; 4],
 }
 
-/// The model's parts as quads in a box. INTERIM: the picture is the model's whole extent
-/// stretched to the box (not cropped or letter-boxed); the two axes of widest span are the
-/// picture's, and each quad shows its whole texture.
+/// The model's parts as quads. The two axes of widest span are the picture's; each quad shows its
+/// whole texture, whatever its size in pixels. Edges that neighbours share come out equal, so
+/// [`LogoQuad::pixels`] rounds them to the same pixel.
 pub fn logo_quads(parts: &[LogoPart]) -> Vec<LogoQuad> {
     let all = parts.iter().flat_map(|p| p.points.iter().copied());
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -318,21 +327,48 @@ pub fn logo_quads(parts: &[LogoPart]) -> Vec<LogoQuad> {
     if span(u) <= 0.0 || span(v) <= 0.0 {
         return Vec::new();
     }
-    parts
+    let mut quads: Vec<LogoQuad> = parts
         .iter()
         .filter(|p| !p.points.is_empty() && !p.texture.is_empty())
         .map(|p| {
-            let range = |a: usize| {
-                let (mn, mx) = p.points.iter().fold((f32::MAX, f32::MIN), |(mn, mx), q| (mn.min(q[a]), mx.max(q[a])));
-                ((mn - lo[a]) / span(a), (mx - lo[a]) / span(a))
-            };
+            let range = |a: usize| p.points.iter().fold((f32::MAX, f32::MIN), |(mn, mx), q| (mn.min(q[a]), mx.max(q[a])));
             let (x0, x1) = range(u);
             let (y0, y1) = range(v);
             // Model Y points up, the screen's down.
-            let (top, bottom) = if v == 1 { (1.0 - y1, 1.0 - y0) } else { (y0, y1) };
-            LogoQuad { texture: p.texture.clone(), rect: [x0, top, x1 - x0, bottom - top] }
+            let (top, bottom) = if v == 1 { (-y1, -y0) } else { (y0, y1) };
+            LogoQuad { texture: p.texture.clone(), edges: [x0, top, x1, bottom] }
         })
-        .collect()
+        .collect();
+    weld_edges(&mut quads, [0, 2]);
+    weld_edges(&mut quads, [1, 3]);
+    quads
+}
+
+/// Give edges of one axis (`sides` of [`LogoQuad::edges`]) that nearly coincide one value.
+fn weld_edges(quads: &mut [LogoQuad], sides: [usize; 2]) {
+    let mut lines: Vec<f32> = quads.iter().flat_map(|q| sides.map(|s| q.edges[s])).collect();
+    lines.sort_by(f32::total_cmp);
+    lines.dedup_by(|next, kept| *next - *kept < EDGE_WELD);
+    for q in quads {
+        for s in sides {
+            // The kept lines are ascending: an edge belongs to the last one not beyond it.
+            let at = lines.partition_point(|l| *l <= q.edges[s]);
+            q.edges[s] = lines[at.max(1) - 1];
+        }
+    }
+}
+
+impl LogoQuad {
+    /// The quad in a window of `window` physical pixels: `[left, top, width, height]`, whole
+    /// pixels. Each edge is rounded by itself, so two quads that share an edge neither overlap
+    /// nor leave a gap. The rectangle may run past the window, which cuts it.
+    pub fn pixels(&self, window: [f32; 2]) -> [f32; 4] {
+        let scale = window[1] / (2.0 * PICTURE_DISTANCE * (PICTURE_FOV * 0.5).tan());
+        let at = |edge: f32, extent: f32| (extent * 0.5 + edge * scale).round();
+        let [left, top, right, bottom] = self.edges;
+        let (l, t) = (at(left, window[0]), at(top, window[1]));
+        [l, t, at(right, window[0]) - l, at(bottom, window[1]) - t]
+    }
 }
 
 /// The parts of a parsed model in model space.
@@ -571,11 +607,41 @@ pub(crate) mod tests {
         LogoPart { points: vec![[x[0], y[0], 0.0], [x[1], y[0], 0.0], [x[1], y[1], 0.0], [x[0], y[1], 0.0]], texture: texture.into() }
     }
 
+    /// Window shapes and sizes: 4:3, 5:4, 16:10, 16:9, 21:9, 32:9, small, odd (a title bar takes
+    /// some lines), and taller than wide.
+    pub(crate) const WINDOWS: [[f32; 2]; 14] = [
+        [1024.0, 768.0], [1600.0, 1200.0], [1280.0, 1024.0], [1680.0, 1050.0], [1920.0, 1200.0], [1920.0, 1080.0], [2560.0, 1440.0],
+        [3440.0, 1440.0], [5120.0, 1440.0], [640.0, 360.0], [801.0, 603.0], [1920.0, 1009.0], [1359.0, 979.0], [900.0, 1600.0],
+    ];
+
+    /// A picture of `cols` by `rows` equal square tiles of side `side`, the origin in its middle.
+    pub(crate) fn grid(cols: i32, rows: i32, side: f32) -> Vec<LogoQuad> {
+        let mut parts = Vec::new();
+        for r in 0..rows {
+            for c in 0..cols {
+                let x = (c as f32 - cols as f32 / 2.0) * side;
+                let y = (rows as f32 / 2.0 - r as f32) * side;
+                parts.push(part([x, x + side], [y - side, y], &format!("invented_{r}_{c}")));
+            }
+        }
+        logo_quads(&parts)
+    }
+
+    /// Three upright strips of uneven width, with the tiny misfits a model file can have.
+    pub(crate) fn strips() -> Vec<LogoQuad> {
+        logo_quads(&[
+            part([-450.0, -170.02], [-250.0, 250.0], "invented_left"),
+            part([-170.0, 169.98], [-250.0, 250.01], "invented_middle"),
+            part([170.0, 450.0], [-250.01, 250.0], "invented_right"),
+        ])
+    }
+
     #[test]
-    fn logo_quads_tile_the_box_in_screen_axes() {
-        let q = logo_quads(&[part([-30.0, -10.0], [-10.0, 10.0], "a"), part([-10.0, 10.0], [-10.0, 10.0], "b"), part([10.0, 30.0], [-10.0, 10.0], "c")]);
-        let rects: Vec<_> = q.iter().map(|q| (q.texture.as_str(), q.rect.map(|v| (v * 1000.0).round() / 1000.0))).collect();
-        assert_eq!(rects, [("a", [0.0, 0.0, 0.333, 1.0]), ("b", [0.333, 0.0, 0.333, 1.0]), ("c", [0.667, 0.0, 0.333, 1.0])]);
+    fn logo_quads_keep_model_units_about_the_origin() {
+        // Off the middle to the right: the model's origin, not its extent, is the middle.
+        let q = logo_quads(&[part([-30.0, -10.0], [-10.0, 10.0], "a"), part([-10.0, 10.0], [-10.0, 10.0], "b"), part([10.0, 50.0], [-10.0, 10.0], "c")]);
+        let rects: Vec<_> = q.iter().map(|q| (q.texture.as_str(), q.edges)).collect();
+        assert_eq!(rects, [("a", [-30.0, -10.0, -10.0, 10.0]), ("b", [-10.0, -10.0, 10.0, 10.0]), ("c", [10.0, -10.0, 50.0, 10.0])]);
         assert!(logo_quads(&[]).is_empty());
         assert!(logo_quads(&[part([0.0, 0.0], [0.0, 0.0], "flat")]).is_empty());
     }
@@ -583,8 +649,77 @@ pub(crate) mod tests {
     #[test]
     fn logo_quads_flip_model_y_to_screen_down() {
         let q = logo_quads(&[part([0.0, 10.0], [0.0, 5.0], "low"), part([0.0, 10.0], [5.0, 10.0], "high")]);
-        assert_eq!(q[0].rect, [0.0, 0.5, 1.0, 0.5]);
-        assert_eq!(q[1].rect, [0.0, 0.0, 1.0, 0.5]);
+        assert_eq!(q[0].edges, [0.0, -5.0, 10.0, 0.0]);
+        assert_eq!(q[1].edges, [0.0, -10.0, 10.0, -5.0]);
+    }
+
+    /// The window's height alone sets the picture's scale, the same on both axes.
+    #[test]
+    fn the_picture_is_undistorted_and_centred_in_every_window() {
+        let picture = &logo_quads(&[part([-400.0, 400.0], [-250.0, 250.0], "whole")])[0];
+        for [w, h] in WINDOWS {
+            let [x, y, pw, ph] = picture.pixels([w, h]);
+            // Rounding moves each edge by half a pixel at most.
+            assert!((pw - ph * 1.6).abs() <= 2.7, "{w}x{h}: {pw}x{ph} is not 8:5");
+            assert!((x + pw / 2.0 - w / 2.0).abs() <= 0.5 && (y + ph / 2.0 - h / 2.0).abs() <= 0.5, "{w}x{h}: off centre");
+            let units = 2.0 * PICTURE_DISTANCE * (PICTURE_FOV / 2.0).tan();
+            assert!((ph - 500.0 / units * h).abs() <= 1.0, "{w}x{h}: height {ph}");
+        }
+        // Same height, any width: the same size; a narrow window cuts the sides.
+        let size = |w| { let [_, _, pw, ph] = picture.pixels([w, 1080.0]); [pw, ph] };
+        assert_eq!(size(1440.0), size(1920.0));
+        assert_eq!(size(1920.0), size(2520.0));
+        assert!(picture.pixels([1080.0, 1080.0])[0] < 0.0);
+    }
+
+    /// Neighbours share their edge pixel in every window: no gap, no overlap, and whole pixels.
+    #[test]
+    fn tiles_meet_without_gap_or_overlap() {
+        let end = |r: [f32; 4]| [r[0] + r[2], r[1] + r[3]];
+        for window in WINDOWS.into_iter().chain((700..1100).map(|h| [1366.0, h as f32])) {
+            for (cols, rows, side) in [(3, 2, 250.0), (4, 3, 171.3), (1, 1, 500.0), (5, 1, 99.9)] {
+                let px: Vec<_> = grid(cols, rows, side).iter().map(|q| q.pixels(window)).collect();
+                assert_eq!(px.len(), (cols * rows) as usize);
+                for r in 0..rows as usize {
+                    for c in 0..cols as usize {
+                        let n = r * cols as usize + c;
+                        assert!(px[n].iter().all(|v| v.fract() == 0.0) && px[n][2] > 0.0 && px[n][3] > 0.0, "{window:?}: {:?}", px[n]);
+                        if c > 0 {
+                            assert_eq!(end(px[n - 1])[0], px[n][0], "{window:?}: columns {} and {c}", c - 1);
+                        }
+                        if r > 0 {
+                            assert_eq!(end(px[n - cols as usize])[1], px[n][1], "{window:?}: rows {} and {r}", r - 1);
+                        }
+                    }
+                }
+            }
+            let px: Vec<_> = strips().iter().map(|q| q.pixels(window)).collect();
+            assert_eq!([end(px[0])[0], end(px[1])[0]], [px[1][0], px[2][0]], "{window:?}: uneven strips");
+            assert!(px.iter().all(|r| (r[1], r[3]) == (px[0][1], px[0][3])), "{window:?}: one top and one bottom");
+        }
+    }
+
+    /// An authored picture with a bar frame painted into it, and the ODF rectangles that put the
+    /// bar and the tip into it on a 16:9 window: they lie inside it at every 16:9 size.
+    #[test]
+    fn bar_and_tip_lie_in_the_frames_painted_into_the_picture() {
+        let frame = |edges| LogoQuad { texture: "frame".into(), edges };
+        // The painted places, in model units from the middle.
+        let (bar_frame, tip_frame) = (frame([-360.0, 200.0, 360.0, 240.0]), frame([-300.0, -260.0, 300.0, -200.0]));
+        let cfg = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarPositionX = 0.16\nloadbarWidth = 0.68\nloadbarPositionY = 0.86\nloadbarHeight = 0.04\ntipPositionX = 0.22\ntipPositionY = 0.07\ntipWidth = 0.56\n"));
+        for w in [640.0, 1280.0, 1600.0, 1920.0, 2560.0, 3840.0] {
+            let window = [w, w * 9.0 / 16.0];
+            let [x, y, fw, fh] = bar_frame.pixels(window);
+            let b = cfg.bar.fill_rect(1.0, window);
+            let (l, t, r, bottom) = (b[0] * window[0], b[1] * window[1], (b[0] + b[2]) * window[0], (b[1] + b[3]) * window[1]);
+            assert!(l >= x && r <= x + fw && t >= y && bottom <= y + fh, "{window:?}: bar {l},{t}..{r},{bottom} in {x},{y} {fw}x{fh}");
+            // It fills the frame rather than floating in it.
+            assert!(r - l > fw * 0.9, "{window:?}");
+            let [x, y, fw, fh] = tip_frame.pixels(window);
+            let tip = &cfg.tip_layout;
+            let (l, r, t) = (tip.text_pos[0] * window[0], (tip.text_pos[0] + tip.text_width) * window[0], tip.text_pos[1] * window[1]);
+            assert!(l >= x && r <= x + fw && t >= y && t < y + fh, "{window:?}: tip {l}..{r} at {t}");
+        }
     }
 
     const FO: sta_content::Profile = sta_content::Profile::Fo3;
@@ -658,6 +793,12 @@ pub(crate) mod tests {
         assert!(hold_secs(&vfs).is_some(), "the delay key is in the art config");
         let plan = StockPlan::build(&vfs, true, FO, 1).unwrap();
         assert!(!plan.quads.is_empty(), "the logo model gives a backdrop");
-        assert!(plan.quads.iter().all(|q| q.rect.iter().all(|v| (-1e-4..=1.0001).contains(v))), "{:?}", plan.quads);
+// The picture is about as high as the window and its tiles leave no hole.
+        let px: Vec<_> = plan.quads.iter().map(|q| q.pixels([1920.0, 1080.0])).collect();
+        let fold = |f: fn(f32, f32) -> f32, v: fn(&[f32; 4]) -> f32| px.iter().map(v).reduce(f).unwrap();
+        let (l, r) = (fold(f32::min, |p| p[0]), fold(f32::max, |p| p[0] + p[2]));
+        let (t, b) = (fold(f32::min, |p| p[1]), fold(f32::max, |p| p[1] + p[3]));
+        assert!((0.9..1.1).contains(&((b - t) / 1080.0)), "{px:?}");
+        assert_eq!(px.iter().map(|p| p[2] * p[3]).sum::<f32>(), (r - l) * (b - t), "{px:?}");
     }
 }

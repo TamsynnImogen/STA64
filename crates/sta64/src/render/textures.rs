@@ -99,6 +99,22 @@ impl Loader<'_> {
         handle
     }
 
+    /// A colour texture that shows once across a flat picture's tile: its edge pixels do not blend
+    /// with the opposite edge, as a hull texture's do, so tiles set side by side show no line.
+    pub fn picture_tile(&mut self, name: &str) -> Option<Handle<Image>> {
+        let key = format!("p:{}", name.to_ascii_lowercase());
+        if let Some(h) = self.cache.map.get(&key) {
+            return h.clone();
+        }
+        let img = sta_assets::find_texture(self.vfs, name).and_then(|(path, fmt)| self.decode_colour(&path, fmt).map_err(|e| warn!("{path}: {e}")).ok());
+        let handle = img.map(|mut i| {
+            i.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::linear()); // clamps to the edge
+            self.images.add(i)
+        });
+        self.cache.map.insert(key, handle.clone());
+        handle
+    }
+
     /// A normal map built from the height map `name`.
     pub fn normal_from_height(&mut self, name: &str) -> Option<Handle<Image>> {
         self.height_image(format!("n:{}", name.to_ascii_lowercase()), |vfs| sta_assets::find_texture(vfs, name))
