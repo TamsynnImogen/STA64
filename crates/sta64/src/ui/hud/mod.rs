@@ -223,7 +223,7 @@ impl Plugin for HudPlugin {
                     .run_if(not(crate::ui::presentation::cutscene_running)),
             ).chain().after(bevy::input::InputSystems).after(crate::input::input_map::track_double_clicks).after(crate::cheats::input::handle_input))
             .add_systems(Update, (pointer, special_hotkeys::sync_controls).before(GameSet::Input))
-            .add_systems(Update, (hovered_weapon_range, stock::draw_fire_arcs)
+            .add_systems(Update, (stock::range_rings::circles.pipe(stock::range_rings::draw), stock::draw_fire_arcs)
                 .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>))
             .add_systems(
                 Update,
@@ -490,28 +490,6 @@ fn pointer(
     });
     if out.0 != over {
         out.0 = over;
-    }
-}
-
-fn hovered_weapon_range(
-    feed: Res<HudFeed>,
-    buttons: Query<(&GridCell, &crate::ui::theme::WidgetState)>,
-    mut gizmos: Gizmos,
-) {
-    let Some(weapon) = buttons.iter().find_map(|(cell, state)| {
-        if *state != crate::ui::theme::WidgetState::Hovered { return None; }
-        match cell.0 {
-            Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => model::selected_special_weapon(&feed, slot),
-            Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) => stock::a1::speed::special_weapon(&feed, position),
-            _ => None,
-        }
-    }).filter(|w| w.fleet_policy.display_range) else { return; };
-    let range = weapon.fleet_policy.visible_range.unwrap_or(weapon.range).to_f32();
-    if range <= 0.0 { return; }
-    for unit in feed.own_selection().into_iter().filter_map(|id| feed.view.unit(id)) {
-        let [x, y, z] = unit.pos.to_f32();
-        let ring = Isometry3d::new(Vec3::new(x, y + 1.0, -z), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
-        gizmos.circle(ring, range, Color::srgba(0.38, 0.78, 0.95, 0.62)).resolution(96);
     }
 }
 

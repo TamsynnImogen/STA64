@@ -670,7 +670,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             single_selection: r.flag("showInMultiSelect") == Some(false),
             hide_without_tech: profile == crate::Profile::Fo3 && r.flag("showOnlyIfHasTech") == Some(true),
             display_range: r.flag("showRange") == Some(true),
-            visible_range: r.num("visibleRange").filter(|v| *v > 0.0).map(Fixed::from_f64),
+            visible_range: r.num("visibleRange").map(Fixed::from_f64),
             ..Default::default()
         };
     }
@@ -1892,6 +1892,11 @@ mod tests {
             let p = w.fleet_policy;
             assert_eq!((w.preserve_status, p.override_subsystem, p.shift_hardpoint, p.display_range), (fo, fo, fo, fo), "{profile:?}");
             assert_eq!(p.visible_range, fo.then(|| Fixed::from_int(321)), "{profile:?}");
+            for (written, read) in [("0", 0), ("-40", -40)] {
+                let odf = sta_odf::resolve("gun", &mut |_| Some(format!("classLabel = \"cannonimp\"\nvisibleRange = {written}\n"))).unwrap();
+                let p = weapon_def_for_profile("gun", &odf, None, profile, false, &mut Vec::new()).0.fleet_policy;
+                assert_eq!(p.visible_range, fo.then(|| Fixed::from_int(read)), "as written, {profile:?}");
+            }
             assert_eq!(w.cannon_targets.map(|t| (t.primary, t.extra)), fo.then_some((false, 2)), "{profile:?}");
             assert_eq!((w.hull_impact.as_deref(), w.shield_impact.as_deref()), if fo { (Some("bang"), Some("fizz")) } else { (None, None) }, "{profile:?}");
             assert_eq!(p.suppress_retaliation, fo, "{profile:?}");

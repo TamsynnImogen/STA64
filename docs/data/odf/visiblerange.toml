@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Override for the range circle displayed by showRange; visual only"
 
 [support]
-status = "partial"
-note = "Replaces the range drawn by `showRange`. Each craft uses its own matching weapon's value, and a value of zero or below is taken as written (read from the hooks, static). STA64 draws the ring for special-weapon buttons only, not for the weapon icons of the selected-unit panel, uses one weapon's value for every selected craft, and replaces a value of zero or below by the weapon's range."
+status = "yes"
+note = "The radius drawn for `showRange`, each craft by the value of its own first equivalent weapon (see `showRange`); absent: the weapon's own `range`. Taken as written: zero draws nothing, a negative value the ring of its absolute value (read from the hooks, static)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

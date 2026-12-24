@@ -5,6 +5,7 @@ status: partial
 sidebar:
   order: 2
 sources:
+  - crates/sta64/src/ui/hud/stock/range_rings.rs
   - crates/sta64/src/ui/hud/stock/shield_ring.rs
   - crates/sta_content/src/gui_cfg.rs
   - crates/sta64/src/ui/hud/stock/layout.rs
@@ -196,6 +197,32 @@ absent keeps the faction palette.
 Weapon pictures placed with `weapon<n>IconPos` in a unit ODF appear in the Fleet
 Operations profiles and Roots only; stock Armada II and Armada I have no reader,
 and Native content shows none.
+
+### Range rings
+
+Fleet Operations 3.x and 4 and Roots draw circles on the map while the pointer rests on
+something with a reach. Armada I, stock Armada II and Native draw none.
+
+| Pointer on | Ring |
+|---|---|
+| a special weapon's button | one for every selected craft that carries an equivalent weapon (same `classLabel`, `ordName` and `buttonSlot`), each by its own weapon's keys |
+| a weapon picture of the selected unit | for that unit. A special weapon's picture draws it once the weapon is researched; in Fleet Operations 3.x only a weapon with `showOnlyIfHasTech = 1` waits for that |
+| the sensor system, picture or text | your own unit's scan range at the moment, green |
+| the weapons system, picture or text | your own unit's longest range of all weapons, cyan, and of its regular weapons, red |
+| the map, while you place a building | its `rangeScan`, faint green, and the longest range of its regular weapons, red |
+
+The first two ask the weapon ODF:
+
+```ini
+showRange = 1       // default 0: no ring
+visibleRange = 450  // optional: the radius to draw; without it the weapon's own range
+```
+
+`visibleRange` changes the drawing only, not how far the weapon fires. `0` draws nothing. If
+a craft carries several equivalent weapons, special or not, the first one in its list
+counts for all of them: two such guns with different ranges both show the first one's ring.
+Give them different `buttonSlot`s to tell them apart. An enemy you no longer see has no ring. The rings of weapons are
+red, in Fleet Operations 3.x dark purple; no key changes the colours.
 
 ### Effect bar
 
