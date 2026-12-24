@@ -213,15 +213,29 @@ that button. A new mode keeps the same place when free, or takes the highest
 free place. A second ship can therefore bring a mode from its hidden place
 0 into view when the first ship already occupies place 0 in the selection.
 
-A press orders every selected ship that carries the mode and can fire it now.
-Each ship fires its own first weapon of that mode. If any of those ships has
-the weapon switched on, a press switches it off on those ships and leaves the
+A press orders every selected ship that carries the mode and has its technology,
+also one that cannot fire it now (out of energy, recharging, weapons down), and
+the button is enabled while there is any such ship. Each ship uses its own first
+weapon of that mode. For a ship that cannot fire now:
+
+- A special without a target is tried once. Nothing fires, and the ship does not
+  try again when the weapon is ready.
+- A special with a target replaces the ship's orders and the ship closes in. If
+  the weapon is ready on arrival it fires. If it is still recharging or short of
+  energy in reach, the order is used up without a shot. While the weapons are
+  down the order is kept, until they are back, another order comes or the target
+  is lost.
+- STA64 does not do this yet for ram weapons, transwarp drives, terrain artillery
+  and weapons that need several ships: such a ship ignores the order.
+
+If any of those ships has the weapon switched on, a press switches it off on those ships and leaves the
 others alone. Hold Shift to switch it on instead. Only ships that can fire the
 weapon now count for the button's light: in stock Armada II all of them must
 have it on for the button to light up, in Fleet Operations one is enough. A
 ship that cannot fire it now (out of energy, recharging, weapons down) neither
-lights the button nor keeps it dark. STA64 counts a ship whose weapon is on as
-able to fire it; the original's answer for that case is not known yet.
+lights the button nor keeps it dark; stock Armada II itself counts such a ship
+too, so there one more button stays dark than in STA64. A ship whose weapon is on
+always counts.
 
 ```ini title="mylight_net.odf and myheavy_net.odf (weapons)"
 ; Same class and ordnance: one button in stock Armada II.
@@ -270,7 +284,9 @@ weapon changes what the craft is doing, by keys of the weapon:
   in and fires once in reach, then takes the follow-up below. A new order
   cancels it. If the special is not ready when the craft comes in reach (its
   reload still runs, or it lacks special energy or ammunition), nothing fires
-  and the order ends there, with the same follow-up.
+  and the order ends there, with the same follow-up. A fully cloaked craft whose
+  weapon does not set `cloakEnable` decloaks once in reach and then fires; for a
+  special at a point only Roots does so.
 - `switchToAttack` (absent: on). Once the special has fired, an enemy target
   whose ordnance does not set `forceInvalidateTarget` becomes an attack order
   on it; any other special becomes an attack order without a target, which a

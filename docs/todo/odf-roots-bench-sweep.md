@@ -3,7 +3,7 @@
 ## Follow-ups
 
 - [ ] Roots "Team Colors" graphics option (off by default in the original): with it off, hulls and projections show no team or race colour at all (measured). STA64 always draws the team colour. Whether to add the option, and its default, is Cedric's decision.
-- [ ] `buttonSlot`, every Armada II profile: a palette press goes to every selected craft whose weapon is researched, also one that is recharging, short of energy or has its weapons switched off (read from the executable, static), and such a craft keeps the order; STA64 leaves those craft out of the press (`ui/hud/commands.rs` `special_ready_members`), and its sim refuses an order it cannot carry out now. Read how long the original keeps the order before following it.
+- [x] `buttonSlot`, every Armada II profile: a palette press goes to every selected craft whose weapon is researched, ready or not. How long the original keeps the order is read now: only while the weapons are off or a cloak holds them; a recharging or short weapon spends it without a shot. What is left: docs/todo/odf-buttonslot-kept-orders.md.
 - [ ] The popup palette mode is a player option of the palette (off by default in Roots, measured): a palette feature, continues the line in docs/todo/odf-special-hotkeys.md.
 - [x] 3D sound fade, Evolution and Roots: a square between the minimum and maximum distance, silent at the maximum, from the lowered listener, without `rolloffFactor` (read from the hook and its sound system, static; it gives the levels measured in Roots). Ambient loops follow it too.
 - [ ] Sounds that follow their object: warp sounds and an explosion or hit on a moving ship still stay where they started (`audio/sfx.rs`); read which of them the original attaches to an object.
