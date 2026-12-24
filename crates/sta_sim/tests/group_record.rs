@@ -202,6 +202,63 @@ fn slots_go_by_priority_list_then_distance_and_scale_by_largest_radius() {
     assert_eq!(g.min_warp_speed, fx(400));
 }
 
+/// `db` with the engine's class radius set on the named units, as loading gives it from their models
+/// in the Armada II family.
+fn with_class_radii(db: &ContentDb, radii: &[(&str, Fixed)]) -> Arc<ContentDb> {
+    let mut b = ContentDb::builder().profile(db.profile()).features(db.features());
+    for w in db.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in db.units() {
+        let mut u = u.clone();
+        if let Some((_, r)) = radii.iter().find(|(odf, _)| *odf == u.odf) {
+            u.build_radius = *r;
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().expect("builds").with_rules(db.rules().clone()).with_formations(db.formations().clone()))
+}
+
+/// The formation is scaled by the largest *class* radius of the members (the fitted and padded
+/// one), whether it is above or below the collision radius, and by the collision radius where the
+/// content has no class radius (as on every profile outside the Armada II family). A class radius
+/// that a negative `shieldPad` padded down to next to nothing does not widen the formation, and
+/// the floor holds.
+#[test]
+fn the_formation_scale_is_the_largest_class_radius() {
+    const FRM: &str = "char formationName[16] = \"Pair\";\n\
+        int m_formationID = 0;\n\
+        float m_shipRadius = 0.5;\n\
+        Row formationSpec[8] = {\n\
+            0,  0.0, 0.0,  0.0, 'A', 'B', '?', '-', '-', '-', '-',\n\
+            1,  1.0, 0.0, -1.0, 'B', 'A', '?', '-', '-', '-', '-',\n\
+        };\n";
+    let sliver = Fixed::from_f64(0.05);
+    // (class radius of the large craft, of the small one, the scale radius expected); the collision
+    // radii are 100 and 50.
+    let cases: [(&[(&str, Fixed)], Fixed); 6] = [
+        (&[], fx(100)),
+        (&[("fx_type_a", fx(150)), ("fx_type_b", fx(60))], fx(150)),
+        (&[("fx_type_a", fx(80)), ("fx_type_b", fx(60))], fx(80)),
+        (&[("fx_type_a", fx(60)), ("fx_type_b", fx(90))], fx(90)),
+        (&[("fx_type_a", sliver), ("fx_type_b", fx(60))], fx(60)),
+        (&[("fx_type_a", sliver), ("fx_type_b", sliver)], FORMATION_RADIUS_FLOOR),
+    ];
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = custom_db(profile, "float FORMATION_SPACING = 100.0;\n", &[("ai/formations/pair.frm", FRM)]);
+        for (radii, expected) in cases {
+            let mut sim = sim_with(with_class_radii(&db, radii));
+            let ahead = (Fixed::ZERO, Fixed::ONE);
+            let a = spawn(&mut sim, "fx_type_a", 0, v(0, 0), ahead);
+            let b = spawn(&mut sim, "fx_type_b", 0, v(200, -200), ahead);
+            sim.step(&[mv(0, &[a, b], v(0, 3000), None)]);
+            let g = sim.group_of(a).expect("group");
+            let side = expected * fx(2);
+            assert_eq!(g.member(b).unwrap().offset, Vec3 { x: side, y: Fixed::ZERO, z: -side }, "{profile:?} {radii:?}");
+        }
+    }
+}
+
 #[test]
 fn zero_radius_authored_units_use_the_floor_for_formation_scale() {
     // fake::db_with_formations() units have radius 0 -> floor of 28 applies.

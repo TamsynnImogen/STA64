@@ -9,6 +9,7 @@ sources:
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/kinematics.rs
   - crates/sta_sim/src/movement.rs
+  - crates/sta_sim/src/group.rs
   - crates/sta_content/src/rules.rs
   - crates/sta64/src/input/where_point.rs
   - crates/sta_ai/src/skirmish/fleets.rs
@@ -136,6 +137,18 @@ A guard flies at its own speed (the original matches it to the ward's speed,
 as for formation followers), turns toward an enemy at its own turn rate, and
 takes as the ward's attacker the nearest enemy aiming at the ward (STA64 keeps
 no record of who hit the ward last). All three are interim. Armada I keeps its own guard rule. Native keeps STA64's own station.
+
+## Formation spacing
+
+A formation file gives its slots in units of its own `m_shipRadius`. In
+Armada II and the Fleet Operations profiles the whole formation is scaled by
+the largest ship in the group: by its class radius, the longest axis of its
+shield ellipsoid, fitted to the model and grown by `shieldPad` as described
+under "Station collision". So one ship with a large model or a large
+`shieldPad` spreads the whole group, and a negative `shieldPad` tightens it.
+A group of small ships is never packed closer than a radius of 28. `shieldPad`
+does not change how close ships may pass each other, or which gaps a group
+flies through: both go by the model's size without the pad.
 
 ## Formations past solids
 

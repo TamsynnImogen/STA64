@@ -20,10 +20,10 @@
 //!   formation is centred on the cluster's centroid, oriented along the mean
 //!   of its members' headings, and each slot's offset (stored in multiples of
 //!   `FORMATION_SPACING`, like `m_shipRadius`) is scaled to world units as
-//!   `slot.offset * (max(largest_member_radius, 28) / m_shipRadius)` (INTERIM:
-//!   uses `UnitDef::radius` until SIM-32 lands; the 28-unit floor is STA64's
-//!   own interim value and stays in `sta_sim` until moved into `GroupRules`
-//!   under G12). Each slot goes to the nearest unassigned
+//!   `slot.offset * (max(largest_member_radius, 28) / m_shipRadius)`, where a
+//!   member's radius is its engine class radius in the Armada II family
+//!   ([`UnitDef::class_radius`]; the 28-unit floor stays in `sta_sim` until moved
+//!   into `GroupRules` under G12). Each slot goes to the nearest unassigned
 //!   craft whose `shipType` letter appears earliest in the slot's priority list
 //!   (`?` matches any craft). Content without formation files falls back to
 //!   SIM-02's hard-coded formation kinds (`FORM_NONE`..`FORM_WEDGE`), and
@@ -51,7 +51,7 @@ pub(crate) mod solids;
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use sta_content::{BuiltIn, ContentDb, Formation, GroupRules, Profile};
+use sta_content::{BuiltIn, ContentDb, Formation, GroupRules, Profile, UnitDef};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
 use crate::command::{MoveMode, Order};
@@ -59,8 +59,8 @@ use crate::movement::{FORM_NONE, FORM_WEDGE, fallback_slots};
 use crate::world::{Entities, Fnv};
 use crate::Sim;
 
-/// Minimum formation scale radius, world units (STA64's own interim floor on
-/// `UnitDef::radius` until SIM-32 lands and until this constant moves into
+/// Minimum formation scale radius, world units: the floor on the largest member's
+/// class radius (read from the executable, static; moves into
 /// `sta_content::GroupRules` under G12).
 pub const FORMATION_RADIUS_FLOOR: Fixed = Fixed::from_int(28);
 
@@ -930,13 +930,16 @@ fn assign_content_slots(
         .or_else(|| unit_vec_xz(cluster_dest.x - centroid.x, cluster_dest.z - centroid.z))
         .unwrap_or((Fixed::ZERO, Fixed::ONE));
 
-    // Scale by largest member radius over m_shipRadius (G3; floor 28, INTERIM until SIM-32).
+    // Scale by the largest member's class radius over m_shipRadius (G3; floor 28). Armada II family:
+    // the engine's own class radius, the largest axis of the fitted and padded shield ellipsoid (read
+    // from the executable, static, the same in stock and Roots); content without one, and the other
+    // profiles, count the collision radius.
     // Both `slot.offset` and `formation.radius` are in multiples of `FORMATION_SPACING`, so
     // `slot.offset * (max_r / formation.radius)` scales directly to world units without
     // multiplying and dividing by `spacing`.
     let max_r = members_ids
         .iter()
-        .map(|&id| sim.unit(id).map_or(Fixed::ZERO, |u| sim.full_radius(u.def)))
+        .map(|&id| sim.unit(id).and_then(|u| db.unit(u.def)).map_or(Fixed::ZERO, UnitDef::class_radius))
         .fold(FORMATION_RADIUS_FLOOR, Fixed::max);
     let scale = if formation.radius > Fixed::ZERO {
         max_r / formation.radius
