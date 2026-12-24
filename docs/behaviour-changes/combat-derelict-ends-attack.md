@@ -1,4 +1,4 @@
-# PR #0: An attack ends when its target loses its crew, unless a computer owns the attacker
+# PR #2680: An attack ends when its target loses its crew, unless a computer owns the attacker
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
