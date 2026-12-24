@@ -1,4 +1,4 @@
-# PR #0: An order to a whole formation reaches every ship
+# PR #2677: An order to a whole formation reaches every ship
 
 Evidence grade: an error in STA64, not a rule read from the originals. Synthetic regression tests.
 
