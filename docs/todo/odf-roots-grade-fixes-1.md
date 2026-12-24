@@ -13,7 +13,6 @@ Keys an audit found graded "yes" for Roots although a rule its data reaches is m
 - [ ] `specialEnergyCost` in Roots: regular shots need and spend it too; only effect objects have such weapons in Roots data (#2250).
 - [ ] `showRange`, `visibleRange`: the range ring for the weapon icons of the selected-unit panel.
 - [ ] `shieldPad`: the padded radius as the one collision radius (rule and grade: `odf-i3-flight-model.md`).
-- [ ] `replacementKeepName`: hand on a name drawn from `possibleCraftNames` (see also `craft-names.md`).
 - [ ] `replacementRegisterAsNew`, `replacementCreationType`: the Admiral's Log follows replacements, with the origin the key names.
 - [ ] `replacementMaintainOrders`: decommission, colonize, tactical attacks, priority repair, the chosen moon and the legs after a wormhole gate are lost.
 - [ ] `retreatStrength` under the Fleet Operations hooks: the recorded shields while the generator is off, the idle test once on stopping, and the retreat point (see also `odf-crew-retreat.md`).
