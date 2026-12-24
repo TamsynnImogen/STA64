@@ -98,7 +98,7 @@ fn node_rect(app: &App, e: Entity) -> Rect {
     Rect::new(px(n.left), px(n.top), px(n.left) + px(n.width), px(n.top) + px(n.height))
 }
 
-fn dropdown_of(app: &mut App, row: usize, col: Col) -> Entity {
+pub(super) fn dropdown_of(app: &mut App, row: usize, col: Col) -> Entity {
     app.world_mut().query::<(Entity, &SeatDrop)>().iter(app.world()).find(|(_, d)| d.row == row && d.col == col).map(|(e, _)| e).unwrap()
 }
 

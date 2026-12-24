@@ -15,6 +15,7 @@
 
 use bevy::picking::Pickable;
 use bevy::picking::pointer::{PointerId, PointerLocation};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::ui::{ComputedUiRenderTargetInfo, ComputedUiTargetCamera, IgnoreScroll, RelativeCursorPosition, UiTargetCamera};
 use bevy::window::PrimaryWindow;
@@ -413,6 +414,21 @@ fn paint_skin(
     }
 }
 
+/// Whether a row picture needs light text: its visible pixels average below [`DARK_ART`]. STA64's own rule (the
+/// original's text colour on these rows is not measured): installs and mods bring light and nearly black rows.
+fn is_dark_art(image: &Image) -> bool {
+    /// Between the mid grey rows of the light button sets, which take dark text, and the dark sets.
+    const DARK_ART: f32 = 90.0;
+    let Some(pixels) = image.data.as_deref() else { return false };
+    let (mut light, mut weight) = (0.0f32, 0.0f32);
+    for p in pixels.as_chunks::<4>().0 {
+        let alpha = f32::from(p[3]) / 255.0;
+        light += alpha * (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2]));
+        weight += alpha;
+    }
+    weight > 0.0 && light / weight < DARK_ART
+}
+
 /// Fields and rows take their colours from the state, the highlight and the theme.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn paint(
@@ -426,6 +442,8 @@ pub(super) fn paint(
         Option<&mut ImageNode>, Has<DropdownSkinImage>), Without<Dropdown>>,
     mut popups: Query<(&DropdownPopup, &mut BackgroundColor, &mut BorderColor), (Without<Dropdown>, Without<DropdownOption>, Without<DropdownArrow>)>,
     owners: Query<(&Dropdown, Option<&DropdownSkin>)>,
+    images: Option<Res<Assets<Image>>>,
+    mut dark: Local<HashMap<AssetId<Image>, bool>>,
 ) {
     for (e, d, state, kids, mut bg, mut border, skin, image, supplied) in &mut fields {
         let base = if d.open { WidgetState::Hovered } else { *state };
@@ -488,7 +506,20 @@ pub(super) fn paint(
         if bg.0 != want {
             bg.0 = want;
         }
-        let ink = if painted { theme.text_on } else { theme.text };
+        let ink = match art {
+            Some(art) if painted => {
+                let on_dark = match dark.get(&art.id()) {
+                    Some(&known) => known,
+                    None => images.as_ref().and_then(|images| images.get(art)).is_some_and(|image| {
+                        let is = is_dark_art(image);
+                        dark.insert(art.id(), is);
+                        is
+                    }),
+                };
+                if on_dark { theme.kit_text_on } else { theme.text_on }
+            }
+            _ => theme.text,
+        };
         for kid in kids.iter() {
             if let Ok(mut text) = labels.get_mut(kid)
                 && text.color != ink

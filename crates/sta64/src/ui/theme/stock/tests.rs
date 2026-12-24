@@ -222,6 +222,39 @@ fn an_open_list_shows_every_option_that_fits_the_window() {
 }
 
 #[test]
+fn row_text_is_light_on_dark_row_art_and_dark_on_light_art() {
+    let mut app = app();
+    app.init_resource::<Assets<Image>>();
+    let art = |app: &mut App, rgb: [u8; 3]| {
+        // The transparent half is white: it does not count.
+        let pixels = [[rgb[0], rgb[1], rgb[2], 255], [255, 255, 255, 0]].concat();
+        app.world_mut().resource_mut::<Assets<Image>>().add(Image::new(
+            bevy::render::render_resource::Extent3d { width: 2, height: 1, depth_or_array_layers: 1 },
+            bevy::render::render_resource::TextureDimension::D2, pixels,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, default()))
+    };
+    let d = open_dropdown(&mut app, &["One", "Two"]);
+    kit_click(app.world_mut(), d);
+    app.update();
+    let theme = UiProfile::Armada2.theme();
+    app.insert_resource(theme.clone());
+    assert_ne!(theme.kit_text_on, theme.text_on, "the stock skins have a light and a dark ink");
+    for (row, highlighted, want) in [([10, 15, 25], [170, 175, 185], [theme.text_on, theme.kit_text_on]), ([110, 115, 130], [50, 85, 130], [theme.kit_text_on, theme.text_on])] {
+        let skin = super::dropdown::DropdownSkin { row: Some(art(&mut app, row)), highlighted_row: Some(art(&mut app, highlighted)), ..default() };
+        app.world_mut().entity_mut(d).insert(skin);
+        app.update();
+        app.update();
+        let highlight = app.world().get::<Dropdown>(d).unwrap().highlight;
+        let rows = popup_rows(&mut app);
+        assert_eq!(rows.len(), 2);
+        for (i, e) in rows {
+            let ink = app.world().get::<Children>(e).unwrap().iter().find_map(|k| app.world().get::<SpriteText>(k)).unwrap().color;
+            assert_eq!(ink, want[usize::from(i != highlight)], "row {i} on {row:?}, highlighted {highlighted:?}");
+        }
+    }
+}
+
+#[test]
 fn a_list_taller_than_the_window_scrolls_and_shows_a_bar() {
     let mut app = app();
     let names = names(60);
