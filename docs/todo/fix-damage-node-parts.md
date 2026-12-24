@@ -1,4 +1,4 @@
-# Model parts under the damage node are always drawn (PR #0)
+# Model parts under the damage node are always drawn (PR #2633)
 
 ## Needs your check
 
