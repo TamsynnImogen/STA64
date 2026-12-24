@@ -421,8 +421,8 @@ impl Sim {
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         let tick = self.clock;
         let mut stamps = Vec::new();
-        // A hit whose shooter is already gone from the world (removed before this
-        // pass) is not stamped: whether the original stamps it is not established (TODO).
+        // INTERIM: a hit whose shooter is already gone from the world is not stamped. The original
+        // counts it, as the shot carries its team (read from the executable, static).
         for e in &self.events[from..] {
             if let Some((target, by)) = e.registered_hit(self.content.as_deref())
                 && target != by
