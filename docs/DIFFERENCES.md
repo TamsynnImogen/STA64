@@ -38,7 +38,7 @@ What this page is not:
 
 | The original | Games | STA64 | Why | Accepted |
 |---|---|---|---|---|
-| Plans routes with its own search on a coarse map, without the size of the ship. Ships get planned into gaps they cannot pass. | All | Uses its own planner. It knows the ship's size, plans round a station's collision outline as well as its footprint, and takes a walled-in destination to the nearest place the ship can reach. | Fewer stuck ships. Copying the search would copy its defects. | ADR 0011 G11 |
+| Plans routes with its own search on a coarse map, without the size of the ship. Ships get planned into gaps they cannot pass. | All | Uses its own planner. It knows the ship's size, plans round a station's collision outline as well as its footprint, and takes a walled-in destination to the nearest place the ship can reach. | Fewer stuck ships. Copying the search would copy its defects. | ADR 0011 G11 (a station's collision outline: Cedric, 2026-12-20) |
 | A group's leader plans without regard to size. | All | The leader plans a route that the group's largest ship can fly. | No large ship is led into a gap it cannot pass. | ADR 0011 G5 |
 | A ship whose place in the formation runs into an asteroid field, a station or a planet is left to its steering. It can be held there or pass on the other side. | All | In a formation move such ships file through behind the leader and take their places again afterwards. In a group move, points that would put a ship into an obstacle are left out. | A group that stays together matters more than each ship's own way. | ADR 0011 G5 (Cedric, 2026-12-20) |
 | A group member whose place leads through a dangerous nebula can graze its edge. | All (measured on Armada I only) | Points on the way that lie in such a nebula are left out, or the ship plans round it. A destination inside it is still flown to. | No member is damaged on the way. | ADR 0011 G5 |
@@ -86,9 +86,9 @@ What this page is not:
 
 | The original | Games | STA64 | Why | Accepted |
 |---|---|---|---|---|
-| Works out a nebula's light on a hull at the corners of the model and blends between them. | Armada II family | Works it out for every pixel: slightly smoother on simple models. | Finer than the original. | Cedric, 2026-12-24 |
+| Works out a nebula's light on a hull at the corners of the model and blends between them. | All | Works it out for every pixel: slightly smoother on simple models. | Finer than the original. | Cedric, 2026-12-24 |
 | Works out the ripple of a cloaking ship at the corners of the model. | Armada II family | Works it out for every pixel. | Finer than the original. | Cedric, 2026-12-24 |
-| Resource rocks and planets turn about axes, and in directions, drawn at random. | All | Each object has an axis and a direction of its own that never change and are the same for every player. | Every player, and a loaded game, sees the same picture. | Cedric, 2026-12-24 |
+| The axis a resource rock turns about, and the direction a planet turns in, are drawn at random. | Armada II family (Armada I's draw was not read) | Each object has an axis and a direction of its own that never change and are the same for every player, in every game. | Every player, and a loaded game, sees the same picture. | Cedric, 2026-12-24 |
 | The colour of the light on ships a weapon enhancer reaches is fixed by the first such ship it draws, until the game is closed. | Armada II family | Fixed by the first such ship the player's side can see, until the game is closed. | Only a mix of enhancers with different `cycleColor` keys can show it. | Cedric, 2026-12-24 |
 
 ## Sound
@@ -102,9 +102,9 @@ What this page is not:
 | The original | Games | STA64 | Why | Accepted |
 |---|---|---|---|---|
 | A player who picks a random side gets the HUD and button sounds of one fixed race. | Armada II family | The player gets the HUD and button sounds of the race that was drawn. | The wrong race's HUD would look like a bug. | Cedric, 2026-12-24 |
-| Stretches the HUD across a window that is wider or narrower than its layout. | All | Scales the HUD evenly, centres it and fills the rest of the window with the 3D view. | Nobody drew the panels to be seen stretched. | Cedric, 2026-11-14 (ADR 0008 H1 to H3; the ADR itself is still proposed) |
+| Stretches the HUD across a window that is wider or narrower than its layout. | All | Scales the HUD evenly, centres it and fills the rest of the window with the 3D view. The graphics options can bring the stretched HUD back. | Nobody drew the panels to be seen stretched. | Cedric, 2026-11-14 (ADR 0008 H1 to H3; the ADR itself is still proposed) |
 | The blinking of icons in the effect bar starts counting when the display is built. | Fleet Operations, Roots | Counts from the start of the match, so the icons blink at the same pace but not at the same moment. | Not visible without a side-by-side comparison. | Cedric, 2026-12-24 |
-| A special weapon whose ODF does not set `buttonBorder` gets a border picked by whatever was in memory. | Armada I | Draws no border. | Garbage cannot be copied. | Cedric, 2026-12-24 |
+| A special weapon for which neither its own ODF nor a file it includes sets `buttonBorder` gets a border picked by whatever was in memory. | Armada I | Draws no border. | Garbage cannot be copied. | Cedric, 2026-12-24 |
 
 ## Multiplayer and saved games
 
@@ -118,7 +118,7 @@ What this page is not:
 | The original | Games | STA64 | Why | Accepted |
 |---|---|---|---|---|
 | `Camera:project` answers where a point is on the local player's screen. | Roots | Always answers the zero vector, the original's answer when there is no camera. | A script runs on every machine and in replays, so nothing that differs per player may reach it. | Cedric, 2026-12-15 |
-| `MonitorInputControls` and `GetInputControlPointer` pass the local player's controls to a script. | Armada II | The callback is never called and every control reads 0. | As above. | Cedric, 2026-12-15 |
+| `MonitorInputControls` and `GetInputControlPointer` pass the local player's controls to a script. | Armada II family | The callback is never called and every control reads 0. | As above. | Cedric, 2026-12-15 |
 | `station:buildFreighter()` hands over the new freighter at once. | Roots | The freighter can be used from the script's next update. | New objects enter the game between updates, as with every other script call that creates one. | Cedric, 2026-12-24 |
 | Missions are program libraries that may do anything on the player's machine. | Armada I, Armada II | A mission script gets a fixed set of Lua libraries, without file or system access, and limits on memory and work. | A downloaded mission must not be able to harm the player's machine. | ADR 0004 D13 |
 
