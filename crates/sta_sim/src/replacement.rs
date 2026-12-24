@@ -532,8 +532,9 @@ impl Sim {
         if let Some(race) = self.attrs.race(id).map(str::to_owned) {
             self.attrs.set_race(new, &race);
         }
-        if let Some(name) = self.carried_craft_name(id) {
+        if let Some(name) = self.handed_on_craft_name(id) {
             self.set_craft_name(new, &name);
+            self.events.push(SimEvent::NameHandedOn { old: id, new });
         }
         if let Some(mode) = self.attack_modes.get(id).copied() {
             self.attack_modes.insert(new, mode);
@@ -933,7 +934,9 @@ impl Sim {
         // stock engine has the weapon or the key (read from the executables, static).
         let keeps_name = options.keep_name
             && !matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic);
-        let name = keeps_name.then(|| self.carried_craft_name(id)).flatten();
+        let name = if keeps_name { self.handed_on_craft_name(id) } else { None };
+        // The first ship or station that takes the name.
+        let mut named = None;
         let original = self.replacements.actors.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         let race_override = self.attrs.race(id).map(str::to_owned);
         // Fleet Operations `warpIn` (`crate::warp_in`): one start off the map for the activation;
@@ -1020,6 +1023,7 @@ impl Sim {
             }
             if new_vessel && let Some(name) = &name {
                 self.set_craft_name(new, name);
+                named.get_or_insert(new);
             }
             if warp_in && entry != at && craft {
                 // The flight takes the craft over; a carried order would be overridden by it.
@@ -1103,6 +1107,9 @@ impl Sim {
             }
             self.fleet_ops4.replace_carrier(id, last);
             self.retire(id);
+        }
+        if let Some(new) = named {
+            self.events.push(SimEvent::NameHandedOn { old: id, new });
         }
         if db.profile().has_fo_hook() {
             // `selectMode` (read from the hooks, static): 1 selects every result, 2 none, any

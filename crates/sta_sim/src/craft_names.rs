@@ -206,7 +206,8 @@ impl Sim {
 
     /// The name a craft hands on: the one set as text, else its entry with the suffix, as shown.
     /// `None` for a craft that never had one (its class lists none); a craft whose name was
-    /// emptied, or that drew a blank entry, hands on the empty name.
+    /// emptied, or that drew a blank entry, hands on the empty name, a blank entry with a letter
+    /// the letter alone.
     pub(crate) fn carried_craft_name(&self, id: EntityId) -> Option<String> {
         if let Some(text) = self.switches.get(id).name {
             return Some(text);
@@ -217,7 +218,14 @@ impl Sim {
             return None;
         }
         let base = self.craft_names.rows.get(id).and_then(|name| Some((name, names.get(usize::from(name.row))?)));
-        Some(base.filter(|(_, base)| !base.trim().is_empty()).map_or_else(String::new, |(name, base)| name.display(base)))
+        Some(base.map_or_else(String::new, |(name, base)| name.display(if base.trim().is_empty() { "" } else { base })))
+    }
+
+    /// [`Sim::carried_craft_name`] of a craft that is being replaced: one made earlier in the same
+    /// tick draws its name first, as the engine's constructor would have.
+    pub(crate) fn handed_on_craft_name(&mut self, id: EntityId) -> Option<String> {
+        self.assign_craft_names();
+        self.carried_craft_name(id)
     }
 
     /// The engine's name setter (see the module's documentation).
