@@ -460,11 +460,11 @@ fn a_malformed_record_of_downed_shields_is_refused() {
         let (bytes, db, [a, b]) = scene(profile);
         assert!(Sim::from_snapshot(&with(&bytes, vec![(a, one), (b, Fixed::ZERO)]), Some(Arc::clone(&db))).is_ok(), "{profile:?}");
         for bad in [vec![(b, one), (a, one)], vec![(a, one), (a, one)], vec![(a, -one)], vec![(EntityId(999), one)]] {
-            assert_eq!(chain::corrupt(&with(&bytes, bad), Some(Arc::clone(&db))), "downed shields", "{profile:?}");
+            assert_eq!(chain::corrupt(&with(&bytes, bad), Some(Arc::clone(&db))), "downed shields out of order", "{profile:?}");
         }
     }
     let (bytes, db, [a, _]) = scene(Profile::Sta1Classic);
-    assert_eq!(chain::corrupt(&with(&bytes, vec![(a, one)]), Some(db)), "downed shields", "no such record in Armada I");
+    assert_eq!(chain::corrupt(&with(&bytes, vec![(a, one)]), Some(db)), "downed shields out of order", "no such record in Armada I");
 }
 
 /// A mission script's AI-team flag decides whose craft retreat: a computer seat made human stays, a human seat with
