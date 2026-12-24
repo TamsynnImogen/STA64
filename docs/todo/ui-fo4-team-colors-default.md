@@ -1,4 +1,4 @@
-# Fleet Operations 4: team colours off by default, with the Team Colors option (PR #0)
+# Fleet Operations 4: team colours off by default, with the Team Colors option (PR #2635)
 
 ## Needs your check
 

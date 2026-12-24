@@ -1,4 +1,4 @@
-# PR #0: Fleet Operations 4: team colours off by default, with the Team Colors option
+# PR #2635: Fleet Operations 4: team colours off by default, with the Team Colors option
 
 Evidence grade: measured (default off, ships and stations; the seat's colour
 with the setting on); read from the executable, static (the other models, the
