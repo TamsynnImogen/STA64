@@ -4,15 +4,21 @@
 //! Rules, the same in the 3.x, Evolution and Roots hooks unless named (all read from the hooks, static; no frame
 //! of the originals was measured). Armada I and stock Armada II have no such rings.
 //!
-//! - A weapon's palette button: every selected craft that carries a weapon of the button's mode gets one ring, by
-//!   its own first such weapon. A weapon picture of the single-selection card: that craft alone; a special
-//!   weapon's picture only once the weapon is researched (3.x: only a `showOnlyIfHasTech` weapon asks that).
+//! - A weapon's palette button: every selected craft that carries the button's weapon or an equivalent of it
+//!   ([`WeaponDef::equivalent`]) gets one ring. A weapon picture of the single-selection card: that craft alone; a
+//!   special weapon's picture only once the weapon is researched (3.x: only a `showOnlyIfHasTech` weapon asks that).
+//! - Both look the weapon up by the engine's one search: the first equivalent in the craft's weapon list, special or
+//!   regular. So of two equivalent weapons on one craft both pictures draw the first one's ring, and a button draws
+//!   the ring of a regular weapon that is equivalent to its special one, though a press would not use it.
 //! - The craft's own weapon decides: no ring without `showRange`; the radius is `visibleRange`, taken as written,
 //!   else the weapon's own `range`. Zero draws nothing, a negative radius the circle of its absolute value.
 //! - The sensor system (picture or text) of an own craft: its live scan range. The weapons system: the longest
 //!   range of all its weapons, and of its regular ones. A building in placement: its `rangeScan` and its longest
 //!   regular weapon range. None of these asks `showRange`.
 //! - The colours are constants of the hooks, not team colours.
+//!
+//! A foreign craft the player's side does not see has no ring, though its card may still be up: the ring would give
+//! its place away (STA64's own guard; what the original does with such a card is not measured).
 
 use bevy::prelude::*;
 use sta_content::{ContentDb, ContentKey, Profile, UnitDef, WeaponDef};
@@ -20,7 +26,6 @@ use sta_sim::specials::specials_in_view;
 use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, Fixed, UnitView};
 
-use super::super::commands::same_mode;
 use super::super::ghost::{Ghost, PinnedBlueprint};
 use super::super::model::{selected_special_weapon, tech_state};
 use super::super::panels::GridCell;
@@ -28,7 +33,7 @@ use super::super::readouts::{Readout, ReadoutTarget};
 use super::super::{Act, HudFeed, TargetMode};
 use super::info::{SENSORS, WEAPONS};
 use super::weapon_icons::{WeaponIcon, tech_locked};
-use crate::{render::units::to_bevy, sim_link::SimEntities, ui::notices::TipHover};
+use crate::{input::select::target_seen, render::units::to_bevy, sim_link::SimEntities, ui::notices::TipHover};
 
 /// A weapon's reach, and the longest regular one: Evolution and Roots; in 3.x only the latter.
 const RED: Color = Color::srgb(1.0, 0.0, 0.0);
@@ -47,7 +52,7 @@ const SEGMENTS: u32 = 60;
 /// What the pointer rests on, as far as it has rings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pointed {
-    /// The button of a weapon mode, by one weapon of it.
+    /// The button of a special weapon.
     Button(ContentKey),
     /// A weapon picture of the single-selection card.
     Picture(EntityId, ContentKey),
@@ -67,8 +72,22 @@ fn visible(radius: Fixed) -> Option<f32> {
     (radius != Fixed::ZERO).then(|| radius.to_f32().abs())
 }
 
-fn weapon_colour(profile: Profile) -> Color {
-    if profile == Profile::Fo3 { PURPLE } else { RED }
+/// What the hook builds do differently.
+struct RingRules {
+    /// The colour of a weapon's `showRange` ring.
+    weapon: Color,
+    /// The picture of a special weapon waits for its research only when the weapon sets `showOnlyIfHasTech`; else
+    /// every special weapon's does.
+    research_by_key: bool,
+}
+
+/// The rules of a game's hook; `None` for a game without rings.
+fn ring_rules(profile: Profile) -> Option<RingRules> {
+    match profile {
+        Profile::Fo3 => Some(RingRules { weapon: PURPLE, research_by_key: true }),
+        Profile::FleetOps4 | Profile::Fo4 => Some(RingRules { weapon: RED, research_by_key: false }),
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native => None,
+    }
 }
 
 /// The weapons a craft carries: its class's, in weapon order, then its specials with the ones it was granted.
@@ -77,19 +96,19 @@ fn carried<'a>(feed: &'a HudFeed, db: &'a ContentDb, def: &'a UnitDef, id: Entit
     own.chain(specials_in_view(db, def, &feed.view, id).map(|(_, weapon)| weapon))
 }
 
-/// The ring of the first weapon of `weapon`'s mode the craft carries; none for a craft without one.
-fn weapon_ring(feed: &HudFeed, db: &ContentDb, unit: &UnitView, weapon: &WeaponDef) -> Option<Ring> {
-    let own = carried(feed, db, db.unit(unit.def)?, unit.id).find(|w| same_mode(db, w, weapon))?;
+/// The ring of the first weapon the craft carries that is `weapon`'s equivalent; none for a craft without one.
+fn weapon_ring(feed: &HudFeed, db: &ContentDb, unit: &UnitView, weapon: &WeaponDef, colour: Color) -> Option<Ring> {
+    let own = carried(feed, db, db.unit(unit.def)?, unit.id).find(|w| weapon.equivalent(w))?;
     if !own.fleet_policy.display_range {
         return None;
     }
     let radius = visible(own.fleet_policy.visible_range.unwrap_or(own.range))?;
-    Some(Ring { unit: unit.id, radius, colour: weapon_colour(db.profile()) })
+    Some(Ring { unit: unit.id, radius, colour })
 }
 
 /// Whether a weapon picture draws its ring: a regular weapon's always, a special one's once it is researched.
-fn picture_draws(feed: &HudFeed, db: &ContentDb, unit: &UnitView, weapon: &WeaponDef) -> bool {
-    let asks = weapon.base.special == Some(true) && (db.profile() != Profile::Fo3 || weapon.fleet_policy.hide_without_tech);
+fn picture_draws(feed: &HudFeed, db: &ContentDb, unit: &UnitView, weapon: &WeaponDef, rules: &RingRules) -> bool {
+    let asks = weapon.base.special == Some(true) && (!rules.research_by_key || weapon.fleet_policy.hide_without_tech);
     if !asks {
         return true;
     }
@@ -115,17 +134,19 @@ fn scan_range(feed: &HudFeed, unit: &UnitView, def: &UnitDef) -> Fixed {
 }
 
 fn rings(feed: &HudFeed, pointed: Pointed) -> Vec<Ring> {
-    let Some(db) = feed.content.as_deref().filter(|db| db.profile().has_fo_hook()) else { return Vec::new() };
-    let live = |id: EntityId| feed.view.unit(id).filter(|u| !u.flags.contains(UnitFlags::DYING));
+    let Some(db) = feed.content.as_deref() else { return Vec::new() };
+    let Some(rules) = ring_rules(db.profile()) else { return Vec::new() };
+    let live = |id: EntityId| feed.view.unit(id).filter(|u| !u.flags.contains(UnitFlags::DYING))
+        .filter(|u| u.owner == feed.player || target_seen(&feed.view, Some(feed.player), id));
     let own = |id: EntityId| live(id).filter(|u| u.owner == feed.player).and_then(|u| Some((u, db.unit(u.def)?)));
     match pointed {
         Pointed::Button(weapon) => {
             let Some(weapon) = db.weapon(weapon) else { return Vec::new() };
-            feed.own_selection().into_iter().filter_map(live).filter_map(|u| weapon_ring(feed, db, u, weapon)).collect()
+            feed.own_selection().into_iter().filter_map(live).filter_map(|u| weapon_ring(feed, db, u, weapon, rules.weapon)).collect()
         }
         Pointed::Picture(id, weapon) => live(id).zip(db.weapon(weapon))
-            .filter(|(unit, weapon)| picture_draws(feed, db, unit, weapon))
-            .and_then(|(unit, weapon)| weapon_ring(feed, db, unit, weapon)).into_iter().collect(),
+            .filter(|(unit, weapon)| picture_draws(feed, db, unit, weapon, &rules))
+            .and_then(|(unit, weapon)| weapon_ring(feed, db, unit, weapon, rules.weapon)).into_iter().collect(),
         Pointed::Sensors(id) => own(id).and_then(|(unit, def)| visible(scan_range(feed, unit, def)))
             .map(|radius| Ring { unit: id, radius, colour: GREEN }).into_iter().collect(),
         Pointed::Weapons(id) => own(id).map(|(_, def)| {
@@ -138,7 +159,7 @@ fn rings(feed: &HudFeed, pointed: Pointed) -> Vec<Ring> {
 
 /// The rings around a building of class `what` while it is being placed.
 fn site_rings(db: &ContentDb, what: ContentKey) -> Vec<(f32, Color)> {
-    let Some(def) = db.unit(what).filter(|_| db.profile().has_fo_hook()) else { return Vec::new() };
+    let Some(def) = db.unit(what).filter(|_| ring_rules(db.profile()).is_some()) else { return Vec::new() };
     let guns = longest(def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).filter(regular));
     visible(def.sensor).map(|r| (r, SITE_GREEN)).into_iter().chain(guns.map(|r| (r, RED))).collect()
 }
@@ -154,6 +175,7 @@ fn pointed(
     if let Ok(cell) = buttons.get(target) {
         let weapon = match cell.0 {
             Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => selected_special_weapon(feed, slot),
+            // The speed rail of Armada I's interface, which a mod may choose on any game (`UiProfile`).
             Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) => super::a1::speed::special_weapon(feed, position),
             _ => None,
         };

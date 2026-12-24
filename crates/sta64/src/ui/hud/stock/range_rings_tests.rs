@@ -13,10 +13,13 @@ fn n(v: i32) -> Fixed {
     Fixed::from_int(v)
 }
 
-/// A weapon of the mode `(label, ordnance)` with its `showRange`, `visibleRange` and `range`.
+/// A weapon with the ordnance `mode`: weapons of one `mode` are equivalent. With its `showRange`, `visibleRange` and `range`.
 fn weapon(name: &str, mode: &str, show: bool, visible: Option<i32>, range: i32) -> WeaponDef {
     let mut w = WeaponDef::new(name, "phaser", WeaponKind::Beam);
     w.ordnance_name = Some(mode.to_owned());
+    w.status_match.weapon_type = "phaser".to_owned();
+    w.status_match.button_slot = 1;
+    w.status_match.ordnance = Some(mode.to_owned());
     w.range = n(range);
     w.fleet_policy.display_range = show;
     w.fleet_policy.visible_range = visible.map(n);
@@ -86,6 +89,36 @@ fn a_foreign_or_dying_craft_has_no_ring() {
     assert_eq!(drawn(&feed, Pointed::Button(key(&feed, "near"))), vec![(3, 300.0, RED)]);
     assert!(drawn(&feed, Pointed::Weapons(EntityId(1))).is_empty());
     assert!(drawn(&feed, Pointed::Sensors(EntityId(2))).is_empty());
+}
+
+#[test]
+fn a_foreign_craft_out_of_sight_has_no_ring() {
+    let mut feed = feed(Profile::Fo4, vec![weapon("near", "ray", true, None, 300)], &[&["near"], &["near"]]);
+    let near = key(&feed, "near");
+    let picture = |feed: &HudFeed, id| drawn(feed, Pointed::Picture(EntityId(id), near)).len();
+    let view = Arc::make_mut(&mut feed.view);
+    view.units[0].owner = PlayerId(2);
+    view.visibility = vec![(PlayerId(1), vec![EntityId(1), EntityId(2)])];
+    assert_eq!((picture(&feed, 1), picture(&feed, 2)), (1, 1), "in sight");
+    // It cloaks, or the fog closes over it, while its card is still up.
+    Arc::make_mut(&mut feed.view).visibility = vec![(PlayerId(1), vec![EntityId(2)])];
+    assert_eq!((picture(&feed, 1), picture(&feed, 2)), (0, 1));
+    assert!(drawn(&feed, Pointed::Weapons(EntityId(1))).is_empty());
+    assert!(drawn(&feed, Pointed::Sensors(EntityId(1))).is_empty());
+}
+
+#[test]
+fn the_first_equivalent_weapon_of_the_craft_counts_special_or_not() {
+    // Two equivalent guns: both pictures draw the first one's ring.
+    let guns = vec![weapon("short", "ray", true, None, 300), weapon("long", "ray", true, None, 500)];
+    let two = feed(Profile::Fo4, guns, &[&["short", "long"]]);
+    for picture in ["short", "long"] {
+        assert_eq!(drawn(&two, Pointed::Picture(EntityId(1), key(&two, picture))), vec![(1, 300.0, RED)], "{picture}");
+    }
+    // A special weapon's button finds a regular weapon that is its equivalent.
+    let mixed = vec![special(weapon("lance", "ray", true, None, 600)), weapon("gun", "ray", true, None, 200)];
+    let mixed = feed(Profile::Fo4, mixed, &[&["lance"], &["gun"]]);
+    assert_eq!(drawn(&mixed, Pointed::Button(key(&mixed, "lance"))), vec![(1, 600.0, RED), (2, 200.0, RED)]);
 }
 
 #[test]
@@ -199,4 +232,44 @@ fn the_thing_under_the_pointer_picks_the_rings() {
     world.insert_resource(SimEntities([(EntityId(1), hull)].into()));
     world.resource_mut::<TipHover>().target = Some(picture);
     assert_eq!(world.run_system_once(circles).unwrap(), vec![(Vec3::new(130.0, 5.0, 0.0), 300.0, RED)]);
+}
+
+/// A craft with one special weapon that has a palette button in place 3.
+fn button_feed() -> HudFeed {
+    let mut lance = special(weapon("lance", "ray", true, None, 300));
+    lance.a2_special = Some(sta_content::A2SpecialDef {
+        target: sta_content::A2Target::Immediate, effect: sta_content::A2Effect::RestoreShields(Fixed::ONE),
+        duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+    });
+    lance.raw = Arc::new(sta_odf::resolve("lance", &mut |_| Some("buttonSlot = 3\n".into())).unwrap());
+    feed(Profile::Fo4, vec![lance], &[&["lance"]])
+}
+
+#[test]
+fn a_special_weapons_button_draws_its_ring_greyed_or_not() {
+    use crate::ui::{notices::{NoticePlugin, Tooltip}, theme::WidgetState};
+    use bevy::picking::{backend::HitData, events::{Pointer, PointerEnter, PointerLeave}, pointer::{Location, PointerId}};
+    let mut app = App::new();
+    NoticePlugin.build(&mut app);
+    app.insert_resource(button_feed());
+    let ring = vec![(Vec3::new(100.0, 0.0, 0.0), 300.0, RED)];
+    // `TargetMode::RailSpecial(2)`: the third place of Armada I's speed rail, which counts from zero.
+    for (act, want) in [
+        (Act::Special(3), &ring), (Act::Target(TargetMode::Special(3)), &ring),
+        (Act::RailSpecial(2), &ring), (Act::Target(TargetMode::RailSpecial(2)), &ring),
+        (Act::Special(4), &Vec::new()), (Act::Stop, &Vec::new()),
+    ] {
+        for state in [WidgetState::Normal, WidgetState::Disabled] {
+            let entity = app.world_mut().spawn((GridCell(act.clone()), state, Tooltip::new("Lance"))).id();
+            let pointer = Pointer::new(PointerId::Mouse, Location {
+                target: bevy::camera::NormalizedRenderTarget::None { width: 128, height: 128 },
+                position: Vec2::ZERO,
+            });
+            let hit = HitData::new(entity, 0.0, None, None);
+            app.world_mut().trigger(PointerEnter { entity, pointer: pointer.clone(), hit: hit.clone(), is_in_bounds: true });
+            assert_eq!(&app.world_mut().run_system_once(circles).unwrap(), want, "{act:?} {state:?}");
+            app.world_mut().trigger(PointerLeave { entity, pointer, hit, was_in_bounds: true });
+            assert!(app.world_mut().run_system_once(circles).unwrap().is_empty(), "left, {act:?} {state:?}");
+        }
+    }
 }
