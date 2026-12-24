@@ -58,7 +58,8 @@
 //! the detour. Each tick is judged afresh from the craft's position, so no
 //! state is kept. A target inside a solid is replaced, tick by tick, by the
 //! nearest point just outside its edge, and the order ends once the craft is
-//! within its deploy reach of that point.
+//! within its deploy reach of that point. A planner's aim point is not such a
+//! destination: with the planner's room round it, it is flown to as it is.
 //!
 //! Boxes are steered round as their bounding circle.
 //!
@@ -251,7 +252,13 @@ impl Sim {
     /// the blocker. Returns the real targets to put back after kinematics.
     /// `caps` are the tick's speed caps (nebulae, freighters), ascending id.
     /// `plans` are the tick's attack approach plans, ascending id.
-    pub(crate) fn steer_around(&mut self, obstacles: &[Obstacle], caps: &[(EntityId, (Fixed, Fixed))], plans: &[(EntityId, crate::kinematics::Plan)]) -> Vec<(EntityId, Vec3)> {
+    /// `routed` are the craft flying an aim point of the planner this tick, with the real target
+    /// (a formation follower's slot point, for one) each stands in for; a follower flying
+    /// straight at its slot point is not among them. An aim point is no place to arrive at: with the
+    /// planner's own room round it ([`clearance_margin`]) it is flown to as it is. Moved out to
+    /// the full margin like a destination, it would end the leg within deploy reach, and a craft
+    /// before a narrow gap would halt there every tick.
+    pub(crate) fn steer_around(&mut self, obstacles: &[Obstacle], routed: &[(EntityId, Vec3)], caps: &[(EntityId, (Fixed, Fixed))], plans: &[(EntityId, crate::kinematics::Plan)]) -> Vec<(EntityId, Vec3)> {
         let margin = Fixed::from_int(MARGIN);
         let plan = self.moving_plan(caps, plans, margin);
         if obstacles.is_empty() && plan.is_none() {
@@ -260,6 +267,8 @@ impl Sim {
         let radii: Vec<Fixed> = self.units.iter().map(|u| self.body_radius(u.def)).collect();
         let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
         let flows = model.flows_through_waypoints();
+        let mut on_way: Vec<(EntityId, Vec3)> = routed.to_vec();
+        on_way.sort_by_key(|r| r.0);
         let mut held = Vec::new();
         let mut blocked = Vec::new();
         for (index, (u, &ur)) in self.units.iter_mut().zip(&radii).enumerate() {
@@ -282,7 +291,10 @@ impl Sim {
             // A destination inside a solid ends at its edge: a margin beyond
             // it, so arriving there is neither touching (pushed back) nor a
             // leg that grazes the solid (steered round for ever).
-            for o in mine().filter(|o| o.near(real, ur + margin)) {
+            let passes = mine().any(|o| o.near(real, ur + margin))
+                && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real)
+                && mine().all(|o| crate::boundary::contact::keeps_clear(real, &o.shape(), ur + clearance_margin()));
+            for o in mine().filter(|o| !passes && o.near(real, ur + margin)) {
                 let (dx, dz) = push_from_shape(t, ur + margin, &o.shape());
                 t.x = t.x + dx;
                 t.z = t.z + dz;
