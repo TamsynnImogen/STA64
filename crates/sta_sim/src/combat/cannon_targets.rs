@@ -1,7 +1,21 @@
-//! Fleet Operations 4 CannonImp target count, eligibility and loop memory.
+//! Fleet Operations CannonImp target count, eligibility and loop memory.
+//!
+//! **Which units an area weapon takes** (the hooks of Fleet Operations 3.x, 4.0 and Roots; read from
+//! the hooks, static; not measured in a running game):
+//!
+//! - `hitMode` 0, or a number no mode has: the engine's valid-target test, as for an idle craft's own
+//!   pick. It asks the owner's sight, the mission's target ban and the "not a target" mark
+//!   (`super::invalid_target`; not when the weapon sets `ignoreValidAsTarget`). `hitInvalid` and
+//!   `hitCloaked` are not asked.
+//! - `hitMode` 1 to 6: the relation the mode names, then the mark by `hitInvalid` (1 any unit, 2 only
+//!   marked ones, else only unmarked ones) and the cloak by `hitCloaked`. The mission's ban is not
+//!   asked. Here the hooks count a mark for the owner's team or for any higher-numbered one
+//!   ([`Weapons::area_marked`]).
+//!
+//! A class with `invalidAsTarget` carries the mark for every team.
 
 use sta_content::{ContentDb, WeaponDef};
-use sta_core::{EntityId, Fixed, Tick};
+use sta_core::{EntityId, Fixed, PlayerId, Tick};
 
 use crate::{Rng, relations::Diplomacy, view::{Relation, UnitFlags}, world::{Entities, Entity, EntityKind}};
 
@@ -16,7 +30,8 @@ impl Weapons {
         // Whether a node of the mount can fire at the candidate (`validTargets` and the line of fire): one it cannot
         // fire at takes no place in the count (read from the hooks, static).
         clear: &dyn Fn(&Entity) -> bool,
-        diplomacy: Diplomacy<'_>, perception: &crate::world::Table<sta_core::PlayerId>, seen: Option<&[EntityId]>, range: Fixed, affordable: usize, rng: &mut Rng) -> Vec<&'a Entity> {
+        (switches, derelicts): (&crate::switches::SwitchTable, super::targeting::Derelicts<'_>),
+        diplomacy: Diplomacy<'_>, perception: &crate::world::Table<PlayerId>, seen: Option<&[EntityId]>, range: Fixed, affordable: usize, rng: &mut Rng) -> Vec<&'a Entity> {
         let Some(rule) = weapon.cannon_targets else { return primary.into_iter().collect(); };
         let primary = if rule.self_target { Some(owner) } else { primary };
         if rule.primary && primary.is_none() { return Vec::new(); }
@@ -39,23 +54,32 @@ impl Weapons {
             { return None; }
             let def = db.unit(candidate.def)?;
             if def.hidden || def.fleet_policy.ignored_target { return None; }
-            let perceived = perception.get(candidate.id).copied().unwrap_or(candidate.owner);
-            let relation = diplomacy.view(owner.owner, perceived);
-            let relation_ok = match rule.relation {
-                1 => true,
-                2 => relation != Relation::Ally,
-                3 => relation != Relation::Enemy,
-                5 => relation == Relation::Ally,
-                6 => candidate.owner == owner.owner && relation == Relation::Ally,
-                _ => relation == Relation::Enemy,
+            let takes = match rule.relation {
+                mode @ 1..=6 => {
+                    let perceived = perception.get(candidate.id).copied().unwrap_or(candidate.owner);
+                    let relation = diplomacy.view(owner.owner, perceived);
+                    let relation_ok = match mode {
+                        1 => true,
+                        2 => relation != Relation::Ally,
+                        3 => relation != Relation::Enemy,
+                        5 => relation == Relation::Ally,
+                        6 => candidate.owner == owner.owner && relation == Relation::Ally,
+                        _ => relation == Relation::Enemy,
+                    };
+                    let hidden = candidate.flags.contains(UnitFlags::CLOAKED);
+                    // A cloaked unit `hitCloaked` lets through needs no sight.
+                    let known = hidden || seen.is_none_or(|ids| ids.binary_search(&candidate.id).is_ok());
+                    let marked = def.invalid_as_target || self.area_marked(candidate.id, owner.owner);
+                    let invalid_ok = match rule.invalid { 1 => true, 2 => marked, _ => !marked && known };
+                    let cloaked = hidden && !crate::specials::fires_from_full_cloak(db, def);
+                    let cloak_ok = match rule.cloaked { 1 => true, 2 => cloaked, _ => !cloaked };
+                    relation_ok && invalid_ok && cloak_ok
+                }
+                _ => super::targeting::candidate(db, owner, candidate, diplomacy, perception, seen, Some(switches), derelicts)
+                    && (weapon.base.ignore_valid_as_target == Some(true) || !self.invalid_for(candidate.id, owner.owner)),
             };
-            let cloaked = candidate.flags.contains(UnitFlags::CLOAKED);
-            let valid = !def.invalid_as_target && (cloaked && rule.cloaked != 0
-                || seen.is_none_or(|keys| keys.binary_search(&candidate.id).is_ok()));
-            let invalid_ok = match rule.invalid { 1 => true, 2 => !valid, _ => valid };
-            let cloak_ok = match rule.cloaked { 1 => true, 2 => cloaked, _ => !cloaked };
             let distance = flat(owner.pos, candidate.pos).1;
-            (relation_ok && invalid_ok && cloak_ok && distance <= range + radius + def.radius && clear(candidate)).then_some((candidate, distance))
+            (takes && distance <= range + radius + def.radius && clear(candidate)).then_some((candidate, distance))
         }).collect();
         if rule.closest { candidates.sort_unstable_by_key(|(entity, distance)| (*distance, entity.id)); }
         if !rule.repeat_targets {
@@ -81,6 +105,14 @@ impl Weapons {
         selected
     }
 
+    /// Is `target` marked "not a target" for an area weapon of `team` that names its own `hitMode`? The
+    /// hooks shift the mark's team bits down to the team's own and test what is left, not one bit, so a
+    /// mark for a higher-numbered team counts as well (Fleet Operations 3.x, 4.0 and Roots; read from
+    /// the hooks, static). Every other reader asks the one bit (`invalid_for`).
+    fn area_marked(&self, target: EntityId, team: PlayerId) -> bool {
+        team.0 < 32 && self.invalid_teams(target) >> team.0 != 0
+    }
+
     pub(crate) fn cannon_history_rec(&self) -> Record {
         self.cannon_history.iter().map(|(&mount, targets)| (mount, targets.clone())).collect()
     }
@@ -104,13 +136,158 @@ impl Weapons {
 mod tests {
     use super::*;
     use sta_content::{DefRef, Hardpoint, Profile, UnitDef, WeaponKind, def::CannonTargets};
-    use sta_core::{PlayerId, TeamId, Vec3};
+    use sta_core::{TeamId, Vec3};
+
+    use crate::combat::{damage::Subsystems, targeting::Derelicts};
+    use crate::switches::SwitchTable;
+
+    /// Every profile with the Fleet Operations hooks.
+    const HOOKS: [Profile; 3] = [Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+    fn no_derelicts<'a>(db: &ContentDb, rows: &'a Subsystems) -> Derelicts<'a> {
+        Derelicts::of(db, rows, &[], &[])
+    }
+
+    /// What an area weapon's target test meets in [`takes`]: one enemy unit of seat 1 in range of a
+    /// unit of seat 0.
+    #[derive(Default)]
+    struct Meets {
+        mode: u8,
+        invalid: u8,
+        cloaked: u8,
+        /// The weapon's `ignoreValidAsTarget`.
+        ignores: bool,
+        /// The seat the target is marked for.
+        marked: Option<u8>,
+        /// The mission told seat 0's units to leave the target alone.
+        barred: bool,
+        /// The target is fully cloaked, and seat 0 does not see it.
+        hidden: bool,
+        /// Seat 0 sees the target although it is cloaked.
+        detected: bool,
+        /// The target's `avoidanceClass`.
+        class: Option<i32>,
+        /// The target's class sets `invalidAsTarget`.
+        invalid_class: bool,
+        /// The target is seat 0's own instead, and everyone's enemy (the enemy-of-all-unlike flag).
+        everyones_enemy: bool,
+    }
+
+    fn takes(profile: Profile, meets: &Meets) -> bool {
+        let mut armament = WeaponDef::new("fixture_burst", "cannonimp", WeaponKind::Beam);
+        armament.base.ignore_valid_as_target = Some(meets.ignores);
+        armament.cannon_targets = Some(CannonTargets { base: 1, extra: 0, primary: false, repeat_targets: false,
+            self_target: false, closest: true, relation: meets.mode, invalid: meets.invalid, cloaked: meets.cloaked });
+        let mut shooter = UnitDef::new("fighter_fixture", "craft");
+        shooter.hull = Fixed::from_int(40);
+        shooter.hardpoints.push(Hardpoint { weapon: DefRef::new("fixture_burst"), node: String::new(), arc: None });
+        let mut victim = UnitDef::new("victim_fixture", "craft");
+        victim.hull = Fixed::from_int(40);
+        victim.invalid_as_target = meets.invalid_class;
+        victim.stats.avoidance_class = meets.class;
+        let db = ContentDb::builder().profile(profile).features(profile.features()).weapon(armament).unit(shooter).unit(victim).build().unwrap();
+        let mut units = Entities::default();
+        let mut spawn = |odf: &str, player, z| units.spawn(Entity::from_def(db.unit(db.key(odf).unwrap()).unwrap(), db.features(), PlayerId(player),
+            Vec3 { z: Fixed::from_int(z), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)));
+        let (source, target) = (spawn("fighter_fixture", 0, 0), spawn("victim_fixture", u8::from(!meets.everyones_enemy), 10));
+        let mut unlike = crate::relations::EnemyOfAll::default();
+        if meets.everyones_enemy {
+            unlike.insert(target);
+        }
+        if meets.hidden {
+            let unit = units.get_mut(target).unwrap();
+            unit.flags = unit.flags.with(UnitFlags::CLOAKED, true);
+        }
+        let seen = if meets.hidden && !meets.detected { vec![source] } else { vec![source, target] };
+        let mut switches = SwitchTable::default();
+        if meets.barred {
+            switches.edit(target, |row| row.not_target_of = 1);
+        }
+        let mut weapons = Weapons::default();
+        weapons.set_invalid_marks(meets.marked.map(|seat| (target, 1 << seat)).into_iter().collect());
+        let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
+        let (relations, rows) = (Default::default(), Subsystems::default());
+        let armament = db.weapon(db.key("fixture_burst").unwrap()).unwrap();
+        let hit = weapons.cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, 0, Default::default(), None, &|_| true,
+            (&switches, no_derelicts(&db, &rows)), Diplomacy::new(&seats, &relations).with_unlike(&unlike), &Default::default(), Some(&seen),
+            Fixed::from_int(30), usize::MAX, &mut Rng::new(3));
+        !hit.is_empty()
+    }
+
+    /// `hitMode` 0 is the engine's valid-target test: the mark for the owner's own team, the class
+    /// mark, the mission's ban and the owner's sight, whatever `hitInvalid` and `hitCloaked` say.
+    #[test]
+    fn hit_mode_zero_asks_the_mark_the_ban_and_the_sight() {
+        for profile in HOOKS {
+            for invalid in 0..=2 {
+                let base = || Meets { invalid, ..Meets::default() };
+                assert!(takes(profile, &base()), "{profile:?} {invalid}: a plain enemy");
+                assert!(!takes(profile, &Meets { marked: Some(0), ..base() }), "{profile:?} {invalid}: marked");
+                assert!(takes(profile, &Meets { marked: Some(1), ..base() }), "{profile:?} {invalid}: another team's mark");
+                assert!(takes(profile, &Meets { marked: Some(0), ignores: true, ..base() }), "{profile:?} {invalid}: the weapon ignores the mark");
+                assert!(!takes(profile, &Meets { invalid_class: true, ..base() }), "{profile:?} {invalid}: class mark");
+                assert!(!takes(profile, &Meets { barred: true, ..base() }), "{profile:?} {invalid}: barred by the mission");
+            }
+            for cloaked in 0..=2 {
+                let base = || Meets { cloaked, hidden: true, ..Meets::default() };
+                assert!(!takes(profile, &base()), "{profile:?} {cloaked}: cloaked and unseen");
+                assert!(takes(profile, &Meets { detected: true, ..base() }), "{profile:?} {cloaked}: cloaked and detected");
+            }
+        }
+    }
+
+    /// `hitMode` 0 asks the two units whether they are enemies, so one that is everyone's enemy counts
+    /// although its owner is no enemy; `hitMode` 4 asks the owners.
+    #[test]
+    fn hit_mode_zero_takes_a_unit_that_is_everyones_enemy() {
+        for profile in HOOKS {
+            assert!(takes(profile, &Meets { everyones_enemy: true, ..Meets::default() }), "{profile:?}");
+            assert!(!takes(profile, &Meets { mode: 4, everyones_enemy: true, ..Meets::default() }), "{profile:?}: hitMode 4");
+        }
+    }
+
+    /// `hitMode` 1 to 6 ask only the mark, by `hitInvalid`; the mission's ban does not count.
+    #[test]
+    fn a_named_hit_mode_asks_only_the_mark_by_hit_invalid() {
+        for profile in HOOKS {
+            for mode in [1, 2, 4] {
+                let base = |invalid| Meets { mode, invalid, ..Meets::default() };
+                for (invalid, plain, marked) in [(0, true, false), (1, true, true), (2, false, true)] {
+                    let label = format!("{profile:?} hitMode {mode} hitInvalid {invalid}");
+                    assert_eq!(takes(profile, &base(invalid)), plain, "{label}: unmarked");
+                    assert_eq!(takes(profile, &Meets { marked: Some(0), ..base(invalid) }), marked, "{label}: marked");
+                    assert_eq!(takes(profile, &Meets { invalid_class: true, ..base(invalid) }), marked, "{label}: class mark");
+                    assert_eq!(takes(profile, &Meets { barred: true, ..base(invalid) }), plain, "{label}: barred");
+                    // The hooks' test counts a higher-numbered team's mark too.
+                    assert_eq!(takes(profile, &Meets { marked: Some(1), ..base(invalid) }), marked, "{label}: a higher team's mark");
+                }
+            }
+        }
+        // A lower-numbered team's mark does not count.
+        let mut weapons = Weapons::default();
+        weapons.set_invalid_marks(vec![(EntityId(4), 1 << 2)]);
+        assert_eq!([1, 2, 3].map(|team| weapons.area_marked(EntityId(4), PlayerId(team))), [true, true, false]);
+    }
+
+    /// Roots' fully-cloaked test reads false for the class that fires from its cloak.
+    #[test]
+    fn roots_fire_from_cloak_class_does_not_count_as_cloaked() {
+        let class = Some(crate::specials::ROOTS_FIRE_FROM_CLOAK_CLASS);
+        for profile in HOOKS {
+            let roots = profile == Profile::Fo4;
+            for (cloaked, ordinary, exempt) in [(0, false, true), (1, true, true), (2, true, false)] {
+                let base = |class| Meets { mode: 4, cloaked, hidden: true, class, ..Meets::default() };
+                assert_eq!(takes(profile, &base(None)), ordinary, "{profile:?} hitCloaked {cloaked}");
+                assert_eq!(takes(profile, &base(class)), if roots { exempt } else { ordinary }, "{profile:?} hitCloaked {cloaked}: the class");
+            }
+        }
+    }
 
     /// The target rule is read in every profile that has the Fleet Operations hook, so a snapshot
     /// taken in any of them carries history rows and restores them (#1866: only one profile did).
     #[test]
     fn area_cannon_chooses_the_closest_unvisited_enemies_then_retries() {
-        for profile in [Profile::FleetOps4, Profile::Fo4, Profile::Fo3] {
+        for profile in HOOKS {
             area_cannon_round_trip(profile);
         }
     }
@@ -138,7 +315,7 @@ mod tests {
         let mut weapons = Weapons::default();
         let mut rng = Rng::new(3);
         let mut fire = |weapons: &mut Weapons, tick| weapons.cannon_targets(tick, &db, &units, units.get(source).unwrap(), armament, 0,
-            Default::default(), None, &|_| true, diplomacy, &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
+            Default::default(), None, &|_| true, (&Default::default(), no_derelicts(&db, &Default::default())), diplomacy, &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(fire(&mut weapons, 0), [near]);
         assert_eq!(fire(&mut weapons, 1), [distant]);
         // Visited near first, then distant: the rows are kept sorted by id, which is the reverse.
@@ -175,7 +352,7 @@ mod tests {
         let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
         let relations = Default::default();
         let pick = |clear: &dyn Fn(&Entity) -> bool| Weapons::default().cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, 0,
-            Default::default(), None, clear, Diplomacy::new(&seats, &relations), &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut Rng::new(3))
+            Default::default(), None, clear, (&Default::default(), no_derelicts(&db, &Default::default())), Diplomacy::new(&seats, &relations), &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut Rng::new(3))
             .iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(pick(&|_| true), [near]);
         assert_eq!(pick(&|unit| unit.id != near), [distant]);
