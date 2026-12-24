@@ -216,6 +216,9 @@ pub struct Group {
     /// are paced by the group's warp minimum alone and leave warp each on its own (B1b), where
     /// a player's group keeps G7's leader-relative pace.
     pub script_fleet: bool,
+    /// The stretches of a group move flown in file past a solid (G5, the solids rule), from the
+    /// order on; empty when nothing stands in the way.
+    pub files: Vec<solids::Stretch>,
 }
 
 impl Group {
@@ -573,6 +576,7 @@ impl Groups {
                     min_cruise_speed: g.min_cruise_speed,
                     min_warp_speed: g.min_warp_speed,
                     script_fleet: false,
+                    files: Vec::new(),
                 })
                 .collect(),
         };
@@ -620,6 +624,9 @@ impl Groups {
             }
             if g.min_cruise_speed < Fixed::ZERO || g.min_warp_speed < Fixed::ZERO {
                 return Err("negative group pace speed");
+            }
+            if g.files.iter().any(|f| f.gap <= Fixed::ZERO) {
+                return Err("a file without room between its craft");
             }
             if g.members.windows(2).any(|w| w[0].entity >= w[1].entity) {
                 return Err("group members out of order");
@@ -684,6 +691,15 @@ impl Groups {
             }
             if g.script_fleet {
                 h.str("script-fleet");
+            }
+            if !g.files.is_empty() {
+                h.str("files");
+                h.u64(g.files.len() as u64);
+                for f in &g.files {
+                    for x in [f.from.x, f.from.y, f.from.z, f.to.x, f.to.y, f.to.z, f.gap] {
+                        h.fixed(x);
+                    }
+                }
             }
             h.u64(g.members.len() as u64);
             for m in &g.members {
@@ -1338,6 +1354,7 @@ impl Sim {
                 .iter()
                 .find(|m| m.entity == leader)
                 .map_or(Vec3::ZERO, |m| m.offset);
+            let mut files = Vec::new();
             if resolved_mode == MoveMode::Group && start_now {
                 let leader_dest = if has_offsets {
                     let rel = Vec3 {
@@ -1354,13 +1371,15 @@ impl Sim {
                 } else {
                     cluster_dest
                 };
-                targets.extend(self.group_move_routes(
+                let (routes, in_file) = self.group_move_routes(
                     &members,
                     leader,
                     leader_dest,
                     cluster_dest,
                     has_offsets,
-                ));
+                );
+                targets.extend(routes);
+                files = in_file;
             } else {
                 for m in &members {
                     let target = if !has_offsets {
@@ -1394,6 +1413,7 @@ impl Sim {
                     min_cruise_speed: Fixed::ZERO,
                     min_warp_speed: Fixed::ZERO,
                     script_fleet: false,
+                    files,
                 };
                 group.recompute_pace(&self.units);
                 self.groups.groups.push(group);

@@ -43,7 +43,7 @@ pub(crate) fn within_xz(a: Vec3, b: Vec3, r: Fixed) -> bool {
 }
 
 impl Sim {
-    /// If `id` is the leader of an active `MoveMode::Formation` group under the
+    /// If `id` is the leader of an active group, in either move mode, under the
     /// Armada II family rules, return the largest body radius across its
     /// members so the leader plans on a grid every member can fly (ADR 0011 G5;
     /// STA64's grid choice).
@@ -52,7 +52,7 @@ impl Sim {
             return None;
         }
         let g = self.groups.of_entity(id)?;
-        if g.mode != MoveMode::Formation || g.leader != id {
+        if g.leader != id {
             return None;
         }
         Some(
@@ -111,6 +111,7 @@ impl Sim {
     /// solids, for ADR 0011 G5's solids rule).
     pub(crate) fn update_and_steer_formation_followers(&mut self, wells: &crate::movement::gravity::GravityWells, routed: &[(EntityId, Vec3)], obstacles: &[crate::avoid::Obstacle]) -> Vec<(EntityId, Vec3)> {
         self.nav.formation_trail.clear();
+        self.nav.file_pace = self.file_pace(routed);
         if self.groups.is_empty() || !is_formation_move_profile(self.content.as_deref()) {
             return Vec::new();
         }

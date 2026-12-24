@@ -7,7 +7,7 @@ use std::sync::Arc;
 use sta_content::{ContentDb, MapDef, MoveStats, Profile, Region, RegionKind, RegionShape, Rules, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
-use super::{Lanes, Lead, Slot, Trail, leg_near};
+use super::{Lanes, Lead, Slot, Stretch, Trail, leg_near};
 use crate::avoid::Obstacle;
 use crate::command::{Command, CommandKind, MoveMode, Order};
 use crate::group::pace::PaceCap;
@@ -235,5 +235,58 @@ fn followers_keep_their_slots_past_an_outline_they_clear() {
     assert_eq!(filed, 0, "followers filed behind the leader past an outline they clear");
     for &id in &ids {
         assert!(sim.units.get(id).unwrap().target.is_none(), "{id:?} arrived");
+    }
+}
+
+/// The file of a group move holds the craft behind and only it, only on its stretch, and never for
+/// one that is out of the move: dead, disabled, captured or under another order.
+#[test]
+fn a_file_never_waits_for_a_craft_out_of_the_move_and_holds_only_on_its_stretch() {
+    let north = (Fixed::ZERO, Fixed::ONE);
+    let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(Profile::Sta2Classic, None));
+    let key = sim.content.as_deref().unwrap().key("st_destroy").unwrap();
+    // The leader is ahead with room; two followers side by side, a third well behind them.
+    let ids: Vec<EntityId> = [v(0, 1400), v(-40, 1030), v(40, 1000), v(0, 700)].map(|p| sim.spawn_def(key, PlayerId(1), p, north).unwrap()).to_vec();
+    let move_order = |seq, units: &[EntityId], to| Command { player: PlayerId(1), seq, kind: CommandKind::Order(Order::Move { units: units.to_vec(), to, queue: false, mode: Some(MoveMode::Group) }) };
+    sim.step(&[move_order(0, &ids, v(0, 9000))]);
+    let group = sim.groups.groups.iter_mut().find(|g| g.contains(ids[1])).expect("a group");
+    group.leader = ids[0];
+    group.files = vec![Stretch { from: v(0, 0), to: v(0, 3000), gap: fx(200) }];
+    assert!(ids.iter().all(|id| group.contains(*id)), "one group");
+    for &id in &ids[1..] {
+        sim.units.get_mut(id).unwrap().target = Some(v(0, 3500));
+    }
+    let held = |sim: &Sim| sim.file_pace(&[]);
+    let speed = sim.units.get(ids[2]).unwrap().stats.max_speed;
+    let caps = held(&sim);
+    assert_eq!(caps.iter().map(|c| c.0).collect::<Vec<_>>(), [ids[2]], "the one behind gives way; the foremost and one with room do not");
+    assert!(caps[0].1 < speed && caps[0].1 > Fixed::ZERO, "it slows and never stands");
+
+    let out_of_the_move: [(&str, fn(&mut Sim, EntityId)); 5] = [
+        ("disabled", |s, id| s.units.get_mut(id).unwrap().flags.0 |= crate::view::UnitFlags::ENGINES_OFF.0),
+        ("captured", |s, id| s.units.get_mut(id).unwrap().owner = PlayerId(0)),
+        ("dying", |s, id| {
+            s.units.get_mut(id).unwrap().flags.0 |= crate::view::UnitFlags::DYING.0;
+            let row = crate::combat::dying::Row { ends: s.clock + 100, by: None };
+            s.dying = crate::combat::dying::Dying::from_rows(vec![(id, row)], s.clock, &s.units).unwrap();
+        }),
+        ("dead", |s, id| { s.units.remove(id); }),
+        ("ordered elsewhere", |s, id| s.units.get_mut(id).unwrap().target = Some(v(-900, 1030))),
+    ];
+    for (why, change) in out_of_the_move {
+        let mut other = sim.clone();
+        change(&mut other, ids[1]);
+        assert_eq!(held(&other), [], "{why}: nobody waits");
+    }
+    // An order of its own takes it out of the group.
+    let mut other = sim.clone();
+    other.step(&[move_order(1, &ids[1..2], v(-900, 1030))]);
+    assert!(!other.groups.of_entity(ids[2]).unwrap().contains(ids[1]));
+    // Before the stretch and past the solid each craft flies at its own speed.
+    for (why, from, to) in [("before", 1100, 3000), ("after", 0, 900)] {
+        let mut other = sim.clone();
+        let group = other.groups.groups.iter_mut().find(|g| g.contains(ids[1])).unwrap();
+        group.files = vec![Stretch { from: v(0, from), to: v(0, to), gap: fx(200) }];
+        assert_eq!(held(&other), [], "{why} the file");
     }
 }

@@ -41,7 +41,8 @@ impl Sim {
     ///   (not in G6 solo-plan mode) is capped at `leader_speed * (0.8 * f + 0.2)`,
     ///   where `f` falls linearly from `1` at the slot to `0` one leader lead
     ///   (`path_lead.max(arrive_distance)`) ahead of it.
-    /// - In `MoveMode::Group`, followers are not paced (inferred).
+    /// - In `MoveMode::Group`, followers are not paced (inferred), except in file past a solid
+    ///   ([`Sim::file_pace`]).
     /// - A mission script fleet's group (`Group::script_fleet`, B1b): a follower at warp is
     ///   capped at the group's warp pace alone, not at the leader-relative factor, so one that
     ///   passes its slot keeps warping toward its own end point and leaves warp by its own
@@ -59,6 +60,7 @@ impl Sim {
         if is_a1_profile(self.content.as_deref()) {
             let mut out = self.a1_group_pace_caps(nebula_caps);
             self.trail_pace(&mut out);
+            self.add_file_pace(&mut out);
             return out;
         }
         let rules = self.group_rules();
@@ -143,6 +145,7 @@ impl Sim {
             }
         }
         self.trail_pace(&mut out);
+        self.add_file_pace(&mut out);
         out
     }
 }

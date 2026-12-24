@@ -53,7 +53,10 @@ fn db(radius: i32) -> Arc<ContentDb> {
     light.hull = fx(300);
     light.radius = fx(radius);
     light.stats.ship_type = Some("b".into());
-    let db = b.unit(light).build().expect("builds").with_formations(base.formations().clone()).with_rules(Rules::default());
+    let mut heavy = light.clone();
+    heavy.odf = "fx_heavy".into();
+    heavy.radius = fx(radius * 2);
+    let db = b.unit(light).unit(heavy).build().expect("builds").with_formations(base.formations().clone()).with_rules(Rules::default());
     Arc::new(db)
 }
 
@@ -216,12 +219,13 @@ fn the_open_space_formation_is_unchanged() {
     }
 }
 
-/// Flies `n` craft (Fleet Operations content; body 30, slow to turn, so with a long deploy reach,
-/// and quick to brake) from rows before a gap to a point beyond it. The gap is 20 wider on each
-/// side than the body, its middle at `x`: which planner cells lie in it depends on `x`. Returns
-/// how many never got through, and how many went round the outside.
-fn through_gap(n: usize, x: i32, mode: MoveMode) -> (usize, usize) {
-    let half = 50;
+/// The craft of [`through_gap_of`], just ordered.
+fn before_gap(half: i32, n: usize, x: i32, mode: MoveMode) -> (Sim, Vec<EntityId>) {
+    before_gap_to(half, n, x, mode, 5000)
+}
+
+/// [`before_gap`] with the destination at `to`.
+fn before_gap_to(half: i32, n: usize, x: i32, mode: MoveMode, to: i32) -> (Sim, Vec<EntityId>) {
     let mut map = MapDef::empty();
     map.regions = vec![field(x - half - 250, 2200, 250), field(x + half + 250, 2200, 250)];
     let base = db(40);
@@ -252,7 +256,21 @@ fn through_gap(n: usize, x: i32, mode: MoveMode) -> (usize, usize) {
     let side = if n == 1 { 200 } else { 0 };
     let ids: Vec<EntityId> =
         (0..n as i32).map(|i| spawn(&mut sim, "fx_light", 0, v(x + side + (i % 3 - 1) * 122, -(i / 3) * 122))).collect();
-    sim.step(&[order(0, Order::Move { units: ids.clone(), to: v(x, 5000), queue: false, mode: Some(mode) })]);
+    sim.step(&[order(0, Order::Move { units: ids.clone(), to: v(x, to), queue: false, mode: Some(mode) })]);
+    (sim, ids)
+}
+
+/// Flies `n` craft (Fleet Operations content; body 30, slow to turn, so with a long deploy reach,
+/// and quick to brake) from rows before a gap to a point beyond it. The gap is 20 wider on each
+/// side than the body, its middle at `x`: which planner cells lie in it depends on `x`. Returns
+/// how many never got through, and how many went round the outside.
+fn through_gap(n: usize, x: i32, mode: MoveMode) -> (usize, usize) {
+    through_gap_of(50, n, x, mode)
+}
+
+/// [`through_gap`] for a gap `half` wide on each side of its middle.
+fn through_gap_of(half: i32, n: usize, x: i32, mode: MoveMode) -> (usize, usize) {
+    let (mut sim, ids) = before_gap(half, n, x, mode);
     let mut outside = vec![false; n];
     for _ in 0..2400 {
         sim.step(&[]);
@@ -270,7 +288,8 @@ fn through_gap(n: usize, x: i32, mode: MoveMode) -> (usize, usize) {
 /// through it instead of halting before the gap as if its order were done there.
 ///
 /// Gap positions 24 to 44 are left out here and below: no planner cell has its centre in the
-/// passable strip there, so the planner sees no gap and its way leads round, whatever steering does.
+/// passable strip there, so the planner sees no gap and its way leads round, whatever steering does
+/// (a group's file: `a_group_move_files_through_a_gap_the_planner_does_not_see`).
 #[test]
 fn a_craft_does_not_halt_at_the_planners_aim_point_in_a_narrow_gap() {
     for x in [0, 4, 20, 48] {
@@ -284,5 +303,106 @@ fn a_group_does_not_halt_or_split_at_the_planners_aim_point_in_a_narrow_gap() {
         for x in [0, 20, 48] {
             assert_eq!(through_gap(9, x, mode), (0, 0), "{mode:?}, gap at {x}");
         }
+    }
+}
+
+/// The points each follower of a group move has before its last, just after the order.
+fn points_on_the_way(sim: &Sim, ids: &[EntityId]) -> Vec<(EntityId, Vec<Vec3>)> {
+    let leader = sim.group_of(ids[0]).expect("group").leader;
+    ids.iter()
+        .filter(|&&id| id != leader)
+        .map(|&id| {
+            let mut way: Vec<Vec3> = sim.unit(id).and_then(|u| u.target).into_iter().collect();
+            way.extend(sim.course(id).map(|c| c.waypoints.clone()).unwrap_or_default());
+            way.pop();
+            (id, way)
+        })
+        .collect()
+}
+
+/// In a group move a follower whose own leg would meet the solid beside a gap follows the leader's
+/// track through it, in file, also where no planner cell lies in the gap: planning a way of its
+/// own from beside the track would lead it round the outside.
+#[test]
+fn a_group_move_files_through_a_gap_the_planner_does_not_see() {
+    for n in [6, 9, 12] {
+        for x in [24, 32, 40] {
+            assert_eq!(through_gap(n, x, MoveMode::Group), (0, 0), "{n} craft, gap at {x}");
+        }
+    }
+}
+
+/// No two members of the file fly to the same point, also where the destination lies so close
+/// behind the gap that the points after it have to close up.
+#[test]
+fn no_two_craft_of_a_file_share_a_point() {
+    for to in [2550, 2700, 3200, 5000] {
+        let (sim, ids) = before_gap_to(50, 12, 24, MoveMode::Group, to);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut on_track = 0;
+        for (id, way) in points_on_the_way(&sim, &ids) {
+            for p in way {
+                assert!(seen.insert((p.x.to_bits(), p.z.to_bits())), "{id:?} shares {:?}, destination {to}", p.to_f32());
+                on_track += usize::from((p.x - fx(24)).abs() < fx(1));
+            }
+        }
+        assert!(on_track > 12, "the followers have points on the leader's track, destination {to}");
+    }
+}
+
+/// The leader of a group move plans for the group's largest member (G5), as its followers' route
+/// does: a gap that only the small leader fits through does not split the group.
+#[test]
+fn a_small_leader_goes_round_with_its_larger_followers() {
+    let mut sides = Vec::new();
+    for lead in [0, 1, 2] {
+        let mut sim = sim(40, vec![field(-300, 2200, 250), field(300, 2200, 250)]);
+        let ids: Vec<EntityId> = (0..3).map(|i| spawn(&mut sim, if i == lead { "fx_light" } else { "fx_heavy" }, 0, v((i - 1) * 200, 0))).collect();
+        sim.step(&[order(0, Order::Move { units: ids.clone(), to: v(0, 5000), queue: false, mode: Some(MoveMode::Group) })]);
+        let leader = sim.group_of(ids[0]).expect("group").leader;
+        let mut inside = vec![false; 3];
+        for _ in 0..2400 {
+            sim.step(&[]);
+            for (inside, &id) in inside.iter_mut().zip(&ids) {
+                let p = sim.unit(id).unwrap().pos;
+                *inside |= (p.z - fx(2200)).abs() < fx(60) && p.x.abs() < fx(60);
+            }
+        }
+        sides.push((leader == ids[lead as usize], inside));
+    }
+    assert!(sides.iter().any(|s| s.0), "the small craft leads in one of them");
+    for (small_leads, inside) in sides {
+        assert!(inside.iter().all(|i| !i), "small craft leads: {small_leads}, went through: {inside:?}");
+    }
+}
+
+/// Filing costs the group little time, and the narrowest gap it still flies through together: the
+/// last craft of six arrives at most a tenth later than in open space.
+#[test]
+fn filing_through_a_tight_gap_costs_little_time() {
+    let last = |half: i32| {
+        let (mut sim, ids) = before_gap(half, 6, 24, MoveMode::Group);
+        (1..2400).find(|_| {
+            sim.step(&[]);
+            ids.iter().all(|&id| sim.unit(id).unwrap().pos.z > fx(4600))
+        })
+    };
+    assert_eq!(through_gap_of(44, 6, 24, MoveMode::Group), (0, 0));
+    let (open, tight) = (last(2000).expect("arrives"), last(44).expect("arrives"));
+    assert!(tight * 10 <= open * 11, "{tight} ticks against {open}");
+}
+
+/// A save made while a group files through a gap flies on as the game it was made in.
+#[test]
+fn a_file_goes_on_after_a_load() {
+    let (mut sim, ids) = before_gap(50, 6, 24, MoveMode::Group);
+    for _ in 0..300 {
+        sim.step(&[]);
+    }
+    assert!(!sim.group_of(ids[0]).expect("group").files.is_empty(), "the group files");
+    let content = sim.content().cloned();
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), content).expect("loads");
+    for tick in 0..400 {
+        assert_eq!(sim.step(&[]).view.digest, loaded.step(&[]).view.digest, "tick {tick}");
     }
 }

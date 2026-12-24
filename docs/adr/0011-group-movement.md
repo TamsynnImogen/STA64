@@ -201,12 +201,22 @@ leader's track instead of its slot:
   leader's track instead of being held at the solid. Nothing is stored; the
   rule is judged each tick, and the follower returns to its slot as soon as
   the lane and its way back are clear.
-- *Group move.* Only points on the way are left out: a shifted point on the
-  way (not the last one) within a member's body radius of a solid that the
-  leader's matching point is clear of is left out, as one in a hazard nebula
-  is, and the follower's own planning connects the points either side of
-  it. A straight leg past a narrow gap can still split the group; that is a
-  follow-up.
+- *Group move: points.* A shifted point on the way (not the last one) within
+  a member's body radius of a solid that the leader's matching point is clear
+  of is left out, as one in a hazard nebula is.
+- *Group move: file* (amended, movement/group-follows-track; accepted by
+  merging). Where a follower's shifted leg meets a solid that the leader's leg
+  is clear of, the follower files past it on the leader's track, because its
+  own planning from beside the track would take it round the outside and split
+  the group. When the order is given it gets points on the track before, beside
+  and after the solid, placed by slot so that no two members share one; its
+  shifted route resumes after the solid. On that stretch, from just far enough
+  before the solid for all to drop back to the solid's end, a craft with
+  another less than a file gap (two of the largest craft's radii) ahead of it
+  slows, to a fifth of its cruise speed at the least, because two craft side by
+  side do not fit. The craft behind gives way, so none waits for one behind it,
+  and never for one that is dead, disabled, captured or under another order.
+  Without such a solid a group move is unchanged.
 - *The destination.* As for nebulae, a slot at the destination is not moved:
   a member whose destination slot touches a solid flies to it as before.
 
@@ -307,7 +317,8 @@ own.
   slot is not capped and catches up at its own speed; one level with or ahead
   of its slot flies at the leader's speed × (0.8·f + 0.2), where f falls from
   1 on the slot to 0 a full leader lead ahead of it, so never below a fifth.
-  In a group move followers are not paced (inferred): only the leader is held
+  In a group move followers are not paced (inferred), except in file past a
+  solid (G5): only the leader is held
   to the slowest member's speed, so faster followers arrive first. A player
   or a mod that wants the group to arrive together uses the formation move
   (G4).

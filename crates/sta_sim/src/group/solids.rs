@@ -18,7 +18,9 @@
 //! judged afresh, so a follower returns to its slot as soon as the lane and its way back
 //! are clear. In a group move the rule is applied once, to the shifted route taken when the order
 //! is given: a point on the way that puts the follower's body into a solid the leader's point is
-//! clear of is left out, as one in a hazard nebula is (#1543).
+//! clear of is left out, as one in a hazard nebula is (#1543), and where a shifted leg meets a
+//! solid the leader's leg is clear of, the follower gets points on the leader's track before and
+//! after it ([`Lanes::file_past`]) and keeps its place in the file there ([`Sim::file_pace`]).
 //!
 //! What is not moved (as the nebula rule, #1543): the slot at the destination, so a member
 //! whose destination slot touches a solid still flies to it as before, and slots while the
@@ -35,15 +37,18 @@
 //! test per solid and group for the leader's exemptions. It reads the tick's collision solids,
 //! which the step builds once anyway; nothing runs unless a formation group's leader moves. A filing
 //! follower whose leg is blocked plans it on the cached grid of its own body (SIM-23). A group
-//! move pays two point tests per shifted point and solid, once, when the order is given.
+//! move pays two point tests per shifted point and solid, once, when the order is given, and
+//! two leg tests per shifted leg and solid; while it has a stretch to file on, each tick sorts its
+//! members there (no solid is read). The stretches are part of the group record.
 
+use serde::{Deserialize, Serialize};
 use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
 use crate::avoid::Obstacle;
 use crate::group::unit_vec_xz;
 use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
-use crate::spatial::Shape;
+use crate::spatial::{Shape, Solid};
 
 /// A follower filing behind its leader this tick: read by the pace caps of the same step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,7 +197,197 @@ impl<'a> Lanes<'a> {
     }
 }
 
+/// The stretch of the leader's track that a group move flies in file past a solid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stretch {
+    /// Where the file starts to form: far enough before the solid for every member to drop back.
+    pub from: Vec3,
+    /// Where the solid ends.
+    pub to: Vec3,
+    /// From one craft of the file to the next: two of the group's largest do not touch.
+    pub gap: Fixed,
+}
+
+/// A follower's leg in a group move, as [`Lanes::in_the_way`] judges it.
+pub(crate) struct ShiftedLeg {
+    pub(crate) follower: EntityId,
+    /// Its berth, which it may enter.
+    pub(crate) dock: Option<EntityId>,
+    /// The room its own planning keeps: its body and the clearance margin.
+    pub(crate) reach: Fixed,
+    pub(crate) from: Vec3,
+    pub(crate) to: Vec3,
+    /// Whether `to` is its slot at the destination, whose own solid is flown to as before.
+    pub(crate) last: bool,
+}
+
+/// The leader's leg, with the measures of the group's file on it.
+pub(crate) struct Track {
+    from: Vec3,
+    dir: (Fixed, Fixed),
+    length: Fixed,
+    gap: Fixed,
+    /// The way a craft needs to come onto the track.
+    run_in: Fixed,
+    /// The followers, each with a place of its own.
+    count: usize,
+}
+
+impl Track {
+    /// `radius`: the group's largest craft; `lead`: its longest aim-ahead distance.
+    pub(crate) fn new(from: Vec3, to: Vec3, radius: Fixed, lead: Fixed, count: usize) -> Option<Track> {
+        let dir = unit_vec_xz(to.x - from.x, to.z - from.z)?;
+        let gap = radius * Fixed::from_int(2);
+        if gap <= Fixed::ZERO {
+            return None;
+        }
+        // Half a gap more than whole gaps, so no craft's first point is another's second.
+        let mut run_in = gap / Fixed::from_int(2);
+        while run_in < lead {
+            run_in = run_in + gap;
+        }
+        Some(Track { from, dir, length: along(to, from, dir), gap, run_in, count })
+    }
+
+    fn places(&self, n: usize) -> Fixed {
+        self.gap * Fixed::from_int(n as i32)
+    }
+
+    /// The solids' extents as separate files: two with no room to leave the track between them
+    /// are one, so the points of one file never reach into the next.
+    pub(crate) fn merge(&self, mut extents: Vec<(Fixed, Fixed)>) -> Vec<(Fixed, Fixed)> {
+        extents.sort_unstable();
+        let room = (self.run_in + self.places(self.count)) * Fixed::from_int(2);
+        let mut merged: Vec<(Fixed, Fixed)> = Vec::new();
+        for (lo, hi) in extents {
+            match merged.last_mut() {
+                Some(m) if lo - m.1 <= room => m.1 = m.1.max(hi),
+                _ => merged.push((lo, hi)),
+            }
+        }
+        merged
+    }
+
+    pub(crate) fn stretch(&self, (lo, hi): (Fixed, Fixed)) -> Stretch {
+        Stretch { from: add(self.from, self.dir, lo - self.run_in - self.places(self.count)), to: add(self.from, self.dir, hi), gap: self.gap }
+    }
+
+    /// The points of the follower with place `rank` (0 the first) past the solid from `lo` to
+    /// `hi`: two before it, so the craft is on the track when it gets there, one about its middle,
+    /// so it does not turn off to the next point before the narrow place, and one after it. No two
+    /// members share one.
+    fn points(&self, (lo, hi): (Fixed, Fixed), rank: usize) -> [Fixed; 4] {
+        let (behind, ahead) = (self.places(rank), self.count.saturating_sub(rank + 1));
+        // Before a destination close behind the solid the places close up instead.
+        let step = self.gap.min((self.length - hi - self.run_in) / Fixed::from_int(self.count.max(1) as i32));
+        let after = if step > Fixed::ZERO {
+            hi + self.run_in + step * Fixed::from_int(ahead as i32)
+        } else {
+            hi + (self.length - hi) * Fixed::from_int(ahead as i32 + 1) / Fixed::from_int(self.count as i32 + 1)
+        };
+        let eighth = (hi - lo) / Fixed::from_int(8);
+        let middle = lo + eighth * Fixed::from_int(4) + eighth * (Fixed::from_int(2 * rank as i32 + 1) / Fixed::from_int(self.count.max(1) as i32) - Fixed::ONE);
+        [lo - behind - self.run_in, lo - behind, middle, after]
+    }
+}
+
+/// How far `shape` with `reach` round it extends along the line from `from` in `dir`.
+fn extent_along(shape: &Shape, reach: Fixed, from: Vec3, dir: (Fixed, Fixed)) -> (Fixed, Fixed) {
+    let round = |centre: Vec3, r: Fixed| (along(centre, from, dir) - r, along(centre, from, dir) + r);
+    let (lo, hi) = match shape {
+        Shape::Solid(Solid::Sphere { centre, radius }) => round(*centre, *radius),
+        Shape::Ellipse(e) => round(e.centre, e.bounding_radius()),
+        Shape::Solid(Solid::Box { min, max }) => {
+            let corners = [(min.x, min.z), (min.x, max.z), (max.x, min.z), (max.x, max.z)].map(|(x, z)| along(Vec3 { x, y: from.y, z }, from, dir));
+            (corners.into_iter().fold(corners[0], Fixed::min), corners.into_iter().fold(corners[0], Fixed::max))
+        }
+    };
+    (lo - reach, hi + reach)
+}
+
+impl Lanes<'_> {
+    /// ADR 0011 G5, the solids rule, for a group-move follower's shifted leg: how far along the
+    /// leader's leg each solid reaches that this leg meets and the leader's is clear of.
+    pub(crate) fn in_the_way(&self, leg: &ShiftedLeg, track: &Track) -> Vec<(Fixed, Fixed)> {
+        let end = add(track.from, track.dir, track.length);
+        self.solids(leg.follower, leg.dock)
+            .filter(|(_, s)| leg_near(leg.from, leg.to, s, leg.reach) && !leg_near(track.from, end, s, leg.reach))
+            // A solid it stands against, or its destination slot's own.
+            .filter(|(_, s)| !point_near(leg.from, s, Fixed::ZERO) && !(leg.last && point_near(leg.to, s, leg.reach)))
+            .map(|(_, s)| extent_along(&s, leg.reach, track.from, track.dir))
+            .collect()
+    }
+
+    /// The follower's points on the leader's track past the solid `extent`, for its place in the
+    /// file. A point off the leg, or behind the follower, is left out, never moved onto another's.
+    pub(crate) fn file_past(&self, leg: &ShiftedLeg, track: &Track, extent: (Fixed, Fixed), rank: usize) -> Vec<Vec3> {
+        let own = along(leg.from, track.from, track.dir);
+        let at = |s: Fixed| add(track.from, track.dir, s);
+        // The track goes on straight behind the leg's start where nothing stands there.
+        let open = |s: Fixed| s >= Fixed::ZERO || self.solids(leg.follower, leg.dock).all(|(_, shape)| !leg_near(at(s), track.from, &shape, leg.reach));
+        track.points(extent, rank).into_iter().filter(|&s| s > own && s < track.length && open(s)).map(at).collect()
+    }
+}
+
+/// How far from its next place in the file a craft may be and still count as on the track: the
+/// rounding of a point on it.
+const ON_TRACK: i32 = 1;
+
 impl Sim {
+    /// The pace of a group move's file (ADR 0011 G5, the solids rule), from the targets before
+    /// routing: `(craft, highest speed)` for each craft with another less than a file gap ahead
+    /// of it on the same stretch. The craft behind gives way, so the foremost is never held, and
+    /// no craft waits for one behind it. It never waits for one that is out of the move either
+    /// (dead, disabled, captured, under another order): that one is not in the file.
+    pub(crate) fn file_pace(&self, routed: &[(EntityId, Vec3)]) -> Vec<(EntityId, Fixed)> {
+        let mut out = Vec::new();
+        for g in self.groups.groups.iter().filter(|g| !g.files.is_empty()) {
+            let owner = self.units.get(g.leader).map(|u| u.owner);
+            for file in &g.files {
+                let Some(dir) = unit_vec_xz(file.to.x - file.from.x, file.to.z - file.from.z) else { continue };
+                let length = along(file.to, file.from, dir);
+                let beside = |p: Vec3| ((p.x - file.from.x) * dir.1 - (p.z - file.from.z) * dir.0).abs();
+                // Foremost first: how far along the stretch, and its cruise speed.
+                let mut line: Vec<(Fixed, EntityId, Fixed)> = g
+                    .members
+                    .iter()
+                    .filter_map(|m| self.units.get(m.entity))
+                    .filter(|u| {
+                        let goal = routed.iter().find(|r| r.0 == u.id).map(|r| r.1).or(u.target);
+                        let bound = if u.id == g.leader { beside(u.pos) <= file.gap } else { goal.is_some_and(|t| beside(t) <= Fixed::from_int(ON_TRACK)) };
+                        goal.is_some() && bound && Some(u.owner) == owner && u.mobile() && !self.dying.contains(u.id)
+                            && !self.specials.engines_held(u.id, self.clock) && !self.is_group_member_warping(u)
+                    })
+                    .map(|u| (along(u.pos, file.from, dir), u.id, u.stats.max_speed))
+                    .filter(|(s, ..)| *s >= Fixed::ZERO && *s <= length)
+                    .collect();
+                line.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+                for (i, &(s, id, speed)) in line.iter().enumerate() {
+                    let held = line[..i]
+                        .iter()
+                        .filter(|o| o.0 - s < file.gap)
+                        .map(|o| speed.min(o.2) * (Fixed::from_f64(0.2) + Fixed::from_f64(0.8) * ((o.0 - s) / file.gap)))
+                        .min();
+                    out.extend(held.map(|cap| (id, cap)));
+                }
+            }
+        }
+        out
+    }
+
+    /// Adds [`Sim::file_pace`]'s caps to the tick's pace caps; a slower cap stays.
+    pub(crate) fn add_file_pace(&self, out: &mut Vec<(EntityId, crate::group::pace::PaceCap)>) {
+        use crate::group::pace::PaceCap;
+        for &(id, cap) in &self.nav.file_pace {
+            match out.iter_mut().find(|c| c.0 == id) {
+                Some((_, PaceCap::MaxSpeeds { impulse, .. })) => *impulse = Some(impulse.map_or(cap, |i| i.min(cap))),
+                Some(other) => other.1 = PaceCap::MaxSpeeds { impulse: Some(cap), warp: None },
+                None => out.push((id, PaceCap::MaxSpeeds { impulse: Some(cap), warp: None })),
+            }
+        }
+        out.sort_by_key(|(id, _)| *id);
+    }
+
     /// The pace of followers filing behind their leader (ADR 0011 G5, the solids rule): one
     /// level with or ahead of its place in the file is held to the leader's current speed times
     /// G7's factor (`0.8 * f + 0.2`, `f` falling from 1 at the place to 0 one leader lead ahead

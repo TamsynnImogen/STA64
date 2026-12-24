@@ -10,7 +10,8 @@
 //! through, a nebula the leader's route passes beside. The last point, the
 //! follower's slot at the destination, is left where it is, in a nebula or not.
 //! A point on the way that would put the follower's body into a solid the leader's point is
-//! clear of is left out the same way (ADR 0011 G5, the solids rule; `crate::group::solids`).
+//! clear of is left out the same way (ADR 0011 G5, the solids rule; `crate::group::solids`), and
+//! a shifted leg that meets such a solid follows the leader's track past it, in file.
 //!
 //! Evidence: read from the executable, static, not measured (TOOL-26). Measured
 //! on stock Armada I: an outer column passing beside a hazard nebula at most
@@ -23,6 +24,7 @@ use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
 use crate::group::a1::is_a1_profile;
+use crate::group::solids::{ShiftedLeg, Stretch, Track};
 use crate::group::{Member, formation_move::is_formation_move_profile, rotate_offset, unit_vec_xz};
 
 impl Sim {
@@ -41,13 +43,14 @@ impl Sim {
         leader_dest: Vec3,
         cluster_dest: Vec3,
         has_offsets: bool,
-    ) -> Vec<(EntityId, Vec<Vec3>)> {
+    ) -> (Vec<(EntityId, Vec<Vec3>)>, Vec<Stretch>) {
         let is_a1 = is_a1_profile(self.content.as_deref());
         if !is_formation_move_profile(self.content.as_deref()) || members.len() < 2 {
-            return members
+            let routes = members
                 .iter()
                 .map(|m| (m.entity, vec![cluster_dest]))
                 .collect();
+            return (routes, Vec::new());
         }
 
         let leader_start = self.units.get(leader).map_or(cluster_dest, |u| u.pos);
@@ -69,7 +72,12 @@ impl Sim {
         let keep_out = self.formation_keep_out();
         let obstacles = self.obstacles();
         let lanes = crate::group::solids::Lanes::new(&obstacles);
-        let mut out = Vec::with_capacity(members.len());
+        let most = |f: &dyn Fn(&crate::world::Entity) -> Fixed| members.iter().filter_map(|m| self.units.get(m.entity)).map(f).fold(Fixed::ZERO, Fixed::max);
+        let (radius, lead) = (most(&|u| self.full_radius(u.def)), most(&|u| u.stats.path_lead).max(crate::kinematics::arrive_distance()));
+        let mut files = Vec::new();
+        let mut out: Vec<(EntityId, Vec<Vec3>)> = Vec::with_capacity(members.len());
+        // Each follower with offsets: its index in `out`, its slot offset from the leader and its start.
+        let mut followers: Vec<(usize, EntityId, Vec3, Vec3)> = Vec::new();
         for m in members {
             if m.entity == leader {
                 out.push((m.entity, vec![leader_dest]));
@@ -84,41 +92,75 @@ impl Sim {
                 y: m.offset.y - leader_offset.y,
                 z: m.offset.z - leader_offset.z,
             };
-            let mut follower_pts = Vec::with_capacity(leader_route.len());
-            let mut prev = leader_start;
-            let last = leader_route.len().saturating_sub(1);
-            for (i, &pt) in leader_route.iter().enumerate() {
-                let leg_dir = if is_a1 {
-                    (Fixed::ZERO, Fixed::ONE)
-                } else {
-                    unit_vec_xz(pt.x - prev.x, pt.z - prev.z)
-                        .unwrap_or((Fixed::ZERO, Fixed::ONE))
-                };
+            let start = self.units.get(m.entity).map_or(leader_start, |u| u.pos);
+            followers.push((out.len(), m.entity, rel, start));
+            out.push((m.entity, Vec::with_capacity(leader_route.len())));
+        }
+        let mut prev = leader_start;
+        let last = leader_route.len().saturating_sub(1);
+        for (i, &pt) in leader_route.iter().enumerate() {
+            let leg_dir = if is_a1 {
+                (Fixed::ZERO, Fixed::ONE)
+            } else {
+                unit_vec_xz(pt.x - prev.x, pt.z - prev.z)
+                    .unwrap_or((Fixed::ZERO, Fixed::ONE))
+            };
+            // Each follower's point for this leg, unless it is left out.
+            let mut legs: Vec<(usize, ShiftedLeg)> = Vec::new();
+            for &(n, id, rel, start) in &followers {
                 let rot = rotate_offset(rel, leg_dir);
                 let shifted = Vec3 {
                     x: pt.x + rot.x,
                     y: pt.y + rot.y,
                     z: pt.z + rot.z,
                 };
-                // ADR 0011 G5, the solids rule: a point on the way into a solid is left out too.
-                let into_solid = |p: Vec3| {
-                    i != last && lanes.as_ref().zip(self.units.get(m.entity)).is_some_and(|(l, u)| l.keeps_out(self.economy.collision_dock_of(m.entity), m.entity, self.body_radius(u.def), p, pt))
+                let (body, dock, hull) = self.units.get(id).map_or((Fixed::ZERO, None, Fixed::ZERO), |u| (self.body_radius(u.def), self.economy.collision_dock_of(id), self.full_radius(u.def)));
+                let point = match &keep_out {
+                    Some(k) if i != last => {
+                        if k.keeps_out(shifted, pt, cloaked) {
+                            continue;
+                        }
+                        k.clear_black_holes(shifted, pt, hull)
+                    }
+                    _ => shifted,
                 };
-                if let Some(k) = &keep_out && i != last {
-                    if !k.keeps_out(shifted, pt, cloaked) {
-                        let hull = self.units.get(m.entity).map_or(Fixed::ZERO, |u| self.full_radius(u.def));
-                        let point = k.clear_black_holes(shifted, pt, hull);
-                        if !into_solid(point) {
-                            follower_pts.push(point);
+                // ADR 0011 G5, the solids rule: a point on the way into a solid is left out too.
+                if i != last && lanes.as_ref().is_some_and(|l| l.keeps_out(dock, id, body, point, pt)) {
+                    continue;
+                }
+                let from = out[n].1.last().copied().unwrap_or(start);
+                legs.push((n, ShiftedLeg { follower: id, dock, reach: body + crate::avoid::clearance_margin(), from, to: point, last: i == last }));
+            }
+            // ADR 0011 G5, the solids rule: past a solid the leader's track, in file.
+            if let Some((lanes, track)) = lanes.as_ref().zip(Track::new(prev, pt, radius, lead, followers.len())) {
+                let extents: Vec<Vec<(Fixed, Fixed)>> = legs.iter().map(|(_, leg)| lanes.in_the_way(leg, &track)).collect();
+                let stretches = track.merge(extents.concat());
+                if !stretches.is_empty() {
+                    let dir = unit_vec_xz(pt.x - prev.x, pt.z - prev.z).unwrap_or(leg_dir);
+                    // The places by slot, the foremost first, then the innermost, then the id, so
+                    // craft do not cross on the way into the file.
+                    let mut places: Vec<(Fixed, Fixed, usize)> = followers
+                        .iter()
+                        .map(|&(n, _, rel, _)| {
+                            let rot = rotate_offset(rel, leg_dir);
+                            (-(rot.x * dir.0 + rot.z * dir.1), (rot.x * dir.1 - rot.z * dir.0).abs(), n)
+                        })
+                        .collect();
+                    places.sort_unstable();
+                    for ((n, leg), own) in legs.iter().zip(&extents) {
+                        let rank = places.iter().position(|p| p.2 == *n).unwrap_or(0);
+                        for s in stretches.iter().filter(|s| own.iter().any(|e| e.0 >= s.0 && e.1 <= s.1)) {
+                            out[*n].1.extend(lanes.file_past(leg, &track, *s, rank));
                         }
                     }
-                } else if !into_solid(shifted) {
-                    follower_pts.push(shifted);
+                    files.extend(stretches.into_iter().map(|s| track.stretch(s)));
                 }
-                prev = pt;
             }
-            out.push((m.entity, follower_pts));
+            for (n, leg) in legs {
+                out[n].1.push(leg.to);
+            }
+            prev = pt;
         }
-        out
+        (out, files)
     }
 }
