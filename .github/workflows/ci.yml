@@ -9,7 +9,15 @@ on:
   push:
     branches: [main]
     paths-ignore: ['docs/**', '.changeset/**', 'CHANGELOG.md']
+  # `linux` for a check of one branch: `all` takes eight long jobs and can hold up
+  # every pull request.
   workflow_dispatch:
+    inputs:
+      os:
+        description: Systems to run on
+        type: choice
+        options: [all, linux]
+        default: all
 
 # Pull requests: one group per PR, a new push cancels the old run.
 # Everything else (pushes to main, manual runs): one group per ref that never
@@ -30,7 +38,8 @@ env:
 
 jobs:
   # Decides whether the sta64 job is needed and which OSes it runs on.
-  # Pushes to main and manual runs: everything, 4 OSes. Pull requests:
+  # Pushes to main and manual runs: everything, 4 OSes (a manual run with
+  # `os: linux`: ubuntu-latest only). Pull requests:
   # 4 OSes with the `full-ci` label, otherwise ubuntu-latest, and only if the
   # PR touches sta64, its assets, the bench scenes, the workspace manifests,
   # the toolchain pin or this workflow. Uses the GitHub API for the file list
@@ -50,11 +59,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          MANUAL_OS: ${{ inputs.os }}
           FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           all='["ubuntu-latest","ubuntu-24.04-arm","windows-latest","macos-latest"]'
+          if [ "$MANUAL_OS" = linux ]; then
+            echo "game=true" >> "$GITHUB_OUTPUT"; echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$EVENT" != pull_request ]; then
             echo "game=true" >> "$GITHUB_OUTPUT"; echo "os=$all" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -84,13 +97,14 @@ jobs:
       - run: python3 tools/test_third_party_notices.py
       - run: python3 tools/third_party_notices.py --check
 
-  # Full 4-OS matrix on main and on PRs labelled `full-ci`; Linux only otherwise.
+  # Full 4-OS matrix on main, on PRs labelled `full-ci` and on manual runs with
+  # `os: all`; Linux only otherwise.
   core:
     name: core crates (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '["ubuntu-latest","ubuntu-24.04-arm","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON((inputs.os != 'linux' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))) && '["ubuntu-latest","ubuntu-24.04-arm","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
