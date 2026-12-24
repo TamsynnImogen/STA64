@@ -1,4 +1,4 @@
-# Roots: Team Colors option, off by default (PR #0)
+# Roots: Team Colors option, off by default (PR #2621)
 
 ## Needs your check
 

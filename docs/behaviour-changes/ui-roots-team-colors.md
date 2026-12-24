@@ -1,4 +1,4 @@
-# PR #0: Roots: Team Colors option, off by default
+# PR #2621: Roots: Team Colors option, off by default
 
 Evidence grade: measured (the option, its default, ships and projections in a
 mission and on a bare map); read from the executable, static (the other models,
