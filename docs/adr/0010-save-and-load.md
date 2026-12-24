@@ -31,9 +31,9 @@ commands and never run them again (WORKPLAN assumption D3).
 What STA64 has now (2026-12-15), built on this ADR while it was proposed:
 
 - **The container** (SIM-81, #1320): the save file of V2 and V3, with the
-  refusals of V1. Its version is 5 (2 in #1402: the warp option; 3 in #1655:
+  refusals of V1. Its version is 10 as of 2026-12-24 (2 in #1402: the warp option; 3 in #1655:
   mission saves; 4 in #1970: the tech level; 5 in #2016: the sim fingerprint
-  of V1's amendment).
+  of V1's amendment; 6 to 10: further match options in the header).
 - **The client's save and load path** (UI-55, #1322) and **the Save and Load
   screens** (UI-56, #1344; per-game layouts in #1901, #1920 and #1931), with
   V7's reasons for refusing a save.

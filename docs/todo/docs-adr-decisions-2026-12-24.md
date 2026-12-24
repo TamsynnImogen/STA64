@@ -12,4 +12,4 @@
 - [ ] ADR 0003, once the 2026-12-24 amendment is accepted: add the same sentence to AGENTS.md ("Research and game files" and the clean-room line of "Modder's handbook"). AGENTS.md is followed where the two differ, so the amendment has no effect before that.
 - [ ] NET.md questions 5 and 9: on a final leave the host schedules the drop with AI takeover and starts a computer player for the seat (`crates/sta64/src/game/net_match.rs` records an elimination without effect today); remove the unused vote message at the next protocol change. Continues the two INT-M5 lines in `later.md`.
 - [ ] ADR 0007 T4: characters a sprite font lacks are drawn with the ordinary TTF text for now; the SDF text material is not built.
-- [ ] ADR 0010: its context names save container version 5, the code is at 10. V1 freezes the replay and snapshot numbers "until the first alpha"; alphas have been released and the numbers are still frozen. Decide which alpha is meant and correct the text.
+- [ ] ADR 0010: V1 freezes the replay and snapshot numbers "until the first alpha"; alphas have been released and the numbers are still frozen. Decide which alpha is meant and correct the text.
