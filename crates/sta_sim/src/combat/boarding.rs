@@ -863,7 +863,9 @@ impl Sim {
             self.production.restore_queue_after_refused_capture(id, queue);
             return false;
         }
-        self.perception.remove(id);
+        // The transfer keeps what the unit showed; the boarders show themselves, which ends attacks on it
+        // from a side that now sees it otherwise.
+        self.set_perceived_owner(id, p.team);
         if !p.race.is_empty() {
             self.attrs.set_race(id, &p.race);
         }

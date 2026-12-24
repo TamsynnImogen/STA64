@@ -40,11 +40,15 @@ impl Sim {
         if unit.flags.contains(UnitFlags::DYING) {
             return false;
         }
-        if to == unit.owner {
+        let own = to == unit.owner;
+        let ends = self.content.as_deref().is_some_and(|db| crate::relations::attack_ends_with_the_view(db.profile()));
+        let before = if ends { self.views_of_target(id) } else { Vec::new() };
+        if own {
             self.perception.remove(id);
         } else {
             self.perception.insert(id, to);
         }
+        self.end_attacks_under_a_new_view(id, &before);
         true
     }
 }

@@ -129,7 +129,7 @@ fn the_client_test_answers_as_the_sim_charges() {
 }
 
 #[test]
-fn build_shortfall_names_resources_first_then_officers() {
+fn build_shortfall_names_resources_first_then_officers_outside_the_armada_two_family() {
     let db = db([20.0, 0.0, 3.0, 0.0], 4.0);
     let key = db.key("fx_station").unwrap();
     assert_eq!(shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [0.0, 0.0]), key), None);
@@ -140,7 +140,31 @@ fn build_shortfall_names_resources_first_then_officers() {
     assert_eq!(shortfall(&db, &view([20.0, 0.0, 3.0, 0.0], [9.0, 0.0]), key), None, "a limit of 0 is no cap");
 }
 
-/// The Armada II family names a crew shortfall after the resources: the station's `crewCost` above
+/// The Armada II family names what its start tests first: dilithium, officers, crew, then the other
+/// resources, as the refused start does ([`super::afford::start_shortfall`]).
+#[test]
+fn build_shortfall_names_what_the_start_lacks_first_in_the_armada_two_family() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = db_in(profile, [20.0, 5.0, 3.0, 2.0], 4.0);
+        let key = db.key("fx_station").unwrap();
+        let need = f64::from(db.unit(key).unwrap().crew.to_f32());
+        let ask = |have, officers, crew| shortfall(&db, &PlayerView { crew: Some(fx(crew)), ..view(have, officers) }, key);
+        let (full, few) = ([0.0, 9.0], [2.0, 5.0]);
+        assert_eq!(ask([19.0, 0.0, 0.0, 0.0], few, need - 1.0), Some(Shortfall::Resource(0)), "{profile:?}");
+        assert_eq!(ask([20.0, 0.0, 0.0, 0.0], few, need - 1.0), Some(Shortfall::Officers), "{profile:?}");
+        assert_eq!(ask([20.0, 0.0, 0.0, 0.0], full, need - 1.0), Some(Shortfall::Crew), "{profile:?}");
+        assert_eq!(ask([20.0, 0.0, 0.0, 0.0], full, need), Some(Shortfall::Resource(1)), "{profile:?}");
+        assert_eq!(ask([20.0, 5.0, 0.0, 0.0], full, need), Some(Shortfall::Resource(2)), "{profile:?}");
+        assert_eq!(ask([20.0, 5.0, 3.0, 0.0], full, need), Some(Shortfall::Resource(3)), "{profile:?}");
+        assert_eq!(ask([20.0, 5.0, 3.0, 2.0], full, need), None, "{profile:?}");
+    }
+    let db = db_in(Profile::Sta1Classic, [20.0, 0.0, 3.0, 0.0], 4.0);
+    let key = db.key("fx_station").unwrap();
+    assert_eq!(shortfall(&db, &view([20.0, 0.0, 0.0, 0.0], [2.0, 5.0]), key), Some(Shortfall::Resource(2)), "Armada I keeps its order");
+}
+
+/// The Armada II family names a crew shortfall after dilithium: the station's `crewCost` above
 /// the team crew, a team below zero even for a cost of 0. Native and a seat without a crew pool
 /// are not tested.
 #[test]
@@ -154,7 +178,7 @@ fn build_shortfall_names_the_crew_in_the_armada_two_family() {
         assert_eq!(shortfall(&db, &with_crew(Some(crew - 1.0)), key), Some(Shortfall::Crew), "{profile:?}");
         assert_eq!(shortfall(&db, &with_crew(None), key), None, "{profile:?}");
         let short = PlayerView { crew: Some(fx(crew - 1.0)), ..view([19.0, 0.0, 0.0, 0.0], [0.0, 0.0]) };
-        assert_eq!(shortfall(&db, &short, key), Some(Shortfall::Resource(0)), "{profile:?}: resources first");
+        assert_eq!(shortfall(&db, &short, key), Some(Shortfall::Resource(0)), "{profile:?}: dilithium first");
     }
     let db = db([20.0, 0.0, 0.0, 0.0], 0.0);
     assert_eq!(shortfall(&db, &with_crew(Some(0.0)), db.key("fx_station").unwrap()), None, "Native");

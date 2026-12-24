@@ -2816,6 +2816,25 @@ fn a_converted_mine_order_fires_the_beam_at_a_neutral_ship() {
     }
 }
 
+/// A Mine order turned attack judges its target by the owner it shows, as the click that gave it does: an own ship
+/// that shows an enemy is mined, an enemy that shows our colours is not (read from the executable, static).
+#[test]
+fn a_converted_mine_order_asks_the_owner_the_target_shows() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (owner, shows, mined) in [(0, 1, true), (1, 0, false)] {
+            let mut sim = harvester_game(profile, true);
+            let h = spawn(&mut sim, "harvester", 0, 0);
+            let ship = spawn(&mut sim, "target", owner, 90);
+            assert!(sim.set_perceived_owner(ship, PlayerId(shows)));
+            assert_eq!(fired_by(&sim.step(&[mine_on(h, ship)]), h), mined, "{profile:?}: owner {owner}");
+            for _ in 0..3 {
+                sim.step(&[]);
+            }
+            assert_eq!(sim.view().unit(ship).unwrap().hull[0] < fixed(200), mined, "{profile:?}: owner {owner}, the beam runs on");
+        }
+    }
+}
+
 /// A Mine order turned attack on a ship the beam may not fire at (here an ally's): the engine's
 /// freighter keeps the target, closes on it and waits without firing; when its view of the owner
 /// changes, the target is dropped and the freighter stops where it is. A planet without resources
@@ -2866,6 +2885,10 @@ fn a_captured_freighter_ends_the_converted_attack_at_once_and_a_captured_target_
             } else {
                 // Taken by a side the freighter sees otherwise (its own side counts as allied).
                 assert!(sim.transfer_owner(PlayerId::SCRIPT, friend, crate::world::NEUTRAL));
+                sim.step(&[]);
+                assert_eq!(sim.economy.ship_attack(h), Some(friend), "{profile:?}: kept while it shows the old owner");
+                // A capture shows the new owner too.
+                assert!(sim.set_perceived_owner(friend, crate::world::NEUTRAL));
                 assert_eq!(sim.economy.ship_attack(h), Some(friend), "{profile:?}: kept until the next step");
                 sim.step(&[]);
                 assert_eq!(sim.economy.ship_attack(h), None, "{profile:?}: dropped at the next step");

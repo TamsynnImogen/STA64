@@ -92,12 +92,7 @@ impl HudFeed {
     }
 
     pub(super) fn can_trade(&self, unit: &UnitView) -> bool {
-        self.content.as_deref().is_some_and(|db| {
-            let Some(def) = db.unit(unit.def) else { return false };
-            let race = self.view.attrs.races.binary_search_by_key(&unit.id, |row| row.0)
-                .ok().map_or(def.race.as_str(), |i| self.view.attrs.races[i].1.as_str());
-            db.can_trade(race)
-        })
+        self.content.as_deref().is_some_and(|db| sta_sim::context::may_trade(db, &self.view, unit.id))
     }
 
     pub(super) fn cargo_ship(&self, unit: &UnitView) -> bool {

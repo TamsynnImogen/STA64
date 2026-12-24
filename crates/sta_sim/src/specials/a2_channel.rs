@@ -86,7 +86,7 @@ impl Sim {
                 &target,
                 Diplomacy::new(&self.players, &self.relations),
                 reach,
-                channel.mine,
+                channel.mine.then(|| self.perceived_owner(target.id)).flatten(),
             )
             || self.assimilation_refused(rule, channel.target)
             || matches!(rule.effect, A2Effect::TractorBeam(_)) && !self.is_match_flag(channel.target)

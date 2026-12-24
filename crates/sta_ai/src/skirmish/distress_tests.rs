@@ -314,3 +314,15 @@ fn a_map_pass_is_reported_where_a_weapon_is_aimed_at_the_threat_peak() {
         assert_eq!(passes(&mut ai, 3 * slot), usize::from(reports), "forced");
     }
 }
+
+/// The call asks the owner the attacker shows: a disguised enemy's fire brings nobody.
+#[test]
+fn an_attacker_in_our_colours_is_not_answered() {
+    let db = content(Profile::Sta2Classic);
+    for (shown, answer) in [(FOE, vec![2, 3]), (ME, vec![])] {
+        let mut ai = controller(&db, Difficulty::Normal, true);
+        let mut v = view(&db, 30, &field());
+        v.perceived_owners = vec![(EntityId(ATTACKER), shown)];
+        assert_eq!(answered(&mut ai, &v, &[hit(STATION)]), answer);
+    }
+}

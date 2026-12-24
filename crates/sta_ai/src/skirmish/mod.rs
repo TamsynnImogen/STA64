@@ -854,6 +854,12 @@ impl SkirmishController {
                 if u.crew.is_some_and(|[now, max]| now < Fixed::ONE && max > Fixed::ZERO) {
                     continue;
                 }
+                // Interim: an enemy that shows this seat's or an ally's colours is no target, as the
+                // seat's ships pass over it by themselves. Whose owner Armada I asks is not read.
+                let shown = view.perceived_owner(u.id).unwrap_or(u.owner);
+                if shown == seat || me.relations.contains(&(shown, Relation::Ally)) {
+                    continue;
+                }
                 let Some(def) = db.unit(u.def) else { continue };
                 let role = role_of(&db, u.def);
                 let kind = EntityKind::of_def(def);
