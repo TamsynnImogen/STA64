@@ -92,6 +92,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the computer players' base sites
     0, // the teams' peak threats
     0, // the seats out once the match is decided
+    0, // the flights of Roots' artillery rounds
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

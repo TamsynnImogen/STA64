@@ -953,6 +953,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.threat_peaks.rows()).expect("snapshot serialises"));
         // Appended in the development format: the seats out once the match is decided.
         out.extend(postcard::to_allocvec(self.victory.undecided()).expect("snapshot serialises"));
+        // Appended in the development format: the flights of Roots' artillery rounds.
+        out.extend(postcard::to_allocvec(self.specials.a2.rounds()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1713,6 +1715,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the flights of Roots' artillery rounds (`specials::a2`).
+        let (artillery_rounds, rest): (Vec<crate::specials::ArtilleryRound>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -2235,6 +2243,9 @@ impl Sim {
         if !undecided_seats.is_empty() && !armada2 || !sim.victory.restore_undecided(undecided_seats, &sim.players) {
             return Err(corrupt("invalid undecided seats"));
         }
+        let (weapons, now) = (&sim.weapons, sim.clock);
+        sim.specials.a2.restore_rounds(artillery_rounds, sim.content.as_deref(), now, weapons.last_shot(), |id| weapons.has_shot(id))
+            .ok_or_else(|| corrupt("artillery rounds"))?;
         if !sim.match_flags_valid() || sim.collect_latinum.is_some() && !sim.match_flags.is_empty() {
             return Err(corrupt("invalid Capture the Flag state"));
         }
@@ -2924,10 +2935,10 @@ mod tests {
         // runs and the `warpIn` weapons' last points (three empty lists), the scripted-mission
         // mark (one byte, false), the unowned scavengers' homes and pursuits (two empty lists), the
         // script AI-team flags, the unowned scavengers on their way home with a tow, the computer
-        // players' base sites, the teams' peak threats and the seats out once the match is decided
-        // (five empty lists).
-        assert_eq!(body[body.len() - 26], 100);
-        let mut numbered = body[..body.len() - 43].to_vec();
+        // players' base sites, the teams' peak threats, the seats out once the match is decided and
+        // the flights of Roots' artillery rounds (six empty lists).
+        assert_eq!(body[body.len() - 27], 100);
+        let mut numbered = body[..body.len() - 44].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

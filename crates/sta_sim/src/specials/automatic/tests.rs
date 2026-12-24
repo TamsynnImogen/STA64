@@ -272,6 +272,51 @@ fn automatic_specials_pass_over_a_marked_enemy_unless_the_weapon_ignores_the_mar
     }
 }
 
+/// `validTargets`: the computer's special passes over a target its table leaves out (read from the hooks and the
+/// executable, static).
+#[test]
+fn automatic_specials_pass_over_a_class_the_table_leaves_out() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (base, cast) in [(Fixed::ZERO, false), (Fixed::ONE, true)] {
+            let (mut sim, _, [first, _], _) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity,
+                |w| w.valid_targets = Some(sta_content::Lookup { base, rows: Vec::new().into() }),
+            );
+            assert_eq!(casts(&sim.step(&[])).contains(&first), cast, "{profile:?} base {base:?}");
+        }
+    }
+}
+
+/// The engineering team helps no craft its table leaves out, ordered or by the computer.
+#[test]
+fn an_engineering_team_passes_over_a_class_the_table_leaves_out() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (control, ordered) in [(Control::Ai("skirmish".into()), false), (Control::Idle, true)] {
+            for (base, helped) in [(Fixed::ZERO, false), (Fixed::ONE, true)] {
+                let (mut sim, _, [first, second], _) = scene_with_weapon(
+                    profile, control.clone(), true, A2Effect::Polaron, A2Target::Entity, |w| {
+                        w.a2_special = None;
+                        w.a1_special = Some(sta_content::A1SpecialDef {
+                            kind: sta_content::A1SpecialKind::EngineeringTeam, duration_ticks: 0, flight_ticks: 0, radius: Fixed::ZERO,
+                            limit: 1, bonus_damage: Fixed::ZERO, reflect_missile: false, reflect_beam: false, reflect_chance: None,
+                            hit_condition: 1, shields_returned: Fixed::ONE, detect_class: 0,
+                        });
+                        w.base.targets.allied_craft = Some(true);
+                        w.valid_targets = Some(sta_content::Lookup { base, rows: Vec::new().into() });
+                    },
+                );
+                sim.units.get_mut(second).unwrap().shields.now[0] = Fixed::from_int(100);
+                let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special {
+                    units: vec![first], slot: 0, target: Target::Entity(second),
+                }) };
+                sim.step(if ordered { std::slice::from_ref(&order) } else { &[] });
+                let shields = sim.units.get(second).unwrap().shields.now[0];
+                assert_eq!(shields >= Fixed::from_int(1000), helped, "{profile:?} ordered {ordered} base {base:?}: {shields:?}");
+            }
+        }
+    }
+}
+
 /// The Fleet Operations hooks and Roots keep the stock Armada II choice: their computer craft use
 /// their specials too.
 #[test]

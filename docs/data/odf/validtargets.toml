@@ -6,7 +6,7 @@ kind = "bool;pair-array"
 purpose = "Per-target-type filter of what the weapon may hit"
 
 [support]
-status = "yes"
-note = "Read by every Fleet Operations hook; the sim runs the Fleet Operations point-defence path under Fleet Operations 4 only until the combat claim opens it."
+status = { FO3 = "partial", FO4 = "partial", Roots = "yes" }
+note = "A weapon may shoot an object only when the entry for that object's own class (its base value when no row names it) is exactly one; without the key it may shoot every target. The Fleet Operations hooks ask it for every weapon class in the engine's fire test, besides the target masks (hooks and executable, static). STA64 asks it for regular fire, ordered specials, the computer's specials, the multi-target cannon and, by the incoming ordnance, the ordnance defence of Fleet Operations 4 and Roots. The order itself is accepted, as in the original: the craft closes in and does not fire. Shots at a point and area effects are not limited. Roots' ordnance defence takes artillery rounds in flight as well as torpedoes. Not implemented: the ordnance defence under Fleet Operations 3.x, and mining and colonizing beams in the three hooks; the shipped Roots tables allow all that those beams can work on (read from data), so Roots is complete for its own data."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

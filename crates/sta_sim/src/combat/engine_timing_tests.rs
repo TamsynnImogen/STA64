@@ -190,7 +190,7 @@ fn fleet_ops_intercepts_only_listed_ordnance_and_scans_past_the_first_hit() {
             weapon.ordnance_name = Some("fixture_torpedo".into());
         }
         if weapon.ordnance_defence {
-            weapon.ordnance_defence_targets = Some(Lookup {
+            weapon.valid_targets = Some(Lookup {
                 base: Fixed::ZERO,
                 rows: vec![(Arc::from("fixture_torpedo.odf"), Fixed::ONE)].into(),
             });

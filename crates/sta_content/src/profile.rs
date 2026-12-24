@@ -237,14 +237,13 @@ impl Profile {
                     // the executable and the hook, static: the routine is the stock one in
                     // both executables and the hook does not patch the rule): the target rows
                     // of `damageBase` (Roots adds a damage multiplier on top, not implemented),
-                    // the target masks (the hook adds a target gate before them, not
-                    // implemented), the beam's damage at the end of its life, the torpedo
+                    // the target masks (the hook adds the `validTargets` gate before
+                    // them), the beam's damage at the end of its life, the torpedo
                     // flight, the warp ramp and gate, routing round warp-suppression fields,
                     // the empty shield's hold and the engines-off coast. FO's own `unibeam`
                     // and `unitorpedo` classes keep the stock beam and missile routines too;
-                    // STA64 flies `unitorpedo` by the torpedo flight and applies the beam's
-                    // end-of-life damage to the stock classes only (not implemented yet for
-                    // `unibeam`).
+                    // STA64 flies `unitorpedo` by the torpedo flight and lands `unibeam` at
+                    // the end of its life.
                     weapon_target_damage: true,
                     weapon_target_masks: true,
                     beam_damage_at_end: true,
@@ -310,14 +309,13 @@ impl Profile {
             //   warp ramp and gate, routing round warp-suppression fields, the empty
             //   shield's hold and the engines-off coast. FO's own `unibeam` and
             //   `unitorpedo` classes keep the stock beam and missile routines; STA64 flies
-            //   `unitorpedo` by the torpedo flight and applies the beam rule to the stock
-            //   classes only (not implemented yet for `unibeam`).
+            //   `unitorpedo` by the torpedo flight and lands `unibeam` at the end of its life.
             // - `weapon_cloak_fire` stays off: the hook replaces the cloak test of regular
             //   fire (read from the hook, static); its rule is not implemented. `pd_energy`
             //   stays off (not implemented yet): the stock laser's routine is unchanged, but
             //   the 3.x data's PD weapons are mostly the hook's own ordnance-defence class,
             //   which `sta_sim` would then run through the stock toggle; its own path is for
-            //   FO 4 only.
+            //   FO 4 and Roots only.
             Profile::Fo3 => Features {
                 turrets: true,
                 point_defense_cycles: true,

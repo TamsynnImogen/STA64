@@ -504,15 +504,19 @@ const BEAMS_TAG: u64 = 0x6265_616d_735f_3031;
 /// Public so the client's drawing breaks a beam at the same distance (one source).
 pub const BEAM_BREAK_RANGE_FACTOR: i32 = 2;
 
-/// The ordnance class of the regular beam, the one class the evidence for
+/// The ordnance class of the regular beam, the one class the measurement of
 /// `beam_damage_at_end` covers (a data key value, as in `sta_content::weapon::BEAM_CLASSES`).
 pub(crate) const REGULAR_BEAM_CLASS: &str = "phaser";
 
+/// The Fleet Operations hooks' own beam class, which keeps the engine's beam update (read from the hooks, static).
+const HOOK_BEAM_CLASS: &str = "unibeam";
+
 /// Regular phasers with a lifetime land at expiry in Armada I and under
-/// `beam_damage_at_end`. Beams with no lifetime and other beam classes hit on firing.
+/// `beam_damage_at_end`, and so do the hooks' own beams in their profiles. Beams with no lifetime and other beam classes hit on firing.
 pub fn lands_at_end(profile: sta_content::Profile, features: &sta_content::Features, w: &sta_content::WeaponDef) -> bool {
     (profile == sta_content::Profile::Sta1Classic || features.beam_damage_at_end)
-        && w.kind == WeaponKind::Beam && w.class.0 == REGULAR_BEAM_CLASS && w.duration > 0
+        && w.kind == WeaponKind::Beam && w.duration > 0
+        && (w.class.0 == REGULAR_BEAM_CLASS || profile.has_fo_hook() && w.class.0 == HOOK_BEAM_CLASS)
 }
 
 /// Whether a beam in flight still holds on this tick, and between what: its shooter and its
@@ -1063,6 +1067,21 @@ impl Weapons {
     }
 
     /// The flown shots as the view shows them, by shot id (derived, not state).
+    /// The number of the next shot in flight.
+    pub(crate) fn number_shot(&mut self) -> u32 {
+        self.next_shot += 1;
+        self.next_shot
+    }
+
+    /// The last number given to a shot, and whether a torpedo in flight has `id`.
+    pub(crate) fn last_shot(&self) -> u32 {
+        self.next_shot
+    }
+
+    pub(crate) fn has_shot(&self, id: u32) -> bool {
+        self.shots.binary_search_by_key(&id, |shot| shot.id).is_ok()
+    }
+
     pub(crate) fn shot_rows(&self) -> Vec<crate::view::ShotRow> {
         self.shots
             .iter()
@@ -1384,6 +1403,16 @@ impl Weapons {
         }
     }
 
+    /// The ticks left on the timer of the point defence at hardpoint `index` of `id` (tests).
+    #[cfg(test)]
+    pub(crate) fn pd_reload(&self, id: EntityId, index: usize) -> Fixed {
+        self.pd.reload(id, index)
+    }
+
+    pub(crate) fn delay_point_defence(&mut self, id: EntityId, mount_count: usize, index: usize, delay: u64) {
+        self.pd.delay(id, mount_count, index, delay);
+    }
+
     pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {
         if index >= mount_count {
             return;
@@ -1651,7 +1680,7 @@ impl Weapons {
         self.shift_nodes.retain(|&(id, _), _| units.contains(id));
 
         self.pd
-            .step(tick, units, db, teams, &mut self.shots, specials, subsystems, &mut self.ammunition, &mut self.cannon_cycles, rng, events);
+            .step(tick, units, db, teams, &mut self.shots, specials, subsystems, &mut self.ammunition, &mut self.cannon_cycles, bounds, rng, events);
 
         // Shots in flight home on the target's current position.
         let mut flying = Vec::with_capacity(self.shots.len());
@@ -1904,7 +1933,9 @@ impl Weapons {
                 let skip = self.shift_nodes.get(&(u.id, i as u8)).map(|&(_, node)| node).filter(|_| shift
                     && !self.cannon_cycles.get(&(u.id, i as u8)).and_then(|p| p.reset_at).is_some_and(|reset| tick >= reset));
                 // The node a shot at `t` leaves from; `None`: no usable node, no shot (`fire_node`).
-                let fires_from = |t: &Entity| super::fire_node::choose(db, def, i, u, t, planets(), skip);
+                // `validTargets` is part of the same test.
+                let fires_from = |t: &Entity| super::hit_roll::valid_target(db, w, t)
+                    .then(|| super::fire_node::choose(db, def, i, u, t, planets(), skip)).flatten();
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 use sta_content::stock_special::Aura;
                 let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
@@ -1968,13 +1999,18 @@ impl Weapons {
                     grid.targets(u, rule, w.range * range_factor, specials.holographic_team(u.id, tick), affordable,
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
-                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, teams, perception, seen, w.range * range_factor, affordable, rng)
+                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), teams, perception, seen, w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
                 };
                 // A target no node can fire at gets no shot (artillery fires at a point).
                 let mut targets = spread.into_iter().chain(target.filter(|_| !cannon_search && a1_area.is_none()))
-                    .filter_map(|t| Some((t, if artillery { super::fire_node::Muzzle::Centre } else { fires_from(t)? })));
+                    .filter_map(|t| Some((t, if artillery {
+                        // The target is an object, so its class is asked; an ordered point has none.
+                        super::hit_roll::valid_target(db, w, t).then_some(super::fire_node::Muzzle::Centre)?
+                    } else {
+                        fires_from(t)?
+                    })));
                 let first = targets.next();
                 let impact = if artillery {
                     point_aim.or_else(|| first.map(|(target, _)| target.pos)).filter(|&at| {
@@ -2048,7 +2084,11 @@ impl Weapons {
                 }
                 if let Some(at) = impact {
                     if self.ammunition.spend(u, def, w.ammunition_cost) {
-                        specials.launch_stock_artillery(tick, u, w, at);
+                        let id = crate::specials::follows_artillery(db.profile()).then(|| {
+                            self.next_shot += 1;
+                            self.next_shot
+                        });
+                        specials.launch_stock_artillery(tick, u, w, at, id);
                         events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
                     }
                     continue;

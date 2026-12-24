@@ -439,6 +439,25 @@ fn content(rules: ShotCfg) -> ContentDb {
     content_with(rules, false, false)
 }
 
+/// [`content`] as Roots', whose artillery rounds the sim follows, with a ground explosion for the artillery.
+fn artillery_content() -> ContentDb {
+    let base = content(ShotCfg::default());
+    let mut builder = ContentBuilder::default().profile(sta_content::Profile::Fo4).features(sta_content::Features::default());
+    for unit in base.units() {
+        builder = builder.unit(unit.clone());
+    }
+    for mut w in base.weapons().cloned() {
+        if w.odf == "w_art" {
+            w.shot_speed = Fixed::from_int(300);
+            w.ground_ordnance = Some(sta_content::def::GroundOrdnance { explosion: "blast".into(), radius: Fixed::from_int(80), life: 30, blast: None });
+        }
+        builder = builder.weapon(w);
+    }
+    let mut rules = sta_content::Rules::default();
+    rules.shots = ShotCfg::default();
+    builder.build().unwrap().with_rules(rules)
+}
+
 /// [`content`], with `beam_damage_at_end` on and the phaser a beam with a life of thirty ticks when `at_end`.
 fn content_with(rules: ShotCfg, at_end: bool, flight: bool) -> ContentDb {
     with_pulse(rules, at_end, flight, pulse())
@@ -526,6 +545,8 @@ struct Shielded {
     /// The views of the ticks (from, until) carry a flown torpedo of unit 1 at unit 2 (shot 1) at the place the path
     /// gives for the ticks since `from` (x, z), heading along the next place.
     flown: Vec<(u64, u64, u32, sta_sim::ContentKey, FlightPath)>,
+    /// The flown shots fly at a place: their rows have no target.
+    at_place: bool,
     /// The views of these ticks (from, until) show unit 1's special in slot 0 running.
     special: Option<(u64, u64)>,
 }
@@ -561,7 +582,7 @@ impl Shielded {
                 id: *id,
                 shooter: EntityId(1),
                 weapon: *weapon,
-                target: EntityId(2),
+                target: if self.at_place { EntityId::NONE } else { EntityId(2) },
                 pos: sta_sim::Vec3 { x: f(x), y: Fixed::ZERO, z: f(z) },
                 heading: (Fixed::from_f64(heading.x as f64), Fixed::from_f64(heading.z as f64)),
                 heading_y: Fixed::ZERO,
@@ -622,11 +643,13 @@ struct Setup {
     target_y: i32,
     /// The ticks (from, until) unit 1's special in slot 0 runs.
     special: Option<(u64, u64)>,
+    /// The flown shots are artillery rounds.
+    at_place: bool,
 }
 
 impl Setup {
     fn new(rules: ShotCfg) -> Setup {
-        Setup { db: content(rules), shields: false, shields_until: None, target_def: "t_target", target_z: 600, target_x: 0, target_until: None, shooter_until: None, events: Vec::new(), held: None, attachment: None, shooter_dying: None, flown: Vec::new(), hits: Vec::new(), target_y: 0, special: None }
+        Setup { db: content(rules), shields: false, shields_until: None, target_def: "t_target", target_z: 600, target_x: 0, target_until: None, shooter_until: None, events: Vec::new(), held: None, attachment: None, shooter_dying: None, flown: Vec::new(), hits: Vec::new(), target_y: 0, special: None, at_place: false }
     }
     /// The content has `ordnance_flight` on (and the torpedo a life), and the views carry a flown torpedo on `path`
     /// from tick `from` until `until`.
@@ -697,7 +720,7 @@ impl Setup {
             .add_plugins(SimLinkPlugin)
             .insert_resource(ContentRes(Arc::new(self.db.clone())))
             .insert_resource(SpriteTables(Arc::new(table())))
-            .insert_resource(SimLink::new(Box::new(Shielded { inner, shields: self.shields, shields_until: self.shields_until, held: self.held.map(|(a, b)| (a, b, self.db.key("w_phaser").unwrap())), attachment: self.attachment, dying_from: self.shooter_dying, flown: self.flown.iter().map(|(a, b, id, p)| (*a, *b, *id, self.db.key("w_torp").unwrap(), *p)).collect(), special: self.special }), Box::new(LocalRouter::new()), PlayerId(0)));
+            .insert_resource(SimLink::new(Box::new(Shielded { inner, shields: self.shields, shields_until: self.shields_until, held: self.held.map(|(a, b)| (a, b, self.db.key("w_phaser").unwrap())), attachment: self.attachment, dying_from: self.shooter_dying, flown: self.flown.iter().map(|(a, b, id, p)| (*a, *b, *id, self.db.key(if self.at_place { "w_art" } else { "w_torp" }).unwrap(), *p)).collect(), at_place: self.at_place, special: self.special }), Box::new(LocalRouter::new()), PlayerId(0)));
         if let Some(p) = profile {
             app.insert_resource(p);
         }
@@ -1242,7 +1265,7 @@ fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() 
     hit.events.clear();
     let inner = ScriptedSource::from_json5(&src, &hit.db).unwrap();
     let mut app = hit.app(Some(RenderProfile::Stock));
-    *app.world_mut().resource_mut::<SimLink>() = SimLink::new(Box::new(Shielded { inner, shields: false, shields_until: None, held: None, attachment: None, dying_from: None, flown: Vec::new(), special: None }), Box::new(LocalRouter::new()), PlayerId(0));
+    *app.world_mut().resource_mut::<SimLink>() = SimLink::new(Box::new(Shielded { inner, shields: false, shields_until: None, held: None, attachment: None, dying_from: None, flown: Vec::new(), at_place: false, special: None }), Box::new(LocalRouter::new()), PlayerId(0));
     let mut after = Vec::new();
     for _ in 0..24 {
         app.update();
@@ -2134,6 +2157,28 @@ fn a_flown_torpedo_the_sim_no_longer_holds_vanishes_with_no_hit_effect() {
         }
     }
     assert!(app.world().resource::<super::super::stock_hull_hits::HullHitPoints>().0.is_empty(), "no hull hit spark for an expired shot");
+}
+
+/// Roots: an artillery round the ordnance defence takes leaves the view, and its drawing goes with it, short of the
+/// place it was aimed at.
+#[test]
+fn an_artillery_round_shot_down_is_no_longer_drawn() {
+    let mut setup = Setup::new(ShotCfg::default());
+    setup.db = artillery_content();
+    setup.at_place = true;
+    let setup = setup.also_flown(4, 24, 1, |k| (0.0, 10.0 * k as f64)).fire_at_point(4, "w_art", 4);
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    let mut seen = 0;
+    for i in 0..60 {
+        app.update();
+        let now = drawn(&mut app);
+        seen += now.len();
+        assert!(now.iter().all(|c| c.z > -260.0), "frame {i}: where the row is: {now:?}");
+        if i >= 26 {
+            assert!(shots(&mut app).is_empty(), "frame {i}: gone");
+        }
+    }
+    assert!(seen > 10, "drawn while it flew: {seen}");
 }
 
 #[test]

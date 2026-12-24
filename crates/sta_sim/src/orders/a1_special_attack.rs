@@ -420,7 +420,10 @@ impl Sim {
         // the shot, and the order's follow-up runs all the same (read from the executable,
         // static; the Fleet Operations hooks add no readiness test, static). Anything else that
         // stops the cast (a cloak, a weapons hold) keeps the order, retried each tick.
-        if commanded && self.a2_special_in_reach(db, id, slot, target) && self.a2_special_unready(db, id, slot) {
+        // So does a target the weapon's `validTargets` leaves out.
+        if commanded && self.a2_special_in_reach(db, id, slot, target) && self.a2_special_unready(db, id, slot)
+            && !self.a2_special_refuses(db, id, slot, target)
+        {
             self.finish_a1_special_attack(id);
             self.delay_for_unfired_special(db, id, slot);
             self.after_unfired_special(db, (player, 0), id, slot, target);

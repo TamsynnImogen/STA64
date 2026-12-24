@@ -223,6 +223,19 @@ pub fn variance_for(db: &ContentDb, weapon: &WeaponDef, target: &Entity) -> Fixe
     weapon.base.damage_variance.as_ref().and_then(|l| row(l, target_odf)).unwrap_or(weapon.damage_variance)
 }
 
+/// Whether `weapon`'s `validTargets` lets it shoot `target`: the entry of the target's own class, else the
+/// base value, must be exactly one. The Fleet Operations hooks (3.x, 4 and Roots alike) ask this for every weapon
+/// class in the engine's fire test, before reach, arc and line of fire and besides the target masks: the shot of
+/// a regular weapon, an ordered special and the computer's pick of a special go through it. The cursor and the
+/// acceptance of an order do not, nor do shots at a point and the units an area effect reaches (read from the
+/// hooks and the executable, static). Only those profiles' content carries the table.
+pub(crate) fn valid_target(db: &ContentDb, weapon: &WeaponDef, target: &Entity) -> bool {
+    weapon.valid_targets.as_ref().is_none_or(|table| {
+        let odf = db.unit(target.def).map_or("", |d| d.odf.as_str());
+        row(table, odf).unwrap_or(table.base) == Fixed::ONE
+    })
+}
+
 /// May `weapon` be fired by a fully cloaked craft (`cloakEnable`)?
 pub fn fires_from_cloak(weapon: &WeaponDef) -> bool {
     weapon.base.cloak_enable == Some(true)

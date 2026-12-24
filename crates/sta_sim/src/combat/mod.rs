@@ -19,6 +19,8 @@ pub mod targeting;
 pub mod weapons;
 #[cfg(test)]
 mod artillery_tests;
+#[cfg(test)]
+mod artillery_defence_tests;
 
 #[cfg(test)]
 mod boarding_tests;
@@ -38,6 +40,8 @@ mod a1_derelict_tests;
 pub(crate) mod pd_tests;
 #[cfg(test)]
 mod hit_roll_tests;
+#[cfg(test)]
+mod valid_targets_tests;
 #[cfg(test)]
 mod crew_delay_tests;
 #[cfg(test)]

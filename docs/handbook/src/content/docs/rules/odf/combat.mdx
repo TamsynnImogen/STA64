@@ -758,7 +758,41 @@ westBuffer = 1
 
 A special weapon's `regularWeaponDelay` (seconds) holds the craft's other,
 non-special weapons for that long each time the special fires, in every game
-profile (Armada I included).
+profile (Armada I included). It also grows the reload of a point defence that
+is not special in Roots, the one game whose point defence has such a reload.
+
+### Classes a weapon may shoot: `validTargets`
+
+`validTargets` (Fleet Operations 3.x, 4.0 and Roots, every weapon class) limits
+the objects a weapon shoots by class. The value on the key's line is the base
+for every class; a row under it names one class by its ODF and gives that
+class's own value. Only a value of exactly `1` allows the shot. A row covers the
+named class alone: a class that includes it has its own name and needs its own
+row. Without the key a weapon may shoot everything its other keys allow. As in
+every table of this kind (`hitChance`, `damageBase`), rows may start on the key's
+own line, a row without a number counts as `0`, and of two rows with one name the
+last counts.
+
+```ini title="mydrain.odf (weapon)"
+classLabel = "cannon"
+validTargets = 0
+"mycruiser" 1.0
+"mycruiser_refit" 1.0
+```
+
+- A regular weapon does not fire at a target its table leaves out. A craft with
+  only such weapons still takes the attack order, closes in to its range and
+  stays there.
+- A special ordered at such a target takes the order too: the cursor and the
+  button do not change, the craft closes in and holds the order without firing
+  until it gets a new one. A computer player does not pick such a target.
+- A multi-target cannon (`cannonimp`) counts only targets it can fire at, and
+  its `hitInvalid` does not override the table.
+- Shots at a place, and the units an area effect reaches, are not limited.
+- An ordnance defence weapon looks up the class of the incoming ordnance, not of
+  the craft (`fleetops4` and `fo4`; not in `fo3` yet).
+
+Armada I and stock Armada II do not read the key.
 
 In the Armada II family (stock, Fleet Operations 3.x and 4.0, Roots) a weapon
 rolls `hitChance` plus its speed terms (`stopToHitModifier`,
@@ -823,7 +857,7 @@ bare hull, with `explosionSprite` as its sprite, `explosionSizeFactor` times
 seconds (default 1); without `explosionSprite` the usual sprite stays. A beam
 with an `explosionHit` draws no particle. A beam with `beneficial = 1` draws no
 impact particle on a target that has no shield up, in the Armada II family (not Armada I). A `unibeam` is built on the phaser
-class: it is drawn as a phaser and shows its `flareSprite` muzzle flare like one.
+class: its damage and effects land when it ends, it is drawn as a phaser and shows its `flareSprite` muzzle flare like one.
 
 Direct bench events without a tick reading use the latest view for the
 shields after a hit.

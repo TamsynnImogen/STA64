@@ -924,6 +924,7 @@ impl Sim {
                 let dip = Diplomacy::new(&self.players, &self.relations);
                 if !self.units.get(id).is_some_and(|t| {
                     eligible(t, db)
+                        && crate::combat::hit_roll::valid_target(db, w, t)
                         && target_allowed(
                             w,
                             data.kind,

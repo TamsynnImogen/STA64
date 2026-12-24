@@ -51,7 +51,7 @@ pub(in crate::ui::hud) fn draw(
                 matches.then(|| transform.translation())
             }).collect();
         let target = feed.view.beam_rows.iter().find(|beam| beam.shooter == id && beam.weapon == weapon.key).map(|beam| beam.target)
-            .or_else(|| feed.view.shot_rows.iter().rev().find(|shot| shot.shooter == id && shot.weapon == weapon.key).map(|shot| shot.target))
+            .or_else(|| feed.view.shot_rows.iter().rev().find(|shot| shot.shooter == id && shot.weapon == weapon.key && shot.target != sta_sim::EntityId::NONE).map(|shot| shot.target))
             .or_else(|| u8::try_from(slot).ok().and_then(|slot| feed.view.ammunition.resupply_target(id, slot)));
         let in_arc = target.and_then(|target| feed.view.unit(target))
             .filter(|target| feed.view.visibility.is_empty() || feed.view.visibility
