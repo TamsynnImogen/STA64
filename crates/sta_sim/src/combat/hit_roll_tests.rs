@@ -338,6 +338,62 @@ fn the_fleet_operations_profiles_keep_the_stock_rows_masks_and_hit_roll() {
     }
 }
 
+/// The Armada II family: an attack order is carried out on any craft, whoever owns it or seems to, without the
+/// `targetAllied...` keys: an own, an allied or a neutral one, an own one that shows an enemy, an enemy that shows
+/// the shooter's colours, and a derelict; ordered by a player or a mission script. Without an order an ally is
+/// left alone.
+#[test]
+fn an_ordered_target_takes_damage_whoever_owns_it_in_the_armada_two_family() {
+    use sta_content::Profile;
+    let (me, ally, enemy) = (PlayerId(1), PlayerId(2), PlayerId(3));
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (what, owner, shows, derelict) in [
+            ("own", me, None, false),
+            ("allied", ally, None, false),
+            ("neutral", crate::world::NEUTRAL, None, false),
+            ("own showing an enemy", me, Some(enemy), false),
+            ("enemy showing us", enemy, Some(me), false),
+            ("own derelict", me, None, true),
+        ] {
+            for by in [Some(me), Some(PlayerId::SCRIPT), None] {
+                let db = in_profile(profile, |_| {});
+                let seat = |id| PlayerSetup { id, team: TeamId(id.0), race: "fx".into(), control: Control::Idle };
+                let (cruiser, frigate) = (db.key("fx_cruiser").unwrap(), db.key("fx_frigate").unwrap());
+                let mut sim = Sim::from_setup(&GameSetup {
+                    seed: 7, map: Arc::new(sta_content::MapDef::empty()), content: Arc::new(db),
+                    players: vec![seat(me), seat(ally), seat(enemy)], options: GameOptions::default(),
+                });
+                for (a, b) in [(me, ally), (ally, me)] {
+                    sim.set_relation(a, b, crate::view::Relation::Ally);
+                }
+                let shooter = sim.spawn_def(cruiser, me, v(2000, 2000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+                let target = sim.spawn_def(frigate, owner, v(2000, 2300), (Fixed::ZERO, Fixed::ONE)).unwrap();
+                if let Some(shows) = shows {
+                    assert!(sim.set_perceived_owner(target, shows));
+                }
+                if derelict {
+                    sim.subsystems.edit(target, |r| r.derelict = true);
+                }
+                let order = by.map(|player| Command { player, seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) });
+                let mut damage = Fixed::ZERO;
+                for t in 0..TICKS {
+                    let cmds: Vec<Command> = order.iter().filter(|_| t == 0).cloned().collect();
+                    for e in sim.step(&cmds).events {
+                        if let SimEvent::Hit { target: hit, by, shield, hull, .. } = e && hit == target && by == shooter {
+                            damage = damage + shield + hull;
+                        }
+                    }
+                }
+                if by.is_some() {
+                    assert!(damage > Fixed::ZERO, "{profile:?}: {what}, ordered by {by:?}");
+                } else if shows != Some(enemy) {
+                    assert_eq!(damage, Fixed::ZERO, "{profile:?}: {what}, no order");
+                }
+            }
+        }
+    }
+}
+
 /// Roots' `hitChanceMod` 1 or 2 rolls a target that cannot move as a stopped one; any other mode
 /// keeps it always hit, and no other game reads the mode.
 #[test]

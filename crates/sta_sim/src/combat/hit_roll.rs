@@ -71,7 +71,7 @@
 //!   limits the weapon to planets;
 //! - at an ally: a station needs `targetAlliedBuildings` and any ally needs
 //!   `targetAlliedCraft` (both default off);
-//! - a neutral target is not limited by the masks.
+//! - a neutral target is not limited by the masks, nor is the target of an attack order by the ally's.
 //!
 //! "Station" is the sim's station kind, standing in for the original's
 //! building flag of the target's class (our reading). The original also

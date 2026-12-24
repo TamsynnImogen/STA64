@@ -176,7 +176,8 @@ impl Sim {
                 rest.push(id);
                 continue;
             }
-            let relation = dip.view(unit_owner, owner);
+            // The engine takes its view of the owner the target shows.
+            let relation = dip.view(unit_owner, self.perceived_owner(node).unwrap_or(owner));
             let enemy = dip.is_enemy(unit_owner, owner);
             let was_mining = self.economy.is_mining(id);
             if attacks_any_target {
@@ -290,7 +291,7 @@ impl Sim {
             let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
             let live = self.units.get(target).filter(|t| keeps_target(db, def, t)
                 && t.hull[0] > sta_core::Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
-                && dip.view(owner, t.owner) == relation);
+                && dip.view(owner, self.perceived_owner(target).unwrap_or(t.owner)) == relation);
             let Some(at) = live.map(|t| t.pos) else {
                 self.economy.ship_attacks.remove(&id);
                 if self.weapons.attack_of(id) == Some(target) {

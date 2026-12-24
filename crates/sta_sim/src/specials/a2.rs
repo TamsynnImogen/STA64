@@ -322,13 +322,14 @@ pub(super) fn target_ok(
     target: &Entity,
     dip: Diplomacy<'_>,
     reach: Option<Fixed>,
-    mine: bool,
+    // The owner the target of a converted Mine attack shows: the engine asks that one.
+    mine: Option<PlayerId>,
 ) -> bool {
     target.hull[0] > Fixed::ZERO
         && !target.is_unfinished()
         && db.unit(target.def).is_some_and(|def| {
-            let relation = dip.view(caster.owner, target.owner);
-            valid_def(w, def) && (allowed(w, rule, def, relation) || mine && neutral_passes(def, relation)
+            let relation = dip.view(caster.owner, mine.unwrap_or(target.owner));
+            valid_def(w, def) && (allowed(w, rule, def, relation) || mine.is_some() && neutral_passes(def, relation)
                 || (matches!(rule.effect, A2Effect::TractorBeam(_)) && target.kind == EntityKind::Craft
                     && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
@@ -339,7 +340,7 @@ pub(super) fn target_ok(
 /// [`target_ok`] with the reach of [`special_in_reach`] (a ram needs none): the test for an
 /// ordered special, the automatic picks and the units a special's area takes.
 pub(crate) fn target_in_reach(db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, caster: &Entity, t: &Entity, dip: Diplomacy<'_>, range: Fixed) -> bool {
-    target_ok(db, w, rule, caster, t, dip, None, false) && (rule.effect.is_ram() || special_in_reach(db, caster, t, range))
+    target_ok(db, w, rule, caster, t, dip, None, None) && (rule.effect.is_ram() || special_in_reach(db, caster, t, range))
 }
 
 /// Whether unit `t` is within the special's `range` of `caster` for an order to take: the
@@ -1379,7 +1380,7 @@ impl Sim {
         };
         match (rule.target, target) {
             (A2Target::Entity, Target::Entity(t)) => self.units.get(t)
-                .is_some_and(|t| target_ok(db, w, rule, caster, t, dip, None, false) && !self.assimilation_refused(rule, t.id)),
+                .is_some_and(|t| target_ok(db, w, rule, caster, t, dip, None, None) && !self.assimilation_refused(rule, t.id)),
             (A2Target::Point, Target::Point(at)) => self.bounds.is_none_or(|(min, max)| at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z),
             _ => false,
         }
@@ -1589,7 +1590,7 @@ impl Sim {
                 let Some(t) = self
                     .units
                     .get(target)
-                    .filter(|t| target_ok(db, w, rule, &caster, t, dip, None, self.mine_cast)
+                    .filter(|t| target_ok(db, w, rule, &caster, t, dip, None, self.mine_cast.then(|| self.perceived_owner(t.id)).flatten())
                         && (rule.effect.is_ram() || special_in_reach(db, &caster, t, w.range))
                         && !self.assimilation_refused(rule, t.id))
                 else {
