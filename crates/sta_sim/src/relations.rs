@@ -366,7 +366,7 @@ impl Sim {
         self.end_attacks(&ended);
     }
 
-    fn end_attacks(&mut self, ids: &[EntityId]) {
+    pub(crate) fn end_attacks(&mut self, ids: &[EntityId]) {
         self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, ids);
         for &id in ids {
             if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == crate::world::EntityKind::Craft) {
@@ -382,9 +382,12 @@ impl Sim {
 pub(crate) fn attack_ends_with_the_view(profile: sta_content::Profile) -> bool {
     use sta_content::Profile;
     match profile {
+        // Measured: ordered and picked attacks, on a human's and a computer's seat. The real owner alone does not
+        // count.
+        Profile::Fo4 => true,
         // The attack state compares the two at every step (read from the executable, static; the Fleet Operations
-        // hooks and Roots keep it).
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // hooks keep it).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => true,
         // Not established.
         Profile::Sta1Classic => false,
         // Ours, not chosen.

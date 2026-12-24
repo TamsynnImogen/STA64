@@ -55,7 +55,7 @@ use super::rules;
 use crate::event::SimEvent;
 use crate::relations::Side;
 use crate::view::UnitFlags;
-use crate::world::{Entity, Fnv, Table};
+use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
 
 /// How long a hit or a shot counts for an assist: one second (read from
@@ -284,10 +284,14 @@ impl<'a> Derelicts<'a> {
         }
         let rule = rules::derelict_picks(db.profile());
         let computer = self.ai.contains(&picker.owner) || self.idle.contains(&picker.owner);
+        (if computer { rule.computers_leave } else { rule.humans_leave }) && !self.exempt(db, picker, &rule)
+    }
+
+    /// Whether the rule lets `picker` take a derelict whoever owns it: on search and destroy, or by its race.
+    fn exempt(&self, db: &ContentDb, picker: &Entity, rule: &rules::DerelictPicks) -> bool {
         let race = self.attrs.race(picker.id).or_else(|| db.unit(picker.def).map(|d| d.race.as_str()));
-        (if computer { rule.computers_leave } else { rule.humans_leave })
-            && !(self.searching && rule.searching_takes)
-            && !rule.race_takes.is_some_and(|takes| race.is_some_and(|race| race.trim().eq_ignore_ascii_case(takes)))
+        self.searching && rule.searching_takes
+            || rule.race_takes.is_some_and(|takes| race.is_some_and(|race| race.trim().eq_ignore_ascii_case(takes)))
     }
 }
 
@@ -321,6 +325,80 @@ pub(crate) fn candidate(
 }
 
 impl Sim {
+    /// The attacks on units that lost their crew since the last call ([`rules::a_lost_crew_ends_a_humans_attack`]).
+    /// A human's end. One that goes on has lost the target it was ordered or picked for: a craft's becomes an attack
+    /// without a target, which goes for a living enemy in reach and else stays on the derelict
+    /// ([`Self::keeps_derelict`]); a station, which has no scripted orders, does the same in
+    /// [`Self::stations_leave_derelicts`]. Called after every order and at the end of the tick, so an order given on a unit
+    /// that is a derelict already stands.
+    pub(crate) fn end_attacks_on_lost_crews(&mut self) {
+        let lost = self.subsystems.take_lost_crews();
+        if lost.is_empty() {
+            return;
+        }
+        let Some(db) = self.content.clone().filter(|db| rules::a_lost_crew_ends_a_humans_attack(db.profile())) else { return };
+        let rule = rules::derelict_picks(db.profile());
+        let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+        let (go_on, ended): (Vec<_>, Vec<_>) = lost.into_iter().flat_map(|target| self.weapons.attackers_of(target)).partition(|&id| {
+            self.units.get(id).is_some_and(|unit| {
+                let searches = matches!(self.scripted.job(id), Some(crate::orders::Job::SearchAndDestroy));
+                let derelicts = if searches { derelicts.searching() } else { derelicts };
+                self.a2_computer_seat(unit.owner) || derelicts.exempt(&db, unit, &rule)
+            })
+        });
+        self.end_attacks(&ended);
+        for id in go_on {
+            if self.units.get(id).is_some_and(|unit| unit.kind == EntityKind::Craft) {
+                self.scripted.attack_on_without_a_target(id);
+            }
+        }
+    }
+
+    /// A computer's station that attacks a derelict goes over to the best living enemy in reach, else the nearest,
+    /// and stays on the derelict while there is none: a station's attack runs the craft's routine in the Armada II
+    /// family (read from the executable, static).
+    pub(crate) fn stations_leave_derelicts(&mut self) {
+        let Some(db) = self.content.clone() else { return };
+        let on_derelicts: Vec<EntityId> = self.units.iter()
+            .filter(|u| u.kind == EntityKind::Station && self.weapons.attack_of(u.id).is_some_and(|t| self.keeps_derelict(&db, u, t)))
+            .map(|u| u.id)
+            .collect();
+        if on_derelicts.is_empty() {
+            return;
+        }
+        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
+        let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let mut picks: Vec<(EntityId, EntityId)> = Vec::new();
+        for id in on_derelicts {
+            let Some(u) = self.units.get(id) else { continue };
+            let Some(def) = db.unit(u.def) else { continue };
+            // The exempt race takes derelicts like any other target.
+            if !self.weapons.attack_of(id).is_some_and(|t| derelicts.spares(&db, u, t)) {
+                continue;
+            }
+            let reach = scan_radius(def, crate::movement::approach::attack_range(&db, def).unwrap_or(Fixed::ZERO));
+            let seen = visibility.iter().find(|(p, _)| *p == u.owner).map_or(&[][..], |(_, ids)| ids.as_slice());
+            let living: Vec<&Entity> = self.units.iter()
+                .filter(|t| candidate(&db, u, t, dip, &self.perception, Some(seen), Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t))
+                .collect();
+            if let Some(t) = best(&db, u, reach, false, living.iter().copied()).or_else(|| nearest(&db, u, reach, living.iter().copied())) {
+                picks.push((id, t.id));
+            }
+        }
+        for (id, target) in picks {
+            self.weapons.set_attack(id, target);
+        }
+    }
+
+    /// Whether `u`, attacking without a target, stays on `t` for want of a living enemy although it leaves
+    /// derelicts alone in its picks: a computer's unit in the Armada II family (read from the executable, static).
+    pub(crate) fn keeps_derelict(&self, db: &ContentDb, u: &Entity, t: EntityId) -> bool {
+        rules::a_lost_crew_ends_a_humans_attack(db.profile())
+            && self.a2_computer_seat(u.owner)
+            && self.subsystems.get(t).is_some_and(|row| row.derelict)
+    }
+
     /// Whether a hiding nebula keeps `t` from `u`'s own picks ([`rules::every_pick_asks_the_nebula`]).
     pub(crate) fn nebula_hides(&self, db: &ContentDb, u: &Entity, t: &Entity) -> bool {
         rules::every_pick_asks_the_nebula(db.profile()) && self.weapons.screened(u.id, t.id)

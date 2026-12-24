@@ -7,7 +7,7 @@
 //!   and repair ship controllers run it too, [`crate::controller::IdleRoutine::assists`]) runs a
 //!   branch of its own for a unit of a computer seat (a computer player's seat; in a scripted
 //!   mission also an idle seat, which stands in for the mission's own computer sides, see
-//!   `Sim::pursuit_seat`) before the idle assist. It runs per craft inside the
+//!   `Sim::a2_computer_seat`) before the idle assist. It runs per craft inside the
 //!   engine's craft update, not in the computer player's planner, so it lives here.
 //! - Gate: the unit is idle (no order STA64 keeps, not queued or docked at a yard for repair: the
 //!   routine runs only in the stop state), at red alert, its class may attack
@@ -46,23 +46,11 @@ use crate::command::AlertState;
 use crate::view::UnitFlags;
 
 impl Sim {
-    /// Whether `seat` takes the pursuit: a computer player's seat, or in a scripted mission also
-    /// an idle seat, which stands in for the mission's own computer sides (the engine's AI-team
-    /// flag, which every computer start location and the script's switch set). Outside missions
-    /// STA64's idle seats (an Idle or agent-played seat, a computer seat whose AI was switched
-    /// off, a bench scene's seats) have no counterpart in the original and do not pursue. A flag
-    /// a mission script left on the seat decides instead ([`crate::ai_team`]).
-    fn pursuit_seat(&self, seat: sta_core::PlayerId) -> bool {
-        self.script_ai_team(seat).unwrap_or_else(|| {
-            self.ai_seats.contains(&seat) || (self.scripted_mission && self.idle_seats.contains(&seat))
-        })
-    }
-
     /// Computer seats' idle craft at red take up the pursuit (see the module docs). Runs before
     /// the idle assist, as in the engine's idle routine.
     pub(crate) fn step_computer_pursuit(&mut self) {
         let Some(db) = self.content.clone().filter(|db| db.profile().is_armada2()) else { return };
-        if !self.players.iter().any(|&(p, _)| self.pursuit_seat(p)) {
+        if !self.players.iter().any(|&(p, _)| self.a2_computer_seat(p)) {
             return;
         }
         let roots = db.profile() == sta_content::Profile::Fo4;
@@ -71,7 +59,7 @@ impl Sim {
             .units
             .iter()
             .filter(|u| {
-                self.pursuit_seat(u.owner)
+                self.a2_computer_seat(u.owner)
                     && !u.is_unfinished()
                     && !u.flags.contains(UnitFlags::DYING)
                     && (roots || !u.flags.contains(UnitFlags::CLOAKED))

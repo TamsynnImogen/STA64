@@ -549,6 +549,9 @@ pub(crate) fn check_derelict(t: &mut Entity, ctx: &mut Ctx) -> bool {
         r.derelict = true;
         r.off |= 0b1_1100;
     });
+    if !was {
+        ctx.subsystems.note_lost_crew(t.id);
+    }
     !was
 }
 

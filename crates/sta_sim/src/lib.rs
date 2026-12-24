@@ -1065,6 +1065,7 @@ impl Sim {
         self.step_green_flee();
         self.step_ai_retreat();
         self.step_scripted();
+        self.stations_leave_derelicts();
         self.step_fighters();
         self.step_ferengi();
         let gravity_wells = self.gravity_wells();
@@ -1378,6 +1379,7 @@ impl Sim {
 
     /// Counts the tick and hands out its view and events.
     fn end_tick(&mut self) -> TickOutput {
+        self.end_attacks_on_lost_crews();
         // Script-written fields of units that are dying or gone go with them.
         self.script_objects.retain_live(&self.units);
         self.script_draw.retain_live(&self.units);
@@ -1857,12 +1859,15 @@ impl WorldSource for Sim {
             {
                 captured.push(owner);
             }
+            // A later order of the batch on the same unit stands.
+            self.end_attacks_on_lost_crews();
         }
         if !self.script_paused {
             for c in std::mem::take(&mut self.held_orders) {
                 if !self.apply(&c) {
                     self.events.push(SimEvent::Rejected { player: c.player, seq: c.seq });
                 }
+                self.end_attacks_on_lost_crews();
             }
         }
         self.resolve_owner_changes();
