@@ -10,6 +10,7 @@ sources:
   - docs/FO_PROFILE_DETECTION.md
   - docs/asset-version-reservations.toml
   - docs/NATIVE_FEATURES.md
+  - docs/DIFFERENCES.md
 adr:
   - "0004 D4"
   - "0004 D5"
@@ -150,6 +151,14 @@ Per-lineage behaviour that has not been measured is marked as such in the code
 comments of `Profile::features`. This page does not list those values; read the
 table in `crates/sta_content/src/profile.rs`.
 :::
+
+### Where STA64 differs on purpose
+
+A profile follows its original game, bugs included. The places where STA64
+knowingly does something else, such as routes round nebulae or how a mod's
+mistakes are handled, are listed with the reason in
+[DIFFERENCES.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/DIFFERENCES.md).
+What is not done yet is in the notes of the [ODF key table](../../rules/odf/).
 
 ### Not in v1
 

@@ -8,7 +8,7 @@
 - [ ] A loss of a neutral-owned unit changes no map: the engines decide by the neutral team's stance toward each team, which was not read (interim).
 - [ ] A Fleet Operations per-class lifetime expiry logs a loss in the engines; STA64 removes such a unit without `Destroyed`, so no `Lost` and no log entry.
 - [ ] Where the engines' AI step count starts against the game clock, and so which ticks a team's map pass falls on, was not measured (interim: step zero at clock zero, one step per tenth of a second).
-- [ ] The engines answer a reader outside the grid from past the grid's end; STA64 answers the empty value. A settings entry below 1 gives STA64 no map, where the engines would build a broken grid.
+- [ ] A strategic map settings entry below 1 gives STA64 no map, where the engines would build a broken grid.
 - [ ] Not built: the station-weighted threat sum and power ratio (no reader found), the lowest-threat explored cell (only the craft flee point reads it), the largest known enemy base (one special weapon reads it), and the scouts' marking of their target cell; the parts that read them add them. The distress-time layer is kept by the distress calls (planner part 5, `skirmish/distress.rs`).
 - [x] Exploration failures are stored and readable, but nothing counts them yet: the explore goals and fleets (#2050, parts 3 and 4) report a craft that gets no path.
 - [?] Which side a loss counts for: the engines ask the dead unit's team for its confirmed stance toward each team (the worse of both views); STA64 reads the observing seat's own view of the owner (`PlayerView::relations`, directional). They differ only where a mission sets a one-way relation. Which ally reading the map pass's threat and worth tests use was not recorded either (review of #2456).
