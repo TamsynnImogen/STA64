@@ -205,7 +205,7 @@ fn slots_go_by_priority_list_then_distance_and_scale_by_largest_radius() {
 /// `db` with the engine's class radius set on the named units, as loading gives it from their models
 /// in the Armada II family.
 fn with_class_radii(db: &ContentDb, radii: &[(&str, Fixed)]) -> Arc<ContentDb> {
-    let mut b = ContentDb::builder().profile(db.profile()).features(db.features());
+    let mut b = ContentDb::builder().profile(db.profile()).features(db.features().clone());
     for w in db.weapons() {
         b = b.weapon(w.clone());
     }
