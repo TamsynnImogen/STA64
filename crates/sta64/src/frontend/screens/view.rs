@@ -288,11 +288,18 @@ fn single_player(ctx: &Ctx) -> impl Bundle {
     })
 }
 
+/// Why the launch is refused when a chosen side may not play the map's game type.
+pub(super) fn barred_side(ctx: &Ctx) -> Option<String> {
+    let race = ctx.draft.barred_race(ctx.data)?;
+    Some(crate::frontend::lobby::barred_text(&ctx.data.race_label(race, ctx.strings)))
+}
+
 fn setup(ctx: &Ctx) -> impl Bundle {
     let t = ctx.theme.clone();
     let draft = ctx.draft.clone();
     let map = ctx.data.maps.get(draft.map).map(|m| (m.title().to_owned(), m.slots()));
     let can_launch = draft.to_setup(ctx.data).is_some();
+    let barred = barred_side(ctx);
     let load_game = ctx.armada_ii();
     let race_labels: Vec<_> = draft.seats.iter().map(|seat| if seat.race == super::data::RANDOM_SIDE { tr("Random") } else { ctx.data.race_label(&seat.race, ctx.strings) }).collect();
     let control_choices = SeatControl::choices(draft.observing);
@@ -357,6 +364,9 @@ fn setup(ctx: &Ctx) -> impl Bundle {
             None => {
                 p.spawn(label(&t, &tr("No maps found.")));
             }
+        }
+        if let Some(why) = &barred {
+            p.spawn(label(&t, why));
         }
         if let Some(fields) = &starts {
             p.spawn(row(t.gap)).with_children(|r| {
