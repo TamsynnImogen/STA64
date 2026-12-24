@@ -1,4 +1,4 @@
-# PR #NNNN: the menus play each game's own music list
+# PR #2627: the menus play each game's own music list
 
 Evidence grade: read from the executable, static; not measured. Inferred: that both music files of a race count after a match as well, and that the list starts over after a full-screen movie in the menus.
 

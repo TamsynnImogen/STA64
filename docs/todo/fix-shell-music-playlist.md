@@ -1,4 +1,4 @@
-# Menu music: every race's tracks after the shell track (#NNNN)
+# Menu music: every race's tracks after the shell track (#2627)
 
 ## Needs your check
 
