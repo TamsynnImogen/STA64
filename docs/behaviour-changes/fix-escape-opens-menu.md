@@ -1,4 +1,4 @@
-# PR #0000: Escape always opens the in-game menu
+# PR #2630: Escape always opens the in-game menu
 
 Evidence grade: that one press opens the menu, whatever is armed, is read from data (the input map) and read from the executable, static, for the Armada II family. That the armed command survives the menu is inferred from the same reading (nothing on the menu's path resets it), not measured. Armada I does not bind Escape in a match (read from data and from the executable, static); that it opens the menu there is STA64's convenience.
 
