@@ -5,11 +5,12 @@ use std::fmt::Write;
 
 use sta_assets::cfg_h::CfgH;
 use sta_content::admirals_log::individual::{BuildRow, ShipClass, SortKey, filter_shows, sort_rows};
+use sta_content::def::LogOrigin;
 use sta_content::{ContentDb, ContentKey, RaceLogLabels};
 use sta_core::{EntityId, TeamId};
 use sta_sim::event::{Removal, SimEvent};
 use sta_sim::replay::Replay;
-use sta_sim::view::{UnitFlags, UnitView};
+use sta_sim::view::{RefitRecord, UnitFlags, UnitView};
 use sta_sim::world::EntityKind;
 use sta_sim::{Fixed, PlayerId, WorldView};
 
@@ -89,19 +90,30 @@ enum Fate {
     Destroyed(Option<PlayerId>),
     /// Retired by a decommission order.
     Recycled,
+    /// The engine itself turned it into another ship (or two), or joined it with others.
+    Became(LogOrigin),
     /// Taken out by a script or a construction site's end.
     Gone,
 }
 
-/// One ship or station of the log's Ships screen.
+/// One ship or station of the log's Ships screen, by the id of the craft that opened the entry.
 struct Ship {
     owner: PlayerId,
+    /// The class the entry was opened with. A later craft that goes on under it does not change it, and
+    /// its losses and kills count for this class (read from the executables and the hooks, static).
     def: ContentKey,
     class: ShipClass,
     /// Built in the match (the others stood in the world when the log began).
     built: bool,
+    /// How it came about; `Built` for the ones that stood in the world.
+    origin: LogOrigin,
     born: u64,
     end: Option<(u64, Fate)>,
+}
+
+/// A live ship and the entry it goes by.
+struct Holder {
+    entry: EntityId,
 }
 
 /// A run of losses close in time.
@@ -178,6 +190,12 @@ pub(super) struct Report {
     /// Each unit definition's base ODF name, which the Ships screen looks its picture up by.
     bases: BTreeMap<ContentKey, String>,
     ships: BTreeMap<EntityId, Ship>,
+    /// Every live ship or station the log knows. Two ships share an entry when a replacement weapon
+    /// keeps its owner and does not register the result.
+    holders: BTreeMap<EntityId, Holder>,
+    /// The newest of the simulation's replacement rows the log has taken in ([`WorldView::refit_log`],
+    /// ascending by the new craft).
+    last_row: EntityId,
     battles: Vec<Battle>,
     /// The race ODFs' Ships screen label keys, by race name.
     labels: BTreeMap<String, RaceLogLabels>,
@@ -212,6 +230,7 @@ pub(super) struct ShipEntry {
     pub base: String,
     pub name: String,
     pub built: bool,
+    pub origin: LogOrigin,
     pub born: u64,
     pub end: Option<(u64, ShipEnd)>,
     /// The race's label keys for the commissioned and the recycled line.
@@ -223,14 +242,35 @@ pub(super) enum ShipEnd {
     /// Destroyed, by the named seat when an enemy did.
     Destroyed(Option<String>),
     Recycled,
+    /// Turned into, joined to or split into other ships.
+    Became(LogOrigin),
     Gone,
 }
 
+/// The string-table key of a change of class, and STA64's own word where the install has no such text.
+/// The engine uses the same one for the ship before and the ship after (lookup names; read from the
+/// executables, static). `None` for the origins that are no change of class.
+pub(super) fn change_label(how: LogOrigin) -> Option<(&'static str, &'static str)> {
+    match how {
+        LogOrigin::Evolved => Some(("ADM_EVOLVED", "Transformed")),
+        LogOrigin::Fused => Some(("ADM_REJOINED", "Joined")),
+        LogOrigin::Separated => Some(("ADM_SEPARATED", "Split up")),
+        LogOrigin::Built | LogOrigin::Taken | LogOrigin::Assimilated => None,
+    }
+}
+
 impl ShipEntry {
-    /// The entry's text lines: the name, how it came, and how it ended (a ship that was removed
-    /// without a trace has no third line).
+    /// Whether a line says how the ship came. The engine writes none for one that was taken or
+    /// assimilated: the line that ended its entry on the other side says it (read from the
+    /// executables, static).
+    pub(super) fn says_origin(&self) -> bool {
+        !matches!(self.origin, LogOrigin::Taken | LogOrigin::Assimilated)
+    }
+
+    /// The entry's text lines: the name, how it came, and how it ended (a ship that was removed or
+    /// replaced without a trace has no line for that).
     pub(super) fn line_count(&self) -> usize {
-        2 + usize::from(!matches!(self.end, None | Some((_, ShipEnd::Gone))))
+        1 + usize::from(self.says_origin()) + usize::from(!matches!(self.end, None | Some((_, ShipEnd::Gone))))
     }
 }
 
@@ -264,14 +304,28 @@ pub(super) struct Effectiveness {
 
 /// Ships (0) or stations (1). A Roots producer with a build hardpoint is a ship
 /// (`UnitDef::roots_yard_as_ship`).
-fn bucket(db: &ContentDb, unit: &UnitView) -> Option<usize> {
-    let def = db.unit(unit.def)?;
+fn bucket(db: &ContentDb, def: ContentKey) -> Option<usize> {
+    let def = db.unit(def)?;
     match EntityKind::of_def(def) {
         EntityKind::Craft => Some(0),
         EntityKind::Station if def.roots_yard_as_ship(db.profile()) => Some(0),
         EntityKind::Station => Some(1),
         _ => None,
     }
+}
+
+/// The simulation's row of the craft `id`, if it took another's place.
+fn row_of(view: &WorldView, id: EntityId) -> Option<&RefitRecord> {
+    view.refit_log.binary_search_by_key(&id, |row| row.vessel).ok().map(|i| &view.refit_log[i])
+}
+
+fn newest_row(view: &WorldView) -> EntityId {
+    view.refit_log.last().map_or(EntityId::NONE, |row| row.vessel)
+}
+
+/// The class of the ship or station `id`, now or just before.
+fn def_of(before: &WorldView, view: &WorldView, id: EntityId) -> Option<ContentKey> {
+    before.unit(id).or_else(|| view.unit(id)).map(|u| u.def)
 }
 
 impl Report {
@@ -287,7 +341,7 @@ impl Report {
             }).collect(),
             weights, built: None, history: VecDeque::new(), next_sample: view.tick,
             sample_ticks: sample_ticks(cfg), base_sample_ticks: sample_ticks(cfg), snapshots: Vec::new(),
-            names: BTreeMap::new(), bases: BTreeMap::new(), ships: BTreeMap::new(), battles: Vec::new(), labels: BTreeMap::new(),
+            names: BTreeMap::new(), bases: BTreeMap::new(), ships: BTreeMap::new(), holders: BTreeMap::new(), last_row: newest_row(view), battles: Vec::new(), labels: BTreeMap::new(),
             resources: std::array::from_fn(|i| db.resources().name(i).to_owned()),
         };
         report.refresh(view, db, true);
@@ -322,21 +376,33 @@ impl Report {
         let mut strength: BTreeMap<PlayerId, u64> = self.players.keys().map(|&id| (id, 0)).collect();
         for unit in &view.units {
             if unit.flags.contains(UnitFlags::DYING) || unit.progress.is_some_and(|p| p < Fixed::ONE) { continue; }
-            let Some(group) = bucket(db, unit) else { continue };
+            let Some(group) = bucket(db, unit.def) else { continue };
             let Some(seat) = self.players.get_mut(&unit.owner) else { continue };
             let cost: f32 = db.unit(unit.def).map_or(0.0, |d| d.build.cost.iter().take(4).map(|c| c.to_f32().max(0.0)).sum());
             *strength.entry(unit.owner).or_default() += cost as u64;
             seat.fleet[group].active += 1;
             seat.classes.entry(unit.def).or_default().active += 1;
             self.name_def(db, unit.def);
-            // A ship the log never saw built stood in the world already.
-            if !self.ships.contains_key(&unit.id) { self.track(db, unit, false, view.tick); }
+            // A ship the log never saw built stood in the world already. In a loaded match its row says
+            // under whose entry it goes, and how it came.
+            // One whose entry has ended may still be in the world for a moment.
+            if !self.holders.contains_key(&unit.id) {
+                let row = row_of(view, unit.id);
+                if self.ships.get(&row.map_or(unit.id, |row| row.log_id)).is_some_and(|s| s.end.is_some()) { continue; }
+                match row {
+                    Some(row) => self.join(db, row),
+                    None => self.track(db, unit, false, view.tick),
+                }
+            }
         }
-        // The only way a ship leaves the world without a `Destroyed` is the end of a decommission order.
-        let present: BTreeSet<EntityId> = view.units.iter().map(|u| u.id).collect();
-        for (id, ship) in self.ships.iter_mut().filter(|(_, s)| s.end.is_none()) {
-            if !present.contains(id) { ship.end = Some((view.tick, Fate::Recycled)); }
-        }
+        // A ship that leaves the world without a `Destroyed` was recycled, unless another took its place
+        // or it was nobody's (`observe` lets go of those).
+        let ships = &mut self.ships;
+        self.holders.retain(|&id, holder| {
+            let present = view.unit(id).is_some();
+            if !present && let Some(ship) = ships.get_mut(&holder.entry) { ship.end = Some((view.tick, Fate::Recycled)); }
+            present
+        });
         self.fill_labels(db);
         for seat in self.players.values_mut() {
             for (peak, group) in seat.peak.iter_mut().zip(&seat.fleet) { *peak = (*peak).max(group.active); }
@@ -365,12 +431,17 @@ impl Report {
             self.snapshots.clear();
             self.sample_ticks = self.base_sample_ticks;
             self.ships.clear();
+            self.holders.clear();
+            self.last_row = newest_row(before);
             self.battles.clear();
             self.from_tick = before.tick;
             self.refresh(before, db, true);
         }
         self.tick = view.tick;
         self.fill_labels(db);
+        // Ships that others took the place of. Those that are gone afterwards end neither recycled nor
+        // lost: a replacement writes nothing to their entries (read from the hooks, static).
+        let mut replaced = self.take_rows(view, db);
         for event in events {
             let entry = match *event {
                 SimEvent::BuildStarted { builder, what } => {
@@ -391,7 +462,7 @@ impl Report {
                     {
                         seat.pods += 1.0;
                     }
-                    let Some(group) = bucket(db, unit) else { continue };
+                    let Some(group) = bucket(db, unit.def) else { continue };
                     let Some(seat) = self.players.get_mut(&unit.owner) else { continue };
                     seat.fleet[group].built += 1;
                     let class = seat.classes.entry(unit.def).or_default();
@@ -401,20 +472,48 @@ impl Report {
                     self.track(db, unit, true, view.tick);
                     Entry { tick: view.tick, owner: unit.owner, attacker: None, def: unit.def, kind: EntryKind::Build }
                 }
+                SimEvent::Transformed { ref old, ref new, how } => {
+                    for &id in new {
+                        if let Some(ship) = self.holders.get(&id).and_then(|h| self.ships.get_mut(&h.entry)) {
+                            // An evolver's product was reported as built before.
+                            ship.origin = how;
+                        } else if let Some(unit) = view.unit(id) {
+                            self.open(db, id, unit.owner, unit.def, how, view.tick);
+                        }
+                    }
+                    for id in old { self.end(*id, view.tick, Fate::Became(how)); }
+                    continue;
+                }
+                SimEvent::Replaced { old, new, .. } => {
+                    // The rows told of a ship that has its entry by now, but for a producer used up by its
+                    // one product: that one is recycled.
+                    if self.holders.contains_key(&new) { continue; }
+                    // A class change on capture: the entry goes on. A result that is neither ship nor
+                    // station has none, and the old entry stays without an end.
+                    if view.unit(new).is_some_and(|u| bucket(db, u.def).is_some())
+                        && let Some(entry) = self.holders.get(&old).map(|h| h.entry)
+                    {
+                        self.holders.insert(new, Holder { entry });
+                    }
+                    replaced.push(old);
+                    continue;
+                }
                 SimEvent::Destroyed { id, cause, .. } if cause != Removal::Exploded => {
-                    let fate = if cause == Removal::Decommissioned { Fate::Recycled } else { Fate::Gone };
-                    if let Some(ship) = self.ships.get_mut(&id).filter(|s| s.end.is_none()) { ship.end = Some((view.tick, fate)); }
+                    self.end(id, view.tick, if cause == Removal::Decommissioned { Fate::Recycled } else { Fate::Gone });
                     continue;
                 }
                 SimEvent::Destroyed { id, by, cause: _ } => {
-                    let Some(unit) = before.unit(id) else { continue };
-                    let Some(group) = bucket(db, unit) else { continue };
-                    let Some(seat) = self.players.get_mut(&unit.owner) else { continue };
+                    // A replacement lost in the tick it came is in neither view, only in its row.
+                    let Some((owner, def)) = before.unit(id).map(|u| (u.owner, u.def))
+                        .or_else(|| row_of(view, id).map(|row| (row.owner, row.definition))) else { continue };
+                    let listed = self.listed_class(id).unwrap_or(def);
+                    let Some(group) = bucket(db, listed) else { continue };
+                    let Some(seat) = self.players.get_mut(&owner) else { continue };
                     seat.fleet[group].lost += 1;
-                    seat.classes.entry(unit.def).or_default().lost += 1;
-                    let victim = before.players.iter().find(|p| p.id == unit.owner);
+                    seat.classes.entry(listed).or_default().lost += 1;
+                    let victim = before.players.iter().find(|p| p.id == owner);
                     let attacker = by.and_then(|id| before.unit(id).or_else(|| view.unit(id))).map(|u| u.owner)
-                        .filter(|&owner| owner != unit.owner && self.players.contains_key(&owner))
+                        .filter(|&killer| killer != owner && self.players.contains_key(&killer))
                         .filter(|&owner| victim.is_some_and(|victim| {
                             before.players.iter().find(|p| p.id == owner).is_some_and(|p| p.team != victim.team)
                                 && !victim.relations.iter().any(|&(id, relation)| id == owner && relation == sta_sim::view::Relation::Ally)
@@ -423,22 +522,22 @@ impl Report {
                         seat.fleet[group].killed += 1;
                     }
                     if let Some(attacker) = attacker {
-                        let killer = by.and_then(|id| before.unit(id).or_else(|| view.unit(id))).map(|u| u.def);
+                        let killer = by.and_then(|id| self.listed_class(id).or_else(|| def_of(before, view, id)));
                         if let Some(killer) = killer {
                             self.name_def(db, killer);
                             if let Some(seat) = self.players.get_mut(&attacker) {
                                 seat.classes.entry(killer).or_default().kills += 1;
                             }
                         }
-                        if let Some(seat) = self.players.get_mut(&attacker) { seat.versus.entry(unit.owner).or_default().0 += 1; }
-                        if let Some(seat) = self.players.get_mut(&unit.owner) {
+                        if let Some(seat) = self.players.get_mut(&attacker) { seat.versus.entry(owner).or_default().0 += 1; }
+                        if let Some(seat) = self.players.get_mut(&owner) {
                             seat.versus.entry(attacker).or_default().1 += 1;
-                            seat.classes.entry(unit.def).or_default().destroyed += 1;
+                            seat.classes.entry(listed).or_default().destroyed += 1;
                         }
                     }
-                    if let Some(ship) = self.ships.get_mut(&id).filter(|s| s.end.is_none()) { ship.end = Some((view.tick, Fate::Destroyed(attacker))); }
-                    self.battle(view.tick, unit.owner, attacker);
-                    Entry { tick: view.tick, owner: unit.owner, attacker, def: unit.def, kind: EntryKind::Loss }
+                    self.end(id, view.tick, Fate::Destroyed(attacker));
+                    self.battle(view.tick, owner, attacker);
+                    Entry { tick: view.tick, owner, attacker, def, kind: EntryKind::Loss }
                 }
                 SimEvent::Delivered { player, resource, amount } => {
                     if let Some(total) = self.players.get_mut(&player).and_then(|s| s.gathered.get_mut(resource as usize)) {
@@ -450,6 +549,13 @@ impl Report {
             };
             self.push(db, entry);
         }
+        for id in replaced {
+            if view.unit(id).is_none() { self.holders.remove(&id); }
+        }
+        // No order of a player ends a ship without a seat, so one that is gone was not recycled (a
+        // replacement that warped in and was not admitted).
+        let players = &self.players;
+        self.holders.retain(|&id, _| view.unit(id).is_some() || before.unit(id).is_some_and(|u| players.contains_key(&u.owner)));
         for colony in &view.colonies {
             let Some(unit) = view.unit(colony.id) else { continue };
             let Some(previous) = before.unit(colony.id).filter(|p| p.owner != unit.owner) else { continue };
@@ -475,14 +581,74 @@ impl Report {
 
     /// Starts the record of a ship or station. Anything but a craft or a station is not part of the log.
     fn track(&mut self, db: &ContentDb, unit: &UnitView, built: bool, tick: u64) {
-        let Some(def) = db.unit(unit.def).filter(|_| bucket(db, unit).is_some()) else { return };
-        let class = ShipClass::of_def(def, db.profile(), EntityKind::of_def(def) == EntityKind::Station);
-        if self.ships.len() >= SHIP_LIMIT
-            && let Some(old) = self.ships.iter().find(|(_, s)| s.end.is_some()).map(|(&id, _)| id)
-        {
-            self.ships.remove(&old);
+        self.enter(db, unit.id, unit.owner, unit.def, built, LogOrigin::Built, tick);
+        if self.ships.contains_key(&unit.id) { self.holders.insert(unit.id, Holder { entry: unit.id }); }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enter(&mut self, db: &ContentDb, id: EntityId, owner: PlayerId, def: ContentKey, built: bool, origin: LogOrigin, tick: u64) {
+        let Some(unit) = db.unit(def).filter(|_| bucket(db, def).is_some()) else { return };
+        let class = ShipClass::of_def(unit, db.profile(), EntityKind::of_def(unit) == EntityKind::Station);
+        if self.ships.len() >= SHIP_LIMIT {
+            // An ended entry goes first, or one no live ship goes by any more.
+            let held: BTreeSet<EntityId> = self.holders.values().map(|h| h.entry).collect();
+            if let Some(old) = self.ships.iter().find(|(id, s)| s.end.is_some() || !held.contains(id)).map(|(&id, _)| id) {
+                self.ships.remove(&old);
+            }
         }
-        self.ships.insert(unit.id, Ship { owner: unit.owner, def: unit.def, class, built, born: tick, end: None });
+        self.name_def(db, def);
+        self.ships.insert(id, Ship { owner, def, class, built, origin, born: tick, end: None });
+    }
+
+    /// Opens the entry of a ship that came of others. The engine counts its built ships from the
+    /// entries, so it counts as built (read from the executables, static).
+    fn open(&mut self, db: &ContentDb, id: EntityId, owner: PlayerId, def: ContentKey, origin: LogOrigin, tick: u64) {
+        let Some(group) = bucket(db, def) else { return };
+        self.enter(db, id, owner, def, true, origin, tick);
+        self.holders.insert(id, Holder { entry: id });
+        let Some(seat) = self.players.get_mut(&owner) else { return };
+        seat.fleet[group].built += 1;
+        let class = seat.classes.entry(def).or_default();
+        class.built += 1;
+        class.first.get_or_insert(tick);
+    }
+
+    /// Puts the craft of a row under the entry the row names, with a record of it when there is none.
+    fn join(&mut self, db: &ContentDb, row: &RefitRecord) {
+        if !self.ships.contains_key(&row.log_id) {
+            let own = row.log_id == row.vessel;
+            self.enter(db, row.log_id, row.owner, row.entry, own, row.origin, row.clock);
+        }
+        if self.ships.contains_key(&row.log_id) {
+            self.holders.insert(row.vessel, Holder { entry: row.log_id });
+        }
+    }
+
+    /// Takes in the simulation's new replacement rows, oldest first, and returns the craft whose place
+    /// was taken.
+    fn take_rows(&mut self, view: &WorldView, db: &ContentDb) -> Vec<EntityId> {
+        let from = view.refit_log.partition_point(|row| row.vessel <= self.last_row);
+        for row in &view.refit_log[from..] {
+            if row.log_id == row.vessel {
+                self.open(db, row.vessel, row.owner, row.definition, row.origin, row.clock);
+            } else {
+                self.join(db, row);
+            }
+            self.last_row = row.vessel;
+        }
+        view.refit_log[from..].iter().map(|row| row.source).collect()
+    }
+
+    /// Writes how the ship `id` ended into the entry it goes by. A second ship that shares the entry
+    /// overwrites it, as in the engine (static).
+    fn end(&mut self, id: EntityId, tick: u64, fate: Fate) {
+        let Some(holder) = self.holders.remove(&id) else { return };
+        if let Some(ship) = self.ships.get_mut(&holder.entry) { ship.end = Some((tick, fate)); }
+    }
+
+    /// The class of the entry a live ship goes by.
+    fn listed_class(&self, id: EntityId) -> Option<ContentKey> {
+        self.holders.get(&id).and_then(|h| self.ships.get(&h.entry)).map(|s| s.def)
     }
 
     /// Adds a lost ship to the battle it belongs to, or opens a new one.
@@ -662,10 +828,12 @@ impl Report {
             base: self.bases.get(&s.def).cloned().unwrap_or_default(),
             name: self.class_name(s.def),
             built: s.built,
+            origin: s.origin,
             born: s.born,
             end: s.end.map(|(tick, fate)| (tick, match fate {
                 Fate::Destroyed(by) => ShipEnd::Destroyed(by.map(|id| self.seat_name(id))),
                 Fate::Recycled => ShipEnd::Recycled,
+                Fate::Became(how) => ShipEnd::Became(how),
                 Fate::Gone => ShipEnd::Gone,
             })),
             creation_key: key(labels.and_then(|l| l.creation.as_ref()), DEFAULT_CREATION_LABEL),

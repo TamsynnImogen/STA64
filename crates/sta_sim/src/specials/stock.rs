@@ -994,12 +994,13 @@ impl Sim {
             .spawn_unqueued_def(fused.key, caster.owner, caster.pos, caster.heading)
             .expect("validated fusion class");
         self.autonomy.copy_to(caster.id, result);
-        for part in ships
-            .into_iter()
-            .take(count - 1)
-            .map(|(_, id)| id)
-            .chain([caster.id])
-        {
+        let parts: Vec<_> = ships.into_iter().take(count - 1).map(|(_, id)| id).chain([caster.id]).collect();
+        self.events.push(crate::event::SimEvent::Transformed {
+            old: parts.clone(),
+            new: vec![result],
+            how: sta_content::def::LogOrigin::Fused,
+        });
+        for part in parts {
             self.weapons.retarget_replacement_shots(part, result);
             self.retire(part);
             self.events.push(crate::event::SimEvent::Replaced {

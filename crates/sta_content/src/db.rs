@@ -2721,7 +2721,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             .text("ordnance", m.ordnance.as_deref().unwrap_or("")).int("affector", m.affector_type.unwrap_or(-1)).flag("affects", m.affector_type.is_some())));
     }
     if w.replacement_keeps_log { c.flag("replacement_keeps_log", true); }
-    if w.replacement_log_creation != 0 { c.int("replacement_log_creation", w.replacement_log_creation); }
+    if w.replacement_log_creation != crate::def::LogOrigin::Built { c.int("replacement_log_creation", w.replacement_log_creation as u8); }
     if let Some(targets) = w.cannon_targets {
         c.raw("cannon_targets", &group(Canon::new().int("base", targets.base).int("extra", targets.extra)
             .flag("primary", targets.primary).flag("loop", targets.repeat_targets).flag("self", targets.self_target)

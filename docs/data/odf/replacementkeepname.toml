@@ -7,6 +7,6 @@ purpose = "Replacement vessel keeps the original's name"
 
 [support]
 status = "partial"
-note = "Each new craft or station takes the name the old one shows, drawn or set by a mission, through the engine's name setter: an entry of the new class's `possibleCraftNames` that matches it (any case) is taken, with a letter by its count; other text is kept as written (read from the hooks, static). STA64 does this for every result. Limits: with the key the hooks also turn a camera that follows the old craft to the new one and rename its after-match log entry; STA64's camera follows with the key or without, and the Admiral's Log lists classes, not names. A name only the map file gives is not handed on."
+note = "Each new craft or station takes the name the old one shows, drawn or set by a mission, through the engine's name setter: an entry of the new class's `possibleCraftNames` that matches it (any case) is taken, with a letter by its count; other text is kept as written (read from the hooks, static). STA64 does this for every result. Limits: with the key the hooks also turn a camera that follows the old craft to the new one and rename its after-match log entry; STA64's camera follows with the key or without, and the Admiral's Log goes on under the old entry but lists classes, not names. A name only the map file gives is not handed on."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
