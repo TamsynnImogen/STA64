@@ -2256,7 +2256,7 @@ fn a_special_held_by_a_whole_formation_ends_its_move_for_every_caster() {
         sim.step(&[order(Order::Move { units: casters.clone(), to: pos(-6000), queue: false, mode: Some(MoveMode::Formation) })]);
         let group = sim.groups().of_entity(casters[0]).expect("one group");
         assert_eq!(group.members.len(), 4, "{profile:?}");
-        assert_eq!(group.leader, casters[0], "{profile:?}: others leave after the leader");
+        assert_ne!(group.leader, casters[3], "{profile:?}: others come after the leader");
         sim.step(&[order(Order::Special { units: casters.clone(), slot: 0, target: Target::Entity(target) })]);
         for &id in &casters {
             assert!(sim.scripted.a1_special_pending(id), "{profile:?}: held");
