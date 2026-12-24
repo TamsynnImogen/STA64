@@ -105,6 +105,8 @@ pub trait AudioBackend {
     }
     /// Where `source` is now and how it moves; its sounds follow, muted (and playing on) while not heard.
     fn set_source(&mut self, _source: u32, _motion: SourceMotion) {}
+    /// Ends every sound of `source`.
+    fn stop_source(&mut self, _source: u32) {}
     /// Stops the stream played with `tag` and nothing else; an unknown or finished tag is a no-op.
     fn stop_tag(&mut self, _tag: u32) {}
     /// Like [`AudioBackend::stop_tag`], fading the stream out over `secs` first. The default cuts at once.
@@ -168,31 +170,52 @@ impl Mixer {
 /// Distance at which positional sounds are fully panned and, without an `audio.odf`, 20 dB down.
 const FALLOFF: f32 = 2000.0;
 
+/// The rule a game's positional sounds fade by between `audio.odf`'s distances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fade {
+    /// Full volume within the minimum distance, then `min / (min + rolloff x (d - min))`, no further fade beyond the
+    /// maximum distance (Armada I, stock Armada II, Fleet Operations 3.x: inferred from their sound systems' documented models).
+    Inverse,
+    /// `((max - d) / (max - min))²`, silent from the maximum distance on; `rolloffFactor` has no part in it. Evolution and Roots
+    /// ask their sound system for this curve (read from the hook and the system, static; measured in Roots).
+    Square,
+}
+
+impl Fade {
+    pub fn for_profile(profile: Option<sta_content::Profile>) -> Self {
+        use sta_content::Profile;
+        if matches!(profile, Some(Profile::FleetOps4 | Profile::Fo4)) { Fade::Square } else { Fade::Inverse }
+    }
+}
+
 /// How a positional sound fades with distance: `audio.odf`'s `minimumDistance3D`, `maximumDistance3D` and
 /// `rolloffFactor`, as the engines hand them to their 3D sound system (read from the executables and hooks, static).
-/// The fade is the inverse-distance rule both systems use: full volume within the minimum distance, then
-/// `min / (min + rolloff x (d - min))`, no further fade beyond the maximum distance (inferred from those systems'
-/// documented models; not measured on the running original).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DistanceModel {
     pub min: f32,
     pub max: f32,
     pub rolloff: f32,
+    pub fade: Fade,
     /// The pitch shift from the listener's motion, `None` where the game has none (or STA64 does not model it).
     pub doppler: Option<Doppler>,
 }
 
 impl DistanceModel {
-    /// From `audio.odf`, without Doppler shift.
-    pub fn from_params(p: &sta_assets::audio::AudioParams) -> Self {
-        Self { min: p.minimum_distance_3d, max: p.maximum_distance_3d, rolloff: p.rolloff_factor, doppler: None }
+    /// From `audio.odf` as `profile` fades, without Doppler shift.
+    pub fn from_params(p: &sta_assets::audio::AudioParams, profile: Option<sta_content::Profile>) -> Self {
+        Self { min: p.minimum_distance_3d, max: p.maximum_distance_3d, rolloff: p.rolloff_factor, fade: Fade::for_profile(profile), doppler: None }
     }
 
     /// The linear gain at `dist` map units.
     pub fn gain(&self, dist: f32) -> f32 {
         let min = self.min.max(1e-3);
-        let d = dist.max(0.0).clamp(min, self.max.max(min));
-        min / (min + self.rolloff.max(0.0) * (d - min))
+        let max = self.max.max(min);
+        let d = dist.max(0.0).clamp(min, max);
+        match self.fade {
+            Fade::Inverse => min / (min + self.rolloff.max(0.0) * (d - min)),
+            Fade::Square if max > min => ((max - d) / (max - min)).powi(2),
+            Fade::Square => 1.0,
+        }
     }
 }
 
@@ -236,6 +259,13 @@ const MAX_RATE: f32 = 256.0;
 /// hooks, static).
 const FO4_LISTENER_HEIGHT: f32 = 0.3;
 
+/// The height of the listener for a camera at height `y`: Fleet Operations 4 (Evolution, Roots) lowers it unless a preset
+/// view runs.
+pub fn listener_height(profile: Option<sta_content::Profile>, y: f32, preset_view: bool) -> f32 {
+    use sta_content::Profile;
+    if matches!(profile, Some(Profile::FleetOps4 | Profile::Fo4)) && !preset_view { y * FO4_LISTENER_HEIGHT } else { y }
+}
+
 /// Doppler shift: the playback rate of a positional sound from the listener's and the source's motion. Every game of
 /// the Armada II family sets the listener's velocity each frame from the camera's movement and the source's from its
 /// object's, and its sound system shifts the pitch (read from the executables and hooks, static). FMOD's formula is
@@ -278,11 +308,6 @@ impl Doppler {
     /// Roots; the others run the same hook code, static). INTERIM: stock Armada II's clock is not established.
     pub fn in_game_time(&self) -> bool {
         self.system == SoundSystem::Fmod
-    }
-
-    /// The height of the listener for a camera at height `y`: Fleet Operations 4 lowers it unless a preset view runs.
-    pub fn listener_height(&self, y: f32, preset_view: bool) -> f32 {
-        if matches!(self.listener_clamp, ListenerClamp::PerAxis(_)) && !preset_view { y * FO4_LISTENER_HEIGHT } else { y }
     }
 
     /// The listener velocity the game hands its sound system for the camera's `raw` velocity (map units per second).
@@ -355,6 +380,17 @@ fn voice_mix(model: Option<&DistanceModel>, listener: ([f32; 3], [f32; 3]), list
     (if s.heard { gain } else { 0.0 }, pan, rate)
 }
 
+/// Whether a playing sound follows the listener and its object: one attached to an object (`source`) always does, with
+/// or without an `audio.odf`; any other only where the game's sound system is modelled (the Armada II family), elsewhere
+/// it keeps what it started with.
+fn placed_again(modelled: bool, source: Option<u32>) -> bool {
+    modelled || source.is_some()
+}
+
+/// Most sounds that may start muted while as many are muted already: the device plays a limited number at once, and one nobody hears must not
+/// keep an audible one out (STA64's own bound).
+const MUTED_VOICES: usize = 32;
+
 /// Real output through `kira`: one sub-track per bus, all routed to the main (master) track.
 pub struct KiraAudio {
     manager: AudioManager<DefaultBackend>,
@@ -409,17 +445,14 @@ impl KiraAudio {
         voice_mix(self.distance.as_ref(), self.listener, self.listener_velocity, m)
     }
 
-    fn moves_sounds(&self) -> bool {
-        self.distance.is_some_and(|m| m.doppler.is_some())
-    }
-
-    /// Places the playing positional sounds `of` again: level, pan and pitch. Only in the games whose sound system
-    /// STA64 models so far (the Armada II family); elsewhere a sound keeps what it started with.
+    /// Places the playing positional sounds `of` again: level, pan and pitch.
     fn place_again(&mut self, of: impl Fn(&Voice) -> bool) {
-        if !self.moves_sounds() {
-            return;
-        }
-        let mixes: Vec<_> = self.playing.iter().map(|v| v.motion.as_ref().filter(|_| of(v)).map(|m| self.mix(m))).collect();
+        let modelled = self.distance.is_some_and(|m| m.doppler.is_some());
+        let mixes: Vec<_> = self
+            .playing
+            .iter()
+            .map(|v| v.motion.as_ref().filter(|_| of(v) && placed_again(modelled, v.source)).map(|m| self.mix(m)))
+            .collect();
         for (v, mix) in self.playing.iter_mut().zip(mixes) {
             let Some((gain, pan, rate)) = mix else { continue };
             v.handle.set_playback_rate(f64::from(rate), Tween::default());
@@ -454,7 +487,19 @@ impl AudioBackend for KiraAudio {
     }
 
     fn play_from(&mut self, source: u32, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
+        if !heard && self.playing.iter().filter(|v| v.handle.state() != PlaybackState::Stopped && v.motion.is_some_and(|m| !m.heard)).count() >= MUTED_VOICES {
+            return;
+        }
         self.start(sound, bus, Some(SourceMotion { heard, ..still(at) }), None, Some(source), false);
+    }
+
+    fn stop_source(&mut self, source: u32) {
+        self.playing.retain_mut(|v| {
+            if v.source == Some(source) {
+                v.handle.stop(Tween::default());
+            }
+            v.source != Some(source)
+        });
     }
 
     fn sources(&self) -> Vec<u32> {
@@ -670,7 +715,7 @@ mod distance_tests {
 
     #[test]
     fn the_audio_odf_model_fades_by_inverse_distance_between_its_limits() {
-        let m = DistanceModel { min: 50.0, max: 3000.0, rolloff: 0.15, doppler: None };
+        let m = DistanceModel { min: 50.0, max: 3000.0, rolloff: 0.15, fade: Fade::Inverse, doppler: None };
         assert_eq!(m.gain(0.0), 1.0);
         assert_eq!(m.gain(50.0), 1.0);
         assert!((m.gain(1000.0) - 50.0 / (50.0 + 0.15 * 950.0)).abs() < 1e-6);
@@ -766,18 +811,45 @@ mod distance_tests {
     fn fleet_operations_four_lowers_the_listener_outside_a_preset_view() {
         use sta_content::Profile;
         for profile in [Profile::FleetOps4, Profile::Fo4] {
-            let d = doppler(profile, 0.25, 0.01);
-            assert_eq!(d.listener_height(1000.0, false), 1000.0 * FO4_LISTENER_HEIGHT);
-            assert_eq!(d.listener_height(1000.0, true), 1000.0);
+            assert_eq!(listener_height(Some(profile), 1000.0, false), 1000.0 * FO4_LISTENER_HEIGHT);
+            assert_eq!(listener_height(Some(profile), 1000.0, true), 1000.0);
         }
-        for profile in [Profile::Sta2Classic, Profile::Fo3] {
-            assert_eq!(doppler(profile, 0.25, 0.01).listener_height(1000.0, false), 1000.0, "{profile:?}");
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
+            assert_eq!(listener_height(Some(profile), 1000.0, false), 1000.0, "{profile:?}");
         }
     }
 
     #[test]
+    fn fleet_operations_four_fades_by_the_square_to_silence_at_the_maximum_distance() {
+        use sta_content::Profile;
+        let p = sta_assets::audio::AudioParams { minimum_distance_3d: 200.0, maximum_distance_3d: 1200.0, rolloff_factor: 0.5, ..Default::default() };
+        for profile in [Profile::FleetOps4, Profile::Fo4] {
+            let m = DistanceModel::from_params(&p, Some(profile));
+            for (d, want) in [(0.0, 1.0), (200.0, 1.0), (450.0, 0.5625), (700.0, 0.25), (1100.0, 0.01), (1200.0, 0.0), (9000.0, 0.0)] {
+                assert!((m.gain(d) - want).abs() < 1e-5, "{profile:?} {d}: {}", m.gain(d));
+            }
+            // The roll-off factor has no part in it.
+            let steep = DistanceModel::from_params(&sta_assets::audio::AudioParams { rolloff_factor: 9.0, ..p.clone() }, Some(profile));
+            assert_eq!(steep.gain(700.0), m.gain(700.0));
+            assert_eq!(DistanceModel { max: 100.0, ..m }.gain(5000.0), 1.0, "a maximum inside the minimum: no fade");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
+            let m = DistanceModel::from_params(&p, Some(profile));
+            assert!((m.gain(700.0) - 200.0 / 450.0).abs() < 1e-6 && m.gain(9000.0) > 0.0, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_sound_of_an_object_is_placed_again_without_an_audio_odf_too() {
+        assert!(placed_again(false, Some(3)) && placed_again(true, None) && !placed_again(false, None));
+        let at = |heard| voice_mix(None, ([0.0; 3], [1.0, 0.0, 0.0]), [0.0; 3], &SourceMotion { at: [100.0, 0.0, 0.0], velocity: [9.0, 0.0, 0.0], heard });
+        assert!(at(true).0 > 0.0 && at(true).2 == 1.0);
+        assert_eq!(at(false).0, 0.0);
+    }
+
+    #[test]
     fn a_sound_that_is_not_heard_is_silent_and_keeps_its_place() {
-        let m = DistanceModel { min: 50.0, max: 3000.0, rolloff: 0.15, doppler: Some(doppler(sta_content::Profile::Fo4, 0.25, 1.0)) };
+        let m = DistanceModel { min: 50.0, max: 3000.0, rolloff: 0.15, fade: Fade::Inverse, doppler: Some(doppler(sta_content::Profile::Fo4, 0.25, 1.0)) };
         let listener = ([0.0; 3], [1.0, 0.0, 0.0]);
         let heard = SourceMotion { at: [400.0, 0.0, 0.0], velocity: [-17.0, 0.0, 0.0], heard: true };
         let (gain, pan, rate) = voice_mix(Some(&m), listener, [0.0; 3], &heard);

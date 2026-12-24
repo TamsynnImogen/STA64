@@ -14,6 +14,7 @@ pub enum Call {
     /// A sound of the object `source`, muted when not `heard`.
     PlayFrom { source: u32, name: String, bus: Bus, at: [f32; 3], heard: bool },
     SetSource { source: u32, motion: super::mixer::SourceMotion },
+    StopSource { source: u32 },
     /// Where a loop sounds from.
     PlaceLoop { tag: u32, at: [f32; 3] },
     ListenerVelocity([f32; 3]),
@@ -90,6 +91,10 @@ impl AudioBackend for NullAudio {
     }
     fn set_source(&mut self, source: u32, motion: super::mixer::SourceMotion) {
         self.push(Call::SetSource { source, motion });
+    }
+    fn stop_source(&mut self, source: u32) {
+        self.sources.retain(|s| *s != source);
+        self.push(Call::StopSource { source });
     }
     fn place_loop(&mut self, tag: u32, at: [f32; 3]) {
         self.push(Call::PlaceLoop { tag, at });

@@ -393,6 +393,10 @@ impl AudioBackend for Resilient {
         self.inner.set_source(source, motion);
     }
 
+    fn stop_source(&mut self, source: u32) {
+        self.inner.stop_source(source);
+    }
+
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]) {
         self.listener = Some((pos, right));
         self.inner.set_listener(pos, right);

@@ -355,7 +355,7 @@ fn sync_distance_model(resolver: Res<Resolver>, mut mixer: NonSendMut<Mixer>, mu
     let profile = resolver.0.profile();
     let model = resolver.0.audio_params().map(|p| DistanceModel {
         doppler: profile.and_then(|profile| Doppler::for_profile(profile, &p)),
-        ..DistanceModel::from_params(&p)
+        ..DistanceModel::from_params(&p, profile)
     });
     if *sent != model {
         mixer.backend.set_distance_model(model);
@@ -367,7 +367,7 @@ fn sync_distance_model(resolver: Res<Resolver>, mut mixer: NonSendMut<Mixer>, mu
 /// frame's time (zero on the first frame and on a frame with no time), as every game of the Armada II family sets it
 /// each frame (read from the executables and hooks, static). The Fleet Operations games take the frame's game time
 /// ([`Doppler::in_game_time`]), so a camera sweep shifts more in a slower game and not at all in a paused one, and
-/// Fleet Operations 4 lowers the listener ([`Doppler::listener_height`]); the velocity is the camera's own.
+/// Fleet Operations 4 lowers the listener ([`mixer::listener_height`]); the velocity is the camera's own.
 fn sync_listener(
     cam: Query<&GlobalTransform, crate::map::MainCamera>,
     time: Option<Res<Time<Real>>>,
@@ -382,7 +382,7 @@ fn sync_listener(
         // Sounds are placed in map space; the renderer mirrors Z, so mirror the camera back.
         let (p, r) = (t.translation(), t.right());
         let pos = [p.x, p.y, -p.z];
-        let height = doppler.map_or(p.y, |d| d.listener_height(p.y, crate::ui::presentation::cutscene_running(cine)));
+        let height = mixer::listener_height(resolver.0.profile(), p.y, crate::ui::presentation::cutscene_running(cine));
         mixer.backend.set_listener([p.x, height, -p.z], [r.x, r.y, -r.z]);
         let rate = clock.filter(|_| doppler.is_some_and(|d| d.in_game_time())).map_or(1.0, |c| c.game_rate() as f32);
         let dt = time.map_or(0.0, |t| t.delta_secs()) * rate;
@@ -392,9 +392,11 @@ fn sync_listener(
     }
 }
 
-/// The sounds that play from an object follow it, with its velocity, and a wormhole gate's fall silent while the
-/// player does not see the gate or the camera is beyond the maximum distance; they play on and are heard again
-/// ([`sfx::gate_heard`]). An object that is gone leaves its sound where it was, standing still.
+/// The sounds that play from an object follow it, with its velocity, and are heard only while the player sees it
+/// ([`sfx::Hearing`]; own and allied objects are in the player's sight). The Fleet Operations games mute one that is not
+/// heard and play it on, so it is back when the object is seen again; stock Armada II ends it for good. A sound whose
+/// object is gone ends (all read from the executables and hooks, static; muting and return of a gate's measured in Roots).
+/// A muted sound stays where it was last heard.
 #[allow(clippy::too_many_arguments)]
 fn move_sources(
     link: Option<Res<crate::sim_link::SimLink>>,
@@ -410,28 +412,28 @@ fn move_sources(
         last.clear();
         return;
     };
+    let profile = content.0.profile();
     let sources = mixer.backend.sources();
     last.retain(|id, _| sources.contains(id));
-    if sources.is_empty() || !content.0.profile().is_armada2() {
+    if sources.is_empty() || !profile.is_armada2() {
         return;
     }
     let view = link.curr();
-    let sight = sfx::Sight::new(view, local.and_then(|l| l.0), crate::render::units::cinematic_reveal(cine.as_deref()));
-    let eye = sfx::camera_map_pos(&cam);
+    let hearing = sfx::Hearing::new(view, local.and_then(|l| l.0), cine.as_deref(), profile, sfx::camera_map_pos(&cam), cfg.map_or(f32::INFINITY, |c| c.max_distance));
     for source in sources {
-        let motion = match view.unit(sta_sim::EntityId(source)) {
-            Some(u) => {
+        let unit = view.unit(sta_sim::EntityId(source));
+        let heard = unit.is_some_and(|u| hearing.hears(u.id, u.owner, &u.pos));
+        let Some(u) = unit.filter(|_| heard || sfx::plays_on_unheard(profile)) else {
+            last.remove(&source);
+            mixer.backend.stop_source(source);
+            continue;
+        };
+        let motion = match last.get(&source) {
+            Some(m) if !heard => SourceMotion { velocity: [0.0; 3], heard, ..*m },
+            _ => {
                 let speed = u.speed.to_f32();
-                let at = u.pos.to_f32();
-                let reach = cfg.as_ref().map_or(f32::INFINITY, |c| c.max_distance);
-                let heard = !content.0.unit(u.def).is_some_and(sfx::is_gate)
-                    || sfx::gate_heard(sight.sees(u.id, u.owner), eye.map(|e| e.distance(Vec3::from(at))), reach);
-                SourceMotion { at, velocity: [u.heading.0.to_f32() * speed, 0.0, u.heading.1.to_f32() * speed], heard }
+                SourceMotion { at: u.pos.to_f32(), velocity: [u.heading.0.to_f32() * speed, 0.0, u.heading.1.to_f32() * speed], heard }
             }
-            None => match last.get(&source) {
-                Some(m) => SourceMotion { velocity: [0.0; 3], ..*m },
-                None => continue,
-            },
         };
         if last.insert(source, motion) != Some(motion) {
             mixer.backend.set_source(source, motion);
