@@ -1,4 +1,4 @@
-# PR #0: a self-destruct ends in the dying phase in Fleet Operations and Roots
+# PR #2652: a self-destruct ends in the dying phase in Fleet Operations and Roots
 
 Evidence grade: read from the executables and the hooks, static.
 
