@@ -215,11 +215,13 @@ the solid, in both modes:
   before the solid for every member to fall in behind the next. It ends where
   the solid ends. In it, a craft with another less than a file gap (two of the
   largest craft's radii) ahead of it slows, because two craft side by side do
-  not fit. It slows at the least to a fifth of the cruise speed of the slower
-  of the two. The craft behind gives way, so none waits for one behind it, and
+  not fit. It never slows below a fifth of the cruise speed of the slower of
+  the two. The craft behind gives way, so none waits for one behind it, and
   never for one that is dead, disabled, captured or under another order.
   Craft on a warp move order are not held. A move queued behind another gets
-  no file: it has no shared route, each craft plans its own legs.
+  no file: it has no shared route, each craft plans its own legs. The file is
+  fixed when the order is given: round a station built later each craft plans
+  its own way.
   Where no solid stands in a follower's way there is no file. The leader plans
   for the group's largest member in this mode too (the first sentence of G5).
 - *The destination.* As for nebulae, a slot at the destination is not moved:
