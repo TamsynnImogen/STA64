@@ -362,6 +362,32 @@ leaving queued nodes unimproved, its path walk without a length limit. Not
 implemented until measured: behaviour read only in part (a follower that does
 not steer for a slot behind it).
 
+*Amendment (docs/adr-0011-steering-size; accepted by merging): the size a ship
+flies by.* The Armada II family's engine steers a craft clear of obstacles, and
+pushes it out of them, by the one radius it uses for the object everywhere: the
+longest axis of the shield ellipsoid fitted to the model, plus `shieldPad` (read
+from the executable, static). Its route planner takes no size at all (G5).
+STA64 keeps its own body for these questions: three quarters of the model's
+bounding circle, without the pad. For most ships that is clearly narrower. It is
+one size for all of them, so that a craft can fly what was planned for it:
+
+- the planner's clearance, for a group that of its largest member (G5);
+- going round solids and moving asteroid fields, and being pushed out of them;
+- G5's rule for followers whose place meets a solid.
+
+Why: with the engine's radius a planner that knows sizes would close gaps the
+group can take today, and more followers would leave their places to file, take
+the long way round or split off. A group staying together outranks the exact
+clearance ("Context"). What a player sees: ships take narrower gaps between
+obstacles than the engine's radius would allow, and may pass closer to stations,
+planets and asteroid fields. How close the originals' ships pass was not
+measured.
+
+This settles only the size for planning and steering. Everything else that
+follows the engine's radius stays to be done: formation spacing, craft pushing
+each other apart, the reach of weapons, docks, boarding and gates. A station's
+own outline already follows it.
+
 **G12. The rules are data.**
 `FORMATION_SPACING`, `FORMATION_LEADER_SLOWDOWN`, the default-move key and
 `FORMATIONS_RELATIVE_TO_SHIP` are read from `RTS_CFG.h` into one typed rules
