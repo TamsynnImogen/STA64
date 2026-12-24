@@ -1285,7 +1285,8 @@ fn a_cap_ends_with_its_target() {
 /// production material, visual spawn and flipbook systems and the production frame and life functions, read back
 /// from the frame:
 /// - additive: over a grey clear colour the cap's colour is added to it, and two caps on one spot add up;
-/// - the colour follows the shield fraction: green at 1, red at 0, the two halves between, times the gain;
+/// - the colour follows the shield fraction: green at 1, red at 0, the two halves between, times the gain, a product of
+///   the texture's stored numbers (a texel stored as 64 shows as 128), clamped at full; Native content's of linear light;
 /// - the flipbook cell follows the game clock: two cells of the authored sheet, two game times;
 /// - the pole faces the hit: a cap whose pole is toward the camera covers the centre, one whose pole is toward +x
 ///   covers the right of it and not the centre;
@@ -1338,13 +1339,13 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
             data.extend_from_slice(&[v, v, v, 255]);
         }
     }
-    let mut sheet = Image::new(Extent3d { width: 64, height: 64, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
+    let mut sheet = Image::new(Extent3d { width: 64, height: 64, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
     sheet.sampler = ImageSampler::nearest();
     let texture = app.world_mut().resource_mut::<Assets<Image>>().add(sheet);
-    let geo = cap_geometry(&authored_model()).unwrap();
+    let geo = cap_parts(&authored_model(), Profile::Sta2Classic).into_iter().next().unwrap();
     let r_db = geo.r_db;
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(geo.mesh);
-    app.insert_resource(ShieldCapAssets { extras: default(), mesh, texture, flipbook: geo.flipbook, r_db, smooth_ripple: geo.smooth_ripple });
+    app.insert_resource(ShieldCapAssets { extras: CapExtras { legacy: true, ..default() }, mesh, texture, flipbook: geo.flipbook, r_db, smooth_ripple: geo.smooth_ripple });
     app.insert_resource(SpriteTables(Arc::new(flipbook_table())));
     app.insert_resource(AnimClock::new(crate::clock::ClockMode::Wall, 0));
     // The production visual spawn and flipbook, and the production frame and cut (`cap_frame`, `cap_live`).
@@ -1442,29 +1443,30 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
         [p[0], p[1], p[2]]
     };
 
-    // Face on, cell 0 (a quarter of full), at the three levels: the colour times the gain, the centre only.
-    let quarter = 64.0 / 255.0;
-    for (f, want) in [(1.0, [0, srgb(GAIN * quarter), 0]), (0.0, [srgb(GAIN * quarter), 0, 0]), (0.5, [srgb(GAIN * quarter * 0.5); 3])] {
+    // The light of a stored number, and what the cap adds of a texel stored as `texel` at `level`.
+    let light = |stored: f32| if stored <= 0.040_45 { stored / 12.92 } else { ((stored + 0.055) / 1.055).powf(2.4) };
+    let adds = |texel: f32, level: f32| light((GAIN * level * texel / 255.0).min(1.0));
+    // Face on, cell 0 (stored 64), at the three levels: the colour times the gain, the centre only.
+    for (f, want) in [(1.0, [0, 128, 0]), (0.0, [128, 0, 0]), (0.5, [64, 64, 0])] {
         show(&mut app, vec![cap(Vec3::Z, f)], 0, 0.0);
         let img = capture(&mut app);
-        let want = if f == 0.5 { [want[0], want[0], 0] } else { want };
         assert!(near(px(&img, 64, 64), want), "f {f}: centre {:?}, wanted {want:?}", px(&img, 64, 64));
         assert!(near(px(&img, 64 + 34, 64), [0, 0, 0]) && near(px(&img, 6, 6), [0, 0, 0]) && near(px(&img, 64, 64 - 34), [0, 0, 0]), "f {f}: outside the cap is black");
     }
     // Added to what is there, the texture's alpha darkens nothing: a grey of 0.2 plus the cap's green.
     show(&mut app, vec![cap(Vec3::Z, 1.0)], 0, 0.2);
     let img = capture(&mut app);
-    assert!(near(px(&img, 64, 64), [srgb(0.2), srgb(0.2 + GAIN * quarter), srgb(0.2)]), "additive over grey: {:?}", px(&img, 64, 64));
+    assert!(near(px(&img, 64, 64), [srgb(0.2), srgb(0.2 + adds(64.0, 1.0)), srgb(0.2)]), "additive over grey: {:?}", px(&img, 64, 64));
     assert!(near(px(&img, 6, 6), [srgb(0.2); 3]), "the grey outside is untouched");
-    // Two caps on one spot add up (the sum of two halves of full green is full green).
+    // Two caps on one spot add up (in linear light, not as stored numbers as the original does: docs/todo).
     show(&mut app, vec![cap(Vec3::Z, 1.0), cap(Vec3::Z, 1.0)], 0, 0.0);
     let img = capture(&mut app);
-    assert!(near(px(&img, 64, 64), [0, srgb(2.0 * GAIN * quarter), 0]), "two caps: {:?}", px(&img, 64, 64));
+    assert!(near(px(&img, 64, 64), [0, srgb(2.0 * adds(64.0, 1.0)), 0]), "two caps: {:?}", px(&img, 64, 64));
 
-    // The flipbook cell follows the game clock: at tick 6 of the game (a fifth of a second) the sheet shows cell 5, an eighth of full.
+    // The flipbook cell follows the game clock: at tick 6 of the game (a fifth of a second) the sheet shows cell 5, stored 32.
     show(&mut app, vec![cap(Vec3::Z, 1.0)], 6, 0.0);
     let img = capture(&mut app);
-    assert!(near(px(&img, 64, 64), [0, srgb(GAIN * 32.0 / 255.0), 0]), "cell 5: {:?}", px(&img, 64, 64));
+    assert!(near(px(&img, 64, 64), [0, 64, 0]), "cell 5: {:?}", px(&img, 64, 64));
 
     // The pole faces the hit: toward +x the cap lies right of the centre and leaves the centre bare.
     show(&mut app, vec![cap(Vec3::X, 1.0)], 0, 0.0);
@@ -1480,6 +1482,12 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
     show(&mut app, vec![cap(Vec3::Z, 1.0)], 24, 0.0);
     let img = capture(&mut app);
     assert!(near(px(&img, 64, 64), [0, 0, 0]), "gone at its end: {:?}", px(&img, 64, 64));
+
+    // Native content's gain multiplies linear light.
+    app.world_mut().resource_mut::<ShieldCapAssets>().extras.legacy = false;
+    show(&mut app, vec![cap(Vec3::Z, 1.0)], 0, 0.0);
+    let img = capture(&mut app);
+    assert!(near(px(&img, 64, 64), [0, srgb(GAIN * light(64.0 / 255.0)), 0]), "Native: {:?}", px(&img, 64, 64));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1634,6 +1642,29 @@ fn legacy_caps_keep_their_uvs_and_never_paint_the_hit_atlas_on_another_surface()
         assert_eq!(parts[1].texture.as_deref(), Some("backing"));
         assert!(parts[1].flipbook.is_none());
         assert_eq!(parts[1].mesh.indices().unwrap().len(), 15);
+    }
+}
+
+/// An original game's cap multiplies the texture's stored numbers, Native content's its linear light. Before: every cap
+/// multiplied linear light, so the original games' caps were too dim.
+#[test]
+fn a_legacy_caps_tint_multiplies_stored_numbers_and_a_native_ones_light() {
+    for (legacy, want) in [(true, STORED_TINT), (false, 1.0)] {
+        let mut app = App::new();
+        app.init_resource::<Assets<StockShotMaterial>>()
+            .insert_resource(ShieldCapAssets {
+                mesh: default(), texture: default(), flipbook: None, r_db: 5.0, smooth_ripple: false,
+                extras: CapExtras { legacy, layers: vec![default()], ..default() },
+            })
+            .add_systems(Update, attach_visuals);
+        app.world_mut().spawn(ShieldCap {
+            target: EntityId(4), shooter: EntityId(3), weapon: ContentKey(2),
+            follows: None, sector: None, born: 0.0, life: 10.0, model: None,
+            fraction: 1.0, colour: Vec3::splat(GAIN), dir: Vec3::X, shown: true, drawn: Vec3::ONE,
+        });
+        app.update();
+        let styles: Vec<f32> = app.world().resource::<Assets<StockShotMaterial>>().iter().map(|(_, m)| m.params.flags.y).collect();
+        assert_eq!(styles, [want; 2], "legacy {legacy}: the cap and its second surface");
     }
 }
 

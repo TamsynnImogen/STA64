@@ -39,9 +39,10 @@
 //!   the original draws it (measured); run on the game clock (INTERIM: the clock the original spins on is not stated).
 //! - **Flipbook**: the animation the model names for each band with its own time offset (read from data; the
 //!   evaluator the shots use; not measured for these bands: INTERIM).
-//! - **Colour and blend**: unlit, texel times [`GAIN`] times white, added exactly (texture alpha ignored), two-sided, depth
-//!   test on, depth write off. The white gain is an inference from the measured gain of the shield caps (INTERIM);
-//!   depth write is INTERIM.
+//! - **Colour and blend**: unlit, texel times [`GAIN`] times white (a product of stored numbers,
+//!   [`STORED_TINT`]), added exactly (texture alpha ignored), two-sided, depth test on, depth write off. The engine draws the
+//!   bands and the special bubbles with the same routine as the caps (read from the executable, static), so the white
+//!   gain is taken from the caps' measured one (INTERIM: not measured on the bands); depth write is INTERIM.
 //! - **Visibility**: drawn only while its target is visible, as the shield caps.
 //! - **Cloak**: no bands while the craft is cloaked (read from the executable, static; not measured). Cloaked is the view's
 //!   `UnitView.flags` bit `UnitFlags::CLOAKED`, which the sim sets when the cloak is complete and clears when it starts
@@ -59,7 +60,7 @@ use sta_sim::{EntityId, Fixed, SimEvent};
 use std::collections::{BTreeSet, HashMap};
 
 use super::stock_shield_hits::{GAIN, database_radius, flipbook_rect};
-use super::stock_shots::{ShotParams, StockShotMaterial, StockShots};
+use super::stock_shots::{STORED_TINT, ShotParams, StockShotMaterial, StockShots};
 use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::model_scene::to_bevy;
@@ -385,7 +386,7 @@ pub fn build_assets(geo: BandsGeometry, texture_of: &mut dyn FnMut(&str) -> Opti
     let mut bands = Vec::new();
     for b in geo.bands {
         let texture = texture_of(b.texture.as_deref()?)?;
-        let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: Vec4::new(GAIN, GAIN, GAIN, 1.0) };
+        let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::Y * STORED_TINT, tint: Vec4::new(GAIN, GAIN, GAIN, 1.0) };
         bands.push(BandAsset { mesh: meshes.add(b.mesh), material: mats.add(StockShotMaterial { params, texture }), parent: b.parent, local: b.local, keys: b.keys, flipbook: b.flipbook });
     }
     Some(ShieldsDownAssets { bands, r_db: geo.r_db })

@@ -41,8 +41,10 @@
 //! - **Authored directional shields** (#2423): ordinary hits follow the impacted
 //!   sector. The effect ends when the sector empties, even while another sector
 //!   remains charged. See `shield_sectors` for the resolved-weapon rule.
-//! - **Colour** (read from the executable, static; the gain measured): unlit, texel times [`GAIN`] times
-//!   (1 - f, f, 0), where f is the shield fraction. Fleet Operations 4 and Roots use the mounted
+//! - **Colour** (read from the executable, static; the gain measured on Armada II's frames): unlit, texel times [`GAIN`]
+//!   times (1 - f, f, 0), where f is the shield fraction. The product is of the stored numbers, clamped at full, not of
+//!   linear light ([`STORED_TINT`]; Roots draws with the same unchanged engine routines, read from the executable, static;
+//!   the gain is not measured in Armada I, Fleet Operations and Roots). Native content keeps the linear product. Fleet Operations 4 and Roots use the mounted
 //!   texture without a damage tint when `SHIELD_EFFECT_DAMAGE_COLORED` differs from 1.
 //!   Projectiles take f after their damage: the view's pool after that tick. Beams take f before their
 //!   damage (the original applies a beam's damage at the end of its life): under `beam_damage_at_end`, where the
@@ -89,7 +91,7 @@ use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
 use super::impacts::facing_dir;
 use super::shield_sectors::Sector;
-use super::stock_shots::{ShotParams, ShotPath, StockShot, StockShotMaterial, StockShots, update_shots};
+use super::stock_shots::{STORED_TINT, ShotParams, ShotPath, StockShot, StockShotMaterial, StockShots, update_shots};
 use super::weapons::{point, shifted};
 use crate::app::GameSet;
 use crate::clock::AnimClock;
@@ -281,7 +283,8 @@ pub fn cap_scale(profile: Profile, shots: &sta_content::rules::ShotCfg) -> f32 {
 
 /// A cap's life in seconds when the ordnance has no `shieldDuration` (read from the executable, static).
 pub const DEFAULT_DURATION: f32 = 0.8;
-/// The colour gain, times texel times (1 - f, f, 0) (measured on the original; the static reading had none).
+/// The colour gain, times texel times (1 - f, f, 0) (measured on Armada II's frames, so on stored numbers; the static
+/// reading had none).
 pub const GAIN: f32 = 2.0;
 /// The cap's pole in render space: the model's +z, mirrored with the rest of the model.
 pub const POLE: Vec3 = Vec3::NEG_Z;
@@ -655,7 +658,7 @@ pub struct ShieldCap {
     pub model: Option<String>,
     /// The last sampled shield fraction. Attached stock Armada II beams can refresh it.
     pub fraction: f32,
-    /// Linear RGB factor multiplied by the shield texture.
+    /// RGB factor multiplied by the shield texture: by its stored numbers, or by its linear light in Native content.
     pub colour: Vec3,
     /// The pole, in the ellipsoid's unit-sphere space (the target's frame).
     pub dir: Vec3,
@@ -935,7 +938,7 @@ pub(super) fn attach_visuals(
 ) {
     for (e, cap) in &caps {
         let assets = assets_for_cap(&assets, models.as_deref(), cap);
-        let style = if assets.extras.legacy { 0.0 } else if assets.smooth_ripple { 2.0 } else { 1.0 };
+        let style = if assets.extras.legacy { STORED_TINT } else if assets.smooth_ripple { 2.0 } else { 1.0 };
         let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::Y * style, tint: cap.colour.extend(1.0) };
         let material = mats.add(StockShotMaterial { params, texture: assets.texture.clone() });
         // The update system ran before this child existed. Face the incoming shot on its first frame too.

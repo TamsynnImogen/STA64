@@ -387,7 +387,7 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
     }
     app.add_plugins(crate::render::fx::stock_shots::StockShotsMaterialPlugin).insert_resource(ClearColor(Color::BLACK));
 
-    // The sheet: 2 x 2 cells of 32 texels; cell 0 a quarter, cell 2 (column 0, row 1) three eighths, the others full.
+    // The sheet: 2 x 2 cells of 32 texels; cell 0 stored 64, cell 2 (column 0, row 1) stored 96, the others full.
     let mut data = Vec::new();
     for y in 0..64usize {
         for x in 0..64usize {
@@ -399,7 +399,7 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
             data.extend_from_slice(&[v, v, v, 255]);
         }
     }
-    let mut sheet = Image::new(Extent3d { width: 64, height: 64, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
+    let mut sheet = Image::new(Extent3d { width: 64, height: 64, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
     sheet.sampler = ImageSampler::nearest();
     let texture = app.world_mut().resource_mut::<Assets<Image>>().add(sheet);
     let geo = band_geometry(&authored_model()).unwrap();
@@ -457,8 +457,9 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
             app.update();
         }
     };
-    // Left band, cell 0 (a quarter of full, times the gain); right band, its own later offset, cell 2 (three eighths).
-    let (a, b) = (GAIN * 64.0 / 255.0, GAIN * 96.0 / 255.0);
+    // Left band, cell 0; right band, its own later offset, cell 2: the gain multiplies the stored numbers.
+    let light = |stored: f32| ((stored + 0.055) / 1.055).powf(2.4);
+    let (a, b) = (light(GAIN * 64.0 / 255.0), light(GAIN * 96.0 / 255.0));
     show(&mut app, 0, 0.0);
     let img = capture(&mut app);
     assert!(near(px(&img, 34, 94), [srgb(a); 3]), "left band: {:?}", px(&img, 34, 94));

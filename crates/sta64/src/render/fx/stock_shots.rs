@@ -1889,11 +1889,16 @@ pub(super) fn collect_lights(shots: Query<&StockShot>, mut lights: ResMut<crate:
 // Material
 // ---------------------------------------------------------------------------------------------
 
+/// `flags.y` of a drawing whose tint multiplies the texture's stored (sRGB) numbers and is clamped at full, as the
+/// original engines multiply colours; every other tint multiplies linear light.
+pub const STORED_TINT: f32 = 3.0;
+
 #[derive(Clone, Copy, ShaderType, Debug, PartialEq)]
 pub struct ShotParams {
     /// The texture rectangle `u, v, w, h`.
     pub rect: Vec4,
-    /// x: the sprite repeats in u. y: 1 for a textured cap, 2 for a smooth ripple.
+    /// x: the sprite repeats in u. y: 1 for a textured cap, 2 for a smooth ripple, [`STORED_TINT`] for an original
+    /// game's shield effect.
     /// z: the ripple's elapsed fraction of its life.
     pub flags: Vec4,
     /// Multiplies the texture and the vertex colour (rgb): white for the shots, the shield cap's colour and gain.
