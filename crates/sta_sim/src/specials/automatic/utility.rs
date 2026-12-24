@@ -244,8 +244,8 @@ impl Sim {
         let caster = combat.caster;
         let derelicts = crate::combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let derelicts = if matches!(self.scripted.job(caster.id), Some(crate::orders::Job::SearchAndDestroy)) { derelicts.searching() } else { derelicts };
-        let armada_one = db.profile() == Profile::Sta1Classic;
-        combat.enemy_candidates_where(db, |enemy| keep(enemy) && (armada_one || !derelicts.spares(db, caster, enemy.id)))
+        let asked = crate::combat::rules::derelict_picks(db.profile()).specials_leave;
+        combat.enemy_candidates_where(db, |enemy| keep(enemy) && !(asked && derelicts.spares(db, caster, enemy.id)))
     }
 
     fn special_energy(&self, db: &ContentDb, unit: &Entity) -> (Fixed, Fixed) {

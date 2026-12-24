@@ -10,6 +10,8 @@ pub(crate) struct DerelictPicks {
     pub searching_takes: bool,
     /// The units of this race take them too.
     pub race_takes: Option<&'static str>,
+    /// The enemy slots of an automatic special follow the same rule.
+    pub specials_leave: bool,
 }
 
 /// The race the Armada II family's target choice exempts, by the engine's fixed lookup name (read from the
@@ -19,12 +21,12 @@ const DERELICT_HUNTERS: &str = "species8472";
 pub(crate) fn derelict_picks(profile: Profile) -> DerelictPicks {
     match profile {
         // Ours, not chosen.
-        Profile::Native => DerelictPicks { humans_leave: false, computers_leave: false, searching_takes: false, race_takes: None },
-        // Read from the executable, static; humans measured. Search and destroy was not compared.
-        Profile::Sta1Classic => DerelictPicks { humans_leave: true, computers_leave: false, searching_takes: false, race_takes: None },
+        Profile::Native => DerelictPicks { humans_leave: false, computers_leave: false, searching_takes: false, race_takes: None, specials_leave: false },
+        // Read from the executable, static; humans measured. Search and destroy and the specials were not compared.
+        Profile::Sta1Classic => DerelictPicks { humans_leave: true, computers_leave: false, searching_takes: false, race_takes: None, specials_leave: false },
         // Read from the executable, static; measured in Roots, but for the exempt race and a computer's units.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
-            DerelictPicks { humans_leave: true, computers_leave: true, searching_takes: true, race_takes: Some(DERELICT_HUNTERS) }
+            DerelictPicks { humans_leave: true, computers_leave: true, searching_takes: true, race_takes: Some(DERELICT_HUNTERS), specials_leave: true }
         }
     }
 }
