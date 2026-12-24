@@ -186,7 +186,7 @@ pub(super) fn attach_models(
             team: Color::WHITE,
             borg: false,
             sprites: &tables.0,
-            damaged: false,
+            damage: crate::render::model_scene::DamageNodes::LeftOut,
             normal_maps: false,
             parts: Some(&mut parts),
             // Its own cache entry: the tinted parts must not be shared with a plain spawn of the model.
@@ -321,7 +321,7 @@ mod tests {
                 team: Color::WHITE,
                 borg: false,
                 sprites: &table,
-                damaged: false,
+                damage: crate::render::model_scene::DamageNodes::LeftOut,
                 normal_maps: false,
                 parts: None,
                 model_key: "beam".into(),

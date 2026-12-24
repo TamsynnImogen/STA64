@@ -360,6 +360,26 @@ fn a_system_the_class_gives_no_hit_points_starts_offline_and_an_enable_call_leav
     }
 }
 
+/// The view tells the client which systems without hit points are off (their model nodes are drawn), not
+/// while a station is still being built.
+#[test]
+fn the_view_lists_the_switched_off_systems_the_class_gives_no_hit_points() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, ship) = sim_absent(profile);
+        assert_eq!(sim.view().appearance.absent_off(ship), 0b1_0001, "{profile:?}");
+        assert!(sim.view().appearance.systems(ship).unwrap()[0].is_none(), "{profile:?}: still no health to show");
+        sim.units.get_mut(ship).unwrap().progress = Some(Fixed::ONE / Fixed::from_int(2));
+        assert_eq!(sim.view().appearance.absent_off(ship), 0, "{profile:?}: under construction");
+        sim.units.get_mut(ship).unwrap().progress = None;
+        sim.step(&[write(Subsystem::Engines, SystemField::Active(true))(ship)]);
+        assert_eq!(sim.view().appearance.absent_off(ship), 0b1_0000, "{profile:?}: a script switched the engines on");
+    }
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let (sim, ship) = sim_absent(profile);
+        assert_eq!(sim.view().appearance.absent_off(ship), 0, "{profile:?}");
+    }
+}
+
 #[test]
 fn armada_one_and_native_never_start_a_system_offline() {
     for profile in [Profile::Sta1Classic, Profile::Native] {

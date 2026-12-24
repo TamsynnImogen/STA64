@@ -1824,7 +1824,7 @@ mod gpu {
                             commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
                             textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images,
                                 formats: bevy::image::CompressedImageFormats::NONE },
-                            team: Color::WHITE, borg: false, sprites: &sprites, damaged: false,
+                            team: Color::WHITE, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
                             normal_maps: true, parts: None, model_key: path.clone(), unlit: false,
                             scale, diffuse_tint: false,
                         }, &model, root)

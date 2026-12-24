@@ -107,7 +107,7 @@ fn installed_moon_has_no_highlight_and_a_lit_core() {
                 team: Color::WHITE,
                 borg: false,
                 sprites: &sprites,
-                damaged: false,
+                damage: crate::render::model_scene::DamageNodes::LeftOut,
                 normal_maps: true,
                 parts: None,
                 model_key: path.clone(),

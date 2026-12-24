@@ -152,7 +152,7 @@ fn installed_ghost_is_readable_without_lights() {
                 team: Color::WHITE,
                 borg: false,
                 sprites: &sprites,
-                damaged: false,
+                damage: crate::render::model_scene::DamageNodes::LeftOut,
                 normal_maps: true,
                 parts: Some(&mut parts),
                 model_key: path.clone(),
