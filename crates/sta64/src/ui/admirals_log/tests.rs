@@ -765,15 +765,17 @@ fn ships_record_how_they_came_and_ended_and_the_filter_uses_the_class_word() {
     assert!(report.ships(PlayerId(0), 1).is_empty());
 }
 
-/// Seat 0's cruiser 1 and seat 1's cruiser 2 in a Roots match, and a world of ships and replacement rows.
-fn swap_records() -> (Arc<ContentDb>, Report, WorldView, impl Fn(u64, Vec<UnitView>, &[RefitRecord]) -> WorldView) {
+/// A Roots match's world of ships and replacement rows.
+fn swap_world(tick: u64, units: Vec<UnitView>, rows: &[RefitRecord]) -> WorldView {
+    WorldView { tick, players: vec![seat(0, false), seat(1, false)], units, refit_log: rows.to_vec(), ..default() }
+}
+
+/// Seat 0's cruiser 1 and seat 1's cruiser 2 in a Roots match.
+fn swap_records() -> (Arc<ContentDb>, Report, WorldView) {
     let db = fixture_for(Profile::Fo4);
-    let world = |tick, units: Vec<UnitView>, rows: &[RefitRecord]| WorldView {
-        tick, players: vec![seat(0, false), seat(1, false)], units, refit_log: rows.to_vec(), ..default()
-    };
-    let before = world(0, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1)], &[]);
+    let before = swap_world(0, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1)], &[]);
     let report = Report::new(&before, &db, "Test".into(), PlayerId(0), None, None);
-    (db, report, before, world)
+    (db, report, before)
 }
 
 fn scout(db: &ContentDb, id: u32, owner: u8) -> UnitView {
@@ -815,16 +817,16 @@ fn entries(report: &Report) -> Vec<(String, LogOrigin, &'static str)> {
 
 #[test]
 fn an_entry_goes_on_through_two_swaps_and_ends_with_the_last_ship() {
-    let (db, mut report, before, world) = swap_records();
+    let (db, mut report, before) = swap_records();
     let rows = [row(&db, 1, 1, 3, 1, LogOrigin::Built), row(&db, 2, 3, 4, 1, LogOrigin::Built)];
-    let one = world(1, vec![ship_view(&db, 2, 1), scout(&db, 3, 0)], &rows[..1]);
+    let one = swap_world(1, vec![ship_view(&db, 2, 1), scout(&db, 3, 0)], &rows[..1]);
     report.observe(&before, &one, &[replaced(1, 3)], &db);
-    let two = world(2, vec![ship_view(&db, 2, 1), scout(&db, 4, 0)], &rows);
+    let two = swap_world(2, vec![ship_view(&db, 2, 1), scout(&db, 4, 0)], &rows);
     report.observe(&one, &two, &[replaced(3, 4)], &db);
     report.refresh(&two, &db, false);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "open")]);
     // The last ship kills and is lost: both count for the class the entry was opened with.
-    let three = world(3, vec![], &rows);
+    let three = swap_world(3, vec![], &rows);
     report.observe(&two, &three, &[killed(2, 4), killed(4, 2)], &db);
     report.refresh(&three, &db, false);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "destroyed")]);
@@ -834,9 +836,9 @@ fn an_entry_goes_on_through_two_swaps_and_ends_with_the_last_ship() {
 
 #[test]
 fn both_swaps_of_one_tick_are_taken_in() {
-    let (db, mut report, before, world) = swap_records();
+    let (db, mut report, before) = swap_records();
     let rows = [row(&db, 1, 1, 3, 1, LogOrigin::Built), row(&db, 1, 3, 4, 4, LogOrigin::Fused)];
-    let after = world(1, vec![ship_view(&db, 2, 1), scout(&db, 4, 0)], &rows);
+    let after = swap_world(1, vec![ship_view(&db, 2, 1), scout(&db, 4, 0)], &rows);
     report.observe(&before, &after, &[replaced(1, 3), replaced(3, 4)], &db);
     report.refresh(&after, &db, false);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "open"), (OTHER.into(), LogOrigin::Fused, "open")]);
@@ -845,9 +847,9 @@ fn both_swaps_of_one_tick_are_taken_in() {
 #[test]
 fn a_registered_replacement_opens_a_built_entry_and_leaves_the_old_one_without_an_end() {
     for origin in [LogOrigin::Built, LogOrigin::Evolved, LogOrigin::Fused, LogOrigin::Separated, LogOrigin::Taken, LogOrigin::Assimilated] {
-        let (db, mut report, before, world) = swap_records();
+        let (db, mut report, before) = swap_records();
         let rows = [row(&db, 1, 1, 3, 3, origin)];
-        let after = world(1, vec![ship_view(&db, 2, 1), scout(&db, 3, 0)], &rows);
+        let after = swap_world(1, vec![ship_view(&db, 2, 1), scout(&db, 3, 0)], &rows);
         report.observe(&before, &after, &[replaced(1, 3)], &db);
         report.refresh(&after, &db, false);
         assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "open"), (OTHER.into(), origin, "open")]);
@@ -855,7 +857,7 @@ fn a_registered_replacement_opens_a_built_entry_and_leaves_the_old_one_without_a
         let built = report.build_rows(PlayerId(0), SortKey::Built);
         assert_eq!(built.iter().map(|r| (r.built, r.lost)).collect::<Vec<_>>(), [(1, 0)], "the engine counts entries");
         // Retired later, the new ship is recycled like any other.
-        let gone = world(2, vec![ship_view(&db, 2, 1)], &rows);
+        let gone = swap_world(2, vec![ship_view(&db, 2, 1)], &rows);
         report.observe(&after, &gone, &[], &db);
         report.refresh(&gone, &db, false);
         assert_eq!(entries(&report)[1].2, "recycled");
@@ -865,8 +867,8 @@ fn a_registered_replacement_opens_a_built_entry_and_leaves_the_old_one_without_a
 
 #[test]
 fn a_replacement_lost_in_the_tick_it_came_ends_the_entry() {
-    let (db, mut report, before, world) = swap_records();
-    let after = world(1, vec![ship_view(&db, 2, 1)], &[row(&db, 1, 1, 3, 1, LogOrigin::Built)]);
+    let (db, mut report, before) = swap_records();
+    let after = swap_world(1, vec![ship_view(&db, 2, 1)], &[row(&db, 1, 1, 3, 1, LogOrigin::Built)]);
     report.observe(&before, &after, &[replaced(1, 3), killed(3, 2)], &db);
     report.refresh(&after, &db, false);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "destroyed")]);
@@ -874,15 +876,15 @@ fn a_replacement_lost_in_the_tick_it_came_ends_the_entry() {
 
 #[test]
 fn an_owner_that_stays_shares_its_entry_and_the_later_end_counts() {
-    let (db, mut report, before, world) = swap_records();
+    let (db, mut report, before) = swap_records();
     let rows = [row(&db, 1, 1, 3, 1, LogOrigin::Built)];
-    let both = world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), scout(&db, 3, 0)], &rows);
+    let both = swap_world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), scout(&db, 3, 0)], &rows);
     report.observe(&before, &both, &[replaced(1, 3)], &db);
-    let one = world(2, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1)], &rows);
+    let one = swap_world(2, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1)], &rows);
     report.observe(&both, &one, &[killed(3, 2)], &db);
     report.refresh(&one, &db, false);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "destroyed")]);
-    let none = world(3, vec![ship_view(&db, 2, 1)], &rows);
+    let none = swap_world(3, vec![ship_view(&db, 2, 1)], &rows);
     report.observe(&one, &none, &[], &db);
     report.refresh(&none, &db, false);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "recycled")]);
@@ -890,13 +892,13 @@ fn an_owner_that_stays_shares_its_entry_and_the_later_end_counts() {
 
 #[test]
 fn a_replacement_that_was_not_let_in_is_not_recycled() {
-    let (db, mut report, before, world) = swap_records();
+    let (db, mut report, before) = swap_records();
     let rows = [row(&db, 1, 1, 3, 3, LogOrigin::Built)];
     // On its way in and out again it belongs to nobody.
-    let flying = world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), scout(&db, 3, 200)], &rows);
+    let flying = swap_world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), scout(&db, 3, 200)], &rows);
     report.observe(&before, &flying, &[replaced(1, 3)], &db);
     report.refresh(&flying, &db, false);
-    let gone = world(2, before.units.clone(), &rows);
+    let gone = swap_world(2, before.units.clone(), &rows);
     report.observe(&flying, &gone, &[], &db);
     report.refresh(&gone, &db, false);
     assert_eq!(entries(&report)[1], (OTHER.into(), LogOrigin::Built, "open"));
@@ -904,11 +906,11 @@ fn a_replacement_that_was_not_let_in_is_not_recycled() {
 
 #[test]
 fn a_refused_replacement_between_two_samples_is_not_recycled() {
-    let (db, mut report, before, world) = swap_records();
+    let (db, mut report, before) = swap_records();
     let rows = [row(&db, 1, 1, 3, 3, LogOrigin::Built)];
-    let flying = world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), scout(&db, 3, 200)], &rows);
+    let flying = swap_world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), scout(&db, 3, 200)], &rows);
     report.observe(&before, &flying, &[replaced(1, 3)], &db);
-    let gone = world(2, before.units.clone(), &rows);
+    let gone = swap_world(2, before.units.clone(), &rows);
     report.observe(&flying, &gone, &[], &db);
     report.refresh(&gone, &db, false);
     assert_eq!(entries(&report)[1], (OTHER.into(), LogOrigin::Built, "open"));
@@ -916,9 +918,9 @@ fn a_refused_replacement_between_two_samples_is_not_recycled() {
 
 #[test]
 fn a_ship_replaced_by_something_without_an_entry_is_not_recycled() {
-    let (db, mut report, before, world) = swap_records();
+    let (db, mut report, before) = swap_records();
     let cloud = UnitView { def: db.key("fx_nebula").unwrap(), ..ship_view(&db, 3, 0) };
-    let after = world(1, vec![ship_view(&db, 2, 1), cloud], &[]);
+    let after = swap_world(1, vec![ship_view(&db, 2, 1), cloud], &[]);
     report.observe(&before, &after, &[replaced(1, 3)], &db);
     report.refresh(&after, &db, false);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "open")]);
@@ -926,9 +928,9 @@ fn a_ship_replaced_by_something_without_an_entry_is_not_recycled() {
 
 #[test]
 fn a_loaded_match_goes_on_under_the_same_entries() {
-    let (db, mut report, _, world) = swap_records();
+    let (db, mut report, _) = swap_records();
     let rows = [row(&db, 40, 1, 3, 1, LogOrigin::Built), row(&db, 50, 1, 4, 4, LogOrigin::Separated)];
-    let saved = world(300, vec![scout(&db, 3, 0), scout(&db, 4, 0)], &rows);
+    let saved = swap_world(300, vec![scout(&db, 3, 0), scout(&db, 4, 0)], &rows);
     let next = WorldView { tick: 301, ..saved.clone() };
     report.observe(&saved, &next, &[], &db);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "open"), (OTHER.into(), LogOrigin::Separated, "open")]);
@@ -974,8 +976,8 @@ fn a_swap_nothing_describes_keeps_the_entry() {
 
 #[test]
 fn a_producer_used_up_by_its_product_is_recycled() {
-    let (db, mut report, before, world) = swap_records();
-    let after = world(1, vec![ship_view(&db, 2, 1), scout(&db, 5, 0)], &[]);
+    let (db, mut report, before) = swap_records();
+    let after = swap_world(1, vec![ship_view(&db, 2, 1), scout(&db, 5, 0)], &[]);
     report.observe(&before, &after, &[SimEvent::Built { builder: EntityId(1), id: EntityId(5) }, replaced(1, 5)], &db);
     report.refresh(&after, &db, false);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "recycled"), (OTHER.into(), LogOrigin::Built, "open")]);

@@ -151,7 +151,7 @@ fn a_promoted_ship_and_a_scripted_swap_go_on() {
         let first = spawn(&db, &mut sim, "sl_first");
         let promoted = sim.promote_vessel(&db, first, db.key("sl_second").unwrap()).unwrap();
         assert!(sim.script_replace(1, promoted, db.key("sl_third").unwrap()));
-        let rows = sim.view().refit_log;
+        let rows = sim.view().refit_log.clone();
         assert_eq!(rows.iter().map(|r| r.log_id).collect::<Vec<_>>(), [first, first], "{profile:?}");
     }
     // Stock Armada II has neither; a class change on capture leaves no row in its saves.
