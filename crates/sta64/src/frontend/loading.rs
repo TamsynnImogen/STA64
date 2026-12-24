@@ -814,8 +814,8 @@ fn show_screen(
     });
 }
 
-/// The sky about the camera that shows beside the logo model in a wide window. A mount without the
-/// model keeps the camera's black.
+/// The sky about the camera that shows beside the logo model in a wide window. Without the model, or
+/// without a texture it names (it would be drawn white), the camera's black stays.
 fn spawn_stock_sky(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, textures: Loader<'_>) {
     let model = match loading_stock::sky_model(textures.vfs) {
         Ok(Some(model)) => model,
@@ -826,9 +826,9 @@ fn spawn_stock_sky(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials
         }
     };
     let sky = commands.spawn((LoadingSky, Transform::from_scale(Vec3::splat(5.0)), Visibility::default())).id();
-    model_scene::spawn(
+    let stats = model_scene::spawn(
         &mut SpawnCtx {
-            commands,
+            commands: &mut *commands,
             meshes,
             materials,
             textures,
@@ -846,6 +846,10 @@ fn spawn_stock_sky(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials
         &model,
         sky,
     );
+    if !stats.missing_textures.is_empty() {
+        warn!("loading screen: no sky, its textures are missing: {}", stats.missing_textures.join(", "));
+        commands.entity(sky).despawn();
+    }
 }
 
 /// The logo model's quads, placed by [`place_stock_picture`].

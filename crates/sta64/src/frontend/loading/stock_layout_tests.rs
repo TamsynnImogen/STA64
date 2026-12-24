@@ -40,11 +40,11 @@ fn cfg() -> LoadScreenCfg {
 /// The game's loading screen half way through a load, on a mount with an authored texture per
 /// quad, none of the shape of its quad.
 fn rig(quads: Vec<LogoQuad>, size: [f32; 2], scale: f32) -> (App, std::path::PathBuf) {
-    rig_with(quads, size, scale, &[])
+    rig_with(quads, size, scale, &[], false)
 }
 
-/// [`rig`] with more files in the mount.
-fn rig_with(quads: Vec<LogoQuad>, size: [f32; 2], scale: f32, files: &[(String, Vec<u8>)]) -> (App, std::path::PathBuf) {
+/// [`rig`] with more files in the mount, and the texture of the test model if asked for.
+fn rig_with(quads: Vec<LogoQuad>, size: [f32; 2], scale: f32, files: &[(String, Vec<u8>)], sky_texture: bool) -> (App, std::path::PathBuf) {
     let (root, mut vfs) = mount(&[("info.ini", "[Mod]\nProfile=fo3\n")], &[]);
     std::fs::create_dir_all(root.join("tiles/textures")).unwrap();
     for (i, q) in quads.iter().enumerate() {
@@ -54,6 +54,9 @@ fn rig_with(quads: Vec<LogoQuad>, size: [f32; 2], scale: f32, files: &[(String, 
         let path = root.join("tiles").join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
+    }
+    if sky_texture {
+        write_png(&root.join("tiles/textures/skin.png"), 8, 8);
     }
     vfs.push_dir("tiles".into(), root.join("tiles")).unwrap();
     let mut app = crate::testsupport::ui_layout_app();
@@ -119,7 +122,7 @@ fn the_picture_is_laid_out_on_its_pixels_and_follows_a_resize() {
 fn the_mounts_sky_model_shows_beside_the_picture() {
     let sod = crate::render::model_scene::tests::sod_with_texture_materials(&["default", "default"]);
     let files = [(format!("sod/{}.sod", loading_stock::SKY_MODEL), sod)];
-    let (mut app, root) = rig_with(grid(3, 2, 250.0), [2560.0, 1080.0], 1.0, &files);
+    let (mut app, root) = rig_with(grid(3, 2, 250.0), [2560.0, 1080.0], 1.0, &files, true);
     app.update();
     app.update();
     let world = app.world_mut();
@@ -147,6 +150,21 @@ fn the_mounts_sky_model_shows_beside_the_picture() {
     let camera = world.query_filtered::<&Camera, With<LoadingCamera>>().single(world).unwrap();
     assert!(matches!(camera.clear_color, ClearColorConfig::Custom(c) if c == Color::BLACK));
     std::fs::remove_dir_all(root).ok();
+}
+
+/// A mount may have the model (or the game's folder does) and not its texture: no white sides then.
+#[test]
+fn a_sky_without_its_texture_is_not_drawn() {
+    let sod = crate::render::model_scene::tests::sod_with_texture_materials(&["default"]);
+    let files = [(format!("sod/{}.sod", loading_stock::SKY_MODEL), sod)];
+    for (texture, skies) in [(true, 1), (false, 0)] {
+        let (mut app, root) = rig_with(grid(3, 2, 250.0), [2560.0, 1080.0], 1.0, &files, texture);
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.query_filtered::<(), With<LoadingSky>>().iter(world).count(), skies, "texture: {texture}");
+        assert_eq!(world.query::<&Mesh3d>().iter(world).count(), skies, "texture: {texture}");
+        std::fs::remove_dir_all(root).ok();
+    }
 }
 
 /// The bar and the tip's column are fractions of the window, not of the picture, and the tip wraps
