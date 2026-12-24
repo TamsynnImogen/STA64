@@ -581,22 +581,30 @@ fn an_order_to_the_whole_group_ends_its_move_for_every_craft() {
     }
 }
 
-/// When some of a group are stopped, the leader among them, the others fly on under a new leader.
+/// When the leader and the ship next in line are stopped, the others fly on under a new leader.
 #[test]
 fn the_rest_of_a_group_flies_on_when_some_are_stopped() {
     for profile in Profile::ALL {
         for mode in [MoveMode::Formation, MoveMode::Group] {
+            // The next in line: who leads when only the leader is stopped, in a run of its own.
             let (mut sim, ids, _) = group_under_way(profile, mode);
-            sim.step(&[order(1, Order::Stop { units: ids[..2].to_vec() })]);
+            sim.step(&[order(1, Order::Stop { units: vec![ids[0]] })]);
+            let next = sim.group_of(ids[1]).expect("the rest stay a group").leader;
+            assert_ne!(next, ids[0], "{profile:?} {mode:?}");
+
+            let (mut sim, ids, _) = group_under_way(profile, mode);
+            let stopped = [ids[0], next];
+            let others: Vec<EntityId> = ids.iter().copied().filter(|id| !stopped.contains(id)).collect();
+            sim.step(&[order(1, Order::Stop { units: stopped.to_vec() })]);
             for _ in 0..60 {
                 sim.step(&[]);
             }
-            for &id in &ids[..2] {
+            for id in stopped {
                 assert_eq!(sim.unit(id).unwrap().target, None, "{profile:?} {mode:?}: stopped");
             }
-            let leader = sim.group_of(ids[2]).expect("the rest stay a group").leader;
-            assert!(ids[2..].contains(&leader), "{profile:?} {mode:?}");
-            for &id in &ids[2..] {
+            let leader = sim.group_of(others[0]).expect("the rest stay a group").leader;
+            assert!(others.contains(&leader), "{profile:?} {mode:?}");
+            for &id in &others {
                 assert!(flies_on(&sim, id), "{profile:?} {mode:?}: flies on");
             }
         }

@@ -1105,7 +1105,7 @@ impl Sim {
     }
 
     /// [`Sim::leave_group`] of the craft of one order, all at once: none of them takes over.
-    fn leave_groups(&mut self, ids: &[EntityId]) {
+    pub(crate) fn leave_groups(&mut self, ids: &[EntityId]) {
         for (new_leader, dest) in self.groups.leave(ids, &self.units, self.content.as_deref()) {
             if formation_move::is_formation_move_profile(self.content.as_deref())
                 && let Some(u) = self.units.get_mut(new_leader)
