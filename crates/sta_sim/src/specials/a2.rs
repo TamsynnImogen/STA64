@@ -420,7 +420,7 @@ pub fn a2_special_target_ok(
         target
     };
     // `special_order_approach`: a mobile craft closes in on a target out of reach.
-    let closes_in = db.features().special_order_approach && !rule.effect.is_ram() && !terrain_artillery(w, rule)
+    let closes_in = db.features().special_order_approach
         && db.unit(u.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft && def.movement.max_speed > Fixed::ZERO)
         && !u.flags.contains(UnitFlags::ENGINES_OFF);
     match (rule.target, target) {
@@ -1157,9 +1157,10 @@ impl Sim {
 
     /// Whether a held special order of `id` stands: a mobile craft of `player` (or, for an order
     /// that is no computer player's, any craft or station already in reach) whose special in
-    /// `slot` may close in (not a ram, a self-destruct or regeneration, a transwarp drive, a
-    /// running channel or the terrain artillery's pick of a unit), and a target it may take. Energy, ammunition and
-    /// cooldown are not asked here: a held order that comes in reach without them is spent
+    /// `slot` may close in (not a self-destruct, a regeneration or a running channel), and a target
+    /// it may take. A ram, a transwarp drive and a terrain artillery weapon follow the same rule; the
+    /// artillery's pick of a unit is the place that unit is at (read from the executables and the
+    /// hooks, static). Energy, ammunition and cooldown are not asked here: a held order that comes in reach without them is spent
     /// ([`Sim::a2_special_unready`]). A running toggled channel ordered at a target again
     /// ([`Sim::a2_toggle_refire`]) may close in: its switch-off was dropped by the shot timer, and
     /// the order path keeps the order until it is in reach (read from the executable, static).
@@ -1174,14 +1175,22 @@ impl Sim {
                     && self.a2_special_in_reach(db, id, slot, target))) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
-        if rule.effect.is_ram() || terrain_artillery(w, rule) || w.range <= Fixed::ZERO
-            || matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_) | A2Effect::TranswarpDrive { .. })
+        if w.range <= Fixed::ZERO
+            || matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_))
             || self.specials.a2.channels.iter().any(|c| c.source == id && c.slot == slot)
                 && !self.a2_toggle_refire(db, id, slot, target)
         {
             return false;
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
+        let target = match target {
+            Target::Entity(t) if terrain_artillery(w, rule) => {
+                let Some(t) = self.units.get(t).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
+                    && (t.owner == player || !t.flags.contains(UnitFlags::CLOAKED))) else { return false };
+                Target::Point(t.pos)
+            }
+            target => target,
+        };
         match (rule.target, target) {
             (A2Target::Entity, Target::Entity(t)) => self.units.get(t)
                 .is_some_and(|t| target_ok(db, w, rule, caster, t, dip, None, false) && !self.assimilation_refused(rule, t.id)),
@@ -1255,8 +1264,10 @@ impl Sim {
     /// Whether `target` is within the reach of `id`'s special in `slot` (see [`special_in_reach`]).
     pub(crate) fn a2_special_in_reach(&self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> bool {
         let Some(caster) = self.units.get(id) else { return false };
-        let Some((_, w, _)) = db.unit(caster.def).and_then(|def| weapon_at_with(db, def, slot, self.specials.assimilated(id))) else { return false };
+        let Some((_, w, rule)) = db.unit(caster.def).and_then(|def| weapon_at_with(db, def, slot, self.specials.assimilated(id))) else { return false };
         match target {
+            // The artillery fires at the unit's place, as at any point.
+            Target::Entity(t) if terrain_artillery(w, rule) => self.units.get(t).is_some_and(|t| a1::in_range(caster.pos, t.pos, w.range)),
             Target::Entity(t) => self.units.get(t).is_some_and(|t| special_in_reach(db, caster, t, w.range)),
             Target::Point(at) => a1::in_range(caster.pos, at, w.range),
             Target::None => true,
