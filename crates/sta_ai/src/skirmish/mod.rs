@@ -76,6 +76,7 @@
 //! with three ships initially. Its defence and wave cap keep the defaults.
 
 mod a2_support;
+mod base_sites;
 mod params;
 pub mod fleets;
 pub mod goals;
@@ -516,6 +517,8 @@ pub struct SkirmishController {
     /// replacement tech test; `None` before the first report, which the sim takes as no (saved
     /// from state version 12).
     tech_skip_sent: Option<bool>,
+    /// Fleet Operations: the bases the seat has founded (saved from state version 13).
+    base_sites: base_sites::BaseSites,
     /// Armada II family: the seat's strategic map (saved from state version 7).
     strategic: Option<strategic_map::StrategicMap>,
     /// Armada II family: the seat's goals, squads and pairings (saved from state version 8).
@@ -620,6 +623,7 @@ impl SkirmishController {
             scout_plan_sent: None,
             plan_cursor: PlanCursor::default(),
             tech_skip_sent: None,
+            base_sites: Default::default(),
             strategic,
             goals,
             fleets,
@@ -1250,6 +1254,10 @@ impl SkirmishController {
             };
             spend(what, &mut reserve);
             *total.entry(what).or_default() += 1;
+            // The base number of the row that asks for it; a station no row asks for is for base 0.
+            let base = rows.iter().find(|row| db.key(&sta_content::techtree::stem(&row.unit)) == Some(what))
+                .and_then(|row| usize::try_from(row.base?).ok()).unwrap_or(0);
+            self.note_station_order(own, r, what, base, at, out);
             self.deploy_station(tick, out, r.id, what, at);
         }
     }

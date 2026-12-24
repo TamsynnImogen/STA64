@@ -12,8 +12,8 @@
 //!   when it is not the zero vector, else the owner; plus the offset in world axes; then the
 //!   open-spot search, always. The weapon's point is that of its last order at a point; an order at
 //!   an object leaves it in place (`replacement`'s `Mount::last_point`). A computer owner with
-//!   no point flies to its latest founded base site in the original (Roots, static); STA64's
-//!   computer players keep no such site the simulation could read, so it takes the owner (INTERIM).
+//!   no point flies to its current base site at height zero when it has founded one
+//!   (`crate::base_sites`).
 //! - In flight it has no side (it belongs to the neutral owner and its real owner is kept here),
 //!   no collision avoidance and ordnance passes through it
 //!   ([`crate::specials::Specials::passes_ordnance`]). Its warp speed is `warpInSpeed`, unless that

@@ -923,14 +923,12 @@ impl Sim {
         // Fleet Operations `warpIn` (`crate::warp_in`): one start off the map for the activation;
         // the destination is the target object when it is an enemy of the source, else the
         // weapon's last point other than the zero vector (an order at an object leaves the point
-        // of an earlier order at a point), else the owner (read from the hooks, static). A
-        // computer owner's results go to its latest founded base site in the original; STA64's
-        // computer players keep no such site the simulation could read, so they go to the owner
-        // (INTERIM).
+        // of an earlier order at a point), else a computer owner's current base site
+        // (`crate::base_sites`), else the owner (read from the hooks, static).
         let off_map = if warp_in { self.off_map_pose() } else { None };
         let warp_goal = match target {
             Target::Entity(t) if self.is_enemy_target(&source, t) => aim,
-            _ => mount.last_point.unwrap_or(source.pos),
+            _ => mount.last_point.or_else(|| self.computer_base_site(source.owner)).unwrap_or(source.pos),
         };
         let mut flights = Vec::new();
         let mut spawned = Vec::new();

@@ -7,12 +7,13 @@ use super::{
     BTreeMap, BTreeSet, Command, ContentKey, Controller, ControllerState, EntityId, OrderKey, PlanCursor, ResourcePlan, ScoutPlan,
     Sent, SimEvent, SkirmishController, Think, Tick, Vec3, Wave, WorldView, distress,
 };
+use super::base_sites::BaseSites;
 use super::fleets::Fleets;
 use super::goals::Goals;
 use super::posture::Posture;
 use super::strategic_map::StrategicMap;
 
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -70,6 +71,7 @@ impl Controller for SkirmishController {
         data.extend(postcard::to_allocvec(&(&self.posture, self.forced_pass, &self.engaged)).ok()?);
         data.extend(postcard::to_allocvec(&self.scout_plan_sent).ok()?);
         data.extend(postcard::to_allocvec(&self.tech_skip_sent).ok()?);
+        data.extend(postcard::to_allocvec(&self.base_sites).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
@@ -149,6 +151,12 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI plan tech switch: {err}"))?
         };
+        // Version 13 adds the founded bases; earlier states found them again.
+        let (base_sites, tail): (BaseSites, _) = if stored.version < 13 {
+            (BaseSites::default(), tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI base sites: {err}"))?
+        };
         if fleets.is_some() != goals.is_some() {
             return Err("skirmish AI fleets do not fit this match's map and settings".into());
         }
@@ -196,6 +204,7 @@ impl Controller for SkirmishController {
         self.scout_plan_sent = scout_plan_sent;
         self.plan_cursor = plan_cursor;
         self.tech_skip_sent = tech_skip_sent;
+        self.base_sites = base_sites;
         self.strategic = strategic;
         self.goals = goals;
         self.fleets = fleets;
