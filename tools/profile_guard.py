@@ -14,12 +14,12 @@ starting with `|` or `&&` is one line. Free are:
 
 - test code, `sta_testkit` and the `fake.rs` fixtures;
 - `rules.rs` files, where a subject keeps what differs between the games;
-- the loaders in `sta_content` (`LOADERS`), where a key is read or ignored per game;
+- `sta_content`, whose loaders read or ignore a key per game;
 - the patterns of a `match` that names every game and has no catch-all: the compiler reports it when a
   game is added.
 
-Moved code does not count as new, not even in another crate: a renamed file keeps its count, and a line
-that disappears in one crate and appears in another is booked over.
+Moved code does not count as new: the count is per crate, all `sta64*` crates are one (ADR 0016), and a
+line that disappears in one crate and appears in another is booked over.
 
 A justified test elsewhere gets a comment with the reason, on its line or directly above:
 
@@ -40,10 +40,6 @@ ROOT = Path(__file__).resolve().parent.parent
 ENUMS = ("Profile", "UiProfile")
 # Methods of `Profile` that answer for a group of games.
 FAMILIES = ("is_armada2", "has_fo_hook")
-# The modules of `sta_content` that read game data, with their submodules. A new loader is added here.
-LOADERS = frozenset("""admirals_log aip ammunition build_availability confinement coverage db explosion
-    explosion_object freight json5 map mine_array modules odf planet profile race setup_sliders
-    target_hardpoints team_palette tech_level techtree unit weapon""".split())
 
 Hit = namedtuple("Hit", "line text key allowed")  # allowed: the reason, or None
 
@@ -327,14 +323,14 @@ class Tree:
 
 
 def crate_of(path: str) -> str:
-    return path.split("/")[1]
+    """The crate a file counts for: the client's crates are one."""
+    crate = path.split("/")[1]
+    return "sta64" if crate.startswith("sta64") else crate
 
 
 def free(path: str) -> bool:
-    crate, inside = crate_of(path), path.split("/", 3)[3]
-    return (crate == "sta_testkit" or TEST_FILE.search(path) is not None
-            or re.search(r"(^|/)rules(\.rs$|/)", inside) is not None
-            or crate == "sta_content" and inside.split("/")[0].removesuffix(".rs") in LOADERS)
+    return (crate_of(path) in ("sta_content", "sta_testkit") or TEST_FILE.search(path) is not None
+            or re.search(r"/rules(\.rs$|/)", path) is not None)
 
 
 # Comparing
@@ -364,9 +360,8 @@ def added(found: dict, had: dict, allowed: bool) -> list:
     return out
 
 
-def compare(before: dict, after: dict, renames: dict):
+def compare(before: dict, after: dict):
     """([Growth] of the crates with more tests than before, [(path, hit)] newly allowed)."""
-    before = {renames.get(path, path): lines for path, lines in before.items()}
     was, now = by_crate(before, False), by_crate(after, False)
     for crate in list(now):  # book lines that moved between crates to their new crate
         for other in list(was):
@@ -380,19 +375,12 @@ def compare(before: dict, after: dict, renames: dict):
     return grown, added(after, by_crate(before, True), True)
 
 
-def renamed(base: str, head) -> dict:
-    """{old path: new path} of the files git sees as renamed."""
-    fields = git("diff", "--name-status", "-M", "-l0", "--diff-filter=R", "-z", base, *([head] if head else []),
-                 "--", "crates").split("\0")
-    return {old: new for old, new in zip(fields[1::3], fields[2::3])}
-
-
 ADVICE = """\
 {names}: more tests of the game profile than before.
 
 Put what differs between the games into the `rules.rs` of its subject: one value named for the behaviour,
 chosen by one `match` over every game without `_`. The code then asks the rule, not the game. Reading or
-ignoring a data key per game belongs in the `sta_content` loaders. If the test has to stay where it is,
+ignoring a data key per game belongs in `sta_content`. If the test has to stay where it is,
 say why in a comment on its line or directly above, for the reviewer:
     // profile-guard: allow, <reason>
 See the head of tools/profile_guard.py and ADR 0017."""
@@ -400,7 +388,7 @@ See the head of tools/profile_guard.py and ADR 0017."""
 
 def check(since: str, head=None) -> int:
     base = git("merge-base", since, head or "HEAD").strip()
-    grown, allowed = compare(Tree(base).counted(), Tree(head).counted(), renamed(base, head))
+    grown, allowed = compare(Tree(base).counted(), Tree(head).counted())
     for path, h in allowed:
         report("notice", path, h, f"allowed: {h.allowed}")
     for g in grown:

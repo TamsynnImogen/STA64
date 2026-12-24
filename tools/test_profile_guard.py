@@ -27,6 +27,7 @@ class Lines(unittest.TestCase):
     def test_names_and_family_functions_count_once_per_line(self):
         self.count("if p == Profile::Fo4 || p == sta_content::Profile::Fo3 {}", 1)
         self.count("a(p.is_armada2());\nb(p.has_fo_hook());\nlist.filter(Profile::is_armada2)", 3)
+        self.count("if p.is_armada2() && p != Profile::Fo4 {}", 1)
         self.count("if ui == UiProfile::Armada2 {}", 1)
         self.count("Profile::detect(vfs); Profile::ALL; Model::Native; db.profile()", 0)
 
@@ -132,33 +133,27 @@ class Check(unittest.TestCase):
                      "sta_sim/src/fake.rs", "sta_testkit/src/lib.rs", "sta_sim/tests/run.rs"):
             self.write(path, line)
         self.assertEqual(self.check()[0], 0)
-        self.write("sta_content/src/launch.rs", line)
-        self.assertEqual(self.check()[0], 1)
 
     def test_moved_code_is_not_new(self):
         self.write("sta_sim/src/a.rs", "fn b() { p.is_armada2() }\n")
         self.write("sta_sim/src/deep/b.rs", "    pub(crate) fn a() { p == sta_content::Profile::Fo4 }\n")
         self.assertEqual(self.check()[0], 0)
 
-    def test_code_moved_to_another_crate_is_booked_over(self):
+    def test_the_client_crates_count_as_one(self):
         self.write("sta64/src/lib.rs", "")
-        self.write("sta64_core/src/lib.rs", "pub fn c() { p == crate::Profile::Fo3 }\n")
+        self.write("sta64_ui/src/lib.rs", "pub fn renamed(q: P) { q == crate::Profile::Fo3 }\n")
+        self.assertEqual(self.check()[0], 0)
+        self.write("sta64/src/lib.rs", "fn new() { p == Profile::Sta1Classic }\n")
+        self.assertEqual(self.check()[0], 1)
+
+    def test_a_line_moved_to_another_crate_is_booked_over(self):
+        self.write("sta64/src/lib.rs", "")
+        self.write("sta_ai/src/lib.rs", "pub fn c() { p == sta_content::Profile::Fo3 }\n")
         self.assertEqual(self.check()[0], 0)
         self.write("sta64/src/lib.rs", "fn new() { p == Profile::Sta1Classic }\n")
         code, out = self.check()
         self.assertEqual(code, 1)
         self.assertIn("sta64: 1 lines", out)
-
-    def test_a_file_renamed_into_another_crate_keeps_its_count(self):
-        body = "".join(f"fn keep_{i}() {{}}\n" for i in range(20))
-        self.write("sta64/src/lib.rs", body + "fn c() { p == Profile::Fo3 }\n")
-        self.git("add", ".")
-        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
-                 "commit", "-q", "--no-verify", "-m", "more")
-        self.write("sta64_core/src/lib.rs", body + "fn c(q: P) { q == Profile::Fo3 }\n")
-        (self.root / "crates/sta64/src/lib.rs").unlink()
-        self.git("add", ".")
-        self.assertEqual(self.check()[0], 0)
 
     def test_an_allowed_test_passes_and_is_listed(self):
         self.write("sta64/src/new.rs", "// profile-guard: allow, restores old snapshots\nfn d() { p.has_fo_hook() }\n")
@@ -168,9 +163,7 @@ class Check(unittest.TestCase):
 
 
 class Repository(unittest.TestCase):
-    def test_the_loaders_exist_and_the_enums_are_found(self):
-        content = g.ROOT / "crates/sta_content/src"
-        self.assertEqual([m for m in sorted(g.LOADERS) if not (content / f"{m}.rs").is_file()], [])
+    def test_the_enums_and_the_family_functions_are_found(self):
         tree = g.Tree()
         self.assertIn("Native", tree.variants("Profile"))
         self.assertIn("Lcars", tree.variants("UiProfile"))
