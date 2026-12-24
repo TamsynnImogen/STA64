@@ -1,4 +1,4 @@
-# PR #0: The loading picture has the original's size and place
+# PR #2625: The loading picture has the original's size and place
 
 Evidence grade: read from the executable, static; size and place checked on one frame of the original at
 4:3. Other window shapes follow from the same rule and are not measured yet.

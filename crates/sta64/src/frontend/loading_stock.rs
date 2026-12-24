@@ -793,7 +793,7 @@ pub(crate) mod tests {
         assert!(hold_secs(&vfs).is_some(), "the delay key is in the art config");
         let plan = StockPlan::build(&vfs, true, FO, 1).unwrap();
         assert!(!plan.quads.is_empty(), "the logo model gives a backdrop");
-// The picture is about as high as the window and its tiles leave no hole.
+        // The picture is about as high as the window and its tiles leave no hole.
         let px: Vec<_> = plan.quads.iter().map(|q| q.pixels([1920.0, 1080.0])).collect();
         let fold = |f: fn(f32, f32) -> f32, v: fn(&[f32; 4]) -> f32| px.iter().map(v).reduce(f).unwrap();
         let (l, r) = (fold(f32::min, |p| p[0]), fold(f32::max, |p| p[0] + p[2]));
