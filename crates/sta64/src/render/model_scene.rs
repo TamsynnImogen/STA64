@@ -1397,7 +1397,7 @@ mod tests {
             let mut ctx = SpawnCtx {
                 commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
                 textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: bevy::image::CompressedImageFormats::NONE },
-                team: Color::srgb(1.0, 0.0, 0.0), borg: false, sprites: &sprites, damaged: false,
+                team: Color::srgb(1.0, 0.0, 0.0), borg: false, sprites: &sprites, damage: DamageNodes::LeftOut,
                 normal_maps: false, parts: None, model_key: "panelled".into(), unlit: false,
                 scale: 1.0, diffuse_tint: false,
             };
