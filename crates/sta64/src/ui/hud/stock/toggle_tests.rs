@@ -240,9 +240,9 @@ fn table_labels_take_their_keys_from_the_input_map_in_every_armada_two_family_pr
         key(&mut attack, KeyCode::KeyA);
         assert_eq!(attack.world().resource::<HudState>().targeting, None, "{profile:?}");
 
-        // The stop pair stays with STA64's own stop key.
+        // The stop pair too (`stop_key_tests` runs it beside STA64's own stop key).
         let mut stop = mapped_app(profile);
-        assert!(key(&mut stop, KeyCode::KeyN).is_empty(), "{profile:?}");
+        assert_eq!(key(&mut stop, KeyCode::KeyN), [CommandKind::Order(Order::Stop { units: vec![EntityId(1)] })], "{profile:?}");
     }
 }
 

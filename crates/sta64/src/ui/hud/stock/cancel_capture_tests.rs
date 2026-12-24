@@ -16,14 +16,14 @@ use crate::input::input_map::{CancelControls, InputMap};
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::hud::{HudState, model};
 
-const ME: PlayerId = PlayerId(1);
-const FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+pub(super) const ME: PlayerId = PlayerId(1);
+pub(super) const FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 /// Invented keys: cancel on J, capture on Shift+L.
 const MAP: &str = "zz_drop {\n+ keyboard J\n}\nzz_take {\n+ keyboard L\n+ keyboard Shift\n}\n";
 
 /// Units 1 and 2 own yards, 3 an own rig, 4 an enemy yard, 5 an own boarding ship, 6 an own ship that cannot
 /// board, 7 an own idle yard; `jobs` gives (builder, queue ids), an empty list a rig's site.
-fn feed(profile: Profile, selected: &[u32], jobs: &[(u32, &[u64])]) -> HudFeed {
+pub(super) fn feed(profile: Profile, selected: &[u32], jobs: &[(u32, &[u64])]) -> HudFeed {
     let ship = UnitDef::new("cc_ship", "craft");
     let mut boarder = UnitDef::new("cc_boarder", "craft");
     boarder.transport.welding_anim_speed = Some(Fixed::ZERO);

@@ -1201,6 +1201,8 @@ mod palette_flags_tests;
 mod toggle_tests;
 #[cfg(test)]
 mod cancel_capture_tests;
+#[cfg(test)]
+mod stop_key_tests;
 
 #[cfg(test)]
 mod recrew_tests {

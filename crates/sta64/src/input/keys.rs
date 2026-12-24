@@ -361,6 +361,22 @@ mod tests {
     }
 
     #[test]
+    fn a_rebinding_onto_the_input_maps_stop_key_is_a_conflict_and_the_maps_own_overlap_is_not() {
+        let map = |text: &str| StopControls(super::super::input_map::InputMap::parse(text).0.controls().to_vec());
+        let on_n = map("stop {\n+ keyboard N\n}\n");
+        let mut bindings = KeyBindings::default();
+        assert_eq!(bindings.map_stop_conflict(&on_n), None);
+        assert_eq!(bindings.map_stop_conflict(&map("stop {\n+ keyboard G\n}\n")), None, "guard's default key");
+        bindings.rebind(Action::SelectType, KeyCode::KeyN);
+        assert_eq!(bindings.conflict(), None);
+        assert!(bindings.map_stop_conflict(&on_n).unwrap().contains("KeyN"));
+        assert_eq!(bindings.map_stop_conflict(&map("stop {\n+ keyboard N\n+ keyboard Shift\n}\n")), None, "another chord");
+        assert_eq!(bindings.map_stop_conflict(&StopControls::default()), None);
+        bindings.rebind(Action::Stop, KeyCode::KeyJ);
+        assert_eq!(bindings.map_stop_conflict(&on_n), None, "the map's key stops no more");
+    }
+
+    #[test]
     fn legacy_settings_conflicts_release_the_order_keys() {
         let mut bindings = KeyBindings::from_text("point_defence = KeyP\nselect_type = KeyT\nstop = KeyJ\n");
         assert_eq!(bindings.restore_conflicting_defaults().len(), 2);
