@@ -181,19 +181,17 @@ fn an_aimed_hotkey_without_a_palette_button_starts_the_weapons_own_pick() {
 #[test]
 fn a_specials_button_names_its_hotkey_label() {
     use super::stock::tooltip_text::StockTip;
-    let ships: [&[(&str, Option<&str>, i64)]; 1] = [&[("hk_burst", None, 2), ("hk_bare", None, 3)]];
     let label = |w: &mut WeaponDef| {
         if w.odf.starts_with("hk_burst") {
             w.raw = Arc::new(sta_odf::resolve("hk_burst", &mut |_| Some("buttonSlot = 2\nhotkeyLabel = \"HK_KEY\"\n".to_owned())).unwrap());
         }
     };
-    for profile in armada2() {
-        let f = feed(profile, &ships, &label);
-        let labels: Vec<_> = palette_specials(&f).iter().map(|s| super::model::special_tip(&f, &super::model::Act::Special(s.key))).collect();
-        assert_eq!(labels, [Some(StockTip::Special(Some("HK_KEY".to_owned()))), Some(StockTip::Special(None))], "{profile:?}");
-    }
-    for profile in Profile::ALL.into_iter().filter(|p| !p.is_armada2()) {
-        let f = feed(profile, &ships, &label);
-        assert!((0..4).all(|key| super::model::special_tip(&f, &super::model::Act::Special(key)).is_none()), "{profile:?}");
+    for profile in Profile::ALL {
+        for (weapon, key) in [("hk_burst", Some("HK_KEY")), ("hk_bare", None)] {
+            let f = feed(profile, &[&[(weapon, None, 2)]], &label);
+            let tips: Vec<_> = palette_specials(&f).iter().map(|s| super::model::special_tip(&f, &super::model::Act::Special(s.key))).collect();
+            let expected = profile.is_armada2().then(|| StockTip::Special(key.map(str::to_owned)));
+            assert_eq!(tips, [expected], "{profile:?} {weapon}");
+        }
     }
 }
