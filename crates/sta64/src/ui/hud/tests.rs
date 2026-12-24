@@ -320,7 +320,7 @@ fn a_craft_builder_waits_for_a_site() {
 }
 
 #[test]
-fn escape_cancels_a_placement() {
+fn a_right_click_cancels_a_placement_and_escape_or_an_open_menu_does_not() {
     let mut app = app(content(None), &[1]);
     app.init_resource::<Aim>();
     let open = cell(&mut app, |a| *a == Act::OpenBuild);
@@ -329,6 +329,35 @@ fn escape_cancels_a_placement() {
     press(&mut app, station);
     assert!(app.world().resource::<HudState>().placing.is_some());
     app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    app.update();
+    assert!(app.world().resource::<HudState>().placing.is_some(), "Esc is the menu's key");
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+
+    let look = |app: &mut App, x: f32| {
+        let ray = Ray3d::new(Vec3::new(x, 1000.0, 300.0), Dir3::NEG_Y);
+        app.world_mut().resource_mut::<Aim>().0 = Some(AimState { cursor: Vec2::ZERO, ray, clip_from_world: Mat4::IDENTITY, size: Vec2::new(800.0, 600.0) });
+        app.update();
+        app.update();
+    };
+    let ghost_x = |app: &mut App| app.world_mut().query_filtered::<&Transform, With<ghost::Ghost>>().single(app.world()).unwrap().translation.x;
+    look(&mut app, -800.0);
+    let before = ghost_x(&mut app);
+
+    // Neither button reaches the map while the in-game menu is open, and the ghost stays where it was.
+    app.insert_resource(crate::ui::ingame_menu::InGameMenu { open: true, ..Default::default() });
+    look(&mut app, -1600.0);
+    assert_eq!(ghost_x(&mut app), before);
+    for button in [MouseButton::Left, MouseButton::Right] {
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(button);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        assert!(app.world().resource::<HudState>().placing.is_some(), "{button:?} behind the menu");
+        assert!(queued(&mut app).is_empty());
+    }
+    app.world_mut().resource_mut::<crate::ui::ingame_menu::InGameMenu>().open = false;
+    app.update();
+    assert_ne!(ghost_x(&mut app), before, "it follows the pointer again");
+    app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
     app.update();
     assert!(app.world().resource::<HudState>().placing.is_none());
     assert!(queued(&mut app).is_empty());

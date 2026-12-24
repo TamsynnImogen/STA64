@@ -182,6 +182,9 @@ pub struct HullPart {
     pub mesh_glow: bool,
     /// The group's SOD lighting material, for the Stock profile (`render/stock/hulls.rs`).
     pub stock: Option<crate::render::stock::hulls::StockLight>,
+    /// A `team*` group's lighting material as authored, lit in place of `stock` while team colours are off
+    /// (`render/team_colour_option.rs`).
+    pub own: Option<crate::render::stock::hulls::StockLight>,
     /// The group is a team face the original draws with the team colour in place of its material's
     /// colours (a `team*` material, the Borg glow family left out). Only the Armada I Stock look reads it
     /// (`render/stock/hulls.rs`).
@@ -205,6 +208,16 @@ impl HullPart {
             (AlphaMode::Blend, HullBlend::Alpha) => HullBlend::Alpha,
             _ => HullBlend::Solid,
         }
+    }
+}
+
+impl HullPart {
+    /// The part with team colours off: its team group is a plain group in its own material.
+    fn without_team(self) -> HullPart {
+        if !self.team {
+            return self;
+        }
+        HullPart { stock: self.own.or(self.stock), team_face: false, team: false, ..self }
     }
 }
 
@@ -394,6 +407,8 @@ pub struct HullView {
     /// into `gamb`, `gdif` and `gspc`.
     ghost_material: Option<[[f32; 3]; 3]>,
     shadow: Option<Handle<Image>>,
+    /// Team colours are off (`render/team_colour_option.rs`): a team group is lit as a plain group.
+    pub(crate) team_hidden: bool,
     /// The Stock profile draws hulls (RND-24) and the scene's ambient light colour.
     pub(crate) stock: bool,
     pub(crate) ambient: Vec3,
@@ -512,7 +527,11 @@ impl Plugin for HullPlugin {
                 crate::render::stock::nebula_light::apply_script_spins, crate::render::stock::nebula_light::update.after(crate::app::GameSet::Interpolate), update_view, apply.in_set(HullApply),
                 update_emissive.after(crate::app::GameSet::SimLink).after(crate::clock::advance_idle_clock),
                 follow_source,
-            ).chain());
+            ).chain())
+            .add_systems(Update, crate::render::team_colour_option::apply
+                .after(crate::render::appearance::AppearanceSet)
+                .after(crate::render::shared_team_colour::tint)
+                .before(update_view));
         // The Fleet Operations objects' lights, written where the shots' are, for the point lights above.
         app.add_systems(Update, crate::render::stock::object_lights::collect.in_set(crate::app::GameSet::Interpolate));
         // The aura wave lights, written into the units' hull slots by `fade::apply`.
@@ -570,7 +589,7 @@ fn update_view(
     ambient: Option<Res<GlobalAmbientLight>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
-    content: Option<Res<crate::sim_link::ContentRes>>,
+    (content, settings): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::frontend::screens::Settings>>),
     standard: Res<Assets<StandardMaterial>>,
     mut view: ResMut<HullView>,
     sources: Query<(&HullSource, &HullPart, Option<&fade::FadedHull>)>,
@@ -580,6 +599,7 @@ fn update_view(
     if switches.is_some_and(|s| s.freeze_hull_materials) {
         return;
     }
+    let team_hidden = crate::render::team_colour_option::hidden(content.as_deref(), settings.as_deref());
     let armada_one = content.is_some_and(|c| c.0.profile() == sta_content::Profile::Sta1Classic);
     let (dvec, dcol, _) = lights(sun.iter().map(|(t, l, _)| {
         let c = l.color.to_linear();
@@ -606,14 +626,14 @@ fn update_view(
         let c = a.color.to_srgba();
         Vec3::new(c.red, c.green, c.blue)
     });
-    let now = HullView { dvec, dcol, sdvec, sdcol, stock, ambient: amb, armada_one, ..view.clone() };
-    if now.dvec == view.dvec && now.dcol == view.dcol && now.sdvec == view.sdvec && now.sdcol == view.sdcol && now.stock == view.stock && now.armada_one == view.armada_one && now.ambient == view.ambient {
+    let now = HullView { dvec, dcol, sdvec, sdcol, stock, ambient: amb, armada_one, team_hidden, ..view.clone() };
+    if now.dvec == view.dvec && now.dcol == view.dcol && now.sdvec == view.sdvec && now.sdcol == view.sdcol && now.stock == view.stock && now.armada_one == view.armada_one && now.team_hidden == view.team_hidden && now.ambient == view.ambient {
         return;
     }
-    let switched = now.stock != view.stock || now.armada_one != view.armada_one;
+    let switched = now.stock != view.stock || now.armada_one != view.armada_one || now.team_hidden != view.team_hidden;
     *view = now;
     if switched {
-        // The profile changed: every hull material is made again in the other look, a faded part's
+        // The profile or the team colours option changed: every hull material is made again in the other look, a faded part's
         // shared material (which it goes back to at full opacity) as well as the unit's copy it draws.
         let mut updated = std::collections::HashSet::new();
         let shown = sources.iter().map(|(source, part, _)| (source, part, &source.hull));
@@ -656,6 +676,7 @@ pub(crate) fn takes_hull_look(m: &StandardMaterial, part: &HullPart, view: &Hull
 /// The hull material for a standard one: Refit's `[Hulls]` values, the texture, the
 /// normal map and the team colour (the base colour) carried over.
 pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> HullMaterial {
+    let part = &if view.team_hidden { part.without_team() } else { *part };
     let bump = m.normal_map_texture.is_some();
     let (amb, spec, pow, rim, sun) = if bump {
         (BORG_AMBIENT, BORG_SPEC, BORG_SPEC_POW, BORG_RIM, BORG_SUN)

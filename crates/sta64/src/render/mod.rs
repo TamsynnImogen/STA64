@@ -49,6 +49,7 @@ pub mod stock;
 pub mod sprites;
 pub mod strategic;
 pub mod surfaces;
+pub mod team_colour_option;
 pub mod textures;
 pub mod units;
 mod turrets;

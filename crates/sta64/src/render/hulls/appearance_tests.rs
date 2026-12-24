@@ -571,3 +571,29 @@ fn moving_the_camera_changes_no_hull_material() {
     app.update();
     assert!(app.world().resource::<ModifiedCount>().0 > 0, "a light change should still rewrite the materials");
 }
+
+/// Roots with Team Colors off (the default) lights a team group in its material's own colours, with no team tint and
+/// no ghost team factor; switched on, and in every other game, the team group is drawn as before.
+#[test]
+fn a_team_group_is_lit_as_its_own_material_while_team_colours_are_off() {
+    use crate::frontend::screens::Settings;
+    use crate::render::stock::hulls::StockLight;
+    let own = StockLight { ambient: [0.1, 0.2, 0.3], diffuse: [0.4, 0.5, 0.6], specular: [0.0; 3], power: 1.0, model: 1 };
+    let shown = StockLight { ambient: [0.2; 3], diffuse: [1.0; 3], ..own };
+    for (profile, roots) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::FleetOps4, false), (sta_content::Profile::Sta2Classic, false)] {
+        let (mut app, part) = specular_app();
+        app.world_mut().entity_mut(part).insert(HullPart { stock: Some(shown), own: Some(own), team: true, team_face: true, ..default() });
+        app.insert_resource(content_of(profile));
+        app.init_resource::<Settings>();
+        let look = |app: &App| {
+            let p = params_of(app, part);
+            (p.mdif.truncate(), p.mamb.truncate(), p.tint.w)
+        };
+        let team = (Vec3::ONE, Vec3::splat(0.2), 1.0);
+        app.update();
+        assert_eq!(look(&app), if roots { (Vec3::from(own.diffuse), Vec3::from(own.ambient), 0.0) } else { team }, "{profile:?}");
+        app.world_mut().resource_mut::<Settings>().roots_team_colors = true;
+        app.update();
+        assert_eq!(look(&app), team, "{profile:?}: switched on in the running match");
+    }
+}

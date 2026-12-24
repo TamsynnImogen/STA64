@@ -17,6 +17,7 @@ use super::model::HudFeed;
 use super::{Armed, HudState, ground_point};
 use crate::input::orders::Aim;
 use crate::render::hulls::{HullMaterial, HullSource};
+use crate::render::team_colour_option::PlainLook;
 use crate::render::units::{NeedsModel, TeamColour, to_bevy};
 
 /// Live placement inputs outside WorldView; no simulation state is copied into
@@ -438,7 +439,7 @@ pub fn tint_ghost(
     mut commands: Commands,
     mut ghosts: Query<(Entity, &mut Ghost, Option<&PinnedBlueprint>)>,
     children: Query<&Children>,
-    mut handles: Query<&mut MeshMaterial3d<StandardMaterial>>,
+    handles: Query<&MeshMaterial3d<StandardMaterial>>,
     hull_sources: Query<&HullSource>,
     footprints: Query<(), With<FootprintGrid>>,
     assets: Option<ResMut<Assets<StandardMaterial>>>,
@@ -471,21 +472,16 @@ pub fn tint_ghost(
             }
             let source = hull_sources.get(d).ok().map(|h| h.source.clone());
             let original = source
-                .clone()
                 .or_else(|| handles.get(d).ok().map(|h| h.0.clone()));
             let Some(copy) = original.and_then(|h| assets.get(&h).cloned()) else {
                 continue;
             };
             let own = assets.add(copy);
-            if source.is_some() {
-                commands
-                    .entity(d)
-                    .remove::<HullSource>()
-                    .remove::<MeshMaterial3d<HullMaterial>>()
-                    .insert(MeshMaterial3d(own.clone()));
-            } else if let Ok(mut h) = handles.get_mut(d) {
-                h.0 = own.clone();
-            }
+            // The status colour is not a team colour: the Team Colors option leaves the copy alone.
+            commands
+                .entity(d)
+                .remove::<(HullSource, MeshMaterial3d<HullMaterial>, PlainLook)>()
+                .insert(MeshMaterial3d(own.clone()));
             g.own.push((d, own));
             new_parts = true;
         }
@@ -715,6 +711,35 @@ mod tests {
             world.get_entity(ring).is_err(),
             "footprints end with placement mode"
         );
+    }
+
+    /// With Roots' team colours off, a blocked site's warning stays on the ghost's team groups, whichever of the two
+    /// systems sees the part first.
+    #[test]
+    fn a_blocked_team_group_keeps_its_warning_while_team_colours_are_off() {
+        use crate::render::team_colour_option::apply;
+        for option_first in [false, true] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<StandardMaterial>().init_asset::<Image>();
+            let db = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap();
+            app.insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(db)));
+            if option_first {
+                app.add_systems(Update, (apply, tint_ghost).chain());
+            } else {
+                app.add_systems(Update, (tint_ghost, apply).chain());
+            }
+            let source = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+            let part = app.world_mut().spawn((MeshMaterial3d(source), PlainLook { colour: Some(Color::WHITE), ..default() })).id();
+            app.world_mut()
+                .spawn(Ghost { def: ContentKey::NONE, status: Some(Err(SiteError::Blocked)), painted: None, own: Vec::new() })
+                .add_child(part);
+            for _ in 0..4 {
+                app.update();
+                let own = &app.world().get::<MeshMaterial3d<StandardMaterial>>(part).unwrap().0;
+                let shown = app.world().resource::<Assets<StandardMaterial>>().get(own).unwrap().base_color;
+                assert_eq!(shown, BLOCKED, "option first: {option_first}");
+            }
+        }
     }
 
     #[test]

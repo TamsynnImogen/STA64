@@ -88,7 +88,12 @@ impl StockLight {
         } else {
             m.ambient
         };
-        StockLight { ambient, diffuse, specular: m.specular, power: m.power, model: m.model }
+        StockLight { ambient, diffuse, ..StockLight::authored(m) }
+    }
+
+    /// The material's own colours, a team material's placeholders included.
+    pub fn authored(m: &sta_assets::model::LightingMaterial) -> StockLight {
+        StockLight { ambient: m.ambient, diffuse: m.diffuse, specular: m.specular, power: m.power, model: m.model }
     }
 }
 
