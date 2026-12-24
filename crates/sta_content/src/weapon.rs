@@ -242,9 +242,9 @@ fn signed(r: &mut Reader, key: &str) -> Option<Fixed> {
 /// `key` with its table rows (`"name" value`). `None` when the key is absent.
 ///
 /// Rows may follow the base value on the key's own line; a row without a number counts as zero and a name
-/// given twice keeps its last value (the Armada II
-/// engine's reader, which the hooks share, takes each quoted name in the value's text, then a number or zero; read from
-/// the executable, static; Armada I's is not read and taken as the same). A value that is one quoted text and nothing else is a base value, not a row.
+/// given twice keeps its last value (the Armada II engine's reader, which the hooks share, takes each quoted name in the
+/// value's text, then a number or zero; read from the executable, static; Armada I's is not read and taken as the same).
+/// A value that is one quoted text and nothing else is a base value, not a row.
 pub(crate) fn lookup(r: &mut Reader, key: &str) -> Option<Lookup> {
     let raw = r.odf.raw(key)?.trim();
     let own_line = raw.find('"').filter(|&at| at > 0 || raw[1..].split_once('"').is_some_and(|(_, value)| !value.trim().is_empty()));
@@ -1742,7 +1742,7 @@ mod tests {
         let odf = sta_odf::resolve("w", &mut |_| Some("classLabel = \"cannon\"\nhitChance = 0.5\n\"a.odf\" lots\n\"b.odf\" 1\nneedTarget = maybe\nstopToHitModifier = fast\n".to_owned())).unwrap();
         let mut warnings = Vec::new();
         let w = weapon_def("w", &odf, None, &mut warnings).0;
-        assert_eq!(w.base.hit_chance.as_ref().unwrap().iter().collect::<Vec<_>>(), [("b.odf", Fixed::ONE)]);
+        assert_eq!(w.base.hit_chance.as_ref().unwrap().iter().collect::<Vec<_>>(), [("a.odf", Fixed::ZERO), ("b.odf", Fixed::ONE)], "a table row without a number is zero");
         assert_eq!((w.base.need_target, w.base.to_hit.stop_to_hit), (None, None));
         assert_eq!(warnings.len(), 3, "{warnings:?}");
     }
