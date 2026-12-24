@@ -1106,6 +1106,18 @@ impl Races {
         }
     }
 
+    /// The tracks the Fleet Operations 4 engines draw the menu music from, unshuffled: every race of the
+    /// race list in its order, unplayable ones included, with both of its music files and then its
+    /// numbered tracks. A track named more than once stays in more than once (read from the
+    /// executable, static; that both files count after a match as well is inferred).
+    pub fn menu_pool(&self) -> Vec<String> {
+        self.races
+            .iter()
+            .flat_map(|r| r.single_player_music.iter().chain(&r.multiplayer_music).chain(&r.music_tracks))
+            .cloned()
+            .collect()
+    }
+
     fn slotted(&self) -> Vec<&RaceDef> {
         self.races.iter().filter(|r| r.slot.is_some_and(|slot| slot >= 0)).collect()
     }
@@ -1601,6 +1613,21 @@ mod tests {
             }
             assert_eq!(play("beta").is_empty(), profile != Profile::Native, "{profile:?}");
         }
+    }
+
+    #[test]
+    fn the_menu_pool_takes_every_race_in_list_order_and_keeps_repeats() {
+        let files: &[(&str, &str)] = &[
+            ("races", "numberOfRaces=3\nrace0=late\nrace1=watcher\nrace2=early"),
+            ("late", "name=qa\ninstantActionSlot=5\nsinglePlayerMusic=\"solo.ogg\"\nmultiPlayerMusic=\"group.ogg\"\ntrack0=\"t0.ogg\"\ntrack1=\"t1.ogg\""),
+            ("watcher", "name=qb\nsinglePlayerMusic=\"\"\ntrack0=\"solo.ogg\"\ntrack1=\"w1.ogg\""),
+            ("early", "name=qc\ninstantActionSlot=0\nmultiPlayerMusic=\"last.ogg\""),
+        ];
+        for profile in [Profile::FleetOps4, Profile::Fo4] {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(files));
+            assert_eq!(races.menu_pool(), ["solo.ogg", "group.ogg", "t0.ogg", "t1.ogg", "solo.ogg", "w1.ogg", "last.ogg"], "{profile:?}");
+        }
+        assert!(Races::default().menu_pool().is_empty());
     }
 
     #[test]

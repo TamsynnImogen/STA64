@@ -684,6 +684,15 @@ impl SoundBank {
         audio
     }
 
+    /// Drop the decoded copy of the file `name` leads to; the next request decodes it again.
+    pub fn forget(&mut self, vfs: &Vfs, name: &str) {
+        if let Some((path, _)) = self.find_file(vfs, name)
+            && self.cache.get(&path).is_some_and(Option::is_some)
+        {
+            self.cache.remove(&path);
+        }
+    }
+
     /// Drop decoded sounds (after a mod switch, or to free memory).
     pub fn clear_cache(&mut self) {
         self.cache.clear();
@@ -930,6 +939,8 @@ CANNOTREPAIR{
             assert_eq!(lookup.find(&vfs, name), None);
         }
         assert_eq!(SoundBank::load(&vfs).audio(&vfs, "Call", Some("red"), 0).unwrap().frames.len(), 5);
+        bank.forget(&vfs, "Signal");
+        assert!(!Arc::ptr_eq(&direct, &bank.audio(&vfs, "Signal", None, 0).unwrap()), "a forgotten file is decoded again");
         assert_eq!(find_sound(&vfs, "packed"), None);
         assert_eq!(lookup.load(&vfs, "Signal").unwrap().unwrap().frames.len(), 3);
         let files = lookup.list(&vfs);
