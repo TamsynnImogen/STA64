@@ -8,10 +8,14 @@
 //!   recent-hit requirement, using the race's `crewRedStatus` in place of `crewRetreatRatio`.
 //! - Measure: shield ratio in Armada I and stock Armada II; under the Fleet Operations hooks,
 //!   shield ratio when maximum shields exceed maximum hull, otherwise hull ratio.
+//!   Not in missions, and not while the craft's own idle pick holds a target, unless it is at green alert.
+//! - While the shield generator is off (Armada II family), the measure is instead the shield points
+//!   recorded when an effect or a script switched it off, or -1 when it was lost to damage
+//!   ([`super::downed_shields`]): below the threshold then unless shields were left.
 //! - Fallback: under the Fleet Operations hooks, if no eligible repair yard is available (or
-//!   `canShipyardRepair = 0`), the craft warps to the team's most recently founded finished base
-//!   (else the team's start position). Interim: what sets the original's point is not established
-//!   (bench #1772), so this is STA64's stand-in.
+//!   `canShipyardRepair = 0`), the craft warps to an open spot at its computer player's current base
+//!   site ([`Sim::computer_base_site`]). A side that has founded no base has no fallback: the craft
+//!   fights on. Losing the base's stations does not clear the site.
 //! - Skips starbases, special-forces craft, craft with a live scripted job (interim),
 //!   immobile/dying/unfinished craft, and craft already queued for repair. Armada I applies to
 //!   AI-owned craft only until bench-confirmed.
@@ -19,7 +23,7 @@
 use sta_content::Profile;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
-use crate::command::Order;
+use crate::command::{AlertState, Order};
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
@@ -36,8 +40,9 @@ const CREW_POOL_MIN: Fixed = Fixed::from_int(100);
 /// Default `crewRedStatus` (0.25) when the race ODF omits it (read from the executables, static).
 const DEFAULT_CREW_RED: Fixed = Fixed::from_bits(1 << 30);
 
-/// Arrival margin around the stand-in point so an FO craft already there does not re-issue the warp
-/// (STA64's own choice, not read from the original).
+/// Within this of its open spot a craft counts as arrived and is not sent again. INTERIM, STA64's own: by the
+/// code the original has no such margin, so an idle craft still below the threshold may keep moving
+/// from spot to spot (not measured).
 const RALLY_ARRIVED_RANGE: Fixed = Fixed::from_int(200);
 
 fn fixed_ratio(num: Fixed, den: Fixed) -> Fixed {
@@ -72,6 +77,7 @@ fn hull_ratio(u: &Entity) -> Fixed {
 impl Sim {
     /// Evaluate AI-controlled craft for automatic retreat to repair (or FO fallback warp).
     pub(crate) fn step_ai_retreat(&mut self) {
+        self.step_downed_shields();
         if self.ai_seats.is_empty() {
             return;
         }
@@ -86,7 +92,7 @@ impl Sim {
         let a1 = profile == Profile::Sta1Classic;
         let fo_hook = profile.has_fo_hook();
 
-        let mut retreaters: Vec<(PlayerId, EntityId)> = Vec::new();
+        let mut retreaters: Vec<(PlayerId, EntityId, bool)> = Vec::new();
         for u in self.units.iter() {
             if u.kind != EntityKind::Craft
                 || u.hull[0] <= Fixed::ZERO
@@ -112,7 +118,7 @@ impl Sim {
                 && !self.production.is_deploying(u.id)
                 && !self.production.is_welding(u.id)
                 && !self.economy.is_mining(u.id);
-            if !attacking && !(idle && !a1) {
+            if !attacking && !(idle && !a1 && !self.scripted_mission) {
                 continue;
             }
 
@@ -125,11 +131,12 @@ impl Sim {
                 db.rules().race_repair_of(race).and_then(|r| r.crew_red_status).unwrap_or(DEFAULT_CREW_RED)
             };
 
-            let measure = if fo_hook && u.shields.max <= u.hull[1] {
+            let downed = if a1 { None } else { self.downed_shield_measure(u.id) };
+            let measure = downed.unwrap_or_else(|| if fo_hook && u.shields.max <= u.hull[1] {
                 hull_ratio(u)
             } else {
                 shield_ratio(u)
-            };
+            });
             let under_attack = self.alerts.since_hit(u.id, self.clock).is_some_and(|age| age < UNDER_ATTACK_TICKS);
             let shield_trigger = measure < retreat_strength && (!attacking || under_attack);
 
@@ -147,36 +154,29 @@ impl Sim {
             };
 
             if shield_trigger || crew_trigger {
-                retreaters.push((u.owner, u.id));
+                retreaters.push((u.owner, u.id, idle));
             }
         }
 
-        for (owner, id) in retreaters {
-            if self.apply_repair(owner, &[id], None, false) {
+        // An idle craft whose own pick holds a target stays to fire at it, except at green alert.
+        if retreaters.iter().any(|&(_, _, idle)| idle) {
+            let picks = self.idle_picks(&db, retreaters.iter()
+                .filter(|&&(_, id, idle)| idle && self.alerts.state(id) != AlertState::Green)
+                .map(|row| row.1).collect());
+            retreaters.retain(|&(_, id, idle)| !idle || picks.binary_search_by_key(&id, |row| row.0).is_err());
+        }
+
+        for (owner, id, _) in retreaters {
+            if self.apply_repair(owner, &[id], None, false) || !fo_hook {
                 continue;
             }
-            if fo_hook {
-                // Interim stand-in: most recently founded finished starbase of the team, else its
-                // start position (bench #1772 for what sets the original's point).
-                let fallback = self
-                    .units
-                    .iter()
-                    .filter(|y| {
-                        y.owner == owner
-                            && y.kind == EntityKind::Station
-                            && !y.is_unfinished()
-                            && !y.flags.contains(UnitFlags::DYING)
-                            && db.unit(y.def).is_some_and(|d| d.is_starbase)
-                    })
-                    .max_by_key(|y| y.id)
-                    .map(|y| y.pos)
-                    .or_else(|| self.starts.iter().find(|s| PlayerId(s.slot) == owner).map(|s| s.pos));
-                if let Some(to) = fallback
-                    && self.units.get(id).is_some_and(|u| crate::combat::weapons::flat(u.pos, to).1 > RALLY_ARRIVED_RANGE)
-                    && self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false })
-                {
-                    self.weapons.stop_attack(&self.units, owner, &[id]);
-                }
+            let Some(site) = self.computer_base_site(owner) else { continue };
+            let Some(u) = self.units.get(id) else { continue };
+            let to = self.open_spot(&db, u.def, id, site);
+            if crate::combat::weapons::flat(u.pos, to).1 > RALLY_ARRIVED_RANGE
+                && self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false })
+            {
+                self.weapons.stop_attack(&self.units, owner, &[id]);
             }
         }
     }

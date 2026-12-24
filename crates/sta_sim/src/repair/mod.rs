@@ -1,6 +1,7 @@
 //! Repair policies, kept separate from gameplay wiring.
 
 pub mod dock;
+pub(crate) mod downed_shields;
 mod passive;
 mod retreat;
 pub mod service;

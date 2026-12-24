@@ -37,6 +37,7 @@
 //! seat's scout order arrives may pursue in STA64. The engine's routine also
 //! needs the craft on the map's ground plan. TODO `docs/todo/odf-ainame-red-alert-pursuit.md`.
 
+use sta_content::ContentDb;
 use sta_core::{EntityId, TICK_HZ};
 
 use crate::Sim;
@@ -103,28 +104,13 @@ impl Sim {
         if ready.is_empty() {
             return;
         }
+        let picks = self.idle_picks(&db, ready.clone());
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
-        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared;
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for id in ready {
             let Some(u) = self.units.get(id) else { continue };
-            let Some(def) = db.unit(u.def) else { continue };
-            let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
-            // The idle pick: the weapons' choice at red (`weapons::pick`), kept even out of reach.
-            let reach = scan_radius(def, crate::movement::approach::attack_range(&db, def).unwrap_or(def.sensor));
-            let pick = best(
-                &db,
-                u,
-                reach,
-                false,
-                self.units.iter().filter(|t| {
-                    candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
-                        && !self.weapons.screened(u.id, t.id)
-                        && !self.marked_for(u, t)
-                }),
-            )
-            .map(|t| t.id);
+            let pick = picks.binary_search_by_key(&id, |row| row.0).ok().map(|i| picks[i].1);
             // Else the last attacker, when an enemy hit the unit within the last second.
             let answer = || {
                 let hit = self.alerts.since_hit(u.id, self.clock).is_some_and(|age| age < u64::from(TICK_HZ));
@@ -138,6 +124,31 @@ impl Sim {
         for (u, t) in orders {
             self.weapons.set_attack(u, t);
         }
+    }
+
+    /// The target each of `ids` (ascending) holds in its idle pick, for those that hold one: the
+    /// weapons' choice at red (`weapons::pick`), the best-scoring enemy within the scan radius, kept
+    /// even out of reach. An unarmed craft picks none.
+    pub(crate) fn idle_picks(&mut self, db: &ContentDb, ids: Vec<EntityId>) -> Vec<(EntityId, EntityId)> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
+        let derelicts = Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let pick = |id: EntityId| {
+            let u = self.units.get(id)?;
+            let def = db.unit(u.def).filter(|def| crate::combat::weapons::armed(db, def))?;
+            let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
+            let reach = scan_radius(def, crate::movement::approach::attack_range(db, def).unwrap_or(def.sensor));
+            let enemies = self.units.iter().filter(|t| {
+                candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
+                    && !self.weapons.screened(u.id, t.id)
+                    && !self.marked_for(u, t)
+            });
+            best(db, u, reach, false, enemies).map(|t| (id, t.id))
+        };
+        ids.into_iter().filter_map(pick).collect()
     }
 }
 

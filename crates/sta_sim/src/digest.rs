@@ -266,6 +266,7 @@ impl Sim {
         }
         self.automatic_specials.hash_into(&mut h);
         self.threat_peaks.hash_into(&mut h);
+        self.downed_shields.hash_into(&mut h);
         // SIM-36: recent hits and shots decide assists.
         if !self.engagement.is_empty() {
             self.engagement.hash_into(&mut h);
@@ -549,6 +550,9 @@ impl Sim {
                 }
                 if !self.threat_peaks.is_empty() {
                     row(None, "threat peaks", format!("{:?}", self.threat_peaks.rows()));
+                }
+                if !self.downed_shields.is_empty() {
+                    row(None, "downed shields", format!("{:?}", self.downed_shields.rows()));
                 }
                 if !self.automatic_specials.is_empty() {
                     row(None, "automatic special weapon schedule (hash)", block("automatic specials", &|h| self.automatic_specials.hash_into(h)));
