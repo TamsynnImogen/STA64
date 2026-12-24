@@ -419,7 +419,7 @@ pub(super) fn plan(
         let [yaw, pitch, roll] = next.map(f32::to_radians);
         let rotation = Mat3::from_quat(Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll));
         // Pitched past the vertical, the front points the other way: the heading a reload reads from the matrix.
-        let facing = if pitch.cos() < 0.0 { -1.0 } else { 1.0 };
+        let facing = if pitch.cos() < -0.0001 { -1.0 } else { 1.0 };
         heading = (Fixed::from_f64(f64::from(yaw.sin() * facing)), Fixed::from_f64(f64::from(yaw.cos() * facing)));
         if let Some(object) = &mut object {
             let scale = basis(object);
