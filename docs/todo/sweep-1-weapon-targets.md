@@ -1,4 +1,4 @@
-# validTargets: weapons skip the classes their table leaves out
+# validTargets: weapons skip the classes their table leaves out (PR #2561)
 
 ## Needs your check
 
