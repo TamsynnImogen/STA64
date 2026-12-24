@@ -607,6 +607,7 @@ fn draw_stock(
             LiveValue::Construction(r.w),
         );
     }
+    let family = feed.content.as_deref().is_some_and(|db| cargo_label::written(db.profile()));
     if let Some(cargo) = status.cargo
         && let Some(r) = shape.cargo_bar
     {
@@ -617,7 +618,7 @@ fn draw_stock(
             cargo.fraction,
             theme,
             layout.name("infoSingleDilithiumBar"),
-            cargo_colour(layout, cargo.resource, theme),
+            cargo_colour(layout, &cargo, family, theme),
             LiveValue::Cargo(r.w),
         );
         // Thin native bars keep their fill; add the optional numeric label
@@ -634,9 +635,7 @@ fn draw_stock(
         && let Some(r) = shape.cargo_label
         && let Some(value) = cargo_label::text(feed, &cargo)
     {
-        // The readout numbers crew 0 and officers 1 before the hold's slots.
-        let readout = if cargo.crew { Some(0) } else { cargo.resource.or(cargo.carried).map(|slot| usize::from(slot) + 2) };
-        let colour = readout.map_or(theme.text, |id| stock::resource_colour(layout, id, theme.text));
+        let colour = cargo_colour(layout, &cargo, family, theme);
         let entity = stock::info_text(commands, root, r, value, colour, theme.small_size, None);
         commands.entity(entity).insert(LiveValue::CargoLabel);
     }
@@ -658,19 +657,17 @@ fn cargo_text(feed: &HudFeed, amount: Fixed, capacity: Fixed, resource: Option<u
     )
 }
 
-fn cargo_colour(layout: &StockLayout, resource: Option<u8>, theme: &Theme) -> Color {
-    let key = match resource {
-        Some(1) => "infoSingleLatinumBarColor",
-        Some(2) => "infoSingleMetalBarColor",
-        Some(3) => "infoSingleBiomatterBarColor",
-        _ => "infoSingleDilithiumBarColor",
-    };
-    layout
-        .colour(key)
-        .or_else(|| {
-            resource
-                .and_then(|id| layout.colour(&format!("resource_{}_color", usize::from(id) + 2)))
-        })
+/// The colour of a hold's bar and of its text. The Armada II family takes both from the resource readout's palette and
+/// reads no key for the bar (read from the executable, static); Armada I's bar has a key of its own.
+fn cargo_colour(layout: &StockLayout, cargo: &status::CargoStatus, family: bool, theme: &Theme) -> Color {
+    if family {
+        // The palette numbers crew 0 and officers 1 before the hold's slots, and has an entry for a hold without a
+        // resource: mission goods and an empty cargo ship.
+        let id = if cargo.crew { 0 } else { cargo.resource.or(cargo.carried).map_or(stock::NO_RESOURCE, |slot| usize::from(slot) + 2) };
+        return stock::resource_colour(layout, id, theme.text);
+    }
+    layout.colour("infoSingleDilithiumBarColor").filter(|_| cargo.resource.is_none_or(|slot| slot == 0))
+        .or_else(|| cargo.resource.and_then(|slot| layout.colour(&format!("resource_{}_color", usize::from(slot) + 2))))
         .unwrap_or(theme.accent3)
 }
 
@@ -1470,6 +1467,34 @@ mod tests {
             assert_eq!(matches!(live, LiveValue::CargoAmount), own, "{profile:?}");
             assert_eq!(text, if own { "METAL 50/100" } else { "Metal: 50" }, "{profile:?}");
             assert_eq!(*colour == metal, own_area, "{profile:?} {captain:?}");
+        }
+    }
+
+    /// The Armada II family colours the bar and the text from one palette, whatever the sheet's bar keys say; Armada I
+    /// reads its bar key.
+    #[test]
+    fn the_familys_cargo_bar_has_the_colour_of_its_text() {
+        use sta_content::Profile;
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        cfg.colours.insert("infoSingleDilithiumBarColor".into(), sta_content::gui_cfg::Colour { r: 0.0, g: 0.25, b: 0.75, a: 1.0 });
+        let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        let theme = Theme::default();
+        let hold = |resource, carried, crew| status::CargoStatus {
+            amount: Fixed::ONE, capacity: Fixed::from_int(2), resource, carried, crew, fraction: 0.5,
+        };
+        for profile in Profile::ALL {
+            let family = cargo_label::written(profile);
+            let colour = |cargo| cargo_colour(&layout, &cargo, family, &theme);
+            if family {
+                for slot in 0..4u8 {
+                    assert_eq!(colour(hold(Some(slot), Some(slot), false)), stock::resource_colour(&layout, usize::from(slot) + 2, Color::BLACK), "{profile:?} {slot}");
+                }
+                assert_eq!(colour(hold(None, None, true)), stock::resource_colour(&layout, 0, Color::BLACK), "{profile:?}: crew");
+                assert_eq!(colour(hold(None, Some(2), false)), stock::resource_colour(&layout, 4, Color::BLACK), "{profile:?}: last carried");
+                assert_eq!(colour(hold(None, None, false)), Color::srgb(1.0, 0.5, 0.5), "{profile:?}: no resource");
+            } else {
+                assert_eq!(Some(colour(hold(Some(0), Some(0), false))), layout.colour("infoSingleDilithiumBarColor"), "{profile:?}");
+            }
         }
     }
 

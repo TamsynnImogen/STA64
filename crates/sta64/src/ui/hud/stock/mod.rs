@@ -14,7 +14,7 @@ pub(super) use selection_readouts::update_race_icon;
 pub(super) use window::apply_switch as apply_cinematic_switch;
 pub(super) use info::update_backdrop_fallback;
 pub(super) use info::tint_ammunition;
-pub(super) use info::{magazine_caption, resource_colour, text as info_text};
+pub(super) use info::{magazine_caption, NO_RESOURCE, resource_colour, text as info_text};
 mod weapon_icons;
 mod effect_bar;
 pub(super) use effect_bar::update as update_effect_bar;
@@ -181,7 +181,8 @@ fn menu_button(id: u32, name: &str) -> Button {
     };
     Button {
         cell: 0,
-        // The original draws an opener with a missing sprite as an empty cell, with no label.
+        // The original draws nothing for an opener with a missing sprite, no face and no label; the cell stays and
+        // can be clicked (`BlankWithoutArt`).
         label: if opener_table(name).is_some() { String::new() } else { name.to_uppercase() },
         act: Act::OpenNativeMenu(id),
         look: Look::Ready,
@@ -431,12 +432,14 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
 
 /// Whether the engine shows the opener of the menu `name` for the selection, by its fixed rule: the orders menu
 /// when any selected unit has `ship` or `facility`, the formations menu when the first one has `ship`, the AI menu
-/// when any has `alert` (read from the executable, static; the same in every Armada II family profile). `None`
+/// when any has `alert`, the trade menu never when the player's race has `canTrade = 0` (read from the executable, static; the same in every Armada II family profile). `None`
 /// for a menu the engine has no such rule for, which opens by its contents.
 fn fixed_opener(feed: &HudFeed, name: &str) -> Option<bool> {
     let own: Vec<_> = feed.selected_units().into_iter().filter(|u| u.owner == feed.player).collect();
     let any = |key: &str| own.iter().any(|u| orders::has_flag(feed, u, key));
     Some(match name.to_ascii_lowercase().as_str() {
+        // A player whose race cannot trade has no trade menu, whatever is selected; else it opens by its contents.
+        "trade" if !feed.player_race_trades() => false,
         "orders" => any("ship") || any("facility"),
         "formations" => own.first().is_some_and(|u| orders::has_flag(feed, u, "ship")),
         "ai" => any("alert"),
@@ -734,6 +737,9 @@ fn spawn_button(
             )],
         )],
     )).id();
+    if b.label.is_empty() {
+        commands.entity(button).insert(crate::ui::gui_sprites::BlankWithoutArt);
+    }
     if let Some(name) = border {
         crate::ui::hud::button_border::attach(commands, button, name);
     }

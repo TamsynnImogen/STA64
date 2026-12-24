@@ -3146,3 +3146,78 @@ fn rate_labels_are_centred_and_bottom_aligned() {
     assert_eq!(node.bottom, Val::Px(RATE_LABEL_LIFT));
     assert_eq!(node.justify_content, JustifyContent::Center);
 }
+
+/// A race that cannot trade has no trade menu; every other race opens it by its contents.
+#[test]
+fn the_trade_menu_needs_a_race_that_trades() {
+    let opener = |denied: &[&str]| {
+        let mut ship = sta_content::UnitDef::new("fx_cruiser", "craft");
+        ship.raw = Arc::new(sta_odf::resolve("fx_cruiser", &mut |_| Some("cargo_ship = 1\n".to_owned())).unwrap());
+        let db = ContentDb::builder().profile(sta_content::Profile::Fo4).unit(ship).build().unwrap()
+            .with_trade_denied(denied.iter().map(|race| (*race).to_owned()).collect());
+        let mut feed = feed(&Arc::new(db));
+        Arc::make_mut(&mut feed.view).attrs.seats = vec![sta_sim::attrs::SeatView { player: feed.player, race: Some("alphan".into()), ..Default::default() }];
+        fixed_opener(&feed, "trade")
+    };
+    assert_eq!(opener(&[]), None);
+    assert_eq!(opener(&["betan"]), None);
+    assert_eq!(opener(&["alphan"]), Some(false));
+}
+
+/// Install-gated, every Armada II family install that is set: the buttons of each class for each playable race, on
+/// every page of the palette, looked up in the race's and the global sprite table. Prints what has no picture. Only a
+/// button that the original leaves blank then (no label) may lack one without a text in its place, and no command that
+/// the install lists and gives a button name may be left with an empty one.
+#[test]
+fn installed_palette_buttons_without_art_are_blank_or_labelled() {
+    use sta_testkit::Kind;
+    let kinds = [Kind::ModFamily, Kind::StockSecond, Kind::Fo327, Kind::DominionWar, Kind::Evolution];
+    let mut seen = std::collections::BTreeSet::new();
+    for kind in kinds {
+        let Some(vfs) = crate::testsupport::find(kind).and_then(|found| found.mount()) else { continue };
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        let db = Arc::new(ContentDb::load(&vfs, &index).unwrap().0);
+        let (races, _) = sta_content::Races::load(&vfs, &index);
+        let native = NativeCommands::load(&vfs);
+        let pages: Vec<Page> = [Page::Top, Page::Build, Page::Formations].into_iter()
+            .chain((0..native.groups.len() as u32).map(Page::Native)).collect();
+        let player = PlayerId(1);
+        for race in races.playable() {
+            // One entry per picture: its act as text, its names, whether it has a label.
+            let mut found = std::collections::BTreeMap::new();
+            for def in db.units() {
+                let Some(key) = db.key(&def.odf) else { continue };
+                let unit = sta_sim::UnitView {
+                    id: EntityId(1), def: key, owner: player, pos: sta_sim::Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
+                    hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4], crew: Some([Fixed::ONE; 2]), energy: None, autonomy: None,
+                    flags: sta_sim::view::UnitFlags::SELECTABLE, progress: None,
+                };
+                let mut view = sta_sim::WorldView { units: vec![unit], ..Default::default() };
+                view.attrs.seats = vec![sta_sim::attrs::SeatView { player, race: Some(race.name.clone()), ..Default::default() }];
+                let feed = HudFeed { view: Arc::new(view), player, selected: vec![EntityId(1)], content: Some(db.clone()), ..default() };
+                for &page in &pages {
+                    for button in buttons(&feed, page, &native) {
+                        let what = match &button.act {
+                            Act::Build { .. } => "item",
+                            Act::Special(_) | Act::Target(TargetMode::Special(_)) => "special",
+                            Act::OpenNativeMenu(_) | Act::OpenBuild | Act::OpenFormations => "opener",
+                            _ => "command",
+                        };
+                        found.entry(button.sprite_names.clone()).or_insert((what, button.label.is_empty()));
+                    }
+                }
+            }
+            let names: Vec<_> = found.keys().cloned().collect();
+            let missing = crate::ui::gui_sprites::without_art(&vfs, race.interface_sprites.as_deref(), race.interface_sprites_override_global, &names);
+            for (names, _) in names.iter().zip(missing).filter(|(_, missing)| *missing) {
+                let (what, unlabelled) = found[names];
+                eprintln!("{kind:?} {}: {what} {names:?} has no picture, label {}", race.name, !unlabelled);
+                assert!(!unlabelled || what == "opener", "{kind:?} {}: {names:?}", race.name);
+            }
+            seen.insert(format!("{kind:?}"));
+        }
+    }
+    if seen.is_empty() {
+        eprintln!("SKIP: set STA64_TEST_ROOTS_INSTALL or another Armada II family install (docs/GATED_TESTS.md)");
+    }
+}
