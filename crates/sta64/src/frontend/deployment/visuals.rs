@@ -226,7 +226,7 @@ fn spawn(
             team,
             borg: false,
             sprites: &assets.tables.0,
-            damaged: false,
+            damage: crate::render::model_scene::DamageNodes::Whole,
             normal_maps: true,
             parts: Some(&mut assets.parts),
             model_key: path,

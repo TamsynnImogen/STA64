@@ -143,6 +143,45 @@ always draws the finest LOD branch: distance-based LOD switching and light
 playback are not implemented (`docs/M3D_NODE_SUPPORT.md`). Other `.m3d` files of the same family
 (chunk-material or database files) are not whole models and are not read as one.
 
+### Damage, crew and hardpoint nodes
+
+In a SOD or M3D model of a ship or station some node names decide when the parts
+below them are drawn. Names are not case sensitive.
+
+| Parts under the node | Drawn |
+|---|---|
+| `damage`, directly | always, at any hull value and with every system on or off |
+| `engines`, `target` (weapons), `shields`, `life` (life support), `sensors` | only while that system is off: destroyed, disabled or held off |
+| `crew` | not drawn yet. In the original the steps inside it appear one by one as crew is lost. In Armada I STA64 shows the node below half the hull points (a stand-in) |
+| `borg` | not drawn: STA64 has no assimilated look in a match yet |
+| `hardpoints`, at any depth | never: these nodes only give positions |
+
+```text
+root
+  hull              always drawn
+  damage
+    pylons          always drawn: part of the ship
+    engines
+      e_breach      drawn while the engines are off
+  hardpoints
+    hp01            a position; a mesh under it is not drawn
+```
+
+So use `damage` only as the group for the system nodes, and do not expect a part
+placed directly under it to wait for damage: put it under a system node for that.
+
+In Armada II, Fleet Operations and Roots a class that gives a system no hit points
+(`enginesHitPoints = 0`, `weaponsHitPoints = 0`, ...) has that system off from the
+start, so the parts under its node show all the time, on an undamaged station too.
+Leave such a node out of the model, or give the system hit points, if you do not
+want that. In Armada I and STA64's own profile such a system does not count as off.
+
+While a ship or station is being built, parts directly under `damage` appear with
+the rest of the hull and the system nodes stay hidden. A placement ghost and a
+holographic disguise leave the whole `damage` group out.
+
+glTF models have none of these rules: every node is drawn.
+
 ### Where model parts are named
 
 Hull appearance (faction nodes, subsystem parts, decals) hangs on node names and

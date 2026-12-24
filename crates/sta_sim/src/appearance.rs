@@ -22,6 +22,12 @@ pub struct AppearanceView {
     pub factions: Vec<(PlayerId, String)>,
     /// Only definition-backed live craft/stations. A zero-HP system is unknown.
     pub systems: Vec<(EntityId, [Option<SystemAppearance>; 5])>,
+    /// The switched-off systems whose class gives them no hit points
+    /// ([`sta_content::UnitDef::systems_absent`]), one bit each in the order of `systems`, in entity order;
+    /// units with none are not listed, nor is one under construction (INTERIM: what the original draws of
+    /// them during the build is not measured).
+    #[serde(default)]
+    pub absent_off: Vec<(EntityId, u8)>,
     /// Active Holo-Generator models and team colours, sorted by caster.
     #[serde(default)]
     pub projections: Vec<(EntityId, ContentKey, PlayerId)>,
@@ -105,6 +111,11 @@ impl AppearanceView {
             .map(|i| &self.systems[i].1)
     }
 
+    /// The bits of `absent_off` for `id`, 0 when not listed.
+    pub fn absent_off(&self, id: EntityId) -> u8 {
+        self.absent_off.binary_search_by_key(&id, |r| r.0).map_or(0, |i| self.absent_off[i].1)
+    }
+
     pub fn model_scale(&self, id: EntityId) -> Option<Fixed> {
         self.model_scales.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.model_scales[i].1)
     }
@@ -128,6 +139,20 @@ impl AppearanceView {
 
 impl Sim {
     pub(crate) fn appearance_view(&self) -> AppearanceView {
+        const ORDER: [Subsystem; 5] =
+            [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors];
+        let absent_off = self
+            .units
+            .iter()
+            .filter(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !u.is_unfinished())
+            .filter_map(|u| {
+                let absent = self.content.as_ref()?.unit(u.def)?.systems_absent;
+                let off = (0..5)
+                    .filter(|&i| absent & (1 << i) != 0 && self.subsystem_state(u.id, ORDER[i]).is_some_and(|(on, _)| !on))
+                    .fold(0u8, |bits, i| bits | (1 << i));
+                (off != 0).then_some((u.id, off))
+            })
+            .collect();
         let systems = self
             .units
             .iter()
@@ -136,19 +161,12 @@ impl Sim {
                     return None;
                 }
                 let def = self.content.as_ref()?.unit(u.def)?;
-                let subs = [
-                    Subsystem::Engines,
-                    Subsystem::Weapons,
-                    Subsystem::Shields,
-                    Subsystem::LifeSupport,
-                    Subsystem::Sensors,
-                ];
                 let health = std::array::from_fn(|i| {
                     let max = def.system_hit_points[i];
                     if max <= Fixed::ZERO {
                         return None;
                     }
-                    let (enabled, damage) = self.subsystem_state(u.id, subs[i])?;
+                    let (enabled, damage) = self.subsystem_state(u.id, ORDER[i])?;
                     Some(SystemAppearance {
                         enabled,
                         health: [(max - damage).max(Fixed::ZERO), max],
@@ -161,6 +179,7 @@ impl Sim {
             turret_angles: self.weapons.turret_angles(),
             factions: self.appearance_factions.clone(),
             systems,
+            absent_off,
             projections: self.specials.a2.federation.projections(),
             model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.field_model_scales(db, &self.units, self.clock)),
             overrides: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.override_visuals(db)),

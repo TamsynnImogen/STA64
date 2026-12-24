@@ -221,7 +221,7 @@ fn build_model(app: &mut App, model: &Model, root: Entity) {
             team: Color::WHITE,
             borg: false,
             sprites: &table,
-            damaged: false,
+            damage: crate::render::model_scene::DamageNodes::LeftOut,
             normal_maps: true,
             parts: Some(&mut parts),
             model_key: "battle_hull".into(),
