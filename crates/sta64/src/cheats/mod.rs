@@ -155,7 +155,10 @@ fn requests(
         Code::DisableShields => units
             .iter()
             .filter(|u| u.shields.iter().any(|s| s[1] > Fixed::ZERO))
-            .map(|u| CommandKind::Edit(Edit::Subsystem(u.id, Subsystem::Shields, false)))
+            // The switch alone stops only the regeneration in the original games' profiles. That the code
+            // also takes the shields down is not established from an original.
+            .flat_map(|u| [Edit::Subsystem(u.id, Subsystem::Shields, false), Edit::ShieldPercent(u.id, Fixed::ZERO)])
+            .map(CommandKind::Edit)
             .collect(),
         _ => Vec::new(),
     }
