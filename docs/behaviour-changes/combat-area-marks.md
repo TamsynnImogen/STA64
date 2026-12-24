@@ -1,4 +1,4 @@
-# PR #0: Area weapons ask the "not a target" marks
+# PR #2649: Area weapons ask the "not a target" marks
 
 Evidence grade: read from the executable, static (the Fleet Operations 3.x, 4.0 and Roots hooks); not measured.
 
