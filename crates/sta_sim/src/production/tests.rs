@@ -68,6 +68,10 @@ fn game_with_content(content: Arc<ContentDb>) -> Sim {
 }
 
 fn evolution_game() -> Sim {
+    evolution_game_in(None)
+}
+
+fn evolution_game_in(profile: Option<sta_content::Profile>) -> Sim {
     let mut embryo = UnitDef::new("fx_embryo", "evolver");
     embryo.race = "fx".into();
     embryo.hull = Fixed::from_int(100);
@@ -81,7 +85,11 @@ fn evolution_game() -> Sim {
     station.odf = "fx_evolved_station".into();
     station.class = sta_content::ClassLabel::new("research");
     station.is_starbase = true;
-    let db = ContentDb::builder().unit(embryo).unit(ship).unit(station).build().unwrap();
+    let mut builder = ContentDb::builder();
+    if let Some(profile) = profile {
+        builder = builder.profile(profile).features(profile.features());
+    }
+    let db = builder.unit(embryo).unit(ship).unit(station).build().unwrap();
     let mut sim = game_with_content(Arc::new(db));
     fund(&mut sim, 80);
     sim
@@ -111,6 +119,34 @@ fn evolution_charges_once_and_consumes_the_embryo_at_completion() {
     assert!(product.target.is_none());
     assert!(sim.unit(embryo).is_none());
     assert_eq!(dilithium(&sim), Fixed::from_int(40));
+}
+
+/// What an evolver turns into, a ship or a station, takes its name by the name setter's rule; in
+/// Roots it draws its own.
+#[test]
+fn what_an_evolver_turns_into_keeps_its_name_except_in_roots() {
+    use crate::craft_names_handover_tests::{row, set_names, shown};
+    use sta_content::Profile;
+    for profile in Profile::ALL.into_iter().filter(|&p| p != Profile::Sta1Classic) {
+        for (product, at, kept_row) in [("fx_evolved_ship", None, Some(1)), ("fx_evolved_station", Some(v(100, 220)), None)] {
+            let mut sim = evolution_game_in(Some(profile));
+            set_names(&mut sim, &[("fx_embryo", &["Aster"]), ("fx_evolved_ship", &["Birch", "Aster"]), ("fx_evolved_station", &["Cedar"])]);
+            let embryo = spawn(&mut sim, "fx_embryo", v(100, 220));
+            assert_eq!(shown(&sim, embryo), "Aster");
+            assert!(build(&mut sim, embryo, product, at), "{profile:?} {product}");
+            let new = (0..60).find_map(|_| sim.step(&[]).events.iter().find_map(|e| match e {
+                SimEvent::Replaced { old, new, .. } if *old == embryo => Some(*new),
+                _ => None,
+            })).expect("evolution completed");
+            if profile == Profile::Fo4 {
+                let drew = row(&sim, new).expect("an entry of its own class");
+                assert_eq!(drew.repeat, 0, "{product}");
+                assert!(product == "fx_evolved_ship" || shown(&sim, new) == "Cedar");
+            } else {
+                assert_eq!((shown(&sim, new).as_str(), row(&sim, new).map(|n| n.row)), ("Aster", kept_row), "{profile:?} {product}");
+            }
+        }
+    }
 }
 
 #[test]

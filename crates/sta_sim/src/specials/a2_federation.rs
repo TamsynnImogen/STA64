@@ -466,6 +466,12 @@ impl Sim {
             let energy = pool.max * average(share(source), second.map(share));
             self.specials.set_energy(&self.units, db, id, energy);
         }
+        // Both halves take the ship's name, the rejoined ship the saucer's (read from the
+        // executable, static).
+        let saucer = galaxy_separation_product(db);
+        let named = second.filter(|ship| Some(ship.def) == saucer).unwrap_or(source).id;
+        let name = self.carried_craft_name(named).unwrap_or_default();
+        self.set_craft_name(id, &name);
         id
     }
 

@@ -686,3 +686,33 @@ fn a1_self_destruct_uses_immediate_special_and_can_cancel() {
     }
     assert!(sim.view().unit(source).is_some());
 }
+
+/// Both halves of a separated ship take its name and the rejoined ship takes the saucer's, each by
+/// the name setter's rule (`crate::craft_names`).
+#[test]
+fn separated_halves_and_the_rejoined_ship_keep_the_name() {
+    use crate::craft_names_handover_tests::{row, set_names, shown};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = world(profile);
+        set_names(&mut sim, &[("fgalaxy", &["Aster"]), ("fsaucer", &["Birch", "Aster"]), ("fbbridge", &["Cedar"])]);
+        let galaxy = spawn(&mut sim, "fgalaxy", 0, 0);
+        sim.step(&[cast(0, galaxy, 0, Target::None)]);
+        let part = |sim: &Sim, odf: &str| {
+            let key = sim.content.as_ref().unwrap().key(odf).unwrap();
+            sim.units.iter().find(|u| u.def == key).map(|u| u.id)
+        };
+        let (saucer, bridge) = (part(&sim, "fsaucer").unwrap(), part(&sim, "fbbridge").unwrap());
+        assert_eq!((shown(&sim, saucer).as_str(), row(&sim, saucer).map(|n| n.row)), ("Aster", Some(1)), "{profile:?}");
+        assert_eq!((shown(&sim, bridge).as_str(), row(&sim, bridge)), ("Aster", None), "{profile:?}: not in its list");
+        sim.apply_switch_edit(&Edit::Name(saucer, "Larkspur".into()));
+        for (id, x) in [(saucer, -40), (bridge, 40)] {
+            sim.units.get_mut(id).unwrap().pos = at(x);
+        }
+        sim.step(&[cast(0, saucer, 0, Target::None)]);
+        let joined = (0..600).find_map(|_| {
+            sim.step(&[]);
+            part(&sim, "fgalaxy")
+        }).expect("the halves rejoin");
+        assert_eq!((shown(&sim, joined).as_str(), row(&sim, joined)), ("Larkspur", None), "{profile:?}");
+    }
+}

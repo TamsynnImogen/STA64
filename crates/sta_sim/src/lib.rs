@@ -57,6 +57,8 @@ pub mod alert;
 #[cfg(test)]
 mod craft_names_tests;
 #[cfg(test)]
+mod craft_names_handover_tests;
+#[cfg(test)]
 mod alert_tests;
 pub mod mission_objects;
 pub mod mission_switches;
@@ -1331,6 +1333,14 @@ impl Sim {
             }
             for (builder, product) in completed.replaced_builders {
                 self.autonomy.copy_to(builder, product);
+                // An evolver names what it turns into, but for Roots, whose engine leaves that out
+                // (read from the executables, static).
+                if db.profile() != sta_content::Profile::Fo4
+                    && self.units.get(builder).and_then(|unit| db.unit(unit.def)).is_some_and(sta_content::UnitDef::is_evolver)
+                {
+                    let name = self.carried_craft_name(builder).unwrap_or_default();
+                    self.set_craft_name(product, &name);
+                }
                 if self.units.get(product).is_some_and(|unit| unit.kind == world::EntityKind::Craft) {
                     self.weapons.retarget_replacement_shots(builder, product);
                 }
