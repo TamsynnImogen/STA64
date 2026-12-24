@@ -1,4 +1,4 @@
-# PR #0: units pick their own targets by one rule
+# PR #2665: units pick their own targets by one rule
 
 Evidence grade: derelicts measured in Roots for a human's ships at red and yellow alert and on search and destroy; the computer's ships, the exempt race, the other games and the other rows read from the executable, static.
 
