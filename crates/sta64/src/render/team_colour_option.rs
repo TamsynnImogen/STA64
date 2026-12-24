@@ -22,6 +22,7 @@ use bevy::prelude::*;
 use sta_content::Profile;
 
 use crate::frontend::screens::Settings;
+use crate::render::fx::specials::FadeMat;
 use crate::render::hulls::HullSource;
 use crate::sim_link::ContentRes;
 
@@ -60,10 +61,19 @@ pub struct PlainLook {
     pub bump: Option<PlainTexture>,
 }
 
+/// `colour` as [`apply`] writes it: one bit away from the authored colour, too little to see. A material in exactly this
+/// colour was painted here; one in the authored colour itself was given that colour by another system (white for an
+/// object without an owner).
+fn painted(colour: Color) -> Color {
+    let mut c = colour.to_srgba();
+    c.red = if c.red > 0.0 { c.red.next_down() } else { f32::EPSILON };
+    c.into()
+}
+
 impl PlainLook {
     fn put_on(&self, m: &mut StandardMaterial) {
         if let Some(colour) = self.colour {
-            m.base_color = colour.with_alpha(m.base_color.alpha());
+            m.base_color = painted(colour).with_alpha(m.base_color.alpha());
         }
         for (slot, swap) in [(&mut m.base_color_texture, &self.texture), (&mut m.normal_map_texture, &self.bump)] {
             if let Some(swap) = swap
@@ -95,7 +105,7 @@ pub(crate) struct Plain {
     materials: HashMap<AssetId<StandardMaterial>, (PlainLook, Color)>,
 }
 
-type Part = (&'static PlainLook, Option<&'static MeshMaterial3d<StandardMaterial>>, Option<&'static HullSource>);
+type Part = (&'static PlainLook, Option<&'static MeshMaterial3d<StandardMaterial>>, Option<&'static HullSource>, Option<&'static FadeMat>);
 
 /// Take the team colour off the standard materials of every part with a [`PlainLook`] while [`hidden`], and put it back
 /// when the option is switched on. Runs after the systems that colour parts; what they write meanwhile (a captured unit, a
@@ -105,7 +115,7 @@ pub(crate) fn apply(
     content: Option<Res<ContentRes>>,
     settings: Option<Res<Settings>>,
     parts: Query<Part>,
-    changed: Query<Part, Or<(Added<PlainLook>, Changed<MeshMaterial3d<StandardMaterial>>, Added<HullSource>)>>,
+    changed: Query<Part, Or<(Added<PlainLook>, Changed<MeshMaterial3d<StandardMaterial>>, Added<HullSource>, Added<FadeMat>)>>,
     mut events: MessageReader<AssetEvent<StandardMaterial>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut plain: Local<Plain>,
@@ -121,32 +131,36 @@ pub(crate) fn apply(
         plain.on = false;
         return;
     }
-    let mut write = |id: AssetId<StandardMaterial>, look: &PlainLook, known: &mut HashMap<_, (PlainLook, Color)>| {
+    // `original` is the material `id` was copied from for a fade: a copy of a painted one gets the original's colour back.
+    let mut write = |id: AssetId<StandardMaterial>, original: Option<AssetId<StandardMaterial>>, look: &PlainLook, known: &mut HashMap<_, (PlainLook, Color)>| {
         let Some(m) = materials.get(id) else { return };
         let mut now = StandardMaterial { base_color: m.base_color, base_color_texture: m.base_color_texture.clone(), normal_map_texture: m.normal_map_texture.clone(), ..default() };
         let was = now.base_color;
         look.put_on(&mut now);
         let differs = now.base_color != was || now.base_color_texture != m.base_color_texture || now.normal_map_texture != m.normal_map_texture;
-        if now.base_color != was || !known.contains_key(&id) {
-            known.insert(id, (look.clone(), was));
+        let mine = look.colour.is_some() && now.base_color == was;
+        let back = original.filter(|_| mine).and_then(|o| known.get(&o)).map(|(_, colour)| *colour);
+        if back.is_some() || !mine || !known.contains_key(&id) {
+            known.insert(id, (look.clone(), back.unwrap_or(was)));
         }
         if differs && let Some(mut m) = materials.get_mut(id) {
             look.put_on(&mut m);
         }
     };
     let all = !std::mem::replace(&mut plain.on, true);
-    let shown = |(look, standard, hull): (&PlainLook, Option<&MeshMaterial3d<StandardMaterial>>, Option<&HullSource>)| {
-        Some((hull.map(|h| h.source.id()).or(standard.map(|m| m.0.id()))?, look.clone()))
+    let shown = |(look, standard, hull, fade): (&PlainLook, Option<&MeshMaterial3d<StandardMaterial>>, Option<&HullSource>, Option<&FadeMat>)| {
+        let id = hull.map(|h| h.source.id()).or(standard.map(|m| m.0.id()))?;
+        Some((id, fade.and_then(|f| f.orig.as_ref()).map(|o| o.id()), look.clone()))
     };
     let fresh: Vec<_> = if all { parts.iter().filter_map(shown).collect() } else { changed.iter().filter_map(shown).collect() };
-    for (id, look) in &fresh {
-        write(*id, look, &mut plain.materials);
+    for (id, original, look) in &fresh {
+        write(*id, *original, look, &mut plain.materials);
     }
     for event in events.read() {
         match event {
             AssetEvent::Modified { id } => {
                 if let Some((look, _)) = plain.materials.get(id).cloned() {
-                    write(*id, &look, &mut plain.materials);
+                    write(*id, None, &look, &mut plain.materials);
                 }
             }
             AssetEvent::Removed { id } => {

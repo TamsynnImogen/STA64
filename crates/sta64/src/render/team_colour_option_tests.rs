@@ -81,7 +81,7 @@ fn hulls_projections_and_ordnance_lose_their_colour_and_get_it_back_live() {
     for _ in 0..3 {
         app.update();
     }
-    assert_eq!(see(&app), [Color::WHITE; 3], "off by default");
+    assert_eq!(see(&app), [painted(Color::WHITE); 3], "off by default");
     assert_eq!(app.world().get::<TeamColour>(unit).unwrap().0, RED);
     assert_eq!(app.world().get::<MarkColour>(unit).unwrap().0, RED);
 
@@ -93,7 +93,7 @@ fn hulls_projections_and_ordnance_lose_their_colour_and_get_it_back_live() {
     switch(&mut app, false);
     app.update();
     app.update();
-    assert_eq!(see(&app), [Color::WHITE; 3]);
+    assert_eq!(see(&app), [painted(Color::WHITE); 3]);
 }
 
 /// A colour written while team colours are off (a script's `color`, a capture) is not shown, and is the one the
@@ -108,10 +108,58 @@ fn a_colour_set_while_off_shows_once_the_option_is_on() {
     app.world_mut().resource_mut::<Assets<StandardMaterial>>().get_mut(&own).unwrap().base_color = BLUE.with_alpha(0.5);
     app.update();
     app.update();
-    assert_eq!(drawn(&app, e).base_color, Color::WHITE.with_alpha(0.5));
+    assert_eq!(drawn(&app, e).base_color, painted(Color::WHITE).with_alpha(0.5));
     switch(&mut app, true);
     app.update();
     assert_eq!(drawn(&app, e).base_color, BLUE.with_alpha(0.5));
+}
+
+/// White is a colour too: a unit that loses its owner while team colours are off comes back white, not in the old colour.
+#[test]
+fn a_part_turned_white_while_off_stays_white() {
+    let mut app = app(Profile::Fo4);
+    let root = app.world_mut().spawn(TeamColour(RED)).id();
+    let own = material(&mut app, StandardMaterial { base_color: RED, ..default() });
+    let e = part(&mut app, root, &own, team_look());
+    app.update();
+    app.update();
+    app.world_mut().resource_mut::<Assets<StandardMaterial>>().get_mut(&own).unwrap().base_color = Color::WHITE;
+    app.update();
+    app.update();
+    switch(&mut app, true);
+    app.update();
+    assert_eq!(drawn(&app, e).base_color, Color::WHITE);
+}
+
+/// A part copied for a fade while team colours are off gets the colour of the material it was copied from.
+#[test]
+fn a_fading_part_gets_its_colour_back() {
+    let mut app = app(Profile::Fo4);
+    let root = app.world_mut().spawn(TeamColour(RED)).id();
+    let own = material(&mut app, StandardMaterial { base_color: RED, ..default() });
+    let e = part(&mut app, root, &own, team_look());
+    app.update();
+    app.update();
+    let mut copy = drawn(&app, e);
+    copy.base_color.set_alpha(0.5);
+    let copy = material(&mut app, copy);
+    app.world_mut().entity_mut(e).insert(MeshMaterial3d(copy));
+    app.update();
+    // The mark arrives with the commands, after the copy.
+    app.world_mut().entity_mut(e).insert(FadeMat { orig: Some(own) });
+    app.update();
+    switch(&mut app, true);
+    app.update();
+    assert_eq!(drawn(&app, e).base_color, RED.with_alpha(0.5));
+}
+
+/// The mark on a painted colour cannot be seen.
+#[test]
+fn a_painted_colour_is_the_authored_one_to_the_eye() {
+    for colour in [Color::WHITE, Color::BLACK, BLUE] {
+        assert_ne!(painted(colour), colour);
+        assert_eq!(painted(colour).to_srgba().to_u8_array(), colour.to_srgba().to_u8_array());
+    }
 }
 
 #[test]
