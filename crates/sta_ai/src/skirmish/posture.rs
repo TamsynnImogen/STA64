@@ -354,7 +354,8 @@ impl SkirmishController {
                 && role_of(&db, u.def) == Role::Warship
         }).map(|u| u.id).collect();
         // Enemy units the team sees, newest first (the engines put each at the front of the list
-        // as they walk their units in creation order).
+        // as they walk their units in creation order). They ask the real owner here, so a disguise
+        // does not spare a unit from the all-out attack (read from the executable, static).
         let mut enemies: Vec<EntityId> = view.visible_to(seat).into_iter().filter(|u| {
             u.owner != seat && !u.flags.contains(UnitFlags::DYING)
                 && me.relations.contains(&(u.owner, Relation::Enemy))

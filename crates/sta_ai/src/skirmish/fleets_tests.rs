@@ -709,3 +709,26 @@ fn roots_takes_a_colony_ship_out_of_its_fleet_on_a_colonize_order() {
         }
     }
 }
+
+/// Which owner a fleet asks of a disguised enemy: the shown one of an attacker, the real one of a
+/// station it besieges.
+#[test]
+fn a_disguise_covers_an_attacker_but_not_a_besieged_station() {
+    let db = content(Profile::Sta2Classic);
+    let units = [(1, ME, "fx_frigate", at(0, 0)), (3, ME, "fx_frigate", at(200, 0)), (8, FOE, "fx_station", at(900, 0)),
+        (9, FOE, "fx_frigate", at(300, 0))];
+    let hit = [SimEvent::Hit { target: EntityId(3), by: EntityId(9), weapon: ContentKey::NONE, facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(200, 0) }];
+    for (shown, sent) in [(FOE, true), (ME, false)] {
+        let mut ai = controller(&db, "", false);
+        found(&mut ai, FleetKind::Siege, &[1], at(0, 0));
+        let mut v = view(&db, 0, &units);
+        v.perceived_owners = vec![(EntityId(8), shown), (EntityId(9), shown)];
+        ai.observe_fleets(&v, &hit, &mut Vec::new());
+        let (mut s, fleets) = ai.step(&v).unwrap();
+        let mut fleet = fleets.fleets.swap_remove(0);
+        assert!(send_defenders(&mut fleet, fleets, &[EntityId(1)], EntityId(3), &mut s));
+        assert_eq!(!s.acts.is_empty(), sent, "shown {shown:?}");
+        list_defences(&mut fleet, &s, true);
+        assert_eq!(fleet.listed, [EntityId(8)], "shown {shown:?}");
+    }
+}

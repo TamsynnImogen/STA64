@@ -392,3 +392,15 @@ fn a_skirmish_seats_stance_decides_its_plans_tech_switch() {
         assert_eq!(switches(&mut restored, sum(2), 300, 500), expect(None), "{profile:?}");
     }
 }
+
+/// The all-out attack asks the real owner: a disguise does not spare a unit from it.
+#[test]
+fn an_all_out_attack_takes_a_disguised_enemy_too() {
+    let db = content(Profile::Sta2Classic);
+    let mut ai = controller(&db, Difficulty::Normal, true);
+    let mut v = view(&db, posture_secs(1801), &sides(500, 500), true);
+    v.perceived_owners = vec![(EntityId(9), ME)];
+    let mut out = Vec::new();
+    ai.posture_step(&v, &mut out);
+    assert!(out.iter().any(|c| matches!(c.kind, CommandKind::Order(Order::Attack { target: EntityId(9), .. }))), "{out:?}");
+}

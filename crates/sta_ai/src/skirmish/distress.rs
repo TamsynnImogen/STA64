@@ -179,8 +179,10 @@ impl SkirmishController {
             let SimEvent::Hit { target, by, weapon, .. } = *event else { continue; };
             if !self.cfg.content.registers_target_hit(weapon) { continue; }
             let (Some(struck), Some(attacker)) = (view.unit(target), view.unit(by)) else { continue; };
+            // The engines ask the owner the attacker shows (read from the executable, static).
+            let shown = view.perceived_owner(by).unwrap_or(attacker.owner);
             if struck.owner != seat || struck.flags.contains(UnitFlags::DYING) || !combat_ready(attacker)
-                || !me.relations.contains(&(attacker.owner, Relation::Enemy))
+                || !me.relations.contains(&(shown, Relation::Enemy))
                 || !visible.iter().any(|unit| unit.id == by)
             {
                 continue;
