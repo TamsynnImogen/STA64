@@ -262,7 +262,8 @@ fn a_file_never_waits_for_a_craft_out_of_the_move_and_holds_only_on_its_stretch(
     assert_eq!(caps.iter().map(|c| c.0).collect::<Vec<_>>(), [ids[2]], "the one behind gives way; the foremost and one with room do not");
     assert!(caps[0].1 < speed && caps[0].1 > Fixed::ZERO, "it slows and never stands");
 
-    let out_of_the_move: [(&str, fn(&mut Sim, EntityId)); 5] = [
+    type Change = fn(&mut Sim, EntityId);
+    let out_of_the_move: [(&str, Change); 5] = [
         ("disabled", |s, id| s.units.get_mut(id).unwrap().flags.0 |= crate::view::UnitFlags::ENGINES_OFF.0),
         ("captured", |s, id| s.units.get_mut(id).unwrap().owner = PlayerId(0)),
         ("dying", |s, id| {
