@@ -1,4 +1,4 @@
-# PR #0: computer players use special weapons that only do damage
+# PR #2679: computer players use special weapons that only do damage
 
 Evidence grade: read from the executables and the Roots and Fleet Operations hooks, static.
 
