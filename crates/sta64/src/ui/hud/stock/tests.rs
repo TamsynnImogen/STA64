@@ -3147,22 +3147,35 @@ fn rate_labels_are_centred_and_bottom_aligned() {
     assert_eq!(node.justify_content, JustifyContent::Center);
 }
 
-/// A race that cannot trade has no trade menu; every other race opens it by its contents.
+/// The trade menu opens for a race that trades with a cargo ship or a trading station selected, by class: a craft
+/// that only has the `cargo_ship` flag does not open it. Outside the Armada II family it opens by its contents.
 #[test]
-fn the_trade_menu_needs_a_race_that_trades() {
-    let opener = |denied: &[&str]| {
-        let mut ship = sta_content::UnitDef::new("fx_cruiser", "craft");
-        ship.raw = Arc::new(sta_odf::resolve("fx_cruiser", &mut |_| Some("cargo_ship = 1\n".to_owned())).unwrap());
-        let db = ContentDb::builder().profile(sta_content::Profile::Fo4).unit(ship).build().unwrap();
+fn the_trade_menu_needs_a_trading_race_and_a_trader() {
+    use sta_content::Profile;
+    let opener = |profile: Profile, class: &str, denied: &[&str]| {
+        let mut unit = sta_content::UnitDef::new("fx_cruiser", class);
+        match class {
+            "cargo_ship" => unit.trade_cargo_capacity = Some(Fixed::from_int(10)),
+            "trading_station" => unit.trade_station = Some(sta_content::TradeStationDef {
+                transfer_rate: Fixed::ONE, profit_share: Fixed::ZERO, goods: Vec::new(),
+            }),
+            _ => unit.raw = Arc::new(sta_odf::resolve("fx_cruiser", &mut |_| Some("cargo_ship = 1\n".to_owned())).unwrap()),
+        }
+        let db = ContentDb::builder().profile(profile).unit(unit).build().unwrap();
         let rules = db.rules().clone().with_trade_denied(denied.iter().map(|race| (*race).to_owned()).collect());
-        let db = db.with_rules(rules);
-        let mut feed = feed(&Arc::new(db));
+        let mut feed = feed(&Arc::new(db.with_rules(rules)));
         Arc::make_mut(&mut feed.view).attrs.seats = vec![sta_sim::attrs::SeatView { player: feed.player, race: Some("alphan".into()), ..Default::default() }];
         fixed_opener(&feed, "trade")
     };
-    assert_eq!(opener(&[]), None);
-    assert_eq!(opener(&["betan"]), None);
-    assert_eq!(opener(&["alphan"]), Some(false));
+    for profile in Profile::ALL {
+        let rule = |shown| profile.is_armada2().then_some(shown);
+        for class in ["cargo_ship", "trading_station"] {
+            assert_eq!(opener(profile, class, &[]), rule(true), "{profile:?} {class}");
+            assert_eq!(opener(profile, class, &["betan"]), rule(true), "{profile:?} {class}");
+            assert_eq!(opener(profile, class, &["alphan"]), rule(false), "{profile:?} {class}");
+        }
+        assert_eq!(opener(profile, "craft", &[]), rule(false), "{profile:?}: the flag alone");
+    }
 }
 
 /// Install-gated, every Armada II family install that is set: the buttons of each class for each playable race, on

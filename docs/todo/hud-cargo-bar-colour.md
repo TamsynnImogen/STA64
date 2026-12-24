@@ -7,3 +7,4 @@
 ## Follow-ups
 
 - [ ] [FO3 FO4 Roots] The trade menu's own commands have no picture in these installs either. STA64 writes their names in the buttons; the original draws nothing there (static). Decide whether to keep the text.
+- [ ] [A2 FO3 FO4 Roots] Other buttons without an entry in the install's sprite tables, special weapons and build items, show their name in STA64 too, where the original draws nothing (static). Decide together with the trade commands.

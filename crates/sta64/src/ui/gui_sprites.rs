@@ -242,8 +242,9 @@ pub struct GuiActive(pub bool);
 #[derive(Component)]
 pub struct GuiButtonLabel;
 
-/// A button of the original that draws nothing while no sprite table of the install has its picture: no face and no
-/// label. It stays in place and can be clicked (read from the executable, static).
+/// A button of the original that draws nothing while no sprite table of the install has an entry for it: no face and no
+/// label. It stays in place and can be clicked (read from the executable, static). An entry whose texture is missing is
+/// not blank: the original fills it plain white (measured), STA64 keeps the button's own face.
 #[derive(Component)]
 pub struct BlankWithoutArt;
 
@@ -706,7 +707,9 @@ pub fn paint(
                 commands.entity(entity).remove::<ImageNode>();
             }
             // The widget painter fills the face again every frame.
-            if blank && has_sources && let Some(mut background) = background && background.0 != Color::NONE {
+            if blank && has_sources && let Some(mut background) = background && background.0 != Color::NONE
+                && ordered_sprites(&button.names, sprites.selected.as_ref(), sprites.global.as_ref(), sprites.race_first).is_empty()
+            {
                 background.0 = Color::NONE;
             }
         }
@@ -1031,7 +1034,7 @@ mod tests {
         fs::create_dir_all(data.join("textures/rgb")).unwrap();
         fs::write(data.join("sprites/gui_choice.spr"), b"@include parts.spr\n").unwrap();
         fs::write(data.join("sprites/parts.spr"), b"second chosen 0 0 2 2\npanel.0 chosen 0 0 2 2\npanel.1 chosen 2 0 2 2\n").unwrap();
-        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\n").unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\nlost missing 0 0 2 2\n").unwrap();
         let tga = |red: u8| {
             let mut bytes = vec![0u8; 18];
             bytes[2] = 2; // uncompressed true colour
@@ -1071,9 +1074,9 @@ mod tests {
             ))
             .add_child(label)
             .id();
-        let bare = |blank: bool, app: &mut App| {
+        let bare = |name: &str, blank: bool, app: &mut App| {
             let button = app.world_mut().spawn((
-                UiButton, WidgetState::Normal, GuiButton { names: vec!["nowhere".into()], keep_label: false },
+                UiButton, WidgetState::Normal, GuiButton { names: vec![name.into()], keep_label: false },
                 Node::default(), BackgroundColor(Color::WHITE),
             )).id();
             if blank {
@@ -1081,7 +1084,8 @@ mod tests {
             }
             button
         };
-        let (blank, faced) = (bare(true, &mut app), bare(false, &mut app));
+        let (blank, faced) = (bare("nowhere", true, &mut app), bare("nowhere", false, &mut app));
+        let lost = bare("lost", true, &mut app);
         let panel = app.world_mut().spawn((
             GuiImage::new("panel").with_frame(1).with_color(Color::srgb(0.2, 0.4, 0.6)),
             Node::default(),
@@ -1104,6 +1108,8 @@ mod tests {
         // Without art an opener draws nothing; any other button keeps STA64's face under its text.
         assert_eq!(app.world().get::<BackgroundColor>(blank).unwrap().0, Color::NONE);
         assert_eq!(app.world().get::<BackgroundColor>(faced).unwrap().0, Color::WHITE);
+        // An entry without its texture is no blank button either.
+        assert_eq!(app.world().get::<BackgroundColor>(lost).unwrap().0, Color::WHITE);
         assert_eq!(app.world().get::<ImageNode>(panel).unwrap().rect, Some(Rect::new(2.0, 0.0, 4.0, 2.0)));
         let nearest = app.world().get::<ImageNode>(panel).unwrap().image.clone();
         let linear = app.world().get::<ImageNode>(smooth_panel).unwrap().image.clone();
@@ -1116,7 +1122,7 @@ mod tests {
         assert_eq!(images.get(&linear).unwrap().sampler, ImageSampler::linear());
         assert_eq!(images.get(&nearest).unwrap().data, images.get(&linear).unwrap().data);
         assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 2);
-        assert_eq!(app.world().resource::<GuiSprites>().resolved.len(), 5);
+        assert_eq!(app.world().resource::<GuiSprites>().resolved.len(), 6);
         app.update();
         assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, nearest);
         assert_eq!(app.world().get::<ImageNode>(smooth_panel).unwrap().image, linear);
