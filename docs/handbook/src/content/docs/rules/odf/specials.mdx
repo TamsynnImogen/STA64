@@ -34,6 +34,7 @@ sources:
   - crates/sta_sim/src/colony/mod.rs
   - crates/sta_sim/src/specials/a1.rs
   - crates/sta_sim/src/specials/a1/mines.rs
+  - crates/sta_sim/src/specials/automatic.rs
   - crates/sta_sim/src/specials/rules.rs
   - crates/sta_sim/src/specials/a1_support.rs
   - crates/sta_sim/src/specials/probe.rs
@@ -339,8 +340,10 @@ weapon changes what the craft is doing, by keys of the weapon:
 no new target, switches it off (every game). The wormhole generator class
 starts with it on, and the cloak, cloak detection, reflection, regeneration,
 speed boost, area-effect, hologram and toggled-beam classes always have it on,
-whatever the file says. With `toggle = 0` a second order leaves point defence
-on, and it goes off only when its special energy runs out; a regeneration,
+whatever the file says. In the Armada II family switching point defence on
+takes its full `specialEnergyCost`, and while a reflector or a `special` point
+defence is on, a computer ship picks no other special. With `toggle = 0` a
+second order leaves point defence on, and it goes off only when its special energy runs out; a regeneration,
 speed boost or area effect goes off on a second order because its class forces
 the key. A self-destruct countdown is the exception: its class leaves `toggle`
 off, yet a second order cancels the countdown.
@@ -474,8 +477,9 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   with `cloakEnable` may be fired or switched on. The key does nothing for an
   ordinary weapon: a full cloak holds it with the key or without. A computer player picks
   only `cloakEnable` specials in every cloak state. The engage switches off
-  every toggled-on weapon except the cloak: a toggled point defence,
-  switched-on auras and boosts, sustained beams. Point defence does not read
+  every toggled-on weapon except the cloak: a toggled point defence, a
+  reflector (which may be switched on again and then stays on), switched-on
+  auras and boosts, sustained beams. Point defence does not read
   the cloak's hold: the Fleet Operations ordnance defence keeps firing from a
   full cloak, and a toggled point defence switched on again (with
   `cloakEnable`, from a full cloak) fires too, unless the weapons system is

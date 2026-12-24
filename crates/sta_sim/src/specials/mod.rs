@@ -67,6 +67,7 @@ pub(crate) mod rules;
 pub(crate) mod weapon_hold;
 pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
 pub use a1::researched_in_view as a1_weapon_researched;
+pub use automatic::computer_may_switch_on;
 pub(crate) use a1::pd_enabled;
 pub use a2::{follows_artillery, affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
 pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
@@ -217,11 +218,11 @@ pub fn point_defence_slot(db: &ContentDb, u: &UnitDef) -> Option<u8> {
 }
 
 /// Whether the pool holds enough energy to switch on a toggleable PD weapon.
-/// Switching off does not require energy.
+/// Switching off does not require energy. The Armada II family asks the full `specialEnergyCost` of every
+/// point defence class (read from the executable and the hooks, static).
 pub fn point_defence_has_energy(db: &ContentDb, weapon: &WeaponDef, energy: Option<Fixed>) -> bool {
-    let a1 = weapon.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
     match energy {
-        Some(energy) if db.weapon_features(weapon).pd_debt_timer || (db.profile().is_armada2() && !a1) => {
+        Some(energy) if db.weapon_features(weapon).pd_debt_timer || rules::special_gate(db.profile()).point_defence_full_cost => {
             energy >= weapon.energy_cost
         }
         Some(energy) => energy > Fixed::ZERO || weapon.energy_cost == Fixed::ZERO,
@@ -1336,8 +1337,8 @@ impl crate::Sim {
     }
 
     /// The stock devices' engage switches off every toggled-on weapon of the craft except the
-    /// cloak: a toggled point defence, switched-on auras and boosts, sustained beams (Armada II
-    /// family; read from the executable, static). The Fleet Operations cloak does so only with
+    /// cloak: a toggled point defence, a reflect weapon, switched-on auras and boosts, sustained beams
+    /// (Armada II family; read from the executable, static). The Fleet Operations cloak does so only with
     /// `disableWeapons` on (read from the hook DLLs, static). An immediate cloak runs no engage
     /// and switches nothing off. Acts on the engages said since event `from`.
     pub(crate) fn toggle_off_for_cloak(&mut self, db: &ContentDb, from: usize) {
@@ -1355,6 +1356,7 @@ impl crate::Sim {
                 continue;
             }
             self.weapons.switch_off_point_defence(db, id, def, &mut self.events);
+            self.specials.a1.drop_reflector(id);
             self.specials.a2.end_toggles(id);
         }
     }
@@ -1446,7 +1448,8 @@ pub(crate) fn fires_from_full_cloak(db: &ContentDb, def: &sta_content::UnitDef) 
 /// only the full cloak, so during the engage and the disengage a special is ordered as usual
 /// (read from the executables, static); the full cloak is [`cloak_lets_special`]'s.
 pub(crate) fn passes_cloak_hold(db: &ContentDb, weapon: &WeaponDef) -> bool {
-    db.a1_cloaked_special(weapon) || db.profile().is_armada2() && weapon.a2_special.is_some()
+    db.a1_cloaked_special(weapon)
+        || rules::special_gate(db.profile()).one_trigger && (weapon.a1_special.is_some() || weapon.a2_special.is_some())
 }
 
 /// The full-cloak gate of a special order: a fully cloaked craft may fire or switch on only a
@@ -1484,3 +1487,5 @@ mod a2_tests;
 mod probe_tests;
 #[cfg(test)]
 mod weapon_hold_tests;
+#[cfg(test)]
+mod cloak_gate_tests;

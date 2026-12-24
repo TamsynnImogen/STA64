@@ -403,6 +403,15 @@ pub fn a2_special_takes_order(view: &WorldView, db: &ContentDb, unit: EntityId, 
                 && !tech_beam_full(w, def, view.a1_specials.assimilated_for(unit).count()))
 }
 
+/// [`Sim::trigger_allows`] as far as the view shows it.
+pub(super) fn trigger_allows_in_view(view: &WorldView, db: &ContentDb, u: &crate::view::UnitView, w: &WeaponDef) -> bool {
+    let listed = |ids: &[EntityId]| ids.binary_search(&u.id).is_ok();
+    let a1 = &view.a1_specials;
+    (!u.flags.contains(UnitFlags::WEAPONS_OFF) || super::weapon_hold::overrides(w)
+            || super::passes_cloak_hold(db, w) && listed(&a1.cloak_weapon_holds))
+        && super::cloak_lets_special(u.flags, w, || listed(&a1.cloak_enhanced) || listed(&a1.cloak_fire_open))
+}
+
 /// Whether the selected ship can arm or activate this special now.
 pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
     if !a2_special_takes_order(view, db, unit, slot) {
@@ -418,10 +427,7 @@ pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
         return false;
     };
     a1::a1_special_active(view, unit, slot)
-        || (!u.flags.contains(UnitFlags::WEAPONS_OFF) || super::weapon_hold::overrides(w)
-                || super::passes_cloak_hold(db, w) && view.a1_specials.cloak_weapon_holds.binary_search(&unit).is_ok())
-            && super::cloak_lets_special(u.flags, w, || view.a1_specials.cloak_enhanced.binary_search(&unit).is_ok()
-                || view.a1_specials.cloak_fire_open.binary_search(&unit).is_ok())
+        || trigger_allows_in_view(view, db, u, w)
             && view.a1_specials.cooling.binary_search(&(unit, slot)).is_err()
             && u.energy.map_or(def.special_energy_max, |e| e[0]) >= w.energy_cost
 }
@@ -1221,7 +1227,7 @@ impl Sim {
 
     /// Whether the weapon trigger itself lets `caster` fire `weapon`: its weapons are not switched off or
     /// held (unless the weapon bypasses that), and a cloak lets it fire.
-    fn a2_trigger_allows(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, dip: Diplomacy<'_>) -> bool {
+    pub(super) fn trigger_allows(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, dip: Diplomacy<'_>) -> bool {
         let id = caster.id;
         let bypass = super::weapon_hold::overrides(weapon);
         let enabled = !caster.flags.contains(UnitFlags::WEAPONS_OFF)
@@ -1233,7 +1239,7 @@ impl Sim {
 
     fn ready_a2_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
         let id = caster.id;
-        self.a2_trigger_allows(db, caster, def, weapon, dip)
+        self.trigger_allows(db, caster, def, weapon, dip)
             && !self.specials.stasis(id, self.clock)
             && !self.specials.is_gemini(id)
             && !cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
@@ -1251,7 +1257,13 @@ impl Sim {
             })
             && self.ready_a2_cast(db, caster, def, weapon, cooldown, Diplomacy::new(&self.players, &self.relations))
             && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
-            && (!db.profile().is_armada2() || self.specials.cloak_state(caster.id).is_none() || weapon.base.cloak_enable == Some(true))
+            && self.computer_cloak_allows(db, caster.id, weapon)
+    }
+
+    /// Whether the computer's own choice of a special may take `weapon` as far as the cloak goes: in the Armada II
+    /// family only a `cloakEnable` one in every cloak state, an enhancer or not (read from the executable, static).
+    pub(super) fn computer_cloak_allows(&self, db: &ContentDb, id: EntityId, weapon: &WeaponDef) -> bool {
+        !super::rules::special_gate(db.profile()).one_trigger || self.specials.cloak_state(id).is_none() || weapon.base.cloak_enable == Some(true)
     }
 
     /// `special_order_approach` (#1769; measured on stock Armada II through the order path): a
@@ -1327,7 +1339,7 @@ impl Sim {
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
         // The trigger's own refusals (weapons off or held, a cloak that does not let it fire) keep the order.
-        self.a2_trigger_allows(db, caster, def, w, Diplomacy::new(&self.players, &self.relations))
+        self.trigger_allows(db, caster, def, w, Diplomacy::new(&self.players, &self.relations))
             && (self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
             .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
             || self.specials.energy_of(id).unwrap_or(def.special_energy_max) < w.energy_cost
@@ -1421,7 +1433,7 @@ impl Sim {
             && (self.specials.assimilated(id).any(|key| key == w.key) || a1::researched_in_world(db, &self.units, dip, &caster, w));
         let unready = self.a2_special_unready(db, id, slot);
         let refused = self.a2_special_refuses(db, id, slot, target);
-        if !may_use || !refused && !unready && self.a2_trigger_allows(db, &caster, def, w, dip) && self.a2_special_in_reach(db, id, slot, target) {
+        if !may_use || !refused && !unready && self.trigger_allows(db, &caster, def, w, dip) && self.a2_special_in_reach(db, id, slot, target) {
             return false;
         }
         if target != Target::None {
@@ -1529,7 +1541,7 @@ impl Sim {
         // (read from the executable, static).
         if self.a2_toggle_refire(db, id, slot, target) {
             let in_reach = self.a2_special_in_reach(db, id, slot, target);
-            if in_reach && !self.a2_trigger_allows(db, &caster, def, w, Diplomacy::new(&self.players, &self.relations)) {
+            if in_reach && !self.trigger_allows(db, &caster, def, w, Diplomacy::new(&self.players, &self.relations)) {
                 return Some(false);
             }
             if !self.a2_switch_off_dropped(db, id, slot, w) {

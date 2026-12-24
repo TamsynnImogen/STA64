@@ -1,4 +1,5 @@
-//! What differs between the games when a craft gets its weapons, and when a script writes its energy.
+//! What differs between the games when a craft gets its weapons, when a script writes its energy, and what a craft
+//! asks before it switches a special on.
 
 use sta_content::Profile;
 
@@ -30,5 +31,24 @@ pub(crate) fn mine_picks_enemies(profile: Profile) -> bool {
         Profile::Sta1Classic => false,
         // Read from the executables, static; the hooks leave the search alone.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+pub(crate) struct SpecialGate {
+    /// Every special passes one trigger test: the hold of the craft's own cloak does not count, a full cloak wants
+    /// `cloakEnable`, a cloak enhancer or a Fleet Operations cloak that leaves the weapons on. The computer's own
+    /// choice wants `cloakEnable` in every cloak state.
+    pub one_trigger: bool,
+    /// Switching a point defence on takes its full `specialEnergyCost`.
+    pub point_defence_full_cost: bool,
+}
+
+/// The Armada II family: read from the executables and the hooks, static. Armada I: not compared here.
+pub(crate) fn special_gate(profile: Profile) -> SpecialGate {
+    match profile {
+        Profile::Native | Profile::Sta1Classic => SpecialGate { one_trigger: false, point_defence_full_cost: false },
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            SpecialGate { one_trigger: true, point_defence_full_cost: true }
+        }
     }
 }

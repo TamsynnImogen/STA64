@@ -262,8 +262,9 @@ pub(crate) fn pd_enabled(db: &ContentDb, w: &WeaponDef) -> bool {
         || f.pd_energy && f.point_defense_cycles
 }
 
-fn active_enough(w: &WeaponDef, data: A1SpecialDef, energy: Fixed) -> bool {
+fn active_enough(db: &ContentDb, w: &WeaponDef, data: A1SpecialDef, energy: Fixed) -> bool {
     match data.kind {
+        Kind::PointDefense if super::rules::special_gate(db.profile()).point_defence_full_cost => energy >= w.energy_cost,
         Kind::Reflector | Kind::PointDefense => {
             energy >= w.energy_cost / Fixed::from_int(TICK_HZ as i32)
         }
@@ -382,7 +383,11 @@ pub fn a1_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
         || data.kind != Kind::DetectCloak
             && u.hull[0] > Fixed::ZERO
             && u.progress.is_none_or(|p| p >= Fixed::ONE)
-            && (!u.flags.contains(UnitFlags::WEAPONS_OFF) || super::weapon_hold::overrides(w))
+            && if super::rules::special_gate(db.profile()).one_trigger {
+                super::a2::trigger_allows_in_view(view, db, u, w)
+            } else {
+                !u.flags.contains(UnitFlags::WEAPONS_OFF) || super::weapon_hold::overrides(w)
+            }
             && view.a1_specials.stasis.binary_search(&unit).is_err()
             && view.a1_specials.copies.binary_search(&unit).is_err()
             && view
@@ -391,7 +396,7 @@ pub fn a1_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
                 .binary_search(&(unit, slot))
                 .is_err()
             && a1_special_researched(view, db, unit, slot)
-            && active_enough(w, data, u.energy.map_or(def.special_energy_max, |e| e[0]))
+            && active_enough(db, w, data, u.energy.map_or(def.special_energy_max, |e| e[0]))
 }
 
 pub fn a1_special_target_ok(
@@ -577,6 +582,18 @@ impl State {
     #[cfg(test)]
     pub(super) fn hold_stasis_for_test(&mut self, id: EntityId, until: Tick) {
         self.edit_hold(id, |h| h.stasis = until);
+    }
+
+    /// Switch off `id`'s reflect weapon ([`crate::Sim::toggle_off_for_cloak`]).
+    pub(super) fn drop_reflector(&mut self, id: EntityId) {
+        if self.reflector_of(id).is_some() {
+            self.edit_hold(id, |hold| hold.reflector = None);
+        }
+    }
+
+    /// The weapon of the reflect special `id` has switched on.
+    pub(super) fn reflector_of(&self, id: EntityId) -> Option<ContentKey> {
+        self.holds.get(id)?.reflector.map(|(_, key)| key)
     }
 
     /// Switch off `id`'s reflect weapon when it sets `overrideSubSystem` ([`super::weapon_hold`]).
@@ -780,21 +797,28 @@ impl Specials {
 impl Sim {
     fn ready_a1_cast(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
         let id = caster.id;
-        (super::weapon_hold::overrides(weapon)
-            || !caster.flags.contains(UnitFlags::WEAPONS_OFF)
-                && !self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock))
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        let trigger = if super::rules::special_gate(db.profile()).one_trigger {
+            self.trigger_allows(db, caster, def, weapon, dip)
+        } else {
+            super::weapon_hold::overrides(weapon)
+                || !caster.flags.contains(UnitFlags::WEAPONS_OFF)
+                    && !self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock)
+        };
+        trigger
             && !self.specials.stasis(id, self.clock)
             && !self.specials.is_gemini(id)
             && !self.specials.a1.cooling(id, slot, self.clock)
             && (self.specials.assimilated(id).any(|key| key == weapon.key)
-                || researched_in_world(db, &self.units, Diplomacy::new(&self.players, &self.relations), caster, weapon))
-            && active_enough(weapon, data, self.specials.energy_of(id).unwrap_or(def.special_energy_max))
+                || researched_in_world(db, &self.units, dip, caster, weapon))
+            && active_enough(db, weapon, data, self.specials.energy_of(id).unwrap_or(def.special_energy_max))
     }
 
     pub(super) fn ready_automatic_a1(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
         !self.specials.a1.holds.get(caster.id).is_some_and(|hold| hold.reflector.is_some_and(|(active, _)| active == slot))
             && self.ready_a1_cast(db, caster, def, weapon, data, slot)
             && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
+            && self.computer_cloak_allows(db, caster.id, weapon)
     }
 
     pub(crate) fn order_a1_special(
@@ -1057,8 +1081,13 @@ impl Sim {
             let mut reflector = hold.reflector;
             if let Some((_, key)) = reflector {
                 // With `overrideSubSystem` it goes off once when the weapons go down
-                // ([`super::weapon_hold`]), not on every tick they are.
-                let held = u.flags.contains(UnitFlags::WEAPONS_OFF) && !db.weapon(key).is_some_and(super::weapon_hold::overrides);
+                // ([`super::weapon_hold`]), not on every tick they are. The cloak's own hold does not
+                // switch it off either (Armada II family): the engage did so once
+                // ([`Sim::toggle_off_for_cloak`]), and it may be switched on again after that.
+                let held = u.flags.contains(UnitFlags::WEAPONS_OFF)
+                    && !db.weapon(key).is_some_and(|w| super::weapon_hold::overrides(w)
+                        || super::rules::special_gate(db.profile()).one_trigger
+                            && db.unit(u.def).is_some_and(|def| self.specials.cloak_only_weapon_hold(db, id, def, &self.subsystems)));
                 let drain = db.weapon(key).map_or(Fixed::ZERO, |w| {
                     w.energy_cost / Fixed::from_int(TICK_HZ as i32)
                 });
