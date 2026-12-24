@@ -350,9 +350,7 @@ impl Material for HullMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         if self.params.nmod.y == HullBlend::Add.code() {
             AlphaMode::Add
-        } else if self.params.nmod.y == HullBlend::Alpha.code() {
-            AlphaMode::Blend
-        } else if fade::blended(&self.params) {
+        } else if self.params.nmod.y == HullBlend::Alpha.code() || fade::blended(&self.params) {
             AlphaMode::Blend
         } else if self.params.cut.x > 0.5 {
             AlphaMode::Mask(0.5)

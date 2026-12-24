@@ -119,8 +119,8 @@ fn additive_parts_ignore_the_textures_alpha_and_take_the_light() {
     const X: [f32; 3] = [-3.0, -1.0, 1.0];
     const Y: [f32; 5] = [4.0, 2.0, 0.0, -2.0, -4.0];
     for (texture, x) in X.into_iter().enumerate() {
-        for normal in 0..3 {
-            part(x, Y[normal], texture, normal, HullBlend::Add, 1);
+        for (normal, y) in Y.into_iter().take(3).enumerate() {
+            part(x, y, texture, normal, HullBlend::Add, 1);
         }
         part(x, Y[3], texture, 2, HullBlend::Add, 0);
         part(x, Y[4], texture, 0, HullBlend::Alpha, 1);
