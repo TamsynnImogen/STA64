@@ -66,6 +66,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
+use super::rules::{FreighterRules, FreighterWork, NodeSearch};
 use super::{Economy, RESOURCES, cfg_of, node_resource};
 use crate::relations::Diplomacy;
 use crate::view::Relation;
@@ -146,22 +147,6 @@ fn trunc(v: Fixed) -> i64 {
     if b >= 0 { b >> 32 } else { -((-b) >> 32) }
 }
 
-/// Whether a freighter told to mine without a node unloads its cargo before it picks one (when a
-/// station takes it). Roots' engine replaces the mining step and picks at once (read from the
-/// executable, static).
-pub(crate) fn unloads_before_picking(db: &ContentDb) -> bool {
-    db.profile() != sta_content::Profile::Fo4
-}
-
-/// Whether a loaded freighter with no node left to pick stops where it is with its load aboard
-/// instead of taking it home. Roots' replacement mining step looks for a station there only when
-/// the freighter remembers one (set by a Mine order aimed at a station, `remembered`); without
-/// one it ends the order and the hold keeps its load (read from the executable, static). The
-/// other Armada II family engines take the cargo to the nearest station that takes it.
-pub(crate) fn stops_loaded_without_node(db: &ContentDb) -> bool {
-    db.profile() == sta_content::Profile::Fo4
-}
-
 /// Whether a freighter of `owner` whose mining step finds no node keeps its Mine order without a
 /// node and looks again every update, instead of ending the work. The Armada II family engines'
 /// stop handler orders a computer player's freighter to mine again without a node, and Roots'
@@ -170,14 +155,14 @@ pub(crate) fn stops_loaded_without_node(db: &ContentDb) -> bool {
 pub(crate) fn keeps_looking(db: &ContentDb, def: sta_core::ContentKey, owner: PlayerId, computer_seats: &[PlayerId]) -> bool {
     picks_in_step(db)
         && (computer_seats.contains(&owner)
-            || db.profile() == sta_content::Profile::Fo4
+            || FreighterRules::of(db.profile()).marked_freighters_resume_mining
                 && db.unit(def).and_then(|d| d.latinum_freighter).is_some_and(|l| l.stop_resumes_mining))
 }
 
 /// Whether the profile runs a freighter's own node choice (the Armada II family). Armada I (not
 /// measured) and Native keep STA64's earlier rule: the nearest node, chosen at the order.
 pub(crate) fn picks_in_step(db: &ContentDb) -> bool {
-    db.profile().is_armada2()
+    FreighterRules::of(db.profile()).work == FreighterWork::RunByFreighter
 }
 
 /// The resource nodes that have an orbital mining station: the planets an orbital station
@@ -524,7 +509,7 @@ impl Economy {
     /// there (`carried`: the one it carries, kept where the node has it). `None`: no node.
     pub(super) fn choose_node(&self, db: &ContentDb, units: &Entities, ctx: &mut PickCtx<'_>, freighter: &Entity, race: &str, carried: Option<u8>) -> Option<(EntityId, u8)> {
         let miner = db.unit(freighter.def)?;
-        let fleet_ops = db.profile().has_fo_hook();
+        let search = NodeSearch::of(db.profile());
         let owner = freighter.owner;
         let candidates = ctx.candidates(db, units);
         if candidates.is_empty() {
@@ -535,7 +520,7 @@ impl Economy {
             let seen = |id: EntityId| {
                 let mask = self.seen_mask(id);
                 let shift = u32::from(owner.0);
-                if fleet_ops { mask.checked_shr(shift).unwrap_or(0) != 0 } else { mask.checked_shr(shift).unwrap_or(0) & 1 != 0 }
+                search.sees(mask.checked_shr(shift).unwrap_or(0))
             };
             let mut best: Option<(Score, EntityId, u8)> = None;
             for n in nodes.filter(|n| seen(n.id)) {
@@ -551,7 +536,7 @@ impl Economy {
         let cfg = &db.rules().cfg;
         let cap = cfg.freighters_per_moon.unwrap_or(DEFAULT_FREIGHTERS_PER_MOON);
         let coefficient = cfg.resource_threat_penalty_coefficient.unwrap_or(DEFAULT_THREAT_PENALTY_COEFFICIENT);
-        let always_preferred = !fleet_ops && race == ALWAYS_PREFERRED_RACE;
+        let always_preferred = search == NodeSearch::OwnSightAndFreighterCount && race == ALWAYS_PREFERRED_RACE;
         let trickle_penalty = squared(Fixed::from_int(TRICKLE_PENALTY_RANGE as i32));
         let nodes: Vec<&Entity> = nodes.collect();
         let world = ctx.world;
@@ -565,8 +550,7 @@ impl Economy {
         let mut fallback: Option<(Score, EntityId)> = None;
         for n in nodes {
             let (count, sizes) = on_node.others(n.id, freighter.id);
-            let full = if fleet_ops { own_size.saturating_add(sizes) > cap } else { count >= cap };
-            if full {
+            if search.is_full(count, sizes, own_size, cap) {
                 continue;
             }
             // The most the node holds of anything the freighter carries.
@@ -578,7 +562,7 @@ impl Economy {
                 .filter(|&m| m > Fixed::ZERO);
             let Some(most) = most else { continue };
             let d = dist_sq_3d(freighter.pos, n.pos);
-            let pen = if fleet_ops {
+            let pen = if search == NodeSearch::LaterTeamsSightAndFreighterSizes {
                 // The hooks read one fixed cell for every node (see the module notes): the same
                 // amount for every node, so STA64 adds none (interim, inferred, not measured). It
                 // cannot change the preferred ranking; in the fallback a nonzero corner threat
