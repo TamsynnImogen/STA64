@@ -27,7 +27,7 @@ directly above the statement and its attributes:
     // profile-guard: allow, <why this cannot be a rule>
 
 Above a statement that holds a closure, a `match` or a struct value it covers the tests in there too, but
-not the bodies of `if`, loops, functions and arms. `check` lists the added ones, for the reviewer, and
+not in the `{}` bodies of `if`, `else`, loops, functions and arms, nor in plain blocks. `check` lists the added ones, for the reviewer, and
 warns about a `profile-guard` comment that is not in this form or belongs to no test.
 """
 import argparse
@@ -66,9 +66,9 @@ ALLOW = re.compile(r":\s*allow,\s*(\S.{9,})")
 CLOSURE = re.compile(r"\|[^|;{}=]*\|")
 ITEM = re.compile(r"\s*(?:pub\b(?:\s*\([^)]*\))?\s*)?(?:(fn|unsafe|async|extern|mod|struct|enum|union|trait|impl|macro_rules)"
                   r"|(const\s+(?:unsafe\s+)?fn)|(use|const|static|type|let))\b(?!\s*:)")
-# Statements whose block has statements of its own, so that a comment above does not reach into it.
-BLOCK = re.compile(r"(?:#!?\[.*?\]\s*|'\w+\s*:\s*)*(?:$|(?:pub|fn|unsafe|async|extern|mod|struct|enum|union|trait|impl"
-                   r"|macro_rules|if|else|for|while|loop)\b|const\s+(?:unsafe\s+)?fn\b)", re.S)
+# Words in front of a block that has statements of its own, so that a comment above does not reach into it.
+BLOCK = re.compile(r"\b(?:if|else|for|while|loop|unsafe|async|fn|mod|struct|enum|union|trait|impl|extern|macro_rules)\b")
+NESTED = re.compile(r"[(\[{][^()\[\]{}]*[)\]}]")
 
 
 class Error(Exception):
@@ -298,13 +298,23 @@ def full_match(code: str, start: int, end: int, names: list, enums: tuple) -> li
 Part = namedtuple("Part", "start end above")  # above: the part whose comment covers this one too, or None
 
 
+def has_statements(head: str) -> bool:
+    """Whether the block behind `head` is a body: of an item, `if`, `else`, a loop or an arm, or a plain block."""
+    n = 1
+    while n:
+        head, n = NESTED.subn("", head)
+    head = head.rpartition("=>")[2]
+    return not head.strip() or BLOCK.search(head) is not None
+
+
 def parts(code: str) -> list:
     """The statements of a file, in order.
 
     A block ends a statement, except the one around a single expression after `=>` or closure parameters:
     rustfmt adds and removes that one."""
     found, start, above = [], 0, None
-    stack = []  # (whether the bracket holds statements, `above` behind it, whether it ends an arm)
+    head = 0  # where the text in front of the next bracket begins, inside the innermost open one
+    stack = []  # (whether the bracket holds statements, `above` and `head` behind it, whether it ends an arm)
     i, closure = 0, None  # closure: where the last closure parameters end
 
     def cut(end: int):
@@ -324,30 +334,35 @@ def parts(code: str) -> list:
             i = max(skip(code, at), i)
             closure = i if c == "|" and i > at + 1 else closure
         elif c in ";,":
+            head = i
             if splits:
                 cut(i)
         elif c in "([":
-            stack.append((False, above, False))
+            stack.append((False, above, head, False))
+            head = i
         elif c == "{":
-            head = code[start:at].strip()
-            arm = splits and head.endswith("=>")
+            arm = splits and code[start:at].rstrip().endswith("=>")
             end = close(code, at)
             if (arm or closure and not code[closure:at].strip()) and find(code, i, end, ";") == end:
-                stack.append((False, above, arm))
+                stack.append((False, above, head, arm))
+                head = i
                 continue
+            body = has_statements(code[head:at])
+            inside = len(found) if code[start:at].strip() else above
             cut(at)
             start = i
-            inside = len(found) - 1 if head else above
-            stack.append((True, above if splits else inside, False))
-            above = None if splits and (arm or BLOCK.match(head)) else inside
+            stack.append((True, above if splits else inside, head, False))
+            above, head = None if body else inside, i
         elif stack:
-            statements, behind, arm = stack.pop()
+            statements, above_after, head, arm = stack.pop()
             if statements:
                 cut(at)
                 start = i
             elif arm:
                 cut(i)
-            above = behind
+            above = above_after
+            if statements and (not stack or stack[-1][0]) or arm:
+                head = i
     cut(len(code))
     return found
 

@@ -121,6 +121,8 @@ class Lines(unittest.TestCase):
                      f"#[allow(dead_code)]\n{ok}\nlet x = Profile::Fo4;",
                      f"{ok}\nif a\n    && p == Profile::Fo4\n{{ f() }}",
                      f"{ok}\nlet x = a.filter(|q| {{\n    let y = 1;\n    q == Profile::Fo4\n}});",
+                     f"{ok}\nfor x in y.map(|q| {{\n    b();\n    q == Profile::Fo4\n}}) {{\n    c();\n}}",
+                     f"{ok}\nlet x = match y {{\n    A if z => S {{ b: p == Profile::Fo4 }},\n    _ => T,\n}};",
                      f"{ok}\nlet x = S {{\n    a: 1,\n    b: p == Profile::Fo4,\n}};",
                      f"{ok}\nlet x = match p {{\n    Profile::Fo4 => 1,\n    _ => 2,\n}};"):
             self.assertEqual(self.allowed(code, why), [], code)
@@ -130,6 +132,11 @@ class Lines(unittest.TestCase):
     def test_the_allow_comment_does_not_reach_into_bodies_or_the_next_statement(self):
         ok = "// profile-guard: allow, restores old snapshots"
         for code in (f"b(); {ok}\na(Profile::Fo4);", f"{ok}\nfn f() {{\n    a(Profile::Fo4);\n}}",
+                     f"{ok}\nlet Some(x) = y else {{\n    b();\n    a(Profile::Fo4);\n}};",
+                     f"{ok}\nlet x = if y {{\n    a(Profile::Fo4)\n}} else {{ 1 }};",
+                     f"{ok}\nlet x = y.map(|q| {{\n    if q {{\n        a(Profile::Fo4);\n    }}\n}});",
+                     f"{ok}\nlet x = y.map(|q| {{\n    b();\n    if q {{\n        a(Profile::Fo4);\n    }}\n}});",
+                     f"{ok}\nfor x in y.map(|q| {{\n    b();\n    q\n}}) {{\n    a(Profile::Fo4);\n}}",
                      f"{ok}\nif x {{\n    a(Profile::Fo4);\n}}", f"{ok}\nb();\na(Profile::Fo4);",
                      f"{ok}\nmatch x {{\n    A => {{\n        b();\n        a(Profile::Fo4);\n    }}\n}}"):
             self.assertEqual(self.allowed(code, None), ["no counted statement on this line or directly below"], code)
