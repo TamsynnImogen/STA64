@@ -435,6 +435,13 @@ impl Vfs {
         &self.layers
     }
 
+    /// The mods of the mounted chain, the active one first, then its parents: the layers that are folders of the
+    /// install's `Mods`. Empty for the base game and for a data folder mounted directly.
+    pub fn mod_names(&self) -> Vec<&str> {
+        let is_mod = |l: &&Layer| l.root.parent().and_then(Path::file_name).is_some_and(|dir| dir.eq_ignore_ascii_case("Mods"));
+        self.layers.iter().filter(|_| !self.flat_install).filter(is_mod).map(Layer::name).collect()
+    }
+
     /// An original game's data folder was mounted directly, independently of
     /// any host mod chain its directory happens to be stored inside.
     pub fn is_flat_install(&self) -> bool {
