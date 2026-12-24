@@ -1,4 +1,4 @@
-# PR #0: one cloak gate for every special, reflector and point defence count as in use
+# PR #2662: one cloak gate for every special, reflector and point defence count as in use
 
 Evidence grade: read from the executables and the hooks, static.
 
