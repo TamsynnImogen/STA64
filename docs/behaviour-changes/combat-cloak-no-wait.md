@@ -1,4 +1,4 @@
-# PR #0: a plain cloak has no wait before decloaking
+# PR #2661: a plain cloak has no wait before decloaking
 
 Evidence grade: the wait of both cloak classes and the press kept while a plain cloak engages measured in Roots; the other games and the other rows read from the executables and the hooks, static.
 
