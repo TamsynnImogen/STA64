@@ -1,11 +1,11 @@
 # ADR 0007: UI text, markup and icon formats
 
 - **Status:** proposed; approved by Cedric 2026-12-24; accepted once Tammy
-  approves the pull request that records this (#PRNUM)
+  approves the pull request that records this (#2563)
 - **Date:** 2026-11-13
 - **Deciders:** Tammy and Cedric (accepted when both approve the PR that
   merges this file; not binding before). Cedric approved on 2026-12-24;
-  Tammy's approval is recorded by #PRNUM.
+  Tammy's approval is recorded by #2563.
 - **Relates to:** [MODDING_DECISIONS.md](../MODDING_DECISIONS.md) D1, D3 and
   its "Not in v1" list; WORKPLAN UI-03, UI-12, UI-16, UI-27
 

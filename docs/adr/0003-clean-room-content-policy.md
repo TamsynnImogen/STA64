@@ -75,7 +75,7 @@ Consequences: a follow-up package draws the hull-hit effect under the Stock look
 
 ### Amendment 2026-12-24 (proposed): words a modder types
 
-*Proposed by Cedric on 2026-12-24; in effect once Tammy approves the pull request that records it (#PRNUM). Until then the rules above apply unchanged.*
+*Proposed by Cedric on 2026-12-24; in effect once Tammy approves the pull request that records it (#2563). Until then the rules above apply unchanged.*
 
 The modder's handbook may print the fixed words a modder has to type into a file for the game to understand it, such as class labels and the words for the kinds of start position. Names of units, maps and missions stay out.
 

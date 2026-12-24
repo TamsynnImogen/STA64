@@ -1,7 +1,7 @@
 # ADR 0009: Sprite colours in a storage buffer
 
 - **Status:** proposed; approved by Cedric 2026-12-24; accepted once Tammy
-  approves the pull request that records this (#PRNUM)
+  approves the pull request that records this (#2563)
 - **Date:** 2026-11-20 (S2 and S3 amended 2026-11-23, S5 amended 2026-11-26, 2026-12-03 and 2026-12-05)
 - **Deciders:** Tammy and Cedric (accepted when both approve the PR that
   merges this file; not binding before). Agents do not merge it. The
@@ -12,7 +12,7 @@
   (2026-12-03, issue #1457) was accepted by Cedric on 2026-12-03. The third
   amendment of S5 (2026-12-05, issue #1141) changes how the mark is applied,
   not what it promises; it is open for the same review. Cedric approved the ADR
-  with its amendments on 2026-12-24; Tammy's approval is recorded by #PRNUM. The
+  with its amendments on 2026-12-24; Tammy's approval is recorded by #2563. The
   open questions below stay open.
 - **Relates to:** [ADR 0004](0004-modding-v1.md) D12; [ADR 0003](0003-clean-room-content-policy.md);
   WORKPLAN RND-22; issue #1020; PR #1000 (open draft, the earlier

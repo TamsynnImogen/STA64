@@ -1,4 +1,4 @@
-# Decisions of 2026-12-24: ADR approvals, updates from GitHub Releases, players who leave (#PRNUM)
+# Decisions of 2026-12-24: ADR approvals, updates from GitHub Releases, players who leave (#2563)
 
 ## Follow-ups
 

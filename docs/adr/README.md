@@ -9,16 +9,16 @@ stated in AGENTS.md, "Decisions: ADRs and experiments".
 |---|---|---|---|
 | [0001](0001-engine-choice.md) | Bevy for the client; simulation, formats and tools independent of it | accepted (foundational) | 2026-11-07 |
 | [0002](0002-deterministic-simulation.md) | Deterministic simulation rules | accepted (foundational) | 2026-11-07 |
-| [0003](0003-clean-room-content-policy.md) | No game content, converted content or research in the repository or a release | accepted | 2026-11-07, extended 2026-11-13; amendment proposed 2026-12-24 (#PRNUM) |
+| [0003](0003-clean-room-content-policy.md) | No game content, converted content or research in the repository or a release | accepted | 2026-11-07, extended 2026-11-13; amendment proposed 2026-12-24 (#2563) |
 | [0004](0004-modding-v1.md) | Modding v1, D1 to D13 (formerly `docs/MODDING_DECISIONS.md`) | accepted | 2026-11-11, amended 2026-11-12 |
 | [0005](0005-network-after-net-01.md) | Network model after NET-01, N1 to N6 (formerly `docs/NET_DECISIONS.md`) | accepted | 2026-11-12 |
 | [0006](0006-fo-profile-detection-order.md) | Profile detection order for Fleet Operations installs | accepted | 2026-11-12 |
-| [0007](0007-ui-text-and-icons.md) | UI text, markup and icon formats, T1 to T8 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #PRNUM | 2026-11-13 |
-| [0008](0008-stock-hud-aspect.md) | Stock HUD on windows wider or narrower than its layout sheet, H1 to H7 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #PRNUM | 2026-11-14 |
-| [0009](0009-sprite-colours-in-a-storage-buffer.md) | Sprite colour and fade in a storage buffer instead of per-node materials, S1 to S6 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #PRNUM | 2026-11-20, S2 and S3 amended 2026-11-23 |
-| [0010](0010-save-and-load.md) | Save and load: compatibility, container, mission script state, scope of v1, mission saves by re-run, script save calls, mission-made overrides as sim state, V1 to V10 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #PRNUM | 2026-11-27, extended 2026-12-15 |
+| [0007](0007-ui-text-and-icons.md) | UI text, markup and icon formats, T1 to T8 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #2563 | 2026-11-13 |
+| [0008](0008-stock-hud-aspect.md) | Stock HUD on windows wider or narrower than its layout sheet, H1 to H7 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #2563 | 2026-11-14 |
+| [0009](0009-sprite-colours-in-a-storage-buffer.md) | Sprite colour and fade in a storage buffer instead of per-node materials, S1 to S6 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #2563 | 2026-11-20, S2 and S3 amended 2026-11-23 |
+| [0010](0010-save-and-load.md) | Save and load: compatibility, container, mission script state, scope of v1, mission saves by re-run, script save calls, mission-made overrides as sim state, V1 to V10 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #2563 | 2026-11-27, extended 2026-12-15 |
 | [0011](0011-group-movement.md) | Group movement: formations per base game, pace by the slowest member, one route per group, G1 to G14 | accepted | 2026-11-27 |
-| [0012](0012-vendored-patched-lua.md) | A vendored, patched Lua for reproducible mission scripts, L1 to L3 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #PRNUM | 2026-11-27 |
+| [0012](0012-vendored-patched-lua.md) | A vendored, patched Lua for reproducible mission scripts, L1 to L3 | proposed; approved by Cedric 2026-12-24; accepted once Tammy approves #2563 | 2026-11-27 |
 | [0013](0013-presentation-as-data.md) | Presentation is data (style keys, a presentation ODF, layout ODFs, no player look setting); Armada II Refit is a separate mod, P1 to P12; proposes amendments to 0004 D11, D12 and 0008 H5 | proposed | 2026-12-13 |
 | [0014](0014-desktop-maintenance.md) | Desktop maintenance, updates from GitHub Releases, optional mod update metadata | proposed | 2026-12-14, amended 2026-12-24 (still proposed) |
 | [0015](0015-enforced-simulation-determinism.md) | Enforcing ADR 0002 mechanically: clippy rules per simulation crate, constants as `Fixed`, a mission golden scenario, E1 to E7 | proposed | 2026-12-17 |
