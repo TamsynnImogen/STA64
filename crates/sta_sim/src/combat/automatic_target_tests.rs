@@ -20,7 +20,7 @@ fn v(x: i32, z: i32) -> Vec3 {
     Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
 }
 
-/// The approach scene's units, a shooter of the exempt race, and a nebula that hides its contents.
+/// The approach scene's units, a shooter of the exempt race, an armed station, and a nebula that hides its contents.
 fn db(profile: Profile) -> Arc<ContentDb> {
     let base = approach_tests::db(profile, Some(1100));
     let mut builder = ContentDb::builder().profile(profile).features(base.features().clone());
@@ -33,10 +33,14 @@ fn db(profile: Profile) -> Arc<ContentDb> {
     let mut exempt = base.unit(base.key("st_destroy").unwrap()).unwrap().clone();
     exempt.odf = "st_exempt".into();
     exempt.race = "Species8472".into();
+    let ship = base.unit(base.key("st_destroy").unwrap()).unwrap();
+    let mut station = UnitDef::new("st_station", "starbase");
+    (station.race, station.radius, station.sensor, station.hull) = (ship.race.clone(), ship.radius, ship.sensor, ship.hull);
+    station.hardpoints = ship.hardpoints.clone();
     let text = "classLabel = \"nebula_obj\"\nunitName = \"st_hide\"\ncraft_speed_coefficient = 1\nhideContents = 1\n";
     let (nebula, _) = sta_content::odf::load_with(Default::default(), &Default::default(), &["st_hide".to_owned()], &mut |_, version| (version == 0).then(|| text.to_owned())).unwrap();
     let nebula: UnitDef = nebula.units().next().unwrap().clone();
-    Arc::new(builder.unit(exempt).unit(nebula).build().unwrap().with_rules(base.rules().clone()))
+    Arc::new(builder.unit(exempt).unit(station).unit(nebula).build().unwrap().with_rules(base.rules().clone()))
 }
 
 fn game(profile: Profile, control: Control, nebula: bool) -> Sim {
@@ -128,6 +132,46 @@ fn a_computers_attack_stays_on_its_new_derelict_until_a_living_enemy_is_in_reach
                     }
                     assert_eq!(sim.weapons.attack_of(shooter), Some(crewed), "{what}: a living enemy");
                 }
+            }
+        }
+    }
+}
+
+/// A computer's armed station under a script's attack order does as a craft does (read from the executable,
+/// static), and the match can be saved and loaded at every point of it.
+#[test]
+fn a_computers_station_stays_on_its_new_derelict_and_the_match_saves() {
+    for profile in ARMADA_TWO {
+        for (control, computer) in [(Control::Ai("any".into()), true), (Control::Human, false)] {
+            let what = format!("{profile:?} {control:?}");
+            let mut sim = game(profile, control, false);
+            let target = put(&mut sim, "st_target", PlayerId(2), v(0, 250));
+            sim.units.get_mut(target).unwrap().crew = Some([Fixed::from_int(50); 2]);
+            let station = put(&mut sim, "st_station", PlayerId(1), v(0, 0));
+            assert_eq!(sim.units.get(station).unwrap().kind, crate::world::EntityKind::Station, "{what}");
+            let loads = |sim: &Sim, when: &str| {
+                let loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(sim.content().unwrap())));
+                let loaded = loaded.unwrap_or_else(|why| panic!("{what}: {when}: {why:?}"));
+                assert_eq!(loaded.digest(), sim.digest(), "{what}: {when}");
+                assert_eq!(loaded.weapons.attack_of(station), sim.weapons.attack_of(station), "{what}: {when}");
+            };
+            let attack = CommandKind::Order(Order::Attack { units: vec![station], target });
+            WorldSource::step(&mut sim, &[Command { player: PlayerId::SCRIPT, seq: 0, kind: attack }]);
+            assert_eq!(sim.weapons.attack_of(station), Some(target), "{what}: before");
+            WorldSource::step(&mut sim, &[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(target, Fixed::ZERO)) }]);
+            loads(&sim, "as the crew goes");
+            for _ in 0..10 {
+                WorldSource::step(&mut sim, &[]);
+            }
+            assert_eq!(sim.weapons.attack_of(station), computer.then_some(target), "{what}: after");
+            loads(&sim, "on the derelict");
+            if computer {
+                let crewed = put(&mut sim, "st_target", PlayerId(2), v(100, 300));
+                for _ in 0..10 {
+                    WorldSource::step(&mut sim, &[]);
+                }
+                assert_eq!(sim.weapons.attack_of(station), Some(crewed), "{what}: a living enemy");
+                loads(&sim, "on the living enemy");
             }
         }
     }

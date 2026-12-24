@@ -1065,6 +1065,7 @@ impl Sim {
         self.step_green_flee();
         self.step_ai_retreat();
         self.step_scripted();
+        self.stations_leave_derelicts();
         self.step_fighters();
         self.step_ferengi();
         let gravity_wells = self.gravity_wells();

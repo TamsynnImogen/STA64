@@ -249,8 +249,8 @@ impl Scripted {
     pub(crate) fn stand_down(&mut self, id: EntityId) {
         self.rows.insert(id, Job::StandDown);
     }
-    /// The attack of `id` lost the target it was given for and goes on as one without a target. A unit under
-    /// another task keeps that.
+    /// The attack of the craft `id` lost the target it was given for and goes on as one without a target. A craft
+    /// under another task keeps that. Only craft have rows here: a snapshot refuses any other.
     pub(crate) fn attack_on_without_a_target(&mut self, id: EntityId) {
         if self.rows.get(id).is_none() {
             self.rows.insert(id, Job::AttackAny);
