@@ -177,6 +177,7 @@ pub(super) fn draw(
                         object,
                         extras,
                         can_change_objects,
+                        object.is_some() || (document.is_some() && can_change_objects),
                         &editing.strings,
                     )
                 })

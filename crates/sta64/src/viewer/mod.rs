@@ -567,7 +567,7 @@ fn rebuild(
         team: teams.0[browser.team].1,
         borg: browser.borg,
         sprites: &tables.0,
-        damaged: browser.damaged,
+        damage: if browser.damaged { model_scene::DamageNodes::All } else { model_scene::DamageNodes::Whole },
         normal_maps: browser.normal_maps,
         parts: None,
         model_key: name.clone(),

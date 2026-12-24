@@ -318,7 +318,7 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
                     SettingToggle(SettingKey::StrategicIcons),
                 ));
                 if info.team_colors {
-                    col.spawn((checkbox(t, &tr("Team Colors"), s.roots_team_colors), SettingToggle(SettingKey::TeamColors)));
+                    col.spawn((checkbox(t, &tr("Team Colors"), s.team_colors), SettingToggle(SettingKey::TeamColors)));
                 }
             });
         });

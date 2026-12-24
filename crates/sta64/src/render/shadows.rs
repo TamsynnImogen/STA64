@@ -270,7 +270,7 @@ pub fn proxy_layers(mesh: Option<&RenderLayers>) -> RenderLayers {
 fn add_proxies(
     mut commands: Commands,
     caster: Res<CasterMaterial>,
-    fresh: Query<(Entity, &Mesh3d, Option<&RenderLayers>), (With<HullPart>, Without<Proxied>, Without<ShadowProxy>)>,
+    fresh: Query<(Entity, &Mesh3d, Option<&RenderLayers>, &HullPart), (Without<Proxied>, Without<ShadowProxy>)>,
     changed: Query<(&Mesh3d, &Proxied), Changed<Mesh3d>>,
     mut proxies: Query<&mut Mesh3d, (With<ShadowProxy>, Without<Proxied>)>,
     orphans: Query<Entity, (With<ShadowProxy>, Without<ChildOf>)>,
@@ -278,7 +278,7 @@ fn add_proxies(
     for e in &orphans {
         commands.entity(e).try_despawn();
     }
-    for (e, mesh, layers) in &fresh {
+    for (e, mesh, layers, _) in fresh.iter().filter(|(.., part)| !part.effect) {
         let proxy = commands
             .spawn((
                 ShadowProxy,

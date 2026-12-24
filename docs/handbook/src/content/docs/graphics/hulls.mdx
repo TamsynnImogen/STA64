@@ -67,12 +67,27 @@ repaired the part grows back with the repair progress.
 ### SOD bump maps
 
 In the effective `ART_CFG.h`, set `#define A2FO_BUMP_SUFFIX "_bump"`
-(alias `BumpTextureSuffix`) to enable height shading in Stock and discover
-height maps in Stock and Refit. A diffuse named `mymod_hull` then looks for
-`mymod_hull_bump.dds` or `mymod_hull_bump.tga`. A height slot in the SOD
-takes precedence even when its file is missing. The normal comes from the
-height gradient, so lighting can differ from the extension's DOT3 path.
-Without a valid suffix Stock keeps the flat look and Refit can still use
+(alias `BumpTextureSuffix`) to enable relief in Stock and discover
+bump maps in Stock and Refit. A diffuse named `mymod_hull` then looks for
+`mymod_hull_bump.dds` or `mymod_hull_bump.tga`. A bump slot in the SOD
+takes precedence even when its file is missing.
+
+The file type decides how the picture is read, not its content:
+
+| File | Holds | How it is read |
+|---|---|---|
+| `.dds` | a finished normal map | red above the middle tilts the surface towards +u, green above the middle towards +v (down the picture); blue points out of the hull. This is the Direct3D convention: flip green in maps made for OpenGL |
+| `.tga` | a height map | the red channel is the height; the surface tilts away from rising heights, by the difference between the next and the previous pixel |
+
+A greyscale height picture saved as DDS is read as a normal map and turns the
+hull black: save it as TGA. A normal map saved as TGA is read as heights and
+gives weak, wrong relief. Keep the vectors of a normal map at full length;
+Stock lights shorter ones darker. Mirrored UVs are fine: the directions
+follow them.
+
+There is no strength setting: the slope in the map is the slope that is lit.
+In Stock a bump-mapped hull takes no ambient light, so the side away from
+every light is black except for glow and emissive maps. Without a valid suffix Stock keeps the flat look and Refit can still use
 the authored height slot.
 
 ### Specular and emissive maps
@@ -189,9 +204,10 @@ switch. Dock and yard repair exists (`crates/sta_sim/src/repair`). See
 
 ### Team colours
 
-In Roots, hulls show no team or race colour until the player turns on **Team
-Colors** (Options, Graphics page; `roots_team_colors = true` in `settings.cfg`).
-It is off by default, as in the original. While it is off:
+In Fleet Operations 4 and Roots, hulls show no team or race colour until the
+player turns on **Team Colors** (Options, Graphics page; `team_colors = true` in
+`settings.cfg`). It is off by default, as in the originals; Fleet Operations 4
+itself hides the check box. While it is off:
 
 - the team groups (`team*` materials) of every model (ships, stations,
   construction, placement ghosts, last-seen copies, holographic projections,

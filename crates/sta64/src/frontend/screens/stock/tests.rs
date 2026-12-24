@@ -98,7 +98,7 @@ fn node_rect(app: &App, e: Entity) -> Rect {
     Rect::new(px(n.left), px(n.top), px(n.left) + px(n.width), px(n.top) + px(n.height))
 }
 
-fn dropdown_of(app: &mut App, row: usize, col: Col) -> Entity {
+pub(super) fn dropdown_of(app: &mut App, row: usize, col: Col) -> Entity {
     app.world_mut().query::<(Entity, &SeatDrop)>().iter(app.world()).find(|(_, d)| d.row == row && d.col == col).map(|(e, _)| e).unwrap()
 }
 
@@ -884,6 +884,90 @@ fn the_faction_dropdown_lists_the_playable_factions_in_skirmish_order() {
         assert_eq!(seat.race, crate::frontend::screens::data::RANDOM_SIDE);
         assert_eq!(d.value(), Some("Random"));
     }
+}
+
+#[test]
+fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
+    for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+        let mut data = ScreenData::fake();
+        data.races = Arc::new(crate::testsupport::races_barring_one());
+        Arc::make_mut(&mut data.maps[1].def).objective = sta_content::MapObjective::CaptureTheFlag;
+        let mut app = app_with(data.clone(), None, 1.0);
+        app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+        go(&mut app, Screen::Setup);
+        // Changing to the game type puts a barred side back to Random.
+        app.world_mut().resource_mut::<SetupDraft>().seats[0].race = "barred".into();
+        app.world_mut().resource_mut::<SetupDraft>().set_map(&data, 1);
+        settle(&mut app);
+        assert_eq!(app.world().resource::<SetupDraft>().seats[0].race, crate::frontend::screens::data::RANDOM_SIDE);
+        // It can still be chosen; then there is no launch, and the screen says why.
+        if layout == ScreenLayout::Stock {
+            let field = dropdown_of(&mut app, 0, Col::Race);
+            assert_eq!(app.world().get::<Dropdown>(field).unwrap().options, ["Random", "free", "barred"]);
+            pick(&mut app, field, 2);
+        } else {
+            press(&mut app, Act::Cycle(0, Col::Race));
+            press(&mut app, Act::Cycle(0, Col::Race));
+        }
+        assert_eq!(app.world().resource::<SetupDraft>().seats[0].race, "barred", "{layout:?}");
+        assert!(app.world().resource::<SetupDraft>().to_setup(&data).is_none());
+        assert!(!app.world_mut().query::<&Act>().iter(app.world()).any(|act| *act == Act::Launch), "{layout:?}");
+        let says = |app: &mut App| {
+            app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).any(|t| t.text.contains("barred cannot be played"))
+                || app.world_mut().query::<&Text>().iter(app.world()).any(|t| t.0.contains("barred cannot be played"))
+        };
+        assert!(says(&mut app), "{layout:?}");
+        // Random never draws it.
+        app.world_mut().resource_mut::<SetupDraft>().seats[0].race = String::new();
+        settle(&mut app);
+        assert!(!says(&mut app));
+        let mut draft = app.world().resource::<SetupDraft>().clone();
+        for seed in 0..32 {
+            draft.seed = seed;
+            assert!(draft.to_setup(&data).unwrap().players.iter().all(|p| p.race == "free"));
+        }
+    }
+}
+
+/// Eight sides and Random, and eight teams and Observer, are nine rows each.
+#[test]
+fn a_full_side_or_team_list_opens_without_scrolling() {
+    use crate::ui::theme::{DropdownPopup, ScrollArea};
+    let mut data = ScreenData::fake();
+    data.races = Arc::new(Races::from_defs((0..8).map(|i| race(&format!("side{i}"), i)).collect()));
+    let map = Arc::make_mut(&mut data.maps[0].def);
+    let first = map.starts[0].clone();
+    map.starts = (0..8).map(|slot| sta_content::StartPos { slot, ..first.clone() }).collect();
+    let mut app = app_with(data, None, 1.0);
+    go(&mut app, Screen::Setup);
+    for col in [Col::Race, Col::Team] {
+        let field = dropdown_of(&mut app, 0, col);
+        kit_click(app.world_mut(), field);
+        settle(&mut app);
+        let area = *app.world_mut().query_filtered::<&ScrollArea, With<DropdownPopup>>().single(app.world()).unwrap();
+        assert_eq!((area.count, area.rows), (9, 9), "{col:?}");
+        kit_click(app.world_mut(), field);
+        settle(&mut app);
+    }
+}
+
+#[test]
+fn escape_on_an_open_list_keeps_the_options_page() {
+    use crate::ui::theme::{DropdownPopup, KitFocus, KitKey, kit_key};
+    let mut app = app();
+    let graphics = Screen::SettingsPage(OptionsPage::Graphics);
+    go(&mut app, graphics);
+    let field = app.world_mut().query_filtered::<Entity, With<Dropdown>>().iter(app.world()).next().unwrap();
+    app.world_mut().resource_mut::<KitFocus>().0 = Some(field);
+    kit_click(app.world_mut(), field);
+    settle(&mut app);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    app.update();
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    kit_key(app.world_mut(), KitKey::code(KeyCode::Escape));
+    settle(&mut app);
+    assert_eq!(*app.world().resource::<State<Screen>>().get(), graphics);
+    assert!(app.world_mut().query::<&DropdownPopup>().iter(app.world()).next().is_none());
 }
 
 #[test]

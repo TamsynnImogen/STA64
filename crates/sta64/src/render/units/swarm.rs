@@ -190,7 +190,7 @@ pub(super) fn attach(
         let mut seed = Seed(id.0.wrapping_mul(2654435761) ^ index);
         let group = spawn_group(ctx.commands, host, partial);
         ctx.model_key = path;
-        ctx.damaged = false;
+        ctx.damage = model_scene::DamageNodes::LeftOut;
         ctx.scale = route.scale;
         let mut members = Vec::with_capacity(route.count);
         let mut size = 0.0;
