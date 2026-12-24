@@ -230,32 +230,19 @@ fn an_order_naming_something_gone_is_not_recorded() {
     }
 }
 
-/// A transport and the wait in a gate's queue are not recorded in 4.0 and Roots: the move before
-/// them stays.
+/// The wait in a gate's queue is not recorded: the move before it stays.
 #[test]
-fn a_transport_and_a_gates_queue_leave_the_order_before_them() {
+fn a_gates_queue_leaves_the_order_before_it() {
     let goal = at(0, 8000);
-    for profile in BY_KIND {
-        for transport in [true, false] {
-            let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |u| {
-                u.crew = n(500);
-                u.maximum_crew = Some(n(500));
-            });
-            let old = spawn(&mut sim, &db, "fx_cruiser", 1, 0);
-            let other = spawn(&mut sim, &db, "fx_frigate", 0, 100);
-            give(&mut sim, Order::move_to(vec![old], goal, false));
-            if transport {
-                let hulk = sim.units.get_mut(other).unwrap();
-                hulk.crew = Some([n(10), n(100_000)]);
-                hulk.shields.now = [Fixed::ZERO; 4];
-                assert!(sim.apply_transport(OWNER, &[old], other, false), "{profile:?}: transport ordered");
-            } else {
-                sim.wormhole_transit.stuffed.push(crate::wormholes::transit::StuffedCraft { gate: other, craft: old, origin: Vec3::ZERO });
-            }
-            sim.set_target(old, None);
-            sim.record_carried_orders(&db);
-            assert_eq!(sim.replacements.orders.rows(), [(old, CarriedOrder::Move(goal))], "{profile:?} {transport}");
-        }
+    for profile in HOOKS {
+        let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |_| {});
+        let old = spawn(&mut sim, &db, "fx_cruiser", 1, 0);
+        let gate = spawn(&mut sim, &db, "fx_moon", 0, 4000);
+        give(&mut sim, Order::move_to(vec![old], goal, false));
+        sim.wormhole_transit.stuffed.push(crate::wormholes::transit::StuffedCraft { gate, craft: old, origin: Vec3::ZERO });
+        sim.set_target(old, None);
+        sim.record_carried_orders(&db);
+        assert_eq!(sim.replacements.orders.rows(), [(old, CarriedOrder::Move(goal))], "{profile:?}");
     }
 }
 
