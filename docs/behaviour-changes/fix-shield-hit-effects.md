@@ -1,4 +1,4 @@
-# PR #N: Shield hits as bright as the original's, starting at the hit, also for hull-only torpedoes
+# PR #2622: Shield hits as bright as the original's, starting at the hit, also for hull-only torpedoes
 
 Evidence grade: the doubling is measured on Armada II's frames; the rest is read from the executables and the Fleet Operations hooks, static. Not measured in a running Fleet Operations or Roots; Armada I's brightness is not measured and stays as it was.
 

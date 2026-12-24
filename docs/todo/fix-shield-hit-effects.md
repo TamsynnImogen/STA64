@@ -1,4 +1,4 @@
-# Shield hits: brightness, start of the animation, hull-only torpedoes (PR #N)
+# Shield hits: brightness, start of the animation, hull-only torpedoes (PR #2622)
 
 ## Needs your check
 
