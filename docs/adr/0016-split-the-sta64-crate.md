@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-17, amended and accepted 2026-12-24 (a trial first, with
   fixed go and stop numbers; what moves where; test support; kept folders)
-- **Deciders:** Cedric (2026-12-24); accepted with the merge of #NN.
+- **Deciders:** Cedric (2026-12-24); accepted with the merge of #2637.
 - **Relates to:** [ADR 0001](0001-engine-choice.md) (Bevy only in the client),
   [ADR 0009](0009-sprite-colours-in-a-storage-buffer.md) (its code moves
   here), [ADR 0017](0017-simulation-state-and-profile-rules.md) (the guard

@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-17, cut to its rules half and accepted 2026-12-24
-- **Deciders:** Cedric (2026-12-24); accepted with the merge of #NN.
+- **Deciders:** Cedric (2026-12-24); accepted with the merge of #2637.
 - **Relates to:** [ADR 0002](0002-deterministic-simulation.md) (digests);
   [ADR 0004](0004-modding-v1.md) D2, D5, D9, D10, D11;
   [ADR 0006](0006-fo-profile-detection-order.md);

@@ -1,4 +1,4 @@
-# Refactor ADRs 0016 and 0017 accepted, with their work packages (PR #NN)
+# Refactor ADRs 0016 and 0017 accepted, with their work packages (PR #2637)
 
 ## Follow-ups
 
