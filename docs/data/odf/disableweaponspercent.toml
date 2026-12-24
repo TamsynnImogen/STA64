@@ -6,7 +6,7 @@ kind = "float;multirow"
 purpose = "Chance the hit disables the target weapons subsystem"
 
 [support]
-status = "yes"
-note = "Uni ordnance only: summed as authored with the other effect chances, not clamped. Complete for ordnance a craft fires; an effect object (class `u_ball_obj`) that carries the weapon fires nothing in STA64, while the engine triggers its weapons on every update (read from the executable, static; #2250)."
+status = "partial"
+note = "Uni ordnance only: summed as authored with the other effect chances, not clamped. Limit under all three hooks: ordnance a craft fires is complete, but an effect object (class `u_ball_obj`) that carries the weapon fires nothing in STA64, while the engine triggers its weapons on every update (read from the executable, static; #2250)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

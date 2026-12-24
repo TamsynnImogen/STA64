@@ -4,7 +4,7 @@ Keys an audit found graded "yes" for Roots although a rule its data reaches is m
 
 ## Follow-ups
 
-- [ ] `extraWeapon`, `extraWeaponPercent`, `extraWeaponTime`, `hitMode`, `hitCloaked`, `hitInvalid`: Roots data uses them on effect objects (class `u_ball_obj`), whose weapons STA64 never fires (#2250). The same objects carry `damageMode`, `disableWeapons*`, `fireModifier` and `hitChanceMod` users.
+- [ ] `extraWeapon`, `extraWeaponPercent`, `extraWeaponTime`, `hitMode`, `hitCloaked`, `hitInvalid`, `damageMode`, `disableWeaponsPercent`, `disableWeaponsTime`, `fireModifier` (FO 3.x, FO 4 and Roots) and `hitChanceMod` (Roots): the data uses them on effect objects (class `u_ball_obj`) too, whose weapons STA64 never fires (#2250).
 - [ ] `extraWeapon`: a gained regeneration or area weapon without `special` gets no special rule in STA64, so it does nothing even once it is granted.
 - [ ] `hitMode`: STA64 also requires the target to be in the owner's sight; the hook's test does not (read from the Roots hook, static).
 - [ ] `hitCondition` of 3 and up in Roots: relation and damage tests, a different table for the area cannon and the area missile (static). Bench one shipped area missile first: the static table does not fit its target flags.
@@ -20,5 +20,5 @@ Keys an audit found graded "yes" for Roots although a rule its data reaches is m
 - [ ] `clearsFog = 0` on anything but a Roots effect object: that it clears no live fog but still uncovers explored ground is static only; check both on the bench with a craft. Whether effect objects are blind in stock Armada II, FO 3.x and FO 4 was not measured either; STA64 gives them their `rangeScan` there.
 - [ ] `spriteDuration`, `shotDelay`, `switchToAttack` in Roots: not settled by the audit (which duration a shared sprite takes; a new craft's special shows ready though its timer runs; what a craft does after a ramming hit).
 - [ ] `overrideSubSystem` left out: under the hooks a running weapon without the key also goes off once and stays off when the weapons go down. STA64's point defence without the key only pauses and works again when they return, and its button can be pressed meanwhile; in stock Armada II the switch-off is the same (read from the hooks and the executable, static).
-- [ ] `registerTargetHit = 0`: an explosion's hit goes another way in the hooks and is registered all the same (read from the hooks, static); STA64 goes by the weapon alone. Not read either: whether a mission fleet's own hit memory, the computer player's point-defence switching and the battle music follow the key.
+- [ ] `registerTargetHit = 0`: an explosion's hit goes another way in the hooks and is registered all the same (read from the hooks, static); STA64 goes by the weapon alone, so such a blast draws no distress call or voice. Not read either: whether a mission fleet's own hit memory, the computer player's point-defence switching and the battle music follow the key.
 - [ ] `planetCrewAccumulationModifier = 0` in Roots: the cargo label with the resource's other name, once STA64 draws that label.
