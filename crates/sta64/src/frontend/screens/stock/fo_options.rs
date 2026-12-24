@@ -497,6 +497,24 @@ mod tests {
         }
     }
 
+    /// The page shared with the in-game menu and the LCARS interface offers the box in the same game only.
+    #[test]
+    fn the_shared_graphics_page_offers_team_colors_in_roots_only() {
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut app = App::new();
+            let mut data = ScreenData::fake();
+            data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+            app.insert_resource(data).init_resource::<graphics::GraphicsInfo>().add_systems(Update, super::super::read_graphics_info);
+            app.update();
+            let info = app.world().resource::<graphics::GraphicsInfo>().clone();
+            let theme = UiProfile::from_game(profile).theme();
+            app.world_mut().commands().spawn(Node::default()).with_children(|p| graphics::body(p, &theme, &Settings::default(), &info, 900.0));
+            app.world_mut().flush();
+            let offered = app.world_mut().query::<&SettingToggle>().iter(app.world()).filter(|k| k.0 == SettingKey::TeamColors).count();
+            assert_eq!(offered, usize::from(profile == sta_content::Profile::Fo4), "{profile:?}");
+        }
+    }
+
     #[test]
     fn fleet_ops_options_pages_and_mod_loader_spawn_their_controls() {
         let mut gfx = test_app(sta_content::Profile::Fo4, Screen::SettingsPage(OptionsPage::Graphics), Vec2::new(1200.0, 900.0));
