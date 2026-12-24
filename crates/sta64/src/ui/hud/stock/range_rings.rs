@@ -170,6 +170,7 @@ fn pointed(
 }
 
 /// The circles to draw this frame, `(centre, radius, colour)`, at the craft or building they belong to.
+#[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 pub(in crate::ui::hud) fn circles(
     feed: Res<HudFeed>,
     hover: Res<TipHover>,

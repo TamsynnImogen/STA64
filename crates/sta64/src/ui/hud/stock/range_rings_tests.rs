@@ -37,7 +37,7 @@ fn feed(profile: Profile, weapons: Vec<WeaponDef>, ships: &[&[&str]]) -> HudFeed
     for (index, mounts) in ships.iter().enumerate() {
         let mut ship = UnitDef::new(&format!("ship_{index}"), "craft");
         ship.sensor = n(700);
-        ship.hardpoints = mounts.iter().map(|w| Hardpoint { weapon: DefRef::new(w), node: String::new(), arc: None }).collect();
+        ship.hardpoints = mounts.iter().map(|&w| Hardpoint { weapon: DefRef::new(w), node: String::new(), arc: None }).collect();
         build = build.unit(ship);
     }
     let db = Arc::new(build.build().unwrap());
