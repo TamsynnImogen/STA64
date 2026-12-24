@@ -919,8 +919,8 @@ fn a_refused_replacement_between_two_samples_is_not_recycled() {
 #[test]
 fn a_ship_replaced_by_something_without_an_entry_is_not_recycled() {
     let (db, mut report, before) = swap_records();
-    let cloud = UnitView { def: db.key("fx_nebula").unwrap(), ..ship_view(&db, 3, 0) };
-    let after = swap_world(1, vec![ship_view(&db, 2, 1), cloud], &[]);
+    let moon = UnitView { def: db.key("fx_moon").unwrap(), ..ship_view(&db, 3, 0) };
+    let after = swap_world(1, vec![ship_view(&db, 2, 1), moon], &[]);
     report.observe(&before, &after, &[replaced(1, 3)], &db);
     report.refresh(&after, &db, false);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "open")]);

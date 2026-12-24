@@ -5,10 +5,10 @@ use std::sync::Arc;
 use sta_content::{ContentDb, DefRef, Hardpoint, MapDef, Profile, UnitDef, WeaponDef, WeaponKind, def::LogOrigin};
 
 use super::rules::{ShipLogRules, Successor};
-use crate::command::{Command, CommandKind, Edit, Order, Target};
+use crate::command::{Command, CommandKind, Order, Target};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::view::RefitRecord;
-use crate::{EntityId, Fixed, PlayerId, Sim, SimEvent, TeamId, Vec3, WorldSource};
+use crate::{EntityId, Fixed, PlayerId, Sim, TeamId, Vec3, WorldSource};
 
 const OWNER: PlayerId = PlayerId(1);
 const HOOKS: [Profile; 3] = [Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
@@ -21,7 +21,7 @@ fn class(odf: &str, label: &str, weapon: Option<&str>) -> UnitDef {
     def
 }
 
-/// `sl_first` turns into `results[0]`, and `sl_second` into `sl_third`; both weapons have `odf`.
+/// `sl_first` turns into `results`, one entry each, and `sl_second` into `sl_third`; both weapons have `odf`.
 fn world(profile: Profile, odf: &str, results: &[&str], keeps_entry: bool, origin: LogOrigin) -> (Arc<ContentDb>, Sim) {
     let mut b = ContentDb::builder().profile(profile).features(profile.features())
         .unit(class("sl_first", "craft", Some("sl_swap_1")))
@@ -30,7 +30,7 @@ fn world(profile: Profile, odf: &str, results: &[&str], keeps_entry: bool, origi
         .unit(class("sl_yard", "shipyard", None))
         .unit(class("sl_cloud", "nebula", None));
     for (name, results) in [("sl_swap_1", results), ("sl_swap_2", &["sl_third"])] {
-        let classes: String = results.iter().enumerate().map(|(i, r)| format!("replacement0Class{i} = {r}\n")).collect();
+        let classes: String = results.iter().enumerate().map(|(i, r)| format!("replacement{i}Class0 = {r}\n")).collect();
         let raw = sta_odf::resolve(name, &mut |_| Some(format!("classLabel = replaceweapon\n{classes}{odf}"))).unwrap();
         let mut weapon = WeaponDef::new(name, "replaceweapon", WeaponKind::Beam);
         weapon.replace = sta_content::lifecycle::replace_def(&raw);
@@ -175,14 +175,10 @@ fn a_scripted_swap_goes_on_from_and_to_a_station_but_not_from_an_object_without_
 }
 
 #[test]
-fn a_ship_that_dies_in_the_tick_of_the_swap_leaves_no_row() {
+fn a_dying_ship_is_not_swapped_and_leaves_no_row() {
     let (db, mut sim) = world(Profile::Fo4, "", &["sl_second"], true, LogOrigin::Built);
     let first = spawn(&db, &mut sim, "sl_first");
-    let order = CommandKind::Order(Order::Special { units: vec![first], slot: 0, target: Target::None });
-    let out = sim.step(&[
-        Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(Edit::Kill(first)) },
-        Command { player: OWNER, seq: 1, kind: order },
-    ]);
-    assert!(out.events.iter().any(|e| matches!(e, SimEvent::Destroyed { id, .. } | SimEvent::Dying { id, .. } if *id == first)));
-    assert!(sim.view().refit_log.is_empty(), "it was lost, not replaced");
+    sim.kill_by_damage(first);
+    assert!(swap(&mut sim, first).is_empty(), "it was lost, not replaced");
+    assert!(!sim.units.iter().any(|u| Some(u.def) == db.key("sl_second")));
 }

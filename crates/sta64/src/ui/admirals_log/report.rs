@@ -385,8 +385,11 @@ impl Report {
             self.name_def(db, unit.def);
             // A ship the log never saw built stood in the world already. In a loaded match its row says
             // under whose entry it goes, and how it came.
+            // One whose entry has ended may still be in the world for a moment.
             if !self.holders.contains_key(&unit.id) {
-                match row_of(view, unit.id) {
+                let row = row_of(view, unit.id);
+                if self.ships.get(&row.map_or(unit.id, |row| row.log_id)).is_some_and(|s| s.end.is_some()) { continue; }
+                match row {
                     Some(row) => self.join(db, row),
                     None => self.track(db, unit, false, view.tick),
                 }

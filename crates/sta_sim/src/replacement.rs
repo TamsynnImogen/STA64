@@ -1035,7 +1035,7 @@ impl Sim {
         let Some(&last) = spawned.last() else { return false };
         if db.profile().has_fo_hook() {
             for (i, &new) in spawned.iter().enumerate() {
-                // Only the weapon's first class (the hooks' slot 0) can go on under the old entry.
+                // Only the first result (the hooks' slot 0) can go on under the old entry.
                 let entry = if i == 0 && first_spawned && weapon.replacement_keeps_log {
                     LogEntry::GoesOn
                 } else {
