@@ -3,9 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, Vec3};
 
+use super::rules::BerthApproach;
 use super::{DOCK_ARRIVE, Economy, Phase, dist, mining_range, per_tick, reach};
 use crate::repair::dock::{DockFrame, DockMotion};
 use crate::view::{ProducerRow, UnitFlags};
@@ -25,12 +26,14 @@ pub(super) struct Berth {
     pub heading: (Fixed, Fixed),
     pub extent: Fixed,
     pub authored: bool,
+    approach: BerthApproach,
 }
 
 impl Berth {
     pub(super) fn of(db: &ContentDb, station: &Entity) -> Self {
         let def = db.unit(station.def);
         let extent = def.map_or(Fixed::ZERO, |d| d.radius);
+        let approach = BerthApproach::of(db.profile());
         let Some(point) = def
             .and_then(|d| d.dock.as_ref())
             .filter(|p| p.node.is_some())
@@ -40,15 +43,13 @@ impl Berth {
                 heading: station.heading,
                 extent,
                 authored: false,
+                approach,
             };
         };
         let (x, z) = turn(station.heading, point.offset);
         let heading = turn(station.heading, point.dir);
-        // Armada I offsets the queue behind the node (executable, static).
         // Free ship placement still uses the node itself.
-        let buffer = if db.profile() == sta_content::Profile::Sta1Classic {
-            def.and_then(|d| d.stats.docking_buffer).unwrap_or(Fixed::from_int(70))
-        } else { Fixed::ZERO };
+        let buffer = approach.behind_node(def.and_then(|d| d.stats.docking_buffer));
         Self {
             pos: Vec3 {
                 x: station.pos.x + x - heading.0 * buffer,
@@ -58,14 +59,15 @@ impl Berth {
             heading,
             extent,
             authored: true,
+            approach,
         }
     }
 
     /// Keep normal steering outside the station. Use the yard's guided motion for the
     /// last leg. Clearance includes the offset so even a recessed node clears the hull.
-    /// The node is authored. The corridor length and motion for mining are interim.
+    /// `None`: the ship steers to the berth itself.
     pub(super) fn corridor(&self, db: &ContentDb, ship: ContentKey, station: Vec3) -> Option<DockFrame> {
-        if !self.authored || db.profile() == sta_content::Profile::Native {
+        if !self.authored || self.approach == BerthApproach::SteeredToNode {
             return None;
         }
         let width = span(db, ship, true);
@@ -74,7 +76,7 @@ impl Berth {
         Some(DockFrame {
             entry: self.waiting_point(clearance),
             exit: self.along(self.extent + clearance),
-            a1_limits: (db.profile() == sta_content::Profile::Sta1Classic).then(|| DockFrame::limits(craft)),
+            a1_limits: (self.approach == BerthApproach::GuidedWithBuffer).then(|| DockFrame::limits(craft)),
             heading: self.heading,
             point: self.pos,
         })
@@ -133,11 +135,12 @@ pub(super) fn rate(
         return None;
     }
     let def = db.unit(station.def)?;
-    // Orbital processors remain compatible with Native economy fixtures.
-    // Armada II's PlanetMiningBase is a separate class without a transfer interface.
-    if !def.receives_freight_in(db.profile())
-        && !(db.profile() == sta_content::Profile::Native && def.class.0 == "p_mining")
-    {
+    let orbital_stations_take_freight = match db.profile() {
+        Profile::Native => true, // ours, for the economy fixtures
+        // S: Armada I reads the transfer interface on `mining` alone, Armada II's class has none.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+    };
+    if !def.receives_freight_in(db.profile()) && !(orbital_stations_take_freight && def.class.0 == "p_mining") {
         return None;
     }
     let Some(rates) = def.freight_transfer else {

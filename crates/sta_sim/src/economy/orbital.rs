@@ -29,6 +29,7 @@
 use sta_content::ContentDb;
 use sta_core::{Fixed, PlayerId};
 
+use super::rules::OrbitalYield;
 use super::{Economy, RESOURCES, mine_step, node_rate, node_resource, node_trickle, per_tick};
 use sta_content::resources::METAL;
 use crate::production::orbit;
@@ -37,16 +38,15 @@ use crate::world::{Entities, NEUTRAL};
 /// The class of the mining beam's ordnance, as for freighters.
 const BEAM_CLASS: &str = "minebm";
 
-/// How many of the station's mining shots live on `tick`: those of its first mining weapon. Native
-/// content keeps one pulse of `lifeSpan` every shot delay (none without a `lifeSpan`).
-fn live_shots(db: &ContentDb, def: &sta_content::UnitDef, tick: u64) -> u64 {
+/// How many of the station's mining shots live on `tick`: those of its first mining weapon, or its
+/// one pulse of `lifeSpan` every shot delay (none without a `lifeSpan`).
+fn live_shots(orbital: OrbitalYield, db: &ContentDb, def: &sta_content::UnitDef, tick: u64) -> u64 {
     let Some(w) = def.hardpoints.iter().find_map(|h| db.weapon(h.weapon.key).filter(|w| w.class.0 == BEAM_CLASS)) else {
         return 0;
     };
-    if db.profile().is_armada2() {
-        super::beam_window::station_live_shots(w, tick)
-    } else {
-        u64::from(tick % w.refire.max(1) < w.duration)
+    match orbital {
+        OrbitalYield::OwnResourcePerPulse => u64::from(tick % w.refire.max(1) < w.duration),
+        OrbitalYield::FirstHandledAsMetalPerShot => super::beam_window::station_live_shots(w, tick),
     }
 }
 
@@ -72,6 +72,7 @@ impl Economy {
         if planets.is_empty() || orbiters.is_empty() {
             return;
         }
+        let orbital = OrbitalYield::of(db.profile());
         for e in units.iter() {
             if e.progress.is_some() || e.owner == NEUTRAL || e.flags.contains(crate::view::UnitFlags::DYING) || e.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) {
                 continue;
@@ -79,26 +80,25 @@ impl Economy {
             let Some(d) = db.unit(e.def).filter(|d| orbit::is_orbital(d)) else { continue };
             let Some(station) = d.station_mining else { continue };
             let (Some(mult), Some(handles)) = (station.multiplier, station.can_handle) else { continue };
-            let shots = live_shots(db, d, tick);
+            let shots = live_shots(orbital, db, d, tick);
             if shots == 0 {
                 continue;
             }
             let Some(planet) = orbit::on_ring(&planets, e.pos) else { continue };
             let Some(planet_def) = units.get(planet.id).map(|p| p.def) else { continue };
-            // A planet without node data holds nothing; Native content needs an authored rate.
+            // A planet without node data holds nothing.
             let Some(node) = db.unit(planet_def).and_then(|p| p.node_income) else { continue };
-            if node.mining_rate.is_none() && !db.profile().is_armada2() {
+            if node.mining_rate.is_none() && orbital == OrbitalYield::OwnResourcePerPulse {
                 continue;
             }
-            // Armada II family: the first resource in engine order that the station handles and
-            // the node holds above zero; none, nothing happens, so a node held at a floor of zero
-            // pays a station nothing while freighters there still trickle (read from the
-            // executable, static, #1786). Native: the node's own resource, when handled.
-            let a2 = db.profile().is_armada2();
-            let kind = if a2 {
-                (0..RESOURCES as u8).find(|&r| handles[usize::from(r)] && self.left_of(db, planet.id, planet_def, r) > Fixed::ZERO)
-            } else {
-                Some(node_resource(db, planet_def).min(RESOURCES as u8 - 1)).filter(|&r| handles[usize::from(r)])
+            let kind = match orbital {
+                OrbitalYield::OwnResourcePerPulse => {
+                    Some(node_resource(db, planet_def).min(RESOURCES as u8 - 1)).filter(|&r| handles[usize::from(r)])
+                }
+                // With none, nothing happens, so a node held at a floor of zero pays a station nothing
+                // while freighters there still trickle (read from the executable, static, #1786).
+                OrbitalYield::FirstHandledAsMetalPerShot => (0..RESOURCES as u8)
+                    .find(|&r| handles[usize::from(r)] && self.left_of(db, planet.id, planet_def, r) > Fixed::ZERO),
             };
             let Some(kind) = kind else { continue };
             let race = race_modifiers.iter().find(|(p, _)| *p == e.owner).and_then(|(_, m)| *m).unwrap_or(Fixed::ONE);
@@ -110,9 +110,10 @@ impl Economy {
             if let Some(rest) = rest {
                 self.set_left(db, planet.id, planet_def, kind, rest);
             }
-            // Whatever pool it drains, an Armada II family station banks metal (read from the
-            // executable, static); Native banks the resource it drained.
-            let bank = if a2 { METAL } else { usize::from(kind) };
+            let bank = match orbital {
+                OrbitalYield::OwnResourcePerPulse => usize::from(kind),
+                OrbitalYield::FirstHandledAsMetalPerShot => METAL,
+            };
             if amount > Fixed::ZERO {
                 self.slot(e.owner)[bank] = self.slot(e.owner)[bank] + amount;
             }
