@@ -85,7 +85,10 @@ fields from each row: the ODF name (`unit_type_name`), the count
 :::note[Unverified]
 Which of the extra row fields the controller acts on, beyond name and count,
 was not checked for this page. Treat `m_base_num`, `m_buildMAX` and
-`m_techLevel` as read but possibly unused.
+`m_techLevel` as read but possibly unused. With the Fleet Operations hooks,
+`m_base_num` tells which of the computer player's bases a station is for, and so
+where its `warpIn` reinforcements arrive ([Fleet Operations](../fleet-operations/)).
+STA64 does not move the station itself by it.
 :::
 
 ### Loading a plan from a mission
