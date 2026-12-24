@@ -2,10 +2,10 @@
 
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
-use sta_content::{Availability, ContentDb};
+use sta_content::{Availability, ContentDb, TechTree, WeaponDef};
 use sta_sim::{ContentKey, EntityId, Fixed, UnitView};
 
-use super::super::{HudFeed, model::tech_state};
+use super::super::{HudFeed, model::{HudTechState, tech_state}};
 use super::{StockLayout, node};
 use crate::ui::{gui_sprites::GuiImage, notices::Tooltip};
 
@@ -20,6 +20,13 @@ pub(in crate::ui::hud) struct WeaponIcon {
     pub(super) unit: EntityId,
     pub(super) weapon: ContentKey,
     pub(super) mount: u8,
+}
+
+#[cfg(test)]
+impl WeaponIcon {
+    pub(super) fn for_tests(backdrop: Entity, unit: EntityId, weapon: ContentKey) -> Self {
+        Self { slot: 1, backdrop, unit, weapon, mount: 0 }
+    }
 }
 
 // The negative and tech-locked colours are the native icon's own colour constants, and the depleted underlay
@@ -55,6 +62,11 @@ fn ready_tint(layout: Option<&StockLayout>, health: Fixed, on: bool) -> Color {
     let colour = |key: &str| layout.and_then(|l| l.colour(key));
     let healthy = || colour("weaponIconColor").or_else(|| colour("systemIconHealthyColor")).unwrap_or_else(super::infobar::healthy_colour);
     colour(&weapon_key).or_else(|| colour(&tier)).unwrap_or_else(healthy)
+}
+
+/// Whether the technology tree still keeps a weapon from the seat whose state `owned` is.
+pub(super) fn tech_locked(tree: &TechTree, owned: &HudTechState, weapon: &WeaponDef) -> bool {
+    matches!(tree.availability(&weapon.odf, owned), Availability::Locked { .. } | Availability::Withheld)
 }
 
 fn icon_position(raw: &sta_odf::Odf, slot: usize) -> Option<Vec2> {
@@ -215,12 +227,7 @@ pub(in crate::ui::hud) fn update_tint(
             continue;
         };
         let locked = (weapon.base.special == Some(true) || weapon.resupply_filter.is_some())
-            && tech.as_ref().is_some_and(|(tree, owned)| {
-                matches!(
-                    tree.availability(&weapon.odf, owned),
-                    Availability::Locked { .. } | Availability::Withheld
-                )
-            });
+            && tech.as_ref().is_some_and(|(tree, owned)| tech_locked(tree, owned, weapon));
         let color = weapon_tint(locked, energy, weapon.energy_cost, ready);
         if image.color != color {
             image.color = color;

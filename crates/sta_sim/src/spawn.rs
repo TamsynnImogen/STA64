@@ -500,6 +500,7 @@ impl Sim {
         self.a1_maneuvers.forget(id);
         self.automatic_specials.forget(id);
         self.ranks.remove(id);
+        self.downed_shields.remove(id);
         self.fleet_ops4.remove(id, self.clock);
         self.labels.remove(id);
         self.craft_names.forget(id, removed_def);
@@ -733,7 +734,7 @@ impl Sim {
                 let Some(db) = self.content.as_deref() else {
                     return false;
                 };
-                self.specials.set_energy(&self.units, db, id, to)
+                self.specials.write_energy(&self.units, db, id, to)
             }
             Edit::Engines(id, on) => {
                 if on && self.a2_enable_clears_flag(id, crate::command::Subsystem::Engines) {

@@ -140,4 +140,52 @@ mod tests {
             assert!(!applies(p), "{p:?}");
         }
     }
+
+    /// The button of a new ship's special shows its first wait: `initialShotDelayModifier` 0.5 starts it half full,
+    /// 0 full. Invented names.
+    #[test]
+    fn a_new_ships_special_shows_its_first_wait() {
+        use std::sync::Arc;
+
+        use sta_content::{A2Effect, A2SpecialDef, A2Target, ContentDb, DefRef, Hardpoint, Profile, UnitDef, WeaponDef, WeaponKind};
+        use sta_core::{PlayerId, TeamId, Vec3};
+        use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+        use sta_sim::{Sim, WorldSource};
+
+        let fill = |profile: Profile, modifier: f64| {
+            let mut ship = UnitDef::new("fx_carrier", "craft");
+            ship.hull = n(100);
+            ship.special_energy_max = n(10);
+            let mut weapon = WeaponDef::new("fx_special", "fx_special", WeaponKind::Beam);
+            weapon.a2_special = Some(A2SpecialDef {
+                target: A2Target::Immediate, effect: A2Effect::RestoreShields(Fixed::ONE),
+                duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+            });
+            weapon.base.special = Some(true);
+            weapon.refire = 1000;
+            weapon.initial_shot_delay_modifier = Some(Fixed::from_f64(modifier));
+            weapon.raw = Arc::new(sta_odf::resolve("fx_special", &mut |_| Some("buttonSlot = 1\n".to_owned())).unwrap());
+            ship.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_special"), node: String::new(), arc: None });
+            let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).weapon(weapon).unit(ship).build().unwrap());
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 5,
+                map: Arc::new(sta_content::MapDef::empty()),
+                content: Arc::clone(&db),
+                players: vec![PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle }],
+                options: GameOptions::default(),
+            });
+            let id = sim.spawn_def(db.key("fx_carrier").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+            sim.step(&[]);
+            let feed = HudFeed {
+                view: sim.view(), player: PlayerId(1), selected: [id].into_iter().collect(), content: Some(db), ..Default::default()
+            };
+            special_fill(&feed, 1)
+        };
+        for profile in [Profile::FleetOps4, Profile::Fo4] {
+            let half = fill(profile, 0.5).expect("part-filled");
+            assert!((0.5..0.51).contains(&half), "{profile:?}: {half}");
+            assert_eq!(fill(profile, 0.0), None, "{profile:?}: full");
+        }
+        assert_eq!(fill(Profile::Fo3, 0.5), None, "no fill in this game");
+    }
 }

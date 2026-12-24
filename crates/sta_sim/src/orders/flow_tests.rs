@@ -23,6 +23,7 @@ fn v(x: i32, z: i32) -> Vec3 {
 
 fn special(name: &str, effect: A2Effect, target: A2Target) -> WeaponDef {
     let mut w = WeaponDef::new(name, name, WeaponKind::Beam);
+    w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     w.base.special = Some(true);
     w.range = Fixed::from_int(400);
     w.energy_cost = Fixed::from_int(10);

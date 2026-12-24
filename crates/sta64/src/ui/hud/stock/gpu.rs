@@ -1934,7 +1934,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
             .collect();
         for (cell, what) in cells {
             let short = app.world().get::<crate::ui::notices::Tooltip>(cell).expect("tooltip").short.clone();
-            let needs = super::a1::costs::needs(&db, what).expect("the item's definition");
+            let needs = super::a1::costs::needs(app.world().resource::<HudFeed>(), what).expect("the item's definition");
             if needs.slots.is_empty() && needs.officers == 0 {
                 continue;
             }

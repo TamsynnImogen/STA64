@@ -25,6 +25,7 @@ fn only_listed() -> Option<Lookup> {
 
 fn gun(table: Option<Lookup>) -> WeaponDef {
     let mut w = WeaponDef::new("fx_gun", "phaser", WeaponKind::Beam);
+    w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     w.range = n(200);
     w.damage = n(1);
     w.refire = 10;
@@ -34,6 +35,7 @@ fn gun(table: Option<Lookup>) -> WeaponDef {
 
 fn special(target: A2Target, table: Option<Lookup>) -> WeaponDef {
     let mut w = WeaponDef::new("fx_special", "fx_special", WeaponKind::Beam);
+    w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     w.base.special = Some(true);
     w.range = n(200);
     w.energy_cost = n(30);

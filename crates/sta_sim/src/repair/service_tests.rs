@@ -461,6 +461,22 @@ fn stock_armada_two_repairs_only_at_the_ships_own_yards() {
     }
 }
 
+/// Stock Armada II offers a team mate's yard and then refuses the order: `offered_access` and `access` of the
+/// yard rules disagree, kept until the original is checked. STA64's own profile offers and takes it.
+#[test]
+fn a_team_mates_yard_is_offered_in_stock_armada_two_and_refused() {
+    use sta_content::Profile;
+    for (profile, taken) in [(Profile::Sta2Classic, false), (Profile::Native, true)] {
+        let db = db_on(Some(profile), |_| {});
+        let seat = |id, team| PlayerSetup { id: PlayerId(id), team: TeamId(team), race: "fx".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db), players: vec![seat(1, 1), seat(2, 1), seat(3, 2)], options: GameOptions::default() });
+        let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let offered = |to| crate::context::repair_yard_for(&db, &sim.view(), PlayerId(to), yard);
+        assert_eq!([1, 2, 3].map(offered), [true, true, false], "{profile:?}: owner, team mate, stranger");
+        assert_eq!(sim.repair_yard_ok(&db, yard, PlayerId(2)), taken, "{profile:?}");
+    }
+}
+
 #[test]
 fn the_fleet_operations_hooks_weigh_a_yards_queue_two_seconds_a_ship() {
     use sta_content::Profile;

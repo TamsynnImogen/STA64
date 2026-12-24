@@ -799,6 +799,9 @@ impl Sim {
                 if on && self.a2_enable_clears_flag(id, sub) {
                     return true;
                 }
+                if sub == Subsystem::Shields && !on {
+                    self.record_downed_shields(id);
+                }
                 self.subsystems.edit(id, |r| {
                     r.off = if on { r.off & !(1 << n) } else { r.off | (1 << n) };
                 });

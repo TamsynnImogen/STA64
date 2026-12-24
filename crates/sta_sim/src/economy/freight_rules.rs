@@ -83,10 +83,10 @@ impl Economy {
     /// scaled.
     pub(crate) fn charge_destroyed(&mut self, owner: PlayerId, cost: &sta_content::DestroyedCost) {
         let limit = Fixed::from_int(POOL_LIMIT);
-        let factor = self.cost_factors(owner).map(|(unit, handicap)| unit * handicap);
+        let factor = self.amount_factor(owner);
         let stock = self.slot(owner);
         for (pool, &c) in stock.iter_mut().zip(&cost.resources) {
-            let c = factor.map_or(c, |m| Fixed::from_f64(f64::from(c.to_f32() * m)));
+            let c = super::seat::scaled_amount(c, factor);
             *pool = (*pool - c).max(Fixed::ZERO).min(limit.max(*pool));
         }
         if cost.crew > Fixed::ZERO {

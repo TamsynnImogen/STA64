@@ -182,7 +182,10 @@ pub(in crate::ui::hud) struct FallbackHullTint(StockBar);
 
 /// The sim's system index ([`sta_sim::combat::damage::SystemView`] order: engines, weapons,
 /// shield generator, life support, sensors) of cfg slot `n`.
-const SLOT_SYSTEM: [usize; 5] = [4, 2, 1, 0, 3];
+const SLOT_SYSTEM: [usize; 5] = [SENSORS, 2, WEAPONS, 0, 3];
+/// The sim's system index of the weapons and of the sensors.
+pub(super) const WEAPONS: usize = 1;
+pub(super) const SENSORS: usize = 4;
 
 /// The resolved ODF retains inherited keys. An omitted key has no authored
 /// maximum in STA64's content model, so it keeps the stock icon default.

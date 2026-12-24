@@ -91,7 +91,7 @@ fn ring_killer(profile: Profile, blame: u8) -> Option<(Option<EntityId>, EntityI
     let files: Vec<(&str, String)> = vec![
         ("caster", format!("classLabel = \"wingman\"\nunitName = \"Caster\"\naiName = \"{ai}\"\nmaxHealth = 500\nweapon1 = \"destruct\"\nselfDestruct = \"sboom\"\n")),
         ("victim", format!("classLabel = \"wingman\"\nunitName = \"Victim\"\naiName = \"{ai}\"\nmaxHealth = 5\nmaxShields = 0\n")),
-        ("destruct", "classLabel = \"selfdestruct\"\nwpnName = \"Destruct\"\nspecial = 1\nspecialEnergyCost = 0\nradius = 300\ntimer = 0.5\n".into()),
+        ("destruct", "classLabel = \"selfdestruct\"\nwpnName = \"Destruct\"\nspecial = 1\nspecialEnergyCost = 0\nradius = 300\ntimer = 0.5\nshotDelay = 0\n".into()),
         ("sboom", sboom),
         ("ring", "classLabel = \"shockwavexplode\"\ndamageBase = 100000\nradiusFactor = 1\nrate = 200\n".into()),
     ];
