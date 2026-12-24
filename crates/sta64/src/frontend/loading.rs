@@ -410,8 +410,9 @@ struct LoadingRoot;
 pub(crate) struct LoadingSky;
 
 /// A camera that looks straight ahead, as the original does on the content's own loading screen.
+/// It shows textures untouched in every look, so the post effects leave it alone.
 #[derive(Component)]
-struct StillCamera;
+pub(crate) struct StillCamera;
 
 #[derive(Component)]
 struct StatusText;
@@ -834,7 +835,7 @@ fn spawn_stock_sky(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials
             team: Color::WHITE,
             borg: false,
             sprites: &Default::default(),
-            damaged: false,
+            damage: model_scene::DamageNodes::LeftOut,
             normal_maps: false,
             parts: None,
             model_key: String::new(),
