@@ -258,10 +258,20 @@ fn graphics_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
         [372.0, 360.0, 250.0, 24.0],
         (checkbox(&compact, &tr("Windowed Mode"), !s.fullscreen), WindowedMode),
     );
+    // Roots shows its Team Colors box at (372, 396) (the form definition, static); STA64's Shadows moves up for it.
+    let team_colors = crate::render::team_colour_option::offered(ctx.data.content.profile());
+    if team_colors {
+        at(
+            p,
+            scale,
+            [372.0, 396.0, 250.0, 24.0],
+            (checkbox(&compact, &tr("Team Colors"), s.roots_team_colors), SettingToggle(TeamColors)),
+        );
+    }
     at(
         p,
         scale,
-        [372.0, 396.0, 250.0, 24.0],
+        [372.0, if team_colors { 324.0 } else { 396.0 }, 250.0, 24.0],
         (checkbox(&compact, &tr("Shadows"), graphics::shadows(s, info)), SettingToggle(Shadows)),
     );
     at(
@@ -467,6 +477,22 @@ mod tests {
                     .collect();
                 entries.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
                 assert!(entries.windows(2).all(|w| w[0].max.y <= w[1].min.y + 0.5));
+            }
+        }
+    }
+
+    /// Only Roots shows the Team Colors box, unticked by default, and no two boxes share a place.
+    #[test]
+    fn only_roots_offers_team_colors() {
+        for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut app = test_app(profile, Screen::SettingsPage(OptionsPage::Graphics), Vec2::new(1200.0, 900.0));
+            let boxes: Vec<(SettingKey, bool, Entity)> = app.world_mut().query::<(&SettingToggle, &crate::ui::theme::Checkbox, &ChildOf)>()
+                .iter(app.world()).map(|(k, c, p)| (k.0, c.on, p.parent())).collect();
+            let team: Vec<bool> = boxes.iter().filter(|b| b.0 == SettingKey::TeamColors).map(|b| b.1).collect();
+            assert_eq!(team, if profile == sta_content::Profile::Fo4 { vec![false] } else { vec![] }, "{profile:?}");
+            let places: Vec<(Val, Val)> = boxes.iter().map(|b| app.world().get::<Node>(b.2).map(|n| (n.left, n.top)).unwrap()).collect();
+            for (i, p) in places.iter().enumerate() {
+                assert!(!places[..i].contains(p), "{profile:?}: {:?} shares its place", boxes[i].0);
             }
         }
     }
