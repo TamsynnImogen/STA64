@@ -176,7 +176,7 @@ fn the_sensors_show_the_range_the_craft_scans_at_now() {
     let disc = |x: i32, range: i32| SightDisc { x: n(x), z: Fixed::ZERO, range: n(range) };
     Arc::make_mut(&mut feed.view).sight = Some(SightMap {
         own: vec![(PlayerId(1), vec![disc(100, 80), disc(200, 90), disc(200, 700)]), (PlayerId(2), vec![disc(300, 500)])],
-        shares: Vec::new(),
+        ..Default::default()
     });
     assert_eq!(drawn(&feed, Pointed::Sensors(EntityId(1))), vec![(1, 80.0, GREEN)]);
     assert_eq!(drawn(&feed, Pointed::Sensors(EntityId(2))), vec![(2, 700.0, GREEN)]);
