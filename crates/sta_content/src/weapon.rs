@@ -696,7 +696,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     d.multi_ship = a2 && odf.str("multiReqClass0").is_some_and(|s| !s.is_empty());
     if fo_hook && own == "replaceweapon" {
         d.replacement_keeps_log = r.flag("replacementRegisterAsNew") == Some(false);
-        d.replacement_log_creation = u8::from(odf.i64("replacementCreationType") == Some(1));
+        d.replacement_log_creation = odf.i64("replacementCreationType").map_or_else(Default::default, crate::def::LogOrigin::from_key);
     }
     if fo_hook && own == "cloakingdeviceimp" {
         d.fleet_cloak = Some(fleet_cloak(&mut r));
@@ -1958,6 +1958,27 @@ mod tests {
         for profile in crate::Profile::ALL {
             let w = weapon_def_for_profile("w", &swap, None, profile, false, &mut Vec::new()).0;
             assert_eq!(w.replace.is_some(), profile.has_fo_hook() || profile == crate::Profile::Native, "{profile:?}");
+        }
+    }
+
+    /// The two keys of the after-match log: absent, a result opens an entry of its own and counts as built.
+    #[test]
+    fn only_the_fleet_operations_hooks_read_how_the_log_takes_a_replacement() {
+        use crate::def::LogOrigin::{Assimilated, Built, Evolved, Fused, Separated, Taken};
+        let read = |keys: &str, profile| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(format!("classLabel = \"replaceweapon\"\nreplacement0class0 = \"other\"\n{keys}"))).unwrap();
+            let w = weapon_def_for_profile("w", &odf, None, profile, false, &mut Vec::new()).0;
+            (w.replacement_keeps_log, w.replacement_log_creation)
+        };
+        for profile in crate::Profile::ALL {
+            let hook = profile.has_fo_hook();
+            assert_eq!(read("", profile), (false, Built), "{profile:?}");
+            assert_eq!(read("replacementRegisterAsNew = 1\n", profile), (false, Built), "{profile:?}");
+            assert_eq!(read("replacementRegisterAsNew = 0\n", profile), (hook, Built), "{profile:?}");
+            for (value, origin) in [(0, Built), (1, Evolved), (2, Fused), (3, Separated), (4, Taken), (5, Assimilated), (6, Built), (-1, Built)] {
+                let want = if hook { origin } else { Built };
+                assert_eq!(read(&format!("replacementCreationType = {value}\n"), profile), (false, want), "{profile:?} {value}");
+            }
         }
     }
 

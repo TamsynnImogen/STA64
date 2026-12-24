@@ -6,6 +6,7 @@ use sta_content::{ContentDb, WeaponDef, lifecycle::{ReplaceClass, ReplaceDef}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
+use crate::ship_log::LogEntry;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
 /// What the engine's open-spot search adds to `MAP_EDGE_BUFFER` before it moves its starting point
@@ -554,6 +555,7 @@ impl Sim {
         if capture {
             self.carry_capture_state(db, &source, new, next);
         }
+        self.log_successor(db, &source, new, LogEntry::GoesOn);
         self.retire(id);
         self.events.push(SimEvent::Replaced { old: id, new, select: true });
         self.push_build_items(new);
@@ -642,6 +644,7 @@ impl Sim {
         if linked {
             let original = self.replacements.0.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
             self.link_replacement(new, source.def, original);
+            self.log_successor(&db, &source, new, LogEntry::GoesOn);
         }
         self.retire(old);
         if linked {
@@ -1031,7 +1034,13 @@ impl Sim {
         let Some(&last) = spawned.last() else { return false };
         if db.profile().has_fo_hook() {
             for (i, &new) in spawned.iter().enumerate() {
-                self.log_fleet_replacement(id, new, i == 0 && weapon.replacement_keeps_log, weapon.replacement_log_creation != 0);
+                // Only the weapon's first class (the hooks' slot 0) can go on under the old entry.
+                let entry = if i == 0 && first_spawned && weapon.replacement_keeps_log {
+                    LogEntry::GoesOn
+                } else {
+                    LogEntry::New(weapon.replacement_log_creation)
+                };
+                self.log_successor(db, &source, new, entry);
                 // `replacementEnemyOfAll`: every hook marks each new object hostile to every other
                 // class (`relations`; read from the hooks, static).
                 if options.enemy_of_all {

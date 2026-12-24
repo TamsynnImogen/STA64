@@ -1359,7 +1359,7 @@ fn vessel_log_grid(feed: &HudFeed, capacity: usize) -> Vec<Button> {
     }
     let cells = (0..capacity).filter(|&cell| cell != BACK_CELL);
     let mut buttons: Vec<_> = cells.zip(entries.values().rev()).map(|(cell, (row, def))| {
-        let status = if row.evolved { tr("Evolved") } else { tr("Replaced") };
+        let status = if row.origin == sta_content::def::LogOrigin::Evolved { tr("Evolved") } else { tr("Replaced") };
         let mut item = button(cell, &def.odf, Act::LogVessel(row.vessel),
             &trf("{0} vessel log entry {1} at tick {2}", &[&status, &row.log_id.0, &row.clock]));
         if !feed.view.unit(row.vessel).is_some_and(|u| u.owner == feed.player) { item.look = Look::Locked; }

@@ -116,6 +116,7 @@ pub mod spawn;
 pub mod start;
 mod start_effects;
 mod replacement;
+mod ship_log;
 mod warp_in;
 mod ranks;
 mod fleet_ops4;
@@ -1344,6 +1345,9 @@ impl Sim {
                 }
                 if self.units.get(product).is_some_and(|unit| unit.kind == world::EntityKind::Craft) {
                     self.weapons.retarget_replacement_shots(builder, product);
+                }
+                if self.units.get(builder).and_then(|unit| db.unit(unit.def)).is_some_and(sta_content::UnitDef::is_evolver) {
+                    self.events.push(SimEvent::Transformed { old: vec![builder], new: vec![product], how: sta_content::def::LogOrigin::Evolved });
                 }
                 self.finish_replaced_builder(builder);
                 self.events.push(SimEvent::Replaced { old: builder, new: product, select: true });
