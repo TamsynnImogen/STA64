@@ -1971,7 +1971,8 @@ CrewCost = -30
     }
 
     /// The 4.x and Roots hooks start the source's running transport again on the new craft; the
-    /// 3.x hook does not. The transport itself is not recorded: the move before it stays.
+    /// 3.x hook does not. In 4.x and Roots the move before the transport stays on record; for 3.x
+    /// STA64 records nothing during one (#2300).
     #[test]
     fn maintained_orders_restart_the_transport_in_the_four_x_hooks() {
         for (profile, restarts) in [(sta_content::Profile::Fo3, false), (sta_content::Profile::FleetOps4, true), (sta_content::Profile::Fo4, true)] {
@@ -1991,7 +1992,8 @@ CrewCost = -30
             sim.step(&[]);
             assert!(sim.apply_transport(OWNER, &[source], target, false), "{profile:?}: transport ordered");
             sim.step(&[]);
-            assert_eq!(sim.replacements.orders.rows(), [(source, orders::CarriedOrder::Move(goal))], "{profile:?}: recorded");
+            let kept = if restarts { vec![(source, orders::CarriedOrder::Move(goal))] } else { Vec::new() };
+            assert_eq!(sim.replacements.orders.rows(), kept, "{profile:?}: recorded");
             assert_eq!(sim.transports.target_of(source), Some(target), "{profile:?}: still transporting");
             // The instant weapon goes off while the transport runs: an order to use it would end it.
             for _ in 0..crate::TICK_HZ { sim.step(&[]); }
