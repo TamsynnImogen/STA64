@@ -50,10 +50,11 @@
 //! (the casualty model), the spread is the ordnance's `damageVariance` row
 //! for the target's ODF when it has one, else the plain value.
 //!
-//! **Firing from a cloak** (`weapon_cloak_fire`). A fully
-//! cloaked craft fires only weapons with `cloakEnable` set. The original
-//! also lets a cloaked craft fire with a further unit flag and energy we
-//! have not identified; not reproduced.
+//! **Firing from a cloak** (`weapon_cloak_fire`, off in every profile). A fully
+//! cloaked craft fires only weapons with `cloakEnable` set. No original asks
+//! the key for ordinary weapons: a full cloak holds them all, and a cloak
+//! enhancer lets them all fire (Armada II family; read from the executables,
+//! static).
 //!
 //! **Not sim rules.** `ignoreShield` only decides whether an ordnance stops
 //! at the shield bubble (with a shield-hit effect) or flies on to the hull;

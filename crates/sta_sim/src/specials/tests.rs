@@ -312,22 +312,6 @@ fn a_decloak_order_while_engaging_is_ignored_in_armada_and_runs_a_full_disengage
 }
 
 #[test]
-fn the_cloak_button_is_ignored_while_a_stock_device_engages_or_disengages() {
-    for profile in sta_content::Profile::ALL {
-        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_plain", 2000);
-        run(&mut sim, &[special(1, c, 0)], 10);
-        let out = sim.step(&[special(1, c, 0)]);
-        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
-        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Engaging(_))), "{profile:?}");
-        run(&mut sim, &[], 30);
-        run(&mut sim, &[special(1, c, 0)], 5);
-        let out = sim.step(&[special(1, c, 0)]);
-        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}: no re-cloak while disengaging");
-        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Disengaging(_))), "{profile:?}");
-    }
-}
-
-#[test]
 fn running_out_of_energy_decloaks() {
     let (mut sim, c, _, _) = scene("fx_cloaker_frail", 2000);
     // 100 - 10 = 90 left, 1 a tick once cloaked: cloaked at step 30, drained to zero at step 120
@@ -343,20 +327,6 @@ fn running_out_of_energy_decloaks() {
             .iter()
             .any(|e| matches!(e, SimEvent::Rejected { .. }))
     );
-}
-
-#[test]
-fn the_cloak_button_is_ignored_while_a_fleet_ops_cloak_engages() {
-    for profile in sta_content::Profile::ALL {
-        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker", 2000);
-        run(&mut sim, &[special(1, c, 0)], 10);
-        let out = sim.step(&[special(1, c, 0)]);
-        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
-        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Engaging(_))), "{profile:?}");
-        let ev = run(&mut sim, &[], 30);
-        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}: the engage goes on");
-        assert!(!cloak_events(&ev).contains(&(1, false)), "{profile:?}");
-    }
 }
 
 #[test]

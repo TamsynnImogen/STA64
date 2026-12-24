@@ -1147,6 +1147,8 @@ impl Specials {
                         .then_some(id)
                 }).collect();
             }
+            view.ready_at.extend(self.recloak_ready(db, units, tick));
+            view.ready_at.sort_unstable();
             view.cloak_fire_open = self.cloak.iter().map(|(id, _)| id)
                 .filter(|&id| units.get(id).is_some_and(|unit| self.cloak_fire_open(db, unit)))
                 .collect();
