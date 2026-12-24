@@ -1,0 +1,10 @@
+# PR #0: Roots ODF grades corrected, with fixes for five keys
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| `overrideSubSystem` on a reflect weapon, speed boost, area effect, regeneration or point defence | Fleet Operations 3.x and 4.0, Roots | could not be switched on while the weapons were down, or was switched off again on every tick | goes off once when the weapons go down; switched on again it works and stays on | the trigger tests the key, and a running weapon does not test its carrier's weapons (read from the hooks and the executable, static) |
+| `registerTargetHit = 0` | Fleet Operations 3.x and 4.0, Roots | the hit still drew idle allies, made a computer player call for help and keep its fleets fighting, and played the under-attack and after-combat voices | none of these | the struck object keeps no record of such a hit (read from the hooks, static) |
+| `clearsFog = 0` on anything but a fighter | Fleet Operations 3.x and 4.0, Roots | ignored | the object reveals nothing to its owner or allies | the fog scan passes over every object whose class sets it (read from the hooks, static) |
+| the biomatter resource for a race with `planetCrewAccumulationModifier = 0` | Roots | the ordinary name; no shortage voice for any race | the other name in the cost list and the readout tooltips, and another voice event for the shortage | the race's value is tested for zero (read from the executable, static) |
+| the biomatter shortage voice for every other race | Roots | silent | the ordinary event | as above |
+| a yard without `repairSide` | Roots | ships dock on the left side | no side offset | the yard's root class leaves the value at zero (read from the executable, static) |

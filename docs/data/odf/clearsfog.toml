@@ -7,6 +7,6 @@ purpose = "If false the object does not clear fog or shroud"
 
 [support]
 status = { FO3 = "yes", FO4 = "yes", Roots = "partial" }
-note = "Two rules of the Fleet Operations hooks, for every class of object (read from the hooks, static): an object whose class sets the key to 0 is passed over by the fog scan, so it reveals nothing; and its own team's sight of it is not granted, so its owner sees it only through another scanner. STA64 applies the first to fighters only and the second to nothing."
+note = "Two rules of the Fleet Operations hooks, for every class of object (read from the hooks, static): an object whose class sets the key to 0 is passed over by the fog scan, so it reveals nothing; and its own team's sight of it is not granted, so its owner sees it only through another scanner. STA64 applies the first; the second is missing."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
