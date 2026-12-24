@@ -1,4 +1,4 @@
-# PR #0000: In-game Options: Escape closes an open list first
+# PR #2639: In-game Options: Escape closes an open list first
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
