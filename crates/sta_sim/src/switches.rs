@@ -110,7 +110,13 @@ impl SwitchTable {
         self.rows.get(id).is_some_and(|s| s.no_repair)
     }
 
-    /// The display names scripts gave (`Edit::Name`), ascending id.
+    /// The craft's name as text (`None`: the entry its class list gave it, if any).
+    pub(crate) fn set_name(&mut self, id: EntityId, name: Option<String>) {
+        self.edit(id, |s| s.name = name);
+    }
+
+    /// The names that are no entry of their class's list: a script's (`Edit::Name`) or one a craft
+    /// took over from another (`crate::craft_names`), ascending id.
     pub(crate) fn names(&self) -> Vec<(EntityId, String)> {
         self.rows.iter().filter_map(|(id, s)| s.name.clone().map(|n| (id, n))).collect()
     }
@@ -226,10 +232,19 @@ impl Sim {
                 ok
             }
             Edit::Name(id, name) => {
-                if name.len() > MAX_NAME_BYTES || !self.units.get(*id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft) || !live(self, *id) {
+                // The engine's stations are crafts and take a name too (read from the executable, static).
+                let a2 = self.content.as_deref().is_some_and(|db| db.profile().is_armada2());
+                let craft = self.units.get(*id).is_some_and(|u| {
+                    u.kind == crate::world::EntityKind::Craft || a2 && u.kind == crate::world::EntityKind::Station
+                });
+                if name.len() > MAX_NAME_BYTES || !craft || !live(self, *id) {
                     return Some(false);
                 }
-                self.switches.edit(*id, |s| s.name = (!name.is_empty()).then(|| name.clone()));
+                if self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
+                    self.switches.set_name(*id, (!name.is_empty()).then(|| name.clone()));
+                } else {
+                    self.set_craft_name(*id, name);
+                }
                 true
             }
             _ => return None,

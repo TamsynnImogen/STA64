@@ -53,7 +53,7 @@ fn class(odf: &str, names: &[&str], weapon: Option<&str>) -> UnitDef {
     def.hull = Fixed::from_int(100);
     def.special_energy_max = Fixed::from_int(100);
     def.stats.possible_craft_names = names.iter().map(|n| (*n).to_owned()).collect();
-    def.hardpoints = weapon.iter().map(|w| Hardpoint { weapon: DefRef::new(w), node: "hp01".into(), arc: None }).collect();
+    def.hardpoints = weapon.iter().map(|w| Hardpoint { weapon: DefRef::new(*w), node: "hp01".into(), arc: None }).collect();
     def
 }
 
@@ -107,20 +107,24 @@ const KEEP: &str = "replacementKeepName = 1\n";
 
 #[test]
 fn a_kept_name_the_new_class_lists_takes_that_row() {
-    for profile in KEEPS {
-        let mut sim = swap_world(profile, KEEP, &["Aster"], &["Birch", "Cedar", "ASTER"]);
-        let old = spawn(&mut sim, "ho_first");
-        let new = swap(&mut sim, old, "ho_second")[0];
-        assert_eq!(row(&sim, new), Some(CraftName { row: 2, repeat: 0 }), "{profile:?}: any case matches");
-        assert_eq!(shown(&sim, new), "ASTER", "{profile:?}: as the new class spells it");
-        assert_eq!(sim.switches.get(new).name, None, "{profile:?}");
-        // The old craft's name is free in its own class again, and only once.
-        let (a, b) = (spawn(&mut sim, "ho_first"), spawn(&mut sim, "ho_first"));
-        assert_eq!((shown(&sim, a).as_str(), shown(&sim, b).as_str()), ("Aster", "Aster-A"), "{profile:?}");
-        // The kept name stays taken, and the row the new craft drew is free.
-        let mut others: Vec<String> = (0..2).map(|_| spawn(&mut sim, "ho_second")).map(|id| shown(&sim, id)).collect();
-        others.sort();
-        assert_eq!(others, ["Birch", "Cedar"], "{profile:?}");
+    // At two places in the list, so that the new craft's own draw cannot pass for the rule.
+    for (at, list) in [(0, ["ASTER", "Birch", "Cedar"]), (2, ["Birch", "Cedar", "ASTER"])] {
+        for profile in KEEPS {
+            let mut sim = swap_world(profile, KEEP, &["Aster"], &list);
+            let old = spawn(&mut sim, "ho_first");
+            let new = swap(&mut sim, old, "ho_second")[0];
+            assert_eq!(row(&sim, new), Some(CraftName { row: at, repeat: 0 }), "{profile:?}: any case matches");
+            assert_eq!(shown(&sim, new), "ASTER", "{profile:?}: as the new class spells it");
+            assert_eq!(sim.switches.get(new).name, None, "{profile:?}");
+            // The old craft's name is free in its own class again, and only once.
+            let (a, b) = (spawn(&mut sim, "ho_first"), spawn(&mut sim, "ho_first"));
+            assert_eq!((shown(&sim, a).as_str(), shown(&sim, b).as_str()), ("Aster", "Aster-A"), "{profile:?}");
+            // The kept name stays taken, and the row the new craft drew is free.
+            let others: Vec<EntityId> = (0..2).map(|_| spawn(&mut sim, "ho_second")).collect();
+            let mut others: Vec<String> = others.into_iter().map(|id| shown(&sim, id)).collect();
+            others.sort();
+            assert_eq!(others, ["Birch", "Cedar"], "{profile:?}");
+        }
     }
 }
 
@@ -327,6 +331,28 @@ fn a_script_name_goes_through_the_name_list_in_the_armada_two_family() {
     assert_eq!((shown(&sim, a).as_str(), row(&sim, a).map(|n| n.row)), ("Larkspur", Some(0)));
     rename(&mut sim, a, "");
     assert_eq!(shown(&sim, a), "Aster");
+}
+
+#[test]
+fn a_script_names_a_station_in_the_armada_two_family() {
+    for profile in Profile::ALL {
+        let mut station = UnitDef::new("ho_station", "research");
+        station.hull = Fixed::from_int(100);
+        station.is_starbase = true;
+        let mut sim = swap_world(profile, "", &["Aster"], &["Cedar"]);
+        let mut b = ContentDb::builder().profile(profile).features(profile.features()).unit(station);
+        for w in sim.content.as_ref().unwrap().weapons().cloned() {
+            b = b.weapon(w);
+        }
+        for u in sim.content.as_ref().unwrap().units().cloned() {
+            b = b.unit(u);
+        }
+        sim.content = Some(Arc::new(b.build().unwrap()));
+        let id = spawn(&mut sim, "ho_station");
+        assert_eq!(sim.units.get(id).unwrap().kind, crate::world::EntityKind::Station);
+        assert_eq!(sim.apply_switch_edit(&Edit::Name(id, "Larkspur".into())), Some(profile.is_armada2()), "{profile:?}");
+        assert_eq!(shown(&sim, id), if profile.is_armada2() { "Larkspur" } else { "" }, "{profile:?}");
+    }
 }
 
 #[test]

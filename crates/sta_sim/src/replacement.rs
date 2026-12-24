@@ -528,8 +528,8 @@ impl Sim {
         if let Some(race) = self.attrs.race(id).map(str::to_owned) {
             self.attrs.set_race(new, &race);
         }
-        if let Some(name) = self.switches.get(id).name {
-            self.apply_switch_edit(&crate::command::Edit::Name(new, name));
+        if let Some(name) = self.carried_craft_name(id) {
+            self.set_craft_name(new, &name);
         }
         if let Some(mode) = self.attack_modes.get(id).copied() {
             self.attack_modes.insert(new, mode);
@@ -916,8 +916,11 @@ impl Sim {
         let carried = (options.maintain_orders && db.profile().has_fo_hook()).then(|| self.current_command(id, &source));
         let native_carry = (options.maintain_orders && !db.profile().has_fo_hook())
             .then(|| (self.weapons.attack_of(id).filter(|&target| target != id), self.movement.course(id).cloned()));
-        let name = options.keep_name.then(|| self.switches.names().into_iter()
-            .find(|row| row.0 == id).map(|(_, name)| name)).flatten();
+        // `replacementKeepName` hands the source's name to every result (`crate::craft_names`). No
+        // stock engine has the weapon or the key (read from the executables, static).
+        let keeps_name = options.keep_name
+            && !matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic);
+        let name = keeps_name.then(|| self.carried_craft_name(id)).flatten();
         let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         let race_override = self.attrs.race(id).map(str::to_owned);
         // Fleet Operations `warpIn` (`crate::warp_in`): one start off the map for the activation;
@@ -1002,8 +1005,8 @@ impl Sim {
             if options.reset_crew && let Some(crew) = self.units.get_mut(new).and_then(|unit| unit.crew.as_mut()) {
                 crew[0] = crew[1];
             }
-            if let Some(name) = &name {
-                self.apply_switch_edit(&crate::command::Edit::Name(new, name.clone()));
+            if new_vessel && let Some(name) = &name {
+                self.set_craft_name(new, name);
             }
             if warp_in && entry != at && craft {
                 // The flight takes the craft over; a carried order would be overridden by it.

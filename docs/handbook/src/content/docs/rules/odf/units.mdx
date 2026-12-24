@@ -86,6 +86,27 @@ possibleCraftNames = "Vesper" "Larkspur" "Meridian"
   given it as the first unused one, and then carries no name (its `unitName`
   shows).
 - A craft whose class lists no names shows its `unitName`.
+- Armada I leaves a hero's repeated name without a letter. Other craft get the
+  letter there too, once every name of the class is taken.
+
+A craft that takes another one's place can keep the old name:
+
+| What happens | Games | Name |
+|---|---|---|
+| A replacement weapon swaps the craft | Fleet Operations 3.x and 4.0, Roots | kept with `replacementKeepName = 1` in the weapon, on every craft it makes; else a new one |
+| A craft rises in rank | Fleet Operations 3.x and 4.0, Roots | always kept |
+| An evolver turns into its product | Armada II, Fleet Operations 3.x and 4.0 | always kept |
+| An evolver turns into its product | Roots | a new one |
+| A ship separates | Armada II, Fleet Operations 3.x and 4.0, Roots | always kept, by both halves of a separated ship; the rejoined ship takes the saucer half's |
+| A special makes a combat copy | all | the copy carries the original's name |
+
+The name is the one the player sees, its letter included. When the new class
+lists it (upper and lower case do not matter), the craft takes that entry, with a
+letter if the class already has a craft of that name. Otherwise the text stays as
+it is and belongs to no entry, so the craft shows no captain, registry or
+`logoFileNames` image of the new class. To keep them, give both classes the same
+list. A name a mission sets follows the same rule, except in Armada I, where it
+only covers the drawn name.
 
 On the info bar under the pointer the Armada II family profiles name only a
 hero by its own name (the one a mission set, else the map's, else the drawn

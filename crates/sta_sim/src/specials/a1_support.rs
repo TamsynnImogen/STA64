@@ -120,6 +120,7 @@ impl Sim {
         if let Some(race) = race {
             self.attrs.set_race(id, &race);
         }
+        self.copy_craft_name(target, id);
         Some(id)
     }
 }
