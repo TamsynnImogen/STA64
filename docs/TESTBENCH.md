@@ -837,7 +837,7 @@ A capture only reproduces on the build and content it was taken with. When the
 sim has changed since, the digest drifts and `check` says FAIL (exit 1) with the
 first differing tick. When it cannot be replayed at all (other content or mod:
 content hash differs; a replay or snapshot format the build no longer reads;
-until the first alpha, a capture made by another development build, which any
+until the beta, a capture made by another development build, which any
 edit to the `sta_core`, `sta_content` or `sta_sim` sources other than their
 tests makes, refused by its sim fingerprint) it says ERROR and exits 3, which
 is not a desync. In the last case `capture.json` and `capture.md` are still

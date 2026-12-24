@@ -1032,7 +1032,7 @@ ADR 0005 N2); loading in another STA64 version or with other content (V1);
 thumbnails (V3); reading the original games' saved games (CON-40, CON-57).
 A save whose container version, snapshot or replay format or seam
 revision this build no longer reads is unloadable (V1); the load list says
-why. Until the first alpha the snapshot and replay formats are frozen and
+why. Until the beta the snapshot and replay formats are frozen and
 the save's sim fingerprint (the build's `SIM_FINGERPRINT`) refuses a save
 another development build made. Maps without a file (random maps, the editor's unsaved maps) and the
 mission AI hub's record (V5 against V4) need a decision; the rows refuse or
