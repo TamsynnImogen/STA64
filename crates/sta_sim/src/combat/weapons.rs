@@ -1296,7 +1296,7 @@ impl Weapons {
         self.attack_points = points;
     }
 
-    /// The units inside a hiding nebula on the next step (ascending).
+    /// The units inside a hiding nebula this step (ascending), set before the first target pick.
     pub(crate) fn set_hidden(&mut self, ids: Vec<EntityId>) {
         self.hidden = ids;
     }
@@ -2025,6 +2025,7 @@ impl Weapons {
                     grid.targets(u, rule, w.range * range_factor, specials.holographic_team(u.id, tick), affordable,
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
+                    // As if on search and destroy: a cannon still hits a derelict beside its target (TODO `docs/todo/combat-auto-targets.md`).
                     self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen, w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()

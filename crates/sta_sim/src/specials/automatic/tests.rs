@@ -293,6 +293,46 @@ fn automatic_specials_pass_over_a_marked_enemy_unless_the_weapon_ignores_the_mar
     }
 }
 
+/// Armada II family: a derelict fills none of the enemy slots of an automatic special, whether it is cast at a
+/// unit or at a place, unless the caster is on search and destroy.
+#[test]
+fn automatic_specials_pass_over_a_derelict() {
+    for profile in ARMADA_TWO {
+        for (derelict, hunting) in [(false, false), (true, false), (true, true)] {
+            let name = format!("{profile:?} derelict {derelict} search and destroy {hunting}");
+            let expected = !derelict || hunting;
+            let hunt = |sim: &mut Sim, caster| if hunting {
+                sim.scripted = crate::orders::Scripted::from_rows(vec![(caster, crate::orders::Job::SearchAndDestroy)]).unwrap();
+            };
+            let (mut sim, _, [first, _], foe) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity, |_| {},
+            );
+            sim.subsystems.edit(foe, |r| r.derelict = derelict);
+            hunt(&mut sim, first);
+            assert_eq!(casts(&sim.step(&[])).contains(&first), expected, "{name}: at a unit");
+
+            // The crewed enemies stand out of reach, so only the derelict could be the near one.
+            let (mut sim, db, [first, _], foe) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point, located(Some(true)),
+            );
+            crowd(&mut sim, &db, foe, [[-100.0, 400.0], [-100.0, 410.0]]);
+            sim.subsystems.edit(foe, |r| r.derelict = derelict);
+            hunt(&mut sim, first);
+            assert_eq!(point_casts(&sim.step(&[])).iter().any(|cast| cast.0 == first), expected, "{name}: at a place");
+
+            // The crewed enemies in reach are marked invalid, so only the derelict could be the shielded one.
+            let (mut sim, db, [first, _], foe) = temporal_scene(profile, true, Some(true), 4.0);
+            for marked in &crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]])[1..] {
+                sim.invalid_targets.mark_now(*marked, PlayerId(0));
+            }
+            sim.subsystems.edit(foe, |r| r.derelict = derelict);
+            hunt(&mut sim, first);
+            sim.alerts.stamp(first, sim.clock);
+            assert_eq!(temporal_utility_of(&sim, &db, first).is_some(), expected, "{name}: temporal");
+        }
+    }
+}
+
 /// `validTargets`: the computer's special passes over a target its table leaves out (read from the hooks and the
 /// executable, static).
 #[test]

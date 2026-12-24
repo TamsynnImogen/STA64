@@ -6,7 +6,7 @@ use sta_content::map::{Region, RegionKind, RegionShape};
 use sta_content::{ContentDb, MapDef, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
-use crate::command::{Command, CommandKind, Order};
+use crate::command::{Command, CommandKind, Edit, Order};
 use crate::event::{SimEvent, Target};
 use crate::movement::approach_tests;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
@@ -107,6 +107,27 @@ fn the_exempt_race_picks_derelicts_in_the_armada_two_family() {
     for profile in ARMADA_TWO {
         let (mut sim, shooter, derelict) = beside_a_derelict(profile, &Control::Human, "st_exempt");
         assert!(fires(&mut sim, shooter, derelict), "{profile:?}");
+
+        let (mut sim, shooter, derelict) = beside_a_derelict(profile, &Control::Human, "st_destroy");
+        assert!(!fires(&mut sim, shooter, derelict), "{profile:?}: before the script");
+        let race = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitRace(shooter, "Species8472".into())) };
+        WorldSource::step(&mut sim, &[race]);
+        assert!(fires(&mut sim, shooter, derelict), "{profile:?}: race changed by a script");
+    }
+}
+
+/// A guard of the Armada II family leaves a derelict beside its ward alone and takes a crewed enemy there.
+#[test]
+fn a_guard_leaves_derelicts_alone() {
+    for profile in ARMADA_TWO {
+        for derelict in [true, false] {
+            let (mut sim, guard, enemy) = beside_a_derelict(profile, &Control::Human, "st_destroy");
+            sim.subsystems.edit(enemy, |r| r.derelict = derelict);
+            let ward = put(&mut sim, "st_target", PlayerId(1), v(100, 0));
+            order(&mut sim, Order::Guard { units: vec![guard], ward });
+            let expected = if derelict { vec![] } else { vec![(guard, enemy)] };
+            assert_eq!(sim.scripted.guard_tick.fire, expected, "{profile:?} derelict {derelict}");
+        }
     }
 }
 
@@ -134,8 +155,6 @@ fn no_pick_takes_an_enemy_inside_a_hiding_nebula() {
                 let shooter = put(&mut sim, "st_destroy", PlayerId(1), v(0, 0));
                 let friend = put(&mut sim, "st_target", PlayerId(1), v(60, 300));
                 let enemy = put(&mut sim, "st_target", PlayerId(2), v(0, 300));
-                // The nebula and the sight are known from the first tick on.
-                order(&mut sim, Order::Alert { units: vec![shooter], level: crate::command::AlertState::Green });
                 (sim, shooter, friend, enemy)
             };
             for (name, give) in [
@@ -147,6 +166,10 @@ fn no_pick_takes_an_enemy_inside_a_hiding_nebula() {
                 assert_eq!(sim.weapons.attack_of(shooter), (!nebula).then_some(enemy), "{profile:?} nebula {nebula}: {name}");
             }
             let (mut sim, shooter, friend, enemy) = scene();
+            order(&mut sim, Order::Guard { units: vec![shooter], ward: friend });
+            let expected = if nebula { vec![] } else { vec![(shooter, enemy)] };
+            assert_eq!(sim.scripted.guard_tick.fire, expected, "{profile:?} nebula {nebula}: guard");
+            let (mut sim, shooter, friend, enemy) = scene();
             order(&mut sim, Order::Alert { units: vec![shooter], level: crate::command::AlertState::Red });
             sim.weapons.stop_attack(&sim.units, PlayerId::SCRIPT, &[shooter]);
             let level = crate::command::AutonomyLevel::High;
@@ -157,6 +180,31 @@ fn no_pick_takes_an_enemy_inside_a_hiding_nebula() {
             sim.engagement.record(content.as_deref(), sim.clock, &[hit]);
             sim.assist_idle();
             assert_eq!(sim.weapons.attack_of(shooter), (!nebula).then_some(enemy), "{profile:?} nebula {nebula}: assist");
+        }
+    }
+}
+
+/// The first tick of a game and the first after a load know what the nebula hides: a computer's craft on
+/// red alert pursues no enemy in there, and the loaded game goes on, and shows its view, as the saved one does.
+#[test]
+fn a_loaded_game_knows_what_a_nebula_hides() {
+    for profile in ARMADA_TWO {
+        for nebula in [true, false] {
+            let mut sim = game(profile, Control::Ai("skirmish".into()), nebula);
+            let shooter = put(&mut sim, "st_destroy", PlayerId(1), v(0, 0));
+            put(&mut sim, "st_target", PlayerId(1), v(60, 300));
+            let enemy = put(&mut sim, "st_target", PlayerId(2), v(0, 300));
+            WorldSource::step(&mut sim, &[]);
+            assert_eq!(sim.weapons.attack_of(shooter), (!nebula).then_some(enemy), "{profile:?} nebula {nebula}: first tick");
+
+            let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+            assert_eq!(loaded.view().target_tests.nebula_hidden, sim.view().target_tests.nebula_hidden, "{profile:?} nebula {nebula}: view");
+            for tick in 0..30 {
+                WorldSource::step(&mut sim, &[]);
+                WorldSource::step(&mut loaded, &[]);
+                assert!(loaded.snapshot() == sim.snapshot(), "{profile:?} nebula {nebula}: tick {tick} after the load");
+            }
+            assert_eq!(loaded.weapons.attack_of(shooter), (!nebula).then_some(enemy), "{profile:?} nebula {nebula}: loaded");
         }
     }
 }

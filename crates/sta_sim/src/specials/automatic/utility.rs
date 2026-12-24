@@ -159,14 +159,13 @@ fn enemy_centre(units: &[&Entity]) -> Vec3 {
 /// Armada II family: a location special first asks that the nearest assessed enemy, surface to surface,
 /// is within the weapon's `range`, unless the weapon targets allied craft (read from the executable,
 /// static). No assessed enemy: never.
-fn location_in_reach(db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> bool {
+fn location_in_reach(db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, closest: Option<&Entity>) -> bool {
     if combat.enemies.is_empty() {
         return false;
     }
     if weapon.base.targets.allied_craft == Some(true) {
         return true;
     }
-    let [_, _, closest] = combat.enemy_candidates(db);
     let own_radius = db.unit(combat.caster.def).map_or(Fixed::ZERO, |def| def.radius);
     closest.is_some_and(|enemy| {
         distance(combat.caster.pos, enemy.pos) - own_radius - db.unit(enemy.def).map_or(Fixed::ZERO, |def| def.radius) <= weapon.range
@@ -190,12 +189,8 @@ impl<'a> Situation<'a> {
             .filter(move |target| distance(self.caster.pos, target.pos) <= range)
     }
 
-    /// Native tactical selection tests the threatening, shielded and nearest enemy in that order.
-    fn enemy_candidates(&self, db: &ContentDb) -> [Option<&'a Entity>; 3] {
-        self.enemy_candidates_where(db, |_| true)
-    }
-
-    /// [`Self::enemy_candidates`] among the enemies `keep` lets through.
+    /// The threatening, the shielded and the nearest enemy, in that order, among the enemies `keep`
+    /// lets through. [`Sim::enemy_picks`] leaves out derelicts as well.
     pub(super) fn enemy_candidates_where(&self, db: &ContentDb, keep: impl Fn(&Entity) -> bool) -> [Option<&'a Entity>; 3] {
         use std::cmp::Reverse;
         let armada_one = db.profile() == Profile::Sta1Classic;
@@ -241,6 +236,16 @@ impl<'a> Situation<'a> {
 impl Sim {
     pub(super) fn recently_attacked_for_special(&self, unit: &Entity) -> bool {
         self.alerts.since_hit(unit.id, self.clock).is_some_and(|ticks| ticks < u64::from(TICK_HZ))
+    }
+
+    /// The threatening, the shielded and the nearest enemy among those `keep` lets through. In the Armada II
+    /// family no slot holds a derelict, unless the caster is on search and destroy or of the exempt race.
+    fn enemy_picks<'a>(&self, db: &ContentDb, combat: &Situation<'a>, keep: impl Fn(&Entity) -> bool) -> [Option<&'a Entity>; 3] {
+        let caster = combat.caster;
+        let derelicts = crate::combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+        let derelicts = if matches!(self.scripted.job(caster.id), Some(crate::orders::Job::SearchAndDestroy)) { derelicts.searching() } else { derelicts };
+        let armada_one = db.profile() == Profile::Sta1Classic;
+        combat.enemy_candidates_where(db, |enemy| keep(enemy) && (armada_one || !derelicts.spares(db, caster, enemy.id)))
     }
 
     fn special_energy(&self, db: &ContentDb, unit: &Entity) -> (Fixed, Fixed) {
@@ -328,12 +333,7 @@ impl Sim {
             // team; a weapon with `ignoreValidAsTarget` picks among all enemies (read from the
             // executable, static; `combat::invalid_target`).
             let ignores = weapon.base.ignore_valid_as_target == Some(true);
-            // No derelicts, unless the caster is on search and destroy or of the exempt race.
-            let derelicts = crate::combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
-            let derelicts = if matches!(self.scripted.job(caster.id), Some(crate::orders::Job::SearchAndDestroy)) { derelicts.searching() } else { derelicts };
-            combat.enemy_candidates_where(db, |enemy| {
-                (ignores || !self.invalid_targets.marked(enemy.id, caster.owner)) && (armada_one || !derelicts.spares(db, caster, enemy.id))
-            })
+            self.enemy_picks(db, combat, |enemy| ignores || !self.invalid_targets.marked(enemy.id, caster.owner))
         } else {
             return None;
         };
@@ -496,7 +496,7 @@ impl Sim {
     /// a location score here are never chosen this way (the original fires them at a position left from
     /// an earlier score).
     fn location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
-        if !location_in_reach(db, combat, weapon) {
+        if !location_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2]) {
             return None;
         }
         if let A2Effect::Stock(StockSpecial::NebulaFlux { .. }) = effect {
@@ -526,13 +526,13 @@ impl Sim {
     /// `threat /` [`THREAT_PEAK_DIVISOR`] once it is at least [`MIN_THREAT_PEAK`], and the weapon is cast
     /// there, at the map's middle height.
     fn temporal_location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> Option<(Fixed, Target)> {
-        if !location_in_reach(db, combat, weapon) {
+        if !location_in_reach(db, combat, weapon, self.enemy_picks(db, combat, |_| true)[2]) {
             return None;
         }
         let caster = combat.caster;
         let power = combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit));
         let minimum = Fixed::from_f64(TEMPORAL_MIN_ENEMY_POWER);
-        let [_, shielded, _] = combat.enemy_candidates_where(db, |enemy| !self.invalid_targets.marked(enemy.id, caster.owner));
+        let [_, shielded, _] = self.enemy_picks(db, combat, |enemy| !self.invalid_targets.marked(enemy.id, caster.owner));
         if !self.recently_attacked_for_special(caster) || shielded.is_none() || power <= minimum {
             let peak = self.threat_peaks.of(caster.owner).filter(|peak| peak.threat >= Fixed::from_int(MIN_THREAT_PEAK))?;
             return Some((peak.threat / Fixed::from_int(THREAT_PEAK_DIVISOR), Target::Point(self.threat_peak_point(peak))));
@@ -579,7 +579,7 @@ impl Sim {
                 if enemy_power() <= allied_power() {
                     Fixed::from_f64(0.1)
                 } else {
-                    if combat.enemy_candidates(db)[1].is_some_and(|enemy| {
+                    if self.enemy_picks(db, combat, |_| true)[1].is_some_and(|enemy| {
                         self.is_derelict(enemy.id) == Some(true) || db.unit(enemy.def).is_some_and(|def| def.is_starbase)
                     }) {
                         return None;
@@ -596,7 +596,7 @@ impl Sim {
                 let system = if effect == A2Effect::Myotron { Subsystem::Weapons } else { Subsystem::Sensors };
                 let mut total = Fixed::ZERO;
                 let mut matches = Fixed::ZERO;
-                for (rank, target) in combat.enemy_candidates(db).into_iter().enumerate() {
+                for (rank, target) in self.enemy_picks(db, combat, |_| true).into_iter().enumerate() {
                     let Some(target) = target else { continue };
                     let working = self.subsystem_state(target.id, system).is_some_and(|(on, _)| on)
                         && !self.subsystems.get(target.id).is_some_and(|row| row.derelict);

@@ -126,6 +126,16 @@ fn an_idle_computer_craft_at_red_attacks_the_enemy_its_idle_pick_holds_out_of_gu
     }
 }
 
+#[test]
+fn the_pursuit_leaves_derelicts_alone() {
+    for profile in A2_FAMILY {
+        assert!(!pursues_scanned_enemy(profile, computer(), "pu_ship", |sim, _| {
+            let enemy = sim.units.iter().find(|u| u.owner == PlayerId(1)).unwrap().id;
+            sim.subsystems.edit(enemy, |r| r.derelict = true);
+        }), "{profile:?}");
+    }
+}
+
 /// An idle seat stands in for a mission's own computer side: it pursues in a scripted mission
 /// only, not in a skirmish (an Idle or agent-played seat, a seat whose AI was switched off).
 #[test]
