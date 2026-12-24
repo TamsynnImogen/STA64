@@ -1,4 +1,4 @@
-# PR #0000: a new ship's special weapon starts on its first wait
+# PR #2634: a new ship's special weapon starts on its first wait
 
 Evidence grade: read from the executables and the hooks, static; the effect of `initialShotDelayModifier` 0, above 0 and absent measured in Roots.
 
