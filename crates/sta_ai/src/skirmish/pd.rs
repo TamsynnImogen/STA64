@@ -89,7 +89,8 @@ impl SkirmishController {
             let can_pay = u.energy.is_some_and(|[now, _]| now >= cost + cost && now > Fixed::ZERO);
             // A weapon without `toggle` is not switched off by an order (R6): sending one would be
             // refused on every think, so the AI leaves it on.
-            if (attacked && !on && can_pay) || (!attacked && on && w.toggle) {
+            let may_switch_on = || sta_sim::specials::computer_may_switch_on(view, &db, u.id, slot);
+            if (attacked && !on && can_pay && may_switch_on()) || (!attacked && on && w.toggle) {
                 let order = Order::Special { units: vec![u.id], slot, target: Target::None };
                 // No units in the record: a refused toggle must not clear the
                 // unit's move, attack or mining state (`absorb`).

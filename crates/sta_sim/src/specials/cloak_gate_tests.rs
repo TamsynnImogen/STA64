@@ -23,6 +23,20 @@ fn n(v: i32) -> Fixed {
 
 /// A ship with a reflect weapon, a point defence and a stock cloak of 30 ticks, and a ship with a cloak enhancer.
 fn scene(profile: Profile, cloak_enable: Option<bool>) -> (Sim, EntityId, EntityId) {
+    scene_with(profile, cloak_enable, |_| {})
+}
+
+/// The Fleet Operations cloak that leaves the weapons on.
+fn open_fleet_cloak(w: &mut WeaponDef) {
+    w.class.0 = "cloakingdeviceimp".into();
+    w.disable_weapons = false;
+    w.fleet_cloak = Some(sta_content::def::FleetCloak {
+        initial: false, phase: false, disable_shields: false, shield_delay: 0, disable_weapons: false, drain: Fixed::ZERO,
+    });
+}
+
+/// [`scene`], with `device` editing the cloak.
+fn scene_with(profile: Profile, cloak_enable: Option<bool>, device: impl FnOnce(&mut WeaponDef)) -> (Sim, EntityId, EntityId) {
     let mut mirror = WeaponDef::new("fx_mirror", "reflectweapon", WeaponKind::Projectile);
     mirror.a1_special = Some(A1SpecialDef::new(A1SpecialKind::Reflector));
     let mut laser = WeaponDef::new("fx_laser", "pointdefenselaser", WeaponKind::PointDefence);
@@ -37,6 +51,7 @@ fn scene(profile: Profile, cloak_enable: Option<bool>) -> (Sim, EntityId, Entity
     }
     let mut cloak = WeaponDef::new("fx_cloak", "cloakingdevice", WeaponKind::Beam);
     (cloak.effect_ticks, cloak.disable_weapons) = (30, true);
+    device(&mut cloak);
     let mut aura = WeaponDef::new("fx_aura", "rangedobjectaffector", WeaponKind::Beam);
     aura.a2_special = Some(A2SpecialDef {
         effect: A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }),
@@ -115,17 +130,45 @@ fn the_engage_switches_a_running_reflector_off() {
 #[test]
 fn a_full_cloak_wants_the_key_or_an_enhancer() {
     for profile in FAMILY {
-        for (cloak_enable, enhanced) in [(None, false), (Some(true), false), (None, true)] {
-            let open = cloak_enable == Some(true) || enhanced;
-            let (mut sim, ship, booster) = scene(profile, cloak_enable);
-            engage_fully(&mut sim, ship);
-            if enhanced {
-                press(&mut sim, booster, 0);
-                assert_eq!(sim.view().a1_specials.cloak_enhanced, [ship], "{profile:?}");
+        for slot in [MIRROR, LASER] {
+            for (cloak_enable, enhanced) in [(None, false), (Some(true), false), (None, true)] {
+                let open = cloak_enable == Some(true) || enhanced;
+                let (mut sim, ship, booster) = scene(profile, cloak_enable);
+                engage_fully(&mut sim, ship);
+                if enhanced {
+                    press(&mut sim, booster, 0);
+                    assert_eq!(sim.view().a1_specials.cloak_enhanced, [ship], "{profile:?}");
+                }
+                assert_eq!(takes(&mut sim, ship, slot), (open, open), "{profile:?}, slot {slot}, cloakEnable {cloak_enable:?}, enhancer {enhanced}");
             }
-            assert_eq!(takes(&mut sim, ship, MIRROR), (open, open), "{profile:?}, cloakEnable {cloak_enable:?}, enhancer {enhanced}");
         }
     }
+}
+
+/// A Fleet Operations cloak with `disableWeapons` off switches nothing off and lets every special through; the
+/// computer's own choice still wants the key.
+#[test]
+fn a_fleet_cloak_that_leaves_the_weapons_on_keeps_the_reflector_running() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, ship, _) = scene_with(profile, None, open_fleet_cloak);
+        press(&mut sim, ship, MIRROR);
+        engage_fully(&mut sim, ship);
+        assert!(super::a1_special_active(&sim.view(), ship, MIRROR), "{profile:?}: still on");
+        press(&mut sim, ship, MIRROR);
+        assert!(!super::a1_special_active(&sim.view(), ship, MIRROR), "{profile:?}: the button switches it off");
+        assert!(!computer_ready(&sim, ship), "{profile:?}: the computer wants the key");
+        assert_eq!(takes(&mut sim, ship, MIRROR), (true, true), "{profile:?}: on from the full cloak");
+    }
+}
+
+/// Whether the computer's own choice may take the reflect weapon of `ship`.
+fn computer_ready(sim: &Sim, ship: EntityId) -> bool {
+    let db = sim.content().unwrap();
+    let weapon = db.weapon(db.key("fx_mirror").unwrap()).unwrap();
+    let unit = sim.unit(ship).unwrap();
+    let ready = sim.ready_automatic_a1(db, unit, db.unit(unit.def).unwrap(), weapon, weapon.a1_special.unwrap(), MIRROR);
+    assert_eq!(super::computer_may_switch_on(&sim.view(), db, ship, MIRROR), ready, "the view answers as the sim does");
+    ready
 }
 
 /// The computer's own choice asks for the key in every cloak state and no enhancer opens it.
@@ -134,16 +177,38 @@ fn the_computer_wants_the_key_in_every_cloak_state() {
     for profile in FAMILY {
         for cloak_enable in [None, Some(true)] {
             let (mut sim, ship, booster) = scene(profile, cloak_enable);
-            let db = sim.content().unwrap().clone();
-            let weapon = db.weapon(db.key("fx_mirror").unwrap()).unwrap();
-            let ready = |sim: &Sim| {
-                let unit = sim.unit(ship).unwrap();
-                sim.ready_automatic_a1(&db, unit, db.unit(unit.def).unwrap(), weapon, weapon.a1_special.unwrap(), MIRROR)
-            };
-            assert!(ready(&sim), "{profile:?}: uncloaked");
+            let open = cloak_enable == Some(true);
             press(&mut sim, booster, 0);
+            assert_eq!(sim.view().a1_specials.cloak_enhanced, [ship], "{profile:?}");
+            assert!(computer_ready(&sim, ship), "{profile:?}: uncloaked");
             cloak(&mut sim, ship);
-            assert_eq!(ready(&sim), cloak_enable == Some(true), "{profile:?}: engaging, cloakEnable {cloak_enable:?}");
+            assert_eq!(computer_ready(&sim, ship), open, "{profile:?}: engaging, cloakEnable {cloak_enable:?}");
+            for _ in 0..31 {
+                sim.step(&[]);
+            }
+            assert_eq!(sim.specials.cloak_state(ship), Some(CloakState::Cloaked));
+            assert_eq!(computer_ready(&sim, ship), open, "{profile:?}: cloaked, cloakEnable {cloak_enable:?}");
+            sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![ship], on: false }) }]);
+            assert!(matches!(sim.specials.cloak_state(ship), Some(CloakState::Disengaging(_))));
+            assert_eq!(sim.view().a1_specials.cloak_enhanced, [ship], "{profile:?}: the enhancer still runs");
+            assert_eq!(computer_ready(&sim, ship), open, "{profile:?}: disengaging, cloakEnable {cloak_enable:?}");
+        }
+    }
+}
+
+/// A save made while a reflector or a point defence runs under the cloak's hold goes on the same way.
+#[test]
+fn a_save_keeps_what_runs_under_the_cloak() {
+    for profile in FAMILY {
+        for slot in [MIRROR, LASER] {
+            let (mut sim, ship, _) = scene(profile, Some(true));
+            engage_fully(&mut sim, ship);
+            press(&mut sim, ship, slot);
+            let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(sim.content().unwrap().clone())).unwrap();
+            for _ in 0..10 {
+                assert_eq!(sim.step(&[]).view.digest, restored.step(&[]).view.digest, "{profile:?}, slot {slot}");
+            }
+            assert!(super::a1_special_active(&restored.view(), ship, slot), "{profile:?}, slot {slot}");
         }
     }
 }
