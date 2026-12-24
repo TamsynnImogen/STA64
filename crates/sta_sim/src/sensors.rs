@@ -210,7 +210,7 @@ impl Inputs {
             .map(|e| {
                 let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
                 let clears_fog = content.filter(|db| db.profile().has_fo_hook())
-                    .and_then(|db| db.unit(e.def)).and_then(|def| def.fighter.as_ref()).is_none_or(|fighter| fighter.clears_fog);
+                    .and_then(|db| db.unit(e.def)).is_none_or(|def| def.clears_fog);
                 let range = if clears_fog { base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner)) } else { Fixed::ZERO };
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
                 Seer { id: e.id, owner: e.owner, pos: e.pos,
@@ -558,21 +558,38 @@ mod tests {
         assert_eq!(plain.nav.sight.counts.0, 0, "the comparison run never used its memo");
     }
 
+    /// `clearsFog = 0` on any class: the craft's sensors clear nothing, for its owner or an ally who shares its sight;
+    /// a craft without the key does both. Loading a save changes nothing. Read from the hooks, static.
     #[test]
-    fn a_fighter_without_clears_fog_sees_nothing_under_every_fleet_operations_hook() {
-        use sta_content::{ContentDb, Lookup, MapDef, Profile, UnitDef, def::FighterDef};
+    fn an_object_without_clears_fog_reveals_nothing_under_every_fleet_operations_hook() {
+        use sta_content::{ContentDb, MapDef, Profile, UnitDef};
         for profile in Profile::ALL {
-            let mut fighter = UnitDef::new("fixture_fighter", "fighter");
-            fighter.hull = Fixed::from_int(10);
-            fighter.sensor = Fixed::from_int(100);
-            fighter.fighter = Some(FighterDef { carriers: Lookup::default(), operation_range: Fixed::from_int(25), clears_fog: false });
-            let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(fighter).build().unwrap());
-            let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
-                players: vec![seat(0, 0)], options: GameOptions::default() });
-            sim.spawn_def(db.key("fixture_fighter").unwrap(), PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
-            let inputs = Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick);
-            let blind = inputs.seers.iter().all(|seer| seer.range == Fixed::ZERO);
-            assert_eq!(blind, profile.has_fo_hook(), "{profile:?}");
+            for class in ["fighter", "craft", "starbase"] {
+                let scout = |name: &str, clears| {
+                    let mut unit = UnitDef::new(name, class);
+                    (unit.hull, unit.sensor, unit.clears_fog) = (Fixed::from_int(10), Fixed::from_int(100), clears);
+                    unit
+                };
+                let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+                    .unit(scout("fx_blind", false)).unit(scout("fx_plain", true)).build().unwrap());
+                let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
+                    players: vec![seat(0, 0), seat(1, 0), seat(2, 1)], options: GameOptions::default() });
+                let mut spawn = |name: &str, owner, x| sim.spawn_def(db.key(name).unwrap(), PlayerId(owner), at(x, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+                spawn("fx_blind", 0, 0);
+                let near_blind = spawn("fx_blind", 2, 50);
+                spawn("fx_plain", 0, 5000);
+                let near_plain = spawn("fx_blind", 2, 5050);
+                sim.step(&[]);
+                let loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+                for sim in [&sim, &loaded] {
+                    let view = sim.view();
+                    for viewer in [0, 1] {
+                        let sees = |id| view.visible_to(PlayerId(viewer)).iter().any(|u| u.id == id);
+                        assert_eq!(sees(near_blind), !profile.has_fo_hook(), "{profile:?} {class}: seat {viewer} beside the blind one");
+                        assert!(sees(near_plain), "{profile:?} {class}: seat {viewer} beside the plain one");
+                    }
+                }
+            }
         }
     }
 
