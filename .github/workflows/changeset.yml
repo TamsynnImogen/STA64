@@ -2,7 +2,8 @@ name: changeset
 
 # Every pull request, docs-only ones too: the changesets are well formed, and
 # the pull request brings one (.changeset/README.md). A missing changeset is a
-# warning, not a failure.
+# warning, not a failure. The profile guard (tools/profile_guard.py, ADR 0017)
+# is here because it needs the base branch and no build, for every crate.
 on:
   pull_request:
 
@@ -25,3 +26,8 @@ jobs:
       - run: python3 tools/test_changesets.py
       - run: python3 tools/changesets.py check
       - run: python3 tools/changesets.py status --since HEAD^1 || echo "::warning title=No changeset::Add one with python3 tools/changesets.py add (--empty when there is nothing to tell users), see .changeset/README.md"
+      - run: python3 tools/test_profile_guard.py
+        if: success() || failure()
+      - name: No new scattered tests of the game profile
+        if: success() || failure()
+        run: python3 tools/profile_guard.py check --since HEAD^1

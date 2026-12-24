@@ -171,6 +171,9 @@ paths fall under an open freeze wait; ones elsewhere carry on.
     `python3 tools/changesets.py check` (CI runs all three). Before the draft
     PR exists, a new behaviour-change file fails only its heading check:
     push, open the draft, then put the number in.
+- Add no new test of the game profile outside a subject's `rules.rs` or a full `match`
+  ([ADR 0017](docs/adr/0017-simulation-state-and-profile-rules.md)); CI checks it, locally
+  `python3 tools/profile_guard.py check`. The tool prints the comment form for a justified exception.
 - Never push to `main`, never force-push a branch someone else has pulled.
 - After the PR is pushed and the worktree is clean, remove the worktree.
 
