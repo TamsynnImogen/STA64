@@ -7,7 +7,7 @@
 ## Follow-ups
 
 - [ ] [A2 FO3 FO4 Roots] A separated ship that was joined from two halves with different names gives each half its own name back in the original (the weapon remembers both); STA64 gives both halves the joined ship's name. Needs a saved record. Shows only after a script renamed a half, or when one half had a letter and the other had not.
-- [x] [FO3 FO4 Roots] The hooks turn a camera that follows the old craft to the new one only with `replacementKeepName`; STA64's scripted camera shot follows with the key or without. (done for the tactical view, which is the camera the hooks turn; a scripted shot goes on following, STA64's own choice, so that a cutscene does not lose its subject)
+- [?] [FO3 FO4 Roots] The hooks turn the tactical view from the old craft to the new one only with `replacementKeepName` (done). STA64's scripted camera shot follows with the key or without; what the original's scripted shot does when its subject is replaced is not measured (bench).
 - [x] [A2 FO3 FO4 Roots] A name only the map file gives (kept by the client, not the simulation) is not handed on: the new craft gets the name the simulation drew for the old one. For the same reason an empty name a script sets shows the map's name again, where the original shows none. (moved, with the options, to docs/todo/sim-replacement-name-rest.md)
 - [x] [A2 FO3 FO4 Roots] A craft that drew a blank entry with a letter hands on an empty name; the original hands on the letter alone. Goes with the open line on blank entries in docs/todo/craft-names.md. (done: `carried_craft_name`)
 - [ ] [FO3 FO4 Roots] What a single-use yard's product is called was not read; STA64 lets it draw its own name.
