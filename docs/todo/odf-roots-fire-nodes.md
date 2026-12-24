@@ -7,6 +7,5 @@
 
 ## Follow-ups
 
-- [ ] Energy before the node pick: the original spends a special weapon's energy before it picks the node and does not refund it when no node is usable; STA64 picks first and spends nothing (specials only, dormant in shipped data; read from the executable, static).
 - [ ] Beam break by a planet: an active beam is cancelled when a planet lies across the line from the shooter's centre to the target; whether the original tests from the firing node there is not read.
 - [ ] The drawing finds the chosen node by counting the listed names the drawn model has; a drawn model whose node names differ from the simulation's model falls back to the old drawing.

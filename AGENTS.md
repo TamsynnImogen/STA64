@@ -157,6 +157,8 @@ paths fall under an open freeze wait; ones elsewhere carry on.
     `# PR #<number>: <title>` (put the number in once the draft is open), and
     carries the same table in its PR body. Format:
     [docs/BEHAVIOUR_CHANGES.md](docs/BEHAVIOUR_CHANGES.md).
+  - An accepted difference from the originals gets a row in
+    [docs/DIFFERENCES.md](docs/DIFFERENCES.md) in the same PR.
   - Its `[?]` checks and follow-up `[ ]` lines go into `docs/todo/<branch>.md`
     (format: [TODO.md](TODO.md)). Ticking or rewording an existing item edits
     it where it is.

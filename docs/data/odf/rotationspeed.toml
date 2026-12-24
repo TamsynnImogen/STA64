@@ -7,5 +7,5 @@ purpose = "Spin speed"
 
 [support]
 status = "yes"
-note = "Spin rate of scrap in every game. On an asteroid field each rock tumbles about its own three axes at 0.4 to 0.9, 0.2 to 0.7 and 0.7 to 1.2 times the value, default 0.2 (read from the executable, static); Armada I has no planet reader."
+note = "Spin rate of scrap in every game. On an asteroid field each rock tumbles about its own three axes at 0.4 to 0.9, 0.2 to 0.7 and 0.7 to 1.2 times the value, default 0.2 (read from the executable, static); Armada I has no planet reader. The axis and the direction of a rock or planet are STA64's fixed draw per object, an accepted difference (docs/DIFFERENCES.md)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

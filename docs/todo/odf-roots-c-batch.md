@@ -9,7 +9,6 @@
 
 ## Follow-ups
 
-- [ ] Effect bar blink: the engine's per-icon timers start when the display builds them, so their phase origin is the display's creation, not tick zero; STA64 counts from tick zero. Visible only as a shifted phase; align if the display's creation time is ever tracked.
 - [ ] `nebulaType = 6`: the object search also tests height when the call's 3D flag is set; STA64 tests X and Z only. Read which callers set the flag.
 - [x] Effect bar blink tests (sta64 `ui/hud/stock/effect_bar.rs`): the test `the_blink_alternates_every_four_tenths_of_a_game_second`, its doc comment and the assertion message in `the_blink_holds_while_the_tick_does_not_advance` spell out the engine's flash interval; rename to `the_blink_alternates_every_half_period_of_game_time` and word both without the value (the interval stays only in the `BLINK_HALF_TICKS` constant and its grade comment), then update the PR body's test list.
 - [ ] Effect bar blink: whether the hook's accumulator flips on reaching or on passing the interval (float sums of a tenth may land a round later) is not read; STA64 flips on the exact tick count.
