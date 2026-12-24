@@ -170,20 +170,26 @@ fn escape_opens_and_closes_the_menu_and_steps_back_one_page() {
 }
 
 /// The menu's key closes an open dropdown list first and leaves the page with the next press; the kit, which
-/// gets the same Esc later in the frame, must not add a step of its own.
+/// gets the same key later in the frame, must not undo that (Space opens a focused, closed list).
 #[test]
 fn the_menu_key_closes_an_open_options_list_before_it_leaves_the_page() {
     use crate::frontend::screens::view::WindowSizeSelect;
     use crate::ui::theme::{DropdownPopup, KitFocus, kit_click};
     use bevy::input::keyboard::{Key, KeyboardInput};
-    for menu_key in [KeyCode::Escape, KeyCode::F9] {
+    for (menu_key, logical) in [
+        (KeyCode::Escape, Key::Escape), (KeyCode::KeyL, Key::Character("l".into())), (KeyCode::Space, Key::Space),
+    ] {
         let mut app = app();
         start_match(&mut app);
-        app.world_mut().resource_mut::<KeyBindings>().rebind(Action::GameMenu, menu_key);
+        let mut bindings = app.world_mut().resource_mut::<KeyBindings>();
+        // Space is one of the Stop key's defaults.
+        bindings.rebind(Action::Stop, KeyCode::KeyS);
+        bindings.rebind(Action::GameMenu, menu_key);
+        assert!(bindings.conflict().is_none(), "a player can bind {menu_key:?}");
         let press = |app: &mut App| {
             app.world_mut().write_message(KeyboardInput {
                 key_code: menu_key,
-                logical_key: if menu_key == KeyCode::Escape { Key::Escape } else { Key::F9 },
+                logical_key: logical.clone(),
                 state: bevy::input::ButtonState::Pressed,
                 text: None,
                 repeat: false,
