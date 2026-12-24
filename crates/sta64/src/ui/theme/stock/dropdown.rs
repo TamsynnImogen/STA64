@@ -94,8 +94,11 @@ fn signature(options: &[String]) -> u64 {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct DropdownOption(pub usize);
 /// The scroll bar of a list taller than the window: a child of the list, there only then.
-#[derive(Component, Debug, Clone, Copy)]
-pub(super) struct DropdownScrollBar;
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub(super) struct DropdownScrollBar {
+    /// Pressed, and the mouse button not released since: the pointer may leave the bar.
+    pub held: bool,
+}
 #[derive(Component, Debug, Clone, Copy)]
 pub(super) struct DropdownScrollThumb;
 
@@ -352,8 +355,13 @@ pub(super) fn hover_highlight(
     rows: Query<(&DropdownOption, Ref<WidgetState>, &ChildOf)>,
     popups: Query<&DropdownPopup>,
     pointers: Query<(&PointerId, &PointerLocation)>,
+    bars: Query<&DropdownScrollBar>,
     mut dropdowns: Query<&mut Dropdown>,
 ) {
+    // Dragging the bar crosses rows without choosing among them.
+    if bars.iter().any(|bar| bar.held) {
+        return;
+    }
     let at = pointers.iter().find(|(id, _)| **id == PointerId::Mouse).and_then(|(_, at)| at.location.as_ref()).map(|at| at.position);
     for (DropdownOption(i), state, parent) in &rows {
         if *state != WidgetState::Hovered {
@@ -595,8 +603,9 @@ fn thumb(area: &ScrollArea) -> (f32, f32) {
 pub(super) fn scroll_bars(
     mut commands: Commands,
     theme: Res<Theme>,
+    mouse: Res<ButtonInput<MouseButton>>,
     mut popups: Query<(Entity, &ScrollArea, &mut ScrollPosition, &Children), With<DropdownPopup>>,
-    mut bars: Query<(&WidgetState, &RelativeCursorPosition, &Children, &mut BackgroundColor), With<DropdownScrollBar>>,
+    mut bars: Query<(&mut DropdownScrollBar, &WidgetState, &RelativeCursorPosition, &Children, &mut BackgroundColor)>,
     mut thumbs: Query<&mut Node, With<DropdownScrollThumb>>,
 ) {
     for (popup, area, mut pos, kids) in &mut popups {
@@ -607,7 +616,7 @@ pub(super) fn scroll_bars(
         let Some(bar) = bar else {
             if max > 0.0 {
                 commands.spawn((
-                    DropdownScrollBar,
+                    DropdownScrollBar::default(),
                     WidgetState::Normal,
                     RelativeCursorPosition::default(),
                     // It stays in place while the rows move.
@@ -642,12 +651,17 @@ pub(super) fn scroll_bars(
             commands.entity(bar).despawn();
             continue;
         }
-        let Ok((state, cursor, thumb_of, mut track)) = bars.get_mut(bar) else { continue };
+        let Ok((mut grip, state, cursor, thumb_of, mut track)) = bars.get_mut(bar) else { continue };
         // The kit's painter colours every widget as a button; a bar keeps its track.
         if track.0 != theme.track {
             track.0 = theme.track;
         }
-        if *state == WidgetState::Pressed
+        // A touch has no mouse button; it holds the bar while it is pressed.
+        let held = *state == WidgetState::Pressed || (grip.held && mouse.pressed(MouseButton::Left));
+        if grip.held != held {
+            grip.held = held;
+        }
+        if held
             && travel > 0.0
             && let Some(at) = cursor.normalized
         {

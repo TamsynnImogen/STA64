@@ -294,7 +294,8 @@ fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
     data.maps.push(crate::frontend::screens::MapEntry::new(second));
     data.races = Arc::new(crate::testsupport::races_barring_one());
     let row = data.maps.len() - 1;
-    let mut host = connect_host(&r.local_addr().to_string(), "", SessionCfg::from_data(&data, "Picard"), &opts()).expect("host");
+    let address = r.local_addr().to_string();
+    let mut host = connect_host(&address, "", SessionCfg::from_data(&data, "Picard"), &opts()).expect("host");
     host.set_slot_race(0, "barred");
     host.set_slot_kind(1, Kind::Computer);
     assert_eq!(host.launch_block(), None, "an ordinary game takes every side");
@@ -304,10 +305,23 @@ fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
     assert_eq!(host.launch_block(), None);
     host.set_slot_race(1, "barred");
     assert_eq!(host.view().seats[1].race, "barred");
-    assert!(host.launch_block().unwrap().contains("seat 2"));
+    assert!(host.launch_block().unwrap().contains("barred cannot be played"));
     assert!(host.launch().is_err());
     host.set_slot_race(1, "free");
     assert_eq!(host.launch_block(), None);
+
+    // A joiner on a barred side is told so and cannot get ready; the host sees it too.
+    host.set_slot_kind(1, Kind::Open);
+    let mut guest = join_on(&r, host.code(), "", SessionCfg::from_data(&data, "Riker")).unwrap();
+    pump(&mut [&mut host, &mut guest], "the guest is seated", |s| s[1].phase == Phase::Open && find(s[0], 1).kind == Kind::Human && find(s[1], 1).kind == Kind::Human);
+    assert_eq!(guest.ready_block(), None);
+    guest.choose("barred", 1);
+    pump(&mut [&mut host, &mut guest], "the choice arrives", |s| find(s[0], 1).race == "barred" && find(s[1], 1).race == "barred");
+    assert!(guest.ready_block().unwrap().contains("barred cannot be played"));
+    assert!(host.launch_block().unwrap().contains("barred cannot be played"));
+    guest.choose("free", 1);
+    pump(&mut [&mut host, &mut guest], "the new choice arrives", |s| find(s[1], 1).race == "free");
+    assert_eq!(guest.ready_block(), None);
 }
 
 #[test]

@@ -291,7 +291,7 @@ fn single_player(ctx: &Ctx) -> impl Bundle {
 /// Why the launch is refused when a chosen side may not play the map's game type.
 pub(super) fn barred_side(ctx: &Ctx) -> Option<String> {
     let race = ctx.draft.barred_race(ctx.data)?;
-    Some(trf("{0} cannot be played on this type of map.", &[&ctx.data.race_label(race, ctx.strings)]))
+    Some(crate::frontend::lobby::barred_text(&ctx.data.race_label(race, ctx.strings)))
 }
 
 fn setup(ctx: &Ctx) -> impl Bundle {

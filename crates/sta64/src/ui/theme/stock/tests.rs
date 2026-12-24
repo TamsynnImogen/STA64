@@ -260,12 +260,36 @@ fn a_list_taller_than_the_window_scrolls_and_shows_a_bar() {
     assert_eq!(app.world().get::<Dropdown>(d).unwrap().highlight, area.rows);
     assert!(in_view(&app, area.rows));
     // Pressing the bar's lower end moves the list there and leaves it open.
+    use bevy::picking::events::{Pointer, PointerOut, PointerPress};
+    use bevy::picking::pointer::{Location, PointerButton};
+    let pointer = || Pointer::new(
+        PointerId::Mouse,
+        Location { target: bevy::camera::NormalizedRenderTarget::None { width: 1, height: 1 }, position: Vec2::ZERO },
+    );
+    let cursor = |app: &mut App, x: f32, y: f32| {
+        app.world_mut().get_mut::<bevy::ui::RelativeCursorPosition>(bar).unwrap().normalized = Some(Vec2::new(x, y));
+        app.update();
+    };
     press(app.world_mut(), &[bar]);
-    *app.world_mut().get_mut::<WidgetState>(bar).unwrap() = WidgetState::Pressed;
-    app.world_mut().get_mut::<bevy::ui::RelativeCursorPosition>(bar).unwrap().normalized = Some(Vec2::new(0.0, 0.5));
-    app.update();
+    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    mouse.press(MouseButton::Left);
+    mouse.clear_just_pressed(MouseButton::Left);
+    app.world_mut().trigger(PointerPress { entity: bar, pointer: pointer(), button: PointerButton::Primary, hit: HitData::new(bar, 0.0, None, None), count: 1 });
+    cursor(&mut app, 0.0, 0.5);
     assert_eq!(offset(&app), area.max_offset());
     assert!(app.world().get::<Dropdown>(d).unwrap().open);
+    // The drag goes on beside the bar, over a row, until the button is released.
+    app.world_mut().trigger(PointerOut { entity: bar, pointer: pointer(), hit: HitData::new(bar, 0.0, None, None) });
+    let row = popup_rows(&mut app)[50].1;
+    *app.world_mut().get_mut::<WidgetState>(row).unwrap() = WidgetState::Hovered;
+    let highlight = app.world().get::<Dropdown>(d).unwrap().highlight;
+    cursor(&mut app, -8.0, -0.5);
+    assert_eq!(offset(&app), 0.0, "still dragging");
+    assert_eq!(app.world().get::<Dropdown>(d).unwrap().highlight, highlight);
+    app.world_mut().resource_mut::<ButtonInput<MouseButton>>().release(MouseButton::Left);
+    *app.world_mut().get_mut::<WidgetState>(row).unwrap() = WidgetState::Normal;
+    cursor(&mut app, -8.0, 0.5);
+    assert_eq!(offset(&app), 0.0, "released");
     // A larger window shows all of it again, without the bar.
     app.world_mut().query::<&mut Window>().single_mut(app.world_mut()).unwrap().resolution.set(800.0, 4000.0);
     app.update();

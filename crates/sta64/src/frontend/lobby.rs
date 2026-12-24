@@ -131,6 +131,11 @@ pub struct SessionCfg {
     pub seed: Option<u64>,
 }
 
+/// Why a side the map's game type bars stops the launch; `side` is its caption or id.
+pub(crate) fn barred_text(side: &str) -> String {
+    trf("{0} cannot be played on this type of map.", &[&side])
+}
+
 impl SessionCfg {
     pub fn from_data(data: &ScreenData, name: &str) -> SessionCfg {
         SessionCfg {
@@ -717,6 +722,18 @@ impl Session {
         map.and_then(|map| map.races.as_deref()).unwrap_or(&self.cfg.races)
     }
 
+    /// The side that bars this machine's player from going on: for the host the first one a
+    /// seat has, for a joiner their own. An Assault map's fixed side need not be a listed
+    /// one, so only listed sides count.
+    pub fn barred_side(&self) -> Option<String> {
+        let has = |list: &[String], race: &str| list.iter().any(|r| r.eq_ignore_ascii_case(race));
+        let allowed = self.allowed_races();
+        self.view().seats.into_iter()
+            .filter(|seat| self.host || seat.me)
+            .map(|seat| seat.race)
+            .find(|race| has(&self.cfg.races, race) && !has(allowed, race))
+    }
+
     pub fn maps(&self) -> &[MapInfo] {
         &self.cfg.maps
     }
@@ -828,19 +845,14 @@ impl Session {
         if self.pending.iter().any(Option::is_some) {
             return Some("A player is still joining.".into());
         }
+        if let Some(race) = self.barred_side() {
+            return Some(barred_text(&race));
+        }
         let eff = self.effective();
         for (i, p) in eff.iter().enumerate() {
             if p.kind == Kind::Human && i != 0 && !self.guests[i].as_ref().is_some_and(|g| g.ready) {
                 let name = self.guests[i].as_ref().map_or("A player", |g| g.name.as_str());
                 return Some(format!("Waiting for {name} to be ready."));
-            }
-        }
-        if let Some(limits) = self.cfg.maps.get(self.map).and_then(|map| map.races.as_deref()) {
-            // An Assault map's fixed side need not be one of the listed ones.
-            let has = |list: &[String], race: &str| list.iter().any(|r| r.eq_ignore_ascii_case(race));
-            let barred = |race: &str| has(&self.cfg.races, race) && !has(limits, race);
-            if let Some(seat) = self.host_view().seats.iter().find(|seat| barred(&seat.race)) {
-                return Some(trf("The side of seat {0} cannot be played on this type of map.", &[&(seat.slot + 1)]));
             }
         }
         if eff.iter().filter(|p| matches!(p.kind, Kind::Human | Kind::Computer)).count() < 2 {
@@ -867,6 +879,9 @@ impl Session {
         }
         if !v.map_known {
             return Some(format!("Your copy of {} is not the host's.", v.map));
+        }
+        if let Some(race) = self.barred_side() {
+            return Some(barred_text(&race));
         }
         None
     }
