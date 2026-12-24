@@ -1,4 +1,4 @@
-# PR #0: Only an artillery round's explosion ring counts as an attack; height, class rows and phase cloak count for rings
+# PR #2687: Only an artillery round's explosion ring counts as an attack; height, class rows and phase cloak count for rings
 
 Evidence grade: read from the executables and the Fleet Operations hooks, static; not measured. Native follows the same rules by our own choice.
 
