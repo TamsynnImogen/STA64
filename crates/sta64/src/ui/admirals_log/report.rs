@@ -489,13 +489,14 @@ impl Report {
                     continue;
                 }
                 SimEvent::Replaced { old, new, .. } => {
-                    // A swap nothing else described (a class change on capture): the entry goes on.
+                    // A swap nothing else described (a class change on capture): the entry goes on. A
+                    // producer used up by its one product, which has its entry already, is recycled.
                     if !self.holders.contains_key(&new) && view.unit(new).is_some_and(|u| bucket(db, u.def).is_some())
                         && let Some(entry) = self.holders.get(&old).map(|h| h.entry)
                     {
                         self.holders.insert(new, Holder { entry, adrift: false });
+                        replaced.push(old);
                     }
-                    replaced.push(old);
                     continue;
                 }
                 SimEvent::Destroyed { id, cause, .. } if cause != Removal::Exploded => {

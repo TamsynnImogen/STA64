@@ -951,6 +951,15 @@ fn a_swap_nothing_describes_keeps_the_entry() {
 }
 
 #[test]
+fn a_producer_used_up_by_its_product_is_recycled() {
+    let (db, mut report, before, world) = swap_records();
+    let after = world(1, vec![ship_view(&db, 2, 1), scout(&db, 5, 0)], &[]);
+    report.observe(&before, &after, &[SimEvent::Built { builder: EntityId(1), id: EntityId(5) }, replaced(1, 5)], &db);
+    report.refresh(&after, &db, false);
+    assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "recycled"), (OTHER.into(), LogOrigin::Built, "open")]);
+}
+
+#[test]
 fn a_race_names_its_own_commissioned_and_recycled_keys_up_to_32_characters() {
     let (db, mut report, before, world) = records();
     let long = "MADE_UP_LABEL_KEY_THAT_RUNS_PAST_THE_LIMIT";
