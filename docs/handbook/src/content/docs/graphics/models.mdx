@@ -148,6 +148,9 @@ lighting material of model 0 (constant): it draws the texture times `diffuse`,
 with no light and no ambient. The Remaster look draws `additive` groups without
 light, and there their texture's alpha scales them.
 
+An `.m3d` model's groups are not covered by this rule yet: its `additive` groups
+draw without light and their texture's alpha scales them.
+
 Checked against stock Armada II and Roots; for Armada I and Fleet Operations the
 rule is read from the executables.
 

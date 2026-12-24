@@ -13,3 +13,6 @@
 - [ ] Solid hull groups of the Armada II family still multiply scene and material ambient, while additive and blended groups add them (measured); drop the special case in `render/stock/hulls.rs` when the hulls take the sum.
 - [ ] A scene without a map (viewer, menu) sets a white ambient light, so under the sum its additive and blended parts show at full strength from every side in the Armada II family.
 - [ ] Armada I and Fleet Operations: the light on additive and blended groups is read from the executables, not compared with a frame.
+- [ ] Model beams: the light on an additive beam model is not established, so its groups stay flat in their `diffuse` colour (they ignore the texture's alpha now). Read or measure whether the original lights them.
+- [ ] Additive groups of a background sky model still multiply their colour by the texture's alpha (they draw on the unlit general material).
+- [ ] M3D models: additive and blended groups keep the general material (unlit, scaled by alpha; or its own light): nothing is measured or read for that format. The group name `transparent` is not one the original engine knows; STA64 blends it with its general material as before.

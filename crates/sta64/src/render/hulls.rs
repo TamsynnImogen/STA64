@@ -191,6 +191,9 @@ pub struct HullPart {
     pub team: bool,
     /// The blend the group names; [`Self::drawn_blend`] says whether a material still draws it.
     pub blend: HullBlend,
+    /// An additive group of an effect model (a model beam): on the hull look for its blend only, flat in its own colour.
+    /// It is no hull: it casts no ship shadow.
+    pub effect: bool,
 }
 
 impl HullPart {
