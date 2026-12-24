@@ -815,7 +815,7 @@ fn show_screen(
 
 /// The sky about the camera that shows beside the logo model in a wide window. A mount without the
 /// model keeps the camera's black.
-fn spawn_stock_sky(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, textures: Loader<'_'>) {
+fn spawn_stock_sky(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, textures: Loader<'_>) {
     let Some((path, format)) = sta_assets::find_model(textures.vfs, loading_stock::SKY_MODEL) else { return };
     let model = match sta_assets::load_model(textures.vfs, &path, format) {
         Ok(model) => model,
