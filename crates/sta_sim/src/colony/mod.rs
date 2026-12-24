@@ -145,6 +145,19 @@ pub(crate) fn scripts_crew_planets(profile: sta_content::Profile) -> bool {
     }
 }
 
+/// Whether a script's race write reaches a producer planet (`SetRace`).
+pub(crate) fn scripts_set_planet_race(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executable, static.
+        Profile::Sta2Classic => true,
+        // Not established.
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 /// Whether a unit definition is a pod colony ship.
 pub fn is_pod_ship(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
     pod_of(db, def).is_some()

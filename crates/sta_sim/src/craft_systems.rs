@@ -113,6 +113,11 @@ impl CraftSystems {
     }
 }
 
+/// Whether a script made the craft or station `id` one that cannot die.
+fn cannot_die(units: &crate::world::Entities, id: EntityId) -> bool {
+    units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.flags.contains(UnitFlags::IMMORTAL))
+}
+
 impl Sim {
     pub(crate) fn system_switched_off(&self, id: EntityId, n: usize) -> bool {
         let Some(u) = self.units.get(id) else { return false };
@@ -218,9 +223,13 @@ impl Sim {
             return;
         }
         let units = &self.units;
-        self.specials.free_engines(|id| {
-            units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.flags.contains(UnitFlags::IMMORTAL))
-        });
+        self.specials.free_engines(|id| cannot_die(units, id));
+    }
+
+    /// Whether timed effects pass over the engines of `id` ([`Sim::free_protected_engines`]).
+    pub(crate) fn engines_spared(&self, id: EntityId) -> bool {
+        self.content.as_deref().is_some_and(|db| crate::combat::rules::CannotDieRules::of(db.profile()).engines_ignore_timed_effects)
+            && cannot_die(&self.units, id)
     }
 
     /// System `n` of `id` is off and comes back on under the step rule once it may.

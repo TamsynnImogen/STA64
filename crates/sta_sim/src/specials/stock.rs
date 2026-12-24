@@ -29,9 +29,11 @@ pub(super) enum Status {
         perceived: PlayerId,
         controller: PlayerId,
     },
+    /// A push, which also switches the craft's engines off where `holds`.
     Drift {
         dx: Fixed,
         dz: Fixed,
+        holds: bool,
     },
     Boost(u8),
     Disguise {
@@ -772,7 +774,7 @@ impl Sim {
                     return Some(false);
                 }
                 launch(&mut self.specials.a2.shots, point, EntityId(0), delay);
-                if kind == FieldKind::Nebula && growth > 0 {
+                if kind == FieldKind::Nebula && growth > 0 && !self.engines_spared(caster.id) {
                     // The nebula creator switches its caster's engines off while the cloud grows
                     // (`growTime`; read from the executable, static).
                     self.specials.a2.record_effect(Effect {
@@ -1361,6 +1363,7 @@ impl Sim {
                 Status::Drift {
                     dx: direction.0 * force,
                     dz: direction.1 * force,
+                    holds: !self.engines_spared(unit.id),
                 }
             }
             StockSpecial::HoloEmitter if unit.kind == EntityKind::Craft => {
@@ -1406,7 +1409,7 @@ impl Sim {
     pub(super) fn step_stock(&mut self, db: &ContentDb, effect: Effect, status: Status) -> bool {
         let tick_rate = Fixed::from_int(TICK_HZ as i32);
         match status {
-            Status::Drift { dx, dz } => {
+            Status::Drift { dx, dz, .. } => {
                 let Some(unit) = self.units.get(effect.target) else {
                     return false;
                 };

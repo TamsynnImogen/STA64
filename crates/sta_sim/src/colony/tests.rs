@@ -1069,8 +1069,12 @@ fn a_script_crews_a_planet(profile: sta_content::Profile) {
 
     assert!(run_cmd(&mut restored, PlayerId::SCRIPT, CommandKind::Edit(Edit::UnitCrew(planet, Fixed::ZERO))));
     assert!(restored.subsystems.get(planet).is_some_and(|row| row.derelict));
-    let empty = Sim::from_snapshot(&restored.snapshot(), Some(db)).unwrap();
+    let empty = Sim::from_snapshot(&restored.snapshot(), Some(Arc::clone(&db))).unwrap();
     assert_eq!(empty.digest(), restored.digest());
+
+    // A save with a race that no script could have written is refused.
+    restored.attrs.set_race(planet, "borg");
+    assert_eq!(Sim::from_snapshot(&restored.snapshot(), Some(db)).is_ok(), race, "{profile:?}");
 }
 
 #[test]

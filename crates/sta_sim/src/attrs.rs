@@ -363,7 +363,7 @@ impl crate::Sim {
     }
 
     pub(crate) fn edit_unit_race(&mut self, id: EntityId, race: &str) -> bool {
-        let producer_planet = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+        let producer_planet = self.content.as_deref().filter(|db| crate::colony::scripts_set_planet_race(db.profile()))
             .and_then(|db| db.unit(self.units.get(id)?.def)).is_some_and(|def| def.planet_role == Some(sta_content::PlanetRole::Producer));
         let live_planet = producer_planet && self.units.get(id).is_some_and(|u| u.hull[0] > Fixed::ZERO
             && !u.flags.contains(crate::view::UnitFlags::DYING));

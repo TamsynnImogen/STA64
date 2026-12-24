@@ -762,10 +762,12 @@ impl Sim {
                 true
             }
             Edit::Weapons(id, on) => {
-                // Where the switch and a cloak's hold are apart, a cloaked craft keeps the hold's own rule
-                // (`edit_weapons_under_cloak`).
+                // Where the switch and a cloak's hold are apart, a craft whose cloak holds its weapons keeps
+                // the hold's own rule (`edit_weapons_under_cloak`). A cloak that leaves the weapons on
+                // changes nothing: a destroyed or absent weapons system stays off.
                 let apart = self.content.clone().filter(|db| crate::specials::rules::script_switch_is_not_the_cloaks(db));
-                if on && !(apart.is_some() && self.specials.cloak_state(id).is_some()) && self.a2_enable_clears_flag(id, crate::command::Subsystem::Weapons) {
+                let cloak_holds = apart.as_deref().zip(self.units.get(id)).is_some_and(|(db, unit)| self.specials.cloak_holds_weapons(db, unit));
+                if on && !cloak_holds && self.a2_enable_clears_flag(id, crate::command::Subsystem::Weapons) {
                     return true;
                 }
                 let held = match (apart, self.units.get(id)) {

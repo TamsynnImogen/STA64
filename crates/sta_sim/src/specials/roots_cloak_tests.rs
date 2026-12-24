@@ -203,8 +203,8 @@ fn point_defence_does_not_read_the_cloak_hold_in_the_armada_ii_family() {
     }
 }
 
-/// [`content`] with a point-defence mount and a weapons system on the plain cloaker (invented
-/// values). In the Fleet Operations profiles the mount is the hook's ordnance defence.
+/// [`content`] with a point-defence mount on the plain cloaker, and a weapons system on it and on the
+/// one whose cloak leaves the weapons on (invented values). In the Fleet Operations profiles the mount is the hook's ordnance defence.
 fn content_with_point_defence(profile: Profile) -> Arc<ContentDb> {
     let base = content(profile, None);
     let mut b = sta_content::ContentDb::builder().profile(profile).features(base.features().clone());
@@ -215,6 +215,8 @@ fn content_with_point_defence(profile: Profile) -> Arc<ContentDb> {
     for mut u in base.units().cloned() {
         if u.odf == "fx_cloaker_plain" {
             u.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("fx_pd"), node: "hp03".into(), arc: None });
+        }
+        if matches!(u.odf.as_str(), "fx_cloaker_plain" | "fx_cloaker_cool_open") {
             u.system_hit_points[crate::combat::damage::system(crate::command::Subsystem::Weapons)] = Fixed::from_int(40);
         }
         b = b.unit(u);
@@ -374,6 +376,35 @@ fn weapons_a_script_switched_off_under_a_cloak_stay_off_after_it() {
             assert_eq!(off(&sim), !back_on_under_cloak && profile != Profile::Native, "{profile:?} back on {back_on_under_cloak}");
             run(&mut sim, &[switch(true)], 2);
             assert!(!off(&sim), "{profile:?}: the script switches them on");
+        }
+    }
+}
+
+/// A script switching weapons on under a Fleet Operations cloak that leaves them on follows the ordinary
+/// rule: a destroyed weapons system stays off, a whole one comes back.
+#[test]
+fn a_script_does_not_switch_on_destroyed_weapons_under_a_cloak_that_leaves_them_on() {
+    use crate::command::Subsystem;
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for destroyed in [false, true] {
+            let db = content_with_point_defence(profile);
+            let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
+            let id = sim.spawn_def(db.key("fx_cloaker_cool_open").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+            let off = |sim: &Sim| sim.unit(id).unwrap().flags.contains(UnitFlags::WEAPONS_OFF);
+            run(&mut sim, &[cloak(1, id, true)], u64::from(sta_core::TICK_HZ) + 1);
+            assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked), "{profile:?}");
+            assert!(!off(&sim), "{profile:?}: the cloak leaves the weapons on");
+            if destroyed {
+                assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::SubsystemDamage(id, Subsystem::Weapons, Fixed::from_int(100))));
+            } else {
+                assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Weapons(id, false)));
+            }
+            run(&mut sim, &[], 1);
+            assert!(off(&sim), "{profile:?} destroyed {destroyed}");
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Weapons(id, true)));
+            assert!(!destroyed || off(&sim), "{profile:?}: a destroyed system does not come on at once");
+            run(&mut sim, &[], 1);
+            assert_eq!(off(&sim), destroyed, "{profile:?} destroyed {destroyed}");
         }
     }
 }

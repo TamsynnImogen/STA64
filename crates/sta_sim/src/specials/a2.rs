@@ -1061,8 +1061,16 @@ impl Specials {
         self.a1.hold_shields_for_test(id, until);
     }
 
-    /// Drop the timed effects that switch off the engines of a craft `safe` names.
+    /// End the timed switch-off of the engines of every craft `safe` names. A repulsion wave goes on
+    /// pushing such a craft.
     pub(crate) fn free_engines(&mut self, safe: impl Fn(EntityId) -> bool) {
+        for e in &mut self.a2.effects {
+            if let Status::Stock(stock::Status::Drift { holds, .. }) = &mut e.status
+                && *holds && safe(e.target)
+            {
+                *holds = false;
+            }
+        }
         self.a2.effects.retain(|e| e.status != Status::Disable(Subsystem::Engines) || !safe(e.target));
     }
 
@@ -1075,7 +1083,7 @@ impl Specials {
                     || sub == Subsystem::Weapons && e.status == Status::Fleet(fleet_ops4::Status::Repair)
                     || sub == Subsystem::Weapons && matches!(e.status, Status::Fleet(fleet_ops4::Status::Ramming(_)))
                     || sub == Subsystem::Shields && e.status == Status::Fleet(fleet_ops4::Status::CloakShield)
-                    || sub == Subsystem::Engines && matches!(e.status, Status::Stock(stock::Status::Drift { .. }))))
+                    || sub == Subsystem::Engines && matches!(e.status, Status::Stock(stock::Status::Drift { holds: true, .. }))))
             || sub == Subsystem::Engines
                 && self
                     .a2
@@ -1123,7 +1131,7 @@ impl Specials {
         self.a2
             .effects
             .iter()
-            .filter_map(|e| matches!(e.status, Status::Disable(_) | Status::Stock(stock::Status::Drift { .. })).then_some(e.target))
+            .filter_map(|e| matches!(e.status, Status::Disable(_) | Status::Stock(stock::Status::Drift { holds: true, .. })).then_some(e.target))
             .chain(
                 self.a2
                     .channels
