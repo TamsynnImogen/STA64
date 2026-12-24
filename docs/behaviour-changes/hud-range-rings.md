@@ -1,6 +1,7 @@
 # PR #2638: Range rings of weapons, systems and building sites
 
 Evidence grade for every row: read from the hooks, static. No frame of the originals was compared.
+Inferred, not measured: a craft with `clearsFog = 0` has the sensor ring too.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|

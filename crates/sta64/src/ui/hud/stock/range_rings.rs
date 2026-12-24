@@ -1,8 +1,8 @@
 //! The range rings of the Fleet Operations hooks: circles on the map while the pointer rests on a weapon or
 //! system of the selection, and around a building that is being placed.
 //!
-//! Rules, the same in the 3.x, Evolution and Roots hooks unless named (all read from the hooks, static; no frame
-//! of the originals was measured). Armada I and stock Armada II have no such rings.
+//! Rules, the same in the 3.x, Evolution and Roots hooks unless named (read from the hooks, static, except where a
+//! rule says inferred; no frame of the originals was measured). Armada I and stock Armada II have no such rings.
 //!
 //! - A weapon's palette button: every selected craft that carries the button's weapon or an equivalent of it
 //!   ([`WeaponDef::equivalent`]) gets one ring. A weapon picture of the single-selection card: that craft alone; a
@@ -124,8 +124,10 @@ fn regular(weapon: &&WeaponDef) -> bool {
     weapon.base.special != Some(true)
 }
 
-/// The range a craft scans at now: its disc of the sensor pass, which holds failed sensors to `damagedScan`. A
-/// craft with `clearsFog = 0` scans too, its disc is among those that uncover explored ground only.
+/// The range a craft scans at now: its disc of the sensor pass, which holds failed sensors to `damagedScan`.
+///
+/// Inferred, not measured: a craft with `clearsFog = 0` has the ring too, from its disc among those that uncover
+/// explored ground only. The hooks were not read for that key.
 fn scan_range(feed: &HudFeed, unit: &UnitView, def: &UnitDef) -> Fixed {
     let Some(sight) = &feed.view.sight else { return def.sensor };
     let here: Vec<Fixed> = sight.own.iter().chain(&sight.explored).filter(|(player, _)| *player == unit.owner).flat_map(|(_, discs)| discs)
