@@ -19,7 +19,7 @@
 //!   `ui::presentation`, a script fault, the mission's end) gives it back too. A player's
 //!   skip ([`ScriptReply::CineractiveSkipped`]) does not: it sets `isCineractiveCancel`
 //!   and the script ends the cineractive (fed1 plays its zoom-out first).
-//! - A unit a shot follows that is gone, replaced ones included, is kept at its last place until the
+//! - A unit a shot follows that is dying or gone, replaced ones included, is kept at its last place until the
 //!   next shot: the shot neither ends nor goes over to the replacement (Armada II family; read from
 //!   the executables, static, and measured in Roots).
 //! - A `Presentation::Shot` outside a cineractive moves the camera once (at most once a
@@ -269,9 +269,13 @@ fn hold(link: Option<Res<SimLink>>, clock: Option<Res<crate::clock::AnimClock>>,
     let ids: Vec<EntityId> = followed(model).collect();
     last.retain(|(id, _)| ids.contains(id));
     for id in ids {
-        let place = link.as_deref().and_then(|link| match link.interpolate(id, alpha) {
+        // A dying unit is gone for the shot too.
+        let alive = |unit: &&sta_sim::UnitView| !unit.flags.contains(sta_sim::view::UnitFlags::DYING);
+        let place = link.as_deref().and_then(|link| match link.curr().unit(id).filter(alive).and_then(|_| link.interpolate(id, alpha)) {
             Some((p, h)) => Some((p.map(f64::from), [f64::from(h[0]), 0.0, f64::from(h[1])])),
-            None => link.prev().unit(id).map(place_of),
+            None => link.prev().unit(id).filter(alive)
+                .or_else(|| link.curr().unit(id).filter(|_| !last.iter().any(|(known, _)| *known == id)))
+                .map(place_of),
         });
         if let Some(place) = place {
             last.retain(|(known, _)| *known != id);
@@ -520,6 +524,24 @@ mod tests {
                 assert!(app.world().resource::<CinematicCamera>().locked);
                 assert!(looks(&mut app, from, was), "seen {seen}: the shot, at the old unit's place");
             }
+        }
+    }
+
+    /// A shot on a unit that dies stays where it was then, while the wreck drifts on.
+    #[test]
+    fn a_running_shot_stays_where_a_unit_died() {
+        let id = EntityId(7);
+        let (from, was) = (sv(100, 50, 40), sv(300, 0, 200));
+        let mut app = linked();
+        feed(&mut app, 1, unit_at(id, was));
+        send(&mut app, Presentation::Cineractive { on: true, skippable: true });
+        send(&mut app, Presentation::Shot { from: Spot::Position(from), at: Spot::Entity(id), seconds: Fixed::ZERO });
+        for (tick, x) in [(2, 500), (3, 900)] {
+            let mut wreck = unit_at(id, sv(x, 0, -400));
+            wreck.flags = wreck.flags | sta_sim::view::UnitFlags::DYING;
+            feed(&mut app, tick, wreck);
+            app.update();
+            assert!(looks(&mut app, from, was), "tick {tick}");
         }
     }
 

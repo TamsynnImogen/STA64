@@ -104,53 +104,89 @@ enum Current {
 
 /// The records of the craft that have an order to hand on, ascending.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct OrderRecords(Table<CarriedOrder>);
+pub(crate) struct OrderRecords {
+    orders: Table<CarriedOrder>,
+    /// Of craft given a queued move together with others, the last one's end: the craft's own slot
+    /// there and the point that was ordered, which is what is handed on.
+    queued: Table<[Vec3; 2]>,
+}
+
+/// The snapshot record: the orders and the queued moves' ends.
+pub(crate) type SavedOrders = (Vec<(EntityId, CarriedOrder)>, Vec<(EntityId, [Vec3; 2])>);
 
 impl OrderRecords {
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.orders.is_empty() && self.queued.is_empty()
     }
 
-    /// Forget `id`'s record and every record naming `id`.
+    /// Forget `id`'s records and every record naming `id`.
     pub(crate) fn remove(&mut self, id: EntityId) {
-        self.0.remove(id);
-        let naming: Vec<EntityId> = self.0.iter().filter(|(_, order)| order.target() == Some(id)).map(|(owner, _)| owner).collect();
+        self.orders.remove(id);
+        self.queued.remove(id);
+        let naming: Vec<EntityId> = self.orders.iter().filter(|(_, order)| order.target() == Some(id)).map(|(owner, _)| owner).collect();
         for owner in naming {
-            self.0.remove(owner);
+            self.orders.remove(owner);
         }
     }
 
     fn set(&mut self, id: EntityId, order: Option<CarriedOrder>) {
         match order {
-            Some(order) => { self.0.insert(id, order); }
-            None => { self.0.remove(id); }
+            Some(order) => { self.orders.insert(id, order); }
+            None => { self.orders.remove(id); }
         }
     }
 
+    /// The ends of `id`'s last queued move, to be kept on a map edge they are moved to.
+    pub(crate) fn queued_mut(&mut self, id: EntityId) -> Option<&mut [Vec3; 2]> {
+        self.queued.get_mut(id)
+    }
+
+    #[cfg(test)]
     pub(crate) fn rows(&self) -> Vec<(EntityId, CarriedOrder)> {
-        self.0.iter().map(|(id, order)| (id, *order)).collect()
+        self.saved().0
+    }
+
+    pub(crate) fn saved(&self) -> SavedOrders {
+        (self.orders.iter().map(|(id, order)| (id, *order)).collect(), self.queued.iter().map(|(id, ends)| (id, *ends)).collect())
     }
 
     /// `None` unless ascending, for a game that records orders, and of and naming known units.
-    pub(crate) fn from_rows(rows: Vec<(EntityId, CarriedOrder)>, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
-        let good = rows.iter().all(|(id, order)| units.contains(*id) && order.target().is_none_or(|target| units.contains(target)));
-        if !good || !rows.is_empty() && !db.is_some_and(|db| carry_rules(db.profile()).is_some()) {
+    pub(crate) fn from_saved((orders, queued): SavedOrders, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
+        let good = orders.iter().all(|(id, order)| units.contains(*id) && order.target().is_none_or(|target| units.contains(target)))
+            && queued.iter().all(|(id, _)| units.contains(*id));
+        let none = orders.is_empty() && queued.is_empty();
+        if !good || !none && !db.is_some_and(|db| carry_rules(db.profile()).is_some()) {
             return None;
         }
-        Table::from_rows(rows).map(Self)
+        Some(Self { orders: Table::from_rows(orders)?, queued: Table::from_rows(queued)? })
     }
 
     /// Hash the records, once any exists.
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
-        if !self.0.is_empty() {
+        if !self.orders.is_empty() {
             h.str("carried-orders");
-            h.u64(self.0.len() as u64);
-            for (id, order) in self.0.iter() {
+            h.u64(self.orders.len() as u64);
+            for (id, order) in self.orders.iter() {
                 h.u64(u64::from(id.0));
                 h.bytes(&postcard::to_allocvec(order).expect("an order serialises"));
             }
         }
+        if !self.queued.is_empty() {
+            h.str("carried-queued-moves");
+            h.u64(self.queued.len() as u64);
+            for (id, ends) in self.queued.iter() {
+                h.u64(u64::from(id.0));
+                h.bytes(&postcard::to_allocvec(ends).expect("points serialise"));
+            }
+        }
     }
+}
+
+/// Whether `unit` carries a weapon that hands its order on.
+fn hands_on_orders(db: &ContentDb, unit: &Entity) -> bool {
+    db.unit(unit.def).is_some_and(|def| def.hardpoints.iter().any(|hp| {
+        db.weapon(hp.weapon.key).and_then(|weapon| weapon.replace.as_ref()).is_some_and(|rule| rule.options.maintain_orders)
+    }))
 }
 
 /// What one replacement hands on ([`Sim::carried_orders`]).
@@ -163,10 +199,15 @@ impl Sim {
     /// Refresh the records of every craft with a `replacementMaintainOrders` weapon.
     pub(super) fn record_carried_orders(&mut self, db: &ContentDb) {
         let Some(rules) = carry_rules(db.profile()) else { return };
+        let over: Vec<EntityId> = self.replacements.orders.queued.iter()
+            .filter(|(id, [slot, _])| self.own_course_end(*id) != Some(*slot))
+            .map(|(id, _)| id)
+            .collect();
+        for id in over {
+            self.replacements.orders.queued.remove(id);
+        }
         let owners: Vec<(EntityId, Current)> = self.units.iter()
-            .filter(|unit| db.unit(unit.def).is_some_and(|def| def.hardpoints.iter().any(|hp| {
-                db.weapon(hp.weapon.key).and_then(|weapon| weapon.replace.as_ref()).is_some_and(|rule| rule.options.maintain_orders)
-            })))
+            .filter(|unit| hands_on_orders(db, unit))
             .map(|unit| (unit.id, self.current_order(rules, unit)))
             .collect();
         for (id, current) in owners {
@@ -176,12 +217,22 @@ impl Sim {
         }
     }
 
+    /// `id` was given a queued move to `ordered` with others, its own slot there being `slot`.
+    pub(crate) fn record_queued_move(&mut self, id: EntityId, slot: Vec3, ordered: Vec3) {
+        let records = self.content.as_deref().is_some_and(|db| {
+            carry_rules(db.profile()).is_some() && self.units.get(id).is_some_and(|unit| hands_on_orders(db, unit))
+        });
+        if records {
+            self.replacements.orders.queued.insert(id, [slot, ordered]);
+        }
+    }
+
     /// What `source` hands on now; `None` for a game without the rule.
     pub(super) fn carried_orders(&self, db: &ContentDb, source: &Entity) -> Option<Carried> {
         let rules = carry_rules(db.profile())?;
         let order = match self.current_order(rules, source) {
             Current::Recorded(order) => order,
-            Current::Unrecorded => self.replacements.orders.0.get(source.id).copied(),
+            Current::Unrecorded => self.replacements.orders.orders.get(source.id).copied(),
         };
         let transport = self.transports.target_of(source.id).filter(|_| rules.restarts_transport);
         Some(Carried { order, transport })
@@ -234,17 +285,27 @@ impl Sim {
     }
 
     /// Where `id` ends up: its last queued waypoint, else its target.
-    fn course_end(&self, id: EntityId) -> Option<Vec3> {
+    fn own_course_end(&self, id: EntityId) -> Option<Vec3> {
         self.movement.course(id).and_then(|course| course.waypoints.last().copied()).or(self.units.get(id)?.target)
+    }
+
+    /// The point `id`'s course was ordered to: of a queued move given to several craft not `id`'s own
+    /// slot there (measured in Roots).
+    fn course_end(&self, id: EntityId) -> Option<Vec3> {
+        let end = self.own_course_end(id)?;
+        Some(self.replacements.orders.queued.get(id).filter(|[slot, _]| *slot == end).map_or(end, |[_, ordered]| *ordered))
     }
 
     /// For a craft in a formation move, the point the move was ordered to, while the leader is under
     /// way: neither the craft's slot nor the leader's (measured in Roots).
     fn formation_goal(&self, id: EntityId) -> Option<Option<Vec3>> {
         let group = self.groups.of_entity(id).filter(|group| group.mode == MoveMode::Formation)?;
-        let queued = self.movement.course(group.leader).and_then(|course| course.waypoints.last().copied());
+        let queued = [id, group.leader].into_iter().find(|&id| self.movement.course(id).is_some_and(|course| !course.waypoints.is_empty()));
         let under_way = self.units.get(group.leader).is_some_and(|leader| leader.target.is_some());
-        Some(queued.or(under_way.then_some(group.destination)))
+        Some(match queued {
+            Some(id) => self.course_end(id),
+            None => under_way.then_some(group.destination),
+        })
     }
 
     /// Give `new` what its source handed on.

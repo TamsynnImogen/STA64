@@ -159,6 +159,43 @@ fn a_formation_ship_goes_on_to_the_ordered_point() {
     }
 }
 
+/// A queued move given to several craft goes on to its plain point, not to the craft's slot there: while
+/// it is queued and once it is flown, in a formation or not, and after a save (measured in Roots).
+#[test]
+fn a_queued_move_of_several_ships_goes_on_to_the_ordered_point() {
+    let last = at(3000, 7000);
+    for profile in HOOKS {
+        for mode in [MoveMode::Formation, MoveMode::Group] {
+            for flown in [false, true] {
+                let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |_| {});
+                let units: Vec<EntityId> = [0, 300, 600].map(|x| spawn(&mut sim, &db, "fx_cruiser", 1, x)).to_vec();
+                for (to, queue) in [(at(0, 6000), false), (last, true)] {
+                    give(&mut sim, Order::Move { units: units.clone(), to, queue, mode: Some(mode) });
+                }
+                let slots: Vec<Vec3> = units.iter().map(|&id| *sim.movement.course(id).unwrap().waypoints.last().unwrap()).collect();
+                assert!(slots.iter().any(|slot| *slot != last), "{profile:?}: the craft have slots of their own");
+                if flown {
+                    for &id in &units {
+                        sim.leave_group(id);
+                        sim.set_target(id, None);
+                    }
+                    sim.step(&[]);
+                    assert!(units.iter().zip(&slots).all(|(&id, slot)| target(&sim, id) == Some(*slot)), "{profile:?}: on the queued leg");
+                }
+                for &old in &units {
+                    let mut sim = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+                    let new = swap(&mut sim, &db, old);
+                    assert_eq!(target(&sim, new), Some(last), "{profile:?} {mode:?}, on that leg: {flown}");
+                }
+                // Another order ends the record of the queued move.
+                give(&mut sim, Order::Stop { units });
+                sim.step(&[]);
+                assert!(sim.replacements.orders.saved().1.is_empty(), "{profile:?} {mode:?}, on that leg: {flown}");
+            }
+        }
+    }
+}
+
 /// Attack, attack on a point, search and destroy and scout go on as they are in every hook.
 #[test]
 fn combat_orders_and_scout_go_on() {
@@ -225,7 +262,10 @@ fn a_record_is_dropped_with_the_craft_it_names() {
     give(&mut sim, Order::Guard { units: vec![old], ward });
     let rows = sim.replacements.orders.rows();
     assert_eq!(rows, [(old, CarriedOrder::Guard(ward))]);
-    let load = |rows, db: Option<&ContentDb>| OrderRecords::from_rows(rows, &sim.units, db).is_some();
+    let load = |rows, db: Option<&ContentDb>| OrderRecords::from_saved((rows, Vec::new()), &sim.units, db).is_some();
+    let ends = [Vec3::ZERO; 2];
+    assert!(OrderRecords::from_saved((Vec::new(), vec![(old, ends)]), &sim.units, Some(&db)).is_some());
+    assert!(OrderRecords::from_saved((Vec::new(), vec![(EntityId(999), ends)]), &sim.units, Some(&db)).is_none(), "an unknown craft's queued move");
     assert!(load(rows.clone(), Some(&*db)));
     assert!(!load(vec![(old, CarriedOrder::Guard(EntityId(999)))], Some(&*db)), "an unknown ward");
     assert!(!load(vec![(EntityId(999), CarriedOrder::Scout)], Some(&*db)), "an unknown craft");
