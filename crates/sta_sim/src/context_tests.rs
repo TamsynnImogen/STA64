@@ -7,6 +7,7 @@ use sta_content::{ContentDb, DefRef, Hardpoint, MapDef, Profile, UnitDef};
 
 use super::context_order;
 use crate::command::{Command, CommandKind, Order};
+use crate::view::Relation;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{EntityId, Fixed, PlayerId, Sim, TeamId, Vec3, WorldSource};
 
@@ -258,11 +259,14 @@ fn a_freighter_with_a_weapon_for_ships_votes_mine_on_an_enemy_ship_only() {
         Vec3::from_f32([x, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)).unwrap();
     let (with, without) = (spawn("harvester", 0, 0.0), spawn("plain", 0, 50.0));
     let (own, enemy) = (spawn("ship", 0, -500.0), spawn("ship", 1, 500.0));
-    let v = sim.view();
+    let mut v = (*sim.view()).clone();
     assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[with], enemy), Some(Order::Mine { units: vec![with], node: enemy }));
     assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[with], own), None);
     assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[without], enemy), None);
     assert_eq!(super::takers(Some(&db), &v, &Order::Mine { units: vec![with, without], node: enemy }), vec![with]);
+    v.perceived_owners = vec![(own, PlayerId(1)), (enemy, PlayerId(0))];
+    assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[with], enemy), None, "an enemy that shows our colours");
+    assert_eq!(context_order(Some(&db), &v, PlayerId(0), &[with], own), Some(Order::Mine { units: vec![with], node: own }), "our ship that shows an enemy");
 }
 
 /// Two seats at war with one unit of `mine` for seat 0 and one of `theirs` for seat 1.
@@ -304,6 +308,17 @@ fn a_right_click_does_not_give_away_a_disguised_ship_in_the_armada_two_family() 
         assert!(attack(&view), "{profile:?}: an open enemy");
         view.perceived_owners = vec![(other, PlayerId(0))];
         assert_eq!(attack(&view), !profile.is_armada2(), "{profile:?}: an enemy that shows our colours");
+        // Our own ship and an ally's, showing an enemy: no test of the real owner comes first.
+        for (owner, relation) in [(PlayerId(0), None), (PlayerId(2), Some(Relation::Ally))] {
+            let mut view = (*sim.view()).clone();
+            view.units.iter_mut().find(|u| u.id == other).unwrap().owner = owner;
+            if let Some(relation) = relation {
+                view.players.iter_mut().find(|p| p.id == PlayerId(0)).unwrap().relations.push((owner, relation));
+            }
+            assert!(!attack(&view), "{profile:?}: a friend, {owner:?},");
+            view.perceived_owners = vec![(other, PlayerId(1))];
+            assert_eq!(attack(&view), profile.is_armada2(), "{profile:?}: a friend, {owner:?}, that shows an enemy");
+        }
     }
 }
 
