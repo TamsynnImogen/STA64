@@ -193,3 +193,26 @@ fn a_rally_point_shows_in_the_row_and_a_non_producer_is_rejected() {
     let out = sim.step(&[Command { player: PlayerId::SCRIPT, seq: 2, kind: CommandKind::Edit(Edit::BuildQueue(craft, BuildQueueEdit::Clear)) }]);
     assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
 }
+
+/// `allowBuildQueuePop = 0` refuses the player's cancel (hooks, static), not a mission script's
+/// removal, which drops the item as a script's stop does.
+#[test]
+fn remove_takes_an_item_whose_class_refuses_the_players_cancel() {
+    let (mut sim, yard, boat) = game();
+    let base = content();
+    let db = base.units().fold(ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features()), |b, u| {
+        let mut u = u.clone();
+        u.fleet_policy.lock_queue = u.odf == "q_boat";
+        b.unit(u)
+    }).build().unwrap();
+    assert_eq!(db.key("q_boat"), Some(boat));
+    sim.content = Some(Arc::new(db));
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Push(boat)); 2]);
+    let job = sim.production_view()[0].jobs[1].queue_id.unwrap();
+    let out = sim.step(&[Command { player: OWNER, seq: 1, kind: CommandKind::Order(Order::CancelBuild { builder: yard, slot: 1, job }) }]);
+    assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "the player's cancel");
+    for left in [1, 0] {
+        step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Remove(left))]);
+        assert_eq!(row(&sim, yard).map_or(0, |r| r.queue.len()), left as usize);
+    }
+}

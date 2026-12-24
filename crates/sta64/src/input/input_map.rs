@@ -212,6 +212,11 @@ pub struct SpecialControls(pub Vec<Control>);
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct CancelControls(pub Vec<Control>);
 
+/// The producers whose stop this frame's press left to the cancel command ([`CancelControls`]): the HUD, which runs
+/// after the orders, gives each its cancel, or the stop when it finds no build to cancel (`ui::hud::cancel::owed`).
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct WithheldStop(pub Vec<sta_sim::EntityId>);
+
 impl CancelControls {
     /// Whether one of the controls is pressed this frame.
     pub fn just_pressed(&self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, doubles: &DoubleClicks) -> bool {

@@ -106,8 +106,9 @@ impl Production {
             }
             BuildQueueEdit::Remove(slot) => {
                 if let Some(job) = self.queues.get(id).and_then(|q| q.get(slot as usize)).map(|job| job.id) {
-                    // A mission's queue edit is not announced: its engine path is not compared.
-                    self.cancel_build(db, units, eco, builder, slot, job);
+                    // A mission's queue edit is not announced: its engine path is not compared. The
+                    // refusal of `allowBuildQueuePop` is the player's cancel alone, as at a script's stop.
+                    self.remove_build(db, units, eco, builder, slot, job);
                 }
             }
             BuildQueueEdit::Complete => {

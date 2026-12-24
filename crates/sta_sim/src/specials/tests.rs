@@ -734,7 +734,9 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     // runs and the `warpIn` weapons' last points (three empty lists), the scripted-mission mark
     // (false), the unowned scavengers' homes and pursuits (two empty lists), the script AI-team
     // flags, the unowned scavengers on their way home with a tow, the computer players' base
-    // sites and the teams' peak threats (four empty lists) are the very last.
+    // sites, the teams' peak threats and the seats out once the match is decided (five empty
+    // lists) are the very last.
+    assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));

@@ -232,7 +232,8 @@ Each profile reads the freighter and economy keys its original game reads:
 - **`allowBuildQueuePop = 0`** (Fleet Operations builds) on a ship keeps it in
   the queue: the player cannot cancel it, click it out or drop it with a stop.
   The queued ship's class decides, not the yard's; the yard's other items still
-  go.
+  go. A mission script may still remove it, and a construction ship drops a
+  station it has not begun.
 - **`crewCost`** is a whole number in the Armada II family: the fraction is dropped.
   It is also a build cost there: a build starts only when the team's crew is at
   least the built class's `crewCost`, and then takes it from the team, at the
@@ -611,4 +612,5 @@ edge behaviour still need comparison with the originals.
 In the classic profiles a derelict ship or station does not keep its player in
 a match. Once the players that still have something crewed are all allied, they
 win. While others still fight, a player left with derelicts may re-crew one and
-play on. A scripted mission ends by its script alone.
+play on. In the Armada II family nobody wins while only players with derelicts
+are left: the match goes on until one of them has a crewed ship again. A scripted mission ends by its script alone.

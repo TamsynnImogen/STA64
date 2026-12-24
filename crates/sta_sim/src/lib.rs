@@ -1262,9 +1262,9 @@ impl Sim {
             self.time_recloaks(&db);
             self.resolve_owner_changes();
             self.step_rank_promotions(&db);
-            self.victory.step(&self.units, Some(&db), &self.warp_ins, &mut lost, &mut self.events,
+            let undecided = self.only_stranded_seats_left(&lost);
+            self.victory.step(&self.units, Some(&db), &self.warp_ins, &mut lost, undecided, &mut self.events,
                 |u| self.specials.temporarily_controlled_by(u, self.clock));
-            self.check_stranded_seats();
         }
         self.step_colonies();
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
@@ -1345,6 +1345,9 @@ impl Sim {
         self.refresh_ship_upgrades();
         self.step_match_flags();
         self.step_defended_planets();
+        // After every rule of the tick that takes a seat out, so that a stranded ally is not among the
+        // winners for a tick.
+        self.check_stranded_seats();
         self.check_collect_latinum();
         self.check_planet_majority();
         self.check_assault();
@@ -1839,7 +1842,8 @@ impl WorldSource for Sim {
         self.resolve_owner_changes();
         // Resolve only after the complete ordered batch: another transfer in
         // this batch can restore an asset. No transient candidate is persisted.
-        self.victory.step(&self.units, self.content.as_deref(), &self.warp_ins, &mut captured, &mut self.events,
+        let undecided = self.only_stranded_seats_left(&captured);
+        self.victory.step(&self.units, self.content.as_deref(), &self.warp_ins, &mut captured, undecided, &mut self.events,
             |u| self.specials.temporarily_controlled_by(u, self.clock));
         if self.script_paused {
             // Between ticks nothing is pending: the weapons pass that reads this list is not run, so

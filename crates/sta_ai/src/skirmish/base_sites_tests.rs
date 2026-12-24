@@ -49,9 +49,10 @@ fn setup(profile: Profile, rows: &[(&str, i64)]) -> (GameSetup, SkirmishControll
     rig.race = "test".into();
     rig.hull = Fixed::from_int(100);
     rig.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
-    rig.build.list = ["bs_sensor", "bs_mine", "bs_core"].map(DefRef::new).to_vec();
+    rig.build.list = ["bs_sensor", "bs_mine", "bs_core", "bs_market"].map(DefRef::new).to_vec();
     let content = ContentDb::builder().profile(profile).features(profile.features())
         .unit(rig).unit(station("bs_core", "starbase")).unit(station("bs_mine", "mining")).unit(station("bs_sensor", "sensor"))
+        .unit(station("bs_market", "trading_station"))
         .build().unwrap();
     let place = |odf: &str, pos| MapObject { odf: odf.into(), owner: Some(0), pos, heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None };
     let mut map = MapDef::empty();
@@ -96,7 +97,7 @@ fn sites(out: &[Command]) -> Vec<Vec3> {
 fn a_skirmish_step_reports_the_base_its_station_order_is_for() {
     let start = v(100, 50);
     for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Sta2Classic] {
-        for (row, founds) in [(("bs_sensor", 0), false), (("bs_mine", 0), true), (("bs_mine", 1), true), (("bs_core", 1), true)] {
+        for (row, founds) in [(("bs_sensor", 0), false), (("bs_mine", 0), true), (("bs_mine", 1), true), (("bs_core", 1), true), (("bs_market", 1), true)] {
             let (setup, mut ai) = setup(profile, &[row]);
             let (_, out) = plan_once(&setup, &mut ai);
             let at = out.iter().find_map(|c| match &c.kind {
@@ -143,4 +144,23 @@ fn a_mining_station_at_a_base_that_has_one_founds_another() {
     // Back at the first base.
     ai.note_station_order(&own, &rig, key("bs_sensor"), 0, v(200, 0), &mut out);
     assert_eq!(sites(&out), [v(100, 50), v(-900, 0), v(100, 50)]);
+}
+
+/// A trading station founds the base it is asked for, but is no mining station of a base: neither its
+/// own order nor a later mining station's moves on to a free number for it (read from the executable,
+/// static).
+#[test]
+fn a_trading_station_founds_a_base_and_does_not_count_as_its_mining_station() {
+    let (setup, mut ai) = setup(Profile::Fo4, &[]);
+    let key = |odf: &str| setup.content.key(odf).unwrap();
+    let unit = |id, odf: &str, pos| Own {
+        id: EntityId(id), def: key(odf), pos, role: super::super::role_of(&setup.content, key(odf)), finished: true, welding: false,
+    };
+    let rig = unit(1, "bs_rig", v(350, 50));
+    let own = vec![rig, unit(2, "bs_core", v(100, 50)), unit(3, "bs_market", v(900, 0))];
+    let mut out = Vec::new();
+    ai.note_station_order(&own, &rig, key("bs_market"), 1, v(900, 0), &mut out);
+    assert_eq!(sites(&out), [v(900, 0)]);
+    ai.note_station_order(&own, &rig, key("bs_mine"), 1, v(950, 0), &mut out);
+    assert_eq!(sites(&out), [v(900, 0)], "the base has no mining station yet");
 }

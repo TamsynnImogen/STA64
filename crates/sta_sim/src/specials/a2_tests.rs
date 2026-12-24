@@ -3373,3 +3373,83 @@ fn commando_and_holding_beam_captures_give_no_invulnerability() {
         }
     }
 }
+
+/// buttonSlot: a ram, a transwarp drive and a terrain artillery weapon follow the common rule for a
+/// craft that cannot fire (read from the executables and the hooks, static): ordered short of energy
+/// they take the craft's orders and are spent in reach; out of reach the craft closes in; with the
+/// weapons off the order is kept and fires when they are back.
+#[test]
+fn rams_drives_and_artillery_ordered_unready_follow_the_common_rule() {
+    use sta_content::def::{FleetSpecial, FleetSpecialKind};
+    let fleet = |kind| A2Effect::FleetOps(FleetSpecial { kind, cost: [Fixed::ZERO; 4], crew_cost: Fixed::ZERO });
+    let weapons = [
+        ("ram", fleet(FleetSpecialKind::Ram { probability: Fixed::ONE }), A2Target::Entity),
+        ("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Point),
+        ("barrage", fleet(FleetSpecialKind::TerrainArtillery), A2Target::Point),
+    ];
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (name, effect, kind) in weapons {
+            let scene = |at: i32| {
+                let mut w = special(name, effect, kind, true);
+                w.fleet_policy.terrain_only = name == "barrage";
+                w.base.switch_to_attack = Some(false);
+                w.base.need_target = Some(true);
+                let db = ContentDb::builder().profile(profile).features(profile.features())
+                    .unit(ship("caster", &[name])).unit(ship("target", &[])).weapon(w).build().unwrap();
+                let mut sim = setup(db);
+                let caster = spawn(&mut sim, "caster", 0, 0);
+                let target = spawn(&mut sim, "target", 1, at);
+                let away = Order::Move { units: vec![caster], to: pos(-3000), queue: false, mode: None };
+                sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(away) }]);
+                let aim = if name == "drive" { Target::Point(pos(at)) } else { Target::Entity(target) };
+                (sim, caster, aim)
+            };
+            let label = format!("{profile:?} {name}");
+            let fired = |sim: &Sim, id| sim.specials.has_fleet_ram() || sim.specials.energy_of(id).is_some_and(|e| e < fixed(200));
+            let refill = |sim: &mut Sim, id, energy| { let db = sim.content.clone().unwrap(); sim.specials.set_energy(&sim.units, &db, id, fixed(energy)); };
+
+            let (mut sim, caster, aim) = scene(100);
+            refill(&mut sim, caster, 1);
+            assert!(!rejected(&sim.step(&[cast(0, caster, 0, aim)])), "{label}");
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: spent in reach");
+            assert_eq!(sim.unit(caster).unwrap().target, None, "{label}: the move was replaced");
+            refill(&mut sim, caster, 200);
+            for _ in 0..40 { sim.step(&[]); }
+            assert!(!fired(&sim, caster), "{label}: nothing fires later");
+
+            let (mut sim, caster, aim) = scene(900);
+            refill(&mut sim, caster, 1);
+            assert!(!rejected(&sim.step(&[cast(0, caster, 0, aim)])), "{label}");
+            assert!(sim.scripted.a1_special_pending(caster), "{label}: held out of reach");
+            assert!(sim.unit(caster).unwrap().target.is_some_and(|at| at.x > Fixed::ZERO), "{label}: closes in");
+
+            let (mut sim, caster, aim) = scene(100);
+            sim.set_system_switch(caster, 1, true);
+            sim.step(&[]);
+            assert!(!rejected(&sim.step(&[cast(0, caster, 0, aim)])), "{label}");
+            for _ in 0..20 { sim.step(&[]); }
+            assert!(sim.scripted.a1_special_pending(caster) && !fired(&sim, caster), "{label}: waits");
+            sim.set_system_switch(caster, 1, false);
+            for _ in 0..20 { sim.step(&[]); }
+            assert!(!sim.scripted.a1_special_pending(caster) && fired(&sim, caster), "{label}: fires");
+        }
+    }
+}
+
+/// A transwarp drive that is ready but out of reach closes in too, then jumps; a ready ram starts its
+/// run at once from any distance.
+#[test]
+fn a_ready_drive_out_of_reach_closes_in_and_jumps() {
+    for profile in A2_FAMILY {
+        let mut drive = special("drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }, A2Target::Point, false);
+        drive.base.switch_to_attack = Some(false);
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["drive"])).weapon(drive).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        assert!(!rejected(&sim.step(&[cast(0, caster, 0, Target::Point(pos(700)))])), "{profile:?}");
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held");
+        let jumped = (0..900).any(|_| { sim.step(&[]); sim.unit(caster).unwrap().pos == pos(700) });
+        assert!(jumped, "{profile:?}");
+    }
+}

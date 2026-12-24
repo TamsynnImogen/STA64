@@ -304,3 +304,60 @@ fn a_growing_field_score_adds_a_random_part_up_to_a_quarter() {
     assert!(point_casts(&sim.step(&[])).iter().any(|(caster, _)| *caster == first));
     assert_eq!(choose(&sim), (false, next(&sim, 0)), "none while the weapon reloads");
 }
+
+/// A saved peak is refused by a whole snapshot too: for content without such a weapon, and for a seat
+/// the match does not have.
+#[test]
+fn a_snapshot_with_a_peak_the_match_cannot_have_is_refused() {
+    let (mut sim, _, _, _) = peak_scene(Profile::Fo4, 4.0);
+    sim.report_map_pass(ME);
+    let load = |sim: &Sim| Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).map(|_| ()).map_err(|e| format!("{e:?}"));
+    assert_eq!(load(&sim), Ok(()));
+    let refused = |sim: &Sim| load(sim).is_err_and(|why| why.contains("threat peaks"));
+    let (mut without, db, _, _) = temporal_scene(Profile::Fo4, true, None, 4.0);
+    assert!(!db.reads_threat_peak());
+    assert_eq!(load(&without), Ok(()));
+    without.threat_peaks = sim.threat_peaks.clone();
+    assert!(refused(&without), "no such weapon");
+    let [(_, row)] = sim.threat_peaks.rows()[..] else { panic!("one row") };
+    sim.threat_peaks = crate::threat_peak::Peaks::from_rows(vec![(PlayerId(7), row)], |_, _| true).unwrap();
+    assert!(refused(&sim), "no such seat");
+}
+
+/// The base plan's period is in the content digest where a weapon reads the peak, and only there.
+#[test]
+fn the_base_plans_period_is_digested_with_a_weapon_that_reads_the_peak() {
+    for profile in ARMADA_TWO {
+        for flagged in [None, Some(true)] {
+            let db = temporal_scene(profile, true, flagged, 4.0).1;
+            let of = |period: i32| {
+                let plan = Aip::parse("base.aip", &format!("int recompute_strategy_period = {period};\n")).0;
+                (*db).clone().with_base_plan(plan).digest().hash64()
+            };
+            assert_eq!(of(4) != of(5), flagged.is_some(), "{profile:?} {flagged:?}");
+        }
+    }
+}
+
+/// Without `AItargetLocation` the growing-field cannon is scored once per unit candidate in reach, and
+/// draws its random part each time.
+#[test]
+fn a_growing_field_without_the_location_key_draws_once_per_unit_candidate() {
+    let (mut sim, db, [first, _], foe) = scene_with_weapon(
+        Profile::Fo4, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point, located(None),
+    );
+    crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]]);
+    let unit = sim.units.get(first).unwrap();
+    let situation = Situation {
+        caster: unit, enemies: sim.units.iter().filter(|u| u.owner == FOE && u.kind == EntityKind::Craft).collect(),
+        allies: Vec::new(), scan: n(1000),
+    };
+    let candidates = situation.enemy_candidates_where(&db, |_| true).into_iter().flatten().count();
+    assert!(candidates > 1);
+    let (mut rng, mut expected) = (sim.rng.clone(), sim.rng.clone());
+    assert!(sim.select_automatic_special(&db, db.unit(unit.def).unwrap(), &situation, Diplomacy::new(&sim.players, &sim.relations), &mut rng).is_some());
+    for _ in 0..candidates {
+        expected.next_u64();
+    }
+    assert_eq!(rng.next_u64(), expected.next_u64());
+}

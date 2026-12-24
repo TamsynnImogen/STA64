@@ -1285,3 +1285,21 @@ fn a_hull_released_beyond_the_outline_drives_on_without_a_jump() {
         last = now;
     }
 }
+
+/// `allowBuildQueuePop` keeps queue items; a rig on its way to build such a station gives the job up,
+/// with its refund, like any other (the hooks ask the build in work and the queue, static).
+#[test]
+fn a_rig_gives_up_a_locked_station_it_has_not_begun() {
+    let away = |rig| Order::Move { units: vec![rig], to: v(0, 300), queue: false, mode: None };
+    let stop = |rig| Order::Stop { units: vec![rig] };
+    for order in [&away as &dyn Fn(EntityId) -> Order, &stop] {
+        let mut sim = game_with_locked(&["fx_station"]);
+        let rig = spawn(&mut sim, "fx_rig", v(0, 0));
+        fund(&mut sim, 1500);
+        assert!(build(&mut sim, rig, "fx_station", Some(v(400, 0))));
+        assert!(sim.production.is_deploying(rig));
+        sim.step(&[cmd(P0, 9, CommandKind::Order(order(rig)))]);
+        assert!(!sim.production.is_deploying(rig));
+        assert_eq!(dilithium(&sim), Fixed::from_int(1500));
+    }
+}

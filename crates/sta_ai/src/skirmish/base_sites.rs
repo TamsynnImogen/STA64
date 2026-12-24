@@ -8,8 +8,8 @@
 //! - The order asks for a base by the build-list row's base number (`m_base_num`). A founded base
 //!   of that number becomes the current one.
 //! - Otherwise, with no base at all yet, the first is founded at the side's starbase nearest the
-//!   builder, else at the builder; then a starbase or mining station founds the asked base. Any
-//!   other station founds none and stays with the current base.
+//!   builder, else at the builder; then a starbase, a mining station or a trading station founds
+//!   the asked base. Any other station founds none and stays with the current base.
 //! - A mining station asked for at a base that has one already founds the first free number.
 //! - So the current base is the one the last station was ordered at, usually the one founded last.
 //!   Losing its stations clears nothing.
@@ -100,7 +100,8 @@ impl SkirmishController {
         let start = own.iter().filter(|o| class_is(&db, o.def, "starbase"))
             .min_by_key(|o| -> (Fixed, EntityId) { (dist(o.pos, builder.pos), o.id) })
             .map_or(builder.pos, |o| o.pos);
-        let founding = (mining || class_is(&db, what, "starbase")).then_some(at);
+        // A trading station founds as a mining station does, but does not count as one of a base's.
+        let founding = (mining || ["starbase", "trading_station"].iter().any(|class| class_is(&db, what, class))).then_some(at);
         self.base_sites.order(number, start, founding);
         let site = self.base_sites.site().map(|p| Vec3 { y: Fixed::ZERO, ..p });
         if let Some(at) = site.filter(|_| site != self.base_sites.sent) {

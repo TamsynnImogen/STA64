@@ -888,9 +888,25 @@ impl Production {
         slot: u32,
         job: BuildQueueId,
     ) -> Option<(ContentKey, bool)> {
+        if self.queues.get(builder.id)?.get(slot as usize).is_some_and(|item| locked(db, item.def)) {
+            return None;
+        }
+        self.remove_build(db, units, eco, builder, slot, job)
+    }
+
+    /// [`Self::cancel_build`] whatever the job's class says of a cancel: a mission script's removal.
+    fn remove_build(
+        &mut self,
+        db: &ContentDb,
+        units: &Entities,
+        eco: &mut Economy,
+        builder: &Entity,
+        slot: u32,
+        job: BuildQueueId,
+    ) -> Option<(ContentKey, bool)> {
         let queue = self.queues.get_mut(builder.id)?;
         let slot = slot as usize;
-        if !queue.get(slot).is_some_and(|item| item.id == job && item.owner == builder.owner && !locked(db, item.def)) {
+        if !queue.get(slot).is_some_and(|item| item.id == job && item.owner == builder.owner) {
             return None;
         }
         let item = queue.remove(slot);
@@ -927,9 +943,9 @@ impl Production {
                     running.push((id, head.def));
                 }
                 self.drop_queue_except(db, units, eco, id, stays);
-                if !self.deploys.get(id).is_some_and(|d| stays(d.def)) {
-                    self.drop_deploy(db, units, eco, id);
-                }
+                // A rig's station not yet begun is no queue entry: it goes whatever its class says
+                // (the hooks ask the build in work and the queue only; read from the hooks, static).
+                self.drop_deploy(db, units, eco, id);
             }
         }
         running
