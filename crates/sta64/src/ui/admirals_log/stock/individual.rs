@@ -17,7 +17,7 @@ use sta_content::admirals_log::individual::{
 };
 
 use super::*;
-use crate::ui::admirals_log::report::{BattleRow, ShipEnd, ShipEntry, clock};
+use crate::ui::admirals_log::report::{BattleRow, ShipEnd, ShipEntry, change_label, clock};
 use crate::ui::admirals_log::Step;
 
 /// What a screen reports back: the list's scroll range and its window height.

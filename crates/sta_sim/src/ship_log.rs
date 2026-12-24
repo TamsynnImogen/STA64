@@ -32,10 +32,13 @@ pub(crate) enum LogEntry {
 
 impl Sim {
     /// Notes whose log entry `new` goes by, now that it takes the place of `source`. Only craft and
-    /// stations have entries.
+    /// stations have entries, so what takes the place of anything else opens its own (read from the
+    /// hooks, static).
     pub(crate) fn log_successor(&mut self, db: &ContentDb, source: &Entity, new: EntityId, entry: LogEntry) {
         if ShipLogRules::of(db.profile()).successor == Successor::NotRecorded { return; }
-        let Some(unit) = self.units.get(new).filter(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)) else { return };
+        let listed = |unit: &Entity| matches!(unit.kind, EntityKind::Craft | EntityKind::Station);
+        let Some(unit) = self.units.get(new).filter(|u| listed(u)) else { return };
+        let entry = if entry == LogEntry::GoesOn && !listed(source) { LogEntry::New(LogOrigin::Built) } else { entry };
         let log = &mut self.fleet_ops4.rules.refit_log;
         let (log_id, class, origin) = match entry {
             LogEntry::GoesOn => {

@@ -13,6 +13,7 @@ sources:
   - crates/sta64/src/ui/admirals_log/stock/timeline.rs
   - crates/sta_content/src/race.rs
   - crates/sta_sim/src/ship_log.rs
+  - crates/sta_sim/src/ship_log/rules.rs
   - crates/sta64/src/ui/admirals_log/stock/individual.rs
   - docs/data/cfg/
   - docs/data/odf/
@@ -169,8 +170,8 @@ A ship that turns into another is not listed as recycled.
 
 `replacementCreationType` does nothing for a ship that goes on under the old entry. With
 `replacementKeepOwner = 1` and `replacementRegisterAsNew = 0` the old ship and the new one share an
-entry, and the later loss is the one it shows. A rank promotion and a script's `Entity:replace` always
-go on under the old entry. An invented refit that stays one ship in the log:
+entry, and the later loss is the one it shows. A rank promotion always goes on under the
+old entry, and so does a script's `Entity:replace` of a ship or station by another. An invented refit that stays one ship in the log:
 
 ```ini
 classLabel = "replaceweapon"

@@ -903,6 +903,28 @@ fn a_replacement_that_was_not_let_in_is_not_recycled() {
 }
 
 #[test]
+fn a_refused_replacement_between_two_samples_is_not_recycled() {
+    let (db, mut report, before, world) = swap_records();
+    let rows = [row(&db, 1, 1, 3, 3, LogOrigin::Built)];
+    let flying = world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), scout(&db, 3, 200)], &rows);
+    report.observe(&before, &flying, &[replaced(1, 3)], &db);
+    let gone = world(2, before.units.clone(), &rows);
+    report.observe(&flying, &gone, &[], &db);
+    report.refresh(&gone, &db, false);
+    assert_eq!(entries(&report)[1], (OTHER.into(), LogOrigin::Built, "open"));
+}
+
+#[test]
+fn a_ship_replaced_by_something_without_an_entry_is_not_recycled() {
+    let (db, mut report, before, world) = swap_records();
+    let cloud = UnitView { def: db.key("fx_nebula").unwrap(), ..ship_view(&db, 3, 0) };
+    let after = world(1, vec![ship_view(&db, 2, 1), cloud], &[]);
+    report.observe(&before, &after, &[replaced(1, 3)], &db);
+    report.refresh(&after, &db, false);
+    assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "open")]);
+}
+
+#[test]
 fn a_loaded_match_goes_on_under_the_same_entries() {
     let (db, mut report, _, world) = swap_records();
     let rows = [row(&db, 40, 1, 3, 1, LogOrigin::Built), row(&db, 50, 1, 4, 4, LogOrigin::Separated)];

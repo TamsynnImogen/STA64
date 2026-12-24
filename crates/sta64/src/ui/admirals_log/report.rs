@@ -114,9 +114,6 @@ struct Ship {
 /// A live ship and the entry it goes by.
 struct Holder {
     entry: EntityId,
-    /// It had no seat when last seen. No order of a player ends such a ship, so one that is gone was
-    /// not recycled (a replacement that warped in and was not admitted).
-    adrift: bool,
 }
 
 /// A run of losses close in time.
@@ -396,16 +393,12 @@ impl Report {
             }
         }
         // A ship that leaves the world without a `Destroyed` was recycled, unless another took its place
-        // (`observe` lets go of those) or it was nobody's.
-        let present: BTreeMap<EntityId, PlayerId> = view.units.iter().map(|u| (u.id, u.owner)).collect();
-        let (players, ships) = (&self.players, &mut self.ships);
-        self.holders.retain(|id, holder| {
-            let Some(owner) = present.get(id) else {
-                if !holder.adrift && let Some(ship) = ships.get_mut(&holder.entry) { ship.end = Some((view.tick, Fate::Recycled)); }
-                return false;
-            };
-            holder.adrift = !players.contains_key(owner);
-            true
+        // or it was nobody's (`observe` lets go of those).
+        let ships = &mut self.ships;
+        self.holders.retain(|&id, holder| {
+            let present = view.unit(id).is_some();
+            if !present && let Some(ship) = ships.get_mut(&holder.entry) { ship.end = Some((view.tick, Fate::Recycled)); }
+            present
         });
         self.fill_labels(db);
         for seat in self.players.values_mut() {
@@ -489,14 +482,17 @@ impl Report {
                     continue;
                 }
                 SimEvent::Replaced { old, new, .. } => {
-                    // A swap nothing else described (a class change on capture): the entry goes on. A
-                    // producer used up by its one product, which has its entry already, is recycled.
-                    if !self.holders.contains_key(&new) && view.unit(new).is_some_and(|u| bucket(db, u.def).is_some())
+                    // The rows told of a ship that has its entry by now, but for a producer used up by its
+                    // one product: that one is recycled.
+                    if self.holders.contains_key(&new) { continue; }
+                    // A class change on capture: the entry goes on. A result that is neither ship nor
+                    // station has none, and the old entry stays without an end.
+                    if view.unit(new).is_some_and(|u| bucket(db, u.def).is_some())
                         && let Some(entry) = self.holders.get(&old).map(|h| h.entry)
                     {
-                        self.holders.insert(new, Holder { entry, adrift: false });
-                        replaced.push(old);
+                        self.holders.insert(new, Holder { entry });
                     }
+                    replaced.push(old);
                     continue;
                 }
                 SimEvent::Destroyed { id, cause, .. } if cause != Removal::Exploded => {
@@ -553,6 +549,10 @@ impl Report {
         for id in replaced {
             if view.unit(id).is_none() { self.holders.remove(&id); }
         }
+        // No order of a player ends a ship without a seat, so one that is gone was not recycled (a
+        // replacement that warped in and was not admitted).
+        let players = &self.players;
+        self.holders.retain(|&id, _| view.unit(id).is_some() || before.unit(id).is_some_and(|u| players.contains_key(&u.owner)));
         for colony in &view.colonies {
             let Some(unit) = view.unit(colony.id) else { continue };
             let Some(previous) = before.unit(colony.id).filter(|p| p.owner != unit.owner) else { continue };
@@ -579,7 +579,7 @@ impl Report {
     /// Starts the record of a ship or station. Anything but a craft or a station is not part of the log.
     fn track(&mut self, db: &ContentDb, unit: &UnitView, built: bool, tick: u64) {
         self.enter(db, unit.id, unit.owner, unit.def, built, LogOrigin::Built, tick);
-        if self.ships.contains_key(&unit.id) { self.holders.insert(unit.id, Holder { entry: unit.id, adrift: false }); }
+        if self.ships.contains_key(&unit.id) { self.holders.insert(unit.id, Holder { entry: unit.id }); }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -602,7 +602,7 @@ impl Report {
     fn open(&mut self, db: &ContentDb, id: EntityId, owner: PlayerId, def: ContentKey, origin: LogOrigin, tick: u64) {
         let Some(group) = bucket(db, def) else { return };
         self.enter(db, id, owner, def, true, origin, tick);
-        self.holders.insert(id, Holder { entry: id, adrift: false });
+        self.holders.insert(id, Holder { entry: id });
         let Some(seat) = self.players.get_mut(&owner) else { return };
         seat.fleet[group].built += 1;
         let class = seat.classes.entry(def).or_default();
@@ -617,7 +617,7 @@ impl Report {
             self.enter(db, row.log_id, row.owner, row.entry, own, row.origin, row.clock);
         }
         if self.ships.contains_key(&row.log_id) {
-            self.holders.insert(row.vessel, Holder { entry: row.log_id, adrift: false });
+            self.holders.insert(row.vessel, Holder { entry: row.log_id });
         }
     }
 

@@ -162,6 +162,19 @@ fn a_promoted_ship_and_a_scripted_swap_go_on() {
 }
 
 #[test]
+fn a_scripted_swap_goes_on_from_and_to_a_station_but_not_from_an_object_without_an_entry() {
+    for profile in HOOKS {
+        for (old, new, goes_on) in [("sl_yard", "sl_yard", true), ("sl_yard", "sl_third", true), ("sl_third", "sl_yard", true), ("sl_cloud", "sl_third", false)] {
+            let (db, mut sim) = world(profile, "", &["sl_second"], false, LogOrigin::Built);
+            let first = spawn(&db, &mut sim, old);
+            assert!(sim.script_replace(1, first, db.key(new).unwrap()));
+            let [row] = sim.view().refit_log[..] else { panic!("{profile:?}: {old} to {new}") };
+            assert_eq!(row.log_id, if goes_on { first } else { row.vessel }, "{profile:?}: {old} to {new}");
+        }
+    }
+}
+
+#[test]
 fn a_ship_that_dies_in_the_tick_of_the_swap_leaves_no_row() {
     let (db, mut sim) = world(Profile::Fo4, "", &["sl_second"], true, LogOrigin::Built);
     let first = spawn(&db, &mut sim, "sl_first");

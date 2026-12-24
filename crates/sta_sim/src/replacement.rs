@@ -644,8 +644,9 @@ impl Sim {
         if linked {
             let original = self.replacements.0.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
             self.link_replacement(new, source.def, original);
-            self.log_successor(&db, &source, new, LogEntry::GoesOn);
         }
+        // Stations are craft in the engine, so their entry goes on as well (read from the hook, static).
+        self.log_successor(&db, &source, new, LogEntry::GoesOn);
         self.retire(old);
         if linked {
             self.events.push(SimEvent::Replaced { old, new, select: false });
