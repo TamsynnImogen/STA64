@@ -936,7 +936,8 @@ impl Sim {
                         // closes in. It replaces the craft's orders; without `warpEnable` it also
                         // ends the warp (a stop), with it the warp is left alone.
                         Some(false) if !self.mine_cast && (self.a2_special_wants_approach(&db, c.player, id, *slot, *target)
-                            || refire && self.a2_special_hold_valid(&db, c.player, id, *slot, *target)) => {
+                            || refire && self.a2_special_hold_valid(&db, c.player, id, *slot, *target)
+                            || *target != command::Target::None && self.take_unready_a2_special(&db, (c.player, c.seq), id, *slot, *target)) => {
                             if self.special_warp_enabled(&db, id, *slot) {
                                 self.clear_orders_keeping_warp(c.player, id);
                             } else {
@@ -947,6 +948,10 @@ impl Sim {
                                 self.clear_invalid_mark_on_order(&[id], t);
                             }
                             accepted = true;
+                        }
+                        // A special without a target that cannot fire now: tried once, nothing waits.
+                        Some(false) if !self.mine_cast && *target == command::Target::None => {
+                            accepted |= self.take_unready_a2_special(&db, (c.player, c.seq), id, *slot, *target);
                         }
                         Some(false) => {}
                         None if self.cloak_researched(&db, id, Some(*slot)) => legacy.push(id),

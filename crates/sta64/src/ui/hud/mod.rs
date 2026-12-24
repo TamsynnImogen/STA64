@@ -1278,14 +1278,19 @@ fn target_user(feed: &HudFeed, mode: TargetMode, unit: &sta_sim::UnitView) -> bo
         })
 }
 
-/// Whether a special of `kind` is aimed by a map pick and one of `members` (unit and slot) may fire it now.
+/// Whether a special of `kind` is aimed by a map pick and one of `members` (unit and slot) may be ordered to fire it.
 fn aimed_ready(feed: &HudFeed, kind: sta_sim::specials::SpecialKind, members: &[(EntityId, u8)]) -> bool {
     matches!(kind, sta_sim::specials::SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
         && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
             sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)))
         || matches!(kind, sta_sim::specials::SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
             && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)|
-                sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)))
+                // Armada II family: a pick starts with any giver, ready or not ([`commands::special_givers`]).
+                if db.profile().is_armada2() {
+                    sta_sim::specials::a2_special_takes_order(&feed.view, db, id, slot)
+                } else {
+                    sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)
+                }))
         || (kind == sta_sim::specials::SpecialKind::Replace && model::special_targeted(feed, members) == Some(true))
 }
 
@@ -1527,8 +1532,8 @@ fn target_order(
     Some((orders, ids))
 }
 
-/// The orders a pick of `target` (an object) or `point` gives for the aimed special `special`: its givers that may
-/// fire now, each at its own slot.
+/// The orders a pick of `target` (an object) or `point` gives for the aimed special `special`: its givers,
+/// each at its own slot.
 fn special_target_orders(
     feed: &HudFeed,
     special: &commands::PaletteSpecial,

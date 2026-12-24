@@ -349,9 +349,8 @@ pub(crate) enum SpecialPress {
     Aimed,
 }
 
-/// Whether a craft may fire its special of `kind` at `slot` now: the original's test that makes a craft a giver of
-/// a palette button. A weapon that is on counts as able to fire (INTERIM: the sim's ready tests answer yes for an
-/// active special; whether the original's test does for an active toggle drained of energy is not read).
+/// Whether a craft may fire its special of `kind` at `slot` now. A weapon that is on counts as able to fire (the sim's
+/// ready tests answer yes for an active special).
 pub(crate) fn special_ready(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> bool {
     let Some(db) = feed.content.as_deref() else { return false };
     match kind {
@@ -361,9 +360,10 @@ pub(crate) fn special_ready(feed: &HudFeed, kind: SpecialKind, id: EntityId, slo
     }
 }
 
-/// The givers of `special`: Armada II family (read from the executables and the hooks, static), the members that
-/// may fire its weapon now ([`special_ready`]); a member that may not counts neither for the press nor for the
-/// button's lit state. Native and Armada I: every member.
+/// The members of `special` that may fire its weapon now ([`special_ready`]): those the button's lit state counts in
+/// the Armada II family. Native and Armada I: every member. The original counts the givers of a press here too
+/// ([`special_giver_members`]), which differs only in stock Armada II with one craft's weapon on and another's not
+/// ready (docs/todo/odf-buttonslot-kept-orders.md).
 pub(crate) fn special_ready_members(feed: &HudFeed, special: &PaletteSpecial) -> Vec<(EntityId, u8)> {
     let mut members = special.members.clone();
     if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
@@ -372,9 +372,31 @@ pub(crate) fn special_ready_members(feed: &HudFeed, special: &PaletteSpecial) ->
     members
 }
 
+/// Whether a press of an Armada II family special button orders the craft `id`: its weapon's technology is there and
+/// it is no copy that may not use the weapon. Recharge, special energy, switched-off weapons and a cloak are not asked
+/// (read from the executables, static); what such an order does is the sim's rule
+/// ([`sta_sim::specials::a2_special_takes_order`]).
+fn special_giver(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> bool {
+    let Some(db) = feed.content.as_deref() else { return false };
+    match kind {
+        SpecialKind::A2(_) => sta_sim::specials::a2_special_takes_order(&feed.view, db, id, slot),
+        _ => special_ready(feed, kind, id, slot),
+    }
+}
+
+/// The givers of `special`: Armada II family, the members a press orders ([`special_giver`]). Native and Armada I:
+/// every member.
+pub(crate) fn special_giver_members(feed: &HudFeed, special: &PaletteSpecial) -> Vec<(EntityId, u8)> {
+    let mut members = special.members.clone();
+    if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        members.retain(|&(id, slot)| special_giver(feed, special.kind, id, slot));
+    }
+    members
+}
+
 /// The units a press of `special` orders. Armada II family (read from the executables and the hooks, static): a
-/// press goes to the givers, the selected craft whose weapon of the button's mode may fire now
-/// ([`special_ready_members`]). A plain press while any giver has it on switches it off: STA64 orders only those
+/// press goes to the givers, the selected craft that may use the weapon of the button's mode, ready or not
+/// ([`special_giver_members`]). A plain press while any giver has it on switches it off: STA64 orders only those
 /// that have it on, and the others take no order. With Shift held, or at the pick of an aimed special, the press
 /// switches it on: givers that have it on already keep it. Native and Armada I: every member, each toggling on its
 /// own.
@@ -383,7 +405,7 @@ pub(crate) fn special_givers(feed: &HudFeed, special: &PaletteSpecial, press: Sp
     if !db.profile().is_armada2() {
         return special.members.clone();
     }
-    let mut givers = special_ready_members(feed, special);
+    let mut givers = special_giver_members(feed, special);
     let on = |&(id, slot): &(EntityId, u8)| special_on(feed, id, slot);
     match press {
         SpecialPress::Plain if givers.iter().any(on) => givers.retain(on),
@@ -1164,11 +1186,47 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             assert_eq!(press(&feed, key), vec![(vec![EntityId(2)], 0)], "{profile:?}");
             let on: Vec<_> = crate::ui::hud::model::special_press(&feed, key, SpecialPress::SwitchOn).into_iter().map(|(_, units)| units).collect();
             assert!(on.is_empty(), "{profile:?}: {on:?}");
-            // With the weapon off everywhere a plain press goes to the craft that may fire.
+            // With the weapon off everywhere a plain press goes to both, ready or not.
             Arc::make_mut(&mut feed.view).a1_specials.active.clear();
             assert!(!crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
-            assert_eq!(press(&feed, key), vec![(vec![EntityId(2)], 0)], "{profile:?}");
+            assert_eq!(press(&feed, key), vec![(vec![EntityId(1), EntityId(2)], 0)], "{profile:?}");
         }
+    }
+
+    #[test]
+    fn a_press_orders_every_carrier_ready_or_not() {
+        use sta_content::Profile;
+        // Four craft: three carry the weapon, one carries another.
+        let ships: [&[(&str, Option<&str>, i64)]; 4] = [
+            &[("mix_toggle", None, 2)], &[("mix_toggle", None, 2)], &[("mix_other", None, 3)], &[("mix_toggle", None, 2)],
+        ];
+        for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
+            let mut feed = mixed_feed_with(profile, &ships, &|w| w.energy_cost = Fixed::from_int(5), &|_| {});
+            let key = commands_key(&feed, "mix_toggle");
+            let all = vec![(vec![EntityId(1), EntityId(2), EntityId(4)], 0)];
+            assert_eq!(press(&feed, key), all, "{profile:?}: all ready");
+            {
+                let view = Arc::make_mut(&mut feed.view);
+                view.a1_specials.cooling = vec![(EntityId(1), 0)];
+                view.units[1].flags |= UnitFlags::WEAPONS_OFF;
+                view.units[3].energy = Some([Fixed::ZERO, Fixed::from_int(10)]);
+            }
+            assert_eq!(press(&feed, key), all, "{profile:?}: recharging, weapons off, short of energy");
+            // No craft is ready now, yet the button stays enabled and unlit.
+            assert!(!crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
+            let button = crate::ui::hud::model::grid(&feed, crate::ui::hud::model::Page::Top).into_iter()
+                .find(|b| b.act == Act::Special(key)).unwrap();
+            assert_eq!(button.look, crate::ui::hud::model::Look::Ready, "{profile:?}");
+            // A craft held in stasis takes none.
+            Arc::make_mut(&mut feed.view).a1_specials.stasis = vec![EntityId(1)];
+            assert_eq!(press(&feed, key), vec![(vec![EntityId(2), EntityId(4)], 0)], "{profile:?}: stasis");
+        }
+    }
+
+    /// The palette key of the button of the weapon `odf`.
+    fn commands_key(feed: &HudFeed, odf: &str) -> u8 {
+        let db = feed.content.as_deref().unwrap();
+        palette_specials(feed).into_iter().find(|s| db.weapon(s.weapon).is_some_and(|w| w.odf == odf)).unwrap().key
     }
 
     #[test]
