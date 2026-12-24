@@ -23,7 +23,7 @@ mod orders;
 pub(super) mod infobar;
 pub mod layout;
 pub(in crate::ui) mod tooltip_text;
-pub(in crate::ui::hud) mod toggles;
+pub(crate) mod toggles;
 mod window;
 
 use super::layout::R;

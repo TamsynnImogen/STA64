@@ -11,7 +11,8 @@
 //! [`KeyBindings::to_text`] / [`KeyBindings::from_text`]). The lines are part of
 //! STA64's settings file (`ui/settings.rs`, UI-29), which loads them at startup
 //! and writes them after a rebind.
-//! Orders read Stop and Formation from here too.
+//! Orders read Stop and Formation from here too. In the Armada II family the install's input map gives the stop key
+//! ([`StopControls`]) until the player rebinds it.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +21,8 @@ use sta_content::Profile;
 use sta_sim::movement::{FORM_COLUMN, FORM_LINE, FORM_WEDGE};
 
 pub use crate::engine::actions::Action;
+
+use super::input_map::StopControls;
 
 /// Action to keys. An action fires on any of its keys.
 #[derive(Resource, Debug, Clone, PartialEq)]
@@ -63,6 +66,17 @@ const MODIFIERS: [Action; 7] = [
 fn needs_shift(action: Action, profile: Profile) -> bool {
     matches!((action, profile), (Action::PriorityRepair, Profile::Sta2Classic | Profile::Fo3 | Profile::Native)
         | (Action::Decommission | Action::Scout | Action::PointDefence | Action::StandDown | Action::HeroTransport, Profile::Sta1Classic))
+}
+
+/// The modifiers `action`'s key is pressed with, for the conflict check: 0 any, 1 none, 2 Shift, 3 Ctrl or Alt.
+fn chord_kind(action: Action, profile: Profile) -> u8 {
+    match action {
+        Action::Group(_) => 0, // Group digits can fire with held modifiers.
+        Action::Capture | Action::RevealFog | Action::RevealShroud | Action::GridToggle => 3,
+        _ if MODIFIERS.contains(&action) => 0,
+        _ if needs_shift(action, profile) => 2,
+        _ => 1,
+    }
 }
 
 // Installed Input.map action keys, with profile-specific cases in game_keys.
@@ -124,6 +138,16 @@ impl KeyBindings {
         self.keys.insert(a, vec![key]);
     }
 
+    /// Whether the player bound `a` to other keys than its defaults.
+    pub fn rebound(&self, a: Action) -> bool {
+        self.keys(a) != Self::default().keys(a)
+    }
+
+    /// Give `a` its default keys back.
+    pub fn reset(&mut self, a: Action) {
+        self.keys.insert(a, Self::default().keys(a).to_vec());
+    }
+
     /// The action whose key, held without a mouse button, lifts the order point: Shift (the add modifier), as
     /// in Armada II, or the height modifier while Shift queues orders.
     pub fn height_action(&self) -> Action {
@@ -178,13 +202,7 @@ impl KeyBindings {
         for profile in PROFILES {
             let mut used = BTreeMap::new();
             for action in Action::ALL {
-                let chord = match action {
-                    Group(_) => 0, // Group digits can fire with held modifiers.
-                    Capture | RevealFog | RevealShroud | GridToggle => 3,
-                    _ if MODIFIERS.contains(&action) => 0,
-                    _ if needs_shift(action, profile) => 2,
-                    _ => 1,
-                };
+                let chord = chord_kind(action, profile);
                 for &key in self.game_keys(action, profile) {
                     let modifier = match action {
                         Capture => self.keys(GroupModifier),
@@ -216,6 +234,25 @@ impl KeyBindings {
             }
         }
         None
+    }
+
+    /// A key the player gave another action that the mounted install's input map gives the stop command, while the
+    /// map's keys are the stop keys ([`StopControls::give_stop`]). The map's own overlaps with STA64's default keys
+    /// are no conflict: the originals share keys the same way, and the player could not resolve them here.
+    pub fn map_stop_conflict(&self, stop: &StopControls) -> Option<String> {
+        if !stop.give_stop(self) {
+            return None;
+        }
+        stop.keys().find_map(|(key, shift, other)| {
+            let kind = if other { 3 } else if shift { 2 } else { 1 };
+            let action = Action::ALL.into_iter().filter(|&a| a != Action::Stop && self.rebound(a)).find(|&a| {
+                PROFILES.into_iter().filter(|profile| profile.is_armada2()).any(|profile| {
+                    let chord = chord_kind(a, profile);
+                    self.game_keys(a, profile).contains(&key) && (chord == 0 || chord == kind)
+                })
+            })?;
+            Some(format!("{key:?} is shared by {} and {} in the install's input map", action.name(), Action::Stop.name()))
+        })
     }
 
     /// Recover hand-edited and older files while preserving unrelated custom bindings.

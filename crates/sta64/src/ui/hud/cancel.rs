@@ -103,6 +103,13 @@ pub(crate) fn order(production: &[ProductionView], builder: EntityId) -> Option<
     }))
 }
 
+/// `feed` with the producers that have a build to cancel out of the selection: what a stop on the cancel's own key
+/// press goes to, as it would drop their whole queue.
+pub(super) fn without_builders(feed: &HudFeed) -> Cow<'_, HudFeed> {
+    let selected: Vec<_> = feed.selected.iter().copied().filter(|&id| order(&feed.production, id).is_none()).collect();
+    if selected == feed.selected { Cow::Borrowed(feed) } else { Cow::Owned(HudFeed { selected, ..feed.clone() }) }
+}
+
 /// The cancel orders of every own selected producer, in selection order.
 pub(super) fn orders(feed: &HudFeed) -> Vec<(CommandKind, Vec<EntityId>)> {
     if !one_at_a_time(feed) {

@@ -827,7 +827,7 @@ fn draw_tip(
     (fonts, hud, mode): (Option<Res<super::sprite_font::SpriteFonts>>, Option<Res<super::hud::HudConfig>>, Option<Res<TooltipMode>>),
     canvas: Option<Res<super::stock_font::StockTextCanvas>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    (bindings, window, ui_scale): (Option<Res<crate::input::keys::KeyBindings>>, Option<Single<&Window, With<PrimaryWindow>>>, Option<Res<UiScale>>),
+    (bindings, map_stop, window, ui_scale): (Option<Res<crate::input::keys::KeyBindings>>, Option<Res<crate::input::input_map::StopControls>>, Option<Single<&Window, With<PrimaryWindow>>>, Option<Res<UiScale>>),
     (mut marks, mut frame): (ResMut<super::stock_tooltip::TipMarks>, ResMut<TipFrameText>),
     mut boxed: Single<&mut Node, With<TipBox>>,
     mut words: Single<&mut SpriteText, With<TipText>>,
@@ -880,7 +880,13 @@ fn draw_tip(
                     }
                     // The stock look: the string table's composition, the hotkey slot filled with the
                     // key the player bound where STA64 knows it, the markers consumed.
-                    let bound = t.bound.and_then(|a| bindings.as_deref().and_then(|b| b.keys(a).first().copied())).and_then(key_char);
+                    let bound = t.bound.and_then(|a| {
+                        let bindings = bindings.as_deref()?;
+                        match map_stop.as_deref().filter(|stop| a == crate::input::keys::Action::Stop && stop.give_stop(bindings)) {
+                            Some(stop) => stop.plain_key(),
+                            None => bindings.keys(a).first().copied(),
+                        }
+                    }).and_then(key_char);
                     let (text, marked) = super::hud::stock::tooltip_text::hotkey_text(&t.stock_text_at(hover.rest, delays, &look)?, bound);
                     underline = marked;
                     Some(text)

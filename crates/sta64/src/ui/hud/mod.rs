@@ -183,6 +183,7 @@ impl Plugin for HudPlugin {
             .init_resource::<crate::input::input_map::SpecialControls>()
             .init_resource::<crate::input::input_map::CancelControls>()
             .init_resource::<crate::input::input_map::WithheldStop>()
+            .init_resource::<crate::input::input_map::StopControls>()
             .init_resource::<stock::buttons::ShowMore>()
             .init_resource::<stock::drift::DriftState>()
             .init_resource::<status::StatusFeed>()
@@ -750,6 +751,7 @@ fn press(
         }
         // Every command the key names is tried, as a press of its button; the selection decides which take.
         let mut gave = false;
+        let cancels = pressed.iter().any(|(_, act, fire)| *act == Act::CancelBuild && *fire == stock::toggles::Fire::Press);
         for (_, act, fire) in &pressed {
             let repeat = *fire == stock::toggles::Fire::Repeat;
             // A yard has no patrol: the patrol key sets its rally point (STA64's own; the originals give rally its
@@ -794,6 +796,8 @@ fn press(
                     }
                 }
                 other => {
+                    // A producer whose build the same press cancels takes no stop.
+                    let feed = if other == Act::Stop && cancels { cancel::without_builders(&feed) } else { std::borrow::Cow::Borrowed(&*feed) };
                     let orders = model::press_commands(&stock::action_feed(stock.as_deref(), &feed, &other), &other);
                     if !orders.is_empty() {
                         state.placing = None;

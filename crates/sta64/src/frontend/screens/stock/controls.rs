@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 use crate::app::AppState;
 use crate::frontend::screens::{OptionsPage, Screen};
+use crate::input::input_map::StopControls;
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{
@@ -23,6 +24,8 @@ pub struct ControlsDraft {
     active: bool,
     /// "Shift queues orders (legacy)" ([`KeyBindings::shift_queues`]), applied with the keys.
     pub(crate) shift_queues: bool,
+    /// The install's input map stop keys, shown for Stop until the player rebinds it.
+    stop: StopControls,
 }
 
 /// Changed only when the Controls page needs a new widget tree. Typing into a
@@ -31,16 +34,19 @@ pub struct ControlsDraft {
 pub struct ControlsRender(pub u64);
 
 impl ControlsDraft {
+    /// The keys that give `action`: the bound ones, or the input map's for a stop the player has not rebound.
+    fn shown_keys(&self, action: Action, bindings: &KeyBindings) -> String {
+        if action == Action::Stop && self.stop.give_stop(bindings) && let Some(text) = self.stop.text() {
+            return text;
+        }
+        bindings.keys(action).iter().map(|k| format!("{k:?}")).collect::<Vec<_>>().join(", ")
+    }
+
     fn reload(&mut self, bindings: &KeyBindings) {
         self.text = Action::ALL
             .iter()
             .map(|&a| {
-                bindings
-                    .keys(a)
-                    .iter()
-                    .map(|k| format!("{k:?}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                self.shown_keys(a, bindings)
             })
             .collect();
         self.page = 0;
@@ -57,13 +63,19 @@ impl ControlsDraft {
                 self.error = Some(format!("{}: no key given", action.name()));
                 return None;
             }
+            // The input map's own keys, left as shown, are no rebinding.
+            if action == Action::Stop && self.stop.text().is_some_and(|text| text == value.trim()) {
+                candidate.reset(action);
+                continue;
+            }
             // `bind_from_text` can change its receiver before returning Err.
             if let Err(error) = candidate.bind_from_text(action, value) {
                 self.error = Some(error);
                 return None;
             }
         }
-        self.error = candidate.conflict().map(|(_, _, description)| description);
+        self.error = candidate.conflict().map(|(_, _, description)| description)
+            .or_else(|| candidate.map_stop_conflict(&self.stop));
         self.error.is_none().then_some(candidate)
     }
 }
@@ -138,6 +150,7 @@ pub fn update(
     mut draft: ResMut<ControlsDraft>,
     mut render: ResMut<ControlsRender>,
     mut bindings: ResMut<KeyBindings>,
+    (hud_stop, mounted, profile): (Option<Res<StopControls>>, Option<Res<crate::viewer::Mounted>>, Option<Res<crate::ui::profile::UiProfile>>),
 ) {
     let open = match state.get() {
         AppState::FrontEnd => screen
@@ -155,6 +168,10 @@ pub fn update(
     }
     let was_active = draft.active;
     if !was_active {
+        draft.stop = match (state.get(), mounted.as_deref()) {
+            (AppState::FrontEnd, Some(mounted)) => crate::ui::hud::stock::toggles::installed_stop_controls(&mounted.0, profile.as_deref().copied()),
+            _ => hud_stop.as_deref().cloned().unwrap_or_default(),
+        };
         draft.reload(&bindings);
         render.0 += 1;
     }
@@ -177,6 +194,10 @@ pub fn update(
             ControlsAct::Apply => {
                 if let Some(candidate) = draft.validate(&bindings) {
                     *bindings = candidate;
+                    // Default keys given back mean the input map's.
+                    if let Some(i) = Action::ALL.iter().position(|a| *a == Action::Stop) {
+                        draft.text[i] = draft.shown_keys(Action::Stop, &bindings);
+                    }
                 }
             }
             ControlsAct::Revert => draft.reload(&bindings),

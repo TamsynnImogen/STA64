@@ -36,6 +36,8 @@
 
 use bevy::prelude::*;
 
+use super::keys::{Action, KeyBindings};
+
 /// The input map's file name, opened from the engine's working directory (fixed path; read from the executable,
 /// static; Armada II family).
 pub const INPUT_MAP_FILE: &str = "input.map";
@@ -177,7 +179,25 @@ pub fn holds(chord: &[ChordLine], keys: &impl KeyState) -> bool {
         || line.doubles.iter().any(|&button| keys.double_down(button))) == line.down)
 }
 
+impl ChordLine {
+    /// The line's key as a `KeyCode` name (either side's modifier without its side), or its mouse button.
+    fn name(&self) -> String {
+        match (self.keys, self.buttons, self.doubles) {
+            (&[key], ..) => format!("{key:?}"),
+            (&[key, ..], ..) => format!("{key:?}").trim_end_matches("Left").to_owned(),
+            (_, &[button, ..], _) => format!("Mouse{button:?}"),
+            (_, _, &[button, ..]) => format!("Mouse{button:?}Double"),
+            _ => String::new(),
+        }
+    }
+}
+
 impl Control {
+    /// Whether STA64 has the inputs of one of the control's chords.
+    pub fn usable(&self) -> bool {
+        self.chords.iter().any(|chord| usable(chord))
+    }
+
     /// Whether one of the control's chords became true this frame.
     pub fn just_pressed(&self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, doubles: &DoubleClicks) -> bool {
         self.chords.iter().any(|chord| holds(chord, &Now(keys, mouse, doubles)) && !holds(chord, &Before(keys, mouse, doubles)))
@@ -222,6 +242,58 @@ impl CancelControls {
     pub fn just_pressed(&self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, doubles: &DoubleClicks) -> bool {
         self.0.iter().any(|control| control.just_pressed(keys, mouse, doubles))
     }
+}
+
+/// The input map's controls that press the palette's stop command (Armada II family; `ui::hud::stock::toggles`), kept
+/// by the HUD while a match has them; only those STA64 can press ([`Control::usable`]). While there is one and the
+/// player has not rebound the stop key, the HUD gives the stop as the pair's command and STA64's own stop keys
+/// (`input::orders`) give nothing.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct StopControls(pub Vec<Control>);
+
+impl StopControls {
+    /// Whether the map's controls give the stop instead of STA64's own stop keys: a player's rebinding wins.
+    pub fn give_stop(&self, bindings: &KeyBindings) -> bool {
+        !self.0.is_empty() && !bindings.rebound(Action::Stop)
+    }
+
+    fn chords(&self) -> impl Iterator<Item = &Vec<ChordLine>> {
+        self.0.iter().flat_map(|control| &control.chords).filter(|chord| usable(chord))
+    }
+
+    /// The key of the first chord when it is that one key alone, as a button's text shows it.
+    pub fn plain_key(&self) -> Option<KeyCode> {
+        let mut down = self.chords().next()?.iter().filter(|line| line.down);
+        match (down.next()?.keys, down.next()) {
+            (&[key], None) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// The chords as the Controls page writes keys (`KeyN`, `Shift+KeyN`, `MouseMiddle`), `None` without one. The
+    /// keys that must be up are not named.
+    pub fn text(&self) -> Option<String> {
+        let chords: Vec<_> = self.chords().map(|chord| {
+            chord.iter().filter(|line| line.down).map(ChordLine::name).collect::<Vec<_>>().join("+")
+        }).collect();
+        (!chords.is_empty()).then(|| chords.join(", "))
+    }
+
+    /// The plain keys of the chords, each with the modifiers its chord asks for: (key, Shift, Ctrl or Alt).
+    pub fn keys(&self) -> impl Iterator<Item = (KeyCode, bool, bool)> {
+        self.chords().flat_map(|chord| {
+            let held = |keys: &[KeyCode]| chord.iter().any(|line| line.down && line.keys.iter().any(|key| keys.contains(key)));
+            let (shift, other) = (held(&MODIFIER_KEYS[..2]), held(&MODIFIER_KEYS[2..]));
+            chord.iter().filter(|line| line.down).flat_map(|line| line.keys)
+                .filter(|key| !MODIFIER_KEYS.contains(key)).map(move |&key| (key, shift, other))
+        })
+    }
+}
+
+/// Whether STA64 can press `chord`: a key or button must be down, and every one that must be is an input it has.
+fn usable(chord: &[ChordLine]) -> bool {
+    let mut down = chord.iter().filter(|line| line.down).peekable();
+    down.peek().is_some() && down.all(|line| !(line.keys.is_empty() && line.buttons.is_empty() && line.doubles.is_empty()))
 }
 
 /// The modifier keys, which a chord never claims from STA64's own keys.
