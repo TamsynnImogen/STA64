@@ -7,5 +7,5 @@ purpose = "Multiplier on weapon fire rate for affected objects"
 
 [support]
 status = "yes"
-note = "Death chant and plasma overdrive classes (read case-insensitively; the class default is zero) in every game. STA64 treats absent as neutral (dormant; every shipped file sets them)."
+note = "Death chant and plasma overdrive classes (read case-insensitively; the class default is zero) in every game. STA64 treats absent as neutral (dormant; every shipped file sets them). Complete for ordnance a craft fires; an effect object (class `u_ball_obj`) that carries the weapon fires nothing in STA64, while the engine triggers its weapons on every update (read from the executable, static; #2250)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

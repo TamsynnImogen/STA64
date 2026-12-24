@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "If false, a hit does not draw the struck craft toward its attacker; events still fire"
 
 [support]
-status = "yes"
+status = { FO3 = "yes", FO4 = "yes", Roots = "partial" }
+note = "With 0 the struck object keeps no record of the hit in the engine: no last attacker, no enemy-hit time, no under-attack voice, no distress call (read from the hooks, static). STA64 skips the alert, the answer to the attacker and the invalid-target mark; the assist record, the computer player's distress calls and fleet timing and the voices still count the hit."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

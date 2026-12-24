@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "Weapon works even when the weapon subsystem is disabled (special weapons only)"
 
 [support]
-status = "yes"
+status = { FO3 = "yes", FO4 = "yes", Roots = "partial" }
+note = "The weapon can be triggered while the carrier's weapons are down. When they go down every running weapon is switched off once, with the key or without, but replacement and utility weapons (read from the hooks, static). STA64 applies it to replacements and to the Armada II family's specials; the reflect weapon, the speed boost and point defence stay off while the weapons are down."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

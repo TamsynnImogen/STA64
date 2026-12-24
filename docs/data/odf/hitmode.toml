@@ -6,7 +6,7 @@ kind = "enum"
 purpose = "Which relations the weapon may pick as targets (0 default through 6 owner team)"
 
 [support]
-status = "yes"
-note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles."
+status = { FO3 = "yes", FO4 = "yes", Roots = "partial" }
+note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to a craft's cannon. Limit in Roots: an effect object (class `u_ball_obj`) that carries the weapon fires nothing in STA64, while the engine triggers its weapons on every update (read from the executable, static; #2250), and that is where its data needs the key. STA64 also requires a target the owner's side sees, which the hook's test does not (read from the hook, static)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

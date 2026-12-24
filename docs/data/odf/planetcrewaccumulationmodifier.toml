@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Crew gain modifier for a starbase near a planet; no effect in stock"
 
 [support]
-status = "partial"
-note = "Armada I: a starbase built while a planet exists adds its race's crewAccumulationRate times this modifier times the nearest planet's crewModifier, at any distance; planets added later change nothing (measured). STA64 applies it in Armada I; it counts the planets that entered the world before the base. An absent key reads as 1 (interim, the engine default was not read). The Armada II family stores it and never reads it."
-ignored = ["A2", "FO3", "FO4", "Roots"]
+status = { A1 = "partial", Roots = "no" }
+note = "Armada I: a starbase built while a planet exists adds its race's crewAccumulationRate times this modifier times the nearest planet's crewModifier, at any distance; planets added later change nothing (measured). STA64 applies it in Armada I; it counts the planets that entered the world before the base. An absent key reads as 1 (interim, the engine default was not read). Stock Armada II, FO 3.x and FO 4 store it and never read it. Roots tests the local race's value for zero to choose the other name of the biomatter resource (button text, cargo label, two tooltips) and whether the shortage voice speaks (read from the executable, static); STA64 does not read it there yet."
+ignored = ["A2", "FO3", "FO4"]
 verified = { A1 = "bench", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

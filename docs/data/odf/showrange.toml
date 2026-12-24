@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "Show weapon range circle when its icon or button is hovered"
 
 [support]
-status = "yes"
+status = { FO3 = "yes", FO4 = "yes", Roots = "partial" }
+note = "The weapon's range ring, drawn while the pointer is on its special-weapon button or on its icon in the selected-unit panel (read from the Roots hook, static). STA64 draws it for the buttons only."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
