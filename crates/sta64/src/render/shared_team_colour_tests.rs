@@ -107,6 +107,56 @@ fn the_shared_colour_is_the_oldest_drawn_object_s_and_follows_it() {
 }
 
 #[test]
+fn an_object_past_the_culling_distance_writes_nothing_until_the_camera_is_near() {
+    let (_, hull, _) = content(Profile::Fo4);
+    let mut app = view_app(Profile::Fo4, vec![unit(1, hull, 0), unit(2, hull, 0)]);
+    app.insert_resource(CullParams { cull: 50.0, object_culling: true, ..default() });
+    app.init_resource::<ScriptView>();
+    let camera = app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_xyz(0.0, 0.0, 0.0))).id();
+    let far = app.world_mut().spawn((TeamColour(BLUE), Visibility::Inherited, Transform::from_xyz(51.0, 0.0, 0.0))).id();
+    // Behind the camera, inside the distance: off screen, but drawn as far as the colour goes.
+    let near = app.world_mut().spawn((TeamColour(RED), Visibility::Inherited, Transform::from_xyz(0.0, 0.0, 49.0))).id();
+    link(&mut app, 1, far);
+    link(&mut app, 2, near);
+    app.update();
+    assert_eq!(shared(&app), RED, "the older one is too far to be drawn");
+
+    app.world_mut().entity_mut(camera).insert(GlobalTransform::from_xyz(2.0, 0.0, 0.0));
+    app.update();
+    assert_eq!(shared(&app), BLUE);
+
+    // Height counts for a quarter.
+    app.world_mut().entity_mut(camera).insert(GlobalTransform::from_xyz(51.0, 190.0, 0.0));
+    app.update();
+    assert_eq!(shared(&app), BLUE);
+    app.world_mut().entity_mut(camera).insert(GlobalTransform::from_xyz(51.0, 210.0, 0.0));
+    app.world_mut().resource_mut::<SharedTeamColour>().0 = GOLD;
+    app.update();
+    assert_eq!(shared(&app), GOLD, "both too far: the colour stands");
+
+    // A script's distance holds.
+    app.world_mut().resource_mut::<ScriptView>().cull = Some(60.0);
+    app.update();
+    assert_eq!(shared(&app), BLUE);
+}
+
+#[test]
+fn big_craft_and_flagged_classes_are_drawn_from_farther_away() {
+    let limits = CullParams { cull: 50.0, object_culling: true, ..default() };
+    let mut big = UnitDef::new("tx_big", "starbase");
+    big.radius = Fixed::from_int(200);
+    assert!(within_draw_distance(&limits, 100.0, Profile::Fo4, Some(&big)));
+    assert!(!within_draw_distance(&limits, 101.0, Profile::Fo4, Some(&big)));
+    big.class = sta_content::ClassLabel::new("nebula_obj");
+    assert!(!within_draw_distance(&limits, 51.0, Profile::Fo4, Some(&big)), "a nebula keeps the plain distance");
+    big.raw = Arc::new(sta_odf::resolve("tx_big", &mut |_| Some("renderIgnoreCameraDistance = 1\n".to_owned())).unwrap());
+    assert!(within_draw_distance(&limits, 5000.0, Profile::Fo4, Some(&big)));
+    assert!(within_draw_distance(&limits, 5000.0, Profile::FleetOps4, Some(&big)));
+    assert!(!within_draw_distance(&limits, 5000.0, Profile::Sta2Classic, Some(&big)), "a hook key");
+    assert!(within_draw_distance(&CullParams { object_culling: false, ..limits }, 5000.0, Profile::Sta2Classic, None), "no culling key: nothing is too far");
+}
+
+#[test]
 fn a_projection_takes_the_colour_drawn_before_it_and_writes_none() {
     let (_, hull, _) = content(Profile::Fo4);
     let units = vec![unit(2, hull, 0), unit(5, hull, 0), unit(8, hull, 0), unit(9, hull, 0)];

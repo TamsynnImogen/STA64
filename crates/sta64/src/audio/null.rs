@@ -11,6 +11,13 @@ use crate::sim_link::Bus;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
     Play { name: String, bus: Bus, at: Option<[f32; 3]> },
+    /// A sound of the object `source`, muted when not `heard`.
+    PlayFrom { source: u32, name: String, bus: Bus, at: [f32; 3], heard: bool },
+    SetSource { source: u32, motion: super::mixer::SourceMotion },
+    StopSource { source: u32 },
+    /// Where a loop sounds from.
+    PlaceLoop { tag: u32, at: [f32; 3] },
+    ListenerVelocity([f32; 3]),
     /// A movie's audio stream was attached (`PlayStream` of `sample_rate` Hz).
     PlayStream { sample_rate: u32, bus: Bus },
     /// A script's stream, stoppable by its `tag` ([`Call::StopTag`]).
@@ -46,12 +53,14 @@ pub struct NullAudio {
     log: CallLog,
     voice_remaining: f64,
     streams: Vec<PcmStream>,
+    /// Every object that ever sounded: a silent device has no sound's end to go by.
+    sources: Vec<u32>,
 }
 
 impl NullAudio {
     pub fn new() -> (Self, CallLog) {
         let log = CallLog::default();
-        (Self { log: log.clone(), voice_remaining: 0.0, streams: Vec::new() }, log)
+        (Self { log: log.clone(), voice_remaining: 0.0, streams: Vec::new(), sources: Vec::new() }, log)
     }
     fn push(&self, c: Call) {
         self.log.0.lock().unwrap().push(c);
@@ -70,6 +79,28 @@ impl AudioBackend for NullAudio {
     }
     fn play_tagged(&mut self, tag: u32, sound: &Sound, bus: Bus, _at: Option<[f32; 3]>) {
         self.push(Call::PlayTagged { tag, name: sound.name.clone(), bus });
+    }
+    fn play_from(&mut self, source: u32, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
+        if !self.sources.contains(&source) {
+            self.sources.push(source);
+        }
+        self.push(Call::PlayFrom { source, name: sound.name.clone(), bus, at, heard });
+    }
+    fn sources(&self) -> Vec<u32> {
+        self.sources.clone()
+    }
+    fn set_source(&mut self, source: u32, motion: super::mixer::SourceMotion) {
+        self.push(Call::SetSource { source, motion });
+    }
+    fn stop_source(&mut self, source: u32) {
+        self.sources.retain(|s| *s != source);
+        self.push(Call::StopSource { source });
+    }
+    fn place_loop(&mut self, tag: u32, at: [f32; 3]) {
+        self.push(Call::PlaceLoop { tag, at });
+    }
+    fn set_listener_velocity(&mut self, velocity: [f32; 3]) {
+        self.push(Call::ListenerVelocity(velocity));
     }
     fn stop_tag(&mut self, tag: u32) {
         self.push(Call::StopTag { tag });

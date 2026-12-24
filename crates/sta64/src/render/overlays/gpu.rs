@@ -394,3 +394,109 @@ fn installed_armada1_marker_renders_under_the_unit_on_hardware() {
     assert!(marker.1 * 10 > marker.0 * 9, "the untinted marker is neutral grey: {marker:?}");
     assert!(plain.1 * 3 < marker.1, "under the Armada II profile there is no grey marker, only the team ring: {plain:?} against {marker:?}");
 }
+
+/// The Roots bracket in a windowless frame: a selected unit shows its bars alone, a hovered one the bracket, twice as
+/// wide with twice the `shieldScale`; the same content under the Evolution profile keeps the marker on a selected unit.
+/// Set `STA64_GPU_TESTS=1 STA64_TEST_ROOTS_INSTALL=<Roots root>`; the captures show game art, never commit them.
+#[test]
+fn installed_roots_bracket_shows_on_hover_at_the_shield_scale_on_hardware() {
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_TEST_ROOTS_INSTALL=<Roots root>");
+        return;
+    }
+    let Some(install) = std::env::var_os("STA64_TEST_ROOTS_INSTALL") else {
+        eprintln!("SKIP: set STA64_TEST_ROOTS_INSTALL=<Roots root>");
+        return;
+    };
+    let (vfs, _) = sta_content::profile::mount_install(std::path::Path::new(&install), None).expect("installed Roots VFS");
+    let index = sta_content::OdfIndex::build(&vfs).0;
+    let race = sta_content::Races::load(&vfs, &index).0.iter().map(|r| r.name.clone())
+        .find(|n| sta_assets::find_model(&vfs, &format!("select_{n}")).is_some()).expect("a race with a selection model");
+    let sprites = Arc::new(sta_assets::load_sprite_table(&vfs));
+    use sta_content::Profile::{FleetOps4, Fo4};
+    // The columns lit below the unit's bars.
+    let width = |img: &image::RgbaImage| {
+        let lit = |x: &u32| (200..SIZE.y).any(|y| img.get_pixel(*x, y).0[..3].iter().any(|c| *c > 40));
+        (0..SIZE.x).rev().find(lit).unwrap_or(0) as i32 - (0..SIZE.x).find(lit).unwrap_or(0) as i32
+    };
+    let mut widths = Vec::new();
+    for (label, profile, hovered, scale) in [
+        ("roots-before-selected", FleetOps4, false, "1"),
+        ("roots-selected", Fo4, false, "1"),
+        ("roots-hovered", Fo4, true, "1"),
+        ("roots-hovered-double", Fo4, true, "2"),
+    ] {
+        let mut def = sta_content::UnitDef::new("tx_craft", "craft");
+        def.raw = Arc::new(sta_odf::resolve("tx_craft", &mut |_| Some(format!("shieldScale = {scale}\n"))).unwrap());
+        let db = sta_content::ContentDb::builder().profile(profile).unit(def).build().unwrap();
+        let mut unit = UnitView {
+            id: UNIT,
+            def: db.key("tx_craft").unwrap(),
+            owner: PlayerId(1),
+            pos: sta_sim::Vec3::ZERO,
+            heading: (Fixed::ONE, Fixed::ZERO),
+            speed: Fixed::ZERO,
+            hull: [Fixed::from_int(1), Fixed::from_int(1)],
+            shields: [[Fixed::ZERO, Fixed::ZERO]; 4],
+            crew: None,
+            energy: Some([Fixed::from_int(5), Fixed::from_int(5)]),
+            autonomy: None,
+            flags: Default::default(),
+            progress: None,
+        };
+        unit.shields[0] = [Fixed::from_int(4), Fixed::from_int(4)];
+        let view = Arc::new(WorldView { units: vec![unit], ..default() });
+        let mut app = App::new();
+        app.add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+                .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+                .disable::<bevy::winit::WinitPlugin>()
+                .disable::<bevy::log::LogPlugin>(),
+        );
+        configure_sets(&mut app);
+        app.insert_resource(ClearColor(Color::BLACK))
+            .insert_resource(crate::ui::profile::UiProfile::FleetOps)
+            .insert_resource(crate::viewer::Mounted(vfs.clone()))
+            .insert_resource(crate::render::sprites::SpriteTables(sprites.clone()))
+            .insert_resource(crate::sim_link::ContentRes(Arc::new(db)))
+            .insert_resource(crate::game::LocalRace { name: race.clone(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false, button_sounds: None })
+            .init_resource::<SimEntities>()
+            .insert_resource(Selection(if hovered { vec![] } else { vec![UNIT] }))
+            .insert_resource(super::HoveredUnit(hovered.then_some(UNIT)))
+            .insert_resource(SimLink::new(Box::new(FrozenWorldSource(view)), Box::new(LocalRouter::new()), PlayerId(1)))
+            .add_plugins(OverlaysPlugin);
+        let mut image = Image::new_target_texture(SIZE.x, SIZE.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
+        image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera::default(),
+            RenderTarget::from(target.clone()),
+            Msaa::Off,
+            Transform::from_xyz(0.0, 90.0, 150.0).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+        let size = Vec3::new(20.0, 8.0, 40.0);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Cuboid::from_size(size));
+        let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color: Color::srgb(0.5, 0.5, 0.55), unlit: true, ..default() });
+        let root = app
+            .world_mut()
+            .spawn((Transform::from_rotation(Quat::from_rotation_y(0.6)), Visibility::Inherited, SelectRadius(24.0), HullShare(1.0), TeamColour(Color::srgb(1.0, 1.0, 0.0))))
+            .with_children(|c| {
+                c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::default()));
+            })
+            .id();
+        app.world_mut().resource_mut::<SimEntities>().0.insert(UNIT, root);
+        app.finish();
+        app.cleanup();
+        for _ in 0..24 {
+            app.update();
+        }
+        widths.push(width(&capture(&mut app, &target, label)));
+    }
+    eprintln!("lit widths {widths:?}");
+    let [before, selected, hovered, double] = widths[..] else { panic!() };
+    assert!(before > selected, "the marker used to show on a selected unit: {widths:?}");
+    assert!(hovered > selected, "only the hovered unit has the bracket: {widths:?}");
+    assert!((f64::from(double) / f64::from(hovered) - 2.0).abs() < 0.05, "twice the scale, twice the width: {widths:?}");
+}

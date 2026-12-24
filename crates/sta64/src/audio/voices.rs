@@ -888,7 +888,7 @@ fn run_voices(
         {
             return;
         }
-        out.write(PlaySound { name, at: None, bus: Bus::Voice });
+        out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None });
     };
 
     if selected.read().count() > 0 {
@@ -1009,11 +1009,11 @@ fn run_voices(
             matches!(w.a2_special.as_ref().map(|s| &s.effect), Some(sta_content::A2Effect::GalaxySeparate)).then(|| w.sounds.event_fire.clone()).flatten()
         });
         if let Some(name) = line.filter(|n| known(n)) {
-            out.write(PlaySound { name, at: None, bus: Bus::Voice });
+            out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None });
         }
     }
     for name in officer_lines {
-        out.write(PlaySound { name, at: None, bus: Bus::Voice });
+        out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None });
     }
     // A build head that waits for officers: the producer's team race's `insufficientOfficersEvent`, on every tick the
     // head waits (the build start is tried again each tick; `super::EventGate`'s `TriggerInterval` spaces the line).
@@ -1024,7 +1024,7 @@ fn run_voices(
         if let Some(event) = event
             && head_waits_for_officers(db, view, link.production(), me)
         {
-            out.write(PlaySound { name: event.to_owned(), at: None, bus: Bus::Voice });
+            out.write(PlaySound { name: event.to_owned(), at: None, bus: Bus::Voice, source: None });
         }
     }
     // An ordnance's `shotInfo` entry, triggered at the unit it hit with no race argument (every engine; read from the
@@ -1035,7 +1035,7 @@ fn run_voices(
     for (target, name) in shot_events {
         let heard = owned(target) || resolver.0.event(&name).is_some_and(|e| e.global);
         if heard && known(&name) {
-            out.write(PlaySound { name, at: None, bus: Bus::Voice });
+            out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None });
         }
     }
     // A replacement weapon's `replacementEvent` (Fleet Operations hooks; read from the hooks, static): the
@@ -1045,7 +1045,7 @@ fn run_voices(
     // set the speaker's class picks is not traced (#2254).
     for (speaker, name) in replacement_lines {
         if owned(speaker) && known(&name) {
-            out.write(PlaySound { name, at: None, bus: Bus::Voice });
+            out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None });
         }
     }
     for (target, by) in alert_hits {
@@ -1055,7 +1055,7 @@ fn run_voices(
         }
         let facility = def_of(target).is_some_and(is_facility);
         let name = if facility { &cfg.names.base_under_attack } else { &cfg.names.fleet_engaged };
-        out.write(PlaySound { name: name.clone(), at: None, bus: Bus::Voice });
+        out.write(PlaySound { name: name.clone(), at: None, bus: Bus::Voice, source: None });
     }
 }
 
@@ -2275,7 +2275,7 @@ mod tests {
         }
         assert!(during.is_empty(), "no announcement or acknowledgement in a cineractive: {during:?}");
         // A scripted line takes the presentation path (UI bus) and is not gated here.
-        r.app.world_mut().write_message(PlaySound { name: "Narration".into(), at: None, bus: Bus::Ui });
+        r.app.world_mut().write_message(PlaySound { name: "Narration".into(), at: None, bus: Bus::Ui, source: None });
         r.app.update();
         assert!(r.log.drain().iter().any(|c| matches!(c, Call::Play { name, .. } if name == "Narration")));
         // Control returns: the dropped base alert is not replayed, a new event announces.

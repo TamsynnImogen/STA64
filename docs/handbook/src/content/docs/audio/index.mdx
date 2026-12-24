@@ -115,7 +115,11 @@ Everything is decoded to stereo at the file's own sample rate.
   maximum distances. A key it leaves out takes the engine's own default, not
   the stock file's value. A positional sound plays at full volume within the
   minimum distance and then fades by inverse distance, faster with a higher
-  roll-off, and fades no further beyond the maximum distance. Without that ODF,
+  roll-off, and fades no further beyond the maximum distance. In Fleet
+  Operations 4 and Roots it fades out completely instead: the level is the
+  square of the share of the way that is left to the maximum distance, and the
+  roll-off factor has no effect. Stock Armada II plays no sound of an object
+  beyond the maximum distance. Without that ODF,
   STA64 uses its own fade. The distance and Doppler factors only affect Doppler
   shift: a positional sound plays higher while the camera moves towards it and
   lower while it moves away, more strongly with a higher Doppler factor (0
@@ -124,10 +128,15 @@ Everything is decoded to stereo at the file's own sample rate.
   one makes the shift stronger. The Fleet Operations builds take it as map
   units per metre, so a larger one makes it weaker. Fleet Operations 3.x
   ignores a camera move that is too fast, and Fleet Operations 4 and Roots cap
-  its speed. STA64's sounds stay where they started, so only the camera's
-  motion shifts them for now. The units' own motion, the looping ambient
-  sounds and Armada I are not shifted yet. STA64 also keeps the shift within
-  one octave.
+  its speed. A ship's own sounds move with the ship and shift with its motion
+  too; a looping ambient sound shifts with the camera only. In the Armada II
+  family a ship's or gate's own sounds are silent while the player does not see
+  it: the Fleet Operations builds and Roots bring one back when the object is
+  seen again, stock Armada II ends it. In the Fleet
+  Operations builds the shift has no limit, so a large factor in a mod can
+  bend a sound very far, down to standing still, and the camera's speed counts
+  per second of game time. For stock Armada II STA64 keeps the shift within one
+  octave for now. Armada I is not shifted yet.
 - **Impact sounds.** In the Armada II family (stock and every Fleet
   Operations build), an ordnance's `hitSound` plays at what it hits on every
   hit, whatever its class and whether the shields or the hull take it. A
@@ -158,7 +167,8 @@ Everything is decoded to stereo at the file's own sample rate.
   the nearest such object in reach, and every object in reach adds to its
   level: each is at full level within the minimum distance times its own
   `ambientMinimumFactor` and fades with distance beyond it, and their levels
-  add up in power.
+  add up in power. In the Armada II family an object the player does not see
+  adds nothing.
 
 ## Button sounds
 
@@ -322,7 +332,8 @@ station's cancel was not heard.
   played yet. The fusing weapon's `offSound` plays once at the fused ship when
   the fusion completes (Armada II family).
 - Nebula areas carry no ambient loop yet.
-- Positional sound is cut off beyond a maximum distance, and the number of
+- Positional sound is cut off beyond the maximum distance (not in Fleet
+  Operations 3.x), and the number of
   voices started per sound and overall is capped, so very large battles do not
   play every shot.
 

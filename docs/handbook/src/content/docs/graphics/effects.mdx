@@ -209,8 +209,10 @@ drawn larger in the normal view, stretched in a wormhole's transit or shrinking
 as a colony ship lands (see [Models](../models/#small-craft-in-the-normal-view))
 has them drawn at that size too, times the key. It also makes a craft's selection
 bubble (the Armada II look's selection effect) that many times larger; a station or
-other object keeps its size. Its other Roots effect, the size of the default Roots selection marker, is not
-applied yet.
+other object keeps its size. In the default Roots look it sizes the bracket around the unit under the pointer
+the same way. That look marks a selected unit with its shield and hull bars only. The bracket is the sprite node in the
+model `select_<race>` (the player's race, by the `name` of its race ODF), or in `select` when there is none; a mod
+changes it with its own model, sprite table or texture.
 No other profile reads it.
 
 ### Special-weapon waves

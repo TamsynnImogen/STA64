@@ -6,7 +6,8 @@
 //! square of that half-side around the listener on the map plane count: the loop sits at the nearest of them (by
 //! centre), and its level is the square root of the sum over them of `min(1, (m / d)^2)`, `m` being
 //! `minimumDistance3D` times that object's `ambientMinimumFactor` and `d` its distance, capped at the maximum distance
-//! over the nearest object's distance. So one object fades as `m / d` and several add up in power (read from the
+//! over the nearest object's distance. The listener's motion shifts the loop's pitch, its object's own motion does not
+//! (measured in Roots). So one object fades as `m / d` and several add up in power (read from the
 //! executables, static; the Fleet Operations hooks keep these routines and only swap the sound system). Not measured
 //! on the running original.
 
@@ -15,7 +16,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use sta_assets::audio::AudioParams;
 
-use super::mixer::place;
+use super::mixer::{DistanceModel, Fade, listener_height, place};
 use super::{Mixer, Resolver};
 use crate::app::GameSet;
 use crate::sim_link::{Bus, ContentRes, SimLink};
@@ -39,11 +40,21 @@ pub struct AmbientMix {
     pub name: String,
     pub gain: f32,
     pub pan: f32,
+    /// Where the loop sits, the nearest object's place; `None` with no object in reach.
+    pub at: Option<[f32; 3]>,
+}
+
+/// The level of a loop in Evolution and Roots, whose sound system fades by the square ([`Fade::Square`]): the hook hands
+/// it, as the minimum distance, the camera's distance to the nearest object times the root of the summed power, taken from the
+/// lowered listener, capped at the maximum (read from the hook, static).
+fn square_gain(camera_distance: f32, ear_distance: f32, power: f32, max: f32) -> f32 {
+    DistanceModel { min: (camera_distance * power.sqrt()).min(max), max, rolloff: 0.0, fade: Fade::Square, doppler: None }.gain(ear_distance)
 }
 
 /// The ambient loops of `sources` heard from `listener` (position, right vector), one per file name, in the order the
-/// names first appear. A loop with no object within its maximum distance has gain 0.
-pub fn ambient_mix(sources: &[AmbientSource], params: &AudioParams, listener: ([f32; 3], [f32; 3])) -> Vec<AmbientMix> {
+/// names first appear. A loop with no object within its maximum distance has gain 0. `ear`: the height of the lowered
+/// listener where the game fades by the square ([`Fade::Square`]).
+pub fn ambient_mix(sources: &[AmbientSource], params: &AudioParams, listener: ([f32; 3], [f32; 3]), ear: Option<f32>) -> Vec<AmbientMix> {
     let mut groups: Vec<(String, Vec<&AmbientSource>)> = Vec::new();
     for s in sources {
         match groups.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(s.name)) {
@@ -65,21 +76,32 @@ pub fn ambient_mix(sources: &[AmbientSource], params: &AudioParams, listener: ([
                 }
                 let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
                 let m = params.minimum_distance_3d * s.factors[0];
-                power += if m * m <= d2 { m * m / d2 } else { 1.0 };
+                let heard2 = ear.map_or(d2, |y| ear_distance2(d, listener.0[1], y));
+                power += if m * m <= heard2 { m * m / heard2 } else { 1.0 };
                 if nearest.is_none_or(|(n, _)| d2 < n) {
                     nearest = Some((d2, s));
                 }
             }
             let (gain, pan) = match nearest {
+                Some((d2, s)) if let Some(y) = ear => {
+                    let ear2 = ear_distance2(offset(s), listener.0[1], y);
+                    (square_gain(d2.sqrt(), ear2.sqrt(), power, max), place(None, listener, s.at).1)
+                }
                 Some((d2, s)) => {
                     let cap = if d2 > 0.0 { max / d2.sqrt() } else { f32::INFINITY };
                     (power.sqrt().min(cap), place(None, listener, s.at).1)
                 }
                 None => (0.0, 0.0),
             };
-            AmbientMix { name, gain, pan }
+            AmbientMix { name, gain, pan, at: nearest.map(|(_, s)| s.at) }
         })
         .collect()
+}
+
+/// The squared distance of an object `offset` from the camera at height `y`, from a listener at height `ear` instead.
+fn ear_distance2(offset: [f32; 3], y: f32, ear: f32) -> f32 {
+    let dy = offset[1] + y - ear;
+    offset[0] * offset[0] + dy * dy + offset[2] * offset[2]
 }
 
 struct Loop {
@@ -110,6 +132,8 @@ fn run_ambient(
     cam: Query<&GlobalTransform, crate::map::MainCamera>,
     resolver: Option<ResMut<Resolver>>,
     mixer: Option<NonSendMut<Mixer>>,
+    local: Option<Res<crate::render::units::LocalPlayer>>,
+    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     mut st: ResMut<AmbientState>,
 ) {
     let (Some(mut resolver), Some(mut mixer)) = (resolver, mixer) else { return };
@@ -129,10 +153,14 @@ fn run_ambient(
         return;
     };
     let db = &content.0;
+    let profile = db.profile();
+    // The Armada II family counts only the objects the player sees (read from the executable and the hook, static).
+    let sight = profile.is_armada2().then(|| super::sfx::Sight::new(link.curr(), local.and_then(|l| l.0), crate::render::units::cinematic_reveal(cine.as_deref())));
     let sources: Vec<AmbientSource> = link
         .curr()
         .units
         .iter()
+        .filter(|u| sight.as_ref().is_none_or(|s| s.sees(u.id, u.owner)))
         .filter_map(|u| {
             let d = db.unit(u.def)?;
             let name = d.sounds.ambient.as_deref().map(str::trim).filter(|n| !n.is_empty())?;
@@ -141,7 +169,8 @@ fn run_ambient(
         })
         .collect();
     let params = resolver.0.audio_params().unwrap_or_default();
-    let mixes = ambient_mix(&sources, &params, listener);
+    let ear = (Fade::for_profile(Some(profile)) == Fade::Square).then(|| listener_height(Some(profile), listener.0[1], cine.is_some_and(|c| c.on)));
+    let mixes = ambient_mix(&sources, &params, listener, ear);
     st.loops.retain(|name, l| {
         let keep = mixes.iter().any(|m| m.name.eq_ignore_ascii_case(name));
         if !keep && let Some(tag) = l.tag {
@@ -161,6 +190,9 @@ fn run_ambient(
             st.loops.insert(key.clone(), Loop { tag, mix: (-1.0, 0.0) });
         }
         let Some(l) = st.loops.get_mut(&key) else { continue };
+        if let (Some(tag), Some(at)) = (l.tag, m.at) {
+            mixer.backend.place_loop(tag, at);
+        }
         if let Some(tag) = l.tag
             && ((l.mix.0 - m.gain).abs() > 1e-3 || (l.mix.1 - m.pan).abs() > 1e-3)
         {
@@ -186,7 +218,7 @@ mod tests {
 
     #[test]
     fn objects_naming_one_file_share_one_loop_at_the_nearest_with_their_power_summed() {
-        let got = ambient_mix(&[source("hum.wav", 100.0, [1.0, 1.0]), source("HUM.WAV", -100.0, [1.0, 1.0]), source("buzz.wav", 4000.0, [1.0, 1.0])], &params(), LISTENER);
+        let got = ambient_mix(&[source("hum.wav", 100.0, [1.0, 1.0]), source("HUM.WAV", -100.0, [1.0, 1.0]), source("buzz.wav", 4000.0, [1.0, 1.0])], &params(), LISTENER, None);
         assert_eq!(got.len(), 2);
         // One object at 100 alone would give 50 / 100; two give the square root of twice its power.
         assert_eq!(got[0].name, "hum.wav");
@@ -194,17 +226,66 @@ mod tests {
         // Beyond the maximum distance: silent.
         assert_eq!((got[1].name.as_str(), got[1].gain), ("buzz.wav", 0.0));
         // The nearer object sets the side.
-        let left = ambient_mix(&[source("hum.wav", 1000.0, [1.0, 1.0]), source("hum.wav", -150.0, [1.0, 1.0])], &params(), LISTENER);
+        let left = ambient_mix(&[source("hum.wav", 1000.0, [1.0, 1.0]), source("hum.wav", -150.0, [1.0, 1.0])], &params(), LISTENER, None);
         assert!(left[0].pan < 0.0, "{left:?}");
+    }
+
+    #[test]
+    fn a_loop_is_shifted_by_the_camera_and_never_by_its_object() {
+        use super::super::{Call, NullAudio, Sound, SoundResolver};
+        use sta_sim::command::LocalRouter;
+        struct Any;
+        impl SoundResolver for Any {
+            fn resolve(&mut self, name: &str) -> Option<Sound> {
+                Some(Sound { name: name.to_owned(), sample_rate: 8000, frames: std::sync::Arc::from(vec![[0.0, 0.0]]) })
+            }
+        }
+        let mut b = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4);
+        for u in sta_content::fake::db().units() {
+            let mut u = u.clone();
+            u.hardpoints.clear();
+            u.sounds.ambient = Some("hum.wav".into());
+            b = b.unit(u);
+        }
+        let db = b.build().unwrap();
+        let tl = r#"{ units: [{ id: 1, def: "fx_cruiser", owner: 0, hull: 800, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }, { at: 60, pos: { x: 0, y: 0, z: 120 } }] }], events: [] }"#;
+        let source = sta_sim::fake::ScriptedSource::from_json5(tl, &db).unwrap();
+        let (null, log) = NullAudio::new();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)))
+            .configure_sets(Update, (GameSet::SimLink, GameSet::Audio).chain())
+            .insert_non_send(Mixer::new(Box::new(null)))
+            .add_plugins((crate::sim_link::SimLinkPlugin, super::super::AudioPlugin::default()))
+            .insert_resource(Resolver(Box::new(Any)))
+            .insert_resource(ContentRes(std::sync::Arc::new(db)))
+            .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), sta_core::PlayerId(0)));
+        if !app.is_plugin_added::<AmbientPlugin>() {
+            app.add_plugins(AmbientPlugin);
+        }
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_xyz(0.0, 100.0, 0.0)));
+        let mut places = Vec::new();
+        for _ in 0..40 {
+            app.update();
+            for c in log.drain() {
+                match c {
+                    Call::PlaceLoop { at, .. } => places.push(at),
+                    Call::SetSource { .. } => panic!("a loop has no moving source"),
+                    _ => {}
+                }
+            }
+        }
+        // The loop follows its object's place, with no velocity of its own to hand on.
+        assert!(places.len() > 1 && places[places.len() - 1][2] > places[0][2], "{places:?}");
     }
 
     #[test]
     fn each_object_uses_its_own_minimum_factor_and_the_largest_maximum_wins() {
         // Minimum distance 50 x 4 = 200 at 150: full power from that object alone.
-        let got = ambient_mix(&[source("hum.wav", 150.0, [4.0, 1.0])], &params(), LISTENER);
+        let got = ambient_mix(&[source("hum.wav", 150.0, [4.0, 1.0])], &params(), LISTENER, None);
         assert_eq!(got[0].gain, 1.0);
         // Maximum distance 3000 x 2 reaches an object at 4000 (the other factor 1 does not shrink it), not one at 7000.
-        let far = ambient_mix(&[source("hum.wav", 4000.0, [1.0, 2.0]), source("hum.wav", -7000.0, [1.0, 1.0])], &params(), LISTENER);
+        let far = ambient_mix(&[source("hum.wav", 4000.0, [1.0, 2.0]), source("hum.wav", -7000.0, [1.0, 1.0])], &params(), LISTENER, None);
         assert!((far[0].gain - 50.0 / 4000.0).abs() < 1e-6, "{far:?}");
     }
 
@@ -212,7 +293,28 @@ mod tests {
     fn the_reach_is_a_square_on_the_map_plane() {
         // 2500 along both x and z is 3536 away, past the maximum of 3000, but inside the square.
         let corner = AmbientSource { name: "hum.wav", at: [2500.0, 0.0, 2500.0], factors: [1.0, 1.0] };
-        let got = ambient_mix(&[corner], &params(), LISTENER);
+        let got = ambient_mix(&[corner], &params(), LISTENER, None);
         assert!(got[0].gain > 0.0, "{got:?}");
+    }
+
+    #[test]
+    fn evolution_and_roots_fade_a_loop_by_the_square_from_the_lowered_listener() {
+        // Level with the object the lowered listener is the camera: one object at 1000 of minimum 50 and maximum 3000
+        // plays from a minimum distance of 50.
+        let gain = |got: &[AmbientMix]| got[0].gain;
+        let one = ambient_mix(&[source("hum.wav", 1000.0, [1.0, 1.0])], &params(), LISTENER, Some(0.0));
+        assert!((gain(&one) - (2000.0f32 / 2950.0).powi(2)).abs() < 1e-5, "{one:?}");
+        // Four at one place: twice the minimum distance.
+        let four = ambient_mix(&std::array::from_fn::<_, 4, _>(|_| source("hum.wav", 1000.0, [1.0, 1.0])), &params(), LISTENER, Some(0.0));
+        assert!((gain(&four) - (2000.0f32 / 2900.0).powi(2)).abs() < 1e-5, "{four:?}");
+        // The camera 2000 above the object, the listener 600: as near as the listener is, not the camera.
+        let above = ([0.0, 2000.0, 0.0], [1.0, 0.0, 0.0]);
+        let high = ambient_mix(&[source("hum.wav", 0.0, [1.0, 1.0])], &params(), above, Some(600.0));
+        let min = 2000.0 * 50.0 / 600.0;
+        assert!((gain(&high) - (2400.0f32 / (3000.0 - min)).powi(2)).abs() < 1e-5, "{high:?}");
+        // Silent at the maximum distance; a stock loop is not.
+        let far = [source("hum.wav", 3000.0, [1.0, 1.0])];
+        assert_eq!(gain(&ambient_mix(&far, &params(), LISTENER, Some(0.0))), 0.0);
+        assert!(gain(&ambient_mix(&far, &params(), LISTENER, None)) > 0.0);
     }
 }

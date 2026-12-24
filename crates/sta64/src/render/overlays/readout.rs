@@ -50,7 +50,7 @@ pub fn armada2_look(profile: Option<&UiProfile>) -> bool {
 
 /// Whether the hover readout's bars (not the bubble, icons or group number) are drawn: the Armada II
 /// look, and the Fleet Operations / Roots look, which runs the same engine family and reads the same bar
-/// sprites. Interim for Roots (evidence grade: not measured; stated by a player, #1629).
+/// sprites. Roots also shows a selected unit's shield and hull bars without a hover (measured, in `sync_overlays`).
 pub fn bars_look(profile: Option<&UiProfile>) -> bool {
     armada2_look(profile) || profile.is_some_and(|p| *p == UiProfile::FleetOps)
 }

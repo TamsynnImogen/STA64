@@ -19,6 +19,16 @@ pub struct PlaySound {
     pub name: String,
     pub at: Option<SimVec3>,
     pub bus: Bus,
+    /// The object a positioned sound comes from and moves with; `None` for one that stays where it starts.
+    pub source: Option<SoundSource>,
+}
+
+/// The object a sound is attached to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SoundSource {
+    pub id: sta_sim::EntityId,
+    /// Whether the player hears it as it starts; one that is not heard plays on muted.
+    pub heard: bool,
 }
 
 /// A mission script's sound (`AudioMessage`, `PlayMusic`): its own stream, mixed with whatever else

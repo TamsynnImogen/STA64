@@ -99,6 +99,12 @@ impl AnimClock {
         }
     }
 
+    /// Game seconds per real second while the game runs, as [`set_game_speed`](Self::set_game_speed) left it; 0 while
+    /// it is paused.
+    pub fn game_rate(&self) -> f64 {
+        if self.paused { 0.0 } else { self.game_speed }
+    }
+
     /// Pace wall-clock ticks by the session's game speed ([`game_speed_factor`]); a bench clock
     /// keeps its fixed step.
     pub fn set_game_speed(&mut self, factor: f64) {
