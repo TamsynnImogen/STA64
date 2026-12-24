@@ -308,7 +308,9 @@ fn a_script_name_goes_through_the_name_list_in_the_armada_two_family() {
         let (taken, other) = (shown(&sim, a), row(&sim, b).unwrap().row);
         rename(&mut sim, b, &taken.to_ascii_uppercase());
         assert_eq!(shown(&sim, b), format!("{taken}-A"), "{profile:?}");
-        assert_eq!(sim.switches.get(b).name, None, "{profile:?}");
+        // Kept as text as well, so that the client shows it over a name the map gave the craft.
+        assert_eq!(row(&sim, b), Some(CraftName { row: row(&sim, a).unwrap().row, repeat: 1 }), "{profile:?}");
+        assert_eq!(sim.switches.get(b).name, Some(format!("{taken}-A")), "{profile:?}");
         // The entry it drew is free, and its own again without a suffix after a rename to it.
         let c = spawn(&mut sim, "ho_first");
         assert_eq!(row(&sim, c), Some(CraftName { row: other, repeat: 0 }), "{profile:?}");

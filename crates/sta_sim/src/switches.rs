@@ -115,8 +115,8 @@ impl SwitchTable {
         self.edit(id, |s| s.name = name);
     }
 
-    /// The names that are no entry of their class's list: a script's (`Edit::Name`) or one a craft
-    /// took over from another (`crate::craft_names`), ascending id.
+    /// The names held as text, ascending id: a script's (`Edit::Name`), or one a craft took over
+    /// from another that is no entry of its class's list (`crate::craft_names`).
     pub(crate) fn names(&self) -> Vec<(EntityId, String)> {
         self.rows.iter().filter_map(|(id, s)| s.name.clone().map(|n| (id, n))).collect()
     }
@@ -244,6 +244,7 @@ impl Sim {
                     self.switches.set_name(*id, (!name.is_empty()).then(|| name.clone()));
                 } else {
                     self.set_craft_name(*id, name);
+                    self.show_entry_as_text(*id);
                 }
                 true
             }

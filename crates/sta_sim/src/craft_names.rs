@@ -171,6 +171,11 @@ impl CraftNames {
     }
 }
 
+/// `name` within the length a name text may have, cut at a character boundary.
+fn cut(name: &str) -> String {
+    name[..name.floor_char_boundary(MAX_NAME_BYTES)].to_owned()
+}
+
 impl Sim {
     /// Give every craft made since the last call its name, in ascending id order.
     pub(crate) fn assign_craft_names(&mut self) {
@@ -230,9 +235,19 @@ impl Sim {
         if let Some(row) = row {
             self.craft_names.take(id, class, row as u16, db.profile() != Profile::Sta1Classic);
         } else if !text.is_empty() {
-            kept = Some(text[..text.floor_char_boundary(MAX_NAME_BYTES)].to_owned());
+            kept = Some(cut(text));
         }
         self.switches.set_name(id, kept);
+    }
+
+    /// A script's name that is an entry of the class's list is kept as text too, with its suffix:
+    /// the client shows a text before the name its map gave the craft, and the entry after it.
+    pub(crate) fn show_entry_as_text(&mut self, id: EntityId) {
+        if self.craft_names.rows.get(id).is_some()
+            && let Some(name) = self.carried_craft_name(id).filter(|name| !name.is_empty())
+        {
+            self.switches.set_name(id, Some(cut(&name)));
+        }
     }
 
     /// Name a combat copy after its original, a craft of the same class.
