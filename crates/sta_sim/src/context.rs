@@ -107,10 +107,17 @@ pub fn mines_ships(db: &ContentDb, view: &WorldView, id: EntityId, target: Entit
         && is_enemy(view, u.owner, t.owner)
 }
 
+/// Whether the unit's race may trade: its current race, not its class's, as the sim's trade rules
+/// ask it (read from the executable, static). A captured or scripted unit may have changed race.
+pub fn may_trade(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
+    let races = &view.attrs.races;
+    let current = races.binary_search_by_key(&id, |row| row.0).ok().map(|i| races[i].1.as_str());
+    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| db.can_trade(current.unwrap_or(&d.race)))
+}
+
 fn is_cargo_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| {
-        db.can_trade(&d.race) && d.trade_cargo_capacity.is_some_and(|v| v > Fixed::ZERO)
-    })
+    may_trade(db, view, id)
+        && view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.trade_cargo_capacity.is_some_and(|v| v > Fixed::ZERO))
 }
 
 /// Armed for the vote, as the sim's `Order::Attack` takes it
@@ -250,6 +257,20 @@ pub fn gate_action_on_offer(db: Option<&ContentDb>, view: &WorldView, own: &[Ent
         .any(|d| !d.stats.gate_routes_refused)
 }
 
+/// Whether a right-click asks the owner a unit shows (a disguise, a hologram) when it decides on an
+/// attack, instead of the real one.
+fn click_asks_the_shown_owner(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executable, static; the Fleet Operations hooks and Roots keep the test.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not established.
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 /// One unit's vote, with the originals' priority (higher wins; their table
 /// also ranks colonise 5, repair-other 6 and special attack 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -291,7 +312,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
             .collect();
         return (!movers.is_empty()).then_some(Order::Move { units: movers, to: t.pos, queue: false, mode: None });
     }
-    let target_owner = if db.is_some_and(|db| db.profile().has_fo_hook()) {
+    let target_owner = if db.is_some_and(|db| click_asks_the_shown_owner(db.profile())) {
         view.perceived_owner(target).unwrap_or(t.owner)
     } else {
         t.owner
@@ -303,7 +324,8 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     };
     let trade_station = t.owner.is_player()
         && t.progress.is_none_or(|p| p >= Fixed::ONE)
-        && db.unit(t.def).is_some_and(|d| db.can_trade(&d.race) && d.trade_station.is_some());
+        && may_trade(db, view, t.id)
+        && db.unit(t.def).is_some_and(|d| d.trade_station.is_some());
     let resource = mining_node(db, view, target);
     let colonizable = colonizable_planet(db, view, target);
     let repair_yard = repair_yard_for(db, view, me, target);
