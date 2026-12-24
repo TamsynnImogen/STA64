@@ -608,6 +608,14 @@ fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(dir).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name)).map(|e| e.path())
 }
 
+/// A file `<folder>/<name>` of the original game's own folder, the one that holds the mounted `Data`; any
+/// letter case. The engine opens its data there too, but STA64 mounts only `Data` and the mods, so this is for
+/// single files the engine itself asks for by name. `None` for a flat install (its folder is the mount).
+pub fn game_folder_file(vfs: &Vfs, folder: &str, name: &str) -> Option<PathBuf> {
+    let game = host_data_dir(vfs)?.parent()?;
+    find_ci(&find_ci(game, folder)?, name).filter(|p| p.is_file())
+}
+
 fn host_data_dir(vfs: &Vfs) -> Option<&Path> {
     if vfs.is_flat_install() {
         return None;
@@ -1197,6 +1205,19 @@ mod tests {
         assert!(a2fo_module_selected(&child, "A1Compat"));
         let denied = mount("active0=A2FOBuildTooltips\nreject42='a2fobuildtooltips.DLL'");
         assert!(!a2fo_module_selected(&denied, "A2FOBuildTooltips"));
+    }
+
+    #[test]
+    fn game_folder_files_lie_beside_data() {
+        let game = Tmp::new();
+        game.file("Data/sod/other.sod", "");
+        game.file("Data/Mods/Alone/info.ini", "[mod]\nstandalone=1\n");
+        let find = |name| game_folder_file(&Vfs::mount_install(&game.0, name).unwrap(), "sod", "sky.sod");
+        assert_eq!(find(None), None);
+        game.file("SOD/Sky.SOD", "");
+        let file = game.0.join("SOD/Sky.SOD");
+        assert_eq!(find(None), Some(file.clone()));
+        assert_eq!(find(Some("Alone")), Some(file), "a standalone mod runs in the same game");
     }
 
     #[test]

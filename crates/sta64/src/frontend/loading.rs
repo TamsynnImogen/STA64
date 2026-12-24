@@ -49,7 +49,7 @@ use std::f32::consts::TAU;
 
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
-use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::image::CompressedImageFormats;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
@@ -763,7 +763,7 @@ fn show_screen(
     if !logo.is_empty() {
         let view = PerspectiveProjection { fov: loading_stock::PICTURE_FOV, ..default() };
         // The stock look shows textures untouched, as the map cameras do.
-        cam.insert((StillCamera, Projection::Perspective(view), Tonemapping::None));
+        cam.insert((StillCamera, Projection::Perspective(view), Tonemapping::None, DebandDither::Disabled));
     }
     if briefing.is_some() {
         cam.insert(BriefingCamera);
@@ -816,9 +816,9 @@ fn show_screen(
 /// The sky about the camera that shows beside the logo model in a wide window. A mount without the
 /// model keeps the camera's black.
 fn spawn_stock_sky(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, textures: Loader<'_>) {
-    let Some((path, format)) = sta_assets::find_model(textures.vfs, loading_stock::SKY_MODEL) else { return };
-    let model = match sta_assets::load_model(textures.vfs, &path, format) {
-        Ok(model) => model,
+    let model = match loading_stock::sky_model(textures.vfs) {
+        Ok(Some(model)) => model,
+        Ok(None) => return,
         Err(e) => {
             warn!("loading screen: {e}");
             return;
