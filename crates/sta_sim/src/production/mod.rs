@@ -133,6 +133,13 @@ struct Item {
     ticks: Option<u64>,
 }
 
+/// Whether the player may not take a build of `def` out of a queue: its class sets
+/// `allowBuildQueuePop` off (Fleet Operations; the hooks ask the class of the queued item, not of
+/// its builder; read from the hooks, static).
+fn locked(db: &ContentDb, def: ContentKey) -> bool {
+    db.unit(def).is_some_and(|def| def.fleet_policy.lock_queue)
+}
+
 /// Equal by the saved state: the build time a job took is worked out again from its item and
 /// the match's modifier on load, so it is a cache and not compared.
 impl PartialEq for Item {
@@ -846,10 +853,20 @@ impl Production {
     }
 
     fn drop_queue(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, yard: EntityId) {
-        for i in self.queues.remove(yard).unwrap_or_default() {
+        self.drop_queue_except(db, units, eco, yard, |_| false);
+    }
+
+    /// Drop the yard's jobs, refunding what was paid, but those of the classes `stays` names,
+    /// which keep their order.
+    fn drop_queue_except(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, yard: EntityId, stays: impl Fn(ContentKey) -> bool) {
+        let (kept, dropped): (Vec<Item>, Vec<Item>) = self.queues.remove(yard).unwrap_or_default().into_iter().partition(|i| stays(i.def));
+        for i in dropped {
             if i.paid {
                 refund(eco, db, units, i.owner, i.def);
             }
+        }
+        if !kept.is_empty() {
+            self.queues.insert(yard, kept);
         }
     }
 
@@ -859,7 +876,7 @@ impl Production {
     /// For preload and other profiles, refunding exactly the paid jobs is
     /// STA64's interim rule and matches its existing queue-wide cancellation.
     /// The normal production step admits and starts the next job in this tick. `None` when
-    /// refused, else the removed job's class and whether it had started (the player's queue delete cancels the
+    /// refused (also for a class with `allowBuildQueuePop` off, see [`locked`]), else the removed job's class and whether it had started (the player's queue delete cancels the
     /// running build only when it deletes that job, which the caller announces as
     /// [`SimEvent::BuildCancelled`]; read from the executable, static).
     pub(crate) fn cancel_build(
@@ -871,12 +888,9 @@ impl Production {
         slot: u32,
         job: BuildQueueId,
     ) -> Option<(ContentKey, bool)> {
-        if db.unit(builder.def).is_some_and(|def| def.fleet_policy.lock_queue) {
-            return None;
-        }
         let queue = self.queues.get_mut(builder.id)?;
         let slot = slot as usize;
-        if !queue.get(slot).is_some_and(|item| item.id == job && item.owner == builder.owner) {
+        if !queue.get(slot).is_some_and(|item| item.id == job && item.owner == builder.owner && !locked(db, item.def)) {
             return None;
         }
         let item = queue.remove(slot);
@@ -905,14 +919,17 @@ impl Production {
         for &id in ids {
             if units
                 .get(id)
-                .is_some_and(|u| !player.is_player() || (u.owner == player
-                    && !db.unit(u.def).is_some_and(|def| def.fleet_policy.lock_queue)))
+                .is_some_and(|u| !player.is_player() || u.owner == player)
             {
-                if let Some(head) = self.queues.get(id).and_then(|q| q.first()).filter(|job| job.started) {
+                // Builds whose class refuses a cancel stay; scripts drop them all.
+                let stays = |def: ContentKey| player.is_player() && locked(db, def);
+                if let Some(head) = self.queues.get(id).and_then(|q| q.first()).filter(|job| job.started && !stays(job.def)) {
                     running.push((id, head.def));
                 }
-                self.drop_queue(db, units, eco, id);
-                self.drop_deploy(db, units, eco, id);
+                self.drop_queue_except(db, units, eco, id, stays);
+                if !self.deploys.get(id).is_some_and(|d| stays(d.def)) {
+                    self.drop_deploy(db, units, eco, id);
+                }
             }
         }
         running

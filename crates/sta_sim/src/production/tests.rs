@@ -1069,6 +1069,61 @@ fn cancel_waiting_and_active_jobs_preserves_order_and_refunds_only_payments() {
     }
 }
 
+/// A game whose classes `locked` refuse to leave a build queue (`allowBuildQueuePop` off).
+fn game_with_locked(locked: &[&str]) -> Sim {
+    let base = content(false);
+    let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        u.fleet_policy.lock_queue = locked.contains(&u.odf.as_str());
+        b = b.unit(u);
+    }
+    game_with_content(Arc::new(b.build().unwrap()))
+}
+
+/// `allowBuildQueuePop` (Fleet Operations hooks, static): the queued item's class refuses the
+/// cancel, the builder's does not.
+#[test]
+fn cancel_asks_the_class_of_the_queued_item() {
+    for (locked, first, second) in [("fx_yard", true, true), ("fx_cruiser", true, false)] {
+        let mut sim = game_with_locked(&[locked]);
+        let yard = spawn(&mut sim, "fx_yard", v(0, 0));
+        fund(&mut sim, 5000);
+        assert!(build(&mut sim, yard, "fx_frigate", None));
+        assert!(build(&mut sim, yard, "fx_cruiser", None));
+        let jobs = sim.production_view().remove(0).jobs;
+        for (slot, taken) in [(1, second), (0, first)] {
+            let out = sim.step(&[cmd(P0, slot, CommandKind::Order(Order::CancelBuild {
+                builder: yard, slot, job: jobs[slot as usize].queue_id.unwrap(),
+            }))]);
+            assert_eq!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), taken, "{locked} slot {slot}");
+        }
+        let left: Vec<_> = sim.production_view().into_iter().flat_map(|p| p.jobs).map(|j| j.def).collect();
+        assert_eq!(left, if second { vec![] } else { vec![jobs[1].def] }, "{locked}");
+    }
+}
+
+/// A stop drops the queue but the builds whose class refuses it, which go on; the builder's own
+/// class does not matter.
+#[test]
+fn a_stop_leaves_the_locked_items_of_a_queue() {
+    for (locked, stays) in [("fx_yard", false), ("fx_cruiser", true)] {
+        let mut sim = game_with_locked(&[locked]);
+        let yard = spawn(&mut sim, "fx_yard", v(0, 0));
+        fund(&mut sim, 5000);
+        for what in ["fx_frigate", "fx_cruiser", "fx_frigate"] {
+            assert!(build(&mut sim, yard, what, None));
+        }
+        let jobs = sim.production_view().remove(0).jobs;
+        sim.step(&[cmd(P0, 9, CommandKind::Order(Order::Stop { units: vec![yard] }))]);
+        let left: Vec<_> = sim.production_view().into_iter().flat_map(|p| p.jobs).map(|j| j.queue_id).collect();
+        assert_eq!(left, if stays { vec![jobs[1].queue_id] } else { vec![] }, "{locked}");
+    }
+}
+
 #[test]
 fn cancel_rejects_stale_slots_foreign_builders_and_same_class_replacements() {
     let mut sim = game(true);

@@ -2172,6 +2172,200 @@ fn a_trigger_refusal_keeps_a_held_special_unready_or_not() {
     }
 }
 
+const A2_FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// A caster with an aimed special (slot 0), an untargeted one (slot 1) and a craft in reach, none
+/// of whose specials turns into an attack afterwards. Both specials hold the craft's regular
+/// weapon (mount 2) for 100 seconds.
+fn unready_scene(profile: Profile) -> (Sim, EntityId, EntityId) {
+    let mut aimed = special("jammer", A2Effect::SensorJammer, A2Target::Entity, false);
+    aimed.base.switch_to_attack = Some(false);
+    aimed.base.need_target = Some(true);
+    aimed.base.regular_weapon_delay = Some(fixed(100));
+    let mut own = special("breach", A2Effect::ContainmentBreach, A2Target::Immediate, false);
+    own.base.switch_to_attack = Some(false);
+    own.base.regular_weapon_delay = Some(fixed(100));
+    let gun = WeaponDef::new("gun", "gun", WeaponKind::Beam);
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["jammer", "breach", "gun"])).unit(ship("target", &[]))
+        .weapon(aimed).weapon(own).weapon(gun)
+        .build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 100);
+    (sim, caster, target)
+}
+
+/// Whether the craft's regular weapon is held by a special's `regularWeaponDelay`.
+fn regular_weapon_held(sim: &Sim, id: EntityId) -> bool {
+    sim.weapons.mount_ready(id, 2).is_some_and(|ready| ready > sim.clock + crate::combat::boarding::ticks(fixed(50)))
+}
+
+fn rejected(out: &crate::TickOutput) -> bool {
+    out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. }))
+}
+
+/// buttonSlot: a targeted special ordered in reach while it recharges or lacks energy is taken:
+/// it replaces the craft's move, is spent without a shot, and does not fire later (read from the
+/// executables, static). A computer player's is refused and its craft flies on. Native too.
+#[test]
+fn a_targeted_special_ordered_unready_in_reach_is_spent() {
+    for profile in A2_FAMILY.into_iter().chain([Profile::Native]) {
+        for (short, computer) in [(false, false), (true, false), (false, true)] {
+            let (mut sim, caster, target) = unready_scene(profile);
+            let label = format!("{profile:?} short {short} computer {computer}");
+            if computer {
+                sim.ai_seats.push(PlayerId(0));
+            }
+            let taken = profile.is_armada2() && !computer;
+            let away = Order::Move { units: vec![caster], to: pos(3000), queue: false, mode: None };
+            sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(away) }]);
+            let db = sim.content.clone().unwrap();
+            if short {
+                sim.specials.set_energy(&sim.units, &db, caster, fixed(1));
+            } else {
+                let until = sim.clock + 20;
+                sim.specials.a2.set_cooldown_for_test(caster, 0, until);
+            }
+            let out = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            assert_eq!(rejected(&out), !taken, "{label}");
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: nothing waits");
+            assert_eq!(sim.unit(caster).unwrap().target.is_none(), taken, "{label}: the move was replaced");
+            assert_eq!(regular_weapon_held(&sim, caster), taken, "{label}: regularWeaponDelay");
+            sim.specials.set_energy(&sim.units, &db, caster, fixed(200));
+            for _ in 0..40 {
+                sim.step(&[]);
+            }
+            assert_eq!(sim.specials.energy_of(caster), Some(fixed(200)), "{label}: it does not fire later");
+        }
+    }
+}
+
+/// buttonSlot: ordered out of reach while it recharges, the craft closes in and fires when the
+/// recharge ends on the way.
+#[test]
+fn a_special_ordered_while_recharging_out_of_reach_fires_when_ready_on_arrival() {
+    for profile in A2_FAMILY {
+        let (mut sim, caster, target) = unready_scene(profile);
+        sim.units.get_mut(target).unwrap().pos.x = fixed(700);
+        let until = sim.clock + 5;
+        sim.specials.a2.set_cooldown_for_test(caster, 0, until);
+        assert!(!rejected(&sim.step(&[cast(0, caster, 0, Target::Entity(target))])), "{profile:?}");
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held");
+        let fired = (0..600).any(|_| {
+            sim.step(&[]);
+            sim.specials.energy_of(caster).is_some_and(|e| e < fixed(200))
+        });
+        assert!(fired, "{profile:?}");
+    }
+}
+
+/// buttonSlot: with its weapons off the craft keeps the order, through a save, and fires when
+/// they are back; a stop, a new order and the target's loss end it.
+#[test]
+fn a_special_ordered_with_the_weapons_off_waits_until_they_are_back() {
+    for profile in A2_FAMILY {
+        for end in ["none", "stop", "move", "loss"] {
+            let (mut sim, caster, target) = unready_scene(profile);
+            sim.set_system_switch(caster, 1, true);
+            sim.step(&[]);
+            assert!(!rejected(&sim.step(&[cast(0, caster, 0, Target::Entity(target))])), "{profile:?}");
+            for _ in 0..20 {
+                sim.step(&[]);
+            }
+            assert!(sim.scripted.a1_special_pending(caster), "{profile:?} {end}: waits");
+            let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+            assert!(back.scripted.a1_special_pending(caster), "{profile:?} {end}: saved");
+            let order = match end {
+                "stop" => vec![Order::Stop { units: vec![caster] }],
+                "move" => vec![Order::Move { units: vec![caster], to: pos(50), queue: false, mode: None }],
+                _ => vec![],
+            };
+            let commands: Vec<_> = order.into_iter()
+                .map(|o| Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(o) }).collect();
+            for sim in [&mut sim, &mut back] {
+                if end == "loss" {
+                    sim.units.get_mut(target).unwrap().hull[0] = Fixed::ZERO;
+                }
+                sim.step(&commands);
+                sim.step(&[]);
+                assert_eq!(sim.scripted.a1_special_pending(caster), end == "none", "{profile:?} {end}");
+                sim.set_system_switch(caster, 1, false);
+                for _ in 0..20 {
+                    sim.step(&[]);
+                }
+                let fired = sim.specials.energy_of(caster).is_some_and(|e| e < fixed(200));
+                assert_eq!(fired, end == "none", "{profile:?} {end}");
+            }
+            assert_eq!(sim.digest(), back.digest(), "{profile:?} {end}");
+        }
+    }
+}
+
+/// buttonSlot: a special without a target is tried once. Unready, it is taken but fires nothing,
+/// then or later; the craft keeps its move; the trigger's `regularWeaponDelay` applies unless the
+/// weapons are off.
+#[test]
+fn an_untargeted_special_ordered_unready_is_tried_once() {
+    for profile in A2_FAMILY {
+        for state in ["cooling", "short", "off"] {
+            let (mut sim, caster, _) = unready_scene(profile);
+            let label = format!("{profile:?} {state}");
+            let away = Order::Move { units: vec![caster], to: pos(3000), queue: false, mode: None };
+            sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(away) }]);
+            let db = sim.content.clone().unwrap();
+            match state {
+                "cooling" => { let until = sim.clock + 20; sim.specials.a2.set_cooldown_for_test(caster, 1, until); }
+                "short" => { sim.specials.set_energy(&sim.units, &db, caster, fixed(1)); }
+                _ => { sim.set_system_switch(caster, 1, true); sim.step(&[]); }
+            }
+            assert!(!rejected(&sim.step(&[cast(0, caster, 1, Target::None)])), "{label}");
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: nothing waits");
+            assert!(sim.unit(caster).unwrap().target.is_some(), "{label}: the move goes on");
+            assert_eq!(regular_weapon_held(&sim, caster), state != "off", "{label}: regularWeaponDelay");
+            sim.set_system_switch(caster, 1, false);
+            sim.specials.set_energy(&sim.units, &db, caster, fixed(200));
+            for _ in 0..40 {
+                sim.step(&[]);
+            }
+            assert_eq!(sim.specials.energy_of(caster), Some(fixed(200)), "{label}: it does not fire later");
+        }
+    }
+}
+
+/// buttonSlot: a held special at a unit in reach decloaks its craft and then fires.
+#[test]
+fn a_special_ordered_under_a_cloak_decloaks_the_craft_to_fire() {
+    for profile in A2_FAMILY {
+        let mut aimed = special("jammer", A2Effect::SensorJammer, A2Target::Entity, false);
+        aimed.base.switch_to_attack = Some(false);
+        aimed.base.need_target = Some(true);
+        let mut cloak = WeaponDef::new("veil", "cloakingdevice", WeaponKind::Beam);
+        cloak.base.special = Some(true);
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["jammer", "veil"])).unit(ship("target", &[]))
+            .weapon(aimed).weapon(cloak)
+            .build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 100);
+        sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![caster], on: true }) }]);
+        for _ in 0..200 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.specials.cloak_state(caster), Some(crate::specials::CloakState::Cloaked), "{profile:?}");
+        let db = sim.content.clone().unwrap();
+        sim.specials.set_energy(&sim.units, &db, caster, fixed(200));
+        assert!(!rejected(&sim.step(&[cast(0, caster, 0, Target::Entity(target))])), "{profile:?}");
+        for _ in 0..200 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.specials.cloak_state(caster), None, "{profile:?}: decloaked");
+        assert!(!sim.scripted.a1_special_pending(caster), "{profile:?}: done");
+        assert!(sim.specials.energy_of(caster) < Some(fixed(200)), "{profile:?}: fired");
+    }
+}
+
 /// #1769: a held special closes in until the target is in reach in 3D (here above the caster's
 /// plane) and then fires; a snapshot taken while it closes in plays on to the same digest.
 #[test]

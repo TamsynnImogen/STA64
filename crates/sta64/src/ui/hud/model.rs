@@ -1266,17 +1266,17 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
             let label = weapon.map_or("Replace", |w| w.raw.str("wpnName").unwrap_or(&w.odf));
             let mut b = button(cell, &tr(label), act, &tooltip_key(label));
             if matches!(kind, sta_sim::specials::SpecialKind::A1(_) | sta_sim::specials::SpecialKind::A2(_)) {
-                // Fleet Operations 4 and Roots keep a special that is only recharging enabled and fill it by its
-                // recharge (`recharge_fill`).
+                // Armada II family: enabled while any selected craft may use the weapon, ready or not (read from the
+                // executables, static); Fleet Operations 4 and Roots fill a recharging one (`recharge_fill`).
                 b.look = if feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)| match kind {
                     sta_sim::specials::SpecialKind::A1(_) => sta_sim::specials::a1_special_ready(&feed.view, db, id, slot),
+                    sta_sim::specials::SpecialKind::A2(_) if db.profile().is_armada2() => sta_sim::specials::a2_special_takes_order(&feed.view, db, id, slot),
                     sta_sim::specials::SpecialKind::A2(_) => sta_sim::specials::a2_special_ready(&feed.view, db, id, slot),
                     _ => false,
                 })) || super::recharge_fill::special_fill(feed, *slot).is_some()
                     && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)| match kind {
                         // Research still greys the button out in the original (its giver test checks it).
                         sta_sim::specials::SpecialKind::A1(_) => sta_sim::specials::a1_special_researched(&feed.view, db, id, slot),
-                        sta_sim::specials::SpecialKind::A2(_) => sta_sim::specials::a2_special_researched(&feed.view, db, id, slot),
                         _ => false,
                     })) { Look::Ready } else { Look::Locked };
             }
@@ -1602,7 +1602,12 @@ pub(super) fn special_press(feed: &HudFeed, key: u8, press: commands::SpecialPre
         && (!matches!(kind, SpecialKind::A1(_))
             || any(&|id, slot| sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)
                 && sta_sim::specials::a1_special_researched(&feed.view, db, id, slot)))
-        && (!matches!(kind, SpecialKind::A2(_)) || any(&|id, slot| sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)))
+        // Armada II family: a button with any giver is pressable, ready or not ([`commands::special_givers`]).
+        && (!matches!(kind, SpecialKind::A2(_)) || any(&|id, slot| if db.profile().is_armada2() {
+            sta_sim::specials::a2_special_takes_order(&feed.view, db, id, slot)
+        } else {
+            sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)
+        }))
         && !matches!(kind, SpecialKind::A1(sta_content::A1SpecialKind::Gemini | sta_content::A1SpecialKind::EngineeringTeam | sta_content::A1SpecialKind::Stasis))
         && (!matches!(kind, SpecialKind::A2(sta_content::A2Target::Entity | sta_content::A2Target::Point))
             || any(&|id, slot| sta_sim::specials::a1_special_active(&feed.view, id, slot)))
@@ -1892,10 +1897,11 @@ mod tests {
         assert_eq!(specials(false, false), 1, "without the key the button stays (greyed)");
     }
 
-    /// Fleet Operations 4 and Roots keep a researched special that is short of energy enabled, with its recharge
-    /// fill, on a ship or a station; research still greys it out, and the other profiles lock it. Invented names.
+    /// The Armada II family keeps a researched special that is short of energy enabled, on a ship or a station
+    /// (Fleet Operations 4 and Roots with its recharge fill); research still greys it out, and Native locks it.
+    /// Invented names.
     #[test]
-    fn a_recharging_special_stays_enabled_in_fo4_and_roots_once_researched() {
+    fn a_recharging_special_stays_enabled_once_researched() {
         let look = |profile: sta_content::Profile, class: &str, researched: bool| {
             let mut holder = UnitDef::new("special_holder", class);
             holder.special_energy_max = Fixed::from_int(10);
@@ -1924,11 +1930,15 @@ mod tests {
                 .find(|b| matches!(b.act, Act::Special(_) | Act::Target(TargetMode::Special(_)))).map(|b| b.look);
             (look, fill)
         };
-        use sta_content::Profile::{Fo4, Sta2Classic};
+        use sta_content::Profile::{Fo3, Fo4, Native, Sta2Classic};
         assert_eq!(look(Fo4, "craft", true), (Some(Look::Ready), Some(0.25)), "researched, short of energy: enabled with its fill");
         assert_eq!(look(Fo4, "starbase", true), (Some(Look::Ready), Some(0.25)), "a station takes the fill too");
         assert_eq!(look(Fo4, "craft", false).0, Some(Look::Locked), "not researched: greyed out");
-        assert_eq!(look(Sta2Classic, "craft", true), (Some(Look::Locked), None), "stock Armada II: no fill, locked");
+        for profile in [Sta2Classic, Fo3] {
+            assert_eq!(look(profile, "craft", true), (Some(Look::Ready), None), "{profile:?}: enabled, no fill");
+            assert_eq!(look(profile, "craft", false).0, Some(Look::Locked), "{profile:?}: not researched");
+        }
+        assert_eq!(look(Native, "craft", true), (Some(Look::Locked), None), "Native: locked");
     }
 
     #[test]

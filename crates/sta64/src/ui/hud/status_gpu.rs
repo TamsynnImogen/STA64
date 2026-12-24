@@ -939,9 +939,6 @@ pub(super) fn press_queue(
     let [builder] = feed.selected.as_slice() else {
         return;
     };
-    if feed.view.unit(*builder).and_then(|unit| feed.def(unit)).is_some_and(|d| d.fleet_policy.lock_queue) {
-        return;
-    }
     let selected = status::selected(&feed, &source);
     let mut sent = Vec::new();
     for cell in clicked {
@@ -952,6 +949,11 @@ pub(super) fn press_queue(
             continue;
         };
         if item.queue_id != Some(cell.job) {
+            continue;
+        }
+        // The class of the queued item, not of its builder, refuses the delete (`allowBuildQueuePop`, read from the
+        // Fleet Operations hooks, static); the sim's cancel asks the same.
+        if feed.content.as_deref().and_then(|db| db.unit(item.def)).is_some_and(|def| def.fleet_policy.lock_queue) {
             continue;
         }
         sent.push(cell.job);
@@ -1177,6 +1179,36 @@ mod tests {
                     job: BuildQueueId(2)
                 })
             ));
+        }
+    }
+
+    /// `allowBuildQueuePop` off on the clicked item's class refuses the delete; off on the builder's or another
+    /// item's class does not.
+    #[test]
+    fn a_queue_delete_asks_the_queued_items_class() {
+        use sta_content::{ContentDb, UnitDef};
+        for locked in ["yard", "head", "waiting"] {
+            let mut db = ContentDb::builder().profile(sta_content::Profile::Fo4);
+            for name in ["yard", "head", "waiting"] {
+                let mut unit = UnitDef::new(name, "craft");
+                unit.fleet_policy.lock_queue = name == locked;
+                db = db.unit(unit);
+            }
+            let db = Arc::new(db.build().unwrap());
+            let (mut app, clicked) = click_app(true);
+            {
+                let mut feed = app.world_mut().resource_mut::<HudFeed>();
+                Arc::make_mut(&mut feed.view).units[0].def = db.key("yard").unwrap();
+                feed.content = Some(Arc::clone(&db));
+            }
+            {
+                let mut status = app.world_mut().resource_mut::<StatusFeed>();
+                status.production[0].jobs[0].def = db.key("head").unwrap();
+                status.production[0].jobs[1].def = db.key("waiting").unwrap();
+            }
+            click(&mut app, clicked, PointerButton::Primary);
+            app.update();
+            assert_eq!(app.world().resource::<CommandQueue>().0.is_empty(), locked == "waiting", "{locked}");
         }
     }
 

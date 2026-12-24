@@ -346,8 +346,12 @@ pub fn a2_special_wait_left(view: &WorldView, unit: EntityId, slot: u8) -> Tick 
         .map_or(0, |i| view.a1_specials.ready_at[i].2.saturating_sub(view.clock))
 }
 
-/// Whether the selected ship can arm or activate this special now.
-pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
+/// Whether a palette press orders this craft's special: the original's test for the craft a special button orders
+/// asks only the technology (and whether the craft is a copy that may not use the weapon). Recharge, special
+/// energy, switched-off weapons and a cloak are not asked: the order is given all the same (Armada II family; read
+/// from the executables, static; what the order then does: [`Sim::take_unready_a2_special`]). A weapon that is on
+/// always passes. STA64 also leaves out a craft held in stasis, whose orders in the original are not read.
+pub fn a2_special_takes_order(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
     let Some(u) = view.unit(unit) else {
         return false;
     };
@@ -361,20 +365,33 @@ pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
         && (view.clock >= view.cease_fire_until || w.fleet_policy.override_cease_fire)
         && u.progress.is_none_or(|p| p >= Fixed::ONE)
         && (a1::a1_special_active(view, unit, slot)
-            || (!u.flags.contains(UnitFlags::WEAPONS_OFF) || w.fleet_policy.override_subsystem && !w.fleet_policy.terrain_only
-                    || super::passes_cloak_hold(db, w) && view.a1_specials.cloak_weapon_holds.binary_search(&unit).is_ok())
-                && super::cloak_lets_special(u.flags, w, || view.a1_specials.cloak_enhanced.binary_search(&unit).is_ok()
-                    || view.a1_specials.cloak_fire_open.binary_search(&unit).is_ok())
-                && view.a1_specials.stasis.binary_search(&unit).is_err()
+            || view.a1_specials.stasis.binary_search(&unit).is_err()
                 && view.a1_specials.copies.binary_search(&unit).is_err()
-                && view
-                    .a1_specials
-                    .cooling
-                    .binary_search(&(unit, slot))
-                    .is_err()
                 && a2_special_researched(view, db, unit, slot)
-                && !tech_beam_full(w, def, view.a1_specials.assimilated_for(unit).count())
-                && u.energy.map_or(def.special_energy_max, |e| e[0]) >= w.energy_cost)
+                && !tech_beam_full(w, def, view.a1_specials.assimilated_for(unit).count()))
+}
+
+/// Whether the selected ship can arm or activate this special now.
+pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
+    if !a2_special_takes_order(view, db, unit, slot) {
+        return false;
+    }
+    let Some(u) = view.unit(unit) else {
+        return false;
+    };
+    let Some(def) = db.unit(u.def) else {
+        return false;
+    };
+    let Some((_, w, _)) = weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit)) else {
+        return false;
+    };
+    a1::a1_special_active(view, unit, slot)
+        || (!u.flags.contains(UnitFlags::WEAPONS_OFF) || w.fleet_policy.override_subsystem && !w.fleet_policy.terrain_only
+                || super::passes_cloak_hold(db, w) && view.a1_specials.cloak_weapon_holds.binary_search(&unit).is_ok())
+            && super::cloak_lets_special(u.flags, w, || view.a1_specials.cloak_enhanced.binary_search(&unit).is_ok()
+                || view.a1_specials.cloak_fire_open.binary_search(&unit).is_ok())
+            && view.a1_specials.cooling.binary_search(&(unit, slot)).is_err()
+            && u.energy.map_or(def.special_energy_max, |e| e[0]) >= w.energy_cost
 }
 
 /// Check the local cursor pick against the same target masks and range as the sim.
@@ -1138,7 +1155,8 @@ impl Sim {
             || self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) == 0)
     }
 
-    /// Whether a held special order of `id` stands: a mobile craft of `player` whose special in
+    /// Whether a held special order of `id` stands: a mobile craft of `player` (or, for an order
+    /// that is no computer player's, any craft or station already in reach) whose special in
     /// `slot` may close in (not a ram, a self-destruct or regeneration, a transwarp drive, a
     /// running channel or the terrain artillery's pick of a unit), and a target it may take. Energy, ammunition and
     /// cooldown are not asked here: a held order that comes in reach without them is spent
@@ -1149,8 +1167,11 @@ impl Sim {
         if !db.features().special_order_approach || !player.is_player() {
             return false;
         }
-        let Some(caster) = self.units.get(id).filter(|u| u.owner == player && u.kind == EntityKind::Craft && u.mobile()
-            && u.hull[0] > Fixed::ZERO && !u.is_unfinished()) else { return false };
+        // A craft that cannot close in (a station, engines off) keeps a player's order only in reach.
+        let Some(caster) = self.units.get(id).filter(|u| u.owner == player && u.hull[0] > Fixed::ZERO && !u.is_unfinished()
+            && (u.kind == EntityKind::Craft && u.mobile()
+                || matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !self.ai_seats.contains(&player)
+                    && self.a2_special_in_reach(db, id, slot, target))) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
         if rule.effect.is_ram() || terrain_artillery(w, rule) || w.range <= Fixed::ZERO
@@ -1167,6 +1188,68 @@ impl Sim {
             (A2Target::Point, Target::Point(at)) => self.bounds.is_none_or(|(min, max)| at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z),
             _ => false,
         }
+    }
+
+    /// A player's special order the cast refused, to a craft that may use the weapon but cannot
+    /// fire it now (Armada II family; read from the executables, static: neither the press nor
+    /// the order asks recharge, special energy, switched-off weapons or a cloak). True when the
+    /// craft takes the order.
+    ///
+    /// - A special without a target gets one try and no order is stored, so nothing waits: it
+    ///   drops the craft's warp unless the weapon sets `warpEnable`; a weapon that is recharging
+    ///   or short of energy or ammunition fires no shot and spends nothing, but its
+    ///   `regularWeaponDelay` still holds the regular weapons. With the weapons off, or under a
+    ///   cloak that does not let the weapon fire, the try does nothing more.
+    /// - A special with a target replaces the craft's orders and is held
+    ///   ([`Sim::hold_a2_special`]): the craft closes in; in reach a recharging or short weapon
+    ///   spends the order without a shot, while weapons that are off keep it, tried again every
+    ///   tick, until another order, a stop or the target's loss ends it.
+    ///
+    /// Computer players fire their specials by their own rule, which asks readiness first, and
+    /// scripts keep theirs: neither gives such an order. A weapon with a multi-ship requirement
+    /// goes another way in the original and is left out.
+    pub(crate) fn take_unready_a2_special(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, slot: u8, target: Target) -> bool {
+        if !db.features().special_order_approach || !player.is_player() || self.ai_seats.contains(&player) {
+            return false;
+        }
+        let Some(caster) = self.units.get(id).filter(|u| u.owner == player && u.hull[0] > Fixed::ZERO && !u.is_unfinished()).cloned() else { return false };
+        let Some(def) = db.unit(caster.def) else { return false };
+        let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        let may_use = !w.multi_ship
+            && !self.specials.stasis(id, self.clock)
+            && !self.specials.is_gemini(id)
+            && !tech_beam_full(w, def, self.specials.assimilated(id).count())
+            && (self.specials.assimilated(id).any(|key| key == w.key) || a1::researched_in_world(db, &self.units, dip, &caster, w));
+        let unready = self.a2_special_unready(db, id, slot);
+        if !may_use || !unready && self.a2_trigger_allows(db, &caster, def, w, dip) && self.a2_special_in_reach(db, id, slot, target) {
+            return false;
+        }
+        if target != Target::None {
+            return self.a2_special_hold_valid(db, player, id, slot, target);
+        }
+        if rule.target != A2Target::Immediate {
+            return false;
+        }
+        if w.base.warp_enable != Some(true) && (self.approach_warp.contains(id) || self.scripted.is_warp(id)) {
+            self.apply_command(&crate::command::Command {
+                player, seq, kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![id] }),
+            });
+        }
+        if unready {
+            self.hold_regular_weapons(db, &caster, def, w);
+        }
+        true
+    }
+
+    /// The `regularWeaponDelay` of `id`'s special in `slot` when its order is spent without a
+    /// shot: the engine applies it as the trigger takes the order, before the weapon's own update
+    /// drops the shot (read from the executable, static).
+    pub(crate) fn delay_for_unfired_special(&mut self, db: &ContentDb, id: EntityId, slot: u8) {
+        let Some(caster) = self.units.get(id).cloned() else { return };
+        let Some(def) = db.unit(caster.def) else { return };
+        let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return };
+        self.hold_regular_weapons(db, &caster, def, w);
     }
 
     /// Whether `target` is within the reach of `id`'s special in `slot` (see [`special_in_reach`]).

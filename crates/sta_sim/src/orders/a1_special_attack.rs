@@ -24,7 +24,7 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 /// special is pending. A completed cast gives control back to its last task.
 ///
 /// Under `special_order_approach` (the Armada II family, #1769) the same process holds a
-/// player's special ordered out of reach: the order replaced the craft's orders, so a completed
+/// player's special ordered out of reach, or while the craft's weapons are off: the order replaced the craft's orders, so a completed
 /// cast returns to nothing and takes the order flow's follow-up instead
 /// ([`Sim::after_commanded_special`]); a target that can no longer be taken ends it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -190,6 +190,24 @@ impl Sim {
             let key = weapon.key;
             self.scripted.special_attacks.insert(id, SpecialAttack { slot, weapon: key, target, detour: None });
         }
+    }
+
+    /// Whether the special order `id` holds asks a fully cloaked craft to decloak: once in reach
+    /// of the order's unit target, with a weapon that does not set `cloakEnable` (Armada II
+    /// family; read from the executables, static). Only Roots does so for an order at a point;
+    /// elsewhere such an order waits under the cloak until the player drops it.
+    pub(crate) fn held_special_decloaks(&self, db: &ContentDb, id: EntityId) -> bool {
+        if !db.profile().is_armada2() {
+            return false;
+        }
+        let Some(held) = self.scripted.special_attacks.get(id) else { return false };
+        let aimed = match held.target {
+            Target::Entity(_) => true,
+            Target::Point(_) => db.profile() == Profile::Fo4,
+            Target::None => false,
+        };
+        aimed && self.a2_special_in_reach(db, id, held.slot, held.target)
+            && self.a1_script_special(db, id, held.slot).is_some_and(|w| w.base.cloak_enable != Some(true))
     }
 
     /// The regular weapons' target of each craft holding a commanded special (Armada II family;
@@ -404,6 +422,7 @@ impl Sim {
         // stops the cast (a cloak, a weapons hold) keeps the order, retried each tick.
         if commanded && self.a2_special_in_reach(db, id, slot, target) && self.a2_special_unready(db, id, slot) {
             self.finish_a1_special_attack(id);
+            self.delay_for_unfired_special(db, id, slot);
             self.after_unfired_special(db, (player, 0), id, slot, target);
             return;
         }

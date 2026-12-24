@@ -229,6 +229,10 @@ Each profile reads the freighter and economy keys its original game reads:
   lower it; a removal changes nothing.
 - **Cancelled builds** (Armada II family). A cancel refunds what the team's
   race pays at that moment, so a race change in between changes the refund.
+- **`allowBuildQueuePop = 0`** (Fleet Operations builds) on a ship keeps it in
+  the queue: the player cannot cancel it, click it out or drop it with a stop.
+  The queued ship's class decides, not the yard's; the yard's other items still
+  go.
 - **`crewCost`** is a whole number in the Armada II family: the fraction is dropped.
   It is also a build cost there: a build starts only when the team's crew is at
   least the built class's `crewCost`, and then takes it from the team, at the
