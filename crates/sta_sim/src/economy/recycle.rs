@@ -24,12 +24,17 @@
 //!   `recycleMetalFraction`; in place, the unit's race's (default 0.8, S). Biomatter cost times
 //!   `cfgBIOMATTER_RECYCLE_FRACTION` (absent: 0). The unit's crew goes back to the team pool
 //!   (A2 `AddCrew`). Latinum is not returned. Then the unit leaves the world without dying.
+//!   The costs are what the owner pays for a build at that moment ([`crate::economy::Economy::build_cost`]):
+//!   the engine and the Fleet Operations 4 and Roots hooks read them through the team's cost
+//!   getters (S). INTERIM: Fleet Operations 3 keeps the listed costs. Its hook has no fractions: it
+//!   pays the authored amounts below, nothing where a unit sets none (S), which STA64 does not follow yet.
 //! - *End (S, ours).* Any other order, the yard's loss or the unit's end stops it; nothing is
 //!   refunded then.
 //!
-//! - *FO/Roots keys (D; payout inferred from the key names, not measured).* A unit that sets any
+//! - *FO/Roots keys (S).* A unit that sets any
 //!   of `recycleDilithium` / `recycleLatinum` / `recycleMetal` / `recycleBiomatter` returns those
-//!   amounts instead of the fractions (the crew still goes back); `recycleTime` (seconds) replaces
+//!   amounts instead of the fractions (the crew still goes back), each times the owner's cost factor
+//!   (unit cost modifier times a computer seat's handicap), not truncated; `recycleTime` (seconds) replaces
 //!   build time x `DECONSTRUCT_PERCENT_TIME`. The hooks multiply that base by the owner's
 //!   computer build-time factor (slider times level handicap, any game type, read from the hooks,
 //!   static) and then by the setup modifier for the classes it scales.
@@ -153,19 +158,19 @@ impl Sim {
         (r.recycle_dilithium.unwrap_or(RACE_DEFAULT_FRACTION), r.recycle_metal.unwrap_or(RACE_DEFAULT_FRACTION))
     }
 
-    /// Use the same cost basis to compare facilities and pay fractions. Explicit
-    /// hook amounts have their own settlement rule and retain the old yard choice.
+    /// The costs the recycle fractions apply to, to compare facilities and to pay: what the owner
+    /// pays for a build, in stock Armada II, Fleet Operations 4 and Roots (the team's cost getters:
+    /// race rules, unit cost modifier and computer handicap, truncated; read from the executable
+    /// and the hooks, static). INTERIM: Fleet Operations 3, a unit with explicit hook amounts and an
+    /// older recording use the listed cost.
     fn recycle_cost<'a>(
         &self,
         db: &ContentDb,
         owner: PlayerId,
         def: &'a sta_content::UnitDef,
     ) -> std::borrow::Cow<'a, [Fixed]> {
-        if db.scaled_recycle_cost() && def.repair.recycle_amounts.is_none() {
-            self.economy.scaled_cost(owner, &def.build.cost).into()
-        } else if db.profile() == Profile::Sta2Classic {
-            // Stock Armada II pays its recycle fractions of the team's build-cost getter: a computer
-            // seat's handicapped, truncated cost (read from the executable, static).
+        let hook = db.scaled_recycle_cost() && def.repair.recycle_amounts.is_none();
+        if hook || db.profile() == Profile::Sta2Classic {
             self.economy.build_cost(owner, &def.build.cost).into()
         } else {
             def.build.cost.as_slice().into()
@@ -386,9 +391,11 @@ impl Sim {
         let bio = db.rules().cfg.biomatter_recycle_fraction.unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
         let paid = self.recycle_cost(db, owner, def);
         let cost = |i: usize| paid.get(i).copied().unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
-        // FO/Roots amounts where any is set, in place of the fractions (inferred from the keys).
+        // The hooks' amounts where any is set, in place of the fractions, times the owner's cost
+        // factor and not truncated (read from the three hooks, static).
+        let factor = self.economy.amount_factor(owner);
         let refund: Vec<(u8, Fixed)> = match def.repair.recycle_amounts {
-            Some(a) => (0u8..4).map(|s| (s, a[usize::from(s)])).collect(),
+            Some(a) => (0u8..4).map(|s| (s, super::seat::scaled_amount(a[usize::from(s)], factor))).collect(),
             None => vec![(0u8, mul(cost(0), fd)), (2, mul(cost(2), fm)), (3, mul(cost(3), bio))],
         };
         for (slot, amount) in refund {

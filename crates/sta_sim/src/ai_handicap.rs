@@ -21,7 +21,8 @@
 //!   seat's handicap (that product exact) and truncate.
 //! - *Destroyed costs (Fleet Operations hooks).* The resource parts of `destroyed*Cost` take the
 //!   unit cost modifier times the seat's handicap, rounded to single precision, not truncated
-//!   ([`crate::economy::Economy::charge_destroyed`]).
+//!   ([`crate::economy::Economy::charge_destroyed`]). The hooks' `recycle<Resource>` amounts take
+//!   the same factor; a refund by fractions is a share of the build cost ([`crate::economy::recycle`]).
 //!
 //! The three game-setup factors are match options (`GameOptions::ai_build_time_percent`,
 //! `ai_resource_cost_percent`, `unit_cost_percent`; `sta_content::setup_sliders`), one by default

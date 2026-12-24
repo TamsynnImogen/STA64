@@ -264,6 +264,20 @@ Each profile reads the freighter and economy keys its original game reads:
   owner's race has disabled contributes nothing to a fractional refund,
   even with a positive stock balance. Automatic yard selection uses the same
   dilithium and metal costs. Explicit recycling amounts retain their own rules.
+- **Recycling and the cost options.** A refund by fractions is a share of what
+  the owner pays for a build at that moment, in stock Armada II, Fleet
+  Operations 4 and Roots: with the unit cost modifier and a computer player's
+  cost handicap, rounded down to a whole number. The `recycle<Resource>`
+  amounts of the Fleet Operations profiles take the same factor, not rounded.
+  Fleet Operations 3 still pays its fractions of the listed cost for now.
+
+  ```ini
+  // mymod_scout.odf: at a 50 percent unit cost modifier recycling
+  // returns 60 dilithium and 15 metal
+  classLabel = "craft"
+  recycleDilithium = 120
+  recycleMetal = 30
+  ```
 - **Choosing a node** (Armada II family). A Mine order without a node (a
   player's "mine anywhere", a mission's Mine with no target) leaves the choice to
   the freighter. It unloads any cargo first when one of its team's stations
@@ -423,7 +437,9 @@ metalRecyclingFraction = 0.5
 - **Build tooltips.** A build button's tooltip lists the item's costs; every
   engine lists a cost only above zero, except Roots, which lists the five costs
   before the officers when they are not zero (the officer cost still only
-  above zero); STA64 reads costs at zero or above for now, so a negative cost
+  above zero). The resource costs are what you pay: the unit cost modifier and
+  your race's cost rules are included, and the button and the placement ghost
+  test the same price. Crew and officers are the listed ones. STA64 reads costs at zero or above for now, so a negative cost
   does not show yet. Roots reads `cfgBUILDTIME_TOOLTIP` from
   `RTS_CFG.h`: at 1 the tooltip adds the item's build time in whole seconds
   (truncated) for your own team, scaled by the build-time modifier where the
@@ -455,9 +471,9 @@ metalRecyclingFraction = 0.5
     `HARD_AI_COST_HANDICAP` times the AI resource-cost slider (below) times the
     unit cost modifier, rounded down to a whole number. Crew and
     officers are not scaled. In the Fleet Operations profiles the same factor,
-    not rounded, scales the resource parts of the destroyed-unit cost below.
-    In stock Armada II the recycle refund is a share of that same handicapped
-    cost. The computer player's own planner reads what it can afford, and what
+    not rounded, scales the resource parts of the destroyed-unit cost below
+    and the `recycle<Resource>` amounts. A recycle refund by fractions is a
+    share of that same handicapped cost (not yet in Fleet Operations 3). The computer player's own planner reads what it can afford, and what
     it holds back for queued items, from the handicapped costs too.
 
   An entry the header leaves out takes the engine's own value. The easy and
@@ -485,7 +501,8 @@ metalRecyclingFraction = 0.5
   - The **AI resource-cost slider** scales a computer player's costs, together
     with its cost handicap, outside a scripted mission.
   - The **unit cost modifier** scales every player's resource costs, human or
-    computer, in a scripted mission too, and the destroyed-unit costs above.
+    computer, in a scripted mission too, the destroyed-unit costs above and
+    what recycling pays back.
     Crew and officer costs never scale.
 
   Stock Armada II sets both AI sliders from 0 to 200 percent in steps of 10

@@ -2,8 +2,8 @@
 //!
 //! The Armada I build and research buttons (research pods are build items of a research
 //! station) carry a `needs:` line in their tooltip: the item's cost for each resource slot and the
-//! officers it takes, read from the unit definition's `build` data (the same cost the sim charges),
-//! with the words from the mounted string table: `GUI_CP_REQUIRE`, `GUI_CP_DILITHIUM_RES`,
+//! officers it takes, as the sim charges them (`WorldView::build_cost` over the unit definition's
+//! `build` data), with the words from the mounted string table: `GUI_CP_REQUIRE`, `GUI_CP_DILITHIUM_RES`,
 //! `GUI_CP_OFFICERS_RES`, or the race's own `officerRes` key.
 //! Evidence: the keys are read from data (`Dynamic_Localized_Strings.h`); that the original lists
 //! them behind "needs:" for build and research buttons is read from the executable's string
@@ -12,14 +12,11 @@
 //! short and the verbose tooltip because the short one shows first). Ordinary unit crew is not a
 //! build cost. A1 officer-quarter upgrades separately consume the authored crew amount.
 //!
-//! The amounts are the definition's cost, unscaled: a seat race's cost scaling in the sim (the latinum
-//! factor of a race the data frees of latinum) is not reflected (TODO).
-//!
 //! The missing resource is named from `sta_sim::production::afford::build_shortfall`, the sim's
 //! own resource/officer payment test over the client's view. The separate A1 upgrade crew check
 //! uses the same player's crew stock.
 
-use sta_content::{ContentDb, ResourceModel};
+use sta_content::ResourceModel;
 use sta_sim::{ContentKey, Fixed};
 use sta_sim::production::afford::{Shortfall, build_shortfall};
 
@@ -48,13 +45,14 @@ fn whole(v: f32) -> i64 {
     v.ceil() as i64
 }
 
-/// An item's cost from its definition; `None` for an unknown key.
-pub(in crate::ui::hud) fn needs(db: &ContentDb, key: ContentKey) -> Option<Needs> {
+/// An item's cost as the feed's player pays it; `None` for an unknown key.
+pub(in crate::ui::hud) fn needs(feed: &HudFeed, key: ContentKey) -> Option<Needs> {
+    let db = feed.content.as_deref()?;
     let def = db.unit(key)?;
     Some(Needs {
-        slots: def
-            .build
-            .cost
+        slots: feed
+            .view
+            .build_cost(feed.player, &def.build.cost)
             .iter()
             .enumerate()
             .filter(|(_, c)| c.to_f32() > 0.0)
@@ -126,7 +124,7 @@ pub(in crate::ui::hud) fn line(
 /// player view yet).
 pub(in crate::ui::hud) fn shortfall(feed: &HudFeed, key: ContentKey) -> Option<Shortfall> {
     let db = feed.content.as_deref()?;
-    build_shortfall(db, feed.view.player(feed.player)?, key)
+    build_shortfall(db, &feed.view, feed.player, key)
 }
 
 /// The A1 quarter's separate player-crew charge. An absent pool has zero available crew.
@@ -144,8 +142,7 @@ pub(in crate::ui::hud) fn refusal(feed: &HudFeed, profile: Option<&UiProfile>, s
     if !super::is_a1(profile) {
         return None;
     }
-    let db = feed.content.as_deref()?;
-    let needs = needs(db, key)?;
+    let needs = needs(feed, key)?;
     if shortfall(feed, key).is_none() && crew_shortfall(feed, key) {
         return Some(trf("Cannot build: not enough {0}", &[&tr("crew")]));
     }
@@ -158,7 +155,7 @@ pub(in crate::ui::hud) fn refusal(feed: &HudFeed, profile: Option<&UiProfile>, s
 mod tests {
     use std::sync::Arc;
 
-    use sta_content::ButtonSlots;
+    use sta_content::{ButtonSlots, ContentDb};
     use sta_sim::fake::ScriptedSource;
     use sta_sim::view::PlayerView;
     use sta_sim::{EntityId, Fixed, PlayerId, TeamId, WorldSource};
@@ -217,12 +214,30 @@ mod tests {
     #[test]
     fn the_line_lists_every_cost_the_sim_charges() {
         let db = db(120, 5, "x");
-        let n = needs(&db, station(&db)).unwrap();
+        let n = needs(&feed(&db, 0, [0, 0]), station(&db)).unwrap();
         assert_eq!((n.slots.clone(), n.officers), (vec![(0, 120)], 5));
         let line = line(None, &ResourceModel::default(), &n, None);
         assert_eq!(line, "needs: 120 dilithium, 5 officers");
         let free = db_free();
         assert_eq!(super::line(None, &ResourceModel::default(), &free, None), "", "a free item has no line");
+    }
+
+    /// The line and the shortfall follow the price the sim charges the player, here half the listed one.
+    #[test]
+    fn the_line_and_the_shortfall_follow_the_players_own_price() {
+        let db = db(120, 5, "x");
+        let mut feed = feed(&db, 60, [0, 0]);
+        assert_eq!(shortfall(&feed, station(&db)), Some(Shortfall::Resource(0)));
+        Arc::make_mut(&mut feed.view).cost_rules = vec![sta_sim::view::CostRule {
+            player: PlayerId(1),
+            latinum_scale: Fixed::ONE,
+            unused: vec![false; 4],
+            factor: None,
+            unit_cost: Some(0.5f32.to_bits()),
+        }];
+        let n = needs(&feed, station(&db)).unwrap();
+        assert_eq!((n.slots, n.officers), (vec![(0, 60)], 5), "officers are not scaled");
+        assert_eq!(shortfall(&feed, station(&db)), None);
     }
 
     fn db_free() -> Needs {
@@ -245,7 +260,7 @@ mod tests {
     #[test]
     fn needs_read_the_officer_key_of_the_items_race_from_the_race_odf_not_from_its_name() {
         let base = db(10, 1, "vexan");
-        let plain = needs(&base, station(&base)).unwrap();
+        let plain = needs(&feed(&base, 0, [0, 0]), station(&base)).unwrap();
         assert_eq!(plain.officers_key, "GUI_CP_OFFICERS_RES", "a race name is no key: the default stands");
         let named = Arc::new(
             ContentDb::clone(&base).with_race_officer_text(vec![(
@@ -253,7 +268,7 @@ mod tests {
                 sta_content::RaceOfficerText { res: Some("K_OWN_RES".into()), ..Default::default() },
             )]),
         );
-        assert_eq!(needs(&named, station(&named)).unwrap().officers_key, "K_OWN_RES");
+        assert_eq!(needs(&feed(&named, 0, [0, 0]), station(&named)).unwrap().officers_key, "K_OWN_RES");
     }
 
     #[test]
@@ -261,7 +276,7 @@ mod tests {
         let db = db(120, 5, "x");
         let poor = feed(&db, 30, [0, 0]);
         assert_eq!(shortfall(&poor, station(&db)), Some(Shortfall::Resource(0)));
-        let n = needs(&db, station(&db)).unwrap();
+        let n = needs(&feed(&db, 0, [0, 0]), station(&db)).unwrap();
         let text = line(None, &ResourceModel::default(), &n, shortfall(&poor, station(&db)));
         assert_eq!(text, "needs: 120 dilithium, 5 officers (short of: dilithium)");
         let rich = feed(&db, 500, [0, 0]);
@@ -351,7 +366,7 @@ mod tests {
     #[test]
     fn a_zero_cost_slot_beside_a_positive_one_is_left_out() {
         let db = research_db([0.0, 6.0, 0.0, 0.0], 0.0);
-        let n = needs(&db, db.key("fx_pod").unwrap()).unwrap();
+        let n = needs(&feed(&db, 0, [0, 0]), db.key("fx_pod").unwrap()).unwrap();
         assert_eq!(n.slots, vec![(1, 6)]);
         assert_eq!(line(None, &ResourceModel::default(), &n, None), "needs: 6 latinum");
     }
@@ -362,7 +377,7 @@ mod tests {
         let key = db.key("fx_pod").unwrap();
         let capped = research_feed(&db, 500, [0, 3]);
         assert_eq!(shortfall(&capped, key), Some(Shortfall::Officers));
-        let n = needs(&db, key).unwrap();
+        let n = needs(&capped, key).unwrap();
         assert_eq!(line(None, &ResourceModel::default(), &n, Some(Shortfall::Officers)), "needs: 5 officers (short of: officers)");
         assert_eq!(refusal(&capped, Some(&UiProfile::Armada1), None, key).as_deref(), Some("Cannot build: not enough officers"));
     }
@@ -384,7 +399,7 @@ mod tests {
         let item = buttons.iter().find(|b| matches!(b.act, Act::Build { .. })).unwrap();
         assert!(!item.tip.contains("()") && item.tip.contains("needs: 120 dilithium"), "{}", item.tip);
         // And the words with an unrelated table fall back to the resource model's own.
-        let n = needs(&db, station(&db)).unwrap();
+        let n = needs(&feed, station(&db)).unwrap();
         assert_eq!(line(Some(&bare), &ResourceModel::default(), &n, None), "needs: 120 dilithium, 5 officers");
     }
 
