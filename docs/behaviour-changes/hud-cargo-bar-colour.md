@@ -1,4 +1,4 @@
-# PR #0: The cargo bar has the colour of its text, and a menu button without a picture is blank
+# PR #2668: The cargo bar has the colour of its text, and a menu button without a picture is blank
 
 Armada I and STA64's own HUD look are unchanged. Evidence for the original's side: read from the executables, static, and the installs' own sprite tables (read from data). Not measured in a running game.
 
