@@ -75,7 +75,7 @@ impl Sim {
 
     /// A script is about to switch the shield generator of `id` off.
     pub(crate) fn record_downed_shields(&mut self, id: EntityId) {
-        if self.generator_off(id) || !self.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        if self.generator_off(id) || !self.content.as_deref().is_some_and(|db| super::rules::keeps_downed_shields(db.profile())) {
             return;
         }
         if let Some(u) = self.units.get(id) {
@@ -87,7 +87,7 @@ impl Sim {
     /// switched off since the last tick.
     pub(crate) fn step_downed_shields(&mut self) {
         // Armada I's shield disruptor holds shields too, and its games keep no such record.
-        if !self.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        if !self.content.as_deref().is_some_and(|db| super::rules::keeps_downed_shields(db.profile())) {
             return;
         }
         for (id, _) in self.downed_shields.rows() {
