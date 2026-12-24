@@ -306,6 +306,8 @@ fn a_resting_pointer_does_not_take_the_highlight() {
     let at = |x: f32| {
         PointerLocation::new(Location { target: bevy::camera::NormalizedRenderTarget::None { width: 1, height: 1 }, position: Vec2::new(x, 0.0) })
     };
+    // The picking plugin's index of pointers, which a spawned pointer enters itself in.
+    app.init_resource::<bevy::picking::pointer::PointerMap>();
     let pointer = app.world_mut().spawn((PointerId::Mouse, at(10.0))).id();
     let d = open_dropdown(&mut app, &["A", "B", "C"]);
     press(app.world_mut(), &[d]);
