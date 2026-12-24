@@ -714,7 +714,7 @@ fn a_peer_with_another_map_refuses_the_start_naming_it() {
     pump_apps(&mut [&mut apps[0]], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
     let code = session_of(&apps[0]).code().to_string();
     join_through_screens(&mut apps[1], &r, "Riker", &code, "");
-    pump_apps(&mut refs(&mut apps), "seated", |a| in_screen(a[1], Screen::Lobby) && session_of(a[0]).view().seats[1].kind == crate::frontend::lobby::Kind::Human);
+    pump_apps(&mut refs(&mut apps), "seated", |a| in_screen(a[1], Screen::Lobby) && seat_is(session_of(a[0]), 1, |x| x.kind == crate::frontend::lobby::Kind::Human));
     ready_up(&mut apps, 1);
     pump_apps(&mut refs(&mut apps), "may launch", |a| act_entity(a[0], MpAct::Launch).is_some());
     press(&mut apps[0], MpAct::Launch);
