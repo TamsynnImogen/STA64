@@ -445,12 +445,20 @@ name as the command list's `commandNames` gives it (case does not matter). A key
 every pair whose key is down, as a press of that command's button, so the
 selection decides which command takes (two commands can share a key) and a
 command with no button in any menu can still be given by key. A pair whose
-command is not listed, or did not load, is skipped; so is a pair for a command
-STA64 cannot give from the palette yet, and the stop command's pair (STA64's own
-stop key gives it). Give the list an even number of strings: the original
+command is not listed, or did not load, is skipped; so is the stop command's
+pair (STA64's own stop key gives it). Give the list an even number of strings: the original
 misreads an odd one, and STA64 drops its first string. When the install has a
 command list, only the pairs give these keys: a command without a pair has no
 key. Armada I reads neither key.
+
+The cancel command (`CANCEL_BUILD`) takes one build per press: the one a
+producer works on, refunded, or the first in its queue when it works on none.
+The rest of the queue goes on, and a construction ship drops its build and
+stops. Its key cancels at every selected producer, whatever menu is open; its
+button cancels at the producer whose build menu is shown, and is greyed while
+no selected producer has a build. When the input map puts cancel on the same
+key as STA64's stop, a producer with a build takes the cancel and everything
+else selected stops. In Armada I the Cancel button empties the whole queue.
 
 #### The input map
 

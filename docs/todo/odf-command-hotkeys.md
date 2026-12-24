@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] `commandHotkeys` pairs whose command STA64 cannot give from the palette yet (no act for the command record: for example cancel and capture) stay skipped; bind them when the palette gives those commands.
+- [x] `commandHotkeys` pairs whose command STA64 could not give from the palette: the cancel command has its act and pair now; capture already had both (command acts PR, leftovers in `docs/todo/odf-command-hotkeys-acts.md`).
 - [ ] `commandHotkeys` stop pair: STA64's own stop key gives stop, so the table's stop pair is not bound from the input map; a mod that moves stop in its input map keeps STA64's key. Decide whether the map's stop key should replace STA64's in the Armada II family.
 - [x] Input map mouse lines: the left, middle and right button lines are tested like key lines.
 - [x] Input map mouse position and speed channels are no key of a chord: a line naming one adds no condition (executable, static; Roots small batch PR). The double-click channels are held from the second click (input map leftovers PR; window in `docs/todo/odf-input-map-leftovers.md`).
