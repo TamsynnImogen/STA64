@@ -42,14 +42,17 @@ rules:
 | 60000 and above | STA64 | STA64 |
 
 The host is Roots when the install's base `Data/info.ini` declares it by an
-`AssetVersion` from 50000 to 59999 and no other `Profile` there. It is read
-whether or not `Data` is mounted (`standalone`). Its name alone is not enough:
+`AssetVersion` from 50000 to 59999, or, when a mod replaced that file, when
+`Data/packages.ini` gives a major version of 4; another `Profile` in the base
+wins over both. The files are read whether or not `Data` is mounted
+(`standalone`). A mod that declares nothing follows the base's number too. Its name alone is not enough:
 the name matcher also fits other Fleet Operations installs. A mod folder opened
 as an install of its own has no host and follows the table above.
 
 The `Profile:` line in the log then reads `RootsHost: AssetVersion = 40000, host
 is Roots`, and a `Note:` line tells the modder that the number is lower than the
-install's. There is no load warning and no message on screen.
+install's. An explicit Roots `Profile` beside such a number does not warn there.
+There is no load warning and no message on screen.
 
 The [AssetVersion registry](asset-version-reservations.toml) records reserved
 targets for the historical Fleet Operations releases and the GOG editions of

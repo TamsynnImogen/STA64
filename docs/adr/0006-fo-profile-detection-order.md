@@ -180,10 +180,15 @@ ranges, and the host install is Roots, the profile is Roots' (Jan_B Engine Edits
   the mod by its own rules like any other.
 
 The host is Roots when its base `Data/info.ini` states an `AssetVersion` from
-50000 to 59999 and no `Profile` that names another one. The file is read for this
-fact even when `Data` is not mounted; nothing is mounted or merged from it. Its
-name is not used here, because the name matcher also fits other Fleet Operations
-installs.
+50000 to 59999. When a mod replaced that file and the number is gone, a major
+version of 4 in `Data/packages.ini` identifies the host instead (the other Fleet
+Operations engines say 3; read from data). A `Profile` in the base that names
+another one wins over both. The files are read for this fact even when `Data` is
+not mounted; nothing is mounted or merged from them. The name is not used here,
+because the name matcher also fits other Fleet Operations installs.
+
+A `standalone` mod that declares nothing also gets the Roots rules when the base's
+number says Roots, not only when its name does.
 
 **Unchanged.** An explicit `Profile` in `info.ini` or `manifest.toml` wins, and is
 how a mod asks for other rules inside a Roots install. The order of the layers is

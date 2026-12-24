@@ -13,20 +13,22 @@
 //!    `[Mod] AssetVersion` for a defined range (see [`Profile::from_asset_version`]).
 //!    A child can override the behaviour of a parent whose assets it uses.
 //!    When an `AssetVersion` of a `HOSTED_BY_ROOTS` range decides and the host
-//!    install is Roots (`roots_host_version`), the profile is Roots': the
+//!    install is Roots (`roots_host`), the profile is Roots': the
 //!    original engine never picks rules by that number.
 //! 2. **Armada I layout.** Any layer holds a `.zfs` archive. (An `addon/`
 //!    directory is not a signature: Armada II and FO ship one too, and a
 //!    real FO Roots install detected as Armada I on it.)
 //! 3. **Host base `Data/info.ini`.** For a mount with no declared numeric
 //!    `AssetVersion`, the install's base `Data/info.ini` is read for its
-//!    `[Mod] Name` only, even when D6 does not mount
-//!    `Data` under a `standalone` mod. It is never mounted or merged.
+//!    `[Mod] Name`, then for an `AssetVersion` that declares Roots, even when
+//!    D6 does not mount `Data` under a `standalone` mod. It is never mounted
+//!    or merged.
 //! 4. **`Data/packages.ini`.** `[FleetOps] Version=` of the host `Data`
 //!    is recorded in [`Detection::fleetops_version`]. A major number of 3
 //!    (3.2.7 on Fleet Operations 3.x and Dominion War, which have no
 //!    `info.ini`) selects [`Profile::Fo3`] (CON-44, D5); the Roots install's
-//!    own file says 4.0.0 and decides nothing (the steps above found it).
+//!    own file says 4.0.0 and selects nothing by itself; it only identifies a
+//!    Roots host for step 1.
 //! 5. **Fleet Operations heuristics.** Any layer whose `info.ini` `Name`
 //!    contains `fleet op`/`fleetop`/`fo4`/`fo 4`, including `Data`; a non-Data
 //!    layer's folder name with that signature; or the existing
@@ -478,6 +480,8 @@ impl Profile {
                 if let Some((version, path)) = asset
                     && let Some(declared) = Profile::from_asset_version(version)
                     && declared != profile
+                    // In a Roots install that number selects the Roots rules too.
+                    && !(profile == Profile::Fo4 && HOSTED_BY_ROOTS.contains(&declared) && host_data.and_then(roots_host).is_some())
                 {
                     warnings.push(Warning::new(
                         path.display().to_string(),
@@ -494,7 +498,7 @@ impl Profile {
                 && let Some(profile) = Profile::from_asset_version(version)
             {
                 if HOSTED_BY_ROOTS.contains(&profile)
-                    && let Some(host) = host_data.and_then(roots_host_version)
+                    && let Some(host) = host_data.and_then(roots_host)
                 {
                     *note = Some(format!(
                         "AssetVersion {version} is lower than this Roots install's {host}. The mod runs with the Roots rules, as in the original; set AssetVersion={host}, or Profile= for other rules"
@@ -510,18 +514,25 @@ impl Profile {
                 return (Profile::Sta1Classic, DetectStep::Zfs, Some(l.root.clone()), "a .zfs archive".into());
             }
         }
-        // The host's base Data/info.ini, for its name only: a fallback for a
-        // mod that states no AssetVersion.
+        // The host's base Data/info.ini, for its name or a Roots AssetVersion:
+        // a fallback for a mod that states no AssetVersion.
         if infos.iter().flatten().all(|info| info.asset_version.is_none())
             && let Some(data) = host_data
             && let Some(p) = find_ci(data, "info.ini")
-            && let Some(ini) = read_info(data)
-            && let Some(name) = ini.get("mod", "name").filter(|n| looks_like_fo(n))
         {
-            return (Profile::Fo4, DetectStep::HostBaseInfo, Some(p), format!("host base [mod] Name = {name}"));
+            if let Some(ini) = read_info(data)
+                && let Some(name) = ini.get("mod", "name").filter(|n| looks_like_fo(n))
+            {
+                return (Profile::Fo4, DetectStep::HostBaseInfo, Some(p), format!("host base [mod] Name = {name}"));
+            }
+            if host_explicit_profile(data).is_none_or(|profile| profile == Profile::Fo4)
+                && let Some(version) = roots_host_version(data)
+            {
+                return (Profile::Fo4, DetectStep::HostBaseInfo, Some(p), format!("host base AssetVersion = {version}"));
+            }
         }
         // `Data/packages.ini` `[FleetOps] Version=3.x`: the FO 3.x engine
-        // (CON-44). The Roots host says 4.x and decides nothing here.
+        // (CON-44). The Roots host says 4.x and selects nothing here.
         if let Some(data) = host_data
             && let Some(v) = read_fleetops_version(data).filter(|v| fleetops_major(v) == Some(3))
             && let Some(p) = find_ci(data, "packages.ini")
@@ -575,7 +586,7 @@ pub enum DetectStep {
     AssetVersion,
     /// A layer's own `AssetVersion` of an older Fleet Operations range, in a Roots install.
     RootsHost,
-    /// A fallback from the host install's base `Data/info.ini` name.
+    /// A fallback from the host install's base `Data/info.ini`: its name or a Roots `AssetVersion`.
     HostBaseInfo,
     /// `[FleetOps] Version=3.x` in the host `Data/packages.ini`.
     PackagesIni,
@@ -643,15 +654,28 @@ fn host_data_dir(vfs: &Vfs) -> Option<&Path> {
     })
 }
 
-/// The host's `AssetVersion` when its base `Data/info.ini` declares the Roots engine. The number is
-/// required: the name matcher also fits other Fleet Operations installs. A `Profile` there that
-/// names another profile wins over it, as on any layer.
+/// The `AssetVersion` of a Roots host: the number its base `Data/info.ini` states, else, when a mod
+/// replaced that file, the first Roots number if `Data/packages.ini` gives Fleet Operations' major
+/// version as 4 (the other Fleet Operations engines say 3; read from data). The name is not used: the
+/// matcher also fits other Fleet Operations installs. A base that names another profile is not Roots.
+fn roots_host(data: &Path) -> Option<u32> {
+    if host_explicit_profile(data).is_some_and(|profile| profile != Profile::Fo4) {
+        return None;
+    }
+    roots_host_version(data)
+        .or_else(|| (fleetops_major(&read_fleetops_version(data)?) == Some(4)).then_some(ROOTS_ASSET_VERSION))
+}
+
+/// The `AssetVersion` of the host's base `Data/info.ini`, if it is in the Roots range.
 fn roots_host_version(data: &Path) -> Option<u32> {
     let text = crate::strings::decode_text(&std::fs::read(find_ci(data, "info.ini")?).ok()?);
     let version = sta_vfs::mods::Ini::parse(&text).asset_version()?.ok()?;
-    let explicit = manifest_profile(data).or_else(|| Ini::parse(&text).get("mod", "profile").and_then(Profile::from_name));
-    let roots = |profile| profile == Profile::Fo4;
-    (Profile::from_asset_version(version).is_some_and(roots) && explicit.is_none_or(roots)).then_some(version)
+    (Profile::from_asset_version(version) == Some(Profile::Fo4)).then_some(version)
+}
+
+/// The profile the host's base `Data` names itself, as on any layer.
+fn host_explicit_profile(data: &Path) -> Option<Profile> {
+    manifest_profile(data).or_else(|| read_info(data)?.get("mod", "profile").and_then(Profile::from_name))
 }
 
 /// The `profile` of a layer's `manifest.toml`.

@@ -117,7 +117,8 @@ warns and is skipped. Child layers can therefore change the behaviour of a paren
 whose assets they use.
 
 If no layer declares anything, STA64 falls back to, in order: a `.zfs` archive
-anywhere (Armada I); the host's base `Data/info.ini` name, read for the name only;
+anywhere (Armada I); the host's base `Data/info.ini`, when its name looks like Fleet Operations or its
+`AssetVersion` is in the Roots range;
 `[FleetOps] Version=` in `Data/packages.ini`, where a major version of 3 selects
 `fo3`; name and folder hints that look like Fleet Operations 4; then stock
 Armada II when a `Data` layer exists; else `native`.
@@ -131,7 +132,8 @@ In the original, the engine of the install sets the rules. `AssetVersion` only
 decides whether a warning is shown at start-up. STA64 follows that for mods in a
 Roots install: with an `AssetVersion` from 30000 to 49999 they run the Roots
 rules (`fo4`), whatever the table says. The install counts as Roots when its own
-`Data/info.ini` has an `AssetVersion` from 50000 to 59999.
+`Data/info.ini` has an `AssetVersion` from 50000 to 59999, or, when a mod replaced
+that file, when `Data/packages.ini` gives a major version of 4.
 
 The log shows it, with a note that the number is lower than the install's:
 
