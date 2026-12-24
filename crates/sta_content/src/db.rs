@@ -2720,20 +2720,21 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             .int("repeat_at", cycle.repeat_at as i128)
             .int("ready_idle_reset", cycle.ready_idle_reset)));
     }
-    if fo4 {
+    // Roots' ordnance defence looks the incoming ordnance up by name too.
+    if fo4 || era == ContentEra::Current && db.profile() == Profile::Fo4 {
         if let Some(name) = &w.ordnance_name {
             c.text("ordnance_name", name);
         }
         if w.kind == crate::WeaponKind::Projectile && w.base.beneficial == Some(true) {
             c.flag("ordnance_beneficial", true);
         }
-        if w.ordnance_defence {
-            if let Some(l) = &w.valid_targets {
-                c.raw("ordnance_defence_targets", &table(l));
-            }
-            if !features.weapon_hit_roll && let Some(l) = &w.base.hit_chance {
-                c.raw("ordnance_defence_hit_chance", &table(l));
-            }
+    }
+    if fo4 && w.ordnance_defence {
+        if let Some(l) = &w.valid_targets {
+            c.raw("ordnance_defence_targets", &table(l));
+        }
+        if !features.weapon_hit_roll && let Some(l) = &w.base.hit_chance {
+            c.raw("ordnance_defence_hit_chance", &table(l));
         }
     }
     if era == ContentEra::Current && !(fo4 && w.ordnance_defence) && let Some(l) = &w.valid_targets {

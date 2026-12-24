@@ -315,7 +315,7 @@ impl Profile {
             //   stays off (not implemented yet): the stock laser's routine is unchanged, but
             //   the 3.x data's PD weapons are mostly the hook's own ordnance-defence class,
             //   which `sta_sim` would then run through the stock toggle; its own path is for
-            //   FO 4 only.
+            //   FO 4 and Roots only.
             Profile::Fo3 => Features {
                 turrets: true,
                 point_defense_cycles: true,

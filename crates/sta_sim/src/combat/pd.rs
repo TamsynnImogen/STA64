@@ -33,9 +33,12 @@
 //!   `shotDelay` x (1 + U[0, 0.05]) from the sim's RNG. Switching on needs
 //!   energy >= `specialEnergyCost`. Stock also checks the full authored cost
 //!   (read from the stock and Roots executables, static).
-//! - Fleet Operations 4 ordnance defence scans allied targets' incoming
+//! - The ordnance-defence class of Fleet Operations 4 and Roots, a class of its own beside the laser the
+//!   debt timer was measured on, scans allied targets' incoming
 //!   projectiles, applies the ordnance-name `validTargets` and `hitChance`
-//!   lookups, and skips beneficial shots and shots it already missed. The
+//!   lookups, and skips beneficial shots and shots it already missed. Under
+//!   Roots a timer holds it for `shotDelay` after each attempt; Evolution's has
+//!   no such timer. The
 //!   eligibility and scan rules were read statically. Shot ID order stands in
 //!   for native grid order. The Jan_B variant keeps its existing cooldown.
 //! - A unit whose weapons are muted (`WEAPONS_OFF`) neither drains nor fires,
@@ -331,7 +334,7 @@ impl Pd {
                 let cycle = w.cannon_cycle.as_ref().filter(|def| def.repeat_at < def.delays.len())
                     .map(|def| Cycle { tick, key: (u.id, i as u8), def, progress: &mut *progress });
                 let arc = super::weapons::ArcGate::for_mount(db, w, None);
-                if db.profile() == sta_content::Profile::FleetOps4 && w.ordnance_defence && feats.pd_energy {
+                if matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4) && w.ordnance_defence && feats.pd_energy {
                     if let Some(mounts) = self.ready.get_mut(u.id) {
                         Self::fleet_ops_scan(&mut mounts[i], cycle, i as u8, w, u, db, units, teams, shots, specials, arc,
                             |weapon| ammunition.spend(u, def, weapon.ammunition_cost), rng, events);
@@ -407,10 +410,17 @@ impl Pd {
         if !mount.on {
             return;
         }
+        // Roots' hook gives the class a timer, set to `shotDelay` at each attempt, hit or missed; Evolution's has
+        // none (read from the hooks, static).
+        let timed = db.profile() == sta_content::Profile::Fo4 && cycle.is_none();
+        let shot_delay = Fixed::from_int(weapon.refire.min(i32::MAX as u64) as i32);
+        if timed {
+            mount.timer = (mount.timer - Fixed::ONE).max(Fixed::ZERO);
+        }
         let empty = drain_energy(unit.id, weapon.energy_cost, specials);
         mount.missed.retain(|id| shots.binary_search_by_key(id, |shot| shot.id).is_ok());
         shots.retain(|shot| {
-            if cycle.as_ref().is_some_and(|c| c.tick < mount.ready) { return true; }
+            if cycle.as_ref().is_some_and(|c| c.tick < mount.ready) || timed && mount.timer > Fixed::ZERO { return true; }
             let Some(target) = units.get(shot.target) else { return true };
             let Some(projectile) = db.weapon(shot.weapon) else { return true };
             if !teams.confirmed_ally(unit.owner, target.owner)
@@ -434,6 +444,7 @@ impl Pd {
             // A fired attempt can miss. Skipped candidates and failed
             // ammunition debits never reach this point.
             if let Some(cycle) = &mut cycle { cycle.fired(mount); }
+            if timed { mount.timer = shot_delay; }
             if draw(rng) > chance {
                 mount.missed.insert(index, shot.id);
                 events.push(SimEvent::WeaponFireSound { shooter: unit.id, weapon: weapon.key });
@@ -557,12 +568,21 @@ fn drain_energy(id: EntityId, cost: Fixed, specials: &mut Specials) -> bool {
 #[cfg(test)]
 #[test]
 fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
+    // Evolution's class takes every shot it may at once; Roots' waits `shotDelay` after the attempt it missed.
+    fleet_ops_pd_scan(sta_content::Profile::FleetOps4, &[&[1, 2, 4], &[1, 2, 4]]);
+    fleet_ops_pd_scan(sta_content::Profile::Fo4, &[&[1, 2, 3, 4], &[1, 2, 3, 4], &[1, 2, 4], &[1, 2, 4]]);
+}
+
+/// Shots left after each scan of a point defence with a delay of two ticks.
+#[cfg(test)]
+fn fleet_ops_pd_scan(profile: sta_content::Profile, left: &[&[u32]]) {
     use std::sync::Arc;
-    use sta_content::{Lookup, Profile, UnitDef, WeaponDef};
+    use sta_content::{Lookup, UnitDef, WeaponDef};
     use sta_core::{PlayerId, Vec3};
 
     let mut intercept = WeaponDef::new("defence", "ordnancedefenseweapon", WeaponKind::PointDefence);
     intercept.range = Fixed::from_int(30);
+    intercept.refire = 2;
     intercept.valid_targets = Some(Lookup {
         base: Fixed::ONE,
         rows: vec![(Arc::from("ignored"), Fixed::ZERO)].into(),
@@ -575,7 +595,7 @@ fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
     beneficial.base.beneficial = Some(true);
     let mut craft = UnitDef::new("defender", "craft");
     craft.hull = Fixed::from_int(100);
-    let db = Arc::new(ContentDb::builder().profile(Profile::FleetOps4).unit(craft)
+    let db = Arc::new(ContentDb::builder().profile(profile).unit(craft)
         .weapon(intercept)
         .weapon(beneficial)
         .weapon(WeaponDef::new("hit", "torpedo", WeaponKind::Projectile))
@@ -611,14 +631,14 @@ fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
         Pd::fleet_ops_scan(&mut pd.ready.get_mut(id).unwrap()[0], None, 0, weapon, unit, &db, &sim.units,
             crate::relations::Diplomacy::plain(&[]), shots, &mut Specials::default(), Default::default(), |_| true, &mut Rng::new(7), events);
     };
-    scan(&mut pd, &mut shots, &mut events);
-    assert_eq!(shots.iter().map(|shot| shot.id).collect::<Vec<_>>(), [1, 2, 4]);
-    assert!(matches!(events.as_slice(), [SimEvent::WeaponFireSound { .. }, SimEvent::Fired { .. }]));
-    let mut restored = Pd::from_rec(pd.to_rec()).unwrap();
-    assert_eq!(restored.to_rec(), pd.to_rec());
-    events.clear();
-    scan(&mut restored, &mut shots, &mut events);
-    assert!(events.is_empty());
+    for (step, want) in left.iter().enumerate() {
+        scan(&mut pd, &mut shots, &mut events);
+        assert_eq!(shots.iter().map(|shot| shot.id).collect::<Vec<_>>(), *want, "{profile:?} scan {step}");
+        let restored = Pd::from_rec(pd.to_rec()).unwrap();
+        assert_eq!(restored.to_rec(), pd.to_rec());
+        pd = restored;
+    }
+    assert!(matches!(events.as_slice(), [SimEvent::WeaponFireSound { .. }, SimEvent::Fired { .. }]), "{profile:?}: the miss is not tried again");
 }
 
 #[test]
