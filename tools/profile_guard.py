@@ -5,12 +5,12 @@
     python3 tools/profile_guard.py check --since REF    # against the merge base with REF (CI: HEAD^1)
     python3 tools/profile_guard.py count [--files]      # how many there are, per crate or per file
 
-`check` fails when a crate has more lines that test the game profile than at the merge base. It
+`check` fails when a crate has more statements that test the game profile than at the merge base. It
 compares two trees and keeps no baseline file, so parallel pull requests have nothing to conflict on.
 
-A line counts when it names a profile (`Profile::X`, `UiProfile::X`, also through an import alias, a
-bare import or `Self::X`) or calls a family function (`FAMILIES`). A condition that goes on in lines
-starting with `|` or `&&` is one line. Free are:
+A statement counts, once, when it names a profile (`Profile::X`, `UiProfile::X`, also through an import
+alias, a bare import or `Self::X`) or calls a family function (`FAMILIES`). A condition in front of a
+block, a match arm and a field are statements of their own; line breaks play no part. Free are:
 
 - test code, `sta_testkit` and the `fake.rs` fixtures;
 - `rules.rs` files, where a subject keeps what differs between the games;
@@ -19,15 +19,19 @@ starting with `|` or `&&` is one line. Free are:
   game is added.
 
 Moved code does not count as new: the count is per crate, all `sta64*` crates are one (ADR 0016), and a
-line that disappears in one crate and appears in another is booked over.
+statement that disappears in one crate and appears in another is booked over.
 
-A justified test elsewhere gets a comment with the reason, on its line or directly above:
+A justified test elsewhere gets a comment with the reason (10 characters or more), on one of its lines or
+directly above the statement and its attributes:
 
     // profile-guard: allow, <why this cannot be a rule>
 
-`check` lists the added ones, for the reviewer.
+Above a statement that holds a closure, a `match` or a struct value it covers the tests in there too, but
+not the bodies of `if`, loops, functions and arms. `check` lists the added ones, for the reviewer, and
+warns about a `profile-guard` comment that is not in this form or belongs to no test.
 """
 import argparse
+import bisect
 import functools
 import os
 import re
@@ -37,24 +41,34 @@ from collections import Counter, defaultdict, namedtuple
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ENUMS = ("Profile", "UiProfile")
+# The enums that name a game, and the crate that defines each.
+ENUMS = {"Profile": "sta_content", "UiProfile": "sta64"}
 # Methods of `Profile` that answer for a group of games.
 FAMILIES = ("is_armada2", "has_fo_hook")
-# The modules of `sta_content` that read game data, with their submodules. A new loader is added here.
+# The modules of `sta_content` that read game data, with their submodules. A new or renamed loader is
+# entered here.
 LOADERS = frozenset("""admirals_log aip ammunition build_availability confinement coverage db explosion
     explosion_object freight json5 map mine_array modules odf planet profile race setup_sliders
     target_hardpoints team_palette tech_level techtree unit weapon""".split())
 
 Hit = namedtuple("Hit", "line text key allowed")  # allowed: the reason, or None
+FORM = "// profile-guard: allow, <reason of 10 characters or more>"
 
 TOKEN = re.compile(r'''//[^\n]*|/\*.*?\*/|(?<!\w)b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"'''
                    r"""|'(?:\\(?:x..|u\{[^}]*\}|.)|[^'\\\n])'(?!\w)""", re.S)
 BRACKET = re.compile(r"[()\[\]{}]")
 CFG = re.compile(r"#(!?)\[cfg\(")
-QUICK = re.compile(r"Profile\b|" + "|".join(FAMILIES))
+QUICK = re.compile(r"Profile\b|(?i:profile-guard)|" + "|".join(FAMILIES))
 TEST_FILE = re.compile(r"(^|[/_])tests?(\.rs$|/)|/fake\.rs$")
 SOURCE = re.compile(r"crates/[^/]+/src/.+\.rs")
-ALLOW = re.compile(r"//\s*profile-guard:\s*allow,\s*(\S.{9,})")
+MARK = re.compile(r"(?://|/\*)[/!*]*\s*profile-guard\b(.*)", re.I)
+ALLOW = re.compile(r":\s*allow,\s*(\S.{9,})")
+CLOSURE = re.compile(r"\|[^|;{}=]*\|")
+ITEM = re.compile(r"\s*(?:pub\b(?:\s*\([^)]*\))?\s*)?(?:(fn|unsafe|async|extern|mod|struct|enum|union|trait|impl|macro_rules)"
+                  r"|(const\s+(?:unsafe\s+)?fn)|(use|const|static|type|let))\b(?!\s*:)")
+# Statements whose block has statements of its own, so that a comment above does not reach into it.
+BLOCK = re.compile(r"(?:#!?\[.*?\]\s*|'\w+\s*:\s*)*(?:$|(?:pub|fn|unsafe|async|extern|mod|struct|enum|union|trait|impl"
+                   r"|macro_rules|if|else|for|while|loop)\b|const\s+(?:unsafe\s+)?fn\b)", re.S)
 
 
 class Error(Exception):
@@ -87,13 +101,34 @@ def close(code: str, start: int) -> int:
     return len(code)
 
 
+def skip(code: str, i: int) -> int:
+    """Offset behind the generics `<..>` or the closure parameters `|..|` that start at `i`, or `i`."""
+    before = code[max(0, i - 1):i]
+    if code[i] == "<" and (before.isalnum() or before in ("_", ":")):
+        depth, k = 0, i
+        while k < len(code):
+            if code[k] in "<>" and code[k - 1:k + 1] != "->":
+                depth += 1 if code[k] == "<" else -1
+                if depth == 0:
+                    return k + 1
+            elif code[k] in ";{}|" or code.startswith("&&", k):
+                break
+            k += 1
+    elif code[i] == "|":
+        left = code[max(0, i - 200):i].rstrip()
+        m = CLOSURE.match(code, i)
+        if m and (left[-1:] in ("=", ">", "(", "[", ",", "{", ";", "&") or re.search(r"\b(?:move|return|else)$", left)):
+            return m.end()
+    return i
+
+
 def find(code: str, start: int, end: int, *wanted) -> int:
-    """Offset of the first of `wanted` outside brackets, or `end`."""
+    """Offset of the first of `wanted` outside brackets, generics and closure parameters, or `end`."""
     i = start
     while i < end:
         if code.startswith(wanted, i):
             return i
-        i = close(code, i) + 1 if code[i] in "([{" else i + 1
+        i = close(code, i) + 1 if code[i] in "([{" else max(skip(code, i), i + 1) if code[i] in "<|" else i + 1
     return end
 
 
@@ -129,6 +164,26 @@ def needs_test(predicate: str) -> bool:
     return predicate == "test"
 
 
+def item_end(code: str, start: int) -> int:
+    """Offset of the last character of the item, statement, field, variant or arm at `start`."""
+    item = ITEM.match(code, start)
+    if item:
+        stop = find(code, start, len(code), *(";" if item.group(3) else ";{"))
+        return close(code, stop) if code[stop:stop + 1] == "{" else stop
+    stop = find(code, start, len(code), ";", ",", "}", "=>", "{")
+    while code[stop:stop + 1] == "{":
+        stop = close(code, stop)
+        more = re.compile(r"\s*(?:=>|(?:if\b[^{;]*)=>|else\b[^{;]*\{)").match(code, stop + 1)
+        if not more:
+            return stop
+        stop = more.end() - 1 if code[more.end() - 1] == "{" else more.end() - 2
+    if code.startswith("=>", stop):
+        body = stop + 2 + re.match(r"\s*", code[stop + 2:]).end()
+        stop = close(code, body) if code[body:body + 1] == "{" else find(code, body, len(code), ",", "}", ";")
+        return stop if code[body:body + 1] == "{" or code[stop:stop + 1] != "}" else stop - 1
+    return stop - 1 if code[stop:stop + 1] == "}" else stop
+
+
 def without_tests(code: str):
     """(blanked code without its test-only items, [(start, end)] of those items)."""
     items = []
@@ -141,9 +196,7 @@ def without_tests(code: str):
         i = code.find("]", end) + 1
         while code[i:].lstrip()[:1] == "#":  # further attributes
             i = close(code, code.index("[", i)) + 1
-        stop = find(code, i, len(code), ";", "{", ",", "}")
-        stop = close(code, stop) if code[stop:stop + 1] == "{" else stop
-        items.append((m.start(), min(stop + 1, len(code))))
+        items.append((m.start(), min(item_end(code, i) + 1, len(code))))
         code = wipe(code, *items[-1])
     return code, items
 
@@ -242,17 +295,117 @@ def full_match(code: str, start: int, end: int, names: list, enums: tuple) -> li
 
 # Counting
 
-def key(line: str) -> str:
-    """A line as moved code keeps it: no indentation, visibility or path in front of the type."""
-    return re.sub(r"(?:\w+::)+(?=\w*Profile::)|\bpub(?:\([^)]*\))?\s+", "", " ".join(line.split()))
+Part = namedtuple("Part", "start end above")  # above: the part whose comment covers this one too, or None
+
+
+def parts(code: str) -> list:
+    """The statements of a file, in order.
+
+    A block ends a statement, except the one around a single expression after `=>` or closure parameters:
+    rustfmt adds and removes that one."""
+    found, start, above = [], 0, None
+    stack = []  # (whether the bracket holds statements, `above` behind it, whether it ends an arm)
+    i, closure = 0, None  # closure: where the last closure parameters end
+
+    def cut(end: int):
+        nonlocal start
+        piece = code[start:end]
+        if piece.strip():
+            found.append(Part(start + len(piece) - len(piece.lstrip()), start + len(piece.rstrip()), above))
+        start = end
+
+    for m in re.finditer(r"[()\[\]{};,<|]", code):
+        at, c = m.start(), m.group()
+        if at < i:
+            continue
+        i = at + 1
+        splits = not stack or stack[-1][0]
+        if c in "<|":
+            i = max(skip(code, at), i)
+            closure = i if c == "|" and i > at + 1 else closure
+        elif c in ";,":
+            if splits:
+                cut(i)
+        elif c in "([":
+            stack.append((False, above, False))
+        elif c == "{":
+            head = code[start:at].strip()
+            arm = splits and head.endswith("=>")
+            end = close(code, at)
+            if (arm or closure and not code[closure:at].strip()) and find(code, i, end, ";") == end:
+                stack.append((False, above, arm))
+                continue
+            cut(at)
+            start = i
+            inside = len(found) - 1 if head else above
+            stack.append((True, above if splits else inside, False))
+            above = None if splits and (arm or BLOCK.match(head)) else inside
+        elif stack:
+            statements, behind, arm = stack.pop()
+            if statements:
+                cut(at)
+                start = i
+            elif arm:
+                cut(i)
+            above = behind
+    cut(len(code))
+    return found
+
+
+def key(statement: str) -> str:
+    """A statement as moved or reformatted code keeps it: no spaces, visibility or path in front of the type."""
+    bare = re.sub(r"(?:\w+\s*::\s*)+(?=\w*Profile\s*::)|\bpub(?:\([^)]*\))?\s+", "", statement)
+    return re.sub(r",(?=[)\]}])|[,;]$", "", re.sub(r"\s+", "", bare))
+
+
+class Comments:
+    """The `profile-guard` comments of a file, and which of them a counted statement has used."""
+
+    def __init__(self, text: str, code: str):
+        self.raw, blanked = text.split("\n"), code.split("\n")
+        self.alone = [bool(r.strip()) and not b.strip() for r, b in zip(self.raw, blanked)]
+        self.marks = {n: m.group(1) for n, line in enumerate(self.raw) if (m := MARK.search(line))}
+        self.used = set()
+
+    def reason(self, first: int, last: int):
+        """The reason given on the lines from `first` to `last` or in the comment above them, or None."""
+        lines = list(range(first, last + 1))
+        while first and self.alone[first - 1]:
+            first -= 1
+            lines.append(first)
+        for n in lines:
+            if n in self.marks:
+                self.used.add(n)
+                m = ALLOW.match(self.whole(n))
+                if m:
+                    return m.group(1).strip()
+        return None
+
+    def whole(self, n: int) -> str:
+        """The comment on line `n` with the comment lines that go on below it."""
+        text = [self.marks[n]]
+        while self.alone[n] and n + 1 < len(self.raw) and self.alone[n + 1] and n + 1 not in self.marks:
+            n += 1
+            text.append(self.raw[n].strip().lstrip("/").strip())
+        return " ".join(text)
+
+    def faults(self) -> list:
+        out = []
+        for n in self.marks:
+            wrong = f"write it as `{FORM}`" if not ALLOW.match(self.whole(n)) else \
+                "no counted statement on this line or directly below" if n not in self.used else None
+            if wrong:
+                out.append(Hit(n + 1, self.raw[n].strip(), key(self.raw[n]), wrong))
+        return out
 
 
 @functools.cache
-def hits(text: str, enums: tuple) -> list:
-    """The lines of one file that count."""
+def scan(text: str, enums: tuple):
+    """([Hit] of the statements of one file that count, [Hit] of its comments that do nothing)."""
     if not QUICK.search(text):
-        return []
-    code, names = names_of(without_tests(blank(text))[0], enums)
+        return [], []
+    whole = blank(text)
+    code, names = names_of(without_tests(whole)[0], enums)
     free = []
     for m in re.finditer(r"\bmatch\b", code) if names else ():
         brace = find(code, m.end(), len(code), "{", ";")
@@ -263,24 +416,21 @@ def hits(text: str, enums: tuple) -> list:
                 free += full_match(code, brace + 1, end, inside, enums)
     starts = [a for a, _, _ in names if not any(x <= a < y for x, y in free)]
     starts += [m.start() for m in re.finditer(rf"(?:\.|::)(?:{'|'.join(FAMILIES)})\b", code)]
-    counted, raw, blanked = [], text.split("\n"), code.split("\n")
-    last = None
-    for n in sorted({code.count("\n", 0, a) for a in starts}):
-        joined = last == n - 1 and blanked[n].lstrip().startswith(("|", "&&"))
-        last = n
-        if joined:
-            continue
-        counted.append(Hit(n + 1, raw[n].strip(), key(blanked[n]), reason(raw, n)))
-    return counted
-
-
-def reason(raw: list, n: int):
-    """The reason of the `profile-guard: allow` comment on line `n` (from 0) or in the comment above it."""
-    m = ALLOW.search(raw[n])
-    while not m and n and raw[n - 1].lstrip().startswith("//"):
-        n -= 1
-        m = ALLOW.search(raw[n])
-    return m.group(1).strip() if m else None
+    comments, found = Comments(text, whole), []
+    line_ends = [m.start() for m in re.finditer(r"\n", code)]
+    line = functools.partial(bisect.bisect_left, line_ends)
+    split_up = parts(code) if starts else []
+    first = {}  # the first test in each statement
+    for a in sorted(starts):
+        first.setdefault(bisect.bisect_right(split_up, a, key=lambda p: p.start) - 1, a)
+    for n, a in first.items():
+        why, at = None, n
+        while why is None and at is not None:
+            why = comments.reason(line(split_up[at].start), line(split_up[at].end - 1))
+            at = split_up[at].above
+        shown = comments.raw[line(a)].strip()
+        found.append(Hit(line(a) + 1, shown, key(code[split_up[n].start:split_up[n].end]), why))
+    return found, comments.faults()
 
 
 # Trees
@@ -301,26 +451,29 @@ class Tree:
             for (_, path), text in zip(entries, blobs([sha for sha, _ in entries])):
                 self.files[path] = text
 
-    def counted(self) -> dict:
-        """{path: hits} of the files that are not free and have some."""
-        enums = tuple(frozenset(v) for v in map(self.variants, ENUMS))
+    def counted(self, loaders=frozenset()) -> dict:
+        """{path: (hits, idle comments)} of the files that are not free and have some."""
+        enums = tuple(frozenset(self.variants(*e)) for e in ENUMS.items())
         if not enums[0]:
-            raise Error("found no `enum Profile`: tell tools/profile_guard.py where it went")
+            raise Error("found no `enum Profile` in sta_content: tell ENUMS in tools/profile_guard.py where it went")
         tests = [t for path, text in self.files.items() for t in test_modules(path, text)]
         folders, single = tuple(t for t in tests if t.endswith("/")), frozenset(tests)
         found = {}
         for path, text in self.files.items():
-            if not (free(path) or path in single or path.startswith(folders)):
-                lines = hits(text, enums)
-                if lines:
-                    found[path] = lines
+            if not (free(path) or path in loaders or path in single or path.startswith(folders)):
+                result = scan(text, enums)
+                if any(result):
+                    found[path] = result
         return found
 
-    def variants(self, enum: str) -> list:
-        for text in self.files.values():
-            m = re.search(rf"\benum {enum}\s*\{{", text)
+    def variants(self, enum: str, crate: str) -> list:
+        """The variants of the enum as that crate defines it; other enums of the name are not the game's."""
+        for path, text in sorted(self.files.items()):
+            if crate_of(path) != crate or f"enum {enum}" not in text:
+                continue
+            code = without_tests(blank(text))[0]
+            m = re.search(rf"\bpub enum {enum}\s*\{{", code)
             if m:
-                code = blank(text)
                 body = code[m.end():close(code, m.end() - 1)]
                 return re.findall(r"^\s*([A-Z]\w*)\s*,?\s*$", body, re.M)
         return []
@@ -332,52 +485,70 @@ def crate_of(path: str) -> str:
     return "sta64" if crate.startswith("sta64") else crate
 
 
+def loader(path: str) -> bool:
+    return crate_of(path) == "sta_content" and path.split("/")[3].removesuffix(".rs") in LOADERS
+
+
 def free(path: str) -> bool:
-    crate, module = crate_of(path), path.split("/")[3].removesuffix(".rs")
-    return (crate == "sta_testkit" or crate == "sta_content" and module in LOADERS
+    return (crate_of(path) == "sta_testkit" or loader(path)
             or TEST_FILE.search(path) is not None or re.search(r"/rules(\.rs$|/)", path) is not None)
 
 
 # Comparing
 
-Growth = namedtuple("Growth", "crate before after new")  # new: [(path, hit)] of the lines that were not there
+Growth = namedtuple("Growth", "crate before after new")  # new: [(path, hit)] of the statements that were not there
 
 
-def by_crate(found: dict, allowed: bool) -> dict:
-    """{crate: Counter of line keys} of the hits with or without an allow comment."""
+def by_crate(found: dict) -> dict:
+    """{crate: Counter of keys} of {path: hits}."""
     out = defaultdict(Counter)
-    for path, lines in found.items():
-        out[crate_of(path)].update(h.key for h in lines if (h.allowed is not None) == allowed)
+    for path, hits in found.items():
+        out[crate_of(path)].update(h.key for h in hits)
     return out
 
 
-def added(found: dict, had: dict, allowed: bool) -> list:
+def added(found: dict, had: dict) -> list:
     """The hits of `found` beyond those in `had`, as [(path, hit)]."""
     left, out = {crate: Counter(keys) for crate, keys in had.items()}, []
-    for path, lines in sorted(found.items()):
+    for path, hits in sorted(found.items()):
         keys = left.get(crate_of(path), Counter())
-        for h in lines:
-            if (h.allowed is not None) == allowed:
-                if keys[h.key]:
-                    keys[h.key] -= 1
-                else:
-                    out.append((path, h))
+        for h in hits:
+            if keys[h.key]:
+                keys[h.key] -= 1
+            else:
+                out.append((path, h))
     return out
+
+
+def kinds(counted: dict):
+    """The hits of `Tree.counted` as {path: hits}: without an allow comment, with one, and the idle comments."""
+    return ({p: [h for h in hits if h.allowed is None] for p, (hits, _) in counted.items()},
+            {p: [h for h in hits if h.allowed is not None] for p, (hits, _) in counted.items()},
+            {p: idle for p, (_, idle) in counted.items()})
 
 
 def compare(before: dict, after: dict):
-    """([Growth] of the crates with more tests than before, [(path, hit)] newly allowed)."""
-    was, now = by_crate(before, False), by_crate(after, False)
-    for crate in list(now):  # book lines that moved between crates to their new crate
+    """([Growth] of the crates with more tests than before, [(path, hit)] newly allowed, [(path, hit)] of the
+    new comments that do nothing)."""
+    (old, old_allowed, old_idle), (new, allowed, idle) = kinds(before), kinds(after)
+    was, now = by_crate(old), by_crate(new)
+    for crate in list(now):  # book statements that moved between crates to their new crate
         for other in list(was):
             moved = (now[crate] - was[crate]) & (was[other] - now[other])
             if other != crate and moved:
                 was[crate] += moved
                 was[other] -= moved
-    new = added(after, was, False)
-    grown = [Growth(c, was[c].total(), now[c].total(), [n for n in new if crate_of(n[0]) == c])
+    fresh = added(new, was)
+    grown = [Growth(c, was[c].total(), now[c].total(), [n for n in fresh if crate_of(n[0]) == c])
              for c in sorted(now) if now[c].total() > was[c].total()]
-    return grown, added(after, by_crate(before, True), True)
+    return grown, added(allowed, by_crate(old_allowed)), added(idle, by_crate(old_idle))
+
+
+def renamed_loaders(base: str, head) -> frozenset:
+    """The files of `sta_content` that git sees as a loader under a new name."""
+    fields = git("diff", "--name-status", "-M", "-l0", "--diff-filter=R", "-z", base, *([head] if head else []),
+                 "--", "crates/sta_content/src").split("\0")
+    return frozenset(new for old, new in zip(fields[1::3], fields[2::3]) if SOURCE.fullmatch(old) and loader(old))
 
 
 ADVICE = """\
@@ -385,24 +556,27 @@ ADVICE = """\
 
 Put what differs between the games into the `rules.rs` of its subject: one value named for the behaviour,
 chosen by one `match` over every game without `_`. The code then asks the rule, not the game. Reading or
-ignoring a data key per game belongs in the `sta_content` loaders. If the test has to stay where it is,
-say why in a comment on its line or directly above, for the reviewer:
-    // profile-guard: allow, <reason>
+ignoring a data key per game belongs in the `sta_content` loaders; a new, split or renamed loader file is
+entered in LOADERS in tools/profile_guard.py. If the test has to stay where it is, say why in a comment on
+its line or directly above the statement, for the reviewer:
+    {form}
 See the head of tools/profile_guard.py and ADR 0017."""
 
 
 def check(since: str, head=None) -> int:
     base = git("merge-base", since, head or "HEAD").strip()
-    grown, allowed = compare(Tree(base).counted(), Tree(head).counted())
+    grown, allowed, idle = compare(Tree(base).counted(), Tree(head).counted(renamed_loaders(base, head)))
+    for path, h in idle:
+        report("warning", path, h, f"this comment allows nothing: {h.allowed}")
     for path, h in allowed:
         report("notice", path, h, f"allowed: {h.allowed}")
     for g in grown:
-        print(f"{g.crate}: {g.after} lines test the game profile, {g.after - g.before} more than before "
-              f"({g.before}). Not there before:")
+        print(f"{g.crate}: {g.after} tests of the game profile, {g.after - g.before} more than before "
+              f"({g.before}). Not there before in this form:")
         for path, h in g.new:
-            report("error", path, h, "new test of the game profile")
+            report("error", path, h, "new or changed test of the game profile")
     if grown:
-        print("\n" + ADVICE.format(names=", ".join(g.crate for g in grown)))
+        print("\n" + ADVICE.format(form=FORM, names=", ".join(g.crate for g in grown)))
         return 1
     print("no crate has more tests of the game profile than before")
     return 0
@@ -437,8 +611,8 @@ def blobs(shas: list) -> list:
 
 def count(files: bool):
     totals = Counter()
-    for path, lines in Tree().counted().items():
-        totals[path if files else crate_of(path)] += sum(h.allowed is None for h in lines)
+    for path, hits in kinds(Tree().counted())[0].items():
+        totals[path if files else crate_of(path)] += len(hits)
     for name, n in totals.most_common():
         print(f"{n:5} {name}")
     print(f"{totals.total():5} in all")
