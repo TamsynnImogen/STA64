@@ -1,6 +1,7 @@
 //! One tick of the weapons: shots and beams in flight, then every mount that may fire.
 
 use super::*;
+use crate::specials::CloakState;
 
 /// Ordnance classes whose damage a weapon-enhancer aura multiplies: every other class keeps
 /// its damage, while the range factor applies to every weapon. Read from the executable, static.
@@ -408,7 +409,8 @@ impl Weapons {
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
                     // As if on search and destroy: a cannon still hits a derelict beside its target (TODO `docs/todo/combat-auto-targets.md`).
-                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen, w.range * range_factor, affordable, rng)
+                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen,
+                        &|id| matches!(specials.cloak_state(id), Some(CloakState::Engaging(_) | CloakState::Disengaging(_))), w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
                 };
