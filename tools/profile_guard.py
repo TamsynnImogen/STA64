@@ -14,7 +14,7 @@ starting with `|` or `&&` is one line. Free are:
 
 - test code, `sta_testkit` and the `fake.rs` fixtures;
 - `rules.rs` files, where a subject keeps what differs between the games;
-- `sta_content`, whose loaders read or ignore a key per game;
+- the loaders in `sta_content` (`LOADERS`), where a key is read or ignored per game;
 - the patterns of a `match` that names every game and has no catch-all: the compiler reports it when a
   game is added.
 
@@ -40,6 +40,10 @@ ROOT = Path(__file__).resolve().parent.parent
 ENUMS = ("Profile", "UiProfile")
 # Methods of `Profile` that answer for a group of games.
 FAMILIES = ("is_armada2", "has_fo_hook")
+# The modules of `sta_content` that read game data, with their submodules. A new loader is added here.
+LOADERS = frozenset("""admirals_log aip ammunition build_availability confinement coverage db explosion
+    explosion_object freight json5 map mine_array modules odf planet profile race setup_sliders
+    target_hardpoints team_palette tech_level techtree unit weapon""".split())
 
 Hit = namedtuple("Hit", "line text key allowed")  # allowed: the reason, or None
 
@@ -329,8 +333,9 @@ def crate_of(path: str) -> str:
 
 
 def free(path: str) -> bool:
-    return (crate_of(path) in ("sta_content", "sta_testkit") or TEST_FILE.search(path) is not None
-            or re.search(r"/rules(\.rs$|/)", path) is not None)
+    crate, module = crate_of(path), path.split("/")[3].removesuffix(".rs")
+    return (crate == "sta_testkit" or crate == "sta_content" and module in LOADERS
+            or TEST_FILE.search(path) is not None or re.search(r"/rules(\.rs$|/)", path) is not None)
 
 
 # Comparing
@@ -380,7 +385,7 @@ ADVICE = """\
 
 Put what differs between the games into the `rules.rs` of its subject: one value named for the behaviour,
 chosen by one `match` over every game without `_`. The code then asks the rule, not the game. Reading or
-ignoring a data key per game belongs in `sta_content`. If the test has to stay where it is,
+ignoring a data key per game belongs in the `sta_content` loaders. If the test has to stay where it is,
 say why in a comment on its line or directly above, for the reviewer:
     // profile-guard: allow, <reason>
 See the head of tools/profile_guard.py and ADR 0017."""
