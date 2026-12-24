@@ -1,4 +1,4 @@
-# PR #0000: Map editor: pitch and roll are kept and drawn
+# PR #2631: Map editor: pitch and roll are kept and drawn
 
 Evidence grade: not measured. This is STA64's own editor; nothing here states a rule of the originals.
 
