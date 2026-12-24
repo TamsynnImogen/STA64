@@ -20,6 +20,9 @@ use crate::frontend::scene::{MenuMap, MenuScene, MenuSceneConfig, MenuSceneCoreP
 use crate::frontend::screens::{Act, Screen, ScreenData, ScreensConfig, ScreensPlugin, SettingKey};
 use crate::game::flow::{ActiveMatch, FlowPlugin, MenuSceneSource};
 use crate::game::LocalRace;
+use crate::sim_link::SimLink;
+use crate::ui::hud::HudState;
+use crate::ui::hud::model::TargetMode;
 use crate::ui::theme::click;
 
 /// The map view's part, as in `game::flow_tests`: make the sim from the setup once the scene is gone.
@@ -163,6 +166,128 @@ fn escape_opens_and_closes_the_menu_and_steps_back_one_page() {
     button(&mut app, MenuAct::Resume);
     assert!(!menu(&app).open);
     assert_eq!(state(&app), AppState::InGame);
+}
+
+/// Give the player a selected craft that can move and build a station, and hold the world still.
+fn select_a_builder(app: &mut App) -> sta_sim::EntityId {
+    use sta_sim::Fixed;
+    let fake = app.world().resource::<ScreenData>().content.clone();
+    let mut db = sta_content::ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    for weapon in fake.weapons() {
+        db = db.weapon(weapon.clone());
+    }
+    for unit in fake.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_cruiser" {
+            unit.build.list = vec![sta_content::DefRef::new("fx_station")];
+        }
+        db = db.unit(unit);
+    }
+    let db = db.build().unwrap();
+    let id = sta_sim::EntityId(9000);
+    let mut link = app.world_mut().resource_mut::<SimLink>();
+    let mut view = (**link.real_curr()).clone();
+    view.units.push(sta_sim::view::UnitView {
+        id, def: db.key("fx_cruiser").unwrap(), owner: link.player(),
+        pos: sta_sim::Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
+        hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4], crew: None, energy: None, autonomy: None,
+        flags: sta_sim::view::UnitFlags::SELECTABLE, progress: None,
+    });
+    link.feed(std::sync::Arc::new(view));
+    app.insert_resource(crate::sim_link::BenchDriven);
+    app.insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(db)));
+    app.world_mut().resource_mut::<crate::sim_link::Selection>().0 = vec![id];
+    settle(app, 2);
+    id
+}
+
+#[test]
+fn one_escape_opens_the_menu_over_an_armed_command_which_is_still_armed_afterwards() {
+    let mut app = app();
+    start_match(&mut app);
+    select_a_builder(&mut app);
+    app.world_mut().resource_mut::<HudState>().targeting = Some(TargetMode::Move);
+    settle(&mut app, 2);
+    let armed = |app: &App| app.world().resource::<HudState>().targeting == Some(TargetMode::Move);
+    assert!(armed(&app), "waiting for a click");
+    key(&mut app, KeyCode::Escape);
+    assert!(menu(&app).open, "the first press opens the menu");
+    assert!(armed(&app));
+    // The press that closes the menu does not disarm either.
+    key(&mut app, KeyCode::Escape);
+    assert!(!menu(&app).open);
+    settle(&mut app, 2);
+    assert!(armed(&app));
+    // Nor does the HUD's menu button, or Resume, whose click is not the command's.
+    app.world_mut().write_message(OpenInGameMenu);
+    settle(&mut app, 2);
+    assert!(menu(&app).open && armed(&app));
+    button(&mut app, MenuAct::Resume);
+    assert!(!menu(&app).open && armed(&app));
+    assert!(app.world().resource::<crate::input::orders::OrderTargets>().0.is_empty(), "nothing was ordered");
+}
+
+#[test]
+fn one_escape_opens_the_menu_over_a_placement_and_keeps_it() {
+    let mut app = app();
+    start_match(&mut app);
+    let builder = select_a_builder(&mut app);
+    let what = app.world().resource::<crate::sim_link::ContentRes>().0.key("fx_station").unwrap();
+    let armed = crate::ui::hud::Armed { turns: 1, builder, what, odf: "fx_station".into() };
+    app.world_mut().resource_mut::<HudState>().placing = Some(armed.clone());
+    settle(&mut app, 2);
+    for open in [true, false] {
+        key(&mut app, KeyCode::Escape);
+        settle(&mut app, 2);
+        assert_eq!(menu(&app).open, open);
+        assert_eq!(app.world().resource::<HudState>().placing.as_ref(), Some(&armed));
+    }
+}
+
+/// A cutscene keeps the key: Esc is its skip, not the menu's, also with a command armed.
+#[test]
+fn escape_in_a_cutscene_does_not_open_the_menu() {
+    let mut app = app();
+    start_match(&mut app);
+    app.insert_resource(crate::ui::presentation::CineractiveState { on: true, ..default() });
+    app.world_mut().resource_mut::<HudState>().targeting = Some(TargetMode::Move);
+    key(&mut app, KeyCode::Escape);
+    assert!(!menu(&app).open);
+}
+
+/// Escape leaves a decided match; in a session started from the map editor, where elimination ends nothing,
+/// it opens the menu. It must always do one of the two.
+#[test]
+fn escape_works_after_a_side_is_eliminated_in_a_match_and_in_an_editor_session() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Session { Match, TestPlay, Editing }
+    for session in [Session::Match, Session::TestPlay, Session::Editing] {
+        let mut app = app();
+        start_match(&mut app);
+        // The view below is not replaced by the next tick's.
+        app.insert_resource(crate::sim_link::BenchDriven);
+        let mut view = (**app.world().resource::<SimLink>().real_curr()).clone();
+        let me = app.world().resource::<SimLink>().player();
+        for p in view.players.iter_mut().filter(|p| p.id != me) {
+            p.eliminated = true;
+        }
+        assert!(crate::game::verdict(&view, me).is_some());
+        app.world_mut().resource_mut::<SimLink>().feed(std::sync::Arc::new(view));
+        match session {
+            Session::Match => {}
+            Session::TestPlay => app.insert_resource(crate::editor::AuthoringRun).update(),
+            Session::Editing => app.init_resource::<crate::editor::Editing>().update(),
+        }
+        key(&mut app, KeyCode::Escape);
+        settle(&mut app, 2);
+        if session == Session::Match {
+            assert!(!menu(&app).open);
+            assert_eq!(state(&app), AppState::FrontEnd, "Escape leaves a decided match");
+        } else {
+            assert!(menu(&app).open, "{session:?}");
+            assert_eq!(state(&app), AppState::InGame, "{session:?}");
+        }
+    }
 }
 
 #[test]

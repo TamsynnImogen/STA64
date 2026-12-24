@@ -18,7 +18,8 @@
 //!   the original's behaviour, not measured here). A networked match must not pause (lockstep):
 //!   whoever starts one inserts [`NetworkedMatch`] and the menu then leaves the clock alone.
 //! - The map's selection, orders, camera and the HUD placement modes do not see the mouse or keys
-//!   while it is open (the overlay takes the pointer; the input chains wait on [`menu_closed`]).
+//!   while it is open (the overlay takes the pointer; the input chains wait on [`menu_closed`]). An armed
+//!   command or placement neither takes the Esc that opens the menu nor is lost by it.
 //!
 //! # Leaving
 //!
@@ -65,7 +66,6 @@ use crate::frontend::screens::stock::{self, Grade, OptionsTab, Region, StockBox}
 use crate::frontend::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::game::flow::LeaveMatch;
 use crate::input::keys::{Action, KeyBindings};
-use crate::sim_link::SimLink;
 use crate::ui::i18n::{Strings, tr};
 use crate::ui::theme::{ButtonClicked, Theme, ThemePlugin, kit_button, kit_text};
 use crate::viewer::Mounted;
@@ -692,9 +692,7 @@ fn keys_and_requests(
     bindings: Option<Res<KeyBindings>>,
     mut requests: MessageReader<OpenInGameMenu>,
     mut menu: ResMut<InGameMenu>,
-    link: Option<Res<SimLink>>,
-    mission: Option<Res<crate::game::mission_host::MissionRun>>,
-    hud: Option<ResMut<crate::ui::hud::HudState>>,
+    outcome: crate::game::MatchOutcome,
     drag: Option<ResMut<crate::input::select::Drag>>,
     screen: Option<Res<crate::ui::save_menu::SaveScreen>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
@@ -722,22 +720,14 @@ fn keys_and_requests(
         }
         return;
     }
-    // While a HUD command is armed, Esc belongs to its cancel action.
-    if !asked && keys.as_deref().is_some_and(|k| k.just_pressed(KeyCode::Escape))
-        && hud.as_deref().is_some_and(|h| h.placing.is_some() || h.targeting.is_some())
-    {
-        return;
-    }
-    // A decided match ends on Esc or Enter (`flow::leave_keys`), not in a menu; a mission ends by its script.
-    let decided = mission.is_none() && link.is_some_and(|l| crate::game::verdict(l.curr(), l.player()).is_some());
-    if asked || (pressed && !decided) {
+    // A decided match ends on Esc or Enter (`flow::leave_keys`), not in a menu.
+    if asked || (pressed && outcome.verdict().is_none()) {
+        // An armed command or placement does not take the key and is still armed when the menu closes. Armada II
+        // family: that one press opens the menu is read from data and from the executable, static; that the command
+        // is still armed afterwards is inferred from the same reading, not measured. Armada I does not bind Esc in
+        // a match: STA64's convenience there. The HUD takes no map click while the menu is open.
         menu.open = true;
         menu.page = MenuPage::Main;
-        // A placement or a target waiting for a click must not take the click on a menu button.
-        if let Some(mut h) = hud {
-            h.placing = None;
-            h.targeting = None;
-        }
         // A drag in progress must not end as a box select at a menu button.
         if let Some(mut d) = drag {
             *d = default();
