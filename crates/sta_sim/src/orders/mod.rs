@@ -142,8 +142,9 @@ const CELL: i32 = 500;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Job {
     /// `leg`: the index of the point it is flying to; the one after it is
-    /// queued, so the course never ends at the craft's own position.
-    Patrol { points: Vec<Vec3>, leg: usize },
+    /// queued, so the course never ends at the craft's own position. `by_script`: a mission script
+    /// gave it, which the original flies as a move along a looped path (`replacement::orders`).
+    Patrol { points: Vec<Vec3>, leg: usize, by_script: bool },
     SearchAndDestroy,
     /// `watch`: the Armada II family's roaming and flight ([`a2_scout`]).
     Scout { start: Vec3, radius: Fixed, dest: Option<Vec3>, explored: Vec<(i32, i32)>, cloaked: bool, watch: ScoutWatch },
@@ -300,8 +301,11 @@ impl Scripted {
         for (id, j) in self.rows.iter() {
             h.u64(id.0 as u64);
             match j {
-                Job::Patrol { points, leg } => {
+                Job::Patrol { points, leg, by_script } => {
                     h.u64(1);
+                    if *by_script {
+                        h.str("by-script");
+                    }
                     h.u64(*leg as u64);
                     h.u64(points.len() as u64);
                     points.iter().for_each(|p| v3(h, p));
@@ -466,7 +470,7 @@ impl Sim {
                     for &id in &ids {
                         self.set_target(id, Some(points[0]));
                         self.movement.set_waypoints(id, vec![points[1]]);
-                        self.scripted.rows.insert(id, Job::Patrol { points: points.clone(), leg: 0 });
+                        self.scripted.rows.insert(id, Job::Patrol { points: points.clone(), leg: 0, by_script: self.script_order });
                     }
                 }
             }
@@ -685,7 +689,7 @@ impl Sim {
             let idle_course = self.movement.course(id).is_none_or(|c| c.waypoints.is_empty());
             match job {
                 Job::StandDown => {}
-                Job::Patrol { points, leg } => {
+                Job::Patrol { points, leg, by_script } => {
                     let n = points.len();
                     let attacking = self.weapons.attack_of(id).is_some();
                     if !has_target && idle_course && !attacking {
@@ -696,7 +700,7 @@ impl Sim {
                         // The queued point became the target: queue the one after it.
                         let leg = (leg + 1) % n;
                         self.movement.set_waypoints(id, vec![points[(leg + 1) % n]]);
-                        self.scripted.rows.insert(id, Job::Patrol { points, leg });
+                        self.scripted.rows.insert(id, Job::Patrol { points, leg, by_script });
                     }
                 }
                 Job::Warp => {

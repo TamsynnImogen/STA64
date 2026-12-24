@@ -10,6 +10,11 @@
 //! recorded differs per game ([`CarryRules`]). Only the order itself is recorded: queued waypoints
 //! are not, and a route through a wormhole gate is the flight to the gate, as in the original.
 //!
+//! The engine's follow order is what the ships behind the leader of a formation move carry out. The
+//! hooks of 4.0 and Roots hand it on without its hold-station flag, and without that flag the engine
+//! turns it into a plain move along the leader's course at once (read from the executable and the
+//! hooks, static; the turn into a move is measured, Roots).
+//!
 //! Records are saved in a record appended in the development format, and hashed once any exists.
 
 use serde::{Deserialize, Serialize};
@@ -17,7 +22,7 @@ use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, PlayerId, Vec3};
 
 use crate::Sim;
-use crate::command::{Command, CommandKind, Order};
+use crate::command::{Command, CommandKind, MoveMode, Order};
 use crate::orders::Job;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
@@ -201,7 +206,10 @@ impl Sim {
             Some(Job::Guard { ward, .. }) => Some(CarriedOrder::Guard(*ward)),
             Some(Job::SearchAndDestroy) => Some(CarriedOrder::SearchAndDestroy),
             Some(Job::Scout { .. } | Job::A1Scout(_)) => Some(CarriedOrder::Scout),
-            Some(Job::Patrol { points, .. }) => points.last().copied().map(CarriedOrder::Patrol),
+            // The engine flies a script's patrol as a move along a looped path.
+            Some(Job::Patrol { points, by_script, .. }) => {
+                points.last().copied().map(if *by_script { CarriedOrder::Move } else { CarriedOrder::Patrol })
+            }
             Some(Job::AttackPoint { at }) => Some(CarriedOrder::AttackPoint(*at)),
             Some(Job::Warp) if rules.whole_order => source.target.map(CarriedOrder::Warp),
             // An attack without a target is recorded once it has found one.
@@ -214,11 +222,20 @@ impl Sim {
                 Some(CarriedOrder::Decommission(job.yard.and_then(named)))
             } else if let Some(yard) = self.repairs.yard_of(id) {
                 Some(CarriedOrder::Repair { yard: named(yard), priority: self.repairs.is_priority(id) })
+            } else if let Some(leader) = self.formation_leader(id) {
+                // A follow order, which the new craft turns into a flight of its own to the leader's
+                // goal; its own target is only its slot beside the leader.
+                self.units.get(leader).and_then(|unit| unit.target).map(CarriedOrder::Move)
             } else {
                 source.target.map(CarriedOrder::Move)
             },
         };
         Current::Recorded(order)
+    }
+
+    /// The leader `id` holds station on in a formation move.
+    fn formation_leader(&self, id: EntityId) -> Option<EntityId> {
+        self.groups.of_entity(id).filter(|group| group.mode == MoveMode::Formation && group.leader != id).map(|group| group.leader)
     }
 
     /// Give `new` what its source handed on.

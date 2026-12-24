@@ -7,7 +7,7 @@ use sta_content::{A2Effect, A2SpecialDef, A2Target, ContentDb, DefRef, Hardpoint
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
 use super::{CarriedOrder, OrderRecords};
-use crate::command::{Command, CommandKind, Order, Target};
+use crate::command::{Command, CommandKind, MoveMode, Order, Target};
 use crate::orders::Job;
 use crate::replacement::script_replace_tests::{content_with, spawn, world_of};
 use crate::{Sim, WorldSource};
@@ -119,6 +119,39 @@ fn a_patrol_of_several_points_goes_on_to_the_last() {
         give(&mut sim, Order::Patrol { units: vec![old], points: vec![at(0, 0), at(0, 5000), at(5000, 5000)] });
         let new = swap(&mut sim, &db, old);
         assert!(matches!(sim.scripted.job(new), Some(Job::Patrol { points, .. }) if points.len() == 2 && points[1] == at(5000, 5000)), "{profile:?}");
+    }
+}
+
+/// A patrol a mission script gave goes on as a plain move to its last point.
+#[test]
+fn a_scripts_patrol_goes_on_as_a_move() {
+    for profile in HOOKS {
+        let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |_| {});
+        let old = spawn(&mut sim, &db, "fx_cruiser", 1, 0);
+        let order = Order::Patrol { units: vec![old], points: vec![at(0, 0), at(0, 5000), at(5000, 5000)] };
+        sim.step(&[Command { player: OWNER, seq: 0, kind: CommandKind::ScriptOrder(order) }]);
+        let mut sim = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+        assert!(matches!(sim.scripted.job(old), Some(Job::Patrol { .. })), "{profile:?}: the old craft patrols");
+        let new = swap(&mut sim, &db, old);
+        assert_eq!((sim.scripted.job(new), target(&sim, new)), (None, Some(at(5000, 5000))), "{profile:?}");
+    }
+}
+
+/// A ship that holds station in a formation move hands on a flight to the leader's goal, not to its
+/// slot beside the leader.
+#[test]
+fn a_follower_goes_on_to_the_leaders_goal() {
+    for profile in HOOKS {
+        let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |_| {});
+        let units: Vec<EntityId> = [0, 300].map(|x| spawn(&mut sim, &db, "fx_cruiser", 1, x)).to_vec();
+        give(&mut sim, Order::Move { units: units.clone(), to: at(0, 20000), queue: false, mode: Some(MoveMode::Formation) });
+        for _ in 0..60 { sim.step(&[]); }
+        let leader = sim.groups.of_entity(units[0]).expect("a group").leader;
+        let old = *units.iter().find(|&&id| id != leader).unwrap();
+        let goal = target(&sim, leader);
+        assert!(goal.is_some() && target(&sim, old) != goal, "{profile:?}: the follower flies to its slot");
+        let new = swap(&mut sim, &db, old);
+        assert_eq!(target(&sim, new), goal, "{profile:?}");
     }
 }
 
