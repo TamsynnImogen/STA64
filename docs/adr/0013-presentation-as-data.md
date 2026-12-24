@@ -1,6 +1,7 @@
 # ADR 0013: Presentation is data; Armada II Refit is a mod
 
-- **Status:** accepted (merged in #1930 on 2026-12-14)
+- **Status:** proposed (merged in #1930 on 2026-12-14 and marked accepted in
+  #2191; set back to proposed on 2026-12-24 because the decision is still open)
 - **Date:** 2026-12-13
 - **Deciders:** Cedric and Tammy. The decisions change mod-facing files and
   amend ADR 0004 (D11, D12) and ADR 0008 (H5), so both approve. Accepted when
