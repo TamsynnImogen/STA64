@@ -10,7 +10,7 @@
   counts these crates together),
   [ADR 0018](0018-client-engine-boundaries.md) (`engine/`);
   [ARCHITECTURE.md](../ARCHITECTURE.md); WORKPLAN S8 (`sim_link`), S10
-  (`plugins`, `app`), TOOL-30 and INT-01 to INT-10; AGENTS.md "Builds" and
+  (`plugins`, `app`), TOOL-30 and INT-01 to INT-11; AGENTS.md "Builds" and
   "Freezes".
 
 ## Context
@@ -136,20 +136,23 @@ modules at their root (`use sta64_render::render;`,
 `use sta64_shared::{app, clock, engine, shared, sim_link};`), so code that did
 not move does not change. These lines are the modules' names, not a
 compatibility layer; they stay. The `pub use` lines that keep an old place
-valid while a type has moved to `shared/` are temporary. The render move (INT-07)
-removes them.
+valid while a type has moved to `shared/` are temporary. A small PR of its own
+right after the render move removes them (INT-11), also when the split stops
+there.
 
-**K6. Small steps in place, then one crate per PR, each with a short freeze.**
+**K6. Small steps in place, then one crate per PR, with short freezes.**
 
-- **In place** (INT-01 to INT-05, INT-08, INT-09): ordinary PRs, each
+- **In place** (INT-01 to INT-05, INT-08, INT-09, INT-11): ordinary PRs, each
   revertible on its own. A test that scans the sources keeps `shared/` and
-  `render/` free of upward imports until the crate border does it. INT-03 freezes
-  the ui files it moves for some hours.
-- **The moves** (INT-06 shared, INT-07 render, INT-10 ui and input): a
-  `git mv` of whole files, then `Cargo.toml`, visibility and the root lines,
-  nothing else. The PR body shows `git diff -M --name-status origin/main` with
-  an `R` line for every moved file.
-- **Freeze:** up to one day per move. It is announced in the package's issue
+  `render/` free of upward imports until the crate border does it. It does the
+  same for `ui/` and `input/` from INT-09 on.
+- **The moves** (INT-06 shared, INT-07 render, INT-10 ui and input): a `git mv`
+  of whole files, then `Cargo.toml`, visibility, the root lines, and the CI,
+  tool and document paths that name what moved; nothing else. The PR body shows
+  `git diff -M --name-status origin/main` with an `R` line for every moved
+  file.
+- **Freeze:** up to one day each for INT-07 and INT-10; some hours for INT-03
+  and INT-06; none for the others. It is announced in the package's issue
   (label `lane:int`) a day ahead, with the date and
   `**Freeze:** crates/sta64/src/<module>/ until this issue closes.` It starts
   when the PR is marked ready and ends at its merge. Branches open in the
@@ -172,11 +175,18 @@ removes them.
   `-p`, which costs more than the split gains. INT-06, INT-07 and INT-10 each
   show that switching `-p` between the crates rebuilds no outside crate.
 - **Test support gets a home.** A crate's `#[cfg(test)]` helpers are invisible
-  to other crates. `testsupport.rs` and the lock for GPU tests
-  (`bench::frames::gpu_serial`) move to `sta_testkit`, which has no Bevy and is
-  a dev-dependency already. `is_software_adapter`, which the bench uses in
-  production, moves to `sta64_shared`. Tests that need the whole map or match
-  move up into `sta64`.
+  to other crates. The lock for GPU tests (`bench::frames::gpu_serial`) moves
+  to `sta_testkit`, which has no Bevy and is a dev-dependency already.
+  `testsupport.rs` cannot move there: it uses `sta_content::Profile`, and
+  `sta_testkit` must not depend on `sta_content`, whose own tests use it. It is
+  deleted instead. It needs the profile only for a transition rule, by which
+  the client's tests still accept the old general variables
+  (`STA64_TEST_INSTALL`, `STA64_TEST_MOD`); everything else in it is in
+  `sta_testkit` under the same names. INT-04 ends that rule, the client's tests
+  call `sta_testkit` directly, and from then on they need the variable of the
+  kind of install ([GATED_TESTS.md](../GATED_TESTS.md)). `is_software_adapter`,
+  which the bench uses in production, moves to `sta64_shared`. Tests that need
+  the whole map or match move up into `sta64`.
 - **`ci.yml`:** the path filter widens from `crates/sta64/` to
   `crates/sta64(_[a-z]+)?/`. The `core crates` job excludes every `sta64*`
   crate. The `sta64` job builds, tests and lints all of them, and the codegen
@@ -185,11 +195,15 @@ removes them.
   `tools/test_engine_policy.py`, `tools/run-gated`,
   `tools/third_party_notices.py`, `tools/hud_cfg_audit.py`. Each move updates
   the ones it breaks. `tools/agent-cargo` needs no change: it classes every
-  crate whose manifest names `bevy` as heavy. AGENTS.md "Builds" gains one line:
-  test the `sta64*` crate you changed, not only `-p sta64`.
+  crate whose manifest names `bevy` as heavy.
+- **AGENTS.md:** INT-06 changes the lines that name `sta64` as the one Bevy
+  crate: in "Finishing" the paths that make CI run the `sta64` job and what that
+  job builds, in "Builds" which crates are heavy, with one new line, to test the
+  `sta64*` crate you changed and not only `-p sta64`. The exact lines are in the
+  text of #2637.
 
 **K8. A throwaway trial comes first, and its numbers decide.** Before
-any of INT-01 to INT-10, the three lower crates are cut out roughly on a branch
+any of INT-01 to INT-11, the three lower crates are cut out roughly on a branch
 that is never merged (TOOL-30). Stubs are allowed; it must compile, not play.
 
 *What is timed:* the build of the tests after one changed line in render, and
@@ -207,15 +221,18 @@ the peak memory of the largest compiler process, by crate name.
 | `--incremental` alone, without a split, brings the loop under two minutes, and the split would not lower memory | **Stop**, and make `--incremental` the habit |
 | Both at least 40 % faster, but the memory goal missed | Not a go by itself: Cedric decides on the numbers |
 
+Plain runs decide the percentages; a stop row wins over any other.
+
 The trial also records a change in render tested in ui (the bad case), all
 client tests from warm, a build in an empty folder, the memory of all compiler
 processes at one moment, and the CI times of a draft PR. These are reported and
 do not decide on their own. The result goes into the trial's issue in a few
-lines. On a stop, a PR amends this ADR to say so and removes INT-01 to INT-10
+lines. On a stop, a PR amends this ADR to say so and removes INT-01 to INT-11
 from WORKPLAN.
 
 After INT-07 the same cases are timed again on `main`, before INT-08 starts.
-If render's gain did not arrive, INT-08 to INT-10 are dropped.
+If the test build after a change in render is less than 25 % faster, INT-08 to
+INT-10 are dropped.
 
 **K9. Embedded shader paths.** Embedded assets are keyed by crate, so
 `embedded://sta64/render/…` becomes `embedded://sta64_render/render/…`; only
@@ -271,12 +288,12 @@ largest compiler process should shrink to about half.
 - ADR 0001's "only the `sta64` crate has to change" becomes "only the `sta64*`
   crates"; ARCHITECTURE.md and the Bevy upgrade checklist likewise, with
   INT-06.
-- 654 mentions of `crates/sta64/src` in 88 files (`docs/` and AGENTS.md) need
-  their new path; each move updates the ones for its files (ui 310, render 169,
-  frontend 32, input 23).
+- 654 mentions of `crates/sta64/src` in 88 files (`docs/` and AGENTS.md); each
+  move updates the ones for its files (ui 310, render 169, input 23). The one in
+  AGENTS.md is an example and stays.
 - ADR 0018 is not changed by this. Its `engine/` folder moves whole into
-  `sta64_shared` with INT-06; its modules become `pub` there, and the path in
-  B1 is updated.
+  `sta64_shared` with INT-06; its modules become `pub` there. Only the
+  path in B1 changes.
 - Nothing here needs [ADR 0013](0013-presentation-as-data.md). `UiProfile`
   moves as it is; if it is retired later, it is retired there.
 - Stopping after any PR leaves working code. After INT-05 it is still one
@@ -285,6 +302,7 @@ largest compiler process should shrink to about half.
 ## Open questions
 
 None. The four of the first version are answered: the bar for going on is K8;
-what goes into the shared crate and what into render is K3, with ui and input as
-one crate; a freeze lasts up to one day per move and is announced a day ahead
-(K6); audio stays in `sta64` (K2).
+what goes into the shared crate and what into render is K3, with ui and input
+as one crate; the freezes last up to one day each for INT-07 and INT-10 and
+some hours for INT-03 and INT-06, and are announced a day ahead (K6); audio
+stays in `sta64` (K2).

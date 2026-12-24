@@ -115,19 +115,24 @@ are worked out again. An input that is not yet a digest entry becomes one (D10)
 in the PR that adds it. That PR changes content hashes and is a behaviour PR,
 not part of this conversion.
 
-**R8. CI refuses new scattered tests.** A check counts the production lines
-that name a game or ask `is_armada2()` or `has_fo_hook()`, in the simulation,
-the computer player, missions and the client, on the pull request and on its
-merge base. It fails when one of the four has more than before. All `sta64*`
-crates count as one, so that a move between them (ADR 0016) changes nothing. No
-number is committed, so no shared file is edited.
+**R8. CI refuses new scattered tests.** A check counts, per crate, the
+production lines that name a game or ask `is_armada2()` or `has_fo_hook()`, on
+the pull request and on its merge base. It fails when a crate has more than
+before, and names the lines. All `sta64*` crates count as one, and code that
+moves between crates is not new, so ADR 0016's moves change nothing. No number
+is committed, so no shared file is edited.
 
-- **Free:** `rules.rs` files, full matches over the games, tests, and
-  `sta_content`, whose loaders read or ignore a key per game and are the right
-  place for such a test.
+- **Free:** `rules.rs` files, the patterns of a full match over the games, test
+  code, and the ODF and config loader files of `sta_content`, which the script
+  lists by name: they read or ignore a key per game and are the right place for
+  such a test. The rest of `sta_content` is counted.
+- **Exception:** a check that has to stay where it is, for example one for
+  reading an old snapshot, gets a comment with its reason on the line or directly
+  above (`// profile-guard: allow, <reason>`). It then does not count, and the
+  check lists it on the pull request, where reviewers judge the reason.
 - The two family functions and `Profile::ALL` become compiler-checked, so that
-  a new profile must be decided there too. The groups that are spelled out by
-  hand today get names.
+  a new profile must be decided there too; this follows in a second PR. The
+  groups that are spelled out by hand today get names.
 - Zero is not the goal. A test in a small named function may stay until its
   subject is converted.
 
@@ -171,7 +176,7 @@ It can be proposed later as a decision of its own, in a new ADR.
 
 ## Alternatives considered
 
-- **Leave it.** The count grew by more than a third in one week, and each new
+- **Leave it.** The count grew by about a third in one week, and each new
   rule adds places to find.
 - **One value with all rules, resolved at match start** (this ADR's first
   version). A single struct every subject edits is a file everyone queues for,
@@ -198,7 +203,8 @@ It can be proposed later as a decision of its own, in a new ADR.
 - Subjects not yet converted keep the old shape, perhaps for a long time. The
   code has both until then.
 - A PR that must tell games apart in an unconverted subject writes a full
-  `match` or starts that subject's `rules.rs`; the guard refuses anything else.
+  `match`, starts that subject's `rules.rs`, or gives its reason in an exception
+  comment that reviewers see (R8).
 - `docs/ARCHITECTURE.md` ("Content profiles") gets a paragraph on rules files
   with SIM-84. No handbook change.
 - `Native` is named in every full `match` like the other games. Where it has no
