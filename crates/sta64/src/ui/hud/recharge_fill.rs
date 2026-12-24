@@ -208,6 +208,7 @@ mod tests {
                 ship.special_energy_max = n(10);
                 let mut device = WeaponDef::new("fx_device", if hook { "cloakingdeviceimp" } else { "cloakingdevice" }, WeaponKind::Beam);
                 device.effect_ticks = 5;
+                device.base.special = Some(true);
                 device.refire = 100;
                 device.fleet_cloak = hook.then_some(sta_content::def::FleetCloak {
                     initial: false, phase: false, disable_shields: false, shield_delay: 0, disable_weapons: true, drain: Fixed::ZERO,
@@ -232,6 +233,7 @@ mod tests {
                     let feed = HudFeed {
                         view: sim.view(), player: PlayerId(1), selected: [id].into_iter().collect(), content: Some(Arc::clone(&db)), ..Default::default()
                     };
+                    assert!(super::super::commands::palette_specials(&feed).iter().any(|s| s.key == 1), "{profile:?} hook {hook}: a button");
                     special_fill(&feed, 1)
                 };
                 assert_eq!(fill_after_press(10), None, "{profile:?} hook {hook}: cloaked, no wait");
