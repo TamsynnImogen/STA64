@@ -1,4 +1,4 @@
-# PR #0: Multi-target cannons choose their further targets as the originals do
+# PR #2683: Multi-target cannons choose their further targets as the originals do
 
 Evidence grade: read from the hooks, static (Fleet Operations 3.x, 4.0 and Roots); not measured.
 
