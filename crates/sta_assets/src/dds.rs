@@ -163,7 +163,6 @@ fn decode_masked(dds: &Dds, src: &[u8], w: u32, h: u32) -> Result<Vec<u8>, DdsEr
     }
     let bpp = (bits / 8) as usize;
     let luminance = pf.flags.contains(ddsfile::PixelFormatFlags::LUMINANCE);
-    let r = pf.r_bit_mask.unwrap_or(0);
     let g = pf.g_bit_mask.unwrap_or(0);
     let b = pf.b_bit_mask.unwrap_or(0);
     let a = if pf.flags.intersects(ddsfile::PixelFormatFlags::ALPHA_PIXELS | ddsfile::PixelFormatFlags::ALPHA) {
@@ -171,6 +170,8 @@ fn decode_masked(dds: &Dds, src: &[u8], w: u32, h: u32) -> Result<Vec<u8>, DdsEr
     } else {
         0
     };
+    // `ddsfile` hands out no mask for a greyscale file: the grey is every bit that is not alpha.
+    let r = if luminance { (u32::MAX >> (32 - bits)) & !a } else { pf.r_bit_mask.unwrap_or(0) };
     let channel = |v: u32, mask: u32| -> Option<u8> {
         if mask == 0 {
             return None;
@@ -213,6 +214,23 @@ fn decode_masked(dds: &Dds, src: &[u8], w: u32, h: u32) -> Result<Vec<u8>, DdsEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 2x1 greyscale file, 8 bits and 16 bits with alpha: the grey fills the three colours.
+    #[test]
+    fn greyscale_files_keep_their_grey() {
+        for (flags, bits, alpha, pixels, want) in [
+            (0x2_0000u32, 8u32, 0u32, vec![128u8, 40], [128, 128, 128, 255, 40, 40, 40, 255]),
+            (0x2_0001, 16, 0xff00, vec![128, 7, 40, 255], [128, 128, 128, 7, 40, 40, 40, 255]),
+        ] {
+            let mut words = vec![124, 0x100f, 1, 2, bits / 4, 0, 0];
+            words.extend([0; 11]);
+            words.extend([32, flags, 0, bits, 0xff, 0, 0, alpha, 0x1000, 0, 0, 0, 0]);
+            let mut file = b"DDS ".to_vec();
+            file.extend(words.iter().flat_map(|w: &u32| w.to_le_bytes()));
+            file.extend(pixels);
+            assert_eq!(decode(&file).unwrap().pixels, want);
+        }
+    }
 
     #[test]
     fn bc1_block_endpoints_and_transparency() {

@@ -643,7 +643,7 @@ fn spawn_mesh(
         };
         let diffuse = maps.diffuse.as_deref().and_then(|n| ctx.textures.colour(n, ctx.borg));
         let texture = want(&maps.diffuse, diffuse, stats);
-        // SOD bump path: height map. M3D: bump map, normal or height by content.
+        // SOD bump path: a normal map or a height map by file type (DDS or TGA). M3D: by content.
         let mut mapped_bump = false;
         let normal = match (&maps.height, &maps.bump) {
             _ if !ctx.normal_maps => None,

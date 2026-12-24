@@ -623,6 +623,58 @@ mod tests {
         assert!(cfg("#define A2FO_BUMP_SUFFIX \"../x\"").bump.is_none());
     }
 
+    /// A 4x4 DDS of one colour, without levels of its own: 32-bit, 8-bit grey (red only) or DXT1.
+    fn dds(kind: &str, [r, g, b]: [u8; 3]) -> Vec<u8> {
+        let (format, pixels): ([u32; 8], Vec<u8>) = match kind {
+            "rgba" => ([32, 0x41, 0, 32, 0xff_0000, 0xff00, 0xff, 0xff00_0000], [b, g, r, 255].repeat(16)),
+            "grey" => ([32, 0x2_0000, 0, 8, 0xff, 0, 0, 0], vec![r; 16]),
+            _ => {
+                let c = (((u16::from(r) >> 3) << 11) | ((u16::from(g) >> 2) << 5) | (u16::from(b) >> 3)).to_le_bytes();
+                ([32, 4, u32::from_le_bytes(*b"DXT1"), 0, 0, 0, 0, 0], vec![c[0], c[1], c[0], c[1], 0, 0, 0, 0])
+            }
+        };
+        let size = if kind == "dxt1" { (0x8_0000, 8) } else { (8, pixels.len() as u32 / 4) };
+        let mut words = vec![124, 0x1007 | size.0, 4, 4, size.1, 0, 0];
+        words.extend([0; 11]);
+        words.extend(format);
+        words.extend([0x1000, 0, 0, 0, 0]);
+        let mut out = b"DDS ".to_vec();
+        out.extend(words.iter().flat_map(|w: &u32| w.to_le_bytes()));
+        out.extend(pixels);
+        out
+    }
+
+    /// The file type decides what a bump texture holds: every DDS is a normal map (green turned to the
+    /// renderer's convention), a grey one too; a TGA is a height map even when it looks like a normal map.
+    #[test]
+    fn a_dds_bump_texture_is_a_normal_map_and_a_tga_a_height_map() {
+        use sta_assets::model::Maps;
+
+        let slope = [192, 80, 232];
+        let files = [
+            ("raw_ridge.dds", dds("rgba", slope)),
+            ("block_ridge.dds", dds("dxt1", slope)),
+            ("grey_ridge.dds", dds("grey", [128; 3])),
+            ("height_ridge.tga", tga(192, 80, 232)),
+        ];
+        let install = Install::new("bump_kind", Some("#define A2FO_BUMP_SUFFIX \"_ridge\"\n"), &files);
+        install.run(false, |loader| {
+            for (name, want) in [("raw", [192, 175, 232]), ("block", [192, 175, 232]), ("grey", [128, 127, 128]), ("height", [128, 128, 255])] {
+                let derived = Maps { diffuse: Some(name.into()), ..default() };
+                let explicit = Maps { height: Some(format!("{name}_ridge")), ..default() };
+                for maps in [derived, explicit] {
+                    let handle = loader.sod_height(&maps).0.expect(name);
+                    let image = loader.images.get(&handle).unwrap();
+                    assert_eq!(image.texture_descriptor.format, bevy::render::render_resource::TextureFormat::Rgba8Unorm, "{name}: vectors, not sRGB colours");
+                    // Every level holds the same vector (DXT1 stores 5 and 6 bits a channel).
+                    for px in image.data.as_ref().unwrap().chunks_exact(4) {
+                        assert!(px.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 8), "{name}: {px:?}, want {want:?}");
+                    }
+                }
+            }
+        });
+    }
+
     #[test]
     fn a_declared_specular_map_is_found_with_the_faction_map_first() {
         let install = Install::new("spec", Some(SPEC_CFG), &[("ship_specular.tga", tga(10, 20, 30)), ("ship_specular_b.tga", tga(200, 100, 50))]);
