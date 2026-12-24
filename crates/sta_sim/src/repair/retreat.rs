@@ -21,7 +21,7 @@
 //!   AI-owned craft only until bench-confirmed.
 
 use sta_content::Profile;
-use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
 use crate::command::{AlertState, Order};
 use crate::view::UnitFlags;
@@ -75,10 +75,29 @@ fn hull_ratio(u: &Entity) -> Fixed {
 }
 
 impl Sim {
+    /// Whether the craft of `seat` retreat by themselves: a computer player's, unless a mission script wrote the
+    /// seat's AI-team flag, which then decides ([`crate::ai_team`]).
+    pub(super) fn retreat_seat(&self, seat: PlayerId) -> bool {
+        self.script_ai_team(seat).unwrap_or_else(|| self.ai_seats.contains(&seat))
+    }
+
+    /// The open spot at its side's current base the craft `id` falls back to: `None` without a base, and for a craft
+    /// that is there already.
+    fn fallback_spot(&self, db: &sta_content::ContentDb, id: EntityId) -> Option<Vec3> {
+        let u = self.units.get(id)?;
+        let site = self.computer_base_site(u.owner)?;
+        let arrived = |at| crate::combat::weapons::flat(u.pos, at).1 <= RALLY_ARRIVED_RANGE;
+        // At the site itself no search is needed.
+        if arrived(site) {
+            return None;
+        }
+        Some(self.open_spot(db, u.def, id, site)).filter(|&to| !arrived(to))
+    }
+
     /// Evaluate AI-controlled craft for automatic retreat to repair (or FO fallback warp).
     pub(crate) fn step_ai_retreat(&mut self) {
         self.step_downed_shields();
-        if self.ai_seats.is_empty() {
+        if self.ai_seats.is_empty() && self.ai_team.is_empty() {
             return;
         }
         let Some(db) = self.content.clone() else { return };
@@ -99,7 +118,7 @@ impl Sim {
                 || u.flags.contains(UnitFlags::DYING)
                 || u.is_unfinished()
                 || !u.mobile()
-                || !self.ai_seats.contains(&u.owner)
+                || !self.retreat_seat(u.owner)
                 || self.repairs.yard_of(u.id).is_some()
                 || self.switches.get(u.id).special_forces
                 || self.scripted.job(u.id).is_some()
@@ -158,25 +177,30 @@ impl Sim {
             }
         }
 
+        // Where each would go, before the costlier idle picks: a craft parked at its base with no yard to go to is
+        // done here. `None` is a yard.
+        let mut leaving: Vec<(PlayerId, EntityId, bool, Option<Vec3>)> = retreaters.into_iter().filter_map(|(owner, id, idle)| {
+            if self.finds_yard(&db, id) {
+                Some((owner, id, idle, None))
+            } else {
+                fo_hook.then(|| self.fallback_spot(&db, id)).flatten().map(|to| (owner, id, idle, Some(to)))
+            }
+        }).collect();
+
         // An idle craft whose own pick holds a target stays to fire at it, except at green alert.
-        if retreaters.iter().any(|&(_, _, idle)| idle) {
-            let picks = self.idle_picks(&db, retreaters.iter()
-                .filter(|&&(_, id, idle)| idle && self.alerts.state(id) != AlertState::Green)
+        if leaving.iter().any(|row| row.2) {
+            let picks = self.idle_picks(&db, leaving.iter()
+                .filter(|&&(_, id, idle, _)| idle && self.alerts.state(id) != AlertState::Green)
                 .map(|row| row.1).collect());
-            retreaters.retain(|&(_, id, idle)| !idle || picks.binary_search_by_key(&id, |row| row.0).is_err());
+            leaving.retain(|&(_, id, idle, _)| !idle || picks.binary_search_by_key(&id, |row| row.0).is_err());
         }
 
-        for (owner, id, _) in retreaters {
-            if self.apply_repair(owner, &[id], None, false) || !fo_hook {
-                continue;
-            }
-            let Some(site) = self.computer_base_site(owner) else { continue };
-            let Some(u) = self.units.get(id) else { continue };
-            let to = self.open_spot(&db, u.def, id, site);
-            if crate::combat::weapons::flat(u.pos, to).1 > RALLY_ARRIVED_RANGE
-                && self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false })
-            {
-                self.weapons.stop_attack(&self.units, owner, &[id]);
+        for (owner, id, _, spot) in leaving {
+            match spot {
+                None => { self.apply_repair(owner, &[id], None, false); }
+                Some(to) => if self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false }) {
+                    self.weapons.stop_attack(&self.units, owner, &[id]);
+                },
             }
         }
     }

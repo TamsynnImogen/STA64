@@ -86,15 +86,30 @@ impl Sim {
     /// Drop the records of generators that are back, and record the computer seats' craft an effect
     /// switched off since the last tick.
     pub(crate) fn step_downed_shields(&mut self) {
+        // Armada I's shield disruptor holds shields too, and its games keep no such record.
+        if !self.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+            return;
+        }
         for (id, _) in self.downed_shields.rows() {
             if !self.generator_off(id) && !self.specials.shields_held(id, self.clock) {
                 self.downed_shields.remove(id);
             }
         }
-        for u in self.units.iter().filter(|u| self.ai_seats.contains(&u.owner)) {
-            if self.specials.shields_held(u.id, self.clock) && !self.generator_off(u.id) {
-                self.downed_shields.record(u.id, points(u));
-            }
+        let held: Vec<(EntityId, Fixed)> = self.units.iter()
+            .filter(|u| self.retreat_seat(u.owner) && self.specials.shields_held(u.id, self.clock) && !self.generator_off(u.id))
+            .map(|u| (u.id, points(u)))
+            .collect();
+        for (id, points) in held {
+            self.downed_shields.record(id, points);
+        }
+    }
+
+    /// A replacement whose generator starts off as its source's did keeps the points recorded for the source.
+    pub(crate) fn copy_downed_shields(&mut self, source: EntityId, new: EntityId) {
+        if let Some(&points) = self.downed_shields.0.get(source)
+            && (self.generator_off(new) || self.specials.shields_held(new, self.clock))
+        {
+            self.downed_shields.record(new, points);
         }
     }
 

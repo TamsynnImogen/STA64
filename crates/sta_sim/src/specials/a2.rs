@@ -1035,6 +1035,12 @@ impl Specials {
         self.a2.effects.push(Effect { target: id, source: id, weapon: ContentKey(0), status: Status::Disable(sub), until });
     }
 
+    /// Hold the shields of `id` as Armada I's shield disruptor does.
+    #[cfg(test)]
+    pub(crate) fn hold_a1_shields_for_test(&mut self, id: EntityId, until: Tick) {
+        self.a1.hold_shields_for_test(id, until);
+    }
+
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
         self.a2
             .effects

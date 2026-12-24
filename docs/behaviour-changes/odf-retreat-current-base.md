@@ -9,3 +9,4 @@ Evidence grade: read from the executables and the Fleet Operations and Roots hoo
 | retreat test with the shield generator switched off by an effect or a script | Sta2Classic, FO3, FO4, Roots | the live shield or hull share | the shield points recorded at that moment, compared with the share as they are: too low only when practically none were left | as above |
 | retreat of an idle craft in a mission | Sta2Classic, FO3, FO4, Roots | as in other games | none | the idle test asks the game type first |
 | retreat of an idle craft with a target | Sta2Classic, FO3, FO4, Roots | left for the yard | stays while it has a target, except at green alert | the idle routine fires at its target instead of testing |
+| retreat of a seat whose AI-team flag a mission script wrote (`SetIsAITeam`, `Player.isAI`) | Sta2Classic, FO3, FO4, Roots | by the seat's kind at the start | by the flag | the original tests the flag |

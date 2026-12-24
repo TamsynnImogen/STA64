@@ -3,3 +3,4 @@
 ## Follow-ups
 
 - [ ] The shield points recorded when an effect takes the generator down (`repair/downed_shields.rs`) are read on the tick after the effect landed, and only for a computer seat's craft: a craft that changes to a computer seat while the effect runs is recorded then. `GetRealShieldPercent` (Armada II) should answer that record while the generator is off (read from the executable, static); it answers the live shields.
+- [ ] A mission's own computer sides (idle seats) do not retreat in STA64, only a computer player's seat or one whose AI flag a script wrote: the original tests the flag, which every computer start location sets (read from the executables, static).

@@ -459,6 +459,9 @@ impl Sim {
             });
         }
         self.specials.copy_timed_disables(source.id, new, present, self.clock);
+        if present & (1 << crate::combat::damage::system(crate::command::Subsystem::Shields)) != 0 {
+            self.copy_downed_shields(source.id, new);
+        }
         if db.profile() == sta_content::Profile::Fo4 {
             self.recrew.copy_pending(source.id, &unit, db);
         }
@@ -2662,6 +2665,23 @@ CrewCost = -30
             assert_eq!(sim.specials.a2_held(made, Subsystem::LifeSupport, sim.clock), hooked, "{profile:?}: timed disable");
             sim.step(&[]);
             assert!(!sim.system_switched_off(made, 4), "{profile:?}: sensors back on");
+        }
+    }
+
+    /// A craft whose shield generator a script switched off keeps, as its replacement, the shield points it had then: a
+    /// computer player's retreat test reads them (`repair::downed_shields`).
+    #[test]
+    fn a_switched_off_shield_generator_keeps_its_recorded_points_under_the_hooks() {
+        use crate::command::{Edit, Subsystem};
+        for profile in HOOKS {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "", with_systems);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let left = Fixed::from_int(30);
+            sim.unit_mut(source).unwrap().shields.now[0] = left;
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(source, Subsystem::Shields, false)));
+            assert_eq!(sim.downed_shields.rows(), [(source, left)], "{profile:?}");
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.downed_shields.rows(), [(made, left)], "{profile:?}: carried over");
         }
     }
 

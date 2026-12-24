@@ -427,6 +427,77 @@ fn a_generator_lost_to_damage_sends_the_craft_off_and_a_disabled_one_only_withou
     }
 }
 
+/// A computer craft under Armada I's shield disruptor leaves no record: its game has none, and a snapshot with one is
+/// refused.
+#[test]
+fn an_armada_one_craft_under_a_shield_disruptor_saves_and_loads() {
+    let db = make_db(Profile::Sta1Classic, RaceBoarding::default(), RaceRepair::default(), |_| {});
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
+    sim.step(&[]);
+    sim.specials.hold_a1_shields_for_test(ship, sim.clock + 100);
+    sim.step(&[]);
+    assert!(sim.specials.shields_held(ship, sim.clock));
+    assert!(sim.downed_shields.is_empty());
+    let loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(loaded.digest(), sim.digest());
+}
+
+#[test]
+fn a_malformed_record_of_downed_shields_is_refused() {
+    use crate::snapshot::chain;
+    // The last record before the build fingerprint.
+    const RECORD: usize = chain::LEN - 2;
+    let scene = |profile| {
+        let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |u| if u.odf == "fx_cruiser" { u.system_hit_points = [Fixed::from_int(100); 5]; });
+        let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+        let ids = [0, 600].map(|z| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, z), AHEAD).unwrap());
+        (sim.snapshot(), db, ids)
+    };
+    let with = |bytes: &[u8], rows: Vec<(EntityId, Fixed)>| chain::with(bytes, RECORD, chain::enc(&rows));
+    let one = Fixed::ONE;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (bytes, db, [a, b]) = scene(profile);
+        assert!(Sim::from_snapshot(&with(&bytes, vec![(a, one), (b, Fixed::ZERO)]), Some(Arc::clone(&db))).is_ok(), "{profile:?}");
+        for bad in [vec![(b, one), (a, one)], vec![(a, one), (a, one)], vec![(a, -one)], vec![(EntityId(999), one)]] {
+            assert_eq!(chain::corrupt(&with(&bytes, bad), Some(Arc::clone(&db))), "downed shields", "{profile:?}");
+        }
+    }
+    let (bytes, db, [a, _]) = scene(Profile::Sta1Classic);
+    assert_eq!(chain::corrupt(&with(&bytes, vec![(a, one)]), Some(db)), "downed shields", "no such record in Armada I");
+}
+
+/// A mission script's AI-team flag decides whose craft retreat: a computer seat made human stays, a human seat with
+/// the flag on goes.
+#[test]
+fn a_scripts_ai_team_flag_decides_whose_craft_retreat() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (control, edit, goes) in [
+            (Control::Ai(String::new()), None, true),
+            (Control::Ai(String::new()), Some(Edit::AiTeam { seat: PlayerId(1), ai: false, lobby: true }), false),
+            (Control::Human, None, false),
+            (Control::Human, Some(Edit::AiTeam { seat: PlayerId(1), ai: true, lobby: false }), true),
+        ] {
+            let db = make_db(
+                profile, RaceBoarding { retreat_strength: fx(0.50), ..RaceBoarding::default() }, RaceRepair::default(), |_| {},
+            );
+            let mut sim = make_sim(Arc::clone(&db), control, Vec::new());
+            if let Some(edit) = &edit {
+                assert!(sim.apply_edit(PlayerId::SCRIPT, edit));
+            }
+            let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+            let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
+            let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 2000), AHEAD).unwrap();
+            let u = sim.unit_mut(ship).unwrap();
+            (u.hull[0], u.shields.now[0]) = (Fixed::from_int(200), Fixed::ZERO);
+            order_attack(&mut sim, PlayerId(1), ship, enemy);
+            stamp_hit(&mut sim, ship);
+            sim.step(&[]);
+            assert_eq!(sim.repairs().yard_of(ship), goes.then_some(yard), "{profile:?}, {edit:?}");
+        }
+    }
+}
+
 /// Whether an idle, damaged cruiser of the computer seat leaves for its yard, at `alert`, with an enemy in reach
 /// or none, in a scripted mission or not.
 fn idle_leaves(profile: Profile, alert: AlertState, enemy: bool, mission: bool) -> bool {
