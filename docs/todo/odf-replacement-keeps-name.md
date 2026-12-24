@@ -12,3 +12,4 @@
 - [ ] [A2 FO3 FO4 Roots] A craft that drew a blank entry with a letter hands on an empty name; the original hands on the letter alone. Goes with the open line on blank entries in docs/todo/craft-names.md.
 - [ ] [FO3 FO4 Roots] What a single-use yard's product is called was not read; STA64 lets it draw its own name.
 - [ ] [FO3 FO4 Roots] What the hooks draw for `logoFileNames` on a craft whose name is no entry of its class's list was not read; STA64 draws nothing.
+- [ ] [FO3 FO4 Roots] A craft made earlier in the same tick has not drawn its name yet (`carried_craft_name` in `crates/sta_sim/src/craft_names.rs`): if it is promoted or replaced in that tick, for example a replacement without `replacementKeepName` whose carried experience is enough for the next rank, it hands on an empty name and the new craft stays without one. Let `exchange_vessel` and `execute_replacement` call `assign_craft_names` before they read the name, with a test.
