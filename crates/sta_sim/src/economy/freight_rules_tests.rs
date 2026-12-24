@@ -178,7 +178,6 @@ fn a_self_destruct_with_latinum_aboard_makes_the_latinum_blast_alone() {
                 damage: Fixed::from_int(100), radius_factor: Fixed::ONE, rate: Fixed::from_int(100),
                 variance: Fixed::ZERO, crew_loss: Default::default(),
             });
-            u.hardpoints = vec![Hardpoint { weapon: DefRef::new("fx_destruct"), node: "hp01".into(), arc: None }];
         });
         let mut destruct = WeaponDef::new("fx_destruct", "selfdestruct", WeaponKind::Beam);
         destruct.base.special = Some(true);
@@ -192,7 +191,11 @@ fn a_self_destruct_with_latinum_aboard_makes_the_latinum_blast_alone() {
             builder = builder.weapon(weapon.clone());
         }
         for unit in base.units() {
-            builder = builder.unit(unit.clone());
+            let mut unit = unit.clone();
+            if unit.odf == "fx_miner" {
+                unit.hardpoints = vec![Hardpoint { weapon: DefRef::new("fx_destruct"), node: "hp01".into(), arc: None }];
+            }
+            builder = builder.unit(unit);
         }
         let mut sim = game_with_content(builder.build().unwrap());
         let miner = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
