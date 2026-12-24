@@ -379,8 +379,9 @@ An `ordnancedefenseweapon` shoots down the ordnance flying at its craft or an
 ally in range. `validTargets` and `hitChance` go by the class of that ordnance,
 ordnance with `beneficial = 1` is left alone, and one it missed is not tried
 again. In `fleetops4` it takes all it can reach at once; in `fo4` it waits
-`shotDelay` after every attempt, hit or missed. STA64 does not let it shoot down
-artillery rounds yet, which the original does in Roots.
+`shotDelay` after every attempt, hit or missed. In `fo4` it also shoots
+artillery rounds down on their way, wherever they are aimed, unless its owner
+calls the firing side an ally; the round vanishes and does no damage.
 
 `isToggledOn` (absent: off) starts a Fleet Operations replacement weapon or
 utility weapon toggled on: its special button is lit from the start and stays

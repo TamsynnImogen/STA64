@@ -241,9 +241,9 @@ fn signed(r: &mut Reader, key: &str) -> Option<Fixed> {
 
 /// `key` with its table rows (`"name" value`). `None` when the key is absent.
 ///
-/// Rows may follow the base value on the key's own line; a row without a number counts as zero (every engine's
-/// reader of these tables takes each quoted name in the value's text, then a number or zero; read from the
-/// executable, static). A value that is one quoted text and nothing else is a base value, not a row.
+/// Rows may follow the base value on the key's own line; a row without a number counts as zero (the Armada II
+/// engine's reader, which the hooks share, takes each quoted name in the value's text, then a number or zero; read from
+/// the executable, static; Armada I's is not read and taken as the same). A value that is one quoted text and nothing else is a base value, not a row.
 pub(crate) fn lookup(r: &mut Reader, key: &str) -> Option<Lookup> {
     let raw = r.odf.raw(key)?.trim();
     let own_line = raw.find('"').filter(|&at| at > 0 || raw[1..].split_once('"').is_some_and(|(_, value)| !value.trim().is_empty()));
