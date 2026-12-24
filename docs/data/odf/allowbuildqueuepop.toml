@@ -7,6 +7,6 @@ purpose = "Whether the craft can be removed from the build queue"
 
 [support]
 status = "yes"
-note = "Fleet Operations builds: a queued craft whose class sets 0 cannot be taken out of the queue by the player. The class of the queued ITEM decides, not the builder's (read from the hooks, static): the cancel command, a click on the queue item and the queue drop of a stop each ask it, so the other items of the same queue still go. Scripts drop every item (ours). STA64: sta_sim production/mod.rs (locked) and ui/hud/status_gpu.rs (press_queue). No Roots file sets the key."
+note = "Fleet Operations builds: a queued craft whose class sets 0 cannot be taken out of the queue by the player. The class of the queued ITEM decides, not the builder's (read from the hooks, static): the cancel command and a click on the queue item each ask it, so the other items of the same queue still go. A stop, which empties the queue in STA64, spares such an item too (ours: the hooks do not gate a stop). A script's stop drops every item (ours). STA64: sta_sim production/mod.rs (locked) and ui/hud/status_gpu.rs (press_queue). No Roots file sets the key."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
