@@ -1,4 +1,4 @@
-# PR #0: additive model parts ignore the texture's alpha; additive and blended parts are lit
+# PR #2623: additive model parts ignore the texture's alpha; additive and blended parts are lit
 
 Evidence grade: measured for stock Armada II and Roots; read from the executables, static, for Armada I and Fleet
 Operations. The rows apply to SOD models in the Stock look; M3D models and the Remaster look are unchanged.
