@@ -54,6 +54,11 @@ pub(crate) fn mount_summary(root: &std::path::Path, vfs: &sta_vfs::Vfs) -> Strin
     format!("Install: {}\nMounted: {}  ({} FPQ archives)\nProfile: {profile}", root.display(), chain.join(" -> "), archives)
 }
 
+/// The detection's hint for the modder, for the log only: the summary above is also drawn on screen.
+pub(crate) fn mount_note(vfs: &sta_vfs::Vfs) -> Option<String> {
+    sta_content::Profile::detect_with_source(vfs).note.map(|n| format!("Note: {n}"))
+}
+
 /// `--where <asset>`: the profile and, for each name, every layer that
 /// provides it, winner first (#2213). A bare name (no folder) is also looked up
 /// the way the renderer and audio find textures, models and sounds.
@@ -179,6 +184,9 @@ pub fn run(mut cfg: LaunchConfig) {
     let report = diagnostics::Report::open();
     let (vfs, summary) = mount(&cfg, &report);
     println!("{summary}");
+    if let Some(note) = mount_note(&vfs) {
+        println!("{note}");
+    }
     if !cfg.where_assets.is_empty() {
         where_report(&vfs, &cfg.where_assets);
         return;

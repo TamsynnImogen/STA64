@@ -196,9 +196,9 @@ fn a_child_without_asset_version_reports_the_layer_that_decided_its_profile() {
     assert_eq!((d.profile, d.step), (Profile::Fo4, DetectStep::AssetVersion));
     assert_eq!(d.file.as_deref(), Some(t.0.join("Data/info.ini").as_path()));
 
-    t.write("Data/Mods/Parent/info.ini", "[Mod]\nName=Parent\nAssetVersion=30205\n");
+    t.write("Data/Mods/Parent/info.ini", "[Mod]\nName=Parent\nAssetVersion=20101\n");
     let d = Profile::detect_with_source(&t.mount());
-    assert_eq!((d.profile, d.step), (Profile::Fo3, DetectStep::AssetVersion), "the parent's own value is nearer than the host's");
+    assert_eq!((d.profile, d.step), (Profile::Sta2Classic, DetectStep::AssetVersion), "the parent's own value is nearer than the host's");
     assert_eq!(d.file.as_deref(), Some(t.0.join("Data/Mods/Parent/info.ini").as_path()));
-    assert!(d.to_string().contains("AssetVersion = 30205"), "{d}");
+    assert!(d.to_string().contains("AssetVersion = 20101"), "{d}");
 }

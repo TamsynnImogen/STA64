@@ -5,4 +5,4 @@
 - [?] Picking a Native mod in the front end after a stock base install (and back) switches between the Refit and Stock looks without a restart.
 
 ## Follow-ups
-- [ ] #2213: establish whether a mod that states no `AssetVersion` under a Roots host runs the Roots rules in the original (STA64 takes the profile from the nearest layer that states one, the host's `Data` included; not measured).
+- [x] #2213: it does (read from the hooks, static; the number never picks rules, #PRNUM). Was: establish whether a mod that states no `AssetVersion` under a Roots host runs the Roots rules in the original (STA64 takes the profile from the nearest layer that states one, the host's `Data` included; not measured).

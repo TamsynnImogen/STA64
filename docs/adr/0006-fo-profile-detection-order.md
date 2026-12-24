@@ -1,6 +1,6 @@
 # ADR 0006: Profile detection order for Fleet Operations installs
 
-- **Status:** accepted, with the [behaviour profile ranges amendment](#amendment-2026-12-03-behaviour-profile-ranges)
+- **Status:** accepted, with the [behaviour profile ranges amendment](#amendment-2026-12-03-behaviour-profile-ranges) and the [Roots install amendment](#amendment-2026-12-24-mods-inside-a-roots-install)
 - **Date:** 2026-11-12
 - **Deciders:** Proposed by Cedric Haase in #443; approved by Tammy (TamsynnImogen), who merged #443 on 2026-11-12.
 - **Relates to:** [FO_PROFILE_DETECTION.md](../FO_PROFILE_DETECTION.md) (CON-31 contract, implementation notes and tests), CON-43, [ADR 0004](0004-modding-v1.md) D4 and D5; supersedes the precedence list of the CON-31 contract
@@ -93,6 +93,7 @@ Not used:
   them. The per-profile review is kept outside the repository.
 - `AssetVersion = 30205` and similar values below 50000 do not select the Roots
   lineage; a mod designed for Fleet Operations 3.x is not a Roots mod.
+  *(Inside a Roots install this is replaced by the 2026-12-24 amendment.)*
 - Optional, mirroring the original: when a mod's `AssetVersion` is older than
   the lineage it loads under, emit a load **warning**. Never a refusal.
 - Content hashes of Classic loads change when they move from `Sta2Classic` to
@@ -158,3 +159,44 @@ Engine Edits uses `50000–59999` and keeps the historical `fo4` key in content
 identity, saves and explicit declarations. Values of `60000` and above select
 STA64's native rules. Per-mod and per-ODF overrides can enable implemented
 features under any of the six profiles.
+
+## Amendment 2026-12-24: mods inside a Roots install
+
+**Status:** accepted.
+
+**Problem.** By the ranges above, a mod that runs inside a Roots install but
+declares `AssetVersion=40000` got Fleet Operations 4's rules. The original gives
+it Roots' rules. Every Fleet Operations hook reads the number once, turns it into
+"fits this engine or not" and uses that only for a warning the player can dismiss
+and in the mod list. No rule depends on it; the engine of the install sets the
+rules (read from the hooks, static).
+
+**Rule.** When the declaration that decides is an `AssetVersion` in one of these
+ranges, and the host install is Roots, the profile is Roots' (Jan_B Engine Edits):
+
+- 40000 to 49999. The Roots engine takes 40000 up to its own number without a
+  warning.
+- 30000 to 39999. The Roots engine warns, and after the player continues runs
+  the mod by its own rules like any other.
+
+The host is Roots when its base `Data/info.ini` states an `AssetVersion` from
+50000 to 59999 and no `Profile` that names another one. The file is read for this
+fact even when `Data` is not mounted; nothing is mounted or merged from it. Its
+name is not used here, because the name matcher also fits other Fleet Operations
+installs.
+
+**Unchanged.** An explicit `Profile` in `info.ini` or `manifest.toml` wins, and is
+how a mod asks for other rules inside a Roots install. The order of the layers is
+the same. The Armada I and Armada II ranges and 60000 and above select their
+profile in every install: no original engine defines them, they are STA64's own.
+Mods in any other install follow the ranges.
+
+**Consequences.** The digest of an affected mod changes, so its earlier saves and
+replays are refused, as is a network game with a peer that runs the mod under
+other rules. The log names the rule that decided, and a line tells the modder that
+the number is lower than the install's.
+
+**Alternatives.** Asking the authors to raise the number: STA64 would still differ
+from the original for every mod that is not updated. Letting the install decide
+for every number: mods could no longer choose STA64's or a classic profile by
+`AssetVersion`.

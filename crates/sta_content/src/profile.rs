@@ -12,6 +12,9 @@
 //!    root `.sta`) for `profile`, then `info.ini` for `[Mod] Profile`, then
 //!    `[Mod] AssetVersion` for a defined range (see [`Profile::from_asset_version`]).
 //!    A child can override the behaviour of a parent whose assets it uses.
+//!    When an `AssetVersion` of a `HOSTED_BY_ROOTS` range decides and the host
+//!    install is Roots (`roots_host_version`), the profile is Roots': the
+//!    original engine never picks rules by that number.
 //! 2. **Armada I layout.** Any layer holds a `.zfs` archive. (An `addon/`
 //!    directory is not a signature: Armada II and FO ship one too, and a
 //!    real FO Roots install detected as Armada I on it.)
@@ -87,6 +90,14 @@ struct LayerInfo {
     ini: Ini,
     asset_version: Option<u32>,
 }
+
+/// The `AssetVersion` ranges, by the profile they name, whose mods run Roots' rules inside a Roots
+/// install. The original engine only checks the number for a warning the player can dismiss; the
+/// engine of the install sets the rules (read from the hooks, static; ADR 0006).
+const HOSTED_BY_ROOTS: &[Profile] = &[
+    Profile::FleetOps4,
+    Profile::Fo3,
+];
 
 impl Profile {
     /// Every profile, for tables and tests.
@@ -439,8 +450,9 @@ impl Profile {
         let host_data = host_data_dir(vfs);
         let fleetops_version = host_data.and_then(read_fleetops_version);
 
-        let (profile, step, file, detail) = Profile::decide(layers, &infos, host_data, &mut warnings);
-        Detection { profile, step, file, detail, fleetops_version, warnings }
+        let mut note = None;
+        let (profile, step, file, detail) = Profile::decide(layers, &infos, host_data, &mut warnings, &mut note);
+        Detection { profile, step, file, detail, fleetops_version, warnings, note }
     }
 
     fn decide(
@@ -448,14 +460,12 @@ impl Profile {
         infos: &[Option<LayerInfo>],
         host_data: Option<&Path>,
         warnings: &mut Vec<Warning>,
+        note: &mut Option<String>,
     ) -> (Profile, DetectStep, Option<PathBuf>, String) {
         // Layer priority comes first, then the declaration priority within a layer.
         for (layer, info) in layers.iter().zip(infos) {
             let info = info.as_ref();
-            let manifest_profile = sta_vfs::manifest::manifest_text(&layer.root)
-                .and_then(|text| sta_vfs::manifest::Manifest::parse(&text).ok())
-                .and_then(|manifest| manifest.profile.as_deref().and_then(Profile::from_name));
-            let explicit = manifest_profile
+            let explicit = manifest_profile(&layer.root)
                 .map(|p| (p, find_ci(&layer.root, "manifest.toml"), "manifest profile"))
                 .or_else(|| {
                     let info = info?;
@@ -483,6 +493,14 @@ impl Profile {
             if let Some((version, path)) = asset
                 && let Some(profile) = Profile::from_asset_version(version)
             {
+                if HOSTED_BY_ROOTS.contains(&profile)
+                    && let Some(host) = host_data.and_then(roots_host_version)
+                {
+                    *note = Some(format!(
+                        "AssetVersion {version} is lower than this Roots install's {host}. The mod runs with the Roots rules, as in the original; set AssetVersion={host}, or Profile= for other rules"
+                    ));
+                    return (Profile::Fo4, DetectStep::RootsHost, Some(path.clone()), format!("AssetVersion = {version}, host is Roots"));
+                }
                 return (profile, DetectStep::AssetVersion, Some(path.clone()), format!("AssetVersion = {version}"));
             }
         }
@@ -555,6 +573,8 @@ pub enum DetectStep {
     Zfs,
     /// A layer's own `AssetVersion`.
     AssetVersion,
+    /// A layer's own `AssetVersion` of an older Fleet Operations range, in a Roots install.
+    RootsHost,
     /// A fallback from the host install's base `Data/info.ini` name.
     HostBaseInfo,
     /// `[FleetOps] Version=3.x` in the host `Data/packages.ini`.
@@ -577,6 +597,8 @@ pub struct Detection {
     pub fleetops_version: Option<String>,
     /// Load warnings for malformed versions or conflicting declarations.
     pub warnings: Vec<Warning>,
+    /// A hint for the modder, for the start-up log only (not a load warning).
+    pub note: Option<String>,
 }
 
 impl std::fmt::Display for Detection {
@@ -619,6 +641,23 @@ fn host_data_dir(vfs: &Vfs) -> Option<&Path> {
         let mods = layer.root.parent().filter(|m| m.file_name().is_some_and(|name| name.eq_ignore_ascii_case("mods")))?;
         mods.parent().filter(|data| data.file_name().is_some_and(|name| name.eq_ignore_ascii_case("data")))
     })
+}
+
+/// The host's `AssetVersion` when its base `Data/info.ini` declares the Roots engine. The number is
+/// required: the name matcher also fits other Fleet Operations installs. A `Profile` there that
+/// names another profile wins over it, as on any layer.
+fn roots_host_version(data: &Path) -> Option<u32> {
+    let text = crate::strings::decode_text(&std::fs::read(find_ci(data, "info.ini")?).ok()?);
+    let version = sta_vfs::mods::Ini::parse(&text).asset_version()?.ok()?;
+    let explicit = manifest_profile(data).or_else(|| Ini::parse(&text).get("mod", "profile").and_then(Profile::from_name));
+    let roots = |profile| profile == Profile::Fo4;
+    (Profile::from_asset_version(version).is_some_and(roots) && explicit.is_none_or(roots)).then_some(version)
+}
+
+/// The `profile` of a layer's `manifest.toml`.
+fn manifest_profile(root: &Path) -> Option<Profile> {
+    let manifest = sta_vfs::manifest::Manifest::parse(&sta_vfs::manifest::manifest_text(root)?).ok()?;
+    manifest.profile.as_deref().and_then(Profile::from_name)
 }
 
 /// Use the loose metadata first, then the first mounted root `.sta` with

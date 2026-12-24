@@ -15,6 +15,7 @@ adr:
   - "0004 D4"
   - "0004 D5"
   - "0006 amendment 2026-12-03"
+  - "0006 amendment 2026-12-24"
 ---
 
 import StatusBadge from '../../../components/StatusBadge.astro';
@@ -42,7 +43,8 @@ AssetVersion=30205
 ```
 
 `AssetVersion` is the Fleet Operations scheme, major x 10000 + minor x 100 +
-patch, so `30205` is 3.2.5. The ranges below turn it into a profile.
+patch, so `30205` is 3.2.5. The ranges below turn it into a profile. A mod made
+for a Roots install should say `50000`.
 
 ### Declare it by name
 
@@ -122,6 +124,28 @@ Armada II when a `Data` layer exists; else `native`.
 
 The report says which step and file decided; see
 [checking your mod](../checking-your-mod/).
+
+### Mods inside a Roots install
+
+In the original, the engine of the install sets the rules. `AssetVersion` only
+decides whether a warning is shown at start-up. STA64 follows that for mods in a
+Roots install: with an `AssetVersion` from 30000 to 49999 they run the Roots
+rules (`fo4`), whatever the table says. The install counts as Roots when its own
+`Data/info.ini` has an `AssetVersion` from 50000 to 59999.
+
+The log shows it, with a note that the number is lower than the install's:
+
+```text
+Profile: Jan_B Engine Edits (RootsHost: AssetVersion = 40000, host is Roots; ...)
+```
+
+- Set `AssetVersion=50000` to remove the note. The original accepts it without a
+  warning. Do not leave the line out: the original then warns at every start.
+- Set `Profile=fleetops4` or `Profile=fo3` if you want those rules in a Roots
+  install. The original ignores the key.
+
+Other numbers work as in the table: 10000 to 29999 for the classic games, 60000
+and up for STA64.
 
 ### What a profile sets
 

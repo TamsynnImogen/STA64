@@ -620,6 +620,9 @@ fn remount(
         Ok(d) => {
             browser.mount_summary = crate::mount_summary(root, &vfs);
             info!("{}", browser.mount_summary.replace('\n', "; "));
+            if let Some(note) = crate::mount_note(&vfs) {
+                info!("{note}");
+            }
             browser.maps = d.screens.maps.iter().map(|m| m.def.name.clone()).collect();
             commands.insert_resource(SetupDraft::new(&d.screens));
             commands.insert_resource(d.screens.colours.clone());
