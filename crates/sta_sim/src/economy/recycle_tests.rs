@@ -538,13 +538,13 @@ fn refund(mut w: W) -> [f32; 4] {
 }
 
 /// The fractions are paid of what the owner pays for a build: 0.8 of 600 dilithium and 300 metal
-/// under the unit cost option and a computer seat's handicap. Fleet Operations 3 keeps the listed
-/// costs (interim: its hook has no fractions).
+/// under the unit cost option and a computer seat's handicap. The Fleet Operations 3
+/// hook has no fractions: a unit without amounts of its own returns no resources.
 #[test]
 fn a_fractional_refund_is_a_share_of_the_price_the_owner_pays() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         for (computer, percent, factor) in [(false, 100, 1.0), (false, 50, 0.5), (false, 150, 1.5), (true, 100, 0.3), (true, 50, 0.15)] {
-            let factor = if profile == Profile::Fo3 { 1.0 } else { factor };
+            let factor = if profile == Profile::Fo3 { 0.0 } else { factor };
             let got = refund(cost_factor_world(profile, computer, percent, None));
             // A truncated cost is up to one whole unit below the exact product.
             assert!((got[0] - 480.0 * factor).abs() < 1.0 && (got[2] - 240.0 * factor).abs() < 1.0, "{profile:?} computer {computer} {percent}: {got:?}");

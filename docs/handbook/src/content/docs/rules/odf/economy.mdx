@@ -268,8 +268,12 @@ Each profile reads the freighter and economy keys its original game reads:
   the owner pays for a build at that moment, in stock Armada II, Fleet
   Operations 4 and Roots: with the unit cost modifier and a computer player's
   cost handicap, rounded down to a whole number. The `recycle<Resource>`
-  amounts of the Fleet Operations profiles take the same factor, not rounded.
-  Fleet Operations 3 still pays its fractions of the listed cost for now.
+  amounts of the Fleet Operations profiles take the same factor, not rounded;
+  as the build price is rounded down, amounts equal to the full cost can return
+  a little more than was paid, under one unit per resource, as in the original.
+  Fleet Operations 3 pays only these amounts: a unit that sets none returns its
+  crew and no resources, and the recycling fractions only decide which yard it
+  goes to.
 
   ```ini
   // mymod_scout.odf: at a 50 percent unit cost modifier recycling
@@ -473,7 +477,7 @@ metalRecyclingFraction = 0.5
     officers are not scaled. In the Fleet Operations profiles the same factor,
     not rounded, scales the resource parts of the destroyed-unit cost below
     and the `recycle<Resource>` amounts. A recycle refund by fractions is a
-    share of that same handicapped cost (not yet in Fleet Operations 3). The computer player's own planner reads what it can afford, and what
+    share of that same handicapped cost (Fleet Operations 3 pays no fractions). The computer player's own planner reads what it can afford, and what
     it holds back for queued items, from the handicapped costs too.
 
   An entry the header leaves out takes the engine's own value. The easy and
@@ -542,7 +546,8 @@ metalRecyclingFraction = 0.5
   ```
 - **Recycling fractions.** `dilithiumRecyclingFraction` and
   `metalRecyclingFraction` set what a yard pays back; absent or negative, the
-  yard's race fraction applies.
+  yard's race fraction applies. Fleet Operations 3 uses them only to choose the
+  yard.
 - **Build lists.** Each game's engine reads a fixed number of `buildItem#`
   entries, counted from `buildItem0`: Armada I fewer than stock Armada II, the
   Fleet Operations hooks many more. Entries past that number are ignored in that

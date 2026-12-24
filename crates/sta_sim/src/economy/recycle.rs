@@ -26,8 +26,8 @@
 //!   (A2 `AddCrew`). Latinum is not returned. Then the unit leaves the world without dying.
 //!   The costs are what the owner pays for a build at that moment ([`crate::economy::Economy::build_cost`]):
 //!   the engine and the Fleet Operations 4 and Roots hooks read them through the team's cost
-//!   getters (S). INTERIM: Fleet Operations 3 keeps the listed costs. Its hook has no fractions: it
-//!   pays the authored amounts below, nothing where a unit sets none (S), which STA64 does not follow yet.
+//!   getters (S). The Fleet Operations 3 hook pays no fractions: only the authored amounts below,
+//!   so a unit that sets none returns its crew alone (S); there the fractions only choose the yard.
 //! - *End (S, ours).* Any other order, the yard's loss or the unit's end stops it; nothing is
 //!   refunded then.
 //!
@@ -158,7 +158,8 @@ impl Sim {
         (r.recycle_dilithium.unwrap_or(RACE_DEFAULT_FRACTION), r.recycle_metal.unwrap_or(RACE_DEFAULT_FRACTION))
     }
 
-    /// The costs the recycle fractions apply to, to compare facilities and to pay: what the owner
+    /// The costs the recycle fractions apply to, to compare facilities and (not in Fleet Operations 3)
+    /// to pay: what the owner
     /// pays for a build, in stock Armada II, Fleet Operations 4 and Roots (the team's cost getters:
     /// race rules, unit cost modifier and computer handicap, truncated; read from the executable
     /// and the hooks, static). INTERIM: Fleet Operations 3, a unit with explicit hook amounts and an
@@ -391,10 +392,12 @@ impl Sim {
         let bio = db.rules().cfg.biomatter_recycle_fraction.unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
         let paid = self.recycle_cost(db, owner, def);
         let cost = |i: usize| paid.get(i).copied().unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
-        // The hooks' amounts where any is set, in place of the fractions, times the owner's cost
-        // factor and not truncated (read from the three hooks, static).
+        // The hooks' amounts, times the owner's cost factor and not truncated. Fleet Operations 3 pays
+        // them alone, nothing for a unit without any; the other hooks fall back to the fractions
+        // (read from the three hooks, static).
         let factor = self.economy.amount_factor(owner);
-        let refund: Vec<(u8, Fixed)> = match def.repair.recycle_amounts {
+        let amounts = def.repair.recycle_amounts.or((db.profile() == Profile::Fo3).then_some([Fixed::ZERO; 4]));
+        let refund: Vec<(u8, Fixed)> = match amounts {
             Some(a) => (0u8..4).map(|s| (s, super::seat::scaled_amount(a[usize::from(s)], factor))).collect(),
             None => vec![(0u8, mul(cost(0), fd)), (2, mul(cost(2), fm)), (3, mul(cost(3), bio))],
         };
