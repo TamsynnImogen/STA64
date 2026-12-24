@@ -82,6 +82,8 @@ pub struct ContentDb {
     race_script: Arc<[crate::RaceScriptValues]>,
     /// `insufficientOfficersEvent` by race key and ODF stem (presentation only: never in the digest).
     race_officer_events: Arc<[(String, String)]>,
+    /// The races that call biomatter by its other name, by key and ODF stem (presentation only: never in the digest).
+    race_alternative_biomatter: Arc<[String]>,
     /// Each race key with the team colour table entry its race is drawn in in a scripted mission
     /// ([`crate::Races::mission_colour_entries`]; presentation only: never in the digest).
     race_colour_entries: Arc<[(String, u32)]>,
@@ -269,6 +271,12 @@ impl ContentDb {
         self.race_officer_events.iter().find(|(key, _)| key.eq_ignore_ascii_case(race.trim())).map(|(_, event)| event.as_str())
     }
 
+    /// Whether a player of `race` (race key or ODF stem in any case) reads the biomatter resource under its other
+    /// name: Roots, for a race whose `planetCrewAccumulationModifier` is zero (read from the executable, static).
+    pub fn race_alternative_biomatter(&self, race: &str) -> bool {
+        self.race_alternative_biomatter.iter().any(|key| key.eq_ignore_ascii_case(race.trim()))
+    }
+
     /// The colour a scripted mission draws an object of race `race` in: `race` is a unit's `race` value, which finds
     /// a race only when it equals the race file's `name` exactly, letter case included, as in the originals (read
     /// from the executables, static). The colour is the team colour table entry that race is looked up to ([`crate::Races::mission_colour_entries`]), the engine's null colour
@@ -293,6 +301,12 @@ impl ContentDb {
     /// This database with these race `insufficientOfficersEvent` names, as the race ODFs would give them.
     pub fn with_race_officer_events(mut self, events: Vec<(String, String)>) -> Self {
         self.race_officer_events = Arc::from(events);
+        self
+    }
+
+    /// This database with these races calling biomatter by its other name ([`Self::race_alternative_biomatter`]).
+    pub fn with_alternative_biomatter(mut self, races: Vec<String>) -> Self {
+        self.race_alternative_biomatter = Arc::from(races);
         self
     }
 
@@ -479,6 +493,7 @@ impl ContentDb {
         db.race_log_labels = Arc::from(races.log_label_table());
         db.race_script = Arc::from(races.script_values());
         db.race_officer_events = Arc::from(races.officer_event_table());
+        db.race_alternative_biomatter = Arc::from(races.alternative_biomatter());
         db.race_colour_entries = Arc::from(races.mission_colour_entries(profile));
         db.set_game_events(sta_assets::audio::Events::load(vfs).block_names().iter().cloned().collect());
         if profile.has_fo_hook() {
@@ -947,6 +962,13 @@ impl ContentDb {
         self.key(&name).and_then(|key| self.unit(key)).filter(|unit| unit.class.0 == "wormhole_obj")
     }
 
+    /// Whether a hit of ordnance from weapon `k` is registered by the craft it hits: its last attacker, the time of the
+    /// last enemy hit, the under-attack line and the distress call. `registerTargetHit = 0` turns that off under the
+    /// Fleet Operations hooks (read from the hooks, static); the damage is dealt all the same.
+    pub fn registers_target_hit(&self, k: ContentKey) -> bool {
+        self.weapon(k).is_none_or(|w| !w.fleet_policy.suppress_retaliation)
+    }
+
     pub fn weapon(&self, k: ContentKey) -> Option<&WeaponDef> {
         match self.defs.get(k.0 as usize) {
             Some((_, Def::Weapon(w))) => Some(w),
@@ -960,13 +982,6 @@ impl ContentDb {
             Def::Unit(u) => Some(u),
             _ => None,
         })
-    }
-
-    /// Whether a hit of ordnance from weapon `k` is registered by the craft it hits: its last attacker, the time of the
-    /// last enemy hit, the under-attack line and the distress call. `registerTargetHit = 0` turns that off under the
-    /// Fleet Operations hooks (read from the hooks, static); the damage is dealt all the same.
-    pub fn registers_target_hit(&self, k: ContentKey) -> bool {
-        self.weapon(k).is_none_or(|w| !w.fleet_policy.suppress_retaliation)
     }
 
     /// Weapon definitions in key order.
@@ -1601,6 +1616,7 @@ impl ContentBuilder {
             race_log_labels: Arc::default(),
             race_script: Arc::default(),
             race_officer_events: Arc::default(),
+            race_alternative_biomatter: Arc::default(),
             race_colour_entries: Arc::default(),
             game_events: Arc::default(),
             gift_denied: Arc::default(),
@@ -2285,6 +2301,8 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
                 .fixed("carrier_default", fighter.carriers.base)
                 .list("carriers", fighter.carriers.iter().map(|(odf, weight)| format!("{}:{}", quoted(odf), fixed_text(weight))))));
         }
+        // A fighter carries it in its own row above.
+        if u.fighter.is_none() && !u.clears_fog { c.flag("clears_fog", false); }
         if u.yard_research { c.flag("yard_research", true); }
         if let Some(allowed) = u.fleet_policy.gift_allowed { c.flag("gift_allowed", allowed); }
         let policy = u.fleet_policy;
@@ -2301,8 +2319,6 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
 
         ] {
             if enabled { c.flag(key, true); }
-        // A fighter carries it in its own row above.
-        if u.fighter.is_none() && !u.clears_fog { c.flag("clears_fog", false); }
         }
     }
     // Read by the Fleet Operations hooks and Native (`unit.rs`); absent everywhere else.

@@ -126,6 +126,9 @@ const INSUFFICIENT_CREW: &str = "InsufficientCrew";
 const INSUFFICIENT_LATINUM: &str = "InsufficientLatinum";
 const INSUFFICIENT_METAL: &str = "InsufficientMetal";
 const INSUFFICIENT_BIOMATTER: &str = "InsufficientBiomatter";
+/// Roots, for a local player whose race calls biomatter by its other name: the event it says instead of the biomatter
+/// one, wherever that would be said (lookup name; read from the executable, static).
+const ALTERNATIVE_INSUFFICIENT_BIOMATTER: &str = "EnemyDetected";
 
 /// Which end of a build an advisor line marks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,15 +208,16 @@ pub fn cancel_lines(profile: Profile, producer: &str, item: &UnitDef) -> Vec<&'s
 
 /// The advisor line of a start refused for `shortage` ([`SimEvent::StartRefused`]; Armada II family, read from the
 /// executable and the Fleet Operations hooks, static): `None` for officers, which say the team race's
-/// `insufficientOfficersEvent`. Resource ids as the sim's: dilithium, latinum, metal, biomatter. INTERIM: Roots sends
-/// the biomatter line elsewhere by a field of the local player's race that is not read, so it says nothing there.
-pub fn refusal_line(profile: Profile, shortage: Shortfall) -> Option<&'static str> {
+/// `insufficientOfficersEvent`. Resource ids as the sim's: dilithium, latinum, metal, biomatter. `alternative`: the
+/// local player's race calls biomatter by its other name ([`ContentDb::race_alternative_biomatter`]).
+pub fn refusal_line(shortage: Shortfall, alternative: bool) -> Option<&'static str> {
     match shortage {
         Shortfall::Resource(0) => Some(INSUFFICIENT_DILITHIUM),
         Shortfall::Crew => Some(INSUFFICIENT_CREW),
         Shortfall::Resource(1) => Some(INSUFFICIENT_LATINUM),
         Shortfall::Resource(2) => Some(INSUFFICIENT_METAL),
-        Shortfall::Resource(3) if profile != Profile::Fo4 => Some(INSUFFICIENT_BIOMATTER),
+        Shortfall::Resource(3) if alternative => Some(ALTERNATIVE_INSUFFICIENT_BIOMATTER),
+        Shortfall::Resource(3) => Some(INSUFFICIENT_BIOMATTER),
         _ => None,
     }
 }
@@ -988,7 +992,7 @@ fn run_voices(
                 if let Some(event) = st.race.as_deref().and_then(|race| db.race_officer_event(race)).filter(|n| known(n)) {
                     officer_lines.push(event.to_owned());
                 }
-            } else if let Some(name) = refusal_line(profile, shortage) {
+            } else if let Some(name) = refusal_line(shortage, st.race.as_deref().is_some_and(|race| db.race_alternative_biomatter(race))) {
                 speak(st, by, Line::Computer(name), None);
             }
         }
@@ -1156,14 +1160,14 @@ mod tests {
             swap.replace = sta_content::lifecycle::replace_def(&raw);
             builder = builder.weapon(swap);
         }
-        // A beneficial shot with no event of its own (a heal).
-        let mut heal = sta_content::WeaponDef::new("heal_shot", "photontorpedo", sta_content::WeaponKind::Projectile);
-        heal.base.beneficial = Some(true);
-        builder = builder.weapon(heal);
         // A shot whose hits its target does not register.
         let mut quiet = sta_content::WeaponDef::new("quiet_shot", "photontorpedo", sta_content::WeaponKind::Projectile);
         quiet.fleet_policy.suppress_retaliation = true;
         builder = builder.weapon(quiet);
+        // A beneficial shot with no event of its own (a heal).
+        let mut heal = sta_content::WeaponDef::new("heal_shot", "photontorpedo", sta_content::WeaponKind::Projectile);
+        heal.base.beneficial = Some(true);
+        builder = builder.weapon(heal);
         // A long-range special weapon (on no unit unless a test adds it) and a sensor upgrade pod (x1.5).
         let mut lance = sta_content::WeaponDef::new("lance", "lance", sta_content::WeaponKind::Beam);
         lance.range = sta_sim::Fixed::from_int(2000);
@@ -1580,7 +1584,8 @@ mod tests {
 
     /// #2318, #2319: a cancelled running build says the producer's cancel lines and a refused start the line of its
     /// first lack, officers the team race's `insufficientOfficersEvent`; the local player's own units only, Armada II
-    /// family only; Roots says no biomatter line.
+    /// family only. Roots says another event for the biomatter one when the local player's race names that resource
+    /// differently.
     #[test]
     fn a_cancel_and_a_refused_start_say_their_advisor_lines() {
         let world = |owner: u32, cv3: &str| {
@@ -1596,14 +1601,16 @@ mod tests {
                   ] }}"#
             )
         };
-        for (profile, said) in [
-            (Profile::Sta2Classic, vec![RESEARCH_CANCELLED, CONSTRUCTION_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, INSUFFICIENT_BIOMATTER]),
-            (Profile::FleetOps4, vec![RESEARCH_CANCELLED, RESEARCH_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, INSUFFICIENT_BIOMATTER]),
-            (Profile::Fo4, vec![RESEARCH_CANCELLED, RESEARCH_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL]),
-            (Profile::Sta1Classic, vec![]),
-            (Profile::Native, vec![]),
+        for (profile, alternative, said) in [
+            (Profile::Sta2Classic, false, vec![RESEARCH_CANCELLED, CONSTRUCTION_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, INSUFFICIENT_BIOMATTER]),
+            (Profile::FleetOps4, false, vec![RESEARCH_CANCELLED, RESEARCH_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, INSUFFICIENT_BIOMATTER]),
+            (Profile::Fo4, false, vec![RESEARCH_CANCELLED, RESEARCH_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, INSUFFICIENT_BIOMATTER]),
+            (Profile::Fo4, true, vec![RESEARCH_CANCELLED, RESEARCH_CANCELLED, "MadeUpShortOfOfficers", INSUFFICIENT_METAL, ALTERNATIVE_INSUFFICIENT_BIOMATTER]),
+            (Profile::Sta1Classic, false, vec![]),
+            (Profile::Native, false, vec![]),
         ] {
-            let with_event = || db(profile).with_race_officer_events(vec![("federation".into(), "MadeUpShortOfOfficers".into())]);
+            let with_event = || db(profile).with_race_officer_events(vec![("federation".into(), "MadeUpShortOfOfficers".into())])
+                .with_alternative_biomatter(if alternative { vec!["federation".into()] } else { Vec::new() });
             let cv3 = with_event().key("cv3").unwrap().0.to_string();
             for owner in [0, 1] {
                 let mut r = rig_as(&world(owner, &cv3), profile);
@@ -2316,13 +2323,6 @@ mod tests {
         assert_eq!(all, ["BaseUnderAttack", "EnemyEngaged"]);
     }
 
-    /// A hit by a beneficial weapon plays neither the fleet-engaged nor the base-under-attack line under the Fleet
-    /// Operations profiles (their hit hooks skip it); the stock Armada II engine plays them for every hit.
-    #[test]
-    fn a_beneficial_hit_is_silent_under_fleet_operations_only() {
-        let hit = |at: u32, target: u32, weapon: &str, db: &ContentDb| {
-            format!("{{ at: {at}, event: {{ Hit: {{ target: {target}, by: 9, weapon: {}, facing: 0, shield: 0, hull: 5, at: {{ x: 0, y: 0, z: 0 }} }} }} }}", db.key(weapon).unwrap().0)
-        };
     /// `registerTargetHit = 0`: such a hit says no under-attack line and does not start the after-combat time (the
     /// content layer reads the key under the Fleet Operations hooks only).
     #[test]
@@ -2340,6 +2340,13 @@ mod tests {
         }
     }
 
+    /// A hit by a beneficial weapon plays neither the fleet-engaged nor the base-under-attack line under the Fleet
+    /// Operations profiles (their hit hooks skip it); the stock Armada II engine plays them for every hit.
+    #[test]
+    fn a_beneficial_hit_is_silent_under_fleet_operations_only() {
+        let hit = |at: u32, target: u32, weapon: &str, db: &ContentDb| {
+            format!("{{ at: {at}, event: {{ Hit: {{ target: {target}, by: 9, weapon: {}, facing: 0, shield: 0, hull: 5, at: {{ x: 0, y: 0, z: 0 }} }} }} }}", db.key(weapon).unwrap().0)
+        };
         for profile in ALL_PROFILES {
             let db = db(profile);
             // A plain and a beneficial hit by the same shooter on the same unit in one frame: only the plain one announces.
