@@ -109,6 +109,7 @@ fn every_editable_row_counts_as_a_change() {
     ship.race = "red".into();
     ship.hull = Fixed::from_int(100);
     ship.shields.max = Fixed::from_int(50);
+    ship.crew = Fixed::from_int(40);
     ship.system_hit_points = [Fixed::from_int(40); 5];
     let content = sta_content::ContentDb::builder().unit(ship).build().unwrap();
     let (mut app, id) = app_with_content(content);
