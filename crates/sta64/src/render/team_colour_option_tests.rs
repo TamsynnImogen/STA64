@@ -18,15 +18,15 @@ fn content(profile: Profile) -> ContentRes {
 }
 
 #[test]
-fn only_roots_hides_team_colours_and_only_until_the_option_is_on() {
-    let on = Settings { roots_team_colors: true, ..default() };
+fn fleet_operations_4_and_roots_hide_team_colours_until_the_option_is_on() {
+    let on = Settings { team_colors: true, ..default() };
     for profile in EVERY {
-        let roots = profile == Profile::Fo4;
+        let hides = matches!(profile, Profile::FleetOps4 | Profile::Fo4);
         let content = content(profile);
-        assert_eq!(hidden(Some(&content), None), roots, "{profile:?}, no settings");
-        assert_eq!(hidden(Some(&content), Some(&Settings::default())), roots, "{profile:?}, default settings");
+        assert_eq!(hidden(Some(&content), None), hides, "{profile:?}, no settings");
+        assert_eq!(hidden(Some(&content), Some(&Settings::default())), hides, "{profile:?}, default settings");
         assert!(!hidden(Some(&content), Some(&on)), "{profile:?}, switched on");
-        assert_eq!(offered(profile), roots, "{profile:?}");
+        assert_eq!(offered(profile), hides, "{profile:?}");
     }
     assert!(!hidden(None, None), "no game mounted (the viewer)");
 }
@@ -60,7 +60,7 @@ fn drawn(app: &App, e: Entity) -> StandardMaterial {
 }
 
 fn switch(app: &mut App, on: bool) {
-    app.world_mut().resource_mut::<Settings>().roots_team_colors = on;
+    app.world_mut().resource_mut::<Settings>().team_colors = on;
 }
 
 /// A unit, a projection and a model ordnance: off, none shows a team colour; the option works both ways at once, and
@@ -164,7 +164,7 @@ fn a_painted_colour_is_the_authored_one_to_the_eye() {
 
 #[test]
 fn other_games_keep_their_team_colours() {
-    for profile in EVERY.into_iter().filter(|p| *p != Profile::Fo4) {
+    for profile in EVERY.into_iter().filter(|p| !matches!(p, Profile::FleetOps4 | Profile::Fo4)) {
         let mut app = app(profile);
         let root = app.world_mut().spawn(TeamColour(RED)).id();
         let own = material(&mut app, StandardMaterial { base_color: RED, ..default() });

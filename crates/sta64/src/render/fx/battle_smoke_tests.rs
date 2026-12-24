@@ -221,7 +221,7 @@ fn build_model(app: &mut App, model: &Model, root: Entity) {
             team: Color::WHITE,
             borg: false,
             sprites: &table,
-            damaged: false,
+            damage: crate::render::model_scene::DamageNodes::LeftOut,
             normal_maps: true,
             parts: Some(&mut parts),
             model_key: "battle_hull".into(),
@@ -534,7 +534,7 @@ fn battle_app() -> App {
     let bands = band_geometry(&model).expect("the authored bands");
     let down = app
         .world_mut()
-        .resource_scope(|w, mut meshes: Mut<Assets<Mesh>>| w.resource_scope(|_, mut mats: Mut<Assets<StockShotMaterial>>| build_assets(bands, &mut |_| Some(image.clone()), &mut meshes, &mut mats)))
+        .resource_scope(|w, mut meshes: Mut<Assets<Mesh>>| w.resource_scope(|_, mut mats: Mut<Assets<StockShotMaterial>>| build_assets(sta_content::Profile::Fo4, bands, &mut |_| Some(image.clone()), &mut meshes, &mut mats)))
         .expect("the authored bands' assets");
     app.insert_resource(down);
     app.insert_resource(ExplosionAssets::authored("cluster", "boomspr", "ring_tex", image));

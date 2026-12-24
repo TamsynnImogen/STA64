@@ -103,6 +103,7 @@ What this page is not:
 |---|---|---|---|---|
 | A player who picks a random side gets the HUD and button sounds of one fixed race. | Armada II family | The player gets the HUD and button sounds of the race that was drawn. | The wrong race's HUD would look like a bug. | Cedric, 2026-12-24 |
 | Stretches the HUD across a window that is wider or narrower than its layout. | All | Scales the HUD evenly, centres it and fills the rest of the window with the 3D view. The graphics options can bring the stretched HUD back. | Nobody drew the panels to be seen stretched. | Cedric, 2026-11-14 (ADR 0008 H1 to H3; the ADR itself is still proposed) |
+| Has a "Team Colors" setting, off by default, but hides its check box, so a player can turn it on only by editing a file. | Fleet Operations 4 | Shows the check box on the graphics page, as Roots does. It is off by default, as in the original. | Players who want to see team colours on ships can find the option. | Cedric, 2026-12-24 |
 | The blinking of icons in the effect bar starts counting when the display is built. | Fleet Operations, Roots | Counts from the start of the match, so the icons blink at the same pace but not at the same moment. | Not visible without a side-by-side comparison. | Cedric, 2026-12-24 |
 | A special weapon for which neither its own ODF nor a file it includes sets `buttonBorder` gets a border picked by whatever was in memory. | Armada I | Draws no border. | Garbage cannot be copied. | Cedric, 2026-12-24 |
 

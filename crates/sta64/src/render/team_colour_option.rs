@@ -1,18 +1,19 @@
-//! The player's "Team Colors" option of Roots (`Settings::roots_team_colors`): off by default, and off, no model shows
+//! The player's "Team Colors" option of Fleet Operations 4 and Roots (`Settings::team_colors`): off by default, and off, no model shows
 //! a team or race colour.
 //!
-//! The rule and its grades (Roots):
+//! The rule and its grades (both games):
 //!
 //! - **One switch for every model.** A `team*` face group takes the shared team colour (`render::shared_team_colour`)
 //!   only while the option is on; off, it is lit with the colours its own lighting material carries. Ships, stations,
 //!   building sites, placement ghosts, last-seen copies, projections, model ordnance and flying debris all go through
-//!   it, whatever the kind of game (read from the executable and the hook, static; measured for units and projections).
+//!   it, whatever the kind of game (read from the executable and the hook, static; measured for ships in both, for
+//!   stations in Fleet Operations 4 and for projections in Roots).
 //! - **Textures.** Off, a model that is read takes `<texture>_ntc` in place of a texture where that file exists
 //!   (hook, static). The original picks it when the model is read; STA64 switches it at once with the option.
 //! - **What it leaves alone.** The radar, the strategic marks, the selection, sprites and beams, bars and lists read
 //!   the player's colour themselves (static).
-//! - **Which games.** Fleet Operations 4 (Evolution) has the same setting, also off by default, but hides its check box;
-//!   STA64 keeps drawing its team colours there (docs/todo). The other games have no such option.
+//! - **Which games.** Fleet Operations 4 (Evolution) and Roots, off by default in both (measured). Fleet Operations 4
+//!   hides the check box; STA64 shows it there too (docs/DIFFERENCES.md). The other games have no such option.
 //!
 //! Client-only: the simulation keeps every player's colour, and mission scripts read and set it as before.
 
@@ -36,12 +37,12 @@ pub fn plain_texture_name(diffuse: &str) -> String {
 
 /// Whether the game of `profile` offers the option to the player.
 pub fn offered(profile: Profile) -> bool {
-    profile == Profile::Fo4
+    matches!(profile, Profile::FleetOps4 | Profile::Fo4)
 }
 
 /// Whether models are drawn without team colours now. Without settings (a headless run) the default holds.
 pub fn hidden(content: Option<&ContentRes>, settings: Option<&Settings>) -> bool {
-    content.is_some_and(|c| offered(c.0.profile())) && !settings.is_some_and(|s| s.roots_team_colors)
+    content.is_some_and(|c| offered(c.0.profile())) && !settings.is_some_and(|s| s.team_colors)
 }
 
 /// A texture and the one that replaces it while team colours are off.

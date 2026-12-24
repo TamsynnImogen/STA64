@@ -79,6 +79,32 @@ fn direct_data_launch_mounts_the_selected_mod_from_arguments_or_a_managed_sessio
             "{output}"
         );
     }
+
+    // The profile line of the start-up log names the active mod and its parents, or says that none is active: a mod may
+    // carry its host's name and version. Before: the same line with and without the mod.
+    let child = data.join("Mods/Survey Child");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(child.join("info.ini"), "[Mod]\nParentMod=Survey Mod\n").unwrap();
+    for (selected, want) in [
+        (None, "; no mod active"),
+        (Some("Survey Mod"), "; active mod Survey Mod"),
+        (Some("Survey Child"), "; active mod Survey Child over Survey Mod"),
+    ] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sta64"));
+        cmd.arg("--install-root").arg(&data);
+        if let Some(name) = selected {
+            cmd.args(["--mod", name]);
+        }
+        let report = cmd
+            .args(["--where", "bzn/survey.bzn"])
+            .env("STA64_DATA_DIR", tmp.join("user"))
+            .env("STA64_AUTOMATED", "1")
+            .output()
+            .unwrap();
+        let output = String::from_utf8_lossy(&report.stdout);
+        let profile = output.lines().find(|line| line.starts_with("Profile: "));
+        assert!(profile.is_some_and(|line| line.ends_with(want)), "{selected:?}: {output}");
+    }
     fs::remove_dir_all(tmp).unwrap();
 }
 

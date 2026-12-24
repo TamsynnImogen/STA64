@@ -132,7 +132,8 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, m: &StandardMate
     let l = part.stock.unwrap_or(StockLight { ambient: [0.0; 3], diffuse: [1.0; 3], specular: [0.0; 3], power: 1.0, model: 2 });
     // `mamb.w` 1: the scene's ambient light multiplies the material's ambient colour; 2 (an Armada I
     // install): the two are added, as the engine's vertex lighting starts each vertex from their sum
-    // (read from the executable, static; see `hulls.wesl`'s `shade_stock`).
+    // (read from the executable, static; see `hulls.wesl`'s `shade_stock`). A bump-mapped part of the
+    // Armada II family takes neither (there).
     p.mamb = Vec3::from(l.ambient).extend(if armada_one { 2.0 } else { 1.0 });
     p.mdif = Vec3::from(l.diffuse).extend(0.0);
     if armada_one && part.team_face {

@@ -112,7 +112,7 @@ fn classic_defiant_has_visible_opaque_hull_parts() {
                     team: Color::WHITE,
                     borg: false,
                     sprites: &sprites,
-                    damaged: false,
+                    damage: crate::render::model_scene::DamageNodes::LeftOut,
                     normal_maps: false,
                     parts: None,
                     model_key: path.clone(),

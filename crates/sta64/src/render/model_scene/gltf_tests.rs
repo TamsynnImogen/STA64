@@ -78,7 +78,7 @@ fn spawn_fixture(
             team: Color::WHITE,
             borg: false,
             sprites: &sprites,
-            damaged: false,
+            damage: crate::render::model_scene::DamageNodes::LeftOut,
             normal_maps,
             parts: Some(parts),
             model_key: "fx_cruiser.glb".into(),

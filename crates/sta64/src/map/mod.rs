@@ -1732,7 +1732,7 @@ fn rebuild(
                     team: neutral,
                     borg: false,
                     sprites: &tables.0,
-                    damaged: false,
+                    damage: crate::render::model_scene::DamageNodes::LeftOut,
                     normal_maps: true,
                     parts: Some(&mut parts),
                     model_key: path,
@@ -1885,9 +1885,9 @@ fn rebuild(
             team,
             borg: false,
             sprites: &tables.0,
-            // A unit of the sim keeps its damage-state nodes in the tree: `render::units::show_damage`
+            // A unit of the sim keeps its state nodes in the tree: `render::units::show_damage`
             // shows them while the unit's systems are offline, as for a unit drawn by `attach_models`.
-            damaged: is_sim_object,
+            damage: crate::render::units::damage_nodes_for(def, is_sim_object),
             normal_maps: true,
             parts: Some(&mut parts),
             model_key: path,
@@ -1920,7 +1920,7 @@ fn rebuild(
             team: Color::WHITE,
             borg: false,
             sprites: &tables.0,
-            damaged: false,
+            damage: crate::render::model_scene::DamageNodes::LeftOut,
             normal_maps: false,
             parts: Some(&mut parts),
             model_key: String::new(),
