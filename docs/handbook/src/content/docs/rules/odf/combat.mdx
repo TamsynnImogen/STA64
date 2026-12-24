@@ -29,6 +29,7 @@ sources:
   - crates/sta_sim/src/nebula/shields.rs
   - crates/sta_sim/src/repair/service.rs
   - crates/sta_sim/src/repair/retreat.rs
+  - crates/sta_sim/src/repair/downed_shields.rs
   - crates/sta_sim/src/combat/boarding.rs
   - crates/sta64/src/sim_link.rs
   - crates/sta64/src/audio/sfx.rs
@@ -117,10 +118,17 @@ maximum hull and hull share otherwise), or when its crew share falls below
 `crewRetreatRatio` (for classes with positive crew cost and sufficient team crew
 reserve). While idle in Armada II, Fleet Operations and Roots, the same check
 runs without the recent-hit requirement and uses `crewRedStatus` in place of
-`crewRetreatRatio`. Starbases and special-forces craft are skipped. Under Fleet
-Operations and Roots, when no eligible repair yard is available, the craft warps
-to a point at its team's start instead (an interim stand-in: the point the original
-uses is not established yet).
+`crewRetreatRatio`; not in missions, and not while the craft has a target it may
+fire at. Starbases and special-forces craft are skipped. With the shield
+generator destroyed the shield or hull share always counts as too low; with the
+generator only switched off, by a weapon or a script, it counts as too low only
+if no shields were left at that moment.
+
+Under Fleet Operations and Roots, when no eligible repair yard is available or
+the craft has `canShipyardRepair = 0`, it warps to an open spot at the base its
+computer player is building at. A computer player that has founded no base has no
+such place, and its craft fight on. In Armada II a craft without a yard always
+fights on.
 
 A weapon with `restrictFireArc = 1` fires only at targets within `fireArc`
 radians of the bow, either side. Under the Armada II, Fleet Operations and Roots

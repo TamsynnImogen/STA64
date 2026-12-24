@@ -6,9 +6,11 @@ use std::sync::Arc;
 use sta_content::{ContentDb, MapDef, Profile, RaceBoarding, RaceRepair, StartPos, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3, TICK_HZ};
 
-use crate::command::{Command, CommandKind, Edit, Order};
+use crate::command::{AlertState, Command, CommandKind, Edit, Order, Subsystem};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
+
+const AHEAD: (Fixed, Fixed) = (Fixed::ZERO, Fixed::ONE);
 
 fn v(x: i32, z: i32) -> Vec3 {
     Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
@@ -301,38 +303,231 @@ fn starbase_and_special_forces_craft_are_skipped() {
     assert_eq!(sim.repairs().yard_of(sb_craft), None, "is_starbase craft skipped");
 }
 
+/// A cruiser of the computer seat below its retreat strength, hit just now while attacking a cruiser of seat 2,
+/// under `profile` with no yard. `before` runs ahead of the tick that decides.
+fn yardless(profile: Profile, before: impl FnOnce(&mut Sim)) -> (Sim, EntityId, EntityId) {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.15), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |_| {},
+    );
+    // The start position is no fallback.
+    let starts = vec![StartPos { slot: 1, pos: v(3000, -3000), heading: AHEAD }];
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), starts);
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 2000), AHEAD).unwrap();
+    sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
+    sim.unit_mut(ship).unwrap().hull[0] = Fixed::from_int(200);
+    order_attack(&mut sim, PlayerId(1), ship, enemy);
+    before(&mut sim);
+    stamp_hit(&mut sim, ship);
+    sim.step(&[]);
+    (sim, ship, enemy)
+}
+
+const HOOKS: [Profile; 3] = [Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
 #[test]
-fn fo_hooks_warp_to_rally_point_when_no_yard_exists_while_stock_a2_does_not() {
-    let rally = v(-3000, -3000);
-    let starts = vec![StartPos { slot: 1, pos: rally, heading: (Fixed::ZERO, Fixed::ONE) }];
-    for (profile, expects_warp) in [
-        (Profile::Fo3, true),
-        (Profile::FleetOps4, true),
-        (Profile::Fo4, true),
-        (Profile::Sta2Classic, false),
-    ] {
-        let db = make_db(
-            profile,
-            RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.15), ..RaceBoarding::default() },
-            RaceRepair::default(),
-            |_| {},
-        );
-        let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), starts.clone());
-        let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 2000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+fn without_a_yard_a_hook_craft_warps_to_its_sides_current_base() {
+    let (first, second) = (v(-3000, -3000), v(-2500, 2500));
+    for profile in HOOKS {
+        let (sim, ship, _) = yardless(profile, |sim| assert!(sim.set_base_site(PlayerId(1), first)));
+        assert_eq!(sim.weapons.attack_of(ship), None, "{profile:?}: the attack ends");
+        assert_eq!(sim.unit(ship).unwrap().target, Some(first), "{profile:?}");
+        let (sim, ship, _) = yardless(profile, |sim| {
+            sim.set_base_site(PlayerId(1), first);
+            sim.set_base_site(PlayerId(1), second);
+        });
+        assert_eq!(sim.unit(ship).unwrap().target, Some(second), "{profile:?}: the base moved");
+    }
+    let (sim, ship, enemy) = yardless(Profile::Sta2Classic, |_| {});
+    assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "stock Armada II has no fallback");
+}
 
-        sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
-        sim.unit_mut(ship).unwrap().hull[0] = Fixed::from_int(200);
-        order_attack(&mut sim, PlayerId(1), ship, enemy);
-        stamp_hit(&mut sim, ship);
-        sim.step(&[]);
+#[test]
+fn without_a_base_a_hook_craft_fights_on() {
+    for profile in HOOKS {
+        // A starbase of its own founds nothing by itself.
+        let (sim, ship, enemy) = yardless(profile, |sim| {
+            let station = sim.content.as_ref().unwrap().key("fx_station").unwrap();
+            sim.spawn_def(station, PlayerId(1), v(-1000, -1000), AHEAD).unwrap();
+        });
+        assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "{profile:?}");
+        assert!(!sim.view().is_retreating(ship), "{profile:?}");
+    }
+}
 
-        if expects_warp {
-            assert_eq!(sim.weapons.attack_of(ship), None, "{profile:?}: attack cancelled on fallback warp");
-            assert_eq!(sim.unit(ship).unwrap().target, Some(rally), "{profile:?}: warps to rally point");
-        } else {
-            assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "{profile:?}: stock A2 has no fallback warp");
+#[test]
+fn a_captured_base_is_still_the_fallback_and_a_taken_spot_is_passed_over() {
+    let site = v(-3000, -3000);
+    for profile in HOOKS {
+        let (sim, ship, _) = yardless(profile, |sim| {
+            sim.set_base_site(PlayerId(1), site);
+            let station = sim.content.as_ref().unwrap().key("fx_station").unwrap();
+            sim.spawn_def(station, PlayerId(2), site, AHEAD).unwrap();
+        });
+        assert_eq!(sim.weapons.attack_of(ship), None, "{profile:?}: the side's site stands");
+        let to = sim.unit(ship).unwrap().target.expect("it is on its way");
+        assert_ne!(to, site, "{profile:?}: the station stands there");
+        assert!(crate::combat::weapons::flat(to, site).1 < Fixed::from_int(1500), "{profile:?}: an open spot beside it, {to:?}");
+    }
+}
+
+/// A cruiser of the computer seat with whole hull and shields and its yard, attacking and just hit; `shields_off`
+/// takes its generator down first.
+fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, EntityId)) -> bool {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |u| if u.odf == "fx_cruiser" { u.system_hit_points = [Fixed::from_int(100); 5]; },
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
+    let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 4000), AHEAD).unwrap();
+    sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::from_int(shields);
+    order_attack(&mut sim, PlayerId(1), ship, enemy);
+    shields_off(&mut sim, ship);
+    sim.step(&[]);
+    assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}: not hit yet");
+    // Shields shot away while the generator is off do not count.
+    sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::ZERO;
+    // The record is saved and hashed. (The test's stand-in effect names no weapon, so a snapshot refuses it.)
+    if !sim.specials.a2_held(ship, Subsystem::Shields, sim.clock) {
+        let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert_eq!((loaded.digest(), loaded.downed_shields.rows()), (sim.digest(), sim.downed_shields.rows()));
+        sim = loaded;
+    }
+    stamp_hit(&mut sim, ship);
+    sim.step(&[]);
+    sim.repairs().yard_of(ship).is_some()
+}
+
+#[test]
+fn a_generator_lost_to_damage_sends_the_craft_off_and_a_disabled_one_only_without_shields() {
+    let switch_off = |sim: &mut Sim, id| {
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(id, Subsystem::Shields, false)));
+    };
+    let destroy = |sim: &mut Sim, id| {
+        let n = crate::combat::damage::system(Subsystem::Shields);
+        sim.subsystems.edit(id, |row| {
+            row.damage[n] = Fixed::from_int(100).to_bits();
+            row.off |= 1 << n;
+        });
+    };
+    let effect = |sim: &mut Sim, id| sim.specials.hold_a2_for_test(id, Subsystem::Shields, sim.clock + 100);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(downed(profile, 200, destroy), "{profile:?}: destroyed, although the hull is whole");
+        assert!(!downed(profile, 1, switch_off), "{profile:?}: a script, one point left: compared in points");
+        assert!(!downed(profile, 1, effect), "{profile:?}: an effect, one point left");
+        assert!(downed(profile, 0, effect), "{profile:?}: an effect, no shields left");
+        assert!(downed(profile, 0, switch_off), "{profile:?}: a script, no shields left");
+    }
+}
+
+/// A computer craft under Armada I's shield disruptor leaves no record: its game has none, and a snapshot with one is
+/// refused.
+#[test]
+fn an_armada_one_craft_under_a_shield_disruptor_saves_and_loads() {
+    let db = make_db(Profile::Sta1Classic, RaceBoarding::default(), RaceRepair::default(), |_| {});
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
+    sim.step(&[]);
+    sim.specials.hold_a1_shields_for_test(ship, sim.clock + 100);
+    sim.step(&[]);
+    assert!(sim.specials.shields_held(ship, sim.clock));
+    assert!(sim.downed_shields.is_empty());
+    let loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(loaded.digest(), sim.digest());
+}
+
+#[test]
+fn a_malformed_record_of_downed_shields_is_refused() {
+    use crate::snapshot::chain;
+    // The last record before the build fingerprint.
+    const RECORD: usize = chain::LEN - 2;
+    let scene = |profile| {
+        let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |u| if u.odf == "fx_cruiser" { u.system_hit_points = [Fixed::from_int(100); 5]; });
+        let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+        let ids = [0, 600].map(|z| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, z), AHEAD).unwrap());
+        (sim.snapshot(), db, ids)
+    };
+    let with = |bytes: &[u8], rows: Vec<(EntityId, Fixed)>| chain::with(bytes, RECORD, chain::enc(&rows));
+    let one = Fixed::ONE;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (bytes, db, [a, b]) = scene(profile);
+        assert!(Sim::from_snapshot(&with(&bytes, vec![(a, one), (b, Fixed::ZERO)]), Some(Arc::clone(&db))).is_ok(), "{profile:?}");
+        for bad in [vec![(b, one), (a, one)], vec![(a, one), (a, one)], vec![(a, -one)], vec![(EntityId(999), one)]] {
+            assert_eq!(chain::corrupt(&with(&bytes, bad), Some(Arc::clone(&db))), "downed shields out of order", "{profile:?}");
         }
+    }
+    let (bytes, db, [a, _]) = scene(Profile::Sta1Classic);
+    assert_eq!(chain::corrupt(&with(&bytes, vec![(a, one)]), Some(db)), "downed shields out of order", "no such record in Armada I");
+}
+
+/// A mission script's AI-team flag decides whose craft retreat: a computer seat made human stays, a human seat with
+/// the flag on goes.
+#[test]
+fn a_scripts_ai_team_flag_decides_whose_craft_retreat() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (control, edit, goes) in [
+            (Control::Ai(String::new()), None, true),
+            (Control::Ai(String::new()), Some(Edit::AiTeam { seat: PlayerId(1), ai: false, lobby: true }), false),
+            (Control::Human, None, false),
+            (Control::Human, Some(Edit::AiTeam { seat: PlayerId(1), ai: true, lobby: false }), true),
+        ] {
+            let db = make_db(
+                profile, RaceBoarding { retreat_strength: fx(0.50), ..RaceBoarding::default() }, RaceRepair::default(), |_| {},
+            );
+            let mut sim = make_sim(Arc::clone(&db), control, Vec::new());
+            if let Some(edit) = &edit {
+                assert!(sim.apply_edit(PlayerId::SCRIPT, edit));
+            }
+            let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+            let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
+            let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 2000), AHEAD).unwrap();
+            let u = sim.unit_mut(ship).unwrap();
+            (u.hull[0], u.shields.now[0]) = (Fixed::from_int(200), Fixed::ZERO);
+            order_attack(&mut sim, PlayerId(1), ship, enemy);
+            stamp_hit(&mut sim, ship);
+            sim.step(&[]);
+            assert_eq!(sim.repairs().yard_of(ship), goes.then_some(yard), "{profile:?}, {edit:?}");
+        }
+    }
+}
+
+/// Whether an idle, damaged cruiser of the computer seat leaves for its yard, at `alert`, with an enemy in reach
+/// or none, in a scripted mission or not.
+fn idle_leaves(profile: Profile, alert: AlertState, enemy: bool, mission: bool) -> bool {
+    let db = make_db(
+        profile,
+        RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |_| {},
+    );
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+    sim.scripted_mission = mission;
+    sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
+    if enemy {
+        sim.spawn_def(db.key("fx_station").unwrap(), PlayerId(2), v(0, 850), AHEAD).unwrap();
+    }
+    sim.edit_alert(ship, alert);
+    let u = sim.unit_mut(ship).unwrap();
+    (u.hull[0], u.shields.now[0]) = (Fixed::from_int(200), Fixed::ZERO);
+    sim.step(&[]);
+    sim.repairs().yard_of(ship).is_some()
+}
+
+#[test]
+fn an_idle_craft_stays_in_missions_and_while_it_holds_a_target() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(idle_leaves(profile, AlertState::Yellow, false, false), "{profile:?}: nothing to fire at");
+        assert!(!idle_leaves(profile, AlertState::Yellow, true, false), "{profile:?}: a target in reach");
+        assert!(idle_leaves(profile, AlertState::Green, true, false), "{profile:?}: green alert fires at nothing");
+        assert!(!idle_leaves(profile, AlertState::Yellow, false, true), "{profile:?}: a mission");
     }
 }
 
@@ -379,9 +574,8 @@ fn armada_one_ai_attacking_craft_retreats_on_shield_or_crew_branch() {
 }
 
 #[test]
-fn fo_can_shipyard_repair_false_falls_back_to_warp_even_with_a_yard_and_prefers_latest_base() {
-    let start_pos = v(-3000, -3000);
-    let starts = vec![StartPos { slot: 1, pos: start_pos, heading: (Fixed::ZERO, Fixed::ONE) }];
+fn fo_can_shipyard_repair_false_falls_back_to_the_base_even_with_a_yard() {
+    let base = v(-2000, 1500);
     let db = make_db(
         Profile::Fo4,
         RaceBoarding { retreat_strength: fx(0.50), crew_retreat_ratio: fx(0.15), ..RaceBoarding::default() },
@@ -389,16 +583,12 @@ fn fo_can_shipyard_repair_false_falls_back_to_warp_even_with_a_yard_and_prefers_
         |u| {
             if u.odf == "fx_cruiser" {
                 u.repair.can_shipyard_repair = Some(false);
-            } else if u.odf == "fx_station" {
-                u.is_starbase = true;
             }
         },
     );
-    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), starts);
+    let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
     let _yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
-    let _older_base = sim.spawn_def(db.key("fx_station").unwrap(), PlayerId(1), v(-1000, -1000), (Fixed::ZERO, Fixed::ONE)).unwrap();
-    let latest_base_pos = v(-2000, 1500);
-    let _latest_base = sim.spawn_def(db.key("fx_station").unwrap(), PlayerId(1), latest_base_pos, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim.set_base_site(PlayerId(1), base);
     let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
     let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 2000), (Fixed::ZERO, Fixed::ONE)).unwrap();
 
@@ -410,7 +600,7 @@ fn fo_can_shipyard_repair_false_falls_back_to_warp_even_with_a_yard_and_prefers_
 
     assert_eq!(sim.repairs().yard_of(ship), None, "canShipyardRepair = 0 refuses yard repair");
     assert_eq!(sim.weapons.attack_of(ship), None, "attack cancelled when fallback warp accepted");
-    assert_eq!(sim.unit(ship).unwrap().target, Some(latest_base_pos), "warps to most recently founded base");
+    assert_eq!(sim.unit(ship).unwrap().target, Some(base), "warps to its side's base");
 }
 
 #[test]

@@ -460,6 +460,9 @@ impl Sim {
             });
         }
         self.specials.copy_timed_disables(source.id, new, present, self.clock);
+        if present & (1 << crate::combat::damage::system(crate::command::Subsystem::Shields)) != 0 {
+            self.copy_downed_shields(source.id, new);
+        }
         if db.profile() == sta_content::Profile::Fo4 {
             self.recrew.copy_pending(source.id, &unit, db);
         }
@@ -959,9 +962,9 @@ impl Sim {
             if warp_in {
                 // The offset in world axes, then the open-spot search with nothing left out.
                 let goal = Vec3 { x: warp_goal.x + x, y: warp_goal.y + y, z: warp_goal.z + z };
-                at = self.open_replacement_position(db, key, EntityId::NONE, goal);
+                at = self.open_spot(db, key, EntityId::NONE, goal);
             } else if options.find_open_spot || options.warp_in {
-                at = self.open_replacement_position(db, key, id, at);
+                at = self.open_spot(db, key, id, at);
             }
             let craft = db.unit(key).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft);
             // A craft warping in starts off the map, the offset turned with the start's facing. A
@@ -971,12 +974,12 @@ impl Sim {
                 Some((start, (fx, fz))) => {
                     let mut entry = Vec3 { x: start.x + fz * x + fx * z, y: start.y + y, z: start.z - fx * x + fz * z };
                     if options.find_open_spot {
-                        entry = self.open_replacement_position(db, key, id, entry);
+                        entry = self.open_spot(db, key, id, entry);
                     }
                     (entry, (fx, fz))
                 }
                 None if options.warp_in && !warp_in && (at.x != source.pos.x || at.z != source.pos.z) => {
-                    (self.open_replacement_position(db, key, id, source.pos), source.heading)
+                    (self.open_spot(db, key, id, source.pos), source.heading)
                 }
                 None => (at, source.heading),
             };
@@ -1241,13 +1244,14 @@ impl Sim {
         }
     }
 
-    /// The open-spot search for a result of class `key` near `origin`, `source` left out. The
+    /// The open-spot search for a craft of class `key` near `origin`, `source` left out: a replacement's
+    /// result, or a computer craft falling back to its base ([`Sim::step_ai_retreat`]). The
     /// Fleet Operations hooks call the engine's search, which first moves the point into the map
     /// shrunk by `MAP_EDGE_BUFFER` plus [`OPEN_SPOT_EDGE_EXTRA`] (whole units, toward zero), skips
     /// every candidate not strictly inside the map shrunk by `MAP_EDGE_BUFFER`, and answers that
     /// moved point when nothing fits (read from the executable, static). The candidates themselves
     /// are STA64's own ring (INTERIM, #2300); Native has no map edge rule here.
-    fn open_replacement_position(&self, db: &ContentDb, key: ContentKey, source: EntityId, origin: Vec3) -> Vec3 {
+    pub(crate) fn open_spot(&self, db: &ContentDb, key: ContentKey, source: EntityId, origin: Vec3) -> Vec3 {
         let edge = db.profile().has_fo_hook().then(|| db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO));
         let origin = match edge {
             Some(buffer) => {
@@ -1924,7 +1928,7 @@ CrewCost = -30
                     (at(300, -half + 10), at(300, -edge)),
                     (at(300, 400), at(300, 400)),
                 ] {
-                    let found = sim.open_replacement_position(&db, new, EntityId::NONE, origin);
+                    let found = sim.open_spot(&db, new, EntityId::NONE, origin);
                     assert_eq!(found, if fo { moved } else { origin }, "{profile:?} {buffer:?} {origin:?}");
                 }
             }
@@ -2671,6 +2675,23 @@ CrewCost = -30
             assert_eq!(sim.specials.a2_held(made, Subsystem::LifeSupport, sim.clock), hooked, "{profile:?}: timed disable");
             sim.step(&[]);
             assert!(!sim.system_switched_off(made, 4), "{profile:?}: sensors back on");
+        }
+    }
+
+    /// A craft whose shield generator a script switched off keeps, as its replacement, the shield points it had then: a
+    /// computer player's retreat test reads them (`repair::downed_shields`).
+    #[test]
+    fn a_switched_off_shield_generator_keeps_its_recorded_points_under_the_hooks() {
+        use crate::command::{Edit, Subsystem};
+        for profile in HOOKS {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "", with_systems);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let left = Fixed::from_int(30);
+            sim.unit_mut(source).unwrap().shields.now[0] = left;
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(source, Subsystem::Shields, false)));
+            assert_eq!(sim.downed_shields.rows(), [(source, left)], "{profile:?}");
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.downed_shields.rows(), [(made, left)], "{profile:?}: carried over");
         }
     }
 

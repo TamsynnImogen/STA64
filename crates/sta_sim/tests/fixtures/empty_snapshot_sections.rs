@@ -94,6 +94,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the seats out once the match is decided
     0, // the flights of Roots' artillery rounds
     0, // the craft whose weapons went down (`overrideSubSystem`)
+    0, // the shield points of craft whose shield generator is off
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

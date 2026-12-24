@@ -587,6 +587,11 @@ impl State {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn hold_shields_for_test(&mut self, id: EntityId, until: Tick) {
+        self.edit_hold(id, |h| h.shields = until);
+    }
+
     fn edit_hold(&mut self, id: EntityId, edit: impl FnOnce(&mut Hold)) {
         let mut hold = self.holds.get(id).copied().unwrap_or_default();
         edit(&mut hold);

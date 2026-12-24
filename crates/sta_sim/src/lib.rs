@@ -297,6 +297,9 @@ pub struct Sim {
     /// Each team's peak threat, for the temporal location score (`threat_peak`). Saved; in the
     /// digest once any exists.
     threat_peaks: threat_peak::Peaks,
+    /// The shield points of craft whose shield generator is off, for the computer's retreat test. Saved; in
+    /// the digest once any exists.
+    downed_shields: repair::downed_shields::DownedShields,
     black_hole_drift: movement::gravity::BlackHoleDrift,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
@@ -457,6 +460,7 @@ impl Sim {
             specials: Default::default(),
             automatic_specials: Default::default(),
             threat_peaks: Default::default(),
+            downed_shields: Default::default(),
             black_hole_drift: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
@@ -1646,6 +1650,7 @@ impl Sim {
         }
         self.automatic_specials.hash_into(&mut h);
         self.threat_peaks.hash_into(&mut h);
+        self.downed_shields.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);
