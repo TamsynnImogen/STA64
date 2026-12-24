@@ -46,6 +46,10 @@ use crate::sim_link::{Bus, FadeScriptSound, PlayScriptSound, PlaySound, StopScri
 pub trait SoundResolver: Send + Sync {
     fn resolve(&mut self, name: &str) -> Option<Sound>;
 
+    /// The decoded copy of the file `name` is not needed for now, unless `keep` is the same file
+    /// under another name. Resolvers without a cache ignore it.
+    fn forget(&mut self, _name: &str, _keep: &str) {}
+
     /// The race whose lines event names pick (`federation`, `klingon`, ...); `None` takes
     /// any. [`VoicePlugin`] sets it from the local player's units. Resolvers that do not
     /// know races ignore it.
@@ -188,6 +192,10 @@ impl SoundResolver for BankResolver {
         self.bank.find_file(&self.vfs, name).is_some()
     }
 
+    fn forget(&mut self, name: &str, keep: &str) {
+        self.bank.forget(&self.vfs, name, keep);
+    }
+
     fn event(&self, name: &str) -> Option<EventInfo> {
         let id = self.bank.events.id(name.trim())?;
         let e = self.bank.events.by_id(id)?;
@@ -235,7 +243,7 @@ pub fn tone(hz: f32) -> Sound {
     Sound { name: format!("audio-test:{hz}"), sample_rate: rate, frames: Arc::from(frames) }
 }
 
-fn builtin(name: &str) -> Option<Sound> {
+pub(crate) fn builtin(name: &str) -> Option<Sound> {
     tone(name.strip_prefix("audio-test:")?.parse().ok()?).into()
 }
 

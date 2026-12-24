@@ -2188,6 +2188,7 @@ mod view_tests {
             covered.sight = Some(sta_sim::sensors::SightMap {
                 own: vec![(PlayerId(1), vec![sta_sim::sensors::SightDisc { x: Fixed::from_int(900), z: Fixed::ZERO, range: Fixed::from_int(200) }])],
                 shares: vec![(PlayerId(1), vec![PlayerId(1)])],
+                ..Default::default()
             });
             views.push(covered);
             let mut app = app_with(Box::new(Views(views, 0)), Some(PlayerId(1)));

@@ -807,6 +807,8 @@ pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[
     // The officer word is the user team's race's `officerRes`, not the builder's (read from the executable, static).
     let player_race = feed.view.attrs.seats.iter().find(|s| s.player == feed.player).and_then(|s| s.race.as_deref()).unwrap_or("");
     let officers = crate::ui::hud::officer_text::res_key(Some(db), player_race);
+    // Roots: the user team's race may call biomatter by its other name (read from the executable, static).
+    let biomatter = if db.race_alternative_biomatter(player_race) { "GUI_CP_BIOMA_ALT_RES" } else { "GUI_CP_BIOMATTER_RES" };
     let roots = db.profile() == sta_content::Profile::Fo4;
     let cost_shown = if roots { Shown::NonZero } else { Shown::AboveZero };
     let slot = |slot: usize, key: &'static str| CostPart {
@@ -835,7 +837,7 @@ pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[
         slot(0, "GUI_CP_DILITHIUM_RES"),
         slot(2, "GUI_CP_METAL_RES"),
         slot(1, "GUI_CP_LATINUM_RES"),
-        slot(3, "GUI_CP_BIOMATTER_RES"),
+        slot(3, biomatter),
         CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: def.crew.to_f32(), shown: cost_shown },
         officer_part,
     ];
@@ -2739,6 +2741,11 @@ mod tests {
         assert_eq!(officers_key(&f), "GUI_CP_OFFICERS_RES", "no seat race: the default key");
         Arc::make_mut(&mut f.view).attrs.seats.push(sta_sim::attrs::SeatView { player: PlayerId(1), race: Some("PlayerRace".into()), ..Default::default() });
         assert_eq!(officers_key(&f), "K_PLAYER");
+        // Roots: the same race decides which name the biomatter cost goes by.
+        let names_biomatter = |f: &HudFeed, word: &str| build_tip_parts(f, key, &[]).unwrap().cost.iter().any(|part| part.key == word);
+        assert!(names_biomatter(&f, "GUI_CP_BIOMATTER_RES") && !names_biomatter(&f, "GUI_CP_BIOMA_ALT_RES"));
+        f.content = Some(Arc::new(f.content.as_deref().unwrap().clone().with_alternative_biomatter(vec!["playerrace".into()])));
+        assert!(names_biomatter(&f, "GUI_CP_BIOMA_ALT_RES") && !names_biomatter(&f, "GUI_CP_BIOMATTER_RES"));
     }
 
     #[test]

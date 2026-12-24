@@ -2307,6 +2307,13 @@ impl Weapons {
         }
     }
 
+    /// [`Pd::switch_off_override`], with the change said.
+    pub(crate) fn switch_off_override_point_defence(&mut self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, events: &mut Vec<SimEvent>) {
+        if self.pd.switch_off_override(db, id, def) {
+            events.push(SimEvent::PointDefenceChanged { id, on: false });
+        }
+    }
+
     pub(crate) fn active_point_defence(&self, db: &ContentDb, units: &Entities) -> Vec<(EntityId, u8)> {
         let mut active = Vec::new();
         for id in self.pd.active_entities() {

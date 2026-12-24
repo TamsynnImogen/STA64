@@ -183,3 +183,16 @@ fn wide_intermediate_cancellation_can_fit_final_fixed_result() {
     );
     assert_eq!(a2_dock_offset(8, axis, extreme, Fixed::ZERO, false), None);
 }
+
+/// A yard without `repairSide`: no side in Roots, the left one in the other games of the family; an
+/// authored side counts everywhere.
+#[test]
+fn an_absent_repair_side_is_none_in_roots_and_left_elsewhere() {
+    use sta_content::Profile;
+    let mut yard = sta_content::UnitDef::new("fx_yard", "shipyard");
+    for (profile, side) in [(Profile::Fo4, 0), (Profile::Sta2Classic, 2), (Profile::Fo3, 2), (Profile::FleetOps4, 2), (Profile::Native, 2)] {
+        assert_eq!(sta_sim::repair::repair_side(profile, &yard), side, "{profile:?}");
+    }
+    yard.repair.repair_side = Some(1);
+    assert_eq!(sta_sim::repair::repair_side(Profile::Fo4, &yard), 1);
+}
