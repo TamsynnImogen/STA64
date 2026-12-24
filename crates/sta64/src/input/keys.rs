@@ -245,14 +245,26 @@ impl KeyBindings {
         }
         stop.keys().find_map(|(key, shift, other)| {
             let kind = if other { 3 } else if shift { 2 } else { 1 };
-            let action = Action::ALL.into_iter().filter(|&a| a != Action::Stop && self.rebound(a)).find(|&a| {
-                PROFILES.into_iter().filter(|profile| profile.is_armada2()).any(|profile| {
-                    let chord = chord_kind(a, profile);
-                    self.game_keys(a, profile).contains(&key) && (chord == 0 || chord == kind)
-                })
-            })?;
+            let action = PROFILES.into_iter().filter(|profile| profile.is_armada2())
+                .find_map(|profile| self.rebound_to(key, kind, profile))?;
             Some(format!("{key:?} is shared by {} and {} in the install's input map", action.name(), Action::Stop.name()))
         })
+    }
+
+    /// The action the player rebound to `key` with the modifiers `kind` ([`chord_kind`]).
+    fn rebound_to(&self, key: KeyCode, kind: u8, profile: Profile) -> Option<Action> {
+        Action::ALL.into_iter().filter(|&a| self.rebound(a)).find(|&a| {
+            let chord = chord_kind(a, profile);
+            self.game_keys(a, profile).contains(&key) && (chord == 0 || chord == kind)
+        })
+    }
+
+    /// Whether `key`, with the modifiers held in `keys`, is one the player gave an action under Controls. A default
+    /// key is none.
+    pub fn player_gave(&self, key: KeyCode, profile: Profile, keys: &ButtonInput<KeyCode>) -> bool {
+        use KeyCode::*;
+        let kind = if keys.any_pressed([ControlLeft, ControlRight, AltLeft, AltRight]) { 3 } else if keys.any_pressed([ShiftLeft, ShiftRight]) { 2 } else { 1 };
+        self.rebound_to(key, kind, profile).is_some()
     }
 
     /// Recover hand-edited and older files while preserving unrelated custom bindings.

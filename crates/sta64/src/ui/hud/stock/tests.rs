@@ -38,7 +38,7 @@ staticPaletteWidthA = 3
 staticPaletteHeightA = 3
 ";
 
-fn config() -> HudConfig {
+pub(super) fn config() -> HudConfig {
     let (cfg, warnings) = GuiCfg::parse("synthetic_stock.cfg", CFG);
     assert!(warnings.is_empty(), "{warnings:?}");
     HudConfig {

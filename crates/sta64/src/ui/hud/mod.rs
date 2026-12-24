@@ -50,6 +50,7 @@ mod portrait;
 pub(in crate::ui) mod readouts;
 pub mod stock;
 mod special_hotkeys;
+mod build_hotkeys;
 mod status;
 mod status_gpu;
 
@@ -135,6 +136,14 @@ pub struct HudState {
     logged: String,
 }
 
+impl HudState {
+    /// Wait for a site for `what`, in place of any armed pick or placement.
+    fn arm_placement(&mut self, builder: EntityId, what: ContentKey, odf: String) {
+        self.targeting = None;
+        self.placing = Some(Armed { turns: 0, builder, what, odf });
+    }
+}
+
 /// Marks a feed written by someone else (the frame runs): [`feed_from_link`] leaves it alone.
 #[derive(Resource)]
 pub struct ExternalFeed;
@@ -184,6 +193,7 @@ impl Plugin for HudPlugin {
             .init_resource::<crate::input::input_map::CancelControls>()
             .init_resource::<crate::input::input_map::WithheldStop>()
             .init_resource::<crate::input::input_map::StopControls>()
+            .init_resource::<crate::input::input_map::BuildKeys>()
             .init_resource::<stock::buttons::ShowMore>()
             .init_resource::<stock::drift::DriftState>()
             .init_resource::<status::StatusFeed>()
@@ -202,6 +212,16 @@ impl Plugin for HudPlugin {
             .init_resource::<Selection>()
             .add_systems(OnEnter(crate::app::AppState::Loading), stock::buttons::reset_more)
             .add_systems(Startup, panels::spawn_root.after(crate::ui::radar::spawn_radar))
+            // Before every reader of a key in `Update`: a selected producer's items take their keys.
+            .add_systems(PreUpdate, (
+                build_hotkeys::release_keys,
+                build_hotkeys::take_keys
+                    .run_if(crate::ui::ingame_menu::menu_closed)
+                    .run_if(crate::cheats::input::game_input_free)
+                    .run_if(crate::editor::play_mode)
+                    .run_if(not(resource_exists::<crate::frontend::scene::MenuScene>))
+                    .run_if(not(crate::ui::presentation::cutscene_running)),
+            ).chain().after(bevy::input::InputSystems).after(crate::input::input_map::track_double_clicks).after(crate::cheats::input::handle_input))
             .add_systems(Update, (pointer, special_hotkeys::sync_controls).before(GameSet::Input))
             .add_systems(Update, (hovered_weapon_range, stock::draw_fire_arcs)
                 .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>))
@@ -514,20 +534,23 @@ fn rotate_placement(feed: &HudFeed, state: &mut HudState, keys: &ButtonInput<Key
 }
 
 /// The act a build hotkey presses this frame: the build key opens the build page of a selected builder (or
-/// leaves it), and on the build page an item's own key (its `hotkeyLabel`) builds that item.
+/// leaves it) unless the key presses an item (`build_keys`), and on the build page an item's own key (its
+/// `hotkeyLabel`) builds that item where no input map gives the build keys (`build_hotkeys`).
 fn build_hotkey_act(
     feed: &HudFeed,
+    stock: Option<&stock::StockState>,
     state: &HudState,
     keys: &ButtonInput<KeyCode>,
     bindings: &crate::input::keys::KeyBindings,
-    profile: sta_content::Profile,
+    build_keys: Option<&crate::input::input_map::BuildKeys>,
 ) -> Option<Act> {
     use crate::input::keys::Action;
+    let profile = feed.content.as_deref()?.profile();
     let builder = model::builder(feed).filter(|_| commands::shared(feed).build)?;
-    if bindings.game_just_pressed(Action::BuildMenu, profile, keys) {
+    if !build_keys.is_some_and(|build| build.take(Action::BuildMenu, bindings, profile)) && bindings.game_just_pressed(Action::BuildMenu, profile, keys) {
         return Some(if state.page == Page::Build { Act::Back } else { Act::OpenBuild });
     }
-    (state.page == Page::Build && crate::input::keys::plain_modifiers(keys))
+    (state.page == Page::Build && crate::input::keys::plain_modifiers(keys) && build_hotkeys::source(stock, feed).is_none())
         .then(|| model::build_item_hotkey(feed, builder, |key| keys.just_pressed(key)))
         .flatten()
 }
@@ -549,13 +572,14 @@ fn press(
         Option<Res<crate::input::input_map::DoubleClicks>>,
         Option<ResMut<crate::input::input_map::WithheldStop>>,
     ),
-    (feed, stock, avatar, mouse, hovered, paused): (
+    (feed, stock, avatar, mouse, hovered, paused, build_keys): (
         Res<HudFeed>,
         Option<Res<stock::StockState>>,
         Option<Res<avatar::ChoiceState>>,
         Option<Res<ButtonInput<MouseButton>>>,
         Option<Res<crate::input::hover::HoveredUnit>>,
         Option<Res<crate::ui::ingame_menu::PlayerPause>>,
+        Option<Res<crate::input::input_map::BuildKeys>>,
     ),
     mut state: ResMut<HudState>,
     mut queue: ResMut<CommandQueue>,
@@ -576,7 +600,9 @@ fn press(
     let command_profile = feed.content.as_deref().map_or(sta_content::Profile::Native, |db| db.profile());
     let hotkeys = (scene.is_none() && menu.as_deref().is_none_or(|menu| !menu.open))
         .then_some(keys.as_deref().zip(bindings.as_deref())).flatten();
-    let pd_hotkey_slot = hotkeys.is_some_and(|(keys, bindings)| bindings.game_just_pressed(Action::PointDefence, command_profile, keys))
+    // One of STA64's own keys that presses an item of the selected producers gives only that (`build_hotkeys`).
+    let builds = |action: Action| build_keys.as_deref().zip(bindings.as_deref()).is_some_and(|(build, bindings)| build.take(action, bindings, command_profile));
+    let pd_hotkey_slot = hotkeys.is_some_and(|(keys, bindings)| !builds(Action::PointDefence) && bindings.game_just_pressed(Action::PointDefence, command_profile, keys))
         .then(|| commands::shared(&feed).specials.into_iter()
             .find(|(_, kind)| *kind == sta_sim::specials::SpecialKind::PointDefence)
             .map(|(slot, _)| slot))
@@ -590,7 +616,7 @@ fn press(
             && rotate_placement(&feed, &mut state, keys)
     });
     // A build hotkey is pressed through the path a click on that button takes.
-    let key_act = hotkeys.filter(|_| !rotated).and_then(|(keys, bindings)| build_hotkey_act(&feed, &state, keys, bindings, command_profile));
+    let key_act = hotkeys.filter(|_| !rotated).and_then(|(keys, bindings)| build_hotkey_act(&feed, stock.as_deref(), &state, keys, bindings, build_keys.as_deref()));
     let presses: Vec<Option<Entity>> = clicks.read().map(|ButtonClicked(e)| Some(*e)).chain(key_act.is_some().then_some(None)).collect();
     for press in presses {
         let act = match &press {
@@ -670,13 +696,7 @@ fn press(
                 {
                     continue;
                 }
-                state.targeting = None;
-                state.placing = Some(Armed {
-                    turns: 0,
-                    builder: *builder,
-                    what: *what,
-                    odf: odf.clone(),
-                });
+                state.arm_placement(*builder, *what, odf.clone());
             }
             Act::NativeOrder(odf) => {
                 if let Some(order) = stock.as_deref().and_then(|stock| stock.command(&feed, odf)) {
@@ -743,7 +763,7 @@ fn press(
         let no_doubles = crate::input::input_map::DoubleClicks::default();
         let doubles = doubles.as_deref().unwrap_or(&no_doubles);
         let own = actions.into_iter().filter(|(action, _)| !has_table || !action.command_table())
-            .map(|(action, act)| (Some(action), bindings.game_just_pressed(action, command_profile, keys).then_some(stock::toggles::Fire::Press), act));
+            .map(|(action, act)| (Some(action), (!builds(action) && bindings.game_just_pressed(action, command_profile, keys)).then_some(stock::toggles::Fire::Press), act));
         let listed = table.into_iter().flatten()
             .map(|key| (key.action, key.fires(bindings, command_profile, keys, mouse.as_deref().unwrap_or(&no_mouse), doubles), key.act))
             // A held control's later frames only re-arm a map pick: no order, no toggle (`toggles::Fire`).
@@ -817,6 +837,29 @@ fn press(
                     for order in orders {
                         issue_command(order, &mut queue, &mut issued, &mut targets);
                     }
+                }
+            }
+        }
+        // The input map's build controls, while the match runs (Armada II family; `build_hotkeys`).
+        if !paused.as_deref().is_some_and(|p| p.0) && capture.as_ref().is_none_or(|capture| !capture.keyboard) {
+            let input = build_hotkeys::Input { keys, mouse: mouse.as_deref().unwrap_or(&no_mouse), doubles, bindings };
+            for act in build_hotkeys::presses(stock.as_deref(), &feed, &input, &queue.0) {
+                let Act::Build { builder, what, odf, site } = &act else { continue };
+                gave = true;
+                if *site {
+                    state.arm_placement(*builder, *what, odf.clone());
+                }
+                // A construction ship's or an evolving craft's press closes the build menu; a yard's leaves it.
+                if state.page == Page::Build && (*site || model::builder(&feed).and_then(|first| feed.def(first)).is_some_and(sta_content::UnitDef::is_evolver)) {
+                    state.page = Page::Top;
+                }
+                if *site {
+                    continue;
+                }
+                let alone = HudFeed { selected: vec![*builder], ..feed.clone() };
+                for mut order in model::press_commands(&alone, &act) {
+                    yard_routing::route(&feed, &act, &queue.0, &mut state.last_build_yard, &mut order);
+                    issue_command(order, &mut queue, &mut issued, &mut targets);
                 }
             }
         }

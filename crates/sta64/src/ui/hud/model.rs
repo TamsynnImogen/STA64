@@ -710,7 +710,7 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
             && builder.and_then(|def| def.repair.allied_upgrade.as_deref()) == Some(it.odf.as_str())))
         .map(|it| {
             let definition = feed.content.as_deref().and_then(|db| db.unit(it.key));
-            let site = builder.zip(definition).is_some_and(|(b, product)| EntityKind::build_requires_site(b, product));
+            let site = needs_site(feed, b, &it.odf);
             let (crew, officers) = definition.map_or((0.0, 0.0), |d| (d.crew.to_f32(), d.build.officers.to_f32()));
             let cost = build_cost_text(&it.cost, &names, crew, officers);
             let verbose = match &it.why {
@@ -735,7 +735,8 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
         .collect()
 }
 
-/// The key a build item's `hotkeyLabel` names (`HOTKEY_F1`, `HOTKEY_U`): a function key, a letter or a digit.
+/// The key a build item's `hotkeyLabel` names (`HOTKEY_F1`, `HOTKEY_U`): a function key, a letter or a digit. STA64's
+/// own stand-in where no input map gives the build keys (`build_hotkeys`): the originals only show the label.
 /// A label naming any other key gives none (read from data: the class's `hotkeyLabel` key).
 pub(super) fn hotkey_of_label(label: &str) -> Option<bevy::input::keyboard::KeyCode> {
     use bevy::input::keyboard::KeyCode::*;
@@ -760,6 +761,47 @@ pub(super) fn hotkey_of_label(label: &str) -> Option<bevy::input::keyboard::KeyC
 /// under its profile no class has a hotkey label.
 fn hotkey_label<'a>(db: &ContentDb, def: &'a UnitDef) -> Option<&'a str> {
     (db.profile() != sta_content::Profile::Sta1Classic).then(|| def.raw.str("hotkeyLabel")).flatten()
+}
+
+/// Whether `unit` is a producer: a finished unit with something on its build list.
+pub(super) fn produces(feed: &HudFeed, unit: &UnitView) -> bool {
+    finished(unit) && feed.def(unit).is_some_and(|def| !def.build.list.is_empty() || !def.research_build.is_empty())
+}
+
+/// Whether the item `odf` is on `producer`'s build list, a research station's upgrades included, buildable now or not.
+pub(super) fn lists_item(feed: &HudFeed, producer: &UnitView, odf: &str) -> bool {
+    let research = feed.production.iter().find(|row| row.builder == producer.id)
+        .and_then(|row| row.research.as_ref()).and_then(|research| research.build_slots.as_ref());
+    feed.def(producer).is_some_and(|def| def.build.list.iter().any(|item| item.odf.eq_ignore_ascii_case(odf)))
+        || research.zip(feed.content.as_deref()).is_some_and(|(slots, db)| slots.iter()
+            .any(|&(_, key)| db.unit(key).is_some_and(|item| item.odf.eq_ignore_ascii_case(odf))))
+}
+
+/// Whether `producer` builds the item `odf` on a site the player picks.
+pub(super) fn needs_site(feed: &HudFeed, producer: &UnitView, odf: &str) -> bool {
+    let item = feed.content.as_deref().and_then(|db| db.unit(db.key(odf)?));
+    feed.def(producer).zip(item).is_some_and(|(builder, item)| EntityKind::build_requires_site(builder, item))
+}
+
+/// What a click on `producer`'s button for the item `odf` gives, whatever page is open; `None` when the item has no
+/// button or a greyed one, or the producer is busy welding.
+pub(super) fn ready_item(feed: &HudFeed, producer: &UnitView, odf: &str) -> Option<Act> {
+    if producer.flags.contains(sta_sim::view::UnitFlags::BUILDING) {
+        return None;
+    }
+    build_item_buttons(feed, producer).into_iter().map(|(_, button)| button)
+        .find(|button| button.look != Look::Locked && matches!(&button.act, Act::Build { odf: item, .. } if item.eq_ignore_ascii_case(odf)))
+        .map(|button| button.act)
+}
+
+/// How the stock look composes the tooltip of a special-weapon button: with the weapon's `hotkeyLabel` when it sets
+/// one (read from the executable, static). Only in the games with build keys
+/// ([`BuildKeyRules`](super::build_hotkeys::rules::BuildKeyRules)): the same input map names both.
+pub(super) fn special_tip(feed: &HudFeed, act: &Act) -> Option<super::stock::tooltip_text::StockTip> {
+    let (Act::Special(key) | Act::Target(TargetMode::Special(key))) = act else { return None };
+    super::build_hotkeys::rules::BuildKeyRules::of(feed.content.as_deref()?.profile())?;
+    let label = selected_special_weapon(feed, *key)?.raw.str("hotkeyLabel").map(str::trim).filter(|label| !label.is_empty());
+    Some(super::stock::tooltip_text::StockTip::Special(label.map(str::to_owned)))
 }
 
 /// Index of the first build item that is not locked whose hotkey label names a key `pressed` reports.

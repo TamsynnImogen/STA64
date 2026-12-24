@@ -61,7 +61,7 @@ impl Plugin for CheatInputPlugin {
 }
 
 #[allow(clippy::too_many_arguments)] // Bevy system inputs; bounded below its 16-parameter limit.
-fn handle_input(
+pub(crate) fn handle_input(
     mut input: ResMut<CheatInput>,
     mut keyboard: MessageReader<KeyboardInput>,
     mut submitted: MessageWriter<CheatSubmitted>,

@@ -230,11 +230,12 @@ impl Tooltip {
     /// else as [`text_at_with`](Self::text_at_with) resolved: nothing before the short delay, the
     /// short text from it, the verbose text from the verbose delay.
     pub fn stock_text_at(&self, rest: f32, delays: &TipDelays, look: super::hud::stock::tooltip_text::Lookup) -> Option<String> {
-        use super::hud::stock::tooltip_text::{StockTip, build_short, build_verbose, class_details, two_numbers};
+        use super::hud::stock::tooltip_text::{StockTip, build_short, build_verbose, class_details, special, two_numbers};
         let verbose = rest >= delays.verbose;
         let shown = rest >= delays.short;
         match &self.stock {
             Some(StockTip::Build(p)) if shown => Some(if verbose { build_verbose(p, look) } else { build_short(p, look) }),
+            Some(StockTip::Special(label)) if shown => Some(special(&self.short, label.as_deref(), self.verbose.as_deref().filter(|_| verbose), look)),
             Some(StockTip::TwoNumbers(first, second)) if shown => {
                 let key = if verbose { self.verbose.as_deref().unwrap_or(&self.short) } else { &self.short };
                 Some(two_numbers(key, *first, *second, look))
