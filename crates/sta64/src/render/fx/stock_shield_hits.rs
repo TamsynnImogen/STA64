@@ -11,6 +11,11 @@
 //! - **When.** The target is a craft (not a planet), the ordnance does not set `ignoreShield`, and the target's
 //!   shields are up (read from the executable, static; measured). With shields down the hull hit draws
 //!   the impact flare instead (`stock_flares.rs`).
+//! - **Hull-only torpedoes** (`damageMode` 1, Fleet Operations hooks): a torpedo that meets raised shields draws its cap
+//!   whatever its damage does there, also with no damage at all: the stock missile routine, which the hooks' own torpedo
+//!   class runs unchanged, asks for the craft, `ignoreShield`, the shields and the contact only (read from the executable
+//!   and the hooks, static; [`hull_only_torpedo`]). Other hits the shield absorbs nothing of draw none here (not
+//!   established).
 //! - **Beams** (the classes `stock_shots.rs` draws): when the beam first reaches its target, once per beam,
 //!   its pole at the beam's end; the pole follows the beam's end while the beam lives, then stays fixed in
 //!   the target's frame; a cap shorter than the beam ends early and never comes back (measured; the following
@@ -699,6 +704,23 @@ pub struct CapMesh;
 #[derive(Component)]
 pub struct CapVisual(pub Entity);
 
+/// Whether `def` is a torpedo of the Fleet Operations hooks whose damage goes past the shields (`damageMode` 1). Its cap
+/// asks only whether the shields are up where it lands (read from the executable and the hooks, static).
+fn hull_only_torpedo(profile: Profile, def: &WeaponDef) -> bool {
+    profile.has_fo_hook()
+        && sta_content::weapon::flies_as_torpedo(profile, &def.class.0)
+        && def.uni_ordnance.as_deref().is_some_and(|rule| rule.damage_mode == 1)
+}
+
+/// What the hits in `later` took from the pool that a hit on `target`'s side `facing` meets: the view shows the pool
+/// after all of them. Without directional shields every side is the one pool.
+fn taken_later(later: &[&SimEvent], target: EntityId, facing: u8, directional: bool) -> f32 {
+    later.iter().filter_map(|event| match event {
+        SimEvent::Hit { target: t, facing: f, shield, .. } if *t == target && (!directional || *f == facing) => Some(shield.to_f32().max(0.0)),
+        _ => None,
+    }).sum()
+}
+
 /// Record each beam's shield level and make the caps of the hits the beam's arrival does not make.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_hits(
@@ -728,7 +750,7 @@ pub(super) fn collect_hits(
             *pool_taken.entry(*target).or_default() += hull.to_f32().max(0.0);
         }
     }
-    for ev in hits {
+    for (index, ev) in hits.iter().enumerate() {
         let SimEvent::Hit { target, by, weapon, facing, shield, hull, .. } = ev else { continue };
         let absorbed = shield.to_f32();
         if !ctx.shield_hits_stock() {
@@ -743,19 +765,23 @@ pub(super) fn collect_hits(
         if unit.flags.contains(sta_sim::view::UnitFlags::DYING) {
             continue;
         }
-        let a1 = content.0.unit(unit.def).is_some_and(|d| content.0.unit_features(d).a1_compat);
+        let unit_features = content.0.unit(unit.def).map(|d| content.0.unit_features(d));
+        let a1 = unit_features.is_some_and(|f| f.a1_compat);
         let flash = a1_flash(&content.0, link.curr(), unit, *weapon, hull.to_f32());
         let absorbed_hit = absorbed > 0.0 || flash;
         let timeline = ctx.stock_path(def) == Some(ShotPath::Ribbon) && ctx.phaser_timeline(def);
         let sector = timeline.then(|| Sector::hit(&content.0, link.curr(), *target, *by, *weapon, *facing)).flatten();
-        if !absorbed_hit && sector.is_none() {
+        let [now, max] = unit.shields[usize::from(*facing).min(3)].map(|v| v.to_f32());
+        // Its hit took nothing from the pool, so the level it met is the one after it.
+        let met_shield = hull_only_torpedo(content.0.profile(), def)
+            && now + taken_later(&hits[index + 1..], *target, *facing, unit_features.is_some_and(|f| f.directional_shields)) > 0.0;
+        if !absorbed_hit && !met_shield && sector.is_none() {
             continue;
         }
         let Some(body) = ctx.body(&link, *target, alpha, &offsets, None) else { continue };
         if body.planet {
             continue;
         }
-        let [now, max] = unit.shields[usize::from(*facing).min(3)].map(|v| v.to_f32());
         if timeline {
             // Made when the beam reaches its target (`stock_shots.rs`; a special ribbon off the phaser's timeline raises
             // none on arrival, so its hits make their caps here as a shot's do). Under `beam_damage_at_end` this hit comes at the

@@ -1158,6 +1158,53 @@ fn no_cap_for_ignore_shield_a_planet_shields_down_or_a_hit_the_shield_did_not_ta
     }
 }
 
+/// Fleet Operations hooks: a torpedo with `damageMode` 1 that meets raised shields draws its cap though its damage goes
+/// to the hull or it does none; with the shields down where it lands, or under `ignoreShield`, none. Every other hit
+/// that the shield absorbed nothing of still draws none. Before: no cap for any of them.
+#[test]
+fn a_hull_only_torpedo_draws_its_cap_on_raised_shields() {
+    let scene = |profile: Profile, class: &str, mode: i32, ignore: bool| {
+        let mut shot = weapon("w_hull", class, WeaponKind::Projectile, look("torpspr"));
+        shot.base.ignore_shield = Some(ignore);
+        shot.uni_ordnance = Some(Box::new(sta_content::def::UniOrdnanceDef {
+            damage_mode: mode, rolls: 0, effects: default(), drain_rates: [Fixed::ZERO; 4], extra_weapon: None,
+            extra_timer_reset: true, boarding_rate: Fixed::ZERO, boarding_subtract: false,
+        }));
+        let mut scene = Scene::new(1);
+        scene.db = ContentBuilder::default()
+            .profile(profile)
+            .weapon(shot)
+            .weapon(weapon("w_torp", "photontorpedo", WeaponKind::Projectile, look("torpspr")))
+            .unit(UnitDef::new("t_ship", "cruiser"))
+            .unit(UnitDef::new("t_target", "cruiser"))
+            .build()
+            .unwrap();
+        scene
+    };
+    let count = |scene: Scene| run(&mut scene.app(Some(RenderProfile::Stock)), 30).len();
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(count(scene(profile, "unitorpedo", 1, false).hit(10, "w_hull", 0, 30)), 1, "{profile:?}");
+        assert_eq!(count(scene(profile, "unitorpedo", 1, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?}: no damage at all");
+        assert_eq!(count(scene(profile, "unitorpedo", 1, true).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: ignoreShield");
+        assert_eq!(count(scene(profile, "unitorpedo", 0, false).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: another damage mode");
+        assert_eq!(count(scene(profile, "somethingnew", 1, false).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: another class");
+        let down = |scene: Scene| Scene { pool: [0, 100], ..scene };
+        assert_eq!(count(down(scene(profile, "unitorpedo", 1, false)).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: shields down");
+        // In one tick with the torpedo that empties the shields: up before it (two caps), down after it (its own only).
+        let before = down(scene(profile, "unitorpedo", 1, false)).hit(10, "w_hull", 0, 30).hit(10, "w_torp", 20, 0);
+        assert_eq!(caps_at_once(&before), 2, "{profile:?}: before the emptying hit");
+        let after = down(scene(profile, "unitorpedo", 1, false)).hit(10, "w_torp", 20, 0).hit(10, "w_hull", 0, 30);
+        assert_eq!(caps_at_once(&after), 1, "{profile:?}: after the emptying hit");
+    }
+    // The key belongs to the hooks.
+    assert_eq!(count(scene(Profile::Sta2Classic, "photontorpedo", 1, false).hit(10, "w_hull", 0, 30)), 0);
+}
+
+/// The most caps `scene` shows at once.
+fn caps_at_once(scene: &Scene) -> usize {
+    caps_and_flares(scene).0
+}
+
 fn impact_flares(app: &mut App) -> usize {
     app.world_mut().query::<&crate::render::fx::stock_flares::Flare>().iter(app.world()).filter(|f| f.kind == crate::render::fx::stock_flares::FlareKind::Impact).count()
 }
