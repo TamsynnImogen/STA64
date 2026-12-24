@@ -1,4 +1,4 @@
-# PR #NNNN: the menu list takes only race tracks whose exact file is there
+# PR #2640: the menu list takes only race tracks whose exact file is there
 
 Evidence grade: measured.
 
