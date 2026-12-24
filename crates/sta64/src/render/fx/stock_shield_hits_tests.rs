@@ -325,6 +325,58 @@ fn the_flipbook_cell_comes_from_the_game_time_the_same_for_every_cap() {
     assert_eq!(flipbook_rect(&t, Some(("nosuch", 0.0)), 1.0), Vec4::new(0.0, 0.0, 1.0, 1.0));
 }
 
+/// The ripple of a hit: under every Fleet Operations hook each cap starts at the first cell and runs from its own hit,
+/// so two caps born apart show different cells; elsewhere all show the game clock's cell. Before: the game clock's for all.
+#[test]
+fn under_the_fleet_ops_hooks_each_caps_flipbook_starts_at_its_hit() {
+    let table = flipbook_table();
+    let frame = 0.55 / 16.0;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        // The clock stands at tick 40; a cap hit just now and one hit six ticks before, each of two surfaces.
+        let mut clock = AnimClock::new(crate::clock::ClockMode::Wall, 0);
+        for _ in 0..40 {
+            clock.ticked();
+        }
+        let now = clock.now();
+        let book = Some(("cells".to_owned(), 0.0));
+        let mut app = App::new();
+        app.init_resource::<Assets<StockShotMaterial>>()
+            .insert_resource(SpriteTables(Arc::new(flipbook_table())))
+            .insert_resource(clock)
+            .insert_resource(ShieldCapAssets {
+                mesh: default(), texture: default(), flipbook: book.clone(), r_db: 5.0, smooth_ripple: false,
+                extras: CapExtras { layers: vec![(default(), default(), book)], from_hit: flipbook_starts_at_hit(profile), ..default() },
+            })
+            .add_systems(Update, (attach_visuals, animate_caps).chain());
+        let caps = [0.0, 6.0].map(|ago| {
+            let born = now * TICK_HZ as f64 - ago;
+            app.world_mut().spawn(ShieldCap {
+                target: EntityId(4), shooter: EntityId(3), weapon: ContentKey(2),
+                follows: None, sector: None, born, life: 30.0, model: None,
+                fraction: 1.0, colour: Vec3::ONE, dir: Vec3::X, shown: true, drawn: Vec3::ONE,
+            }).id()
+        });
+        app.update();
+        let cells = caps.map(|root| {
+            let mut surfaces = app.world_mut().query::<(&CapSurface, &MeshMaterial3d<StockShotMaterial>)>();
+            let materials = app.world().resource::<Assets<StockShotMaterial>>();
+            let rects: Vec<Vec4> = surfaces.iter(app.world()).filter(|(s, _)| s.root == root).map(|(_, m)| materials.get(&m.0).unwrap().params.rect).collect();
+            assert_eq!(rects.len(), 2, "{profile:?}");
+            assert_eq!(rects[0], rects[1], "{profile:?}: both surfaces show one cell");
+            rects[0]
+        });
+        let cell = |t: f64| flipbook_rect(&table, Some(("cells", 0.0)), t as f32);
+        if profile.has_fo_hook() {
+            assert_eq!(cells, [cell(0.0), cell(6.0 / TICK_HZ as f64)], "{profile:?}");
+            assert_eq!(cells[0], cell(0.5 * frame), "{profile:?}: the first cell at the hit");
+            assert_ne!(cells[0], cells[1], "{profile:?}");
+        } else {
+            assert_eq!(cells, [cell(now); 2], "{profile:?}");
+            assert_ne!(cells[0], cell(0.0), "{profile:?}");
+        }
+    }
+}
+
 #[test]
 fn the_flipbook_stands_while_the_game_is_paused() {
     // The cell is a function of the game clock, which does not run while paused; the wall clock does not enter.
@@ -1106,6 +1158,53 @@ fn no_cap_for_ignore_shield_a_planet_shields_down_or_a_hit_the_shield_did_not_ta
     }
 }
 
+/// Fleet Operations hooks: a torpedo with `damageMode` 1 that meets raised shields draws its cap though its damage goes
+/// to the hull or it does none; with the shields down where it lands, or under `ignoreShield`, none. Every other hit
+/// that the shield absorbed nothing of still draws none. Before: no cap for any of them.
+#[test]
+fn a_hull_only_torpedo_draws_its_cap_on_raised_shields() {
+    let scene = |profile: Profile, class: &str, mode: i32, ignore: bool| {
+        let mut shot = weapon("w_hull", class, WeaponKind::Projectile, look("torpspr"));
+        shot.base.ignore_shield = Some(ignore);
+        shot.uni_ordnance = Some(Box::new(sta_content::def::UniOrdnanceDef {
+            damage_mode: mode, rolls: 0, effects: default(), drain_rates: [Fixed::ZERO; 4], extra_weapon: None,
+            extra_timer_reset: true, boarding_rate: Fixed::ZERO, boarding_subtract: false,
+        }));
+        let mut scene = Scene::new(1);
+        scene.db = ContentBuilder::default()
+            .profile(profile)
+            .weapon(shot)
+            .weapon(weapon("w_torp", "photontorpedo", WeaponKind::Projectile, look("torpspr")))
+            .unit(UnitDef::new("t_ship", "cruiser"))
+            .unit(UnitDef::new("t_target", "cruiser"))
+            .build()
+            .unwrap();
+        scene
+    };
+    let count = |scene: Scene| run(&mut scene.app(Some(RenderProfile::Stock)), 30).len();
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(count(scene(profile, "unitorpedo", 1, false).hit(10, "w_hull", 0, 30)), 1, "{profile:?}");
+        assert_eq!(count(scene(profile, "unitorpedo", 1, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?}: no damage at all");
+        assert_eq!(count(scene(profile, "unitorpedo", 1, true).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: ignoreShield");
+        assert_eq!(count(scene(profile, "unitorpedo", 0, false).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: another damage mode");
+        assert_eq!(count(scene(profile, "somethingnew", 1, false).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: another class");
+        let down = |scene: Scene| Scene { pool: [0, 100], ..scene };
+        assert_eq!(count(down(scene(profile, "unitorpedo", 1, false)).hit(10, "w_hull", 0, 30)), 0, "{profile:?}: shields down");
+        // In one tick with the torpedo that empties the shields: up before it (two caps), down after it (its own only).
+        let before = down(scene(profile, "unitorpedo", 1, false)).hit(10, "w_hull", 0, 30).hit(10, "w_torp", 20, 0);
+        assert_eq!(caps_at_once(&before), 2, "{profile:?}: before the emptying hit");
+        let after = down(scene(profile, "unitorpedo", 1, false)).hit(10, "w_torp", 20, 0).hit(10, "w_hull", 0, 30);
+        assert_eq!(caps_at_once(&after), 1, "{profile:?}: after the emptying hit");
+    }
+    // The key belongs to the hooks.
+    assert_eq!(count(scene(Profile::Sta2Classic, "photontorpedo", 1, false).hit(10, "w_hull", 0, 30)), 0);
+}
+
+/// The most caps `scene` shows at once.
+fn caps_at_once(scene: &Scene) -> usize {
+    caps_and_flares(scene).0
+}
+
 fn impact_flares(app: &mut App) -> usize {
     app.world_mut().query::<&crate::render::fx::stock_flares::Flare>().iter(app.world()).filter(|f| f.kind == crate::render::fx::stock_flares::FlareKind::Impact).count()
 }
@@ -1285,7 +1384,8 @@ fn a_cap_ends_with_its_target() {
 /// production material, visual spawn and flipbook systems and the production frame and life functions, read back
 /// from the frame:
 /// - additive: over a grey clear colour the cap's colour is added to it, and two caps on one spot add up;
-/// - the colour follows the shield fraction: green at 1, red at 0, the two halves between, times the gain;
+/// - the colour follows the shield fraction: green at 1, red at 0, the two halves between, times the gain, a product of
+///   the texture's stored numbers (a texel stored as 64 shows as 128), clamped at full; Native content's of linear light;
 /// - the flipbook cell follows the game clock: two cells of the authored sheet, two game times;
 /// - the pole faces the hit: a cap whose pole is toward the camera covers the centre, one whose pole is toward +x
 ///   covers the right of it and not the centre;
@@ -1338,13 +1438,13 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
             data.extend_from_slice(&[v, v, v, 255]);
         }
     }
-    let mut sheet = Image::new(Extent3d { width: 64, height: 64, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
+    let mut sheet = Image::new(Extent3d { width: 64, height: 64, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
     sheet.sampler = ImageSampler::nearest();
     let texture = app.world_mut().resource_mut::<Assets<Image>>().add(sheet);
-    let geo = cap_geometry(&authored_model()).unwrap();
+    let geo = cap_parts(&authored_model(), Profile::Sta2Classic).into_iter().next().unwrap();
     let r_db = geo.r_db;
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(geo.mesh);
-    app.insert_resource(ShieldCapAssets { extras: default(), mesh, texture, flipbook: geo.flipbook, r_db, smooth_ripple: geo.smooth_ripple });
+    app.insert_resource(ShieldCapAssets { extras: CapExtras { legacy: true, tint_style: shield_tint_style(Profile::Sta2Classic), ..default() }, mesh, texture, flipbook: geo.flipbook, r_db, smooth_ripple: geo.smooth_ripple });
     app.insert_resource(SpriteTables(Arc::new(flipbook_table())));
     app.insert_resource(AnimClock::new(crate::clock::ClockMode::Wall, 0));
     // The production visual spawn and flipbook, and the production frame and cut (`cap_frame`, `cap_live`).
@@ -1442,35 +1542,38 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
         [p[0], p[1], p[2]]
     };
 
-    // Face on, cell 0 (a quarter of full), at the three levels: the colour times the gain, the centre only.
-    let quarter = 64.0 / 255.0;
-    for (f, want) in [(1.0, [0, srgb(GAIN * quarter), 0]), (0.0, [srgb(GAIN * quarter), 0, 0]), (0.5, [srgb(GAIN * quarter * 0.5); 3])] {
+    // The light of a stored number, and what the cap adds of a texel stored as `texel` at `level`.
+    let light = |stored: f32| if stored <= 0.040_45 { stored / 12.92 } else { ((stored + 0.055) / 1.055).powf(2.4) };
+    let adds = |texel: f32, level: f32| light((GAIN * level * texel / 255.0).min(1.0));
+    // Face on, cell 0 (stored 64), at the three levels: the colour times the gain, the centre only.
+    for (f, want) in [(1.0, [0, 128, 0]), (0.0, [128, 0, 0]), (0.5, [64, 64, 0])] {
         show(&mut app, vec![cap(Vec3::Z, f)], 0, 0.0);
         let img = capture(&mut app);
-        let want = if f == 0.5 { [want[0], want[0], 0] } else { want };
         assert!(near(px(&img, 64, 64), want), "f {f}: centre {:?}, wanted {want:?}", px(&img, 64, 64));
         assert!(near(px(&img, 64 + 34, 64), [0, 0, 0]) && near(px(&img, 6, 6), [0, 0, 0]) && near(px(&img, 64, 64 - 34), [0, 0, 0]), "f {f}: outside the cap is black");
     }
     // Added to what is there, the texture's alpha darkens nothing: a grey of 0.2 plus the cap's green.
     show(&mut app, vec![cap(Vec3::Z, 1.0)], 0, 0.2);
     let img = capture(&mut app);
-    assert!(near(px(&img, 64, 64), [srgb(0.2), srgb(0.2 + GAIN * quarter), srgb(0.2)]), "additive over grey: {:?}", px(&img, 64, 64));
+    assert!(near(px(&img, 64, 64), [srgb(0.2), srgb(0.2 + adds(64.0, 1.0)), srgb(0.2)]), "additive over grey: {:?}", px(&img, 64, 64));
     assert!(near(px(&img, 6, 6), [srgb(0.2); 3]), "the grey outside is untouched");
-    // Two caps on one spot add up (the sum of two halves of full green is full green).
+    // Two caps on one spot add up (in linear light, not as stored numbers as the original does: docs/todo).
     show(&mut app, vec![cap(Vec3::Z, 1.0), cap(Vec3::Z, 1.0)], 0, 0.0);
     let img = capture(&mut app);
-    assert!(near(px(&img, 64, 64), [0, srgb(2.0 * GAIN * quarter), 0]), "two caps: {:?}", px(&img, 64, 64));
+    assert!(near(px(&img, 64, 64), [0, srgb(2.0 * adds(64.0, 1.0)), 0]), "two caps: {:?}", px(&img, 64, 64));
 
-    // The flipbook cell follows the game clock: at tick 6 of the game (a fifth of a second) the sheet shows cell 5, an eighth of full.
+    // The flipbook cell follows the game clock: at tick 6 of the game (a fifth of a second) the sheet shows cell 5, stored 32.
     show(&mut app, vec![cap(Vec3::Z, 1.0)], 6, 0.0);
     let img = capture(&mut app);
-    assert!(near(px(&img, 64, 64), [0, srgb(GAIN * 32.0 / 255.0), 0]), "cell 5: {:?}", px(&img, 64, 64));
+    assert!(near(px(&img, 64, 64), [0, 64, 0]), "cell 5: {:?}", px(&img, 64, 64));
 
     // The pole faces the hit: toward +x the cap lies right of the centre and leaves the centre bare.
     show(&mut app, vec![cap(Vec3::X, 1.0)], 0, 0.0);
     let img = capture(&mut app);
     // Seen from the side the ray crosses the dome twice, front and back, and both add (the dome has no depth write).
-    assert!(near(px(&img, 64 + 17, 64), [0, 255, 0]), "pole toward +x, right of the centre: {:?}", px(&img, 64 + 17, 64));
+    // The sum is STA64's blending in linear light, not the original's, which adds stored numbers and clamps them at
+    // full (docs/todo/fix-shield-hit-effects.md).
+    assert!(near(px(&img, 64 + 17, 64), [0, srgb(2.0 * adds(64.0, 1.0)), 0]), "pole toward +x, right of the centre: {:?}", px(&img, 64 + 17, 64));
     assert!(near(px(&img, 64 - 17, 64), [0, 0, 0]) && near(px(&img, 64, 64), [0, 0, 0]), "pole toward +x leaves the centre and the left bare");
 
     // A hard cut at the end of its life: lit one tick before, gone at it.
@@ -1480,6 +1583,12 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
     show(&mut app, vec![cap(Vec3::Z, 1.0)], 24, 0.0);
     let img = capture(&mut app);
     assert!(near(px(&img, 64, 64), [0, 0, 0]), "gone at its end: {:?}", px(&img, 64, 64));
+
+    // Native content's gain multiplies linear light.
+    app.world_mut().resource_mut::<ShieldCapAssets>().extras.legacy = false;
+    show(&mut app, vec![cap(Vec3::Z, 1.0)], 0, 0.0);
+    let img = capture(&mut app);
+    assert!(near(px(&img, 64, 64), [0, srgb(GAIN * light(64.0 / 255.0)), 0]), "Native: {:?}", px(&img, 64, 64));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1540,6 +1649,34 @@ fn install_the_default_model_resolves_loads_and_every_vertex_lies_within_its_dat
     let table = sta_assets::load_sprite_table(&vfs);
     let (anim, _) = geo.flipbook.as_ref().expect("the cap names a flipbook");
     assert!(table.animation(anim).is_some(), "the flipbook {anim} is in no sprite table");
+}
+
+/// A named model or texture that cannot be loaded falls back to the default cap, and is reported once by its name,
+/// however many crafts or parts use it. Before: silently.
+#[test]
+fn a_named_cap_or_texture_that_does_not_load_is_reported_once() {
+    let part = |texture: Option<&str>| {
+        let mut part = cap_geometry(&authored_model()).unwrap();
+        part.texture = texture.map(Into::into);
+        part
+    };
+    let mut problems = BTreeSet::new();
+    let load = |name: &str, problems: &mut BTreeSet<String>| {
+        let parts = match name {
+            "whole" => vec![part(Some("there"))],
+            "partly" => vec![part(Some("Gone")), part(Some("there")), part(None)],
+            "bare" => vec![part(Some("gone"))],
+            _ => return None,
+        };
+        let drawn = textured(parts, |texture| (texture == "there").then_some(()), problems).len();
+        (drawn > 0).then_some(drawn)
+    };
+    let names = ["whole", "partly", "bare", "absent"].map(str::to_owned).into();
+    let caps = named_caps(names, "plain", &mut problems, load);
+    assert_eq!((caps.len(), caps["whole"], caps["partly"]), (2, 1, 1));
+    let naming = |name: &str| problems.iter().filter(|p| p.contains(&format!(" {name} "))).count();
+    assert_eq!((naming("gone"), naming("bare"), naming("absent"), problems.len()), (1, 1, 1, 3), "{problems:?}");
+    assert!(problems.iter().filter(|p| p.contains("the model")).all(|p| p.ends_with("plain")), "{problems:?}");
 }
 
 /// The cap's mesh carries the attributes the stock shot material reads (#1418).
@@ -1634,6 +1771,34 @@ fn legacy_caps_keep_their_uvs_and_never_paint_the_hit_atlas_on_another_surface()
         assert_eq!(parts[1].texture.as_deref(), Some("backing"));
         assert!(parts[1].flipbook.is_none());
         assert_eq!(parts[1].mesh.indices().unwrap().len(), 15);
+    }
+}
+
+/// The caps of Armada II, Fleet Operations and Roots multiply the texture's stored numbers; Armada I's (not measured) and
+/// Native content's multiply its linear light. Before: every cap multiplied linear light.
+#[test]
+fn a_caps_tint_multiplies_stored_numbers_only_where_the_engine_is_known_to() {
+    let cases = [
+        (Profile::Sta1Classic, 0.0), (Profile::Native, 1.0), (Profile::Sta2Classic, 3.0),
+        (Profile::Fo3, 3.0), (Profile::FleetOps4, 3.0), (Profile::Fo4, 3.0),
+    ];
+    for (profile, want) in cases {
+        let (legacy, tint_style) = (profile != Profile::Native, shield_tint_style(profile));
+        let mut app = App::new();
+        app.init_resource::<Assets<StockShotMaterial>>()
+            .insert_resource(ShieldCapAssets {
+                mesh: default(), texture: default(), flipbook: None, r_db: 5.0, smooth_ripple: false,
+                extras: CapExtras { legacy, tint_style, layers: vec![default()], ..default() },
+            })
+            .add_systems(Update, attach_visuals);
+        app.world_mut().spawn(ShieldCap {
+            target: EntityId(4), shooter: EntityId(3), weapon: ContentKey(2),
+            follows: None, sector: None, born: 0.0, life: 10.0, model: None,
+            fraction: 1.0, colour: Vec3::splat(GAIN), dir: Vec3::X, shown: true, drawn: Vec3::ONE,
+        });
+        app.update();
+        let styles: Vec<f32> = app.world().resource::<Assets<StockShotMaterial>>().iter().map(|(_, m)| m.params.flags.y).collect();
+        assert_eq!(styles, [want; 2], "{profile:?}: the cap and its second surface");
     }
 }
 

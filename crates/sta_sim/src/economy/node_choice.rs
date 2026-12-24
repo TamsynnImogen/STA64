@@ -46,6 +46,11 @@
 //! - A computer player's freighter drops its node when it docks to unload, and picks again from
 //!   the station once empty (read from the executables, static).
 //!
+//! A computer player here is a seat whose AI-team flag is set: the engines ask that one flag of the
+//! freighter's owner (read from the executable, static; the Fleet Operations hooks and Roots ask the
+//! same). A mission's own computer sides count, and a mission script's switch of the flag decides
+//! ([`crate::Sim::computer_seat`]).
+//!
 //! The threat map is computed here, on demand, from the sim's own state (every peer agrees on it):
 //! it is the computer team's view of every craft and station on the map of a seat it does not
 //! count as an ally (neutral owners included), as stock Armada II builds it. The engine also adds
@@ -106,7 +111,8 @@ pub(super) const ALWAYS_PREFERRED_RACE: &str = "species8472";
 /// What the pick reads besides the economy: the seats, the relations and the map.
 #[derive(Clone, Copy)]
 pub(crate) struct ChoiceWorld<'a> {
-    pub ai_seats: &'a [PlayerId],
+    /// The seats whose freighters choose as a computer player's ([`crate::Sim::computer_seats`]).
+    pub computer_seats: &'a [PlayerId],
     pub diplomacy: Diplomacy<'a>,
     pub subsystems: &'a crate::combat::damage::Subsystems,
     /// The playable volume, `None` for a sim made without a map.
@@ -161,9 +167,9 @@ pub(crate) fn stops_loaded_without_node(db: &ContentDb) -> bool {
 /// stop handler orders a computer player's freighter to mine again without a node, and Roots'
 /// does the same for a freighter of a marked class (`stop_resumes_mining`) whose seat no computer
 /// player runs (read from the executables, static). That order forgets the remembered station.
-pub(crate) fn keeps_looking(db: &ContentDb, def: sta_core::ContentKey, owner: PlayerId, ai_seats: &[PlayerId]) -> bool {
+pub(crate) fn keeps_looking(db: &ContentDb, def: sta_core::ContentKey, owner: PlayerId, computer_seats: &[PlayerId]) -> bool {
     picks_in_step(db)
-        && (ai_seats.contains(&owner)
+        && (computer_seats.contains(&owner)
             || db.profile() == sta_content::Profile::Fo4
                 && db.unit(def).and_then(|d| d.latinum_freighter).is_some_and(|l| l.stop_resumes_mining))
 }
@@ -525,7 +531,7 @@ impl Economy {
             return None;
         }
         let nodes = candidates.iter().filter_map(|&id| units.get(id));
-        if !ctx.world.ai_seats.contains(&owner) {
+        if !ctx.world.computer_seats.contains(&owner) {
             let seen = |id: EntityId| {
                 let mask = self.seen_mask(id);
                 let shift = u32::from(owner.0);

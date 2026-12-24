@@ -25,7 +25,7 @@ pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
 /// Number of segments [`split`] returns, including the header and the fingerprint trailer.
-pub(super) const LEN: usize = 135;
+pub(crate) const LEN: usize = 136;
 pub(super) const GROUPS: usize = 41;
 pub(crate) const HOMEBOUND: usize = 128;
 pub(super) const IDLE_SEATS: usize = 45;
@@ -203,7 +203,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<(EntityId, u32, crate::command::Target)>>(&mut rest, &mut out);
     cut::<Vec<(EntityId, crate::warp_in::Flight)>>(&mut rest, &mut out);
     cut::<sta_content::MapDepth>(&mut rest, &mut out);
-    cut::<crate::ai_handicap::Rows>(&mut rest, &mut out);
+    cut::<crate::ai_handicap::TimeRows>(&mut rest, &mut out);
     cut::<crate::ai_handicap::Rows>(&mut rest, &mut out);
     cut::<Option<u32>>(&mut rest, &mut out);
     cut::<std::collections::BTreeMap<EntityId, u64>>(&mut rest, &mut out);
@@ -220,6 +220,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<PlayerId>>(&mut rest, &mut out);
     cut::<Vec<crate::specials::ArtilleryRound>>(&mut rest, &mut out);
     cut::<Vec<EntityId>>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, Fixed)>>(&mut rest, &mut out);
     // The build fingerprint trailer of the development format: kept by `with`, dropped by `before`.
     assert_eq!(rest.len(), crate::fingerprint::LEN, "the chain ends with the build fingerprint");
     out.push(rest.to_vec());
@@ -231,7 +232,7 @@ pub(super) fn join(segments: &[Vec<u8>]) -> Vec<u8> {
     segments.concat()
 }
 
-pub(super) fn enc<T: Serialize>(record: &T) -> Vec<u8> {
+pub(crate) fn enc<T: Serialize>(record: &T) -> Vec<u8> {
     postcard::to_allocvec(record).unwrap()
 }
 
@@ -263,7 +264,7 @@ pub(crate) fn legacy(bytes: &[u8], index: usize, format: u16) -> Vec<u8> {
 }
 
 /// The error text of a rejected load.
-pub(super) fn corrupt(bytes: &[u8], content: Option<Arc<ContentDb>>) -> String {
+pub(crate) fn corrupt(bytes: &[u8], content: Option<Arc<ContentDb>>) -> String {
     match Sim::from_snapshot(bytes, content) {
         Err(SnapshotError::Corrupt(why)) => why,
         other => panic!("expected Corrupt, got {:?}", other.map(|_| "a sim")),

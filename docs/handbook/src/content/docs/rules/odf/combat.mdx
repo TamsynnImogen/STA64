@@ -29,6 +29,8 @@ sources:
   - crates/sta_sim/src/nebula/shields.rs
   - crates/sta_sim/src/repair/service.rs
   - crates/sta_sim/src/repair/retreat.rs
+  - crates/sta_sim/src/repair/rules.rs
+  - crates/sta_sim/src/repair/downed_shields.rs
   - crates/sta_sim/src/combat/boarding.rs
   - crates/sta64/src/sim_link.rs
   - crates/sta64/src/audio/sfx.rs
@@ -47,6 +49,7 @@ sources:
   - crates/sta64/src/render/fx/weapons.rs
   - crates/sta64/src/render/fx/impacts.rs
   - crates/sta_sim/src/combat/invalid_target.rs
+  - crates/sta_sim/src/combat/cannon_targets.rs
   - crates/sta_sim/src/specials/automatic/utility.rs
   - crates/sta_sim/src/threat_peak.rs
   - crates/sta_sim/src/specials/automatic.rs
@@ -116,10 +119,17 @@ maximum hull and hull share otherwise), or when its crew share falls below
 `crewRetreatRatio` (for classes with positive crew cost and sufficient team crew
 reserve). While idle in Armada II, Fleet Operations and Roots, the same check
 runs without the recent-hit requirement and uses `crewRedStatus` in place of
-`crewRetreatRatio`. Starbases and special-forces craft are skipped. Under Fleet
-Operations and Roots, when no eligible repair yard is available, the craft warps
-to a point at its team's start instead (an interim stand-in: the point the original
-uses is not established yet).
+`crewRetreatRatio`; not in missions, and not while the craft has a target it may
+fire at. Starbases and special-forces craft are skipped. With the shield
+generator destroyed the shield or hull share always counts as too low; with the
+generator only switched off, by a weapon or a script, it counts as too low only
+if no shields were left at that moment.
+
+Under Fleet Operations and Roots, when no eligible repair yard is available or
+the craft has `canShipyardRepair = 0`, it warps to an open spot at the base its
+computer player is building at. A computer player that has founded no base has no
+such place, and its craft fight on. In Armada II a craft without a yard always
+fights on.
 
 A weapon with `restrictFireArc = 1` fires only at targets within `fireArc`
 radians of the bow, either side. Under the Armada II, Fleet Operations and Roots
@@ -349,6 +359,8 @@ leaves the key out still has a minimal system, as in every original game.
 `SYSTEM_HITPOINTS_BONUS` in `RTS_CFG.h` is added to every system that has hit
 points: always in the Armada II family, in Armada I only with
 `USE_SYSTEM_HITPOINTS` on. STA64's own profile keeps fractions and an absent key as no system.
+In the Armada II family a system without hit points also shows its model node all
+the time: see [Models](../../../graphics/models/#damage-crew-and-hardpoint-nodes).
 In the Armada II family a system with no hit points (zero or less after the bonus)
 is offline from the moment the ship or station is made, and nothing in the game
 switches it on: with no engine hit points a ship does not move, with no weapons
@@ -454,6 +466,10 @@ In Armada II and Fleet Operations a weapon ODF without `range` or `shotDelay`,
 and a craft without `rangeScan`, takes the class's built-in value, as the
 originals do; Native reads an absent key as zero. Write the keys out to be sure
 of the value.
+
+In Fleet Operations 4.0 and Roots only a `cannonimp` cannon and a point defence
+weapon reload by numbered delays (`shotDelay0` and on). Any other weapon that has
+them but no plain `shotDelay` reloads every second.
 
 ## Firing nodes
 
@@ -568,7 +584,8 @@ While a unit is marked for a player, that player's own ships and stations:
 - do not pick it for fire on their own, for an attack without a target or while
   guarding;
 - leave it out of their automatic special-weapon choice, unless that special
-  weapon sets `ignoreValidAsTarget = 1`.
+  weapon sets `ignoreValidAsTarget = 1`;
+- do not hit it with a multi-target cannon, as the next section describes.
 
 Other players are not affected: an ally or a third party still shoots at it.
 
@@ -596,6 +613,39 @@ attacker attacks it like an order, marked or not.
 classLabel = "holding_bm"
 forceInvalidateTarget = 1
 lodShift = 250
+```
+
+## Which units a multi-target cannon takes: `hitMode`, `hitInvalid`, `hitCloaked`
+
+A `cannonimp` weapon (Fleet Operations 3.x, 4.0 and Roots) looks for its further
+targets among the units in range. `hitMode` decides how:
+
+- `0` (the default) takes any enemy the ship could pick on its own: one its side
+  sees, that a mission has not taken off limits, and that is not marked (see
+  above), unless the weapon sets `ignoreValidAsTarget = 1`. `hitInvalid` and
+  `hitCloaked` do nothing here.
+- `1` every unit, `2` all but allies, `3` all but enemies, `4` enemies, `5`
+  allies, `6` the owner's own units. These modes ask the two keys below, and not
+  whether a mission has taken the unit off limits. Unlike the original, STA64 still
+  wants the ship's side to see the target in these modes, except a cloaked unit that
+  `hitCloaked` lets through and every unit with `hitInvalid` at `1` or `2`.
+
+| value | `hitInvalid` | `hitCloaked` |
+|---|---|---|
+| `0` (default) | only units that are not marked | only units that are not cloaked |
+| `1` | any unit | any unit |
+| `2` | only marked units | only cloaked units |
+
+A unit whose class sets `invalidAsTarget` is marked for everyone. With a `hitMode`
+of `1` to `6`, a mark set for a player with a higher number than the ship's own
+counts too, as in the original. In Roots, ships of the `avoidanceClass` that
+fires from its cloak never count as cloaked here.
+
+```ini title="myburst.odf (weapon)"
+classLabel = "cannonimp"
+baseTargets = 3
+hitMode = 4
+hitInvalid = 1
 ```
 
 ## Special weapons a computer player chooses
@@ -826,6 +876,9 @@ it enters the target's shield ellipsoid, in Armada I and in every Armada II
 game, Fleet Operations and Roots included; in Roots a positive `shieldScale` on
 the target makes that shield larger (see
 [Shields down and shield size](../../../graphics/effects/#shields-down-and-shield-size)).
+In the Fleet Operations profiles a torpedo with `damageMode = 1`, whose damage
+goes past the shields to the hull, still shows the shield hit there, even when it
+does no damage.
 
 ```ini title="mymod_bolt.odf"
 classLabel = "unitorpedo"

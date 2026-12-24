@@ -2109,7 +2109,10 @@ pub struct FleetWeaponPolicy {
     /// `showOnlyIfHasTech` (the 3.x hook only): the special's button is hidden, not greyed, while its technology is
     /// unavailable to the team (read from the hooks, static; Evolution and Roots have no reader).
     pub hide_without_tech: bool,
+    /// `showRange`: the interface draws the weapon's reach while its button or picture is pointed at.
     pub display_range: bool,
+    /// `visibleRange`: the radius drawn for `showRange`, as written, zero and below included; `None`: the weapon's
+    /// own `range` (read from the hooks, static).
     pub visible_range: Option<Fixed>,
 }
 
@@ -2122,6 +2125,38 @@ pub struct GroundOrdnance {
     pub life: Tick,
 }
 
+/// How the after-match log says a craft came about, in the order of the engine's own list; the first
+/// changes of class also say how the craft before it went (Armada II family; read from the
+/// executables, static).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum LogOrigin {
+    #[default]
+    Built,
+    Evolved,
+    /// Joined from other craft.
+    Fused,
+    /// Split off another craft.
+    Separated,
+    /// Taken from another side.
+    Taken,
+    Assimilated,
+}
+
+impl LogOrigin {
+    /// A `replacementCreationType` value. The hooks store any integer unchecked (read from the hooks,
+    /// static); one outside the engine's list counts as built here (STA64's own rule).
+    pub fn from_key(value: i64) -> Self {
+        match value {
+            1 => Self::Evolved,
+            2 => Self::Fused,
+            3 => Self::Separated,
+            4 => Self::Taken,
+            5 => Self::Assimilated,
+            _ => Self::Built,
+        }
+    }
+}
+
 /// A weapon.
 #[derive(Debug, Clone)]
 pub struct WeaponDef {
@@ -2131,8 +2166,11 @@ pub struct WeaponDef {
     pub damage_controls: Option<Box<WeaponDamageControls>>,
     pub fleet_policy: FleetWeaponPolicy,
     pub ground_ordnance: Option<GroundOrdnance>,
+    /// `replacementRegisterAsNew = 0`: the first craft it makes goes on under its old ship's entry
+    /// in the after-match log.
     pub replacement_keeps_log: bool,
-    pub replacement_log_creation: u8,
+    /// `replacementCreationType`: what the log says of a craft with an entry of its own.
+    pub replacement_log_creation: LogOrigin,
     pub hull_impact: Option<String>,
     pub shield_impact: Option<String>,
     /// Set by [`ContentDb`](crate::ContentDb) when it is built.
@@ -3012,7 +3050,7 @@ impl WeaponDef {
             fleet_policy: FleetWeaponPolicy::default(),
             ground_ordnance: None,
             replacement_keeps_log: false,
-            replacement_log_creation: 0,
+            replacement_log_creation: LogOrigin::Built,
             hull_impact: None,
             shield_impact: None,
             preserve_status: false,

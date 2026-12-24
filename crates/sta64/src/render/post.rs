@@ -133,8 +133,8 @@ impl Plugin for PostFxPlugin {
 }
 
 /// F8: off, bloom, cinematic, off...
-fn cycle_preset(keys: Option<Res<ButtonInput<KeyCode>>>, mut fx: ResMut<PostFx>) {
-    if keys.is_some_and(|k| k.just_pressed(KeyCode::F8)) {
+fn cycle_preset(keys: crate::input::input_map::FunctionKeys, mut fx: ResMut<PostFx>) {
+    if keys.just_pressed(KeyCode::F8) {
         *fx = fx.next_preset();
         info!("post fx: {:?}", *fx);
     }

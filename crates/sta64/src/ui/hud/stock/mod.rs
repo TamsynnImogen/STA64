@@ -7,6 +7,7 @@ mod info;
 pub(super) mod shield_ring;
 mod fire_arc_preview;
 pub(super) use fire_arc_preview::draw as draw_fire_arcs;
+pub(super) mod range_rings;
 mod selection_readouts;
 pub(super) use selection_readouts::update as update_selection_readouts;
 pub(super) use selection_readouts::update_race_icon;
@@ -687,7 +688,7 @@ fn spawn_button(
             }
         }
         Act::Stop => tip = tip.bound_to(crate::input::keys::Action::Stop),
-        _ => {}
+        act => tip.stock = feed.and_then(|f| model::special_tip(f, act)),
     }
     let button = commands.spawn((
         GridCell(b.act.clone()),
@@ -1209,6 +1210,8 @@ mod toggle_tests;
 mod cancel_capture_tests;
 #[cfg(test)]
 mod stop_key_tests;
+#[cfg(test)]
+mod build_key_tests;
 
 #[cfg(test)]
 mod recrew_tests {

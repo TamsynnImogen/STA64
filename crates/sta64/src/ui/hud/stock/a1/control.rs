@@ -217,8 +217,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, slots: &ButtonSlot
 /// row. Content only; the tooltip widget and its placement are unchanged.
 fn annotate(button: &mut Button, feed: &HudFeed, strings: Option<&Strings>) {
     let Act::Build { what, .. } = &button.act else { return };
-    let Some(db) = feed.content.as_deref() else { return };
-    let Some(needs) = costs::needs(db, *what) else { return };
+    let Some(needs) = costs::needs(feed, *what) else { return };
     let mut line = costs::line(strings, &model::resource_model(feed), &needs, costs::shortfall(feed, *what));
     if costs::shortfall(feed, *what).is_none() && costs::crew_shortfall(feed, *what) {
         line.push_str(&format!(" ({})", crate::ui::i18n::trf("short of: {0}", &[&tr("crew")])));

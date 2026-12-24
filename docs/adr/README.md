@@ -22,8 +22,8 @@ stated in AGENTS.md, "Decisions: ADRs and experiments".
 | [0013](0013-presentation-as-data.md) | Presentation is data (style keys, a presentation ODF, layout ODFs, no player look setting); Armada II Refit is a separate mod, P1 to P12; proposes amendments to 0004 D11, D12 and 0008 H5 | proposed | 2026-12-13 |
 | [0014](0014-desktop-maintenance.md) | Desktop maintenance, updates from GitHub Releases, optional mod update metadata | accepted | 2026-12-14, amended and accepted 2026-12-24 |
 | [0015](0015-enforced-simulation-determinism.md) | Enforcing ADR 0002 mechanically: clippy rules per simulation crate, constants as `Fixed`, a mission golden scenario, E1 to E7 | proposed | 2026-12-17 |
-| [0016](0016-split-the-sta64-crate.md) | Splitting `sta64` into `sta64_core`, `sta64_render` and `sta64_ui` in measured stages, K1 to K9 | proposed | 2026-12-17 |
-| [0017](0017-simulation-state-and-profile-rules.md) | Simulation state in owned parts, per-profile rules resolved once, `sta_sim` crate split deferred, R1 to R12 | proposed | 2026-12-17 |
+| [0016](0016-split-the-sta64-crate.md) | Splitting `sta64` into `sta64_shared`, `sta64_render`, `sta64_ui` and `sta64`, if a throwaway trial meets fixed numbers, K1 to K9 | accepted | 2026-12-17, amended and accepted 2026-12-24 |
+| [0017](0017-simulation-state-and-profile-rules.md) | Rules per game in one place per subject, and a CI guard against new scattered game checks, R4 to R10 and R12 | accepted | 2026-12-17, cut to its rules half and accepted 2026-12-24 |
 | [0018](0018-client-engine-boundaries.md) | Client policy, Bevy adapters and incremental migration gates, B1 to B3 | proposed | 2026-12-21 |
 
 ADR 0007 was merged as `0001-ui-text-and-icons.md` by mistake (PR #663) and
@@ -39,7 +39,7 @@ recorded" instead of supplying one.
 - **Numbers** are four digits, in order of decision date, never reused. A new
   ADR takes the next free number; check open pull requests for one already
   taken.
-- **Decision ids inside an ADR** (D1 to D13, N1 to N6, T1 to T8, H1 to H7, V1 to V10, G1 to G14, L1 to L3, P1 to P12, E1 to E7, K1 to K9, R1 to R12, B1 to B3) are stable
+- **Decision ids inside an ADR** (D1 to D13, N1 to N6, T1 to T8, H1 to H7, V1 to V10, G1 to G14, L1 to L3, P1 to P12, E1 to E7, K1 to K9, R4 to R10 and R12, B1 to B3) are stable
   and are what issues, pull requests and code comments cite (`Implements D7`).
 - **Status** is one of: proposed, accepted, superseded by ADR NNNN. A proposed
   ADR binds nothing. Merging the pull request that proposes or changes an ADR is

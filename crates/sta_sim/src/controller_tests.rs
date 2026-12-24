@@ -165,6 +165,7 @@ fn casts_for(profile: Profile, control: Control, edit: impl Fn(&mut UnitDef)) ->
 /// its creation gave it.
 fn casts_with(profile: Profile, control: Control, raise: bool, edit: impl Fn(&mut UnitDef)) -> bool {
     let mut weapon = WeaponDef::new("st_launcher", "launcher", WeaponKind::Projectile);
+    weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     weapon.range = Fixed::from_int(360);
     weapon.refire = u64::from(TICK_HZ) * 20;
     weapon.a2_special = Some(A2SpecialDef {

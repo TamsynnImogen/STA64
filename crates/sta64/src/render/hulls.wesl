@@ -41,7 +41,7 @@ struct HullParams {
     mhl: vec4<f32>,   // the highlight of a part with a specular map: colour and exponent (zero: none)
     emission_a: vec4<f32>,
     emission_b: vec4<f32>, // xy: sensors and weapons; zw: warp and impulse bloom boost
-    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it
+    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha (0: solid)
     bmin: vec4<f32>,  // a faded unit's part (hulls/fade.rs): its bounding box's lowest corner in its own space; w: 1 when known
     bsize: vec4<f32>, // the box's size
     // The game's ghost lighting material (#2244, `light.odf`), for a copy out of sight: in place of mamb, mdif, mspc.
@@ -132,6 +132,11 @@ fn shimmer(rule: f32, a: f32, phase: f32, n: vec3<f32>, size: vec3<f32>) -> f32 
     let w = length(v) / len * 2.0 * pi + phase * 0.7;
     return a + sin(w) * (0.5 - abs(a - 0.5));
 }
+
+// The length of the bump map's vector at this fragment, set by the colour pass before it shades (1 without relief). The
+// Stock look's N.L takes the vector as stored, as the original's per-pixel dot product does: a texel that holds no
+// direction (mid grey) is unlit.
+var<private> relief: f32 = 1.0;
 
 // The unit's opacity at mesh-space point `local` of this part: with a ripple running, the cloak's (rippled) times the
 // construction's; otherwise the slot's opacity.
@@ -335,14 +340,20 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     let v = normalize(view.world_position - wp);
     // mamb.a 2 (Armada I): the vertex starts from scene ambient + material ambient; else their product.
     var sum = select(mat_amb() * k.amb.rgb, mat_amb() + k.amb.rgb, k.mamb.a > 1.5);
+    // A bump-mapped part of the Armada II family takes no ambient light, the scene's or the material's (measured on
+    // Armada II and the Roots engine; Fleet Operations 3.x and 4 read from the executables, static).
+    if k.cut.y > 0.0 && k.mamb.a < 1.5 {
+        sum = vec3<f32>(0.0);
+    }
     var sum_diffuse = vec3<f32>(0.0);
     var spec = vec3<f32>(0.0);
     let count = i32(k.dvec[0].w);
     for (var j = 0; j < count; j++) {
         let l = k.dvec[j].xyz;
         let c = k.dcol[j].rgb;
-        sum += mat_dif() * c * max(0.0, dot(n, l));
-        sum_diffuse += mat_dif() * c * max(0.0, dot(n, l));
+        let lit = mat_dif() * c * max(0.0, dot(n, l)) * relief;
+        sum += lit;
+        sum_diffuse += lit;
         let h = normalize(l + v);
         if dot(n, l) > 0.0 {
             spec += c * pow(max(0.0, dot(n, h)), k.mspc.a);
@@ -351,7 +362,7 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     // The point lights (nebulae, shots, objects), added to the same sum as the directional ones.
     let ncount = min(i32(nebula.count.x), 16);
     for (var j = 0; j < ncount; j++) {
-        let nl = nebula_light(n, wp, j);
+        let nl = nebula_light(n, wp, j) * relief;
         sum += nl; sum_diffuse += nl;
     }
     // The unit's wave lights, added before the clamp (a negative half darkens); model 0 takes none (below).
@@ -475,19 +486,24 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
     }
     var n = nn;
     if k.cut.y > 0.0 {
-        // The tangent frame from the screen-space derivatives (no tangents stored).
-        let a = cross(dp2, nn);
-        let b = cross(nn, dp1);
-        let tt = a * du1.x + b * du2.x;
-        let bb = a * du1.y + b * du2.y;
-        let s = inverseSqrt(max(max(dot(tt, tt), dot(bb, bb)), 1e-20));
+        // The tangent frame from the screen-space derivatives (no tangents stored): the directions in which u and v
+        // grow on the surface, each of length 1 whatever the texture's stretch. The determinant's sign keeps them
+        // right on mirrored UVs, on back faces and on a mirrored model.
+        let d = sign(du1.x * du2.y - du1.y * du2.x);
+        let pu = (dp1 * du2.y - dp2 * du1.y) * d;
+        let pv = (dp2 * du1.x - dp1 * du2.x) * d;
+        let tu = pu - nn * dot(nn, pu);
+        let tv = pv - nn * dot(nn, pv);
         var m = m0;
         m.x *= k.cut.y;
         m.y *= k.cut.y;
-        // The map's y runs up the image, as Bevy's normal maps do.
-        let nb = tt * s * m.x - bb * s * m.y + nn * m.z;
+        // The uploaded map's y runs up the image (against v), as Bevy's normal maps do.
+        let nb = tu / max(length(tu), 1e-20) * m.x - tv / max(length(tv), 1e-20) * m.y + nn * m.z;
         let l = length(nb);
-        if l > 1e-5 {
+        relief = l;
+        // A texel that holds no direction (mid grey) keeps the surface's own normal: its few hundredths of length
+        // are rounding, not a slope. Only the Refit look shows it, Stock multiplies by the length.
+        if l > 0.05 {
             n = nb / l;
         }
     }
@@ -503,5 +519,14 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         fade_here = unit_fade_at(local);
     }
     let c = shade(n, wp, t, sm, em);
-    return vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
+    let out = vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
+    // An additive group adds its lit colour whatever the texture's alpha holds (zero alpha: the premultiplied blend
+    // then only adds); a blended one covers by the texture's alpha.
+    if k.nmod.y > 1.5 {
+        return vec4<f32>(out.rgb, out.a * t.a);
+    }
+    if k.nmod.y > 0.5 {
+        return vec4<f32>(out.rgb * out.a, 0.0);
+    }
+    return out;
 }

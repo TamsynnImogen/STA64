@@ -8,8 +8,9 @@
 //! material (the texture, the normal map, the team colour, the cut-out) and keeps the
 //! `StandardMaterial` handle, so [`HullLighting`] can switch back, for tests and the
 //! bench's `std-hulls` variant. A part stays on Bevy's PBR when it
-//! is not a hull's lit surface: additive and blended groups, unlit ones (skies, glows),
-//! and M3D parts that carry a glow or specular map, which the hull shader has no use for.
+//! is not a hull's lit surface: unlit ones (skies, weapon and effect parts), M3D parts that carry a glow
+//! or specular map, which the hull shader has no use for, and, under Refit's look, additive and blended groups.
+//! The Stock look lights those groups as it lights the hull ([`HullBlend`]).
 //!
 //! The Refit profile's settings are Refit's `[Hulls]` defaults (`look.rs`): ambient (0.05, 0.05, 0.07),
 //! specular 0.7 with exponent 24 (times the texture's brightness), rim (0.12, 0.14, 0.20)
@@ -134,6 +135,39 @@ pub fn hull_triangles(mesh: &Mesh) -> Option<HullTriangles> {
     (!triangles.is_empty()).then(|| HullTriangles(triangles.into()))
 }
 
+/// How a part's group is laid over the frame, by the blend its SOD group names. The Stock look lights an additive or
+/// blended group like the rest of the model (lighting model 0 stays flat), and an additive one adds its whole colour
+/// whatever the texture's alpha holds: measured on Armada II and the Roots engine; Armada I and Fleet Operations read
+/// from the executables, static.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HullBlend {
+    /// Opaque or cut out, or a blend the hull look does not draw (the weapon and effect names, `wormhole`).
+    #[default]
+    Solid,
+    Add,
+    Alpha,
+}
+
+impl HullBlend {
+    /// The blend a SOD group names.
+    pub fn from_name(blend: &str) -> HullBlend {
+        match blend.to_ascii_lowercase().as_str() {
+            "additive" => HullBlend::Add,
+            "alpha" | "atmosphere" | "translucent" => HullBlend::Alpha,
+            _ => HullBlend::Solid,
+        }
+    }
+
+    /// What `HullParams::nmod.y` holds for it.
+    fn code(self) -> f32 {
+        match self {
+            HullBlend::Solid => 0.0,
+            HullBlend::Add => 1.0,
+            HullBlend::Alpha => 2.0,
+        }
+    }
+}
+
 /// Marks a mesh part of a hull (set by `model_scene`), with what the material alone
 /// does not say about it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
@@ -158,6 +192,23 @@ pub struct HullPart {
     /// The group takes the owner's team colour (a `team*` material, the self-lit glow family included): out of sight
     /// its team colour is scaled by the ghost team factor ([`HullView::ghost_team`]).
     pub team: bool,
+    /// The blend the group names; [`Self::drawn_blend`] says whether a material still draws it.
+    pub blend: HullBlend,
+    /// An additive group of an effect model (a model beam): on the hull look for its blend only, flat in its own colour.
+    /// It is no hull: it casts no ship shadow.
+    pub effect: bool,
+}
+
+impl HullPart {
+    /// The part's blend as `m` draws it: solid when the material is not the group's additive or blended one (a
+    /// replacement such as the moon shell's dark material).
+    pub(crate) fn drawn_blend(&self, m: &StandardMaterial) -> HullBlend {
+        match (m.alpha_mode, self.blend) {
+            (AlphaMode::Add, HullBlend::Add) => HullBlend::Add,
+            (AlphaMode::Blend, HullBlend::Alpha) => HullBlend::Alpha,
+            _ => HullBlend::Solid,
+        }
+    }
 }
 
 impl HullPart {
@@ -213,7 +264,8 @@ pub struct HullParams {
     pub emission_a: Vec4,
     /// Sensors/weapons in xy, additional warp/impulse bloom gain in zw.
     pub emission_b: Vec4,
-    /// x the SOD lighting model of the part (Stock look), which picks how the nebula lights reach it.
+    /// x the SOD lighting model of the part (Stock look), which picks how the nebula lights reach it; y the
+    /// group's [`HullBlend`] (0 solid, 1 additive, 2 blended by the texture's alpha).
     pub nmod: Vec4,
     /// A faded unit's part ([`fade`]): its bounding box in its own space, which the cloak's ripple runs over
     /// (`fx/stock_cloak.rs`): xyz the corner with the lowest coordinates, w 1 once the box is known.
@@ -306,9 +358,12 @@ impl Material for HullMaterial {
     /// (`shadows.rs`) use their own caster material and are not cut-out.
     ///
     /// A unit's faded copy ([`fade`], a positive slot in `uv.w`) is drawn blended, its cut-out still discarded; a
-    /// wave-lit unit's opaque copy (a negative slot) is drawn as the shared material is.
+    /// wave-lit unit's opaque copy (a negative slot) is drawn as the shared material is. An additive group stays
+    /// additive while its unit fades: the fade scales the light it adds.
     fn alpha_mode(&self) -> AlphaMode {
-        if fade::blended(&self.params) {
+        if self.params.nmod.y == HullBlend::Add.code() {
+            AlphaMode::Add
+        } else if self.params.nmod.y == HullBlend::Alpha.code() || fade::blended(&self.params) {
             AlphaMode::Blend
         } else if self.params.cut.x > 0.5 {
             AlphaMode::Mask(0.5)
@@ -606,10 +661,14 @@ fn update_view(
     }
 }
 
-/// The part is a hull's lit surface, which this look draws.
-pub(crate) fn takes_hull_look(m: &StandardMaterial, part: &HullPart) -> bool {
-    matches!(m.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
-        && (!m.unlit || part.self_illum)
+/// The part is a hull's lit surface, which this look draws. Additive and blended groups are one under the Stock
+/// look only; Refit's keeps them on Bevy's materials.
+pub(crate) fn takes_hull_look(m: &StandardMaterial, part: &HullPart, view: &HullView) -> bool {
+    let surface = match m.alpha_mode {
+        AlphaMode::Opaque | AlphaMode::Mask(_) => !m.unlit || part.self_illum,
+        _ => view.stock && part.drawn_blend(m) != HullBlend::Solid,
+    };
+    surface
         && m.emissive_texture.is_none()
         && m.metallic_roughness_texture.is_none()
 }
@@ -647,6 +706,7 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
     };
     if view.stock {
         crate::render::stock::hulls::apply_material(&mut params, m, part, view.armada_one);
+        params.nmod.y = part.drawn_blend(m).code();
     }
     let mapped = crate::render::mapped::MapSwitches::startup();
     params.mhl = crate::render::mapped::highlight_params(part.stock.as_ref(), mapped.specular_material_colours);
@@ -739,19 +799,37 @@ pub(crate) fn apply(
     standard: Res<Assets<StandardMaterial>>,
     mut hulls: ResMut<Assets<HullMaterial>>,
     mut made: ResMut<HullMaterials>,
-    fresh: Query<(Entity, &HullPart, &MeshMaterial3d<StandardMaterial>, Option<&crate::render::mapped::HullMaps>), Without<HullSource>>,
-    mut shown: Query<(Entity, &mut HullSource)>,
+    fresh: Query<(Entity, &HullPart, &MeshMaterial3d<StandardMaterial>, Option<&crate::render::mapped::HullMaps>, Option<&crate::render::fx::specials::FadeMat>), Without<HullSource>>,
+    mut shown: Query<(Entity, &HullPart, &mut HullSource)>,
     switches: Option<Res<crate::render::mapped::MapSwitches>>,
+    mut was_stock: Local<bool>,
 ) {
+    // Leaving the Stock look: its additive and blended parts go back to Bevy's materials.
+    if std::mem::replace(&mut *was_stock, view.stock) && !view.stock {
+        for (e, part, s) in &shown {
+            if part.blend != HullBlend::Solid && standard.get(&s.source).is_some_and(|std| !takes_hull_look(std, part, &view)) {
+                commands.entity(e)
+                    .try_insert(MeshMaterial3d(s.source.clone()))
+                    .try_remove::<(HullSource, MeshMaterial3d<HullMaterial>, fade::FadedHull)>();
+            }
+        }
+    }
     let switches = switches.map_or_else(crate::render::mapped::MapSwitches::default, |s| *s);
     if !fresh.is_empty() {
         made.0.retain(|id, _| standard.contains(*id));
     }
-    for (e, part, mat, maps) in &fresh {
+    for (e, part, mat, maps, faded) in &fresh {
         let Some(std) = standard.get(&mat.0) else { continue };
-        if !takes_hull_look(std, part) {
+        if !takes_hull_look(std, part, &view) {
             continue;
         }
+        // A blended part on a faded copy of its material (the look changed while its unit is cloaked) waits for its
+        // own material: the copy carries the fade.
+        if part.blend != HullBlend::Solid && faded.is_some_and(|f| f.orig.as_ref().is_none_or(|o| o.id() != mat.0.id())) {
+            continue;
+        }
+        // Specular and emissive maps belong to the solid hull.
+        let maps = maps.filter(|_| part.drawn_blend(std) == HullBlend::Solid);
         let hull = if switches.emissive && maps.is_some_and(|maps| maps.emissive.is_some()) {
             // The images are shared, but two ships can have different damage and motion.
             let mut material = hull_material(std, part, &view);
@@ -782,7 +860,7 @@ pub(crate) fn apply(
     if !lighting.is_changed() {
         return;
     }
-    for (e, mut s) in &mut shown {
+    for (e, _, mut s) in &mut shown {
         if s.shown == lighting.on {
             continue;
         }
@@ -1057,7 +1135,7 @@ mod tests {
             assert!(matches!(hull_material(&source, &part, &view).alpha_mode(), AlphaMode::Mask(_)));
             for alpha_mode in [AlphaMode::Blend, AlphaMode::Add] {
                 source.alpha_mode = alpha_mode;
-                assert!(!takes_hull_look(&source, &part));
+                assert!(!takes_hull_look(&source, &part, &view));
             }
         }
     }
@@ -1078,6 +1156,14 @@ mod tests {
     #[test]
     fn keeps_what_the_hull_look_does_not_draw() {
         let part = HullPart::default();
+        let refit = HullView::default();
+        let mut stock = HullView::default();
+        stock.set_stock(true);
+        let takes_hull_look = |m: &StandardMaterial, part: &HullPart| {
+            let took = super::takes_hull_look(m, part, &refit);
+            assert_eq!(took, super::takes_hull_look(m, part, &stock), "a group that names no additive or blended look is drawn alike");
+            took
+        };
         assert!(takes_hull_look(&standard(), &part));
         assert!(takes_hull_look(&StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..standard() }, &part));
         // Glows and weapon parts, blended groups and skies keep Bevy's materials.
@@ -1088,6 +1174,26 @@ mod tests {
         assert!(takes_hull_look(&StandardMaterial { unlit: true, ..standard() }, &HullPart { self_illum: true, ..part }));
         // M3D parts with glow or specular maps stay on PBR.
         assert!(!takes_hull_look(&StandardMaterial { emissive_texture: Some(Handle::default()), ..standard() }, &part));
+    }
+
+    /// Additive and blended groups are hull-lit under the Stock look only, and only while the material is still the
+    /// group's own (not an opaque replacement).
+    #[test]
+    fn the_stock_look_draws_additive_and_blended_groups() {
+        let refit = HullView::default();
+        let mut stock = HullView::default();
+        stock.set_stock(true);
+        for (name, alpha_mode, unlit) in [("Additive", AlphaMode::Add, true), ("alpha", AlphaMode::Blend, false), ("atmosphere", AlphaMode::Blend, false)] {
+            let part = HullPart { blend: HullBlend::from_name(name), ..default() };
+            let m = StandardMaterial { alpha_mode, unlit, ..standard() };
+            assert!(super::takes_hull_look(&m, &part, &stock), "{name}");
+            assert!(!super::takes_hull_look(&m, &part, &refit), "{name}");
+            assert_eq!(hull_material(&m, &part, &stock).alpha_mode(), alpha_mode, "{name}");
+            assert_eq!(hull_material(&standard(), &part, &stock).alpha_mode(), AlphaMode::Opaque, "{name}: a replaced material");
+        }
+        for name in ["default", "opaque", "wormhole", "wtractor", ""] {
+            assert_eq!(HullBlend::from_name(name), HullBlend::Solid, "{name}");
+        }
     }
 
     #[test]
@@ -1718,7 +1824,7 @@ mod gpu {
                             commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
                             textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images,
                                 formats: bevy::image::CompressedImageFormats::NONE },
-                            team: Color::WHITE, borg: false, sprites: &sprites, damaged: false,
+                            team: Color::WHITE, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
                             normal_maps: true, parts: None, model_key: path.clone(), unlit: false,
                             scale, diffuse_tint: false,
                         }, &model, root)
@@ -1879,6 +1985,14 @@ mod gpu {
         assert_eq!(view, moved, "the second view's frame is not the frame its own pose gives the main camera");
     }
 }
+
+#[cfg(test)]
+#[path = "hulls/see_through_gpu.rs"]
+mod see_through_gpu;
+
+#[cfg(test)]
+#[path = "hulls/bump_gpu.rs"]
+mod bump_gpu;
 
 #[cfg(test)]
 #[path = "hulls/cutout_gpu.rs"]

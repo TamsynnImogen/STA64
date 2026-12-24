@@ -570,8 +570,8 @@ fn test_tones(mut out: MessageWriter<PlaySound>) {
     out.write_batch(tone_requests());
 }
 
-fn audio_test_key(keys: Option<Res<ButtonInput<KeyCode>>>, mut out: MessageWriter<PlaySound>) {
-    if keys.is_some_and(|k| k.just_pressed(KeyCode::F9)) {
+fn audio_test_key(keys: crate::input::input_map::FunctionKeys, mut out: MessageWriter<PlaySound>) {
+    if keys.just_pressed(KeyCode::F9) {
         out.write_batch(tone_requests());
     }
 }

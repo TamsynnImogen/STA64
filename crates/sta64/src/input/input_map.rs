@@ -8,7 +8,8 @@
 //! STA64 uses it for the command hotkey table (`ui::hud::stock::toggles`): a table pair's label is looked up among
 //! the map's controls, case ignored; a label the map lacks is never pressed (read from the executable, static). Its
 //! special-weapon controls, whose label is a fixed prefix and a weapon's file name, are the special-weapon hotkeys
-//! (`ui::hud::special_hotkeys`).
+//! (`ui::hud::special_hotkeys`), and its build controls, a second prefix and an item's ODF name, are the build keys
+//! (`ui::hud::build_hotkeys`).
 //!
 //! The format, as the original reads it (read from the executable, static):
 //! - `#` starts a comment to the end of the line; blank lines are skipped.
@@ -200,7 +201,13 @@ impl Control {
 
     /// Whether one of the control's chords became true this frame.
     pub fn just_pressed(&self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, doubles: &DoubleClicks) -> bool {
-        self.chords.iter().any(|chord| holds(chord, &Now(keys, mouse, doubles)) && !holds(chord, &Before(keys, mouse, doubles)))
+        self.pressed_chords(keys, mouse, doubles).next().is_some()
+    }
+
+    /// The control's chords that became true this frame.
+    pub fn pressed_chords<'a>(&'a self, keys: &'a ButtonInput<KeyCode>, mouse: &'a ButtonInput<MouseButton>, doubles: &'a DoubleClicks) -> impl Iterator<Item = &'a [ChordLine]> {
+        self.chords.iter().map(Vec::as_slice)
+            .filter(move |chord| holds(chord, &Now(keys, mouse, doubles)) && !holds(chord, &Before(keys, mouse, doubles)))
     }
 
     /// Whether the control is one of the engine's held controls ([`HELD_CONTROLS`]).
@@ -225,6 +232,32 @@ impl Control {
 /// keys, the order height key) yield to it on the keys it claims.
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct SpecialControls(pub Vec<Control>);
+
+/// The keys that press an item of the selected producers this frame (Armada II family; `ui::hud::build_hotkeys`, which
+/// sets it before every `Update`). STA64's own fixed keys (formations, selection, the build page, F7 to F11) yield to
+/// it; a key the player bound under Controls is never in it.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct BuildKeys(pub Vec<KeyCode>);
+
+impl BuildKeys {
+    /// Whether one of `action`'s keys presses an item this frame.
+    pub fn take(&self, action: Action, bindings: &KeyBindings, profile: sta_content::Profile) -> bool {
+        !self.0.is_empty() && bindings.game_keys(action, profile).iter().any(|key| self.0.contains(key))
+    }
+}
+
+/// STA64's own function keys (F7 to F11), which yield to a selected producer's items ([`BuildKeys`]).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct FunctionKeys<'w> {
+    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    build: Option<Res<'w, BuildKeys>>,
+}
+
+impl FunctionKeys<'_> {
+    pub fn just_pressed(&self, key: KeyCode) -> bool {
+        self.keys.as_ref().is_some_and(|keys| keys.just_pressed(key)) && !self.build.as_ref().is_some_and(|build| build.0.contains(&key))
+    }
+}
 
 /// The input map's controls that press the palette's cancel command (Armada II family; `ui::hud::cancel`), kept by
 /// the HUD while a match has them. Where one of them shares STA64's stop key, a producer with a build takes the
@@ -286,8 +319,7 @@ impl StopControls {
         self.chords().flat_map(|chord| {
             let held = |keys: &[KeyCode]| chord.iter().any(|line| line.down && line.keys.iter().any(|key| keys.contains(key)));
             let (shift, other) = (held(&MODIFIER_KEYS[..2]), held(&MODIFIER_KEYS[2..]));
-            chord.iter().filter(|line| line.down).flat_map(|line| line.keys)
-                .filter(|key| !MODIFIER_KEYS.contains(key)).map(move |&key| (key, shift, other))
+            plain_keys(chord).map(move |key| (key, shift, other))
         })
     }
 }
@@ -296,6 +328,11 @@ impl StopControls {
 fn usable(chord: &[ChordLine]) -> bool {
     let mut down = chord.iter().filter(|line| line.down).peekable();
     down.peek().is_some() && down.all(|line| !(line.keys.is_empty() && line.buttons.is_empty() && line.doubles.is_empty()))
+}
+
+/// The keys `chord` needs down, without the modifiers.
+pub fn plain_keys(chord: &[ChordLine]) -> impl Iterator<Item = KeyCode> + '_ {
+    chord.iter().filter(|line| line.down).flat_map(|line| line.keys).copied().filter(|key| !MODIFIER_KEYS.contains(key))
 }
 
 /// The modifier keys, which a chord never claims from STA64's own keys.

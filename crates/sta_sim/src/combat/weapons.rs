@@ -789,6 +789,9 @@ pub struct Weapons {
     /// The invalid-target marks of this update (`super::invalid_target`): team bits per unit,
     /// ascending id. Set by the sim before each step; not state of its own.
     invalid: Vec<(EntityId, u32)>,
+    /// Transient: the mounts made since [`Weapons::take_first_waits`] that are not ready at once, as (unit,
+    /// hardpoint, ready tick). Empty between ticks.
+    first_waits: Vec<(EntityId, usize, u64)>,
 }
 
 /// [`Weapons`] as the snapshot stores it (SIM-10).
@@ -839,6 +842,7 @@ impl Weapons {
             special_fire: Vec::new(),
             beneficial_picks: Vec::new(),
             invalid: Vec::new(),
+            first_waits: Vec::new(),
         })
     }
 
@@ -1255,8 +1259,13 @@ impl Weapons {
 
     /// Is `target` marked invalid for `team` (`super::invalid_target`)? The engine's regular fire
     /// refuses such a target, also an explicit attack target.
-    fn invalid_for(&self, target: EntityId, team: PlayerId) -> bool {
-        team.0 < 32 && self.invalid.binary_search_by_key(&target, |r| r.0).is_ok_and(|i| self.invalid[i].1 & (1 << team.0) != 0)
+    pub(super) fn invalid_for(&self, target: EntityId, team: PlayerId) -> bool {
+        team.0 < 32 && self.invalid_teams(target) & (1 << team.0) != 0
+    }
+
+    /// The team bits of `target`'s invalid-target mark, zero when it has none.
+    pub(super) fn invalid_teams(&self, target: EntityId) -> u32 {
+        self.invalid.binary_search_by_key(&target, |r| r.0).map_or(0, |i| self.invalid[i].1)
     }
 
     /// Whether `id` was held from firing this tick.
@@ -1326,14 +1335,27 @@ impl Weapons {
         if !def.hardpoints.iter().any(|hp| timed(hp).is_some()) {
             return;
         }
-        let ready = def
+        let cycle_first = crate::specials::rules::weapon_start(db.profile()).cycle_times_first_shot;
+        let ready: Vec<Mount> = def
             .hardpoints
             .iter()
             .map(|hp| Mount { ready: tick.saturating_add(timed(hp).map_or(0, |w| {
-                fleet_ops_cycle(db, w).map_or_else(|| initial_reload(w, rng), |cycle| cycle.delays[0])
+                // The first shot comes from `shotDelay`, never from the numbered cycle (measured in Roots on
+                // effect objects); Native starts its cycle at the first delay.
+                match fleet_ops_cycle(db, w).filter(|_| cycle_first) {
+                    Some(cycle) => cycle.delays[0],
+                    None => initial_reload(w, rng),
+                }
             })) })
             .collect();
+        self.first_waits.extend(ready.iter().enumerate().filter(|(_, m)| m.ready > tick).map(|(i, m)| (id, i, m.ready)));
         self.mounts.insert(id, ready);
+    }
+
+    /// The initial reloads of the mounts made since the last call, for the specials that keep their wait outside
+    /// the mounts ([`crate::Sim::seed_first_waits`]).
+    pub(crate) fn take_first_waits(&mut self) -> Vec<(EntityId, usize, u64)> {
+        std::mem::take(&mut self.first_waits)
     }
 
     /// The probe launchers of `u` (Armada II family; [`crate::specials::probe`]): each ready one hits every craft
@@ -1999,7 +2021,7 @@ impl Weapons {
                     grid.targets(u, rule, w.range * range_factor, specials.holographic_team(u.id, tick), affordable,
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
-                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), teams, perception, seen, w.range * range_factor, affordable, rng)
+                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), (switches, derelicts), teams, perception, seen, w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
                 };

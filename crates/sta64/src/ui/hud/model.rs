@@ -557,14 +557,14 @@ pub(super) fn build_holes(feed: &HudFeed, builder: &UnitView) -> Vec<usize> {
 fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
     let Some(db) = feed.content.as_deref() else { return (Vec::new(), 0) };
     let Some(def) = db.unit(builder.def) else { return (Vec::new(), 0) };
-    let stock: Vec<f32> = feed.view.player(feed.player).map(|p| p.resources.iter().map(|f| f.to_f32()).collect()).unwrap_or_default();
-    let poor = |cost: &[f32]| cost.iter().enumerate().any(|(i, c)| *c > stock.get(i).copied().unwrap_or(0.0));
     let research = feed.production.iter().find(|row| row.builder == builder.id).and_then(|row| row.research.as_ref());
     let item = |odf: &str, key: ContentKey, avail: Option<&Availability>, slot: usize| -> Option<BuildItem> {
         let u = db.unit(key)?;
-        let cost: Vec<f32> = u.build.cost.iter().map(|c| c.to_f32()).collect();
+        // What the player pays, as the sim charges it.
+        let cost: Vec<f32> = feed.view.build_cost(feed.player, &u.build.cost).iter().map(|c| c.to_f32()).collect();
+        let poor = sta_sim::production::afford::resource_short(&feed.view, feed.player, u).is_some();
         let (mut look, mut why) = match avail {
-            None | Some(Availability::Available) => (if poor(&cost) { Look::Poor } else { Look::Ready }, None),
+            None | Some(Availability::Available) => (if poor { Look::Poor } else { Look::Ready }, None),
             Some(Availability::Locked { hidden: true, .. }) => return None,
             Some(Availability::Locked { unmet, .. }) => (Look::Locked, Some(unmet.iter()
                 .map(|u| super::stock::tooltip_text::requirement(u, &str::to_owned)).collect::<Vec<_>>().join(", "))),
@@ -710,7 +710,7 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
             && builder.and_then(|def| def.repair.allied_upgrade.as_deref()) == Some(it.odf.as_str())))
         .map(|it| {
             let definition = feed.content.as_deref().and_then(|db| db.unit(it.key));
-            let site = builder.zip(definition).is_some_and(|(b, product)| EntityKind::build_requires_site(b, product));
+            let site = needs_site(feed, b, &it.odf);
             let (crew, officers) = definition.map_or((0.0, 0.0), |d| (d.crew.to_f32(), d.build.officers.to_f32()));
             let cost = build_cost_text(&it.cost, &names, crew, officers);
             let verbose = match &it.why {
@@ -735,7 +735,8 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
         .collect()
 }
 
-/// The key a build item's `hotkeyLabel` names (`HOTKEY_F1`, `HOTKEY_U`): a function key, a letter or a digit.
+/// The key a build item's `hotkeyLabel` names (`HOTKEY_F1`, `HOTKEY_U`): a function key, a letter or a digit. STA64's
+/// own stand-in where no input map gives the build keys (`build_hotkeys`): the originals only show the label.
 /// A label naming any other key gives none (read from data: the class's `hotkeyLabel` key).
 pub(super) fn hotkey_of_label(label: &str) -> Option<bevy::input::keyboard::KeyCode> {
     use bevy::input::keyboard::KeyCode::*;
@@ -760,6 +761,47 @@ pub(super) fn hotkey_of_label(label: &str) -> Option<bevy::input::keyboard::KeyC
 /// under its profile no class has a hotkey label.
 fn hotkey_label<'a>(db: &ContentDb, def: &'a UnitDef) -> Option<&'a str> {
     (db.profile() != sta_content::Profile::Sta1Classic).then(|| def.raw.str("hotkeyLabel")).flatten()
+}
+
+/// Whether `unit` is a producer: a finished unit with something on its build list.
+pub(super) fn produces(feed: &HudFeed, unit: &UnitView) -> bool {
+    finished(unit) && feed.def(unit).is_some_and(|def| !def.build.list.is_empty() || !def.research_build.is_empty())
+}
+
+/// Whether the item `odf` is on `producer`'s build list, a research station's upgrades included, buildable now or not.
+pub(super) fn lists_item(feed: &HudFeed, producer: &UnitView, odf: &str) -> bool {
+    let research = feed.production.iter().find(|row| row.builder == producer.id)
+        .and_then(|row| row.research.as_ref()).and_then(|research| research.build_slots.as_ref());
+    feed.def(producer).is_some_and(|def| def.build.list.iter().any(|item| item.odf.eq_ignore_ascii_case(odf)))
+        || research.zip(feed.content.as_deref()).is_some_and(|(slots, db)| slots.iter()
+            .any(|&(_, key)| db.unit(key).is_some_and(|item| item.odf.eq_ignore_ascii_case(odf))))
+}
+
+/// Whether `producer` builds the item `odf` on a site the player picks.
+pub(super) fn needs_site(feed: &HudFeed, producer: &UnitView, odf: &str) -> bool {
+    let item = feed.content.as_deref().and_then(|db| db.unit(db.key(odf)?));
+    feed.def(producer).zip(item).is_some_and(|(builder, item)| EntityKind::build_requires_site(builder, item))
+}
+
+/// What a click on `producer`'s button for the item `odf` gives, whatever page is open; `None` when the item has no
+/// button or a greyed one, or the producer is busy welding.
+pub(super) fn ready_item(feed: &HudFeed, producer: &UnitView, odf: &str) -> Option<Act> {
+    if producer.flags.contains(sta_sim::view::UnitFlags::BUILDING) {
+        return None;
+    }
+    build_item_buttons(feed, producer).into_iter().map(|(_, button)| button)
+        .find(|button| button.look != Look::Locked && matches!(&button.act, Act::Build { odf: item, .. } if item.eq_ignore_ascii_case(odf)))
+        .map(|button| button.act)
+}
+
+/// How the stock look composes the tooltip of a special-weapon button: with the weapon's `hotkeyLabel` when it sets
+/// one (read from the executable, static). Only in the games with build keys
+/// ([`BuildKeyRules`](super::build_hotkeys::rules::BuildKeyRules)): the same input map names both.
+pub(super) fn special_tip(feed: &HudFeed, act: &Act) -> Option<super::stock::tooltip_text::StockTip> {
+    let (Act::Special(key) | Act::Target(TargetMode::Special(key))) = act else { return None };
+    super::build_hotkeys::rules::BuildKeyRules::of(feed.content.as_deref()?.profile())?;
+    let label = selected_special_weapon(feed, *key)?.raw.str("hotkeyLabel").map(str::trim).filter(|label| !label.is_empty());
+    Some(super::stock::tooltip_text::StockTip::Special(label.map(str::to_owned)))
 }
 
 /// Index of the first build item that is not locked whose hotkey label names a key `pressed` reports.
@@ -811,10 +853,13 @@ pub(super) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requirements: &[
     let biomatter = if db.race_alternative_biomatter(player_race) { "GUI_CP_BIOMA_ALT_RES" } else { "GUI_CP_BIOMATTER_RES" };
     let roots = db.profile() == sta_content::Profile::Fo4;
     let cost_shown = if roots { Shown::NonZero } else { Shown::AboveZero };
+    // The resource costs are the user team's, from the same getters a build is charged by; crew and
+    // officers are the class's own (read from the executable, static).
+    let paid = feed.view.build_cost(feed.player, &def.build.cost);
     let slot = |slot: usize, key: &'static str| CostPart {
         key: key.into(),
         fallback: names.name(slot).to_lowercase(),
-        amount: def.build.cost.get(slot).map_or(0.0, |c| c.to_f32()),
+        amount: paid.get(slot).map_or(0.0, |c| c.to_f32()),
         shown: cost_shown,
     };
     let build_seconds = if db.rules().a2fo_build_tooltips() {
@@ -1359,7 +1404,7 @@ fn vessel_log_grid(feed: &HudFeed, capacity: usize) -> Vec<Button> {
     }
     let cells = (0..capacity).filter(|&cell| cell != BACK_CELL);
     let mut buttons: Vec<_> = cells.zip(entries.values().rev()).map(|(cell, (row, def))| {
-        let status = if row.evolved { tr("Evolved") } else { tr("Replaced") };
+        let status = if row.origin == sta_content::def::LogOrigin::Evolved { tr("Evolved") } else { tr("Replaced") };
         let mut item = button(cell, &def.odf, Act::LogVessel(row.vessel),
             &trf("{0} vessel log entry {1} at tick {2}", &[&status, &row.log_id.0, &row.clock]));
         if !feed.view.unit(row.vessel).is_some_and(|u| u.owner == feed.player) { item.look = Look::Locked; }
@@ -3392,6 +3437,54 @@ mod tests {
         }
         if ran == 0 {
             eprintln!("SKIP: set STA64_TEST_A1_INSTALL, STA64_TEST_A2_STOCK_INSTALL, or STA64_TEST_ROOTS_INSTALL");
+        }
+    }
+
+    /// The button, its tooltip and the placement test follow the price the sim charges: the unit cost
+    /// option, and a resource the player's race does not use.
+    #[test]
+    fn build_buttons_tooltips_and_placement_follow_the_price_the_player_pays() {
+        use crate::ui::hud::{Armed, ghost};
+        let fake = sta_content::fake::db();
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+            for w in fake.weapons() { b = b.weapon(w.clone()); }
+            for u in fake.units() {
+                let mut u = u.clone();
+                if u.odf == "fx_frigate" { u.build.cost = vec![Fixed::from_int(250)]; }
+                b = b.unit(u);
+            }
+            let db = b.build().unwrap();
+            let yard = unit(&db, 2, "fx_yard", 1, 100.0, None);
+            let mut f = feed(db, vec![yard], &[2]);
+            let what = f.content.as_ref().unwrap().key("fx_frigate").unwrap();
+            let armed = Armed { turns: 0, builder: EntityId(2), what, odf: "fx_frigate".into() };
+            // (unit cost factor, dilithium not used, stock, the price, whether the player can pay)
+            for (factor, unused, stock, price, pays) in [
+                (None, false, 249, 250.0, false),
+                (Some(0.5f32), false, 125, 125.0, true),
+                (Some(0.5), false, 124, 125.0, false),
+                (Some(1.5), false, 374, 375.0, false),
+                (Some(1.5), false, 375, 375.0, true),
+                (None, true, 0, 0.0, true),
+            ] {
+                let view = Arc::make_mut(&mut f.view);
+                view.players[0].resources = vec![Fixed::from_int(stock); 4];
+                view.cost_rules = vec![sta_sim::view::CostRule {
+                    player: ME,
+                    latinum_scale: Fixed::ONE,
+                    unused: vec![unused, false, false, false],
+                    factor: None,
+                    unit_cost: factor.map(f32::to_bits),
+                }];
+                let label = format!("{profile:?}: {factor:?}, unused {unused}, stock {stock}");
+                let items = build_items(&f, builder(&f).unwrap());
+                let item = items.iter().find(|i| i.key == what).unwrap();
+                assert_eq!(item.look, if pays { Look::Ready } else { Look::Poor }, "{label}");
+                assert_eq!(item.cost, [price], "{label}");
+                assert_eq!(build_tip_parts(&f, what, &[]).unwrap().cost[0].amount, price, "{label}");
+                assert_eq!(ghost::affordable(&f, &armed), pays, "{label}");
+            }
         }
     }
 

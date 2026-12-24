@@ -10,7 +10,7 @@
 //!   despawns the roots of ids that went (with all descendants), and
 //!   updates the components that change. [`attach_models`] builds the model
 //!   under a root once the game's files are mounted; [`show_damage`] shows
-//!   the model's damage-state nodes (system nodes by offline systems).
+//!   the model's state nodes (system nodes by offline systems).
 //! - Selection rings, bars and target lines are `render/overlays.rs`.
 //!
 //! The sim works in the map's left-handed space; the renderer mirrors Z.
@@ -39,6 +39,9 @@ use crate::viewer::{Mounted, TeamColours};
 mod diagnostics;
 mod swarm;
 
+#[cfg(test)]
+#[path = "units/damage_node_tests.rs"]
+mod damage_node_tests;
 #[cfg(test)]
 #[path = "units/defiant_tests.rs"]
 mod defiant_tests;
@@ -194,41 +197,61 @@ fn node_system(name: &str) -> Option<usize> {
 
 /// Bit `i` set: system `i` (view order) is offline: not enabled (held off or disabled,
 /// [`sta_sim::appearance::SystemAppearance::enabled`]) or at zero health (destroyed,
-/// including a script's damage edit that did not switch it off). A unit the view lists
-/// no systems for has none offline.
+/// including a script's damage edit that did not switch it off), or the class gives it no hit points
+/// and it is switched off, as it is from the start in the Armada II family
+/// ([`sta_sim::appearance::AppearanceView::absent_off`]). A unit the view lists no systems for has none offline.
 pub fn systems_off_bits(view: &sta_sim::appearance::AppearanceView, id: EntityId) -> u8 {
     let Some(systems) = view.systems(id) else { return 0 };
-    systems.iter().enumerate().fold(0, |bits, (i, s)| if s.is_some_and(|s| !s.enabled || s.health[0] <= sta_sim::Fixed::ZERO) { bits | (1 << i) } else { bits })
+    systems.iter().enumerate().fold(view.absent_off(id), |bits, (i, s)| if s.is_some_and(|s| !s.enabled || s.health[0] <= sta_sim::Fixed::ZERO) { bits | (1 << i) } else { bits })
 }
 
-/// Whether the damage-state node `name` shows, or `None` for any other node.
+/// Whether the state node `name` of a craft's model shows, or `None` for any other node.
 ///
 /// - A system node (`engines`, `target`, `shields`, `life`, `sensors`) shows its
 ///   children while that system is offline and hides them while it is online,
-///   independent of hull. Grade: read from the executable, static, for Armada II.
-///   Fleet Operations, Roots and Armada I were not looked at; the rule is assumed
-///   for them (interim).
-/// - `damage`, the group the system nodes sit in: shown from hull share
-///   [`DAMAGE_GROUP_SHARE`] down, or while any system is offline so its node can show.
-///   Interim: what else a model keeps under the group is not established.
-/// - `crew`: hull share below [`CREW_SHARE`]. Interim: the rule read for Armada II
-///   is by crew share, not implemented here.
-pub fn damage_node_shown(name: &str, share: f32, off: u8) -> Option<bool> {
+///   independent of hull. Grade: measured on a ship for all five in Armada II, for engines and
+///   weapons in Fleet Operations 4 and for engines in Roots; the other systems there and
+///   Fleet Operations 3 inferred (same engine), Armada I assumed (interim).
+/// - `crew`: never. Measured in Armada II, Fleet Operations 4 and Roots with a full crew at any hull value. The original
+///   shows the steps inside it one by one as crew is lost (read from the executable, static), which
+///   STA64 does not draw yet. The Native profile follows by STA64's own choice. Armada I was not run and keeps STA64's rule by hull share
+///   ([`crew_by_hull`], interim).
+///
+/// The `damage` node these usually sit in is no state node: what hangs directly under it is
+/// always drawn (measured in Armada II, Fleet Operations 4 and Roots; Armada I read from the executable, static).
+pub fn damage_node_shown(name: &str, share: f32, off: u8, crew_by_hull: bool) -> Option<bool> {
     if let Some(i) = node_system(name) {
         return Some(off & (1 << i) != 0);
     }
-    if name.eq_ignore_ascii_case("damage") {
-        return Some(share < DAMAGE_GROUP_SHARE || off != 0);
-    }
     if name.eq_ignore_ascii_case("crew") {
-        return Some(share < CREW_SHARE);
+        return Some(crew_by_hull && share < CREW_SHARE);
     }
     None
 }
 
-/// Interim hull-share thresholds (STA64's own) of the `damage` and `crew` nodes.
-const DAMAGE_GROUP_SHARE: f32 = 0.75;
+/// Whether the `crew` node follows the hull share: Armada I only (interim, STA64's own rule).
+pub fn crew_by_hull(profile: sta_content::Profile) -> bool {
+    profile == sta_content::Profile::Sta1Classic
+}
+
+/// Interim hull-share threshold (STA64's own) of Armada I's `crew` node.
 const CREW_SHARE: f32 = 0.5;
+
+/// Whether `def` is a ship or a station, whose model shows what hangs directly under its `damage` node.
+pub fn is_craft(def: &sta_content::UnitDef) -> bool {
+    use sta_sim::world::EntityKind;
+    matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station)
+}
+
+/// How a model drawn as `def` treats its `damage` group: of a unit the sim has (`live`), or a picture of one
+/// (a map without its sim, a hull in a yard).
+pub fn damage_nodes_for(def: &sta_content::UnitDef, live: bool) -> model_scene::DamageNodes {
+    match (is_craft(def), live) {
+        (false, _) => model_scene::DamageNodes::LeftOut,
+        (true, true) => model_scene::DamageNodes::Live,
+        (true, false) => model_scene::DamageNodes::Whole,
+    }
+}
 
 pub struct UnitsRenderPlugin;
 
@@ -617,7 +640,7 @@ fn sync_projections(
         let off = systems.map_or(0, |s| s.0);
         for (node, name, mut visibility) in &mut nodes {
             if node.root == root {
-                *visibility = if damage_node_shown(name.as_str(), share, off) == Some(false) {
+                *visibility = if damage_node_shown(name.as_str(), share, off, crew_by_hull(content.0.profile())) == Some(false) {
                     Visibility::Hidden
                 } else {
                     Visibility::Inherited
@@ -738,7 +761,7 @@ impl UnitModels {
 }
 
 /// Build the model of every root that [`NeedsModel`], in the owner's team
-/// colour, with the damage-state nodes present (hidden by [`show_damage`]).
+/// colour. A craft of the sim has its state nodes present (switched by [`show_damage`]).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn attach_models(
     mut commands: Commands,
@@ -831,6 +854,13 @@ pub(crate) fn attach_models(
             }
             commands.entity(e).insert(icon);
         }
+        // A ship in a yard is a craft from the start; a placement ghost, a blueprint, a launch portal or
+        // a projection (another class's model on a craft) is not.
+        let damage = if override_model.is_none() && (sim.is_some() || preview.is_some()) {
+            damage_nodes_for(def, sim.is_some())
+        } else {
+            model_scene::DamageNodes::LeftOut
+        };
         let mut ctx = SpawnCtx {
             commands: &mut commands,
             meshes: &mut meshes,
@@ -840,7 +870,7 @@ pub(crate) fn attach_models(
             team: team.0,
             borg: false,
             sprites: &tables.0,
-            damaged: build_visual.is_none(),
+            damage,
             normal_maps: true,
             parts: Some(&mut parts),
             model_key: path,
@@ -897,7 +927,7 @@ pub(crate) fn attach_models(
             && let Some(CachedUnitModel { model, path, .. }) = models.get(&vfs.0, overlay)
         {
             ctx.model_key = path;
-            ctx.damaged = false;
+            ctx.damage = model_scene::DamageNodes::LeftOut;
             // NeedsModel is consumed once. A station first seen unfinished
             // keeps this tree when its progress clears. Reveal the overlay
             // as a whole with the other decorations, outside the face budget.
@@ -968,20 +998,21 @@ fn construction_chunk_count(def: &sta_content::UnitDef) -> u16 {
     }
 }
 
-/// Show each damage-state node of a unit's model by [`damage_node_shown`]: the system
-/// nodes (and the emitters under them) by the unit's offline systems, the `damage` and
-/// `crew` nodes by hull share (interim).
+/// Show each state node of a unit's model by [`damage_node_shown`]: the system
+/// nodes (and the emitters under them) by the unit's offline systems, and `crew`.
 #[allow(clippy::type_complexity)]
 pub fn show_damage(
     units: Query<(Entity, &HullShare, Option<&SystemsOff>), Or<(Changed<HullShare>, Changed<SystemsOff>, Changed<Children>)>>,
     children: Query<&Children>,
     mut nodes: Query<(&Name, &mut Visibility), Without<model_scene::NativeNode>>,
+    content: Option<Res<ContentRes>>,
 ) {
+    let by_hull = content.is_some_and(|c| crew_by_hull(c.0.profile()));
     for (unit, share, off) in &units {
         let off = off.map_or(0, |o| o.0);
         for d in children.iter_descendants(unit) {
             let Ok((name, mut vis)) = nodes.get_mut(d) else { continue };
-            let Some(show) = damage_node_shown(name, share.0, off) else { continue };
+            let Some(show) = damage_node_shown(name, share.0, off, by_hull) else { continue };
             let want = if show { Visibility::Inherited } else { Visibility::Hidden };
             if *vis != want {
                 *vis = want;
@@ -1025,7 +1056,7 @@ pub(super) fn research_rotation(axes: [sta_sim::Vec3; 3]) -> Quat {
 /// yaw, then the pitch about the craft's own right axis, then the bank about its nose. Composed
 /// rotation by rotation so the heading survives a vertical pitch (a look-at with world up loses
 /// it there).
-pub(super) fn flight_rotation(heading: [f32; 2], [pitch, bank]: [f32; 2]) -> Quat {
+pub(crate) fn flight_rotation(heading: [f32; 2], [pitch, bank]: [f32; 2]) -> Quat {
     // The model's front is Bevy's -Z; the yaw turns -Z onto the heading `(x, -z)` after the mirror.
     let yaw = Quat::from_rotation_y((-heading[0]).atan2(heading[1]));
     yaw * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(bank)
@@ -1047,7 +1078,7 @@ pub(super) fn interpolated_attitude(link: &SimLink, id: EntityId, alpha: f32) ->
 pub(crate) fn place(
     link: Res<SimLink>,
     clock: Res<AnimClock>,
-    editing: Option<Res<crate::editor::Editing>>,
+    edited: crate::editor::EditedPose,
     tactical: Option<Res<crate::input::camera_tactical::TacticalView>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     mut scaled: Local<HashSet<Entity>>,
@@ -1083,13 +1114,15 @@ pub(crate) fn place(
                 1.0
             }
         };
-        tf.translation = to_bevy(editing.as_ref().and_then(|editing| editing.preview_position(u.0))
-            .map_or(pos, |at| at.to_f32()));
+        tf.translation = to_bevy(edited.position(u.0).map_or(pos, |at| at.to_f32()));
         // The model's front (+Z in the files) is Bevy's -Z after the mirror, which
         // is what `looking_to` points along the heading.
         let pitch = pose.map_or(0.0, |p| p.0);
         tf.rotation = pod_axes.get(&u.0).copied().map_or_else(
             || {
+                if link.curr().transit(u.0).is_none() && let Some(rotation) = edited.rotation(u.0, h) {
+                    return rotation;
+                }
                 if pose.is_none() && let Some(attitude) = interpolated_attitude(&link, u.0, alpha) {
                     return flight_rotation(h, attitude);
                 }
@@ -1757,25 +1790,25 @@ mod view_tests {
         let mut app = app_with(Box::new(Views(views, 0)), None);
         app.update();
         let root = app.world().resource::<SimEntities>().0[&EntityId(1)];
-        let names = ["damage", "crew", "engines", "target", "shields", "life", "sensors", "hull"];
+        let names = ["crew", "engines", "target", "shields", "life", "sensors", "hull"];
         let nodes: Vec<(&str, Entity)> = names
             .into_iter()
             .map(|n| (n, app.world_mut().spawn((Name::new(n), Visibility::Hidden, ChildOf(root))).id()))
             .collect();
+        let damage = app.world_mut().spawn((Name::new("damage"), Visibility::Inherited, ChildOf(root))).id();
         let mut seen = BTreeSet::new();
         for _ in 0..20 {
             app.update();
             let tick = app.world().resource::<SimLink>().curr().tick as usize;
             let (hull, off) = steps[tick.min(steps.len() - 1)];
             seen.insert(tick);
+            assert_eq!(app.world().get::<Visibility>(damage), Some(&Visibility::Inherited), "the damage node at hull {hull}, offline system {off:?}");
             for (name, e) in &nodes {
                 let shown = *app.world().get::<Visibility>(*e).unwrap() != Visibility::Hidden;
                 let want = match *name {
                     "engines" => off == Some(0),
                     "target" => off == Some(1),
-                    "shields" | "life" | "sensors" | "hull" => false,
-                    "damage" => hull < 75 || off.is_some(),
-                    _ => hull < 50,
+                    _ => false,
                 };
                 assert_eq!(shown, want, "node {name} at hull {hull}, offline system {off:?}");
             }
@@ -1792,7 +1825,7 @@ mod view_tests {
         let mut app = app_with(Box::new(Views(views, 0)), None);
         let root = app.world_mut().spawn((SimEntity(EntityId(1)), Visibility::default())).id();
         let engines = app.world_mut().spawn((Name::new("engines"), Visibility::Hidden, ChildOf(root))).id();
-        let damage = app.world_mut().spawn((Name::new("damage"), Visibility::Hidden, ChildOf(root))).id();
+        let damage = app.world_mut().spawn((Name::new("damage"), Visibility::Inherited, ChildOf(root))).id();
         let mut seen = BTreeSet::new();
         for _ in 0..20 {
             app.update();
@@ -1801,7 +1834,7 @@ mod view_tests {
             assert_eq!(app.world().resource::<SimEntities>().0[&EntityId(1)], root, "the map view's root stays the unit's root");
             let shown = |app: &App, e| *app.world().get::<Visibility>(e).unwrap() != Visibility::Hidden;
             assert_eq!(shown(&app, engines), tick == 1, "engines node at tick {tick}");
-            assert_eq!(shown(&app, damage), tick >= 1, "damage node at tick {tick}");
+            assert!(shown(&app, damage), "damage node at tick {tick}");
             let share = app.world().get::<HullShare>(root).map(|h| h.0);
             assert_eq!(share, Some(if tick == 0 { 1.0 } else { 0.4 }), "hull share at tick {tick}");
         }
@@ -1812,15 +1845,15 @@ mod view_tests {
     fn every_offline_system_shows_its_node_and_a_model_without_nodes_shows_nothing() {
         let names = ["engines", "target", "shields", "life", "sensors"];
         for (i, name) in names.iter().enumerate() {
-            assert_eq!(damage_node_shown(name, 1.0, 0), Some(false), "{name} online");
-            assert_eq!(damage_node_shown(name, 1.0, 1 << i), Some(true), "{name} offline");
-            assert_eq!(damage_node_shown(&name.to_uppercase(), 1.0, 1 << i), Some(true), "{name} any case");
+            assert_eq!(damage_node_shown(name, 1.0, 0, false), Some(false), "{name} online");
+            assert_eq!(damage_node_shown(name, 1.0, 1 << i, false), Some(true), "{name} offline");
+            assert_eq!(damage_node_shown(&name.to_uppercase(), 1.0, 1 << i, false), Some(true), "{name} any case");
             for (j, other) in names.iter().enumerate().filter(|&(j, _)| j != i) {
-                assert_eq!(damage_node_shown(other, 1.0, 1 << i), Some(false), "{other} (system {j}) with only system {i} offline");
+                assert_eq!(damage_node_shown(other, 1.0, 1 << i, false), Some(false), "{other} (system {j}) with only system {i} offline");
             }
         }
-        for other in ["hull", "geometry", "hp01", "borg", ""] {
-            assert_eq!(damage_node_shown(other, 0.0, 0b11111), None, "{other:?} is not a damage node");
+        for other in ["hull", "geometry", "hp01", "borg", "damage", ""] {
+            assert_eq!(damage_node_shown(other, 0.0, 0b11111, true), None, "{other:?} is not a state node");
         }
         // Offline is "not enabled" or "zero health": destroyed and switched off (health 0), disabled or
         // held off (health full), and zero health that was never switched off all count; a system

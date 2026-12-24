@@ -176,3 +176,22 @@ fn an_aimed_hotkey_without_a_palette_button_starts_the_weapons_own_pick() {
         assert_eq!(picked, [(vec![EntityId(1), EntityId(2)], 0, Target::Entity(ENEMY))], "{profile:?}");
     }
 }
+
+/// The special's `hotkeyLabel` belongs to its button's tooltip in the Armada II family only.
+#[test]
+fn a_specials_button_names_its_hotkey_label() {
+    use super::stock::tooltip_text::StockTip;
+    let label = |w: &mut WeaponDef| {
+        if w.odf.starts_with("hk_burst") {
+            w.raw = Arc::new(sta_odf::resolve("hk_burst", &mut |_| Some("buttonSlot = 2\nhotkeyLabel = \"HK_KEY\"\n".to_owned())).unwrap());
+        }
+    };
+    for profile in Profile::ALL {
+        for (weapon, key) in [("hk_burst", Some("HK_KEY")), ("hk_bare", None)] {
+            let f = feed(profile, &[&[(weapon, None, 2)]], &label);
+            let tips: Vec<_> = palette_specials(&f).iter().map(|s| super::model::special_tip(&f, &super::model::Act::Special(s.key))).collect();
+            let expected = profile.is_armada2().then(|| StockTip::Special(key.map(str::to_owned)));
+            assert_eq!(tips, [expected], "{profile:?} {weapon}");
+        }
+    }
+}

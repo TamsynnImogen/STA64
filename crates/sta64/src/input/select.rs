@@ -515,11 +515,14 @@ pub fn select_keys(
     aim: Option<Res<Aim>>,
     units: DrawnUnits,
     content: Option<Res<ContentRes>>,
+    build_keys: Option<Res<super::input_map::BuildKeys>>,
 ) {
     let now = time.elapsed_secs_f64();
     let before = selection.0.clone();
     let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
-    if bindings.game_just_pressed(Action::SelectNextShip, profile, &keys) {
+    // A key that presses an item of the selected producers gives only that.
+    let builds = |a: Action| build_keys.as_deref().is_some_and(|build| build.take(a, &bindings, profile));
+    if !builds(Action::SelectNextShip) && bindings.game_just_pressed(Action::SelectNextShip, profile, &keys) {
         let content = content.as_deref();
         // Only the Roots executable is patched; Fleet Operations 4 runs the stock cycle (read from the executable, static).
         let next = if profile == sta_content::Profile::Fo4 {
@@ -534,7 +537,7 @@ pub fn select_keys(
             cap(&mut selection.0, *max);
         }
     }
-    if bindings.game_just_pressed(Action::SelectType, profile, &keys) {
+    if !builds(Action::SelectType) && bindings.game_just_pressed(Action::SelectType, profile, &keys) {
         let defs: Vec<ContentKey> = own_selection(&selection, &link).into_iter().filter_map(|id| def_of(&link, id)).collect();
         if !defs.is_empty() {
             selection.0 = link

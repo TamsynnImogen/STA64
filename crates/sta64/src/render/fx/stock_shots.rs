@@ -1889,11 +1889,23 @@ pub(super) fn collect_lights(shots: Query<&StockShot>, mut lights: ResMut<crate:
 // Material
 // ---------------------------------------------------------------------------------------------
 
+/// `flags.y` of a drawing whose tint multiplies the texture's stored (sRGB) numbers and is clamped at full, as the
+/// original engines multiply colours; every other tint multiplies linear light.
+pub const STORED_TINT: f32 = 3.0;
+
+/// `flags.y` of a shield drawing with the engine's gain: [`STORED_TINT`] where the product of stored numbers is measured
+/// (Armada II) or its unchanged draw routines are used (Fleet Operations and Roots, static), else the plain linear
+/// product (Armada I, not measured: INTERIM; Native, STA64's own).
+pub(super) fn shield_tint_style(profile: sta_content::Profile) -> f32 {
+    if profile == sta_content::Profile::Sta2Classic || profile.has_fo_hook() { STORED_TINT } else { 0.0 }
+}
+
 #[derive(Clone, Copy, ShaderType, Debug, PartialEq)]
 pub struct ShotParams {
     /// The texture rectangle `u, v, w, h`.
     pub rect: Vec4,
-    /// x: the sprite repeats in u. y: 1 for a textured cap, 2 for a smooth ripple.
+    /// x: the sprite repeats in u. y: 1 for a textured cap, 2 for a smooth ripple, [`STORED_TINT`] for an original
+    /// game's shield effect.
     /// z: the ripple's elapsed fraction of its life.
     pub flags: Vec4,
     /// Multiplies the texture and the vertex colour (rgb): white for the shots, the shield cap's colour and gain.

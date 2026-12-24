@@ -59,6 +59,7 @@ mod a2;
 mod a1_support;
 pub(crate) mod automatic;
 pub(crate) mod probe;
+pub(crate) mod rules;
 pub(crate) mod weapon_hold;
 pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_special_active, a1_special_ready, a1_special_researched, a1_special_target_ok};
 pub use a1::researched_in_view as a1_weapon_researched;
@@ -398,7 +399,7 @@ impl Specials {
 
     /// `Edit::MaxSpecialEnergy`: the unit's maximum, written raw as the loader does, within
     /// 0..1e9 (STA64's bounds). The energy is left as it is: the refill and the energy edits
-    /// clamp to the new maximum. The pool is made (full, at the old maximum) if it was not yet.
+    /// clamp to the new maximum (the Armada II family's energy edits do not). The pool is made (full, at the old maximum) if it was not yet.
     /// False for a unit with no pool.
     pub(crate) fn set_max_energy(&mut self, units: &Entities, db: &ContentDb, id: EntityId, to: Fixed) -> bool {
         let Some(def) = units.get(id).filter(|unit| unit.hull[0] > Fixed::ZERO).and_then(|unit| db.unit(unit.def)) else {
@@ -464,6 +465,22 @@ impl Specials {
         Some(())
     }
 
+    /// `Edit::SetEnergy` in the Armada II family: the energy as given, above the maximum or below zero,
+    /// as the engine's setter stores it (read from the executable, static), within -1e9..1e9 (STA64's
+    /// bounds). The next refill brings it back within the pool; a cloaked craft has none. Other games clamp it
+    /// ([`Specials::set_energy`]).
+    pub(crate) fn write_energy(&mut self, units: &Entities, db: &ContentDb, id: EntityId, to: Fixed) -> bool {
+        if !self.set_energy(units, db, id, to) {
+            return false;
+        }
+        if rules::weapon_start(db.profile()).energy_as_written {
+            let bound = Fixed::from_int(1_000_000_000);
+            self.energy.insert(id, to.max(-bound).min(bound));
+        }
+        true
+    }
+
+    /// Set the energy within the pool. False for a unit with no pool.
     pub(crate) fn set_energy(&mut self, units: &Entities, db: &ContentDb, id: EntityId, to: Fixed) -> bool {
         let Some(def) = units
             .get(id)
@@ -1391,8 +1408,8 @@ impl crate::Sim {
 
 /// The `avoidanceClass` whose units Roots lets fire from a full cloak. Rule (read from the Roots
 /// executable, static): its fully-cloaked test reads false for a unit of this class in regular
-/// and artillery fire and in the attack order.
-const ROOTS_FIRE_FROM_CLOAK_CLASS: i32 = 151;
+/// and artillery fire, in the attack order and where an area weapon asks `hitCloaked`.
+pub(crate) const ROOTS_FIRE_FROM_CLOAK_CLASS: i32 = 151;
 
 /// Roots (`Fo4`): a unit whose `avoidanceClass` is [`ROOTS_FIRE_FROM_CLOAK_CLASS`] fires its regular
 /// weapons from a full cloak and stays cloaked. The special weapons keep their own cloak gate

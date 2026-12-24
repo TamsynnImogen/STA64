@@ -80,9 +80,10 @@ pub struct SeatDrop {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StockBoxNode;
 
-/// The races a seat's side dropdown lists, in the install's skirmish order.
+/// The races a seat's side dropdown lists, in the install's skirmish order. A race the
+/// map's game type bars stays listed, as in the original (executable, static).
 pub fn race_ids(ctx: &Ctx) -> Vec<String> {
-    ctx.data.races_for_map(ctx.draft.map)
+    ctx.data.races()
 }
 
 /// A caption: the mounted `label.map`'s text for `key`, else the translated `fallback`.
@@ -533,6 +534,10 @@ fn map_caption(ctx: &Ctx, r: Rect) -> impl Bundle {
         Some(map) if art_sized(ctx) => trf("{0}\n{1} players", &[&map.title(), &map.slots()]),
         Some(map) => trf("Map: {0}  ({1} players)", &[&map.title(), &map.slots()]),
         None => tr("No maps found."),
+    };
+    let caption = match view::barred_side(ctx) {
+        Some(why) => format!("{caption}\n{why}"),
+        None => caption,
     };
     (
         CaptionBox::Plain, Pickable::IGNORE,

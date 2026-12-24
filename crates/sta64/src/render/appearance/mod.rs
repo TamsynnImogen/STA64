@@ -171,6 +171,7 @@ fn sync(
         state.clear();
     }
     let catalogue = catalogue.as_ref().expect("loaded");
+    let crew_by_hull = content.as_ref().is_some_and(|c| super::units::crew_by_hull(c.0.profile()));
     let live: EntityHashSet = roots.iter().map(|r| r.0).collect();
     state.retain(|root, _| live.contains(root));
     // Only the nodes and parts of a model instance are looked up below: the scenery's (nebulae,
@@ -297,7 +298,7 @@ fn sync(
                 && unit.progress.is_some_and(|p| p < sta_core::Fixed::ONE);
             let ordinary = !construction_hidden
                 && (native
-                    || super::units::damage_node_shown(name, share.0, off).unwrap_or(true));
+                    || super::units::damage_node_shown(name, share.0, off, crew_by_hull).unwrap_or(true));
             let faction = !catalogue.is_faction_node(name)
                 || faction_name.is_some_and(|f| f.eq_ignore_ascii_case(name));
             let quarters = officer_quarters.is_none_or(|completed| {

@@ -102,6 +102,7 @@ fn special(name: &str, effect: A2Effect, target: A2Target, projectile: bool) -> 
             WeaponKind::Beam
         },
     );
+    w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     w.base.special = Some(true);
     w.range = fixed(200);
     w.energy_cost = fixed(30);

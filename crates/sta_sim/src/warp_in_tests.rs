@@ -57,6 +57,7 @@ fn content(profile: Profile, odf: &str, capped: bool) -> Arc<ContentDb> {
         "classLabel = replaceweapon\nreplacement0Class0 = wi_called\nreplacementKeepOwner = 1\nwarpIn = 1\n{odf}"
     ))).unwrap();
     let mut call = WeaponDef::new("wi_call", "replaceweapon", WeaponKind::Beam);
+    call.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     call.replace = sta_content::lifecycle::replace_def(&raw);
     call.refire = 60;
     let mut beam = WeaponDef::new("wi_beam", "phaser", WeaponKind::Beam);

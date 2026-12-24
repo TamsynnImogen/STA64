@@ -268,7 +268,7 @@ fn attach_models(
             team: Color::WHITE,
             borg: false,
             sprites: &tables.0,
-            damaged: false,
+            damage: crate::render::model_scene::DamageNodes::LeftOut,
             normal_maps: false,
             parts: Some(&mut parts),
             model_key: format!("{path}#ordnance{}", if m.field.is_some() { "-field" } else { "" }),

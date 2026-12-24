@@ -66,7 +66,7 @@ fn stars_show_through_a_blended_sky_layer() {
                 team: Color::WHITE,
                 borg: false,
                 sprites: &sprites,
-                damaged: false,
+                damage: crate::render::model_scene::DamageNodes::LeftOut,
                 normal_maps: false,
                 parts: None,
                 model_key: "sky".into(),

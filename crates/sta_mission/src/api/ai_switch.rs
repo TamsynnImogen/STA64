@@ -26,7 +26,7 @@
 //!   seat's craft still take the computer seats' idle rules (next point).
 //! * In the Armada II family `SetIsAITeam` also reaches the simulation as
 //!   `Edit::AiTeam { lobby: false }`, which keeps the flag for the computer seats' idle rules
-//!   (red-alert pursuit, Roots' marker freighter) where it lasts: on a seat that is not a computer
+//!   (red-alert pursuit, a freighter's choice of its node, Roots' marker freighter) where it lasts: on a seat that is not a computer
 //!   seat of the setup, or one a script made human (`sta_sim::ai_team`). Armada I sends nothing.
 //! * The calls change no object and no query answer: the condition queries
 //!   (`IsCompromised`, `CountStations`, ...) read nothing from the AI (read from the
