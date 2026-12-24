@@ -127,6 +127,7 @@ mod special_forces_tests;
 mod cheat_grant_tests;
 pub use start_effects::unsupported as unsupported_start_lifecycle;
 pub mod tech;
+pub mod threat_peak;
 pub mod victory;
 mod capture_flag;
 mod defend_planet;
@@ -290,6 +291,9 @@ pub struct Sim {
     /// Special energy and cloaks (SIM-14); in the digest once any exists.
     specials: specials::Specials,
     automatic_specials: specials::automatic::Teams,
+    /// Each team's peak threat, for the temporal location score (`threat_peak`). Saved; in the
+    /// digest once any exists.
+    threat_peaks: threat_peak::Peaks,
     black_hole_drift: movement::gravity::BlackHoleDrift,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
@@ -449,6 +453,7 @@ impl Sim {
             disabled_map_lights: Default::default(),
             specials: Default::default(),
             automatic_specials: Default::default(),
+            threat_peaks: Default::default(),
             black_hole_drift: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
@@ -640,6 +645,8 @@ impl Sim {
                 return self.setup_computer_seat(c.player) && self.set_plan_skips_tech(c.player, *skips);
             }
             CommandKind::BaseSite(at) => return self.set_base_site(c.player, *at),
+            // Only a computer player reports its map pass (`threat_peak`).
+            CommandKind::MapPass => return self.report_map_pass(c.player),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,
@@ -1140,6 +1147,7 @@ impl Sim {
             lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);
             self.step_missile_detonators(&db);
+            self.step_threat_peaks(&db);
             self.step_automatic_specials(&db, &hidden, &nebula_holds.held);
             let mut held = if db.features().builder_hold_fire { self.production.builders_at_work() } else { Vec::new() };
             held.extend(self.scripted.holding_fire());
@@ -1613,6 +1621,7 @@ impl Sim {
             self.specials.hash_into(&mut h, include_fleet_cloak);
         }
         self.automatic_specials.hash_into(&mut h);
+        self.threat_peaks.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);

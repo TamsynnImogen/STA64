@@ -259,3 +259,36 @@ fn the_seats_distress_state_is_saved() {
     let later = 30 + u64::from(TICK_HZ);
     assert_eq!(answered(&mut restored, &view(&db, later, &field()), &[hit(4)]), answered(&mut ai, &view(&db, later, &field()), &[hit(4)]));
 }
+
+/// The seat tells the sim of each map pass, on its plan's slot and forced by a call, when the content
+/// aims a weapon by the threat peak, and only then (`sta_sim::threat_peak`).
+#[test]
+fn a_map_pass_is_reported_where_a_weapon_is_aimed_at_the_threat_peak() {
+    let plain = content(Profile::Fo4);
+    let mut weapon = plain.weapons().next().unwrap().clone();
+    weapon.odf = "fx_peak_launcher".into();
+    weapon.a1_special = Some(sta_content::A1SpecialDef::new(sta_content::A1SpecialKind::Stasis));
+    weapon.base.targets.ai_location = Some(true);
+    let mut b = ContentDb::builder().profile(Profile::Fo4).weapon(weapon);
+    for w in plain.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in plain.units() {
+        b = b.unit(u.clone());
+    }
+    let aimed = Arc::new(b.build().unwrap().with_strategic_map(*plain.strategic_map()));
+    for (db, reports) in [(plain, false), (aimed, true)] {
+        let mut ai = controller(&db, Difficulty::Hard, true);
+        let slot = AI_STEP_TICKS;
+        assert!(crate::skirmish::strategic_map::map_pass_due(slot, ai.cfg.params.plan.values().recompute_strategy_period, ME));
+        let passes = |ai: &mut SkirmishController, clock| {
+            let mut out = Vec::new();
+            ai.observe_strategic_map(&view(&db, clock, &field()), &[], &mut out);
+            out.iter().filter(|c| c.player == ME && c.kind == CommandKind::MapPass).count()
+        };
+        assert_eq!(passes(&mut ai, slot), usize::from(reports));
+        assert_eq!(passes(&mut ai, 2 * slot), 0);
+        answered(&mut ai, &view(&db, 2 * slot, &field()), &[hit(STATION)]);
+        assert_eq!(passes(&mut ai, 3 * slot), usize::from(reports), "forced");
+    }
+}

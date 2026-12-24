@@ -72,6 +72,11 @@ pub enum CommandKind {
     /// that changes, so every peer holds the same value. Only a seat a computer player runs may
     /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 9.
     BaseSite(Vec3),
+    /// A computer player's pass over its strategic map falls due now, by its current plan's period or
+    /// forced by a station's distress call: the sim takes the team's threat peak on it
+    /// (`threat_peak`), so every peer holds the same one. Only a seat a computer player runs may
+    /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 10.
+    MapPass,
 }
 
 /// How a computer player's craft on the scout order pick their points outside missions, in the
@@ -1231,6 +1236,12 @@ mod tests {
         assert_eq!(bytes[0], 9);
         assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
         assert_eq!(kind.order(), None);
+    }
+
+    #[test]
+    fn map_pass_appends_command_tag_10() {
+        assert_eq!(postcard::to_allocvec(&CommandKind::MapPass).unwrap(), [10]);
+        assert_eq!(CommandKind::MapPass.order(), None);
     }
 
     #[test]

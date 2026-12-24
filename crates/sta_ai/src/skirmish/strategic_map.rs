@@ -52,8 +52,9 @@
 //! both). Fractions are [`Fixed`]; the engines' single-precision rounding is not copied.
 
 use serde::{Deserialize, Serialize};
-use sta_core::{Fixed, PlayerId, Tick, Vec3};
+use sta_core::{Fixed, PlayerId, Vec3};
 use sta_sim::SimEvent;
+use sta_sim::command::{Command, CommandKind};
 use sta_sim::view::{Relation, WorldView};
 use sta_sim::world::EntityKind;
 
@@ -68,9 +69,7 @@ pub const SPREAD_FLOOR: Fixed = Fixed::from_int(25);
 /// root of two; read from the executable, static).
 pub const DIAGONAL_DIVISOR: Fixed = Fixed::from_bits(6_055_903_887);
 
-/// Game ticks per AI step: the engines run one computer-player pass per tenth of a second (bench
-/// measurement of the original), STA64 runs thirty ticks a second.
-pub const AI_STEP_TICKS: Tick = sta_core::TICK_HZ as Tick / 10;
+pub use sta_sim::threat_peak::{AI_STEP_TICKS, map_pass_due};
 
 /// `attackPower` and `intrinsicValue` of a class whose ODF and parents omit them: the craft root
 /// class value, as the rest of STA64 takes it (read from data).
@@ -79,16 +78,6 @@ pub const ROOT_CLASS_VALUE: Fixed = Fixed::from_bits(1 << 31);
 /// A grid larger than this many cells is not built (STA64's rule: a tiny cell width over a large
 /// map would take the host's memory).
 const MAX_CELLS: usize = 1 << 22;
-
-/// Whether team `player`'s map pass falls on `clock`: on the first tick of each AI step whose
-/// count, taken modulo the period, is the team's number (one more than the seat's id). The
-/// engines take the remainder in C, so a negative period acts as its size; with a zero period
-/// they would divide by zero, and STA64 runs no pass (its rule). Where the step count starts
-/// against the game clock was not measured (interim: at clock zero).
-pub fn map_pass_due(clock: Tick, period: i32, player: PlayerId) -> bool {
-    let period = u64::from(period.unsigned_abs());
-    period != 0 && clock.is_multiple_of(AI_STEP_TICKS) && (clock / AI_STEP_TICKS) % period == u64::from(player.0) + 1
-}
 
 /// One layer's cells: how many and how wide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -577,8 +566,8 @@ impl SkirmishController {
 
     /// The strategic map's upkeep for the tick `view` closes, whatever the seat's strategy does:
     /// log the losses in `events`, mark the ground under own and allied craft explored, and run
-    /// the map pass on the team's slot.
-    pub(crate) fn observe_strategic_map(&mut self, view: &WorldView, events: &[SimEvent]) {
+    /// the map pass on the team's slot, telling the sim of it when the content aims a weapon by it.
+    pub(crate) fn observe_strategic_map(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         let Some(mut map) = self.strategic.take() else { return };
         let seat = self.cfg.player;
         if let Some(me) = view.player(seat) {
@@ -605,6 +594,11 @@ impl SkirmishController {
             // static), whether the seat's strategy runs or not.
             let due = map_pass_due(view.clock, self.cfg.params.plan.values().recompute_strategy_period, seat)
                 || self.forced_now(view.clock);
+            // The sim takes the team's threat peak on the same pass, for a weapon aimed at it.
+            if due && db.reads_threat_peak() {
+                out.push(Command { player: seat, seq: self.seq, kind: CommandKind::MapPass });
+                self.seq += 1;
+            }
             for u in &view.units {
                 let Some(def) = db.unit(u.def) else { continue };
                 let kind = EntityKind::of_def(def);

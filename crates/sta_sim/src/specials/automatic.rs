@@ -280,7 +280,7 @@ impl Sim {
         self.fleet_cease_fire() && !weapon.fleet_policy.override_cease_fire
     }
 
-    fn select_automatic_special(&self, db: &ContentDb, def: &UnitDef, combat: &Situation<'_>, dip: Diplomacy<'_>) -> Option<(Fixed, Cast)> {
+    fn select_automatic_special(&self, db: &ContentDb, def: &UnitDef, combat: &Situation<'_>, dip: Diplomacy<'_>, rng: &mut crate::Rng) -> Option<(Fixed, Cast)> {
         let caster = combat.caster;
         if db.profile().is_armada2() && self.special_in_use(db, caster, def) {
             return None;
@@ -291,8 +291,9 @@ impl Sim {
             let choice = if self.cease_fire_holds(weapon) {
                 None
             } else if let Some(data) = weapon.a2_special {
-                self.automatic_a2_utility(db, combat, weapon, data, dip)
-                    .filter(|_| self.ready_automatic_a2(db, caster, def, weapon, slot))
+                // Ready first: the original scores, and draws for, only a weapon it could fire.
+                self.ready_automatic_a2(db, caster, def, weapon, slot)
+                    .then(|| self.automatic_a2_utility(db, combat, weapon, data, dip, rng)).flatten()
             } else if let Some(data) = weapon.a1_special {
                 self.automatic_a1_utility(db, combat, weapon, data)
                     .filter(|_| self.ready_automatic_a1(db, caster, def, weapon, data, slot))
@@ -319,7 +320,7 @@ impl Sim {
             self.ready_automatic_a2(db, unit, def, weapon, cast.slot)
         };
         if ready && !self.cease_fire_holds(weapon) {
-            // The Armada II family computer fires a special at its point with no distance test.
+            // An automatic cast of the Armada II family fires at its point with no distance test.
             let reach = if db.profile().is_armada2() { super::a1::Reach::Any } else { super::a1::Reach::Range };
             let _ = self.order_a2_special(db, owner, cast.caster, cast.slot, cast.target)
                 .or_else(|| self.order_a1_special_within(db, owner, cast.caster, cast.slot, cast.target, reach));
@@ -381,6 +382,7 @@ impl Sim {
         ).shared;
         let mut scheduled = BTreeMap::<PlayerId, (Fixed, Cast)>::new();
         let mut bypassed = Vec::new();
+        let mut rng = self.rng.clone();
         for (id, bypass) in casters {
             let Some(caster) = self.units.get(id) else { continue };
             let Some(def) = db.unit(caster.def) else { continue };
@@ -423,7 +425,7 @@ impl Sim {
             let allies = nearby.filter(|target| dip.view(caster.owner, target.owner) == crate::view::Relation::Ally
                 && (armada_two || distance(caster.pos, target.pos) < scan)).collect();
             let situation = Situation { caster, enemies, allies, scan };
-            let Some((mut score, cast)) = self.select_automatic_special(db, def, &situation, dip) else { continue };
+            let Some((mut score, cast)) = self.select_automatic_special(db, def, &situation, dip, &mut rng) else { continue };
             if bypass {
                 bypassed.push((caster.owner, cast));
             } else {
@@ -440,6 +442,7 @@ impl Sim {
                 }
             }
         }
+        self.rng = rng;
         for (owner, (_, cast)) in scheduled {
             self.automatic_specials.edit(owner, |row| row.queued = Some(cast));
         }

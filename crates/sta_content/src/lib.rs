@@ -76,6 +76,7 @@ pub use aip::AipList;
 pub use aip::AipValue;
 pub use aip::AipVar;
 pub use aip::BuildItem;
+pub use aip::INITIAL_RECOMPUTE_PERIOD;
 pub use confinement::ConfinementInitial;
 pub use confinement::ConfinementOverrides;
 pub use confinement::ConfinementRules;

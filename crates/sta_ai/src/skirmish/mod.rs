@@ -1595,7 +1595,7 @@ impl SkirmishController {
         self.absorb(view.tick, events);
         // The engines choose the skirmish plans before any team's pass of the step.
         self.posture_step(view, out);
-        self.observe_planner(view, events);
+        self.observe_planner(view, events, out);
         self.observe_fleets(view, events, out);
         if mode != Think::UnitsOnly {
             let (planned, made) = self.run_goals(view);

@@ -130,7 +130,7 @@ fn sat_mul(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(wide.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
 }
 
-fn sat_add(a: Fixed, b: Fixed) -> Fixed {
+pub(crate) fn sat_add(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()))
 }
 
@@ -181,29 +181,77 @@ fn orbited_nodes(db: &ContentDb, units: &Entities) -> BTreeSet<EntityId> {
     orbiters.iter().filter_map(|&at| crate::production::orbit::owner(&planets, at)).map(|p| p.id).collect()
 }
 
-/// One computer team's threat map, as cells `(row, column)`.
-pub(super) struct ThreatMap {
-    cells: BTreeMap<(i64, i64), Fixed>,
+/// The cells of a team's threat map, `(row, column)`: rows from the largest z, columns from the
+/// smallest x. Shared by the node choice and the threat peak (`crate::threat_peak`), which put
+/// different values into it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ThreatGrid {
     origin: (i64, i64),
     resolution: i64,
     /// `(rows, columns)` when the map has bounds.
     size: Option<(i64, i64)>,
 }
 
-impl ThreatMap {
+impl ThreatGrid {
+    /// `None` when the content sets no cell size (the engine's value without the file was not read).
+    pub(crate) fn new(db: &ContentDb, bounds: Option<(Vec3, Vec3)>) -> Option<Self> {
+        let resolution = db.strategic_map().threat_map_resolution.filter(|&r| r > 0)?;
+        let (origin, size) = match bounds {
+            Some((min, max)) => {
+                let (x0, z0) = (trunc(min.x), trunc(max.z));
+                let span = |a: i64, b: i64| ((b - a).max(0) + resolution - 1) / resolution;
+                ((x0, z0), Some((span(trunc(min.z), z0).max(1), span(x0, trunc(max.x)).max(1))))
+            }
+            None => ((0, 0), None),
+        };
+        Some(ThreatGrid { origin, resolution, size })
+    }
+
     fn cell(&self, pos: Vec3) -> (i64, i64) {
         ((self.origin.1 - trunc(pos.z)) / self.resolution, (trunc(pos.x) - self.origin.0) / self.resolution)
+    }
+
+    /// The cell of `pos`, moved onto the grid's edge when outside, as the unit pass does.
+    pub(crate) fn clamped(&self, pos: Vec3) -> (i64, i64) {
+        let (row, col) = self.cell(pos);
+        self.size.map_or((row, col), |(rows, cols)| (row.clamp(0, rows - 1), col.clamp(0, cols - 1)))
     }
 
     fn inside(&self, (row, col): (i64, i64)) -> bool {
         self.size.is_none_or(|(rows, cols)| (0..rows).contains(&row) && (0..cols).contains(&col))
     }
+}
 
+/// The units a unit pass over `team`'s threat map counts, ascending id: every craft and station on
+/// the map whose owner `team` does not count as an ally (neutral owners included), seen or not.
+pub(crate) fn threatening<'a>(
+    units: &'a Entities, diplomacy: Diplomacy<'a>, bounds: Option<(Vec3, Vec3)>, team: PlayerId,
+) -> impl Iterator<Item = &'a Entity> {
+    units.iter().filter(move |e| {
+        matches!(e.kind, EntityKind::Craft | EntityKind::Station) && !e.flags.contains(UnitFlags::DYING) && e.owner != team
+            && diplomacy.view(team, e.owner) != Relation::Ally
+            && bounds.is_none_or(|(min, max)| e.pos.x >= min.x && e.pos.x <= max.x && e.pos.z >= min.z && e.pos.z <= max.z)
+    })
+}
+
+/// What a unit adds to its threat cell for `toughness` (its maximum hull, or hull and shields).
+pub(crate) fn threat_value(db: &ContentDb, e: &Entity, toughness: Fixed) -> Fixed {
+    let power = db.unit(e.def).and_then(|d| d.attack_power).unwrap_or(Fixed::from_f64(DEFAULT_ATTACK_POWER));
+    sat_mul(toughness, power)
+}
+
+/// One computer team's threat map.
+pub(super) struct ThreatMap {
+    cells: BTreeMap<(i64, i64), Fixed>,
+    grid: ThreatGrid,
+}
+
+impl ThreatMap {
     /// The threat at `pos`. Off the map the engine reads past its grid (not determinable); STA64
     /// reads none there.
     fn at(&self, pos: Vec3) -> Fixed {
-        let cell = self.cell(pos);
-        if !self.inside(cell) {
+        let cell = self.grid.cell(pos);
+        if !self.grid.inside(cell) {
             return Fixed::ZERO;
         }
         self.cells.get(&cell).copied().unwrap_or(Fixed::ZERO)
@@ -215,36 +263,14 @@ impl ThreatMap {
     /// without the file was not read).
     fn build(db: &ContentDb, units: &Entities, world: ChoiceWorld<'_>, ai: PlayerId) -> Option<ThreatMap> {
         let cfg = db.strategic_map();
-        let resolution = cfg.threat_map_resolution.filter(|&r| r > 0)?;
+        let grid = ThreatGrid::new(db, world.bounds)?;
         // An absent entry reads as zero (interim: the engine's parser default was not read).
         let coefficient = cfg.relaxation_coefficient.unwrap_or(Fixed::ZERO);
         let cycles = cfg.relaxation_cycles.unwrap_or(0).clamp(0, 64);
-        let (origin, size) = match world.bounds {
-            Some((min, max)) => {
-                let (x0, z0) = (trunc(min.x), trunc(max.z));
-                let span = |a: i64, b: i64| ((b - a).max(0) + resolution - 1) / resolution;
-                ((x0, z0), Some((span(trunc(min.z), z0).max(1), span(x0, trunc(max.x)).max(1))))
-            }
-            None => ((0, 0), None),
-        };
-        let mut map = ThreatMap { cells: BTreeMap::new(), origin, resolution, size };
-        let default_power = Fixed::from_f64(DEFAULT_ATTACK_POWER);
-        for e in units.iter() {
-            if !matches!(e.kind, EntityKind::Craft | EntityKind::Station) || e.flags.contains(UnitFlags::DYING) || e.owner == ai
-                || world.diplomacy.view(ai, e.owner) == Relation::Ally
-            {
-                continue;
-            }
-            if let Some((min, max)) = world.bounds && (e.pos.x < min.x || e.pos.x > max.x || e.pos.z < min.z || e.pos.z > max.z) {
-                continue;
-            }
-            let power = db.unit(e.def).and_then(|d| d.attack_power).unwrap_or(default_power);
-            let (mut row, mut col) = map.cell(e.pos);
-            if let Some((rows, cols)) = map.size {
-                (row, col) = (row.clamp(0, rows - 1), col.clamp(0, cols - 1));
-            }
-            let cell = map.cells.entry((row, col)).or_insert(Fixed::ZERO);
-            *cell = sat_add(*cell, sat_mul(e.hull[1], power));
+        let mut map = ThreatMap { cells: BTreeMap::new(), grid };
+        for e in threatening(units, world.diplomacy, world.bounds, ai) {
+            let cell = map.cells.entry(grid.clamped(e.pos)).or_insert(Fixed::ZERO);
+            *cell = sat_add(*cell, threat_value(db, e, e.hull[1]));
         }
         map.relax(coefficient, cycles);
         Some(map)
@@ -253,7 +279,7 @@ impl ThreatMap {
     /// An empty map with no bounds (tests).
     #[cfg(test)]
     pub(super) fn empty(resolution: i64) -> ThreatMap {
-        ThreatMap { cells: BTreeMap::new(), origin: (0, 0), resolution, size: None }
+        ThreatMap { cells: BTreeMap::new(), grid: ThreatGrid { origin: (0, 0), resolution, size: None } }
     }
 
     #[cfg(test)]
@@ -280,7 +306,7 @@ impl ThreatMap {
                     (-1, -1, corner), (-1, 1, corner), (1, -1, corner), (1, 1, corner)]
                 {
                     let at = (row + dr, col + dc);
-                    if !self.inside(at) {
+                    if !self.grid.inside(at) {
                         continue;
                     }
                     let merged = scratch.get(&at).copied().unwrap_or(Fixed::ZERO).max(spread);
