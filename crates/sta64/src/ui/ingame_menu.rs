@@ -694,7 +694,7 @@ pub(crate) fn menu_key_pressed(keys: &ButtonInput<KeyCode>, bindings: Option<&Ke
 }
 
 /// Esc (the bound key) and [`OpenInGameMenu`]: open, close, or go back one page.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn keys_and_requests(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     bindings: Option<Res<KeyBindings>>,
