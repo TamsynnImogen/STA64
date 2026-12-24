@@ -685,6 +685,14 @@ fn rebuild(
     spawn_menu(&mut commands, menu.page, &parts, stock_box.0);
 }
 
+/// Whether the game menu's key, Esc unless rebound, went down this frame.
+pub(crate) fn menu_key_pressed(keys: &ButtonInput<KeyCode>, bindings: Option<&KeyBindings>) -> bool {
+    match bindings {
+        Some(b) => b.game_just_pressed(Action::GameMenu, sta_content::Profile::Native, keys),
+        None => crate::input::keys::plain_modifiers(keys) && keys.just_pressed(KeyCode::Escape),
+    }
+}
+
 /// Esc (the bound key) and [`OpenInGameMenu`]: open, close, or go back one page.
 #[allow(clippy::too_many_arguments)]
 fn keys_and_requests(
@@ -693,7 +701,7 @@ fn keys_and_requests(
     mut requests: MessageReader<OpenInGameMenu>,
     mut menu: ResMut<InGameMenu>,
     outcome: crate::game::MatchOutcome,
-    drag: Option<ResMut<crate::input::select::Drag>>,
+    (drag, hud, path): (Option<ResMut<crate::input::select::Drag>>, Option<ResMut<crate::ui::hud::HudState>>, Option<ResMut<crate::input::where_point::WaypointPath>>),
     screen: Option<Res<crate::ui::save_menu::SaveScreen>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
@@ -705,10 +713,7 @@ fn keys_and_requests(
     {
         return;
     }
-    let pressed = !crate::ui::presentation::cutscene_running(cine) && keys.as_deref().is_some_and(|k| match bindings.as_deref() {
-        Some(b) => b.game_just_pressed(Action::GameMenu, sta_content::Profile::Native, k),
-        None => crate::input::keys::plain_modifiers(k) && k.just_pressed(KeyCode::Escape),
-    });
+    let pressed = !crate::ui::presentation::cutscene_running(cine) && keys.as_deref().is_some_and(|k| menu_key_pressed(k, bindings.as_deref()));
     if menu.open {
         if pressed {
             // One step back: a question or subpage to the menu, the menu to the match.
@@ -720,7 +725,7 @@ fn keys_and_requests(
         }
         return;
     }
-    // A decided match ends on Esc or Enter (`flow::leave_keys`), not in a menu.
+    // A decided match ends on this key or Enter (`flow::leave_keys`), not in a menu.
     if asked || (pressed && outcome.verdict().is_none()) {
         // An armed command or placement does not take the key and is still armed when the menu closes. Armada II
         // family: that one press opens the menu is read from data and from the executable, static; that the command
@@ -731,6 +736,14 @@ fn keys_and_requests(
         // A drag in progress must not end as a box select at a menu button.
         if let Some(mut d) = drag {
             *d = default();
+        }
+        // Points laid with the waypoint key held go out when it is let go. Let go under the menu, nobody sees it,
+        // and they would go out on return; so they are dropped (STA64's rule). An armed Patrol stays armed.
+        if let Some(mut hud) = hud {
+            hud.waypoints.clear();
+        }
+        if let Some(mut path) = path {
+            path.points.clear();
         }
     }
 }

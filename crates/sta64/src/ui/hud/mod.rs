@@ -127,7 +127,7 @@ pub struct HudState {
     /// The builds the cancel command took that the view may still show.
     cancelled: cancel::Given,
     /// The points laid for an armed Patrol while the waypoint key is held ([`patrol_waypoints`]).
-    waypoints: Vec<SimVec3>,
+    pub(crate) waypoints: Vec<SimVec3>,
     /// Last selection drawn by either HUD layout. View updates alone do not close a menu.
     selected: Vec<EntityId>,
     drawn: Option<Models>,
@@ -246,7 +246,7 @@ impl Plugin for HudPlugin {
                         .run_if(not(resource_exists::<crate::frontend::scene::MenuScene>))
                         .run_if(crate::ui::ingame_menu::menu_closed)
                         .run_if(crate::cheats::input::game_input_free),
-                    ghost::update_ghost,
+                    ghost::update_ghost.run_if(crate::ui::ingame_menu::menu_closed),
                     ghost::tint_ghost,
                     (ghost::sync_footprints, object_footprints::sync_object_footprints).chain(),
                     (stock::update_weapon_icon_tint, stock::update_effect_bar, stock::tint_ammunition, stock::shield_ring::update, super::gui_sprites::paint.after(super::theme::WidgetPaint), stock::shield_ring::orient, stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility, stock::update_effect_bar_visibility).chain(),
