@@ -143,8 +143,8 @@ removes them.
 
 - **In place** (INT-01 to INT-05, INT-08, INT-09): ordinary PRs, each
   revertible on its own. A test that scans the sources keeps `shared/` and
-  `render/` free of upward imports until the crate border does it. INT-03 moves
-  three files and freezes them for some hours.
+  `render/` free of upward imports until the crate border does it. INT-03 freezes
+  the ui files it moves for some hours.
 - **The moves** (INT-06 shared, INT-07 render, INT-10 ui and input): a
   `git mv` of whole files, then `Cargo.toml`, visibility and the root lines,
   nothing else. The PR body shows `git diff -M --name-status origin/main` with
