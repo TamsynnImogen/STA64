@@ -1,4 +1,4 @@
-# PR #TBD: Relief on hulls: DDS bump textures are normal maps, lit from the right side
+# PR #2629: Relief on hulls: DDS bump textures are normal maps, lit from the right side
 
 Evidence grade: measured with our own textures on the Roots engine (DDS and TGA) and on Armada II (TGA heights along u and v, no ambient; it reads no DDS); for Fleet Operations 3.x and 4 read from the executables, static. The Native profile has no original to compare with: it follows the same rule, without evidence. M3D: not measured, see its row.
 

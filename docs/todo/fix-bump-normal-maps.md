@@ -1,4 +1,4 @@
-# Relief on hulls: DDS bump textures are normal maps, lit from the right side
+# Relief on hulls: DDS bump textures are normal maps, lit from the right side (#2629)
 
 Related: #2217.
 
