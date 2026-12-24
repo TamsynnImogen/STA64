@@ -388,6 +388,9 @@ joiner                         host
   can vote (`DropVote`: wait, eliminate, AI takeover). The host decides once
   every connected human has voted for one outcome, or by its own choice when
   it is the only one voting.
+  *Decided 2026-12-24 (#2563, open question 5):* no
+  vote when a player leaves for good; the computer player takes over. The vote
+  above is not built.
 - **Drop, without a race.** A peer may already have run turns the host has
   not, because the stalled seat's record reached it first. So before dropping
   a seat the host has the relay close that seat's connection (if still open).
@@ -413,7 +416,7 @@ joiner                         host
   unit). NET-02 needs an S2 seam addition for it, sent by the host as
   `SCRIPT`, for example an `Edit` that eliminates a player (open question 9).
 - **Leaving.** `Leave(Quit | ToShell)` then close: treated as a drop decided
-  at once, with the host's default outcome.
+  at once, with the host's default outcome (AI takeover, open question 5).
 - **The host leaving** ends the game for everyone in v1: the computer players
   and the mission die with it, and there is no host migration. Every peer
   writes its replay.
@@ -788,6 +791,17 @@ Every peer is untrusted, and so is anything relayed.
 5. **Drops.** Default outcome when a seat leaves or times out with no votes:
    AI takeover (with which AI) or elimination? And is "every connected human
    agrees, else the host decides" the right rule?
+   **Decided (Cedric 2026-12-24, #2563):** when a
+   player leaves for good, the computer player takes over their forces. There
+   is no vote. Not built yet: today the forces stay on the map without orders.
+   Still open:
+   - Which computer player, and at which difficulty.
+   - What happens in a match set up without computer players.
+   - Who runs the takeover. This document has the host's AI send the seat's
+     commands (sections 1 and 8), which is not confirmed by the decision.
+   - When a player counts as gone for good. Today a lost connection has a grace
+     period to rejoin, and a player who is connected but frozen is waited for
+     without end.
 6. **Desync diagnosis.** Should a desync also exchange a full state dump at
    the bad tick (bigger, but names the diverging entity), or are the two
    replays enough for v1?
@@ -803,3 +817,6 @@ Every peer is untrusted, and so is anything relayed.
 9. **Elimination as a command.** Agree that NET-02 adds an S2 command (a
    `SCRIPT` edit) that eliminates a player, so a dropped seat's elimination
    is in the replay?
+   **Decided with question 5 (Cedric 2026-12-24, #2563):** a player who leaves for good is not eliminated, so leaving needs no
+   such command. Whether matches without computer players need it is open with
+   question 5.

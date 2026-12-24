@@ -131,7 +131,7 @@ paths fall under an open freeze wait; ones elsewhere carry on.
   changed locally before pushing (see "Builds"), whatever CI will run.
 - Rebase on `origin/main` before asking for review. Regenerate `Cargo.lock`
   (`cargo update -w`), never hand-merge it.
-- Until the first alpha, the replay and snapshot format numbers are frozen
+- Until the beta, the replay and snapshot format numbers are frozen
   (`DEV_FORMAT` in `sta_sim::replay` and `sta_sim::snapshot`): a PR that
   changes simulation behaviour or appends a record does not bump them and
   adds no format paragraph or refused-range entry. Files in the development
@@ -321,6 +321,9 @@ Recorded as [ADR 0003](docs/adr/0003-clean-room-content-policy.md); the rules be
   Names from game files (units, maps, files, objects), measured thresholds and
   timings, map positions, caption and dialogue texts and anything copied or
   converted from the mission files stay out, as do the converted scripts.
+- The modder's handbook may print the fixed words a modder has to type into a
+  file, such as class labels and the words for start positions. Names of units,
+  maps and missions stay out.
 
 ## Builds
 

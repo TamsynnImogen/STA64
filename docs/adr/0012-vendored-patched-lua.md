@@ -1,11 +1,8 @@
 # ADR 0012: A vendored, patched Lua for reproducible mission scripts
 
-- **Status:** proposed
-- **Date:** 2026-11-27
-- **Deciders:** the collaborator who decided the direction on 2026-11-27 and
-  the repository owner. It touches mission Lua (ADR 0004 D13), so both
-  approve. Accepted when they approve the PR that merges this file; not
-  binding before.
+- **Status:** accepted
+- **Date:** 2026-11-27, accepted 2026-12-24
+- **Deciders:** Cedric (2026-12-24); accepted with the merge of #2563.
 - **Relates to:** [ADR 0002](0002-deterministic-simulation.md);
   [ADR 0004](0004-modding-v1.md) D13; the save-and-load draft (PR #1275, V4);
   issue #1300 and its implementation, PR #1303; `vendor/lua-src/STA64-PATCH.md`;

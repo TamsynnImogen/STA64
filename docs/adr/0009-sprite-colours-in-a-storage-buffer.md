@@ -1,16 +1,13 @@
 # ADR 0009: Sprite colours in a storage buffer
 
-- **Status:** proposed
-- **Date:** 2026-11-20 (S2 and S3 amended 2026-11-23, S5 amended 2026-11-26, 2026-12-03 and 2026-12-05)
-- **Deciders:** Tammy and Cedric (accepted when both approve the PR that
-  merges this file; not binding before). Agents do not merge it. The
-  amendment of S2 and S3 needs the same two approvals. The amendment of S5
-  (2026-11-26) was decided by the project lead on that day because the step is
-  revertible on its own, and is merged by the merge steward on his instruction;
-  the repo owner was informed, not asked. The second amendment of S5
-  (2026-12-03, issue #1457) was accepted by Cedric on 2026-12-03. The third
-  amendment of S5 (2026-12-05, issue #1141) changes how the mark is applied,
-  not what it promises; it is open for the same review.
+- **Status:** accepted
+- **Date:** 2026-11-20 (S2 and S3 amended 2026-11-23, S5 amended 2026-11-26,
+  2026-12-03 and 2026-12-05), accepted 2026-12-24
+- **Deciders:** Cedric (2026-12-24); accepted with the merge of #2563.
+  The amendments are included. Cedric decided the first two amendments of S5 on
+  2026-11-26 and 2026-12-03 (issue #1457); the third (2026-12-05, issue #1141)
+  changes how the mark is applied, not what it promises. The open questions
+  below stay open.
 - **Relates to:** [ADR 0004](0004-modding-v1.md) D12; [ADR 0003](0003-clean-room-content-policy.md);
   WORKPLAN RND-22; issue #1020; PR #1000 (open draft, the earlier
   shared-materials attempt, closed when this ADR is accepted; see "Alternatives
