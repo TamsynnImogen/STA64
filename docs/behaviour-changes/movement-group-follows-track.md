@@ -1,4 +1,4 @@
-# PR #0000: A group move files past solids on the leader's track
+# PR #2678: A group move files past solids on the leader's track (amends ADR 0011)
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
