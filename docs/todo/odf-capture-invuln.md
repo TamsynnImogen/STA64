@@ -7,7 +7,6 @@
 ## Follow-ups
 
 - [x] Roots: the capture bubble, like every remodulation bubble, should be drawn at `shieldScale` times the drawn scale (rescale on); the bubble draw does not scale yet (left to the separate `shieldScale` render work). (done in #2506: `render/fx/stock_bubbles.rs` scales every special bubble by the shield shell scale, `shieldScale` times the drawn scale)
-- [ ] A remodulation special cast while a remodulation-type invulnerability already runs gets no time in the original (the timed invulnerability constructor zeroes it); STA64 still runs both, so the later end wins. Pre-existing for stacked remodulations; it now also applies to a remodulation cast on a craft freshly captured by a Fleet Operations boarding party.
 - [ ] Starbase capture view: the original's view mask recompute is read for the capturing player; whether that player's allies also see through it is not read. STA64 gives it to the capturing player only.
 - [ ] Armada I: what a starbase capture by boarders gives is not compared; STA64 leaves Armada I unchanged.
 - [ ] Starbase capture view: the Fleet Operations repair effect (`fleet_repair_effects`) drops every other timed effect on its target, the shared view included; whether the hooks' repair also ends the original's timed view is not read.

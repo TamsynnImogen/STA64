@@ -6,7 +6,7 @@
 
 ## Follow-ups
 
-- [ ] `eventAcknowledge`: Shift with a lit special button sets the original's activate flag (the attack line when `attackSpeech` is on, and the toggle stays on); STA64's special button has no Shift variant. (fix: Armada II, Fleet Operations 3.x and 4, Roots: a Shift press of a lit special button gives a special order with the activate flag set; it does not switch a running toggle off (a weapon that needs a target is re-fired instead) and says the attack line when `attackSpeech` is on. Read from the executable, static)
+- [ ] Shift press of a special button whose craft all have it on: the original still gives an order with the activate flag (toggle stays on, attack line; an aimed weapon is re-fired); STA64 gives no order and says nothing. Also remove the stale "no Shift variant" INTERIM in `special_voice`.
 - [ ] `constructionVoice`: a mission script's build queue removal says no cancel line; its engine path is not compared with the queue delete and the stop, which do.
 - [ ] `constructionVoice`: engine cancel paths STA64 does not take: a construction rig that cancels its own running build when its build check fails (probably an invalid site, not traced); a tech assimilator that cancels its running research when its stolen technology changes (research or upgrade line, then the producer line; no Roots class takes it, and STA64 has no such producer); the evolver's cancel sound, said before its cancel line.
 - [ ] `constructionVoice`: STA64 drops a running build without a cancel line on paths the engine was not compared on: a move or attack order (the engine not traced for these), other orders, colonising, recycling, detonation, capture and transfer.

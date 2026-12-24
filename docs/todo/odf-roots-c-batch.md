@@ -2,8 +2,6 @@
 
 ## Checks
 
-- [?] `nebulaType = 6` (Armada II family): the object search rounds its reach out to whole cells of a range grid whose cell size is not read, so a nebula centre slightly farther out may still be tested; STA64 uses the plain reach. Bench question (#1772).
-- [?] `nebulaType = 6`: the original's radius is the nebula object's model bounding sphere; STA64 takes the model's footprint radius when one is read, else `effectRadius` (interim). Which geometry a nebula's instance carries is a bench question (#1772).
 - [?] Effect bar blink (FO3, FO4, Roots): whether the icons keep blinking while the game is paused is not read (whether rounds run during a pause); STA64 holds the phase, as the sim does not step. Bench question (#1772).
 - [?] Effect bar tooltip (FO3, FO4, Roots): the hooks put a line-feed carriage-return pair after the separator; whether the box draws one break or a blank line is not read. STA64 draws one break. Bench question (#1772).
 

@@ -3,7 +3,6 @@
 ## Needs your check
 
 - [?] Bench (#1772), stock Armada II: a half-loaded human freighter told (right-click) to unload at its only station, the station then destroyed on the way: it should turn back to a node with its load. Read from the executable, not run on the bench.
-- [?] Bench (#1772), stock Armada II (and Fleet Operations 3.x): a human team's freighter with a part load, no station of its team that takes the load and no node left: does its Mine order end, or does it stay ordered and resume when a station is built? Not determined statically; STA64 keeps it heading home and waiting.
 
 ## Follow-ups
 

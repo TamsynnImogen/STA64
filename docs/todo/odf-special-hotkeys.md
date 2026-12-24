@@ -12,7 +12,7 @@
 - [ ] Special-weapon hotkeys work where the stock HUD loaded the install's command data (the input map is read with it); STA64's own HUD look reads no input map.
 - [ ] STA64 counts a planet as no craft in the hotkey's show test (its own reading of the original's craft test).
 - [ ] The build-hotkey controls (`bc_` labels, an item's ODF name after the prefix) are not read; STA64 takes build keys from `hotkeyLabel` only.
-- [ ] The popup palette mode (opened at the cursor, the hovered unit left out of the merge and taken as the target) is not modelled; STA64's palette is the fixed panel.
+- [ ] The popup palette mode (opened at the cursor, the hovered unit left out of the merge and taken as the target) is not modelled; STA64's palette is the fixed panel. In the original it is a player option, off by default in Roots.
 - [x] Key collisions: a special-weapon control's key (its plain keys, not the modifiers) no longer also sets a formation or lifts the order point while the control's chord is pressed or held (Armada II family; `input_map::SpecialControls`).
 - [ ] The key-binding screen (`KeyBindings::conflict`) does not know the install's input map, so it does not report a STA64 key that a special-weapon control also uses; the map is read only in a match.
 - [ ] Test the order-height key path: with a `wc_` control holding the height key, `where_point` does not lift the order point (only `SpecialControls::holds_key` is tested; review of #2513).

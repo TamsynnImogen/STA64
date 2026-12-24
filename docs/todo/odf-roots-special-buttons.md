@@ -12,5 +12,4 @@
 - [x] `toggle` by key (P6-c): the switch-off in `crates/sta_sim/src/specials/a2.rs` reads the weapon's `toggle` value; a self-destruct countdown is still cancelled by a second order (measured, #1772). The `needTarget` re-fire is a follow-up in docs/todo/odf-roots-g3-specials.md.
 - [x] Fleet Operations effect bar (P6-d): effect icons for granted weapons and `showAsEffectIcon`, red when `hasNegativeEffectOnOwner`, hidden when `showEffectIcon = 0`; Fo3, FleetOps4 and Fo4 only.
 - [x] Choice dialog contents (P6-e): the dialog holds the special-weapon list (`commands::special_list`, first ones in place order). Fo3's open-once rule is a follow-up in docs/todo/odf-roots-g3-specials.md.
-- [ ] Utility-weapon button with `isToggledOn` (P6-f, #2021).
 - [x] `status_match` (preserve status on upgrade, `crates/sta_content/src/weapon.rs`) reads an absent `buttonSlot` as 1, the root template's value.

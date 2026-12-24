@@ -10,4 +10,3 @@
 - [?] Roots' radius admission test keeps a class out of the planner in STA64 both as an agent and as an escorted craft; whether the hook's test also comes before the engines' escort-goal branch was not established (interim).
 - [?] A done goal's ships form the new squad in the order its pairings were made; the order the engines walk a goal's pairings in then was not read (interim).
 - [x] Tests for the controller record's goals: a version 7 record restores with fresh goals, and a record whose goal grid does not fit the match is refused.
-- [ ] A goal grid from a small `goal_map_resolution` holds five goals per cell for each computer seat, all written into saves; a tighter cell limit (see the strategic map's follow-up) would bound it.
