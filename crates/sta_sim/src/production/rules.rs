@@ -39,6 +39,15 @@ impl CrewCharge {
             CrewCharge::WholeCrewCost => def.crew,
         }
     }
+
+    /// Whether a team holding `pool` (`None`: no crew pool) may start a build of `def`.
+    pub fn admits(self, def: &UnitDef, pool: Option<Fixed>) -> bool {
+        let crew = self.of_build(def);
+        match self {
+            CrewCharge::OfficerQuartersOnly => crew == Fixed::ZERO || pool.is_some_and(|pool| pool >= crew),
+            CrewCharge::WholeCrewCost => pool.is_none_or(|pool| pool >= crew),
+        }
+    }
 }
 
 impl BuildCrewRules {
@@ -52,7 +61,7 @@ impl BuildCrewRules {
         refund_stops_at_capacity: true, // S for a cancel, interim for a capture
     };
 
-    /// All ours. No Native content has officer quarters.
+    /// All ours. Content has officer quarters here only with the `a1_compat` feature.
     const NATIVE: BuildCrewRules =
         BuildCrewRules { charge: CrewCharge::OfficerQuartersOnly, refund_stops_at_capacity: false };
 
@@ -149,53 +158,30 @@ impl DefaultRallyRules {
 
 // Where a station may stand.
 
+/// How a station's site is tested. One enum for several parts, because an engine does them together or not at all;
+/// the evidence stands at each part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct SiteRules {
-    /// A station's footprint is its model box with the class's side margins. Else it is a square round the model,
-    /// unless the match lets the player turn stations, which needs the box in every game.
-    pub footprint_is_model_box: bool,
-    /// A new station keeps its `footprintBuffer` and the map's edge margin clear, and stations block each other in
-    /// whole cells of the station grid. Else footprints only must not overlap or leave the map.
-    pub stations_keep_clearance: bool,
-    /// The deep map depth compares heights. Else it counts as the normal depth.
-    pub deep_maps_compare_heights: bool,
-    /// Below the deep map depth a starbase blocks through the station grid only, not as an object.
-    pub starbases_block_as_grid_only: bool,
-    /// A nebula blocks as its class says. Else every nebula's bounding square blocks like an object.
-    pub nebula_class_decides_block: bool,
+pub(super) enum SiteRule {
+    /// Footprints must not overlap or leave the map. A footprint is a square round the model, unless the match lets
+    /// the player turn stations, which needs the box in every game. Every nebula's bounding square blocks like an
+    /// object, a starbase is an object like any other, and the deep map depth counts as the normal one.
+    OverlapOnly,
+    /// The map edge, the station grid and other objects, each with its own box (see [`super::site`]):
+    /// - the footprint is the model box with the class's side margins: S;
+    /// - `footprintBuffer`, the edge margin and the grid's whole cells: S; without `MAP_EDGE_BUFFER` interim;
+    /// - the deep map depth compares heights: S;
+    /// - below the deep map depth a starbase blocks through the grid only: S;
+    /// - a nebula blocks as its class says: S; its radius and the search's rounding interim.
+    ThreeLayers,
 }
 
-impl SiteRules {
-    const ARMADA_1: SiteRules = SiteRules {
-        footprint_is_model_box: false, // ?
-        stations_keep_clearance: false, // S for `footprintBuffer`, ? for the edge margin and the grid
-        deep_maps_compare_heights: false, // S
-        starbases_block_as_grid_only: false, // ?
-        nebula_class_decides_block: false, // ?
-    };
-
-    const ARMADA_2: SiteRules = SiteRules {
-        footprint_is_model_box: true, // S
-        stations_keep_clearance: true, // S; without `MAP_EDGE_BUFFER` interim
-        deep_maps_compare_heights: true, // S
-        starbases_block_as_grid_only: true, // S
-        nebula_class_decides_block: true, // S; the nebula's radius and the search's rounding interim
-    };
-
-    /// All ours.
-    const NATIVE: SiteRules = SiteRules {
-        footprint_is_model_box: false,
-        stations_keep_clearance: false,
-        deep_maps_compare_heights: false,
-        starbases_block_as_grid_only: false,
-        nebula_class_decides_block: false,
-    };
-
-    pub fn of(profile: Profile) -> &'static SiteRules {
+impl SiteRule {
+    pub fn of(profile: Profile) -> SiteRule {
         match profile {
-            Profile::Sta1Classic => &Self::ARMADA_1,
-            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::ARMADA_2,
-            Profile::Native => &Self::NATIVE,
+            // S that `footprintBuffer` and the deep map depth do not count; ? for the rest.
+            Profile::Sta1Classic => SiteRule::OverlapOnly,
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => SiteRule::ThreeLayers,
+            Profile::Native => SiteRule::OverlapOnly, // ours
         }
     }
 }

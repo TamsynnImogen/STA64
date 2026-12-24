@@ -35,7 +35,7 @@
 use sta_content::{ContentDb, MapDepth};
 use sta_core::{ContentKey, Fixed, Vec3};
 
-use super::rules::SiteRules;
+use super::rules::SiteRule;
 
 /// Shared XZ bounds for build admission and the displayed footprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -135,7 +135,7 @@ pub fn can_rotate(db: &ContentDb, builder: ContentKey, product: ContentKey) -> b
 pub fn oriented_station_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
     let unit = db.unit(def)?;
     let rotates = db.rules().a2fo_station_rotation();
-    if (!rotates && !SiteRules::of(db.profile()).footprint_is_model_box)
+    if (!rotates && SiteRule::of(db.profile()) == SiteRule::OverlapOnly)
         || crate::world::EntityKind::of_def(unit) != crate::world::EntityKind::Station
         || super::orbit::is_orbital(unit)
     {
@@ -180,7 +180,7 @@ fn grow(b: Bounds, by: Fixed) -> Bounds {
 /// from the executable and the hooks, static).
 pub fn footprint_buffer(db: &ContentDb, def: ContentKey) -> Fixed {
     db.unit(def)
-        .filter(|unit| SiteRules::of(db.profile()).stations_keep_clearance
+        .filter(|unit| SiteRule::of(db.profile()) == SiteRule::ThreeLayers
             && crate::world::EntityKind::of_def(unit) == crate::world::EntityKind::Station
             && !super::orbit::is_orbital(unit))
         .map_or(Fixed::ZERO, sta_content::UnitDef::footprint_buffer)
@@ -234,10 +234,10 @@ impl From<Bounds> for Obstacle {
     }
 }
 
-/// Whether the match's map depth is the deep one under this profile: the Armada II family's own
+/// Whether the match's map depth is the deep one under `rule`: the Armada II family's own
 /// option, which every other profile counts as the normal depth.
-fn is_deep(db: &ContentDb, depth: MapDepth) -> bool {
-    depth == MapDepth::Deep && SiteRules::of(db.profile()).deep_maps_compare_heights
+fn is_deep(rule: SiteRule, depth: MapDepth) -> bool {
+    depth == MapDepth::Deep && rule == SiteRule::ThreeLayers
 }
 
 /// `def` standing at `at` as an obstacle to a new site, or `None` when it
@@ -254,11 +254,12 @@ pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixe
     let body = oriented_obstacle_bounds(db, def, at, heading)?;
     let buffer = footprint_buffer(db, def);
     // Only a station the planners register blocks the grid, and only with a positive buffer.
-    let deep = is_deep(db, depth);
+    let rule = SiteRule::of(db.profile());
+    let deep = is_deep(rule, depth);
     let planned = unit.stats.add_to_planner != Some(false) && !(deep && unit.is_starbase);
     let grid = (buffer > Fixed::ZERO && planned).then(|| grow(body, buffer));
     // Below the deep map depth the object layer passes over starbases (read from the executable, static).
-    let skipped = SiteRules::of(db.profile()).starbases_block_as_grid_only && unit.is_starbase && !deep;
+    let skipped = rule == SiteRule::ThreeLayers && unit.is_starbase && !deep;
     Some(Obstacle { body: (!skipped).then_some(body), grid, height: Some((at.y, obstacle_radius(db, def))) })
 }
 
@@ -352,14 +353,15 @@ impl StationGrid {
 
 /// The site `what` would take at `at`, facing `heading`.
 pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth) -> Candidate {
-    let keeps_clearance = SiteRules::of(db.profile()).stations_keep_clearance;
+    let rule = SiteRule::of(db.profile());
+    let three_layers = rule == SiteRule::ThreeLayers;
     Candidate {
-        band: is_deep(db, depth).then(|| vertical_band(db, what, at)),
+        band: is_deep(rule, depth).then(|| vertical_band(db, what, at)),
         body: placement_bounds(db, what, at, heading),
         clearance: station_clearance(db, what, at, heading),
-        edge_margin: keeps_clearance
+        edge_margin: three_layers
             .then(|| db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO).max(Fixed::ZERO)),
-        grid_cell: keeps_clearance.then(|| {
+        grid_cell: three_layers.then(|| {
             Some(db.rules().cfg.station_grid_size())
                 .filter(|cell| *cell > Fixed::ZERO)
                 .unwrap_or_else(|| Fixed::from_f64(sta_content::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE))
@@ -419,7 +421,7 @@ const OBJECT_SEARCH_MARGIN: Fixed = Fixed::from_int(50);
 /// like an object.
 pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<Obstacle> {
     let bounds = region_bounds(region)?;
-    if region.kind != sta_content::RegionKind::Nebula || !SiteRules::of(db.profile()).nebula_class_decides_block {
+    if region.kind != sta_content::RegionKind::Nebula || SiteRule::of(db.profile()) == SiteRule::OverlapOnly {
         return Some(bounds.into());
     }
     let sta_content::RegionShape::Sphere { centre, radius } = region.shape else { return Some(bounds.into()) };

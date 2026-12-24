@@ -32,13 +32,14 @@ impl Production {
         if self.welds.get(id).is_some() {
             return None;
         }
+        let crew_rules = db.map(|db| BuildCrewRules::of(db.profile()));
         let mut plan = TransferPlan {
             builder: id,
             attached_yards: Vec::new(),
             refund: None,
             crew_refund: None,
             crew_capacity: db
-                .filter(|db| BuildCrewRules::of(db.profile()).refund_stops_at_capacity)
+                .filter(|_| crew_rules.is_some_and(|rules| rules.refund_stops_at_capacity))
                 .map(|db| eco.crew_capacity(units, db, unit.owner)),
             children: Vec::new(),
         };
@@ -51,7 +52,7 @@ impl Production {
             let def = db?.unit(deploy.def)?;
             if deploy.paid {
                 plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), true)?;
-                plan.owe_crew(unit.owner, BuildCrewRules::of(db?.profile()).charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
             }
         }
         for (child, weld) in self.welds.iter().filter(|(_, w)| w.builder == id) {
@@ -82,11 +83,11 @@ impl Production {
             let prepaid = db?.unit_features(db?.unit(unit.def)?).pay_on_queue;
             plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), prepaid)?;
             if prepaid {
-                plan.owe_crew(unit.owner, BuildCrewRules::of(db?.profile()).charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
             }
             plan.children.push(child);
         }
-        self.check_transfer_queue(db, eco, unit, &mut plan, &mut balance)?;
+        self.check_transfer_queue(db, crew_rules, eco, unit, &mut plan, &mut balance)?;
         // Attached yards are producers in their own right. Validate the
         // entire complex against one pre-transfer balance before mutating it.
         for (child, link) in self.research.iter() {
@@ -94,14 +95,14 @@ impl Production {
             let yard = units.get(child)?;
             if !db?.unit(yard.def).is_some_and(|u| u.class.0 == "shipyard") { continue; }
             if yard.owner != unit.owner { return None; }
-            self.check_transfer_queue(db, eco, yard, &mut plan, &mut balance)?;
+            self.check_transfer_queue(db, crew_rules, eco, yard, &mut plan, &mut balance)?;
             plan.attached_yards.push(child);
         }
         Some(plan)
     }
 
     fn check_transfer_queue(
-        &self, db: Option<&ContentDb>, eco: &Economy, unit: &Entity,
+        &self, db: Option<&ContentDb>, crew_rules: Option<&BuildCrewRules>, eco: &Economy, unit: &Entity,
         plan: &mut TransferPlan, balance: &mut [Fixed; RESOURCES],
     ) -> Option<()> {
         let id = unit.id;
@@ -142,7 +143,7 @@ impl Production {
             };
             plan.credit(balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), refundable)?;
             if refundable {
-                plan.owe_crew(unit.owner, BuildCrewRules::of(db?.profile()).charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
             }
         }
         Some(())

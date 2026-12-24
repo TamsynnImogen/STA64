@@ -1,6 +1,8 @@
-//! What each game gets. What a rule does in a running match is tested beside the code that asks for it.
+//! What each game gets, and the decisions the rules make themselves. What a rule does in a running match is tested beside the code that asks for it.
 
 use sta_content::Profile::{self, *};
+use sta_content::UnitDef;
+use sta_core::Fixed;
 
 use super::rules::*;
 
@@ -40,10 +42,37 @@ fn each_game_gets_its_default_rally() {
 
 #[test]
 fn each_game_gets_its_building_sites() {
-    let site = |test: fn(&SiteRules) -> bool| games(|p| test(SiteRules::of(p)));
-    assert_eq!(site(|r| r.footprint_is_model_box), ARMADA_2_FAMILY);
-    assert_eq!(site(|r| r.stations_keep_clearance), ARMADA_2_FAMILY);
-    assert_eq!(site(|r| r.deep_maps_compare_heights), ARMADA_2_FAMILY);
-    assert_eq!(site(|r| r.starbases_block_as_grid_only), ARMADA_2_FAMILY);
-    assert_eq!(site(|r| r.nebula_class_decides_block), ARMADA_2_FAMILY);
+    assert_eq!(games(|p| SiteRule::of(p) == SiteRule::ThreeLayers), ARMADA_2_FAMILY);
+    assert_eq!(games(|p| SiteRule::of(p) == SiteRule::OverlapOnly), [Native, Sta1Classic]);
+}
+
+/// A class with `crew` crew, officer quarters or not.
+fn class(crew: i32, quarters: bool) -> UnitDef {
+    let mut def = UnitDef::new("fx_product", "craft");
+    def.crew = Fixed::from_int(crew);
+    def.a1_officer_upgrade_gain = quarters.then_some(5);
+    def
+}
+
+#[test]
+fn a_build_takes_its_whole_crew_cost_or_only_that_of_officer_quarters() {
+    let takes = |charge: CrewCharge, quarters| charge.of_build(&class(7, quarters));
+    assert_eq!(takes(CrewCharge::WholeCrewCost, false), Fixed::from_int(7));
+    assert_eq!(takes(CrewCharge::WholeCrewCost, true), Fixed::from_int(7));
+    assert_eq!(takes(CrewCharge::OfficerQuartersOnly, false), Fixed::ZERO);
+    assert_eq!(takes(CrewCharge::OfficerQuartersOnly, true), Fixed::from_int(7));
+}
+
+#[test]
+fn a_team_short_of_crew_starts_no_build_that_takes_some() {
+    let admits = |charge: CrewCharge, crew, pool: Option<i32>| charge.admits(&class(crew, true), pool.map(Fixed::from_int));
+    for charge in [CrewCharge::WholeCrewCost, CrewCharge::OfficerQuartersOnly] {
+        assert!(admits(charge, 7, Some(7)) && !admits(charge, 7, Some(6)), "{charge:?}");
+    }
+    // Below zero crew a build that takes none starts only where the whole cost is not tested.
+    assert!(!admits(CrewCharge::WholeCrewCost, 0, Some(-1)));
+    assert!(admits(CrewCharge::OfficerQuartersOnly, 0, Some(-1)));
+    // A team without a crew pool.
+    assert!(admits(CrewCharge::WholeCrewCost, 7, None));
+    assert!(!admits(CrewCharge::OfficerQuartersOnly, 7, None));
 }

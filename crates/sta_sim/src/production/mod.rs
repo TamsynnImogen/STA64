@@ -321,14 +321,7 @@ fn job_ticks(db: &ContentDb, job: &Item, times: &BuildTimes) -> u64 {
 /// only its officer quarters' crew ([`officer_upgrades::crew_cost`]); Native none.
 fn can_pay(eco: &Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool {
     let Some(d) = db.unit(def) else { return false };
-    let charge = BuildCrewRules::of(db.profile()).charge;
-    let crew_ok = match charge {
-        CrewCharge::WholeCrewCost => !afford::crew_short(db, d, eco.crew_of(p)),
-        CrewCharge::OfficerQuartersOnly => {
-            let crew = charge.of_build(d);
-            crew == Fixed::ZERO || eco.crew_of(p).is_some_and(|pool| pool >= crew)
-        }
-    };
+    let crew_ok = BuildCrewRules::of(db.profile()).charge.admits(d, eco.crew_of(p));
     afford::first_short(&eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
 }
 
@@ -1019,6 +1012,7 @@ impl Production {
 
         let yards: Vec<EntityId> = self.queues.iter().map(|(id, _)| id).collect();
         let times = self.build_times();
+        let (launch_rules, default_rally) = (LaunchRules::of(db.profile()), DefaultRallyRules::of(db.profile()));
         for yard in yards {
             if paused(yard) { continue; }
             let Some(y) = units.get(yard) else {
@@ -1086,7 +1080,7 @@ impl Production {
                         }
                         if unit.orderable() && !evolves {
                             let rally = self.rallies.destination(yard, owner, units).or_else(|| {
-                                builder.filter(|_| DefaultRallyRules::of(db.profile()).new_ship)
+                                builder.filter(|_| default_rally.new_ship)
                                     .and_then(|b| launch::default_rally(b, pos, out.heading, bounds))
                             }).map(|p| clamp_combat_y(combat_band, p));
                             let exit = out.exit.map(|p| clamp_combat_y(combat_band, p));
@@ -1097,7 +1091,7 @@ impl Production {
                                 unit.target = rally.or(exit);
                             }
                         }
-                        let guide = LaunchRules::of(db.profile()).guided_out && portal.is_none()
+                        let guide = launch_rules.guided_out && portal.is_none()
                             && !single_use && y.kind == EntityKind::Station && unit.kind == EntityKind::Craft
                             && unit.orderable() && builder.and_then(|b| b.launch.as_ref()).is_some_and(|p| p.node.is_some());
                         let id = units.spawn(unit);

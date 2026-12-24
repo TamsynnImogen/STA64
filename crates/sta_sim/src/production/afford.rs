@@ -50,7 +50,8 @@ pub(crate) fn start_shortfall(stock: &[Fixed], cost: &[Fixed], officers_short: b
 /// in the Armada II family a build starts only when the built class's `crewCost` is at most the
 /// team crew, with no exception for a cost of 0 (read from the executables and hooks, static).
 pub fn crew_short(db: &ContentDb, d: &UnitDef, crew: Option<Fixed>) -> bool {
-    BuildCrewRules::of(db.profile()).charge == CrewCharge::WholeCrewCost && crew.is_some_and(|pool| d.crew > pool)
+    let charge = BuildCrewRules::of(db.profile()).charge;
+    charge == CrewCharge::WholeCrewCost && !charge.admits(d, crew)
 }
 
 /// The first resource id `player`'s stock lacks for the cost they pay for `d`; a player the view
