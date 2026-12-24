@@ -90,7 +90,7 @@ pub(crate) fn can_flag(c: &Ctx, u: &UnitView) -> bool {
     c.def(u).is_none_or(|def| {
         let kind = EntityKind::of_def(def);
         kind == EntityKind::Craft || kind == EntityKind::Station
-            && c.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
+            && c.content.as_deref().is_some_and(|db| sta_sim::switches::StationSwitches::of(db.profile()).special_forces)
     })
 }
 
@@ -99,7 +99,7 @@ pub(crate) fn refuses(c: &Ctx, id: EntityId) -> bool {
     c.alive(id).is_some_and(|u| is_craft(c, u) && !flagged(c, id))
 }
 
-/// Queue the flag edit for a craft, including an Armada I station.
+/// Queue the flag edit for a craft, or a station where [`can_flag`] takes one.
 pub(crate) fn queue_flag(ctx: &Shared, label: &'static str, id: EntityId, on: bool) -> mlua::Result<()> {
     edit_feedback::queue(&mut ctx.borrow_mut(), label, Edit::SpecialForces(id, on))
 }

@@ -211,6 +211,18 @@ impl Sim {
         }
     }
 
+    /// A timed effect does not reach the engines of a craft that cannot die (the engine asks at every
+    /// tick of the effect; read from the executable, static): what this tick's effects gave ends here.
+    pub(crate) fn free_protected_engines(&mut self) {
+        if !self.content.as_deref().is_some_and(|db| crate::combat::rules::CannotDieRules::of(db.profile()).engines_ignore_timed_effects) {
+            return;
+        }
+        let units = &self.units;
+        self.specials.free_engines(|id| {
+            units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.flags.contains(UnitFlags::IMMORTAL))
+        });
+    }
+
     /// System `n` of `id` is off and comes back on under the step rule once it may.
     pub(crate) fn mark_returning(&mut self, id: EntityId, n: usize) {
         if self.system_switched_off(id, n) {

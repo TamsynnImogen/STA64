@@ -1061,6 +1061,11 @@ impl Specials {
         self.a1.hold_shields_for_test(id, until);
     }
 
+    /// Drop the timed effects that switch off the engines of a craft `safe` names.
+    pub(crate) fn free_engines(&mut self, safe: impl Fn(EntityId) -> bool) {
+        self.a2.effects.retain(|e| e.status != Status::Disable(Subsystem::Engines) || !safe(e.target));
+    }
+
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
         self.a2
             .effects
@@ -2395,12 +2400,9 @@ impl Sim {
             }
             // Type 10 takes the same hull-damage path as type 0 (read from the executable, static).
             0 | 10 if !self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock)) => {
+                let rules = crate::combat::rules::CannotDieRules::of(self.content.as_deref()?.profile());
                 let u = self.units.get_mut(id)?;
-                let floor = if u.flags.contains(UnitFlags::IMMORTAL) {
-                    Fixed::ONE
-                } else {
-                    Fixed::ZERO
-                };
+                let floor = crate::combat::damage::hull_floor(u, rules).min(u.hull[0]);
                 u.hull[0] = (u.hull[0] - amount).max(floor);
                 if u.hull[0] == Fixed::ZERO {
                     let owner = u.owner;

@@ -1890,7 +1890,7 @@ impl Sim {
         }
         let can_store_craft_state = |unit: &Entity| {
             matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
-                || content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+                || content.as_deref().filter(|db| crate::colony::scripts_crew_planets(db.profile()))
                     .and_then(|db| db.unit(unit.def))
                     .is_some_and(|def| def.planet_role == Some(sta_content::PlanetRole::Producer))
         };

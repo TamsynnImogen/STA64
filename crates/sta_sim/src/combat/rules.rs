@@ -1,4 +1,8 @@
-//! What differs between the games when a unit chooses a target on its own.
+//! What each game does when a unit chooses a target on its own, about a craft a mission protects, and about a
+//! shield generator a mission switches off. The combat code asks these rules and never the game.
+//!
+//! In the protection rules **S** marks a value read from the game's executable or hook, static; **?** one
+//! kept from before these rules, not established; **ours** STA64's own choice, not chosen from an original.
 
 use sta_content::Profile;
 
@@ -41,5 +45,52 @@ pub(crate) fn every_pick_asks_the_nebula(profile: Profile) -> bool {
         Profile::Sta1Classic => false,
         // Read from the executable, static.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+/// A craft or station that cannot die (`CraftCannotDie`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CannotDieRules {
+    /// Its hull stays at a tenth of the maximum; else at one point.
+    pub keeps_a_tenth_of_its_hull: bool,
+    /// Hits and a script's system damage pass its engines over, unless it may become derelict.
+    pub engines_take_no_damage: bool,
+    /// A timed effect does not switch its engines off, whether or not it may become derelict.
+    pub engines_ignore_timed_effects: bool,
+}
+
+impl CannotDieRules {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            // S; the Fleet Operations hooks and Roots keep the routines.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self {
+                keeps_a_tenth_of_its_hull: true,
+                engines_take_no_damage: true,
+                engines_ignore_timed_effects: true,
+            },
+            Profile::Sta1Classic => Self {
+                keeps_a_tenth_of_its_hull: false, // ?
+                // ? for a script's system damage; a weapon hit has its own path, which spares them (S).
+                engines_take_no_damage: false,
+                engines_ignore_timed_effects: false, // ?
+            },
+            // ours
+            Profile::Native => Self {
+                keeps_a_tenth_of_its_hull: false,
+                engines_take_no_damage: false,
+                engines_ignore_timed_effects: false,
+            },
+        }
+    }
+}
+
+/// Switching the shield generator off takes the shields with it; else only their regeneration stops and
+/// the shields left keep absorbing.
+pub(crate) fn generator_off_empties_shields(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        // ours
+        Profile::Native => true,
     }
 }

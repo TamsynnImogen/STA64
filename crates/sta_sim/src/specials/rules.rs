@@ -1,7 +1,7 @@
 //! What differs between the games when a craft gets its weapons, when a script writes its energy, and what a craft
 //! asks before it switches a special on.
 
-use sta_content::Profile;
+use sta_content::{ContentDb, Profile};
 
 pub(crate) struct WeaponStart {
     /// A special or replacement weapon of a new craft starts on the initial reload of its mount.
@@ -50,5 +50,18 @@ pub(crate) fn special_gate(profile: Profile) -> SpecialGate {
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
             SpecialGate { one_trigger: true, point_defence_full_cost: true }
         }
+    }
+}
+
+/// A mission's weapon switch and the hold a cloak has on the weapons are two things: weapons a script
+/// switched off under a cloak stay off when it lifts. Else the end of the cloak switches them on.
+pub(crate) fn script_switch_is_not_the_cloaks(db: &ContentDb) -> bool {
+    match db.profile() {
+        // Read from the executables and the hooks, static: no cloak writes the weapon switch.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // The same, but recordings of the earlier rule replay with it.
+        Profile::Sta1Classic => !db.rules().legacy_a1_cloaked_specials(),
+        // Ours, not chosen.
+        Profile::Native => false,
     }
 }

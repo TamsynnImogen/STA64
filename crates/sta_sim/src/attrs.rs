@@ -329,9 +329,16 @@ impl crate::Sim {
             return false;
         }
         let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock));
+        let profile = self.content.as_deref().map_or(sta_content::Profile::Native, |db| db.profile());
+        let rules = crate::combat::rules::CannotDieRules::of(profile);
         let u = self.units.get_mut(id).expect("live");
-        let to = to.max(Fixed::from_bits(1)).min(Fixed::from_int(CAP as i32));
-        if !((invincible || u.flags.contains(crate::view::UnitFlags::IMMORTAL)) && to < u.hull[0]) {
+        let mut to = to.max(Fixed::from_bits(1)).min(Fixed::from_int(CAP as i32));
+        let mut only_up = invincible;
+        if u.flags.contains(crate::view::UnitFlags::IMMORTAL) {
+            // A craft that cannot die: down to a tenth of its maximum, or no lower than it is.
+            if rules.keeps_a_tenth_of_its_hull { to = to.max(crate::combat::damage::hull_floor(u, rules)) } else { only_up = true }
+        }
+        if !(only_up && to < u.hull[0]) {
             u.hull[0] = to;
         }
         true

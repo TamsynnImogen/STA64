@@ -1381,6 +1381,7 @@ impl Sim {
         // Script-written fields of units that are dying or gone go with them.
         self.script_objects.retain_live(&self.units);
         self.script_draw.retain_live(&self.units);
+        self.free_protected_engines();
         self.assign_craft_names();
         self.check_armada_one_victory();
         self.tick += 1;

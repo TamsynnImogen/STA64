@@ -366,11 +366,10 @@ impl Specials {
         self.effective_cloak(db, unit).is_some_and(|c| c.fleet && !c.disable_weapons)
     }
 
-    /// A script can switch the actual weapons system while a cloak is holding it (Armada I, and
-    /// Roots, whose point defence fires under the cloak's hold but not with the weapons switched
-    /// off): switching off drops the cloak's hold, so the weapons stay off after the cloak;
-    /// switching on during a cloak that holds the weapons keeps them held. INTERIM for Roots:
-    /// derived from the flag the cloak and the switch share there, not measured.
+    /// A script can switch the actual weapons system while a cloak is holding it
+    /// ([`rules::script_switch_is_not_the_cloaks`]): switching off drops the cloak's hold, so the
+    /// weapons stay off after the cloak; switching on during a cloak that holds the weapons keeps
+    /// them held.
     pub(crate) fn edit_weapons_under_cloak(&mut self, db: &ContentDb, unit: &crate::Unit, enabled: bool) -> bool {
         let hold = enabled && self.cloak.get(unit.id).is_some()
             && self.effective_cloak(db, unit).is_some_and(|cloak| cloak.disable_weapons);

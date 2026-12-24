@@ -347,3 +347,33 @@ fn an_immediate_cloak_holds_the_shields_as_a_finished_engage_does() {
         assert!(shields(&sim) >= Fixed::from_int(100), "{profile:?} {keeps}: back at the recorded value");
     }
 }
+
+/// Weapons a script switches off under a cloak stay off when the cloak lifts, and come back when the
+/// script switches them on; one switched back on under the cloak fires again after it. Native ends the
+/// switch with the cloak.
+#[test]
+fn weapons_a_script_switched_off_under_a_cloak_stay_off_after_it() {
+    let hz = u64::from(sta_core::TICK_HZ);
+    for profile in Profile::ALL {
+        for back_on_under_cloak in [false, true] {
+            let db = content_with_cloak_shields(profile, false);
+            let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
+            let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+            let switch = |on| Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Weapons(id, on)) };
+            let off = |sim: &Sim| sim.unit(id).unwrap().flags.contains(UnitFlags::WEAPONS_OFF);
+            run(&mut sim, &[cloak(1, id, true)], hz + 1);
+            assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked), "{profile:?}");
+            run(&mut sim, &[switch(false)], 2);
+            if back_on_under_cloak {
+                run(&mut sim, &[switch(true)], 2);
+            }
+            assert!(off(&sim), "{profile:?}: held under the cloak");
+            let mut sim = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+            run(&mut sim, &[cloak(1, id, false)], 2 * hz);
+            assert_eq!(sim.specials.cloak_state(id), None, "{profile:?}");
+            assert_eq!(off(&sim), !back_on_under_cloak && profile != Profile::Native, "{profile:?} back on {back_on_under_cloak}");
+            run(&mut sim, &[switch(true)], 2);
+            assert!(!off(&sim), "{profile:?}: the script switches them on");
+        }
+    }
+}

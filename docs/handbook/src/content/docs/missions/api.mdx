@@ -350,6 +350,17 @@ from their executables. Several names say less than the call does:
   the nearest searches with a viewing team) use the team's own scan: what a
   confirmed ally sees does not count, as in Armada II.
 - The trailing integer of Armada I `Goto`, `Stop` and `Attack` is never read.
+- `CraftCannotDie(h, true)` in the Armada II family: the hull never falls below
+  a tenth of its maximum, whatever takes it down. Timed effects do not switch
+  the engines off, and hits and `DamageEngines` pass them over unless
+  `ButItCanBeDerelicted(h, true)` is set too. `DisableEngines` still works.
+- `DisableShieldGenerator` stops the shields regenerating; the shields left keep
+  absorbing hits.
+- `CraftCanRepair`, `ButItCanBeDerelicted` and `SetSpecialForcesFlag` reach
+  stations as well as ships in the Armada II family. In Armada I only
+  `SetSpecialForcesFlag` does.
+- `SetCrew` gives a producer planet its garrison in the Armada II family, also
+  when it has none yet.
 
 ### Calls the original games accept and ignore
 

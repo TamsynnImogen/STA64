@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Tick, TICK_HZ};
 
+use super::rules::{CannotDieRules, generator_off_empties_shields};
 use crate::command::Subsystem;
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
@@ -183,7 +184,9 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             // STA64's own profile holds disabled shields at zero, even after loading an older
             // snapshot which stored the off bit alongside charged pools, or when a script tried
             // to refill a disabled generator.
-            u.shields.now.fill(Fixed::ZERO);
+            if generator_off_empties_shields(db.profile()) {
+                u.shields.now.fill(Fixed::ZERO);
+            }
             continue;
         }
         // `CraftCanRepair(false)` (SIM-58) stops the shields coming back too.
@@ -432,7 +435,7 @@ pub(crate) fn apply(
             });
             let bypass = (!t.shields.armour && specials.shields_held(target, tick)) || weapon_def
                 .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.damage_mode == 1);
-            let floor = hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
+            let floor = hull_floor(t, CannotDieRules::of(db.profile()));
             let multiplier = rule.map_or(Fixed::ONE, ImpactRule::variance_multiplier);
             let a1_damage = def.filter(|def| a1_health(t, def, db)
                 && (model.is_some() || blast_model.is_some() || ctx.subsystems.get(target).is_some_and(|r| r.derelict)))
@@ -555,13 +558,12 @@ pub(crate) fn invincible(db: Option<&ContentDb>, unit: &crate::world::Entity) ->
     db.and_then(|db| db.unit(unit.def)).is_some_and(|def| def.fleet_policy.invincible)
 }
 
-/// Armada II's `GameObject::SetCurHealth` keeps a protected craft at a minimum
-/// of one tenth of its maximum. Other profiles use the existing positive floor.
-pub(crate) fn hull_floor(unit: &crate::world::Entity, stock_a2: bool) -> Fixed {
+/// The hull a craft that cannot die keeps: a tenth of its maximum or one point, by `rules`.
+pub(crate) fn hull_floor(unit: &crate::world::Entity, rules: CannotDieRules) -> Fixed {
     if !unit.flags.contains(UnitFlags::IMMORTAL) {
         return Fixed::ZERO;
     }
-    if stock_a2 && matches!(unit.kind, EntityKind::Craft | EntityKind::Station) {
+    if rules.keeps_a_tenth_of_its_hull && matches!(unit.kind, EntityKind::Craft | EntityKind::Station) {
         return (unit.hull[1] / Fixed::from_int(10)).max(Fixed::from_bits(1));
     }
     Fixed::ONE
@@ -806,7 +808,8 @@ impl Sim {
                     r.off = if on { r.off & !(1 << n) } else { r.off | (1 << n) };
                 });
                 self.note_a2_disable(id, sub, on);
-                if sub == Subsystem::Shields && !on {
+                let empties = self.content.as_deref().is_none_or(|db| generator_off_empties_shields(db.profile()));
+                if sub == Subsystem::Shields && !on && empties {
                     let shields = &mut self.units.get_mut(id).expect("live ship").shields;
                     if !shields.armour {
                         shields.now.fill(Fixed::ZERO);
@@ -839,7 +842,7 @@ impl Sim {
         if db.profile().is_armada2() && self.specials.invincible(Some(db), ship, self.clock) {
             return true;
         }
-        if db.profile() == sta_content::Profile::Sta2Classic && sub == Subsystem::Engines && protects_engines(ship, &self.switches) {
+        if CannotDieRules::of(db.profile()).engines_take_no_damage && sub == Subsystem::Engines && protects_engines(ship, &self.switches) {
             return true;
         }
         let hp = def.system_hit_points[n];
