@@ -155,6 +155,35 @@ fn a_follower_goes_on_to_the_leaders_goal() {
     }
 }
 
+/// Attack, attack on a point, search and destroy and scout go on as they are in every hook.
+#[test]
+fn combat_orders_and_scout_go_on() {
+    for profile in HOOKS {
+        for kind in 0..4 {
+            let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |_| {});
+            let old = spawn(&mut sim, &db, "fx_cruiser", 1, 0);
+            let enemy = spawn(&mut sim, &db, "fx_station", 2, 6000);
+            let (units, point) = (vec![old], at(0, 5000));
+            let (order, carried) = match kind {
+                0 => (Order::Attack { units, target: enemy }, CarriedOrder::Attack(enemy)),
+                1 => (Order::AttackPoint { units, at: point }, CarriedOrder::AttackPoint(point)),
+                2 => (Order::SearchAndDestroy { units }, CarriedOrder::SearchAndDestroy),
+                _ => (Order::Scout { units }, CarriedOrder::Scout),
+            };
+            give(&mut sim, order);
+            assert_eq!(sim.replacements.orders.rows(), [(old, carried)], "{profile:?}: recorded");
+            let new = swap(&mut sim, &db, old);
+            let job = sim.scripted.job(new);
+            assert!(match kind {
+                0 => sim.weapons.attack_of(new) == Some(enemy),
+                1 => matches!(job, Some(Job::AttackPoint { at }) if *at == point),
+                2 => matches!(job, Some(Job::SearchAndDestroy)),
+                _ => matches!(job, Some(Job::Scout { .. })),
+            }, "{profile:?}: {carried:?} goes on, not {job:?}");
+        }
+    }
+}
+
 /// While the craft carries out a special weapon's order, the order before it is handed on.
 #[test]
 fn a_special_weapons_order_leaves_the_order_before_it() {
