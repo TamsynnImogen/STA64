@@ -1,4 +1,4 @@
-# PR #0: mines of the Armada II family choose targets by one rule
+# PR #2653: mines of the Armada II family choose targets by one rule
 
 Evidence grade: read from the executables and the hooks, static.
 
