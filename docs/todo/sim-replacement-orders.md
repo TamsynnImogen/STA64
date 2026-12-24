@@ -1,0 +1,5 @@
+# Orders a replacement hands on (`replacementMaintainOrders`)
+
+- [?] [FO4 Roots] Follow: the hook records a follow order with the craft followed (read from the hook, static), but in a running game a right-click on a friend gives a single move, and whether a replaced craft ever goes on following was not settled. STA64 has no follow order; guard, recorded the same way, is handed on. Look for an order that keeps following, then swap the craft (bench).
+- [ ] [FO4 Roots] A patrol a mission script gives is a move along a looped path in the engine, so the hook hands on a plain move to the path's last point; STA64 hands on a patrol to that point, because its patrol order does not say who gave it. Recommendation: accept the difference, since it needs a mission that replaces a craft on patrol.
+- [ ] [FO3] `replacementMaintainOrders`: colonize, transport attack, trade and build orders are handed on with their target in the 3.x hook; STA64 hands on the flight they started with, or nothing (#2300).

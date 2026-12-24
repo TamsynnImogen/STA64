@@ -446,8 +446,8 @@ fn an_armada_one_craft_under_a_shield_disruptor_saves_and_loads() {
 #[test]
 fn a_malformed_record_of_downed_shields_is_refused() {
     use crate::snapshot::chain;
-    // The last record before the build fingerprint.
-    const RECORD: usize = chain::LEN - 2;
+    // The last record but one before the build fingerprint.
+    const RECORD: usize = chain::LEN - 3;
     let scene = |profile| {
         let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |u| if u.odf == "fx_cruiser" { u.system_hit_points = [Fixed::from_int(100); 5]; });
         let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());

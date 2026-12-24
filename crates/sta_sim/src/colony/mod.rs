@@ -295,6 +295,11 @@ pub(crate) fn cancelled_population(at_start: Fixed, now: Fixed, launched: Fixed)
 }
 
 impl Colonies {
+    /// Whether `ship` is carrying out a colonize order.
+    pub(crate) fn is_colonizing(&self, ship: EntityId) -> bool {
+        self.ships.contains_key(&ship)
+    }
+
     /// Each landing colony ship's drawn scale, in entity order (`AppearanceView::landing_scales`).
     pub(crate) fn landing_scales(&self) -> Vec<(EntityId, Fixed)> {
         self.flights.landing_scales()

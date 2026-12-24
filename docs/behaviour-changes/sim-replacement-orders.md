@@ -1,0 +1,18 @@
+# PR #0: A replaced ship carries on with its order
+
+Evidence grade: read from the three Fleet Operations hooks and the engine's order handling (static); that a finished move is not handed on and that a running move and a repair trip are was measured in Roots. Synthetic regression tests.
+
+`replacementMaintainOrders = 1`:
+
+| order of the old ship | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| priority repair | FO3, FO4, Roots | became a plain repair | stays a priority repair | the hooks record the order as it is |
+| decommission | FO3, FO4, Roots | became a move to the yard | the new ship is decommissioned | as above |
+| on its way to a yard for repair | FO3, FO4, Roots | often a move to the yard's centre; a ship just leaving its build yard was sent to repair | a repair order; the ship leaving a yard keeps its own order | as above |
+| yard of a repair or decommission trip, moon of a freighter | FO3 | the new ship picked its own | the same yard or moon | the 3.x hook keeps the whole order; 4.0 and Roots drop the target |
+| warp move | FO4, Roots | a warp move | a plain move | the engine turns a warp move into a move under way, and these hooks read that |
+| patrol of more than two points | FO3, FO4, Roots | a move to its current point | a patrol to its last point | the hooks record the path's last point |
+| closing in to use a special weapon | FO3, FO4, Roots | nothing | the order before it | the hooks keep their last record |
+| transport attack, colonizing, building, trading, beam repair, waiting in a wormhole's queue, an attack without a target | FO4, Roots | a move to where it was heading, or nothing | the order before it | as above |
+
+Every craft with such a weapon now has its last order in the save.

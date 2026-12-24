@@ -194,7 +194,7 @@ fn a_replacement_weapon_carries_its_timer_and_child_slots_up_to_the_smaller_cap(
     let mount = sim.replacements.mount(new, 0).expect("the carried mount");
     assert_eq!((mount.ready, mount.children.as_slice()), (ready, &[None, Some(children[0])][..]));
     // The replacement link keeps the carried mount.
-    assert_eq!(sim.replacements.0.get(new).and_then(|a| a.parent), db.key("rx_one"));
+    assert_eq!(sim.replacements.actors.get(new).and_then(|a| a.parent), db.key("rx_one"));
     // A child that is gone frees its slot in place.
     sim.replacements.remove(children[0]);
     assert_eq!(sim.replacements.mount(new, 0).unwrap().children, [None, None]);

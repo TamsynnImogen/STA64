@@ -599,6 +599,16 @@ impl Economy {
         self.miners.get(id).is_some_and(|m| m.phase != Phase::Idle)
     }
 
+    /// The resource `id` mines, [`EntityId::NONE`] while it has none yet; `None` when it does not mine.
+    pub(crate) fn mining_node(&self, id: EntityId) -> Option<EntityId> {
+        self.miners.get(id).filter(|m| m.phase != Phase::Idle).map(|m| m.node)
+    }
+
+    /// Whether `id` flies a trade route.
+    pub(crate) fn is_trading(&self, id: EntityId) -> bool {
+        self.traders.get(id).is_some_and(|trader| trader.has_route())
+    }
+
     /// What `id` carries, including while idle.
     pub fn cargo(&self, id: EntityId) -> Option<Fixed> {
         self.miners.get(id).map(|m| m.cargo)
