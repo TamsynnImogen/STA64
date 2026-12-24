@@ -1,4 +1,4 @@
-# PR #0: Ships do not halt before a narrow gap they fit through
+# PR #2659: Ships do not halt before a narrow gap they fit through
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
