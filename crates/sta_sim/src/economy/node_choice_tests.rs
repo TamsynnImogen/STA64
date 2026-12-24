@@ -850,10 +850,10 @@ fn a_mission_sides_freighter_treats_its_node_as_a_computer_players() {
             assert_eq!(node_of(&sim, f), Some(if computer { near } else { far }), "{profile:?} {run:?}: after unloading");
 
             mine(&mut sim, far);
-            let db = sim.content.clone().unwrap();
-            let seats = sim.computer_seats();
-            sim.economy.order_mine_station(&db, &sim.units, AI, &[f], station, &seats);
-            assert_eq!(node_of(&sim, f), Some(if computer { far } else { EntityId::NONE }), "{profile:?} {run:?}: aimed at a station");
+            assert_eq!(node_of(&sim, f), Some(far), "{profile:?} {run:?}: ordered back");
+            // One that drops its node picks another at once, the near one beside the station.
+            mine(&mut sim, station);
+            assert_eq!(node_of(&sim, f) == Some(far), computer, "{profile:?} {run:?}: aimed at a station");
         }
     }
 }
