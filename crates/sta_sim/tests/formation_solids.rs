@@ -215,3 +215,71 @@ fn the_open_space_formation_is_unchanged() {
         }
     }
 }
+
+/// Flies `n` craft (Fleet Operations content; body 30, slow to turn, so with a long deploy reach,
+/// and quick to brake) from rows before a gap to a point beyond it. The gap is 20 wider on each
+/// side than the body, its middle at `x`: which planner cells lie in it depends on `x`. Returns
+/// how many never got through, and how many went round the outside.
+fn through_gap(n: usize, x: i32, mode: MoveMode) -> (usize, usize) {
+    let half = 50;
+    let mut map = MapDef::empty();
+    map.regions = vec![field(x - half - 250, 2200, 250), field(x + half + 250, 2200, 250)];
+    let base = db(40);
+    let mut b = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_light" {
+            u.movement = MoveStats::from_f32(130.0, 0.45, 0.1, 0.25, 1.0);
+            u.movement.too_close_to_turn = fx(120);
+            u.movement.path_lead = fx(300);
+            u.movement.backward_accel = Some(Fixed::from_f64(3.6));
+            u.movement.brake_accel = true;
+        }
+        b = b.unit(u);
+    }
+    let content = b.build().expect("builds").with_formations(base.formations().clone()).with_rules(Rules::default());
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 5,
+        map: Arc::new(map),
+        content: Arc::new(content),
+        players: vec![seat(0), seat(1)],
+        options: GameOptions::default(),
+    });
+    // One craft starts beside the line, a group astride it.
+    let side = if n == 1 { 200 } else { 0 };
+    let ids: Vec<EntityId> =
+        (0..n as i32).map(|i| spawn(&mut sim, "fx_light", 0, v(x + side + (i % 3 - 1) * 122, -(i / 3) * 122))).collect();
+    sim.step(&[order(0, Order::Move { units: ids.clone(), to: v(x, 5000), queue: false, mode: Some(mode) })]);
+    let mut outside = vec![false; n];
+    for _ in 0..2400 {
+        sim.step(&[]);
+        for (out, &id) in outside.iter_mut().zip(&ids) {
+            let p = sim.unit(id).unwrap().pos;
+            *out |= (p.z - fx(2200)).abs() < fx(60) && (p.x - fx(x)).abs() > fx(half + 20);
+        }
+    }
+    let short = ids.iter().filter(|&&id| sim.unit(id).unwrap().pos.z < fx(4000)).count();
+    (short, outside.iter().filter(|o| **o).count())
+}
+
+/// A planner's aim point is no place to arrive at. In a gap little wider than the craft it lies
+/// nearer a solid than a destination may, but has the planner's own room: the craft flies on
+/// through it instead of halting before the gap as if its order were done there.
+#[test]
+fn a_craft_does_not_halt_at_the_planners_aim_point_in_a_narrow_gap() {
+    for x in [0, 4, 20, 48] {
+        assert_eq!(through_gap(1, x, MoveMode::Group), (0, 0), "one craft, gap at {x}");
+    }
+}
+
+#[test]
+fn a_group_does_not_halt_or_split_at_the_planners_aim_point_in_a_narrow_gap() {
+    for mode in [MoveMode::Formation, MoveMode::Group] {
+        for x in [0, 20, 48] {
+            assert_eq!(through_gap(9, x, mode), (0, 0), "{mode:?}, gap at {x}");
+        }
+    }
+}
