@@ -52,14 +52,14 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::image::CompressedImageFormats;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
-use bevy::ui::UiTargetCamera;
+use bevy::ui::{ComputedUiRenderTargetInfo, UiSystems, UiTargetCamera};
 use bevy::window::PrimaryWindow;
 use sta_bench::marks::{Mark, Val as MarkVal};
 use sta_content::MapDef;
 
 use crate::app::GameSet;
 use crate::clock::AnimClock;
-use super::loading_stock::{self, StockLoadScreen, StockPlan};
+use super::loading_stock::{self, LogoQuad, StockLoadScreen, StockPlan};
 use crate::ui::i18n::{Strings, tr};
 use crate::ui::gui_sprites::{GuiImage, GuiImageSource};
 use crate::ui::profile::UiProfile;
@@ -461,7 +461,6 @@ impl Plugin for LoadingPlugin {
                     fit_scale,
                     update_screen,
                     update_stock_bar,
-                    fit_stock_box,
                     turn_sky,
                     tick_progress,
                     log_marks,
@@ -470,7 +469,10 @@ impl Plugin for LoadingPlugin {
                     .in_set(GameSet::Ui)
                     .in_set(LoadingScreen)
                     .after(crate::ui::profile::ProfileSync),
-            );
+            )
+            // Once the size and scale drawn at are known, before they are laid out: the picture
+            // follows a resize in the same frame.
+            .add_systems(PostUpdate, place_stock_picture.after(UiSystems::Propagate).before(UiSystems::Content));
     }
 }
 
@@ -731,7 +733,7 @@ fn show_screen(
         && let (Some(v), Some(imgs)) = (vfs.as_deref(), images.as_deref_mut())
     {
         let mut loader = Loader { vfs: &v.0, cache: cache.as_deref_mut().unwrap_or(&mut fallback_cache), images: imgs, formats };
-        logo = plan.quads.iter().filter_map(|q| Some((q.rect, loader.colour(&q.texture, false)?))).collect();
+        logo = plan.quads.iter().filter_map(|q| Some((q.clone(), loader.picture_tile(&q.texture)?))).collect();
         if logo.len() != plan.quads.len() {
             logo.clear(); // part of a picture is worse than the screen's own backdrop
         }
@@ -797,33 +799,26 @@ fn show_screen(
     });
 }
 
-/// The logo model's quads, in a 4:3 box centred on black (the box is fitted by [`fit_stock_box`]).
-fn spawn_stock_picture(p: &mut ChildSpawnerCommands, logo: &[([f32; 4], Handle<Image>)]) {
+/// The logo model's quads on black, placed by [`place_stock_picture`].
+fn spawn_stock_picture(p: &mut ChildSpawnerCommands, logo: &[(LogoQuad, Handle<Image>)]) {
     p.spawn((fill_node(), BackgroundColor(Color::BLACK), Pickable::IGNORE));
-    p.spawn((StockPictureBox, fill_node(), Pickable::IGNORE)).with_children(|b| {
-        for ([x, y, w, h], image) in logo {
-            b.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Percent(x * 100.0),
-                    top: Val::Percent(y * 100.0),
-                    width: Val::Percent(w * 100.0),
-                    height: Val::Percent(h * 100.0),
-                    ..default()
-                },
-                ImageNode::new(image.clone()),
-                Pickable::IGNORE,
-            ));
-        }
-    });
+    for (quad, image) in logo {
+        p.spawn((
+            StockPictureTile(quad.clone()),
+            Node { position_type: PositionType::Absolute, ..default() },
+            // Each texture fills its quad; the default mode would keep the texture's own shape.
+            ImageNode { image: image.clone(), image_mode: NodeImageMode::Stretch, ..default() },
+            Pickable::IGNORE,
+        ));
+    }
 }
 
-/// The stock look's bar and tip, placed in fractions of the window.
 /// The window's size in pixels; a 16:9 stand-in where there is no window (a headless run).
 fn window_px(window: Option<&Window>) -> [f32; 2] {
     window.map_or([16.0, 9.0], |w| [w.width().max(1.0), w.height().max(1.0)])
 }
 
+/// The stock look's bar and tip, placed in fractions of the window.
 fn spawn_stock_chrome(p: &mut ChildSpawnerCommands, plan: &StockPlan, tip: Option<(String, Option<String>)>, fraction: f32, window: [f32; 2]) {
     let pct = |v: f32| Val::Percent(v * 100.0);
     if let Some((words, sprite)) = tip {
@@ -854,18 +849,21 @@ fn stock_fill_node([x, y, w, h]: [f32; 4]) -> Node {
     Node { position_type: PositionType::Absolute, left: pct(x), top: pct(y), width: pct(w), height: pct(h), ..default() }
 }
 
-/// The picture box is 4:3, contained in the window and centred; the bars are the black behind it.
+/// One tile of the stock look's picture.
 #[derive(Component)]
-struct StockPictureBox;
+struct StockPictureTile(LogoQuad);
 
-fn fit_stock_box(window: Option<Single<&Window, With<PrimaryWindow>>>, mut boxes: Query<&mut Node, With<StockPictureBox>>) {
-    let size = window.map_or(Vec2::new(16.0, 9.0), |w| Vec2::new(w.width(), w.height()));
-    let [x, y, w, h] = super::screens::stock::layout::contain_fit(size, loading_stock::PICTURE_ASPECT);
-    let pct = |v: f32| Val::Percent(v * 100.0);
-    for mut n in &mut boxes {
-        let (left, top, width, height) = (pct(x), pct(y), pct(w), pct(h));
-        if (n.left, n.top, n.width, n.height) != (left, top, width, height) {
-            (n.left, n.top, n.width, n.height) = (left, top, width, height);
+/// Put the tiles on the whole pixels [`LogoQuad::pixels`] gives for what the screen is drawn on,
+/// whatever its scale factor and the UI's scale (`Val::Px` is multiplied by both).
+fn place_stock_picture(mut tiles: Query<(&StockPictureTile, &ComputedUiRenderTargetInfo, &mut Node)>) {
+    for (tile, target, mut node) in &mut tiles {
+        let size = target.physical_size().as_vec2();
+        if size.min_element() <= 0.0 || target.scale_factor() <= 0.0 {
+            continue;
+        }
+        let [left, top, width, height] = tile.0.pixels(size.to_array()).map(|v| Val::Px(v / target.scale_factor()));
+        if (node.left, node.top, node.width, node.height) != (left, top, width, height) {
+            (node.left, node.top, node.width, node.height) = (left, top, width, height);
         }
     }
 }
@@ -873,11 +871,14 @@ fn fit_stock_box(window: Option<Single<&Window, With<PrimaryWindow>>>, mut boxes
 /// The stock bar's fill and colour follow the progress.
 fn update_stock_bar(
     progress: Res<LoadProgress>, stock: Res<StockLoadScreen>, window: Option<Single<&Window, With<PrimaryWindow>>>,
-    mut fill: Query<(&mut Node, &mut BackgroundColor), With<StockBarFill>>,
+    mut fill: Query<(&mut Node, &mut BackgroundColor, &ComputedUiRenderTargetInfo), With<StockBarFill>>,
 ) {
     let Some(plan) = &stock.plan else { return };
-    for (mut node, mut color) in &mut fill {
-        let want = stock_fill_node(plan.cfg.bar.fill_rect(progress.fraction(), window_px(window.as_deref().map(|w| &**w))));
+    for (mut node, mut color, target) in &mut fill {
+        // A frame run has no window; what the screen is drawn on is known from its second frame.
+        let size = target.physical_size().as_vec2();
+        let size = if size.min_element() > 0.0 { size.to_array() } else { window_px(window.as_deref().map(|w| &**w)) };
+        let want = stock_fill_node(plan.cfg.bar.fill_rect(progress.fraction(), size));
         if (node.left, node.top, node.width, node.height) != (want.left, want.top, want.width, want.height) {
             (node.left, node.top, node.width, node.height) = (want.left, want.top, want.width, want.height);
         }
@@ -1056,6 +1057,10 @@ fn parse_script(at: &str) -> Option<Vec<LoadReport>> {
 /// `two_bases()` map, and a scripted load ([`frame_script`]). The sky's faces
 /// come from the directory `STA64_UI_LOADING_SKY` names (a data directory with
 /// `textures/<sky>0..5.png`), else the gradient and stars stand in.
+///
+/// With `--install-root` (and `--mod`) the interface profile comes from the mounted content as in
+/// the game, so content with a loading screen of its own shows that; `STA64_UI_LOADING_SEED=<n>`
+/// picks another of its tips (the same one every time for one number).
 pub fn add_frame_overlay(app: &mut App, target: Handle<Image>, size: (u32, u32)) {
     let map = sta_content::fake::two_bases();
     let mut info = LoadInfo::from_map(&map);
@@ -1071,12 +1076,20 @@ pub fn add_frame_overlay(app: &mut App, target: Handle<Image>, size: (u32, u32))
             Err(e) => eprintln!("loading sky: {e}"),
         }
     }
+    if std::env::var_os("STA64_UI_LOADING_SKY").is_none() {
+        // The sky fixture is no game's content: it keeps STA64's own look.
+        app.add_plugins(crate::ui::profile::UiProfilePlugin);
+    }
     let script = frame_script();
+    let seed = std::env::var("STA64_UI_LOADING_SEED").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
     app.insert_resource(UiScale(size.1 as f32 / layout::SCREEN_H))
         .insert_resource(LoadingConfig { fit_scale: false, log: true })
         .insert_resource(LoadingTarget(Some(target)))
         .insert_resource(info)
+        .insert_resource(StockLoadScreen { seed: Some(seed), ..default() })
+        .init_resource::<crate::ui::gui_sprites::GuiSprites>()
         .add_plugins(LoadingPlugin)
+        .add_systems(Update, crate::ui::gui_sprites::paint.in_set(GameSet::Ui).after(LoadingScreen).after(crate::ui::theme::WidgetPaint))
         .add_systems(
             Update,
             (move |mut reports: MessageWriter<LoadReport>, mut sent: Local<bool>| {
@@ -1091,6 +1104,8 @@ pub fn add_frame_overlay(app: &mut App, target: Handle<Image>, size: (u32, u32))
         );
 }
 
+#[cfg(test)]
+mod stock_layout_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
