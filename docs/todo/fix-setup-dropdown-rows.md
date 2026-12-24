@@ -1,4 +1,4 @@
-# Open selection lists show every entry (PR #TBD)
+# Open selection lists show every entry (PR #2624)
 
 ## Needs your check
 

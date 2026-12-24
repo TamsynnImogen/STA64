@@ -1,4 +1,4 @@
-# PR #TBD: open selection lists show every entry
+# PR #2624: open selection lists show every entry
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
