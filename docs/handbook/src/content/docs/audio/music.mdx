@@ -25,20 +25,22 @@ the in-match playlist is the race's own list, and it plays in order.
 ### One track per race
 
 ```ini title="odf/mymod_race.odf"
-singlePlayerMusic = "mymod_theme"
-multiPlayerMusic  = "mymod_theme_mp"
+singlePlayerMusic = "mymod_theme.ogg"
+multiPlayerMusic  = "mymod_theme_mp.ogg"
 ```
 
-Names resolve like any sound: the file stem is looked up through the mounted
-layers, so `mymod_theme.ogg` or `.mp3` or `.wav` all work (see
-[Audio](../)).
+In a match, names resolve like any sound: only the stem counts, so a race that
+names `mymod_theme.wav` also plays `mymod_theme.ogg` or `.mp3` (see
+[Audio](../)). The menu list of Fleet Operations 4.0 and Roots is stricter:
+write the name with the extension the file really has, or the track is missing
+there (see [In the menus](#in-the-menus)).
 
 ### A playlist
 
 ```ini title="odf/mymod_race.odf"
-track0 = "mymod_a"
-track1 = "mymod_b"
-track2 = "mymod_c"
+track0 = "mymod_a.ogg"
+track1 = "mymod_b.ogg"
+track2 = "mymod_c.ogg"
 ```
 
 The list starts at `track0` and ends at the first missing number (`track0`,
@@ -84,6 +86,12 @@ For Fleet Operations 4.0 and Roots:
 - The order is drawn at the start, each time a match ends and when a mod is
   launched from the menu. Moving between menu pages does not change it. After
   the last track the list starts again from the shell track, in the same order.
+- A race track counts only when the file is there under the very name the race
+  gives, extension included. A race that names a `.wav` where only an `.ogg`
+  exists adds nothing.
+- The race ODFs decide the list; the music folder is not searched. A mod's file
+  replaces the parent's file of the same name wherever a race names it, and a
+  new file plays only once a race names it.
 - To hear only your own shell track, a mod has to leave its races without
   music keys. A short silent shell file does not silence the menu.
 
@@ -104,6 +112,8 @@ Calm and battle:
 - Music a mission script starts is separate and does not touch this stream.
 
 :::note[Unverified]
-The menu rules are read from the original programs, not measured in a running
-game. That both music files of a race count after a match as well is inferred.
+The menu rules for Fleet Operations 4.0 and Roots are measured in the running
+games, except the return from a match in Roots, which is inferred from Fleet
+Operations 4.0. The rules for the other games are read from the original
+programs. Whether a match also asks for the exact file name was not measured.
 :::

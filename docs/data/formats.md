@@ -178,8 +178,9 @@ uses `cfgSOUND_LOADING_MUSIC` while loading. The music director restarts
 after a successful mount change even when both layers use the same name.
 The flow tests exercise the menu, loading, match and return with a test
 mixer. Stock Armada loops one sound its executable names; Native plays the
-first playable race's track. Both keys remain partial: the rules are read from
-the executables, static, and await a measurement. An absent key uses the
+first playable race's track. Both keys remain partial: the lists of FO4
+and Roots are measured, the other rules and the defaults are read from the
+executables, static. An absent key uses the
 hooks' default file name, an empty one names no file; with no loading track
 the menu playlist continues. A valid silent clip can win a mounted lookup.
 
