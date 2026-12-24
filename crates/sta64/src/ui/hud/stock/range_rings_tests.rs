@@ -170,14 +170,17 @@ fn the_weapons_system_shows_the_longest_reach_of_all_and_of_the_regular_weapons(
 
 #[test]
 fn the_sensors_show_the_range_the_craft_scans_at_now() {
-    let mut feed = feed(Profile::Fo4, Vec::new(), &[&[], &[], &[]]);
+    let mut feed = feed(Profile::Fo4, Vec::new(), &[&[], &[], &[], &[]]);
     assert_eq!(drawn(&feed, Pointed::Sensors(EntityId(1))), vec![(1, 700.0, GREEN)], "no sensor pass: the class's");
-    // The first craft's sensors have failed; another scanner stands on the second's spot; the third is blind.
+    // The first craft's sensors have failed; another scanner stands on the second's spot; the third is blind; the
+    // fourth uncovers explored ground only.
     let disc = |x: i32, range: i32| SightDisc { x: n(x), z: Fixed::ZERO, range: n(range) };
     Arc::make_mut(&mut feed.view).sight = Some(SightMap {
         own: vec![(PlayerId(1), vec![disc(100, 80), disc(200, 90), disc(200, 700)]), (PlayerId(2), vec![disc(300, 500)])],
+        explored: vec![(PlayerId(1), vec![disc(400, 650)])],
         ..Default::default()
     });
+    assert_eq!(drawn(&feed, Pointed::Sensors(EntityId(4))), vec![(4, 650.0, GREEN)]);
     assert_eq!(drawn(&feed, Pointed::Sensors(EntityId(1))), vec![(1, 80.0, GREEN)]);
     assert_eq!(drawn(&feed, Pointed::Sensors(EntityId(2))), vec![(2, 700.0, GREEN)]);
     assert!(drawn(&feed, Pointed::Sensors(EntityId(3))).is_empty());

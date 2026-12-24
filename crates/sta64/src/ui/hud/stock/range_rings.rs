@@ -124,10 +124,11 @@ fn regular(weapon: &&WeaponDef) -> bool {
     weapon.base.special != Some(true)
 }
 
-/// The range a craft scans at now: its disc of the sensor pass, which holds failed sensors to `damagedScan`.
+/// The range a craft scans at now: its disc of the sensor pass, which holds failed sensors to `damagedScan`. A
+/// craft with `clearsFog = 0` scans too, its disc is among those that uncover explored ground only.
 fn scan_range(feed: &HudFeed, unit: &UnitView, def: &UnitDef) -> Fixed {
     let Some(sight) = &feed.view.sight else { return def.sensor };
-    let here: Vec<Fixed> = sight.own.iter().filter(|(player, _)| *player == unit.owner).flat_map(|(_, discs)| discs)
+    let here: Vec<Fixed> = sight.own.iter().chain(&sight.explored).filter(|(player, _)| *player == unit.owner).flat_map(|(_, discs)| discs)
         .filter(|disc| disc.x == unit.pos.x && disc.z == unit.pos.z).map(|disc| disc.range).collect();
     // Another scanner may stand on the same spot: the class's own range is this craft's, where it is there.
     here.iter().copied().find(|range| *range == def.sensor).or_else(|| here.first().copied()).unwrap_or(Fixed::ZERO)
