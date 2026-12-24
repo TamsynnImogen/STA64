@@ -1,4 +1,4 @@
-# PR #0: Roots ODF grades corrected, with fixes for five keys
+# PR #2628: Roots ODF grades corrected, with fixes for five keys
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
