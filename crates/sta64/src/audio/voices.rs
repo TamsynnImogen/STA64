@@ -650,14 +650,14 @@ struct VoiceState {
 
 /// Whether a waiting build of `item` says its team race's `insufficientOfficersEvent` (Armada II family; read from the
 /// executable and the Fleet Operations hooks, static): the build start tests the dilithium first (a shortfall there
-/// is the dilithium line, which STA64 does not say yet), then a positive `officerCost` against the team's free
-/// officers. A view limit of 0 is a seat without an officer limit.
-pub fn officer_shortage(db: &sta_content::ContentDb, player: &sta_sim::view::PlayerView, item: sta_core::ContentKey) -> bool {
+/// is the dilithium line, which STA64 does not say yet; the cost is the one the player pays), then a positive
+/// `officerCost` against the team's free officers. A view limit of 0 is a seat without an officer limit.
+pub fn officer_shortage(db: &sta_content::ContentDb, view: &sta_sim::WorldView, me: PlayerId, item: sta_core::ContentKey) -> bool {
     use sta_content::resources::DILITHIUM;
-    let Some(def) = db.unit(item) else { return false };
+    let (Some(def), Some(player)) = (db.unit(item), view.player(me)) else { return false };
     let cost = def.build.officers;
     let [census, limit] = player.officers;
-    let dilithium = def.build.cost.get(DILITHIUM).copied().unwrap_or_default();
+    let dilithium = view.build_cost(me, &def.build.cost).get(DILITHIUM).copied().unwrap_or_default();
     db.profile().is_armada2()
         && cost > sta_sim::Fixed::ZERO
         && limit > sta_sim::Fixed::ZERO
@@ -673,12 +673,11 @@ pub fn head_waits_for_officers(
     production: &[sta_sim::production::view::ProductionView],
     me: PlayerId,
 ) -> bool {
-    let Some(player) = view.player(me) else { return false };
     production
         .iter()
         .filter(|p| view.unit(p.builder).is_some_and(|u| u.owner == me))
         .filter_map(|p| p.jobs.first())
-        .any(|job| job.queue_id.is_some() && !job.started && !job.paid && officer_shortage(db, player, job.def))
+        .any(|job| job.queue_id.is_some() && !job.started && !job.paid && officer_shortage(db, view, me, job.def))
 }
 
 /// Adds the select / order / alert voices and the race hook.
@@ -1390,6 +1389,16 @@ mod tests {
             assert!(!waits(&view(0, [100, 0, 0, 0], [2, 7]), &head(false, false)), "{profile:?}");
             // Dilithium short: the dilithium test comes first.
             assert!(!waits(&view(0, [99, 0, 50, 0], [3, 7]), &head(false, false)), "{profile:?}");
+            // The same stock covers half the price.
+            let mut half = view(0, [99, 0, 50, 0], [3, 7]);
+            half.cost_rules = vec![sta_sim::view::CostRule {
+                player: PlayerId(0),
+                latinum_scale: sta_sim::Fixed::ONE,
+                unused: vec![false; 4],
+                factor: None,
+                unit_cost: Some(0.5f32.to_bits()),
+            }];
+            assert_eq!(waits(&half, &head(false, false)), a2, "{profile:?}");
             // No officer limit on the seat.
             assert!(!waits(&view(0, [100, 0, 0, 0], [3, 0]), &head(false, false)), "{profile:?}");
             // A started or prepaid head, or another player's yard.

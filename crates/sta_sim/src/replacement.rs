@@ -6,6 +6,7 @@ use sta_content::{ContentDb, WeaponDef, lifecycle::{ReplaceClass, ReplaceDef}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
+use crate::ship_log::LogEntry;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
 /// What the engine's open-spot search adds to `MAP_EDGE_BUFFER` before it moves its starting point
@@ -108,6 +109,13 @@ impl Replacements {
                     mount.pending = None;
                 }
             }
+        }
+    }
+
+    /// Put the first use of a new weapon off to `until`; a wait it already has is kept.
+    pub(crate) fn seed_wait(&mut self, id: EntityId, index: usize, until: Tick) {
+        if self.mount(id, index).is_none() {
+            self.set_mount(id, index, Mount { ready: until, ..Mount::default() });
         }
     }
 
@@ -330,15 +338,22 @@ impl Sim {
     fn copy_preserved_weapons(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
         if !db.profile().has_fo_hook() { return; }
         let (Some(old_def), Some(new_def)) = (db.unit(source.def), self.units.get(new).and_then(|u| db.unit(u.def))) else { return };
-        let special_slot = |def, mount| specials_indexed(db, def)
-            .position(|(i, kind, _)| i == mount && matches!(kind, SpecialKind::A2(_))).and_then(|slot| u8::try_from(slot).ok());
+        // The new craft's weapons are built, with their first waits, before the old ones' state is carried over.
+        if old_def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|weapon| weapon.preserve_status)) {
+            self.make_first_waits(db, new);
+        }
+        let special_slot = |def, mount| specials_indexed(db, def).enumerate()
+            .find(|(_, (i, kind, _))| *i == mount && matches!(kind, SpecialKind::A1(_) | SpecialKind::A2(_)))
+            .and_then(|(slot, (_, kind, _))| Some((u8::try_from(slot).ok()?, matches!(kind, SpecialKind::A2(_)))));
         for (from, old_mount) in old_def.hardpoints.iter().enumerate() {
             let Some(old_weapon) = db.weapon(old_mount.weapon.key).filter(|weapon| weapon.preserve_status) else { continue };
             for (to, new_mount) in new_def.hardpoints.iter().enumerate() {
                 let Some(new_weapon) = db.weapon(new_mount.weapon.key).filter(|weapon| old_weapon.equivalent(weapon)) else { continue };
                 self.weapons.copy_preserved_mount(source.id, new, from, to, new_def.hardpoints.len());
-                if let (Some(from), Some(to)) = (special_slot(old_def, from), special_slot(new_def, to)) {
-                    self.specials.copy_preserved_a2(source.id, new, from, to);
+                match (special_slot(old_def, from), special_slot(new_def, to)) {
+                    (Some((from, true)), Some((to, true))) => self.specials.copy_preserved_a2(source.id, new, from, to),
+                    (Some((from, false)), Some((to, false))) => self.specials.copy_preserved_a1(source.id, new, from, to),
+                    _ => {}
                 }
                 if let (Some(old_rule), Some(new_rule)) = (&old_weapon.replace, &new_weapon.replace) {
                     let mut mount = self.replacements.mount(source.id, from).cloned().unwrap_or_default();
@@ -459,6 +474,9 @@ impl Sim {
             });
         }
         self.specials.copy_timed_disables(source.id, new, present, self.clock);
+        if present & (1 << crate::combat::damage::system(crate::command::Subsystem::Shields)) != 0 {
+            self.copy_downed_shields(source.id, new);
+        }
         if db.profile() == sta_content::Profile::Fo4 {
             self.recrew.copy_pending(source.id, &unit, db);
         }
@@ -554,6 +572,7 @@ impl Sim {
         if capture {
             self.carry_capture_state(db, &source, new, next);
         }
+        self.log_successor(db, &source, new, LogEntry::GoesOn);
         self.retire(id);
         self.events.push(SimEvent::Replaced { old: id, new, select: true });
         self.push_build_items(new);
@@ -643,6 +662,8 @@ impl Sim {
             let original = self.replacements.0.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
             self.link_replacement(new, source.def, original);
         }
+        // Stations are craft in the engine, so their entry goes on as well (read from the hook, static).
+        self.log_successor(&db, &source, new, LogEntry::GoesOn);
         self.retire(old);
         if linked {
             self.events.push(SimEvent::Replaced { old, new, select: false });
@@ -709,6 +730,7 @@ impl Sim {
             {
                 continue;
             }
+            self.make_first_waits(db, id);
             accepted |= self.execute_replacement(db, id, index, weapon, target, true);
         }
         accepted
@@ -955,9 +977,9 @@ impl Sim {
             if warp_in {
                 // The offset in world axes, then the open-spot search with nothing left out.
                 let goal = Vec3 { x: warp_goal.x + x, y: warp_goal.y + y, z: warp_goal.z + z };
-                at = self.open_replacement_position(db, key, EntityId::NONE, goal);
+                at = self.open_spot(db, key, EntityId::NONE, goal);
             } else if options.find_open_spot || options.warp_in {
-                at = self.open_replacement_position(db, key, id, at);
+                at = self.open_spot(db, key, id, at);
             }
             let craft = db.unit(key).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft);
             // A craft warping in starts off the map, the offset turned with the start's facing. A
@@ -967,12 +989,12 @@ impl Sim {
                 Some((start, (fx, fz))) => {
                     let mut entry = Vec3 { x: start.x + fz * x + fx * z, y: start.y + y, z: start.z - fx * x + fz * z };
                     if options.find_open_spot {
-                        entry = self.open_replacement_position(db, key, id, entry);
+                        entry = self.open_spot(db, key, id, entry);
                     }
                     (entry, (fx, fz))
                 }
                 None if options.warp_in && !warp_in && (at.x != source.pos.x || at.z != source.pos.z) => {
-                    (self.open_replacement_position(db, key, id, source.pos), source.heading)
+                    (self.open_spot(db, key, id, source.pos), source.heading)
                 }
                 None => (at, source.heading),
             };
@@ -1031,7 +1053,13 @@ impl Sim {
         let Some(&last) = spawned.last() else { return false };
         if db.profile().has_fo_hook() {
             for (i, &new) in spawned.iter().enumerate() {
-                self.log_fleet_replacement(id, new, i == 0 && weapon.replacement_keeps_log, weapon.replacement_log_creation != 0);
+                // Only the first result (the hooks' slot 0) can go on under the old entry.
+                let entry = if i == 0 && first_spawned && weapon.replacement_keeps_log {
+                    LogEntry::GoesOn
+                } else {
+                    LogEntry::New(weapon.replacement_log_creation)
+                };
+                self.log_successor(db, &source, new, entry);
                 // `replacementEnemyOfAll`: every hook marks each new object hostile to every other
                 // class (`relations`; read from the hooks, static).
                 if options.enemy_of_all {
@@ -1231,13 +1259,14 @@ impl Sim {
         }
     }
 
-    /// The open-spot search for a result of class `key` near `origin`, `source` left out. The
+    /// The open-spot search for a craft of class `key` near `origin`, `source` left out: a replacement's
+    /// result, or a computer craft falling back to its base ([`Sim::step_ai_retreat`]). The
     /// Fleet Operations hooks call the engine's search, which first moves the point into the map
     /// shrunk by `MAP_EDGE_BUFFER` plus [`OPEN_SPOT_EDGE_EXTRA`] (whole units, toward zero), skips
     /// every candidate not strictly inside the map shrunk by `MAP_EDGE_BUFFER`, and answers that
     /// moved point when nothing fits (read from the executable, static). The candidates themselves
     /// are STA64's own ring (INTERIM, #2300); Native has no map edge rule here.
-    fn open_replacement_position(&self, db: &ContentDb, key: ContentKey, source: EntityId, origin: Vec3) -> Vec3 {
+    pub(crate) fn open_spot(&self, db: &ContentDb, key: ContentKey, source: EntityId, origin: Vec3) -> Vec3 {
         let edge = db.profile().has_fo_hook().then(|| db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO));
         let origin = match edge {
             Some(buffer) => {
@@ -1320,6 +1349,7 @@ mod tests {
         edit(&mut base);
         edit(&mut result);
         let mut weapon = WeaponDef::new("replace_test", "replaceweapon", WeaponKind::Beam);
+        weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         let raw = sta_odf::resolve("replace_test", &mut |_| Some(format!(
             "classLabel = replaceweapon\nreplacement0Class0 = replace_result\n{odf}"
         ))).unwrap();
@@ -1380,6 +1410,7 @@ mod tests {
             "classLabel = replaceweapon\nreplacement0Class0 = replace_result\n{odf}"
         ))).unwrap();
         let mut weapon = WeaponDef::new("replace_test", "replaceweapon", WeaponKind::Beam);
+        weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         weapon.replace = sta_content::lifecycle::replace_def(&raw);
         let tree_name = if tree_text.trim_start().starts_with('<') { "replace.xml" } else { "replace.tt" };
         let (tree, warnings) = TechTree::parse(tree_name, tree_text);
@@ -1914,7 +1945,7 @@ CrewCost = -30
                     (at(300, -half + 10), at(300, -edge)),
                     (at(300, 400), at(300, 400)),
                 ] {
-                    let found = sim.open_replacement_position(&db, new, EntityId::NONE, origin);
+                    let found = sim.open_spot(&db, new, EntityId::NONE, origin);
                     assert_eq!(found, if fo { moved } else { origin }, "{profile:?} {buffer:?} {origin:?}");
                 }
             }
@@ -2487,6 +2518,7 @@ CrewCost = -30
             "classLabel = replaceweapon\nreplacement0Class0 = swap_result\nreplacement0Class0Weight = 1\n".to_owned()
         )).unwrap();
         let mut weapon = WeaponDef::new("swap_test", "replaceweapon", WeaponKind::Beam);
+        weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         weapon.replace = sta_content::lifecycle::replace_def(&raw);
         weapon.refire = 60;
         let db = Arc::new(ContentDb::builder().profile(Profile::Fo3)
@@ -2664,6 +2696,23 @@ CrewCost = -30
         }
     }
 
+    /// A craft whose shield generator a script switched off keeps, as its replacement, the shield points it had then: a
+    /// computer player's retreat test reads them (`repair::downed_shields`).
+    #[test]
+    fn a_switched_off_shield_generator_keeps_its_recorded_points_under_the_hooks() {
+        use crate::command::{Edit, Subsystem};
+        for profile in HOOKS {
+            let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "", with_systems);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let left = Fixed::from_int(30);
+            sim.unit_mut(source).unwrap().shields.now[0] = left;
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(source, Subsystem::Shields, false)));
+            assert_eq!(sim.downed_shields.rows(), [(source, left)], "{profile:?}");
+            let made = replace_now(&mut sim, source, new).expect("replaced");
+            assert_eq!(sim.downed_shields.rows(), [(made, left)], "{profile:?}: carried over");
+        }
+    }
+
     /// A field weapon's hold on its own caster's engines while the cloud grows names the caster as
     /// its source; the copy on a replacement names the new craft, so the effect stays valid and a
     /// snapshot taken during the growth loads (the hold stays the new craft's own).
@@ -2676,6 +2725,7 @@ CrewCost = -30
         raise.range = Fixed::from_int(200);
         raise.energy_cost = Fixed::from_int(10);
         raise.refire = 4;
+        raise.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         raise.a2_special = Some(A2SpecialDef {
             effect: A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Nebula, growth: 300, shrink: 0, scale: Fixed::ONE }),
             target: A2Target::Immediate, duration: 7, flight: 100, max_targets: 1, hit_condition: 0, projectile: false,

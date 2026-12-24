@@ -586,11 +586,14 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     d.range = if a2 && odf.raw("range").is_none() { Fixed::from_int(WEAPON_RANGE_DEFAULT) } else { r.fixed("range") };
     let absent_delay = if a2 { sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT) } else { 0 };
     // Numbered `shotDelay#` keys exist only in the Fleet Operations hooks; Armada I and stock
-    // Armada II read the plain key alone (read from the executable and hooks, static).
+    // Armada II read the plain key alone (read from the executable and hooks, static). The Evolution and Roots
+    // hooks keep the class's own delay beside them: it alone times a weapon's first shot, one second when absent
+    // (measured in Roots; Evolution's hook static), and the numbers are the cycle's (`cannon_cycle`).
+    // Only their cannon class reads the numbers; any other weapon has the plain key alone (static).
     let numbered_delays = profile.has_fo_hook() || profile == crate::Profile::Native;
     d.refire = if odf.raw("shotDelay").is_some() {
         r.ticks("shotDelay")
-    } else if !numbered_delays {
+    } else if !numbered_delays || matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
         absent_delay
     } else {
         match numbered(odf, "shotdelay").first() {
@@ -696,7 +699,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     d.multi_ship = a2 && odf.str("multiReqClass0").is_some_and(|s| !s.is_empty());
     if fo_hook && own == "replaceweapon" {
         d.replacement_keeps_log = r.flag("replacementRegisterAsNew") == Some(false);
-        d.replacement_log_creation = u8::from(odf.i64("replacementCreationType") == Some(1));
+        d.replacement_log_creation = odf.i64("replacementCreationType").map_or_else(Default::default, crate::def::LogOrigin::from_key);
     }
     if fo_hook && own == "cloakingdeviceimp" {
         d.fleet_cloak = Some(fleet_cloak(&mut r));
@@ -1961,6 +1964,27 @@ mod tests {
         }
     }
 
+    /// The two keys of the after-match log: absent, a result opens an entry of its own and counts as built.
+    #[test]
+    fn only_the_fleet_operations_hooks_read_how_the_log_takes_a_replacement() {
+        use crate::def::LogOrigin::{Assimilated, Built, Evolved, Fused, Separated, Taken};
+        let read = |keys: &str, profile| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(format!("classLabel = \"replaceweapon\"\nreplacement0class0 = \"other\"\n{keys}"))).unwrap();
+            let w = weapon_def_for_profile("w", &odf, None, profile, false, &mut Vec::new()).0;
+            (w.replacement_keeps_log, w.replacement_log_creation)
+        };
+        for profile in crate::Profile::ALL {
+            let hook = profile.has_fo_hook();
+            assert_eq!(read("", profile), (false, Built), "{profile:?}");
+            assert_eq!(read("replacementRegisterAsNew = 1\n", profile), (false, Built), "{profile:?}");
+            assert_eq!(read("replacementRegisterAsNew = 0\n", profile), (hook, Built), "{profile:?}");
+            for (value, origin) in [(0, Built), (1, Evolved), (2, Fused), (3, Separated), (4, Taken), (5, Assimilated), (6, Built), (-1, Built)] {
+                let want = if hook { origin } else { Built };
+                assert_eq!(read(&format!("replacementCreationType = {value}\n"), profile), (false, want), "{profile:?} {value}");
+            }
+        }
+    }
+
     /// #2021: `isToggledOn` starts a replacement or utility weapon toggled on under the Fleet Operations hooks
     /// (and Native); Armada I and stock Armada II have no reader, and no other class takes it.
     #[test]
@@ -2118,10 +2142,21 @@ mod tests {
     #[test]
     fn numbered_shot_delays_are_read_only_where_a_fleet_operations_hook_runs() {
         use crate::Profile::*;
-        let gun = sta_odf::resolve("gun", &mut |_| Some("[WeaponClass]\nclassLabel = \"cannon\"\nshotDelay0 = 2.5\n".to_owned())).unwrap();
-        let read = |profile| weapon_def_for_profile("gun", &gun, None, profile, false, &mut Vec::new()).0.refire;
-        for profile in [Fo3, FleetOps4, Fo4, Native] {
+        let read_as = |class: &str, profile| {
+            let gun = sta_odf::resolve("gun", &mut |_| Some(format!("[WeaponClass]\nclassLabel = \"{class}\"\nshotDelay0 = 2.5\n"))).unwrap();
+            let def = weapon_def_for_profile("gun", &gun, None, profile, false, &mut Vec::new()).0;
+            (def.refire, def.cannon_cycle.is_some())
+        };
+        let read = |profile| read_as("cannon", profile).0;
+        for profile in [Fo3, Native] {
             assert_eq!(read(profile), sta_core::seconds_to_ticks(2.5), "{profile:?}");
+        }
+        // Evolution and Roots keep the class's own delay, here absent. Only the hooks' cannon class has the cycle
+        // beside it; any other weapon reloads by the class's own delay.
+        for profile in [FleetOps4, Fo4] {
+            let absent = sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT);
+            assert_eq!(read_as("cannon", profile), (absent, false), "{profile:?}");
+            assert_eq!(read_as("cannonimp", profile), (absent, true), "{profile:?}");
         }
         // The plain key alone: absent, Armada II takes the class default (Armada I paused: zero).
         assert_eq!(read(Sta2Classic), sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT), "reads the plain key only");

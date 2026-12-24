@@ -71,6 +71,11 @@ fn each_game_gets_its_retreat() {
     assert_eq!(retreat(|r| r.warps_to_base_without_yard), FLEET_OPS_HOOKS);
 }
 
+#[test]
+fn each_game_keeps_downed_shields_or_not() {
+    assert_eq!(games(|p| DownedShieldRules::of(p).keeps_points), ARMADA_2_FAMILY);
+}
+
 /// Every access rule that lets a ship into a yard like this.
 fn allowing(yard: YardOwner) -> Vec<YardAccess> {
     use YardAccess::*;

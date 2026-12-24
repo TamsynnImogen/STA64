@@ -17,7 +17,7 @@ use sta_content::admirals_log::individual::{
 };
 
 use super::*;
-use crate::ui::admirals_log::report::{BattleRow, ShipEnd, ShipEntry, clock};
+use crate::ui::admirals_log::report::{BattleRow, ShipEnd, ShipEntry, change_label, clock};
 use crate::ui::admirals_log::Step;
 
 /// What a screen reports back: the list's scroll range and its window height.
@@ -174,12 +174,22 @@ fn ships(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &Log
 
 /// A Ships entry's lines: the name, how it came, how it ended.
 fn ship_text(e: &ShipEntry, f: &Frame) -> String {
-    let came = if e.built { f.game_text(&e.creation_key, "Commissioned") } else { tr("Entered fleet") };
-    let mut lines = vec![e.name.clone(), format!("{} {}", came.trim_end(), clock(e.born))];
+    let mut lines = vec![e.name.clone()];
+    if e.says_origin() {
+        let came = match change_label(e.origin) {
+            Some((key, fallback)) => f.game_text(key, fallback),
+            None if e.built => f.game_text(&e.creation_key, "Commissioned"),
+            None => tr("Entered fleet"),
+        };
+        lines.push(format!("{} {}", came.trim_end(), clock(e.born)));
+    }
     match &e.end {
         Some((tick, ShipEnd::Destroyed(Some(by)))) => lines.push(format!("{} {by} {}", tr("Destroyed by"), clock(*tick))),
         Some((tick, ShipEnd::Destroyed(None))) => lines.push(format!("{} {}", tr("Destroyed"), clock(*tick))),
         Some((tick, ShipEnd::Recycled)) => lines.push(format!("{} {}", f.game_text(&e.recycled_key, "Recycled").trim_end(), clock(*tick))),
+        Some((tick, ShipEnd::Became(how))) => if let Some((key, fallback)) = change_label(*how) {
+            lines.push(format!("{} {}", f.game_text(key, fallback).trim_end(), clock(*tick)));
+        },
         Some((_, ShipEnd::Gone)) | None => {}
     }
     lines.join("\n")

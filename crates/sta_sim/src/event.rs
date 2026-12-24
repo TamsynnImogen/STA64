@@ -191,6 +191,11 @@ pub enum SimEvent {
     /// after a way home that failed), and the computer warns the derelict's owner (read from the
     /// executable, static). Not hashed. Appended to preserve event tags.
     SalvageTowStarted { id: EntityId },
+    /// The engine's own changes of class (an evolver's end, ships that join, a ship that separates):
+    /// the after-match log ends the entries of `old` and opens those of `new`, both with `how`
+    /// (Armada II family; read from the executables, static). Before the [`SimEvent::Replaced`] of
+    /// the same change. Not hashed. Appended to preserve event tags.
+    Transformed { old: Vec<EntityId>, new: Vec<EntityId>, how: sta_content::def::LogOrigin },
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.

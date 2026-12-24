@@ -25,6 +25,8 @@ sources:
   - crates/sta64/src/ui/hud/stock/toggles.rs
   - crates/sta64/src/input/input_map.rs
   - crates/sta64/src/ui/hud/special_hotkeys.rs
+  - crates/sta64/src/ui/hud/build_hotkeys/mod.rs
+  - crates/sta64/src/ui/hud/build_hotkeys/rules.rs
   - crates/sta64/src/ui/hud/stock/infobar.rs
   - crates/sta64/src/ui/hud/stock/info.rs
   - crates/sta64/src/ui/hud/stock/identity.rs
@@ -264,6 +266,10 @@ looked up in the string table. The other games do not read it.
 Unit and weapon ODFs give their tooltips with `tooltip` and `verboseTooltip`;
 command ODFs with `tooltip` and `verbose`. Each reads only its own pair: a
 `verbose` in a unit ODF, or a `verboseTooltip` in a command ODF, has no effect.
+In the Armada II family a build item's and a special weapon's `hotkeyLabel` (a
+string-table key) adds its text to the button's tooltip, by which the games
+name the key. After the verbose delay a special weapon's button shows that same
+first line and then its `verboseTooltip`.
 
 ```ini title="component definition ODF"
 tooltipDelay = 0.6
@@ -375,7 +381,8 @@ In Fleet Operations 4.0 and Roots a special weapon's button also shows its
 recharge while exactly one ship or station is selected and the button is
 enabled. While its special energy is short of the weapon's cost plus its ordnance's
 cost (`specialEnergyCost` of each), the filled share is energy over that need;
-otherwise it is how far the weapon's `shotDelay` wait has run. The face is
+otherwise it is how far the weapon's `shotDelay` wait has run, the first wait of a
+new ship's special included (see `initialShotDelayModifier`). The face is
 drawn at half its state colour, and a sweep at the full state colour covers
 the filled share, starting at the top centre and turning towards the left. A
 recharging special stays enabled once researched, in every Armada II game. Point defence, ordnance defence and ram
@@ -519,6 +526,46 @@ command, by key or button, needs one selected unit with the command's `source`
 flags; every own selected unit then stops, and a producer loses only its
 current build. The Controls page shows the map's key for Stop until the player
 types another one; "Reset keys" goes back to the map's key.
+
+#### Build keys
+
+In the Armada II family an item's build key is an input map control whose label
+is `bc_` followed by the item's ODF name, for example `bc_my_ship` for
+`my_ship.odf` (case does not matter):
+
+```text
+bc_my_ship {
+	+ keyboard	<key>
+	- keyboard	Shift
+}
+```
+
+- The key works whatever menu is open, while the first selected unit is a
+  producer with the item on its build list and the item's button could be
+  clicked: not greyed, not hidden. The cost is not asked, as with a click.
+- Each press gives one item to every selected producer of the class. Yard
+  routing (`A2FOMultiYardBuild`) still picks one yard.
+- A construction ship, or an evolving craft with a station, starts the
+  placement. That needs a single selected unit; with more, the item leaves its
+  key alone.
+- Many items can share a key: the producer's build list tells them apart. If a
+  producer builds two items with one key, a press builds both. A command or a
+  special weapon on the same key acts too.
+- An item without a control has no key. `hotkeyLabel` does not give one: it is
+  the text the tooltip shows, so keep it in step with your `Input.map`.
+- With different producer classes selected the key does nothing. In Roots the
+  first unit's class is asked, then (unless that is a research station) the
+  class of the last selected producer of another class, and every selected
+  producer that can build the item gets one.
+- Under Fleet Operations and Roots a module yard (`buildyard`) has no build
+  keys.
+
+A key the player chose under Controls wins over an item's. STA64's own fixed
+keys (formations, selection, the build page, F7 to F11) do nothing on a key
+that presses an item of the selected producer. STA64 reads these controls only
+while the stock HUD shows the install's palette. Where no input map is loaded,
+a `hotkeyLabel` such as `HOTKEY_F1` or `HOTKEY_U` gives the key while the build
+page is open. Armada I has none of these controls.
 
 #### Special-weapon keys
 

@@ -36,7 +36,7 @@
 //!   ends it; nothing is refunded (there is no cost).
 
 use serde::{Deserialize, Serialize};
-use sta_content::ContentDb;
+use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::{RepairTimeFactors, YardCandidate};
@@ -404,6 +404,28 @@ impl Sim {
         })
     }
 
+    /// The yard a craft with no named one goes to.
+    fn choose_yard(&self, db: &ContentDb, u: &Entity, def: &UnitDef) -> Option<EntityId> {
+        let candidates: Vec<YardCandidate> = self
+            .units
+            .iter()
+            .filter(|y| self.repair_yard_ok(db, y.id, u.owner))
+            .map(|y| YardCandidate {
+                id: y.id,
+                surface_distance: surface(u, def.radius, y, db.unit(y.def).map_or(Fixed::ZERO, |d| d.radius)),
+                queued: self.repairs.len_at(y.id),
+            })
+            .collect();
+        YardRules::of(db.profile()).choice.pick(&candidates, u.stats.max_speed)
+    }
+
+    /// Whether [`Sim::apply_repair`] without a named yard would send the craft `id` to one.
+    pub(super) fn finds_yard(&self, db: &ContentDb, id: EntityId) -> bool {
+        self.units.get(id).and_then(|u| Some((u, db.unit(u.def)?))).is_some_and(|(u, def)| {
+            def.repair.can_shipyard_repair != Some(false) && self.needs_repair(db, id) && self.choose_yard(db, u, def).is_some()
+        })
+    }
+
     /// `Order::Repair`: queue each eligible ship at the given yard, else the
     /// best one. False when no ship was queued.
     pub(crate) fn apply_repair(&mut self, player: PlayerId, units: &[EntityId], yard: Option<EntityId>, priority: bool) -> bool {
@@ -440,24 +462,9 @@ impl Sim {
                 kept = true;
                 continue;
             }
-            let owner = u.owner;
             let chosen = match yard {
-                Some(y) => self.repair_yard_ok(&db, y, owner).then_some(y),
-                None => {
-                    let speed = u.stats.max_speed;
-                    let radius = def.radius;
-                    let candidates: Vec<YardCandidate> = self
-                        .units
-                        .iter()
-                        .filter(|y| self.repair_yard_ok(&db, y.id, owner))
-                        .map(|y| YardCandidate {
-                            id: y.id,
-                            surface_distance: surface(u, radius, y, db.unit(y.def).map_or(Fixed::ZERO, |d| d.radius)),
-                            queued: self.repairs.len_at(y.id),
-                        })
-                        .collect();
-                    rules.choice.pick(&candidates, speed)
-                }
+                Some(y) => self.repair_yard_ok(&db, y, u.owner).then_some(y),
+                None => self.choose_yard(&db, u, def),
             };
             let Some(y) = chosen else { continue };
             self.repairs.push(y, id);

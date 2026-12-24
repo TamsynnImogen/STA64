@@ -151,7 +151,7 @@ ODF level.
 ### Rules that differ between the games
 
 Where the games differ inside one subject, a `rules.rs` beside the code says so
-once. The rest of the subject asks the rule, not the profile. Unit and mod keys
+once ([ADR 0017](adr/0017-simulation-state-and-profile-rules.md)). The rest of the subject asks the rule, not the profile. Unit and mod keys
 lie on top. `crates/sta_sim/src/repair/rules.rs` is the example to copy.
 Subjects without such a file still test the profile where they need it.
 

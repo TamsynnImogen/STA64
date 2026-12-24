@@ -406,7 +406,7 @@ impl Sim {
             None,
             self.bound_federation_point(offset(source.pos, side, distance)),
         );
-        self.replace_galaxy_part(
+        let second = self.replace_galaxy_part(
             db,
             bridge,
             source,
@@ -415,6 +415,11 @@ impl Sim {
         );
         self.weapons.retarget_replacement_shots(source.id, first);
         self.retire(source.id);
+        self.events.push(SimEvent::Transformed {
+            old: vec![source.id],
+            new: vec![first, second],
+            how: sta_content::def::LogOrigin::Separated,
+        });
         self.events.push(SimEvent::Replaced {
             old: source.id,
             new: first,
@@ -735,6 +740,11 @@ impl Sim {
             Some(&second),
             centre(first.pos, second.pos),
         );
+        self.events.push(SimEvent::Transformed {
+            old: fusion.ships.to_vec(),
+            new: vec![id],
+            how: sta_content::def::LogOrigin::Fused,
+        });
         for old in fusion.ships {
             self.weapons.retarget_replacement_shots(old, id);
             self.retire(old);

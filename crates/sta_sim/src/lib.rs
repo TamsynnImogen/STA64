@@ -116,6 +116,7 @@ pub mod spawn;
 pub mod start;
 mod start_effects;
 mod replacement;
+mod ship_log;
 mod warp_in;
 mod ranks;
 mod fleet_ops4;
@@ -296,6 +297,9 @@ pub struct Sim {
     /// Each team's peak threat, for the temporal location score (`threat_peak`). Saved; in the
     /// digest once any exists.
     threat_peaks: threat_peak::Peaks,
+    /// The shield points of craft whose shield generator is off, for the computer's retreat test. Saved; in
+    /// the digest once any exists.
+    downed_shields: repair::downed_shields::DownedShields,
     black_hole_drift: movement::gravity::BlackHoleDrift,
     /// Craft autonomy levels that were set (SIM-38); in the digest once any exists.
     autonomy: autonomy::Autonomy,
@@ -456,6 +460,7 @@ impl Sim {
             specials: Default::default(),
             automatic_specials: Default::default(),
             threat_peaks: Default::default(),
+            downed_shields: Default::default(),
             black_hole_drift: Default::default(),
             autonomy: Default::default(),
             attack_modes: Default::default(),
@@ -717,7 +722,7 @@ impl Sim {
                     && self.units.get(*node).is_some_and(|t| t.kind != world::EntityKind::Resource
                         || !db.unit(t.def).is_none_or(world::EntityKind::mineable_def));
                 let takers = if drop_off {
-                    self.economy.order_mine_station(&db, &self.units, c.player, &unlocked, *node, &self.ai_seats)
+                    self.economy.order_mine_station(&db, &self.units, c.player, &unlocked, *node, &self.computer_seats())
                 } else if no_node {
                     self.economy.order_mine_keeping(&db, &self.units, c.player, &unlocked)
                 } else {
@@ -1183,6 +1188,7 @@ impl Sim {
             // The probes fired on earlier ticks fly on or go before this tick's launchers fire.
             self.specials.step_probes(&db, &self.units, self.clock);
             let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
+            self.seed_first_waits(&db);
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {
                 impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
@@ -1276,8 +1282,9 @@ impl Sim {
         }
         if let Some(content) = self.content.clone() {
             let db = &content;
+            let computer_seats = self.computer_seats();
             let world = economy::ChoiceWorld {
-                ai_seats: &self.ai_seats,
+                computer_seats: &computer_seats,
                 diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
                 subsystems: &self.subsystems,
                 bounds: self.bounds,
@@ -1344,6 +1351,9 @@ impl Sim {
                 }
                 if self.units.get(product).is_some_and(|unit| unit.kind == world::EntityKind::Craft) {
                     self.weapons.retarget_replacement_shots(builder, product);
+                }
+                if self.units.get(builder).and_then(|unit| db.unit(unit.def)).is_some_and(sta_content::UnitDef::is_evolver) {
+                    self.events.push(SimEvent::Transformed { old: vec![builder], new: vec![product], how: sta_content::def::LogOrigin::Evolved });
                 }
                 self.finish_replaced_builder(builder);
                 self.events.push(SimEvent::Replaced { old: builder, new: product, select: true });
@@ -1641,6 +1651,7 @@ impl Sim {
         }
         self.automatic_specials.hash_into(&mut h);
         self.threat_peaks.hash_into(&mut h);
+        self.downed_shields.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);

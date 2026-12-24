@@ -321,7 +321,7 @@ impl RetreatRules {
 
     const FLEET_OPS: RetreatRules = RetreatRules {
         measured_by: RetreatMeasure::LargerPool, // S
-        warps_to_base_without_yard: true, // S that it warps; interim which point it warps to
+        warps_to_base_without_yard: true, // S
         ..RetreatRules::ARMADA_2
     };
 
@@ -337,6 +337,29 @@ impl RetreatRules {
             Profile::Sta1Classic => &Self::ARMADA_1,
             Profile::Sta2Classic => &Self::ARMADA_2,
             Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::FLEET_OPS,
+            Profile::Native => &Self::NATIVE,
+        }
+    }
+}
+
+// Shields whose generator is off.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DownedShieldRules {
+    /// A craft keeps the shield points it had when its generator was switched off, and the retreat test reads
+    /// them ([`super::downed_shields`]).
+    pub keeps_points: bool,
+}
+
+impl DownedShieldRules {
+    const ARMADA_1: DownedShieldRules = DownedShieldRules { keeps_points: false }; // S
+    const ARMADA_2: DownedShieldRules = DownedShieldRules { keeps_points: true }; // S
+    const NATIVE: DownedShieldRules = DownedShieldRules { keeps_points: false }; // ours
+
+    pub fn of(profile: Profile) -> &'static DownedShieldRules {
+        match profile {
+            Profile::Sta1Classic => &Self::ARMADA_1,
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::ARMADA_2,
             Profile::Native => &Self::NATIVE,
         }
     }

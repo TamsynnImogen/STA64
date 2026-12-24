@@ -1,6 +1,7 @@
 //! Repair policies, kept separate from gameplay wiring. What differs between the games: [`rules`].
 
 pub mod dock;
+pub(crate) mod downed_shields;
 mod passive;
 mod retreat;
 pub(crate) mod rules;

@@ -8,7 +8,7 @@
 ## Follow-ups
 
 - [ ] `usesCrew` (FleetOps4, Fo4): with `usesCrew = 0` the hooks' crew cost getter returns zero, and every reader goes through it: the build start draws no crew, a cancel refunds none, the affordability tests (player, queue total, computer player requests) and the debrief build statistic see no crew. The built ship still gets its class crew. Read the key in FleetOps4 and Fo4 and treat the race's crew cost as zero. (build-ready: FleetOps4, Fo4: usesCrew = 0 -> crew cost zero everywhere the engine asks for it (draw, refund, affordability, AI requests); built ship crew unchanged. A2, Fo3: key not read. A1: paused)
-- [ ] Tooltips under FleetOps4 and Fo4: a race with `uses<resource> = 0` should not show that cost; the HUD still shows the authored cost.
+- [x] Tooltips under FleetOps4 and Fo4: a race with `uses<resource> = 0` should not show that cost; the HUD still shows the authored cost. Done in the scaled-costs PR: the tooltip shows what the player pays.
 - [x] A2FOExtensions extra resource pools (`tritaniumCost`, `supplyCost`, `creditsCost`, `collectiveconnectionsCost`, `normal`/`lots` starting amounts): no installed engine, hook or extension library reads them, so STA64 keeps ignoring them in every profile. (checked: No per-game rule: no profile reads these keys (static string scan of every executable and library in the installs))
 - [x] Freighter mining rate: the node's `miningRate` times the freighter race's `miningRateModifier`, not the freighter ODF's rate or 15/s (follow-ups in `docs/todo/economy-mining-rate.md`).
 - [x] One amount per resource on a node: keep every `amt<resource>` pool of a node, so supply freighters find dual moons.

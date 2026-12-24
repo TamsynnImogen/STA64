@@ -220,6 +220,8 @@ pub struct BuildTipParts {
 pub enum StockTip {
     /// A build item: class text, hotkey label and cost line.
     Build(BuildTipParts),
+    /// A special-weapon button: its text, then the text of the weapon's `hotkeyLabel` key when it has one.
+    Special(Option<String>),
     /// A resource template with two native `%d` number slots (crew stock and capacity).
     TwoNumbers(i64, i64),
     /// Fleet Operations system detail: class tooltip followed by its authored verbose text.
@@ -239,6 +241,31 @@ pub fn class_details(short: &str, verbose: Option<&str>, look: Lookup) -> String
     format!("{short}{}\n{verbose}", separator(look, TOOLTIP_SEPARATE_KEY, TOOLTIP_SEPARATOR_FALLBACK))
 }
 
+/// A special-weapon button's tooltip: the weapon's text and, after a space, its `hotkeyLabel` text. The verbose form
+/// goes on with the colon string, a line break and the weapon's `verboseTooltip` text when it has one. Read from the
+/// executable, static; the original also lists the technology the weapon lacks there, which STA64 does not.
+pub fn special(short: &str, label: Option<&str>, verbose: Option<&str>, look: Lookup) -> String {
+    let mut out = look(short);
+    if let Some(label) = label {
+        push_label(&mut out, label, look);
+    }
+    if let Some(verbose) = verbose.filter(|key| !key.trim().is_empty()) {
+        out.push_str(&separator(look, TOOLTIP_SEPARATE_KEY, TOOLTIP_SEPARATOR_FALLBACK));
+        out.push('\n');
+        out.push_str(&look(verbose));
+    }
+    out
+}
+
+/// Add a `hotkeyLabel` text to `line`. A label the table cannot resolve is left out rather than shown as a key.
+fn push_label(line: &mut String, label: &str, look: Lookup) {
+    let text = look(label);
+    if text != label {
+        line.push(' ');
+        line.push_str(&text);
+    }
+}
+
 /// Localize first, then substitute the two numeric slots in a native resource template.
 pub fn two_numbers(key: &str, first: i64, second: i64, look: Lookup) -> String {
     let text = look(key);
@@ -248,13 +275,8 @@ pub fn two_numbers(key: &str, first: i64, second: i64, look: Lookup) -> String {
 fn first_line(p: &BuildTipParts, look: Lookup) -> String {
     let mut line = look(&p.tooltip);
     line.push_str(&separator(look, TOOLTIP_SEPARATE_KEY, TOOLTIP_SEPARATOR_FALLBACK));
-    // A label the table cannot resolve is left out rather than shown as a key.
     if let Some(label) = p.hotkey.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-        let text = look(label);
-        if text != label {
-            line.push(' ');
-            line.push_str(&text);
-        }
+        push_label(&mut line, label, look);
     }
     line
 }
@@ -516,6 +538,21 @@ mod tests {
         let parts = BuildTipParts { build_seconds: Some(1), cost: Vec::new(), ..build_parts() };
         assert!(build_verbose(&parts, &build_table).ends_with("[ 1 second ]"));
         assert_eq!(crate::ui::sprite_font::windows_1252('\u{160}'), 0x8a);
+    }
+
+    #[test]
+    fn a_special_buttons_text_ends_with_the_label_and_the_verbose_form_goes_on() {
+        let look = |key: &str| match key {
+            "K_BEAM" => "Zed Beam".to_owned(),
+            "K_KEY" => "<F4>".to_owned(),
+            "K_ABOUT" => "About the beam.".to_owned(),
+            TOOLTIP_SEPARATE_KEY => "!".to_owned(),
+            other => other.to_owned(),
+        };
+        assert_eq!(special("K_BEAM", Some("K_KEY"), None, &look), "Zed Beam <F4>", "no separator before the label");
+        assert_eq!(special("K_BEAM", Some("K_KEY"), Some("K_ABOUT"), &look), "Zed Beam <F4>!\nAbout the beam.");
+        assert_eq!(special("K_BEAM", Some("K_NONE"), None, &look), "Zed Beam", "a label the table lacks");
+        assert_eq!(special("K_BEAM", None, Some("K_ABOUT"), &look), "Zed Beam!\nAbout the beam.");
     }
 
     #[test]

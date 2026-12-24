@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use sta_content::def::LogOrigin;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TeamId, Tick, Vec3};
 
 use crate::event::SimEvent;
@@ -800,16 +801,21 @@ pub enum Relation {
     Enemy,
 }
 
-/// A replacement as it appears in the Fleet Operations vessel log.
+/// A craft or station that took another's place under the Fleet Operations hooks, and what the
+/// after-match log makes of it (`crate::ship_log`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefitRecord {
     pub source: EntityId,
     pub vessel: EntityId,
+    /// Whose log entry the vessel goes by: its own, or that of the first ship of the line it goes on.
     pub log_id: EntityId,
+    /// The class that entry was opened with, which it keeps.
+    pub entry: ContentKey,
     pub owner: PlayerId,
     pub definition: ContentKey,
     pub clock: Tick,
-    pub evolved: bool,
+    /// How an entry of its own says the vessel came about; `Built` on one that goes on.
+    pub origin: LogOrigin,
 }
 
 /// One seat's build-cost rules ([`WorldView::build_cost`]).

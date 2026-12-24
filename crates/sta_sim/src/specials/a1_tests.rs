@@ -78,6 +78,7 @@ fn world_reflecting_in(profile: Profile, tech: Option<&str>, cases: &[K], shot_s
         } else {
             Fixed::ZERO
         };
+        w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         w.a1_special = Some(A1SpecialDef {
             duration_ticks: 8,
             flight_ticks: 90,
