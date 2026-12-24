@@ -75,12 +75,33 @@ pub struct LeaveMatch;
 #[derive(Resource, Clone)]
 pub struct MenuSceneSource(pub MenuSceneConfig);
 
-/// Mounted front-end cues. Loading can temporarily replace the shell playlist.
+/// The mount's front-end music. Loading can temporarily replace the shell playlist.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub struct MenuMusic {
-    pub shell: Vec<String>,
+    /// Always first.
+    pub shell: Option<String>,
+    /// Follows the shell track in a random order, drawn each time the menus open.
+    pub pool: Vec<String>,
     pub loading: Option<String>,
 }
+
+impl MenuMusic {
+    /// The menu playlist for one visit to the menus: the shell track, then the pool shuffled by `seed`.
+    pub(crate) fn playlist(&self, mut seed: u64) -> Vec<String> {
+        let mut pool = self.pool.clone();
+        for last in (1..pool.len()).rev() {
+            seed = crate::clock::splitmix64(seed);
+            pool.swap(last, (seed % (last as u64 + 1)) as usize);
+        }
+        self.shell.iter().cloned().chain(pool).collect()
+    }
+}
+
+/// The menu sound the Armada I and II executables name themselves, and the Fleet Operations hooks'
+/// default for an absent `cfgSOUND_SHELL_MUSIC` (read from the executable, static).
+const DEFAULT_SHELL_MUSIC: &str = "shellsd0.wav";
+/// The Fleet Operations hooks' default for an absent `cfgSOUND_LOADING_MUSIC` (read from the executable, static).
+const DEFAULT_LOADING_MUSIC: &str = "loading.wav";
 
 /// Where the mount came from, for remounting with another mod.
 #[derive(Resource, Debug, Clone)]
@@ -482,15 +503,12 @@ fn apply_menu_music(
 ) {
     let (Some(menu), Some(mut music)) = (menu, music) else { return };
     if !(menu.is_changed() || music.is_added() || state.is_changed()) { return; }
-    // Loading shares the menu bus. Leave the shell track uninterrupted when
-    // the active profile supplies no separate cue, including stock A1 and A2.
-    let want = match (state.get(), &menu.loading) {
-        (AppState::Loading, Some(track)) => std::slice::from_ref(track),
-        _ => menu.shell.as_slice(),
-    };
-    if music.menu != want {
-        music.menu.clear();
-        music.menu.extend_from_slice(want);
+    match (state.get(), &menu.loading) {
+        // A new order for each visit; client-side only, the sim's random numbers are not touched.
+        (AppState::FrontEnd, _) => music.menu = menu.playlist(crate::frontend::screens::menu_random()),
+        // Loading shares the menu bus. Without a cue of its own the shell list plays on.
+        (AppState::Loading, Some(track)) => music.menu = vec![track.clone()],
+        _ => {}
     }
 }
 
@@ -505,19 +523,37 @@ pub(crate) struct FrontEndData {
     pub menu_music: MenuMusic,
 }
 
-/// The front end's playlist. The Fleet Operations hooks (FO 3.x, FO 4, Roots) play
-/// `RTS_CFG.h`'s `cfgSOUND_SHELL_MUSIC` on the menus (the key is read by the hooks, static;
-/// the value is read from data). Elsewhere, or when the key is absent or empty, the first
-/// playable race's single-player track as before (INTERIM: the Armada I and II executables'
-/// own menu track has not been read).
-pub(crate) fn menu_music(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, race_track: Option<String>) -> MenuMusic {
+/// The front end's music, per game (all read from the executables, static). Armada I and II loop one
+/// file they name themselves. The Fleet Operations hooks read `RTS_CFG.h`'s `cfgSOUND_SHELL_MUSIC`:
+/// FO 3.x loops that file, FO 4 and Roots play it first and then the music of every race
+/// ([`sta_content::Races::menu_pool`]) in a random order. Native keeps STA64's own rule, the first
+/// playable race's single-player track. A file `exists` does not find is left out with a warning.
+pub(crate) fn menu_music(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, races: &sta_content::Races, exists: &dyn Fn(&str) -> bool) -> MenuMusic {
+    use sta_content::Profile;
+    let mut missing = std::collections::BTreeSet::new();
+    let mut found = |name: &String| {
+        let ok = exists(name);
+        if !ok && missing.insert(name.clone()) {
+            warn!("menu music: no sound file {name:?} in this mount, skipped");
+        }
+        ok
+    };
+    // An empty value names no file. A silent clip is a valid one.
+    let configured = |key, default: &str| {
+        Some(cfg.and_then(|c| c.raw(key)).map_or(default, str::trim).to_owned()).filter(|s| !s.is_empty())
+    };
+    let shell = match profile {
+        Profile::Sta1Classic | Profile::Sta2Classic => Some(DEFAULT_SHELL_MUSIC.to_owned()),
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => configured("cfgSOUND_SHELL_MUSIC", DEFAULT_SHELL_MUSIC),
+        Profile::Native => races.playable().into_iter().find_map(|r| r.single_player_music.clone()),
+    };
+    let pool = if matches!(profile, Profile::FleetOps4 | Profile::Fo4) { races.menu_pool() } else { Vec::new() };
     // Guide p. 113 distinguishes pre-launch music from the loading screen.
-    // A configured silent clip is still a valid override.
-    let track = |key| cfg.filter(|_| profile.has_fo_hook())
-        .and_then(|c| c.raw(key)).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let loading = if profile.has_fo_hook() { configured("cfgSOUND_LOADING_MUSIC", DEFAULT_LOADING_MUSIC) } else { None };
     MenuMusic {
-        shell: track("cfgSOUND_SHELL_MUSIC").or(race_track).into_iter().collect(),
-        loading: track("cfgSOUND_LOADING_MUSIC"),
+        shell: shell.filter(&mut found),
+        pool: pool.into_iter().filter(&mut found).collect(),
+        loading: loading.filter(&mut found),
     }
 }
 
@@ -570,8 +606,10 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
     }
     info!("front end: {} multiplayer maps of {}, {} mods, in {:.1?}", maps.len(), names.len(), mods.len(), t0.elapsed());
     let cfg = sta_content::layered::cfg_h(vfs, "RTS_CFG.h");
-    let race_track = races.playable().into_iter().find_map(|r| r.single_player_music.clone());
-    let menu_music = menu_music(db.profile(), cfg.as_ref(), race_track);
+    let lookup = db.profile().sound_lookup();
+    let menu_music = menu_music(db.profile(), cfg.as_ref(), &races, &|name| {
+        crate::audio::builtin(name).is_some() || lookup.find(vfs, name).is_some()
+    });
     let scene = MenuSceneConfig::new(db.clone(), MenuMap::from_vfs(vfs, &db), MapDef::empty());
     let colours = TeamColours::load_for(vfs, db.profile());
     let base_version = ScreenData::version_in(vfs);
