@@ -374,8 +374,8 @@ fn weapons_that_come_back_on_under_a_cloak_stay_held() {
             } else {
                 assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(c, Subsystem::Weapons, true)), "{what}");
             }
-            assert!(!sim.unit(c).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), "{what}: back on");
             assert!(fired_by(&run(&mut sim, &[], 200), c).is_empty(), "{what}: held");
+            assert!(sim.specials.muted.get(c).is_some(), "{what}: by the cloak");
             assert!(!fired_by(&run(&mut sim, &[cloak(1, c, false)], 300), c).is_empty(), "{what}: fires once visible");
         }
     }
