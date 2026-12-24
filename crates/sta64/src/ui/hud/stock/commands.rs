@@ -571,6 +571,22 @@ mod tests {
     }
 
     #[test]
+    fn the_front_ends_controls_page_reads_the_mounted_maps_stop_key() {
+        use crate::ui::{hud::stock::toggles::installed_stop_controls, profile::UiProfile};
+        let install = Install::new("front_stop");
+        install.file("Data/odf/commands/allcommands.odf", "commandNames = \"zz_halt.odf\"\ncommandHotkeys = \"stop\" \"zz_halt.odf\"\n")
+            .file("Data/odf/commands/zz_halt.odf", "commandName = \"STOP\"\n")
+            .file("Data/Input.map", "stop {\n+ keyboard Q\n}\n")
+            .file("Data/Mods/Child/info.ini", "[Mod]\nName=Child\n")
+            .file("Data/Mods/Child/Input.map", "stop {\n+ keyboard W\n}\n");
+        let shown = |child: Option<&str>, profile| installed_stop_controls(&install.mount(child), Some(profile)).text();
+        assert_eq!(shown(None, UiProfile::Armada2).as_deref(), Some("KeyQ"));
+        assert_eq!(shown(Some("Child"), UiProfile::Armada2).as_deref(), Some("KeyW"), "a mod moves stop");
+        assert_eq!(shown(None, UiProfile::Armada1), None);
+        assert_eq!(shown(None, UiProfile::Lcars), None, "STA64's own look has no stock palette, so its own keys");
+    }
+
+    #[test]
     fn a_trade_button_shows_the_exchange_rate_of_dilithium_or_metal_and_the_inverse_when_buying() {
         let command = |display_trade, is_buy, param| NativeCommand { display_trade, is_buy, param: Some(param), ..Default::default() };
         assert_eq!(command(true, false, 2).trade_label().as_deref(), Some("70"));

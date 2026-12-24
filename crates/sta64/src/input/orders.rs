@@ -1,6 +1,7 @@
 //! Orders: right click moves the selection to the order point ([`super::where_point`]; Tab held lays a path of
 //! queued moves, Shift queues only where Shift does not lift the point), or attacks an enemy under the cursor;
-//! S (or Space) stops; F1..F3 set the formation. Commands go to [`CommandQueue`]; [`OrderIssued`] says what was
+//! S (or Space) stops, unless the install's input map gives the stop ([`super::input_map::StopControls`], given by the
+//! HUD's command hotkey table); F1..F3 set the formation. Commands go to [`CommandQueue`]; [`OrderIssued`] says what was
 //! asked, for voice acks.
 
 use std::collections::BTreeMap;
@@ -38,8 +39,8 @@ type OrderPointer<'w> = (
     Option<Res<'w, super::right_drag::OverviewDrag>>,
 );
 
-/// The order point, the waypoint path and the input map's special-weapon controls, double clicks, cancel controls and
-/// the stops left to the HUD's cancel.
+/// The order point, the waypoint path and the input map's special-weapon controls, double clicks, cancel controls,
+/// the stops left to the HUD's cancel and the input map's stop controls.
 type OrderPath<'w> = (
     Res<'w, WherePoint>,
     ResMut<'w, WaypointPath>,
@@ -47,6 +48,7 @@ type OrderPath<'w> = (
     Option<Res<'w, super::input_map::DoubleClicks>>,
     Option<Res<'w, super::input_map::CancelControls>>,
     Option<ResMut<'w, super::input_map::WithheldStop>>,
+    Option<Res<'w, super::input_map::StopControls>>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -64,7 +66,7 @@ pub fn order(
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
-    (where_point, mut path, special, doubles, cancel, mut withheld): OrderPath,
+    (where_point, mut path, special, doubles, cancel, mut withheld, map_stop): OrderPath,
 ) {
     if let Some(withheld) = withheld.as_mut().filter(|w| !w.0.is_empty()) {
         withheld.0.clear();
@@ -84,7 +86,8 @@ pub fn order(
     let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
     let no_doubles = super::input_map::DoubleClicks::default();
     let doubles = doubles.as_deref().unwrap_or(&no_doubles);
-    if bindings.game_just_pressed(Action::Stop, profile, &keys) {
+    let own_stop = !map_stop.as_deref().is_some_and(|stop| stop.give_stop(&bindings));
+    if own_stop && bindings.game_just_pressed(Action::Stop, profile, &keys) {
         // A producer whose build the same press cancels takes no stop (`CancelControls`).
         let cancels = cancel.as_deref().is_some_and(|cancel| cancel.just_pressed(&keys, &buttons, doubles));
         let (units, building): (Vec<_>, Vec<_>) = own.iter().copied()

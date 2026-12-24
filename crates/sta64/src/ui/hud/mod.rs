@@ -183,6 +183,7 @@ impl Plugin for HudPlugin {
             .init_resource::<crate::input::input_map::SpecialControls>()
             .init_resource::<crate::input::input_map::CancelControls>()
             .init_resource::<crate::input::input_map::WithheldStop>()
+            .init_resource::<crate::input::input_map::StopControls>()
             .init_resource::<stock::buttons::ShowMore>()
             .init_resource::<stock::drift::DriftState>()
             .init_resource::<status::StatusFeed>()
@@ -688,6 +689,11 @@ fn press(
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                 }
             }
+            Act::Stop if cancel::one_at_a_time(&feed) => {
+                for order in cancel::stop(&feed, stock.as_deref(), false, &mut state) {
+                    issue_command(order, &mut queue, &mut issued, &mut targets);
+                }
+            }
             other => {
                 if let Act::Special(slot) = other
                     && Some(*slot) == pd_hotkey_slot
@@ -750,6 +756,7 @@ fn press(
         }
         // Every command the key names is tried, as a press of its button; the selection decides which take.
         let mut gave = false;
+        let cancels = pressed.iter().any(|(_, act, fire)| *act == Act::CancelBuild && *fire == stock::toggles::Fire::Press);
         for (_, act, fire) in &pressed {
             let repeat = *fire == stock::toggles::Fire::Repeat;
             // A yard has no patrol: the patrol key sets its rally point (STA64's own; the originals give rally its
@@ -781,6 +788,13 @@ fn press(
                 Act::CancelBuild => {
                     for order in cancel::press(&feed, stock.as_deref(), &Act::CancelBuild, &mut state, &queue.0) {
                         cancelled.extend(&order.1);
+                        issue_command(order, &mut queue, &mut issued, &mut targets);
+                        gave = true;
+                    }
+                }
+                // So does a stop; a producer whose build the same press cancels takes the cancel only.
+                Act::Stop if cancel::one_at_a_time(&feed) => {
+                    for order in cancel::stop(&feed, stock.as_deref(), cancels, &mut state) {
                         issue_command(order, &mut queue, &mut issued, &mut targets);
                         gave = true;
                     }

@@ -69,7 +69,8 @@ opponent that never sends a command. Without a map name the map browser opens
 
 In a match, use the arrow keys to pan and Home to reset the camera.
 Ctrl+V resets the cinematic camera framing. Press S or Space to stop
-selected units, T to arm Transport, and Y to select units of the same type.
+selected units (in Armada II, Fleet Operations and Roots the stop key of the
+install's `Input.map` instead), T to arm Transport, and Y to select units of the same type.
 O toggles point defence where available (Shift+O in Armada I).
 
 Press R to send damaged ships to an eligible repair yard. Armada II ranks

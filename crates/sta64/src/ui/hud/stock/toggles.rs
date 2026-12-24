@@ -19,14 +19,15 @@
 //!   ([`Fire`]). STA64's
 //!   own additions: where the player rebound the order key a label stands for, that key gives the pair instead; an
 //!   install without an input map keeps STA64's own order keys for the labels it knows (and no key for the rest).
+//!   The stop command also keeps them when the map gives its label no control STA64 can press.
 
 use bevy::prelude::{ButtonInput, KeyCode, MouseButton};
 use sta_sim::EntityId;
 use sta_sim::command::{CommandKind, Order};
 
-use super::commands::NativeCommands;
+use super::commands::{CommandHotkey, NativeCommands};
 use super::{StockState, UiProfile, metadata, orders};
-use crate::input::input_map::{Control, DoubleClicks, InputMap};
+use crate::input::input_map::{Control, DoubleClicks, InputMap, StopControls};
 use crate::input::keys::{Action, KeyBindings};
 use crate::ui::hud::model::{Act, TargetMode, UnitOrder};
 use crate::ui::hud::{HudFeed, commands};
@@ -46,6 +47,7 @@ fn label_action(label: &str) -> Option<Action> {
         "searchAndDestroy" => Action::Search,
         "decomm" => Action::Decommission,
         "recrew" => Action::Recrew,
+        "stop" => Action::Stop,
         _ => return None,
     })
 }
@@ -133,16 +135,20 @@ impl Fire {
 
 /// The usable pairs of the install's command hotkey table, in file order. `None` when no table is loaded (no stock
 /// palette, Armada I, or an install without a command list): the HUD's own key list applies then. The stop
-/// command's pair is left out: STA64's own stop key (`input::orders`) already gives it.
+/// command's pair is one of them only while the input map gives it a control STA64 can press and the player has not
+/// rebound the stop key: else STA64's own stop keys give the stop (`input::orders`), so a press gives it once.
 pub(in crate::ui::hud) fn hotkey_acts<'a>(state: Option<&'a StockState>, bindings: &KeyBindings) -> Option<Vec<TableKey<'a>>> {
     let native = &palette(state)?.native;
     let table = native.hotkeys.as_ref()?;
-    let defaults = KeyBindings::default();
     Some(table.iter().filter_map(|pair| {
-        let act = command_act(native, &pair.command).filter(|act| *act != Act::Stop)?;
+        let act = command_act(native, &pair.command)?;
+        if act == Act::Stop {
+            let control = stop_control(native, pair).filter(|_| !bindings.rebound(Action::Stop))?;
+            return Some(TableKey { action: Some(Action::Stop), trigger: Trigger::Control(control), act });
+        }
         let action = label_action(&pair.label);
         let trigger = match (action, &native.input_map) {
-            (Some(action), _) if bindings.keys(action) != defaults.keys(action) => Trigger::Action(action),
+            (Some(action), _) if bindings.rebound(action) => Trigger::Action(action),
             (_, Some(map)) => Trigger::Control(map.control(&pair.label)?),
             (Some(action), None) => Trigger::Action(action),
             (None, None) => return None,
@@ -158,6 +164,29 @@ pub(in crate::ui::hud) fn cancel_controls(state: Option<&StockState>) -> Vec<Con
     table.iter().filter(|pair| command_act(native, &pair.command) == Some(Act::CancelBuild))
         .filter_map(|pair| map.control(&pair.label).cloned())
         .collect()
+}
+
+/// The input map's control of `pair`'s label, when STA64 can press it.
+fn stop_control<'a>(native: &'a NativeCommands, pair: &CommandHotkey) -> Option<&'a Control> {
+    native.input_map.as_ref()?.control(&pair.label).filter(|control| control.usable())
+}
+
+/// The input map's controls that press the stop command through the command hotkey table.
+fn native_stop_controls(native: &NativeCommands) -> Vec<Control> {
+    native.hotkeys.iter().flatten().filter(|pair| command_act(native, &pair.command) == Some(Act::Stop))
+        .filter_map(|pair| stop_control(native, pair).cloned())
+        .collect()
+}
+
+/// [`native_stop_controls`] of the palette shown.
+pub(in crate::ui::hud) fn stop_controls(state: Option<&StockState>) -> Vec<Control> {
+    palette(state).map(|state| native_stop_controls(&state.native)).unwrap_or_default()
+}
+
+/// The stop controls a match on `vfs` would have, for the front end's Controls page (no HUD is loaded there yet).
+pub(crate) fn installed_stop_controls(vfs: &sta_vfs::Vfs, profile: Option<UiProfile>) -> StopControls {
+    let shown = profile.is_some_and(|profile| profile.is_stock() && profile != UiProfile::Armada1);
+    StopControls(if shown { native_stop_controls(&NativeCommands::load(vfs)) } else { Vec::new() })
 }
 
 /// The own selected units that are transporting.

@@ -23,7 +23,7 @@ mod orders;
 pub(super) mod infobar;
 pub mod layout;
 pub(in crate::ui) mod tooltip_text;
-pub(in crate::ui::hud) mod toggles;
+pub(crate) mod toggles;
 mod window;
 
 use super::layout::R;
@@ -1150,10 +1150,16 @@ pub(super) fn action_feed<'a>(state: Option<&StockState>, feed: &'a HudFeed, act
     if meta.source.is_empty() && meta.source_not.is_empty() && !meta.source_any {
         return Cow::Borrowed(feed);
     }
-    let selected: Vec<_> = feed.selected_units().into_iter()
+    let mut selected: Vec<_> = feed.selected_units().into_iter()
         .filter(|u| u.owner == feed.player && orders::source_allowed(feed, meta, u))
         .map(|u| u.id)
         .collect();
+    // The source flags only decide whether the command exists: one selected unit that has them is enough, and every
+    // own selected craft then gets it (Armada II family; read from the executable, static). Done for the stop only:
+    // the other commands still go to the units with the flags (`docs/todo/odf-stop-key-input-map.md`).
+    if *act == Act::Stop && !selected.is_empty() && feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        selected = feed.own_selection();
+    }
     if selected == feed.selected { Cow::Borrowed(feed) } else { Cow::Owned(selected_feed(feed, selected)) }
 }
 
@@ -1201,6 +1207,8 @@ mod palette_flags_tests;
 mod toggle_tests;
 #[cfg(test)]
 mod cancel_capture_tests;
+#[cfg(test)]
+mod stop_key_tests;
 
 #[cfg(test)]
 mod recrew_tests {
