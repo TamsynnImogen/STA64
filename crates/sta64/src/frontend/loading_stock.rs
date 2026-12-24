@@ -50,14 +50,15 @@ pub const KEY_LOAD_DELAY: &str = "LOAD_DELAY";
 /// The model whose quads are the backdrop, found as any model (data, static; the file's
 /// own name in the install's model folder).
 pub const LOGO_MODEL: &str = "logo";
+/// The sky the Armada II engine draws behind the logo model, in every game of the family (exe, static;
+/// measured in Roots). Found as any model, so a mod may bring its own.
+pub const SKY_MODEL: &str = "mbg02";
 
 /// The engine shows the logo model straight ahead through a camera with this vertical field of
 /// view, at this distance from the model's origin (exe, static; the resulting size and place
-/// checked on one frame of the original at 4:3). So the window's height alone sets the scale:
-/// the picture is never squeezed, a wide window shows more beside it and a narrow one cuts its
-/// sides. INTERIM for other shapes: that a wide window behaves so is inferred from the camera and
-/// from where mods paint the bar's frame, not yet seen on a wide frame of the original.
-const PICTURE_FOV: f32 = std::f32::consts::FRAC_PI_4;
+/// measured at 5:4, 4:3, 16:9 and 21:9). So the window's height alone sets the scale: the picture
+/// is never squeezed, a wide window shows the sky beside it and a narrow one cuts its sides.
+pub const PICTURE_FOV: f32 = std::f32::consts::FRAC_PI_4;
 const PICTURE_DISTANCE: f32 = 700.0;
 
 /// Tile edges closer than this (model units, well under a pixel) are one edge.

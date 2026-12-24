@@ -57,7 +57,7 @@ listed in this handbook.
 
 The picture is the logo model seen straight on, its origin in the middle of the window.
 The window's height alone sets the scale, so the picture is never squeezed: a wider
-window shows black beside it, a narrower one cuts its sides. Each texture fills its
+window shows the sky beside it, a narrower one cuts its sides. Each texture fills its
 quad whatever its size in pixels, and any number of quads works. For the picture to
 have no gaps, neighbouring quads must share their edges.
 
@@ -65,9 +65,12 @@ The bar and the tip are placed in fractions of the window, not of the picture. A
 painted into the picture for the bar therefore fits only at the window shape it was
 painted for. This is how the original behaves too; pick the shape most players use.
 
+The sky is a sky model of its own that the engine always uses here, whatever sky the
+map has. A mod can bring its own model or texture under that name; without one the
+sides are black.
+
 ## Not yet decided
 
-How the original places the picture is read from its executable and checked at 4:3
-only; wide windows follow the same rule in STA64 but are not compared yet. The
-original's sky beside the picture is not drawn, and the tip's font is STA64's own size.
-These are marked interim in the code or listed as open.
+The size and place of the picture, the bar and the tip are measured in the original
+at narrow and wide window shapes. The tip's font is STA64's own size; this is marked
+interim in the code and listed as open.

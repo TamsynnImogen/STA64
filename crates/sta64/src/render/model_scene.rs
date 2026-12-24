@@ -939,7 +939,7 @@ pub fn animate(clock: Res<crate::clock::AnimClock>, mut q: Query<(&NodeAnim, &mu
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Bevy's shading of a normal-map texel on a quad, done on the CPU exactly as
@@ -1093,7 +1093,7 @@ mod tests {
 
     /// A version 1.93 SOD written here (no game data): one lighting material that is not
     /// self-illuminating and, under a root, one single-triangle mesh per texture material named.
-    fn sod_with_texture_materials(texture_materials: &[&str]) -> Vec<u8> {
+    pub(crate) fn sod_with_texture_materials(texture_materials: &[&str]) -> Vec<u8> {
         sod_with_mesh_flags(texture_materials, 0)
     }
 

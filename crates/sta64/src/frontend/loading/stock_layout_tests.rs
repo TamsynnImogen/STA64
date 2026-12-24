@@ -40,15 +40,27 @@ fn cfg() -> LoadScreenCfg {
 /// The game's loading screen half way through a load, on a mount with an authored texture per
 /// quad, none of the shape of its quad.
 fn rig(quads: Vec<LogoQuad>, size: [f32; 2], scale: f32) -> (App, std::path::PathBuf) {
+    rig_with(quads, size, scale, &[])
+}
+
+/// [`rig`] with more files in the mount.
+fn rig_with(quads: Vec<LogoQuad>, size: [f32; 2], scale: f32, files: &[(String, Vec<u8>)]) -> (App, std::path::PathBuf) {
     let (root, mut vfs) = mount(&[("info.ini", "[Mod]\nProfile=fo3\n")], &[]);
     std::fs::create_dir_all(root.join("tiles/textures")).unwrap();
     for (i, q) in quads.iter().enumerate() {
         write_png(&root.join(format!("tiles/textures/{}.png", q.texture)), 8 + 24 * (i as u32 % 2), 16);
     }
+    for (name, bytes) in files {
+        let path = root.join("tiles").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
     vfs.push_dir("tiles".into(), root.join("tiles")).unwrap();
     let mut app = crate::testsupport::ui_layout_app();
     crate::app::configure_sets(&mut app);
     app.init_resource::<Assets<Image>>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
         .insert_resource(Mounted(vfs))
         .insert_resource(UiProfile::FleetOps)
         .add_plugins(LoadingPlugin)
@@ -98,6 +110,43 @@ fn the_picture_is_laid_out_on_its_pixels_and_follows_a_resize() {
         }
         std::fs::remove_dir_all(root).ok();
     }
+}
+
+/// The sky model the mount has stands behind the picture, on the screen's own layer, seen straight
+/// ahead; nothing opaque lies between it and the tiles. It goes with the screen. Without the model
+/// the sides stay black.
+#[test]
+fn the_mounts_sky_model_shows_beside_the_picture() {
+    let sod = crate::render::model_scene::tests::sod_with_texture_materials(&["default", "default"]);
+    let files = [(format!("sod/{}.sod", loading_stock::SKY_MODEL), sod)];
+    let (mut app, root) = rig_with(grid(3, 2, 250.0), [2560.0, 1080.0], 1.0, &files);
+    app.update();
+    app.update();
+    let world = app.world_mut();
+    let sky = world.query_filtered::<Entity, With<LoadingSky>>().single(world).expect("one sky");
+    let parts: Vec<Entity> = world.query::<&Children>().query(world).iter_descendants(sky).collect();
+    assert!(parts.iter().filter(|e| world.get::<Mesh3d>(**e).is_some()).count() >= 2, "the model's meshes are there");
+    for part in parts {
+        assert_eq!(world.get::<RenderLayers>(part), Some(&RenderLayers::layer(LOADING_LAYER)));
+    }
+    let (camera, view) = world.query_filtered::<(&Transform, &Projection), With<LoadingCamera>>().single(world).unwrap();
+    assert_eq!(*camera, Transform::IDENTITY, "it does not turn");
+    assert!(matches!(view, Projection::Perspective(p) if p.fov == loading_stock::PICTURE_FOV));
+    let covers = world.query::<(&ComputedNode, &BackgroundColor)>().iter(world).any(|(node, colour)| node.size() == Vec2::new(2560.0, 1080.0) && colour.0.alpha() > 0.0);
+    assert!(!covers, "no backdrop hides the sky");
+    world.resource_mut::<LoadProgress>().dismiss();
+    app.update();
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(world.query_filtered::<(), With<LoadingSky>>().iter(world).count(), 0);
+    std::fs::remove_dir_all(root).ok();
+
+    let (mut app, root) = rig(grid(3, 2, 250.0), [2560.0, 1080.0], 1.0);
+    let world = app.world_mut();
+    assert_eq!(world.query_filtered::<(), With<LoadingSky>>().iter(world).count(), 0);
+    let camera = world.query_filtered::<&Camera, With<LoadingCamera>>().single(world).unwrap();
+    assert!(matches!(camera.clear_color, ClearColorConfig::Custom(c) if c == Color::BLACK));
+    std::fs::remove_dir_all(root).ok();
 }
 
 /// The bar and the tip's column are fractions of the window, not of the picture, and the tip wraps
