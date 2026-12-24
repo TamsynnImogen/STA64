@@ -47,6 +47,17 @@ impl Sim {
         self.ai_seats.contains(&seat) || self.idle_seats.contains(&seat)
     }
 
+    /// Whether a computer owns `seat` (the engine's AI-team flag, Armada II family): a computer player's seat, or
+    /// in a scripted mission also an idle seat, which stands in for the mission's own computer sides. Outside
+    /// missions STA64's idle seats (an Idle or agent-played seat, a computer seat whose AI was switched off, a
+    /// bench scene's seats) have no counterpart in the original and count as a human's. A flag a mission script
+    /// left on the seat decides instead.
+    pub(crate) fn a2_computer_seat(&self, seat: PlayerId) -> bool {
+        self.script_ai_team(seat).unwrap_or_else(|| {
+            self.ai_seats.contains(&seat) || (self.scripted_mission && self.idle_seats.contains(&seat))
+        })
+    }
+
     /// The AI-team flag a mission script left on `seat`, if it wrote a lasting one.
     pub(crate) fn script_ai_team(&self, seat: PlayerId) -> Option<bool> {
         self.ai_team.binary_search_by_key(&seat, |r| r.0).ok().map(|i| self.ai_team[i].1.ai)

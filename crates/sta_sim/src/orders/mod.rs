@@ -249,6 +249,13 @@ impl Scripted {
     pub(crate) fn stand_down(&mut self, id: EntityId) {
         self.rows.insert(id, Job::StandDown);
     }
+    /// The attack of the craft `id` lost the target it was given for and goes on as one without a target. A craft
+    /// under another task keeps that. Only craft have rows here: a snapshot refuses any other.
+    pub(crate) fn attack_on_without_a_target(&mut self, id: EntityId) {
+        if self.rows.get(id).is_none() {
+            self.rows.insert(id, Job::AttackAny);
+        }
+    }
     pub(crate) fn tactical_attack(&mut self, ids: &[EntityId]) {
         for &id in ids {
             self.rows.insert(id, Job::TacticalAttack);
@@ -758,6 +765,14 @@ impl Sim {
                         targeting::best(&db, u, reach, false, self.units.iter().filter(|t| ok(t)))
                             .or_else(|| db.profile().is_armada2().then(|| targeting::nearest(&db, u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
                             .map(|t| t.id)
+                    }).or_else(|| {
+                        // No living enemy: a computer's unit stays on the target that became a derelict.
+                        self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| {
+                            self.keeps_derelict(&db, u, t.id)
+                                && targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts.searching())
+                                && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t)
+                                && targeting::scan_distance(&db, u, t) <= reach
+                        }).map(|t| t.id)
                     });
                     // Armada II family: an enemy in reach that is left out only because it is marked
                     // invalid for the craft's team keeps the attack without a target alive: the

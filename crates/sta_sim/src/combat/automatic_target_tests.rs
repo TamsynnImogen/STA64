@@ -20,7 +20,7 @@ fn v(x: i32, z: i32) -> Vec3 {
     Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
 }
 
-/// The approach scene's units, a shooter of the exempt race, and a nebula that hides its contents.
+/// The approach scene's units, a shooter of the exempt race, an armed station, and a nebula that hides its contents.
 fn db(profile: Profile) -> Arc<ContentDb> {
     let base = approach_tests::db(profile, Some(1100));
     let mut builder = ContentDb::builder().profile(profile).features(base.features().clone());
@@ -33,10 +33,14 @@ fn db(profile: Profile) -> Arc<ContentDb> {
     let mut exempt = base.unit(base.key("st_destroy").unwrap()).unwrap().clone();
     exempt.odf = "st_exempt".into();
     exempt.race = "Species8472".into();
+    let ship = base.unit(base.key("st_destroy").unwrap()).unwrap();
+    let mut station = UnitDef::new("st_station", "starbase");
+    (station.race, station.radius, station.sensor, station.hull) = (ship.race.clone(), ship.radius, ship.sensor, ship.hull);
+    station.hardpoints = ship.hardpoints.clone();
     let text = "classLabel = \"nebula_obj\"\nunitName = \"st_hide\"\ncraft_speed_coefficient = 1\nhideContents = 1\n";
     let (nebula, _) = sta_content::odf::load_with(Default::default(), &Default::default(), &["st_hide".to_owned()], &mut |_, version| (version == 0).then(|| text.to_owned())).unwrap();
     let nebula: UnitDef = nebula.units().next().unwrap().clone();
-    Arc::new(builder.unit(exempt).unit(nebula).build().unwrap().with_rules(base.rules().clone()))
+    Arc::new(builder.unit(exempt).unit(station).unit(nebula).build().unwrap().with_rules(base.rules().clone()))
 }
 
 fn game(profile: Profile, control: Control, nebula: bool) -> Sim {
@@ -96,6 +100,99 @@ fn the_armada_two_family_leaves_derelicts_alone_without_an_order() {
             assert!(fires(&mut sim, shooter, crewed), "{profile:?} {control:?}: the crewed one");
             order(&mut sim, Order::Attack { units: vec![shooter], target: derelict });
             assert!(fires(&mut sim, shooter, derelict), "{profile:?} {control:?}: ordered");
+        }
+    }
+}
+
+/// An attack without a target (a computer player's free attack, a script's) and an ordered one: when the target
+/// loses its crew, a computer's unit stays on it until a living enemy is in reach, and a human's stops (read from
+/// the executable, static).
+#[test]
+fn a_computers_attack_stays_on_its_new_derelict_until_a_living_enemy_is_in_reach() {
+    for profile in ARMADA_TWO {
+        for (control, computer) in [(Control::Ai("any".into()), true), (Control::Human, false), (Control::Idle, false)] {
+            for ordered in [false, true] {
+                let what = format!("{profile:?} {control:?} ordered {ordered}");
+                let mut sim = game(profile, control.clone(), false);
+                let target = put(&mut sim, "st_target", PlayerId(2), v(0, 250));
+                sim.units.get_mut(target).unwrap().crew = Some([Fixed::from_int(50); 2]);
+                let shooter = put(&mut sim, "st_destroy", PlayerId(1), v(0, 0));
+                let units = vec![shooter];
+                order(&mut sim, if ordered { Order::Attack { units, target } } else { Order::AttackAny { units } });
+                assert_eq!(sim.weapons.attack_of(shooter), Some(target), "{what}: before");
+                WorldSource::step(&mut sim, &[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(target, Fixed::ZERO)) }]);
+                for _ in 0..10 {
+                    WorldSource::step(&mut sim, &[]);
+                }
+                assert_eq!(sim.weapons.attack_of(shooter), computer.then_some(target), "{what}: after");
+                if computer {
+                    let crewed = put(&mut sim, "st_target", PlayerId(2), v(100, 300));
+                    for _ in 0..10 {
+                        WorldSource::step(&mut sim, &[]);
+                    }
+                    assert_eq!(sim.weapons.attack_of(shooter), Some(crewed), "{what}: a living enemy");
+                }
+            }
+        }
+    }
+}
+
+/// A computer's armed station under a script's attack order does as a craft does (read from the executable,
+/// static), and the match can be saved and loaded at every point of it.
+#[test]
+fn a_computers_station_stays_on_its_new_derelict_and_the_match_saves() {
+    for profile in ARMADA_TWO {
+        for (control, computer) in [(Control::Ai("any".into()), true), (Control::Human, false)] {
+            let what = format!("{profile:?} {control:?}");
+            let mut sim = game(profile, control, false);
+            let target = put(&mut sim, "st_target", PlayerId(2), v(0, 250));
+            sim.units.get_mut(target).unwrap().crew = Some([Fixed::from_int(50); 2]);
+            let station = put(&mut sim, "st_station", PlayerId(1), v(0, 0));
+            assert_eq!(sim.units.get(station).unwrap().kind, crate::world::EntityKind::Station, "{what}");
+            let loads = |sim: &Sim, when: &str| {
+                let loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(sim.content().unwrap())));
+                let loaded = loaded.unwrap_or_else(|why| panic!("{what}: {when}: {why:?}"));
+                assert_eq!(loaded.digest(), sim.digest(), "{what}: {when}");
+                assert_eq!(loaded.weapons.attack_of(station), sim.weapons.attack_of(station), "{what}: {when}");
+            };
+            let attack = CommandKind::Order(Order::Attack { units: vec![station], target });
+            WorldSource::step(&mut sim, &[Command { player: PlayerId::SCRIPT, seq: 0, kind: attack }]);
+            assert_eq!(sim.weapons.attack_of(station), Some(target), "{what}: before");
+            WorldSource::step(&mut sim, &[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(target, Fixed::ZERO)) }]);
+            loads(&sim, "as the crew goes");
+            for _ in 0..10 {
+                WorldSource::step(&mut sim, &[]);
+            }
+            assert_eq!(sim.weapons.attack_of(station), computer.then_some(target), "{what}: after");
+            loads(&sim, "on the derelict");
+            if computer {
+                let crewed = put(&mut sim, "st_target", PlayerId(2), v(100, 300));
+                for _ in 0..10 {
+                    WorldSource::step(&mut sim, &[]);
+                }
+                assert_eq!(sim.weapons.attack_of(station), Some(crewed), "{what}: a living enemy");
+                loads(&sim, "on the living enemy");
+            }
+        }
+    }
+}
+
+/// The attack of a unit on search and destroy, and that of the exempt race, outlasts the crew of its target on a
+/// human's seat too (read from the executable, static).
+#[test]
+fn the_exempt_attacks_outlast_the_targets_crew_in_the_armada_two_family() {
+    for profile in ARMADA_TWO {
+        for (odf, searching, goes_on) in [("st_destroy", false, false), ("st_destroy", true, true), ("st_exempt", false, true)] {
+            let mut sim = game(profile, Control::Human, false);
+            let target = put(&mut sim, "st_target", PlayerId(2), v(0, 250));
+            sim.units.get_mut(target).unwrap().crew = Some([Fixed::from_int(50); 2]);
+            let shooter = put(&mut sim, odf, PlayerId(1), v(0, 0));
+            let units = vec![shooter];
+            order(&mut sim, if searching { Order::SearchAndDestroy { units } } else { Order::Attack { units, target } });
+            assert_eq!(sim.weapons.attack_of(shooter), Some(target), "{profile:?} {odf} {searching}");
+            WorldSource::step(&mut sim, &[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(target, Fixed::ZERO)) }]);
+            assert!(sim.subsystems.get(target).is_some_and(|r| r.derelict), "{profile:?} {odf}: derelict");
+            assert_eq!(sim.weapons.attack_of(shooter), goes_on.then_some(target), "{profile:?} {odf} {searching}: after");
         }
     }
 }
