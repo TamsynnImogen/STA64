@@ -234,3 +234,19 @@ fn a_model_on_something_that_is_no_craft_leaves_the_damage_node_out() {
     app.world_mut().run_system_once(attach_models).unwrap();
     assert_eq!(drawn(&mut app, root), ["hull_mesh"]);
 }
+
+/// The choice `attach_models` and the map view (its own ships and stations) share.
+#[test]
+fn a_craft_of_the_sim_is_live_a_picture_of_one_whole_and_anything_else_has_no_damage_node() {
+    use model_scene::DamageNodes;
+    for (class, live, picture) in [
+        ("craft", DamageNodes::Live, DamageNodes::Whole),
+        ("starbase", DamageNodes::Live, DamageNodes::Whole),
+        ("research", DamageNodes::Live, DamageNodes::Whole),
+        ("background_obj", DamageNodes::LeftOut, DamageNodes::LeftOut),
+        ("moon", DamageNodes::LeftOut, DamageNodes::LeftOut),
+    ] {
+        let def = sta_content::UnitDef::new("t_object", class);
+        assert_eq!((damage_nodes_for(&def, true), damage_nodes_for(&def, false)), (live, picture), "{class}");
+    }
+}

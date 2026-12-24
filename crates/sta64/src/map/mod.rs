@@ -1887,11 +1887,7 @@ fn rebuild(
             sprites: &tables.0,
             // A unit of the sim keeps its state nodes in the tree: `render::units::show_damage`
             // shows them while the unit's systems are offline, as for a unit drawn by `attach_models`.
-            damage: match crate::render::units::is_craft(def) {
-                false => model_scene::DamageNodes::LeftOut,
-                true if is_sim_object => model_scene::DamageNodes::Live,
-                true => model_scene::DamageNodes::Whole,
-            },
+            damage: crate::render::units::damage_nodes_for(def, is_sim_object),
             normal_maps: true,
             parts: Some(&mut parts),
             model_key: path,

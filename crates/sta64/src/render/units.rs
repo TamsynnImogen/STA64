@@ -209,15 +209,16 @@ pub fn systems_off_bits(view: &sta_sim::appearance::AppearanceView, id: EntityId
 ///
 /// - A system node (`engines`, `target`, `shields`, `life`, `sensors`) shows its
 ///   children while that system is offline and hides them while it is online,
-///   independent of hull. Grade: measured in Armada II, Fleet Operations 4 and Roots;
-///   Fleet Operations 3 runs the same engine (inferred), Armada I assumed (interim).
-/// - `crew`: never. Measured in the same three games with a full crew at any hull value. The original
+///   independent of hull. Grade: measured on a ship for all five in Armada II, for engines and
+///   weapons in Fleet Operations 4 and for engines in Roots; the other systems there and
+///   Fleet Operations 3 inferred (same engine), Armada I assumed (interim).
+/// - `crew`: never. Measured in Armada II, Fleet Operations 4 and Roots with a full crew at any hull value. The original
 ///   shows the steps inside it one by one as crew is lost (read from the executable, static), which
-///   STA64 does not draw yet. Armada I was not run and keeps STA64's rule by hull share
+///   STA64 does not draw yet. The Native profile follows by STA64's own choice. Armada I was not run and keeps STA64's rule by hull share
 ///   ([`crew_by_hull`], interim).
 ///
 /// The `damage` node these usually sit in is no state node: what hangs directly under it is
-/// always drawn (measured in the same three games; Armada I read from the executable, static).
+/// always drawn (measured in Armada II, Fleet Operations 4 and Roots; Armada I read from the executable, static).
 pub fn damage_node_shown(name: &str, share: f32, off: u8, crew_by_hull: bool) -> Option<bool> {
     if let Some(i) = node_system(name) {
         return Some(off & (1 << i) != 0);
@@ -240,6 +241,16 @@ const CREW_SHARE: f32 = 0.5;
 pub fn is_craft(def: &sta_content::UnitDef) -> bool {
     use sta_sim::world::EntityKind;
     matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station)
+}
+
+/// How a model drawn as `def` treats its `damage` group: of a unit the sim has (`live`), or a picture of one
+/// (a map without its sim, a hull in a yard).
+pub fn damage_nodes_for(def: &sta_content::UnitDef, live: bool) -> model_scene::DamageNodes {
+    match (is_craft(def), live) {
+        (false, _) => model_scene::DamageNodes::LeftOut,
+        (true, true) => model_scene::DamageNodes::Live,
+        (true, false) => model_scene::DamageNodes::Whole,
+    }
 }
 
 pub struct UnitsRenderPlugin;
@@ -845,10 +856,8 @@ pub(crate) fn attach_models(
         }
         // A ship in a yard is a craft from the start; a placement ghost, a blueprint, a launch portal or
         // a projection (another class's model on a craft) is not.
-        let damage = if sim.is_some() && is_craft(def) {
-            model_scene::DamageNodes::Live
-        } else if preview.is_some() && override_model.is_none() {
-            model_scene::DamageNodes::Whole
+        let damage = if override_model.is_none() && (sim.is_some() || preview.is_some()) {
+            damage_nodes_for(def, sim.is_some())
         } else {
             model_scene::DamageNodes::LeftOut
         };
