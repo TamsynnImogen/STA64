@@ -300,6 +300,13 @@ pub fn find_sound(vfs: &Vfs, name: &str) -> Option<(String, SoundFormat)> {
     find_best(vfs, name, &SOUND_DIRS, &formats)
 }
 
+/// Whether a standard directory holds the very file `name` names, extension included (a folder in
+/// `name` is ignored). [`find_sound`] also accepts another encoding of the same stem.
+pub fn has_named_sound(vfs: &Vfs, name: &str) -> bool {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name).trim().to_ascii_lowercase();
+    !file.is_empty() && SOUND_DIRS.iter().any(|dir| vfs.resolve(&format!("{dir}/{file}")).is_some())
+}
+
 /// Every sound file in the standard directories. Use [`SoundLookup::list`]
 /// when the mounted profile is known.
 pub fn list_sounds(vfs: &Vfs) -> Vec<String> {
@@ -897,6 +904,22 @@ CANNOTREPAIR{
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_named_sound_is_the_very_file_not_another_encoding() {
+        let dir = std::env::temp_dir().join(format!("sta64-named-sound-{}", std::process::id()));
+        write(&dir, "sounds/music/Theme.ogg", b"");
+        let mut vfs = Vfs::default();
+        vfs.push_dir("base".into(), dir.clone()).unwrap();
+        for name in ["theme.ogg", "THEME.OGG", "music\\theme.ogg"] {
+            assert!(has_named_sound(&vfs, name), "{name}");
+        }
+        for name in ["theme.wav", "theme", "other.ogg", ""] {
+            assert!(!has_named_sound(&vfs, name), "{name}");
+        }
+        assert!(find_sound(&vfs, "theme.wav").is_some(), "the general lookup goes by the stem");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

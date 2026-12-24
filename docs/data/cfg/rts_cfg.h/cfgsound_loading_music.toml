@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "cfgSOUND_LOADING_MUSIC"
 status = { A1 = "no", A2 = "no", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "Guide p. 113. The file overrides the menu playlist in AppState::Loading; absent uses the hook's default name (read from the executable, static), blank or missing keeps the menu playlist. Looping and transitions await comparison under #2377."
+note = "Guide p. 113. The file overrides the menu playlist in AppState::Loading; absent uses the hook's default name (read from the executable, static), blank or missing keeps the menu playlist. It loops (measured on FO4 and Roots). The fade between tracks awaits comparison under #2377."

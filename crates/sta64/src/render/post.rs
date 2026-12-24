@@ -16,6 +16,7 @@ use bevy::post_process::auto_exposure::{AutoExposure, AutoExposurePlugin};
 use bevy::post_process::effect_stack::{ChromaticAberration, Vignette};
 use bevy::prelude::*;
 
+use crate::frontend::loading::StillCamera;
 use crate::map::BackgroundCamera;
 
 /// Which anti-aliasing to run in place of MSAA.
@@ -140,7 +141,7 @@ fn cycle_preset(keys: crate::input::input_map::FunctionKeys, mut fx: ResMut<Post
     }
 }
 
-type NotBackground = (With<Camera3d>, Without<BackgroundCamera>);
+type NotBackground = (With<Camera3d>, Without<BackgroundCamera>, Without<StillCamera>);
 
 /// Put the settings on the cameras: when they change, and on new cameras.
 ///
@@ -152,7 +153,7 @@ pub fn apply(
     mut commands: Commands,
     fx: Res<PostFx>,
     cams: Query<(Entity, Has<crate::render::action_camera::ActionCamera>), NotBackground>,
-    added: Query<Entity, (Added<Camera3d>, Without<BackgroundCamera>)>,
+    added: Query<Entity, (Added<Camera3d>, NotBackground)>,
     marked: Query<(), With<PostFxMsaa>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
@@ -274,6 +275,18 @@ mod tests {
                 assert_ne!(app.world().get::<Tonemapping>(scene), Some(&Tonemapping::None));
             }
         }
+    }
+
+    #[test]
+    fn the_still_loading_camera_keeps_its_own_settings() {
+        let (mut app, main, _) = app(PostFx::cinematic());
+        let still = app.world_mut().spawn((Camera3d::default(), Tonemapping::None, StillCamera)).id();
+        app.update();
+        app.world_mut().resource_mut::<PostFx>().vignette = false;
+        app.update();
+        assert!(has::<Smaa>(&app, main));
+        assert!(!has::<Vignette>(&app, still) && !has::<Smaa>(&app, still));
+        assert_eq!(app.world().get::<Tonemapping>(still), Some(&Tonemapping::None));
     }
 
     #[test]

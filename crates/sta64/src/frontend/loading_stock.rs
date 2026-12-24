@@ -50,14 +50,15 @@ pub const KEY_LOAD_DELAY: &str = "LOAD_DELAY";
 /// The model whose quads are the backdrop, found as any model (data, static; the file's
 /// own name in the install's model folder).
 pub const LOGO_MODEL: &str = "logo";
+/// The sky the Armada II engine draws behind the logo model, in every game of the family (exe, static;
+/// measured in Roots). Found by [`sky_model`], so a mod may bring its own.
+pub const SKY_MODEL: &str = "mbg02";
 
 /// The engine shows the logo model straight ahead through a camera with this vertical field of
 /// view, at this distance from the model's origin (exe, static; the resulting size and place
-/// checked on one frame of the original at 4:3). So the window's height alone sets the scale:
-/// the picture is never squeezed, a wide window shows more beside it and a narrow one cuts its
-/// sides. INTERIM for other shapes: that a wide window behaves so is inferred from the camera and
-/// from where mods paint the bar's frame, not yet seen on a wide frame of the original.
-const PICTURE_FOV: f32 = std::f32::consts::FRAC_PI_4;
+/// measured at 5:4, 4:3, 16:9 and 21:9). So the window's height alone sets the scale: the picture
+/// is never squeezed, a wide window shows the sky beside it and a narrow one cuts its sides.
+pub const PICTURE_FOV: f32 = std::f32::consts::FRAC_PI_4;
 const PICTURE_DISTANCE: f32 = 700.0;
 
 /// Tile edges closer than this (model units, well under a pixel) are one edge.
@@ -300,6 +301,20 @@ pub struct LogoPart {
 pub struct LogoQuad {
     pub texture: String,
     pub edges: [f32; 4],
+}
+
+/// The sky model behind the picture: the mount's, else the one in the game's own model folder beside `Data`,
+/// which the mount leaves out. Installs of the Fleet Operations family keep it only there, and the engine
+/// draws it all the same (measured in Roots). `None` when neither has one.
+pub fn sky_model(vfs: &Vfs) -> Result<Option<sta_assets::model::Model>, sta_assets::AssetError> {
+    if let Some((path, format)) = sta_assets::find_model(vfs, SKY_MODEL) {
+        return sta_assets::load_model(vfs, &path, format).map(Some);
+    }
+    let Some(path) = sta_content::profile::game_folder_file(vfs, "sod", &format!("{SKY_MODEL}.sod")) else { return Ok(None) };
+    let name = path.display().to_string();
+    let data = std::fs::read(&path).map_err(|e| sta_assets::AssetError::Io(name.clone(), e))?;
+    let sod = sta_assets::a2fmt::sod::Sod::parse(&data).map_err(|e| sta_assets::AssetError::Sod(name, e))?;
+    Ok(Some(sta_assets::model::Model::from_sod(&sod)))
 }
 
 /// The model's parts as quads. The two axes of widest span are the picture's; each quad shows its
@@ -744,6 +759,25 @@ pub(crate) mod tests {
         vfs.push_dir("mod".into(), m).unwrap();
         vfs.push_dir("base".into(), b).unwrap();
         (root, vfs)
+    }
+
+    #[test]
+    fn the_sky_comes_from_the_mount_else_from_the_folder_beside_data() {
+        let sod = |materials: &[&str]| crate::render::model_scene::tests::sod_with_texture_materials(materials);
+        let (root, _) = mount(&[], &[]);
+        let write = |path: &str, bytes: Vec<u8>| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let nodes = || sky_model(&Vfs::mount_install(&root, None).unwrap()).unwrap().map(|m| m.nodes.len());
+        write("Data/info.ini", b"[mod]\nName=Roots\n".to_vec());
+        assert_eq!(nodes(), None);
+        write(&format!("SOD/{SKY_MODEL}.SOD"), sod(&["default"]));
+        let beside = nodes().expect("the game's own");
+        write(&format!("Data/sod/{SKY_MODEL}.sod"), sod(&["default", "default"]));
+        assert!(nodes().unwrap() > beside, "the mount's copy wins");
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

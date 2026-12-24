@@ -706,10 +706,10 @@ fn each_game_has_its_own_menu_music_rule() {
     let list = |m: &MenuMusic| m.playlist(1);
     for profile in Profile::ALL {
         let races = musical_races(profile);
-        let with = menu_music(profile, Some(&cfg), &races, &exists);
-        let without = menu_music(profile, Some(&header("")), &races, &exists);
-        let blank = menu_music(profile, Some(&header("#define cfgSOUND_SHELL_MUSIC \"\"\n#define cfgSOUND_LOADING_MUSIC \"\"\n")), &races, &exists);
-        assert_eq!(without, menu_music(profile, None, &races, &exists), "{profile:?}: no header reads as no key");
+        let with = menu_music(profile, Some(&cfg), &races, &exists, &exists);
+        let without = menu_music(profile, Some(&header("")), &races, &exists, &exists);
+        let blank = menu_music(profile, Some(&header("#define cfgSOUND_SHELL_MUSIC \"\"\n#define cfgSOUND_LOADING_MUSIC \"\"\n")), &races, &exists, &exists);
+        assert_eq!(without, menu_music(profile, None, &races, &exists, &exists), "{profile:?}: no header reads as no key");
         match profile {
             Profile::Sta1Classic | Profile::Sta2Classic => {
                 for m in [&with, &without, &blank] {
@@ -734,8 +734,11 @@ fn each_game_has_its_own_menu_music_rule() {
                 assert_eq!(list(&with).len(), 1 + pool.len(), "{profile:?}");
             }
         }
-        let nothing = menu_music(profile, Some(&cfg), &races, &|_| false);
+        let nothing = menu_music(profile, Some(&cfg), &races, &|_| false, &|_| false);
         assert_eq!(nothing, MenuMusic::default(), "{profile:?}: files the mount lacks are left out");
+        // Only another encoding of the files is there: the shell and loading tracks take it, the pool does not.
+        let other = menu_music(profile, Some(&cfg), &races, &exists, &|_| false);
+        assert_eq!(other, MenuMusic { pool: Vec::new(), ..with }, "{profile:?}");
     }
 }
 
@@ -792,7 +795,7 @@ fn the_menu_playlist_is_drawn_again_after_a_match_and_wraps() {
 fn authored_loading_track_plays_between_the_shell_and_the_match() {
     let (mut app, log) = app();
     let header = header("#define cfgSOUND_SHELL_MUSIC \"audio-test:110\"\n#define cfgSOUND_LOADING_MUSIC \"audio-test:120\"\n");
-    app.insert_resource(menu_music(sta_content::Profile::FleetOps4, Some(&header), &sta_content::Races::default(), &|_| true));
+    app.insert_resource(menu_music(sta_content::Profile::FleetOps4, Some(&header), &sta_content::Races::default(), &|_| true, &|_| true));
     settle(&mut app, 4);
     assert_eq!(plays(&log).first().map(String::as_str), Some("audio-test:110"));
     press(&mut app, Act::Goto(Screen::Setup));
