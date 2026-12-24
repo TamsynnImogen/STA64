@@ -1,4 +1,4 @@
-# PR #0000: a damaged computer craft retreats to its side's current base
+# PR #2632: a damaged computer craft retreats to its side's current base
 
 Evidence grade: read from the executables and the Fleet Operations and Roots hooks, static.
 
