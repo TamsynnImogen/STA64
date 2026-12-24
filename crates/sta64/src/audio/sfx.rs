@@ -1094,9 +1094,15 @@ mod tests {
         // A fresh camera looks along -Z; the gate stands behind it, then too far away.
         assert_eq!(gate_heard_changes(Profile::Fo4, &[0..1000], Some(Vec3::new(3.0, 0.0, -100.0))), [Ear::Heard]);
         let far = Some(Vec3::new(3.0, 0.0, -max - 10.0));
-        assert_eq!(gate_heard_changes(Profile::Fo4, &[0..1000], far), [Ear::Muted]);
         assert_eq!(gate_heard_changes(Profile::Fo3, &[0..1000], far), [Ear::Heard], "3.x holds its level far away");
+        assert_eq!(gate_heard_changes(Profile::Fo4, &[0..1000], far), [Ear::Muted]);
         assert_eq!(gate_heard_changes(Profile::Sta2Classic, &[0..1000], far), []);
+    }
+
+    #[test]
+    fn a_gate_sound_is_heard_from_the_lowered_listener() {
+        use sta_content::Profile;
+        let max = SfxConfig::default().max_distance;
         // High above the gate the camera is past the maximum distance and the lowered listener is not.
         let above = Some(Vec3::new(3.0, max * 1.5, -4.0));
         assert_eq!(gate_heard_changes(Profile::Fo4, &[0..1000], above), [Ear::Heard]);
