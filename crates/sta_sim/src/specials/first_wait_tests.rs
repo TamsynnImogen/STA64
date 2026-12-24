@@ -1,4 +1,5 @@
-//! The first wait of a new craft's special and replacement weapons ([`crate::Sim::seed_first_waits`]).
+//! The first wait of a new craft's special and replacement weapons ([`crate::Sim::seed_first_waits`]), and the
+//! special energy a script writes in the Armada II family.
 
 use std::sync::Arc;
 
@@ -6,7 +7,7 @@ use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, TICK_HZ, Vec3};
 
 use crate::specials::a2_special_wait_left;
-use crate::command::{Command, CommandKind, Order, Target};
+use crate::command::{Command, CommandKind, Edit, Order, Target};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
 
@@ -143,5 +144,25 @@ fn a_snapshot_taken_during_the_first_wait_restores_it() {
         }
         assert_eq!(loaded.digest(), live.digest(), "{profile:?}");
         assert!(ids.iter().all(|&id| counting_down(&live, id)), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_scripts_special_energy_is_stored_as_given_until_the_refill() {
+    for profile in FAMILY {
+        for (written, refilled) in [(500, 100), (-30, 0)] {
+            let (mut sim, db) = sim(profile, None);
+            let id = spawn(&mut sim, &db, 0);
+            sim.step(&[]);
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::SetEnergy(id, Fixed::from_int(written))));
+            assert_eq!(sim.view().unit(id).unwrap().energy, Some([written, 100].map(Fixed::from_int)), "{profile:?}");
+            sim.step(&[]);
+            assert_eq!(sim.view().unit(id).unwrap().energy, Some([refilled, 100].map(Fixed::from_int)), "{profile:?}: refilled");
+        }
+        // Far values neither wrap nor overflow the drains.
+        let (mut sim, db) = sim(profile, None);
+        let id = spawn(&mut sim, &db, 0);
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::SetEnergy(id, Fixed::from_bits(i64::MIN))));
+        assert_eq!(sim.view().unit(id).unwrap().energy.unwrap()[0], Fixed::from_int(-1_000_000_000), "{profile:?}");
     }
 }

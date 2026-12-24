@@ -9,3 +9,4 @@ Evidence grade: read from the executables and the hooks, static; the effect of `
 | first shot of a cannon with numbered delays (`shotDelay0` and on) | FO4, Roots | after `shotDelay0` | after `shotDelay` times `initialShotDelayModifier`, as for every weapon | measured on effect objects in Roots; Evolution's hook reads the key the same way |
 | recharge fill of a new ship's special button | FO4, Roots | full | shows the first wait | the fill reads the weapon's timer |
 | weapons of a replacement craft without an equivalent on the old one, when another weapon has `preserveStatus = 1` | FO3, FO4, Roots | ready at once | on their own first wait | the new craft's weapons are built before the old state is copied |
+| `SetSpecialEnergy`, `Entity.specialEnergy` | Sta2Classic, FO3, FO4, Roots | clamped to 0 up to the maximum | stored as given; the next refill brings it back within them | the original's setter does not clamp |
