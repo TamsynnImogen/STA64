@@ -15,9 +15,9 @@
 //!   then a sweep at the full state colour over the fraction of a turn, from the top centre round towards the left
 //!   (counterclockwise on screen), in the face's own proportions ([`crate::ui::gui_sprites::RechargeFill`]).
 //!
-//! STA64 draws an enabled face where the button would otherwise be locked only by that recharge, as long as the
-//! weapon is researched: the original's button test checks research but not energy or reload (read from the
-//! executable and the Roots hook, static).
+//! The button of an unready weapon is enabled in the whole Armada II family as long as the weapon is researched: the
+//! original's button test checks research but not energy or reload (read from the executable and the Roots hook,
+//! static; [`super::commands::special_givers`]).
 
 use bevy::prelude::*;
 use sta_core::{Fixed, Tick};

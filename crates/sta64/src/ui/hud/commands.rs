@@ -1182,10 +1182,10 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0)];
             Arc::make_mut(&mut feed.view).a1_specials.active = vec![(EntityId(2), 0)];
             assert!(crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
-            // A plain press switches it off on the craft that has it on; Shift orders no one.
+            // A plain press switches it off on the craft that has it on; Shift switches it on for the recharging one.
             assert_eq!(press(&feed, key), vec![(vec![EntityId(2)], 0)], "{profile:?}");
             let on: Vec<_> = crate::ui::hud::model::special_press(&feed, key, SpecialPress::SwitchOn).into_iter().map(|(_, units)| units).collect();
-            assert!(on.is_empty(), "{profile:?}: {on:?}");
+            assert_eq!(on, vec![vec![EntityId(1)]], "{profile:?}");
             // With the weapon off everywhere a plain press goes to both, ready or not.
             Arc::make_mut(&mut feed.view).a1_specials.active.clear();
             assert!(!crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
@@ -1198,7 +1198,7 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
         use sta_content::Profile;
         // Four craft: three carry the weapon, one carries another.
         let ships: [&[(&str, Option<&str>, i64)]; 4] = [
-            &[("mix_toggle", None, 2)], &[("mix_toggle", None, 2)], &[("mix_other", None, 3)], &[("mix_toggle", None, 2)],
+            &[("mix_toggle", None, 2)], &[("mix_toggle", None, 2)], &[("mix_other", Some("mix_other_shot"), 3)], &[("mix_toggle", None, 2)],
         ];
         for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
             let mut feed = mixed_feed_with(profile, &ships, &|w| w.energy_cost = Fixed::from_int(5), &|_| {});
@@ -1208,7 +1208,7 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             {
                 let view = Arc::make_mut(&mut feed.view);
                 view.a1_specials.cooling = vec![(EntityId(1), 0)];
-                view.units[1].flags |= UnitFlags::WEAPONS_OFF;
+                view.units[1].flags = view.units[1].flags.with(UnitFlags::WEAPONS_OFF, true);
                 view.units[3].energy = Some([Fixed::ZERO, Fixed::from_int(10)]);
             }
             assert_eq!(press(&feed, key), all, "{profile:?}: recharging, weapons off, short of energy");

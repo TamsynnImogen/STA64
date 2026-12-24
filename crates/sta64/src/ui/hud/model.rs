@@ -1897,10 +1897,11 @@ mod tests {
         assert_eq!(specials(false, false), 1, "without the key the button stays (greyed)");
     }
 
-    /// Fleet Operations 4 and Roots keep a researched special that is short of energy enabled, with its recharge
-    /// fill, on a ship or a station; research still greys it out, and the other profiles lock it. Invented names.
+    /// The Armada II family keeps a researched special that is short of energy enabled, on a ship or a station
+    /// (Fleet Operations 4 and Roots with its recharge fill); research still greys it out, and Native locks it.
+    /// Invented names.
     #[test]
-    fn a_recharging_special_stays_enabled_in_fo4_and_roots_once_researched() {
+    fn a_recharging_special_stays_enabled_once_researched() {
         let look = |profile: sta_content::Profile, class: &str, researched: bool| {
             let mut holder = UnitDef::new("special_holder", class);
             holder.special_energy_max = Fixed::from_int(10);
@@ -1929,11 +1930,15 @@ mod tests {
                 .find(|b| matches!(b.act, Act::Special(_) | Act::Target(TargetMode::Special(_)))).map(|b| b.look);
             (look, fill)
         };
-        use sta_content::Profile::{Fo4, Sta2Classic};
+        use sta_content::Profile::{Fo3, Fo4, Native, Sta2Classic};
         assert_eq!(look(Fo4, "craft", true), (Some(Look::Ready), Some(0.25)), "researched, short of energy: enabled with its fill");
         assert_eq!(look(Fo4, "starbase", true), (Some(Look::Ready), Some(0.25)), "a station takes the fill too");
         assert_eq!(look(Fo4, "craft", false).0, Some(Look::Locked), "not researched: greyed out");
-        assert_eq!(look(Sta2Classic, "craft", true), (Some(Look::Locked), None), "stock Armada II: no fill, locked");
+        for profile in [Sta2Classic, Fo3] {
+            assert_eq!(look(profile, "craft", true), (Some(Look::Ready), None), "{profile:?}: enabled, no fill");
+            assert_eq!(look(profile, "craft", false).0, Some(Look::Locked), "{profile:?}: not researched");
+        }
+        assert_eq!(look(Native, "craft", true), (Some(Look::Locked), None), "Native: locked");
     }
 
     #[test]
