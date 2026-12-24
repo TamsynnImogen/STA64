@@ -110,7 +110,7 @@ impl Weapons {
     /// mark for a higher-numbered team counts as well (Fleet Operations 3.x, 4.0 and Roots; read from
     /// the hooks, static). Every other reader asks the one bit (`invalid_for`).
     fn area_marked(&self, target: EntityId, team: PlayerId) -> bool {
-        team.0 < 32 && self.invalid.binary_search_by_key(&target, |r| r.0).is_ok_and(|i| self.invalid[i].1 >> team.0 != 0)
+        team.0 < 32 && self.invalid_teams(target) >> team.0 != 0
     }
 
     pub(crate) fn cannon_history_rec(&self) -> Record {
