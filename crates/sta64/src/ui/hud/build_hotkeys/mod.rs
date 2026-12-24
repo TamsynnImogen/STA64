@@ -67,7 +67,8 @@ fn pressed(map: &InputMap, feed: &HudFeed, input: &Input) -> Vec<(String, Vec<Ke
     }).collect()
 }
 
-/// The selected producer whose class a press for `item` asks, `None` when the press does nothing.
+/// The selected producer whose class a press for `item` asks, `None` when the press does nothing whatever the item's
+/// state: also for an item that needs a site while several units are selected.
 fn asked<'a>(feed: &'a HudFeed, rules: &BuildKeyRules, item: &str) -> Option<&'a UnitView> {
     let own = own_selection(feed);
     let first = *own.first()?;
@@ -82,6 +83,9 @@ fn asked<'a>(feed: &'a HudFeed, rules: &BuildKeyRules, item: &str) -> Option<&'a
         MixedProducers::FirstThenLastOther if !research && !model::lists_item(feed, first, item) => other?,
         _ => first,
     };
+    if own.len() > 1 && model::needs_site(feed, unit, item) {
+        return None;
+    }
     (model::lists_item(feed, unit, item) && has_keys(feed, rules, unit)).then_some(unit)
 }
 
@@ -97,15 +101,10 @@ pub(super) fn presses(stock: Option<&StockState>, feed: &HudFeed, input: &Input,
     for (item, _) in pressed(map, feed, input) {
         let Some(asked) = asked(feed, rules, &item) else { continue };
         let Some(act) = model::ready_item(feed, asked, &item) else { continue };
-        let own = own_selection(feed);
-        if matches!(act, Act::Build { site: true, .. }) {
-            if own.len() == 1 {
-                acts.push(act);
-            }
-        } else if yard_routing::routes(feed, queued) {
+        if matches!(act, Act::Build { site: true, .. }) || yard_routing::routes(feed, queued) {
             acts.push(act);
         } else {
-            acts.extend(own.into_iter().filter(|unit| has_keys(feed, rules, unit))
+            acts.extend(own_selection(feed).into_iter().filter(|unit| has_keys(feed, rules, unit))
                 .filter_map(|unit| model::ready_item(feed, unit, &item))
                 .filter(|act| matches!(act, Act::Build { site: false, .. })));
         }
@@ -131,10 +130,11 @@ pub(super) fn take_keys(
     doubles: Option<Res<DoubleClicks>>,
     bindings: Option<Res<KeyBindings>>,
     capture: Option<Res<crate::ui::theme::KitCapture>>,
+    paused: Option<Res<crate::ui::ingame_menu::PlayerPause>>,
     mut taken: ResMut<BuildKeys>,
 ) {
     let (Some(keys), Some(bindings)) = (keys, bindings) else { return };
-    if keys.get_just_pressed().next().is_none() || capture.is_some_and(|capture| capture.keyboard) {
+    if keys.get_just_pressed().next().is_none() || capture.is_some_and(|capture| capture.keyboard) || paused.is_some_and(|paused| paused.0) {
         return;
     }
     let Some((map, rules)) = source(stock.as_deref(), &feed) else { return };

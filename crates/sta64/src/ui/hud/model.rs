@@ -710,7 +710,7 @@ pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Bu
             && builder.and_then(|def| def.repair.allied_upgrade.as_deref()) == Some(it.odf.as_str())))
         .map(|it| {
             let definition = feed.content.as_deref().and_then(|db| db.unit(it.key));
-            let site = builder.zip(definition).is_some_and(|(b, product)| EntityKind::build_requires_site(b, product));
+            let site = needs_site(feed, b, &it.odf);
             let (crew, officers) = definition.map_or((0.0, 0.0), |d| (d.crew.to_f32(), d.build.officers.to_f32()));
             let cost = build_cost_text(&it.cost, &names, crew, officers);
             let verbose = match &it.why {
@@ -775,6 +775,12 @@ pub(super) fn lists_item(feed: &HudFeed, producer: &UnitView, odf: &str) -> bool
     feed.def(producer).is_some_and(|def| def.build.list.iter().any(|item| item.odf.eq_ignore_ascii_case(odf)))
         || research.zip(feed.content.as_deref()).is_some_and(|(slots, db)| slots.iter()
             .any(|&(_, key)| db.unit(key).is_some_and(|item| item.odf.eq_ignore_ascii_case(odf))))
+}
+
+/// Whether `producer` builds the item `odf` on a site the player picks.
+pub(super) fn needs_site(feed: &HudFeed, producer: &UnitView, odf: &str) -> bool {
+    let item = feed.content.as_deref().and_then(|db| db.unit(db.key(odf)?));
+    feed.def(producer).zip(item).is_some_and(|(builder, item)| EntityKind::build_requires_site(builder, item))
 }
 
 /// What a click on `producer`'s button for the item `odf` gives, whatever page is open; `None` when the item has no

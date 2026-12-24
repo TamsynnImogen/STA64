@@ -18,7 +18,7 @@ use crate::input::keys::{Action, KeyBindings};
 use crate::input::orders::{Aim, OrderTargets, order};
 use crate::input::where_point::{WaypointPath, WherePoint};
 use crate::sim_link::{CommandQueue, Selection, SimLink};
-use crate::ui::hud::{Armed, HudState, build_hotkeys};
+use crate::ui::hud::{Armed, ExternalFeed, HudPlugin, HudState, build_hotkeys};
 use crate::ui::ingame_menu::PlayerPause;
 
 /// J: a ship of both yards' lists and one that only the dock builds. K: a second ship of the yard. F10: a ship. L: one the technology
@@ -34,6 +34,7 @@ const RIG: u32 = 4;
 const SHIP: u32 = 5;
 const MODULES: u32 = 6;
 const LAB: u32 = 7;
+const RIG_TWO: u32 = 8;
 
 /// Own units as the constants number them, `selected` of them. The scout sets a `hotkeyLabel`.
 fn feed(profile: Profile, selected: &[u32]) -> HudFeed {
@@ -70,6 +71,7 @@ fn feed(profile: Profile, selected: &[u32]) -> HudFeed {
         units: vec![
             unit(YARD, "bk_yard"), unit(YARD_TWO, "bk_yard"), unit(DOCK, "bk_dock"), unit(RIG, "bk_rig"),
             unit(SHIP, "bk_ten"), unit(MODULES, "bk_modules"), unit(LAB, "bk_lab"),
+            unit(RIG_TWO, "bk_rig"),
         ],
         ..Default::default()
     };
@@ -282,10 +284,73 @@ fn an_item_takes_its_key_from_sta64s_own_fixed_keys_only_while_its_producer_is_s
         press(&mut ship, &[], KeyCode::F10);
         assert_eq!(ship.world().resource::<OwnTen>().0, 1, "{profile:?}");
     }
+    // Paused, nothing is built and the own key acts.
+    let mut paused = game(Profile::Fo4, &[YARD]);
+    paused.insert_resource(PlayerPause(true));
+    assert!(press(&mut paused, &[], KeyCode::F10).is_empty());
+    assert_eq!(paused.world().resource::<OwnTen>().0, 1);
     // An item that cannot be built now keeps its key all the same.
     let mut late = game_of(feed(Profile::Fo4, &[YARD]), native(Some("bc_bk_late {\n+ keyboard F10\n}\n")));
     assert!(press(&mut late, &[], KeyCode::F10).is_empty());
     assert_eq!(late.world().resource::<OwnTen>().0, 0);
+}
+
+#[test]
+fn a_station_leaves_its_key_alone_while_several_units_are_selected() {
+    for profile in FAMILY {
+        // Two construction ships, and one with a ship beside it.
+        for beside in [RIG_TWO, SHIP] {
+            let mut app = game_of(feed(profile, &[RIG, beside]), native(Some("bc_bk_yard {\n+ keyboard F1\n}\n")));
+            let given = press(&mut app, &[], KeyCode::F1);
+            assert!(matches!(given[..], [CommandKind::Order(Order::Formation { .. })]), "{profile:?} {beside}: {given:?}");
+            assert!(app.world().resource::<HudState>().placing.is_none(), "{profile:?} {beside}");
+        }
+        let mut alone = game_of(feed(profile, &[RIG]), native(Some("bc_bk_yard {\n+ keyboard F1\n}\n")));
+        assert!(press(&mut alone, &[], KeyCode::F1).is_empty(), "{profile:?}");
+        assert!(alone.world().resource::<HudState>().placing.is_some(), "{profile:?}");
+    }
+}
+
+/// The key goes down as the window reports it, through [`HudPlugin`]'s own schedule: the item takes it before any
+/// `Update` system reads it, and only while the match takes keys.
+#[test]
+fn the_plugin_takes_an_items_key_before_the_games_own_keys_and_only_in_play() {
+    use bevy::input::{ButtonState, keyboard::{Key, KeyboardInput, NativeKey}};
+    // The builds F10 gives and how often STA64's own F10 key saw it, after `set` changed the match.
+    let ten = |set: &dyn Fn(&mut World)| {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+        crate::app::configure_sets(&mut app);
+        app.insert_resource(UiProfile::Armada2).insert_resource(super::tests::config()).insert_resource(feed(Profile::Sta2Classic, &[YARD]))
+            .insert_resource(ExternalFeed).insert_resource(Selection(vec![EntityId(YARD)]))
+            .init_resource::<KeyBindings>().init_resource::<OwnTen>()
+            .add_plugins(HudPlugin)
+            .add_systems(Update, |keys: FunctionKeys, mut seen: ResMut<OwnTen>| seen.0 += usize::from(keys.just_pressed(KeyCode::F10)));
+        app.update();
+        app.world_mut().resource_mut::<StockState>().native = native(Some(MAP));
+        set(app.world_mut());
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::F10, logical_key: Key::Unidentified(NativeKey::Unidentified), state: ButtonState::Pressed,
+            text: None, repeat: false, window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        let given = app.world().resource::<CommandQueue>().0.clone();
+        // Held on, the key is nobody's press.
+        app.update();
+        assert!(app.world().resource::<BuildKeys>().0.is_empty());
+        (builds(&app, &given), app.world().resource::<OwnTen>().0)
+    };
+    assert_eq!(ten(&|_| {}), (vec![one(YARD, "bk_ten")], 0));
+    let closed: [(&str, &dyn Fn(&mut World)); 5] = [
+        ("in-game menu", &|w| w.insert_resource(crate::ui::ingame_menu::InGameMenu { open: true, ..Default::default() })),
+        ("chat", &|w| w.insert_resource(crate::cheats::input::CheatInput { open: true, ..Default::default() })),
+        ("pause", &|w| w.insert_resource(PlayerPause(true))),
+        ("cutscene", &|w| w.insert_resource(crate::ui::presentation::CineractiveState { on: true, ..Default::default() })),
+        ("editor", &|w| w.insert_resource(crate::editor::Editing::default())),
+    ];
+    for (name, set) in closed {
+        assert_eq!(ten(set), (Vec::new(), 1), "{name}");
+    }
 }
 
 #[test]

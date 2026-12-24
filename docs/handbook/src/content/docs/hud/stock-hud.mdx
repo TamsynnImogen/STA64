@@ -545,7 +545,8 @@ bc_my_ship {
 - Each press gives one item to every selected producer of the class. Yard
   routing (`A2FOMultiYardBuild`) still picks one yard.
 - A construction ship, or an evolving craft with a station, starts the
-  placement. That needs a single selected unit.
+  placement. That needs a single selected unit; with more, the item leaves its
+  key alone.
 - Many items can share a key: the producer's build list tells them apart. If a
   producer builds two items with one key, a press builds both. A command or a
   special weapon on the same key acts too.
