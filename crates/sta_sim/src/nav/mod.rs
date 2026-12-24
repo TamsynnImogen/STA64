@@ -111,7 +111,7 @@
 //! a pocket of fewer than [`POCKET`] cells (wedged between solids, its grid
 //! cell blocked) is left to SIM-21 rather than stopped.
 //!
-//! Grids, fields and nearest-cell answers are cached by the full set of
+//! Grids, fields, paths and nearest-cell answers are cached by the full set of
 //! inputs that build them ([`grid::Spec`] equality and exact keys), never by
 //! a hash (or, for a grid, equal cell costs), so the cache cannot change a result (a grid whose cells equal a
 //! cached one's is that one: a solid that moves less than a cell, as an orbiting
@@ -155,11 +155,27 @@ const POCKET: u32 = 16;
 const GRIDS: usize = 24;
 const FIELD_CELLS: usize = 8 << 20;
 const NEAREST: usize = 256;
+/// Path cells kept in all (about 4 MB; a [`Way`]).
+const WAY_CELLS: usize = 1 << 18;
+/// The most cells one of them holds: several looks ahead, so it serves the craft along it.
+const WAY: usize = 4 * LOOK;
 /// The highest cell cost (a modded `pathing_cost` of 1e9 stays ordered).
 const MAX_COST: i64 = 1 << 30;
 
 /// `(grid id, component, target x, target z)`.
 type NearestKey = (u64, u32, i64, i64);
+
+/// The path from one cell towards a goal: all a plan reads of a field. It is far smaller than the
+/// field, so craft with more goals between them than the fields kept (a large group move, each
+/// follower with its own point) do not search every field again each tick (#2669).
+struct Way {
+    grid: u64,
+    goal: u32,
+    /// Each cell of the descent with its cost to go, the start first, up to [`WAY`] cells. The
+    /// descent from a cell does not depend on how it was reached, so the rest of the way from
+    /// any of them is that cell's own.
+    cells: Vec<(u32, u64)>,
+}
 
 /// Grids and fields from earlier ticks; a memo, outside the digest.
 #[derive(Clone, Default)]
@@ -170,9 +186,13 @@ pub(crate) struct Cache {
     fields: Vec<(u64, Arc<Field>)>,
     /// `(grid id, component, target x, target z)` -> the cells of the nearest band.
     nearest: Vec<(NearestKey, Arc<[u32]>)>,
+    /// Paths read from the fields, most recent first.
+    ways: Vec<Arc<Way>>,
     next: u64,
     /// Grids built (not found), for the tests.
     builds: u64,
+    /// Fields searched from the start (not found), for the tests.
+    searches: u64,
     /// The planner's view of the map's nebulae.
     nebula_plan: Option<Arc<nebulae::NebulaPlan>>,
     /// ADR 0011 G5, the solids rule: the formation followers filing behind their leader this
@@ -259,6 +279,7 @@ impl Cache {
             let gone: Vec<u64> = self.grids.drain(GRIDS..).map(|(id, _)| id).collect();
             self.fields.retain(|(id, _)| !gone.contains(id));
             self.nearest.retain(|(k, _)| !gone.contains(&k.0));
+            self.ways.retain(|w| !gone.contains(&w.grid));
         }
         (id, g)
     }
@@ -277,6 +298,7 @@ impl Cache {
             self.fields.insert(0, e.clone());
             return e.1;
         }
+        self.searches += 1;
         let mut f = grid.field(goal);
         f.settle(grid, start);
         let f = Arc::new(f);
@@ -294,6 +316,41 @@ impl Cache {
             .max(1);
         self.fields.truncate(keep);
         f
+    }
+
+    /// The path from `start` towards `goal` on grid `id`, [`LOOK`] cells at least or as far as
+    /// it goes: the [`Way`] and where in it `start` is.
+    /// `None` when the goal cannot be reached.
+    fn way(&mut self, id: u64, grid: &Grid, goal: u32, start: u32) -> Option<(Arc<Way>, usize)> {
+        let found = self.ways.iter().enumerate().find_map(|(i, w)| {
+            let same = w.grid == id && w.goal == goal;
+            let at = same.then(|| w.cells.iter().position(|c| c.0 == start)).flatten()?;
+            // Enough of it left for a plan: a look ahead, or all there is.
+            (w.cells.len() - at > LOOK || w.cells.len() < WAY).then_some((i, at))
+        });
+        if let Some((i, at)) = found {
+            self.ways[..=i].rotate_right(1);
+            return Some((self.ways[0].clone(), at));
+        }
+        let field = self.field(id, grid, goal, start);
+        if !field.reaches(start) {
+            return None;
+        }
+        let mut cells = vec![(start, field.dist(start))];
+        let mut k = start;
+        while cells.len() < WAY && let Some(n) = grid.descend(&field, k) {
+            cells.push((n, field.dist(n)));
+            k = n;
+        }
+        self.ways.insert(0, Arc::new(Way { grid: id, goal, cells }));
+        // Keep the newest within the cell budget (the newest always stays).
+        let mut kept = 0;
+        let keep = self.ways.iter().position(|w| {
+            kept += w.cells.len();
+            kept > WAY_CELLS
+        });
+        self.ways.truncate(keep.unwrap_or(self.ways.len()).max(1));
+        Some((self.ways[0].clone(), 0))
     }
 
     fn nearest(&mut self, id: u64, grid: &Grid, component: u32, t: Vec3, from: u32) -> Option<u32> {
@@ -1348,10 +1405,10 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     if exact && lead > Fixed::ZERO && within(p, t, lead) {
         return Plan::Keep;
     }
-    let field = cache.field(id, &grid, goal, start);
-    if !field.reaches(start) {
+    let Some((way, at)) = cache.way(id, &grid, goal, start) else {
         return Plan::Keep;
-    }
+    };
+    let way = &way.cells[at..];
     // String pulling: the farthest cell along the path the unit can fly to
     // in a straight line costing no more than the path does to get there,
     // with the time that path's bends lose (ADR 0011 G15), plus a cell of the
@@ -1360,7 +1417,7 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     // than half a cell (or the lead) are passed over, so kinematics never
     // arrives on an aim point.
     let near = (cell / Fixed::from_int(2)).max(lead);
-    let base = field.dist(start);
+    let base = way[0].1;
     *left = Some(way_left(base, grid.spec.cell, grid.spec.default_cost));
     let slack = grid::ORTHOGONAL * u64::from(grid.cost(start).max(grid.spec.default_cost));
     let mut k = start;
@@ -1370,10 +1427,7 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     let mut bends = Bends::new(costing.bend_cost(&grid.spec));
     // The cells the straight leg reaches at no more than the path's cost, nearest first.
     let (mut straight, mut count) = ([Vec3::ZERO; LOOK], 0);
-    for _ in 0..LOOK {
-        let Some(n) = grid.descend(&field, k) else {
-            break;
-        };
+    for &(n, rest) in way.iter().skip(1).take(LOOK) {
         bends.step(&grid, k, n);
         k = n;
         let c = grid.centre(k, t.y);
@@ -1381,7 +1435,7 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
         if !within(p, c, near) {
             beyond.get_or_insert(c);
         }
-        let path = base.saturating_sub(field.dist(k)).saturating_add(bends.total);
+        let path = base.saturating_sub(rest).saturating_add(bends.total);
         if grid
             .line_cost(p, c)
             .is_some_and(|line| line <= path.saturating_add(slack))
