@@ -1,4 +1,4 @@
-# PR #0: The cargo text of a selected freighter is the game's own
+# PR #2651: The cargo text of a selected freighter is the game's own
 
 Armada I and STA64's own HUD look are unchanged. Evidence for the original's side: read from the executables, static. Not measured in a running game.
 
