@@ -119,7 +119,7 @@ pub(super) fn closes(stock: Option<&StockState>, feed: &HudFeed, page: Page, sit
         Page::Build => site || model::builder(feed).and_then(|first| feed.def(first))
             .is_some_and(|def| def.is_evolver() || def.class.0 == "research"),
         Page::Formations | Page::Orders => true,
-        Page::Native(id) => !stock.and_then(|stock| stock.native.menu_name(id)).is_some_and(|name| name.eq_ignore_ascii_case("ai")),
+        Page::Native(id) => !stock.is_some_and(|stock| toggles::ai_menu(stock, id)),
         Page::Top | Page::Modules(_) | Page::Communications(_) | Page::VesselLog => false,
     }
 }
