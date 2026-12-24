@@ -1121,12 +1121,12 @@ mod tests {
         assert_eq!(images.get(&nearest).unwrap().sampler, ImageSampler::nearest());
         assert_eq!(images.get(&linear).unwrap().sampler, ImageSampler::linear());
         assert_eq!(images.get(&nearest).unwrap().data, images.get(&linear).unwrap().data);
-        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 2);
+        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 3, "two samplings and the missing texture");
         assert_eq!(app.world().resource::<GuiSprites>().resolved.len(), 6);
         app.update();
         assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, nearest);
         assert_eq!(app.world().get::<ImageNode>(smooth_panel).unwrap().image, linear);
-        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 2);
+        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 3, "two samplings and the missing texture");
         app.world_mut().get_mut::<GuiImage>(panel).unwrap().sampling = GuiImageSampling::Linear;
         app.update();
         assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, linear);
