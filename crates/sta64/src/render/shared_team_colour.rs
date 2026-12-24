@@ -7,7 +7,8 @@
 //!   whatever drew the model; there is no team colour per model. It starts pure green when the engine starts.
 //! - **Who sets it.** Only the generic object draw writes it: each object writes its own team colour (its race's in a
 //!   scripted mission, `render::race_colours`) just before its model is drawn, before the view test, so an object
-//!   off screen writes it too. Objects drawn as a holographic projection write nothing. Background planets, a
+//!   off screen writes it too. An object the local player does not see, and one past the object culling distance
+//!   from the camera ([`within_draw_distance`]), is skipped and writes nothing. Objects drawn as a holographic projection write nothing. Background planets, a
 //!   construction rig's placement ghost and the other objects drawn some other way do not count.
 //! - **Order.** The object pass goes through the object list newest first, so its last writer is the **oldest** object
 //!   the local player sees. Ordnance is drawn after the object pass, so every ordnance drawn as its model
@@ -17,12 +18,16 @@
 //!   own: it takes the colour of the object drawn just before it, the nearest newer one; when it is the newest, the
 //!   colour the frame before ended with.
 //!
+//! The order, the projection's colour, the carried colour of the newest projection, and that fogged and far objects do
+//! not count while near ones off screen do: measured in Roots; the rest of the family runs the same routine (static).
+//!
 //! STA64's objects are ordered by their sim id, which only grows, so "oldest" is the lowest [`EntityId`]; the objects
 //! seen are the ones the client draws for the sim ([`SimEntities`]).
 //!
-//! INTERIM, not read or not measured (one bench frame would confirm them, docs/todo/odf-shared-team-colour.md):
-//! - three object flags that skip an object in the pass or skip its colour are not mapped to STA64 state; here an
-//!   object counts unless its root is hidden, it is drawn as a projection or its class is `background_obj`;
+//! An object counts unless its root is hidden (class- or script-hidden, or out of sight), it is too far away, it is
+//! drawn as a projection or its class is `background_obj`.
+//!
+//! INTERIM, not read or not measured (docs/todo/odf-shared-team-colour.md):
 //! - that the sim's id order matches the original's creation order for map objects (the original creates a map's
 //!   objects in the map file's order, first, so usually one of them is the oldest);
 //! - the colour carried into a frame: debris chunks, building effects and 3D text also write the colour after the
@@ -37,7 +42,9 @@ use bevy::prelude::*;
 use sta_core::EntityId;
 
 use crate::game::mission_host::MissionRun;
+use crate::map::MainCamera;
 use crate::render::appearance::ModelPart;
+use crate::render::cull::{CullParams, ScriptView};
 use crate::render::hulls::{HullMaterial, HullSource};
 use crate::render::fx::a1::OrdnanceModel;
 use crate::render::model_scene::TeamPart;
@@ -87,6 +94,29 @@ pub fn projection_colour(writers: &[(EntityId, Color)], projected: EntityId, car
     writers.iter().filter(|w| w.0 > projected).min_by_key(|w| w.0).map_or(carried, |w| w.1)
 }
 
+/// The model radius over which a big craft, station or planet is drawn from proportionally farther away (read from the
+/// executable, static).
+const BIG_RADIUS: f32 = 100.0;
+
+/// Whether the object pass reaches an object `distance` from the camera ([`CullParams::distance`]): not past the
+/// object culling distance, which grows with the model radius for craft, stations and planets over [`BIG_RADIUS`]
+/// (read from the executable, static; the Roots bench points fit it). Fleet Operations 4 and Roots draw a class with
+/// `renderIgnoreCameraDistance` at any distance (hook, static).
+fn within_draw_distance(limits: &CullParams, distance: f32, profile: sta_content::Profile, def: Option<&sta_content::UnitDef>) -> bool {
+    use sta_content::Profile;
+    if !limits.object_culling {
+        return true;
+    }
+    let Some(def) = def else { return distance <= limits.cull };
+    if matches!(profile, Profile::FleetOps4 | Profile::Fo4) && def.raw.bool("renderIgnoreCameraDistance") == Some(true) {
+        return true;
+    }
+    let grows = def.class.is_craft() || def.class.is_station() || matches!(def.class.0.as_str(), "planet" | "planet_obj");
+    let radius = def.radius.to_f32();
+    let limit = if grows && radius > BIG_RADIUS { limits.cull * radius / BIG_RADIUS } else { limits.cull };
+    distance <= limit
+}
+
 /// Each frame: the objects that write the shared colour, the colour the pass ends with, and each running projection's
 /// colour. Runs after the units view is placed (`render::units`).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -98,17 +128,23 @@ pub(crate) fn update(
     map_teams: Option<Res<MapTeamColours>>,
     map: Res<SimEntities>,
     mut shared: ResMut<SharedTeamColour>,
-    roots: Query<(Option<&TeamColour>, Option<&Visibility>, Option<&ProjectionVisual>), Without<ProjectedModel>>,
+    limits: Option<Res<CullParams>>,
+    script: Option<Res<ScriptView>>,
+    camera: Query<&GlobalTransform, MainCamera>,
+    roots: Query<(Option<&TeamColour>, Option<&Visibility>, Option<&ProjectionVisual>, Option<&Transform>), Without<ProjectedModel>>,
     mut projected: Query<&mut TeamColour, With<ProjectedModel>>,
 ) {
     if content.as_ref().is_some_and(|c| !shares_team_colour(c.0.profile())) {
         return;
     }
     let view = link.curr();
+    // With no camera or no limits (a headless view) nothing is too far.
+    let limits = limits.map(|l| script.map_or(*l, |s| l.with_script(&s)));
+    let eye = camera.single().ok().map(|c| c.translation());
     let mut writers: Vec<(EntityId, Color)> = Vec::new();
     let mut projections: Vec<(EntityId, Entity)> = Vec::new();
     for (&id, &e) in &map.0 {
-        let Ok((colour, visibility, projection)) = roots.get(e) else { continue };
+        let Ok((colour, visibility, projection, place)) = roots.get(e) else { continue };
         if visibility == Some(&Visibility::Hidden) {
             continue;
         }
@@ -118,6 +154,11 @@ pub(crate) fn update(
         }
         let Some(unit) = view.unit(id) else { continue };
         let def = content.as_ref().and_then(|c| c.0.unit(unit.def));
+        if let (Some(content), Some(limits), Some(eye), Some(place)) = (&content, &limits, eye, place)
+            && !within_draw_distance(limits, CullParams::distance(eye, place.translation), content.0.profile(), def)
+        {
+            continue;
+        }
         if def.is_some_and(|d| d.class.0.eq_ignore_ascii_case("background_obj")) {
             continue;
         }
