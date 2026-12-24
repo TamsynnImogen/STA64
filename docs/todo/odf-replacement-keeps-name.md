@@ -1,4 +1,4 @@
-# A ship that is replaced or upgraded keeps its name (PR #0)
+# A ship that is replaced or upgraded keeps its name (PR #2620)
 
 ## Needs your check
 

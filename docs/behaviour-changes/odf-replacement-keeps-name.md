@@ -1,4 +1,4 @@
-# PR #0: A ship that is replaced or upgraded keeps its name
+# PR #2620: A ship that is replaced or upgraded keeps its name
 
 Evidence grade: read from the executables (Armada I, stock Armada II) and the Fleet Operations hooks (3.x, 4.0, Roots), static, with synthetic regression tests. Nothing was measured in a running game. Derived, not read separately: the stock evolving, separating and copying routines and the name setter as they run under Fleet Operations and Roots (unchanged there). Roots' evolver was read: it leaves the name out.
 
