@@ -2691,6 +2691,7 @@ CrewCost = -30
         raise.range = Fixed::from_int(200);
         raise.energy_cost = Fixed::from_int(10);
         raise.refire = 4;
+        raise.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         raise.a2_special = Some(A2SpecialDef {
             effect: A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Nebula, growth: 300, shrink: 0, scale: Fixed::ONE }),
             target: A2Target::Immediate, duration: 7, flight: 100, max_targets: 1, hit_condition: 0, projectile: false,

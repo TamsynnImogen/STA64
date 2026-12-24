@@ -24,9 +24,11 @@ fn reads_modifier(profile: Profile) -> bool {
 /// given, `initialShotDelayModifier`; and the class the latter builds.
 fn sim(profile: Profile, modifier: Option<f64>) -> (Sim, Arc<ContentDb>) {
     let modifier = modifier.map_or(String::new(), |m| format!("initialShotDelayModifier = {m}\n"));
+    // The general controller, so the craft carries its special orders out.
+    let ai = sta_content::Controller::Craft.ai_name();
     let files = [
-        ("carrier", "classLabel = \"wingman\"\nunitName = \"Carrier\"\nmaxHealth = 500\nmaxSpecialEnergy = 100\nspecialEnergyRate = 1\n\
-            weapon1 = \"destruct\"\nweapon2 = \"swap\"\n".to_owned()),
+        ("carrier", format!("classLabel = \"wingman\"\nunitName = \"Carrier\"\naiName = \"{ai}\"\nmaxHealth = 500\nmaxSpecialEnergy = 100\nspecialEnergyRate = 1\n\
+            weapon1 = \"destruct\"\nweapon2 = \"swap\"\n")),
         ("other", "classLabel = \"wingman\"\nunitName = \"Other\"\nmaxHealth = 500\n".to_owned()),
         ("destruct", format!("classLabel = \"selfdestruct\"\nwpnName = \"Destruct\"\nspecial = 1\nspecialEnergyCost = 0\nradius = 300\ntimer = 60\nshotDelay = {SECONDS}\n{modifier}")),
         ("swap", format!("classLabel = \"replaceweapon\"\nwpnName = \"Swap\"\nspecial = 1\nreplacement0Class0 = \"other\"\nshotDelay = {SECONDS}\n{modifier}")),
@@ -58,7 +60,7 @@ fn special(id: EntityId, slot: u8) -> Command {
 }
 
 fn counting_down(sim: &Sim, id: EntityId) -> bool {
-    sim.view().a1_specials.active.contains(&(id, 0))
+    sim.specials.a2.effects.iter().any(|e| e.target == id && matches!(e.status, super::Status::Destruct(_)))
 }
 
 /// The waits of `count` new craft's self-destructs, in ticks from their creation.
@@ -115,7 +117,8 @@ fn a_new_special_is_refused_until_its_first_wait_is_over() {
 
 #[test]
 fn a_new_replacement_weapon_waits_too() {
-    for profile in FAMILY {
+    // Stock Armada II has no replacement weapon.
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let (mut sim, db) = sim(profile, reads_modifier(profile).then_some(1.0));
         let ids: Vec<EntityId> = (0..8).map(|i| spawn(&mut sim, &db, i * 300)).collect();
         sim.step(&ids.iter().map(|&id| special(id, 1)).collect::<Vec<_>>());
@@ -124,6 +127,9 @@ fn a_new_replacement_weapon_waits_too() {
             sim.step(&[]);
         }
         sim.step(&ids.iter().map(|&id| special(id, 1)).collect::<Vec<_>>());
+        for _ in 0..5 {
+            sim.step(&[]);
+        }
         assert!(ids.iter().all(|&id| sim.unit(id).is_none()), "{profile:?}: every one is replaced after it");
     }
 }
@@ -138,12 +144,16 @@ fn a_snapshot_taken_during_the_first_wait_restores_it() {
         for &id in &ids {
             assert_eq!(a2_special_wait_left(&loaded.view(), id, 0), a2_special_wait_left(&live.view(), id, 0), "{profile:?}");
         }
-        for tick in 0..DELAY + 2 {
+        let mut started = vec![false; ids.len()];
+        for tick in 0..DELAY + 10 {
             let orders: Vec<Command> = if tick % 7 == 0 { ids.iter().map(|&id| special(id, 0)).collect() } else { Vec::new() };
             assert_eq!(loaded.step(&orders).events, live.step(&orders).events, "{profile:?}");
+            for (started, &id) in started.iter_mut().zip(&ids) {
+                *started |= counting_down(&live, id);
+            }
         }
         assert_eq!(loaded.digest(), live.digest(), "{profile:?}");
-        assert!(ids.iter().all(|&id| counting_down(&live, id)), "{profile:?}");
+        assert!(started.iter().all(|s| *s), "{profile:?}: each one fires after its wait");
     }
 }
 

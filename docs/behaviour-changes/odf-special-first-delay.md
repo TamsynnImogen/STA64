@@ -4,7 +4,7 @@ Evidence grade: read from the executables and the hooks, static; the effect of `
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
-| first use of a new ship's special or replacement weapon | Sta2Classic, FO3 | ready on the first tick | after a random share of `shotDelay` | every weapon is built with its timer running |
+| first use of a new ship's special weapon, or its replacement weapon (Fleet Operations only) | Sta2Classic, FO3 | ready on the first tick | after a random share of `shotDelay` | every weapon is built with its timer running |
 | the same, `initialShotDelayModifier` | FO4, Roots | ignored for these weapons | 0: ready at once; above 0: that share of `shotDelay`; below 0: a random time up to that share; absent: as -1 | the hooks scale the first timer with the key |
 | first shot of a cannon with numbered delays (`shotDelay0` and on) | FO4, Roots | after `shotDelay0` | after `shotDelay` times `initialShotDelayModifier`, as for every weapon | measured on effect objects in Roots; Evolution's hook reads the key the same way |
 | recharge fill of a new ship's special button | FO4, Roots | full | shows the first wait | the fill reads the weapon's timer |
