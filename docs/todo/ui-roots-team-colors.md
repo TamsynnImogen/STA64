@@ -7,4 +7,4 @@
 ## Follow-ups
 
 - [ ] Evolution (FO 4.0): the original has the same setting with the same default off, but hides its check box, so by the reading it draws no team colours either (read from the executable, static). STA64 still draws them there. Decide whether Evolution follows, and whether the box is then shown.
-- [ ] In the original a switch changes the colours at once but `_ntc` textures only when a model is next read; STA64 switches both at once. Accepted unless someone misses it.
+- [ ] In the original a switch changes the colours at once but `_ntc` textures only when a model is next read; STA64 switches both at once. Decide whether this is an accepted difference (docs/DIFFERENCES.md) or whether textures should wait too.
