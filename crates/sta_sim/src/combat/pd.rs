@@ -421,7 +421,7 @@ impl Pd {
                 return true;
             }
             let ordnance = projectile.ordnance_name.as_deref().unwrap_or(&projectile.odf);
-            if weapon.ordnance_defence_targets.as_ref().is_some_and(|lookup| {
+            if weapon.valid_targets.as_ref().is_some_and(|lookup| {
                 super::hit_roll::row(lookup, ordnance).unwrap_or(lookup.base) != Fixed::ONE
             }) {
                 return true;
@@ -563,7 +563,7 @@ fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
 
     let mut intercept = WeaponDef::new("defence", "ordnancedefenseweapon", WeaponKind::PointDefence);
     intercept.range = Fixed::from_int(30);
-    intercept.ordnance_defence_targets = Some(Lookup {
+    intercept.valid_targets = Some(Lookup {
         base: Fixed::ONE,
         rows: vec![(Arc::from("ignored"), Fixed::ZERO)].into(),
     });

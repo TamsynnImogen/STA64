@@ -2207,8 +2207,10 @@ pub struct WeaponDef {
     pub ordnance_defence: bool,
     /// In-flight ordnance class name from `ordName`, for Fleet Ops target lookups.
     pub ordnance_name: Option<String>,
-    /// `validTargets` on a Fleet Operations ordnance-defence weapon.
-    pub ordnance_defence_targets: Option<Lookup>,
+    /// `validTargets` (Fleet Operations hooks): the weapon shoots a target only when the entry of the
+    /// target's own class, else the base value, is exactly one (`sta_sim::combat::hit_roll::valid_target`).
+    /// An ordnance-defence weapon looks up the incoming ordnance's class. `None`: the key is absent, every target.
+    pub valid_targets: Option<Lookup>,
     /// Indexed reloads used by a Fleet Operations CannonImp mount.
     pub cannon_cycle: Option<CannonCycleDef>,
     pub cannon_targets: Option<CannonTargets>,
@@ -2994,7 +2996,7 @@ impl WeaponDef {
             ignore_shot_delay_effects: false,
             ordnance_defence: false,
             ordnance_name: None,
-            ordnance_defence_targets: None,
+            valid_targets: None,
             cannon_cycle: None,
             cannon_targets: None,
             a1_area_cannon: None,

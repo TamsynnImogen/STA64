@@ -39,6 +39,8 @@ pub(crate) mod pd_tests;
 #[cfg(test)]
 mod hit_roll_tests;
 #[cfg(test)]
+mod valid_targets_tests;
+#[cfg(test)]
 mod crew_delay_tests;
 #[cfg(test)]
 mod beam_end_tests;

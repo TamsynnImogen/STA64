@@ -1231,7 +1231,8 @@ impl Sim {
             && !tech_beam_full(w, def, self.specials.assimilated(id).count())
             && (self.specials.assimilated(id).any(|key| key == w.key) || a1::researched_in_world(db, &self.units, dip, &caster, w));
         let unready = self.a2_special_unready(db, id, slot);
-        if !may_use || !unready && self.a2_trigger_allows(db, &caster, def, w, dip) && self.a2_special_in_reach(db, id, slot, target) {
+        let refused = self.a2_special_refuses(db, id, slot, target);
+        if !may_use || !refused && !unready && self.a2_trigger_allows(db, &caster, def, w, dip) && self.a2_special_in_reach(db, id, slot, target) {
             return false;
         }
         if target != Target::None {
@@ -1274,6 +1275,18 @@ impl Sim {
         }
     }
 
+    /// Whether the `validTargets` of `id`'s special in `slot` keeps it from firing at `target`. The engine's
+    /// special shot asks it first and leaves the order standing: the order is accepted, the craft closes in and
+    /// does not fire until another order or the target's loss ends it (read from the hooks and the executable,
+    /// static).
+    pub(crate) fn a2_special_refuses(&self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> bool {
+        let Target::Entity(target) = target else { return false };
+        let weapon = self.units.get(id).and_then(|u| db.unit(u.def))
+            .and_then(|def| weapon_at_with(db, def, slot, self.specials.assimilated(id)));
+        let Some(((_, w, _), t)) = weapon.zip(self.units.get(target)) else { return false };
+        !crate::combat::hit_roll::valid_target(db, w, t)
+    }
+
     pub(crate) fn order_a2_special(
         &mut self,
         db: &ContentDb,
@@ -1290,6 +1303,9 @@ impl Sim {
             || caster.hull[0] <= Fixed::ZERO
             || caster.is_unfinished()
         {
+            return Some(false);
+        }
+        if self.a2_special_refuses(db, id, slot, target) {
             return Some(false);
         }
         // CannonImp stores the selected entity's world position at firing

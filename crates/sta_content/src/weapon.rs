@@ -696,8 +696,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     if kind == WeaponKind::Projectile {
         d.ordnance_name = r.text("ordName").map(|name| name.trim().to_ascii_lowercase());
     }
-    if d.ordnance_defence {
-        d.ordnance_defence_targets = lookup(&mut r, "validTargets");
+    // Every weapon class of the Fleet Operations hooks reads `validTargets`; absent, everything is a valid target. The
+    // stock engines have no such key (read from the hooks and the executables, static).
+    if fo_hook || d.ordnance_defence {
+        d.valid_targets = lookup(&mut r, "validTargets");
     }
     if own == "cannonimp" {
         if fo_hook && ["baseTargets", "maxExtraTargets", "usePrimaryTarget", "targetLoop", "targetSelf", "autoTargetClosest", "hitMode", "hitInvalid", "hitCloaked"]
@@ -2231,6 +2233,29 @@ mod look_tests {
         let w = sta_odf::resolve("w", &mut |_| Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned())).unwrap();
         let o = sta_odf::resolve("o", &mut |_| Some(format!("classLabel = \"{class}\"\n{body}"))).unwrap();
         weapon_def_for_profile("w", &w, Some(&o), profile, false, &mut Vec::new()).0
+    }
+
+    /// `validTargets`: every weapon class of the three hooks reads it, with its base value and rows; without the key a
+    /// weapon has the table of the file it includes, and none when no file sets one. The stock games have no such key.
+    #[test]
+    fn valid_targets_is_read_for_every_weapon_class_under_the_hooks_only() {
+        let load = |profile, name: &str| {
+            let source = |file: &str| match file.trim_end_matches(".odf") {
+                "first" => Some("classLabel = \"cannon\"\nvalidTargets = 0\n\"fx_listed\" 1.0\n".to_owned()),
+                "second" => Some("#include \"first.odf\"\n".to_owned()),
+                "plain" => Some("classLabel = \"launcher\"\n".to_owned()),
+                _ => None,
+            };
+            let w = sta_odf::resolve(name, &mut |file| source(file)).unwrap();
+            weapon_def_for_profile(name, &w, None, profile, false, &mut Vec::new()).0.valid_targets
+        };
+        for profile in crate::Profile::ALL {
+            for name in ["first", "second"] {
+                let table = load(profile, name).map(|t| (t.base, t.iter().map(|(n, v)| (n.to_string(), v)).collect::<Vec<_>>()));
+                assert_eq!(table, profile.has_fo_hook().then(|| (Fixed::ZERO, vec![("fx_listed".to_owned(), Fixed::ONE)])), "{profile:?} {name}");
+            }
+            assert_eq!(load(profile, "plain"), None, "{profile:?}");
+        }
     }
 
     /// #1958: `showOnlyIfHasTech` is read by the 3.x hook only; Evolution, Roots and the stock games have no reader.

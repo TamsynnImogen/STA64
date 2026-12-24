@@ -272,6 +272,21 @@ fn automatic_specials_pass_over_a_marked_enemy_unless_the_weapon_ignores_the_mar
     }
 }
 
+/// `validTargets`: the computer's special passes over a target its table leaves out (read from the hooks and the
+/// executable, static).
+#[test]
+fn automatic_specials_pass_over_a_class_the_table_leaves_out() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (base, cast) in [(Fixed::ZERO, false), (Fixed::ONE, true)] {
+            let (mut sim, _, [first, _], _) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity,
+                |w| w.valid_targets = Some(sta_content::Lookup { base, rows: Vec::new().into() }),
+            );
+            assert_eq!(casts(&sim.step(&[])).contains(&first), cast, "{profile:?} base {base:?}");
+        }
+    }
+}
+
 /// The Fleet Operations hooks and Roots keep the stock Armada II choice: their computer craft use
 /// their specials too.
 #[test]

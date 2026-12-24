@@ -270,6 +270,7 @@ impl Sim {
             EngineeringTeam => {
                 combat.ally_support(weapon.range).filter(|target| {
                     a1::target_allowed(weapon, data.kind, target.kind == EntityKind::Craft, Relation::Ally)
+                        && crate::combat::hit_roll::valid_target(db, weapon, target)
                         && target.hull[0] >= Fixed::from_int(100) && shield_ratio(target, armada_one) < data.shields_returned
                 }).map(|target| (data.shields_returned - shield_ratio(target, armada_one), Target::Entity(target.id))).max_by_key(|(score, target)| {
                     let Target::Entity(id) = target else { unreachable!() };
@@ -336,7 +337,8 @@ impl Sim {
         // the executable, static). Armada I (not measured) keeps STA64's lowest id.
         let mut best: Option<(Fixed, &Entity)> = None;
         for target in choices.into_iter().flatten()
-            .filter(|target| a2::target_in_reach(db, weapon, rule, caster, target, dip, weapon.range))
+            .filter(|target| a2::target_in_reach(db, weapon, rule, caster, target, dip, weapon.range)
+                && crate::combat::hit_roll::valid_target(db, weapon, target))
         {
             if let Some(score) = self.unit_utility(db, combat, weapon, rule, target, rng)
                 && best.is_none_or(|(previous, kept)| score > previous

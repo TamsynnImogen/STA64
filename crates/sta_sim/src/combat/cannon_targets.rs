@@ -13,6 +13,9 @@ impl Weapons {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cannon_targets<'a>(&mut self, tick: Tick, db: &ContentDb, units: &'a Entities, owner: &'a Entity,
         weapon: &WeaponDef, mount: u8, arc: ArcGate, primary: Option<&'a Entity>,
+        // Whether a node of the mount can fire at the candidate (`validTargets` and the line of fire): one it cannot
+        // fire at takes no place in the count (read from the hooks, static).
+        clear: &dyn Fn(&Entity) -> bool,
         diplomacy: Diplomacy<'_>, perception: &crate::world::Table<sta_core::PlayerId>, seen: Option<&[EntityId]>, range: Fixed, affordable: usize, rng: &mut Rng) -> Vec<&'a Entity> {
         let Some(rule) = weapon.cannon_targets else { return primary.into_iter().collect(); };
         let primary = if rule.self_target { Some(owner) } else { primary };
@@ -52,7 +55,7 @@ impl Weapons {
             let invalid_ok = match rule.invalid { 1 => true, 2 => !valid, _ => valid };
             let cloak_ok = match rule.cloaked { 1 => true, 2 => cloaked, _ => !cloaked };
             let distance = flat(owner.pos, candidate.pos).1;
-            (relation_ok && invalid_ok && cloak_ok && distance <= range + radius + def.radius).then_some((candidate, distance))
+            (relation_ok && invalid_ok && cloak_ok && distance <= range + radius + def.radius && clear(candidate)).then_some((candidate, distance))
         }).collect();
         if rule.closest { candidates.sort_unstable_by_key(|(entity, distance)| (*distance, entity.id)); }
         if !rule.repeat_targets {
@@ -135,7 +138,7 @@ mod tests {
         let mut weapons = Weapons::default();
         let mut rng = Rng::new(3);
         let mut fire = |weapons: &mut Weapons, tick| weapons.cannon_targets(tick, &db, &units, units.get(source).unwrap(), armament, 0,
-            Default::default(), None, diplomacy, &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
+            Default::default(), None, &|_| true, diplomacy, &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
         assert_eq!(fire(&mut weapons, 0), [near]);
         assert_eq!(fire(&mut weapons, 1), [distant]);
         // Visited near first, then distant: the rows are kept sorted by id, which is the reverse.
@@ -147,5 +150,34 @@ mod tests {
         let mut restored = Weapons::default();
         restored.restore_cannon_history(weapons.cannon_history_rec(), &units, Some(&db)).unwrap();
         assert_eq!(weapons.cannon_history_rec(), restored.cannon_history_rec());
+    }
+
+    /// A candidate the mount cannot fire at takes no place in the count: the next one gets the shot.
+    #[test]
+    fn a_candidate_without_a_shot_leaves_its_place_to_the_next() {
+        let mut armament = WeaponDef::new("fixture_burst", "cannonimp", WeaponKind::Beam);
+        armament.cannon_targets = Some(CannonTargets { base: 1, extra: 0, primary: false, repeat_targets: false,
+            self_target: false, closest: true, relation: 4, invalid: 0, cloaked: 0 });
+        let craft = |name: &str| {
+            let mut craft = UnitDef::new(name, "craft");
+            craft.hull = Fixed::from_int(40);
+            craft.hardpoints.push(Hardpoint { weapon: DefRef::new("fixture_burst"), node: String::new(), arc: None });
+            craft
+        };
+        let db = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features()).weapon(armament)
+            .unit(craft("fighter_fixture")).build().unwrap();
+        let def = db.unit(db.key("fighter_fixture").unwrap()).unwrap();
+        let armament = db.weapon(db.key("fixture_burst").unwrap()).unwrap();
+        let mut units = Entities::default();
+        let mut spawn = |player, z| units.spawn(Entity::from_def(def, db.features(), PlayerId(player),
+            Vec3 { z: Fixed::from_int(z), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)));
+        let (source, near, distant) = (spawn(0, 0), spawn(1, 10), spawn(1, 20));
+        let seats = [(PlayerId(0), TeamId(0)), (PlayerId(1), TeamId(1))];
+        let relations = Default::default();
+        let pick = |clear: &dyn Fn(&Entity) -> bool| Weapons::default().cannon_targets(0, &db, &units, units.get(source).unwrap(), armament, 0,
+            Default::default(), None, clear, Diplomacy::new(&seats, &relations), &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut Rng::new(3))
+            .iter().map(|u| u.id).collect::<Vec<_>>();
+        assert_eq!(pick(&|_| true), [near]);
+        assert_eq!(pick(&|unit| unit.id != near), [distant]);
     }
 }

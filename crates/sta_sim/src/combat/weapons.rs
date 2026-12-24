@@ -1904,7 +1904,9 @@ impl Weapons {
                 let skip = self.shift_nodes.get(&(u.id, i as u8)).map(|&(_, node)| node).filter(|_| shift
                     && !self.cannon_cycles.get(&(u.id, i as u8)).and_then(|p| p.reset_at).is_some_and(|reset| tick >= reset));
                 // The node a shot at `t` leaves from; `None`: no usable node, no shot (`fire_node`).
-                let fires_from = |t: &Entity| super::fire_node::choose(db, def, i, u, t, planets(), skip);
+                // `validTargets` is part of the same test; artillery fires at a point, which has no class.
+                let fires_from = |t: &Entity| (artillery || super::hit_roll::valid_target(db, w, t))
+                    .then(|| super::fire_node::choose(db, def, i, u, t, planets(), skip)).flatten();
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 use sta_content::stock_special::Aura;
                 let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
@@ -1968,7 +1970,7 @@ impl Weapons {
                     grid.targets(u, rule, w.range * range_factor, specials.holographic_team(u.id, tick), affordable,
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
-                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, teams, perception, seen, w.range * range_factor, affordable, rng)
+                    self.cannon_targets(tick, db, units, u, w, i as u8, arc, target, &|t| fires_from(t).is_some(), teams, perception, seen, w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
                 };
