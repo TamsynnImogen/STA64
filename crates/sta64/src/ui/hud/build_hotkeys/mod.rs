@@ -12,8 +12,8 @@
 //!   and only when one unit is selected.
 //! - No key excludes another: every item whose control the press fires is built, after the palette commands on the same
 //!   key and before the special weapons.
-//! - An open build menu stays open when the first unit is a yard; a construction ship's, an evolving craft's and a
-//!   research station's closes. So does any other menu of the palette but the AI menu ([`closes`]).
+//! - An open build menu stays open when the first unit is a yard; a construction ship's, an evolving craft's, and that of
+//!   a class whose flags give it the research or the evolve menu, closes. So does any other menu of the palette but the AI menu ([`closes`]).
 //!
 //! STA64's own: a key the player bound to an action under Controls gives that action and no build; on any other key a
 //! selected producer's item takes the key from STA64's own fixed keys ([`BuildKeys`]). Yard routing
@@ -117,7 +117,7 @@ pub(super) fn presses(stock: Option<&StockState>, feed: &HudFeed, input: &Input,
 pub(super) fn closes(stock: Option<&StockState>, feed: &HudFeed, page: Page, site: bool) -> bool {
     match page {
         Page::Build => site || model::builder(feed).and_then(|first| feed.def(first))
-            .is_some_and(|def| def.is_evolver() || def.class.0 == "research"),
+            .is_some_and(|def| model::menu_of(def) != model::ItemMenu::Build),
         Page::Formations | Page::Orders => true,
         Page::Native(id) => !stock.is_some_and(|stock| toggles::ai_menu(stock, id)),
         Page::Top | Page::Modules(_) | Page::Communications(_) | Page::VesselLog => false,

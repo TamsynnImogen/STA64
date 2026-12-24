@@ -6,6 +6,6 @@
 
 ## Follow-ups
 
-- [ ] The original has no test of the owner where it draws the cargo text and bar (static); STA64 shows them for the player's own craft only. Whether another player's hold is really shown needs a look at the original.
+- [ ] An empty hold that last carried traded crew has the plain text colour; the original keeps the crew colour (static).
 - [ ] A cargo ship with mission goods: the original names the goods by a string key the mission gives (static); STA64 says "Cargo".
 - [ ] STA64's own HUD look names biomatter by its ordinary name for every race.

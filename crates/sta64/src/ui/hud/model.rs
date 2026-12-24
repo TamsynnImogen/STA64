@@ -704,6 +704,27 @@ fn availability_filter(feed: &HudFeed, db: &ContentDb, def: &UnitDef) -> Option<
     })
 }
 
+/// The menu a producer's items are in. The stock palettes have three, STA64 shows each as its build page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ItemMenu {
+    Build,
+    Research,
+    Evolve,
+}
+
+/// The item menu of a class, by its flags and not its class label: Evolve before Research before Build (measured, frame,
+/// stock Armada II data; read from the executable, static).
+pub(super) fn menu_of(def: &UnitDef) -> ItemMenu {
+    let key = |k: &str| def.raw.bool(k) == Some(true);
+    if def.is_evolver() || key("evolve") {
+        ItemMenu::Evolve
+    } else if key("research") {
+        ItemMenu::Research
+    } else {
+        ItemMenu::Build
+    }
+}
+
 /// The build buttons of a builder with the build cell (`BuildItem::slot`) each sits in; the
 /// button's own `cell` is not set. The stock HUDs place them by that cell.
 pub(super) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Vec<(usize, Button)> {

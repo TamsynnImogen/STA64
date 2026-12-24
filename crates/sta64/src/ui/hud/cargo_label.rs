@@ -8,8 +8,10 @@
 //! - Roots writes biomatter under its other name when the local player's race says so
 //!   ([`ContentDb::race_alternative_biomatter`](sta_content::ContentDb::race_alternative_biomatter)).
 //!
-//! STA64's own: only the player's own craft show their hold, mission goods are called "Cargo", and a craft with a
-//! captain's name keeps that name in the area, so its cargo text stays in the bar.
+//! - Whose craft it is is not asked: another player's visible freighter shows its hold too. Its build queue stays private.
+//!
+//! STA64's own: mission goods are called "Cargo", and a craft with a captain's name keeps that name in the area, so its
+//! cargo text stays in the bar.
 
 use sta_content::Profile;
 use sta_sim::Fixed;
@@ -26,6 +28,8 @@ const RESOURCE_KEYS: [(&str, &str); 4] = [
     ("GUI_SD_CARGO_METAL", "Metal"),
     ("GUI_SD_CARGO_BIOMATTER", "Biomatter"),
 ];
+/// The key of traded crew, with STA64's word (read from the executables, static).
+const CREW_KEY: (&str, &str) = ("GUI_SD_CARGO_CREW", "Crew");
 /// The slot of [`RESOURCE_KEYS`] that Roots may name otherwise, and its other key (read from the executable, static).
 const BIOMATTER: u8 = 3;
 const OTHER_BIOMATTER_KEY: &str = "GUI_SD_CARGO_BIOMA_ALT";
@@ -33,11 +37,17 @@ const OTHER_BIOMATTER_KEY: &str = "GUI_SD_CARGO_BIOMA_ALT";
 const EMPTY_KEY: &str = "GUI_SD_CARGO_EMPTY";
 
 /// Whether the game writes the cargo text. Armada I's panel has none of these strings.
-fn written(profile: Profile) -> bool {
+pub(super) fn written(profile: Profile) -> bool {
     match profile {
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
         Profile::Sta1Classic | Profile::Native => false,
     }
+}
+
+/// Whether the panel shows the hold of every player's craft: a rule of the panel that writes the text. Armada I was not
+/// measured, so there, as in STA64's own content, only the player's own craft show theirs.
+pub(super) fn shows_every_owner(profile: Profile) -> bool {
+    written(profile)
 }
 
 /// The text for `cargo`, `None` in a game that writes none.
@@ -49,6 +59,7 @@ pub(super) fn text(feed: &HudFeed, cargo: &CargoStatus) -> Option<String> {
         return Some(magazine_caption(feed, EMPTY_KEY, "Empty"));
     }
     let name = match cargo.resource {
+        None if cargo.crew => magazine_caption(feed, CREW_KEY.0, CREW_KEY.1),
         Some(BIOMATTER) if feed.alternative_biomatter() => magazine_caption(feed, OTHER_BIOMATTER_KEY, RESOURCE_KEYS[usize::from(BIOMATTER)].1),
         Some(slot) if usize::from(slot) < RESOURCE_KEYS.len() => {
             let (key, word) = RESOURCE_KEYS[usize::from(slot)];
@@ -68,7 +79,7 @@ mod tests {
     use super::*;
 
     fn cargo(resource: Option<u8>, amount: Fixed) -> CargoStatus {
-        CargoStatus { amount, capacity: Fixed::from_int(100), resource, carried: resource, fraction: 0.0 }
+        CargoStatus { amount, capacity: Fixed::from_int(100), resource, carried: resource, crew: false, fraction: 0.0 }
     }
 
     /// A player of race `alphan`, which calls biomatter by its other name when `other`.
@@ -80,7 +91,7 @@ mod tests {
         feed
     }
 
-    const TEXTS: &str = "\"GUI_SD_CARGO_METAL\", \"Zed ore\" \"GUI_SD_CARGO_BIOMATTER\", \"Zed moss\" \"GUI_SD_CARGO_BIOMA_ALT\", \"Zed parts\" \"GUI_SD_CARGO_EMPTY\", \"Nothing aboard\"";
+    const TEXTS: &str = "\"GUI_SD_CARGO_CREW\", \"Zed hands\" \"GUI_SD_CARGO_METAL\", \"Zed ore\" \"GUI_SD_CARGO_BIOMATTER\", \"Zed moss\" \"GUI_SD_CARGO_BIOMA_ALT\", \"Zed parts\" \"GUI_SD_CARGO_EMPTY\", \"Nothing aboard\"";
 
     #[test]
     fn the_family_writes_the_tables_name_and_whole_units_and_the_others_nothing() {
@@ -94,6 +105,8 @@ mod tests {
             assert_eq!(shown(None, Fixed::ZERO), some("Nothing aboard"), "{profile:?}");
             assert_eq!(shown(Some(0), half), some("Dilithium: 7"), "{profile:?}: a table without the key");
             assert_eq!(shown(None, half), some("Cargo: 7"), "{profile:?}: mission goods");
+            let crew = CargoStatus { crew: true, ..cargo(None, half) };
+            assert_eq!(text(&feed, &crew), some("Zed hands: 7"), "{profile:?}: traded crew");
         }
         assert!(!written(Profile::Sta1Classic) && written(Profile::Sta2Classic));
     }

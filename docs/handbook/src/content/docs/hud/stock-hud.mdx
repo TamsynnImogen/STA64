@@ -263,11 +263,11 @@ systemIconLowColor = 0.95 0.8 0.15
 
 ### Cargo text
 
-In the Armada II family the panel of one of your freighters or cargo ships
-writes its hold into `infoSingleCaptainTextArea`: the name of the resource and
+In the Armada II family the panel of one selected freighter or cargo ship, also
+another player's, writes its hold into `infoSingleCaptainTextArea`: the name of the resource and
 the units aboard, or a text for an empty hold. The words come from the string
 table: `GUI_SD_CARGO_DILITHIUM`, `GUI_SD_CARGO_LATINUM`, `GUI_SD_CARGO_METAL`,
-`GUI_SD_CARGO_BIOMATTER` and `GUI_SD_CARGO_EMPTY`; the colour is the resource
+`GUI_SD_CARGO_BIOMATTER`, `GUI_SD_CARGO_CREW` and `GUI_SD_CARGO_EMPTY`; the colour is the resource
 readout's (`resource_N_color`). In Roots a player whose race sets
 `planetCrewAccumulationModifier = 0` reads `GUI_SD_CARGO_BIOMA_ALT` for
 biomatter. A craft with a captain's name keeps the name there, and the cargo
@@ -593,8 +593,8 @@ bc_my_ship {
   producer builds two items with one key, a press builds both. A command or a
   special weapon on the same key acts too.
 - A press closes an open formation or order menu. The build menu stays open for
-  a yard and closes for a construction ship, an evolving craft or a research
-  station.
+  a yard and closes for a construction ship, an evolving craft or a class that
+  sets `research` or `evolve`.
 - An item without a control has no key. `hotkeyLabel` does not give one: it is
   the text the tooltip shows, so keep it in step with your `Input.map`.
 - With different producer classes selected the key does nothing. In Roots the
