@@ -195,6 +195,8 @@ impl ScreenData {
         sta_content::race::skirmish_races(&self.races, &self.content)
     }
 
+    /// The races a match on this map may use. The setup lists all of [`races`](Self::races)
+    /// and refuses the launch while a barred one is chosen (executable, static).
     pub(crate) fn races_for_map(&self, row: usize) -> Vec<String> {
         let mut races = self.races();
         if let Some(map) = self.maps.get(row) {
@@ -696,13 +698,20 @@ impl SetupDraft {
 
     pub fn cycle_race(&mut self, data: &ScreenData, row: usize) {
         if self.assault_lock(data, row).is_some_and(|lock| lock.race.is_some()) { return; }
-        let races = data.races_for_map(self.map);
+        let races = data.races();
         let Some(seat) = self.seats.get_mut(row) else { return };
         if let Some(i) = races.iter().position(|r| *r == seat.race) {
             seat.race = races.get(i + 1).map_or_else(|| RANDOM_SIDE.to_owned(), String::clone);
         } else if let Some(r) = races.first() {
             seat.race = r.clone();
         }
+    }
+
+    /// The first chosen side that the map's game type bars, which blocks the launch.
+    pub fn barred_race(&self, data: &ScreenData) -> Option<&str> {
+        let objective = &data.maps.get(self.map)?.def.objective;
+        self.seats.iter().map(|seat| seat.race.as_str())
+            .find(|race| *race != RANDOM_SIDE && !data.races.can_play_objective(race, objective))
     }
 
     pub fn choose_team(&mut self, row: usize, index: usize) {

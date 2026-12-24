@@ -285,6 +285,32 @@ fn two_clients_host_join_choose_launch_and_play_in_step() {
 }
 
 #[test]
+fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
+    let r = relay();
+    let mut data = data();
+    let mut second = (*data.maps[0].def).clone();
+    second.name = "fx_flags".into();
+    second.objective = sta_content::MapObjective::CaptureTheFlag;
+    data.maps.push(crate::frontend::screens::MapEntry::new(second));
+    data.races = Arc::new(crate::testsupport::races_barring_one());
+    let row = data.maps.len() - 1;
+    let mut host = connect_host(&r.local_addr().to_string(), "", SessionCfg::from_data(&data, "Picard"), &opts()).expect("host");
+    host.set_slot_race(0, "barred");
+    host.set_slot_kind(1, Kind::Computer);
+    assert_eq!(host.launch_block(), None, "an ordinary game takes every side");
+    host.set_map(row).unwrap();
+    assert_eq!(host.view().seats[0].race, "free", "the new game type drops the barred side");
+    assert_eq!(host.races(), ["free", "barred"]);
+    assert_eq!(host.launch_block(), None);
+    host.set_slot_race(1, "barred");
+    assert_eq!(host.view().seats[1].race, "barred");
+    assert!(host.launch_block().unwrap().contains("seat 2"));
+    assert!(host.launch().is_err());
+    host.set_slot_race(1, "free");
+    assert_eq!(host.launch_block(), None);
+}
+
+#[test]
 fn three_clients_with_a_computer_seat_start_the_same_game() {
     let r = relay();
     let mut host = host_on(&r, "", "Picard");

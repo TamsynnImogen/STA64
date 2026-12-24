@@ -68,7 +68,7 @@ use sta_net::transport::{ClientOptions, CloseReason, ConnectError, NetControl, N
 use sta_sim::setup::{ArmadaOneDiplomacy, GameOptions, GameSetup};
 
 use crate::frontend::screens::stock::StockBox;
-use crate::ui::i18n::tr;
+use crate::ui::i18n::{tr, trf};
 use crate::frontend::screens::{Browse, MAX_SEATS, MapEntry, MapReturn, SKIRMISH_AI, Screen, ScreenData, ScreenRoot, ScreensCamera, Settings, SetupDraft};
 use crate::ui::theme::{ButtonClicked, DropdownChanged, Focusable, KitFocus, TextChanged, TextField, TextSubmitted, Theme};
 
@@ -698,7 +698,14 @@ impl Session {
         }
     }
 
+    /// The sides a seat lists: all of the install's. One the map's game type bars stays
+    /// listed and blocks the launch, as in the original (executable, static).
     pub fn races(&self) -> &[String] {
+        &self.cfg.races
+    }
+
+    /// The sides a match on the chosen map may use.
+    fn allowed_races(&self) -> &[String] {
         let map = if self.host {
             self.cfg.maps.get(self.map)
         } else {
@@ -812,7 +819,7 @@ impl Session {
         if !matches!(self.phase, Phase::Open) {
             return Some("The room is not open.".into());
         }
-        if self.races().is_empty() {
+        if self.allowed_races().is_empty() {
             return Some("The install has no sides to play.".into());
         }
         if self.cfg.maps.get(self.map).is_none() {
@@ -826,6 +833,14 @@ impl Session {
             if p.kind == Kind::Human && i != 0 && !self.guests[i].as_ref().is_some_and(|g| g.ready) {
                 let name = self.guests[i].as_ref().map_or("A player", |g| g.name.as_str());
                 return Some(format!("Waiting for {name} to be ready."));
+            }
+        }
+        if let Some(limits) = self.cfg.maps.get(self.map).and_then(|map| map.races.as_deref()) {
+            // An Assault map's fixed side need not be one of the listed ones.
+            let has = |list: &[String], race: &str| list.iter().any(|r| r.eq_ignore_ascii_case(race));
+            let barred = |race: &str| has(&self.cfg.races, race) && !has(limits, race);
+            if let Some(seat) = self.host_view().seats.iter().find(|seat| barred(&seat.race)) {
+                return Some(trf("The side of seat {0} cannot be played on this type of map.", &[&(seat.slot + 1)]));
             }
         }
         if eff.iter().filter(|p| matches!(p.kind, Kind::Human | Kind::Computer)).count() < 2 {
@@ -873,7 +888,7 @@ impl Session {
     }
 
     fn race_for_slot(&self, slot: usize) -> String {
-        let races = self.races();
+        let races = self.allowed_races();
         races.get(slot % races.len().max(1)).cloned().unwrap_or_default()
     }
 
@@ -1075,7 +1090,7 @@ impl Session {
             return;
         }
         let mine = self.guest_view().seats.into_iter().find(|s| s.me);
-        let (race, team) = mine.map_or_else(|| (self.races().first().cloned().unwrap_or_default(), 0), |s| (s.race, s.team));
+        let (race, team) = mine.map_or_else(|| (self.allowed_races().first().cloned().unwrap_or_default(), 0), |s| (s.race, s.team));
         let ready = self.lobby.as_ref().filter(|_| ready).map(|l| (l.options.tech_level, self.selected.digest().digest()));
         self.send(Destination::Seat(PlayerId(0)), &Message::SeatChoice(SeatChoice { team: TeamId(team), race, ready }));
     }
