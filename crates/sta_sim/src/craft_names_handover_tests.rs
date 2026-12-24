@@ -9,7 +9,7 @@ use sta_content::{ContentDb, DefRef, Hardpoint, MapDef, Profile, UnitDef, Weapon
 use crate::command::{Command, CommandKind, Edit, Order, Target};
 use crate::craft_names::CraftName;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
-use crate::{EntityId, Fixed, PlayerId, Sim, TeamId, Vec3, WorldSource};
+use crate::{EntityId, Fixed, PlayerId, Sim, SimEvent, TeamId, Vec3, WorldSource};
 
 const OWNER: PlayerId = PlayerId(1);
 const AHEAD: (Fixed, Fixed) = (Fixed::ZERO, Fixed::ONE);
@@ -286,6 +286,66 @@ fn a_promotion_and_a_change_of_owner_class_always_keep_the_name() {
         assert_eq!((shown(&sim, new).as_str(), row(&sim, new)), ("Larkspur", None), "{profile:?}");
         sim.step(&[]);
         assert_eq!(shown(&sim, new), "Larkspur", "{profile:?}: the end of the tick draws nothing over it");
+    }
+}
+
+/// The camera's cue: only with the name, to the first result, and always for a promotion.
+#[test]
+fn the_hand_over_of_a_name_is_reported_for_the_first_result() {
+    let cues = |events: &[SimEvent]| events.iter().filter_map(|e| match *e {
+        SimEvent::NameHandedOn { old, new } => Some((old, new)),
+        _ => None,
+    }).collect::<Vec<_>>();
+    for profile in KEEPS {
+        for keeps in [false, true] {
+            let odf = format!("replacementKeepName = {}\nreplacement1Class0 = ho_second\n", u8::from(keeps));
+            let mut sim = swap_world(profile, &odf, &["Aster"], &["Birch", "Cedar"]);
+            let old = spawn(&mut sim, "ho_first");
+            let kind = CommandKind::Order(Order::Special { units: vec![old], slot: 0, target: Target::None });
+            let events = sim.step(&[Command { player: OWNER, seq: 0, kind }]).events;
+            let first = of_class(&sim, "ho_second")[0];
+            let expected = if keeps { vec![(old, first)] } else { Vec::new() };
+            assert_eq!(cues(&events), expected, "{profile:?}");
+        }
+        let mut sim = swap_world(profile, "", &["Aster"], &["Birch"]);
+        let db = sim.content.clone().unwrap();
+        let old = spawn(&mut sim, "ho_first");
+        let new = sim.promote_vessel(&db, old, db.key("ho_second").unwrap()).unwrap();
+        assert_eq!(cues(&sim.step(&[]).events), [(old, new)], "{profile:?}: a promotion");
+    }
+}
+
+/// A craft made earlier in the same tick draws its name before it hands it on.
+#[test]
+fn a_craft_replaced_in_the_tick_it_was_made_has_a_name_to_hand_on() {
+    for profile in KEEPS {
+        for weapon in [false, true] {
+            let mut sim = swap_world(profile, KEEP, &["Aster"], &["Birch"]);
+            let db = sim.content.clone().unwrap();
+            let old = sim.spawn_unqueued_def(db.key("ho_first").unwrap(), OWNER, Vec3::ZERO, AHEAD).unwrap();
+            assert_eq!(row(&sim, old), None, "not drawn yet");
+            let new = if weapon {
+                let swap = db.weapon(db.key("ho_swap_1").unwrap()).unwrap().clone();
+                assert!(sim.execute_replacement(&db, old, 0, &swap, Target::None, true));
+                of_class(&sim, "ho_second")[0]
+            } else {
+                sim.promote_vessel(&db, old, db.key("ho_second").unwrap()).unwrap()
+            };
+            assert_eq!(shown(&sim, new), "Aster", "{profile:?}");
+        }
+    }
+}
+
+/// A repeated blank entry is the letter alone, and that is what is handed on.
+#[test]
+fn a_blank_entry_hands_on_its_letter() {
+    for profile in KEEPS {
+        let mut sim = swap_world(profile, KEEP, &[""], &["Birch"]);
+        let (plain, lettered) = (spawn(&mut sim, "ho_first"), spawn(&mut sim, "ho_first"));
+        let new = swap(&mut sim, lettered, "ho_second")[0];
+        assert_eq!((shown(&sim, new).as_str(), row(&sim, new)), ("-A", None), "{profile:?}");
+        let new = swap(&mut sim, plain, "ho_second")[0];
+        assert_eq!((shown(&sim, new).as_str(), row(&sim, new)), ("", None), "{profile:?}: without a letter");
     }
 }
 

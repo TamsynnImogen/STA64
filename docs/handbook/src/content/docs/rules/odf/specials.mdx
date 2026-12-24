@@ -468,7 +468,8 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   ship's regular weapons from the engage to the end of the disengage. In
   `sta2classic`, `fo3`, `fleetops4` and `fo4` special weapons are ordered as
   usual while the cloak engages or disengages; from a full cloak only one
-  with `cloakEnable` may be fired or switched on. A computer player picks
+  with `cloakEnable` may be fired or switched on. The key does nothing for an
+  ordinary weapon: a full cloak holds it with the key or without. A computer player picks
   only `cloakEnable` specials in every cloak state. The engage switches off
   every toggled-on weapon except the cloak: a toggled point defence, a
   reflector (which may be switched on again and then stays on), switched-on
@@ -484,7 +485,8 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
 - Inside an allied cloak enhancer's range (`sta2classic`, `fo3`, `fleetops4`,
   `fo4`), every ship that is able to cloak (device researched, enough special
   energy for its cost, weapons system on), cloaked or not, has every cloak fire
-  gate open in every cloak state, and firing does not decloak it. The original
+  gate open in every cloak state, for ordinary weapons, specials and a toggled
+  point defence, `cloakEnable` or not, and firing does not decloak it. The original
   keeps this a short time after the ship leaves the range; STA64 ends it at
   once for now.
 - Mines in `sta2classic`, `fo3`, `fleetops4` and `fo4`, anti-matter and gravity
@@ -535,8 +537,14 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   cloaked texture and the enhanced-cloak light are not drawn yet. A mission's
   immediate cloak shows the cloaked opacity at once, with no ramp, also when it
   cuts short an engage that was under way.
-- The cloak button is ignored while a stock device is still engaging or
-  disengaging (the Fleet Operations cloak keeps it, see below). A decloak order from a mission script is ignored while engaging
+- `shotDelay` and `initialShotDelayModifier` do nothing on the two stock device
+  classes: the ship may decloak on the tick its cloak is full, and cloak again
+  on the tick it is visible.
+- A cloak button press while the device engages is kept: the ship finishes
+  cloaking and then decloaks. A press while it disengages is kept too, and the
+  ship engages again once it is visible. Several presses count as one, and any
+  decloak uses it up.
+- A decloak order from a mission script is ignored while engaging
   in `sta1classic`, `sta2classic` and `native`; in the Fleet Operations
   profiles it lets the engage finish and starts a full disengage at once.
 
@@ -546,15 +554,16 @@ In the Fleet Operations profiles (`fo3`, `fleetops4`, `fo4`) the
 - A request without enough special energy stays pending and engages as soon as
   the pool holds `specialEnergyCost`. The stock device classes drop it.
 - After a decloak the cloak cannot engage again until its `shotDelay` has run
-  out; requests in that time are dropped, not kept. The wait is timed as a
+  out, counted from the start of the decloak; requests in that time are
+  dropped, not kept. This is its only wait: a new ship may cloak at once, and a
+  full cloak may be dropped at once. In `fleetops4` and `fo4` the button shows
+  the wait as a clock sweep. The wait is timed as a
   shot's reload: the team's weapon reload upgrades, the shot's random spread
   where the profile has one and, where crew slows reloads
   (`crewAffectsWeaponDelay`), a weakened crew stretch it.
   `ignoreShotDelayEffects` does not change it.
-- A cloak button press while the cloak engages is kept, and the ship decloaks
-  on the tick after the cloak completes. A press while it disengages is kept
-  once the `shotDelay` wait has run, and the ship engages again as soon as it
-  is visible. A mission's immediate cloak keeps a request that was waiting:
+- A cloak button press while it disengages is kept only once the `shotDelay`
+  wait has run. A mission's immediate cloak keeps a request that was waiting:
   the ship then starts to decloak on the next tick, unless the wait still runs.
 - A fully cloaked ship whose device its team no longer has researched decloaks
   on the next tick.

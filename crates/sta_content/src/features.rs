@@ -156,10 +156,9 @@ pub struct Features {
     /// seat. On in Fo4 (the Roots engine); off elsewhere.
     pub transport_attack_by_weld: bool,
     /// A fully cloaked craft fires only its weapons with `cloakEnable` set
-    /// (SIM-73; read from the stock Armada II executable, static). Enabled in
-    /// stock Armada II. Off in the Fleet Operations family, whose hook replaces the cloak test
-    /// of regular fire (read from the hook, static; not implemented), and in Armada I (not
-    /// compared). Other profiles use the cloak device's `disableWeapons`.
+    /// (SIM-73). Off in every profile: no original asks `cloakEnable` for an ordinary weapon (read
+    /// from the executables, static). There a full cloak holds them all, unless a cloak enhancer
+    /// covers the craft or its Fleet Operations cloak sets `disableWeapons = 0`.
     pub weapon_cloak_fire: bool,
     /// A weapon whose `crewAffectsWeaponDelay` is on (default) reloads
     /// `weaponYellow` / `weaponRed` times slower at yellow / red crew status

@@ -12,7 +12,8 @@
 //!   and only when one unit is selected.
 //! - No key excludes another: every item whose control the press fires is built, after the palette commands on the same
 //!   key and before the special weapons.
-//! - An open build menu stays open, but closes when the first unit is a construction ship or an evolving craft.
+//! - An open build menu stays open when the first unit is a yard; a construction ship's, an evolving craft's, and that of
+//!   a class whose flags give it the research or the evolve menu, closes. So does any other menu of the palette but the AI menu ([`closes`]).
 //!
 //! STA64's own: a key the player bound to an action under Controls gives that action and no build; on any other key a
 //! selected producer's item takes the key from STA64's own fixed keys ([`BuildKeys`]). Yard routing
@@ -27,7 +28,7 @@ use sta_sim::command::CommandKind;
 
 use super::special_hotkeys::{named_controls, own_selection};
 use super::stock::{StockState, toggles};
-use super::{Act, HudFeed, model, yard_routing};
+use super::{Act, HudFeed, Page, model, yard_routing};
 use crate::input::input_map::{BuildKeys, DoubleClicks, InputMap};
 use crate::input::keys::KeyBindings;
 use rules::{BuildKeyRules, MixedProducers};
@@ -110,6 +111,17 @@ pub(super) fn presses(stock: Option<&StockState>, feed: &HudFeed, input: &Input,
         }
     }
     acts
+}
+
+/// Whether a press closes the open `page`. STA64's own pages (diplomacy, the vessel log, a yard's modules) stay.
+pub(super) fn closes(stock: Option<&StockState>, feed: &HudFeed, page: Page, site: bool) -> bool {
+    match page {
+        Page::Build => site || model::builder(feed).and_then(|first| feed.def(first))
+            .is_some_and(|def| model::menu_of(def) != model::ItemMenu::Build),
+        Page::Formations | Page::Orders => true,
+        Page::Native(id) => !stock.is_some_and(|stock| toggles::ai_menu(stock, id)),
+        Page::Top | Page::Modules(_) | Page::Communications(_) | Page::VesselLog => false,
+    }
 }
 
 /// Forget the keys of the frame before.

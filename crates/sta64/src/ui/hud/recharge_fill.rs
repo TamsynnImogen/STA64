@@ -188,4 +188,60 @@ mod tests {
         }
         assert_eq!(fill(Profile::Fo3, 0.5), None, "no fill in this game");
     }
+
+    /// The button of a Fleet Operations cloak sweeps from the start of a decloak until the ship may cloak again; a
+    /// plain cloak's never does (measured in Roots). Invented names.
+    #[test]
+    fn only_a_fleet_operations_cloak_sweeps_and_only_after_a_decloak() {
+        use std::sync::Arc;
+
+        use sta_content::{ContentDb, DefRef, Hardpoint, Profile, UnitDef, WeaponDef, WeaponKind};
+        use sta_core::{PlayerId, TeamId, Vec3};
+        use sta_sim::command::{Command, CommandKind, Order, Target};
+        use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+        use sta_sim::{Sim, WorldSource};
+
+        for profile in [Profile::FleetOps4, Profile::Fo4] {
+            for hook in [true, false] {
+                let mut ship = UnitDef::new("fx_ship", "craft");
+                ship.hull = n(100);
+                ship.special_energy_max = n(10);
+                let mut device = WeaponDef::new("fx_device", if hook { "cloakingdeviceimp" } else { "cloakingdevice" }, WeaponKind::Beam);
+                device.effect_ticks = 5;
+                device.base.special = Some(true);
+                device.refire = 100;
+                device.fleet_cloak = hook.then_some(sta_content::def::FleetCloak {
+                    initial: false, phase: false, disable_shields: false, shield_delay: 0, disable_weapons: true, drain: Fixed::ZERO,
+                });
+                device.raw = Arc::new(sta_odf::resolve("fx_device", &mut |_| Some("buttonSlot = 1\n".to_owned())).unwrap());
+                ship.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_device"), node: String::new(), arc: None });
+                let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).weapon(device).unit(ship).build().unwrap());
+                let mut sim = Sim::from_setup(&GameSetup {
+                    seed: 5,
+                    map: Arc::new(sta_content::MapDef::empty()),
+                    content: Arc::clone(&db),
+                    players: vec![PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle }],
+                    options: GameOptions::default(),
+                });
+                let id = sim.spawn_def(db.key("fx_ship").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+                let mut fill_after_press = |ticks: u32| {
+                    let press = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![id], slot: 0, target: Target::None }) };
+                    sim.step(&[press]);
+                    for _ in 1..ticks {
+                        sim.step(&[]);
+                    }
+                    let feed = HudFeed {
+                        view: sim.view(), player: PlayerId(1), selected: [id].into_iter().collect(), content: Some(Arc::clone(&db)), ..Default::default()
+                    };
+                    assert!(super::super::commands::palette_specials(&feed).iter().any(|s| s.key == 1), "{profile:?} hook {hook}: a button");
+                    special_fill(&feed, 1)
+                };
+                assert_eq!(fill_after_press(10), None, "{profile:?} hook {hook}: cloaked, no wait");
+                let sweep = fill_after_press(60);
+                assert_eq!(sweep.is_some(), hook, "{profile:?} hook {hook}: {sweep:?}");
+                // 60 of 100 ticks are gone; the shot jitter adds up to 5.
+                assert!(sweep.is_none_or(|f| (0.53..=0.61).contains(&f)), "{profile:?}: {sweep:?}");
+            }
+        }
+    }
 }

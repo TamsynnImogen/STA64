@@ -4,7 +4,9 @@
 //! ([`LaunchPoint`](sta_content::LaunchPoint), read by `sta_content::launch`);
 //! a builder without one keeps the old behaviour (centre, own heading).
 
-use sta_content::{ContentDb, Fixed, Profile, UnitDef, Vec3};
+use sta_content::{ContentDb, Fixed, UnitDef, Vec3};
+
+use super::rules::{LaunchRules, WayOut};
 
 /// Margin past the clear circle, units.
 const MARGIN: i32 = 20;
@@ -77,19 +79,21 @@ const EXIT_RADII: f64 = 1.1;
 /// (read from the executable, static), with no further push out of the builder's collision shape. Native keeps the builder's level.
 pub(super) fn from_yard(db: &ContentDb, builder: &UnitDef, unit_radius: Fixed, pos: Vec3, heading: (Fixed, Fixed)) -> Launch {
     let mut out = place(builder, pos, heading);
-    if db.profile() == Profile::Sta1Classic {
-        out.pos.y = out.pos.y + height(builder);
-    } else if db.profile().is_armada2() {
-        out.pos.y = out.pos.y + height(builder);
-        if out.exit.is_some() {
-            let rise = builder.launch_rise.clamp(-Fixed::ONE, Fixed::ONE);
-            let level = (Fixed::ONE - rise * rise).max(Fixed::ZERO).sqrt();
-            let reach = (unit_radius + builder.class_radius()) * Fixed::from_f64(EXIT_RADII);
-            out.exit = Some(Vec3 {
-                x: out.pos.x + out.heading.0 * level * reach,
-                y: out.pos.y + rise * reach,
-                z: out.pos.z + out.heading.1 * level * reach,
-            });
+    match LaunchRules::of(db.profile()).way_out {
+        WayOut::OnYardLevel => {}
+        WayOut::FromNodeToYardLevel => out.pos.y = out.pos.y + height(builder),
+        WayOut::AlongNodeAxis => {
+            out.pos.y = out.pos.y + height(builder);
+            if out.exit.is_some() {
+                let rise = builder.launch_rise.clamp(-Fixed::ONE, Fixed::ONE);
+                let level = (Fixed::ONE - rise * rise).max(Fixed::ZERO).sqrt();
+                let reach = (unit_radius + builder.class_radius()) * Fixed::from_f64(EXIT_RADII);
+                out.exit = Some(Vec3 {
+                    x: out.pos.x + out.heading.0 * level * reach,
+                    y: out.pos.y + rise * reach,
+                    z: out.pos.z + out.heading.1 * level * reach,
+                });
+            }
         }
     }
     out
@@ -161,7 +165,7 @@ pub(super) fn is_clear(builder: &UnitDef, at: Vec3, p: Vec3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sta_content::LaunchPoint;
+    use sta_content::{LaunchPoint, Profile};
 
     fn n(v: i32) -> Fixed {
         Fixed::from_int(v)

@@ -35,6 +35,10 @@ const SHIP: u32 = 5;
 const MODULES: u32 = 6;
 const LAB: u32 = 7;
 const RIG_TWO: u32 = 8;
+/// Classes that differ in the flags of the research and the evolve menu only.
+const PLAIN_LAB: u32 = 9;
+const FLAG_LAB: u32 = 10;
+const FLAG_NEST: u32 = 11;
 
 /// Own units as the constants number them, `selected` of them. The scout sets a `hotkeyLabel`.
 fn feed(profile: Profile, selected: &[u32]) -> HudFeed {
@@ -45,11 +49,17 @@ fn feed(profile: Profile, selected: &[u32]) -> HudFeed {
         unit.build.list = list(items);
         unit
     };
+    let flagged = |odf: &str, class: &str, text: &str| {
+        let mut unit = producer(odf, class, &["bk_scout"]);
+        unit.raw = Arc::new(sta_odf::resolve(odf, &mut |_| Some(text.to_owned())).unwrap());
+        unit
+    };
     let yard = ["bk_scout", "bk_hauler", "bk_ten", "bk_late", "bk_plain", "bk_stop", "bk_menu", "bk_one"];
     let mut db = ContentDb::builder().profile(profile).features(profile.features())
         .unit(producer("bk_yard", "shipyard", &yard)).unit(producer("bk_dock", "shipyard", &["bk_scout", "bk_barge"]))
         .unit(producer("bk_rig", "constructionrig", &["bk_yard"])).unit(producer("bk_modules", "buildyard", &["bk_scout"]))
-        .unit(producer("bk_lab", "research", &["bk_scout"]));
+        .unit(flagged("bk_lab", "research", "research = 1\n")).unit(flagged("bk_plain_lab", "research", ""))
+        .unit(flagged("bk_flag_lab", "shipyard", "research = 1\n")).unit(flagged("bk_flag_nest", "shipyard", "evolve = 1\n"));
     for odf in ships {
         let mut ship = UnitDef::new(odf, "craft");
         if matches!(odf, "bk_scout" | "bk_plain") {
@@ -57,7 +67,7 @@ fn feed(profile: Profile, selected: &[u32]) -> HudFeed {
         }
         db = db.unit(ship);
     }
-    let open = ships.iter().filter(|&&odf| odf != "bk_late").chain(&["bk_yard", "bk_dock", "bk_rig", "bk_modules", "bk_lab"]);
+    let open = ships.iter().filter(|&&odf| odf != "bk_late").chain(&["bk_yard", "bk_dock", "bk_rig", "bk_modules", "bk_lab", "bk_plain_lab", "bk_flag_lab", "bk_flag_nest"]);
     let tree = open.map(|odf| format!("{odf} 0\n")).chain(["bk_late 1 bk_missing\nbk_missing 0\n".to_owned()]).collect::<String>();
     let db = Arc::new(db.tech_tree(TechTree::parse("t.tt", &tree).0).build().unwrap());
     let unit = |id: u32, odf: &str| UnitView {
@@ -72,6 +82,7 @@ fn feed(profile: Profile, selected: &[u32]) -> HudFeed {
             unit(YARD, "bk_yard"), unit(YARD_TWO, "bk_yard"), unit(DOCK, "bk_dock"), unit(RIG, "bk_rig"),
             unit(SHIP, "bk_ten"), unit(MODULES, "bk_modules"), unit(LAB, "bk_lab"),
             unit(RIG_TWO, "bk_rig"),
+            unit(PLAIN_LAB, "bk_plain_lab"), unit(FLAG_LAB, "bk_flag_lab"), unit(FLAG_NEST, "bk_flag_nest"),
         ],
         ..Default::default()
     };
@@ -147,7 +158,7 @@ fn one(unit: u32, odf: &str) -> (u32, String) {
 #[test]
 fn an_items_key_builds_it_whatever_page_is_open_once_per_press() {
     for profile in FAMILY {
-        for page in [Page::Top, Page::Build, Page::Formations] {
+        for page in [Page::Top, Page::Build, Page::VesselLog] {
             let mut app = game(profile, &[YARD]);
             app.world_mut().resource_mut::<HudState>().page = page;
             assert_eq!(built(&mut app, &[], KeyCode::KeyJ), [one(YARD, "bk_scout")], "{profile:?} {page:?}: the yard has no barge");
@@ -257,6 +268,28 @@ fn a_rigs_key_starts_the_placement_and_closes_the_build_menu() {
             let state = app.world().resource::<HudState>();
             assert!(matches!(&state.placing, Some(Armed { builder: EntityId(RIG), odf, .. }) if odf == "bk_yard"), "{profile:?}");
             assert_eq!((state.targeting, state.page), (None, Page::Top), "{profile:?}");
+        }
+    }
+}
+
+#[test]
+fn a_press_closes_the_palettes_other_menus_but_the_ai_menu() {
+    for profile in FAMILY {
+        for (unit, page, after) in [
+            (YARD, Page::Formations, Page::Top), (YARD, Page::Native(1), Page::Top), (YARD, Page::Native(2), Page::Native(2)),
+            (LAB, Page::Build, Page::Top), (YARD, Page::Build, Page::Build), (PLAIN_LAB, Page::Build, Page::Build),
+            (FLAG_LAB, Page::Build, Page::Top), (FLAG_NEST, Page::Build, Page::Top),
+        ] {
+            let mut native = native(Some(MAP));
+            native.groups = vec!["normal".into(), "orders".into(), "ai".into()];
+            let mut app = game_of(feed(profile, &[unit]), native);
+            app.world_mut().resource_mut::<HudState>().page = page;
+            assert_eq!(built(&mut app, &[], KeyCode::KeyJ), [one(unit, "bk_scout")], "{profile:?} {page:?}");
+            assert_eq!(app.world().resource::<HudState>().page, after, "{profile:?} {page:?}");
+            // A key without an item closes nothing.
+            app.world_mut().resource_mut::<HudState>().page = page;
+            press(&mut app, &[], KeyCode::KeyQ);
+            assert_eq!(app.world().resource::<HudState>().page, page, "{profile:?} {page:?}");
         }
     }
 }

@@ -147,3 +147,37 @@ fn a_rig_deploy_needs_and_takes_the_station_crew() {
         assert_eq!(crew(&sim), short, "{profile:?}");
     }
 }
+
+/// Armada I's officer quarters give their crew back past the team's capacity, on a cancel and on a capture. The
+/// original limits every gain: docs/todo/economy-rules-1.md.
+#[test]
+fn armada_one_quarters_give_their_crew_back_past_the_capacity() {
+    let base = crew_content(Profile::Sta1Classic, false, 80, 150);
+    let mut b = ContentDb::builder().profile(Profile::Sta1Classic).features(base.features().clone());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_frigate" {
+            u.a1_officer_upgrade_gain = Some(5);
+        }
+        b = b.unit(u);
+    }
+    let db = Arc::new(b.build().unwrap().with_rules(base.rules().clone()));
+    let quarters = db.key("fx_frigate").unwrap();
+    let mut sim = game_with_content(db.clone());
+    let yard = spawn(&mut sim, "fx_yard", v(0, 0));
+
+    sim.economy.set_personnel(P0, Some(Fixed::from_int(100)), None);
+    refund(&mut sim.economy, &db, &sim.units, P0, quarters);
+    assert_eq!(crew(&sim), Fixed::from_int(180), "a cancel");
+
+    sim.economy.set_personnel(P0, Some(Fixed::from_int(100)), None);
+    let paid = Item { id: BuildQueueId(1), def: quarters, owner: P0, done: 0, started: false, paid: true, ticks: None };
+    sim.production.queues.insert(yard, vec![paid]);
+    let unit = sim.units.get(yard).unwrap().clone();
+    let plan = sim.production.prepare_transfer(Some(&db), &sim.economy, &sim.units, yard, &unit).expect("a plan");
+    sim.production.finish_transfer(&mut sim.economy, plan);
+    assert_eq!(crew(&sim), Fixed::from_int(180), "a capture");
+}

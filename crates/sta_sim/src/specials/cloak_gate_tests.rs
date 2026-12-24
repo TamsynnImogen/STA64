@@ -132,9 +132,6 @@ fn a_full_cloak_wants_the_key_or_an_enhancer() {
     for profile in FAMILY {
         for slot in [MIRROR, LASER] {
             for (cloak_enable, enhanced) in [(None, false), (Some(true), false), (None, true)] {
-                if slot == LASER && enhanced {
-                    continue; // `Weapons::order_special` does not know the enhancer yet
-                }
                 let open = cloak_enable == Some(true) || enhanced;
                 let (mut sim, ship, booster) = scene(profile, cloak_enable);
                 engage_fully(&mut sim, ship);

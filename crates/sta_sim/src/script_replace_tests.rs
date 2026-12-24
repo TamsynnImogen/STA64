@@ -98,7 +98,7 @@ fn only_a_craft_replaced_by_a_craft_is_linked() {
         let (new, events) = replace(&mut sim, old, db.key(to).unwrap());
         assert!(!sim.units.contains(old), "{from} -> {to}: the old unit goes");
         assert!(!events.iter().any(|e| matches!(e, SimEvent::Replaced { .. })), "{from} -> {to}: other handles see it gone");
-        assert!(sim.replacements.0.get(new).is_none(), "{from} -> {to}: no replacement link");
+        assert!(sim.replacements.actors.get(new).is_none(), "{from} -> {to}: no replacement link");
         assert_eq!(sim.labels.get(new).map(String::as_str), Some("post"), "{from} -> {to}: the label is the builder's");
     }
 }

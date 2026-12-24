@@ -190,8 +190,28 @@ fn a_specials_button_names_its_hotkey_label() {
         for (weapon, key) in [("hk_burst", Some("HK_KEY")), ("hk_bare", None)] {
             let f = feed(profile, &[&[(weapon, None, 2)]], &label);
             let tips: Vec<_> = palette_specials(&f).iter().map(|s| super::model::special_tip(&f, &super::model::Act::Special(s.key))).collect();
-            let expected = profile.is_armada2().then(|| StockTip::Special(key.map(str::to_owned)));
+            let expected = profile.is_armada2().then(|| StockTip::Special { hotkey: key.map(str::to_owned), requirements: Vec::new() });
             assert_eq!(tips, [expected], "{profile:?} {weapon}");
+        }
+    }
+}
+
+/// What the technology tree lacks for the weapon goes into the same tooltip.
+#[test]
+fn a_specials_tooltip_names_the_technology_it_lacks() {
+    use super::stock::tooltip_text::StockTip;
+    use sta_content::{TechTree, techtree::Unmet};
+    for profile in armada2() {
+        for (tree, lacks) in [("hk_burst 1 hk_lab\nhk_lab 0\n", vec![Unmet::Missing("hk_lab".into())]), ("hk_burst 0\n", Vec::new())] {
+            let mut f = feed(profile, &[&[("hk_burst", None, 2)]], &|_| {});
+            let old = f.content.take().unwrap();
+            let mut db = sta_content::ContentDb::builder().profile(profile).features(old.features().clone());
+            for weapon in old.weapons() { db = db.weapon(weapon.clone()); }
+            for unit in old.units() { db = db.unit(unit.clone()); }
+            f.content = Some(Arc::new(db.tech_tree(TechTree::parse("t.tt", tree).0).build().unwrap()));
+            let key = palette_specials(&f)[0].key;
+            let tip = super::model::special_tip(&f, &super::model::Act::Special(key));
+            assert_eq!(tip, Some(StockTip::Special { hotkey: None, requirements: lacks }), "{profile:?}");
         }
     }
 }

@@ -14,6 +14,7 @@ pub(super) use selection_readouts::update_race_icon;
 pub(super) use window::apply_switch as apply_cinematic_switch;
 pub(super) use info::update_backdrop_fallback;
 pub(super) use info::tint_ammunition;
+pub(super) use info::{magazine_caption, resource_colour, text as info_text};
 mod weapon_icons;
 mod effect_bar;
 pub(super) use effect_bar::update as update_effect_bar;

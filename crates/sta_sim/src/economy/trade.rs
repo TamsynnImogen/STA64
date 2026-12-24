@@ -145,6 +145,10 @@ fn spatial_distance(a: Vec3, b: Vec3) -> Fixed {
 }
 
 impl Merchant {
+    pub(crate) fn has_route(&self) -> bool {
+        self.route.is_some()
+    }
+
     fn target(self) -> Option<EntityId> {
         match self.route? {
             Route::Goods => {
@@ -1184,6 +1188,7 @@ impl Economy {
             // A craft that both trades and mines: its mining record's resource when the trade
             // hold names none.
             carried: resource.or_else(|| self.miners.get(unit.id).map(|m| m.res)),
+            crew: hold.is_some_and(|h| h.cargo == Cargo::Resource(TradeResource::Crew)),
         })
     }
 }

@@ -1125,8 +1125,8 @@ impl Races {
 
     /// The tracks the Fleet Operations 4 engines draw the menu music from, unshuffled: every race of the
     /// race list in its order, unplayable ones included, with both of its music files and then its
-    /// numbered tracks. A track named more than once stays in more than once (read from the
-    /// executable, static; that both files count after a match as well is inferred).
+    /// numbered tracks. A track named more than once stays in more than once, and both files count after
+    /// a match as well (measured; for Roots the return from a match is inferred from the same code).
     pub fn menu_pool(&self) -> Vec<String> {
         self.races
             .iter()

@@ -211,6 +211,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
             capacity: Fixed::from_int(100),
             resource: None,
             carried: None,
+            crew: false,
         }],
             nodes: Vec::new(),
             systems: Vec::new(),

@@ -396,7 +396,7 @@ fn bad_last_special_rows_are_refused() {
     let with_rows = |sim: &Sim, rows: &[EntityId]| {
         let bytes = sim.snapshot();
         let end = bytes.len() - crate::fingerprint::LEN;
-        // The record is the twenty-third last before the fingerprint, here empty (one byte), before
+        // The record is the twenty-fourth last before the fingerprint, here empty (one byte), before
         // the empty kept replacement weapon orders, the empty flights of warping-in results,
         // the match's map depth (one byte, the normal one), the two empty lists of computer
         // players' handicaps, the unset unit cost modifier, the gates' last emptied queues (empty),
@@ -406,12 +406,12 @@ fn bad_last_special_rows_are_refused() {
         // pursuits (two empty lists), the script AI-team flags (empty), the unowned scavengers on
         // their way home with a tow (empty), the computer players' base sites (empty), the
         // teams' peak threats (empty), the seats out once the match is decided (empty), the flights
-        // of Roots' artillery rounds (empty), the craft whose weapons went down (empty) and the
-        // downed shields (empty).
-        assert_eq!(bytes[end - 23..end], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut out = bytes[..end - 23].to_vec();
+        // of Roots' artillery rounds (empty), the craft whose weapons went down (empty), the
+        // downed shields (empty) and the orders replacements hand on (empty).
+        assert_eq!(bytes[end - 24..end], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut out = bytes[..end - 24].to_vec();
         out.extend(postcard::to_allocvec(&rows.to_vec()).unwrap());
-        out.extend_from_slice(&bytes[end - 22..]);
+        out.extend_from_slice(&bytes[end - 23..]);
         Sim::from_snapshot(&out, sim.content.clone())
     };
     let (sim, caster, friend, _) = two_specials(Profile::Fo4);

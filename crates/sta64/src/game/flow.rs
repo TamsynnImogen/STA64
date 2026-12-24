@@ -523,17 +523,22 @@ pub(crate) struct FrontEndData {
     pub menu_music: MenuMusic,
 }
 
-/// The front end's music, per game (all read from the executables, static). Armada I and II loop one
-/// file they name themselves. The Fleet Operations hooks read `RTS_CFG.h`'s `cfgSOUND_SHELL_MUSIC`:
+/// The front end's music, per game (FO 4 and Roots measured, the others read from the executables,
+/// static). Armada I and II loop one file they name themselves. The Fleet Operations hooks read `RTS_CFG.h`'s `cfgSOUND_SHELL_MUSIC`:
 /// FO 3.x loops that file, FO 4 and Roots play it first and then the music of every race
 /// ([`sta_content::Races::menu_pool`]) in a random order. Native keeps STA64's own rule, the first
-/// playable race's single-player track. A file `exists` does not find is left out with a warning.
-pub(crate) fn menu_music(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, races: &sta_content::Races, exists: &dyn Fn(&str) -> bool) -> MenuMusic {
+/// playable race's single-player track. A file `exists` does not find is left out with a warning, and
+/// so is a race track that `named` does not find: a race that names a `.wav` where the mount has only
+/// an `.ogg` of that name adds nothing (measured).
+pub(crate) fn menu_music(
+    profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, races: &sta_content::Races,
+    exists: &dyn Fn(&str) -> bool, named: &dyn Fn(&str) -> bool,
+) -> MenuMusic {
     use sta_content::Profile;
     let mut missing = std::collections::BTreeSet::new();
-    let mut found = |name: &String| {
-        let ok = exists(name);
-        if !ok && missing.insert(name.clone()) {
+    let mut found = |name: &str, has: &dyn Fn(&str) -> bool| {
+        let ok = has(name);
+        if !ok && missing.insert(name.to_owned()) {
             warn!("menu music: no sound file {name:?} in this mount, skipped");
         }
         ok
@@ -551,9 +556,9 @@ pub(crate) fn menu_music(profile: sta_content::Profile, cfg: Option<&sta_assets:
     // Guide p. 113 distinguishes pre-launch music from the loading screen.
     let loading = if profile.has_fo_hook() { configured("cfgSOUND_LOADING_MUSIC", DEFAULT_LOADING_MUSIC) } else { None };
     MenuMusic {
-        shell: shell.filter(&mut found),
-        pool: pool.into_iter().filter(&mut found).collect(),
-        loading: loading.filter(&mut found),
+        shell: shell.filter(|name| found(name, exists)),
+        pool: pool.into_iter().filter(|name| found(name, named)).collect(),
+        loading: loading.filter(|name| found(name, exists)),
     }
 }
 
@@ -607,9 +612,9 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
     info!("front end: {} multiplayer maps of {}, {} mods, in {:.1?}", maps.len(), names.len(), mods.len(), t0.elapsed());
     let cfg = sta_content::layered::cfg_h(vfs, "RTS_CFG.h");
     let lookup = db.profile().sound_lookup();
-    let menu_music = menu_music(db.profile(), cfg.as_ref(), &races, &|name| {
-        crate::audio::builtin(name).is_some() || lookup.find(vfs, name).is_some()
-    });
+    let exists = |name: &str| crate::audio::builtin(name).is_some() || lookup.find(vfs, name).is_some();
+    let named = |name: &str| crate::audio::builtin(name).is_some() || sta_assets::audio::has_named_sound(vfs, name);
+    let menu_music = menu_music(db.profile(), cfg.as_ref(), &races, &exists, &named);
     let scene = MenuSceneConfig::new(db.clone(), MenuMap::from_vfs(vfs, &db), MapDef::empty());
     let colours = TeamColours::load_for(vfs, db.profile());
     let base_version = ScreenData::version_in(vfs);

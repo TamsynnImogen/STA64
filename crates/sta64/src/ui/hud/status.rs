@@ -134,6 +134,10 @@ pub(crate) struct CargoStatus {
     pub amount: Fixed,
     pub capacity: Fixed,
     pub resource: Option<u8>,
+    /// The resource last carried, also with an empty hold.
+    pub carried: Option<u8>,
+    /// Traded crew, which has no resource slot.
+    pub crew: bool,
     pub fraction: f32,
 }
 
@@ -146,7 +150,8 @@ pub(crate) struct SelectedStatus {
     pub construction: Option<f32>,
     /// Only the local player's selected producer exposes its queue.
     pub queue: Vec<QueueItem>,
-    /// Only the local player's selected mining craft exposes its hold.
+    /// The hold of the selected mining craft or cargo ship. Whose holds show is the game's rule
+    /// ([`super::cargo_label::shows_every_owner`]).
     pub cargo: Option<CargoStatus>,
 }
 
@@ -174,7 +179,25 @@ pub(crate) fn selected(feed: &HudFeed, source: &StatusFeed) -> SelectedStatus {
         construction: unit.progress.filter(|p| *p < Fixed::ONE).map(fraction),
         ..Default::default()
     };
-    if unit.owner != feed.player {
+    let own = unit.owner == feed.player;
+    if own || feed.content.as_deref().is_some_and(|db| super::cargo_label::shows_every_owner(db.profile())) {
+        out.cargo = source.cargo.iter().find(|c| c.entity == unit.id).map(|c| {
+            let capacity = c.capacity.to_f32();
+            CargoStatus {
+                amount: c.amount,
+                capacity: c.capacity,
+                resource: c.resource,
+                carried: c.carried,
+                crew: c.crew,
+                fraction: if capacity > 0.0 {
+                    (c.amount.to_f32() / capacity).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+            }
+        });
+    }
+    if !own {
         return out;
     }
     if let Some(producer) = source.production.iter().find(|p| p.builder == unit.id) {
@@ -208,19 +231,6 @@ pub(crate) fn selected(feed: &HudFeed, source: &StatusFeed) -> SelectedStatus {
             })
             .collect();
     }
-    out.cargo = source.cargo.iter().find(|c| c.entity == unit.id).map(|c| {
-        let capacity = c.capacity.to_f32();
-        CargoStatus {
-            amount: c.amount,
-            capacity: c.capacity,
-            resource: c.resource,
-            fraction: if capacity > 0.0 {
-                (c.amount.to_f32() / capacity).clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
-        }
-    });
     out
 }
 
@@ -317,6 +327,7 @@ mod tests {
                 capacity: Fixed::from_int(500),
                 resource: None,
                 carried: None,
+                crew: false,
             }],
             ..Default::default()
         };
@@ -357,6 +368,7 @@ mod tests {
                 capacity: Fixed::from_int(10),
                 resource: Some(0),
                 carried: Some(0),
+                crew: false,
             }],
                 nodes: Vec::new(),
                 systems: Vec::new(),
@@ -374,6 +386,46 @@ mod tests {
             vec![EntityId(1), EntityId(2)],
         );
         assert_eq!(selected(&group, &source), SelectedStatus::default());
+    }
+
+    #[test]
+    fn another_players_hold_shows_in_the_armada_two_family_only_and_its_queue_never() {
+        use sta_content::Profile;
+        let source = StatusFeed {
+            production: vec![ProductionView {
+                portal: None,
+                research: None,
+                officer_upgrades: None,
+                builder: EntityId(1),
+                jobs: vec![ProductionJobView {
+                    queue_id: Some(BuildQueueId(1)),
+                    def: ContentKey(11),
+                    progress: Fixed::ZERO,
+                    paid: false,
+                    started: false,
+                }],
+                site: None,
+            }],
+            cargo: vec![CargoView {
+                entity: EntityId(1),
+                amount: Fixed::from_int(5),
+                capacity: Fixed::from_int(10),
+                resource: Some(0),
+                carried: Some(0),
+                crew: false,
+            }],
+            ..Default::default()
+        };
+        for (profile, shows) in [
+            (Profile::Sta1Classic, false), (Profile::Sta2Classic, true), (Profile::Fo3, true),
+            (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, false),
+        ] {
+            let mut enemy = feed(vec![unit(1, 2, None)], vec![EntityId(1)]);
+            enemy.content = Some(Arc::new(ContentDb::builder().profile(profile).features(profile.features()).build().unwrap()));
+            let shown = selected(&enemy, &source);
+            assert_eq!(shown.cargo.map(|cargo| cargo.amount), shows.then(|| Fixed::from_int(5)), "{profile:?}");
+            assert!(shown.queue.is_empty(), "{profile:?}");
+        }
     }
 
     #[test]

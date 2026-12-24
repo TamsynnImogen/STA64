@@ -1,0 +1,156 @@
+//! What each game does about freighters, mining and the store, one rule per question. The economy code asks these
+//! rules and never the game; a lone difference that one place asks for is a full `match` there.
+//!
+//! Each value carries its evidence:
+//! **S** read from the game's executable or hook, static; **interim** a stand-in until the original is known;
+//! **ours** STA64's own choice; **?** kept from before these rules, no evidence written down.
+//!
+//! How to write such a file for another subject: `docs/ARCHITECTURE.md`, "Rules that differ between the games".
+
+use sta_content::Profile;
+
+// How a freighter runs its job.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FreighterRules {
+    pub work: FreighterWork,
+    /// A loaded freighter without a node picks one at once instead of unloading first, and when none is left it
+    /// stops with its load aboard, unless it remembers a station. Else it takes the load to the nearest station that
+    /// accepts it.
+    pub keeps_load_without_node: bool,
+    /// An idle freighter of a marked class (`LatinumFreighter::stop_resumes_mining`) goes back to mining, and one
+    /// that finds no node goes on looking, where no computer player runs its seat.
+    pub marked_freighters_resume_mining: bool,
+}
+
+/// How a freighter keeps to its work. One enum for several parts, because an engine does them together or not at
+/// all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FreighterWork {
+    /// The order fixes the work: the nearest node is chosen then, an empty idle freighter remembers nothing, a Mine
+    /// order on a station is refused, and one on a ship is an attack on an enemy craft or station or nothing.
+    SetByOrder,
+    /// The freighter runs its own work, each part S:
+    /// - it picks a node while it mines, and again when its node is no longer worth it;
+    /// - idle and empty, it still knows its live node and the last resource it carried;
+    /// - a Mine order on a station that takes freight makes it remember that station;
+    /// - a Mine order on a ship ends the mining and is an attack on any target, its own side's included.
+    RunByFreighter,
+}
+
+impl FreighterRules {
+    const ARMADA_1: FreighterRules = FreighterRules {
+        work: FreighterWork::SetByOrder, // ?
+        keeps_load_without_node: false, // not reached
+        marked_freighters_resume_mining: false, // ?
+    };
+
+    const ARMADA_2: FreighterRules = FreighterRules {
+        work: FreighterWork::RunByFreighter, // S
+        keeps_load_without_node: false, // S
+        marked_freighters_resume_mining: false, // S
+    };
+
+    const ROOTS: FreighterRules = FreighterRules {
+        keeps_load_without_node: true, // S
+        marked_freighters_resume_mining: true, // S
+        ..FreighterRules::ARMADA_2
+    };
+
+    /// All ours. `keeps_load_without_node` is not reached.
+    const NATIVE: FreighterRules = FreighterRules {
+        work: FreighterWork::SetByOrder,
+        keeps_load_without_node: false,
+        marked_freighters_resume_mining: false,
+    };
+
+    pub fn of(profile: Profile) -> &'static FreighterRules {
+        match profile {
+            Profile::Sta1Classic => &Self::ARMADA_1,
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => &Self::ARMADA_2,
+            Profile::Fo4 => &Self::ROOTS,
+            Profile::Native => &Self::NATIVE,
+        }
+    }
+}
+
+/// What a freighter that picks its own node ([`FreighterWork::RunByFreighter`]) goes by. One enum, because the hooks
+/// replace the search as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NodeSearch {
+    /// Each part S. A node counts as seen when the freighter's own team has seen it. A computer player's freighter
+    /// passes over a node with enough freighters on it, stays away from threatened ones, and one race prefers every
+    /// node.
+    OwnSightAndFreighterCount,
+    /// A node counts as seen when the freighter's team or one with a higher number has: S. A computer player's
+    /// freighter passes over a node where the freighters' sizes and its own exceed the limit: S; no race prefers
+    /// every node: S; threat moves no node: interim.
+    LaterTeamsSightAndFreighterSizes,
+}
+
+impl NodeSearch {
+    pub fn of(profile: Profile) -> NodeSearch {
+        match profile {
+            Profile::Sta2Classic => NodeSearch::OwnSightAndFreighterCount,
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => NodeSearch::LaterTeamsSightAndFreighterSizes,
+            // Not reached: the freighter does not pick.
+            Profile::Sta1Classic | Profile::Native => NodeSearch::OwnSightAndFreighterCount,
+        }
+    }
+
+    /// Whether a node counts as seen; bit `n` of `seen_by` is the team `n` places after the freighter's own.
+    pub fn sees(self, seen_by: u64) -> bool {
+        match self {
+            NodeSearch::OwnSightAndFreighterCount => seen_by & 1 != 0,
+            NodeSearch::LaterTeamsSightAndFreighterSizes => seen_by != 0,
+        }
+    }
+
+    /// Whether a node with `count` other freighters, `sizes` their summed sizes, has no room for one of `own_size`.
+    pub fn is_full(self, count: i64, sizes: i64, own_size: i64, limit: i64) -> bool {
+        match self {
+            NodeSearch::OwnSightAndFreighterCount => count >= limit,
+            NodeSearch::LaterTeamsSightAndFreighterSizes => own_size.saturating_add(sizes) > limit,
+        }
+    }
+}
+
+// What mining yields.
+
+/// One enum for several parts, because an engine does them together or not at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MiningYield {
+    /// Every tick at the node, at the freighter's own rate or the built-in one. Only a planet with both trickle keys
+    /// and a floor above zero trickles, and campaign difficulty does not count.
+    FreighterRateEveryTick,
+    /// Each part S:
+    /// - a freighter mines while its mining-beam shots live, those in flight after it left the node included;
+    /// - each shot takes the node's `miningRate`, times the race's modifier;
+    /// - campaign difficulty scales the human player's mining;
+    /// - any node with a `trickleAmount` trickles.
+    NodeRatePerBeamShot,
+}
+
+impl MiningYield {
+    pub fn of(profile: Profile) -> MiningYield {
+        match profile {
+            // S that campaign difficulty does not count and that no node trickles (it has no node files); ? for the
+            // rest.
+            Profile::Sta1Classic => MiningYield::FreighterRateEveryTick,
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => MiningYield::NodeRatePerBeamShot,
+            Profile::Native => MiningYield::FreighterRateEveryTick, // ours
+        }
+    }
+}
+
+// The store.
+
+/// Whether a team's dilithium stops at a maximum: the one a script set, else the game's.
+pub(super) fn dilithium_store_is_limited(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta1Classic => true, // S
+        // interim: docs/todo/economy-rules-2.md
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        Profile::Native => false, // ours
+    }
+}

@@ -1100,7 +1100,7 @@ impl Sim {
         let mut routed = self.route_orders(&gravity_wells, &plans);
         let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed, &obstacles);
         routed.extend(followers);
-        let held = self.steer_around(&obstacles, &speed_caps, &plans);
+        let held = self.steer_around(&obstacles, &routed, &speed_caps, &plans);
         self.brake_for_attack_detours(&mut plans);
         // Warp eligibility follows the aim this tick will actually use, including
         // temporary navigation and avoidance targets.
@@ -1819,6 +1819,8 @@ impl WorldSource for Sim {
         // Before the orders: a cloak order may start a recloak wait the crew factor scales.
         let crew_delay = self.content.clone().map(|db| self.crew_weapon_delays(&db)).unwrap_or_default();
         self.specials.set_crew_delay(crew_delay);
+        let enhanced = self.content.clone().map(|db| self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations)));
+        self.specials.set_enhanced_for_orders(enhanced.unwrap_or_default());
         let mut batch: Vec<&command::Command> = commands.iter().collect();
         batch.sort_by_key(|c| c.sort_key());
         let mut captured = Vec::new();

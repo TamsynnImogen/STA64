@@ -9,6 +9,8 @@ use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, spe
 use crate::ship_log::LogEntry;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
+pub(crate) mod orders;
+
 /// What the engine's open-spot search adds to `MAP_EDGE_BUFFER` before it moves its starting point
 /// into the map, in world units (read from the executable, static).
 pub(crate) const OPEN_SPOT_EDGE_EXTRA: i32 = 20;
@@ -40,28 +42,6 @@ fn reverses_tech(profile: sta_content::Profile, mode: i64) -> bool {
     mode == 1 && profile != sta_content::Profile::Fo3
 }
 
-/// A source craft's current command as `replacementMaintainOrders` hands it on: the command
-/// the hooks record each tick (by kind: none, a point, a target object), mapped onto STA64's
-/// order state, and the transport it runs, which the 4.x and Roots hooks restart.
-struct Carried {
-    command: CarriedOrder,
-    transport: Option<EntityId>,
-}
-
-enum CarriedOrder {
-    None,
-    Move(Vec3),
-    Warp(Vec3),
-    Patrol(Vec3),
-    Attack(EntityId),
-    AttackPoint(Vec3),
-    Guard(EntityId),
-    SearchAndDestroy,
-    Scout,
-    Mine,
-    Repair,
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Mount {
     ready: Tick,
@@ -91,15 +71,20 @@ struct Actor {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Replacements(Table<Actor>);
+pub(crate) struct Replacements {
+    actors: Table<Actor>,
+    /// The orders `replacementMaintainOrders` hands on, by craft.
+    pub(crate) orders: orders::OrderRecords,
+}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Record(Vec<(EntityId, Actor)>);
 
 impl Replacements {
     pub(crate) fn remove(&mut self, id: EntityId) {
-        self.0.remove(id);
-        for (_, actor) in self.0.iter_mut() {
+        self.orders.remove(id);
+        self.actors.remove(id);
+        for (_, actor) in self.actors.iter_mut() {
             for (_, mount) in &mut actor.mounts {
                 for slot in &mut mount.children {
                     if *slot == Some(id) { *slot = None; }
@@ -120,11 +105,11 @@ impl Replacements {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.actors.is_empty() && self.orders.is_empty()
     }
 
     pub(crate) fn record(&self) -> Record {
-        Record(self.0.iter().map(|(id, actor)| (id, actor.clone())).collect())
+        Record(self.actors.iter().map(|(id, actor)| (id, actor.clone())).collect())
     }
 
     /// Refuses a mount with more child slots than its weapon's `concurrentChilds`.
@@ -145,12 +130,12 @@ impl Replacements {
         }) {
             return None;
         }
-        Some(Self(Table::from_rows(record.0)?))
+        Some(Self { actors: Table::from_rows(record.0)?, orders: Default::default() })
     }
 
     /// The kept Roots orders ([`Mount::pending`]) by owner and hardpoint, ascending.
     pub(crate) fn pending_rows(&self) -> Vec<(EntityId, u32, Target)> {
-        self.0.iter()
+        self.actors.iter()
             .flat_map(|(id, actor)| actor.mounts.iter().filter_map(move |(index, mount)| Some((id, u32::try_from(*index).ok()?, mount.pending?))))
             .collect()
     }
@@ -172,7 +157,7 @@ impl Replacements {
                 Target::Entity(t) => units.contains(t),
             };
             let index = usize::try_from(index).ok()?;
-            let mount = self.0.get_mut(id)?.mounts.iter_mut().find(|(i, _)| *i == index)?;
+            let mount = self.actors.get_mut(id)?.mounts.iter_mut().find(|(i, _)| *i == index)?;
             if !aimed {
                 return None;
             }
@@ -183,7 +168,7 @@ impl Replacements {
 
     /// The `warpIn` weapons' last points ([`Mount::last_point`]) by owner and hardpoint, ascending.
     pub(crate) fn point_rows(&self) -> Vec<(EntityId, u32, Vec3)> {
-        self.0.iter()
+        self.actors.iter()
             .flat_map(|(id, actor)| actor.mounts.iter().filter_map(move |(index, mount)| Some((id, u32::try_from(*index).ok()?, mount.last_point?))))
             .collect()
     }
@@ -201,7 +186,7 @@ impl Replacements {
         }
         for (id, index, point) in rows {
             let index = usize::try_from(index).ok()?;
-            let mount = self.0.get_mut(id)?.mounts.iter_mut().find(|(i, _)| *i == index)?;
+            let mount = self.actors.get_mut(id)?.mounts.iter_mut().find(|(i, _)| *i == index)?;
             if point == Vec3::ZERO {
                 return None;
             }
@@ -212,8 +197,8 @@ impl Replacements {
 
     pub(crate) fn hash_into(&self, hash: &mut Fnv) {
         hash.str("replaceweapon");
-        hash.u64(self.0.len() as u64);
-        for (id, actor) in self.0.iter() {
+        hash.u64(self.actors.len() as u64);
+        for (id, actor) in self.actors.iter() {
             hash.u64(u64::from(id.0));
             hash.u64(actor.parent.map_or(0, |key| u64::from(key.0)));
             hash.u64(actor.original.map_or(0, |key| u64::from(key.0)));
@@ -241,24 +226,25 @@ impl Replacements {
                 }
             }
         }
+        self.orders.hash_into(hash);
     }
 
     /// The class whose replacement weapon made `id`, if a replacement did.
     pub(crate) fn parent_of(&self, id: EntityId) -> Option<ContentKey> {
-        self.0.get(id)?.parent
+        self.actors.get(id)?.parent
     }
 
     fn mount(&self, id: EntityId, index: usize) -> Option<&Mount> {
-        let actor = self.0.get(id)?;
+        let actor = self.actors.get(id)?;
         let at = actor.mounts.binary_search_by_key(&index, |row| row.0).ok()?;
         Some(&actor.mounts[at].1)
     }
 
     fn set_mount(&mut self, id: EntityId, index: usize, mount: Mount) {
-        if self.0.get(id).is_none() {
-            self.0.insert(id, Actor::default());
+        if self.actors.get(id).is_none() {
+            self.actors.insert(id, Actor::default());
         }
-        let mounts = &mut self.0.get_mut(id).expect("actor was inserted").mounts;
+        let mounts = &mut self.actors.get_mut(id).expect("actor was inserted").mounts;
         match mounts.binary_search_by_key(&index, |row| row.0) {
             Ok(at) => mounts[at].1 = mount,
             Err(at) => mounts.insert(at, (index, mount)),
@@ -382,8 +368,8 @@ impl Sim {
     /// Links a replacement to its source class and the class it began as, keeping any weapon
     /// state already carried to it.
     fn link_replacement(&mut self, new: EntityId, parent: ContentKey, original: ContentKey) {
-        let mounts = self.replacements.0.get(new).map(|actor| actor.mounts.clone()).unwrap_or_default();
-        self.replacements.0.insert(new, Actor { parent: Some(parent), original: Some(original), mounts });
+        let mounts = self.replacements.actors.get(new).map(|actor| actor.mounts.clone()).unwrap_or_default();
+        self.replacements.actors.insert(new, Actor { parent: Some(parent), original: Some(original), mounts });
     }
 
     fn copy_replacement_stats(&mut self, db: &ContentDb, source: &Entity, new: EntityId, energy: Option<[Fixed; 2]>) {
@@ -546,8 +532,9 @@ impl Sim {
         if let Some(race) = self.attrs.race(id).map(str::to_owned) {
             self.attrs.set_race(new, &race);
         }
-        if let Some(name) = self.carried_craft_name(id) {
+        if let Some(name) = self.handed_on_craft_name(id) {
             self.set_craft_name(new, &name);
+            self.events.push(SimEvent::NameHandedOn { old: id, new });
         }
         if let Some(mode) = self.attack_modes.get(id).copied() {
             self.attack_modes.insert(new, mode);
@@ -566,7 +553,7 @@ impl Sim {
         self.recrew.transfer(id, vessel, db);
         self.weapons.promote_attacker(id, new, crate::combat::weapons::armed(db, next));
         self.dying.replace_attacker(id, new);
-        let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
+        let original = self.replacements.actors.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         self.link_replacement(new, source.def, original);
         self.fleet_ops4.replace_carrier(id, new);
         if capture {
@@ -659,7 +646,7 @@ impl Sim {
             self.specials.carry_cloak(&db, &mut self.units, &source, new);
         }
         if linked {
-            let original = self.replacements.0.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
+            let original = self.replacements.actors.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
             self.link_replacement(new, source.def, original);
         }
         // Stations are craft in the engine, so their entry goes on as well (read from the hook, static).
@@ -689,13 +676,18 @@ impl Sim {
                 .is_some_and(|rule| rule.options.required_crew as u8 != 0)
     }
 
-    /// Each tick, before the replacement rows run: the timers Roots' production hold stops
+    /// Each tick, before the replacement rows run: the orders to hand on are recorded
+    /// ([`orders`]), and the timers Roots' production hold stops
     /// ([`Sim::queue_holds_replacement`]) are put off by the tick, the weapon's shot timer and
     /// its instant cycle alike.
     pub(crate) fn step_replacement_holds(&mut self) {
-        let Some(db) = self.content.clone().filter(|db| db.profile() == sta_content::Profile::Fo4) else { return };
+        let Some(db) = self.content.clone() else { return };
+        self.record_carried_orders(&db);
+        if db.profile() != sta_content::Profile::Fo4 {
+            return;
+        }
         self.step_pending_replacements(&db);
-        let held: Vec<(EntityId, usize)> = self.replacements.0.iter()
+        let held: Vec<(EntityId, usize)> = self.replacements.actors.iter()
             .flat_map(|(id, actor)| actor.mounts.iter().filter(|(_, mount)| mount.ready > self.clock).map(move |(index, _)| (id, *index)))
             .filter(|&(id, index)| self.queue_holds_replacement(&db, id, index))
             .collect();
@@ -756,7 +748,7 @@ impl Sim {
             return self.label_or_rank_choice(db, id, source, rule.mode).into_iter().collect();
         }
         if matches!(rule.mode, 3 | 4) {
-            let lineage = self.replacements.0.get(id);
+            let lineage = self.replacements.actors.get(id);
             let key = if rule.mode == 3 {
                 lineage.and_then(|actor| actor.parent)
             } else {
@@ -933,17 +925,19 @@ impl Sim {
         if choices.is_empty() {
             return false;
         }
-        // The hooks carry one recorded command (`current_command`); Native keeps its own rule:
-        // the attack target, else the move target with its waypoints.
-        let carried = (options.maintain_orders && db.profile().has_fo_hook()).then(|| self.current_command(id, &source));
+        // The hooks hand on one recorded order (`orders`); Native keeps its own rule: the attack
+        // target, else the move target with its waypoints.
+        let carried = if options.maintain_orders { self.carried_orders(db, &source) } else { None };
         let native_carry = (options.maintain_orders && !db.profile().has_fo_hook())
             .then(|| (self.weapons.attack_of(id).filter(|&target| target != id), self.movement.course(id).cloned()));
         // `replacementKeepName` hands the source's name to every result (`crate::craft_names`). No
         // stock engine has the weapon or the key (read from the executables, static).
         let keeps_name = options.keep_name
             && !matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic);
-        let name = keeps_name.then(|| self.carried_craft_name(id)).flatten();
-        let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
+        let name = if keeps_name { self.handed_on_craft_name(id) } else { None };
+        // The first ship or station that takes the name.
+        let mut named = None;
+        let original = self.replacements.actors.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         let race_override = self.attrs.race(id).map(str::to_owned);
         // Fleet Operations `warpIn` (`crate::warp_in`): one start off the map for the activation;
         // the destination is the target object when it is an enemy of the source, else the
@@ -1029,6 +1023,7 @@ impl Sim {
             }
             if new_vessel && let Some(name) = &name {
                 self.set_craft_name(new, name);
+                named.get_or_insert(new);
             }
             if warp_in && entry != at && craft {
                 // The flight takes the craft over; a carried order would be overridden by it.
@@ -1036,8 +1031,8 @@ impl Sim {
             } else if entry != at && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
                 self.edit_warp_speed(new, Some(options.warp_speed));
                 self.apply_scripted(source.owner, &Order::MoveWarp { units: vec![new], to: at, queue: false });
-            } else if let Some(carried) = &carried && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
-                self.carry_command(db, source.owner, new, carried);
+            } else if let Some(carried) = &carried {
+                self.carry_orders(source.owner, new, carried);
             } else if let Some((attack, course)) = &native_carry && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
                 if let Some(target) = *attack {
                     self.weapons.order_attack(db, &self.units, source.owner, &[new], target);
@@ -1113,6 +1108,9 @@ impl Sim {
             self.fleet_ops4.replace_carrier(id, last);
             self.retire(id);
         }
+        if let Some(new) = named {
+            self.events.push(SimEvent::NameHandedOn { old: id, new });
+        }
         if db.profile().has_fo_hook() {
             // `selectMode` (read from the hooks, static): 1 selects every result, 2 none, any
             // other value each result where the source is selected; the first result joins the
@@ -1158,7 +1156,7 @@ impl Sim {
     /// while the production hold holds the weapon, kept while the owner still lacks the energy,
     /// else carried out as the order would have been (read from the hook, static).
     fn step_pending_replacements(&mut self, db: &ContentDb) {
-        let pending: Vec<(EntityId, usize, Target)> = self.replacements.0.iter()
+        let pending: Vec<(EntityId, usize, Target)> = self.replacements.actors.iter()
             .flat_map(|(id, actor)| actor.mounts.iter().filter_map(move |(index, mount)| mount.pending.map(|target| (id, *index, target))))
             .collect();
         for (id, index, target) in pending {
@@ -1194,69 +1192,6 @@ impl Sim {
     pub(crate) fn replacement_energy_after(&self, db: &ContentDb, id: EntityId, weapon: &WeaponDef) -> Fixed {
         let capacity = self.units.get(id).and_then(|u| db.unit(u.def)).and_then(|def| self.specials.pool(id, def)).map_or(Fixed::ZERO, |pool| pool.max);
         self.specials.energy_of(id).unwrap_or(capacity) - weapon.energy_cost
-    }
-
-    /// The one current command of `id` that `replacementMaintainOrders` hands on, in STA64's
-    /// order state ([`Carried`]).
-    fn current_command(&self, id: EntityId, source: &Entity) -> Carried {
-        use crate::orders::Job;
-        let transport = self.transports.target_of(id);
-        let command = match self.scripted.job(id) {
-            Some(Job::Guard { ward, .. }) => CarriedOrder::Guard(*ward),
-            Some(Job::SearchAndDestroy) => CarriedOrder::SearchAndDestroy,
-            Some(Job::Scout { .. } | Job::A1Scout(_)) => CarriedOrder::Scout,
-            Some(Job::Patrol { points, .. }) if points.len() == 2 => CarriedOrder::Patrol(points[1]),
-            Some(Job::AttackPoint { at }) => CarriedOrder::AttackPoint(*at),
-            Some(Job::Warp) => source.target.map_or(CarriedOrder::None, CarriedOrder::Warp),
-            _ => match self.weapons.attack_of(id).filter(|&target| target != id) {
-                Some(target) => CarriedOrder::Attack(target),
-                None if self.economy.is_mining(id) => CarriedOrder::Mine,
-                None if self.repairs.guided(id) => CarriedOrder::Repair,
-                None => source.target.map_or(CarriedOrder::None, CarriedOrder::Move),
-            },
-        };
-        Carried { command, transport }
-    }
-
-    /// `replacementMaintainOrders` (read from the hooks, static): every tick the hooks record the
-    /// source craft's current command, and each new craft gets it again unless it is none or a
-    /// stop. One command only: a queued waypoint list or a move's further legs are not carried;
-    /// a patrol is the patrol command to its far point, from where the new craft stands. The 4.x
-    /// and Roots hooks also start the source's transport again, at its target, when the new craft
-    /// can transport to it.
-    fn carry_command(&mut self, db: &ContentDb, owner: PlayerId, new: EntityId, carried: &Carried) {
-        let units = vec![new];
-        let order = match carried.command {
-            CarriedOrder::None => None,
-            CarriedOrder::Attack(target) => {
-                self.weapons.order_attack(db, &self.units, owner, &units, target);
-                None
-            }
-            CarriedOrder::Move(to) => {
-                self.set_target(new, Some(to));
-                None
-            }
-            CarriedOrder::Warp(to) => Some(Order::MoveWarp { units, to, queue: false }),
-            CarriedOrder::AttackPoint(at) => Some(Order::AttackPoint { units, at }),
-            CarriedOrder::Guard(ward) => Some(Order::Guard { units, ward }),
-            CarriedOrder::SearchAndDestroy => Some(Order::SearchAndDestroy { units }),
-            CarriedOrder::Scout => Some(Order::Scout { units }),
-            CarriedOrder::Patrol(to) => {
-                let from = self.units.get(new).map_or(to, |u| u.pos);
-                Some(Order::Patrol { units, points: vec![from, to] })
-            }
-            CarriedOrder::Mine => Some(Order::Mine { units, node: EntityId::NONE }),
-            CarriedOrder::Repair => Some(Order::Repair { units, yard: None }),
-        };
-        let mut orders: Vec<Order> = order.into_iter().collect();
-        if let Some(target) = carried.transport
-            && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
-        {
-            orders.push(Order::Transport { units: vec![new], target, attack: false });
-        }
-        for order in orders {
-            self.apply_command(&crate::command::Command { player: owner, seq: 0, kind: crate::command::CommandKind::Order(order) });
-        }
     }
 
     /// The open-spot search for a craft of class `key` near `origin`, `source` left out: a replacement's
@@ -1994,7 +1929,7 @@ CrewCost = -30
         def.movement.max_speed = Fixed::from_int(10);
     }
 
-    /// `replacementMaintainOrders` hands on the one current command: a move without its queued
+    /// `replacementMaintainOrders` hands on the one current command: a move to the last of its
     /// waypoints, a guard order.
     #[test]
     fn maintained_orders_carry_one_command() {
@@ -2003,10 +1938,11 @@ CrewCost = -30
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             let goal = Vec3 { x: Fixed::from_int(800), ..Vec3::ZERO };
             sim.set_target(source, Some(goal));
-            sim.movement.set_waypoints(source, vec![Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO }]);
+            let last = Vec3 { z: Fixed::from_int(800), ..Vec3::ZERO };
+            sim.movement.set_waypoints(source, vec![Vec3 { x: Fixed::from_int(900), ..Vec3::ZERO }, last]);
             sim.step(&[use_weapon(source, Target::None)]);
             let result = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
-            assert_eq!(sim.units.get(result).unwrap().target, Some(goal), "{profile:?}");
+            assert_eq!(sim.units.get(result).unwrap().target, Some(last), "{profile:?}");
             assert!(sim.movement.course(result).is_none_or(|c| c.waypoints.is_empty()), "{profile:?}: no queued waypoint");
 
             let (mut sim, _, old, new) = fixture_class_with(Some(profile), "craft", "replacementMaintainOrders = 1\n", mobile);
@@ -2042,7 +1978,8 @@ CrewCost = -30
     }
 
     /// The 4.x and Roots hooks start the source's running transport again on the new craft; the
-    /// 3.x hook does not.
+    /// 3.x hook does not. In 4.x and Roots the move before the transport stays on record; for 3.x
+    /// STA64 records nothing during one (#2300).
     #[test]
     fn maintained_orders_restart_the_transport_in_the_four_x_hooks() {
         for (profile, restarts) in [(sta_content::Profile::Fo3, false), (sta_content::Profile::FleetOps4, true), (sta_content::Profile::Fo4, true)] {
@@ -2057,8 +1994,13 @@ CrewCost = -30
             let t = sim.units.get_mut(target).unwrap();
             t.crew = Some([Fixed::from_int(10), Fixed::from_int(100_000)]);
             t.shields.now = [Fixed::ZERO; 4];
+            let goal = Vec3 { x: Fixed::from_int(800), ..Vec3::ZERO };
+            sim.set_target(source, Some(goal));
+            sim.step(&[]);
             assert!(sim.apply_transport(OWNER, &[source], target, false), "{profile:?}: transport ordered");
             sim.step(&[]);
+            let kept = if restarts { vec![(source, orders::CarriedOrder::Move(goal))] } else { Vec::new() };
+            assert_eq!(sim.replacements.orders.rows(), kept, "{profile:?}: recorded");
             assert_eq!(sim.transports.target_of(source), Some(target), "{profile:?}: still transporting");
             // The instant weapon goes off while the transport runs: an order to use it would end it.
             for _ in 0..crate::TICK_HZ { sim.step(&[]); }
@@ -2618,7 +2560,7 @@ CrewCost = -30
             assert_eq!((unit.def, unit.owner, unit.pos), (new_def, OWNER, Vec3::from_f32([120.0, 0.0, -40.0])));
             assert_eq!(unit.hull[0], Fixed::from_int(200), "its own stats, not the old one's");
             assert_eq!((sim.attrs.race(new), sim.labels.get(new).map(String::as_str)), (Some("made_up"), Some("anchor")));
-            assert_eq!(sim.replacements.0.get(new).and_then(|a| a.parent), Some(old_def), "the replacement link");
+            assert_eq!(sim.replacements.actors.get(new).and_then(|a| a.parent), Some(old_def), "the replacement link");
             // A unit gone or dying, or a key that is no unit, is refused.
             assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old, odf: new_def }));
             assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old: new, odf: ContentKey(9_999) }));

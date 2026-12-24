@@ -165,7 +165,7 @@ impl Sim {
             s.economy.merge_latinum_speed_caps(&db, &s.units, &mut caps);
         }
         let wells = s.gravity_wells();
-        let _ = s.route_orders(&wells, &[]);
+        let routed = s.route_orders(&wells, &[]);
         for u in &mut units {
             u.planner_aim = s.units.get(u.id).and_then(|e| e.target);
         }
@@ -175,7 +175,7 @@ impl Sim {
             }
         }
         let obstacles = s.obstacles();
-        let _ = s.steer_around(&obstacles, &caps, &[]);
+        let _ = s.steer_around(&obstacles, &routed, &caps, &[]);
         for u in &mut units {
             u.steering_aim = s.units.get(u.id).and_then(|e| e.target);
         }

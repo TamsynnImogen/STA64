@@ -1,0 +1,4 @@
+# Orders a replacement hands on (`replacementMaintainOrders`)
+
+- [?] [FO4 Roots] Select a group, order a formation move, and let a ship that is not the leader be replaced on the way (`replacementMaintainOrders = 1`). The new ship should fly on alone to the leader's goal. Check on the bench whether an earlier move of the old ship shifts that goal: the hook's record seems to keep the point of the last move beside the order to follow, and the engine would add it as an offset (read from the hook and the executable, static). STA64 adds nothing.
+- [ ] [FO3] `replacementMaintainOrders`: colonize, transport attack, trade and build orders are handed on with their target in the 3.x hook, and a ship behind the leader of a formation move goes on holding station; STA64 hands on the flight they started with, or nothing, and the flight to the leader's goal (#2300).
