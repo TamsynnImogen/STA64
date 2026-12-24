@@ -284,7 +284,7 @@ fn play_ui_sounds(
             let name = sounds.name(s, *ctx);
             // An empty name is a sound the install does not have (no chat sound in stock).
             if !name.is_empty() {
-                out.write(PlaySound { name: name.to_owned(), at: None, bus: Bus::Ui });
+                out.write(PlaySound { name: name.to_owned(), at: None, bus: Bus::Ui, source: None });
             }
         }
     }

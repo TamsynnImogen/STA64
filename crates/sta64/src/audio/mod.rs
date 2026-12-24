@@ -31,7 +31,7 @@ use bevy::prelude::*;
 use bevy::time::Real;
 
 pub use event_gate::{Admit, EventGate, EventInfo};
-pub use mixer::{AudioBackend, DistanceModel, Doppler, KiraAudio, ListenerClamp, MixBus, Mixer, Sound, SoundSystem, StreamFault, Volumes};
+pub use mixer::{AudioBackend, DistanceModel, Doppler, KiraAudio, ListenerClamp, MixBus, Mixer, Sound, SoundSystem, SourceMotion, StreamFault, Volumes};
 pub use resilient::{Policy, Resilient};
 pub use music::{Context as MusicContext, MusicConfig, MusicPlugin};
 pub use null::{Call, CallLog, NullAudio};
@@ -281,7 +281,7 @@ impl Plugin for AudioPlugin {
             .add_systems(Update, remount_sound.after(GameSet::Ui).before(GameSet::Audio)
                 .run_if(resource_exists_and_changed::<crate::viewer::Mounted>)
                 .run_if(not(resource_added::<crate::viewer::Mounted>)))
-            .add_systems(Update, (sync_volumes, sync_distance_model, sync_listener, play_sounds, play_script_sounds, stop_sounds, stop_script_sounds, fade_script_sounds, audio_test_key).chain().in_set(GameSet::Audio));
+            .add_systems(Update, (sync_volumes, sync_distance_model, sync_listener, play_sounds, move_sources, play_script_sounds, stop_sounds, stop_script_sounds, fade_script_sounds, audio_test_key).chain().in_set(GameSet::Audio));
         // Manual check: `sta64 --audio-test` plays a tone on each bus at startup, F9 repeats it.
         if tones {
             app.add_systems(Startup, test_tones);
@@ -364,18 +364,78 @@ fn sync_distance_model(resolver: Res<Resolver>, mut mixer: NonSendMut<Mixer>, mu
 }
 
 /// The listener: the camera's position and right-hand direction, and its velocity, the camera's movement over the
-/// frame's real time (zero on the first frame and on a frame with no time), as every game of the Armada II family
-/// sets it each frame (read from the executables and hooks, static).
-fn sync_listener(cam: Query<&GlobalTransform, crate::map::MainCamera>, time: Option<Res<Time<Real>>>, mut mixer: NonSendMut<Mixer>, mut last: Local<Option<[f32; 3]>>) {
+/// frame's time (zero on the first frame and on a frame with no time), as every game of the Armada II family sets it
+/// each frame (read from the executables and hooks, static). The Fleet Operations games take the frame's game time
+/// ([`Doppler::in_game_time`]), so a camera sweep shifts more in a slower game and not at all in a paused one, and
+/// Fleet Operations 4 lowers the listener ([`Doppler::listener_height`]); the velocity is the camera's own.
+fn sync_listener(
+    cam: Query<&GlobalTransform, crate::map::MainCamera>,
+    time: Option<Res<Time<Real>>>,
+    clock: Option<Res<crate::clock::AnimClock>>,
+    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    resolver: Res<Resolver>,
+    mut mixer: NonSendMut<Mixer>,
+    mut last: Local<Option<[f32; 3]>>,
+) {
     if let Some(t) = cam.iter().next() {
+        let doppler = resolver.0.profile().zip(resolver.0.audio_params()).and_then(|(profile, p)| Doppler::for_profile(profile, &p));
         // Sounds are placed in map space; the renderer mirrors Z, so mirror the camera back.
         let (p, r) = (t.translation(), t.right());
         let pos = [p.x, p.y, -p.z];
-        mixer.backend.set_listener(pos, [r.x, r.y, -r.z]);
-        let dt = time.map_or(0.0, |t| t.delta_secs());
+        let height = doppler.map_or(p.y, |d| d.listener_height(p.y, crate::ui::presentation::cutscene_running(cine)));
+        mixer.backend.set_listener([p.x, height, -p.z], [r.x, r.y, -r.z]);
+        let rate = clock.filter(|_| doppler.is_some_and(|d| d.in_game_time())).map_or(1.0, |c| c.game_rate() as f32);
+        let dt = time.map_or(0.0, |t| t.delta_secs()) * rate;
         mixer.backend.set_listener_velocity(listener_velocity(last.replace(pos), pos, dt));
     } else {
         *last = None;
+    }
+}
+
+/// The sounds that play from an object follow it, with its velocity, and a wormhole gate's fall silent while the
+/// player does not see the gate or the camera is beyond the maximum distance; they play on and are heard again
+/// ([`sfx::gate_heard`]). An object that is gone leaves its sound where it was, standing still.
+#[allow(clippy::too_many_arguments)]
+fn move_sources(
+    link: Option<Res<crate::sim_link::SimLink>>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
+    local: Option<Res<crate::render::units::LocalPlayer>>,
+    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cfg: Option<Res<sfx::SfxConfig>>,
+    cam: Query<&GlobalTransform, crate::map::MainCamera>,
+    mut mixer: NonSendMut<Mixer>,
+    mut last: Local<std::collections::HashMap<u32, SourceMotion>>,
+) {
+    let (Some(link), Some(content)) = (link, content) else {
+        last.clear();
+        return;
+    };
+    let sources = mixer.backend.sources();
+    last.retain(|id, _| sources.contains(id));
+    if sources.is_empty() || !content.0.profile().is_armada2() {
+        return;
+    }
+    let view = link.curr();
+    let sight = sfx::Sight::new(view, local.and_then(|l| l.0), crate::render::units::cinematic_reveal(cine.as_deref()));
+    let eye = sfx::camera_map_pos(&cam);
+    for source in sources {
+        let motion = match view.unit(sta_sim::EntityId(source)) {
+            Some(u) => {
+                let speed = u.speed.to_f32();
+                let at = u.pos.to_f32();
+                let reach = cfg.as_ref().map_or(f32::INFINITY, |c| c.max_distance);
+                let heard = !content.0.unit(u.def).is_some_and(sfx::is_gate)
+                    || sfx::gate_heard(sight.sees(u.id, u.owner), eye.map(|e| e.distance(Vec3::from(at))), reach);
+                SourceMotion { at, velocity: [u.heading.0.to_f32() * speed, 0.0, u.heading.1.to_f32() * speed], heard }
+            }
+            None => match last.get(&source) {
+                Some(m) => SourceMotion { velocity: [0.0; 3], ..*m },
+                None => continue,
+            },
+        };
+        if last.insert(source, motion) != Some(motion) {
+            mixer.backend.set_source(source, motion);
+        }
     }
 }
 
@@ -404,13 +464,16 @@ fn play_sounds(
     mixer.backend.advance(time.as_ref().map_or(0.0, |t| t.delta_secs_f64()));
     let now = time.map_or(0.0, |t| t.elapsed_secs_f64());
     let tones = tones.0;
-    let start = |name: &str, bus: Bus, at: Option<[f32; 3]>, mixer: &mut Mixer, resolver: &mut Resolver, started: &mut MessageWriter<SoundStarted>| {
+    let start = |name: &str, bus: Bus, at: Option<[f32; 3]>, source: Option<crate::sim_link::SoundSource>, mixer: &mut Mixer, resolver: &mut Resolver, started: &mut MessageWriter<SoundStarted>| {
         let mut seconds = None;
         if let Some(sound) = tones.then(|| builtin(name)).flatten().or_else(|| resolver.0.resolve(name)) {
             if sound.sample_rate > 0 {
                 seconds = Some(sound.frames.len() as f32 / sound.sample_rate as f32);
             }
-            mixer.backend.play(&sound, bus, at);
+            match (source, at) {
+                (Some(s), Some(at)) => mixer.backend.play_from(s.id.0, &sound, bus, at, s.heard),
+                _ => mixer.backend.play(&sound, bus, at),
+            }
         }
         started.write(SoundStarted { name: name.to_owned(), bus, seconds, script_id: None });
         seconds
@@ -432,16 +495,16 @@ fn play_sounds(
                 continue;
             }
         }
-        start(&m.name, m.bus, m.at.map(|p| p.to_f32()), &mut mixer, &mut resolver, &mut started);
+        start(&m.name, m.bus, m.at.map(|p| p.to_f32()), m.source, &mut mixer, &mut resolver, &mut started);
     }
     let busy = mixer.backend.bus_busy(Bus::Voice);
     for admit in gate.0.frame(now, busy, events) {
         match admit {
             Admit::Voice(name) => {
-                start(&name, Bus::Voice, None, &mut mixer, &mut resolver, &mut started);
+                start(&name, Bus::Voice, None, None, &mut mixer, &mut resolver, &mut started);
             }
             Admit::Effect(name) => {
-                let secs = start(&name, Bus::Voice, None, &mut mixer, &mut resolver, &mut started);
+                let secs = start(&name, Bus::Voice, None, None, &mut mixer, &mut resolver, &mut started);
                 gate.0.effect_started(now, secs);
             }
         }
@@ -490,7 +553,7 @@ fn stop_sounds(mut msgs: MessageReader<StopSounds>, mut mixer: NonSendMut<Mixer>
 fn tone_requests() -> impl Iterator<Item = PlaySound> {
     [(Bus::Music, 262), (Bus::Sfx, 330), (Bus::Voice, 392), (Bus::Ui, 523)]
         .into_iter()
-        .map(|(bus, hz)| PlaySound { name: format!("audio-test:{hz}"), at: None, bus })
+        .map(|(bus, hz)| PlaySound { name: format!("audio-test:{hz}"), at: None, bus, source: None })
 }
 
 fn test_tones(mut out: MessageWriter<PlaySound>) {
@@ -509,6 +572,55 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
     use sta_sim::Vec3 as SimVec3;
     use std::time::Duration;
+
+    #[test]
+    fn the_listener_s_velocity_is_per_game_second_and_its_height_lowered_in_the_later_games() {
+        struct Game(sta_content::Profile);
+        impl SoundResolver for Game {
+            fn resolve(&mut self, _: &str) -> Option<Sound> {
+                None
+            }
+            fn audio_params(&self) -> Option<sta_assets::audio::AudioParams> {
+                Some(Default::default())
+            }
+            fn profile(&self) -> Option<sta_content::Profile> {
+                Some(self.0)
+            }
+        }
+        let heard = |profile, speed: f64, paused: bool, preset: bool| {
+            let (mut app, log) = app();
+            app.insert_resource(Resolver(Box::new(Game(profile))));
+            let mut clock = crate::clock::AnimClock::default();
+            clock.set_game_speed(speed);
+            clock.set_paused(paused);
+            app.insert_resource(clock);
+            app.insert_resource(crate::ui::presentation::CineractiveState { on: preset, skippable: false });
+            let mut time = Time::<Real>::default();
+            time.update_with_duration(std::time::Duration::from_millis(500));
+            time.update_with_duration(std::time::Duration::from_millis(500));
+            app.insert_resource(time);
+            let camera = app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_xyz(0.0, 100.0, 0.0))).id();
+            app.update();
+            log.drain();
+            app.world_mut().entity_mut(camera).insert(GlobalTransform::from_xyz(10.0, 120.0, 0.0));
+            app.update();
+            let calls = log.drain();
+            let velocity = calls.iter().find_map(|c| if let Call::ListenerVelocity(v) = c { Some(*v) } else { None }).unwrap();
+            let height = calls.iter().find_map(|c| if let Call::Listener { pos, .. } = c { Some(pos[1]) } else { None }).unwrap();
+            (velocity, height)
+        };
+        use sta_content::Profile;
+        let (one, height) = heard(Profile::Fo4, 1.0, false, false);
+        assert!((one[0] - 20.0).abs() < 1e-3 && (one[1] - 40.0).abs() < 1e-3, "the camera's own height moves: {one:?}");
+        assert!((height - 36.0).abs() < 1e-3, "{height}");
+        // The same sweep in a game twice as fast covers half the distance per game second.
+        assert!((heard(Profile::Fo4, 2.0, false, false).0[0] - 10.0).abs() < 1e-3);
+        assert!((heard(Profile::Fo3, 2.0, false, false).0[0] - 10.0).abs() < 1e-3);
+        assert_eq!(heard(Profile::Fo4, 1.0, true, false).0, [0.0; 3], "no game time passes while paused");
+        assert!((heard(Profile::Sta2Classic, 2.0, false, false).0[0] - 20.0).abs() < 1e-3, "stock: real time (INTERIM)");
+        assert_eq!(heard(Profile::Fo4, 1.0, false, true).1, 120.0, "a preset view keeps the camera's height");
+        assert_eq!(heard(Profile::Sta2Classic, 1.0, false, false).1, 120.0);
+    }
 
     #[test]
     fn the_listener_velocity_is_the_cameras_movement_over_the_frame() {
@@ -544,7 +656,7 @@ mod tests {
     }
 
     fn request(app: &mut App, name: &str, bus: Bus) {
-        app.world_mut().write_message(PlaySound { name: name.into(), at: None, bus });
+        app.world_mut().write_message(PlaySound { name: name.into(), at: None, bus, source: None });
     }
 
     #[test]
@@ -601,7 +713,7 @@ mod tests {
     }
 
     fn play(app: &mut App, bus: Bus, at: Option<SimVec3>) {
-        app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at, bus });
+        app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at, bus, source: None });
         app.update();
     }
 
@@ -763,7 +875,7 @@ mod tests {
         app.insert_resource(Resolver(Box::new(r)));
         app.update();
         log.drain();
-        app.world_mut().write_message(PlaySound { name: "ping.wav".into(), at: None, bus: Bus::Ui });
+        app.world_mut().write_message(PlaySound { name: "ping.wav".into(), at: None, bus: Bus::Ui, source: None });
         app.update();
         assert_eq!(log.drain(), vec![Call::Play { name: "ping.wav".into(), bus: Bus::Ui, at: None }]);
         std::fs::remove_dir_all(dir).ok();
@@ -779,8 +891,8 @@ mod tests {
         log.drain();
         assert!(!app.world().resource::<AudioTestTones>().0, "tones are off without --audio-test");
         for bus in [Bus::Music, Bus::Sfx, Bus::Voice, Bus::Ui] {
-            app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at: None, bus });
-            app.world_mut().write_message(PlaySound { name: "click.wav".into(), at: None, bus });
+            app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at: None, bus, source: None });
+            app.world_mut().write_message(PlaySound { name: "click.wav".into(), at: None, bus, source: None });
         }
         app.update();
         assert!(log.calls().is_empty(), "nothing resolves, no tone plays");
@@ -796,7 +908,7 @@ mod tests {
     #[test]
     fn unknown_names_are_dropped() {
         let (mut app, log) = app();
-        app.world_mut().write_message(PlaySound { name: "nope".into(), at: None, bus: Bus::Sfx });
+        app.world_mut().write_message(PlaySound { name: "nope".into(), at: None, bus: Bus::Sfx, source: None });
         app.update();
         assert!(log.calls().is_empty());
     }

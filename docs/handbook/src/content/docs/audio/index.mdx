@@ -124,10 +124,12 @@ Everything is decoded to stereo at the file's own sample rate.
   one makes the shift stronger. The Fleet Operations builds take it as map
   units per metre, so a larger one makes it weaker. Fleet Operations 3.x
   ignores a camera move that is too fast, and Fleet Operations 4 and Roots cap
-  its speed. STA64's sounds stay where they started, so only the camera's
-  motion shifts them for now. The units' own motion, the looping ambient
-  sounds and Armada I are not shifted yet. STA64 also keeps the shift within
-  one octave.
+  its speed. A ship's own sounds move with the ship and shift with its motion
+  too; a looping ambient sound shifts with the camera only. In the Fleet
+  Operations builds the shift has no limit, so a large factor in a mod can
+  bend a sound very far, down to standing still, and the camera's speed counts
+  per second of game time. For stock Armada II STA64 keeps the shift within one
+  octave for now. Armada I is not shifted yet.
 - **Impact sounds.** In the Armada II family (stock and every Fleet
   Operations build), an ordnance's `hitSound` plays at what it hits on every
   hit, whatever its class and whether the shields or the hull take it. A

@@ -6,7 +6,8 @@
 //! square of that half-side around the listener on the map plane count: the loop sits at the nearest of them (by
 //! centre), and its level is the square root of the sum over them of `min(1, (m / d)^2)`, `m` being
 //! `minimumDistance3D` times that object's `ambientMinimumFactor` and `d` its distance, capped at the maximum distance
-//! over the nearest object's distance. So one object fades as `m / d` and several add up in power (read from the
+//! over the nearest object's distance. The listener's motion shifts the loop's pitch, its object's own motion does not
+//! (measured in Roots). So one object fades as `m / d` and several add up in power (read from the
 //! executables, static; the Fleet Operations hooks keep these routines and only swap the sound system). Not measured
 //! on the running original.
 
@@ -39,6 +40,8 @@ pub struct AmbientMix {
     pub name: String,
     pub gain: f32,
     pub pan: f32,
+    /// Where the loop sits, the nearest object's place; `None` with no object in reach.
+    pub at: Option<[f32; 3]>,
 }
 
 /// The ambient loops of `sources` heard from `listener` (position, right vector), one per file name, in the order the
@@ -77,7 +80,7 @@ pub fn ambient_mix(sources: &[AmbientSource], params: &AudioParams, listener: ([
                 }
                 None => (0.0, 0.0),
             };
-            AmbientMix { name, gain, pan }
+            AmbientMix { name, gain, pan, at: nearest.map(|(_, s)| s.at) }
         })
         .collect()
 }
@@ -161,6 +164,9 @@ fn run_ambient(
             st.loops.insert(key.clone(), Loop { tag, mix: (-1.0, 0.0) });
         }
         let Some(l) = st.loops.get_mut(&key) else { continue };
+        if let (Some(tag), Some(at)) = (l.tag, m.at) {
+            mixer.backend.place_loop(tag, at);
+        }
         if let Some(tag) = l.tag
             && ((l.mix.0 - m.gain).abs() > 1e-3 || (l.mix.1 - m.pan).abs() > 1e-3)
         {
@@ -196,6 +202,55 @@ mod tests {
         // The nearer object sets the side.
         let left = ambient_mix(&[source("hum.wav", 1000.0, [1.0, 1.0]), source("hum.wav", -150.0, [1.0, 1.0])], &params(), LISTENER);
         assert!(left[0].pan < 0.0, "{left:?}");
+    }
+
+    #[test]
+    fn a_loop_is_shifted_by_the_camera_and_never_by_its_object() {
+        use super::super::{Call, NullAudio, Sound, SoundResolver};
+        use sta_sim::command::LocalRouter;
+        struct Any;
+        impl SoundResolver for Any {
+            fn resolve(&mut self, name: &str) -> Option<Sound> {
+                Some(Sound { name: name.to_owned(), sample_rate: 8000, frames: std::sync::Arc::from(vec![[0.0, 0.0]]) })
+            }
+        }
+        let mut b = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4);
+        for u in sta_content::fake::db().units() {
+            let mut u = u.clone();
+            u.hardpoints.clear();
+            u.sounds.ambient = Some("hum.wav".into());
+            b = b.unit(u);
+        }
+        let db = b.build().unwrap();
+        let tl = r#"{ units: [{ id: 1, def: "fx_cruiser", owner: 0, hull: 800, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }, { at: 60, pos: { x: 0, y: 0, z: 120 } }] }], events: [] }"#;
+        let source = sta_sim::fake::ScriptedSource::from_json5(tl, &db).unwrap();
+        let (null, log) = NullAudio::new();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)))
+            .configure_sets(Update, (GameSet::SimLink, GameSet::Audio).chain())
+            .insert_non_send(Mixer::new(Box::new(null)))
+            .add_plugins((crate::sim_link::SimLinkPlugin, super::super::AudioPlugin::default()))
+            .insert_resource(Resolver(Box::new(Any)))
+            .insert_resource(ContentRes(std::sync::Arc::new(db)))
+            .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), sta_core::PlayerId(0)));
+        if !app.is_plugin_added::<AmbientPlugin>() {
+            app.add_plugins(AmbientPlugin);
+        }
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_xyz(0.0, 100.0, 0.0)));
+        let mut places = Vec::new();
+        for _ in 0..40 {
+            app.update();
+            for c in log.drain() {
+                match c {
+                    Call::PlaceLoop { at, .. } => places.push(at),
+                    Call::SetSource { .. } => panic!("a loop has no moving source"),
+                    _ => {}
+                }
+            }
+        }
+        // The loop follows its object's place, with no velocity of its own to hand on.
+        assert!(places.len() > 1 && places[places.len() - 1][2] > places[0][2], "{places:?}");
     }
 
     #[test]

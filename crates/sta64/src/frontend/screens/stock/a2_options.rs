@@ -155,6 +155,7 @@ pub(in crate::frontend::screens) fn play_sound_preview(
                 name: name.trim().to_owned(),
                 at: None,
                 bus: preview.bus,
+                source: None,
             });
         }
     }

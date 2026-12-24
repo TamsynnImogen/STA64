@@ -377,6 +377,22 @@ impl AudioBackend for Resilient {
         self.inner.mix_tag(tag, gain, pan);
     }
 
+    fn place_loop(&mut self, tag: u32, at: [f32; 3]) {
+        self.inner.place_loop(tag, at);
+    }
+
+    fn play_from(&mut self, source: u32, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
+        self.inner.play_from(source, sound, bus, at, heard);
+    }
+
+    fn sources(&self) -> Vec<u32> {
+        self.inner.sources()
+    }
+
+    fn set_source(&mut self, source: u32, motion: super::mixer::SourceMotion) {
+        self.inner.set_source(source, motion);
+    }
+
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]) {
         self.listener = Some((pos, right));
         self.inner.set_listener(pos, right);
