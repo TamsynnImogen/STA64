@@ -843,8 +843,11 @@ fn run_voices(
             SimEvent::NebulaWarning { id } => computer_lines.push((*id, NEBULA_DEATH_IMMINENT)),
             SimEvent::SalvageTowStarted { id } => computer_lines.push((*id, SALVAGE_TOW)),
             SimEvent::Hit { target, by, weapon, .. } => {
-                hits.push((*target, *by));
-                if !(is_fleet_ops(profile) && db.weapon(*weapon).is_some_and(|w| w.base.beneficial == Some(true))) {
+                let registered = db.registers_target_hit(*weapon);
+                if registered {
+                    hits.push((*target, *by));
+                }
+                if registered && !(is_fleet_ops(profile) && db.weapon(*weapon).is_some_and(|w| w.base.beneficial == Some(true))) {
                     alert_hits.push((*target, *by));
                 }
                 if let Some(name) = db.weapon(*weapon).and_then(|w| w.sounds.shot_info.clone()) {
@@ -1157,6 +1160,10 @@ mod tests {
         let mut heal = sta_content::WeaponDef::new("heal_shot", "photontorpedo", sta_content::WeaponKind::Projectile);
         heal.base.beneficial = Some(true);
         builder = builder.weapon(heal);
+        // A shot whose hits its target does not register.
+        let mut quiet = sta_content::WeaponDef::new("quiet_shot", "photontorpedo", sta_content::WeaponKind::Projectile);
+        quiet.fleet_policy.suppress_retaliation = true;
+        builder = builder.weapon(quiet);
         // A long-range special weapon (on no unit unless a test adds it) and a sensor upgrade pod (x1.5).
         let mut lance = sta_content::WeaponDef::new("lance", "lance", sta_content::WeaponKind::Beam);
         lance.range = sta_sim::Fixed::from_int(2000);
@@ -2316,6 +2323,23 @@ mod tests {
         let hit = |at: u32, target: u32, weapon: &str, db: &ContentDb| {
             format!("{{ at: {at}, event: {{ Hit: {{ target: {target}, by: 9, weapon: {}, facing: 0, shield: 0, hull: 5, at: {{ x: 0, y: 0, z: 0 }} }} }} }}", db.key(weapon).unwrap().0)
         };
+    /// `registerTargetHit = 0`: such a hit says no under-attack line and does not start the after-combat time (the
+    /// content layer reads the key under the Fleet Operations hooks only).
+    #[test]
+    fn a_hit_the_target_does_not_register_says_nothing_and_is_no_fight() {
+        let db = db(Profile::Fo4);
+        for (weapon, line, fought) in [("quiet_shot", None, false), ("heal_shot", None, true)] {
+            let event = format!("{{ at: 20, event: {{ Hit: {{ target: 1, by: 9, weapon: {}, facing: 0, shield: 0, hull: 5, at: {{ x: 0, y: 0, z: 0 }} }} }} }}", db.key(weapon).unwrap().0);
+            let mut r = rig_as(&WORLD.replace("events: []", &format!("events: [{event}]")), Profile::Fo4);
+            let mut all = Vec::new();
+            for _ in 0..40 {
+                all.extend(r.frame());
+            }
+            assert_eq!(all.first().map(String::as_str), line, "{weapon}");
+            assert_eq!(r.app.world().resource::<VoiceState>().last_combat.contains_key(&EntityId(1)), fought, "{weapon}");
+        }
+    }
+
         for profile in ALL_PROFILES {
             let db = db(profile);
             // A plain and a beneficial hit by the same shooter on the same unit in one frame: only the plain one announces.

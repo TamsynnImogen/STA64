@@ -962,6 +962,13 @@ impl ContentDb {
         })
     }
 
+    /// Whether a hit of ordnance from weapon `k` is registered by the craft it hits: its last attacker, the time of the
+    /// last enemy hit, the under-attack line and the distress call. `registerTargetHit = 0` turns that off under the
+    /// Fleet Operations hooks (read from the hooks, static); the damage is dealt all the same.
+    pub fn registers_target_hit(&self, k: ContentKey) -> bool {
+        self.weapon(k).is_none_or(|w| !w.fleet_policy.suppress_retaliation)
+    }
+
     /// Weapon definitions in key order.
     pub fn weapons(&self) -> impl Iterator<Item = &WeaponDef> {
         self.defs.iter().filter_map(|(_, d)| match d {
