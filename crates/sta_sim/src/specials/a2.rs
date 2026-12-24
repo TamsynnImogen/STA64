@@ -872,6 +872,14 @@ impl Specials {
     }
 
     #[cfg(test)]
+    pub(crate) fn disguise_for_test(&mut self, id: EntityId, shown: PlayerId) {
+        self.a2.record_effect(Effect {
+            target: id, source: id, weapon: ContentKey(0), until: Tick::MAX,
+            status: Status::Stock(stock::Status::Disguise { previous: shown, as_owner: shown }),
+        });
+    }
+
+    #[cfg(test)]
     pub(crate) fn a2_cooling_rows(&mut self) -> &mut Vec<(EntityId, u8, Tick)> {
         &mut self.a2.cooling
     }
@@ -2105,7 +2113,11 @@ impl Sim {
             let relation = Diplomacy::new(&self.players, &self.relations).view(shot.owner, t.owner);
             // The area launcher checked its directional stance when it created this shot.
             let area_shot = db.profile() == Profile::Sta1Classic && w.a1_area_cannon.is_some();
-            if (area_shot || db.unit(t.def).is_some_and(|def| allowed(w, rule, def, relation)))
+            // A mine chose its target with the target's own view of the layer and asks nothing more on the way, nor
+            // whether it is in stasis (read from the executable, static).
+            let mine = matches!(rule.effect, A2Effect::Stock(StockSpecial::GravityMine { .. }))
+                && super::rules::mine_picks_enemies(db.profile());
+            if mine || (area_shot || db.unit(t.def).is_some_and(|def| allowed(w, rule, def, relation)))
                 && !self.specials.stasis(t.id, self.clock)
             {
                 self.a2_impact(db, w, rule, shot);

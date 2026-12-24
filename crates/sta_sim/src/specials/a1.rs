@@ -218,7 +218,7 @@ enum Pick {
     NotAlly,
     /// `hitCondition` 1: every owner but enemies, neutrals included.
     NotEnemy,
-    /// Armada I mines: every owner except a mutual ally, so neutral owners
+    /// Armada I and native mines: every owner except a mutual ally, so neutral owners
     /// and one-sided allies too (read from the executable, static; measured).
     NotConfirmedAlly,
     Any,
@@ -1127,15 +1127,17 @@ impl Sim {
             } else {
                 (w.range, Pick::Enemy)
             };
-            f.target = self
-                .a1_area_targets(db, f.owner, f.caster, f.at, radius, pick)
-                .into_iter()
-                .find(|id| !f.visited.contains(id));
+            f.target = if data.kind == Kind::Mines && super::rules::mine_picks_enemies(db.profile()) {
+                self.mine_takes(db, w, (f.caster, f.owner), f.at, radius)
+            } else {
+                self.a1_area_targets(db, f.owner, f.caster, f.at, radius, pick).into_iter().find(|id| !f.visited.contains(id))
+            };
         }
         let Some(id) = f.target else {
             return f.visited.is_empty();
         };
-        let Some(target) = self.units.get(id).filter(|t| eligible(t, db)) else {
+        let family_mine = data.kind == Kind::Mines && super::rules::mine_picks_enemies(db.profile());
+        let Some(target) = self.units.get(id).filter(|t| if family_mine { t.hull[0] > Fixed::ZERO } else { eligible(t, db) }) else {
             // A mine whose target is gone is spent; it does not look for
             // another (read from the executable, static).
             f.target = None;
@@ -1162,10 +1164,8 @@ impl Sim {
             .saturating_add(u64::from(data.duration_ticks.max(1)));
         match data.kind {
             Kind::Mines | Kind::ChainPulsar => {
-                // A mine detects by the unit's centre point, not its footprint,
-                // and hurts only the unit it acquired: the ordnance's `radius`
-                // is the shot's size, not a blast (read from the executable,
-                // static; measured).
+                // A mine hurts only the unit it acquired: the ordnance's `radius` is the
+                // shot's size, not a blast (read from the executable, static; measured).
                 // The original adds n times the modifier after hit n.
                 let n = f.visited.len() as i128;
                 let steps = n * (n + 1) / 2;

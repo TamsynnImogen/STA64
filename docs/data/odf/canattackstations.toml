@@ -7,6 +7,6 @@ purpose = "If false the shot cannot attack starbase-flagged objects"
 
 [support]
 status = "yes"
-note = "Read by the mine class only, true when absent. No such key in Armada I (string check). STA64 requires the key to be set to true (dormant)."
+note = "Read by the mine class only (anti-matter and gravity mines), true when absent; at 0 the mine leaves out units whose class sets `is_starbase`, other stations stay targets. The Fleet Operations hooks and Roots leave the search alone. No such key in Armada I (string check). Native: only its gravity mine reads the key, and takes stations only when it is set to true."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
