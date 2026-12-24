@@ -4,6 +4,16 @@ use super::{Act, HudFeed, model};
 use sta_sim::EntityId;
 use sta_sim::command::{CommandKind, Order};
 
+/// The one yard a cancel goes to while A2FOMultiYardBuild routes the selection, as the Cancel button of that yard:
+/// the first longest queue. `None` when nothing is routed or the cancel drops whole queues ([`route`] picks then).
+pub(super) fn cancel(feed: &HudFeed, act: &Act, pending: &[CommandKind]) -> Option<Act> {
+    if !matches!(act, Act::Cancel(_) | Act::CancelBuild) || !super::cancel::one_at_a_time(feed) {
+        return None;
+    }
+    let rows = candidates(feed, pending)?;
+    rows.iter().rev().max_by_key(|row| row.1).map(|row| Act::Cancel(row.0))
+}
+
 fn candidates(feed: &HudFeed, pending: &[CommandKind]) -> Option<Vec<(EntityId, usize)>> {
     if !(2..=30).contains(&feed.selected.len())
         || !feed.content.as_ref()?.rules().a2fo_yard_routing()
@@ -37,6 +47,7 @@ fn candidates(feed: &HudFeed, pending: &[CommandKind]) -> Option<Vec<(EntityId, 
                     builder, at: None, ..
                 }) if *builder == unit.id => count += 1,
                 CommandKind::Order(Order::Stop { units }) if units.contains(&unit.id) => count = 0,
+                CommandKind::Order(Order::CancelBuild { builder, .. }) if *builder == unit.id => count = count.saturating_sub(1),
                 _ => {}
             }
         }

@@ -52,7 +52,7 @@ fn label_action(label: &str) -> Option<Action> {
 
 /// The HUD acts a command record can stand for, in the order a key looks them up (an immediate order before the
 /// map pick of the same command).
-fn shared_acts() -> [Act; 19] {
+fn shared_acts() -> [Act; 20] {
     [
         Act::Target(TargetMode::Move), Act::Target(TargetMode::Attack), Act::Target(TargetMode::Guard),
         Act::Target(TargetMode::Patrol), Act::Target(TargetMode::Mine), Act::Target(TargetMode::Rally),
@@ -60,6 +60,7 @@ fn shared_acts() -> [Act; 19] {
         Act::Order(UnitOrder::Repair), Act::Order(UnitOrder::PriorityRepair), Act::Order(UnitOrder::Scout),
         Act::Order(UnitOrder::SearchAndDestroy), Act::Target(TargetMode::RepairOther), Act::Target(TargetMode::Decommission),
         Act::Target(TargetMode::TradeSource), Act::Target(TargetMode::TradeDestination), Act::Stop, Act::Recrew,
+        Act::CancelBuild,
     ]
 }
 
@@ -148,6 +149,15 @@ pub(in crate::ui::hud) fn hotkey_acts<'a>(state: Option<&'a StockState>, binding
         };
         Some(TableKey { action, trigger, act })
     }).collect())
+}
+
+/// The input map's controls that press the cancel command (`hud::cancel`) through the command hotkey table.
+pub(in crate::ui::hud) fn cancel_controls(state: Option<&StockState>) -> Vec<Control> {
+    let Some(native) = palette(state).map(|state| &state.native) else { return Vec::new() };
+    let Some((table, map)) = native.hotkeys.as_ref().zip(native.input_map.as_ref()) else { return Vec::new() };
+    table.iter().filter(|pair| command_act(native, &pair.command) == Some(Act::CancelBuild))
+        .filter_map(|pair| map.control(&pair.label).cloned())
+        .collect()
 }
 
 /// The own selected units that are transporting.

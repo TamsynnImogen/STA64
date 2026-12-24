@@ -317,8 +317,11 @@ pub enum Act {
     NativeFormation(String),
     /// An immediate command identified by its authored stock ODF.
     NativeOrder(String),
-    /// Drop a builder's queue: `Stop` on it (SIM-08's cancel).
+    /// The Cancel button of one builder: in the Armada II family its current build (`super::cancel`), elsewhere its
+    /// whole queue (`Stop`, SIM-08's cancel).
     Cancel(EntityId),
+    /// The cancel command's key: the current build of every own selected producer (`super::cancel`).
+    CancelBuild,
     /// `Order::Build`; `site`: the builder is a craft and needs a place, so
     /// the press arms a placement instead.
     Build {
@@ -922,7 +925,7 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Target(TargetMode::Patrol) => (vec!["b_patrol".into()], false),
         Act::Target(TargetMode::Guard) => (vec!["b_guard".into()], false),
         Act::Target(TargetMode::Special(_) | TargetMode::WeaponPick(_) | TargetMode::RailSpecial(_)) => (Vec::new(), false),
-        Act::Cancel(_) => (vec!["b_cancel".into()], false),
+        Act::Cancel(_) | Act::CancelBuild => (vec!["b_cancel".into()], false),
         Act::Formation(_) => (Vec::new(), false),
         // No verified native ID for these actions; use the existing label.
         Act::Special(_) | Act::RailSpecial(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) | Act::ConfigureModules(_) | Act::Communications(_) | Act::ChatTarget(_) | Act::SetAlliedVictory(_) | Act::GiftUnits(_) | Act::SetDiplomacy(..) | Act::VesselLog | Act::LogVessel(_) | Act::GiftResource { .. } => (Vec::new(), false),
@@ -1070,7 +1073,13 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
             btn.cell = cell;
             out.push(btn);
         }
-        out.push(button(CANCEL_CELL, &tr("Cancel"), Act::Cancel(b.id), &tooltip_key("Cancel the queue")));
+        let one = super::cancel::one_at_a_time(feed);
+        let tip = if one { "Cancel construction" } else { "Cancel the queue" };
+        let mut cancel = button(CANCEL_CELL, &tr("Cancel"), Act::Cancel(b.id), &tooltip_key(tip));
+        if one && super::cancel::orders(feed).is_empty() {
+            cancel.look = Look::Locked;
+        }
+        out.push(cancel);
         out.push(button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Back")));
         out.sort_by_key(|b| b.cell);
         return out;
@@ -1529,6 +1538,8 @@ pub fn command(feed: &HudFeed, act: &Act) -> Option<(CommandKind, Vec<EntityId>)
             let mut orders = special_press(feed, *key, commands::SpecialPress::Plain);
             (orders.len() == 1).then(|| orders.remove(0))
         }
+        Act::Cancel(b) if super::cancel::one_at_a_time(feed) => own.contains(b)
+            .then(|| super::cancel::order(&feed.production, *b)).flatten().map(|kind| (kind, vec![*b])),
         Act::Cancel(b) if build_enabled(feed, &caps) && builder(feed).is_some_and(|u| u.id == *b) => Some((
             CommandKind::Order(Order::Stop { units: vec![*b] }),
             vec![*b],
@@ -1627,6 +1638,9 @@ pub fn press_commands(feed: &HudFeed, act: &Act) -> Vec<(CommandKind, Vec<Entity
     }
     if let Act::Special(key) = act {
         return if commands::shared(feed).specials.iter().any(|s| s.0 == *key) { special_press(feed, *key, commands::SpecialPress::Plain) } else { Vec::new() };
+    }
+    if *act == Act::CancelBuild {
+        return super::cancel::orders(feed);
     }
     let Act::SelfDestruct = act else { return command(feed, act).into_iter().collect() };
     let Some(db) = feed.content.as_deref() else { return Vec::new() };

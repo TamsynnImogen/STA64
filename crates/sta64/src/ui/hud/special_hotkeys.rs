@@ -42,7 +42,7 @@ use super::commands::{self, PaletteSpecial, SpecialPress};
 use super::model::{self, TargetMode};
 use bevy::prelude::{DetectChanges, Res, ResMut};
 
-use crate::input::input_map::{Control, InputMap, SpecialControls};
+use crate::input::input_map::{CancelControls, Control, InputMap, SpecialControls};
 
 /// The label prefix of a special-weapon control in the input map; the rest of the label is the weapon's file name
 /// (lookup prefix of the Armada II family's palette; read from the executable, static).
@@ -62,11 +62,17 @@ pub(crate) fn special_controls(map: &InputMap) -> Vec<(&Control, String)> {
 }
 
 /// Keep [`SpecialControls`] to the loaded palette's input map: its special-weapon controls in the Armada II family,
-/// none elsewhere.
-pub(super) fn sync_controls(stock: Option<Res<super::stock::StockState>>, controls: Option<ResMut<SpecialControls>>) {
+/// none elsewhere; and [`CancelControls`] to the controls of its cancel command.
+pub(super) fn sync_controls(stock: Option<Res<super::stock::StockState>>, controls: Option<ResMut<SpecialControls>>, cancel: Option<ResMut<CancelControls>>) {
     let Some(mut controls) = controls else { return };
     if stock.as_ref().is_some_and(|stock| !stock.is_changed()) {
         return;
+    }
+    if let Some(mut cancel) = cancel {
+        let next = super::stock::toggles::cancel_controls(stock.as_deref());
+        if cancel.0 != next {
+            cancel.0 = next;
+        }
     }
     let next: Vec<Control> = super::stock::toggles::input_map(stock.as_deref())
         .map(|map| special_controls(map).into_iter().map(|(control, _)| control.clone()).collect())
