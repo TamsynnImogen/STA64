@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use sta_content::{UnitDef, repair_geometry::scale_position};
 
+use super::rules::{Berth, YardRules};
 use crate::{Fixed, Vec3, world::Entity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,23 +31,30 @@ impl DockFrame {
     }
 
     pub fn new(profile: sta_content::Profile, yard: &Entity, bay: &UnitDef, craft: &UnitDef, waiting: Fixed) -> Option<Self> {
-        if profile == sta_content::Profile::Sta1Classic {
-            use crate::group::{rotate_offset, unit_vec_xz};
-            let node = bay.repair_attachment?;
-            let forward = rotate_offset(node.axes[2], yard.heading);
-            let heading = unit_vec_xz(forward.x, forward.z).unwrap_or(yard.heading);
-            let origin = add(yard.pos, rotate_offset(scale_position(node.origin, bay.scale), yard.heading));
-            // Armada I offsets the repair queue behind the named hardpoint (executable, static).
-            // The absent buffer and clearance are interim. Do not apply Armada II repairSide.
-            let point = sub(origin, mul(forward, bay.stats.docking_buffer.unwrap_or(Fixed::ZERO)));
-            let span = bay.radius + craft.radius + length(sub(point, yard.pos)) + Fixed::from_int(25);
-            let axis = Vec3 { x: heading.0, y: Fixed::ZERO, z: heading.1 };
-            return Some(Self {
-                point, heading, entry: sub(point, mul(axis, span + waiting)),
-                exit: add(point, mul(axis, span)), a1_limits: Some(Self::limits(craft)),
-            });
+        match YardRules::of(profile).berth {
+            Berth::None => None,
+            Berth::Behind => Self::behind_hardpoint(yard, bay, craft, waiting),
+            Berth::Beside => Self::beside_hardpoint(repair_side(profile, bay), yard, bay, craft, waiting),
         }
-        if !profile.is_armada2() { return None; }
+    }
+
+    fn behind_hardpoint(yard: &Entity, bay: &UnitDef, craft: &UnitDef, waiting: Fixed) -> Option<Self> {
+        use crate::group::{rotate_offset, unit_vec_xz};
+        let node = bay.repair_attachment?;
+        let forward = rotate_offset(node.axes[2], yard.heading);
+        let heading = unit_vec_xz(forward.x, forward.z).unwrap_or(yard.heading);
+        let origin = add(yard.pos, rotate_offset(scale_position(node.origin, bay.scale), yard.heading));
+        // The absent buffer and clearance are interim.
+        let point = sub(origin, mul(forward, bay.stats.docking_buffer.unwrap_or(Fixed::ZERO)));
+        let span = bay.radius + craft.radius + length(sub(point, yard.pos)) + Fixed::from_int(25);
+        let axis = Vec3 { x: heading.0, y: Fixed::ZERO, z: heading.1 };
+        Some(Self {
+            point, heading, entry: sub(point, mul(axis, span + waiting)),
+            exit: add(point, mul(axis, span)), a1_limits: Some(Self::limits(craft)),
+        })
+    }
+
+    fn beside_hardpoint(side: i32, yard: &Entity, bay: &UnitDef, craft: &UnitDef, waiting: Fixed) -> Option<Self> {
         // Shipyard::InitializeGeometry (004bb2c0) creates a forward node at
         // 1.5 times the yard's radius when the SOD has no named node.
         let (local, forward) = match bay.repair_attachment {
@@ -60,7 +68,7 @@ impl DockFrame {
             min: scale_position(b.min, craft.scale),
             max: scale_position(b.max, craft.scale),
         });
-        let offset = a2_dock_offset(repair_side(profile, bay), forward, bounds, craft.radius, false)
+        let offset = a2_dock_offset(side, forward, bounds, craft.radius, false)
             .unwrap_or(Vec3::ZERO);
         use crate::group::{rotate_offset, unit_vec_xz};
         let forward = rotate_offset(forward, yard.heading);
@@ -229,10 +237,9 @@ pub struct DockBounds {
     pub max: Vec3,
 }
 
-/// A yard's `repairSide` in the Armada II family; absent, Roots takes no side and every other game the left one (2)
-/// (read from the executables, static).
+/// A yard's `repairSide`, or the game's default.
 pub fn repair_side(profile: sta_content::Profile, bay: &UnitDef) -> i32 {
-    bay.repair.repair_side.unwrap_or(if profile == sta_content::Profile::Fo4 { 0 } else { 2 })
+    bay.repair.repair_side.unwrap_or(YardRules::of(profile).default_side)
 }
 
 /// Compute the craft offset selected by an authored `repairSide` mask.

@@ -12,6 +12,7 @@
 
 use sta_core::{EntityId, Fixed};
 
+use super::rules::DownedShieldRules;
 use crate::Sim;
 use crate::combat::damage::system;
 use crate::command::Subsystem;
@@ -75,7 +76,7 @@ impl Sim {
 
     /// A script is about to switch the shield generator of `id` off.
     pub(crate) fn record_downed_shields(&mut self, id: EntityId) {
-        if self.generator_off(id) || !self.content.as_deref().is_some_and(|db| super::rules::keeps_downed_shields(db.profile())) {
+        if self.generator_off(id) || !self.content.as_deref().is_some_and(|db| DownedShieldRules::of(db.profile()).keeps_points) {
             return;
         }
         if let Some(u) = self.units.get(id) {
@@ -87,7 +88,7 @@ impl Sim {
     /// switched off since the last tick.
     pub(crate) fn step_downed_shields(&mut self) {
         // Armada I's shield disruptor holds shields too, and its games keep no such record.
-        if !self.content.as_deref().is_some_and(|db| super::rules::keeps_downed_shields(db.profile())) {
+        if !self.content.as_deref().is_some_and(|db| DownedShieldRules::of(db.profile()).keeps_points) {
             return;
         }
         for (id, _) in self.downed_shields.rows() {

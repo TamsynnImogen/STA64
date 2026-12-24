@@ -5,16 +5,15 @@
 //! original-instruction fixtures. This fixed-point policy has no live caller;
 //! native float rounding and complete yard repair remain unmeasured.
 
+use super::rules::{RepairTime, SystemRules};
 use crate::Fixed;
 use sta_content::Profile;
 
-/// Seconds per hit point from an authored `<system>RepairTime`. The Armada II-family
-/// engines read the key as seconds per hit point; Armada I reads it as the time for the
-/// whole system and stores it per point as the time over the system's hit points (both read
-/// from the executables, static). Native keeps the Armada II unit. `None` when Armada I's
-/// system has no hit points.
+/// Seconds per hit point from an authored `<system>RepairTime`, which is that already or the
+/// time for the whole system ([`RepairTime`]). `None` when the time is for the whole system and
+/// it has no hit points.
 pub fn seconds_per_hit_point(authored: Fixed, hit_points: Fixed, profile: Profile) -> Option<Fixed> {
-    if profile != Profile::Sta1Classic {
+    if SystemRules::of(profile).repair_time == RepairTime::PerHitPoint {
         return Some(authored);
     }
     if hit_points <= Fixed::ZERO {

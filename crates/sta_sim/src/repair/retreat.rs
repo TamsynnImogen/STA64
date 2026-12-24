@@ -4,15 +4,14 @@
 //!   last second and its health measure is below the race's `retreatStrength`, or otherwise if its
 //!   crew share is below the race's `crewRetreatRatio` (for classes with a positive crew cost) and
 //!   its team's crew stock exceeds the minimum reserve.
-//! - While idle (Armada II and Fleet Operations profiles only): the same check without the
+//! - While idle ([`Retreats::WhileAttackingOrIdle`]): the same check without the
 //!   recent-hit requirement, using the race's `crewRedStatus` in place of `crewRetreatRatio`.
-//! - Measure: shield ratio in Armada I and stock Armada II; under the Fleet Operations hooks,
-//!   shield ratio when maximum shields exceed maximum hull, otherwise hull ratio.
 //!   Not in missions, and not while the craft's own idle pick holds a target, unless it is at green alert.
-//! - While the shield generator is off (Armada II family), the measure is instead the shield points
-//!   recorded when an effect or a script switched it off, or -1 when it was lost to damage
-//!   ([`super::downed_shields`]): below the threshold then unless shields were left.
-//! - Fallback: under the Fleet Operations hooks, if no eligible repair yard is available (or
+//! - Measure: the shield or hull ratio ([`RetreatMeasure`]).
+//! - While the shield generator is off, where the game keeps the points ([`DownedShieldRules`]), the measure is
+//!   instead the shield points recorded when an effect or a script switched it off, or -1 when it was lost to
+//!   damage ([`super::downed_shields`]): below the threshold then unless shields were left.
+//! - Fallback (`warps_to_base_without_yard` in [`RetreatRules`]): if no eligible repair yard is available (or
 //!   `canShipyardRepair = 0`), the craft warps to an open spot at its computer player's current base
 //!   site ([`Sim::computer_base_site`]). A side that has founded no base has no fallback: the craft
 //!   fights on. Losing the base's stations does not clear the site.
@@ -20,9 +19,9 @@
 //!   immobile/dying/unfinished craft, and craft already queued for repair. Armada I applies to
 //!   AI-owned craft only until bench-confirmed.
 
-use sta_content::Profile;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
+use super::rules::{DownedShieldRules, RetreatMeasure, RetreatRules, Retreats};
 use crate::command::{AlertState, Order};
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind};
@@ -101,15 +100,11 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
-        let profile = db.profile();
-        if !matches!(
-            profile,
-            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4
-        ) {
+        let rules = RetreatRules::of(db.profile());
+        if rules.retreats == Retreats::Never {
             return;
         }
-        let a1 = profile == Profile::Sta1Classic;
-        let fo_hook = profile.has_fo_hook();
+        let keeps_downed_shields = DownedShieldRules::of(db.profile()).keeps_points;
 
         let mut retreaters: Vec<(PlayerId, EntityId, bool)> = Vec::new();
         for u in self.units.iter() {
@@ -137,7 +132,7 @@ impl Sim {
                 && !self.production.is_deploying(u.id)
                 && !self.production.is_welding(u.id)
                 && !self.economy.is_mining(u.id);
-            if !attacking && !(idle && !a1 && !self.scripted_mission) {
+            if !attacking && !(idle && rules.retreats == Retreats::WhileAttackingOrIdle && !self.scripted_mission) {
                 continue;
             }
 
@@ -150,8 +145,8 @@ impl Sim {
                 db.rules().race_repair_of(race).and_then(|r| r.crew_red_status).unwrap_or(DEFAULT_CREW_RED)
             };
 
-            let downed = if a1 { None } else { self.downed_shield_measure(u.id) };
-            let measure = downed.unwrap_or_else(|| if fo_hook && u.shields.max <= u.hull[1] {
+            let downed = if keeps_downed_shields { self.downed_shield_measure(u.id) } else { None };
+            let measure = downed.unwrap_or_else(|| if rules.measured_by == RetreatMeasure::LargerPool && u.shields.max <= u.hull[1] {
                 hull_ratio(u)
             } else {
                 shield_ratio(u)
@@ -183,7 +178,7 @@ impl Sim {
             if self.finds_yard(&db, id) {
                 Some((owner, id, idle, None))
             } else {
-                fo_hook.then(|| self.fallback_spot(&db, id)).flatten().map(|to| (owner, id, idle, Some(to)))
+                rules.warps_to_base_without_yard.then(|| self.fallback_spot(&db, id)).flatten().map(|to| (owner, id, idle, Some(to)))
             }
         }).collect();
 

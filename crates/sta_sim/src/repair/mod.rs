@@ -1,10 +1,10 @@
-//! Repair policies, kept separate from gameplay wiring.
+//! Repair policies, kept separate from gameplay wiring. What differs between the games: [`rules`].
 
 pub mod dock;
 pub(crate) mod downed_shields;
 mod passive;
 mod retreat;
-mod rules;
+pub(crate) mod rules;
 pub mod service;
 pub mod ship;
 pub mod time;
@@ -20,6 +20,8 @@ pub use yard::{FLEET_OPS_QUEUE_WEIGHT, STOCK_QUEUE_WEIGHT, YardCandidate, select
 mod passive_tests;
 #[cfg(test)]
 mod retreat_tests;
+#[cfg(test)]
+mod rules_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]

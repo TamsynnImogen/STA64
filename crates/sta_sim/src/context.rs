@@ -48,6 +48,7 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed};
 
 use crate::command::{Order, Target, TradeAction};
+use crate::repair::rules::{YardOwner, YardRules};
 use crate::view::{Relation, UnitFlags, WorldView};
 use crate::world::EntityKind;
 use crate::PlayerId;
@@ -151,19 +152,19 @@ fn is_repair_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.class.0.eq_ignore_ascii_case("repairship"))
 }
 
-/// Client-side yard admission. The sim rechecks ownership, completion and need when the order arrives.
+/// Client-side yard admission (`offered_access` in [`YardRules`]). The sim rechecks ownership, completion and
+/// need when the order arrives.
 pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, target: EntityId) -> bool {
     view.unit(target).is_some_and(|yard| {
         let Some(def) = db.unit(yard.def) else { return false };
-        let mutual = || is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player);
-        let friendly = match db.profile() {
-            sta_content::Profile::Sta1Classic => mutual(),
-            profile if profile.has_fo_hook() => yard.owner == player || mutual()
-                && (view.allied_repair_yards.binary_search(&target).is_ok()
-                    || (def.repair.allied_upgrade.is_some() && view.ai_seats.contains(&yard.owner))),
-            _ => yard.owner == player || matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
-        };
-        friendly && yard.hull[0] > Fixed::ZERO && !yard.flags.contains(UnitFlags::DYING)
+        let offered = YardRules::of(db.profile()).offered_access.allows(YardOwner {
+            own: yard.owner == player,
+            team_mate: matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
+            confirmed_ally: is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player),
+            upgrade_opens: view.allied_repair_yards.binary_search(&target).is_ok()
+                || (def.repair.allied_upgrade.is_some() && view.ai_seats.contains(&yard.owner)),
+        });
+        offered && yard.hull[0] > Fixed::ZERO && !yard.flags.contains(UnitFlags::DYING)
             && yard.progress.is_none_or(|p| p >= Fixed::ONE)
             && EntityKind::of_def(def) == EntityKind::Station && def.is_repair_facility(db.profile())
     })
