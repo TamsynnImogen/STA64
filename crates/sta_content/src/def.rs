@@ -2109,7 +2109,10 @@ pub struct FleetWeaponPolicy {
     /// `showOnlyIfHasTech` (the 3.x hook only): the special's button is hidden, not greyed, while its technology is
     /// unavailable to the team (read from the hooks, static; Evolution and Roots have no reader).
     pub hide_without_tech: bool,
+    /// `showRange`: the interface draws the weapon's reach while its button or picture is pointed at.
     pub display_range: bool,
+    /// `visibleRange`: the radius drawn for `showRange`, as written, zero and below included; `None`: the weapon's
+    /// own `range` (read from the hooks, static).
     pub visible_range: Option<Fixed>,
 }
 

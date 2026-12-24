@@ -7,6 +7,7 @@ mod info;
 pub(super) mod shield_ring;
 mod fire_arc_preview;
 pub(super) use fire_arc_preview::draw as draw_fire_arcs;
+pub(super) mod range_rings;
 mod selection_readouts;
 pub(super) use selection_readouts::update as update_selection_readouts;
 pub(super) use selection_readouts::update_race_icon;
