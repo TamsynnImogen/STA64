@@ -215,6 +215,44 @@ fn a2_default_rally_uses_the_yards_launch_axis_until_overridden() {
     assert_eq!(sim.unit(made[0].1).unwrap().target, Some(manual));
 }
 
+/// A yard without a rally point. Armada I sends a repaired ship to the point ahead of it and a new one only out of
+/// the build output; one of the two is wrong (docs/todo/economy-rules-1.md). Only Native lets the new ship go at once.
+#[test]
+fn without_a_rally_point_a_new_ship_and_a_repaired_ship_leave_as_the_game_says() {
+    use sta_content::Profile::{self, *};
+    for profile in Profile::ALL {
+        let mut setup = setup();
+        let mut db = ContentDb::builder().profile(profile).features(setup.content.features().clone());
+        for def in setup.content.units() {
+            let mut def = def.clone();
+            // Armada I always has an officer limit, 0 here.
+            def.build.officers = Fixed::ZERO;
+            if def.odf == "fx_yard" {
+                def.radius = Fixed::from_int(100);
+                def.launch = Some(sta_content::LaunchPoint {
+                    offset: (Fixed::ZERO, Fixed::ZERO),
+                    height: Fixed::ZERO,
+                    dir: (Fixed::ONE, Fixed::ZERO),
+                    clear: def.radius,
+                    node: Some("build".into()),
+                });
+            }
+            db = db.unit(def);
+        }
+        let db = Arc::new(db.build().unwrap());
+        setup.content = db.clone();
+        let mut sim = Sim::from_setup(&setup);
+        let ahead = Some(p(300, 0));
+        assert_eq!(sim.production.repair_rally(&db, &sim.units, YARD, None), ahead, "{profile:?}: repaired");
+        let command = build(&sim, YARD);
+        accepted(&mut sim, &[command]);
+        let (_, new) = (0..10).find_map(|_| completed(&mut sim, 1).pop()).unwrap_or_else(|| panic!("{profile:?}: built"));
+        let family = !matches!(profile, Sta1Classic | Native);
+        assert_eq!(sim.unit(new).unwrap().target == ahead, family, "{profile:?}: new");
+        assert_eq!(!sim.view().launching_yards.is_empty(), profile != Native, "{profile:?}: guided out");
+    }
+}
+
 /// A yard reports a craft it built as leaving through its build output until the craft is out (the hold of a yard
 /// animated by its `buildAnimation`), and nothing before or after.
 #[test]

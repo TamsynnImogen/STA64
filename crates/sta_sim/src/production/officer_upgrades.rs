@@ -5,7 +5,7 @@ use super::{Production, finished};
 use crate::economy::Economy;
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, Fnv, Table};
-use sta_content::{ContentDb, UnitDef};
+use sta_content::{ContentDb, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId};
 
 pub type OfficerUpgradeRec = Vec<(EntityId, u32)>;
@@ -31,7 +31,10 @@ impl Production {
         // Armada I's multiplier is one. An authored map total can be
         // less than the initial station gain, including zero. In that
         // case the base is negative and the floor belongs on the sum.
-        let base = if db.profile() == sta_content::Profile::Sta1Classic { eco.officer_base(owner) } else { configured };
+        let base = match db.profile() {
+            Profile::Sta1Classic => eco.officer_base(owner),
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => configured,
+        };
         let baseline = base.unwrap_or_else(|| Fixed::from_int(db.a1_starting_officers().unwrap_or(0)));
         let gains = self.a1_station_gains(units, db, owner);
         Some(Fixed::from_bits(baseline.to_bits().saturating_add(gains.to_bits()).max(0)))
