@@ -1,4 +1,4 @@
-# PR #0: The Admiral's Log follows a ship that changes class
+# PR #2643: The Admiral's Log follows a ship that changes class
 
 Evidence grade: read from the executables (stock Armada II, Fleet Operations 3.x and 4.0, Roots; the log's own routines are the same in all four) and the three Fleet Operations hooks, static, with synthetic regression tests. Nothing was measured in a running game. The class change on capture is STA64's own rule.
 
