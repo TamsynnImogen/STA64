@@ -1152,6 +1152,44 @@ impl Specials {
 }
 
 impl Sim {
+    /// Armada II family: a special weapon starts on the initial reload every weapon is made with, so a new
+    /// craft's special does not fire before it has run out: a random share of `shotDelay`, or what
+    /// `initialShotDelayModifier` says in Fleet Operations 4 and Roots (read from the executables and the hooks,
+    /// static; a special launcher and Roots' modifier measured). Copies the initial reloads drawn since the last
+    /// call to where a special and a replacement weapon keep their wait.
+    pub(crate) fn seed_first_waits(&mut self, db: &ContentDb) {
+        let waits = self.weapons.take_first_waits();
+        if !db.profile().is_armada2() {
+            return;
+        }
+        for (id, mount, until) in waits {
+            let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { continue };
+            let Some((slot, kind)) = specials_indexed(db, def).enumerate()
+                .find_map(|(slot, (index, kind, _))| (index == mount).then_some((slot, kind))) else { continue };
+            match kind {
+                SpecialKind::A2(_) => {
+                    let Ok(slot) = u8::try_from(slot) else { continue };
+                    if let Err(i) = self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1)) {
+                        self.specials.a2.cooling.insert(i, (id, slot, until));
+                    }
+                }
+                SpecialKind::Replace => self.replacements.seed_wait(id, mount, until),
+                _ => {}
+            }
+        }
+    }
+
+    /// Make the weapons of `id` now when an order or a carried weapon state meets it before its first weapon
+    /// update, so that its specials' first waits count at once.
+    pub(crate) fn make_first_waits(&mut self, db: &ContentDb, id: EntityId) {
+        if !db.profile().is_armada2() {
+            return;
+        }
+        let Some(def) = self.units.get(id).filter(|u| !u.is_unfinished()).and_then(|u| db.unit(u.def)) else { return };
+        self.weapons.init_mounts(self.clock, db, id, def, &mut self.rng);
+        self.seed_first_waits(db);
+    }
+
     /// Whether the weapon trigger itself lets `caster` fire `weapon`: its weapons are not switched off or
     /// held (unless the weapon bypasses that), and a cloak lets it fire.
     fn a2_trigger_allows(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, dip: Diplomacy<'_>) -> bool {
@@ -1427,6 +1465,7 @@ impl Sim {
         {
             return Some(false);
         }
+        self.make_first_waits(db, id);
         if self.a2_special_refuses(db, id, slot, target) {
             return Some(false);
         }
@@ -2545,6 +2584,9 @@ fn add_capped(value: Fixed, amount: Fixed, max: Fixed) -> Fixed {
 #[path = "a2_federation_tests.rs"]
 mod federation_tests;
 
+#[cfg(test)]
+#[path = "first_wait_tests.rs"]
+mod first_wait_tests;
 #[cfg(test)]
 #[path = "a2_sweep_tests.rs"]
 mod sweep_tests;

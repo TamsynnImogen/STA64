@@ -7,6 +7,6 @@ purpose = "Scales shotDelay for the first shot after spawn; negative means rando
 
 [support]
 status = "yes"
-note = "Fleet Operations 4.0 and Roots (and native) only; no effect in Armada I, II and Fleet Operations 3.x."
+note = "Fleet Operations 4.0 and Roots (and native) only; no effect in Armada I, II and Fleet Operations 3.x. The first shot of every weapon, special and replacement weapons included, comes after shotDelay times this value; 0 is ready at once, a negative value a random share up to it, absent reads as -1 (measured in Roots, the hooks static). Never taken from the numbered shotDelay0."
 ignored = ["A1", "A2", "FO3"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

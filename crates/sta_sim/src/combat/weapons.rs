@@ -789,6 +789,9 @@ pub struct Weapons {
     /// The invalid-target marks of this update (`super::invalid_target`): team bits per unit,
     /// ascending id. Set by the sim before each step; not state of its own.
     invalid: Vec<(EntityId, u32)>,
+    /// Transient: the mounts made since [`Weapons::take_first_waits`] that are not ready at once, as (unit,
+    /// hardpoint, ready tick). Empty between ticks.
+    first_waits: Vec<(EntityId, usize, u64)>,
 }
 
 /// [`Weapons`] as the snapshot stores it (SIM-10).
@@ -839,6 +842,7 @@ impl Weapons {
             special_fire: Vec::new(),
             beneficial_picks: Vec::new(),
             invalid: Vec::new(),
+            first_waits: Vec::new(),
         })
     }
 
@@ -1326,14 +1330,26 @@ impl Weapons {
         if !def.hardpoints.iter().any(|hp| timed(hp).is_some()) {
             return;
         }
-        let ready = def
+        let ready: Vec<Mount> = def
             .hardpoints
             .iter()
             .map(|hp| Mount { ready: tick.saturating_add(timed(hp).map_or(0, |w| {
-                fleet_ops_cycle(db, w).map_or_else(|| initial_reload(w, rng), |cycle| cycle.delays[0])
+                // The first shot comes from `shotDelay`, never from the numbered cycle (measured in Roots on
+                // effect objects); Native starts its cycle at the first delay.
+                match fleet_ops_cycle(db, w).filter(|_| db.profile() == sta_content::Profile::Native) {
+                    Some(cycle) => cycle.delays[0],
+                    None => initial_reload(w, rng),
+                }
             })) })
             .collect();
+        self.first_waits.extend(ready.iter().enumerate().filter(|(_, m)| m.ready > tick).map(|(i, m)| (id, i, m.ready)));
         self.mounts.insert(id, ready);
+    }
+
+    /// The initial reloads of the mounts made since the last call, for the specials that keep their wait outside
+    /// the mounts ([`crate::Sim::seed_first_waits`]).
+    pub(crate) fn take_first_waits(&mut self) -> Vec<(EntityId, usize, u64)> {
+        std::mem::take(&mut self.first_waits)
     }
 
     /// The probe launchers of `u` (Armada II family; [`crate::specials::probe`]): each ready one hits every craft

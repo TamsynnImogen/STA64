@@ -111,6 +111,13 @@ impl Replacements {
         }
     }
 
+    /// Put the first use of a new weapon off to `until`; a wait it already has is kept.
+    pub(crate) fn seed_wait(&mut self, id: EntityId, index: usize, until: Tick) {
+        if self.mount(id, index).is_none() {
+            self.set_mount(id, index, Mount { ready: until, ..Mount::default() });
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -330,6 +337,10 @@ impl Sim {
     fn copy_preserved_weapons(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
         if !db.profile().has_fo_hook() { return; }
         let (Some(old_def), Some(new_def)) = (db.unit(source.def), self.units.get(new).and_then(|u| db.unit(u.def))) else { return };
+        // The new craft's weapons are built, with their first waits, before the old ones' state is carried over.
+        if old_def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|weapon| weapon.preserve_status)) {
+            self.make_first_waits(db, new);
+        }
         let special_slot = |def, mount| specials_indexed(db, def)
             .position(|(i, kind, _)| i == mount && matches!(kind, SpecialKind::A2(_))).and_then(|slot| u8::try_from(slot).ok());
         for (from, old_mount) in old_def.hardpoints.iter().enumerate() {
@@ -709,6 +720,7 @@ impl Sim {
             {
                 continue;
             }
+            self.make_first_waits(db, id);
             accepted |= self.execute_replacement(db, id, index, weapon, target, true);
         }
         accepted
@@ -1320,6 +1332,7 @@ mod tests {
         edit(&mut base);
         edit(&mut result);
         let mut weapon = WeaponDef::new("replace_test", "replaceweapon", WeaponKind::Beam);
+        weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         let raw = sta_odf::resolve("replace_test", &mut |_| Some(format!(
             "classLabel = replaceweapon\nreplacement0Class0 = replace_result\n{odf}"
         ))).unwrap();
@@ -1380,6 +1393,7 @@ mod tests {
             "classLabel = replaceweapon\nreplacement0Class0 = replace_result\n{odf}"
         ))).unwrap();
         let mut weapon = WeaponDef::new("replace_test", "replaceweapon", WeaponKind::Beam);
+        weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         weapon.replace = sta_content::lifecycle::replace_def(&raw);
         let tree_name = if tree_text.trim_start().starts_with('<') { "replace.xml" } else { "replace.tt" };
         let (tree, warnings) = TechTree::parse(tree_name, tree_text);
@@ -2487,6 +2501,7 @@ CrewCost = -30
             "classLabel = replaceweapon\nreplacement0Class0 = swap_result\nreplacement0Class0Weight = 1\n".to_owned()
         )).unwrap();
         let mut weapon = WeaponDef::new("swap_test", "replaceweapon", WeaponKind::Beam);
+        weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         weapon.replace = sta_content::lifecycle::replace_def(&raw);
         weapon.refire = 60;
         let db = Arc::new(ContentDb::builder().profile(Profile::Fo3)

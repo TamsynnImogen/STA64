@@ -17,6 +17,7 @@ const OWNER: PlayerId = PlayerId(0);
 
 fn boost(factor: f64) -> WeaponDef {
     let mut w = WeaponDef::new("boost", "speed_boost", WeaponKind::Beam);
+    w.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     w.base.special = Some(true);
     w.range = Fixed::from_int(10);
     w.energy_cost = Fixed::ONE;

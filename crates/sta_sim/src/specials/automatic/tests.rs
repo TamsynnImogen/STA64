@@ -35,6 +35,7 @@ fn scene_on(
     build: impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>), enemy_build: impl FnOnce(&mut UnitDef, &mut Vec<UnitDef>), map: MapDef,
 ) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
     let mut weapon = WeaponDef::new("automatic", "launcher", WeaponKind::Projectile);
+    weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     weapon.range = Fixed::from_int(360);
     if !matches!(effect, A2Effect::Regeneration(_)) {
         weapon.refire = Tick::from(TICK_HZ) * 20;
