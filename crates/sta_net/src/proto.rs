@@ -161,7 +161,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 114 appends `CommandKind::PlanSkipsTech`, tag 8, whether a computer player's current plan skips
 /// the replacement tech test.
 /// 115 appends `CommandKind::BaseSite`, tag 9, a computer player's current base site.
-pub const PROTOCOL_VERSION: u16 = 115;
+/// 116 appends `CommandKind::MapPass`, tag 10, a computer player's strategic map pass.
+pub const PROTOCOL_VERSION: u16 = 116;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -788,6 +789,10 @@ impl TurnCommands {
             // And its base site.
             if matches!(c.kind, CommandKind::BaseSite(_)) && !is_host {
                 return Err(ProtoError::Authority("base site from a non-host"));
+            }
+            // And its strategic map pass.
+            if matches!(c.kind, CommandKind::MapPass) && !is_host {
+                return Err(ProtoError::Authority("map pass from a non-host"));
             }
             // The game speed is the session's: the host's mission script or the host's own speed
             // control sets it, never a peer and never the host in another seat's name.
@@ -2429,7 +2434,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 115);
+        assert_eq!(PROTOCOL_VERSION, 116);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2439,7 +2444,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x3dec_f63c_c5dc_a2a3;
+    const GOLDEN: u64 = 0xc9ee_159e_82e1_90ff;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -3023,6 +3028,12 @@ mod tests {
         assert_eq!(
             as_peer(vec![site(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("base site from a non-host"))
+        );
+        let pass = |seat| Command { player: PlayerId(seat), seq: 1, kind: CommandKind::MapPass };
+        assert_eq!(as_host(vec![pass(0)]).authorize(PlayerId(0), true, speaks), Ok(()));
+        assert_eq!(
+            as_peer(vec![pass(1)]).authorize(PlayerId(1), false, speaks),
+            Err(ProtoError::Authority("map pass from a non-host"))
         );
         // The game speed: the host's script or the host's own control sets it; a peer may not,
         // nor the host in another seat's name.

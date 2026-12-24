@@ -48,6 +48,7 @@ sources:
   - crates/sta64/src/render/fx/impacts.rs
   - crates/sta_sim/src/combat/invalid_target.rs
   - crates/sta_sim/src/specials/automatic/utility.rs
+  - crates/sta_sim/src/threat_peak.rs
   - crates/sta_sim/src/specials/automatic.rs
 adr:
   - "0004 D1"
@@ -659,7 +660,7 @@ a target. The weapon is scored without a unit target and cast at a position
 its effect gives, and its unit candidates are never tried. Unless the weapon
 sets `targetAlliedCraft = 1`, the nearest assessed enemy, surface to surface,
 must be within the weapon's `range` first. A weapon aimed at units
-(`targetLocation = 0`) with the key is therefore never cast by the computer.
+(`targetLocation = 0`) with the key is therefore never cast on its own.
 
 ```ini title="field_launcher.odf"
 classLabel = "cannon"
@@ -672,7 +673,7 @@ Each effect scores the position in its own way:
 
 - A cannon whose ordnance creates a growing damaging field needs a small crowd
   of assessed enemies and scores their summed `attackPower`, at twice the
-  weight in Roots, aimed at their mean position.
+  weight in Roots, plus a small random part, aimed at their mean position.
 - A repulsion wave scores nothing while the assessed allies outnumber the
   enemies; otherwise it scores the enemies' summed shield points against the
   allies' (no allied shields: the highest score), aimed at the enemies' mean
@@ -685,9 +686,19 @@ Each effect scores the position in its own way:
   hull or crew is down to a quarter, otherwise a score that grows with that
   summed `attackPower`, aimed at the enemies' mean position and fired at once,
   even when that position lies beyond the weapon's `range` from the caster
-  (the computer's own cast has no distance test). The original's
-  second way of aiming it, at the most threatened spot of the computer team's
-  threat map, is not built yet.
+  (an automatic cast has no distance test). When any of these conditions fails,
+  the weapon is aimed at the peak of its team's threat map instead, once that
+  peak is high enough: the more threat, the higher the score. The enemy within
+  `range` is still needed; the peak itself may lie anywhere.
+
+The peak is taken when the team's threat map is rebuilt: every
+`recompute_strategy_period` of the computer player's plan, and for a human
+player's team of the base plan. Each unit of a side that is not an ally adds its
+maximum hull times `attackPower` to its cell (`threat_map_resolution`); Fleet
+Operations and Roots count maximum hull and shields together, and leave out
+cloaked units and classes with `IamGameToTheDeathCondition = 0`. The peak is the
+place of the unit the team can see that brought a cell to the highest sum, and it
+stays until the next rebuild, even when that unit has moved on or died.
 
 Other point effects are not chosen this way yet. A weapon aimed at a point
 without `AItargetLocation` is scored against the unit candidates as above and

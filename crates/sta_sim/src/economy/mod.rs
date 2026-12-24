@@ -70,7 +70,7 @@ pub(crate) use ai_priority::PlanRows;
 pub(crate) mod dock;
 mod freight_rules;
 mod node_choice;
-pub(crate) use node_choice::{ChoiceWorld, picks_in_step};
+pub(crate) use node_choice::{ChoiceWorld, ThreatGrid, picks_in_step, sat_add, threat_value, threatening};
 mod orbital;
 mod passive;
 mod crew;

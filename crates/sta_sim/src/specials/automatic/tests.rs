@@ -683,7 +683,7 @@ fn utility_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Option<(Fixed, Tar
     };
     let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
     let dip = Diplomacy::new(&sim.players, &sim.relations);
-    sim.automatic_a2_utility(db, &situation, weapon, weapon.a2_special.unwrap(), dip)
+    sim.automatic_a2_utility(db, &situation, weapon, weapon.a2_special.unwrap(), dip, &mut sim.rng.clone())
 }
 
 fn score_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Fixed {
@@ -981,7 +981,8 @@ fn the_repulsion_wave_location_score_weighs_shields_and_numbers() {
     }
 }
 
-/// Armada II family: the growing-field cannon weighs the crowd's `attackPower` by 0.1, Roots by 0.2.
+/// Armada II family: the growing-field cannon weighs the crowd's `attackPower` by 0.1, Roots by 0.2,
+/// besides its random part.
 #[test]
 fn roots_doubles_the_field_cannon_crowd_weight() {
     let score = |profile| {
@@ -989,7 +990,7 @@ fn roots_doubles_the_field_cannon_crowd_weight() {
             profile, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point, located(Some(true)),
         );
         crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]]);
-        score_of(&sim, &db, first)
+        score_of(&sim, &db, first) - utility::growing_field_draw(&mut sim.rng.clone())
     };
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
         assert!(close(score(profile), 3.0 * 0.5 * 0.1), "{profile:?}");
@@ -1087,3 +1088,5 @@ fn a_zero_life_micro_drain_cast_automatically_leaves_a_snapshot_that_loads() {
         }
     }
 }
+
+mod threat_peak;

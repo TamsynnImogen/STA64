@@ -191,7 +191,8 @@ pub(crate) enum Reach {
     /// Within the weapon's `range` of the caster's centre ([`in_range`]): a player's or a script's
     /// order.
     Range,
-    /// Anywhere on the map: the Armada II family computer's own cast, which fires at its point
+    /// Anywhere on the map: an automatic cast of the Armada II family, a
+    /// computer's or a human player's ship alike, which fires at its point
     /// with no distance test (read from the executable, static; the same in stock and Roots).
     Any,
 }

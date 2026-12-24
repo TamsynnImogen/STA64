@@ -33,6 +33,11 @@ const AIP_DIR: &str = "ai/aips/";
 /// Armada II family under every plan file it caches and into every team's own plan (a fixed
 /// lookup name; read from the executables, static).
 const BASE_PLAN: &str = "newdefault.aip";
+/// The plan's key for how many AI steps pass between two strategy passes.
+const PERIOD: &str = "recompute_strategy_period";
+/// The recompute period of a plan object before any file loads (an engine constant; read from the
+/// executable, static).
+pub const INITIAL_RECOMPUTE_PERIOD: i32 = 100;
 /// The plan switch that turns the computer player's tech-tree test off when 0.
 const TECH_SWITCH: &str = "checkTechnologyAvailable";
 
@@ -253,6 +258,12 @@ impl Aip {
     /// copies newdefault.aip's value in; a plan that still has no line skips the test.
     pub fn skips_technology_check(&self) -> bool {
         self.int(TECH_SWITCH).unwrap_or(0) == 0
+    }
+
+    /// The Armada II family's `recompute_strategy_period`, as the engines hold it (32 bits; a
+    /// larger value saturates, STA64's rule).
+    pub fn recompute_period(&self) -> Option<i32> {
+        self.int(PERIOD).map(|v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     }
 
     pub fn fixed(&self, name: &str) -> Option<Fixed> {

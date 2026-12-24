@@ -116,8 +116,9 @@ impl ContentDb {
 
     /// The Armada II family's base plan: the engines lay it under every plan file and load it into
     /// every team's own plan first (read from the executable, static). `None` for Armada I (whose
-    /// race lists already carry it), for a mount without one and for content built in code. Only
-    /// the host's computer player reads it, so it is not in the digest.
+    /// race lists already carry it), for a mount without one and for content built in code. The
+    /// host's computer player reads it; the sim reads only [`Self::base_plan_period`], which is
+    /// digested where it counts.
     pub fn base_plan(&self) -> Option<&crate::Aip> {
         self.base_plan.as_deref()
     }
@@ -139,7 +140,21 @@ impl ContentDb {
     /// This database with `aip` as the base plan, as the mounted file would give it.
     pub fn with_base_plan(mut self, aip: crate::Aip) -> Self {
         self.base_plan = Some(Arc::new(aip));
+        self.digest = digest_of(&self);
         self
+    }
+
+    /// The base plan's `recompute_strategy_period`, in AI steps: every team's own plan starts with
+    /// it, and a human team's never changes (read from the executable, static).
+    pub fn base_plan_period(&self) -> i32 {
+        self.base_plan().and_then(crate::Aip::recompute_period).unwrap_or(crate::aip::INITIAL_RECOMPUTE_PERIOD)
+    }
+
+    /// Armada II family: whether a weapon of this content is aimed at the peak of its team's threat
+    /// map: a temporal (stasis) weapon with `AItargetLocation`. Without one the sim keeps no peak.
+    pub fn reads_threat_peak(&self) -> bool {
+        self.profile.is_armada2() && self.weapons().any(|w| w.base.targets.ai_location == Some(true)
+            && w.a1_special.is_some_and(|s| s.kind == crate::A1SpecialKind::Stasis))
     }
 
     pub(crate) fn instant_action_skips_tech(&self, race: &str, odf: &str) -> bool {
@@ -2905,6 +2920,7 @@ const DIRECT_MINING: &str = "direct-mining:";
 const CRAFT_NAME_RULE: &str = "craft-name-rule:";
 const RECYCLE_COST: &str = "content:scaled-recycle-cost";
 const NEBULA_SENSORS: &str = "content:nebula-sensor-holds";
+const BASE_PLAN_PERIOD: &str = "content:base-plan-period";
 
 fn is_a1_attitude_rule(key: &str) -> bool {
     key == A1_PLAY_ATTITUDE || key.starts_with(A1_ATTITUDE)
@@ -2980,6 +2996,10 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         && db.units().any(|unit| unit.nebula_effects.is_some_and(|effects| effects.disable_sensors))
     {
         out.push(DigestEntry::new(NEBULA_SENSORS, "1"));
+    }
+    // The sim refreshes a team's threat peak by the base plan's period.
+    if era == ContentEra::Current && db.reads_threat_peak() {
+        out.push(DigestEntry::new(BASE_PLAN_PERIOD, db.base_plan_period().to_string()));
     }
     out.extend(db.formations.digest_entries());
     out.extend(db.strategic_map.digest_entries());

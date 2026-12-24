@@ -65,6 +65,12 @@ const TEMPORAL_MIN_ENEMY_POWER: f64 = 1.5;
 const TEMPORAL_DESPERATE_FRACTION: f64 = 0.25;
 /// See [`TEMPORAL_DESPERATE_FRACTION`].
 const TEMPORAL_DESPERATE_SCORE: f64 = 3.0;
+/// The temporal weapon's second branch needs a threat peak of at least this (read from the executables,
+/// static; every Armada II family game).
+const MIN_THREAT_PEAK: i32 = 1500;
+/// The second branch scores the threat peak times 0.0005, here as a division (read from the executables,
+/// static; every Armada II family game).
+const THREAT_PEAK_DIVISOR: i32 = 2000;
 
 /// Stands in for the float infinity of a score divided by zero (the original's x87 gives `+inf`, which
 /// beats every other score); finite so that the team multipliers cannot overflow it.
@@ -108,12 +114,11 @@ fn crew_fraction(unit: &Entity) -> Fixed {
 /// Armada II family: the score of the effects that weigh the assessed situation rather than one unit
 /// (read from the executable, static), `None` for every other effect or where the score is zero.
 /// - The growing-field cannon: at least [`GROWING_FIELD_MIN_ENEMIES`] enemies, then their summed
-///   `attackPower` times [`growing_field_power_weight`]. INTERIM: the original adds a random draw below
-///   a quarter; STA64 leaves it out.
+///   `attackPower` times [`growing_field_power_weight`], plus a random part ([`growing_field_draw`]).
 /// - The repulsion wave: none while the allies outnumber the enemies, otherwise the enemies' summed
 ///   shield points over the allies' times [`REPULSION_WAVE_SHIELD_WEIGHT`] (no allied shields: the
 ///   highest score).
-fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect) -> Option<Fixed> {
+fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect, rng: &mut crate::Rng) -> Option<Fixed> {
     let shields = |units: &[&Entity]| units.iter().fold(Fixed::ZERO, |sum, unit| sum + shield_points(unit, false).0);
     let score = match effect {
         A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Ultritium, .. }) => {
@@ -121,7 +126,7 @@ fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect) -> Optio
                 return None;
             }
             combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit))
-                * growing_field_power_weight(db.profile())
+                * growing_field_power_weight(db.profile()) + growing_field_draw(rng)
         }
         A2Effect::Stock(StockSpecial::Repulsion { cone_cos: Some(_), .. }) => {
             if combat.allies.len() > combat.enemies.len() {
@@ -132,6 +137,14 @@ fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect) -> Optio
         _ => return None,
     };
     (score > Fixed::ZERO).then_some(score)
+}
+
+/// The random part of the growing-field cannon's score: from zero to a quarter inclusive, in 100,000
+/// equal steps, drawn anew each time a weapon ready to fire is scored, once per unit candidate where it
+/// has any (read from the executables, static; every Armada II family game).
+pub(super) fn growing_field_draw(rng: &mut crate::Rng) -> Fixed {
+    const STEPS: u64 = 100_000;
+    Fixed::from_int((rng.next_u64() % (STEPS + 1)) as i32) / Fixed::from_int(4 * STEPS as i32)
 }
 
 /// The mean position of `units` (not empty).
@@ -276,11 +289,11 @@ impl Sim {
         }
     }
 
-    pub(super) fn automatic_a2_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rule: sta_content::A2SpecialDef, dip: Diplomacy<'_>) -> Option<(Fixed, Target)> {
+    pub(super) fn automatic_a2_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rule: sta_content::A2SpecialDef, dip: Diplomacy<'_>, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
         let armada_one = db.profile() == Profile::Sta1Classic;
         let armada_two = db.profile().is_armada2();
         let caster = combat.caster;
-        let (energy, max_energy) = self.special_energy(db, caster);
+        let (energy, _) = self.special_energy(db, caster);
         if rule.target == A2Target::Immediate {
             return self.immediate_utility(db, combat, weapon, rule.effect, energy).map(|score| (score, Target::None));
         }
@@ -291,7 +304,7 @@ impl Sim {
         // a unit and its shot at a position creates nothing, or it reads the missing unit.
         if armada_two && weapon.base.targets.ai_location == Some(true) {
             return match rule.target {
-                A2Target::Point => self.location_utility(db, combat, weapon, rule.effect),
+                A2Target::Point => self.location_utility(db, combat, weapon, rule.effect, rng),
                 _ => None,
             };
         }
@@ -325,7 +338,7 @@ impl Sim {
         for target in choices.into_iter().flatten()
             .filter(|target| a2::target_in_reach(db, weapon, rule, caster, target, dip, weapon.range))
         {
-            if let Some(score) = self.unit_utility(db, combat, weapon, rule, target, (energy, max_energy))
+            if let Some(score) = self.unit_utility(db, combat, weapon, rule, target, rng)
                 && best.is_none_or(|(previous, kept)| score > previous
                     || armada_one && score == previous && target.id < kept.id)
             {
@@ -339,9 +352,10 @@ impl Sim {
     }
 
     /// The score of casting `weapon` at the unit `target`, `None` where its effect has no such score.
-    fn unit_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rule: sta_content::A2SpecialDef, target: &Entity, (energy, max_energy): (Fixed, Fixed)) -> Option<Fixed> {
+    fn unit_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rule: sta_content::A2SpecialDef, target: &Entity, rng: &mut crate::Rng) -> Option<Fixed> {
         let armada_one = db.profile() == Profile::Sta1Classic;
         let caster = combat.caster;
+        let (energy, max_energy) = self.special_energy(db, caster);
         let score = match rule.effect {
             A2Effect::Polaron => {
                 let value = if armada_one { intrinsic_value(db, target) } else { attack_power(db, target) };
@@ -391,7 +405,7 @@ impl Sim {
             }
             // Armada II family: the growing-field cannon and the repulsion wave score the situation
             // and not the unit (read from the executable, static).
-            effect if !armada_one => area_score(db, combat, effect)?,
+            effect if !armada_one => area_score(db, combat, effect, rng)?,
             _ => return None,
         };
         Some(score)
@@ -474,7 +488,7 @@ impl Sim {
     /// enemy, surface to surface, is within its `range`, unless it targets allied craft. Effects without
     /// a location score here are never chosen this way (the original fires them at a position left from
     /// an earlier score).
-    fn location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect) -> Option<(Fixed, Target)> {
+    fn location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
         if !location_in_reach(db, combat, weapon) {
             return None;
         }
@@ -490,7 +504,7 @@ impl Sim {
                 .map(|enemy| (NEBULA_FLUX_SCORE, Target::Point(enemy.pos)));
         }
         // The growing-field cannon and the repulsion wave fire at the mean position of the assessed enemies.
-        area_score(db, combat, effect).map(|score| (score, Target::Point(enemy_centre(&combat.enemies))))
+        area_score(db, combat, effect, rng).map(|score| (score, Target::Point(enemy_centre(&combat.enemies))))
     }
 
     /// Armada II family: the computer's score of a temporal (stasis) weapon with `AItargetLocation` and the
@@ -501,8 +515,9 @@ impl Sim {
     /// fraction is below [`TEMPORAL_DESPERATE_FRACTION`], otherwise `2 x (power - minimum) / power`, at
     /// the mean position of the assessed enemies, also when that position lies beyond the weapon's
     /// `range` (the original fires at the point with no distance test; [`crate::specials::a1::Reach::Any`]).
-    /// INTERIM: the second branch (the peak cell of the team's threat map) is not built, so the weapon is
-    /// not chosen outside the first branch.
+    /// Otherwise the second branch: the peak of the owner's threat map ([`crate::threat_peak`]) scores
+    /// `threat /` [`THREAT_PEAK_DIVISOR`] once it is at least [`MIN_THREAT_PEAK`], and the weapon is cast
+    /// there, at the map's middle height.
     fn temporal_location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> Option<(Fixed, Target)> {
         if !location_in_reach(db, combat, weapon) {
             return None;
@@ -512,7 +527,8 @@ impl Sim {
         let minimum = Fixed::from_f64(TEMPORAL_MIN_ENEMY_POWER);
         let [_, shielded, _] = combat.enemy_candidates_where(db, |enemy| !self.invalid_targets.marked(enemy.id, caster.owner));
         if !self.recently_attacked_for_special(caster) || shielded.is_none() || power <= minimum {
-            return None;
+            let peak = self.threat_peaks.of(caster.owner).filter(|peak| peak.threat >= Fixed::from_int(MIN_THREAT_PEAK))?;
+            return Some((peak.threat / Fixed::from_int(THREAT_PEAK_DIVISOR), Target::Point(self.threat_peak_point(peak))));
         }
         let desperate = Fixed::from_f64(TEMPORAL_DESPERATE_FRACTION);
         let score = if hull_ratio(caster) < desperate || crew_fraction(caster) < desperate {
