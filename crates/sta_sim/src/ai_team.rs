@@ -71,8 +71,12 @@ impl Sim {
         } else {
             AiTeamFlag { ai, lobby_human }
         };
+        // The setup's own state needs no row, so that it is not in the digest either.
+        let default = AiTeamFlag { ai: computer, lobby_human: false };
         match at {
+            Ok(i) if flag == default => { self.ai_team.remove(i); }
             Ok(i) => self.ai_team[i].1 = flag,
+            Err(_) if flag == default => {}
             Err(i) => self.ai_team.insert(i, (seat, flag)),
         }
         true

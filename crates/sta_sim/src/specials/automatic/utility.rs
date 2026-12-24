@@ -196,7 +196,7 @@ impl<'a> Situation<'a> {
     }
 
     /// [`Self::enemy_candidates`] among the enemies `keep` lets through.
-    fn enemy_candidates_where(&self, db: &ContentDb, keep: impl Fn(&Entity) -> bool) -> [Option<&'a Entity>; 3] {
+    pub(super) fn enemy_candidates_where(&self, db: &ContentDb, keep: impl Fn(&Entity) -> bool) -> [Option<&'a Entity>; 3] {
         use std::cmp::Reverse;
         let armada_one = db.profile() == Profile::Sta1Classic;
         let enemies = self.enemies.iter().copied()

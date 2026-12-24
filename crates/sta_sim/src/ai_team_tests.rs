@@ -107,3 +107,19 @@ fn a_bad_record_is_refused() {
     }
     assert!(super::restore(vec![(PlayerId(1), true, false)], &sim.players, computer, false).is_none());
 }
+
+/// The setup's own state is no script flag: a write that gives it leaves no row and no digest change.
+#[test]
+fn a_write_of_the_setups_own_state_stores_nothing() {
+    let mut sim = game(Profile::Fo4);
+    let before = sim.digest();
+    for edit in [set(2, true, true), set(3, true, true), set(1, false, false)] {
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &edit));
+        assert!(sim.ai_team_rows().is_empty(), "{edit:?}");
+    }
+    for edit in [set(1, true, false), set(1, false, false), set(2, false, true), set(2, true, true)] {
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &edit));
+    }
+    assert!(sim.ai_team_rows().is_empty(), "taken back");
+    assert_eq!(sim.digest(), before);
+}

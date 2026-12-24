@@ -109,11 +109,11 @@ impl Repairs {
         self.beams.iter().find(|(s, _, _)| *s == ship).map(|(_, t, _)| *t)
     }
 
-    pub(super) fn set_beam(&mut self, ship: EntityId, target: EntityId, hold: bool) {
+    pub(super) fn set_beam(&mut self, ship: EntityId, target: EntityId, unflagged: bool) {
         self.end(ship);
         match self.beams.binary_search_by_key(&ship, |(s, _, _)| *s) {
-            Ok(i) => self.beams[i] = (ship, target, hold),
-            Err(i) => self.beams.insert(i, (ship, target, hold)),
+            Ok(i) => self.beams[i] = (ship, target, unflagged),
+            Err(i) => self.beams.insert(i, (ship, target, unflagged)),
         }
     }
 
@@ -286,10 +286,10 @@ impl Repairs {
         if !self.beams.is_empty() {
             h.str("repair-beams-v1");
             h.u64(self.beams.len() as u64);
-            for (s, t, hold) in &self.beams {
+            for (s, t, unflagged) in &self.beams {
                 h.u64(u64::from(s.0));
                 h.u64(u64::from(t.0));
-                h.u64(u64::from(*hold));
+                h.u64(u64::from(*unflagged));
             }
         }
         if !self.motions.is_empty() {

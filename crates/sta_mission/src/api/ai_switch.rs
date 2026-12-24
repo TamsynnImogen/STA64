@@ -20,9 +20,10 @@
 //!   `taint.rs` treats it as a gap call; none of the switches is a world effect there, so it
 //!   blocks no later mission end by its name.
 //! * `SetIsAITeam` on a computer seat has no lasting effect (the original forces the flag
-//!   back every tick). `SetIsAITeam(<the human's seat>, true)` would hand the player's units
-//!   to the AI: not supported, counted as unsupported; it is not a world gap (no stock
-//!   mission does it), so it blocks no mission end.
+//!   back every tick). `SetIsAITeam(<the human's seat>, true)` starts no computer player here:
+//!   the hub has no controller for that seat, so the call is counted as unsupported; it is not a
+//!   world gap (no stock mission does it), so it blocks no mission end. In the Armada II family the
+//!   seat's craft still take the computer seats' idle rules (next point).
 //! * In the Armada II family `SetIsAITeam` also reaches the simulation as
 //!   `Edit::AiTeam { lobby: false }`, which keeps the flag for the computer seats' idle rules
 //!   (red-alert pursuit, Roots' marker freighter) where it lasts: on a seat that is not a computer
