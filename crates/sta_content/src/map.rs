@@ -65,6 +65,9 @@ pub struct MapDef {
     /// A wormhole with no entry has none ("").
     #[serde(default)]
     pub wormhole_names: Vec<WormholeName>,
+    /// The names the map file gives its other objects, one entry per named object in file order.
+    #[serde(default)]
+    pub object_names: Vec<ObjectName>,
     /// The labels of mission-addressable regions, in map order. Armada I
     /// missions also locate asteroid fields as they move along their belts.
     #[serde(default)]
@@ -265,6 +268,14 @@ pub struct WormholeLink {
 pub struct WormholeName {
     pub gate: u32,
     pub name: Vec<u8>,
+}
+
+/// The name the map file gives an object that is no wormhole: `object` is an index into
+/// [`MapDef::objects`]. A craft or station takes it as it is placed (`sta_sim`'s spawn).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectName {
+    pub object: u32,
+    pub name: String,
 }
 
 /// A wormhole's map record carries its name buffer only above this file version; at or below it the
@@ -707,6 +718,8 @@ impl MapDef {
                         if let (Some(gate), true) = (gates[index], named) {
                             map.wormhole_names.push(WormholeName { gate, name: o.instance_name_raw.clone() });
                         }
+                    } else if let (false, Ok(object)) = (o.instance_name.is_empty(), u32::try_from(map.objects.len())) {
+                        map.object_names.push(ObjectName { object, name: o.instance_name.clone() });
                     }
                     map.objects.push(MapObject {
                         odf: placed_odf,
@@ -779,6 +792,7 @@ impl MapDef {
             scenery: Scenery::default(),
             wormhole_links: Vec::new(),
             wormhole_names: Vec::new(),
+            object_names: Vec::new(),
             region_labels: Vec::new(),
             belt_paths: Vec::new(),
             belts: Vec::new(),
@@ -1210,6 +1224,7 @@ mod tests {
             c.map.wormhole_names,
             [WormholeName { gate: 1, name: b"Quux Rift".to_vec() }, WormholeName { gate: 3, name: b" Corge\xFF ".to_vec() }]
         );
+        assert_eq!(c.map.object_names, [ObjectName { object: 0, name: "Moon Name".into() }]);
         // At or below the version that added the buffer, the engine reads no name.
         m.version = WORMHOLE_NAME_VERSION;
         assert!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_names.is_empty());

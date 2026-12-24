@@ -28,8 +28,9 @@
 //! - Armada I: only a combat copy, which is handed the entry itself (read from the executable,
 //!   static).
 //!
-//! The setter also takes a script's name for a craft in every profile but Armada I's, where that
-//! name stays an override over the drawn one.
+//! The setter also takes the name a map file gives a craft or station it places, and a script's
+//! name for a craft in every profile but Armada I's, where that name stays an override over the
+//! drawn one.
 //!
 //! A blank entry (`""`) is a row like any other: the engine's list reader keeps it, the draw is
 //! over every row and the first-unused search may land on it (read from the executable, static).
@@ -246,16 +247,6 @@ impl Sim {
             kept = Some(cut(text));
         }
         self.switches.set_name(id, kept);
-    }
-
-    /// A script's name that is an entry of the class's list is kept as text too, with its suffix:
-    /// the client shows a text before the name its map gave the craft, and the entry after it.
-    pub(crate) fn show_entry_as_text(&mut self, id: EntityId) {
-        if self.craft_names.rows.get(id).is_some()
-            && let Some(name) = self.carried_craft_name(id).filter(|name| !name.is_empty())
-        {
-            self.switches.set_name(id, Some(cut(&name)));
-        }
     }
 
     /// Name a combat copy after its original, a craft of the same class.

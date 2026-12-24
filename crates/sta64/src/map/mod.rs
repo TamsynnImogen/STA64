@@ -1464,9 +1464,9 @@ fn rebuild(
         None => {}
     }
     let map_def = setup.map.clone();
-    // The names this map gives its objects, joined to the sim's ids by label (host-only; the
+    // The names this map gives its objects other than craft and stations, joined to the sim's ids by label (host-only; the
     // HUD reads them). A map without names gives an empty table.
-    let mut instance_names = crate::ui::hud::instance_names::InstanceNames::of(&map, sim.labels.iter().map(|(id, l)| (id, l.as_str())));
+    let mut instance_names = crate::ui::hud::instance_names::InstanceNames::of_map(&map, &sim);
     let mut placed = Placed::of(&sim);
     if let Some(bytes) = source_bytes
         && (authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)))

@@ -368,9 +368,8 @@ fn a_script_name_goes_through_the_name_list_in_the_armada_two_family() {
         let (taken, other) = (shown(&sim, a), row(&sim, b).unwrap().row);
         rename(&mut sim, b, &taken.to_ascii_uppercase());
         assert_eq!(shown(&sim, b), format!("{taken}-A"), "{profile:?}");
-        // Kept as text as well, so that the client shows it over a name the map gave the craft.
         assert_eq!(row(&sim, b), Some(CraftName { row: row(&sim, a).unwrap().row, repeat: 1 }), "{profile:?}");
-        assert_eq!(sim.switches.get(b).name, Some(format!("{taken}-A")), "{profile:?}");
+        assert_eq!(sim.switches.get(b).name, None, "{profile:?}: an entry, not a text");
         // The entry it drew is free, and its own again without a suffix after a rename to it.
         let c = spawn(&mut sim, "ho_first");
         assert_eq!(row(&sim, c), Some(CraftName { row: other, repeat: 0 }), "{profile:?}");
@@ -393,6 +392,34 @@ fn a_script_name_goes_through_the_name_list_in_the_armada_two_family() {
     assert_eq!((shown(&sim, a).as_str(), row(&sim, a).map(|n| n.row)), ("Larkspur", Some(0)));
     rename(&mut sim, a, "");
     assert_eq!(shown(&sim, a), "Aster");
+}
+
+/// A name from the map file is set after the class's own draw, by the same setter, so a replacement
+/// hands it on and a save holds it.
+#[test]
+fn a_name_from_the_map_file_goes_through_the_name_list_and_is_handed_on() {
+    for profile in KEEPS {
+        let content = swap_world(profile, KEEP, &["Aster", "Birch"], &["Cedar"]).content.unwrap();
+        let mut map = MapDef::empty();
+        map.objects = (0..4).map(|x| sta_content::MapObject {
+            odf: if x == 0 { "ho_unknown" } else { "ho_first" }.into(), owner: Some(OWNER.0),
+            pos: Vec3 { x: Fixed::from_int(500 * x), ..Vec3::ZERO }, heading: AHEAD, label: None, initial: None,
+        }).collect();
+        // The first object is not placed: the names go by the place in the map, not in the world.
+        map.object_names = [(1, "Larkspur"), (3, "birch")].map(|(object, name)| sta_content::ObjectName { object, name: name.into() }).to_vec();
+        let sim = Sim::from_setup(&GameSetup {
+            seed: 7, map: Arc::new(map), content: content.clone(),
+            players: vec![PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human }],
+            options: GameOptions::default(),
+        });
+        let ids = of_class(&sim, "ho_first");
+        assert_eq!((shown(&sim, ids[0]).as_str(), row(&sim, ids[0])), ("Larkspur", None), "{profile:?}: as written, no entry");
+        assert_eq!(row(&sim, ids[2]).map(|name| name.row), Some(1), "{profile:?}: the entry it matches");
+        assert!(row(&sim, ids[1]).is_some(), "{profile:?}: the one the map does not name draws");
+        let mut sim = Sim::from_snapshot(&sim.snapshot(), Some(content)).unwrap();
+        let new = swap(&mut sim, ids[0], "ho_second")[0];
+        assert_eq!(shown(&sim, new), "Larkspur", "{profile:?}");
+    }
 }
 
 #[test]
