@@ -1268,8 +1268,7 @@ impl Sim {
         radius: Fixed,
     ) -> Option<EntityId> {
         if super::super::rules::mine_picks_enemies(db.profile()) {
-            return self.mine_takes(db, w, (shot.source, shot.owner), shot.at, radius,
-                |u| db.unit(u.def).is_some_and(|d| super::valid_def(w, d)));
+            return self.mine_takes(db, w, (shot.source, shot.owner), shot.at, radius);
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
         self.units

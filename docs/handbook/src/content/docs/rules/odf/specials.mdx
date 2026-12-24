@@ -33,6 +33,8 @@ sources:
   - crates/sta_sim/src/colony/beam.rs
   - crates/sta_sim/src/colony/mod.rs
   - crates/sta_sim/src/specials/a1.rs
+  - crates/sta_sim/src/specials/a1/mines.rs
+  - crates/sta_sim/src/specials/rules.rs
   - crates/sta_sim/src/specials/a1_support.rs
   - crates/sta_sim/src/specials/probe.rs
   - crates/sta_sim/src/sensors.rs
@@ -484,7 +486,8 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
 - Mines in `sta2classic`, `fo3`, `fleetops4` and `fo4`, anti-matter and gravity
   mines alike, ignore a ship whose cloak engages, is cloaked or disengages.
   They also ignore neutral units, derelicts and units that do not count the
-  mine's owner as an enemy. `detectRadius` is measured to the target's hull,
+  mine's owner as an enemy; a unit under a hologram answers as the team it
+  shows. A unit with `invalidAsTarget` is taken like any other. `detectRadius` is measured to the target's hull,
   not its centre. With `canAttackStations = 0` on the mine they leave out
   units whose class sets `is_starbase`; without the key they take them too.
 - A nebula with `disableCloak` decloaks a fully cloaked ship. An engaging ship

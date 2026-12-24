@@ -12,7 +12,7 @@ use crate::specials::rules;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
 
-use super::{Flight, Kind, State, eligible};
+use super::{Flight, Kind, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MineMotion {
@@ -122,7 +122,8 @@ impl State {
 }
 
 impl Sim {
-    /// The nearest unit a mine of the Armada II family at `at` takes; `valid` is the caller's test of the unit's class.
+    /// The nearest unit a mine of the Armada II family at `at` takes. `invalidAsTarget` does not spare a unit: the
+    /// search has no such test and the hooks leave it alone (read from the executables and the hooks, static).
     pub(in crate::specials) fn mine_takes(
         &self,
         db: &ContentDb,
@@ -130,7 +131,6 @@ impl Sim {
         (layer, owner): (EntityId, PlayerId),
         at: Vec3,
         detect: Fixed,
-        valid: impl Fn(&Entity) -> bool,
     ) -> Option<EntityId> {
         let dip = Diplomacy::new(&self.players, &self.relations);
         self.units.iter().filter(|target| {
@@ -138,10 +138,14 @@ impl Sim {
                 && matches!(target.kind, EntityKind::Craft | EntityKind::Station)
                 && target.hull[0] > Fixed::ZERO
                 && !target.is_unfinished()
-                && valid(target)
                 && !self.wormhole_transit.is_stuffed(target.id)
                 // The unit is asked whether the mine is its enemy, not the other way round.
-                && dip.is_enemy(target.owner, owner)
+                // One disguised by a hologram answers as the team it shows, and takes its own side for enemies.
+                && match self.specials.holographic_team(target.id, self.clock) {
+                    Some(shown) if shown == owner => false,
+                    Some(_) if target.owner == owner => true,
+                    _ => dip.is_enemy(target.owner, owner),
+                }
                 && !self.specials.hidden_from_mines(db, target)
                 && !self.subsystems.get(target.id).is_some_and(|row| row.derelict)
                 && (weapon.base.can_attack_stations != Some(false) || !db.unit(target.def).is_some_and(|def| def.is_starbase))
@@ -165,7 +169,7 @@ impl Sim {
                 .or_else(|| weapon.a1_special.map(|data| data.radius).filter(|r| *r > Fixed::ZERO))
                 .unwrap_or(Fixed::from_int(50));
             if rules::mine_picks_enemies(db.profile()) {
-                flight.target = self.mine_takes(db, weapon, (flight.caster, flight.owner), flight.at, detect, |target| eligible(target, db));
+                flight.target = self.mine_takes(db, weapon, (flight.caster, flight.owner), flight.at, detect);
                 return true;
             }
             let dip = Diplomacy::new(&self.players, &self.relations);
@@ -443,6 +447,16 @@ mod tests {
         Friendly,
         /// It counts the layer as an enemy, and the layer counts it as an ally.
         Hostile,
+        /// Its class sets `invalidAsTarget`.
+        Invalid,
+        /// In stasis.
+        Stasis,
+        /// Under a hologram that shows the layer's team.
+        ShownAsLayers,
+        /// The layer's own, under a hologram that shows the other team.
+        OwnShownAsEnemy,
+        /// The layer's own.
+        Own,
         Starbase,
         /// A station without `is_starbase`.
         Outpost,
@@ -462,6 +476,7 @@ mod tests {
                 });
             }
         }, |t| {
+            t.invalid_as_target = beside == Beside::Invalid;
             if beside == Beside::Engaging {
                 t.hardpoints = vec![Hardpoint { weapon: DefRef::new("fx_cloak_plain"), node: "hp01".into(), arc: None }];
             }
@@ -474,7 +489,11 @@ mod tests {
         for _ in 0..60 {
             sim.step(&[]);
         }
-        let owner = PlayerId(if beside == Beside::Neutral { 7 } else { 2 });
+        let owner = PlayerId(match beside {
+            Beside::Neutral => 7,
+            Beside::Own | Beside::OwnShownAsEnemy => 1,
+            _ => 2,
+        });
         let x = if beside == Beside::HullInReach { 110.0 } else { 60.0 };
         let target = sim.spawn_def(db.key("target").unwrap(), owner, Vec3::from_f32([x, 0.0, 0.0]), (Fixed::ONE, Fixed::ZERO)).unwrap();
         let ally = |sim: &mut Sim, a, b| sim.relations.set(PlayerId(a), PlayerId(b), crate::view::Relation::Ally, crate::view::Relation::Enemy);
@@ -482,6 +501,9 @@ mod tests {
             Beside::Derelict => sim.subsystems.edit(target, |row| row.derelict = true),
             Beside::Friendly => ally(&mut sim, 2, 1),
             Beside::Hostile => ally(&mut sim, 1, 2),
+            Beside::Stasis => sim.specials.a1.edit_hold(target, |hold| hold.stasis = 10_000),
+            Beside::ShownAsLayers => sim.specials.disguise_for_test(target, PlayerId(1)),
+            Beside::OwnShownAsEnemy => sim.specials.disguise_for_test(target, PlayerId(2)),
             _ => {}
         }
         let mut commands = vec![launch(caster)];
@@ -505,6 +527,7 @@ mod tests {
                 for (beside, stations, taken) in [
                     (Enemy, None, true), (HullInReach, None, true), (Hostile, None, true),
                     (Neutral, None, false), (Derelict, None, false), (Engaging, None, false), (Friendly, None, false),
+                    (Invalid, None, true), (Stasis, None, true), (ShownAsLayers, None, false), (OwnShownAsEnemy, None, true), (Own, None, false),
                     (Starbase, None, true), (Starbase, Some(true), true), (Starbase, Some(false), false),
                     (Outpost, Some(false), true),
                 ] {
