@@ -38,7 +38,7 @@ const LAB: u32 = 7;
 /// Own units as the constants number them, `selected` of them. The scout sets a `hotkeyLabel`.
 fn feed(profile: Profile, selected: &[u32]) -> HudFeed {
     let ships = ["bk_scout", "bk_barge", "bk_hauler", "bk_ten", "bk_late", "bk_plain", "bk_stop", "bk_menu", "bk_one"];
-    let list = |odfs: &[&str]| odfs.iter().map(|odf| DefRef::new(odf)).collect::<Vec<_>>();
+    let list = |odfs: &[&str]| odfs.iter().map(|&odf| DefRef::new(odf)).collect::<Vec<_>>();
     let producer = |odf: &str, class: &str, items: &[&str]| {
         let mut unit = UnitDef::new(odf, class);
         unit.build.list = list(items);
