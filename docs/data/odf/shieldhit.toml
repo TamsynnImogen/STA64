@@ -7,6 +7,6 @@ purpose = "Shield effect model when shields are above the critical threshold"
 
 [support]
 status = "yes"
-note = "Every Fleet Operations hook picks the craft's model by its shield level. The default model and the 3.x tint and size are per game."
+note = "Every Fleet Operations hook picks the craft's model by its shield level. The default model and the 3.x tint and size are per game. A model that does not load gives the default model, and the log names it (STA64's rule; the original's is not established)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

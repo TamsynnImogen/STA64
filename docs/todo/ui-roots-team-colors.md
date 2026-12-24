@@ -6,6 +6,5 @@
 
 ## Follow-ups
 
-- [ ] Evolution (FO 4.0): the original has the same setting with the same default off, but hides its check box, so by the reading it draws no team colours either (read from the executable, static). STA64 still draws them there. Decide whether Evolution follows, and whether the box is then shown.
 - [ ] In the original a switch changes the colours at once but `_ntc` textures only when a model is next read; STA64 switches both at once. Decide whether this is an accepted difference (docs/DIFFERENCES.md) or whether textures should wait too.
-- [ ] `model_scene::spawn` looks for `_ntc` textures in every game and loads the ones it finds, though only Roots shows them (a little memory in content that ships such files). The model spawner does not know the profile; look only where the option is offered once it does.
+- [ ] `model_scene::spawn` looks for `_ntc` textures in every game and loads the ones it finds, though only Fleet Operations 4 and Roots show them (a little memory in content that ships such files). The model spawner does not know the profile; look only where the option is offered once it does.

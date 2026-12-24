@@ -10,7 +10,7 @@ use bevy::window::ExitCondition;
 
 use super::{OptionsTab, StockBox, layout};
 use crate::app::{AppState, configure_sets};
-use crate::frontend::screens::{ActiveMod, OptionsPage, Screen, ScreenData, ScreensCamera, ScreensConfig, ScreensPlugin};
+use crate::frontend::screens::{ActiveMod, Col, OptionsPage, SetupDraft, Screen, ScreenData, ScreensCamera, ScreensConfig, ScreensPlugin};
 use crate::ui::profile::{UiProfile, UiProfilePlugin};
 
 fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta_vfs::Vfs>, screen: Screen, shell_art: Option<sta_vfs::Vfs>) {
@@ -19,8 +19,9 @@ fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta
 
 fn capture_with_data(
     size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta_vfs::Vfs>,
-    screen: Screen, shell_art: Option<sta_vfs::Vfs>, setup: Option<&ScreenData>,
+    screen: Screen, shell_art: Option<sta_vfs::Vfs>, setup: Option<(&ScreenData, Option<Col>)>,
 ) {
+    let (setup, open) = setup.map_or((None, None), |(data, open)| (Some(data), open));
     let ingame = name.starts_with("ingame");
     let check_shell_art = shell_art.is_some();
     let mut app = App::new();
@@ -81,6 +82,9 @@ fn capture_with_data(
     app.cleanup();
     for _ in 0..24 {
         app.update();
+    }
+    if let Some(col) = open {
+        open_list(&mut app, name, col);
     }
     let frames = Arc::new(Mutex::new(Vec::<Image>::new()));
     let output = Arc::clone(&frames);
@@ -266,6 +270,27 @@ fn capture_with_data(
     }
 }
 
+/// Open a list of the first seat's row, the team list on the map with the most seats.
+fn open_list(app: &mut App, name: &str, col: Col) {
+    use crate::ui::theme::{DropdownPopup, ScrollArea, kit_click};
+    if col == Col::Team {
+        let data = app.world().resource::<ScreenData>().clone();
+        let map = (0..data.maps.len()).max_by_key(|&i| data.maps[i].def.starts.len()).expect("a map");
+        app.world_mut().resource_mut::<SetupDraft>().set_map(&data, map);
+        for _ in 0..12 {
+            app.update();
+        }
+    }
+    let field = super::tests::dropdown_of(app, 0, col);
+    kit_click(app.world_mut(), field);
+    for _ in 0..12 {
+        app.update();
+    }
+    let area = *app.world_mut().query_filtered::<&ScrollArea, With<DropdownPopup>>().single(app.world()).expect("the open list");
+    eprintln!("{name}: {} of {} rows shown", area.rows, area.count);
+    assert_eq!(area.rows, area.count, "{name}: the list has room for every row");
+}
+
 #[test]
 fn main_menu_renders_without_a_window() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
@@ -339,7 +364,21 @@ fn mounted_setup_and_advanced_controls_fit_compact_and_wide_displays() {
     let data = crate::game::flow::front_end_data(&game, &mut catalogue, Some(&found.root)).unwrap().screens;
     for (suffix, size) in [("compact", UVec2::new(800, 600)), ("wide", UVec2::new(1920, 1080))] {
         for (name, screen) in [("setup", Screen::Setup), ("advanced", Screen::Advanced)] {
-            capture_with_data(size, &format!("{name}-{suffix}"), None, Some(game.clone()), screen, None, Some(&data));
+            capture_with_data(size, &format!("{name}-{suffix}"), None, Some(game.clone()), screen, None, Some((&data, None)));
+        }
+    }
+}
+
+#[test]
+fn open_side_and_team_lists_show_every_row_of_the_mounted_content() {
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
+    let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) else { return };
+    let (game, _) = sta_content::profile::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
+    let mut catalogue = crate::map::Catalogue::default();
+    let data = crate::game::flow::front_end_data(&game, &mut catalogue, Some(&found.root)).unwrap().screens;
+    for (suffix, size) in [("compact", UVec2::new(800, 600)), ("wide", UVec2::new(1920, 1080)), ("ultrawide", UVec2::new(3440, 1440))] {
+        for (name, col) in [("sides", Col::Race), ("teams", Col::Team)] {
+            capture_with_data(size, &format!("{name}-{suffix}"), None, Some(game.clone()), Screen::Setup, None, Some((&data, Some(col))));
         }
     }
 }

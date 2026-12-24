@@ -357,11 +357,16 @@ fn on_keys(
     screen: Res<State<Screen>>,
     boxes: Query<&ScrollBox>,
     acts: Query<(Entity, &Act)>,
+    lists: Query<&crate::ui::theme::Dropdown>,
     mut browse: ResMut<Browse>,
     mut editor_picker: ResMut<EditorMapPicker>,
     mut scroll: ResMut<ListScroll>,
     mut clicks: MessageWriter<ButtonClicked>,
 ) {
+    // An open dropdown list takes the keys; its Escape closes the list, not the screen.
+    if lists.iter().any(|list| list.open) {
+        return;
+    }
     if *screen.get() == Screen::Advanced {
         if keys.just_pressed(KeyCode::Escape)
             && let Some((e, _)) = acts.iter().find(|(_, act)| **act == Act::CloseAdvanced(false))

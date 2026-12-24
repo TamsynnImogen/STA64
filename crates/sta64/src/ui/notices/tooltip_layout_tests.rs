@@ -1,63 +1,8 @@
 use super::*;
-use bevy::app::{HierarchyPropagatePlugin, PropagateSet};
 use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
-use bevy::text::{FontCx, RemSize, ScaleCx, TextPipeline};
-use bevy::transform::StaticTransformOptimizations;
-use bevy::ui::{
-    ComputedUiRenderTargetInfo, ComputedUiTargetCamera, UiSystems, ui_layout_system,
-    ui_surface::UiSurface, update::propagate_ui_target_cameras, update::update_clipping_system,
-};
 
-// Bevy's own layout tests use the same public systems, hierarchy propagation,
-// resources, and dummy camera target. No Winit window or renderer is started.
 fn layout_rig() -> (App, Entity) {
-    let mut app = App::new();
-    app.add_plugins(MinimalPlugins);
-    app.add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
-        PostUpdate,
-    ));
-    app.add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
-        PostUpdate,
-    ));
-    app.init_resource::<UiScale>();
-    app.init_resource::<UiSurface>();
-    app.init_resource::<TextPipeline>();
-    app.init_resource::<FontCx>();
-    app.init_resource::<RemSize>();
-    app.init_resource::<ScaleCx>();
-    app.init_resource::<StaticTransformOptimizations>();
-    app.configure_sets(
-        PostUpdate,
-        (
-            UiSystems::Prepare,
-            UiSystems::Propagate,
-            UiSystems::Content,
-            UiSystems::Layout,
-            UiSystems::PostLayout,
-        )
-            .chain(),
-    );
-    app.configure_sets(
-        PostUpdate,
-        PropagateSet::<ComputedUiTargetCamera>::default()
-            .after(propagate_ui_target_cameras)
-            .before(ui_layout_system),
-    );
-    app.configure_sets(
-        PostUpdate,
-        PropagateSet::<ComputedUiRenderTargetInfo>::default()
-            .after(propagate_ui_target_cameras)
-            .before(ui_layout_system),
-    );
-    app.add_systems(
-        PostUpdate,
-        propagate_ui_target_cameras.in_set(UiSystems::Prepare),
-    );
-    app.add_systems(PostUpdate, ui_layout_system.in_set(UiSystems::Layout));
-    app.add_systems(
-        PostUpdate,
-        update_clipping_system.in_set(UiSystems::PostLayout),
-    );
+    let mut app = crate::testsupport::ui_layout_app();
     crate::app::configure_sets(&mut app);
     app.add_plugins(NoticePlugin);
 

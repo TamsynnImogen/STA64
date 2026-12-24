@@ -197,16 +197,39 @@ impl Model {
         own + self.nodes[node].children.iter().map(|&c| self.face_count(c)).sum::<usize>()
     }
 
-    /// The damage-state nodes the engine hides on a healthy craft: the first node
-    /// named after each system (`shields`, `engines`, `target`, `sensors`, `life`,
-    /// matched as `CraftClass::InitializeDamageNodes` finds them), plus the
-    /// `damage` and `crew` groups (hull breaches, fires, venting).
-    pub fn damage_nodes(&self) -> Vec<usize> {
+    /// The nodes a craft's state switches, all hidden on a healthy one: the first node
+    /// named after each system (`shields`, `engines`, `target` for weapons, `sensors`,
+    /// `life`) and `crew`. The group they usually sit in is [`Self::damage_group`].
+    pub fn state_nodes(&self) -> Vec<usize> {
         if self.format == SourceFormat::Gltf { return Vec::new(); }
-        ["shields", "engines", "target", "sensors", "life", "damage", "crew"]
+        ["shields", "engines", "target", "sensors", "life", "crew"]
             .iter()
             .filter_map(|want| self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case(want)))
             .collect()
+    }
+
+    /// The `damage` node. What hangs directly under it is always drawn on a craft, whatever its
+    /// hull and systems (measured in Armada II, Fleet Operations 4 and Roots); only the
+    /// [`Self::state_nodes`] and the `borg` node inside it have a switch of their own.
+    pub fn damage_group(&self) -> Option<usize> {
+        if self.format == SourceFormat::Gltf { return None; }
+        self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case("damage"))
+    }
+
+    /// Whether `node` hangs, at any depth, under a `hardpoints` node: those nodes only give positions,
+    /// nothing under them is drawn (meshes measured in Armada II, Fleet Operations 4 and Roots;
+    /// sprites and emitters read from the executables, static).
+    pub fn under_hardpoints(&self, node: usize) -> bool {
+        if self.format == SourceFormat::Gltf { return false; }
+        let mut up = self.nodes[node].parent;
+        for _ in 0..self.nodes.len() {
+            let Some(p) = up else { return false };
+            if self.nodes[p].name.eq_ignore_ascii_case("hardpoints") {
+                return true;
+            }
+            up = self.nodes[p].parent;
+        }
+        false
     }
 
     /// The `borg` node: shown only while the craft is assimilated.

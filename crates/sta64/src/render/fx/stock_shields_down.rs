@@ -39,9 +39,10 @@
 //!   the original draws it (measured); run on the game clock (INTERIM: the clock the original spins on is not stated).
 //! - **Flipbook**: the animation the model names for each band with its own time offset (read from data; the
 //!   evaluator the shots use; not measured for these bands: INTERIM).
-//! - **Colour and blend**: unlit, texel times [`GAIN`] times white, added exactly (texture alpha ignored), two-sided, depth
-//!   test on, depth write off. The white gain is an inference from the measured gain of the shield caps (INTERIM);
-//!   depth write is INTERIM.
+//! - **Colour and blend**: unlit, texel times [`GAIN`] times white (a product of stored numbers except in
+//!   Armada I and Native content, [`shield_tint_style`]), added exactly (texture alpha ignored), two-sided, depth test on, depth write off. The engine draws the
+//!   bands and the special bubbles with the same routine as the caps (read from the executable, static), so the white
+//!   gain is taken from the caps' measured one (INTERIM: not measured on the bands); depth write is INTERIM.
 //! - **Visibility**: drawn only while its target is visible, as the shield caps.
 //! - **Cloak**: no bands while the craft is cloaked (read from the executable, static; not measured). Cloaked is the view's
 //!   `UnitView.flags` bit `UnitFlags::CLOAKED`, which the sim sets when the cloak is complete and clears when it starts
@@ -59,7 +60,7 @@ use sta_sim::{EntityId, Fixed, SimEvent};
 use std::collections::{BTreeSet, HashMap};
 
 use super::stock_shield_hits::{GAIN, database_radius, flipbook_rect};
-use super::stock_shots::{ShotParams, StockShotMaterial, StockShots};
+use super::stock_shots::{ShotParams, StockShotMaterial, StockShots, shield_tint_style};
 use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::model_scene::to_bevy;
@@ -381,11 +382,11 @@ pub(super) fn animate(
 }
 
 /// The band assets built from `geo` with `texture_of` giving each band's texture.
-pub fn build_assets(geo: BandsGeometry, texture_of: &mut dyn FnMut(&str) -> Option<Handle<Image>>, meshes: &mut Assets<Mesh>, mats: &mut Assets<StockShotMaterial>) -> Option<ShieldsDownAssets> {
+pub fn build_assets(profile: sta_content::Profile, geo: BandsGeometry, texture_of: &mut dyn FnMut(&str) -> Option<Handle<Image>>, meshes: &mut Assets<Mesh>, mats: &mut Assets<StockShotMaterial>) -> Option<ShieldsDownAssets> {
     let mut bands = Vec::new();
     for b in geo.bands {
         let texture = texture_of(b.texture.as_deref()?)?;
-        let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: Vec4::new(GAIN, GAIN, GAIN, 1.0) };
+        let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::Y * shield_tint_style(profile), tint: Vec4::new(GAIN, GAIN, GAIN, 1.0) };
         bands.push(BandAsset { mesh: meshes.add(b.mesh), material: mats.add(StockShotMaterial { params, texture }), parent: b.parent, local: b.local, keys: b.keys, flipbook: b.flipbook });
     }
     Some(ShieldsDownAssets { bands, r_db: geo.r_db })
@@ -421,11 +422,13 @@ pub(super) fn load_assets(
     let names: BTreeSet<String> = content.0.units().filter_map(|u| down_model_name(profile, u)).filter(|n| n != default_model(profile)).collect();
     let mut own = HashMap::new();
     for name in names {
-        let Some((_, model)) = super::mining_beam::load_named_model(&vfs.0, &name, "shields-down model") else { continue };
-        let Some(geo) = band_geometry(&model) else { continue };
+        let geo = super::mining_beam::load_named_model(&vfs.0, &name, "shields-down model").and_then(|(_, model)| band_geometry(&model));
         let mut tex = |n: &str| loader.loader().colour(n, false);
-        if let Some(a) = build_assets(geo, &mut tex, &mut meshes, &mut mats) {
-            own.insert(name, a);
+        match geo.and_then(|geo| build_assets(profile, geo, &mut tex, &mut meshes, &mut mats)) {
+            Some(a) => {
+                own.insert(name, a);
+            }
+            None => warn!("shields down: the model {name} or a texture of it is missing or cannot be drawn; the crafts that name it draw the default {}", default_model(profile)),
         }
     }
     if !own.is_empty() {
@@ -441,7 +444,7 @@ pub(super) fn load_assets(
         return;
     };
     let mut tex = |name: &str| loader.loader().colour(name, false);
-    match build_assets(geo, &mut tex, &mut meshes, &mut mats) {
+    match build_assets(profile, geo, &mut tex, &mut meshes, &mut mats) {
         Some(a) => cmds.insert_resource(a),
         None => warn!("stock shields down: a texture of {default} is not in the mounted files; only crafts with their own model draw one"),
     }
