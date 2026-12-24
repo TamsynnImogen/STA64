@@ -166,6 +166,55 @@ fn a_save_during_a_latinum_blast_loads() {
     }
 }
 
+/// A freighter whose self-destruct countdown runs out with latinum aboard makes one blast, the latinum one, in
+/// place of the self-destruct's (Armada II family).
+#[test]
+fn a_self_destruct_with_latinum_aboard_makes_the_latinum_blast_alone() {
+    use sta_content::{A2Effect, A2SpecialDef, A2Target, DefRef, Hardpoint, WeaponDef, WeaponKind};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let base = db_dying(profile, true, |u| if u.odf == "fx_miner" {
+            u.latinum_freighter = Some(latinum(1.0, 2.0));
+            u.self_destruct_blast = Some(SelfDestructBlast {
+                damage: Fixed::from_int(100), radius_factor: Fixed::ONE, rate: Fixed::from_int(100),
+                variance: Fixed::ZERO, crew_loss: Default::default(),
+            });
+            u.hardpoints = vec![Hardpoint { weapon: DefRef::new("fx_destruct"), node: "hp01".into(), arc: None }];
+        });
+        let mut destruct = WeaponDef::new("fx_destruct", "selfdestruct", WeaponKind::Beam);
+        destruct.base.special = Some(true);
+        destruct.initial_shot_delay_modifier = Some(Fixed::ZERO);
+        destruct.a2_special = Some(A2SpecialDef {
+            effect: A2Effect::SelfDestruct(Fixed::from_int(10)), target: A2Target::Immediate, duration: 5, flight: 0,
+            max_targets: 1, hit_condition: 0, projectile: false,
+        });
+        let mut builder = ContentDb::builder().profile(profile).features(base.features().clone()).weapon(destruct);
+        for weapon in base.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in base.units() {
+            builder = builder.unit(unit.clone());
+        }
+        let mut sim = game_with_content(builder.build().unwrap());
+        let miner = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+        // Outside the self-destruct's radius of 10, inside the load's of 100.
+        let victim = spawn(&mut sim, "fx_miner", PlayerId(1), v(40, 0));
+        load(&mut sim, miner, LATINUM, 50);
+        let order = Order::Special { units: vec![miner], slot: 0, target: crate::command::Target::None };
+        sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(order) }]);
+        for _ in 0..300 {
+            if sim.unit(miner).is_none() {
+                break;
+            }
+            sim.step(&[]);
+        }
+        assert!(sim.unit(miner).is_none(), "{profile:?}: the countdown ends it");
+        assert_eq!(sim.specials.a2.growing_blasts(), 1, "{profile:?}");
+        let hit = (0..30).any(|_| sim.step(&[]).events.iter()
+            .any(|e| matches!(e, SimEvent::Hit { target, by, .. } if *target == victim && *by == miner)));
+        assert!(hit, "{profile:?}: the blast is the load's");
+    }
+}
+
 #[test]
 fn a_station_conversion_rate_banks_biomatter() {
     let run = |rate: Option<f64>| {

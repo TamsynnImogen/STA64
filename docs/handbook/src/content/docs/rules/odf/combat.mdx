@@ -228,7 +228,9 @@ For Armada I, Armada II and Fleet Operations, a unit with a self-destruct
 weapon that omits `selfDestruct` uses the same default explosion for the
 blast and the Stock effect. Set `selfDestruct` to another explosion to
 override it. An explicit `"null"` suppresses the default, including when
-inherited. The Stock effect falls back to the ordinary death effect if the
+inherited. When the countdown ends the craft dies as from a last hit: it goes
+through the game's dying phase, and the blast starts when it is gone (Native has
+no dying phase). The Stock effect falls back to the ordinary death effect if the
 self-destruct explosion cannot be resolved. Native keeps its explicit choices.
 
 In Armada II and every Fleet Operations build the same `selfDestruct`

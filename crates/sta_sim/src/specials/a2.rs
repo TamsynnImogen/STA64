@@ -2437,8 +2437,9 @@ impl Sim {
             return None;
         }
         let owner = caster.owner;
-        if matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
-            && matches!(caster.kind, EntityKind::Craft | EntityKind::Station)
+        // The countdown ends in the destroy step a lethal hit ends in, so every game with a dying phase runs it here
+        // too (read from the executables, static; the Fleet Operations hooks leave the countdown alone).
+        if matches!(caster.kind, EntityKind::Craft | EntityKind::Station)
             && db.unit(caster.def).is_some_and(|def| db.unit_features(def).dying_phase)
         {
             self.units.get_mut(effect.target)?.hull[0] = Fixed::ZERO;

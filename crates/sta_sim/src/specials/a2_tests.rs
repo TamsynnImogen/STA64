@@ -1416,6 +1416,65 @@ fn self_destruct_shockwave_falls_off_with_distance_and_hurts_friends() {
     }
 }
 
+/// A finished countdown is a death like any other: in every original game the craft goes through its dying phase, and
+/// its blast starts when it is removed. Its owner pays the destroyed cost once, when the phase starts. A save taken
+/// during the phase plays on alike. Native has no dying phase.
+#[test]
+fn a_self_destruct_ends_in_the_dying_phase_where_the_game_has_one() {
+    let resources = [fixed(10), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
+    for profile in Profile::ALL {
+        let mut caster = ship("caster", &["destruct"]);
+        caster.destroyed_cost = Some(sta_content::DestroyedCost { resources, crew: Fixed::ZERO });
+        caster.self_destruct_blast = Some(sta_content::SelfDestructBlast {
+            damage: fixed(40), radius_factor: Fixed::ONE, rate: fixed(300), variance: Fixed::ZERO, crew_loss: Default::default(),
+        });
+        let mut destruct = special("destruct", A2Effect::SelfDestruct(fixed(200)), A2Target::Immediate, false);
+        destruct.energy_cost = Fixed::ZERO;
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(caster).unit(ship("target", &[])).weapon(destruct).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let enemy = spawn(&mut sim, "target", 1, 60);
+        let mut stock = sim.economy.stock_of(PlayerId(0));
+        stock[0] = fixed(100);
+        sim.economy.set_stock(PlayerId(0), stock);
+        sim.step(&[cast(0, caster, 0, Target::None)]);
+        let mut started = None;
+        for _ in 0..8 {
+            let out = sim.step(&[]);
+            if out.events.iter().any(|e| matches!(e, SimEvent::Dying { id, by: Some(by) } if *id == caster && *by == caster)) {
+                started = Some(out.view.tick);
+                break;
+            }
+        }
+        if profile == Profile::Native {
+            assert_eq!(started, None);
+            assert!(sim.unit(caster).is_none(), "Native: removed as the countdown ends");
+            continue;
+        }
+        assert!(started.is_some(), "{profile:?}: the dying phase starts");
+        assert_eq!(sim.economy.stock_of(PlayerId(0))[0], fixed(90), "{profile:?}: paid as the phase starts");
+        let ends = sim.dying_ends(caster).unwrap();
+        assert!(ends > sim.clock + sta_core::TICK_HZ as u64, "{profile:?}: a phase of seconds");
+        for _ in 0..10 {
+            sim.step(&[]);
+        }
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        while sim.unit(caster).is_some() {
+            assert!(sim.clock <= ends, "{profile:?}");
+            assert_eq!(sim.unit(enemy).unwrap().hull[0], fixed(200), "{profile:?}: no blast before the removal");
+            let (a, b) = (sim.step(&[]), loaded.step(&[]));
+            assert_eq!((a.events, a.view.digest), (b.events, b.view.digest), "{profile:?}");
+        }
+        for _ in 0..25 {
+            let (a, b) = (sim.step(&[]), loaded.step(&[]));
+            assert_eq!((a.events, a.view.digest), (b.events, b.view.digest), "{profile:?}");
+        }
+        assert!(sim.unit(enemy).unwrap().hull[0] < fixed(200), "{profile:?}: the blast follows");
+        assert_eq!(sim.economy.stock_of(PlayerId(0))[0], fixed(90), "{profile:?}: paid once");
+    }
+}
+
 #[test]
 fn self_destruct_toggles_per_unit_at_each_units_own_slot() {
     let db = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features())

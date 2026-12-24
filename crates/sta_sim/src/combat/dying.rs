@@ -1,7 +1,7 @@
-//! The dying phase (issue #1100, `Features::dying_phase`, on in both stock games).
+//! The dying phase (issue #1100, `Features::dying_phase`, on in every original game).
 //!
 //! A craft or station whose hull reaches zero from hits (weapons, the nebula, a script's
-//! damage) is not removed at once. It enters a dying phase and is removed, with
+//! damage) or whose self-destruct countdown runs out is not removed at once. It enters a dying phase and is removed, with
 //! [`SimEvent::Destroyed`], on the tick the phase ends. Rules and grades:
 //!
 //! - Length: [`DYING_STANDING_TICKS`] for ordinary stationary craft and [`DYING_MOVING_TICKS`]
