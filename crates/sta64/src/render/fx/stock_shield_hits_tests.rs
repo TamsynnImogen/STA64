@@ -325,6 +325,58 @@ fn the_flipbook_cell_comes_from_the_game_time_the_same_for_every_cap() {
     assert_eq!(flipbook_rect(&t, Some(("nosuch", 0.0)), 1.0), Vec4::new(0.0, 0.0, 1.0, 1.0));
 }
 
+/// The ripple of a hit: under every Fleet Operations hook each cap starts at the first cell and runs from its own hit,
+/// so two caps born apart show different cells; elsewhere all show the game clock's cell. Before: the game clock's for all.
+#[test]
+fn under_the_fleet_ops_hooks_each_caps_flipbook_starts_at_its_hit() {
+    let table = flipbook_table();
+    let frame = 0.55 / 16.0;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        // The clock stands at tick 40; a cap hit just now and one hit six ticks before, each of two surfaces.
+        let mut clock = AnimClock::new(crate::clock::ClockMode::Wall, 0);
+        for _ in 0..40 {
+            clock.ticked();
+        }
+        let now = clock.now();
+        let book = Some(("cells".to_owned(), 0.0));
+        let mut app = App::new();
+        app.init_resource::<Assets<StockShotMaterial>>()
+            .insert_resource(SpriteTables(Arc::new(flipbook_table())))
+            .insert_resource(clock)
+            .insert_resource(ShieldCapAssets {
+                mesh: default(), texture: default(), flipbook: book.clone(), r_db: 5.0, smooth_ripple: false,
+                extras: CapExtras { layers: vec![(default(), default(), book)], from_hit: flipbook_starts_at_hit(profile), ..default() },
+            })
+            .add_systems(Update, (attach_visuals, animate_caps).chain());
+        let caps = [0.0, 6.0].map(|ago| {
+            let born = now * TICK_HZ as f64 - ago;
+            app.world_mut().spawn(ShieldCap {
+                target: EntityId(4), shooter: EntityId(3), weapon: ContentKey(2),
+                follows: None, sector: None, born, life: 30.0, model: None,
+                fraction: 1.0, colour: Vec3::ONE, dir: Vec3::X, shown: true, drawn: Vec3::ONE,
+            }).id()
+        });
+        app.update();
+        let cells = caps.map(|root| {
+            let mut surfaces = app.world_mut().query::<(&CapSurface, &MeshMaterial3d<StockShotMaterial>)>();
+            let materials = app.world().resource::<Assets<StockShotMaterial>>();
+            let rects: Vec<Vec4> = surfaces.iter(app.world()).filter(|(s, _)| s.root == root).map(|(_, m)| materials.get(&m.0).unwrap().params.rect).collect();
+            assert_eq!(rects.len(), 2, "{profile:?}");
+            assert_eq!(rects[0], rects[1], "{profile:?}: both surfaces show one cell");
+            rects[0]
+        });
+        let cell = |t: f64| flipbook_rect(&table, Some(("cells", 0.0)), t as f32);
+        if profile.has_fo_hook() {
+            assert_eq!(cells, [cell(0.0), cell(6.0 / TICK_HZ as f64)], "{profile:?}");
+            assert_eq!(cells[0], cell(0.5 * frame), "{profile:?}: the first cell at the hit");
+            assert_ne!(cells[0], cells[1], "{profile:?}");
+        } else {
+            assert_eq!(cells, [cell(now); 2], "{profile:?}");
+            assert_ne!(cells[0], cell(0.0), "{profile:?}");
+        }
+    }
+}
+
 #[test]
 fn the_flipbook_stands_while_the_game_is_paused() {
     // The cell is a function of the game clock, which does not run while paused; the wall clock does not enter.

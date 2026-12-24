@@ -58,8 +58,9 @@
 //!   nodes play from the hit (hook trigger, static, sprite timing interim). Only native
 //!   content can request the continuous reconstruction of the standard ring.
 //! - **Animation and life.** The model's material names a texture flipbook (a sprite-table animation); its cell
-//!   is picked from the game clock, the same for every cap, frozen while the game is paused, a new hit does not
-//!   start at cell 0 (measured on shot sheets at one window size; the same evaluator for model-material flipbooks: read from the executable, static; the rule is [`flipbook_rect`]'s). A cap lives `shieldDuration` seconds ([`DEFAULT_DURATION`] without the key),
+//!   is picked from the game clock, frozen while the game is paused. In Armada I, Armada II and Native content it is the
+//!   same for every cap and a new hit does not start at cell 0 (measured on shot sheets at one window size; the same evaluator for model-material flipbooks: read from the executable, static; the rule is [`flipbook_rect`]'s). Under every
+//!   Fleet Operations hook each cap's flipbook starts at its hit ([`flipbook_starts_at_hit`]). A cap lives `shieldDuration` seconds ([`DEFAULT_DURATION`] without the key),
 //!   a hard cut on the game clock in the original (measured). The reconstructed ring uses the hit's
 //!   own age within this lifetime, fading as it reaches the rim.
 //! - **Type.** An ordnance's `shieldGeometryName` picks the shield-effect type its hits draw, by name from the
@@ -113,6 +114,13 @@ fn reads_cap_keys(profile: Profile) -> bool {
 /// The plain hit's model: the first entry of the game's type list ([`shield_types`]).
 fn default_cap_model(profile: Profile) -> &'static str {
     shield_types(profile)[0]
+}
+
+/// Whether a cap's flipbook counts from its own hit instead of from the game clock: every Fleet Operations hook (FO 3.x,
+/// FO 4, Roots) starts the animation of each shield effect it makes, which the stock engines do not (read from the hooks
+/// and the executable, static; the shared clock of Armada II measured).
+fn flipbook_starts_at_hit(profile: Profile) -> bool {
+    profile.has_fo_hook()
 }
 
 fn cap_model_name(def: &UnitDef, key: &str) -> Option<String> {
@@ -394,7 +402,12 @@ pub fn cap_frame(centre: Vec3, rot: Quat, axes: Vec3, r_db: f32, dir: Vec3) -> (
 /// own evaluator (`spr_anim::value`), the one the shots use. No animation or an unknown one: the model's own
 /// coordinates.
 pub fn flipbook_rect(table: &sta_assets::a2fmt::spr::SpriteTable, anim: Option<(&str, f32)>, t: f32) -> Vec4 {
-    let off = anim.and_then(|(id, offset)| table.animation(id).map(|a| spr_anim::offset_of(spr_anim::value(a, t + offset, spr_anim::LOOP)))).unwrap_or([0.0, 0.0]);
+    cell_rect(anim.and_then(|(id, offset)| Some((table.animation(id)?, offset))), t)
+}
+
+/// [`flipbook_rect`] of an animation already looked up.
+fn cell_rect(anim: Option<(&sta_assets::a2fmt::spr::Animation, f32)>, t: f32) -> Vec4 {
+    let off = anim.map_or([0.0, 0.0], |(a, offset)| spr_anim::offset_of(spr_anim::value(a, t + offset, spr_anim::LOOP)));
     Vec4::new(off[0], off[1], 1.0, 1.0)
 }
 
@@ -567,6 +580,8 @@ pub(super) struct CapExtras {
     sprites: Vec<super::stock_explosions::ClusterNode>,
     quad: Option<Handle<Mesh>>,
     legacy: bool,
+    /// [`flipbook_starts_at_hit`].
+    from_hit: bool,
 }
 
 #[derive(Component)]
@@ -958,7 +973,8 @@ pub(super) fn attach_visuals(
     }
 }
 
-/// Authored flipbooks use the game clock. The continuous ripple expands from its own impact.
+/// Authored flipbooks use the game clock, or the cap's own age ([`flipbook_starts_at_hit`]). The continuous ripple
+/// expands from its own impact.
 pub(super) fn animate_caps(
     clock: Res<AnimClock>, tables: Option<Res<SpriteTables>>, assets: Res<ShieldCapAssets>,
     models: Option<Res<ShieldCapModels>>,
@@ -966,12 +982,8 @@ pub(super) fn animate_caps(
     mut mats: ResMut<Assets<StockShotMaterial>>,
 ) {
     let now = clock.now();
-    let frame = |assets: &ShieldCapAssets| {
-        let animation = assets.flipbook.as_ref().map(|(a, o)| (a.as_str(), *o));
-        tables.as_ref().map(|t| flipbook_rect(&t.0, animation, now as f32))
-    };
-    let default_rect = frame(&assets);
-    let mut model_rects = HashMap::new();
+    // The animations of the caps' surfaces, by model and layer: looked up by name once a frame.
+    let mut animations = HashMap::new();
     for (h, surface) in &visuals {
         let Ok(cap) = caps.get(surface.root) else { continue };
         let Some(material) = mats.get(&h.0) else { continue };
@@ -979,20 +991,22 @@ pub(super) fn animate_caps(
         let assets = model.map_or(assets.as_ref(), |(_, assets)| assets);
         let mut params = material.params;
         params.tint = cap.colour.extend(1.0);
-        if surface.layer > 0 {
-            let Some((_, _, animation)) = assets.extras.layers.get(surface.layer - 1) else { continue };
-            if let Some(tables) = &tables {
-                params.rect = flipbook_rect(&tables.0, animation.as_ref().map(|(a, o)| (a.as_str(), *o)), now as f32);
-            }
-        } else if assets.smooth_ripple {
-            params.flags.z = ((now * TICK_HZ as f64 - cap.born) as f32 / cap.life).clamp(0.0, 1.0);
-        } else {
-            let rect = model.map_or(default_rect, |(name, assets)| {
-                *model_rects.entry(name.as_str()).or_insert_with(|| frame(assets))
+        let age = now - cap.born / TICK_HZ as f64;
+        if surface.layer == 0 && assets.smooth_ripple {
+            params.flags.z = ((age * TICK_HZ as f64) as f32 / cap.life).clamp(0.0, 1.0);
+        } else if let Some(tables) = &tables {
+            let flipbook = match surface.layer {
+                0 => &assets.flipbook,
+                n => match assets.extras.layers.get(n - 1) {
+                    Some((_, _, flipbook)) => flipbook,
+                    None => continue,
+                },
+            };
+            let animation = *animations.entry((model.map(|(name, _)| name.as_str()), surface.layer)).or_insert_with(|| {
+                flipbook.as_ref().and_then(|(id, offset)| Some((tables.0.animation(id)?, *offset)))
             });
-            if let Some(rect) = rect {
-                params.rect = rect;
-            }
+            let time = if assets.extras.from_hit { age.max(0.0) } else { now };
+            params.rect = cell_rect(animation, time as f32);
         }
         if params != material.params && let Some(mut material) = mats.get_mut(&h.0) {
             material.params = params;
@@ -1050,7 +1064,7 @@ pub(super) fn load_assets(
         Some(ShieldCapAssets {
             mesh: meshes.add(geo.mesh), texture, flipbook: geo.flipbook,
             r_db: geo.r_db, smooth_ripple: geo.smooth_ripple,
-            extras: CapExtras { layers, sprites, quad, legacy: profile != Profile::Native },
+            extras: CapExtras { layers, sprites, quad, legacy: profile != Profile::Native, from_hit: flipbook_starts_at_hit(profile) },
         })
     };
     let Some(assets) = load(default) else {
