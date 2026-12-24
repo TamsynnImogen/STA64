@@ -146,7 +146,7 @@ impl Plugin for OverlaysPlugin {
             .add_systems(Startup, make_assets.run_if(resource_exists::<Assets<Mesh>>).run_if(resource_exists::<Assets<StandardMaterial>>))
             .add_systems(
                 Update,
-                (crate::input::hover::tick_readout, marker::load_art, readout::load_art, systems::load_art, sync_overlays, marker::orient, update_bars, update_lines, billboard.after(crate::viewer::orbit_camera), extras::sync_extras, range::sync_range_discs, systems::sync_icons, count)
+                (crate::input::hover::tick_readout, marker::load_art, readout::load_art, systems::load_art, sync_overlays, marker::orient.after(crate::viewer::orbit_camera), update_bars, update_lines, billboard.after(crate::viewer::orbit_camera), extras::sync_extras, range::sync_range_discs, systems::sync_icons, count)
                     .chain()
                     .in_set(GameSet::Render)
                     .distributive_run_if(resource_exists::<SimLink>)
@@ -210,6 +210,7 @@ fn sync_overlays(
     assets: Res<OverlayAssets>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     units: Query<(Option<&SelectRadius>, Option<&MarkColour>, Option<&TeamColour>, Option<&HullShare>)>,
+    frames: Query<(Option<&crate::render::fx::impacts::ShieldHull>, Option<&ModelBounds>)>,
     existing: Query<(Entity, &Overlay, Has<marker::Marker>, Has<ReadoutBar>, Option<&MeshMaterial3d<StandardMaterial>>)>,
 ) {
     let mut want: BTreeMap<(EntityId, OverlayKind), Entity> = BTreeMap::new();
@@ -217,6 +218,7 @@ fn sync_overlays(
     let bubble_look = armada2_look(profile.as_deref());
     let readout_look = readout::bars_look(profile.as_deref());
     let damage_bars = readout::damage_bars(profile.as_deref());
+    let roots = marker::roots_look(profile.as_deref(), content.as_deref());
     let cutscene = crate::ui::presentation::cutscene_running(cine);
     let ring_colour = |id, mark, hull| {
         palette.colour(link.curr().unit(id).map(|unit| unit.owner), mark, hull).unwrap_or(Color::srgb(0.3, 1.0, 0.4))
@@ -237,8 +239,8 @@ fn sync_overlays(
             continue;
         }
         // The Armada II look shows the selection as the bubble (see [`bubble`]) instead of the team
-        // annulus.
-        if !bubble_look && !cutscene {
+        // annulus; Roots shows only the bars on a selected unit.
+        if !bubble_look && !cutscene && !roots {
             want.insert((*id, OverlayKind::Ring), root);
         }
         if !readout_look && !cutscene {
@@ -252,7 +254,7 @@ fn sync_overlays(
         }
     }
     // Armada II: bars are a hover readout, not a permanent overlay (see [`readout`]). Selection alone
-    // shows none, and the team annulus gives way to the selection bubble.
+    // shows none (in Roots it shows them, measured), and the team annulus gives way to the selection bubble.
     // Interim: none while a cineractive runs (not established for the original).
     if readout_look && !cutscene && (readout.bars_up() || damage_bars) {
         let mut candidates: BTreeSet<EntityId> = selection.0.iter().copied().chain(readout.unit).collect();
@@ -266,12 +268,13 @@ fn sync_overlays(
             }
             let selected = selection.0.contains(&id);
             let shown = readout::shows(&readout, id, u.owner, selected, readout::is_starbase(content.as_deref(), u.def));
-            if !shown && !(damage_bars && readout::damaged(u)) {
+            if !shown && !(roots && selected) && !(damage_bars && readout::damaged(u)) {
                 continue;
             }
             let [shield, hull, energy] = readout::shares(u);
             for (kind, share) in [(OverlayKind::ShieldBar, shield), (OverlayKind::HullBar, hull), (OverlayKind::EnergyBar, energy)] {
-                if share.is_some() {
+                // Roots draws the shield and hull bars only (measured).
+                if share.is_some() && !(roots && kind == OverlayKind::EnergyBar) {
                     want.insert((id, kind), root);
                 }
             }
@@ -309,10 +312,20 @@ fn sync_overlays(
         match kind {
             OverlayKind::Ring if art.art.is_some() => {
                 let a = art.art.as_ref().unwrap();
+                let def = link.curr().unit(id).map(|u| u.def);
+                let scale = content.as_ref().filter(|_| roots).map_or(1.0, |c| bubble::shield_scale_factor(c.0.profile(), def.and_then(|d| c.0.unit(d))));
+                let marker = match a.bracket {
+                    Some(bracket) => {
+                        let (fitted, bounds) = frames.get(root).unwrap_or_default();
+                        let (centre, axes) = bubble::effect_frame(fitted, bounds, units.get(root).ok().and_then(|u| u.0));
+                        marker::Marker::Camera { centre, size: bracket.size(axes, scale) }
+                    }
+                    None => marker::Marker::Ground { radius: radius * scale },
+                };
                 commands.spawn((
                     Name::new("selection marker"),
                     overlay,
-                    marker::Marker { radius },
+                    marker,
                     ChildOf(root),
                     Mesh3d(assets.quad.clone()),
                     MeshMaterial3d(a.material.clone()),
@@ -769,7 +782,7 @@ mod tests {
     }
 
     fn give_marker_art(app: &mut App) {
-        app.world_mut().resource_mut::<marker::MarkerArt>().art = Some(marker::Art { material: Handle::default() });
+        app.world_mut().resource_mut::<marker::MarkerArt>().art = Some(marker::Art { material: Handle::default(), bracket: None });
     }
 
     fn sync(app: &mut App) {
@@ -804,6 +817,80 @@ mod tests {
         select(&mut app, &[]);
         sync(&mut app);
         assert!(markers(&mut app).is_empty());
+    }
+
+    /// Roots content whose two craft differ in `shieldScale` alone, under the Fleet Operations look.
+    fn roots_rig(profile: sta_content::Profile) -> App {
+        let craft = |odf: &str, scale: &str| {
+            let mut u = sta_content::UnitDef::new(odf, "craft");
+            u.raw = std::sync::Arc::new(sta_odf::resolve(odf, &mut |_| Some(scale.to_owned())).unwrap());
+            u
+        };
+        let db = sta_content::ContentDb::builder().profile(profile)
+            .unit(craft("tx_plain", "")).unit(craft("tx_wide", "shieldScale = 2.5\n")).build().unwrap();
+        let text = r#"{ units: [
+            { id: 1, def: "tx_plain", owner: 0, hull: 100, energy: [3, 10], rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+            { id: 2, def: "tx_wide", owner: 0, hull: 100, rails: [{ at: 0, pos: { x: 9, y: 0, z: 0 } }] },
+        ] }"#;
+        let source = ScriptedSource::from_json5(text, &db).unwrap();
+        let mut app = rig(TWO);
+        app.insert_resource(ContentRes(std::sync::Arc::new(db)))
+            .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(1)));
+        app.update();
+        app.world_mut().insert_resource(UiProfile::FleetOps);
+        app.world_mut().resource_mut::<marker::MarkerArt>().art =
+            Some(marker::Art { material: Handle::default(), bracket: Some(marker::Bracket { half: Vec2::splat(6.0), radius: 8.0 }) });
+        app
+    }
+
+    fn marker_width(app: &mut App) -> f32 {
+        let mut q = app.world_mut().query::<&marker::Marker>();
+        match *q.single(app.world()).unwrap() {
+            marker::Marker::Camera { size, .. } => size.x,
+            marker::Marker::Ground { radius } => 2.0 * radius,
+        }
+    }
+
+    #[test]
+    fn roots_shows_bars_on_a_selected_unit_and_a_bracket_only_on_the_hovered_one() {
+        let mut app = roots_rig(sta_content::Profile::Fo4);
+        select(&mut app, &[1]);
+        sync(&mut app);
+        assert!(markers(&mut app).is_empty(), "selected: no marker");
+        assert_eq!(counts_now(&mut app).rings, 0);
+        assert_eq!(bar_units(&mut app), vec![(EntityId(1), OverlayKind::HullBar)]);
+        for (hovered, selected) in [(2, vec![1]), (1, vec![1]), (1, vec![])] {
+            select(&mut app, &selected);
+            app.world_mut().insert_resource(HoveredUnit(Some(EntityId(hovered))));
+            sync(&mut app);
+            assert_eq!(markers(&mut app), vec![EntityId(hovered)]);
+        }
+        // Evolution keeps the marker on both.
+        let mut app = roots_rig(sta_content::Profile::FleetOps4);
+        select(&mut app, &[1]);
+        sync(&mut app);
+        assert_eq!(markers(&mut app), vec![EntityId(1)]);
+        assert!(bar_units(&mut app).is_empty());
+    }
+
+    #[test]
+    fn the_roots_bracket_is_sized_by_the_shield_scale() {
+        let mut app = roots_rig(sta_content::Profile::Fo4);
+        let mut widths = Vec::new();
+        for flat in [false, true] {
+            if flat {
+                give_marker_art(&mut app);
+            }
+            for id in [1, 2] {
+                app.world_mut().insert_resource(HoveredUnit(None));
+                sync(&mut app);
+                app.world_mut().insert_resource(HoveredUnit(Some(EntityId(id))));
+                sync(&mut app);
+                widths.push(marker_width(&mut app));
+            }
+        }
+        assert!(widths[0] > 0.0 && (widths[1] / widths[0] - 2.5).abs() < 1e-4, "{widths:?}");
+        assert!((widths[3] / widths[2] - 2.5).abs() < 1e-4, "the reticle, where the install has no bracket: {widths:?}");
     }
 
     #[test]

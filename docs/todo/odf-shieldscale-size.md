@@ -3,7 +3,7 @@
 ## Needs your check
 
 - [?] #1772 Roots, Armada II look: select a craft whose class sets `shieldScale` and look at its selection bubble: it is that many times the size of the same craft's bubble without the key (executable, static; the effect's radii are the shield radii with a minimum, times the fit and the key).
-- [?] #1772 Roots: which selection visual the original shows by default (the sprite marker STA64 draws under the Fleet Operations presentation is an interim from a player report, #1630, and the engine's bubble effect is the one the key sizes). Until it is measured the default Roots presentation draws the marker at its usual size and the key has no effect on it.
+- [x] #1772 Roots: which selection visual the original shows by default. (measured at default options: selecting shows the status bars only, hovering a bracket sized exactly by the key; STA64 does the same)
 
 ## Follow-ups
 

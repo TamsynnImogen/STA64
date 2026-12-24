@@ -9,3 +9,6 @@
 - [ ] Sounds that follow their object: warp sounds and an explosion or hit on a moving ship still stay where they started (`audio/sfx.rs`); read which of them the original attaches to an object.
 - [ ] Muting by sight: the original applies the rule it has for a gate's sound to every sound attached to an object (read from the executable and the hooks, static); STA64 mutes gate sounds only, since a cloaking ship's own sound would then hang on when STA64 drops the ship from view.
 - [ ] A preset (tactical) camera view of Evolution and Roots keeps the listener at the camera's own height; STA64 knows only the cineractive one.
+- [?] Roots selection bars and hover bracket were measured on own craft only; STA64 does the same for stations, foreign and unowned units with bars. Check those, and whether special energy ever gets a bar.
+- [ ] The bracket's absolute size follows the engine's selection effect rule (read from the executable, static); only its ratio by `shieldScale` is measured. Compare one craft side by side.
+- [ ] Evolution still shows the interim marker on selected and hovered units; its selection visual is not measured.

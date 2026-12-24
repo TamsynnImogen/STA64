@@ -32,7 +32,7 @@
 //!   and team 0's colour in a real game remain open.
 //!
 //! Active under the Armada II look ([`super::armada2_look`], the one gate shared with the hover
-//! readout) only (so with the default Roots look, which takes the marker, the `shieldScale` rule above has nothing to size). Armada I and Fleet Operations 4 (Roots) take the marker ([`super::marker`]); the
+//! readout) only. Armada I and Fleet Operations 4 (Roots) take the marker ([`super::marker`], which sizes the Roots bracket by the same rule and `shieldScale`); the
 //! Remaster look keeps the team annulus. Fleet Operations 3.x runs under the Armada II UI
 //! profile, so it takes the bubble and loses the annulus: not measured there.
 //!
@@ -196,6 +196,17 @@ impl Plugin for BubblePlugin {
 /// Fallback shield semi-axes from the model box [I].
 pub fn shield_semi_axes(bounds: ModelBounds) -> Vec3 {
     (((bounds.max - bounds.min) * 0.5).abs() * BOX_TO_SHIELD).max(Vec3::splat(MIN_AXIS))
+}
+
+/// The centre and the shield semi-axes, each at least [`MIN_AXIS`], the engine sizes a unit's selection effect by.
+pub(super) fn effect_frame(fitted: Option<&ShieldHull>, bounds: Option<&ModelBounds>, radius: Option<&SelectRadius>) -> (Vec3, Vec3) {
+    match fitted {
+        Some(fitted) => {
+            let (centre, axes) = fitted.local_frame();
+            (centre, axes.max(Vec3::splat(MIN_AXIS)))
+        }
+        None => (Vec3::ZERO, shield_semi_axes(bounds.copied().unwrap_or_else(|| ModelBounds::fallback(radius.map_or(super::DEFAULT_RADIUS, |r| r.0))))),
+    }
 }
 
 /// The factor Roots puts on a craft's selection effect: its `shieldScale` when non-zero (the effect's constructor
@@ -433,13 +444,7 @@ fn sync_bubbles(
                 Vec3::new(c.red, c.green, c.blue)
             });
             let l = look(selected, hovered, true, relation(view, link.player(), unit.owner), team, pulse(h, *phase));
-            let (centre, axes) = fitted.copied().map_or_else(|| {
-                let bounds = bounds.copied().unwrap_or_else(|| ModelBounds::fallback(radius.map_or(super::DEFAULT_RADIUS, |r| r.0)));
-                (Vec3::ZERO, shield_semi_axes(bounds))
-            }, |fitted| {
-                let (centre, axes) = fitted.local_frame();
-                (centre, axes.max(Vec3::splat(MIN_AXIS)))
-            });
+            let (centre, axes) = effect_frame(fitted, bounds, radius);
             let mut scale = inner_scale(axes, art.radius)
                 * content.as_ref().map_or(1.0, |c| shield_scale_factor(c.0.profile(), c.0.unit(unit.def)));
             // A craft in warp: the bubble stretches with the hull along its motion (read from the executable, static;
