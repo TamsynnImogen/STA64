@@ -145,6 +145,10 @@ fn spatial_distance(a: Vec3, b: Vec3) -> Fixed {
 }
 
 impl Merchant {
+    pub(crate) fn has_route(&self) -> bool {
+        self.route.is_some()
+    }
+
     fn target(self) -> Option<EntityId> {
         match self.route? {
             Route::Goods => {

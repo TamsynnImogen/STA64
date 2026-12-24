@@ -735,8 +735,9 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     // (false), the unowned scavengers' homes and pursuits (two empty lists), the script AI-team
     // flags, the unowned scavengers on their way home with a tow, the computer players' base
     // sites, the teams' peak threats, the seats out once the match is decided, the flights of
-    // Roots' artillery rounds, the craft whose weapons went down and the downed shields (eight empty
-    // lists) are the very last.
+    // Roots' artillery rounds, the craft whose weapons went down, the downed shields and the
+    // orders replacements hand on (nine empty lists) are the very last.
+    assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(0));

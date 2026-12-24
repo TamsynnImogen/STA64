@@ -21,7 +21,7 @@ fn malformed_scripted_order_records_are_rejected_for_the_right_reason() {
     assert!(Sim::from_snapshot(&ok, Some(db.clone())).is_ok());
     assert_eq!(load(rec(vec![(id, Job::AttackAny), (id, Job::Warp)])), "scripted order rows out of order");
     assert_eq!(load(rec(vec![(EntityId(999), Job::Warp)])), "scripted order entity is not a craft or a patrol has no loop");
-    assert_eq!(load(rec(vec![(id, Job::Patrol { points: vec![Vec3::ZERO], leg: 0 })])), "scripted order entity is not a craft or a patrol has no loop");
+    assert_eq!(load(rec(vec![(id, Job::Patrol { points: vec![Vec3::ZERO], leg: 0, by_script: false })])), "scripted order entity is not a craft or a patrol has no loop");
     assert_eq!(load(chain::enc(&ScriptedRec { version: 2, rows: Vec::new() })), "unknown scripted orders record version");
 }
 
