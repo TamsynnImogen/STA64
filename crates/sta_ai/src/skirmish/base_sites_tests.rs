@@ -110,13 +110,14 @@ fn a_skirmish_step_reports_the_base_its_station_order_is_for() {
     }
 }
 
-/// A saved planner knows its bases: it does not report the same site again, and goes on as the
+/// A base is founded under the build-list row's number, and a saved planner knows its bases: it does not report the same site again, and goes on as the
 /// running one does.
 #[test]
 fn founded_bases_are_saved_with_the_planner() {
     let (setup, mut ai) = setup(Profile::Fo4, &[("bs_core", 1)]);
     plan_once(&setup, &mut ai);
     assert!(ai.base_sites.sent.is_some());
+    assert!(ai.base_sites.founded.contains_key(&1), "founded under the row's base number");
     let mut back = SkirmishController::new(ai.cfg.clone());
     back.restore_state(&ai.save_state().unwrap()).unwrap();
     assert_eq!(back.base_sites, ai.base_sites);
