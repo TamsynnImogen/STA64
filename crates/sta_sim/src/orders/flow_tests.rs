@@ -375,10 +375,9 @@ fn a_press_of_a_special_that_needs_several_ships_forgets_the_ordered_target() {
         let mut s = scene(Profile::Fo4, "st_caster", |w| {
             untargeted(w);
             w.multi_ship = true;
+            w.energy_cost = Fixed::from_int(5000); // more than the craft has: nothing fires
         });
         let (me, enemy) = (s.me, s.enemy);
-        // Too little energy, so nothing fires.
-        s.sim.unit_mut(me).unwrap().energy[0] = Fixed::ZERO;
         s.sim.apply_command(&order(ME, Order::Attack { units: vec![me], target: enemy }));
         assert!(s.sim.apply_command(&if alone { left_alone(0, me) } else { press(0, me) }), "left alone {alone}");
         assert_eq!(attacking(&s), None, "left alone {alone}");
