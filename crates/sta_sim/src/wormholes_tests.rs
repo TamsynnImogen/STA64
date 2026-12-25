@@ -1703,8 +1703,8 @@ fn craft_out_of_a_full_exit_do_not_stay_on_one_point() {
         let at: Vec<Vec3> = ships.iter().map(|&id| sim.unit(id).unwrap().pos).collect();
         for (i, &p) in at.iter().enumerate() {
             let tag = format!("{profile:?}, ship {i} of {:?}", at.iter().map(|p| p.to_f32()).collect::<Vec<_>>());
-            assert!(flat_distance(p, v(far.0, far.1)) < Fixed::from_int(2500), "{tag}: not through");
-            assert!(at[..i].iter().all(|&q| flat_distance(p, q) >= Fixed::from_int(20)), "{tag}: two on one point");
+            assert!(super::flat_distance(p, v(far.0, far.1)) < Fixed::from_int(2500), "{tag}: not through");
+            assert!(at[..i].iter().all(|&q| super::flat_distance(p, q) >= Fixed::from_int(20)), "{tag}: two on one point");
         }
     }
 }
