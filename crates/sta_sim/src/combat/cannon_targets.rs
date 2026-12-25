@@ -23,10 +23,19 @@ use super::weapons::{ArcGate, Weapons, in_fire_reach, squared_3d};
 
 pub(crate) type Record = Vec<((EntityId, u8), Vec<EntityId>)>;
 
-/// Is `target` a craft or station? Another object is only ever found by a weapon that gains energy
-/// ([`super::rules::negative_cost_finds_any_object`]).
 pub(super) fn is_unit(target: &Entity) -> bool {
     matches!(target.kind, EntityKind::Craft | EntityKind::Station)
+}
+
+/// Does the search of `weapon` take what is no craft or station too?
+fn finds_any_object(db: &ContentDb, weapon: &WeaponDef) -> bool {
+    weapon.cannon_targets.is_some() && weapon.shot_energy < Fixed::ZERO && super::rules::negative_cost_finds_any_object(db.profile())
+}
+
+/// Does a shot of `weapon` at `target` do no damage, whoever fires it? So with the moons and wrecks only a weapon that
+/// gains energy finds: they are where the energy comes from. Whether the original damages them is not established.
+pub(super) fn spares(db: &ContentDb, weapon: &WeaponDef, target: &Entity) -> bool {
+    !is_unit(target) && finds_any_object(db, weapon)
 }
 
 impl Weapons {
@@ -56,7 +65,7 @@ impl Weapons {
         if selected.len() >= count { return selected; }
         let quota = count - selected.len();
         let changing_counts = super::rules::cannon_counts_a_changing_cloak(db.profile());
-        let any_object = weapon.shot_energy < Fixed::ZERO && super::rules::negative_cost_finds_any_object(db.profile());
+        let any_object = finds_any_object(db, weapon);
         let mut candidates: Vec<_> = units.iter().filter_map(|candidate| {
             if candidate.id == owner.id || selected.iter().any(|unit| unit.id == candidate.id)
                 || !(is_unit(candidate) && candidate.hull[0] > Fixed::ZERO || any_object && !is_unit(candidate) && candidate.kind != EntityKind::Projectile)

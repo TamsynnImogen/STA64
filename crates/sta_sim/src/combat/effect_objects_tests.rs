@@ -41,7 +41,7 @@ fn beam_launcher(class: &str, ticks: u64) -> WeaponDef {
 fn ball(life: Option<u64>, weapon: &WeaponDef) -> UnitDef {
     let mut u = UnitDef::new("ball", "u_ball_obj");
     u.life = life;
-    if weapon.shot_energy > Fixed::ZERO {
+    if weapon.shot_energy != Fixed::ZERO {
         u.special_energy_max = Fixed::from_int(100);
         u.special_energy_rate = Fixed::from_int(30);
     }
@@ -520,6 +520,56 @@ fn a_cannon_that_gains_energy_finds_any_object_in_roots() {
         assert_eq!(fired(&mut sim, object, 20).concat(), [Target::Entity(wanted)], "{profile:?}");
         assert_eq!(sim.units.get(moon).unwrap().hull[0], Fixed::from_int(100), "{profile:?}: no damage");
         assert_eq!(sim.specials.energy_of(object), Some(Fixed::from_int(57)), "{profile:?}");
+    }
+}
+
+/// The energy is gained also when the ordnance does nothing STA64 knows; the target takes no hit then.
+#[test]
+fn a_cannon_gains_energy_without_an_effect_of_its_ordnance() {
+    for profile in HOOKS {
+        let mut weapon = cannon(1);
+        weapon.refire = 1000;
+        weapon.damage = Fixed::ZERO;
+        weapon.shot_energy = Fixed::from_int(-7);
+        let mut sim = sim(profile, Some(1000), weapon);
+        let object = spawn(&mut sim, "ball", 0, 0);
+        let ship = spawn(&mut sim, "craft", 1, 100);
+        let def = sim.content().unwrap().unit(sim.units.get(object).unwrap().def).unwrap().clone();
+        sim.specials.pay_energy(object, &def, Fixed::from_int(50));
+        let events: Vec<_> = (0..20).flat_map(|_| sim.step(&[]).events).collect();
+        assert!(events.iter().any(|e| matches!(e, SimEvent::Fired { target: Target::Entity(t), .. } if *t == ship)), "{profile:?}");
+        assert!(!events.iter().any(|e| matches!(e, SimEvent::Hit { .. })), "{profile:?}: no attack");
+        assert_eq!(sim.specials.energy_of(object), Some(Fixed::from_int(57)), "{profile:?}");
+    }
+}
+
+/// A ship's cannon that gains energy finds a moon beside its target in Roots, and does it no damage either.
+#[test]
+fn a_ships_cannon_that_gains_energy_spares_a_moon() {
+    for profile in HOOKS {
+        let mut weapon = cannon(2);
+        weapon.shot_energy = Fixed::from_int(-7);
+        weapon.cannon_targets.as_mut().unwrap().relation = 1;
+        let mut gunship = UnitDef::new("gunship", "craft");
+        gunship.hardpoints = ball(None, &weapon).hardpoints;
+        gunship.hull = Fixed::from_int(1000);
+        let mut craft = UnitDef::new("craft", "craft");
+        craft.hull = Fixed::from_int(100_000);
+        let mut moon = UnitDef::new("moon", "moon");
+        moon.hull = Fixed::from_int(100);
+        let mut sim = with(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(gunship).unit(craft).unit(moon).weapon(weapon).build().unwrap());
+        let gunship = spawn(&mut sim, "gunship", 0, 0);
+        let (moon, ship) = (spawn(&mut sim, "moon", 7, 60), spawn(&mut sim, "craft", 1, 100));
+        let attack = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![gunship], target: ship }) };
+        let mut events = sim.step(&[attack]).events;
+        events.extend((0..200).flat_map(|_| sim.step(&[]).events));
+        let shot_at = |id| events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, target: Target::Entity(t), .. } if *shooter == gunship && *t == id));
+        let hit = |id| events.iter().any(|e| matches!(e, SimEvent::Hit { target, .. } if *target == id));
+        assert!(shot_at(ship) && hit(ship), "{profile:?}");
+        assert_eq!(shot_at(moon), profile == Profile::Fo4, "{profile:?}");
+        assert!(!hit(moon), "{profile:?}");
+        assert_eq!(sim.units.get(moon).unwrap().hull[0], Fixed::from_int(100), "{profile:?}: no damage");
     }
 }
 

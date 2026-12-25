@@ -46,16 +46,17 @@ fn triggers(profile: Profile, w: &WeaponDef) -> bool {
 }
 
 /// Does the ordnance of `w` do something STA64 knows when it hits? Another one would only count as an attack.
-fn ordnance_acts(w: &WeaponDef) -> bool {
+pub(super) fn ordnance_acts(w: &WeaponDef) -> bool {
     w.damage > Fixed::ZERO || w.uni_ordnance.is_some() || w.fleet_cloak_reveal > 0
 }
 
 /// Does [`Weapons::object_volleys`] fire `w` on an object of class `def`?
 pub(crate) fn fires(db: &ContentDb, def: &UnitDef, w: &WeaponDef) -> bool {
+    // A weapon that gains energy goes off for that alone.
     // The shot of a special does what its ordnance does; the other effects of specials are not made here.
     let shoots = attacks_units(w)
         || w.base.special == Some(true) && w.a2_special.is_none_or(|s| s.effect == A2Effect::Damage) && w.replace.is_none() && fires_ordnance(w);
-    is_effect_object(db.profile(), def) && (w.area_volley.is_some() || searches(w)) && shoots && ordnance_acts(w) && triggers(db.profile(), w)
+    is_effect_object(db.profile(), def) && (w.area_volley.is_some() || searches(w)) && shoots && (ordnance_acts(w) || w.shot_energy < Fixed::ZERO) && triggers(db.profile(), w)
 }
 
 /// A cannon that finds its targets itself.

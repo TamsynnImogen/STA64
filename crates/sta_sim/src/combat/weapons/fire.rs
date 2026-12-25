@@ -242,8 +242,8 @@ impl Weapons {
                     let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
                         damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None, armada1: false, stock_upgrades };
                     for t in targets.into_iter().filter_map(|t| units.get(t)) {
-                        if !crate::combat::cannon_targets::is_unit(t) {
-                            // Damage is for craft and stations: a moon or a wreck is only shot at.
+                        if !crate::combat::effect_objects::ordnance_acts(w) {
+                            // It only gains its energy: a hit would count as an attack.
                             events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Entity(t.id) });
                             continue;
                         }
@@ -604,6 +604,9 @@ impl Weapons {
             hardpoint: i as u8,
             target: Target::Entity(t.id),
         });
+        if crate::combat::cannon_targets::spares(db, w, t) {
+            return;
+        }
         // SIM-73, both off by default: the hit roll (one draw, only for a
         // target that can be missed) and the target's own damage row.
         // A chant does not change the hit roll (`HitModifier` has no effect in any game,
