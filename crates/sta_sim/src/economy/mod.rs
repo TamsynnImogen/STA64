@@ -1365,7 +1365,11 @@ impl Economy {
                             set_target(units, id, Some(p));
                             break;
                         }
-                        if ticket.motion.is_none() && dist(pos, target) > arrive {
+                        // A place in the line or a guided entry under another station: touching that station
+                        // is having arrived. The guided last leg passes stations.
+                        let covered = || (corridor.is_some() || !can_dock)
+                            && units.get(id).is_some_and(|ship| crate::avoid::stopped_at_station_over(db, units, ship, target, ticket.station, arrive));
+                        if ticket.motion.is_none() && dist(pos, target) > arrive && !covered() {
                             steer(units, id, target);
                             break;
                         }

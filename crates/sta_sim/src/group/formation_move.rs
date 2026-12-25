@@ -50,7 +50,8 @@ pub(crate) fn within_xz(a: Vec3, b: Vec3, r: Fixed) -> bool {
 }
 
 impl Sim {
-    /// If `id` is the leader of an active `MoveMode::Formation` group under the
+    /// If `id` is the leader of an active group, in either move mode (in Armada I only in
+    /// `MoveMode::Formation`: its group moves have no file, G5), under the
     /// Armada II family rules, return the largest body radius across its
     /// members so the leader plans on a grid every member can fly (ADR 0011 G5;
     /// STA64's grid choice).
@@ -59,7 +60,7 @@ impl Sim {
             return None;
         }
         let g = self.groups.of_entity(id)?;
-        if g.mode != MoveMode::Formation || g.leader != id {
+        if g.leader != id || (g.mode != MoveMode::Formation && is_a1_profile(self.content.as_deref())) {
             return None;
         }
         Some(
@@ -248,6 +249,9 @@ impl Sim {
                     }
                     _ => slot_point,
                 };
+                // A place beyond the map's limits is moved onto the map before the follower steers at it
+                // (read from the executable, static, Armada II).
+                let slot_point = self.confinement.active_volume(u).map_or(slot_point, |v| v.check(slot_point, true).position);
                 let dist = flat_dist_xz(u.pos, slot_point);
                 let arrive = u.stats.too_close_to_turn.max(arrive_floor);
 

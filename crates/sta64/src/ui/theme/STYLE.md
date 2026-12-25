@@ -50,9 +50,9 @@ forms (Shell, Blade, Wing, ...).
 
 Refit's face is **Noto Sans Condensed** (Medium regular, SemiBold bold), licensed
 under the **SIL OFL 1.1**, which allows redistribution, so the baked atlases ship:
-`crates/sta64/assets/ui/font-regular.bin`, `font-bold.bin`, with `OFL-NotoSans.txt`
+`crates/sta64_render/assets/ui/font-regular.bin`, `font-bold.bin`, with `OFL-NotoSans.txt`
 and `NOTICE.md`. They come from `crates/sta_fontbake` (port of Refit's `ui/fontbake`;
-`cargo run --release -p sta_fontbake -- <noto dir> crates/sta64/assets/ui`).
+`cargo run --release -p sta_fontbake -- <noto dir> crates/sta64_render/assets/ui`).
 `render/ui_font.rs` loads them (`SdfFont::regular()/bold()`: glyph lookup, kerning, `measure`,
 `layout` into pixel quads, `image()` as an R8 texture) and is tested.
 

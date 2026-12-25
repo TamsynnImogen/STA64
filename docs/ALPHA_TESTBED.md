@@ -235,7 +235,7 @@ so the test can switch builders without advancing the simulation.
 
 Set `STA64_GPU_TESTS=1`, `STA64_COCOON_TESTBED` to the install root and
 optionally `STA64_GPU_OUT` to a capture directory. Run
-`tools/agent-cargo test --locked -p sta64 --lib mounted_cocoons_change`.
+`tools/agent-cargo test --locked -p sta64_render --lib mounted_cocoons_change`.
 First run without a stock shell. Then copy the generated
 `STA64Testbed/sod/tb_h_frigate.sod` to the child's `sod/8472_cocoon.sod`
 (create the directory first) and repeat. The inherited shell must remain

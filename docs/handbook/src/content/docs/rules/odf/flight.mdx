@@ -11,6 +11,7 @@ sources:
   - crates/sta_sim/src/movement.rs
   - crates/sta_sim/src/movement/approach.rs
   - crates/sta_sim/src/wormholes.rs
+  - crates/sta_sim/src/group.rs
   - crates/sta_content/src/rules.rs
   - crates/sta64/src/input/where_point.rs
   - crates/sta_ai/src/skirmish/fleets.rs
@@ -156,6 +157,14 @@ as for formation followers), turns toward an enemy at its own turn rate, and
 takes as the ward's attacker the nearest enemy aiming at the ward (STA64 keeps
 no record of who hit the ward last). All three are interim. Armada I keeps its own guard rule. Native keeps STA64's own station.
 
+## Formation spacing
+
+A formation file gives its slots in units of its own `m_shipRadius`. The whole
+formation is scaled by the largest ship in the group, by the size of its model
+seen from above, and never by less than a radius of 28. So one ship with a
+large model spreads the whole group. `shieldPad` does not change the spacing;
+in the Armada II family of originals it does.
+
 ## Formations past solids
 
 A group plans one route, the leader's, sized for its largest member. In a
@@ -164,10 +173,12 @@ asteroid field, a station or a planet the leader passes beside (one side of a
 narrow gap, say), that member follows the leader's track instead and takes
 its place again once the way is clear: the members file through behind the
 leader, each its slot's distance back (a member whose slot is ahead of the
-leader goes through first). In a group move only points on the way are left
-out: a point of the member's route that would put it into such a solid is
-dropped, and its own route planning goes round from the points either side.
-A straight leg past a narrow gap can still split a group in a group move. A
+leader goes through first). In a group move, where each member flies its own
+line beside the leader's, a member whose line meets such a solid files past it
+on the leader's track and then returns to its line. On that stretch a craft
+close behind another slows a little to let it go first, so the group arrives
+slightly later but together; elsewhere each member keeps its own speed. Armada I
+has no such file: there each member plans its own way past the solid. A
 slot at the destination is not moved. This is STA64's own rule, in every
 profile: the original games leave such a member to its steering, which can
 split the group or hold the member against the solid.

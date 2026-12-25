@@ -14,10 +14,13 @@ use super::layout::{self, Slot, region};
 use crate::app::AppState;
 use crate::frontend::screens::data::SeatControl;
 use crate::frontend::screens::preview::AuthoredPreview;
-use crate::frontend::screens::view::{self, Ctx, MapList, ScreenRoot, SettingSlider, SettingToggle};
-use crate::frontend::screens::{Act, Col, OptionsPage, Screen, SettingKey};
+use crate::frontend::screens::view::{self, Ctx, MapList, ScreenRoot};
+use crate::frontend::screens::{Act, Col, OptionsPage, Screen};
 use crate::ui::i18n::{tr, trf};
-use crate::ui::theme::{UiButton, WidgetState, disabled_button, dropdown, kit_button, kit_text, label, slider_focusable, tab_bar, tab_panel};
+use crate::ui::options::{options_node, options_page};
+use crate::ui::theme::{UiButton, WidgetState, disabled_button, dropdown, kit_button, kit_text, label};
+// Temporary, until INT-11: moved to `ui/` (ADR 0016 K3, K5).
+pub use crate::ui::options::options_body;
 
 /// A control placed by the layout: which slot, so tests and systems find it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -959,15 +962,6 @@ fn a1_settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
     ));
 }
 
-const SOUND_SLIDERS: [(&str, SettingKey); 4] = [
-    ("Master volume", SettingKey::MasterVolume),
-    ("Music", SettingKey::MusicVolume),
-    ("Effects", SettingKey::EffectsVolume),
-    ("Voices", SettingKey::VoiceVolume),
-];
-
-const GAME_SLIDER: (&str, SettingKey) = ("Scroll speed", SettingKey::ScrollSpeed);
-
 fn map_picker(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     if ctx.armada_i() {
         let k = b / layout::DESIGN;
@@ -991,63 +985,4 @@ fn map_picker(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         off_button(p, ctx, b, Slot::MapPickerAccept, &tr("Select map"));
     }
     act_button(p, ctx, b, Slot::MapPickerCancel, &tr("Cancel"), Act::Goto(Screen::Setup));
-}
-
-fn options_node(theme: &crate::ui::theme::Theme, body: Rect) -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(body.min.x), top: Val::Px(body.min.y),
-        width: Val::Px(body.width()), height: Val::Px(body.height()),
-        flex_direction: FlexDirection::Column, row_gap: Val::Px(theme.gap),
-        ..default()
-    }
-}
-
-/// The settings controls are shared with the tabbed panel in the in-game menu.
-fn options_page(
-    p: &mut Box_,
-    t: &crate::ui::theme::Theme,
-    s: &crate::frontend::screens::Settings,
-    controls: &super::controls::ControlsDraft,
-    info: Option<&super::GraphicsInfo>,
-    width: f32,
-    page: OptionsPage,
-) {
-    let mut slider = |name: &str, key: SettingKey| {
-        p.spawn(Node { column_gap: Val::Px(t.gap), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-            r.spawn((Node { width: Val::Px(width * 0.35), ..default() }, children![label(t, &tr(name))]));
-            r.spawn((slider_focusable(t, width * 0.5, 0.0, 100.0, s.number(key).unwrap_or(0.0), 5.0), SettingSlider(key)));
-        });
-    };
-    match page {
-        OptionsPage::Sound => {
-            for (name, key) in SOUND_SLIDERS {
-                slider(name, key);
-            }
-        }
-        OptionsPage::Game => slider(GAME_SLIDER.0, GAME_SLIDER.1),
-        OptionsPage::Graphics => super::graphics::body(p, t, s, &info.cloned().unwrap_or_default(), width),
-        OptionsPage::Controls => super::controls::body(p, t, controls, width),
-    }
-}
-
-/// The tabbed options panel used in the in-game menu.
-#[allow(clippy::too_many_arguments)]
-pub fn options_body(p: &mut Box_, t: &crate::ui::theme::Theme, settings: &crate::frontend::screens::Settings, controls: &super::controls::ControlsDraft, tab: usize, info: Option<&super::GraphicsInfo>, body: Rect, mark: impl Bundle) {
-    let titles = OptionsPage::ALL.map(OptionsPage::title);
-    let refs = titles.each_ref().map(String::as_str);
-    p.spawn((mark, options_node(t, body))).with_children(|p| {
-        let tab = tab.min(refs.len() - 1);
-        let bar = p.spawn(tab_bar(t, &refs, tab)).id();
-        for (index, page) in OptionsPage::ALL.into_iter().enumerate() {
-            p.spawn(tab_panel(bar, index)).insert(Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(t.gap),
-                display: if index == tab { Display::Flex } else { Display::None },
-                ..default()
-            }).with_children(|p| {
-                options_page(p, t, settings, controls, info, body.width(), page);
-            });
-        }
-    });
 }

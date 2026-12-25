@@ -37,14 +37,14 @@ hard-coded.
 
 | Feature | Source | STA64 system | Status |
 |---|---|---|---|
-| SOD loading, node hierarchy, animation timing | stock, Refit `a2fmt` | `a2fmt` + `sta64/src/render/model_scene` → Bevy | done |
-| Team colours, race-specific texture variants, animated texture frames | A2X `texture_variants`, `rgb_textures`, Refit | `sta64/src/render/textures`, `render/appearance` | partial |
+| SOD loading, node hierarchy, animation timing | stock, Refit `a2fmt` | `a2fmt` + `sta64_render/src/render/model_scene` → Bevy | done |
+| Team colours, race-specific texture variants, animated texture frames | A2X `texture_variants`, `rgb_textures`, Refit | `sta64_render/src/render/textures`, `render/appearance` | partial |
 | DOT3 bump maps | A2X `amd_dot3_compat` | PBR normal maps (`sta_assets/src/model/pbr.rs`, `render/textures/pbr.rs`) | partial |
-| Texture variants and legacy texture paths | A2X `texture_variants`, A1 legacy textures | `sta64/src/render/textures` | partial |
+| Texture variants and legacy texture paths | A2X `texture_variants`, A1 legacy textures | `sta64_render/src/render/textures` | partial |
 | Ownership-aware faction hull textures and faction-named model subtrees | A2X `texture_variants` | RND-33 `render::appearance` ([contract](HULL_CUSTOMIZATION.md)); live owning-seat metadata | wip: runtime verified; RND-35 adds mission unit/seat race overrides; native visual acceptance pending; existing Borg policy separate |
 | Authored subsystem destruction and reconstruction visuals | A2X `texture_variants` | RND-33; actual subsystem HP, no new combat damage/repair law | wip: runtime verified; native visual acceptance pending |
 | Surface-projected damage decals, selected-name registry images and optional registry lettering | A2X `nebula_renderer` keys; projection redesign requested by Tammy | RND-33 `render::decals`; authored hardpoint volumes, shared identity row | wip: runtime verified; native visual acceptance pending |
-| Nebula renderer | A2X `nebula_renderer` | `sta64/src/render/nebula.rs`, `nebula.wesl` | done |
+| Nebula renderer | A2X `nebula_renderer` | `sta64_render/src/render/nebula.rs`, `nebula.wesl` | done |
 | Weapon muzzle flashes at resolved nodes, animated hardpoints | A2X `A2FOMuzzleFlashes` | `render/fx/stock_flares.rs`, `stock_shots.rs`, `render/anim.rs` | partial |
 | Shell display | A2X `shell_display` | `render/fx/shield.rs`, `stock_shield_hits.rs`, `persistent_shields.rs` | done |
 | View distance | A2X `view_distance` | `render/lod_switch.rs`, `render/quality.rs` | partial |
@@ -67,7 +67,7 @@ hard-coded.
 | Pay-on-queue rule | Refit `QOLRules` | `Features::pay_on_queue`, read by `sta_ai` and the production code | done |
 | Edit menu, mission selector, Instant Action settings | A2X | `sta64/src/frontend`, `sta64/src/editor` | partial |
 | Refit menus and yards UI | A2X `refit_menus`, `refit_yards` | `sta_sim/src/ship_upgrades.rs`, `ui/hud/module_yard.rs` | partial |
-| Language packs (`Dynamic_Localized_Strings.h`, `label.map`) | FO | `sta_content/src/strings.rs`, `sta64/src/shared/i18n.rs` | partial |
+| Language packs (`Dynamic_Localized_Strings.h`, `label.map`) | FO | `sta_content/src/strings.rs`, `sta64_shared/src/shared/i18n.rs` | partial |
 | Video (BIK intro/cutscenes) | A2X `video` | in-process Bink decoder (`sta_media`, `sta64/src/media`); no FFmpeg | done |
 
 ## Simulation

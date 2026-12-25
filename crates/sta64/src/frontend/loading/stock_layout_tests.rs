@@ -124,7 +124,7 @@ fn the_picture_is_laid_out_on_its_pixels_and_follows_a_resize() {
 /// the sides stay black.
 #[test]
 fn the_mounts_sky_model_shows_beside_the_picture() {
-    let sod = crate::render::model_scene::tests::sod_with_texture_materials(&["default", "default"]);
+    let sod = crate::render::model_scene::sod_with_texture_materials(&["default", "default"]);
     let files = [(format!("sod/{}.sod", loading_stock::SKY_MODEL), sod)];
     let (mut app, root) = rig_with(grid(3, 2, 250.0), [2560.0, 1080.0], 1.0, &files, true);
     app.update();
@@ -159,7 +159,7 @@ fn the_mounts_sky_model_shows_beside_the_picture() {
 /// A mount may have the model (or the game's folder does) and not its texture: no white sides then.
 #[test]
 fn a_sky_without_its_texture_is_not_drawn() {
-    let sod = crate::render::model_scene::tests::sod_with_texture_materials(&["default"]);
+    let sod = crate::render::model_scene::sod_with_texture_materials(&["default"]);
     let files = [(format!("sod/{}.sod", loading_stock::SKY_MODEL), sod)];
     for (texture, skies) in [(true, 1), (false, 0)] {
         let (mut app, root) = rig_with(grid(3, 2, 250.0), [2560.0, 1080.0], 1.0, &files, texture);

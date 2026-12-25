@@ -327,6 +327,9 @@ mod tests {
         assert!(near(radius(&s, 1.0, PAD, &mut sprites), 3.0f32.sqrt() * 10.0 + PAD));
         // The scale grows the mesh, not the pad.
         assert!(near(radius(&s, 3.0, 2.0, &mut sprites), 3.0f32.sqrt() * 30.0 + 2.0));
+        // A pad that takes away more than the ellipsoid leaves a sliver, never a negative radius.
+        let padded_away = radius(&s, 1.0, -500.0, &mut sprites);
+        assert!(padded_away > 0.0 && padded_away < 1.0, "{padded_away}");
     }
 
     /// Mesh vertices and node translations scale; the ellipsoid is centred on the points' box, not

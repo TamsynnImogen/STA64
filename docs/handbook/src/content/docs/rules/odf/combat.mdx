@@ -7,13 +7,13 @@ sources:
   - crates/sta_content/src/target_hardpoints.rs
   - crates/sta_sim/src/combat/casualty.rs
   - crates/sta_content/src/unit.rs
-  - crates/sta64/src/render/fx/shield_sectors.rs
-  - crates/sta64/src/render/fx/stock_shield_hits.rs
+  - crates/sta64_render/src/render/fx/shield_sectors.rs
+  - crates/sta64_render/src/render/fx/stock_shield_hits.rs
   - crates/sta_sim/src/combat/pd.rs
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta_content/src/explosion.rs
-  - crates/sta64/src/render/fx/stock_explosions.rs
-  - crates/sta64/src/render/fx/stock_rumble.rs
+  - crates/sta64_render/src/render/fx/stock_explosions.rs
+  - crates/sta64_render/src/render/fx/stock_rumble.rs
   - crates/sta_content/src/explosion_object.rs
   - crates/sta_sim/src/explosion_object.rs
   - crates/sta_sim/src/nebula.rs
@@ -23,8 +23,8 @@ sources:
   - crates/sta_content/src/odf.rs
   - crates/sta_sim/src/combat/hit_roll.rs
   - crates/sta_sim/src/combat/rules.rs
-  - crates/sta64/src/render/fx/stock_flares.rs
-  - crates/sta64/src/render/fx/override_visual.rs
+  - crates/sta64_render/src/render/fx/stock_flares.rs
+  - crates/sta64_render/src/render/fx/override_visual.rs
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/combat/weapons/
   - crates/sta_sim/src/combat/damage.rs
@@ -34,7 +34,7 @@ sources:
   - crates/sta_sim/src/repair/rules.rs
   - crates/sta_sim/src/repair/downed_shields.rs
   - crates/sta_sim/src/combat/boarding.rs
-  - crates/sta64/src/sim_link.rs
+  - crates/sta64_shared/src/sim_link.rs
   - crates/sta64/src/audio/sfx.rs
   - crates/sta_sim/src/combat/targeting.rs
   - crates/sta_sim/src/movement/approach.rs
@@ -44,13 +44,13 @@ sources:
   - crates/sta_sim/src/orders/missile_detonator.rs
   - crates/sta_content/src/stock_special.rs
   - crates/sta_sim/src/avoid.rs
-  - crates/sta64/src/render/turrets.rs
-  - crates/sta64/src/render/fx/stock_shots.rs
+  - crates/sta64_render/src/render/turrets.rs
+  - crates/sta64_render/src/render/fx/stock_shots.rs
   - crates/sta_sim/src/combat/fire_node.rs
   - crates/sta_sim/src/combat/flight.rs
   - crates/sta_sim/src/combat/ordnance_motion.rs
-  - crates/sta64/src/render/fx/weapons.rs
-  - crates/sta64/src/render/fx/impacts.rs
+  - crates/sta64_render/src/render/fx/weapons.rs
+  - crates/sta64_render/src/render/fx/impacts.rs
   - crates/sta_sim/src/combat/invalid_target.rs
   - crates/sta_sim/src/combat/cannon_targets.rs
   - crates/sta_sim/src/specials/automatic/utility.rs
@@ -201,10 +201,13 @@ normal `shieldRate`.
 
 In Armada II family profiles, an ordinary weapon hit on an authored
 directional shield follows the charge in the sector it hit. When that
-sector runs out, its impact effect stops. A hit from a known attacker
-that empties a sector also suppresses the accompanying shields-down effect. An
-explosion ring's hit does neither.
-A separately triggered shield failure can still appear. Special weapon
+sector runs out, its impact effect stops.
+
+The shields-down effect needs every sector to be empty, and it ends when one has
+charge again. A shot from a known attacker that leaves its sector empty never
+starts it, and ends one that is running. So in an ordinary fight a ship with
+directional shields does not show it; it can appear after an explosion, on a
+loaded ship and on one crewed again. Special weapon
 models and an always-visible outline have their own lifetimes.
 
 ## Explosions and shockwaves

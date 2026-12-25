@@ -1,0 +1,5 @@
+# PR #2747: Bunches of large ships sent off with one order no longer block each other at the goal
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Places at the goal, one move order to ships in several bunches | Armada II family | the distance between the bunches depended on their number of ships only, so the places of large ships in two bunches could overlap, seen from above: the ships held each other off, and some never finished the move until the stuck-order watch ended their order | a bunch that would overlap an earlier one is placed further out along the same line or on the other side of the ordered point, on the map and clear of obstacles, black holes, damaging nebulae and wormholes; with no such room within 3.5 times the reach of the widest bunch (centre to the edge of its outermost place) from the ordered point it keeps its old place | STA64's own rule (`docs/DIFFERENCES.md`): more ships finish the move. Ships of different bunches did not touch at rest before either. Small ships keep the original's distance. How the originals' ships end there was not measured |

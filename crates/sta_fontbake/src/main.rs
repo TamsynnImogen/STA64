@@ -1,6 +1,6 @@
 //! `cargo run --release -p sta_fontbake -- <font-dir> <out-dir>`: bakes Noto Sans
 //! Condensed Medium and SemiBold into `font-regular.bin` and `font-bold.bin`.
-//! The shipped atlases live in `crates/sta64/assets/ui` (see its `NOTICE.md`).
+//! The shipped atlases live in `crates/sta64_render/assets/ui` (see its `NOTICE.md`).
 
 use std::path::PathBuf;
 

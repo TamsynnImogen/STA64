@@ -1,6 +1,6 @@
 # Persistent shield visibility
 
-Status: implemented (RND-32) in `crates/sta64/src/render/fx/persistent_shields.rs` and `persistent_shields.wesl`.
+Status: implemented (RND-32) in `crates/sta64_render/src/render/fx/persistent_shields.rs` and `persistent_shields.wesl`.
 
 RND-32 adds the optional A2FOExtensions object ODF command
 `alwaysShowShields = 1`. The default is off. The renderer reads the effective
@@ -41,13 +41,13 @@ another material. Child transforms follow the interpolated unit root.
 Run the lifecycle and shader checks through the agent build wrapper:
 
 ```sh
-tools/agent-cargo test --locked -p sta64 --lib render::fx::persistent_shields
+tools/agent-cargo test --locked -p sta64_render --lib render::fx::persistent_shields
 ```
 
 The ignored synthetic framebuffer test needs a windowless Vulkan adapter:
 
 ```sh
-tools/agent-cargo test --locked -p sta64 --lib \
+tools/agent-cargo test --locked -p sta64_render --lib \
   render::fx::persistent_shields::gpu_tests -- --ignored --nocapture
 ```
 

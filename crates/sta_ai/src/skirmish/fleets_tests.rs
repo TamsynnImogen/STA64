@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{Aip, ContentDb, MapDef, StrategicMap as Settings};
+use sta_content::{Aip, ContentDb, MapDef, Profile, StrategicMap as Settings};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TeamId, Tick, Vec3};
 use sta_sim::command::{CommandKind, Order};
 use sta_sim::setup::Controller;

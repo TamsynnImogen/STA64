@@ -1075,6 +1075,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&gone_objects.rows()).expect("snapshot serialises"));
         // Appended in the development format: running shield charges.
         out.extend(postcard::to_allocvec(&specials.ordnance.rows()).expect("snapshot serialises"));
+        // Appended in the development format: the points of group moves' files on each craft's way.
+        out.extend(postcard::to_allocvec(&self.groups.filed().collect::<Vec<_>>()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1949,6 +1951,12 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: the points of group moves' files on each craft's way.
+        let (filed_rows, rest): (Vec<(EntityId, Vec<Vec3>)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !rest.is_empty() { return Err(SnapshotError::Corrupt("trailing bytes".into())); }
         if let Some(row) = b.economy.miners.iter().find(|row| row.5 > 4) {
             return Err(SnapshotError::Corrupt(format!("mining phase {} is not supported", row.5)));
@@ -2093,13 +2101,14 @@ impl Sim {
         if format > PRE_GROUPS_FORMAT && !move_mode_rows.is_empty() {
             return Err(SnapshotError::Corrupt("format 60 carries move modes in the groups record".into()));
         }
-        let groups = match groups_rec {
+        let mut groups = match groups_rec {
             LoadedGroups::None => crate::group::Groups::default(),
             LoadedGroups::V1(rec) => crate::group::Groups::from_rec_v1(rec, &units, content.as_deref())
                 .map_err(|why| SnapshotError::Corrupt(why.into()))?,
             LoadedGroups::V2(rec) => crate::group::Groups::from_rec(rec, &units, content.as_deref())
                 .map_err(|why| SnapshotError::Corrupt(why.into()))?,
         };
+        groups.restore_filed(filed_rows, &units).ok_or_else(|| corrupt("points in a file"))?;
         {
             let v = attrs.view();
             // Production also gives research pods their builder's race.

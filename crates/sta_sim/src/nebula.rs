@@ -450,10 +450,17 @@ impl Sim {
     /// device, or a Fleet Operations cloak with `phaseCloak`, only while fully cloaked): it takes
     /// no system disable, `disableCloak`, damage, regeneration, repair, speed cap or voice (read
     /// from the executables and the hook DLLs, static; unchanged in Roots). What the nebula hides
-    /// is the sensors' rule, not the effect routine's, and stays. Armada I is not traced.
+    /// is the sensors' rule, not the effect routine's, and stays.
     pub(crate) fn nebula_effects_skip_phased(&self, mut inside: Inside) -> Inside {
-        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return inside };
-        if self.specials.cloak_is_empty() {
+        let Some(db) = self.content.as_deref() else { return inside };
+        let passes_over_phased = match db.profile() {
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+            // Not traced.
+            Profile::Sta1Classic => false,
+            // Ours, not chosen.
+            Profile::Native => false,
+        };
+        if !passes_over_phased || self.specials.cloak_is_empty() {
             return inside;
         }
         inside.rows.retain(|(id, _)| !self.units.get(*id).is_some_and(|u| self.specials.phased(db, u)));

@@ -246,6 +246,9 @@ pub(crate) struct Cache {
     /// kinematics in the same step, so it never outlives a tick; not in the digest or the
     /// snapshot.
     pub(crate) formation_trail: Vec<crate::group::solids::Trail>,
+    /// The same rule in a group move: the craft held in file this tick and their speeds
+    /// (`Sim::file_pace`), as short-lived.
+    pub(crate) file_pace: Vec<(sta_core::EntityId, Fixed)>,
     /// The last tick's [`Cache::formation_trail`], for the tests.
     #[cfg(test)]
     pub(crate) last_formation_trail: Vec<crate::group::solids::Trail>,
@@ -264,6 +267,7 @@ pub(crate) struct Cache {
 impl Cache {
     /// Empty this tick's filing followers once the pace caps have read them (ADR 0011 G5).
     pub(crate) fn end_formation_trail(&mut self) {
+        self.file_pace.clear();
         let trail = std::mem::take(&mut self.formation_trail);
         #[cfg(test)]
         {
@@ -678,6 +682,12 @@ impl KeepOut {
         }
         p
     }
+}
+
+/// The solids and hazards of [`Sim::goal_is_clear`], made once for a search.
+pub(crate) struct GoalGround {
+    solids: Vec<Shape>,
+    keep_out: Option<KeepOut>,
 }
 
 pub(crate) struct ScoutTerrain(Vec<Shape>);
@@ -1290,6 +1300,22 @@ impl Sim {
             Vec::new()
         };
         (!plan.is_empty() || !black_holes.is_empty()).then(|| KeepOut { plan, floor: cell_cost(rules.default_cost, &rules).max(1), black_holes })
+    }
+
+    /// What a goal the sim chooses itself must keep clear of ([`Sim::goal_is_clear`]).
+    pub(crate) fn goal_ground(&mut self) -> GoalGround {
+        let (solids, _) = self.planner_obstacles(&self.pathing_rules());
+        GoalGround { solids: solids.iter().map(crate::avoid::Obstacle::shape).collect(), keep_out: self.formation_keep_out() }
+    }
+
+    /// Whether a craft of `body` may be sent to `at` instead of close by `to`, the point of its order: on
+    /// the map, clear of what the planner blocks (solids, black holes), in no hazard nebula or belt track
+    /// that `to` is not in too, and on no wormhole gate. Not whether a way leads there.
+    pub(crate) fn goal_is_clear(&self, ground: &GoalGround, at: Vec3, to: Vec3, body: Fixed, cloaked: bool) -> bool {
+        crate::boundary::keep_on_map(at, self.bounds, body) == at
+            && ground.solids.iter().all(|s| crate::boundary::contact::keeps_clear(at, s, body))
+            && ground.keep_out.as_ref().is_none_or(|k| !k.keeps_out(at, to, cloaked))
+            && !self.is_gate_destination(at)
     }
 
     /// [`Sim::route_orders`] (`followers`: `None`), or [`Sim::route_formation_followers`].

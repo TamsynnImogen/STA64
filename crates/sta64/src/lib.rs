@@ -7,16 +7,12 @@
 //! original game content ships with STA64; it is read from that install at run
 //! time. With no mode flag the front end opens (menus, then Instant Action and the match); `--view`, `--map`, `--skirmish` and the bench flags go straight to their mode.
 
-pub mod app;
 mod editor;
-mod engine;
 pub mod bench;
-pub mod clock;
 mod cheats;
 pub mod game;
 pub mod placement;
 pub mod plugins;
-pub mod sim_link;
 
 mod platform;
 
@@ -34,10 +30,12 @@ mod input;
 mod map;
 mod mcp;
 mod media;
-mod render;
-mod shared;
 mod ui;
 mod viewer;
+
+// The crates below, under the names their modules had here (ADR 0016 K5).
+use sta64_render::render;
+use sta64_shared::{app, clock, engine, shared, sim_link};
 
 use app::LaunchConfig;
 use bevy::prelude::*;

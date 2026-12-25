@@ -26,6 +26,15 @@ class EngineDeps(unittest.TestCase):
         self.assertEqual(audit(graph()), ({"sta64": packages}, []))
         self.assertEqual(audit(graph(True)), ({"sta64": packages, "sta_tools": packages}, []))
 
+    def test_the_clients_own_crates_may_reach_bevy(self):
+        data = graph()
+        for name in ("sta64_render", "sta64_shared"):
+            data["packages"].append({"id": name, "name": name})
+            data["workspace_members"].append(name)
+            data["resolve"]["nodes"].append({"id": name, "dependencies": ["app"], "features": []})
+        packages = ["bevy", "bevy_ecs"]
+        self.assertEqual(audit(data), ({"sta64": packages, "sta64_render": packages, "sta64_shared": packages}, []))
+
     def test_indirect_ecs_and_headless_tool_leaks_show_the_path(self):
         data = graph()
         for node in data["resolve"]["nodes"]:

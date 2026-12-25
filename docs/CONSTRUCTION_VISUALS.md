@@ -1,6 +1,6 @@
 # Station construction visuals
 
-Status: implemented (`crates/sta64/src/render/{construction,construction_gpu,build_visuals,fx/bees}.rs`; the movement lock is in `sta_sim`). The text keeps its original contract and validation structure; evidence sections are reduced to STA64's own rules, and stock-game numbers and names are not recorded here.
+Status: implemented (`crates/sta64_render/src/render/{construction,construction_gpu,build_visuals,fx/bees}.rs`; the movement lock is in `sta_sim`). The text keeps its original contract and validation structure; evidence sections are reduced to STA64's own rules, and stock-game numbers and names are not recorded here.
 
 **Since the face-limit reveal (#1960):** without `constructionChunks` every game profile reveals an unfinished model
 by face limit, as the originals do: nothing for a fixed delay, then the first n faces in the engine's draw order, n
@@ -125,7 +125,7 @@ graphics adapter, but creates no window and sends no desktop input:
 STA64_GPU_TESTS=1 STA64_CONSTRUCTION_TESTS=1 \
 STA64_TEST_ROOTS_INSTALL="<install root>" STA64_TEST_ROOTS_MOD="<active mod>" \
 STA64_TEST_MODEL=<station model name> STA64_GPU_OUT="<new output directory>" \
-cargo test -p sta64 --lib --jobs 2 \
+cargo test -p sta64_render --lib --jobs 2 \
   installed_station_reveals_opaque_chunks_offscreen -- --nocapture --test-threads=1
 ```
 

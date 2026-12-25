@@ -823,6 +823,25 @@ pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world:
     })
 }
 
+/// Whether `u` is kept from `place` by a station that covers it: another station than `own` leaves the craft no room
+/// there, and the craft is as near to that station as it gets, on whichever side: within `arrive` (how near counts as
+/// arrived at an open place), at least where steering and the flight models end an order beside a solid
+/// ([`crate::production::arrival_reach`]), so no craft stops in between. STA64's own rule for places in a dock line:
+/// ships of the original slide over stations and reach such a place, here nobody can.
+pub(crate) fn stopped_at_station_over(db: &sta_content::ContentDb, units: &crate::world::Entities, u: &crate::world::Entity, place: Vec3, own: EntityId, arrive: Fixed) -> bool {
+    let Some(craft) = db.unit(u.def) else { return false };
+    let room = three_quarters(craft.radius) + Fixed::from_int(MARGIN);
+    // The reach of a craft at rest, however fast this one comes.
+    let touch = room + Fixed::ONE + arrive.max(crate::production::arrival_reach(&u.stats, Model::for_content(db), Fixed::ZERO));
+    units.iter().filter(|s| s.kind == EntityKind::Station && s.id != own && s.id != u.id).any(|s| {
+        db.unit(s.def).filter(|d| d.radius > Fixed::ZERO).is_some_and(|d| {
+            let shape = collision_shape(db, s, d);
+            let within = |at: Vec3, reach: Fixed| push_from_shape(at, reach, &shape) != (Fixed::ZERO, Fixed::ZERO);
+            within(place, room) && within(u.pos, touch)
+        })
+    })
+}
+
 /// The shape collision pushes craft off a solid unit `e` (definition `d`): an Armada II family
 /// station's shield outline (module notes), else a station's footprint box where the
 /// station-rotation module is on (also for a model without a readable shield), else the body

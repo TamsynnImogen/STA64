@@ -100,6 +100,7 @@ mod warp_option_tests;
 use serde::{Deserialize, Serialize};
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
+use crate::combat::rules::{TargetChoice, WithoutABest};
 use crate::combat::targeting;
 use crate::command::Order;
 use crate::kinematics::Plan;
@@ -789,11 +790,12 @@ impl Sim {
                     // The current target is kept within the same scan reach the picks test (3D in the
                     // Armada II family, `targeting::scan_distance`).
                     let current = self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| ok(t) && targeting::scan_distance(&db, u, t) <= reach).map(|t| t.id);
-                    // The best-scoring candidate, else (Armada II family) the nearest: a score at or
+                    // The best-scoring candidate, else in some games the nearest: a score at or
                     // below the floor is no best.
+                    let goes_on = TargetChoice::of(db.profile()).without_a_best == WithoutABest::TakesTheNearestOrWaits;
                     let pick = current.or_else(|| {
                         targeting::best(&db, u, reach, false, self.units.iter().filter(|t| ok(t)))
-                            .or_else(|| (db.profile().is_armada2() && level == crate::command::AlertState::Red).then(|| targeting::nearest(&db, u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
+                            .or_else(|| (goes_on && level == crate::command::AlertState::Red).then(|| targeting::nearest(&db, u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
                             .map(|t| t.id)
                     }).or_else(|| {
                         // No living enemy: a computer's unit stays on the target that became a derelict.
@@ -804,12 +806,12 @@ impl Sim {
                                 && targeting::scan_distance(&db, u, t) <= reach
                         }).map(|t| t.id)
                     });
-                    // Armada II family: an enemy in reach that is left out only because it is marked
+                    // `WithoutABest::TakesTheNearestOrWaits`: an enemy in reach that is left out only because it is marked
                     // invalid for the craft's team keeps the attack without a target alive: the
                     // engine keeps the command and picks again every update, so the craft takes the
                     // enemy once the mark is gone (read from the executable, static). A search and
                     // destroy moves on instead (the hunt passes marked enemies over and roams).
-                    let held_back = pick.is_none() && db.profile().is_armada2() && !matches!(job, Job::SearchAndDestroy) && self.units.iter().any(|t| {
+                    let held_back = pick.is_none() && goes_on && !matches!(job, Job::SearchAndDestroy) && self.units.iter().any(|t| {
                         self.marked_for(u, t) && targeting::scan_distance(&db, u, t) <= reach
                             && targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
                             && !self.nebula_hides(&db, u, t)
