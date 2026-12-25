@@ -330,7 +330,7 @@ fn installed_armada1_guis_draw_three_resource_readouts_inside_the_window() {
 #[test]
 fn hud_fit_switch_redraws_the_stock_hud_live() {
     use super::layout::HudFit;
-    use crate::frontend::screens::Settings;
+    use crate::shared::settings::Settings;
     let aspect = 2752.0_f32 / 1152.0;
     let mut app = app_with_content_and_config(content(), HudConfig { aspect, ..config() }, UiProfile::Armada2);
     app.insert_resource(Settings::default());
@@ -2495,7 +2495,7 @@ fn picture_visibility(app: &mut App) -> Vec<Visibility> {
 /// still under it, and the cameras (which run only while the picture is visible) stop.
 #[test]
 fn the_cinematic_window_setting_shows_the_live_picture_or_only_the_still() {
-    use crate::frontend::screens::Settings;
+    use crate::shared::settings::Settings;
     let mut app = window_app(WINDOW_CFG, 16.0 / 9.0, super::layout::HudFit::Centred, true);
     app.update();
     assert_eq!(picture_visibility(&mut app), vec![Visibility::Inherited], "no setting resource: shown");

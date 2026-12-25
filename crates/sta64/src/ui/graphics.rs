@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 
-use crate::frontend::screens::{SettingKey, Settings};
+use crate::shared::settings::{SettingKey, Settings};
 use crate::render::post::PostFx;
 use crate::render::quality::RenderQuality;
 use crate::render::render_scale::RenderScale;

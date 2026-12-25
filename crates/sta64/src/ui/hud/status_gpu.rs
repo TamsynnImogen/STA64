@@ -941,7 +941,7 @@ pub(super) fn press_queue(
     avatar: Option<Res<super::avatar::ChoiceState>>,
     cheat: Option<Res<crate::cheats::input::CheatInput>>,
     menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
-    scene: Option<Res<crate::frontend::scene::MenuScene>>,
+    scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     local: Option<Res<crate::render::units::LocalPlayer>>,
     mut commands: ResMut<CommandQueue>,

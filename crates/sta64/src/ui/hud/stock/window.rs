@@ -90,7 +90,7 @@ pub(in crate::ui::hud) fn spawn(
 pub(in crate::ui::hud) struct CinematicSwitch;
 
 /// Show or hide the live picture as the setting says (no setting resource: shown).
-pub(in crate::ui::hud) fn apply_switch(settings: Option<Res<crate::frontend::screens::Settings>>, mut pictures: Query<&mut Visibility, With<CinematicSwitch>>) {
+pub(in crate::ui::hud) fn apply_switch(settings: Option<Res<crate::shared::settings::Settings>>, mut pictures: Query<&mut Visibility, With<CinematicSwitch>>) {
     let want = if settings.is_none_or(|s| s.cinematic_window) { Visibility::Inherited } else { Visibility::Hidden };
     for mut v in &mut pictures {
         if *v != want {

@@ -6,7 +6,7 @@ use sta_sim::EntityId;
 use super::hover_pick::{Candidate, Sticky, canvas_unit, pick};
 use super::orders::Aim;
 use super::select::{AimState, Targetable, target_seen, unit_under_where};
-use crate::frontend::scene::MenuScene;
+use crate::shared::run::MenuSceneOpen;
 use crate::render::overlays::{ModelBounds, project_bounds};
 use crate::render::strategic::Strategic;
 use crate::render::units::SelectRadius;
@@ -48,7 +48,7 @@ pub fn track(
     aim: Option<Res<Aim>>,
     pointer: Option<Res<HudPointer>>,
     link: Option<Res<SimLink>>,
-    menu_scene: Option<Res<MenuScene>>,
+    menu_scene: Option<Res<MenuSceneOpen>>,
     feed: Option<Res<HudFeed>>,
     time: Option<Res<Time<Real>>>,
     units: Targetable,
