@@ -501,29 +501,29 @@ fn only_hit_mode_zero_asks_the_teams_sight() {
     }
 }
 
-/// A `hitMode` that names a relation finds a hidden craft, on an object and on a ship; mode 0 does not, sight or not.
+/// A `hitMode` that names a relation finds a hidden craft; mode 0 does not.
 #[test]
 fn only_hit_mode_zero_passes_over_a_hidden_craft() {
     for profile in HOOKS {
-        for shooter in ["ball", "ship"] {
-            for mode in 0..=6 {
-                let mut weapon = cannon(1);
-                weapon.cannon_targets.as_mut().unwrap().relation = mode;
-                let mut ship = ball(None, &weapon);
-                (ship.odf, ship.class) = ("ship".into(), UnitDef::new("ship", "craft").class);
-                (ship.hull, ship.sensor) = (Fixed::from_int(100), Fixed::from_int(1000));
-                let mut beacon = UnitDef::new("beacon", "craft");
-                (beacon.hull, beacon.hidden) = (Fixed::from_int(100_000), true);
-                let mut sim = with(ContentDb::builder().profile(profile).features(profile.features())
-                    .unit(ball(Some(1000), &weapon)).unit(ship).unit(beacon).weapon(weapon).build().unwrap());
-                let shooter_id = spawn(&mut sim, shooter, 0, 0);
-                // Modes 3, 5 and 6 want the owner's own side, the others take an enemy.
-                let hidden = spawn(&mut sim, "beacon", u8::from(!matches!(mode, 3 | 5 | 6)), 100);
-                // A ship searches while its alert lets it fire.
-                sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::Alert(shooter_id, crate::command::AlertState::Red)) }]);
-                let shots = fired(&mut sim, shooter_id, 12).concat();
-                assert_eq!(shots.contains(&Target::Entity(hidden)), mode != 0, "{profile:?} {shooter} hitMode {mode}: {shots:?}");
+        for mode in 0..=6 {
+            let mut weapon = cannon(1);
+            weapon.cannon_targets.as_mut().unwrap().relation = mode;
+            let mut beacon = UnitDef::new("beacon", "craft");
+            (beacon.hull, beacon.hidden) = (Fixed::from_int(100_000), true);
+            let mut eye = frail();
+            eye.sensor = Fixed::from_int(1000);
+            let mut sim = with(ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ball(Some(1000), &weapon)).unit(beacon).unit(eye).weapon(weapon).build().unwrap());
+            let object = spawn(&mut sim, "ball", 0, 0);
+            // Modes 3, 5 and 6 want the owner's own side, the others take an enemy.
+            let own = matches!(mode, 3 | 5 | 6);
+            let hidden = spawn(&mut sim, "beacon", u8::from(!own), 100);
+            if !own {
+                // Mode 0 asks the side's sight, so somebody looks.
+                spawn(&mut sim, "frail", 0, 500);
             }
+            let shots = fired(&mut sim, object, 12).concat();
+            assert_eq!(shots.contains(&Target::Entity(hidden)), mode != 0, "{profile:?} hitMode {mode}: {shots:?}");
         }
     }
 }

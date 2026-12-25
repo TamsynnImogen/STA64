@@ -193,6 +193,8 @@ mod tests {
         class: Option<i32>,
         /// The target's class sets `invalidAsTarget`.
         invalid_class: bool,
+        /// The target's class sets `hidden`.
+        hidden_class: bool,
         /// The target is seat 0's own instead, and everyone's enemy (the enemy-of-all-unlike flag).
         everyones_enemy: bool,
     }
@@ -208,6 +210,7 @@ mod tests {
         let mut victim = UnitDef::new("victim_fixture", "craft");
         victim.hull = Fixed::from_int(40);
         victim.invalid_as_target = meets.invalid_class;
+        victim.hidden = meets.hidden_class;
         victim.stats.avoidance_class = meets.class;
         let db = ContentDb::builder().profile(profile).features(profile.features()).weapon(armament).unit(shooter).unit(victim).build().unwrap();
         let mut units = Entities::default();
@@ -307,6 +310,16 @@ mod tests {
                 let base = || Meets { mode: 4, invalid, marked, ..Meets::default() };
                 assert!(takes(profile, &Meets { unseen: true, ..base() }), "{profile:?} hitInvalid {invalid}: out of sight");
                 assert!(takes(profile, &Meets { screened: true, ..base() }), "{profile:?} hitInvalid {invalid}: in a hiding nebula");
+            }
+        }
+    }
+
+    /// `hitMode` 0 passes over a `hidden = 1` class, 1 to 6 do not ask it; a ship's cannon searches as an object's does.
+    #[test]
+    fn only_a_named_hit_mode_finds_a_hidden_class() {
+        for profile in HOOKS {
+            for mode in [0, 1, 2, 4] {
+                assert_eq!(takes(profile, &Meets { mode, hidden_class: true, ..Meets::default() }), mode != 0, "{profile:?} hitMode {mode}");
             }
         }
     }
