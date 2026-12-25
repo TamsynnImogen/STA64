@@ -44,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick};
 
+use crate::combat::rules::ShieldReturn;
 use crate::command::Subsystem;
 use crate::world::Fnv;
 use crate::Sim;
@@ -126,16 +127,21 @@ impl NebulaShields {
 /// (read from the executable, static: the off-timer is raised to at least one second).
 const OFF_TIME: Tick = TICK_HZ as Tick;
 
-/// The whole wait from leaving to the return, in ticks: the Armada II family's off-time plus the craft's
+/// The whole wait from leaving to the return, in ticks. After the shield delay: the off-time plus the craft's
 /// `shieldDelay`, none at all for a delay of zero (measured on stock Armada II 1.1, #1775; an absent key is zero
-/// there); [`RETURN_DELAY`] elsewhere (`db` is `Some` only for the Armada II family).
-fn return_wait(db: Option<&ContentDb>, unit: &crate::world::Entity) -> Tick {
-    match db.and_then(|db| db.unit(unit.def).map(|def| (db, def))) {
-        Some((db, def)) => match crate::combat::boarding::shield_delay(db, def, RETURN_DELAY) {
-            0 => 0,
-            wait => OFF_TIME.saturating_add(wait),
+/// there), [`RETURN_DELAY`] for a class the content does not have.
+fn return_wait(rule: ShieldReturn, db: Option<&ContentDb>, unit: &crate::world::Entity) -> Tick {
+    match rule {
+        // Asked only for a repair's share of the countdown, which no such game runs.
+        ShieldReturn::HealthPoolAtOnce => RETURN_DELAY,
+        ShieldReturn::AfterFixedWait => RETURN_DELAY,
+        ShieldReturn::AfterShieldDelay => match db.and_then(|db| db.unit(unit.def).map(|def| (db, def))) {
+            Some((db, def)) => match crate::combat::boarding::shield_delay(db, def, RETURN_DELAY) {
+                0 => 0,
+                wait => OFF_TIME.saturating_add(wait),
+            },
+            None => RETURN_DELAY,
         },
-        None => RETURN_DELAY,
     }
 }
 
@@ -150,8 +156,7 @@ impl Sim {
         let tick = self.clock;
         let Some(unit) = self.units.get(id) else { return Fixed::ZERO };
         let pools = if unit.shields.directional { 4 } else { 1 };
-        let a2 = Some(db).filter(|db| db.profile().is_armada2());
-        let delay = return_wait(a2, unit);
+        let delay = return_wait(ShieldReturn::of(db.profile()), Some(db), unit);
         let zero_hold = db.unit(unit.def).is_some_and(|def| db.unit_features(def).shield_zero_hold);
         // A row inside its kind is not waiting yet; one outside waits out the part of its countdown not yet run (the
         // off-time does not count it down).
@@ -222,7 +227,7 @@ impl Sim {
             }
             let Some(u) = self.units.get(*id).filter(|u| super::affected(u)) else { continue };
             now.push(*id);
-            if db.profile() != Profile::Sta1Classic {
+            if ShieldReturn::of(db.profile()) != ShieldReturn::HealthPoolAtOnce {
                 self.nebula_shields.inside(*id, u.shields.now);
             } else if db.unit(u.def).is_some_and(|def| crate::combat::damage::a1_health(u, def, db)) {
                 let pool = if u.hull[0] == crate::combat::casualty::A1_HEALTH_ZERO { Fixed::ZERO } else { u.hull[0] };
@@ -290,13 +295,15 @@ impl Sim {
             return;
         }
         let tick = self.clock;
+        let rule = self.content.as_deref().map_or(ShieldReturn::AfterFixedWait, |db| ShieldReturn::of(db.profile()));
+        let after_shield_delay = rule == ShieldReturn::AfterShieldDelay;
         let ids: Vec<EntityId> = self.nebula_shields.rows.keys().copied().filter(|id| inside.binary_search(id).is_err()).collect();
         for id in ids {
             let Some(unit) = self.units.get(id).filter(|u| super::affected(u)) else {
                 self.nebula_shields.remove_entity(id);
                 continue;
             };
-            if self.content.as_deref().is_some_and(|db| db.profile() == Profile::Sta1Classic) {
+            if rule == ShieldReturn::HealthPoolAtOnce {
                 let entry = self.nebula_shields.rows.get(&id).map_or(Fixed::ZERO, |r| r.entry[0]);
                 self.nebula_shields.remove_entity(id);
                 let derelict = self.subsystems.get(id).is_some_and(|r| r.derelict);
@@ -305,37 +312,36 @@ impl Sim {
                 }
                 continue;
             }
-            let db = self.content.as_deref().filter(|db| db.profile().is_armada2());
+            let db = self.content.as_deref();
             let off = OFF_TIME;
-            let delay = return_wait(db, unit);
+            let delay = return_wait(rule, db, unit);
             let (on, damage) = self.subsystem_state(id, Subsystem::Shields).unwrap_or_default();
             let derelict = self.subsystems.get(id).is_some_and(|r| r.derelict);
-            // The Armada II family's wait is the craft's one shield countdown, which a hit at zero or a
+            // The wait for the shield delay is the craft's one shield countdown, which a hit at zero or a
             // transporter's pulse restarts (the empty-pool and transport holds hold the same end) and which
             // stands still while the shields could not regenerate ([`shield_delay_counts`]).
-            let restarted = db.is_some() && ((0..4).any(|p| self.zero_shield_holds.until(id, p) > tick) || self.transports.target_held(id));
-            let counts = db.is_some_and(|db| crate::combat::damage::shield_delay_counts(unit, db, &self.switches, &self.subsystems, &self.specials, tick));
+            let restarted = after_shield_delay && ((0..4).any(|p| self.zero_shield_holds.until(id, p) > tick) || self.transports.target_held(id));
+            let counts = after_shield_delay && db.is_some_and(|db| crate::combat::damage::shield_delay_counts(unit, db, &self.switches, &self.subsystems, &self.specials, tick));
             let Some(row) = self.nebula_shields.rows.get_mut(&id) else { continue };
             let left = *row.left.get_or_insert(tick);
             let entry = row.entry;
             let elapsed = tick.saturating_sub(left);
             // Keep the timer at the re-enable boundary until fully repaired, then wherever the countdown stands
             // still. Later damage alone does not turn a working generator off.
-            let blocked = db.is_some() && (off..delay).contains(&elapsed) && (!on || (elapsed == off && damage > Fixed::ZERO) || !counts);
+            let blocked = after_shield_delay && (off..delay).contains(&elapsed) && (!on || (elapsed == off && damage > Fixed::ZERO) || !counts);
             if blocked {
                 row.left = Some(left + 1);
             }
-            // The Armada II family keeps the record of a derelict until it may take it back (read from the
-            // executables, static).
-            if blocked || elapsed < delay || restarted || (db.is_some() && derelict) {
+            // A derelict's record is kept until it may take it back.
+            if blocked || elapsed < delay || restarted || (after_shield_delay && derelict) {
                 if let Some(u) = self.units.get_mut(id) {
                     u.shields.now = [Fixed::ZERO; 4];
                 }
                 continue;
             }
             self.nebula_shields.remove_entity(id);
-            // The Armada II family returns the record whatever the generator does now; Native drops it there.
-            if let Some(u) = self.units.get_mut(id).filter(|_| (db.is_some() || on) && !derelict) {
+            // The record returns whatever the generator does now, or is dropped.
+            if let Some(u) = self.units.get_mut(id).filter(|_| (after_shield_delay || on) && !derelict) {
                 let pools = if u.shields.directional { 4 } else { 1 };
                 let caps = u.shields.caps();
                 for ((now, was), cap) in u.shields.now[..pools].iter_mut().zip(entry).zip(caps) {
