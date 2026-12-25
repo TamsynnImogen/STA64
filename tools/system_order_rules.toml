@@ -440,7 +440,7 @@ reason = "on main the arc is drawn before the HUD's copy of the match is renewed
 
 [[harmless]]
 a = 'Pipe\(ui::hud::stock::range_rings::.*'
-b = 'ui::hud::.*'
+b = 'ui::hud::.*|render::ghost::tint_ghost'
 data = ["ui::hud::model::HudFeed", "render::ghost::Ghost", "bevy_transform::components::transform::Transform", "bevy_camera::visibility::Visibility"]
 reason = "on main the rings are drawn before the HUD's copy of the match and the ghost move, a frame behind; the other order only ends that"
 
