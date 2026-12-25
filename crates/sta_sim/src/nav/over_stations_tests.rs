@@ -170,7 +170,10 @@ fn only_a_craft_that_stations_alone_wall_in_flies_over_them() {
         fly(&mut sim, ship, 1000, never_over);
         assert!(from_middle(&sim, ship) < f64::from(RING), "{profile:?}: inside");
 
-        // Fields close the ring a second time.
+        // Fields close the ring a second time. Armada I blocks only the core of a field, which closes nothing.
+        if profile == Profile::Sta1Classic {
+            continue;
+        }
         let fields = SIDES.map(|(x, z)| sphere(RegionKind::AsteroidField, "fx_asteroids", x * 5 / 2, z * 5 / 2, 700));
         let mut sim = ringed(profile, fields.to_vec());
         let ship = put(&mut sim, "fx_cruiser", Vec3::ZERO);
