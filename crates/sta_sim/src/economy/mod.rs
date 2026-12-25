@@ -1664,29 +1664,48 @@ impl Economy {
 
     /// The state in plain form, for the snapshot.
     pub(crate) fn to_rec(&self) -> EconomyRec {
+        let Economy {
+            stock,
+            nodes,
+            miners,
+            // Records of their own.
+            personnel: _,
+            adjust: _,
+            pools: _,
+            seen: _,
+            infinite: _,
+            docks: _,
+            remembered: _,
+            ship_attacks: _,
+            plans: _,
+            traders: _,
+            latinum_traded: _,
+            other_traded: _,
+            crew_traded: _,
+            trade_display_to: _,
+            a1_dilithium_caps: _,
+            beams: _,
+            mining_difficulty: _,
+            ai_cost: _,
+            unit_cost: _,
+            // `Sim::refresh_seat_rules` works it out from the races.
+            seat: _,
+            // Only an event for the client, which asks `Sim::active_mining_effects` after a load.
+            announce: _,
+        } = self;
         EconomyRec {
-            stock: self
-                .stock
+            stock: stock
                 .iter()
                 .map(|(p, s)| (p.0, s.map(Fixed::to_bits)))
                 .collect(),
-            nodes: self
-                .nodes
+            nodes: nodes
                 .iter()
                 .map(|(id, f)| (id.0, f.to_bits()))
                 .collect(),
-            miners: self
-                .miners
+            miners: miners
                 .iter()
-                .map(|(id, m)| {
-                    (
-                        id.0,
-                        m.node.0,
-                        m.res,
-                        m.cargo.to_bits(),
-                        m.unloaded.to_bits(),
-                        m.phase.code(),
-                    )
+                .map(|(id, &Miner { node, res, cargo, unloaded, phase })| {
+                    (id.0, node.0, res, cargo.to_bits(), unloaded.to_bits(), phase.code())
                 })
                 .collect(),
         }

@@ -38,7 +38,8 @@ impl BaseSites {
 
     /// The snapshot record.
     pub(crate) fn rows(&self) -> &[(PlayerId, Vec3)] {
-        &self.0
+        let BaseSites(rows) = self;
+        rows
     }
 
     /// `None` unless ascending, at height zero and each of a seat `valid` accepts.

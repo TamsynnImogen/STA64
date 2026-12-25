@@ -92,7 +92,8 @@ impl ScoutPlans {
     }
 
     pub(crate) fn rows(&self) -> &[(PlayerId, Fixed)] {
-        &self.0
+        let ScoutPlans(rows) = self;
+        rows
     }
 
     /// Restore [`Self::rows`]; `None` out of order or out of range.

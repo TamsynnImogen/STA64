@@ -114,7 +114,8 @@ impl RegionStates {
 
     /// Every row, ascending region index.
     pub(crate) fn rows(&self) -> impl Iterator<Item = (u32, RegionState)> + '_ {
-        self.rows.iter().map(|(&i, &r)| (i, r))
+        let RegionStates { rows } = self;
+        rows.iter().map(|(&i, &r)| (i, r))
     }
 
     /// Nothing is hashed while empty, so a sim whose mission moved no nebula keeps its digests.

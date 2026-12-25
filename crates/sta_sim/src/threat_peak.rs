@@ -100,7 +100,8 @@ impl Peaks {
     }
 
     pub(crate) fn rows(&self) -> Rows {
-        self.0.iter().map(|(&seat, &row)| (seat, row)).collect()
+        let Peaks(rows) = self;
+        rows.iter().map(|(&seat, &row)| (seat, row)).collect()
     }
 
     /// `None` unless ascending, without empty rows, each peak above zero and each seat's row one that

@@ -106,7 +106,9 @@ impl NebulaShields {
     }
 
     pub(crate) fn to_rec(&self) -> NebulaShieldsRec {
-        NebulaShieldsRec { version: 1, rows: self.rows.iter().map(|(id, r)| (*id, r.entry.map(Fixed::to_bits), r.left.map_or(0, |t| t + 1))).collect() }
+        let NebulaShields { rows } = self;
+        let row = |(&id, &Row { entry, left }): (&EntityId, &Row)| (id, entry.map(Fixed::to_bits), left.map_or(0, |t| t + 1));
+        NebulaShieldsRec { version: 1, rows: rows.iter().map(row).collect() }
     }
 
     /// Ascending craft that exist; pools in `0..=1_000_000_000` units; no leave tick after `tick`.

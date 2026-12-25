@@ -518,7 +518,8 @@ impl Warp {
     }
 
     pub(crate) fn to_rec(&self) -> Vec<(EntityId, u8)> {
-        self.on.iter().map(|(id, p)| (id, *p)).collect()
+        let Warp { on, ramps: _ /* `ramps_rec` */ } = self;
+        on.iter().map(|(id, p)| (id, *p)).collect()
     }
 
     pub(crate) fn ramps_rec(&self) -> Vec<(EntityId, Ramp)> {

@@ -454,13 +454,15 @@ impl Colonies {
     }
 
     pub(crate) fn to_rec(&self) -> ColoniesRec {
+        let Colonies { planets, ships, beams: _ /* `beam_rec` */, flights: _ /* `flight_record` */ } = self;
         ColoniesRec {
             version: 1,
-            planets: self.planets.iter().map(|(id, r)| (*id, r.population.to_bits(), r.colonizer)).collect(),
-            ships: self
-                .ships
+            planets: planets.iter().map(|(&id, &PlanetRow { population, colonizer })| (id, population.to_bits(), colonizer)).collect(),
+            ships: ships
                 .iter()
-                .map(|(id, p)| (*id, p.planet, p.active, p.colonists_left.to_bits(), p.colonists_at_start.to_bits(), p.population_at_start.to_bits(), p.next_launch, p.made_row))
+                .map(|(&id, &ShipProc { planet, active, colonists_left, colonists_at_start, population_at_start, next_launch, made_row })| {
+                    (id, planet, active, colonists_left.to_bits(), colonists_at_start.to_bits(), population_at_start.to_bits(), next_launch, made_row)
+                })
                 .collect(),
         }
     }

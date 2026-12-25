@@ -404,17 +404,19 @@ impl Transports {
     }
 
     pub(crate) fn to_rec(&self) -> TransportsRec {
+        let Transports { rows, parties, next_seq, holds } = self;
         TransportsRec {
             version: 2,
-            rows: self.rows.iter().map(|(c, r)| (*c, r.target, r.next_pulse)).collect(),
-            attacks: self.rows.iter().filter(|(_, r)| r.attack).map(|(c, _)| *c).collect(),
-            parties: self
-                .parties
+            rows: rows.iter().map(|(&c, &TransportRow { target, next_pulse, attack: _ /* `attacks` */ })| (c, target, next_pulse)).collect(),
+            attacks: rows.iter().filter(|(_, r)| r.attack).map(|(c, _)| *c).collect(),
+            parties: parties
                 .iter()
-                .map(|p| (p.arrive, p.seq, p.target, p.size.to_bits(), p.strength.to_bits(), p.race.clone(), p.team, p.source))
+                .map(|Party { arrive, seq, target, size, strength, race, team, source }| {
+                    (*arrive, *seq, *target, size.to_bits(), strength.to_bits(), race.clone(), *team, *source)
+                })
                 .collect(),
-            next_seq: self.next_seq,
-            holds: self.holds.iter().map(|((id, kind), t)| (*id, *kind, *t)).collect(),
+            next_seq: *next_seq,
+            holds: holds.iter().map(|((id, kind), t)| (*id, *kind, *t)).collect(),
         }
     }
 
