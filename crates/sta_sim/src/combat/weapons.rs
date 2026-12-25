@@ -92,7 +92,7 @@ pub use beams::{BEAM_BREAK_RANGE_FACTOR, lands_at_end};
 pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
 pub(super) use probes::random_point;
-pub(crate) use reach::{flat, in_fire_reach, sphere_gap, squared_3d, within_3d};
+pub(crate) use reach::{flat, in_fire_reach, in_radii_reach, sphere_gap, squared_3d, within_3d};
 pub(crate) use reload::{CannonProgress, first_reload, reload_delay, shot_reload};
 pub(crate) use save::{CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;

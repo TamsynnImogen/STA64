@@ -39,10 +39,15 @@ pub(crate) fn sphere_gap(db: &ContentDb, a: &Entity, b: &Entity) -> Fixed {
 /// static). Otherwise `flat` decides, centre to centre on the map plane.
 pub(crate) fn in_fire_reach(db: &ContentDb, u: &Entity, t: &Entity, range: Fixed) -> bool {
     if db.features().fire_reach_radii {
-        within_3d(object_centre(db, u), object_centre(db, t), range + reach_radii(db, u.def, t.def))
+        in_radii_reach(db, (u.def, object_centre(db, u)), (t.def, object_centre(db, t)), range)
     } else {
         flat(u.pos, t.pos).1 <= range
     }
+}
+
+/// [`in_fire_reach`] under `fire_reach_radii`, for the classes and centres of the shooter and its target.
+pub(crate) fn in_radii_reach(db: &ContentDb, u: (ContentKey, Vec3), t: (ContentKey, Vec3), range: Fixed) -> bool {
+    within_3d(u.1, t.1, range + reach_radii(db, u.0, t.0))
 }
 
 /// Whether `b` lies within `reach` of `a` in 3D ([`squared_3d`]).
