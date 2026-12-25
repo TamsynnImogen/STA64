@@ -757,26 +757,26 @@ fn a_miner_at_work_or_its_station_changes_sides_and_the_match_still_loads() {
     crate::snapshot::hand_over::Scene { what: "mining", units: &[miner, station], state: &docking, ticks: [60, 200], after: 3 }.hand_over(sim);
 }
 
-/// The pod of a research station recrews, or is known as another seat's, as the station changes sides.
+/// A yard attached to a research station recrews, or is known as another seat's, as the station changes sides.
 #[test]
-fn the_pods_of_a_station_leave_the_old_sides_business_with_it() {
+fn the_yards_of_a_station_leave_the_old_sides_business_with_it() {
     use sta_content::{CrewRules, Profile, RepairAttachment, ResearchSlot, Rules};
     let mut station = UnitDef::new("fx_lab", "research");
     station.race = "fx".into();
     station.hull = Fixed::from_int(100);
-    station.build.list = vec![sta_content::DefRef::new("fx_pod")];
+    station.build.list = vec![sta_content::DefRef::new("fx_field_yard")];
     let axis = |x, y, z| Vec3 { x: Fixed::from_int(x), y: Fixed::from_int(y), z: Fixed::from_int(z) };
     station.research_slots = vec![ResearchSlot {
         node: "slot".into(), reserved_for: None,
         pose: Some(RepairAttachment { origin: axis(10, 2, 4), axes: [axis(1, 0, 0), axis(0, 1, 0), axis(0, 0, 1)] }),
     }];
-    let mut pod = UnitDef::new("fx_pod", "pod");
-    pod.race = "fx".into();
-    pod.hull = Fixed::from_int(20);
-    (pod.crew, pod.maximum_crew) = (Fixed::from_int(100), Some(Fixed::from_int(100)));
-    (pod.facility, pod.has_crew) = (Some(true), Some(true));
-    pod.build.ticks = 2;
-    let db = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features()).unit(station).unit(pod).build().unwrap()
+    let mut field = UnitDef::new("fx_field_yard", "shipyard");
+    field.race = "fx".into();
+    field.hull = Fixed::from_int(20);
+    (field.crew, field.maximum_crew) = (Fixed::from_int(100), Some(Fixed::from_int(100)));
+    (field.facility, field.has_crew) = (Some(true), Some(true));
+    field.build.ticks = 2;
+    let db = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features()).unit(station).unit(field).build().unwrap()
         .with_rules(Rules::default().with_crew(CrewRules { starting_capacity: Some(1000), max_crew: None, clamps_stock: false, races: vec![("fx".into(), Fixed::ZERO)] }));
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human };
     let mut sim = Sim::from_setup(&GameSetup {
@@ -784,17 +784,17 @@ fn the_pods_of_a_station_leave_the_old_sides_business_with_it() {
     });
     sim.economy.set_personnel(PlayerId(0), Some(Fixed::from_int(500)), None);
     let lab = spawn(&mut sim, "fx_lab", PlayerId(0), pos(0));
-    build(&mut sim, lab, "fx_pod", None);
+    build(&mut sim, lab, "fx_field_yard", None);
     for _ in 0..4 {
         sim.step(&[]);
     }
-    let pod = sim.production.research_rows()[0].0;
-    sim.units.get_mut(pod).unwrap().crew = Some([40, 100].map(Fixed::from_int));
-    accepted(&mut sim, &[order(0, Order::Recrew { units: vec![pod], on: Some(true) })]);
-    let running = |s: &Sim| s.is_recrewing(pod);
-    let scene = |what, sim| crate::snapshot::hand_over::Scene { what, units: &[lab, pod], state: &running, ticks: [1, 10], after: 3 }.hand_over(sim);
+    let yard = sim.production.research_rows()[0].0;
+    sim.units.get_mut(yard).unwrap().crew = Some([40, 100].map(Fixed::from_int));
+    accepted(&mut sim, &[order(0, Order::Recrew { units: vec![yard], on: Some(true) })]);
+    let running = |s: &Sim| s.is_recrewing(yard);
+    let scene = |what, sim| crate::snapshot::hand_over::Scene { what, units: &[lab, yard], state: &running, ticks: [1, 10], after: 3 }.hand_over(sim);
     let mut known = sim.clone();
-    scene("a recrewing pod", sim);
-    accepted(&mut known, &[command(PlayerId::SCRIPT, 0, CommandKind::Edit(Edit::PerceivedTeam(pod, PlayerId(1))))]);
-    scene("a pod known as the other seat's", known);
+    scene("a recrewing yard", sim);
+    accepted(&mut known, &[command(PlayerId::SCRIPT, 0, CommandKind::Edit(Edit::PerceivedTeam(yard, PlayerId(1))))]);
+    scene("a yard known as the other seat's", known);
 }
