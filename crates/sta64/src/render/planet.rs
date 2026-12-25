@@ -173,14 +173,14 @@ impl Material for PlanetMaterial {
 pub struct PlanetBody {
     materials: Vec<Handle<PlanetMaterial>>,
     /// The ground hemispheres' and the shell's materials, for recipe surfaces.
-    ground: Vec<Handle<PlanetMaterial>>,
+    pub ground: Vec<Handle<PlanetMaterial>>,
     shell: Option<Handle<PlanetMaterial>>,
-    ground_name: String,
+    pub ground_name: String,
     atmo_name: String,
     /// A recipe surface was applied: (ground has one, atmosphere has one, drift rad/s).
     applied: Option<(bool, bool, f32)>,
     /// The ground's radius, for the city layer (RND-12).
-    radius: f32,
+    pub radius: f32,
 }
 
 /// Whether the Stock look is the one drawing planets. Apps without the profile resources (the front end's
@@ -791,7 +791,7 @@ pub struct CityRace {
 #[derive(Resource, Debug, Default, Clone)]
 pub struct CityRaces {
     by_key: std::collections::BTreeMap<String, CityRace>,
-    by_stem: std::collections::BTreeMap<String, CityRace>,
+    pub by_stem: std::collections::BTreeMap<String, CityRace>,
     /// `atmosphereTint` of the races that set it, by the same keys.
     tint_by_key: std::collections::BTreeMap<String, [f32; 3]>,
     tint_by_stem: std::collections::BTreeMap<String, [f32; 3]>,
@@ -981,7 +981,7 @@ struct CityLayer {
 #[derive(Component)]
 pub struct PlanetCities {
     layers: Vec<CityLayer>,
-    drawn: Drawn,
+    pub drawn: Drawn,
     /// The colony state has been seen once (the first sight snaps, see [`Drawn::snap`]).
     seen: bool,
     /// What the layers show now: race and the population's bits.
@@ -1021,17 +1021,9 @@ fn alloc_image(a: &AllocArray, data: Vec<u8>) -> Image {
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::ClampToEdge,
         address_mode_v: ImageAddressMode::ClampToEdge,
-        ..alloc_filter()
+        ..ImageSamplerDescriptor::linear()
     });
     img
-}
-
-fn alloc_filter() -> bevy::image::ImageSamplerDescriptor {
-    #[cfg(test)]
-    if gpu::NEAREST.load(std::sync::atomic::Ordering::Relaxed) {
-        return bevy::image::ImageSamplerDescriptor::nearest();
-    }
-    bevy::image::ImageSamplerDescriptor::linear()
 }
 
 /// Each frame: give a tagged planet its two city layers, step what is drawn toward the colony and paint the layers.
@@ -1184,10 +1176,6 @@ fn update_cities(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "planet_gpu.rs"]
-mod gpu;
 
 #[cfg(test)]
 mod tests {

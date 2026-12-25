@@ -413,7 +413,7 @@ mod team_colour_tests {
     /// Install-gated. Compare both channels of each table with the actual file or the fallback palette.
     #[test]
     fn every_installed_armada_one_map_table_resolves_to_palette_entries() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::FirstGame) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::FirstGame) else { return };
         let root = found.root_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), found.active_mod.as_deref()).unwrap();
         let entries = TeamColours::file_entries(&vfs);

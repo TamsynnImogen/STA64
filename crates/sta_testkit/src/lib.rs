@@ -4,10 +4,8 @@
 //! ([`Kind`]); the kind has one environment variable, and a test whose variable is unset, or whose install is not of
 //! that kind, skips with one line, `SKIP: set <NAME> (needs <kind>)`, instead of failing or returning silently.
 //!
-//! Transition: the old general variables `STA64_TEST_INSTALL` and `STA64_TEST_MOD` are still accepted by the client's
-//! own wrapper (`sta64::testsupport`), for a kind that has a content profile, when and only when the install they
-//! name is of that kind (profile detection needs `sta_content`, which this crate must not depend on: the content
-//! crate's own tests use it). They go once every crate's tests are migrated.
+//! Also [`gpu_serial`], the lock the client's GPU tests take while they draw. No `sta_content` and no Bevy here: the
+//! content crate's own tests use this crate.
 //!
 //! Nothing here writes to disk or starts a game.
 //!
@@ -81,7 +79,7 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub root: PathBuf,
-    /// The mod to activate, when the kind's mod variable (or, in the transition, the general one) names one.
+    /// The mod to activate, when the kind's mod variable names one.
     pub active_mod: Option<String>,
 }
 
@@ -161,6 +159,14 @@ pub fn game_root(title: &str) -> PathBuf {
         skip(&format!("set {} (needs {})", kind.map_or("a known game's install variable", Kind::variable), kind.map_or("a known game", Kind::needs)));
         PathBuf::from(format!("not-configured/{}", kind.map_or("unknown-game", Kind::variable)))
     })
+}
+
+/// The one lock every GPU test of a crate takes while it draws: they run in parallel by default, and a
+/// frame captured after a fixed number of updates is load-sensitive. A test that panicked while holding it
+/// does not poison the others.
+pub fn gpu_serial() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The one-line skip message of a test, on the standard error stream.
@@ -307,7 +313,6 @@ mod tests {
 
     #[test]
     fn a_kind_with_no_variable_finds_nothing_and_a_set_variable_is_taken_as_it_is() {
-        // Evolution has no content profile, so the general variable never stands in for it.
         if var(Kind::Evolution.variable()).is_none() {
             assert_eq!(find(Kind::Evolution), None);
             assert_eq!(install(Kind::Evolution), None);

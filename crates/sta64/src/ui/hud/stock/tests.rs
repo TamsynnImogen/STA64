@@ -439,7 +439,7 @@ fn personnel_flags_and_zero_rectangles_suppress_only_authored_labels() {
 /// readouts exist; a live PlayerView supplies their values without rebuilding them.
 #[test]
 fn installed_sta2_classic_personnel_respects_race_cfg() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
     let root = found.root.clone();
     let mode = found.mod_string();
     if mode != "STA2 Classic" {
@@ -2246,7 +2246,7 @@ fn native_tara_requirements_gate_the_menu_and_dispatched_units() {
 #[test]
 fn installed_a2_command_options_follow_producer_defaults_and_unit_roles() {
     use TargetMode as Target;
-    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::StockSecond)
+    let Some(vfs) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond)
         .and_then(|install| install.mount()) else { return };
     check_installed_command_options(&vfs, &[
         ("fconst", true, Act::OpenBuild),
@@ -2261,7 +2261,7 @@ fn installed_a2_command_options_follow_producer_defaults_and_unit_roles() {
 
 #[test]
 fn installed_fo4_builders_keep_their_authored_command_options() {
-    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily)
+    let Some(vfs) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily)
         .filter(|install| install.mod_string() == "Fleet Ops 4.0")
         .and_then(|install| install.mount()) else { return };
     check_installed_command_options(&vfs, &[
@@ -2325,7 +2325,7 @@ fn installed_a2_command_parity_roles_read_authored_odfs() {
     use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
     use sta_sim::{Sim, Vec3};
 
-    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::StockSecond)
+    let Some(vfs) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond)
         .and_then(|install| install.mount()) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let db = Arc::new(ContentDb::load(&vfs, &index).unwrap().0);
@@ -2554,7 +2554,7 @@ fn the_movie_panel_and_the_window_read_the_same_keys_and_the_window_goes_quiet_w
     // `render::action_camera::tests::the_cameras_go_quiet_while_a_clip_plays_in_the_panel`.
 }
 
-/// Install-gated (`STA64_TEST_A2_STOCK_INSTALL`, `STA64_TEST_ROOTS_INSTALL` or `STA64_TEST_INSTALL`,
+/// Install-gated (`STA64_TEST_A2_STOCK_INSTALL` or `STA64_TEST_ROOTS_INSTALL`,
 /// read at run time, no numbers committed): for every mounted `gui_*.cfg`, the window exists exactly
 /// when the layout declares a visible cinematic panel; then its frame pieces and its still picture
 /// resolve in the install's GUI sprite tables. A layout that declares it off yields no window.
@@ -2896,7 +2896,7 @@ fn an_install_formations_menu_replaces_the_shared_formations_opener() {
 #[test]
 fn installed_stock_formation_orders_reach_a_moving_group() {
     use crate::input::orders::{Ground, OrderOut, OrderTargets, ground_order};
-    use crate::testsupport::{Kind, find};
+    use sta_testkit::{Kind, find};
     use sta_sim::command::Command;
     use sta_sim::group::{GroupFormation, decode_content_formation_kind};
     use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
@@ -2990,7 +2990,7 @@ fn installed_stock_formation_orders_reach_a_moving_group() {
 fn installed_roots_bars_for_a_station_and_a_ship_follow_the_install_data() {
     use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
     use sta_sim::{Sim, Vec3};
-    let Some(vfs) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily)
+    let Some(vfs) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily)
         .filter(|install| install.active_mod.is_none())
         .and_then(|install| install.mount()) else { return };
     let (index, _) = sta_content::OdfIndex::build(&vfs);
@@ -3188,7 +3188,7 @@ fn installed_palette_buttons_without_art_are_blank_or_labelled() {
     let kinds = [Kind::ModFamily, Kind::StockSecond, Kind::Fo327, Kind::DominionWar, Kind::Evolution];
     let mut seen = std::collections::BTreeSet::new();
     for kind in kinds {
-        let Some(vfs) = crate::testsupport::find(kind).and_then(|found| found.mount()) else { continue };
+        let Some(vfs) = sta_testkit::find(kind).and_then(|found| found.mount()) else { continue };
         let (index, _) = sta_content::OdfIndex::build(&vfs);
         let db = Arc::new(ContentDb::load(&vfs, &index).unwrap().0);
         let (races, _) = sta_content::Races::load(&vfs, &index);

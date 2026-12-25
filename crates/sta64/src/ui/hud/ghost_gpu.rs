@@ -20,7 +20,7 @@ fn installed_ghost_is_readable_without_lights() {
         );
         return;
     }
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
     let vfs =
@@ -190,7 +190,7 @@ fn installed_ghost_is_readable_without_lights() {
         return;
     };
     eprintln!("ghost GPU adapter available: {}", adapter.name);
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!(
             "SKIP: only a software adapter is available ({})",
             adapter.name
