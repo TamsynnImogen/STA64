@@ -737,7 +737,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                 base: odf.i64("baseTargets").and_then(|v| i32::try_from(v).ok()).unwrap_or(1),
                 extra: odf.i64("maxExtraTargets").and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
                 primary: r.flag("usePrimaryTarget").unwrap_or(true), repeat_targets: r.flag("targetLoop").unwrap_or(false),
-                self_target: r.flag("targetSelf").unwrap_or(false), closest: r.flag("autoTargetClosest").unwrap_or(false),
+                self_target: r.flag("targetSelf").unwrap_or(false), closest: r.flag("autoTargetClosest").unwrap_or(true),
                 relation: mode("hitMode"), invalid: mode("hitInvalid"), cloaked: mode("hitCloaked"),
             });
         }
@@ -1568,6 +1568,11 @@ mod tests {
                 assert_eq!(p.visible_range, fo.then(|| Fixed::from_int(read)), "as written, {profile:?}");
             }
             assert_eq!(w.cannon_targets.map(|t| (t.primary, t.extra)), fo.then_some((false, 2)), "{profile:?}");
+            for (written, closest) in [("", true), ("autoTargetClosest = 1\n", true), ("autoTargetClosest = 0\n", false)] {
+                let odf = sta_odf::resolve("gun", &mut |_| Some(format!("classLabel = \"cannonimp\"\nbaseTargets = 2\n{written}"))).unwrap();
+                let targets = weapon_def_for_profile("gun", &odf, None, profile, false, &mut Vec::new()).0.cannon_targets;
+                assert_eq!(targets.map(|t| t.closest), fo.then_some(closest), "{written:?}, {profile:?}");
+            }
             assert_eq!((w.hull_impact.as_deref(), w.shield_impact.as_deref()), if fo { (Some("bang"), Some("fizz")) } else { (None, None) }, "{profile:?}");
             assert_eq!(p.suppress_retaliation, fo, "{profile:?}");
             let c = weapon_def_for_profile("veil", &cloak, None, profile, false, &mut Vec::new()).0;

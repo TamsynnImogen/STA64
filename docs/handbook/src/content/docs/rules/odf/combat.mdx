@@ -636,20 +636,19 @@ forceInvalidateTarget = 1
 lodShift = 250
 ```
 
-## Which units a multi-target cannon takes: `hitMode`, `hitInvalid`, `hitCloaked`
+## Which units a multi-target cannon takes: `hitMode`, `hitInvalid`, `hitCloaked`, `autoTargetClosest`
 
 A `cannonimp` weapon (Fleet Operations 3.x, 4.0 and Roots) looks for its further
 targets among the units in range. `hitMode` decides how:
 
 - `0` (the default) takes any enemy the ship could pick on its own: one its side
-  sees, that a mission has not taken off limits, and that is not marked (see
-  above), unless the weapon sets `ignoreValidAsTarget = 1`. `hitInvalid` and
-  `hitCloaked` do nothing here.
+  sees, that no nebula hides from it, that a mission has not taken off limits, and
+  that is not marked (see above). With `ignoreValidAsTarget = 1` the weapon takes
+  marked units too. `hitInvalid` and `hitCloaked` do nothing here.
 - `1` every unit, `2` all but allies, `3` all but enemies, `4` enemies, `5`
   allies, `6` the owner's own units. These modes ask the two keys below, and not
-  whether a mission has taken the unit off limits. Unlike the original, STA64 still
-  wants the ship's side to see the target in these modes, except a cloaked unit that
-  `hitCloaked` lets through and every unit with `hitInvalid` at `1` or `2`.
+  whether a mission has taken the unit off limits, whether the ship's side sees it or
+  whether a nebula hides it.
 
 | value | `hitInvalid` | `hitCloaked` |
 |---|---|---|
@@ -659,8 +658,12 @@ targets among the units in range. `hitMode` decides how:
 
 A unit whose class sets `invalidAsTarget` is marked for everyone. With a `hitMode`
 of `1` to `6`, a mark set for a player with a higher number than the ship's own
-counts too, as in the original. In Roots, ships of the `avoidanceClass` that
-fires from its cloak never count as cloaked here.
+counts too, as in the original. In 3.x and 4.0 a ship
+counts as cloaked while its cloak is still engaging or disengaging; in Roots only once
+it is fully cloaked, and ships of the `avoidanceClass` that fires from its cloak never do.
+
+The weapon takes the nearest units first, measured in 3D, unless it sets
+`autoTargetClosest = 0`.
 
 ```ini title="myburst.odf (weapon)"
 classLabel = "cannonimp"
