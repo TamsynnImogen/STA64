@@ -5,7 +5,7 @@
 
 // The crates below, under the names the files of this crate use (K5).
 use sta64_render::render;
-use sta64_shared::{app, clock, engine, shared, sim_link};
+use sta64_shared::{app, clock, shared, sim_link};
 
 pub mod input;
 pub mod ui;

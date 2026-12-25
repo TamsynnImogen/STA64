@@ -16,17 +16,18 @@ sta64_render.workspace = true
 sta64_shared.workspace = true
 sta_vfs.workspace = true
 sta_assets.workspace = true
+sta_bzn.workspace = true
 sta_mission.workspace = true
 sta_odf.workspace = true
 sta_sim.workspace = true
 sta_content.workspace = true
 sta_core.workspace = true
+getrandom.workspace = true
 image.workspace = true
 
 [dev-dependencies]
 sta_testkit.workspace = true
 sta_bench.workspace = true
-sta_bzn.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 bevy = { workspace = true, features = ["android-native-activity"] }
