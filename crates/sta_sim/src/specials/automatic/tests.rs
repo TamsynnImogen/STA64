@@ -717,7 +717,7 @@ fn a_craft_on_its_way_chooses_only_near_the_end_of_its_course() {
             for (doing, chooses) in [
                 (Standing, true), (Moving(-2000, None), false), (Moving(-600, None), true), (Moving(-600, Some(-2000)), false),
                 (Guarding(-3000), false), (Guarding(-300), true), (Attacking(-2000), true),
-                (Patrolling(-300, -3000), false), (Patrolling(-3000, -300), true), (Following(-3000), false), (Following(-300), true),
+                (Patrolling(-300, -3000), false), (Patrolling(-3000, -300), true), (Following(-3000), false), (Following(-500), true),
             ] {
                 let tag = format!("{profile:?} {control:?} {doing:?}");
                 let (mut sim, _, [craft, other], foe) = scene_with(
