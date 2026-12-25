@@ -1043,6 +1043,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&downed_shields.rows()).expect("snapshot serialises"));
         // Appended in the development format: the orders `replacementMaintainOrders` hands on.
         out.extend(postcard::to_allocvec(&self.replacements.orders.saved()).expect("snapshot serialises"));
+        // Appended in the development format: the spots computer craft without a yard retreat to.
+        out.extend(postcard::to_allocvec(&self.retreat_spots.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1827,6 +1829,12 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: the spots computer craft without a yard retreat to.
+        let (retreat_spots, rest): (Vec<(EntityId, crate::repair::retreat_spots::RetreatSpot)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -2265,6 +2273,7 @@ impl Sim {
             base_sites,
             threat_peaks,
             downed_shields: Default::default(),
+            retreat_spots: Default::default(),
             script_order: false,
             mine_cast: false,
             idle_seats,
@@ -2361,6 +2370,9 @@ impl Sim {
         sim.downed_shields = crate::repair::downed_shields::DownedShields::from_rows(downed_shields, &sim.units)
             .filter(|rows| armada2 || rows.is_empty())
             .ok_or_else(|| corrupt("downed shields"))?;
+        sim.retreat_spots = crate::repair::retreat_spots::RetreatSpots::from_rows(retreat_spots, &sim.units)
+            .filter(|rows| fo_hook || rows.is_empty())
+            .ok_or_else(|| corrupt("retreat spots"))?;
         if !sim.match_flags_valid() || sim.collect_latinum.is_some() && !sim.match_flags.is_empty() {
             return Err(corrupt("invalid Capture the Flag state"));
         }

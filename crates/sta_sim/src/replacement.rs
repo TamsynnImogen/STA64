@@ -1240,8 +1240,13 @@ impl Sim {
     /// falling back to its base ([`Sim::step_ai_retreat`]). `without` is no obstacle. The rule is the game's
     /// ([`OpenSpotRules`]).
     pub(crate) fn open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3) -> Vec3 {
+        self.open_spot_among(db, key, without, origin, Vec::new())
+    }
+
+    /// [`Sim::open_spot`] with `taken` as further obstacles, for the engine's search.
+    pub(crate) fn open_spot_among(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3, taken: Vec<site::Obstacle>) -> Vec3 {
         match OpenSpotRules::of(db.profile()) {
-            OpenSpotRules::Engine { tries } => self.engine_open_spot(db, key, without, origin, tries),
+            OpenSpotRules::Engine { tries } => self.engine_open_spot(db, key, without, origin, taken, tries),
             OpenSpotRules::Ring => self.ring_open_spot(db, key, without, origin),
         }
     }
@@ -1251,14 +1256,15 @@ impl Sim {
     /// ([`square_rings`]) and answers the first that lies strictly inside the map shrunk by `MAP_EDGE_BUFFER` and
     /// passes the class's placement test ([`site::spot_candidate`]), or the moved point when none does (read from the
     /// executable and the hooks, static).
-    fn engine_open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3, tries: usize) -> Vec3 {
+    fn engine_open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3, taken: Vec<site::Obstacle>, tries: usize) -> Vec3 {
         // Whole units toward zero (`Fixed` is 32.32; integer division truncates toward zero).
         const UNIT: i64 = 1 << 32;
         let buffer = db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO);
         let margin = Fixed::from_bits((buffer + Fixed::from_int(OPEN_SPOT_EDGE_EXTRA)).to_bits() / UNIT * UNIT);
         let start = crate::boundary::keep_on_map(origin, self.bounds, margin);
         let regions = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, region)| region);
-        let obstacles = self.production.site_obstacles(db, &self.units, |id| id == without, regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth);
+        let mut obstacles = taken;
+        obstacles.extend(self.production.site_obstacles(db, &self.units, |id| id == without, regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth));
         let inside = |at: Vec3| self.bounds.is_none_or(|(lo, hi)| {
             lo.x + buffer < at.x && at.x < hi.x - buffer && lo.z + buffer < at.z && at.z < hi.z - buffer
         });

@@ -21,7 +21,9 @@
 
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
+use super::retreat_spots::RetreatSpot;
 use super::rules::{DownedShieldRules, RetreatMeasure, RetreatRules, Retreats};
+use crate::combat::weapons::flat;
 use crate::command::{AlertState, Order};
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind};
@@ -39,15 +41,9 @@ const CREW_POOL_MIN: Fixed = Fixed::from_int(100);
 /// Default `crewRedStatus` (0.25) when the race ODF omits it (read from the executables, static).
 const DEFAULT_CREW_RED: Fixed = Fixed::from_bits(1 << 30);
 
-/// Within this of its open spot a craft counts as arrived and is not sent again. Accepted difference
-/// (docs/DIFFERENCES.md): the original has no such margin and counts the craft itself as an obstacle, so by its code
-/// a parked craft still below the threshold keeps moving from spot to spot (read from the executable and the hooks,
-/// static; not measured).
-const RALLY_ARRIVED_RANGE: Fixed = Fixed::from_int(200);
-
-/// Within this of the base site a craft looks for its spot once a second, each on its own tick: a craft parked beside a
-/// crowded base would otherwise search on every tick for as long as it is damaged. STA64's own.
-const NEAR_BASE: Fixed = Fixed::from_int(2000);
+/// Within this of its open spot a craft counts as arrived and is not sent. STA64's own, an accepted difference
+/// ([`super::retreat_spots`]).
+pub(super) const RALLY_ARRIVED_RANGE: Fixed = Fixed::from_int(200);
 
 fn fixed_ratio(num: Fixed, den: Fixed) -> Fixed {
     if den <= Fixed::ZERO {
@@ -85,26 +81,35 @@ impl Sim {
         self.script_ai_team(seat).unwrap_or_else(|| self.ai_seats.contains(&seat))
     }
 
-    /// The open spot at its side's current base the craft `id` falls back to: `None` without a base, and for a craft
-    /// that is there already. The craft itself blocks no spot, so a parked one stays.
-    fn fallback_spot(&self, db: &sta_content::ContentDb, id: EntityId) -> Option<Vec3> {
+    /// Whether the craft `id` without a yard looks for a spot at its side's current base ([`Sim::computer_base_site`])
+    /// on this tick: not without a base, nor once it is there. Each craft looks at most once a second, on a tick of its
+    /// own: a search can try every one of its points, and one that a target holds back repeats it. STA64's own; the
+    /// original searches on every step.
+    fn looks_for_spot(&self, id: EntityId) -> Option<Vec3> {
         let u = self.units.get(id)?;
         let site = self.computer_base_site(u.owner)?;
-        let arrived = |at| crate::combat::weapons::flat(u.pos, at).1 <= RALLY_ARRIVED_RANGE;
-        // At the site itself no search is needed.
-        if arrived(site) {
-            return None;
-        }
         let due = (self.clock + u64::from(id.0)).is_multiple_of(u64::from(TICK_HZ));
-        if !due && crate::combat::weapons::flat(u.pos, site).1 <= NEAR_BASE {
-            return None;
+        (due && !self.retreat_spots.holds(id, site) && flat(u.pos, site).1 > RALLY_ARRIVED_RANGE).then_some(site)
+    }
+
+    /// Send the craft `id` to an open spot at the base at `site`. The craft itself blocks no spot; the spots of others
+    /// on their way there are taken.
+    fn retreat_to_spot(&mut self, db: &sta_content::ContentDb, owner: PlayerId, id: EntityId, site: Vec3) {
+        let Some(u) = self.units.get(id) else { return };
+        let (def, pos) = (u.def, u.pos);
+        let to = self.open_spot_among(db, def, id, site, self.spots_taken(db, id));
+        if flat(pos, to).1 <= RALLY_ARRIVED_RANGE {
+            self.retreat_spots.take(id, RetreatSpot { site, at: pos, parked: true });
+        } else if self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false }) {
+            self.weapons.stop_attack(&self.units, owner, &[id]);
+            self.retreat_spots.take(id, RetreatSpot { site, at: to, parked: false });
         }
-        Some(self.open_spot(db, u.def, id, site)).filter(|&to| !arrived(to))
     }
 
     /// Evaluate AI-controlled craft for automatic retreat to repair (or FO fallback warp).
     pub(crate) fn step_ai_retreat(&mut self) {
         self.step_downed_shields();
+        self.step_retreat_spots();
         if self.ai_seats.is_empty() && self.ai_team.is_empty() {
             return;
         }
@@ -181,13 +186,13 @@ impl Sim {
             }
         }
 
-        // Where each would go, before the costlier idle picks: a craft parked at its base with no yard to go to is
-        // done here. `None` is a yard.
+        // Who goes to a yard (`None`) or to the base at a site, before the costlier idle picks: a craft parked at its
+        // base with no yard to go to is done here.
         let mut leaving: Vec<(PlayerId, EntityId, bool, Option<Vec3>)> = retreaters.into_iter().filter_map(|(owner, id, idle)| {
             if self.finds_yard(&db, id) {
                 Some((owner, id, idle, None))
             } else {
-                rules.warps_to_base_without_yard.then(|| self.fallback_spot(&db, id)).flatten().map(|to| (owner, id, idle, Some(to)))
+                rules.warps_to_base_without_yard.then(|| self.looks_for_spot(id)).flatten().map(|site| (owner, id, idle, Some(site)))
             }
         }).collect();
 
@@ -199,12 +204,10 @@ impl Sim {
             leaving.retain(|&(_, id, idle, _)| !idle || picks.binary_search_by_key(&id, |row| row.0).is_err());
         }
 
-        for (owner, id, _, spot) in leaving {
-            match spot {
+        for (owner, id, _, site) in leaving {
+            match site {
                 None => { self.apply_repair(owner, &[id], None, false); }
-                Some(to) => if self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false }) {
-                    self.weapons.stop_attack(&self.units, owner, &[id]);
-                },
+                Some(site) => self.retreat_to_spot(&db, owner, id, site),
             }
         }
     }
