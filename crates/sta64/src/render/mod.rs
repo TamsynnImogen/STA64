@@ -55,7 +55,7 @@ pub mod strategic;
 pub mod surfaces;
 pub mod team_colour_option;
 pub mod textures;
-#[cfg_attr(not(test), expect(dead_code, reason = "the baked font waits for its text material; until then only tests read it"))]
+#[expect(dead_code, reason = "the baked font waits for its text material; until then only tests read parts of it")]
 pub mod ui_font;
 pub mod units;
 mod turrets;
