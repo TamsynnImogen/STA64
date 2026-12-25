@@ -1,4 +1,4 @@
-# PR #0: Computer players plan with their free officers
+# PR #2733: Computer players plan with their free officers
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
