@@ -92,10 +92,13 @@ an obstacle counts as headway all the time.
   is asked to keep clear of the spot just ahead of the ship, so it picks the
   other side of the obstacle or another route.
 - After a further 40 seconds with no headway, the order ends as blocked.
+- A ship in a formation that cannot reach its place once the leader has arrived
+  leaves the formation after the 20 seconds and flies on by itself. The same 40
+  seconds then apply.
 
 The time does not run while a ship waits for a reason. This covers a ship waiting for a moving
 asteroid field to pass, a formation
-follower on its slot, the leader of a group held back by a member that cannot move, a ship
+follower while its leader is still on the way, the leader of a group held back by a member that cannot move, a ship
 queued at a repair yard, engines held by a special weapon, and a speed cap that
 holds the ship still. A slow ship needs less headway to count than a fast one.
 The rule is STA64's own and has no config entry. The Armada II planner also
