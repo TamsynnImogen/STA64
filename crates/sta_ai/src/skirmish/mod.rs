@@ -993,7 +993,7 @@ impl SkirmishController {
         }
         // The planner counts officers like a resource: what needs more than are free waits (read from the
         // executable, static, for the Armada II family; in the other games because the sim refuses it as well).
-        // `[0, 0]`: the match sets no limit. What needs none is never held up, as in the sim.
+        // `[0, 0]`: the match sets no limit (a limit of 0 with none in use looks the same). What needs none is never held up, as in the sim.
         let officers_free = |d: &sta_content::UnitDef, reserve: &Reserve| {
             let [used, limit] = me.officers;
             d.build.officers <= Fixed::ZERO || me.officers == [Fixed::ZERO; 2] || d.build.officers <= limit - used - reserve.officers
