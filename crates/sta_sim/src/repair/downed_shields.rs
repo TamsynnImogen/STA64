@@ -40,7 +40,8 @@ impl DownedShields {
 
     /// The snapshot record.
     pub(crate) fn rows(&self) -> Vec<(EntityId, Fixed)> {
-        self.0.iter().map(|(id, points)| (id, *points)).collect()
+        let DownedShields(rows) = self;
+        rows.iter().map(|(id, points)| (id, *points)).collect()
     }
 
     /// `None` unless ascending, without negative points and of units that exist.

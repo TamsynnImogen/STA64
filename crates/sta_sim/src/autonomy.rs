@@ -137,7 +137,8 @@ impl Autonomy {
     }
 
     pub(crate) fn to_rec(&self) -> AutonomyRec {
-        self.set.iter().map(|(id, l)| (id, *l)).collect()
+        let Autonomy { set } = self;
+        set.iter().map(|(id, l)| (id, *l)).collect()
     }
 
     /// `None` when rows are unordered, a level is above 2 or a row equals

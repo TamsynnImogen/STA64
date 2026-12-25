@@ -134,7 +134,7 @@ impl Economy {
     }
 
     pub(crate) fn beam_rows(&self) -> Vec<BeamRow> {
-        self.beams.iter().map(|(&id, c)| (id, c.res, c.next_shot, c.ends.clone())).collect()
+        self.beams.iter().map(|(&id, BeamClock { res, next_shot, ends })| (id, *res, *next_shot, ends.clone())).collect()
     }
 
     /// Restore [`Self::beam_rows`]; `None` for rows out of order, with an unknown resource or a

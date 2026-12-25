@@ -167,9 +167,10 @@ impl Ammunition {
     }
 
     pub(crate) fn record(&self) -> Record {
+        let Ammunition { spent, activity } = self;
         Record {
-            spent: self.spent.iter().map(|(&id, &row)| (id, row)).collect(),
-            activity: self.activity.iter().map(|(&id, &row)| (id, row)).collect(),
+            spent: spent.iter().map(|(&id, &row)| (id, row)).collect(),
+            activity: activity.iter().map(|(&id, &row)| (id, row)).collect(),
         }
     }
 

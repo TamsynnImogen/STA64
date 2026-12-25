@@ -140,7 +140,9 @@ impl CraftNames {
     }
 
     pub(crate) fn rows(&self) -> Vec<(EntityId, CraftName)> {
-        self.iter().collect()
+        // `from_rows` counts `uses` again; every craft of a snapshot has had its turn (`scanned`).
+        let CraftNames { rows, uses: _, scanned: _ } = self;
+        rows.iter().map(|(id, n)| (id, *n)).collect()
     }
 
     /// Rebuild from a snapshot's rows once the units exist. `None` if a row names a unit that

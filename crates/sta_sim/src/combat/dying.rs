@@ -121,7 +121,8 @@ impl Dying {
     }
 
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Row)> {
-        self.rows.iter().map(|(id, r)| (id, *r)).collect()
+        let Dying { rows } = self;
+        rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
     /// The rows a snapshot taken at the end of a step holds (`tick` is the next tick):

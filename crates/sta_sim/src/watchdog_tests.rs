@@ -226,6 +226,85 @@ fn a_formation_on_a_long_detour_is_never_ended() {
     }
 }
 
+/// A formation of three wide craft whose leader arrives while a field of radius `r` that neither
+/// planner nor steering sees lies on one follower's slot. The formation is too wide to dissolve
+/// at its goal (ADR 0011 G10). With `nudged`, the leader is pushed to and fro once it has arrived,
+/// and every slot with it. Runs until well after both windows; the follower, the sim and the
+/// events of the run.
+fn follower_with_a_plugged_slot(r: i32, nudged: bool) -> (EntityId, Sim, Vec<SimEvent>) {
+    let goal = v(0, 6000);
+    let start = |regions: Vec<Region>, belts: Option<Vec3>| {
+        let mut sim = sim_with(regions, content(500, 120));
+        if let Some(at) = belts {
+            sim.belts = crate::belts::Belts::of_map(
+                &[BeltPath::new(vec![v(0, 0), v(0, 1)], Fixed::from_bits(1))],
+                &[AsteroidBelt { region: 0, path: 0, offset: at, t: Fixed::ZERO }],
+                &sim.regions,
+            );
+        }
+        let ships = [put(&mut sim, v(0, 0)), put(&mut sim, v(1000, 0)), put(&mut sim, v(0, -1000))];
+        go(&mut sim, &ships, goal, Some(MoveMode::Formation));
+        (sim, ships)
+    };
+    let (sim, ships) = start(Vec::new(), None);
+    let group = sim.groups.of_entity(ships[0]).expect("a group");
+    let leader = group.leader;
+    let follower = ships.into_iter().find(|s| *s != leader).unwrap();
+    let slot = group.member(follower).unwrap().offset;
+    let at = Vec3 { x: goal.x + slot.x, y: Fixed::ZERO, z: goal.z + slot.z };
+    assert!(gap(at, goal) > 700.0, "the slot must lie outside the dissolve distance: {slot:?}");
+    let plug = Region { kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Sphere { centre: at, radius: Fixed::from_int(r) } };
+    let (mut sim, _) = start(vec![plug], Some(at));
+    let mut events = Vec::new();
+    for i in 0..6 * (REPLAN + GIVE_UP) {
+        events.extend(sim.step(&[]).events);
+        if nudged {
+            let u = sim.units.get_mut(leader).unwrap();
+            if u.target.is_none() {
+                u.pos.x = u.pos.x + Fixed::from_int(if i % 2 == 0 { 2 } else { -2 });
+            }
+        }
+    }
+    (follower, sim, events)
+}
+
+/// A follower that cannot get to its slot once the leader has arrived leaves the formation and
+/// its order ends, reported, like any other craft's. (Nobody watched it before: it kept its order
+/// for good.)
+#[test]
+fn a_follower_stuck_short_of_its_slot_leaves_the_formation_and_its_order_ends() {
+    let (follower, sim, events) = follower_with_a_plugged_slot(50, false);
+    assert!(sim.unit(follower).unwrap().target.is_none(), "still on its order at {:?}", sim.unit(follower).unwrap().pos);
+    assert!(sim.groups.of_entity(follower).is_none(), "still in the formation");
+    let ended = events.iter().filter(|e| matches!(e, SimEvent::OrderAbandoned { id } if *id == follower)).count();
+    assert_eq!(ended, 1, "ended and reported once");
+    assert!(events.iter().any(|e| matches!(e, SimEvent::OrderBlocked { id } if *id == follower)));
+    assert_eq!(abandoned(&events), 1, "the others arrive");
+}
+
+/// The same for a follower so far from its slot that it flies its own way back (ADR 0011 G6): its
+/// order ends once. (It was given the same point again every time the watch ended it.)
+#[test]
+fn a_follower_stuck_on_its_own_way_back_to_the_slot_ends_once() {
+    let (follower, sim, events) = follower_with_a_plugged_slot(300, false);
+    assert!(sim.unit(follower).unwrap().target.is_none(), "still on its order at {:?}", sim.unit(follower).unwrap().pos);
+    assert!(sim.groups.of_entity(follower).is_none(), "still in the formation");
+    let ended = events.iter().filter(|e| matches!(e, SimEvent::OrderAbandoned { id } if *id == follower)).count();
+    assert_eq!(ended, 1, "ended and reported once");
+}
+
+/// The clock runs on while the idle leader is nudged and the slots shift with it: a follower that
+/// pushes its leader does not keep its own order alive. (Each shift restarted the row.)
+#[test]
+fn a_nudged_leader_does_not_keep_a_stuck_followers_order_alive() {
+    for r in [50, 300] {
+        let (follower, sim, events) = follower_with_a_plugged_slot(r, true);
+        assert!(sim.unit(follower).unwrap().target.is_none(), "still on its order at {:?} (field {r})", sim.unit(follower).unwrap().pos);
+        let ended = events.iter().filter(|e| matches!(e, SimEvent::OrderAbandoned { id } if *id == follower)).count();
+        assert_eq!(ended, 1, "ended and reported once (field {r})");
+    }
+}
+
 #[test]
 fn the_keep_out_stays_off_the_craft_and_the_goal() {
     let (pos, body, cell) = (v(0, 0), Fixed::from_int(75), Fixed::from_int(50));

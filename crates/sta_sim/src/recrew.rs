@@ -117,9 +117,10 @@ impl Recrews {
     }
 
     pub(crate) fn to_rec(&self) -> RecrewRec {
+        let Recrews { rows } = self;
         RecrewRec {
             version: 1,
-            rows: self.rows.iter().map(|(id, row)| (id, *row)).collect(),
+            rows: rows.iter().map(|(id, row)| (id, *row)).collect(),
         }
     }
 

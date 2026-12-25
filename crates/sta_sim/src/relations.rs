@@ -127,7 +127,8 @@ impl Relations {
     }
 
     pub fn to_rows(&self) -> RelationRows {
-        self.rows.iter().map(|((a, b), r)| (a.0, b.0, code(*r))).collect()
+        let Relations { rows } = self;
+        rows.iter().map(|((a, b), r)| (a.0, b.0, code(*r))).collect()
     }
 
     /// Rebuild from snapshot rows; an error naming the reason unless the rows ascend strictly,
@@ -205,7 +206,8 @@ impl EnemyOfAll {
 
     /// The snapshot record: the marked units in id order.
     pub(crate) fn rows(&self) -> Vec<EntityId> {
-        self.0.iter().copied().collect()
+        let EnemyOfAll(units) = self;
+        units.iter().copied().collect()
     }
 
     /// `None` for rows out of order, repeated or of an unknown entity.

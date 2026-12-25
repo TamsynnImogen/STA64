@@ -147,7 +147,8 @@ impl OrderRecords {
     }
 
     pub(crate) fn saved(&self) -> SavedOrders {
-        (self.orders.iter().map(|(id, order)| (id, *order)).collect(), self.queued.iter().map(|(id, ends)| (id, *ends)).collect())
+        let OrderRecords { orders, queued } = self;
+        (orders.iter().map(|(id, order)| (id, *order)).collect(), queued.iter().map(|(id, ends)| (id, *ends)).collect())
     }
 
     /// `None` unless ascending, for a game that records orders, and of and naming known units.
