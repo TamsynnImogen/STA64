@@ -72,20 +72,26 @@ pub(crate) fn reload_delay(delay: u64, jitter: bool, factor: Fixed, rng: &mut Rn
 
 /// CannonImp and numbered point defence state. The idle timer starts when the
 /// reload reaches zero (read from the executable, static).
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CannonProgress {
     pub(super) next: u32,
     pub(in crate::combat) reset_at: Option<u64>,
 }
 
 impl CannonProgress {
+    /// Is this a place in the numbered delay cycle of `weapon`?
+    pub(crate) fn fits(&self, db: &ContentDb, weapon: &sta_content::WeaponDef) -> bool {
+        fleet_ops_cycle(db, weapon).is_some_and(|cycle| (self.next as usize) < cycle.delays.len()
+            && self.reset_at.is_some() == (cycle.ready_idle_reset > 0))
+    }
+
     pub(super) fn shot(&mut self, tick: u64, cycle: &sta_content::def::CannonCycleDef, jitter: bool, factor: Fixed, rng: &mut Rng) -> u64 {
         reload_delay(self.next_delay(tick, cycle), jitter, factor, rng)
     }
 
     /// Only call for a committed shot. Each weapon class applies its own
     /// timer policy to the returned base delay.
-    pub(in crate::combat) fn next_delay(&mut self, tick: u64, cycle: &sta_content::def::CannonCycleDef) -> u64 {
+    pub(crate) fn next_delay(&mut self, tick: u64, cycle: &sta_content::def::CannonCycleDef) -> u64 {
         if self.reset_at.is_some_and(|reset| tick >= reset) {
             self.next = 0;
         }
@@ -201,6 +207,28 @@ impl Weapons {
         if let Some(mount) = self.mounts.get_mut(id).and_then(|m| m.get_mut(index)) {
             mount.ready = ready;
         }
+    }
+
+    /// The weapon `w` at hardpoint `index` of the effect object `id` has fired: its next shot waits its `shotDelay`, or
+    /// the next delay of its numbered cycle. Neither a crew nor an upgrade slows or speeds it.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::combat) fn reload_object_weapon(&mut self, tick: u64, db: &ContentDb, id: EntityId, count: usize, index: usize, w: &sta_content::WeaponDef, rng: &mut Rng) {
+        let key = (id, index as u8);
+        let cycle = fleet_ops_cycle(db, w);
+        let reload = match cycle {
+            Some(cycle) => self.cannon_cycles.entry(key).or_default().shot(tick, cycle, !w.ignore_shot_delay_effects, Fixed::ONE, rng),
+            None => shot_reload(db.weapon_features(w).weapon_shot_timing, w, Fixed::ONE, rng),
+        };
+        let ready = tick.saturating_add(reload);
+        self.set_mount_ready(id, count, index, ready);
+        if let Some(cycle) = cycle && let Some(progress) = self.cannon_cycles.get_mut(&key) {
+            progress.reset_at = (cycle.ready_idle_reset > 0).then(|| ready.saturating_add(cycle.ready_idle_reset - 1));
+        }
+    }
+
+    /// The granted `weapon` of `id` is gone; a class that is granted is never built in as well.
+    pub(crate) fn forget_granted(&mut self, id: EntityId, weapon: ContentKey) {
+        self.shift_nodes.retain(|&(unit, _), &mut (last, _)| unit != id || last != weapon);
     }
 
     pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {

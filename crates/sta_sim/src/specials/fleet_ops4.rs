@@ -5,6 +5,7 @@ use sta_content::{A2Effect, A2SpecialDef, ContentDb, Lookup, UnitDef, WeaponDef,
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, seconds_to_ticks};
 
 use super::{Effect, Shot, Status as A2Status};
+use crate::combat::weapons::CannonProgress;
 use crate::{Sim, SimEvent, command::{Subsystem, Target}, relations::Diplomacy, view::UnitFlags, world::{Entity, EntityKind}};
 
 const DISABLE: [Subsystem; 5] = [Subsystem::Weapons, Subsystem::Engines, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors];
@@ -41,6 +42,16 @@ pub(super) enum Status {
     ResourceOn(u8),
     /// The granted regeneration the effect's weapon names is switched on (it runs beside its grant).
     GrantRunning,
+    /// The place of the granted cannon the effect's weapon names in its numbered delay cycle (it runs beside its
+    /// grant).
+    GrantCycle(CannonProgress),
+}
+
+impl Status {
+    /// State of a granted weapon that ends with its grant.
+    fn of_grant(self) -> bool {
+        matches!(self, Status::GrantRunning | Status::GrantCycle(_))
+    }
 }
 
 pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) -> bool {
@@ -67,6 +78,7 @@ pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) 
     if matches!(status, Status::InitialCloak | Status::CloakShield) { return w.fleet_cloak.is_some(); }
     if status == Status::Reveal { return w.fleet_cloak_reveal > 0; }
     if status == Status::GrantRunning { return w.unordered_regeneration.is_some(); }
+    if let Status::GrantCycle(progress) = status { return progress.fits(db, w); }
     if status == Status::ExtraCooldown { return crate::combat::weapons::attacks_units(w); }
     if matches!(status, Status::Ramming(_)) { return w.a2_special.is_some_and(|rule| rule.effect.is_ram()); }
     let Some(rule) = w.uni_ordnance.as_deref() else { return false };
@@ -142,7 +154,13 @@ impl super::Specials {
 
     #[cfg(test)]
     pub(crate) fn add_fleet_extra_weapon(&mut self, target: EntityId, weapon: ContentKey, until: Tick) {
-        self.a2.record_effect(Effect { target, source: target, weapon, until, status: A2Status::Fleet(Status::ExtraWeapon(weapon)) });
+        self.add_fleet_extra_weapon_by(target, weapon, weapon, until);
+    }
+
+    /// The grant of `weapon` by the ordnance of `giver`; a match can only be loaded with one that names it.
+    #[cfg(test)]
+    pub(crate) fn add_fleet_extra_weapon_by(&mut self, target: EntityId, giver: ContentKey, weapon: ContentKey, until: Tick) {
+        self.a2.record_effect(Effect { target, source: target, weapon: giver, until, status: A2Status::Fleet(Status::ExtraWeapon(weapon)) });
     }
 
     pub(crate) fn fleet_extra_ready(&self, target: EntityId, weapon: ContentKey, now: Tick) -> bool {
@@ -152,6 +170,28 @@ impl super::Specials {
 
     pub(crate) fn fleet_cool_extra(&mut self, target: EntityId, weapon: ContentKey, until: Tick) {
         self.a2.record_effect(Effect { target, source: target, weapon, until, status: A2Status::Fleet(Status::ExtraCooldown) });
+    }
+
+    /// The place of the granted `weapon` in its numbered delay cycle; `None` before its first shot.
+    pub(crate) fn granted_cycle(&self, target: EntityId, weapon: ContentKey) -> Option<CannonProgress> {
+        self.a2.effects.iter().filter(|e| e.target == target && e.weapon == weapon).find_map(|e| match e.status {
+            A2Status::Fleet(Status::GrantCycle(progress)) => Some(progress),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn set_granted_cycle(&mut self, target: EntityId, weapon: ContentKey, progress: CannonProgress) {
+        let status = A2Status::Fleet(Status::GrantCycle(progress));
+        if let Some(row) = self.a2.effects.iter_mut()
+            .find(|e| e.target == target && e.weapon == weapon && matches!(e.status, A2Status::Fleet(Status::GrantCycle(_))))
+        {
+            row.status = status;
+            return;
+        }
+        let grant = self.a2.effects.iter().find(|e| e.target == target && e.status == A2Status::Fleet(Status::ExtraWeapon(weapon)));
+        if let Some(until) = grant.map(|e| e.until) {
+            self.a2.effects.push(Effect { target, source: target, weapon, until, status });
+        }
     }
 
     pub(crate) fn cancel_fleet_ram(&mut self, target: EntityId) {
@@ -464,10 +504,10 @@ impl Sim {
                             prior.source = source;
                             prior.weapon = weapon;
                             let until = prior.until;
-                            if let Some(on) = self.specials.a2.effects.iter_mut()
-                                .find(|e| e.target == target && e.weapon == key && e.status == A2Status::Fleet(Status::GrantRunning))
+                            for state in self.specials.a2.effects.iter_mut()
+                                .filter(|e| e.target == target && e.weapon == key && matches!(e.status, A2Status::Fleet(status) if status.of_grant()))
                             {
-                                on.until = until;
+                                state.until = until;
                             }
                             continue;
                         }
@@ -522,7 +562,8 @@ impl Sim {
 
     /// A granted weapon is built like any other, so it starts on its first wait (read from the executable, static).
     pub(crate) fn start_granted_wait(&mut self, db: &ContentDb, target: EntityId, weapon: ContentKey) {
-        // What is left of an earlier grant's reload went with that weapon.
+        // What is left of an earlier grant's reload, and its last firing node, went with that weapon.
+        self.weapons.forget_granted(target, weapon);
         self.specials.a2.effects.retain(|e| e.target != target || e.weapon != weapon || e.status != A2Status::Fleet(Status::ExtraCooldown));
         let Some(w) = db.weapon(weapon).filter(|w| crate::combat::weapons::attacks_units(w)) else { return };
         let wait = crate::combat::weapons::first_reload(db, w, &mut self.rng);
@@ -1119,6 +1160,33 @@ mod tests {
             hit(&mut sim, &db, source, target, ray);
             assert!(sim.specials.fleet_extra_ready(target, extra, sim.clock + 3 * HZ), "{profile:?}: a new weapon, a new wait");
             assert!(!sim.specials.fleet_extra_ready(target, extra, sim.clock + 3 * HZ - 1), "{profile:?}");
+        }
+    }
+
+    /// A longer grant keeps the weapon's place in its delay cycle, and a new one begins at the first delay.
+    #[test]
+    fn a_granted_cannons_cycle_lasts_as_long_as_its_grant() {
+        for profile in [Profile::FleetOps4, Profile::Fo4] {
+            let mut uni = rule(1, &[(9, 1.0, 2.0)]);
+            uni.extra_weapon = Some("fixture_extra".into());
+            uni.extra_timer_reset = false;
+            let (mut sim, db, source, target, ray) = uni_sim_of(profile, uni, |extra, _| {
+                extra.cannon_cycle = Some(sta_content::def::CannonCycleDef { delays: vec![3, 6], repeat_at: 0, ready_idle_reset: 0 });
+            });
+            let extra = db.key("fixture_extra").unwrap();
+            let cycle = db.weapon(extra).unwrap().cannon_cycle.clone().unwrap();
+            hit(&mut sim, &db, source, target, ray);
+            assert_eq!(sim.specials.granted_cycle(target, extra), None, "{profile:?}");
+            let mut place = CannonProgress::default();
+            place.next_delay(0, &cycle);
+            sim.specials.set_granted_cycle(target, extra, place);
+            hit(&mut sim, &db, source, target, ray);
+            run(&mut sim, &db, 3 * HZ);
+            assert_eq!(sim.specials.granted_cycle(target, extra), Some(place), "{profile:?}: past the first grant's end");
+            run(&mut sim, &db, 2 * HZ);
+            assert_eq!(statuses(&sim, target), vec![], "{profile:?}: gone with its grant");
+            hit(&mut sim, &db, source, target, ray);
+            assert_eq!(sim.specials.granted_cycle(target, extra), None, "{profile:?}: a new weapon");
         }
     }
 

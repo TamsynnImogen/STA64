@@ -945,6 +945,33 @@ fn a_solid_drifting_inside_a_fixed_one_does_not_build_every_tick() {
     assert!(cache.builds < 200, "{} builds for 2560 steps", cache.builds);
 }
 
+/// A big match has craft of many radii under way at once, each with its own grid: all of them stay
+/// in the cache, and none is built again on a later tick. On maps so large that they do not fit,
+/// the cache keeps within its budget.
+#[test]
+fn the_grids_of_a_match_with_many_body_sizes_are_built_once() {
+    use super::{Cache, GRID_CELLS};
+    let spec = |body: i32, side: u32| {
+        let mut s = creep_spec(sphere_at(Fixed::from_int(2000), Fixed::from_int(2000)));
+        s.body = Fixed::from_int(body);
+        (s.origin, s.width, s.height) = ((0, 0), side, side);
+        s
+    };
+    let mut cache = Cache::default();
+    for _tick in 0..3 {
+        for size in 0..100 {
+            // Radii a cell width apart, so that no two block the same cells.
+            cache.grid(spec(20 + size * 32, 256));
+        }
+    }
+    assert_eq!(cache.builds, 100);
+
+    for size in 0..40 {
+        cache.grid(spec(20 + size * 32, 512));
+        assert!(cache.grids.iter().map(|(_, g)| g.len()).sum::<usize>() <= GRID_CELLS);
+    }
+}
+
 /// Equal solids are not enough: any other input of the grid that differs builds, and what comes
 /// back is what a fresh build gives.
 #[test]
