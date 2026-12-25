@@ -300,7 +300,17 @@ impl Plugin for MediaPlugin {
             .add_systems(PreUpdate, skip_keys.after(InputSystems))
             .add_systems(
                 Update,
-                (mission::bridge, intake, drive, fit_overlays, duck_music).chain().in_set(GameSet::Ui),
+                (
+                    // The script waits for a movie from the frame it was asked for.
+                    mission::bridge.before_weak(crate::ui::presentation::MovieReplies),
+                    // A save asked for in the frame a movie starts is still made.
+                    intake.after_weak(crate::app::UiStep::SavePath),
+                    drive,
+                    fit_overlays,
+                    // A fullscreen movie mutes the music after the settings gave it its volume, not before.
+                    duck_music.after_weak(crate::ui::ingame_menu::apply_volumes),
+                )
+                    .chain().in_set(GameSet::Ui),
             );
     }
 }

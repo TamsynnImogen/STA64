@@ -289,7 +289,7 @@ impl Plugin for AudioPlugin {
             .add_systems(Update, remount_sound.after(GameSet::Ui).before(GameSet::Audio)
                 .run_if(resource_exists_and_changed::<crate::viewer::Mounted>)
                 .run_if(not(resource_added::<crate::viewer::Mounted>)))
-            .add_systems(Update, (sync_volumes, sync_distance_model, sync_listener, play_sounds, move_sources, play_script_sounds, stop_sounds, stop_script_sounds, fade_script_sounds, audio_test_key).chain().in_set(GameSet::Audio));
+            .add_systems(Update, (sync_volumes, sync_distance_model, sync_listener, play_sounds, move_sources, play_script_sounds, stop_sounds, stop_script_sounds, fade_script_sounds, audio_test_key).chain().in_set(GameSet::Audio).in_set(crate::app::AudioStep::Play));
         // Manual check: `sta64 --audio-test` plays a tone on each bus at startup, F9 repeats it.
         if tones {
             app.add_systems(Startup, test_tones);

@@ -151,7 +151,9 @@ impl Plugin for SfxPlugin {
             .init_resource::<SfxState>()
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_units)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_units)
-            .add_systems(Update, run_sfx.in_set(GameSet::Audio).before(play_sounds));
+            .add_systems(Update, run_sfx.in_set(GameSet::Audio).in_set(crate::app::AudioStep::Play)
+                // An event's sound is asked for before the voice that comments on it.
+                .before_weak(super::voices::VoiceRun).before(play_sounds));
     }
 }
 
