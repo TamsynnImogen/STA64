@@ -1,4 +1,4 @@
-# Slow ticks that come only once in a match (#0000)
+# Slow ticks that come only once in a match (#2804)
 
 ## Follow-ups
 
