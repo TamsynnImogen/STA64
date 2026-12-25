@@ -124,8 +124,9 @@ pub(super) fn fleet_ops_cycle<'a>(db: &ContentDb, weapon: &'a sta_content::Weapo
         } else {
             match db.profile() {
                 Profile::FleetOps4 | Profile::Fo4 | Profile::Native => true,
-                // Armada I and II have no such key.
-                Profile::Fo3 | Profile::Sta1Classic | Profile::Sta2Classic => false,
+                Profile::Fo3 => false,
+                // They have no such key.
+                Profile::Sta1Classic | Profile::Sta2Classic => false,
             }
         };
         supported && cycle.repeat_at < cycle.delays.len()
