@@ -1,4 +1,4 @@
-# PR #0: A given special leaves nothing behind that a save is refused for
+# PR #2726: A given special leaves nothing behind that a save is refused for
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
