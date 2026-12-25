@@ -37,7 +37,6 @@ mod media;
 mod render;
 mod shared;
 mod ui;
-#[cfg(test)]
 mod viewer;
 
 use app::LaunchConfig;

@@ -446,7 +446,8 @@ fn an_unreadable_folder_says_so_and_an_unreadable_entry_cannot_be_deleted() {
     let folder = PathBuf::from("/saves");
     let unreadable = Entry { file_name: "?".into(), path: folder, header: None, refusal: Some("cannot read".into()) };
     assert!(!unreadable.deletable());
-    assert!(entry("a.stasave", None).deletable());
+    let listed = Entry { file_name: "a.stasave".into(), path: PathBuf::from("a.stasave"), header: None, refusal: None };
+    assert!(listed.deletable());
 }
 
 /// A container version this build does not read: one past its own, so the test keeps holding

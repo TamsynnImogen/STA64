@@ -25,7 +25,7 @@ use crate::sim_link::SimLink;
 use crate::ui::hud::HudState;
 use crate::ui::hud::model::TargetMode;
 use crate::ui::ingame_menu::{InGameMenu, InGameMenuPlugin, MenuAct, MenuPage, MenuRoot, NetworkedMatch, OpenInGameMenu, PlayerPause};
-use crate::ui::theme::{Dropdown, KitFocus, click};
+use crate::ui::theme::{Dropdown, click};
 
 /// The map view's part, as in `game::flow_tests`: make the sim from the setup once the scene is gone.
 fn build_match(mut commands: Commands, active: Res<ActiveMatch>, link: Option<Res<SimLink>>, scene: Option<Res<MenuScene>>) {
