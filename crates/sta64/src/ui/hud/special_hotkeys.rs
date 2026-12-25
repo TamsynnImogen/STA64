@@ -31,7 +31,7 @@
 //! carry that very weapon, each at its first copy.
 
 use sta_content::{ContentDb, ContentKey, WeaponDef};
-use sta_sim::command::{CommandKind, Order, Target};
+use sta_sim::command::{CommandKind, Order};
 use sta_sim::specials::SpecialKind;
 use sta_sim::view::UnitFlags;
 use sta_sim::EntityId;
