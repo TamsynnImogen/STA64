@@ -4,7 +4,6 @@
 //! shows every widget.
 
 // The kit is for UI-04..08; the binary uses only the gallery for now.
-#![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
 #![allow(unused_imports)]
 
 mod gallery;

@@ -62,7 +62,7 @@ pub struct WorldTipParts {
 }
 
 /// A string-table lookup: the text of a key, the key itself when the table has none.
-pub type Lookup<'a> = &'a dyn Fn(&str) -> String;
+pub(crate) type Lookup<'a> = &'a dyn Fn(&str) -> String;
 
 fn separator(look: Lookup, key: &str, fallback: &str) -> String {
     let text = look(key);

@@ -76,7 +76,7 @@ pub(crate) fn select(w: &mut World, bar: Entity, index: usize) {
 }
 
 /// Click on a tab.
-pub fn click(w: &mut World, e: Entity) {
+pub(super) fn click(w: &mut World, e: Entity) {
     if w.get::<WidgetState>(e) == Some(&WidgetState::Disabled) {
         return;
     }

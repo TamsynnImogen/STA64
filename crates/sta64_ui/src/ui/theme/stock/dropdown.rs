@@ -187,7 +187,7 @@ pub(crate) fn choose(w: &mut World, e: Entity, index: usize) {
 }
 
 /// Click on a field or on one of its rows.
-pub fn click(w: &mut World, e: Entity) {
+pub(super) fn click(w: &mut World, e: Entity) {
     if w.get::<WidgetState>(e) == Some(&WidgetState::Disabled) {
         return;
     }

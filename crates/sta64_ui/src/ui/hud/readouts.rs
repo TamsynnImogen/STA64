@@ -22,7 +22,7 @@ pub(super) enum Readout {
 pub(super) struct ReadoutTarget(pub EntityId, pub Readout);
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ReadoutText {
+pub struct ReadoutText {
     label: (&'static str, &'static str),
     value: Value,
     /// The string-table keys of the officer requirement text (only for the officer readout).

@@ -62,7 +62,7 @@ pub fn checkbox(theme: &Theme, caption: &str, on: bool) -> impl Bundle {
 }
 
 /// Toggle a check box (the click and the Enter/Space activation).
-pub fn click(w: &mut World, e: Entity) {
+pub(super) fn click(w: &mut World, e: Entity) {
     if w.get::<WidgetState>(e) == Some(&WidgetState::Disabled) {
         return;
     }
