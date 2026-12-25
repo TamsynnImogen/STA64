@@ -500,7 +500,7 @@ pub struct SkirmishController {
     /// Size of the wave that goes next: drawn from the seeded generator
     /// between the AIP's minimum and the current ceiling.
     next_wave: usize,
-    /// Last tick an enemy fired at or hit each unit (AI-04).
+    /// Last attack on each unit, with its attacker, as point defence counts them (AI-04).
     pd_attacked: BTreeMap<EntityId, (Tick, EntityId)>,
     /// Units whose point defence is on, from `PointDefenceChanged`.
     pd_on: BTreeSet<EntityId>,
@@ -736,7 +736,6 @@ impl SkirmishController {
     fn absorb(&mut self, tick: Tick, events: &[SimEvent]) {
         let me = self.cfg.player;
         for e in events {
-            self.note_attack(tick, e);
             match e {
                 // The sim ended a move order it could not serve (the stuck-order
                 // watch: no nearer for a long while): forget it, so the next plan
@@ -1598,6 +1597,7 @@ pub enum Think {
 impl SkirmishController {
     /// [`Controller::think`] with the mode a mission script chose for the seat.
     pub fn think_as(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>, mode: Think) {
+        self.note_attacks(view, events);
         self.absorb(view.tick, events);
         // The engines choose the skirmish plans before any team's pass of the step.
         self.posture_step(view, out);
@@ -1624,7 +1624,7 @@ impl SkirmishController {
         }
         if regular {
             self.recycle_resources(view, me, out);
-            self.point_defence(view, me, out);
+            self.point_defence(view, out);
         }
     }
 }

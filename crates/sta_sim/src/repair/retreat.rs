@@ -15,7 +15,11 @@
 //!   `canShipyardRepair = 0`), the craft warps to an open spot at its computer player's current base
 //!   site ([`Sim::computer_base_site`]). A side that has founded no base has no fallback: the craft
 //!   fights on. Losing the base's stations does not clear the site.
-//! - Skips starbases, special-forces craft, craft with a live scripted job (interim),
+//! - An attack without a target ([`Sim::attacks_without_a_target`]) is an attack like any other, whoever ordered it:
+//!   the attack routine makes this check on every step and asks only for a computer's craft that is not special
+//!   forces. A mission script gives attack orders to special-forces craft alone, so those fight on (read from the
+//!   executable, static).
+//! - Skips starbases, special-forces craft, craft with another live scripted job (interim),
 //!   immobile/dying/unfinished craft, and craft already queued for repair. Armada I applies to
 //!   AI-owned craft only until bench-confirmed.
 

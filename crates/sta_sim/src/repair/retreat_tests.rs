@@ -457,15 +457,13 @@ fn an_armada_one_craft_under_a_shield_disruptor_saves_and_loads() {
 #[test]
 fn a_malformed_record_of_downed_shields_is_refused() {
     use crate::snapshot::chain;
-    // The last record but two before the build fingerprint.
-    const RECORD: usize = chain::LEN - 4;
     let scene = |profile| {
         let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |u| if u.odf == "fx_cruiser" { u.system_hit_points = [Fixed::from_int(100); 5]; });
         let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
         let ids = [0, 600].map(|z| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, z), AHEAD).unwrap());
         (sim.snapshot(), db, ids)
     };
-    let with = |bytes: &[u8], rows: Vec<(EntityId, Fixed)>| chain::with(bytes, RECORD, chain::enc(&rows));
+    let with = |bytes: &[u8], rows: Vec<(EntityId, Fixed)>| chain::with(bytes, chain::DOWNED_SHIELDS, chain::enc(&rows));
     let one = Fixed::ONE;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let (bytes, db, [a, b]) = scene(profile);
@@ -689,10 +687,8 @@ fn a_parked_craft_follows_its_side_to_a_new_base() {
 fn a_malformed_record_of_retreat_spots_is_refused() {
     use super::retreat_spots::RetreatSpot;
     use crate::snapshot::chain;
-    // The last record before the build fingerprint.
-    const RECORD: usize = chain::LEN - 2;
     let spot = RetreatSpot { site: Vec3::ZERO, at: v(75, 0), start: Fixed::from_int(500), parked: false };
-    let with = |bytes: &[u8], rows: Vec<(EntityId, RetreatSpot)>| chain::with(bytes, RECORD, chain::enc(&rows));
+    let with = |bytes: &[u8], rows: Vec<(EntityId, RetreatSpot)>| chain::with(bytes, chain::RETREAT_SPOTS, chain::enc(&rows));
     let scene = |profile| {
         let db = make_db(profile, RaceBoarding::default(), RaceRepair::default(), |_| {});
         let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
@@ -941,5 +937,35 @@ fn a_ship_that_attacks_without_a_target_retreats_too() {
             sim.step(&[]);
             assert!(sim.weapons.attack_of(ship).is_none() && sim.scripted.job(ship).is_none(), "{what}: the attack is over");
         }
+    }
+}
+
+/// A mission script's attack orders reach special-forces craft only, and those fight on.
+#[test]
+fn a_special_forces_ship_that_attacks_without_a_target_fights_on() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = make_db(
+            profile,
+            RaceBoarding { retreat_strength: fx(0.30), crew_retreat_ratio: fx(0.15), ..RaceBoarding::default() },
+            RaceRepair::default(),
+            |u| if u.odf == "fx_cruiser" { u.shields.max = Fixed::from_int(1500); u.sensor = Fixed::from_int(3000); },
+        );
+        let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+        sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let cruiser = db.key("fx_cruiser").unwrap();
+        let ship = sim.spawn_def(cruiser, PlayerId(1), v(0, 600), AHEAD).unwrap();
+        let enemy = sim.spawn_def(cruiser, PlayerId(2), v(0, 2000), AHEAD).unwrap();
+        let script = |kind| Command { player: PlayerId::SCRIPT, seq: 0, kind };
+        sim.step(&[
+            script(CommandKind::Edit(Edit::SpecialForces(ship, true))),
+            script(CommandKind::Order(Order::AttackAny { units: vec![ship] })),
+        ]);
+        sim.step(&[]);
+        assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "{profile:?}: attacks");
+        sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::from_int(150);
+        stamp_hit(&mut sim, ship);
+        sim.step(&[]);
+        assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}: stays");
+        assert!(sim.attacks_without_a_target(ship), "{profile:?}: fights on");
     }
 }

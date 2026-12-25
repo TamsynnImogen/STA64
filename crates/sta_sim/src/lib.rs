@@ -352,8 +352,8 @@ pub struct Sim {
     /// Mission-set relations between seats (SIM-63); in the digest once any exists.
     relations: relations::Relations,
     /// Units whose team just changed (SIM-29): `activateOnTeamChange` weapons
-    /// engage on the tick's weapon pass. Filled by the tick's commands and
-    /// drained by the same tick, so it is empty between ticks and not saved.
+    /// engage on the next weapon pass. A change by the tick's commands is drained by the
+    /// same tick, a capture by boarding by the next one (`snapshot::NextTickRec`).
     team_changes: Vec<EntityId>,
     /// Pending permanent owner changes. Drained in command order before
     /// simulation and after boarding, never persisted across tick boundaries.
@@ -1891,8 +1891,9 @@ impl WorldSource for Sim {
         self.victory.step(&self.units, self.content.as_deref(), &self.warp_ins, &mut captured, undecided, &mut self.events,
             |u| self.specials.temporarily_controlled_by(u, self.clock));
         if self.script_paused {
-            // Between ticks nothing is pending: the weapons pass that reads this list is not run, so
-            // a team change in a pause does not switch on `activateOnTeamChange` weapons (TODO.md).
+            // The weapons pass that reads this list is not run, and the list is not kept for the end
+            // of the pause: a team change in a pause does not switch on `activateOnTeamChange`
+            // weapons (TODO.md).
             self.team_changes.clear();
             return self.end_tick();
         }

@@ -665,6 +665,24 @@ fn kind_from(b: u8) -> Option<EntityKind> {
     })
 }
 
+/// What a tick leaves for the next one to take in.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct NextTickRec {
+    /// Units captured by boarding: their `activateOnTeamChange` weapons engage on the next weapon pass.
+    team_changes: Vec<EntityId>,
+    /// Cloaks that engaged as a yard finished the craft: said by the next cloak step.
+    cloak_starts: Vec<crate::specials::CloakStart>,
+    last_targets: crate::combat::weapons::LastTargets,
+    // A step in which a script pauses the match ends after its orders: these, and `cloak_starts`,
+    // then wait for the end of the pause.
+    recloaks: Vec<crate::specials::RecloakDue>,
+    first_waits: Vec<(EntityId, usize, u64)>,
+    /// Miners an order took off their work: said by the next economy step.
+    miners: Vec<EntityId>,
+    /// The craft inside a nebula whose entry voice was said, ascending.
+    nebula_latch: Vec<EntityId>,
+}
+
 impl EntityRec {
     fn of(e: &Entity) -> EntityRec {
         let &Entity {
@@ -829,15 +847,13 @@ impl Sim {
             // Set and cleared around one command.
             script_order: _,
             mine_cast: _,
-            // A known gap: a craft captured by boarding waits here for the next tick, and a save made
-            // in between loses it (docs/todo).
-            team_changes: _,
+            team_changes: _, // `next_tick_rec`
             // Empty between ticks.
             owner_changes: _,
             // `restore_ship_upgrade_memo` works it out from the units.
             ship_upgrades: _,
-            // Memos, except `nav::Cache::nebula_latch`, a known gap: after a load the nebula entry
-            // voice can be said once more (docs/todo). New fields of the cache are not checked here.
+            // Memos, except `nav::Cache::nebula_latch` (`next_tick_rec`). New fields of the cache are
+            // not checked here.
             nav: _,
         } = self;
         let (entities, next_entity) = units.saved();
@@ -1047,8 +1063,22 @@ impl Sim {
         out.extend(postcard::to_allocvec(&retreat_spots.rows()).expect("snapshot serialises"));
         // Appended in the development format: the attacks without a target that close in (`watchdog`).
         out.extend(postcard::to_allocvec(&watchdog.closing_rec()).expect("snapshot serialises"));
+        // Appended in the development format: what a tick leaves for the next one.
+        out.extend(postcard::to_allocvec(&self.next_tick_rec()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
+    }
+
+    pub(crate) fn next_tick_rec(&self) -> NextTickRec {
+        NextTickRec {
+            team_changes: self.team_changes.clone(),
+            cloak_starts: self.specials.started.clone(),
+            last_targets: self.weapons.last_targets(),
+            recloaks: self.specials.recloak_due.clone(),
+            first_waits: self.weapons.first_waits.clone(),
+            miners: self.economy.announce.clone(),
+            nebula_latch: self.nav.nebula_latch.clone(),
+        }
     }
 
     /// Restore and compute the digest used at capture time. A snapshot
@@ -1843,6 +1873,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: what a tick leaves for the next one.
+        let (next_tick, rest): (NextTickRec, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         if !flyby_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
             return Err(corrupt("fly-by runs for content of a game without them"));
         }
@@ -2339,7 +2375,7 @@ impl Sim {
             switches,
             relations,
             attrs,
-            team_changes: Vec::new(),
+            team_changes: next_tick.team_changes,
             owner_changes: Vec::new(),
             appearance_factions,
             colonies,
@@ -2370,6 +2406,15 @@ impl Sim {
             return Err(corrupt("invalid Armada I multiplayer victory state"));
         }
         sim.victory.armada_one = armada_one_victory;
+        if next_tick.nebula_latch.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(corrupt("craft inside a nebula"));
+        }
+        sim.nav.nebula_latch = next_tick.nebula_latch;
+        sim.specials.started = next_tick.cloak_starts;
+        sim.specials.recloak_due = next_tick.recloaks;
+        sim.weapons.first_waits = next_tick.first_waits;
+        sim.economy.announce = next_tick.miners;
+        sim.weapons.restore_last_targets(next_tick.last_targets).ok_or_else(|| corrupt("current targets of the last tick"))?;
         let armada2 = sim.content.as_deref().is_some_and(|db| db.profile().is_armada2());
         if !undecided_seats.is_empty() && !armada2 || !sim.victory.restore_undecided(undecided_seats, &sim.players) {
             return Err(corrupt("invalid undecided seats"));
@@ -2536,6 +2581,9 @@ mod subsystem_tests;
 #[cfg(test)]
 #[path = "snapshot/transport_tests.rs"]
 mod transport_tests;
+#[cfg(test)]
+#[path = "snapshot/every_tick_tests.rs"]
+mod every_tick_tests;
 #[cfg(test)]
 #[path = "snapshot/attrs_tests.rs"]
 mod attrs_tests;
@@ -3057,28 +3105,8 @@ mod tests {
 
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
-        // Format 127 ends before the records appended in the development format, here sixteen empty
-        // lists and an unset game speed: the special energy maximums, the resource node flags, the script-written objects
-        // (three lists), the crew trade tally, the craft-system fields, the seen nodes and the draw
-        // scales and seat colours (two lists), the remembered drop-off stations and the computer
-        // players' resource plans, then the script's unset game speed, the invincible flags and the
-        // converted Mine attacks, freight motions and `HardpointShift` nodes (four empty lists), and the
-        // build-time modifier (one byte, 100), then the mining shots, the mining difficulty, the
-        // invalid-target marks, the probe torpedoes, the enemy-of-all flags, the last-special
-        // beneficial flags, the kept replacement weapon orders and the replacement results warping in
-        // (eight empty lists), the map depth (one byte, the normal one), the computer players'
-        // build-time and cost handicaps (two empty lists), the unset unit cost modifier, the
-        // gates' last emptied queues (an empty map) and the computer players' scouting plans (an
-        // empty list), the computer seats whose plan skips the replacement tech test, the fly-by
-        // runs and the `warpIn` weapons' last points (three empty lists), the scripted-mission
-        // mark (one byte, false), the unowned scavengers' homes and pursuits (two empty lists), the
-        // script AI-team flags, the unowned scavengers on their way home with a tow, the computer
-        // players' base sites, the teams' peak threats, the seats out once the match is decided, the
-        // flights of Roots' artillery rounds, the craft whose weapons went down, the downed shields,
-        // the orders replacements hand on and the retreat spots (eleven empty lists, the orders having two).
-        assert_eq!(body[body.len() - 32], 100);
-        let mut numbered = body[..body.len() - 49].to_vec();
-        numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
+        // Format 127 ends before the records appended in the development format, which hold nothing here.
+        let numbered = chain::legacy(&bytes, chain::DEV_RECORDS, PRE_DEV_FORMAT);
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
     }
