@@ -422,12 +422,6 @@ pub(crate) fn segment_near(a: Vec3, b: Vec3, c: Vec3, r: Fixed) -> bool {
 /// not count): the planner's blocked-leg test, on the shape itself.
 fn leg_touches(a: Vec3, b: Vec3, shape: &Shape, clearance: Fixed) -> bool {
     use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
-    let (c, r) = shape_circle(shape);
-    let reach = r + clearance;
-    // Far from the leg's box: clear without the exact arithmetic.
-    if c.x + reach < a.x.min(b.x) || c.x - reach > a.x.max(b.x) || c.z + reach < a.z.min(b.z) || c.z - reach > a.z.max(b.z) {
-        return false;
-    }
     !keeps_clear(a, shape, clearance) || !leg_keeps_clear(a, b, shape, clearance)
 }
 
@@ -468,14 +462,6 @@ fn inside_shape(p: Vec3, shape: &Shape) -> bool {
             let square = |v: i64| u128::from(v.unsigned_abs()) * u128::from(v.unsigned_abs());
             square(x) + square(z) <= 1u128 << 64
         }),
-    }
-}
-
-/// A shape's bounding circle: an ellipse's, else [`circle`].
-fn shape_circle(shape: &Shape) -> (Vec3, Fixed) {
-    match shape {
-        Shape::Solid(solid) => circle(solid),
-        Shape::Ellipse(e) => (e.centre, e.bounding_radius()),
     }
 }
 
@@ -979,11 +965,6 @@ impl Sim {
         let mut goal = t;
         // Out of every solid by the clearance, as the grid blocks it, so the goal's cell is free.
         for s in &solids {
-            let (c, r) = shape_circle(s);
-            let r = r + clearance;
-            if (goal.x - c.x).abs() > r || (goal.z - c.z).abs() > r {
-                continue;
-            }
             let (dx, dz) = crate::spatial::push_from_shape(goal, clearance, s);
             goal.x = goal.x + dx;
             goal.z = goal.z + dz;
@@ -1009,8 +990,7 @@ impl Sim {
             // A round solid the target lies in (as SIM-21 sees it) is the target's own: SIM-21
             // flies to its edge. A box never is. A shield outline is only while the craft rests
             // against it: its contact region is not convex, so a craft clear of it may have no
-            // straight way to the edge point its target is pushed to. The cheap reject in
-            // `leg_touches` runs first.
+            // straight way to the edge point its target is pushed to.
             use crate::boundary::contact::keeps_clear;
             leg_touches(p, goal, s, clearance)
                 && match s {
