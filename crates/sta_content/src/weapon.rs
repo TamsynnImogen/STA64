@@ -36,7 +36,7 @@ use crate::Warning;
 
 mod specials;
 
-use specials::{AREA_LAUNCHER_TARGETS, a1_special, a2_special, fleet_cloak, fleet_special, hit_condition, is_area_launcher};
+use specials::{AREA_LAUNCHER_TARGETS, a1_special, a2_special, fleet_cloak, fleet_special, hit_condition, is_area_launcher, regeneration_rate};
 
 /// Ordnance classes that are drawn as a beam rather than flown.
 pub const BEAM_CLASSES: &[&str] = &["phaser", "utribeam", "unibeam", "pdlbeam", "holding_bm", "tractor_bm"];
@@ -577,6 +577,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     let class = ord_class.as_deref().filter(|c| !c.is_empty()).unwrap_or(&own).to_owned();
     let mut d = WeaponDef::new(name.trim().trim_end_matches(".odf"), &class, kind);
     d.class = ClassLabel::new(&class);
+    d.launcher = ClassLabel::new(&own);
     d.raw = std::sync::Arc::new(odf.clone());
     // The replacement weapon class exists in the Fleet Operations hooks only: Armada I and stock
     // Armada II have no such class and read none of its `replacement*` keys, so they are ignored on
@@ -706,6 +707,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     if fo_hook && own == "cannonimp" {
         d.always_deduct_values = r.flag("alwaysDeductValues").unwrap_or(false);
     }
+    // Only a grant (`extraWeapon`, a Fleet Operations hook key) gives such a weapon to a craft that runs it.
+    if fo_hook && own == "regeneration" && r.flag("special") != Some(true) {
+        d.unordered_regeneration = Some(regeneration_rate(&mut r));
+    }
     // `multiReqClass#`: counted by the weapon class of the Armada II family (read from the
     // executable, static).
     d.multi_ship = a2 && odf.str("multiReqClass0").is_some_and(|s| !s.is_empty());
@@ -791,6 +796,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.base.ignore_valid_as_target = None;
     }
     d.area_launcher = is_area_launcher(&own);
+    let max_targets = |r: &mut Reader| r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32);
     // The probe torpedo is an engine class in every Armada II family game: a non-special area launcher fires one
     // at each target it hits; it scans `rangeScan` around it for `lifeSpan`. Only Roots copies `detectCloak`
     // into its scanner (read from the executables, static).
@@ -808,9 +814,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         };
         d.probe = Some(crate::def::ProbeDef {
             scan, life, sees_cloaked,
-            max_targets: r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32),
+            max_targets: max_targets(&mut r),
             hit_condition: hit_condition(&mut r, &own),
         });
+    } else if profile.is_armada2() && d.area_launcher && d.base.special != Some(true) {
+        d.area_volley = Some(crate::def::AreaVolley { max_targets: max_targets(&mut r), hit_condition: hit_condition(&mut r, &own) });
     }
     if profile == crate::Profile::Sta1Classic && own == "areacannon" {
         use crate::def::{A1AreaCannon, A1AreaRelation};
@@ -1712,6 +1720,23 @@ mod tests {
         }
     }
 
+    /// A regeneration weapon without `special` keeps its rate under the Fleet Operations hooks only, and is no special.
+    #[test]
+    fn a_regeneration_without_special_keeps_its_rate_under_the_fleet_operations_hooks() {
+        let read = |text: &str, profile| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(text.to_owned())).unwrap();
+            let w = weapon_def_for_profile("w", &odf, None, profile, false, &mut Vec::new()).0;
+            (w.unordered_regeneration, w.a2_special.is_some())
+        };
+        for profile in crate::Profile::ALL {
+            let rate = |n| profile.has_fo_hook().then(|| Fixed::from_int(n));
+            assert_eq!(read("classLabel = \"regeneration\"\nregenModifier = 7\n", profile), (rate(7), false), "{profile:?}");
+            assert_eq!(read("classLabel = \"regeneration\"\n", profile), (rate(10), false), "{profile:?}: the class default");
+            assert_eq!(read("classLabel = \"regeneration\"\nspecial = 1\nregenModifier = 7\n", profile).0, None, "{profile:?}: a special");
+            assert_eq!(read("classLabel = \"launcher\"\nregenModifier = 7\n", profile), (None, false), "{profile:?}: another class");
+        }
+    }
+
     /// A weapon naming a `multiReqClass0` is a multi-ship weapon in the Armada II family.
     #[test]
     fn a_weapon_with_a_multi_ship_class_is_multi_ship_in_the_armada_two_family() {
@@ -2322,6 +2347,21 @@ mod look_tests {
             // A negative value is one the area cannon does not know; for the missile it is 0.
             assert_eq!(rule("areacannon", "hitCondition = -1\n", profile).1, Some((20, u32::MAX)), "{profile:?}");
             assert_eq!(rule("areamissile", "hitCondition = -1\n", profile).1, Some((20, 0)), "{profile:?}");
+        }
+    }
+
+    /// `class` is the ordnance's and `launcher` the weapon's own, so the two area launchers stay apart whatever they fire.
+    #[test]
+    fn a_weapon_keeps_its_launchers_class_beside_its_ordnances() {
+        let ordnance = sta_odf::resolve("bolt", &mut |_| Some("classLabel = \"phaser\"\n".to_owned())).unwrap();
+        for (class, missile) in [("areacannon", false), ("areamissile", true), ("cannon", false)] {
+            let launcher = sta_odf::resolve("fixture", &mut |_| Some(format!("classLabel = \"{class}\"\n"))).unwrap();
+            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+                let read = |ordnance| weapon_def_for_profile("fixture", &launcher, ordnance, profile, false, &mut Vec::new()).0;
+                let w = read(Some(&ordnance));
+                assert_eq!((w.class.0.as_str(), w.launcher_in(&["cannon", class]), w.launcher_in(&["phaser"]), w.is_area_missile()), ("phaser", true, false, missile), "{profile:?}");
+                assert_eq!((read(None).class.0.as_str(), read(None).launcher.0.as_str()), (class, class), "{profile:?}: without ordnance");
+            }
         }
     }
 

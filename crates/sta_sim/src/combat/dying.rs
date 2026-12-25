@@ -109,6 +109,11 @@ impl Dying {
         self.rows.remove(id);
     }
 
+    /// Is a unit dying by `id`?
+    pub(crate) fn killed_by(&self, id: EntityId) -> bool {
+        self.rows.iter().any(|(_, row)| row.by == Some(id))
+    }
+
     pub(crate) fn replace_attacker(&mut self, old: EntityId, new: EntityId) {
         for (_, row) in self.rows.iter_mut() {
             if row.by == Some(old) {

@@ -19,6 +19,20 @@ fn guarded() -> Sim {
     sim
 }
 
+/// A ward can go after the scripted orders of the tick were stepped: a save before the next tick loads.
+#[test]
+fn a_save_right_after_the_ward_is_gone_loads_and_its_guard_stops() {
+    let mut sim = guarded();
+    let (guard, ward) = sim.scripted.guards()[0];
+    assert!(sim.retire(ward));
+    let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(back.digest(), sim.digest());
+    assert!(sim.scripted.job(guard).is_none() && sim.unit(guard).unwrap().target.is_none());
+    for _ in 0..3 {
+        assert_eq!(crate::WorldSource::step(&mut back, &[]), crate::WorldSource::step(&mut sim, &[]));
+    }
+}
+
 #[test]
 fn armada_one_map_light_switches_round_trip_and_can_be_cleared() {
     use crate::command::Edit;

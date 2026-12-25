@@ -246,7 +246,7 @@ impl Sim {
     /// special's cooldown row.
     pub(crate) fn a2_switch_off_dropped(&self, db: &ContentDb, id: EntityId, slot: u8, w: &WeaponDef) -> bool {
         db.profile().is_armada2()
-            && matches!(w.class.0.as_str(), "toggleweapon" | "areacannon" | "areamissile")
+            && w.launcher_in(&["toggleweapon", "areacannon", "areamissile"])
             && self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
                 .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
     }

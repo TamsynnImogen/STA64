@@ -7,7 +7,7 @@
 
 use sta_core::{Fixed, Vec3};
 
-use crate::def::{DefRef, FireArc, Hardpoint, LaunchPoint, MoveStats, ShieldDef, UnitDef, WeaponDef, WeaponKind};
+use crate::def::{ClassLabel, DefRef, FireArc, Hardpoint, LaunchPoint, MoveStats, ShieldDef, UnitDef, WeaponDef, WeaponKind};
 use crate::features::{Features, Profile};
 use crate::map::{MapDef, MapObject, Region, RegionKind, RegionShape, Scenery, SceneryLight, SceneryPlanet, StartPos};
 use crate::ContentDb;
@@ -45,6 +45,7 @@ pub fn db() -> ContentDb {
     let features = Features { directional_shields: true, fire_arcs: true, point_defense_cycles: true, ..Default::default() };
 
     let mut beam = WeaponDef::new("fx_beam", "phaser", WeaponKind::Beam);
+    beam.launcher = ClassLabel::new("cannon");
     beam.range = n(600);
     beam.damage = n(20);
     beam.refire = 45;
@@ -53,6 +54,7 @@ pub fn db() -> ContentDb {
     beam.fx = Some("fx_beam_red".into());
 
     let mut torpedo = WeaponDef::new("fx_torpedo", "photontorpedo", WeaponKind::Projectile);
+    torpedo.launcher = ClassLabel::new("launcher");
     torpedo.range = n(900);
     torpedo.damage = n(60);
     torpedo.refire = 90;
@@ -62,6 +64,7 @@ pub fn db() -> ContentDb {
     torpedo.ordnance_name = Some("fx_torpedo_ord".into());
 
     let mut pd = WeaponDef::new("fx_pd", "pphaser", WeaponKind::PointDefence);
+    pd.launcher = ClassLabel::new("pointdefenselaser");
     pd.range = n(250);
     pd.damage = n(5);
     pd.refire = 10;
