@@ -14,7 +14,7 @@
 //! - **Flight.** A scout that is not at red alert, was hit by an enemy within the last second and
 //!   is not already fleeing flies to its flee point once; reaching it (or stalling, or a new point)
 //!   ends the flight. The flee point is next to the nearest own shipyard or starbase that is not
-//!   derelict (on the line from it to the scout, [`YARD_CLEARANCE`] times both radii from its
+//!   derelict (on the line from it to the scout, [`YARD_CLEARANCE`] times both class radii from its
 //!   centre), or the scout's own position without one. A computer player's scout takes the first
 //!   live `nebulaType` 4 nebula of the map instead, in map order whatever its distance: the
 //!   engine's nearest-refuge search keeps a flag where the distance belongs, so the first
@@ -42,7 +42,7 @@ const STALL_SECONDS: u64 = 6;
 /// Random map points tried before the last one stands (an engine constant; read from the
 /// executable, static).
 const POINT_TRIES: usize = 100;
-/// The flee point's distance from the yard's centre, in the two bounding radii summed (an engine
+/// The flee point's distance from the yard's centre, in the two class radii summed (an engine
 /// constant, 1.2; read from the executable, static).
 const YARD_CLEARANCE: Fixed = Fixed::from_bits(5_153_960_755);
 
@@ -190,7 +190,7 @@ impl Sim {
 
     fn scout_flee_point(&self, id: EntityId, pos: Vec3, owner: PlayerId) -> Vec3 {
         let Some(db) = self.content.as_deref() else { return pos };
-        let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
+        let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.class_radius());
         let own = self.units.get(id).map_or(Fixed::ZERO, radius);
         let mut nearest: Option<(u128, &crate::world::Entity)> = None;
         for yard in self.units.iter() {

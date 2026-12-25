@@ -167,7 +167,11 @@ Every game but Armada I tests a station site in three layers:
   corner, both included, so two boxes may be refused while still apart, and a
   box that ends exactly on a cell line also covers the cell past it.
 - **Other objects.** The box with side buffers but without `footPrintBuffer`
-  must not overlap another object. Starbases (`is_starbase = 1`) are passed
+  must not overlap another object. An object here is a square round the centre
+  of its shape, as wide as its shield ellipsoid at its widest plus `shieldPad`
+  on both sides; an existing station counts as this square too, not as its own
+  box. So a long, thin station keeps others further from its long sides than
+  its box suggests. Starbases (`is_starbase = 1`) are passed
   over here: they keep others away through the grid only. On the deep map depth
   this layer also looks at height; see below.
 

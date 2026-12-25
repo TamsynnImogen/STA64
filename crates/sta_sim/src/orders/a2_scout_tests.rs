@@ -61,6 +61,7 @@ fn game(profile: Profile) -> (Sim, Arc<ContentDb>) {
     let mut yard = UnitDef::new("st_yard", "shipyard");
     yard.race = "st".into();
     yard.radius = n(100);
+    yard.build_radius = n(130);
     yard.hull = n(10_000);
     builder = builder.unit(yard).unit(refuge("st_haven", 4)).unit(refuge("st_cloud", 0));
     let mut rules = base.rules().clone();
@@ -192,8 +193,8 @@ fn armada_one_scouts_ignore_the_plan() {
     assert!(flat(sim.unit(s).unwrap().pos, v(0, 0)) > n(20), "Armada I's own scout order still explores");
 }
 
-/// The engine's flee point beside a yard: on the line from the yard to the scout, the two radii
-/// times 1.2 from the yard's centre.
+/// The engine's flee point beside a yard: on the line from the yard to the scout, the two class
+/// radii times 1.2 from the yard's centre.
 fn beside_yard(yard: Vec3, scout: Vec3, reach: Fixed) -> Vec3 {
     let (dx, dz) = (scout.x - yard.x, scout.z - yard.z);
     let length = (dx * dx + dz * dz).sqrt();
@@ -225,7 +226,7 @@ fn a_scout_not_at_red_flees_beside_its_yard_when_hit_and_a_computer_scout_into_t
         hit_now(&mut sim, mine);
         hit_now(&mut sim, computer);
         run(&mut sim, Vec::new(), 1);
-        let reach = (n(100) + n(12)) * Fixed::from_f64(1.2);
+        let reach = (n(130) + n(12)) * Fixed::from_f64(1.2);
         let expected = beside_yard(yard_at, mine_at, reach);
         let (aim, fleeing) = job(&sim, mine);
         assert!(fleeing && flat(aim.unwrap(), expected) < n(2), "{profile:?}: {aim:?} is not beside the yard ({expected:?})");

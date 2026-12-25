@@ -107,7 +107,7 @@ fn wanted(
         if EntityKind::hidden(def) || kind == EntityKind::Projectile {
             continue;
         }
-        if let Some(bounds) = site::oriented_obstacle_bounds(db, unit.def, unit.pos, unit.heading) {
+        if let Some(bounds) = site::marked_bounds(db, unit.def, unit.pos, unit.heading) {
             let pose = bounds_pose(bounds);
             if pose.half.min_element() > 0.0 {
                 out.insert(FootprintKey::Sim(unit.id), pose);

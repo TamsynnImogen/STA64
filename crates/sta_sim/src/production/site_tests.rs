@@ -78,6 +78,50 @@ fn object_test_ignores_the_footprint_buffer() {
     }
 }
 
+/// [`stations`] with one class's hull radius, class radius and the centre of its shape set.
+fn shaped(profile: Profile, name: &str, odfs: &[(&str, &str)], (hull, class): (i32, i32), centre: Vec3) -> ContentDb {
+    let mut builder = ContentDb::builder().profile(profile);
+    for unit in stations(profile, odfs).units() {
+        let mut unit = unit.clone();
+        if unit.odf == name {
+            (unit.radius, unit.build_radius) = (Fixed::from_int(hull), Fixed::from_int(class));
+            unit.shield_geometry = Some(sta_content::def::ShieldGeometry { centre, axes: Vec3::from_f32([50.0, 10.0, 50.0]) });
+        }
+        builder = builder.unit(unit);
+    }
+    builder.build().unwrap()
+}
+
+/// The object layer keeps a site off an existing station by the square of its class radius round the centre of its
+/// shape, not by its box; the grid still takes the box. Read from the executable, static.
+#[test]
+fn an_existing_object_blocks_by_the_square_of_its_class_radius() {
+    let bare = yard(0);
+    let odfs = [("old", bare.as_str()), ("bare", bare.as_str())];
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        // The new yard's box reaches 50 from its centre. The old one's square, above and below its own box.
+        for (hull, class) in [(20, 80), (90, 40)] {
+            let db = shaped(profile, "old", &odfs, (hull, class), v(30, 0));
+            let (east, west, north) = (30 + class + 50, 30 - class - 50, class + 50);
+            for (free, taken) in [(v(east, 0), v(east - 1, 0)), (v(west, 0), v(west + 1, 0)), (v(30, north), v(30, north - 1)), (v(30, -north), v(30, 1 - north))] {
+                assert_eq!(place(&db, "bare", free, &[("old", v(0, 0))]), Ok(()), "{profile:?}, class {class}: {free:?}");
+                assert_eq!(place(&db, "bare", taken, &[("old", v(0, 0))]), Err(SiteError::Blocked), "{profile:?}, class {class}: {taken:?}");
+            }
+            // The centre turns with the object.
+            let old = db.key("old").unwrap();
+            let body = obstacle(&db, old, v(0, 0), (Fixed::ONE, Fixed::ZERO), MapDepth::Normal).unwrap().body.unwrap();
+            assert_eq!(body, Bounds::centered(v(0, -30), Fixed::from_int(class), Fixed::from_int(class)), "{profile:?}, class {class}");
+        }
+    }
+    // Armada I and Native keep the footprint, whatever the class radius.
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let db = shaped(profile, "old", &odfs, (20, 80), v(30, 0));
+        let old = db.key("old").unwrap();
+        let body = obstacle(&db, old, v(0, 0), site::FORWARD, MapDepth::Normal).unwrap().body;
+        assert_eq!(body, Some(site::placement_bounds(&db, old, v(0, 0), site::FORWARD)), "{profile:?}");
+    }
+}
+
 #[test]
 fn map_edge_keeps_the_buffered_footprint_inside_the_margin() {
     let padded = yard(20);

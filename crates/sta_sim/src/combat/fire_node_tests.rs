@@ -345,3 +345,23 @@ fn a_mount_whose_weapon_changed_forgets_the_last_node() {
         assert_eq!(first, Some(expected), "last fired by {last_weapon:?}");
     }
 }
+
+/// The planet blocks by its class radius, larger or smaller than the hull circle.
+#[test]
+fn a_planet_blocks_a_line_by_its_class_radius() {
+    for profile in A2 {
+        for (hull, class) in [(25, 60), (60, 25)] {
+            let mut planet = UnitDef::new("fx_world", "planet");
+            planet.planet_role = Some(sta_content::PlanetRole::Producer);
+            (planet.radius, planet.build_radius) = (Fixed::from_int(hull), Fixed::from_int(class));
+            let db = Arc::new(ContentDb::builder().profile(profile).unit(planet).build().unwrap());
+            let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Idle };
+            let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: Arc::clone(&db), players: vec![seat], options: GameOptions::default() });
+            sim.spawn_def(db.key("fx_world").unwrap(), crate::world::NEUTRAL, v3(0, 200), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let planets = crate::combat::fire_node::Planets::of(&db, &sim.units);
+            // A line that passes the centre at `off`.
+            let blocked = |off: i32| planets.block(v3(off, 0), v3(off, 400), EntityId::NONE);
+            assert!(blocked(class - 1) && !blocked(class + 1), "{profile:?}: hull {hull}, class {class}");
+        }
+    }
+}
