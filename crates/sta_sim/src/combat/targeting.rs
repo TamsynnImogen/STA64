@@ -51,7 +51,7 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::damage::Subsystems;
-use super::rules;
+use super::rules::{self, ScoreAgainst, TargetChoice};
 use crate::event::SimEvent;
 use crate::relations::Side;
 use crate::view::UnitFlags;
@@ -173,12 +173,10 @@ fn saturating_div(a: Fixed, b: Fixed) -> Fixed {
 pub(crate) fn score(db: &ContentDb, t: &Entity) -> Fixed {
     let power = db.unit(t.def).and_then(|d| d.attack_power).unwrap_or_else(default_attack_power);
     let shields = t.shields.now.iter().fold(Fixed::ZERO, |a, s| a + *s);
-    if db.profile().has_fo_hook() {
-        saturating_div(power, t.hull[0] + shields)
-    } else if shields >= Fixed::ONE {
-        saturating_div(power, shields)
-    } else {
-        power
+    match TargetChoice::of(db.profile()).score {
+        ScoreAgainst::HullAndShields => saturating_div(power, t.hull[0] + shields),
+        ScoreAgainst::Shields if shields >= Fixed::ONE => saturating_div(power, shields),
+        ScoreAgainst::Shields => power,
     }
 }
 
@@ -188,8 +186,7 @@ pub(crate) fn score(db: &ContentDb, t: &Entity) -> Fixed {
 /// `fire`: `reach` is a weapon reach, tested as the weapons do
 /// ([`super::weapons::in_fire_reach`]); otherwise a scan distance, centre to centre.
 pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
-    // The floor is the Armada II family's; Armada I (paused) and Native keep STA64's earlier pick.
-    let floor = db.profile().is_armada2();
+    let floor = TargetChoice::of(db.profile()).has_a_score_floor;
     let mut out: Option<(Fixed, Fixed, &Entity)> = None;
     for t in candidates {
         if !(if fire { super::weapons::in_fire_reach(db, u, t, reach) } else { in_scan_reach(db, u, t, reach) }) {
@@ -240,7 +237,7 @@ pub(crate) fn in_scan_reach(db: &ContentDb, u: &Entity, t: &Entity, reach: Fixed
 }
 
 fn squared_scan_distance(db: &ContentDb, u: &Entity, t: &Entity) -> Fixed {
-    if db.profile().is_armada2() {
+    if TargetChoice::of(db.profile()).scans_in_space {
         squared_distance_3d(u.pos, t.pos)
     } else {
         let (dx, dz) = (t.pos.x - u.pos.x, t.pos.z - u.pos.z);
