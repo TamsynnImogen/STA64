@@ -280,6 +280,9 @@ impl Sim {
         let flows = model.flows_through_waypoints();
         let mut on_way: Vec<(EntityId, Vec3)> = routed.to_vec();
         on_way.sort_by_key(|r| r.0);
+        // Followers of a formation move have no planned route (ADR 0011 G5): in a pocket they would fly to and fro
+        // for a long time. Where no way is clear they hold, and the group's own watch soon gives them a route.
+        let led: Vec<EntityId> = if self.groups.is_empty() { Vec::new() } else { self.units.iter().map(|u| u.id).filter(|&id| self.is_formation_follower_following(id)).collect() };
         let mut held = Vec::new();
         let mut blocked = Vec::new();
         for (index, (u, &ur)) in self.units.iter_mut().zip(&radii).enumerate() {
@@ -295,6 +298,7 @@ impl Sim {
                 Fixed::ZERO
             };
             let id = u.id;
+            let led = led.binary_search(&id).is_ok();
             let dock = self.economy.collision_dock_of(u.id);
             let mine = || obstacles.iter().filter(move |o| o.blocks(id, dock));
             let bars_goal = || obstacles.iter().filter(move |o| o.bars_goals_of(id, dock));
@@ -458,13 +462,14 @@ impl Sim {
                 }
             }
             // A craft slow enough for the flight model to end its order within `far` of its target.
-            let halts = model.arrival_speed(&u.stats).is_some_and(|slow| u.speed < slow);
-            let on_map = |point: Vec3| volume.is_none_or(|v| !v.check(point, false).outside);
+            let halts = !led && model.arrival_speed(&u.stats).is_some_and(|slow| u.speed < slow);
+            // A point it flies to though no straight way there is clear: any on the map.
+            let may_fly = |point: Vec3| !led && volume.is_none_or(|v| !v.check(point, false).outside);
             let Some((_, c, ring, solid)) = hit else {
                 // A point of the planner is only on the way. In a narrow way it can lie within `far`: a craft at
                 // rest would count it as reached and stand there, so it aims further on along the same bearing.
                 let on = away_from(p, t, far);
-                if halts && on != t && on_map(on) && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real) {
+                if halts && on != t && may_fly(on) && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real) {
                     if t == real {
                         held.push((u.id, real));
                     }
@@ -485,7 +490,7 @@ impl Sim {
                 Shape::Ellipse(ellipse) => ellipse_detours(p, dir, &ellipse.grown(ur + margin), t.y, far, aim)
                     .unwrap_or_else(|| detours(p, dir, c, ring, t.y, far, aim)),
             };
-            let unstopped = |points: &[Vec3]| points.iter().copied().find(|&point| on_map(point) && !stopped(point));
+            let unstopped = |points: &[Vec3]| points.iter().copied().find(|&point| may_fly(point) && !stopped(point));
             let preferred = round((ux, uz), Aim::Beyond)[0];
             let target = if let Some(volume) = volume {
                 use crate::boundary::contact::{contact, legal_target};
@@ -517,7 +522,7 @@ impl Sim {
                     // does; first a way that no station it touches stops.
                     .or_else(|| unstopped(&[a, b]))
                     .or_else(|| leads().then_some(t))
-                    .or_else(|| [a, b].into_iter().find(|&point| on_map(point)))
+                    .or_else(|| [a, b].into_iter().find(|&point| may_fly(point)))
             } else { Some(preferred) };
             // Otherwise every way round leads off the map: the craft holds
             // (SIM-22's occluded-space rule) and says so once.
@@ -539,7 +544,7 @@ impl Sim {
                     pushed
                 } else if halts {
                     let [a, b] = round((ux, uz), Aim::Beyond);
-                    unstopped(&[pushed, a, b]).unwrap_or(if on_map(pushed) { pushed } else { target })
+                    unstopped(&[pushed, a, b]).unwrap_or(if may_fly(pushed) { pushed } else { target })
                 } else {
                     target
                 }
