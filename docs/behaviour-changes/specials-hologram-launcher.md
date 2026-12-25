@@ -1,4 +1,4 @@
-# PR #0: Hologram emitters on area missiles, and the automatic choice of area specials
+# PR #2700: Hologram emitters on area missiles, and the automatic choice of area specials
 
 Evidence grade: read from the executables, static, Roots included; the Fleet Operations hooks change none of these routines. Not measured in a running game.
 
