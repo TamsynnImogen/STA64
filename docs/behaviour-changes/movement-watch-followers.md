@@ -1,4 +1,4 @@
-# PR #0: A ship stuck beside its place in a formation is noticed
+# PR #2688: A ship stuck beside its place in a formation is noticed
 
 Evidence grade: not measured (STA64's own rule; the originals' end of a stuck follower was not measured).
 
