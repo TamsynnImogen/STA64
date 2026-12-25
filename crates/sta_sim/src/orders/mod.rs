@@ -564,7 +564,9 @@ impl Sim {
                 }
             }
             Order::Guard { ward, .. } => {
-                if player.is_player() && self.armada1() {
+                if player.is_player()
+                    && self.content.as_deref().is_some_and(|db| crate::alert::rules::a_guard_order_sets_red(db.profile()))
+                {
                     self.order_alert(player, &ids, crate::command::AlertState::Red);
                 }
                 for &id in &ids {

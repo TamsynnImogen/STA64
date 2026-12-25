@@ -2192,7 +2192,7 @@ impl Sim {
         if approach_warp.ramps_rec().iter().any(|(id, ramp)| !ramp.plausible(clock, hull(*id))) {
             return Err(SnapshotError::Corrupt("warp ramp longer than a ramp can be, with a shift out of range or from the future".into()));
         }
-        if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        if !invalid_target_rows.is_empty() && !content.as_deref().is_some_and(|db| crate::combat::invalid_target::units_get_marked(db.profile())) {
             return Err(corrupt("invalid-target marks outside the Armada II family"));
         }
         let invalid_targets = crate::combat::invalid_target::InvalidTargets::from_rows(invalid_target_rows, |id| units.contains(id), |p| b.players.iter().any(|(q, _)| *q == p))
