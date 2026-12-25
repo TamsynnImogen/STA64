@@ -37,7 +37,7 @@ fn content_with(profile: Profile, mine: MineArray, controller: Option<Controller
     m.controller = controller;
     m.hull = f(50.0);
     m.mine_array = Some(mine);
-    m.self_destruct_blast = Some(SelfDestructBlast { damage: f(40.0), radius_factor: Fixed::ONE, rate: f(300.0), variance: Fixed::ZERO, crew_loss: Default::default() });
+    m.self_destruct_blast = Some(SelfDestructBlast { damage: f(40.0), radius_factor: Fixed::ONE, rate: f(300.0), variance: Fixed::ZERO, crew_loss: Default::default(), rows: None });
     let mut ship = UnitDef::new("ship", "craft");
     ship.hull = f(500.0);
     ship.radius = f(20.0);

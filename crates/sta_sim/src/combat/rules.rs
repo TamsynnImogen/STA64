@@ -6,6 +6,21 @@
 
 use sta_content::Profile;
 
+/// Whether a regular shot needs and takes special energy from its owner's pool
+/// ([`sta_content::WeaponDef::shot_energy`]).
+pub(crate) fn shots_cost_energy(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables and the hooks, static.
+        Profile::Sta2Classic | Profile::Fo3 => true,
+        // Measured.
+        Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
 /// Whose own picks leave derelicts alone. An attack order on a derelict is not a pick and always fires.
 pub(crate) struct DerelictPicks {
     pub humans_leave: bool,
@@ -60,6 +75,18 @@ pub(crate) fn every_pick_asks_the_nebula(profile: Profile) -> bool {
         Profile::Sta1Classic => false,
         // Read from the executable, static.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+/// Whether a multi-target cannon's `hitCloaked` also counts a craft as cloaked while its cloak engages or
+/// disengages; else only the full cloak.
+pub(crate) fn cannon_counts_a_changing_cloak(profile: Profile) -> bool {
+    match profile {
+        // Read from the hooks, static.
+        Profile::Fo3 | Profile::FleetOps4 => true,
+        Profile::Fo4 => false,
+        // No game without the hooks has the key.
+        Profile::Native | Profile::Sta1Classic | Profile::Sta2Classic => false,
     }
 }
 

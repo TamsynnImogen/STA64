@@ -11,6 +11,8 @@
 //! - **When.** The target is a craft (not a planet), the ordnance does not set `ignoreShield`, and the target's
 //!   shields are up (read from the executable, static; measured). With shields down the hull hit draws
 //!   the impact flare instead (`stock_flares.rs`).
+//! - **Explosion rings** raise none, whatever set them off: only ordnance asks for a cap (read from the executables,
+//!   static). Their `Hit` names no weapon.
 //! - **Hull-only torpedoes** (`damageMode` 1, Fleet Operations hooks): a torpedo that meets raised shields draws its cap
 //!   whatever its damage does there, also with no damage at all: the stock missile routine, which the hooks' own torpedo
 //!   class runs unchanged, asks for the craft, `ignoreShield`, the shields and the contact only (read from the executable

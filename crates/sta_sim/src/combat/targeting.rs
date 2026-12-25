@@ -86,17 +86,14 @@ impl Engagement {
     }
 
     /// Note this tick's hits and shots; forget what is older than the window. A hit its target does not
-    /// register ([`ContentDb::registers_target_hit`]) is not noted.
+    /// register ([`SimEvent::registered_hit`]) is not noted.
     pub(crate) fn record(&mut self, db: Option<&ContentDb>, tick: u64, events: &[SimEvent]) {
         for e in events {
-            match *e {
-                SimEvent::Hit { target, by, weapon, .. } if target != by && db.is_none_or(|db| db.registers_target_hit(weapon)) => {
-                    self.hit.insert(target, (tick, by));
-                }
-                SimEvent::Fired { shooter, .. } => {
-                    self.fired.insert(shooter, tick);
-                }
-                _ => {}
+            if let Some((target, by)) = e.registered_hit(db).filter(|(target, by)| target != by) {
+                self.hit.insert(target, (tick, by));
+            }
+            if let SimEvent::Fired { shooter, .. } = *e {
+                self.fired.insert(shooter, tick);
             }
         }
         let old = |t: u64| tick >= t.saturating_add(window());
@@ -296,10 +293,26 @@ impl<'a> Derelicts<'a> {
     }
 }
 
-/// Can `t` be picked automatically by craft `u`: an enemy in its owner's own
-/// view of the target's perceived owner (SIM-63), alive, not cloaked to it, targetable, and seen.
+/// Can `t` be picked automatically by craft `u`: [`visible_enemy`] whose class does not set `invalidAsTarget`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn candidate(
+    db: &ContentDb,
+    u: &Entity,
+    t: &Entity,
+    dip: crate::relations::Diplomacy<'_>,
+    perception: &Table<PlayerId>,
+    seen: Option<&[EntityId]>,
+    switches: Option<&crate::switches::SwitchTable>,
+    derelicts: Derelicts<'_>,
+) -> bool {
+    visible_enemy(db, u, t, dip, perception, seen, switches, derelicts) && !db.unit(t.def).is_some_and(|d| d.invalid_as_target)
+}
+
+/// Is `t`, for craft `u`, an enemy in its owner's own
+/// view of the target's perceived owner (SIM-63), alive, not cloaked to it, targetable, and seen.
+/// The class's `invalidAsTarget` is left to the caller.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn visible_enemy(
     db: &ContentDb,
     u: &Entity,
     t: &Entity,
@@ -320,7 +333,7 @@ pub(crate) fn candidate(
         && dip.units_enemy(Side::of(u, u.owner), Side::of(t, perception.get(t.id).copied().unwrap_or(t.owner)))
         && !(seen.is_none() && t.flags.contains(UnitFlags::CLOAKED) && !dip.confirmed_ally(t.owner, u.owner))
         && seen.is_none_or(|ids| ids.binary_search(&t.id).is_ok())
-        && !db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target)
+        && !db.unit(t.def).is_some_and(|d| d.fleet_policy.ignored_target)
         && !switches.is_some_and(|s| s.blocked_for(t.id, u.owner))
         && !derelicts.spares(db, u, t.id)
 }

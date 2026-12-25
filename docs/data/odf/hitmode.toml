@@ -7,6 +7,6 @@ purpose = "Which relations the weapon may pick as targets (0 default through 6 o
 
 [support]
 status = "partial"
-note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to a craft's cannon. Mode 0 is the engine's valid-target test, a mission's target ban and the not-a-target mark included. Limit under all three hooks: an effect object (class `u_ball_obj`) that carries the weapon fires nothing in STA64, while the engine triggers its weapons on every update (read from the executable, static; #2250), and the data of all three sets the key on such weapons. With hitMode 1 to 6 STA64 also requires a target the owner's side sees (unless hitInvalid is 1 or 2), which the hook's test does not (read from the hook, static)."
+note = "Read by every Fleet Operations hook; the sim applies the cannon target rule in all three profiles to a craft's cannon. Mode 0 is the engine's valid-target test, a mission's target ban and the not-a-target mark included. Limit under all three hooks: an effect object (class `u_ball_obj`) that carries the weapon fires nothing in STA64, while the engine triggers its weapons on every update (read from the executable, static; #2250), and the data of all three sets the key on such weapons. Modes 1 to 6 ask neither the owner's sight nor a hiding nebula (read from the hooks, static)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

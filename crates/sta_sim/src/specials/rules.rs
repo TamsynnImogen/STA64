@@ -3,6 +3,42 @@
 
 use sta_content::{ContentDb, Profile};
 
+/// What the ring of an explosion does with a craft it reaches.
+pub(crate) struct RingHits {
+    /// An artillery round's ring names its shooter, so the craft hit registers an attack.
+    pub artillery_names_shooter: bool,
+    /// So does the ring of a self-destruct, a latinum load or a mine array.
+    pub others_name_exploder: bool,
+    /// It passes a phase-cloaked craft over: neither hurt nor told of the hit.
+    pub skips_phased: bool,
+}
+
+pub(crate) fn ring_hits(profile: Profile) -> RingHits {
+    match profile {
+        // Read from the executables, static; the hooks leave the ring alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true }
+        }
+        // Read from the executable, static: a ring registers only when something gave it a team. That the artillery
+        // round is what does is inferred from the likeness to Armada II's code.
+        Profile::Sta1Classic => RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true },
+        // Ours: as the originals.
+        Profile::Native => RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true },
+    }
+}
+
+/// A repulsion wave's hit registers its caster as the attacker of the craft it reaches.
+pub(crate) fn repulsion_wave_registers(profile: Profile) -> bool {
+    match profile {
+        // The wave is an explosion that never gets a team: read from the executable, static; the hooks leave it alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        // Not read; STA64's rule for every other weapon.
+        Profile::Sta1Classic => true,
+        // Ours: as Armada II.
+        Profile::Native => false,
+    }
+}
+
 pub(crate) struct WeaponStart {
     /// A special or replacement weapon of a new craft starts on the initial reload of its mount.
     pub specials_wait: bool,
@@ -75,6 +111,56 @@ pub(crate) fn area_launcher_searches_itself(profile: Profile) -> bool {
         // Its area cannon has a search of its own (`combat::a1_area_cannon`); the area missile was not compared.
         Profile::Sta1Classic => false,
         // Read from the executables, static; the area missile measured in Roots.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+/// A hologram emitter disguises stations as well as ships, but no unit of its own team and no `is_starbase` class.
+/// Otherwise it disguises ships only, its own too.
+pub(crate) fn hologram_takes_stations(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+/// A hologram emitter gives each unit it disguises a stop order.
+pub(crate) fn hologram_stops_its_target(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+/// A unit the hologram emitter reaches but does not disguise does not count as hit.
+pub(crate) fn hologram_hits_only_whom_it_disguises(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+/// The automatic choice scores an area launcher that needs no target only while the nearest assessed enemy is within
+/// its `range`, unless it targets allied craft.
+pub(crate) fn untargeted_area_launcher_asks_reach(profile: Profile) -> bool {
+    match profile {
+        // The automatic choice does not run here.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; no hook changes it.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
     }
 }

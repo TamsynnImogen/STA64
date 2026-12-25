@@ -7,5 +7,5 @@ purpose = "Scales excess damage into percent crew lost while shields hold"
 
 [support]
 status = "yes"
-note = "Scales the crew lost from a shot absorbed by shields, from the ordnance table. Read in all five games."
+note = "Scales the crew lost from a shot absorbed by shields, from the ordnance table. Read in all five games. Shockwave blasts use the shockwave ODF's own value or its row for the target's class."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

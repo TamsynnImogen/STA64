@@ -386,6 +386,12 @@ pub(super) fn spawn_impacts(
                     )
                 };
                 let armour = is_armour(*target);
+                // Under the Stock look a ring's hit (it names no weapon) draws nothing on the craft: the engines give
+                // its damage no hit node, which their spark needs, and raise no shield flash for it (read from the
+                // executables, static). The Remaster look keeps its own effects.
+                if *weapon == sta_sim::ContentKey::NONE && stock_hits {
+                    continue;
+                }
                 if !armour && ripple && shield.to_f32() > 0.0 {
                     let held = content.as_ref().and_then(|c| c.0.weapon(*weapon)).filter(|d| d.kind == WeaponKind::Beam).map(|d| d.duration as f32 / TICK_HZ as f32);
                     let secs = held.map_or(shield::keep_time(), |h| h + shield::FADE_OUT);

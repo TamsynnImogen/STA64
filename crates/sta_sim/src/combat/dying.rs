@@ -16,7 +16,8 @@
 //! - Each further hit that lands during the phase does no damage (the hull is at zero, so
 //!   `damage::apply` sends it with a zero split) and takes [`DYING_HIT_STEP_TICKS`] off what
 //!   is left; a hit with less than that left removes the unit on the next tick (measured,
-//!   repeated). A hit that lands on the tick the hull reaches zero does not shorten the phase
+//!   repeated). Outside Native only a hit that would do damage counts
+//!   ([`Sim::hits_on_dying`]). A hit that lands on the tick the hull reaches zero does not shorten the phase
 //!   (read from the executable, static; not measured).
 //! - The unit is flagged `DYING` at once and [`SimEvent::Dying`] is sent with the first lethal
 //!   hitter; `Destroyed` at removal names the same one.
@@ -228,6 +229,19 @@ fn actors(order: &mut Order) -> Actors<'_> {
     }
 }
 
+/// Whether a hit that can do no damage (zero damage, or a target that is phase cloaked or invincible)
+/// still shortens a dying unit's phase.
+fn harmless_hits_shorten(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile::*;
+    match profile {
+        // The damage routine returns before its dying branch (read from the executables, static; the
+        // hooks leave the routine unchanged).
+        Sta1Classic | Sta2Classic | Fo3 | FleetOps4 | Fo4 => false,
+        // Ours: STA64's earlier rule.
+        Native => true,
+    }
+}
+
 impl Sim {
     /// Whether `id` is in its dying phase.
     pub fn is_dying(&self, id: EntityId) -> bool {
@@ -358,18 +372,31 @@ impl Sim {
         }
     }
 
-    /// Every `Hit` in `self.events[from..]` on a unit that was already dying takes
-    /// [`DYING_HIT_STEP_TICKS`] off its phase, never past the next tick. Call before this
-    /// tick's kills start their phases.
-    pub(crate) fn shorten_dying(&mut self, from: usize) {
+    /// The units already dying that the hits in `self.events[from..]` land on, one entry per hit that
+    /// counts against the phase. Call before `damage::apply`, while each hit still carries its raw
+    /// damage.
+    pub(crate) fn hits_on_dying(&self, db: &ContentDb, from: usize) -> Vec<EntityId> {
         if self.dying.is_empty() {
-            return;
+            return Vec::new();
         }
+        let harmless_counts = harmless_hits_shorten(db.profile());
+        self.events[from..].iter().filter_map(|e| match *e {
+            SimEvent::Hit { target, hull, .. } if self.dying.contains(target) => {
+                let hurts = || hull > Fixed::ZERO && self.units.get(target).is_some_and(|t| {
+                    !self.specials.phased(db, t) && !self.specials.invincible(Some(db), t, self.clock)
+                });
+                (harmless_counts || hurts()).then_some(target)
+            }
+            _ => None,
+        }).collect()
+    }
+
+    /// Each entry of `hits` ([`Sim::hits_on_dying`]) takes [`DYING_HIT_STEP_TICKS`] off its unit's
+    /// phase, never past the next tick. Call before this tick's kills start their phases.
+    pub(crate) fn shorten_dying(&mut self, hits: &[EntityId]) {
         let next = self.clock + 1;
-        for e in &self.events[from..] {
-            if let SimEvent::Hit { target, .. } = e
-                && let Some(r) = self.dying.rows.get_mut(*target)
-            {
+        for &id in hits {
+            if let Some(r) = self.dying.rows.get_mut(id) {
                 r.ends = r.ends.saturating_sub(DYING_HIT_STEP_TICKS).max(next);
             }
         }

@@ -308,7 +308,7 @@ pub struct Fleets {
     /// In creation order.
     fleets: Vec<Fleet>,
     next_id: u32,
-    /// The last hit on each unit: when (game clock) and by whom.
+    /// The last enemy hit on each unit: when (game clock) and by whom.
     hits: BTreeMap<EntityId, (Tick, EntityId)>,
     /// Strike force members: special forces to the planner.
     strike_members: BTreeSet<EntityId>,
@@ -376,12 +376,17 @@ impl Fleets {
         self.fleets.len() - 1
     }
 
-    /// Note the hits of the last tick at game clock `clock`, and forget those older than any
-    /// window reads. A hit its target does not register counts for nothing here.
-    fn note_hits(&mut self, db: &ContentDb, clock: Tick, events: &[SimEvent]) {
-        for e in events {
-            if let SimEvent::Hit { by, target, weapon, .. } = e && db.registers_target_hit(*weapon) {
-                self.hits.insert(*target, (clock, *by));
+    /// Note the hits of the last tick, which `view` closes, and forget those older than any window
+    /// reads. Only a registered hit by an enemy of the unit's owner counts (read from the executable,
+    /// static). One whose attacker is already gone counts too: in the original the shot carries its team.
+    fn note_hits(&mut self, db: &ContentDb, view: &WorldView, events: &[SimEvent]) {
+        let clock = view.clock;
+        for (target, by) in events.iter().filter_map(|e| e.registered_hit(Some(db))) {
+            let friendly = view.unit(target).zip(view.unit(by)).is_some_and(|(t, a)| {
+                !view.player(t.owner).is_some_and(|p| p.relations.contains(&(a.owner, Relation::Enemy)))
+            });
+            if !friendly {
+                self.hits.insert(target, (clock, by));
             }
         }
         self.hits.retain(|_, (t, _)| clock.saturating_sub(*t) < ATTACK_HIT_WINDOW);
@@ -967,7 +972,7 @@ impl SkirmishController {
     pub(crate) fn observe_fleets(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         let seat = self.cfg.player;
         let Some(fleets) = self.fleets.as_mut() else { return };
-        fleets.note_hits(&self.cfg.content, view.clock, events);
+        fleets.note_hits(&self.cfg.content, view, events);
         // Roots: a craft running the colony ship controller leaves its AI fleet when it takes a
         // colonize order, from whoever gave it. Stock and the Fleet Operations engines keep it in
         // the fleet (read from the executables, static). STA64 keeps a strike-force member's mark

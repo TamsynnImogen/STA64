@@ -511,6 +511,20 @@ impl Specials {
         self.energy.get_mut(id)
     }
 
+    /// The unit's special energy; its maximum while the pool has not been made (pools start full).
+    pub(crate) fn energy_left(&self, id: EntityId, def: &UnitDef) -> Fixed {
+        self.energy_of(id).unwrap_or_else(|| self.max_energy(id, def))
+    }
+
+    /// Take `cost` from the unit's pool, if it has one. A negative cost gives energy, up to the maximum.
+    pub(crate) fn pay_energy(&mut self, id: EntityId, def: &UnitDef, cost: Fixed) {
+        self.ensure_pool(id, def);
+        let max = self.max_energy(id, def);
+        if let Some(energy) = self.energy_mut(id) {
+            *energy = if cost < Fixed::ZERO { (*energy - cost).min(max.max(*energy)) } else { *energy - cost };
+        }
+    }
+
     /// Make the unit's pool now if it has one and it has not been made yet
     /// (pools start full at the first step; an order may come first).
     pub(crate) fn ensure_pool(&mut self, id: EntityId, def: &UnitDef) {

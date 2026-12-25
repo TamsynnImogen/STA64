@@ -22,7 +22,7 @@
 //! | `base` (CON-54) | weapon: `hitChance` (+ rows), `stopToHitModifier`, `toHitStopModifier`, `impulseToHitModifier`, `toHitImpulseModifier`, `warpToHitModifier`, `toHitWarpModifier`, `slowToHitModifier`, `toHitSlowModifier`, `targetEnemyCraft`, `targetEnemyBuildings`, `targetAlliedCraft`, `targetAlliedBuildings`, `targetEnemyPlanets`, `targetEnemyPlanetsOnly`, `targetLocation`, `AItargetLocation`, `needTarget`, `beneficial`, `switchToAttack`, `cloakEnable`, `warpEnable`, `crewAffectsWeaponDelay`, `ignoreValidAsTarget`, `regularWeaponDelay`; ordnance: rows of `damageBase`, `damageVariance`, `damageThreshold`, `shieldCrewModifier`, `hullCrewModifier`, and `ignoreShield`, `forceInvalidateTarget`, `canAttackStations`, `specialValue`, `shieldDuration`, `omegaTurn`, `seekTime`, `lifeSpan` (torpedo classes only; seconds, the sim reads it under `ordnance_flight`), `shotAccel`, `detectRadius`, `travelTimeFraction` |
 //! | `look` | render data ([`ShotLook`]). Only the resolved Roots direct-credit rule enters the digest: ordnance `Sprite`, `spriteDuration`, `Radius`, `Length`, `lifeSpan` (every class), `travelTimeFraction` (beam classes, default 0.1), `flareSprite` / `flareRadiusMultiplier` (class `phaser`, defaults `pflare` / 1.4), `lightColor` with `lightFalloffStart` / `lightFalloffRange` (defaults 100 / 5) |
 //! | hardpoint arc | `restrictFireArc = 1` with `fireArc` as the half-width in radians (absent: [`A2_FIRE_ARC_DEFAULT`]; zero or less: never fires; above pi: every angle); the Armada II family tests the 3-D angle from the shooter's centre, strictly, and Roots turns the arc to the rear when `fireEventID` names an event other than the table's first ([`WeaponDef::rear_arc`]); in Armada I the fixed bow wedge [`A1_RESTRICTED_ARC_SLOPE`] (no `fireArc` key) |
-//! | A1 specials | A1-provenance launch/ordnance classes and their class-specific keys, decoded in [`a1_special`]; launch `specialEnergyCost` precedes ordnance |
+//! | A1 specials | A1-provenance launch/ordnance classes and their class-specific keys, decoded in [`a1_special`]; launch `specialEnergyCost` precedes ordnance in Armada I; in the Armada II family the ordnance's counts ([`PAYS_ORDNANCE_ENERGY`]) |
 
 mod muzzle_flash;
 pub use muzzle_flash::MuzzleFlash;
@@ -150,6 +150,13 @@ pub fn mining_hardpoint(db: &crate::ContentDb, unit: &crate::UnitDef, slot: usiz
 const POINT_DEFENCE: &[&str] = &["ordnancedefenseweapon", "pointdefenselaser"];
 /// The stock engines' own cloaking device classes.
 const STOCK_CLOAK_CLASSES: &[&str] = &["cloakingdevice", "phasecloakdevice"];
+/// Weapon classes that take the special energy their ordnance names, not their own `specialEnergyCost`, when they go
+/// off (Armada II family; read from the executables, static; `cannonimp` from the hooks). A cloak, point defence,
+/// regeneration, a nebula or wormhole generator and the like pay their own. Armada I was not compared.
+const PAYS_ORDNANCE_ENERGY: &[&str] = &[
+    "cannon", "cannonimp", "launcher", "areacannon", "areamissile", "toggleweapon", "hologen_weapon", "minelayer",
+    "transriftweapon", "transwarpconduit",
+];
 /// Every cloaking device class, the Fleet Operations hook's included.
 const CLOAK_CLASSES: &[&str] = &["cloakingdevice", "phasecloakdevice", "cloakingdeviceimp"];
 
@@ -737,7 +744,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                 base: odf.i64("baseTargets").and_then(|v| i32::try_from(v).ok()).unwrap_or(1),
                 extra: odf.i64("maxExtraTargets").and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
                 primary: r.flag("usePrimaryTarget").unwrap_or(true), repeat_targets: r.flag("targetLoop").unwrap_or(false),
-                self_target: r.flag("targetSelf").unwrap_or(false), closest: r.flag("autoTargetClosest").unwrap_or(false),
+                self_target: r.flag("targetSelf").unwrap_or(false), closest: r.flag("autoTargetClosest").unwrap_or(true),
                 relation: mode("hitMode"), invalid: mode("hitInvalid"), cloaked: mode("hitCloaked"),
             });
         }
@@ -885,7 +892,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                 blast: None,
                 life: if stock_artillery { o.ticks("lifeSpan") } else { 0 },
             });
-            if d.fleet_policy.terrain_only && odf.raw("specialEnergyCost").is_none() {
+            if d.fleet_policy.terrain_only {
                 d.energy_cost = o.fixed("specialEnergyCost").max(Fixed::ZERO);
             }
         }
@@ -922,11 +929,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             let amount = ord.i64("transferAmount").unwrap_or(100).clamp(1, 1_000_000) as u32;
             let transfer_ticks = sta_core::seconds_to_ticks(seconds).max(1);
             let duration = own_duration.unwrap_or_else(|| o.ticks("lifespan"));
-            let energy_cost = if odf.raw("specialEnergyCost").is_some() {
-                d.energy_cost
-            } else {
-                o.num("specialEnergyCost").map(Fixed::from_f64).unwrap_or(Fixed::from_int(100))
-            };
+            let energy_cost = o.num("specialEnergyCost").map(Fixed::from_f64).unwrap_or(Fixed::from_int(100));
             d.colonize_beam = Some(crate::def::ColonizeBeamDef { amount, transfer_ticks, duration, energy_cost });
         }
         d.damage_variance = o.fixed("damageVariance");
@@ -1091,7 +1094,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             _ => None,
         };
         if (d.a1_special.is_some() || d.a2_special.is_some())
-            && odf.raw("specialEnergyCost").is_none()
+            && (odf.raw("specialEnergyCost").is_none() || profile.is_armada2() && PAYS_ORDNANCE_ENERGY.contains(&own.as_str()))
             && !matches!(d.a2_special.map(|rule| rule.effect), Some(A2Effect::FleetOps(_)))
             && let Some(ord) = ordnance
         {
@@ -1103,6 +1106,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     // Roots hook, static). Warnings for the ordnance key are not repeated here.
     let ordnance_cost = ordnance.map_or(Fixed::ZERO, |ord| Reader { odf: ord, file: &file, warnings: &mut Vec::new() }.fixed("specialEnergyCost"));
     d.recharge_need = own_energy_cost + ordnance_cost;
+    d.shot_energy = ordnance_cost;
     (d, arc)
 }
 
@@ -1187,6 +1191,16 @@ mod tests {
         let ordnance_only = with_ordnance("classLabel = \"launcher\"\nspecial = 1\n", "specialEnergyCost = 20\n").0;
         assert_eq!(ordnance_only.recharge_need, Fixed::from_int(20));
         assert_eq!(parse("classLabel = \"launcher\"\nspecial = 1\nspecialEnergyCost = 30\n").recharge_need, Fixed::from_int(30));
+    }
+
+    /// An ordinary shot costs what the ordnance names; the launcher's own key does not count.
+    #[test]
+    fn an_ordinary_shot_costs_what_its_ordnance_names() {
+        let torpedo = "classLabel = \"photontorpedo\"\n";
+        let gun = "classLabel = \"cannon\"\nordName = \"o\"\nspecialEnergyCost = 30\n";
+        assert_eq!(with_ordnance(gun, &format!("{torpedo}specialEnergyCost = 20\n")).0.shot_energy, Fixed::from_int(20));
+        assert_eq!(with_ordnance(gun, torpedo).0.shot_energy, Fixed::ZERO);
+        assert_eq!(parse(gun).shot_energy, Fixed::ZERO);
     }
 
     fn sounds_in(profile: crate::Profile, weapon: &str, ordnance: &str) -> crate::def::WeaponSounds {
@@ -1568,6 +1582,11 @@ mod tests {
                 assert_eq!(p.visible_range, fo.then(|| Fixed::from_int(read)), "as written, {profile:?}");
             }
             assert_eq!(w.cannon_targets.map(|t| (t.primary, t.extra)), fo.then_some((false, 2)), "{profile:?}");
+            for (written, closest) in [("", true), ("autoTargetClosest = 1\n", true), ("autoTargetClosest = 0\n", false)] {
+                let odf = sta_odf::resolve("gun", &mut |_| Some(format!("classLabel = \"cannonimp\"\nbaseTargets = 2\n{written}"))).unwrap();
+                let targets = weapon_def_for_profile("gun", &odf, None, profile, false, &mut Vec::new()).0.cannon_targets;
+                assert_eq!(targets.map(|t| t.closest), fo.then_some(closest), "{written:?}, {profile:?}");
+            }
             assert_eq!((w.hull_impact.as_deref(), w.shield_impact.as_deref()), if fo { (Some("bang"), Some("fizz")) } else { (None, None) }, "{profile:?}");
             assert_eq!(p.suppress_retaliation, fo, "{profile:?}");
             let c = weapon_def_for_profile("veil", &cloak, None, profile, false, &mut Vec::new()).0;
@@ -2394,6 +2413,29 @@ mod look_tests {
         assert_eq!(flight(crate::Profile::Sta1Classic, None), 0);
     }
 
+    /// Both area launchers fire a hologram emitter, which acts at once and does not fly. Armada I knows the area
+    /// cannon's only.
+    #[test]
+    fn both_area_launchers_fire_a_hologram_emitter() {
+        let ordnance = sta_odf::resolve("shot", &mut |_| Some("classLabel = \"holoemitter\"\nspecialValue = 5\nlifeSpan = 3\n".to_owned())).unwrap();
+        for profile in crate::Profile::ALL {
+            for class in ["areacannon", "areamissile"] {
+                let launcher = sta_odf::resolve("fixture", &mut |_| Some(format!("classLabel = \"{class}\"\nspecial = 1\nneedTarget = 1\n"))).unwrap();
+                let rule = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0.a2_special;
+                let expected = match profile {
+                    crate::Profile::Native => continue,
+                    crate::Profile::Sta1Classic => class == "areacannon",
+                    crate::Profile::Sta2Classic | crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => true,
+                };
+                assert_eq!(
+                    rule.map(|rule| (rule.effect, rule.target, rule.projectile)),
+                    expected.then_some((A2Effect::Stock(crate::stock_special::StockSpecial::HoloEmitter), A2Target::Entity, false)),
+                    "{profile:?} {class}",
+                );
+            }
+        }
+    }
+
     /// No game reads `duration` for the borg bore: without a life span its flight stays zero.
     #[test]
     fn borg_bore_flight_reads_no_duration() {
@@ -2432,6 +2474,51 @@ mod look_tests {
                     panic!("{profile:?} {ord_class}: no stock beam");
                 };
                 assert_eq!(reach, Fixed::ZERO, "{profile:?} {ord_class}");
+            }
+        }
+    }
+
+    /// The Armada II family's launchers take the ordnance's cost and never their own key; an ordnance without the key
+    /// costs nothing. A generator pays its own, and Armada I keeps the launcher's key first.
+    #[test]
+    fn a_launched_special_costs_what_its_ordnance_names() {
+        let resolve = |text: String| sta_odf::resolve("w", &mut |_| Some(text.clone())).unwrap();
+        let cost = |profile, class: &str, ord_class: &str, own: &str, ord: &str| {
+            let gun = resolve(format!("classLabel = \"{class}\"\nspecial = 1\nordName = \"o\"\nrange = 300\n{own}"));
+            let shot = resolve(format!("classLabel = \"{ord_class}\"\nlifeSpan = 1\n{ord}"));
+            let w = weapon_def_for_profile("w", &gun, Some(&shot), profile, false, &mut Vec::new()).0;
+            assert!(w.a1_special.is_some() || w.a2_special.is_some(), "{profile:?} {class} {ord_class}: no special");
+            w.energy_cost
+        };
+        let (own, ord) = ("specialEnergyCost = 30\n", "specialEnergyCost = 20\n");
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            for (class, ord_class) in [("toggleweapon", "psidisrupt"), ("areamissile", "myotron"), ("cannon", "nanitesordnance"),
+                ("transriftweapon", "trans_rift"), ("transwarpconduit", "transwarpdrive")] {
+                assert_eq!(cost(profile, class, ord_class, own, ord), Fixed::from_int(20), "{profile:?} {class}");
+                assert_eq!(cost(profile, class, ord_class, "specialEnergyCost = 0\n", ord), Fixed::from_int(20), "{profile:?} {class}: own zero");
+                assert_eq!(cost(profile, class, ord_class, own, ""), Fixed::ZERO, "{profile:?} {class}: free ordnance");
+            }
+            assert_eq!(cost(profile, "nebgeneration", "nebcreator", own, ord), Fixed::from_int(30), "{profile:?}: a generator");
+        }
+        assert_eq!(cost(crate::Profile::Sta1Classic, "cannon", "nanitesordnance", own, ord), Fixed::from_int(30), "Armada I");
+    }
+
+    /// With both keys set a colonizing beam and a cannon that fires at terrain only take the ordnance's cost.
+    #[test]
+    fn a_colonizing_beam_and_a_terrain_cannon_cost_what_their_ordnance_names() {
+        let resolve = |text: &str| sta_odf::resolve("w", &mut |_| Some(text.to_owned())).unwrap();
+        let read = |profile, gun: &str, shot: &str| weapon_def_for_profile("w", &resolve(gun), Some(&resolve(shot)), profile, false, &mut Vec::new()).0;
+        let beam = "classLabel = \"launcher\"\nspecialEnergyCost = 30\n";
+        let colony = "classLabel = \"colonybm\"\nlifeSpan = 3\ntransferTime = 2\nspecialEnergyCost = 40\n";
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            assert_eq!(read(profile, beam, colony).colonize_beam.unwrap().energy_cost, Fixed::from_int(40), "{profile:?}");
+        }
+        let cannon = "classLabel = \"cannonimp\"\ntargetTerrainOnly = 1\nspecialEnergyCost = 30\n";
+        for profile in [crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            for (key, cost) in [("specialEnergyCost = 40\n", 40), ("", 0)] {
+                let def = read(profile, cannon, &format!("classLabel = \"artillery\"\nlifeSpan = 1\n{key}"));
+                assert!(def.fleet_policy.terrain_only && def.ground_ordnance.is_some(), "{profile:?}");
+                assert_eq!(def.energy_cost, Fixed::from_int(cost), "{profile:?} {key}");
             }
         }
     }

@@ -208,9 +208,9 @@ fn a_result_flies_to_the_target_object() {
     let [result] = called(&sim)[..] else { panic!("one result") };
     run_until(&mut sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
     let at = sim.units.get(result).unwrap().pos;
-    // The open-spot search moves it off the target's own spot, to the nearest ring.
+    // The open-spot search moves it off the target's own spot, one step away.
     let d = ((at.x - n(-600)).abs(), (at.z - n(500)).abs());
-    assert!(d.0 <= n(60) && d.1 <= n(60), "beside the target: {at:?}");
+    assert!(d.0 <= n(115) && d.1 <= n(115), "beside the target: {at:?}");
 }
 
 /// Lets `result` land and tells whether it stands within `reach` of `goal` on both axes.
@@ -242,7 +242,7 @@ fn a_friendly_target_object_with_no_point_sends_the_results_to_the_owner() {
         let friend = spawn(&mut sim, "wi_gunship", OWNER, v(700, 700));
         sim.step(&[call_in(source, Target::Entity(friend))]);
         let [result] = called(&sim)[..] else { panic!("{profile:?}: one result") };
-        assert!(lands_near(&mut sim, result, v(-200, -300), 80), "{profile:?}: beside the owner, not the friend");
+        assert!(lands_near(&mut sim, result, v(-200, -300), 115), "{profile:?}: beside the owner, not the friend");
     }
 }
 
@@ -339,7 +339,7 @@ fn an_enemy_target_and_the_weapons_point_go_before_the_base_site() {
     sim.step(&[base_site(OWNER, 500, -800)]);
     sim.step(&[call_in(source, Target::Entity(mark))]);
     let result = newest(&sim);
-    assert!(lands_near(&mut sim, result, v(-600, 500), 60), "the enemy");
+    assert!(lands_near(&mut sim, result, v(-600, 500), 115), "the enemy");
     reload(&mut sim);
     sim.step(&[call_in(source, Target::Point(v(400, -600)))]);
     reload(&mut sim);
@@ -364,7 +364,7 @@ fn without_a_base_site_the_results_go_to_the_owner() {
     assert!(switched.edit_ai_team(OWNER, false, true));
     for (name, mut sim) in [("no base", none), ("human", human), ("made human", switched)] {
         let at = call_at_a_friend(&mut sim);
-        assert!((at.x - owner.x).abs() <= n(80) && (at.z - owner.z).abs() <= n(80), "{name}: beside the owner, at {at:?}");
+        assert!((at.x - owner.x).abs() <= n(115) && (at.z - owner.z).abs() <= n(115), "{name}: beside the owner, at {at:?}");
     }
 }
 
@@ -482,7 +482,7 @@ fn the_open_spot_search_moves_an_off_map_start_onto_the_map() {
 }
 
 /// The destination's open-spot search keeps it inside the map edge the same way: a target point
-/// at the edge sends the result to the moved point. Before: it flew to the edge itself.
+/// at the edge sends the result to the first spot the whole craft fits on, one step in from the moved point.
 #[test]
 fn a_destination_at_the_edge_is_moved_inside_it() {
     for profile in FLEET_OPS {
@@ -493,9 +493,9 @@ fn a_destination_at_the_edge_is_moved_inside_it() {
             let [result] = called(&sim)[..] else { panic!("{profile:?}: one result") };
             run_until(&mut sim, FLIGHT_TICKS, |s| phase(s, result).is_none());
             let at = sim.units.get(result).unwrap().pos;
-            let goal = v(EDGE - margin, 200);
+            let goal = v(EDGE - margin - 75, 125);
             let off = ((at.x - goal.x).abs(), (at.z - goal.z).abs());
-            assert!(off.0 < n(40) && off.1 < n(40), "{profile:?} {buffer:?}: at the moved point, at {at:?}");
+            assert!(off.0 < n(40) && off.1 < n(40), "{profile:?} {buffer:?}: one step in from the moved point, at {at:?}");
         }
     }
 }

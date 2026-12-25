@@ -1820,7 +1820,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if let Some(rule) = &u.wreckage {
         c.raw("wreckage", &name(&rule.target)).int("wreckage_threshold", rule.threshold);
     }
-    if let Some(blast) = u.self_destruct_blast {
+    if let Some(blast) = &u.self_destruct_blast {
         let mut rule = Canon::new();
         blast_canon(&mut rule, blast);
         c.raw("self_destruct_blast", &group(&mut rule));
@@ -2423,7 +2423,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         rear_arc_event: _, // Digested through `rear_arc`.
         endless_mining_beam: _, // Below, only when set (the sim reads it), as `cloak_keeps_shields`.
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
-        duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, recharge_need: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
+        duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, shot_energy: _, recharge_need: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).
         ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, valid_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, probe: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, effect_icon: _, preserve_status: _, status_match: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, always_deduct_values: _, multi_ship: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
     } = w;
@@ -2668,6 +2668,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // switches and only when set, so every other weapon keeps its text.
     let table = |l: &crate::Lookup| group(Canon::new().fixed("base", l.base).list("rows", l.iter().map(|(name, v)| format!("{}:{}", quoted(name), fixed_text(v)))));
     if let Some(cloak) = w.fleet_cloak { c.raw("fleet_cloak", &fleet_cloak_text(cloak)); }
+    if w.shot_energy != Fixed::ZERO { c.fixed("shot_energy", w.shot_energy); }
     if w.fleet_cloak_reveal != 0 { c.int("fleet_cloak_reveal", w.fleet_cloak_reveal); }
     // The effect-bar keys, only when one is off its default, so every other weapon keeps its text.
     if w.effect_icon.is_set() {
@@ -2691,7 +2692,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         if ground.life > 0 {
             rule.int("life", ground.life);
         }
-        if let Some(blast) = ground.blast {
+        if let Some(blast) = &ground.blast {
             blast_canon(&mut rule, blast);
         }
         c.raw("ground_ordnance", &group(&mut rule));
@@ -3337,9 +3338,9 @@ fn digest_of(db: &ContentDb) -> ContentDigest {
 }
 
 
-/// A shockwave blast's rule in the digest. The crew keys enter only when one is set, so data
-/// without them keeps its text.
-fn blast_canon(rule: &mut Canon, blast: crate::SelfDestructBlast) {
+/// A shockwave blast's rule in the digest. The crew keys and the rows per target class enter only
+/// when one is set, so data without them keeps its text.
+fn blast_canon(rule: &mut Canon, blast: &crate::SelfDestructBlast) {
     rule.fixed("damage", blast.damage).fixed("radius_factor", blast.radius_factor).fixed("rate", blast.rate);
     if blast.variance > Fixed::ZERO {
         rule.fixed("variance", blast.variance);
@@ -3347,6 +3348,19 @@ fn blast_canon(rule: &mut Canon, blast: crate::SelfDestructBlast) {
     if blast.crew_loss != crate::OrdnanceCrewLoss::default() {
         let law = blast.crew_loss;
         rule.fixed("crew_threshold", law.threshold).fixed("shield_crew", law.shield).fixed("hull_crew", law.hull);
+    }
+    if let Some(rows) = blast.rows.as_deref() {
+        for (key, table) in [
+            ("damage_rows", &rows.damage),
+            ("variance_rows", &rows.variance),
+            ("crew_threshold_rows", &rows.threshold),
+            ("shield_crew_rows", &rows.shield_crew),
+            ("hull_crew_rows", &rows.hull_crew),
+        ] {
+            if table.iter().next().is_some() {
+                rule.list(key, table.iter().map(|(name, v)| format!("{}:{}", quoted(name), fixed_text(v))));
+            }
+        }
     }
 }
 #[cfg(test)]
