@@ -1,4 +1,4 @@
-# PR #0000: A wide ship reaches a waypoint from its own radius away
+# PR #2732: A wide ship reaches a waypoint from its own radius away
 
 Evidence grade: read from the executable, static (the same code in stock Armada II, Fleet Operations 3 and 4 and Roots; Armada I has no such radius and is unchanged).
 
