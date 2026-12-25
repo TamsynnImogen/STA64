@@ -367,7 +367,7 @@ pub fn shell_stars(entries: &[(String, u32, f32)], layers: &[StarSizing; 3], see
 /// accepts about every second draw).
 const SHELL_DRAWS: u32 = 4096;
 
-/// Marks the star shell entity: fixed in the world, so [`crate::map`]'s sky does not follow the camera.
+/// Marks the star shell entity: fixed in the world, so the map's sky does not follow the camera.
 #[derive(Component)]
 pub struct WorldFixed;
 

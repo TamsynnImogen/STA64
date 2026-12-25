@@ -5,7 +5,7 @@ use std::sync::Arc;
 use sta_content::{AsteroidBelt, BeltPath, ContentDb, MapDef, Region, RegionKind, RegionShape};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
-use super::{GIVE_UP, JUMPS, KeepOut, REPLAN, REPLANS, Row, UNSET, Watchdog};
+use super::{GIVE_UP, JUMPS, KeepOut, Look, Looked, REPLAN, REPLANS, Row, UNSET, Watchdog};
 use crate::command::{Command, CommandKind, Edit, MoveMode, Order};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, SimEvent, WorldSource};
@@ -185,7 +185,7 @@ fn two_held_up(at: Vec3, target: Vec3) -> (Watchdog, [EntityId; 2], (Vec3, Fixed
     let mut w = Watchdog::default();
     let ids = [EntityId(1), EntityId(2)];
     for id in ids {
-        w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false });
+        w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() });
     }
     let first = own_keep_out(at, target);
     let taken = w.shared_keep_out(ids[0], at, target, first, CELL);
@@ -250,7 +250,7 @@ fn an_order_replans_twice_at_most_and_only_after_headway() {
     let mut w = Watchdog::default();
     let id = EntityId(1);
     let target = v(0, 9000);
-    w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false });
+    w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() });
     let mut tick = 1;
     // Whether the craft, `way` units from its goal and standing there, gets a replan within `ticks`.
     let mut stall = |w: &mut Watchdog, way: i32, ticks: u64| {
@@ -639,6 +639,33 @@ fn an_attack_without_a_target_ends_at_an_enemy_out_of_reach() {
     }
 }
 
+/// An attacker that cannot close the last of its way, but whose guns reach the target from where it stands, keeps its
+/// order; held out of reach, the order ends. (The guns reach 400 between the edges, the ship wants to get within 350.)
+#[test]
+fn an_attacker_held_within_its_reach_is_not_stuck() {
+    for profile in ARMADA_TWO {
+        for (between_edges, ends) in [(375, false), (425, true)] {
+            let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+            let db = Arc::clone(sim.content.as_ref().unwrap());
+            let ahead = (Fixed::ZERO, Fixed::ONE);
+            let (held, place) = (v(0, 0), v(0, 12 + 12 + between_edges));
+            let ship = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), held, ahead).unwrap();
+            let enemy = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), place, ahead).unwrap();
+            sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: enemy }) }]);
+            let mut events = Vec::new();
+            for _ in 0..2 * (REPLAN + GIVE_UP) {
+                // Its neighbours give it no room.
+                sim.units.get_mut(ship).unwrap().pos = held;
+                sim.units.get_mut(enemy).unwrap().pos = place;
+                events.extend(sim.step(&[]).events);
+            }
+            let what = format!("{profile:?}, {between_edges} between the edges");
+            assert_eq!(abandoned(&events) > 0, ends, "{what}");
+            assert_eq!(events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == ship)), !ends, "{what}");
+        }
+    }
+}
+
 /// So does the chase of an enemy as fast as the ship; one it gains on goes on.
 #[test]
 fn an_attack_without_a_target_ends_when_it_gains_nothing_on_its_enemy() {
@@ -832,7 +859,7 @@ fn an_own_pick_stays_watched_when_only_its_way_point_times_out() {
         assert!(sim.watchdog.closing.get(ship).is_none(), "{profile:?}: in reach");
         let target = v(900, 0);
         sim.units.get_mut(ship).unwrap().target = Some(target);
-        let row = Row { target, best: Fixed::ZERO, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false };
+        let row = Row { target, best: Fixed::ZERO, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
         sim.watchdog.rows.insert(ship, row);
         let events = sim.step(&[]).events;
         assert_eq!(abandoned(&events), 1, "{profile:?}: the way point timed out");
@@ -870,15 +897,51 @@ fn a_goal_handed_to_and_fro_between_parked_craft_does_not_restart_the_watch() {
     }
 }
 
+/// A stopped craft at the map's edge pushes the goal of another off the map and the map's limits put
+/// it back, every tick: still the same order, so the watch on it runs on.
+#[test]
+fn a_goal_pushed_off_the_map_and_put_back_does_not_restart_the_watch() {
+    let mut sim = sim_with(Vec::new(), content(200, 60));
+    let edge = sim.bounds.unwrap().1.x.to_f32() as i32 - 100;
+    put(&mut sim, v(edge - 150, 0));
+    let ship = put(&mut sim, v(edge - 100, -480));
+    go(&mut sim, &[ship], v(edge, 100), None);
+    sim.step(&[]);
+    let row = |sim: &Sim| sim.watchdog.row(ship).map(|r| (r.born, r.target));
+    let first = row(&sim).unwrap();
+    for _ in 0..10 {
+        sim.step(&[]);
+        let now = row(&sim).unwrap();
+        assert_eq!(now.0, first.0, "the watch started over");
+        assert!(now.1.x <= first.1.x, "the goal is off the map");
+    }
+    assert_ne!(row(&sim).unwrap().1, first.1, "the parked craft should push the goal");
+}
+
 /// An order given while the old goal is being moved starts a watch of its own.
 #[test]
 fn a_new_order_does_not_take_over_the_row_of_a_displaced_goal() {
     let mut watch = Watchdog::default();
     let id = EntityId(1);
-    let old = Row { target: v(0, 100), best: Fixed::ZERO, since: 5, reported: false, keep_out: Vec3::ZERO, replanned: 7, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false };
+    let old = Row { target: v(0, 100), best: Fixed::ZERO, since: 5, reported: false, keep_out: Vec3::ZERO, replanned: 7, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
     watch.rows.insert(id, old);
     watch.goal_displaced(id, v(0, 900), v(0, 1000));
     assert_eq!(watch.row(id), Some(old), "the displaced goal is another order's");
     watch.goal_displaced(id, v(0, 100), v(0, 200));
     assert_eq!(watch.row(id), Some(Row { target: v(0, 200), ..old }));
+}
+
+/// Waiting for the first look for a narrow way is excused; waiting for another one after a failed
+/// look is not, so an unreachable goal ends its order however many craft look at the same time.
+#[test]
+fn only_the_wait_for_the_first_look_stops_the_clock() {
+    let mut watch = Watchdog::default();
+    let (id, goal) = (EntityId(1), v(0, 1000));
+    watch.rows.insert(id, Row { target: goal, best: Fixed::ZERO, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() });
+    watch.note_look(id, goal, 50, Looked::Waits);
+    assert_eq!(watch.row(id).unwrap().since, 50);
+    watch.note_look(id, goal, 60, Looked::Failed);
+    watch.note_look(id, goal, 300, Looked::Waits);
+    let row = watch.row(id).unwrap();
+    assert_eq!((row.since, row.look.asked, row.look.failed), (50, 300, 1));
 }

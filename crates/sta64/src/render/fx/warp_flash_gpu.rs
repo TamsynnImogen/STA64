@@ -7,7 +7,7 @@ use crate::clock::{AnimClock, ClockMode};
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::TextureCache;
 use crate::sim_link::{ContentRes, SimLink};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::Tonemapping;

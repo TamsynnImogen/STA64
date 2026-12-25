@@ -60,11 +60,11 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, FireArc, WeaponDef, WeaponKind};
+use sta_content::{ContentDb, FireArc, Profile, WeaponDef, WeaponKind};
 use sta_content::target_hardpoints::AimLocation;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
-use super::{damage::Subsystems, pd::{Pd, PdRec}};
+use super::{damage::Subsystems, pd::{Pd, PdRec}, rules::{self, BeamRules, IdleFire, ShotDamage}};
 use crate::Rng;
 use crate::alert::Opportunity;
 use crate::specials::{self, Specials};
@@ -92,7 +92,7 @@ pub use beams::{BEAM_BREAK_RANGE_FACTOR, lands_at_end};
 pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
 pub(super) use probes::random_point;
-pub(crate) use reach::{flat, in_fire_reach, reach_radii, squared_3d, within_3d};
+pub(crate) use reach::{flat, in_fire_reach, in_radii_reach, sphere_gap, squared_3d, within_3d};
 pub(crate) use reload::{CannonProgress, first_reload, reload_delay, shot_reload};
 pub(crate) use save::{CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;
@@ -156,7 +156,10 @@ pub fn can_attack(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 /// stock Armada II accepts the order and closes in (measured, #1766), so a game profile
 /// accepts it.
 pub(crate) fn class_refuses_attack_order(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
-    db.profile() == sta_content::Profile::Native && !crate::movement::approach::class_may_attack(def)
+    match db.profile() {
+        Profile::Native => !crate::movement::approach::class_may_attack(def),
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+    }
 }
 
 /// A hardpoint whose weapon [`attacks_units`].

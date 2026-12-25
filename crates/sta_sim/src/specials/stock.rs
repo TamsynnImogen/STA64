@@ -433,19 +433,16 @@ const PLASMA_BEAM_BREAK_FACTOR: f64 = 1.5;
 
 /// Whether a stock beam ends on distance this tick. The original checks every tick, in all Armada II
 /// engines alike: the gap between the two bounding spheres (centre distance in three dimensions less
-/// both bounding radii) against a multiple of the launcher's `range` as its class sets it, without
+/// both class radii) against a multiple of the launcher's `range` as its class sets it, without
 /// upgrades. The psionic, clairvoyant and colony beams have no distance break (read from the
 /// executable, static).
 fn beam_out_of_reach(db: &ContentDb, w: &WeaponDef, beam: Beam, source: &Entity, target: &Entity) -> bool {
-    use crate::combat::ordnance_motion::{difference, length};
     let factor = match beam {
         Beam::TechAssimilation { .. } | Beam::ShieldDisruptor | Beam::ResourceExtraction { .. } => BEAM_BREAK_FACTOR,
         Beam::PlasmaCannon { .. } => PLASMA_BEAM_BREAK_FACTOR,
         Beam::PsionicDisruption | Beam::ClairvoyantLink | Beam::Colony { .. } | Beam::BioPulse { .. } => return false,
     };
-    let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
-    let gap = length(difference(target.pos, source.pos)) - radius(source) - radius(target);
-    gap > w.range * Fixed::from_f64(factor)
+    crate::combat::weapons::sphere_gap(db, source, target) > w.range * Fixed::from_f64(factor)
 }
 
 impl Sim {

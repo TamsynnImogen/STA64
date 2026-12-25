@@ -67,7 +67,7 @@ impl Plugin for InputPlugin {
             // The order point's square and posts: gizmos, in no set (they read resources only).
             .add_systems(PostUpdate, where_point::draw
                 .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>)
-                .run_if(not(resource_exists::<crate::frontend::scene::MenuScene>)))
+                .run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>)))
             .add_systems(Update, (
                 // A key that asks for a place moves the camera in the next frame, after this frame's click was aimed.
                 select::follow_focus.before_weak(crate::app::InputStep::Orders),
@@ -100,7 +100,7 @@ impl Plugin for InputPlugin {
                     .distributive_run_if(resource_exists::<crate::sim_link::SimLink>)
                     // The front end's scene links a sim of ships for show: a click on a menu
                     // button (or the backdrop) must not select or order them.
-                    .distributive_run_if(not(resource_exists::<crate::frontend::scene::MenuScene>))
+                    .distributive_run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>))
                     // The in-game menu (UI-34) is over the match: nothing under it takes a click or a key.
                     .distributive_run_if(crate::ui::ingame_menu::menu_closed)
                     .distributive_run_if(crate::ui::hud::avatar_choice_closed)

@@ -83,7 +83,7 @@ fn spawn(
         let local = on_target(tf, radius.map_or(0.0, |r| r.0), point(&link, *by, clock.alpha()));
         commands.spawn((
             Name::new("commando team"),
-            crate::map::MatchEntity,
+            crate::shared::match_markers::MatchEntity,
             CommandoFx { fall, born: clock.now(), left: None },
             OrdnanceModel { name, field: None },
             local,

@@ -341,6 +341,32 @@ fn parse_key(s: &str) -> Option<KeyCode> {
     CANDIDATES.iter().copied().find(|k| format!("{k:?}") == s)
 }
 
+/// The keys that press an item of the selected producers this frame (Armada II family; `ui::hud::build_hotkeys`, which
+/// sets it before every `Update`). STA64's own fixed keys (formations, selection, the build page, F7 to F11) yield to
+/// it; a key the player bound under Controls is never in it.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct BuildKeys(pub Vec<KeyCode>);
+
+impl BuildKeys {
+    /// Whether one of `action`'s keys presses an item this frame.
+    pub fn take(&self, action: Action, bindings: &KeyBindings, profile: sta_content::Profile) -> bool {
+        !self.0.is_empty() && bindings.game_keys(action, profile).iter().any(|key| self.0.contains(key))
+    }
+}
+
+/// STA64's own function keys (F7 to F11), which yield to a selected producer's items ([`BuildKeys`]).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct FunctionKeys<'w> {
+    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    build: Option<Res<'w, BuildKeys>>,
+}
+
+impl FunctionKeys<'_> {
+    pub fn just_pressed(&self, key: KeyCode) -> bool {
+        self.keys.as_ref().is_some_and(|keys| keys.just_pressed(key)) && !self.build.as_ref().is_some_and(|build| build.0.contains(&key))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

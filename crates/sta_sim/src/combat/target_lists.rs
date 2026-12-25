@@ -2,8 +2,9 @@
 //!
 //! Every mount that looks for a target asks the same questions about every unit, and most of the answers
 //! depend on the owner alone: whose enemy the unit is, whether the owner sees it, whether it may be a target
-//! at all. They are answered once a tick and owner here, so a search walks only the units that are left; an
-//! owner with no enemy searches nothing. What depends on the searching unit or its weapon stays with the search.
+//! at all. They are answered once a tick and owner here, so a search walks only the units that are left:
+//! none for an owner without an enemy, unless the weapon's `hitMode` names a relation other than enemy or a
+//! unit carries the enemy-of-all-unlike flag. What depends on the searching unit or its weapon stays with the search.
 //!
 //! The lists keep the world's order (ascending id), which decides ties.
 

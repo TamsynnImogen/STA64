@@ -514,7 +514,7 @@ pub(crate) enum Trigger {
 /// only after the first instant activation; the 3.x hook starts it at that activation (read
 /// from the hooks, static).
 fn cycle_from_spawn(profile: sta_content::Profile) -> bool {
-    matches!(profile, sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+    profile.is_fleet_ops4_family()
 }
 
 /// Roots: a `latinum` object (latinum nebula, debris field) counts its `lifeTimer` down and is

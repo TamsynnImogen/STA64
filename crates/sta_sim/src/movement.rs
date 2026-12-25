@@ -179,7 +179,12 @@ impl Sim {
         if !self.confinement.is_active() { return; }
         for unit in self.units.iter_mut() {
             let Some(volume) = self.confinement.active_volume(unit) else { continue };
-            if let Some(target) = unit.target.as_mut() { *target = volume.check(*target, true).position; }
+            if let Some(target) = unit.target.as_mut() {
+                let from = *target;
+                *target = volume.check(from, true).position;
+                // A goal pushed off the map by `avoid::goal` and put back is still the same order.
+                if *target != from { self.watchdog.goal_displaced(unit.id, from, *target); }
+            }
             if let Some(course) = self.movement.courses.get_mut(unit.id) {
                 for target in &mut course.waypoints { *target = volume.check(*target, true).position; }
             }

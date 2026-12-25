@@ -10,6 +10,13 @@
 //! no room, so content without models (and every sim made without content)
 //! is untouched.
 //!
+//! The Armada II family steers clear of obstacles by a larger radius, the longest
+//! axis of the shield ellipsoid plus `shieldPad` (read from the executable,
+//! static). Steering, planning, the moving fields, the push out of solids and
+//! the solids rule for followers all keep STA64's one body instead, so that a
+//! craft can fly what was planned for it (ADR 0011 G11). How close the
+//! originals' ships pass was not measured.
+//!
 //! # Who blocks whom
 //!
 //! - Craft keep out of each other, own and enemy: [`separate`] over a grid,
@@ -779,11 +786,16 @@ fn shield_shape(db: &sta_content::ContentDb, d: &sta_content::UnitDef) -> Option
 ///
 /// [`Entity::pos`]: crate::world::Entity::pos
 pub(crate) fn object_centre(db: &sta_content::ContentDb, e: &crate::world::Entity) -> Vec3 {
-    let shape = db.unit(e.def).and_then(|d| shield_shape(db, d));
-    let heading = if e.heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { e.heading };
-    shape.map_or(e.pos, |shape| {
+    centre_at(db, e.def, e.pos, e.heading)
+}
+
+/// [`object_centre`] of a unit of class `def` at `pos` with `heading`.
+pub(crate) fn centre_at(db: &sta_content::ContentDb, def: sta_core::ContentKey, pos: Vec3, heading: (Fixed, Fixed)) -> Vec3 {
+    let shape = db.unit(def).and_then(|d| shield_shape(db, d));
+    let heading = if heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { heading };
+    shape.map_or(pos, |shape| {
         let offset = crate::group::rotate_offset(shape.centre, heading);
-        Vec3 { x: e.pos.x + offset.x, y: e.pos.y, z: e.pos.z + offset.z }
+        Vec3 { x: pos.x + offset.x, y: pos.y, z: pos.z + offset.z }
     })
 }
 

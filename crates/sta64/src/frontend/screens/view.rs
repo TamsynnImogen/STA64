@@ -162,10 +162,7 @@ impl Ctx<'_> {
 
     pub(super) fn fleet_ops(&self) -> bool {
         self.stock_look()
-            && matches!(
-                self.data.content.profile(),
-                sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4
-            )
+            && self.data.content.profile().has_fo_hook()
     }
 }
 

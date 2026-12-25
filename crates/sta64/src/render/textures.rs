@@ -312,7 +312,7 @@ pub(super) fn upload_emissive(channels: &[Option<Rgba>; 6]) -> Option<Image> {
 /// System parameter bundle for loading textures from any system.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct LoaderParams<'w> {
-    vfs: Res<'w, crate::viewer::Mounted>,
+    vfs: Res<'w, crate::shared::mounted::Mounted>,
     cache: ResMut<'w, TextureCache>,
     images: ResMut<'w, Assets<Image>>,
     device: Option<Res<'w, bevy::render::renderer::RenderDevice>>,

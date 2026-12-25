@@ -1547,8 +1547,7 @@ pub(crate) fn cloak_lets_special(flags: UnitFlags, weapon: &WeaponDef, open: imp
 /// Operations hooks replace the engine's decloak with one that does, for every device; Armada I
 /// and II decloak only a fully cloaked craft (read from the executable and hook DLLs, static).
 fn decloak_aborts_engage(profile: sta_content::Profile) -> bool {
-    use sta_content::Profile;
-    matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
+    profile.has_fo_hook()
 }
 
 fn set_flag(units: &mut Entities, id: EntityId, f: UnitFlags, on: bool) {

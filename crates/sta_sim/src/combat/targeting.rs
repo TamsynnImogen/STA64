@@ -214,14 +214,12 @@ pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, can
 /// The nearest of `candidates` within scan distance `reach` (centre to centre), then the lower
 /// id: in the Armada II family an attack without a commanded target falls back to it when no
 /// candidate beats the [`score_floor`]. Nearest is from surface to surface: the 3D centre
-/// distance less both bounding radii, so a large craft can be nearer than a small one whose
+/// distance less both class radii, so a large craft can be nearer than a small one whose
 /// centre is closer (read from the executable, stock and the Roots engine alike, static).
 pub(crate) fn nearest<'a>(db: &ContentDb, u: &Entity, reach: Fixed, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
-    let radius = |t: &Entity| db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius.max(Fixed::ZERO));
-    let own = radius(u);
     candidates
         .filter(|t| in_scan_reach(db, u, t, reach))
-        .map(|t| (distance_3d(u.pos, t.pos) - own - radius(t), t))
+        .map(|t| (super::weapons::sphere_gap(db, u, t), t))
         .min_by_key(|(d, t)| (*d, t.id))
         .map(|(_, t)| t)
 }
@@ -258,12 +256,7 @@ pub(crate) fn scan_radius(def: &sta_content::UnitDef, reach: Fixed) -> Fixed {
     def.sensor.max(reach)
 }
 
-/// The centre distance from `a` to `b` in 3D.
-fn distance_3d(a: sta_core::Vec3, b: sta_core::Vec3) -> Fixed {
-    squared_distance_3d(a, b).sqrt()
-}
-
-/// The square of [`distance_3d`], never negative: taken in a wide integer so far points cannot wrap.
+/// The square of the 3D distance, never negative: taken in a wide integer so far points cannot wrap.
 fn squared_distance_3d(a: sta_core::Vec3, b: sta_core::Vec3) -> Fixed {
     Fixed::from_bits((super::weapons::squared_3d(a, b) >> 32).min(i128::from(i64::MAX)) as i64)
 }

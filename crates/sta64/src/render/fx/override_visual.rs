@@ -105,7 +105,7 @@ fn sync(
             .and_then(|name| find_node(root, name, &children, &names));
         commands.spawn((
             Name::new("computer override visual"),
-            crate::map::MatchEntity,
+            crate::shared::match_markers::MatchEntity,
             OverrideFx { target, hit, on },
             OrdnanceModel { name: art, field: None },
             Transform::IDENTITY,

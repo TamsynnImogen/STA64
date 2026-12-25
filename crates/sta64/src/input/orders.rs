@@ -4,8 +4,6 @@
 //! HUD's command hotkey table); F1..F3 set the formation. Commands go to [`CommandQueue`]; [`OrderIssued`] says what was
 //! asked, for voice acks.
 
-use std::collections::BTreeMap;
-
 use bevy::prelude::*;
 use sta_sim::command::{CommandKind, Order};
 use sta_sim::{EntityId, Vec3 as SimVec3};
@@ -16,11 +14,8 @@ use super::select::{AimState, Targetable, own_selection, pickable, unit_under_wh
 use super::where_point::{WaypointPath, WherePoint, WhereRule};
 use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderKind, Selection, SimLink};
 
-/// Where each ship was last ordered to go, until it arrives or is stopped,
-/// for the waypoint line. The views do not carry a ship's target yet; RND-08
-/// and SIM-02 replace this.
-#[derive(Resource, Default)]
-pub struct OrderTargets(pub BTreeMap<EntityId, SimVec3>);
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::selection::OrderTargets;
 
 /// The cursor, its ray and the camera projection this frame, shared by
 /// selection and orders. Filled by [`aim`]; tests set it.

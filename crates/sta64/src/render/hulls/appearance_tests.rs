@@ -2,18 +2,14 @@
 //! material adapter. All files and image pixels are synthetic.
 
 use super::*;
-use crate::{
-    app::AppState,
-    clock::AnimClock,
-    render::{
-        appearance::{AppearancePlugin, ModelInstance, ModelNode, ModelPart, PrivateMaterial},
-        model_scene::TeamPart,
-        textures::TextureCache,
-        units::{HullShare, TeamColour},
-    },
-    sim_link::{ContentRes, SimEntity, SimLink},
-    viewer::Mounted,
-};
+use crate::app::AppState;
+use crate::clock::AnimClock;
+use crate::render::appearance::{AppearancePlugin, ModelInstance, ModelNode, ModelPart, PrivateMaterial};
+use crate::render::model_scene::TeamPart;
+use crate::render::textures::TextureCache;
+use crate::render::units::{HullShare, TeamColour};
+use crate::sim_link::{ContentRes, SimEntity, SimLink};
+use crate::shared::mounted::Mounted;
 use sta_assets::model::{Group, Maps, Mesh as SourceMesh, Model, Node, NodeKind, SourceFormat};
 use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId};
@@ -523,7 +519,7 @@ fn a_scene_without_a_map_takes_no_ambient_under_the_armada_one_rule() {
         app.insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 250.0, ..default() });
         let light = app.world_mut().spawn((DirectionalLight::default(), GlobalTransform::default())).id();
         if map_view {
-            app.world_mut().entity_mut(light).insert(crate::map::MapLightSource(false));
+            app.world_mut().entity_mut(light).insert(crate::shared::match_markers::MapLightSource(false));
         }
         app.update();
         assert!((params_of(&app, part).amb.truncate() - want).abs().max_element() < 1e-5, "{profile:?} map view {map_view}");
@@ -576,7 +572,7 @@ fn moving_the_camera_changes_no_hull_material() {
 /// no ghost team factor; switched on, and in every other game, the team group is drawn as before.
 #[test]
 fn a_team_group_is_lit_as_its_own_material_while_team_colours_are_off() {
-    use crate::frontend::screens::Settings;
+    use crate::shared::settings::Settings;
     use crate::render::stock::hulls::StockLight;
     let own = StockLight { ambient: [0.1, 0.2, 0.3], diffuse: [0.4, 0.5, 0.6], specular: [0.0; 3], power: 1.0, model: 1 };
     let shown = StockLight { ambient: [0.2; 3], diffuse: [1.0; 3], ..own };

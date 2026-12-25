@@ -5,6 +5,8 @@
 //! Searches visit cells by `(cost, index)`, so ties always break toward the
 //! lower index and every target computes the same field.
 
+mod openings;
+
 use std::sync::Arc;
 
 use sta_core::{Fixed, Vec3};
@@ -114,6 +116,12 @@ pub(crate) struct Grid {
     component: Vec<u32>,
     /// Cells per component.
     sizes: Vec<u32>,
+    /// The blocked cells opened at a clear point off their centre, ascending; empty on a plain
+    /// grid ([`Grid::opened`]).
+    openings: Vec<openings::Opening>,
+    /// Per cell its place in `openings`, or [`NO_OPENING`](openings::NO_OPENING); empty on a plain
+    /// grid.
+    opening_at: Vec<u32>,
 }
 
 fn sq(v: i128) -> i128 {
@@ -353,6 +361,8 @@ impl Grid {
             open,
             cost,
             sizes: Vec::new(),
+            openings: Vec::new(),
+            opening_at: Vec::new(),
         };
         grid.label();
         grid
@@ -440,10 +450,10 @@ impl Grid {
         }
     }
 
-    /// The cell centre of `k` as a point at height `y`.
+    /// The point that stands for cell `k`, at height `y`: its centre, or an opened cell's point.
     pub(crate) fn centre(&self, k: u32, y: Fixed) -> Vec3 {
         let (i, j) = self.coords(k);
-        let (x, z) = self.spec.centre_bits(i, j);
+        let (x, z) = self.opening(k).map_or_else(|| self.spec.centre_bits(i, j), |o| o.point);
         Vec3 {
             x: Fixed::from_bits(x),
             y,
@@ -455,22 +465,21 @@ impl Grid {
         self.index(self.spec.cell_of_bits(p.x.to_bits(), p.z.to_bits()))
     }
 
-    /// The moves out of `k` that land in the grid, with their weights. A
-    /// diagonal move needs both cells beside it passable (no corner cutting).
+    /// The moves out of `k` that land in the grid, with their weights ([`Grid::linked`]).
     fn moves(&self, k: u32) -> impl Iterator<Item = (u32, u64)> + '_ {
         let (i, j) = self.coords(k);
         let (w, h) = (self.spec.width as i64, self.spec.height as i64);
-        MOVES.iter().filter_map(move |&(di, dj, diagonal)| {
+        MOVES.iter().enumerate().filter_map(move |(d, &(di, dj, diagonal))| {
             let (a, b) = (i + di, j + dj);
             if a < 0 || b < 0 || a >= w || b >= h {
                 return None;
             }
-            if diagonal && !(self.passable(self.index((a, j))) && self.passable(self.index((i, b))))
-            {
+            let m = self.index((a, b));
+            if !self.linked(k, (i, j), d, m) {
                 return None;
             }
             Some((
-                self.index((a, b)),
+                m,
                 if diagonal { DIAGONAL } else { ORTHOGONAL },
             ))
         })
@@ -633,30 +642,35 @@ impl Grid {
         let w = self.spec.width;
         let h = self.spec.height;
         loop {
-            let Some((d, n)) = heap.pop() else { return false };
-            if d > dist[n as usize] {
+            let Some((cost, n)) = heap.pop() else { return false };
+            if cost > dist[n as usize] {
                 continue;
             }
             let enter = self.enter(n);
             let (i, j) = (n % w, n / w);
             let open = |a: u32, b: u32| self.passable(b * w + a);
+            let plain = self.openings.is_empty();
             // A move m -> n is the reverse of n -> m here: the same cells
             // either way, so the corner rule reads the same.
-            for &(di, dj, diagonal) in &MOVES {
+            for (d, &(di, dj, diagonal)) in MOVES.iter().enumerate() {
                 let (a, b) = (i as i64 + di, j as i64 + dj);
                 if a < 0 || b < 0 || a >= w as i64 || b >= h as i64 {
                     continue;
                 }
                 let (a, b) = (a as u32, b as u32);
-                if diagonal && !(open(a, j) && open(i, b)) {
+                let m = b * w + a;
+                if plain {
+                    if diagonal && !(open(a, j) && open(i, b)) {
+                        continue;
+                    }
+                } else if !self.linked(n, (i64::from(i), i64::from(j)), d, m) {
                     continue;
                 }
-                let m = b * w + a;
                 if !self.passable(m) {
                     continue;
                 }
                 let step = if diagonal { DIAGONAL } else { ORTHOGONAL };
-                let nd = d.saturating_add(step * enter).min(FAR - 1);
+                let nd = cost.saturating_add(step * enter).min(FAR - 1);
                 if nd < dist[m as usize] {
                     dist[m as usize] = nd;
                     heap.push(nd, m);
@@ -1104,7 +1118,7 @@ mod search_tests {
             })
             .collect();
         let spec = Spec { origin: (-1000, 500), cell: 50, width: w, height: h, default_cost: 100, body: Fixed::ZERO, solids: Vec::new(), hazards: Hazards::default(), area: None };
-        let mut g = Grid { spec, open: cost.clone().into(), cost, component: vec![NO_COMPONENT; (w * h) as usize], sizes: Vec::new() };
+        let mut g = Grid { spec, open: cost.clone().into(), cost, component: vec![NO_COMPONENT; (w * h) as usize], sizes: Vec::new(), openings: Vec::new(), opening_at: Vec::new() };
         g.label();
         g
     }

@@ -254,7 +254,7 @@ impl Sim {
                 return Some(t.id);
             }
         }
-        if self.alerts.opportunity(u.id, self.clock, false) == crate::alert::Opportunity::No {
+        if self.alerts.opportunity(u.id, self.clock, crate::alert::rules::a_wary_unit_returns_fire_only(db.profile())) == crate::alert::Opportunity::No {
             return None;
         }
         let candidates: Vec<&Entity> = self.units.iter().filter(|t| ok(t)).collect();

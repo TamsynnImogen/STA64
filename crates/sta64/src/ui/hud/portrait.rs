@@ -41,7 +41,7 @@ pub(super) fn on_click(
     feed: Res<HudFeed>,
     lifecycle: Option<Res<crate::platform::LifecycleGate>>,
     menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
-    scene: Option<Res<crate::frontend::scene::MenuScene>>,
+    scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
     avatar: Res<ChoiceState>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     cheat: Option<Res<crate::cheats::input::CheatInput>>,

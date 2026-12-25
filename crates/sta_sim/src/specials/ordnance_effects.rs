@@ -11,7 +11,7 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
 use super::a2::{give_shields, shield_room};
 use crate::{Sim, SimEvent};
-use crate::combat::ordnance_motion::{difference, length};
+use crate::combat::weapons::sphere_gap;
 use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind, Fnv};
@@ -193,15 +193,14 @@ impl Sim {
         self.spawn_unqueued_def(class, owner, place, (Fixed::ZERO, Fixed::ONE))
     }
 
-    /// Both ends are there, the target lacks shields and is within one and a half times the weapon's range, surface to
-    /// surface, and the source has energy.
+    /// Both ends are there, the target lacks shields and is within one and a half times the weapon's range by the class
+    /// radii (read from the executable, static), and the source has energy.
     fn charge_holds(&self, db: &ContentDb, charge: &Charge) -> bool {
         let (Some(source), Some(target)) = (self.units.get(charge.source), self.units.get(charge.target)) else { return false };
-        let (Some(from), Some(to)) = (db.unit(source.def), db.unit(target.def)) else { return false };
+        let Some(from) = db.unit(source.def) else { return false };
         let Some(w) = db.weapon(charge.weapon) else { return false };
-        let gap = length(difference(target.pos, source.pos)) - from.radius - to.radius;
         !source.flags.contains(UnitFlags::DYING) && craft(target)
-            && gap <= w.range * Fixed::from_f64(1.5)
+            && sphere_gap(db, source, target) <= w.range * Fixed::from_f64(1.5)
             && shield_room(&target.shields) > Fixed::ZERO
             && self.specials.energy_left(source.id, from) > Fixed::ZERO
     }

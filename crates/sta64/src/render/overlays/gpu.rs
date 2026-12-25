@@ -309,7 +309,7 @@ fn installed_armada1_marker_renders_under_the_unit_on_hardware() {
         return;
     };
     let mut frames = Vec::new();
-    for (label, profile) in [("marker", crate::ui::profile::UiProfile::Armada1), ("plain", crate::ui::profile::UiProfile::Armada2)] {
+    for (label, profile) in [("marker", crate::shared::ui_profile::UiProfile::Armada1), ("plain", crate::shared::ui_profile::UiProfile::Armada2)] {
         let unit = UnitView {
             id: UNIT,
             def: ContentKey::NONE,
@@ -338,7 +338,7 @@ fn installed_armada1_marker_renders_under_the_unit_on_hardware() {
         configure_sets(&mut app);
         app.insert_resource(ClearColor(Color::BLACK))
             .insert_resource(profile)
-            .insert_resource(crate::viewer::Mounted(vfs))
+            .insert_resource(crate::shared::mounted::Mounted(vfs))
             .init_resource::<SimEntities>()
             .insert_resource(Selection(vec![UNIT]))
             .insert_resource(SimLink::new(Box::new(FrozenWorldSource(view)), Box::new(LocalRouter::new()), PlayerId(1)))
@@ -456,11 +456,11 @@ fn installed_roots_bracket_shows_on_hover_at_the_shield_scale_on_hardware() {
         );
         configure_sets(&mut app);
         app.insert_resource(ClearColor(Color::BLACK))
-            .insert_resource(crate::ui::profile::UiProfile::FleetOps)
-            .insert_resource(crate::viewer::Mounted(vfs.clone()))
+            .insert_resource(crate::shared::ui_profile::UiProfile::FleetOps)
+            .insert_resource(crate::shared::mounted::Mounted(vfs.clone()))
             .insert_resource(crate::render::sprites::SpriteTables(sprites.clone()))
             .insert_resource(crate::sim_link::ContentRes(Arc::new(db)))
-            .insert_resource(crate::game::LocalRace { name: race.clone(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false, button_sounds: None })
+            .insert_resource(crate::shared::local_player::LocalRace { name: race.clone(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false, button_sounds: None })
             .init_resource::<SimEntities>()
             .insert_resource(Selection(if hovered { vec![] } else { vec![UNIT] }))
             .insert_resource(super::HoveredUnit(hovered.then_some(UNIT)))

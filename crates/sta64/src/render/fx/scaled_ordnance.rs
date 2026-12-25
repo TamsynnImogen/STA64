@@ -112,7 +112,7 @@ fn sync(
         let scale = drawn_scale(db, row, now);
         commands.spawn((
             Name::new("black hole or flux wave model"),
-            crate::map::MatchEntity,
+            crate::shared::match_markers::MatchEntity,
             ScaledOrdnance { key },
             OrdnanceModel { name, field: None },
             Transform::from_translation(to_bevy(row.at.to_f32())).with_scale(Vec3::splat(scale.unwrap_or(0.0))),

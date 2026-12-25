@@ -19,9 +19,10 @@ const HOOK_BEAM_CLASS: &str = "unibeam";
 /// Regular phasers with a lifetime land at expiry in Armada I and under
 /// `beam_damage_at_end`, and so do the hooks' own beams in their profiles. Beams with no lifetime and other beam classes hit on firing.
 pub fn lands_at_end(profile: sta_content::Profile, features: &sta_content::Features, w: &sta_content::WeaponDef) -> bool {
-    (profile == sta_content::Profile::Sta1Classic || features.beam_damage_at_end)
+    let rules = BeamRules::of(profile);
+    (rules.regular_always_lands_at_its_end || features.beam_damage_at_end)
         && w.kind == WeaponKind::Beam && w.duration > 0
-        && (w.class.0 == REGULAR_BEAM_CLASS || profile.has_fo_hook() && w.class.0 == HOOK_BEAM_CLASS)
+        && (w.class.0 == REGULAR_BEAM_CLASS || rules.hook_class_lands_as_the_regular && w.class.0 == HOOK_BEAM_CLASS)
 }
 
 /// Whether a beam in flight still holds on this tick, and between what: its shooter and its
@@ -54,7 +55,7 @@ pub(super) fn beam_holds<'a>(db: &ContentDb, units: &'a Entities, specials: &Spe
     let (start, end) = b.endpoints(s, t);
     // Both games and the FO engines (stock beam routine; read from the executable and the
     // hook, static) measure the break in 3D.
-    let distance = if db.profile().is_original_game() {
+    let distance = if BeamRules::of(db.profile()).breaks_by_distance_in_space {
         super::ordnance_motion::length(super::ordnance_motion::difference(end, start))
     } else {
         flat(start, end).1
@@ -131,7 +132,7 @@ impl Weapons {
         if aims.is_empty() {
             return true;
         }
-        let Some(db) = db.filter(|db| db.profile() == sta_content::Profile::Sta1Classic) else { return false };
+        let Some(db) = db.filter(|db| BeamRules::of(db.profile()).rolled_at_its_start) else { return false };
         if aims.windows(2).any(|pair| pair[0].0 >= pair[1].0) || aims.iter().any(|&(i, aim)| {
             !aim.valid() || self.beams.get(i).and_then(|b| db.weapon(b.weapon))
                 .is_none_or(|w| !lands_at_end(db.profile(), db.weapon_features(w), w))

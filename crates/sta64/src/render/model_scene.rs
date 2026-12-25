@@ -43,13 +43,14 @@ mod defiant_gpu;
 mod moon_gpu;
 
 /// Step-keyed SOD animation on one node. Keys are evenly spaced over `period`.
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct NodeAnim {
     pub period: f32,
     pub base: Transform,
     pub keys: AnimKeys,
 }
 
+#[derive(Clone)]
 pub enum AnimKeys {
     Matrix(Vec<Transform>),
     Scale(Vec<f32>),
@@ -80,6 +81,59 @@ impl NodeAnim {
                 pose
             }
         }
+    }
+}
+
+/// One channel of a node: its period, its keys and what kind of track they make.
+type ChannelRef<'a, K> = (f32, &'a Vec<K>, crate::render::anim::TrackKind);
+
+/// The channels of one node: a SOD node may have a transform channel and a size channel.
+#[derive(Default)]
+pub struct NodeChannels<'a> {
+    matrix: Option<ChannelRef<'a, Matrix34>>,
+    scale: Option<ChannelRef<'a, f32>>,
+}
+
+/// The channels of `model` by lower-case node name.
+pub fn node_channels(model: &Model) -> HashMap<String, NodeChannels<'_>> {
+    let mut nodes = HashMap::<String, NodeChannels>::new();
+    for channel in &model.channels {
+        if !channel.period.is_finite() || channel.period <= 0.0 {
+            continue;
+        }
+        let node = nodes.entry(channel.node.to_ascii_lowercase()).or_default();
+        let kind = crate::render::anim::classify(&channel.keys);
+        match &channel.keys {
+            Keys::Matrix(keys) if !keys.is_empty() => node.matrix = Some((channel.period, keys, kind)),
+            Keys::Scale(keys) if !keys.is_empty() => node.scale = Some((channel.period, keys, kind)),
+            _ => {}
+        }
+    }
+    nodes
+}
+
+impl NodeChannels<'_> {
+    /// The node's animation at model scale `size`, `base` being its transform without one; `None` when nothing moves.
+    /// The size channel multiplies the pose of the transform channel, each on its own period.
+    pub fn track(&self, base: Transform, size: f32) -> Option<(NodeAnim, crate::render::anim::TrackKind)> {
+        let matrices = |keys: &[Matrix34]| -> Vec<Transform> {
+            keys.iter().map(|key| {
+                let mut transform = to_bevy(key);
+                transform.translation *= size;
+                transform
+            }).collect()
+        };
+        let (period, keys, kind) = match (self.matrix, self.scale) {
+            (Some((mp, m, mk)), Some((sp, s, sk))) if m.len() > 1 || s.len() > 1 => (
+                mp.max(sp),
+                AnimKeys::MatrixScale { matrices: matrices(m), matrix_period: mp, scales: s.clone(), scale_period: sp },
+                if m.len() > 1 { mk } else { sk },
+            ),
+            (Some((period, keys, kind)), None) if keys.len() > 1 => (period, AnimKeys::Matrix(matrices(keys)), kind),
+            (None, Some((period, keys, kind))) if keys.len() > 1 => (period, AnimKeys::Scale(keys.clone()), kind),
+            _ => return None,
+        };
+        Some((NodeAnim { period, base, keys }, kind))
     }
 }
 
@@ -336,19 +390,7 @@ fn spawn_impl(
         _ => 0,
     };
 
-    let mut anims = HashMap::<String, (Option<_>, Option<_>)>::new();
-    for channel in &model.channels {
-        if !channel.period.is_finite() || channel.period <= 0.0 {
-            continue;
-        }
-        let (matrix, scale) = anims.entry(channel.node.to_ascii_lowercase()).or_default();
-        let kind = crate::render::anim::classify(&channel.keys);
-        match &channel.keys {
-            Keys::Matrix(keys) if !keys.is_empty() => *matrix = Some((channel.period, keys, kind)),
-            Keys::Scale(keys) if !keys.is_empty() => *scale = Some((channel.period, keys, kind)),
-            _ => {}
-        }
-    }
+    let anims = node_channels(model);
     // Texture flipbooks on a mesh's UV offset.
     let flipbooks: HashMap<String, (String, f32)> = model
         .flipbooks
@@ -386,34 +428,14 @@ fn spawn_impl(
             e.insert(super::turrets::Pivot::new(root, mount.clone(), *axis, base.rotation));
         }
 
-        if let Some(&(matrix, scale)) = anims.get(&node.name.to_ascii_lowercase()) {
-            let matrices = |keys: &[Matrix34]| -> Vec<Transform> {
-                keys.iter().map(|key| {
-                    let mut transform = to_bevy(key);
-                    transform.translation *= ctx.scale;
-                    transform
-                }).collect()
-            };
-            let track = match (matrix, scale) {
-                (Some((mp, m, mk)), Some((sp, s, sk))) if m.len() > 1 || s.len() > 1 => Some((
-                    mp.max(sp),
-                    AnimKeys::MatrixScale { matrices: matrices(m), matrix_period: mp, scales: s.clone(), scale_period: sp },
-                    if m.len() > 1 { mk } else { sk },
-                )),
-                (Some((period, keys, kind)), None) if keys.len() > 1 => Some((period, AnimKeys::Matrix(matrices(keys)), kind)),
-                (None, Some((period, keys, kind))) if keys.len() > 1 => Some((period, AnimKeys::Scale(keys.clone()), kind)),
-                _ => None,
-            };
-            if let Some((period, keys, kind)) = track {
-                let track = NodeAnim { period, base, keys };
-                // Open-ended tracks (bay doors, build arms) wait for their event.
-                if kind == crate::render::anim::TrackKind::Event {
-                    e.insert(crate::render::anim::EventAnim::new(track, root));
-                } else {
-                    e.insert(track);
-                }
-                stats.animated_nodes += 1;
+        if let Some((track, kind)) = anims.get(&node.name.to_ascii_lowercase()).and_then(|c| c.track(base, ctx.scale)) {
+            // Open-ended tracks (bay doors, build arms) wait for their event.
+            if kind == crate::render::anim::TrackKind::Event {
+                e.insert(crate::render::anim::EventAnim::new(track, root));
+            } else {
+                e.insert(track);
             }
+            stats.animated_nodes += 1;
         }
         let id = e.id();
         entities[i] = Some(id);

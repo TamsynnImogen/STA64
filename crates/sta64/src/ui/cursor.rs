@@ -335,7 +335,7 @@ fn place(
         Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::input::right_drag::OverviewDrag>>,
     ),
     race: Option<Res<crate::game::LocalRace>>,
-    settings: Option<Res<crate::frontend::screens::Settings>>,
+    settings: Option<Res<crate::shared::settings::Settings>>,
     // INTERIM (not measured): the animation clock is real time, so it also runs while the game is paused.
     mut guard: Local<DragGuard>,
     time: Res<Time<Real>>,

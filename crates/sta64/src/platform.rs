@@ -36,7 +36,12 @@ pub fn android_launch_config() -> crate::app::LaunchConfig {
     }
 }
 
-pub fn surface_cache_dir() -> Option<PathBuf> {
+/// Tell the renderer where to keep its baked surfaces.
+pub fn keep_surfaces(app: &mut App) {
+    app.world_mut().get_resource_or_init::<crate::render::surfaces::Surfaces>().cache_dir = surface_cache_dir();
+}
+
+fn surface_cache_dir() -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     let base = private_data_dir().map(|dir| dir.join("cache"))?;
     #[cfg(not(target_os = "android"))]

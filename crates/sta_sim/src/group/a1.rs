@@ -1,7 +1,14 @@
 //! Armada I group movement rules (SIM-80, ADR 0011 G2, G3, G6, G7, G8).
 //!
-//! Evidence: read from the executable, static. The G6 stuck-follower
-//! fallback is STA64's own.
+//! The formation is a square grid of `ceil(sqrt(n))` cells a side, `FORMATION_SPACING` apart and
+//! aligned to the map axes; there are no formation kinds. Offsets are not rotated: that is
+//! `FORMATIONS_RELATIVE_TO_SHIP = 0`, the stock value. What the value 1 does is not established,
+//! so it is logged once and flown as 0. There is no group minimum speed, because the slowest
+//! craft leads.
+//!
+//! Evidence: read from the executable, static; not measured (TOOL-27). No fallback for a follower
+//! that cannot hold its slot was found (weak evidence), so the G6 stuck-follower fallback is
+//! STA64's own.
 
 use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, Vec3};

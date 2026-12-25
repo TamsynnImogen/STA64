@@ -35,11 +35,11 @@ fn files() -> Vec<(&'static str, String)> {
         ("charge_o", "classLabel = \"esconverter\"\nspecialValue = 40\nlifeSpan = 1\n".to_owned()),
         ("halt", gun("halt_o")),
         ("halt_o", "classLabel = \"temporal\"\nRadius = 100\nlifeSpan = 90\n".to_owned()),
-        ("stinger", format!("{SHIP}rangeScan = 1000\naiName = \"{}\"\nweapon1 = \"sting\"\n", sta_content::Controller::Craft.ai_name())),
-        ("sting", "classLabel = \"cannon\"\nordName = \"sting_o\"\nrange = 300\nshotDelay = 100\n".to_owned()),
+        ("stinger", format!("{SHIP}combat = 1\ncrewCost = 100\nrangeScan = 1000\naiName = \"{}\"\nweapon1 = \"sting\"\nweaponHardpoints1 = \"root\"\n", sta_content::Controller::Craft.ai_name())),
+        ("sting", "classLabel = \"cannon\"\nordName = \"sting_o\"\nrange = 300\nshotDelay = 5\n".to_owned()),
         ("sting_o", "classLabel = \"myotron\"\nspecialValue = 10\nshotSpeed = 100\nlifeSpan = 9\n".to_owned()),
-        ("ghost", format!("{SHIP}weapon1 = \"veil\"\n")),
-        ("veil", "classLabel = \"phasecloakdevice\"\n".to_owned()),
+        ("ghost", format!("{SHIP}crewCost = 100\nweapon1 = \"veil\"\nweaponHardpoints1 = \"root\"\n")),
+        ("veil", "classLabel = \"phasecloakdevice\"\nwpnName = \"Veil\"\n".to_owned()),
         ("make", gun("make_o")),
         ("make_o", "classLabel = \"utribeam\"\nobjectName = \"ball\"\n".to_owned()),
     ]
@@ -47,22 +47,25 @@ fn files() -> Vec<(&'static str, String)> {
 
 fn sim(profile: Profile) -> (Sim, Arc<ContentDb>) {
     let files = files();
-    let stems: Vec<String> = ["ship", "mover", "ball", "orb", "mote", "sing", "hum", "charge", "halt", "make", "stinger", "ghost"].map(String::from).to_vec();
+    let stems: Vec<String> = ["ship", "mover", "ball", "orb", "mote", "sing", "hum", "charge", "halt", "make", "stinger", "ghost", "sting", "veil"].map(String::from).to_vec();
     let (db, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &stems, &mut |file, layer| {
         let name = file.trim_end_matches(".odf");
         files.iter().find(|(stem, _)| layer == 0 && stem.eq_ignore_ascii_case(name)).map(|(_, text)| text.clone())
     })
     .unwrap();
     let db = Arc::new(db);
+    (sim_on(&db), db)
+}
+
+fn sim_on(db: &Arc<ContentDb>) -> Sim {
     let seat = |id, team| PlayerSetup { id: PlayerId(id), team: TeamId(team), race: "st".into(), control: Control::Idle };
-    let sim = Sim::from_setup(&GameSetup {
+    Sim::from_setup(&GameSetup {
         seed: 3,
         map: Arc::new(sta_content::MapDef::empty()),
-        content: Arc::clone(&db),
+        content: Arc::clone(db),
         players: vec![seat(1, 1), seat(2, 2), seat(3, 1)],
         options: GameOptions::default(),
-    });
-    (sim, db)
+    })
 }
 
 fn at(x: i32) -> Vec3 {
@@ -205,6 +208,32 @@ fn a_ships_disruptor_flies_and_spares_a_protected_craft() {
                 off(&sim)
             });
             assert_eq!(went_off, protection == "none", "{case}");
+        }
+    }
+}
+
+/// The charge reaches one and a half times its range between the class radii, not the hull circles.
+#[test]
+fn a_shield_charge_reaches_by_the_class_radii() {
+    for profile in FAMILY {
+        let (_, db) = sim(profile);
+        let mut wide = db.unit(db.key("ship").unwrap()).unwrap().clone();
+        wide.odf = "wide".into();
+        wide.build_radius = wide.radius + Fixed::from_int(100);
+        let mut b = ContentDb::builder().profile(profile).features(profile.features());
+        for w in db.weapons() { b = b.weapon(w.clone()); }
+        for u in db.units() { b = b.unit(u.clone()); }
+        let db = Arc::new(b.unit(wide.clone()).build().unwrap());
+        let (reach, own) = (db.weapon(db.key("charge").unwrap()).unwrap().range * Fixed::from_f64(1.5), wide.class_radius());
+        for (beyond, holds) in [(-2, true), (2, false)] {
+            let mut sim = sim_on(&db);
+            let place = |x: Fixed| Vec3 { x, y: Fixed::ZERO, z: Fixed::ZERO };
+            let a = sim.spawn_def(db.key("wide").unwrap(), PlayerId(1), place(Fixed::ZERO), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let t = sim.spawn_def(db.key("wide").unwrap(), PlayerId(1), place(reach + own + own + Fixed::from_int(beyond)), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            sim.units.get_mut(t).unwrap().shields.now[0] = Fixed::ZERO;
+            assert_eq!(land(&mut sim, &db, "charge", a, Landing::On(t)), holds, "{profile:?}, {beyond} beyond");
+            steps(&mut sim, 5);
+            assert_eq!(sim.specials.ordnance.is_empty(), !holds, "{profile:?}, {beyond} beyond");
         }
     }
 }

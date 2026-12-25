@@ -37,7 +37,7 @@ use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use sta_content::ContentDb;
-use sta_sim::view::{Relation, UnitFlags};
+use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, PlayerId, WorldView};
 
 use super::sprite_font::sprite_text;
@@ -50,6 +50,9 @@ use crate::ui::profile::ProfileSync;
 use crate::ui::profile::UiProfile;
 use crate::ui::hud::HudConfig;
 use crate::ui::hud::stock::layout::StockLayout;
+
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::selection::{Standing, standing};
 
 /// The square's side in theme units (Refit `MinimapSize`, at most 45% of the
 /// 1080-unit screen).
@@ -70,14 +73,6 @@ pub enum Kind {
     Body,
 }
 
-/// How the player stands toward a unit's owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Standing {
-    Own,
-    Ally,
-    Neutral,
-    Enemy,
-}
 
 /// A filter state; ships and stations each have one (Refit: 0 all, 1 allies,
 /// 2 enemies, 3 neutral).
@@ -261,26 +256,6 @@ impl Blip {
     }
 }
 
-pub fn standing(view: &WorldView, player: PlayerId, owner: PlayerId) -> Standing {
-    if owner == player {
-        return Standing::Own;
-    }
-    let Some(me) = view.player(player) else { return Standing::Neutral };
-    if let Some((_, r)) = me.relations.iter().find(|(p, _)| *p == owner) {
-        return match r {
-            Relation::Ally => Standing::Ally,
-            Relation::Enemy => Standing::Enemy,
-            _ => Standing::Neutral,
-        };
-    }
-    // No relation recorded (the bench's scenes): same team allies, another
-    // team's units are enemies, ownerless ones neutral.
-    match view.player(owner) {
-        Some(o) if o.team == me.team => Standing::Ally,
-        Some(_) => Standing::Enemy,
-        None => Standing::Neutral,
-    }
-}
 
 pub(super) fn kind(content: Option<&ContentDb>, def: sta_sim::ContentKey) -> Kind {
     let Some(d) = content.and_then(|c| c.unit(def)) else { return Kind::Ship };

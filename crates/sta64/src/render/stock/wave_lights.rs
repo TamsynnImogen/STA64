@@ -36,7 +36,7 @@ use sta_content::{ContentDb, ContentKey, Profile};
 use sta_sim::view::{AuraKind, AuraRow};
 
 use crate::sim_link::{ContentRes, SimEntities, SimLink};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// Waves one unit carries at once (the enhancer's and the scrambler's).
 pub const MAX_WAVES: usize = 2;
