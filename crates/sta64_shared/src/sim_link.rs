@@ -84,7 +84,7 @@ pub struct SimLink {
     match_fog_lifted: bool,
     /// A read-only client with no player seat. Only presentation views are unrestricted.
     observer: bool,
-    pub(crate) mcp: Option<SeatControl>,
+    pub mcp: Option<SeatControl>,
     /// Commands handed to the router that no tick has taken yet (single player: the router is local).
     /// A save keeps them with the client's state, so a load applies them on the next tick as the
     /// uninterrupted game would (UI-55).

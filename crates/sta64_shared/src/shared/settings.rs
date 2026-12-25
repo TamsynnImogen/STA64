@@ -140,7 +140,7 @@ pub struct Settings {
     /// The level a single-player campaign mission starts on (`GameOptions::campaign_difficulty`;
     /// the settings file's `campaign_difficulty`, default normal). No options screen shows it yet.
     pub campaign_difficulty: sta_content::Difficulty,
-    pub(crate) deployment: DeploymentOptions,
+    pub deployment: DeploymentOptions,
 }
 
 impl Default for Settings {

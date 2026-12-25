@@ -2,13 +2,15 @@
 //! themselves are logged by `ui::radar_trace`, which inserts the [`Trace`] when it is asked for.
 use super::*;
 
+/// The radar click being followed and the units still waiting for it. Written by `ui::radar_trace`; `sim_link` takes
+/// out the units whose command came through.
 #[derive(Resource, Default)]
 pub struct Trace {
-    pub(crate) source: &'static str,
-    pub(crate) frame: u32,
+    pub source: &'static str,
+    pub frame: u32,
     /// A radar click was logged this frame.
-    pub(crate) clicked: bool,
-    pub(crate) waiting: BTreeMap<EntityId, (PlayerId, u32, u64)>,
+    pub clicked: bool,
+    pub waiting: BTreeMap<EntityId, (PlayerId, u32, u64)>,
 }
 
 impl Trace {

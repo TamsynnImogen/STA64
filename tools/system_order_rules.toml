@@ -1,5 +1,5 @@
 # Why the order of two systems that share data does not matter: the rules of tools/system_order.py
-# (docs/TESTBENCH.md, "Order of the systems"). Names are without `sta64::`; patterns match the whole name.
+# (docs/TESTBENCH.md, "Order of the systems"). Names are without the client crate (`sta64::`, `sta64_shared::`, …); patterns match the whole name.
 #
 # No rule may cover a click, a key, a save, an order or anything the simulation reads: declare those orders.
 

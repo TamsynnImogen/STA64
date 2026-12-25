@@ -19,12 +19,12 @@ struct Lease {
 
 /// Owned by an eligible live SimLink, so a new map never inherits a lease.
 pub struct SeatControl {
-    pub(crate) player: PlayerId,
-    pub(crate) bounds: (sta_sim::Vec3, sta_sim::Vec3),
+    pub player: PlayerId,
+    pub bounds: (sta_sim::Vec3, sta_sim::Vec3),
     lease: Option<Lease>,
     next_seq: u32,
     pending: Vec<Command>,
-    pub(crate) results: VecDeque<Value>,
+    pub results: VecDeque<Value>,
 }
 
 impl SeatControl {

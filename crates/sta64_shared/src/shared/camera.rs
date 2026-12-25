@@ -93,17 +93,17 @@ pub struct CinematicCamera {
     /// Cineractive mode is on: the shot, not the player, has the camera.
     pub locked: bool,
     /// The pose to give back when it ends.
-    pub(crate) saved: Option<Pose>,
+    pub saved: Option<Pose>,
     /// The pose the camera is held at (the last one the shots gave).
     pub target: Option<Pose>,
     /// Shots placed (cuts and moves), for tests and the bench.
     pub shots: u32,
     /// When (real seconds) the last shot outside a cineractive moved the camera.
-    pub(crate) loose_at: Option<f32>,
+    pub loose_at: Option<f32>,
     /// The shot model, fed the same requests as the mission's.
     pub model: Cineractive,
     /// The last place of each unit the running shot follows.
-    pub(crate) last: Vec<(EntityId, Place)>,
+    pub last: Vec<(EntityId, Place)>,
 }
 
 /// The tactical camera's default pitch, this fraction of a right angle (read from the executable, static).
@@ -113,9 +113,9 @@ pub const DEFAULT_TACTICAL_PITCH: f32 = 0.275 * std::f32::consts::FRAC_PI_2;
 /// for a swap.
 #[derive(Resource, Default)]
 pub struct TacticalView {
-    pub(crate) shot: Option<TacticalShot>,
-    pub(crate) framing: Option<TacticalFraming>,
-    pub(crate) toggle_requested: bool,
+    pub shot: Option<TacticalShot>,
+    pub framing: Option<TacticalFraming>,
+    pub toggle_requested: bool,
 }
 
 impl TacticalView {
@@ -147,16 +147,16 @@ pub fn overview_active(view: Option<Res<TacticalView>>) -> bool {
 /// How the tactical camera looks at its subject.
 #[derive(Clone, Copy)]
 pub struct TacticalFraming {
-    pub(crate) yaw: f32,
-    pub(crate) pitch: f32,
-    pub(crate) zoom: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub zoom: f32,
 }
 
 /// Where the tactical camera looks, and the unit it follows.
 pub struct TacticalShot {
-    pub(crate) focus: Vec3,
-    pub(crate) subject: Option<EntityId>,
-    pub(crate) framing: TacticalFraming,
+    pub focus: Vec3,
+    pub subject: Option<EntityId>,
+    pub framing: TacticalFraming,
 }
 
 impl TacticalShot {

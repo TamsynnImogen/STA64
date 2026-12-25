@@ -15,7 +15,7 @@ pub struct HoveredUnit(pub Option<EntityId>);
 #[derive(Resource, Default, Debug)]
 pub struct ControlGroups {
     pub groups: [Vec<EntityId>; 9],
-    pub(crate) last_tap: Option<(f64, usize)>,
+    pub last_tap: Option<(f64, usize)>,
 }
 
 /// The armed pick takes patrol waypoints, so the waypoint key lays points now. Written by `ui::hud`; the icon mode
