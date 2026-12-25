@@ -1,4 +1,4 @@
-# PR #0000: Area launchers never miss and spare construction sites, and the first scrambler counts
+# PR #2829: Area launchers never miss and spare construction sites, and the first scrambler counts
 
 Profiles: Sta2Classic, Fo3, FleetOps4, Fo4. Native too, which shares the code. Armada I is unchanged. Evidence grade: read from the executables and hooks, static; not measured in a running game.
 
