@@ -73,3 +73,19 @@ fn each_game_gets_its_shots_and_its_idle_fire() {
     assert_eq!(games(a_unit_keeps_one_fire_target), [Sta1Classic]);
     assert_eq!(games(a_point_order_silences_other_weapons), [Native, Fo4, FleetOps4, Fo3, Sta2Classic]);
 }
+
+#[test]
+fn each_game_gets_its_target_choice() {
+    let choice = |test: fn(&TargetChoice) -> bool| games(|p| test(TargetChoice::of(p)));
+    assert_eq!(choice(|c| c.score == ScoreAgainst::HullAndShields), [Fo4, FleetOps4, Fo3]);
+    assert_eq!(choice(|c| c.has_a_score_floor), ARMADA_2_FAMILY);
+    assert_eq!(choice(|c| c.scans_in_space), ARMADA_2_FAMILY);
+    assert_eq!(choice(|c| c.without_a_best == WithoutABest::TakesTheNearestOrWaits), ARMADA_2_FAMILY);
+}
+
+#[test]
+fn each_game_gets_its_point_defence() {
+    assert_eq!(games(point_defence_covers_allies), ARMADA_2_FAMILY);
+    assert_eq!(games(|p| OrdnanceDefence::of(p) == OrdnanceDefence::OwnScan), [FleetOps4]);
+    assert_eq!(games(|p| OrdnanceDefence::of(p) == OrdnanceDefence::OwnScanWithATimer), [Fo4]);
+}

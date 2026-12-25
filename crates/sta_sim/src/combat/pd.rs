@@ -65,6 +65,7 @@
 use sta_content::{ContentDb, WeaponKind};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
+use super::rules::{OrdnanceDefence, point_defence_covers_allies};
 use super::weapons::{CannonProgress, Shot, draw, flat};
 use crate::Rng;
 use crate::event::{SimEvent, Target};
@@ -363,7 +364,7 @@ impl Pd {
                 let cycle = w.cannon_cycle.as_ref().filter(|def| def.repeat_at < def.delays.len())
                     .map(|def| Cycle { tick, key: (u.id, i as u8), def, progress: &mut *progress });
                 let arc = super::weapons::ArcGate::for_mount(db, w, None);
-                if db.profile().is_fleet_ops4_family() && w.ordnance_defence && feats.pd_energy {
+                if w.ordnance_defence && feats.pd_energy && OrdnanceDefence::of(db.profile()) != OrdnanceDefence::AsPointDefence {
                     if let Some(mounts) = self.ready.get_mut(u.id) {
                         Self::fleet_ops_scan(&mut mounts[i], cycle, i as u8, w, u, db, units, teams, shots, specials, arc, (tick, bounds.map_or(sta_core::Vec3::ZERO, |(min, _)| min)),
                             |weapon| ammunition.spend(u, def, weapon.ammunition_cost), rng, events);
@@ -372,7 +373,7 @@ impl Pd {
                 }
                 if feats.pd_energy || a1 {
                     self.energy_cycle(
-                        u.id, i, w, cycle, feats.pd_debt_timer || a1, db.profile().is_armada2(),
+                        u.id, i, w, cycle, feats.pd_debt_timer || a1, point_defence_covers_allies(db.profile()),
                         u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
                     );
                     continue;
@@ -440,9 +441,7 @@ impl Pd {
         if !mount.on {
             return;
         }
-        // Roots' hook gives the class a timer, set to `shotDelay` at each attempt, hit or missed; Evolution's has
-        // none (read from the hooks, static).
-        let timed = db.profile() == sta_content::Profile::Fo4 && cycle.is_none();
+        let timed = OrdnanceDefence::of(db.profile()) == OrdnanceDefence::OwnScanWithATimer && cycle.is_none();
         let shot_delay = Fixed::from_int(weapon.refire.min(i32::MAX as u64) as i32);
         if timed {
             mount.timer = (mount.timer - Fixed::ONE).max(Fixed::ZERO);

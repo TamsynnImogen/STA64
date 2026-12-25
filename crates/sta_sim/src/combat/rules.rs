@@ -217,6 +217,111 @@ pub(crate) struct HitRollRules {
     pub reads_hit_chance_mod: bool,
 }
 
+/// How a unit that picks a target by itself rates the enemies ([`super::targeting`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TargetChoice {
+    pub score: ScoreAgainst,
+    /// An enemy whose score is -1 or less is never the best one.
+    pub has_a_score_floor: bool,
+    /// Its scan distance is measured in space; else on the map plane.
+    pub scans_in_space: bool,
+    /// What an attack without a target does when no enemy is the best one.
+    pub without_a_best: WithoutABest,
+}
+
+/// What an enemy's attack power is divided by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScoreAgainst {
+    /// Its shields; below one point of them its power alone counts.
+    Shields,
+    HullAndShields,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WithoutABest {
+    /// It ends.
+    Ends,
+    /// It takes the nearest enemy at red alert, and waits for one that is only marked invalid for its team. One value
+    /// for both, because the engine keeps the command and picks again every update.
+    TakesTheNearestOrWaits,
+}
+
+impl TargetChoice {
+    const ARMADA_2: TargetChoice = TargetChoice {
+        score: ScoreAgainst::Shields, // S
+        has_a_score_floor: true, // S
+        scans_in_space: true, // S
+        without_a_best: WithoutABest::TakesTheNearestOrWaits, // S
+    };
+
+    /// The Fleet Operations hooks and Roots.
+    const HOOKS: TargetChoice = TargetChoice {
+        score: ScoreAgainst::HullAndShields, // S
+        ..TargetChoice::ARMADA_2
+    };
+
+    const ARMADA_1: TargetChoice = TargetChoice {
+        score: ScoreAgainst::Shields, // ?
+        has_a_score_floor: false, // ?
+        scans_in_space: false, // ?
+        without_a_best: WithoutABest::Ends, // ?
+    };
+
+    /// All ours.
+    const NATIVE: TargetChoice = TargetChoice {
+        score: ScoreAgainst::Shields,
+        has_a_score_floor: false,
+        scans_in_space: false,
+        without_a_best: WithoutABest::Ends,
+    };
+
+    pub(crate) fn of(profile: Profile) -> &'static TargetChoice {
+        match profile {
+            Profile::Sta1Classic => &Self::ARMADA_1,
+            Profile::Sta2Classic => &Self::ARMADA_2,
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::HOOKS,
+            Profile::Native => &Self::NATIVE,
+        }
+    }
+}
+
+/// Whether a point defence that runs on energy also takes shots at allies of its unit; else only those at the unit.
+pub(crate) fn point_defence_covers_allies(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Sta2Classic => true,
+        // ?
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // ?
+        Profile::Sta1Classic => false,
+        // ours
+        Profile::Native => false,
+    }
+}
+
+/// How an ordnance defence (`ordnanceDefence`) looks for shots, where the point defence runs on energy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OrdnanceDefence {
+    /// As any other point defence.
+    AsPointDefence,
+    /// By the hook's own scan of the shots around the unit.
+    OwnScan,
+    /// The same, and without a numbered delay cycle it waits its `shotDelay` after each attempt, hit or missed.
+    OwnScanWithATimer,
+}
+
+impl OrdnanceDefence {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            Profile::FleetOps4 => Self::OwnScan, // S
+            Profile::Fo4 => Self::OwnScanWithATimer, // S
+            Profile::Fo3 => Self::AsPointDefence, // interim: its hook's own scan is not built
+            Profile::Sta1Classic | Profile::Sta2Classic => Self::AsPointDefence, // no such key
+            Profile::Native => Self::AsPointDefence, // ours, not chosen
+        }
+    }
+}
+
 /// When a beam that lasts does its damage, and what stops it on the way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BeamRules {
