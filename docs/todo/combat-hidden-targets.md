@@ -7,3 +7,5 @@
 ## Follow-ups
 
 - [ ] `[FO3 FO4 Roots]` A mission script that searches or counts craft also finds the hidden craft on the moons, since they are craft in the original's list too (inferred from their class, not measured).
+- [ ] `[FO3 FO4 Roots]` A map marker with several classes in an entry: STA64 picks by the marker's number, for the moon as for what stands beside it; the original draws by `randomweight` (read from the hooks, static).
+- [ ] `[A2 FO3 FO4 Roots]` Whether a station under construction or an object that is dying still marks the ground under it as explored for a computer player was not read; STA64 marks it.
