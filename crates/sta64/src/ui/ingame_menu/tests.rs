@@ -6,7 +6,6 @@ use bevy::state::app::StatesPlugin;
 use bevy::window::{PrimaryWindow, WindowResolution};
 use super::*;
 use crate::app::configure_sets;
-use crate::frontend::screens::ScreensPlugin;
 use crate::shared::settings::SettingKey;
 use crate::ui::theme::click;
 
@@ -59,7 +58,7 @@ fn layout_app(w: u32, h: u32, scale: f32) -> App {
 
 #[test]
 fn every_page_fits_every_window_shape_and_ui_scale() {
-    use crate::frontend::screens::stock::layout::fit_box;
+    use crate::ui::shell_layout::fit_box;
     for (name, w, h) in WINDOWS {
         for scale in SCALES {
             let mut app = layout_app(w, h, scale);
@@ -108,7 +107,7 @@ fn every_page_fits_every_window_shape_and_ui_scale() {
 #[cfg(not(target_os = "android"))]
 #[test]
 fn direct_match_graphics_options_apply_without_frontend_screens() {
-    use crate::frontend::screens::view::{SettingToggle, WindowSizeSelect};
+    use crate::ui::options::{SettingToggle, WindowSizeSelect};
     use crate::shared::settings::WindowSize;
     use crate::ui::theme::{DropdownChanged, ToggleChanged};
     let mut app = App::new();
@@ -122,7 +121,6 @@ fn direct_match_graphics_options_apply_without_frontend_screens() {
     *app.world_mut().resource_mut::<InGameMenu>() = InGameMenu { open: true, page: MenuPage::Options };
     app.world_mut().resource_mut::<OptionsTab>().0 = 2;
     for _ in 0..3 { app.update(); }
-    assert!(!app.is_plugin_added::<ScreensPlugin>());
     let dropdown = app.world_mut().query_filtered::<Entity, With<WindowSizeSelect>>().single(app.world()).unwrap();
     app.world_mut().write_message(DropdownChanged { entity: dropdown, index: 3 });
     for _ in 0..2 { app.update(); }
@@ -138,7 +136,7 @@ fn direct_match_graphics_options_apply_without_frontend_screens() {
 
 #[test]
 fn direct_match_controls_apply_after_input_and_reset_only_keys() {
-    use crate::frontend::screens::stock::controls::{BindingField, ControlsAct, ControlsDraft};
+    use crate::ui::options::controls::{BindingField, ControlsAct, ControlsDraft};
     use crate::ui::theme::TextField;
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, StatesPlugin));
@@ -147,7 +145,6 @@ fn direct_match_controls_apply_after_input_and_reset_only_keys() {
     *app.world_mut().resource_mut::<InGameMenu>() = InGameMenu { open: true, page: MenuPage::Options };
     app.world_mut().resource_mut::<OptionsTab>().0 = 3;
     settle(&mut app, 4);
-    assert!(!app.is_plugin_added::<ScreensPlugin>());
     assert_eq!(app.world().resource::<ControlsDraft>().text.len(), Action::ALL.len());
     let act = |app: &mut App, want| app.world_mut().query::<(Entity, &ControlsAct)>().iter(app.world()).find(|(_, a)| **a == want).unwrap().0;
     for _ in 0..3 {

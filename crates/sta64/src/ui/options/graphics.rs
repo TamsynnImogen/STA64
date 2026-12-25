@@ -6,9 +6,9 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
 
 #[cfg(not(target_os = "android"))]
-use crate::frontend::screens::WindowSize;
-use crate::frontend::screens::view::{self, SettingSlider, SettingToggle};
-use crate::frontend::screens::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, SettingKey, Settings};
+use crate::shared::settings::WindowSize;
+use super::{HudFitSelect, MsaaSelect, RenderScaleSelect, SettingSlider, SettingToggle, WindowSizeSelect, WindowedMode};
+use crate::shared::settings::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, SettingKey, Settings};
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{Theme, checkbox, dropdown, slider_focusable};
 use crate::ui::sprite_font::{FontRole, SpriteTextStyle, sprite_text};
@@ -69,7 +69,7 @@ fn caption(t: &Theme, text: &str) -> impl Bundle {
     (sprite_text(text, t.small_size, t.text_dim), SpriteTextStyle::role(FontRole::Small).wrap_to_parent().with_scalable(t.scalable_text), Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), ..default() })
 }
 
-pub(super) fn value(t: &Theme, text: &str) -> impl Bundle {
+pub(crate) fn value(t: &Theme, text: &str) -> impl Bundle {
     (sprite_text(text, t.small_size, t.text), SpriteTextStyle::role(FontRole::Small).wrap_to_parent().with_scalable(t.scalable_text), Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), ..default() })
 }
 
@@ -121,14 +121,14 @@ fn info_row(c: &mut Box_, t: &Theme, part: GraphicsPart, name: &str, shown: &str
 }
 
 #[cfg(not(target_os = "android"))]
-pub(super) fn resolution(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
+pub(crate) fn resolution(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
     let sizes = WindowSize::ALL.map(|size| tr(size.label()));
     let refs: Vec<_> = sizes.iter().map(String::as_str).collect();
     let picked = WindowSize::ALL.iter().position(|&size| size == s.window_size).unwrap_or(0);
-    (dropdown(t, &refs, picked, width), view::WindowSizeSelect)
+    (dropdown(t, &refs, picked, width), WindowSizeSelect)
 }
 
-pub(super) fn anti_aliasing(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
+pub(crate) fn anti_aliasing(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
     let picked = match s.msaa {
         Some(1) => 1,
         Some(2) => 2,
@@ -137,34 +137,34 @@ pub(super) fn anti_aliasing(t: &Theme, s: &Settings, width: f32) -> impl Bundle 
     };
     let choices = [tr("Automatic"), tr("Off"), tr("MSAA 2x"), tr("MSAA 4x")];
     let refs: Vec<_> = choices.iter().map(String::as_str).collect();
-    (dropdown(t, &refs, picked, width), view::MsaaSelect)
+    (dropdown(t, &refs, picked, width), MsaaSelect)
 }
 
-pub(super) fn hud_layout(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
+pub(crate) fn hud_layout(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
     let fits = crate::ui::hud::stock::layout::HudFit::ALL.map(|fit| trf("HUD layout: {0}", &[&tr(fit.label())]));
     let refs: Vec<_> = fits.iter().map(String::as_str).collect();
     let picked = crate::ui::hud::stock::layout::HudFit::ALL.iter().position(|&fit| fit == s.hud_fit).unwrap_or(0);
-    (dropdown(t, &refs, picked, width), view::HudFitSelect)
+    (dropdown(t, &refs, picked, width), HudFitSelect)
 }
 
-pub(super) fn render_scale(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
+pub(crate) fn render_scale(t: &Theme, s: &Settings, width: f32) -> impl Bundle {
     use crate::render::render_scale::RenderScale;
     let scales = RenderScale::ALL.map(|scale| trf("3D scale: {0}", &[&tr(scale.label())]));
     let refs: Vec<_> = scales.iter().map(String::as_str).collect();
     let picked = RenderScale::ALL.iter().position(|&scale| scale == s.render_scale).unwrap_or(0);
-    (dropdown(t, &refs, picked, width), view::RenderScaleSelect)
+    (dropdown(t, &refs, picked, width), RenderScaleSelect)
 }
 
-pub(super) fn shadows(s: &Settings, info: &GraphicsInfo) -> bool {
+pub(crate) fn shadows(s: &Settings, info: &GraphicsInfo) -> bool {
     if info.quality_active { info.shadows } else { s.shadows.unwrap_or(info.shadows) }
 }
 
-pub(super) fn bloom(s: &Settings, info: &GraphicsInfo) -> bool {
+pub(crate) fn bloom(s: &Settings, info: &GraphicsInfo) -> bool {
     if info.post_active { info.bloom } else { s.bloom.unwrap_or(info.bloom) }
 }
 
 /// Populate a Graphics tab. The caller owns its tabs and outer panel.
-pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, width: f32) {
+pub(crate) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, width: f32) {
     let half = ((width - t.gap).max(0.0) / 2.0).max(1.0);
     let wide = width >= 900.0;
     #[cfg(not(target_os = "android"))]
@@ -284,7 +284,7 @@ pub(super) fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, w
                 #[cfg(not(target_os = "android"))]
                 col.spawn((
                     checkbox(t, &tr("Windowed mode"), !s.fullscreen),
-                    view::WindowedMode,
+                    WindowedMode,
                 ));
                 col.spawn((
                     checkbox(t, &tr("Vsync"), s.vsync),

@@ -70,33 +70,8 @@ pub enum Act {
     Exit,
 }
 
-/// The slider of a setting.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct SettingSlider(pub SettingKey);
-
-/// The toggle of a setting.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct SettingToggle(pub SettingKey);
-
-/// The Graphics tab's windowed size dropdown.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct WindowSizeSelect;
-
-/// The Graphics tab's multisampling choice.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct MsaaSelect;
-
-/// The Graphics tab's 3D render scale choice (#1141).
-#[derive(Component, Debug, Clone, Copy)]
-pub struct RenderScaleSelect;
-
-/// The Graphics tab's stock HUD layout choice (centred or stretched).
-#[derive(Component, Debug, Clone, Copy)]
-pub struct HudFitSelect;
-
-/// Windowed mode is the inverse of the stored fullscreen preference.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct WindowedMode;
+// Temporary, until INT-11: moved to `ui/` (ADR 0016 K3, K5).
+pub use crate::ui::options::{HudFitSelect, MsaaSelect, RenderScaleSelect, SettingSlider, SettingToggle, WindowSizeSelect, WindowedMode};
 
 /// Map select's list.
 #[derive(Component, Debug, Clone, Copy)]
