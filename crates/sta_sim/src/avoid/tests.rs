@@ -404,10 +404,10 @@ fn a_craft_with_a_leg_queued_goes_round_a_field_before_it_turns_to_that_leg() {
 }
 
 /// Order a craft that stops far from its point (`tooCloseToTurn` above the rigs' reach) to a point
-/// at the edge of a field, with `legs` queued behind it, or as an attacker. Its speed when the point counted as reached.
-fn speed_at_a_point_at_a_field(legs: &[Vec3], attacks: bool) -> f64 {
+/// at the edge of a field from (`from`, 3000), with `legs` queued behind it, or as an attacker. Its speed when the point counted as reached.
+fn speed_at_a_point_at_a_field(from: i32, legs: &[Vec3], attacks: bool) -> f64 {
     let mut sim = confined_sim(vec![field(2000, 3000)]);
-    let id = put(&mut sim, "craft", 1, v(600, 3000));
+    let id = put(&mut sim, "craft", 1, v(from, 3000));
     assert_eq!(sim.force_onto_map(id), Some(true));
     let obstacles = sim.obstacles();
     sim.movement.set_waypoints(id, legs.to_vec());
@@ -439,19 +439,21 @@ fn speed_at_a_point_at_a_field(legs: &[Vec3], attacks: bool) -> f64 {
 /// combat speed; at the edge of a solid that is an arrival as well, and no sooner.
 #[test]
 fn a_craft_that_stops_short_of_a_point_at_a_field_has_arrived() {
-    assert!(speed_at_a_point_at_a_field(&[], false) < 76.0);
+    assert!(speed_at_a_point_at_a_field(600, &[], false) < 76.0);
+    // At rest and already that near: the model does not move it at all.
+    assert_eq!(speed_at_a_point_at_a_field(1400, &[], false), 0.0);
 }
 
 /// A waypoint at the edge of a solid is flown through at cruise speed, like any other.
 #[test]
 fn a_waypoint_at_a_field_is_flown_through() {
-    assert!(speed_at_a_point_at_a_field(&[v(1500, 4500)], false) > 140.0);
+    assert!(speed_at_a_point_at_a_field(600, &[v(1500, 4500)], false) > 140.0);
 }
 
 /// The queued legs of an attacker wait for the end of its attack: it flies on to its approach point.
 #[test]
 fn an_attacker_with_legs_queued_does_not_pass_its_approach_point() {
-    assert!(speed_at_a_point_at_a_field(&[v(1500, 4500)], true) < 76.0);
+    assert!(speed_at_a_point_at_a_field(600, &[v(1500, 4500)], true) < 76.0);
 }
 
 /// Whatever a player orders across and into a field of obstacles, the order
