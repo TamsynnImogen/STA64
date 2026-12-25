@@ -758,6 +758,31 @@ crew use costs. The detector, repair, sleeper agent and sabotage classes
 still read those costs. Special energy, cloak drain and unit construction
 costs follow their own rules.
 
+### A regeneration given by a hit
+
+A hit with `extraWeapon` can give a unit a weapon of class `regeneration` that
+does not set `special`. It has no button: the unit switches it by itself, once
+on every update, in a fight or not. `regenModifier` is the hull and shield
+points a second while it is on, and it also repairs the ship's systems.
+
+- A unit with special energy is healed only half the time, so at half of
+  `regenModifier`.
+- A unit without special energy is healed at the full `regenModifier`.
+- `specialEnergyCost` is paid per second while it is on. A unit with less
+  energy than that cannot switch it on.
+- **While the unit's weapons are switched off, nothing switches the
+  regeneration.** If it was off at that moment, it heals nothing until the
+  weapons come back on. If it was on, it stays on and heals at the full rate,
+  also on a unit with special energy, until the hull and shields are full, the
+  energy is gone or the gift ends. This looks odd, but it is what the original
+  does.
+- It ends with the gift (`extraWeaponTime`), switched on or not.
+
+This was measured in Roots; Fleet Operations 3.x and 4.0 are inferred from the
+same engine class. Not measured: a station, a unit whose weapon system is
+destroyed, and a cloaked unit whose cloak does not let the weapon fire (STA64
+treats the last two like weapons switched off).
+
 ## Nanites: the scrambled HUD
 
 A `nanitesordnance` hit on a computer player stops its orders for

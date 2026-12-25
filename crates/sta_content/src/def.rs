@@ -2297,6 +2297,10 @@ pub struct WeaponDef {
     /// [`ProbeDef`]).
     pub probe: Option<ProbeDef>,
     pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
+    /// A `regeneration` weapon without `special` under a Fleet Operations hook: its `regenModifier`, hull and
+    /// shield points a second. It has no button; a craft that is granted it runs it by itself
+    /// (`sta_sim::specials`).
+    pub unordered_regeneration: Option<Fixed>,
     pub fleet_cloak: Option<FleetCloak>,
     pub fleet_cloak_reveal: Tick,
     /// The Fleet Operations effect-bar keys of the weapon class (see [`EffectIconDef`]).
@@ -3089,6 +3093,7 @@ impl WeaponDef {
             area_launcher: false,
             probe: None,
             uni_ordnance: None,
+            unordered_regeneration: None,
             fleet_cloak: None,
             fleet_cloak_reveal: 0,
             effect_icon: EffectIconDef::default(),
