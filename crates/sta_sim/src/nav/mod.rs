@@ -447,7 +447,7 @@ impl Cache {
             .position(|(g, f)| *g == id && f.goal == goal)
         {
             let mut e = self.fields.remove(i);
-            if !e.1.settled(start) {
+            if !e.1.settled(grid, start) {
                 Arc::make_mut(&mut e.1).settle(grid, start);
             }
             self.fields.insert(0, e.clone());
