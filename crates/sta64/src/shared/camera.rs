@@ -105,3 +105,104 @@ pub struct CinematicCamera {
     /// The last place of each unit the running shot follows.
     pub(crate) last: Vec<(EntityId, Place)>,
 }
+
+/// The tactical camera's default pitch, this fraction of a right angle (read from the executable, static).
+pub(crate) const DEFAULT_TACTICAL_PITCH: f32 = 0.275 * std::f32::consts::FRAC_PI_2;
+
+/// The player's tactical camera: on while it has a shot. Written by `input::camera_tactical`; the HUD's button asks
+/// for a swap.
+#[derive(Resource, Default)]
+pub(crate) struct TacticalView {
+    pub(crate) shot: Option<TacticalShot>,
+    pub(crate) framing: Option<TacticalFraming>,
+    pub(crate) toggle_requested: bool,
+}
+
+impl TacticalView {
+    pub(crate) fn is_active(&self) -> bool {
+        self.shot.is_some()
+    }
+
+    pub(crate) fn request_toggle(&mut self) {
+        self.toggle_requested = true;
+    }
+
+    /// Whether a swap was requested since the last call (the tests' read of the request).
+    #[cfg(test)]
+    pub(crate) fn take_toggle_request(&mut self) -> bool {
+        std::mem::take(&mut self.toggle_requested)
+    }
+
+    /// A view with the tactical camera on at the origin (the tests' stand-in for the player's switch).
+    #[cfg(test)]
+    pub(crate) fn active_for_test() -> Self {
+        let framing = TacticalFraming { yaw: 0.0, pitch: DEFAULT_TACTICAL_PITCH, zoom: 10.0 };
+        Self { shot: Some(TacticalShot::enter(Vec3::ZERO, framing)), framing: Some(framing), toggle_requested: false }
+    }
+}
+
+/// Run condition: the overview camera, not the tactical one, has the view.
+pub(crate) fn overview_active(view: Option<Res<TacticalView>>) -> bool {
+    !view.is_some_and(|view| view.is_active())
+}
+
+/// How the tactical camera looks at its subject.
+#[derive(Clone, Copy)]
+pub(crate) struct TacticalFraming {
+    pub(crate) yaw: f32,
+    pub(crate) pitch: f32,
+    pub(crate) zoom: f32,
+}
+
+/// Where the tactical camera looks, and the unit it follows.
+pub(crate) struct TacticalShot {
+    pub(crate) focus: Vec3,
+    pub(crate) subject: Option<EntityId>,
+    pub(crate) framing: TacticalFraming,
+}
+
+impl TacticalShot {
+    pub(crate) fn enter(focus: Vec3, framing: TacticalFraming) -> Self {
+        Self {
+            focus,
+            subject: None,
+            framing,
+        }
+    }
+
+    pub(crate) fn pose(&self) -> Pose {
+        // The tactical camera's pose takes yaw, pitch and zoom, and scales zoom by 100
+        // (read from the executable, static).
+        Pose {
+            focus: self.focus,
+            yaw: self.framing.yaw,
+            pitch: self.framing.pitch,
+            dist: self.framing.zoom * 100.0,
+        }
+    }
+}
+
+/// The box the player's cameras keep their focus in: no limit until a map is loaded, then the map with a margin.
+/// Written by `map`.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct FocusBounds {
+    pub lo: Vec3,
+    pub hi: Vec3,
+}
+
+impl Default for FocusBounds {
+    fn default() -> Self {
+        FocusBounds { lo: Vec3::splat(-1e9), hi: Vec3::splat(1e9) }
+    }
+}
+
+impl FocusBounds {
+    pub(crate) fn clamp(&self, focus: Vec3) -> Vec3 {
+        focus.clamp(self.lo, self.hi)
+    }
+}
+
+/// The player's orbiting camera is placed in this set (`viewer::orbit_camera`), for what must see this frame's
+/// camera.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct OrbitCamera;

@@ -41,8 +41,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use sta_core::EntityId;
 
-use crate::game::mission_host::MissionRun;
-use crate::map::MainCamera;
+use crate::shared::run::MissionRunning;
+use crate::shared::camera::MainCamera;
 use crate::render::appearance::ModelPart;
 use crate::render::cull::{CullParams, ScriptView};
 use crate::render::hulls::{HullMaterial, HullSource};
@@ -50,7 +50,7 @@ use crate::render::fx::a1::OrdnanceModel;
 use crate::render::model_scene::TeamPart;
 use crate::render::units::{ProjectionVisual, TeamColour};
 use crate::sim_link::{ContentRes, SimEntities, SimLink};
-use crate::viewer::{MapTeamColours, TeamColours};
+use crate::shared::team_colours::{MapTeamColours, TeamColours};
 
 /// The colour the engine starts with (read from the executable, static).
 pub const START_COLOUR: Color = Color::srgb(0.0, 1.0, 0.0);
@@ -122,7 +122,7 @@ fn within_draw_distance(limits: &CullParams, distance: f32, profile: sta_content
 pub(crate) fn update(
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
-    mission: Option<Res<MissionRun>>,
+    mission: Option<Res<MissionRunning>>,
     teams: Option<Res<TeamColours>>,
     map_teams: Option<Res<MapTeamColours>>,
     map: Res<SimEntities>,

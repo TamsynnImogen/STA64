@@ -11,11 +11,9 @@ use super::{
     textures::LoaderParams,
     units::{HullShare, TeamColour},
 };
-use crate::{
-    app::GameSet,
-    sim_link::{SimEntity, SimLink},
-    viewer::Mounted,
-};
+use crate::app::GameSet;
+use crate::sim_link::{SimEntity, SimLink};
+use crate::shared::mounted::Mounted;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use policy::{AppearancePolicy, SubsystemKind};
@@ -87,13 +85,13 @@ impl Plugin for AppearancePlugin {
             sync.in_set(AppearanceSet)
                 .after(GameSet::Interpolate)
                 .before(super::hulls::HullApply)
-                .run_if(crate::game::flow::match_running)
+                .run_if(crate::shared::run::match_running)
                 .run_if(resource_exists::<SimLink>)
                 .run_if(resource_exists::<Mounted>),
         );
         // Ordnance and projected models' team groups: the shared team colour, once the units and the ordnance of the
         // frame are drawn (`render::shared_team_colour`).
-        app.add_systems(Update, super::shared_team_colour::tint.after(GameSet::Interpolate).before(super::hulls::HullApply).run_if(crate::game::flow::match_running));
+        app.add_systems(Update, super::shared_team_colour::tint.after(GameSet::Interpolate).before(super::hulls::HullApply).run_if(crate::shared::run::match_running));
     }
 }
 

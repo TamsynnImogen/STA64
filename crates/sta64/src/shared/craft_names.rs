@@ -1,4 +1,4 @@
-//! Craft names as the HUD shows them. The simulation draws a craft's name (`sta_sim::craft_names`:
+//! Craft names as the client shows them. The simulation draws a craft's name (`sta_sim::craft_names`:
 //! the draw, the first-unused rule, heroes and the repeat suffix); this module turns the row it
 //! drew into text and picks the companion rows (`possibleCaptainNames`, `possibleCraftRegistry`,
 //! `logoFileNames`, extension keys no shipped engine reads) that line up with it.
@@ -45,7 +45,7 @@ pub(crate) fn pool_name(def: &UnitDef, assigned: Option<CraftName>) -> Option<St
     drawn(def, assigned).map(|(_, name)| name)
 }
 
-pub(super) fn instance(def: &UnitDef, assigned: Option<CraftName>, table: &StringTable) -> String {
+pub(crate) fn instance(def: &UnitDef, assigned: Option<CraftName>, table: &StringTable) -> String {
     identity_in(def, assigned, table).name
 }
 

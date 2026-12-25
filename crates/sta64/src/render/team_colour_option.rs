@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use sta_content::Profile;
 
-use crate::frontend::screens::Settings;
+use crate::shared::settings::Settings;
 use crate::render::fx::specials::FadeMat;
 use crate::render::hulls::HullSource;
 use crate::sim_link::ContentRes;

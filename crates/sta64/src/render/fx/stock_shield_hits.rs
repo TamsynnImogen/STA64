@@ -1103,7 +1103,7 @@ fn report(problems: &BTreeSet<String>) {
 /// Resolve the cap once per mount, before the first hit needs a visual.
 pub(super) fn load_assets(
     mut cmds: Commands,
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     content: Res<ContentRes>,
     mut loader: crate::render::textures::LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1158,7 +1158,7 @@ impl Plugin for StockShieldHitsPlugin {
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::ShieldHits);
         app.init_resource::<ShieldCapQueue>().init_resource::<BeamFractions>().init_resource::<CapLoadState>();
         // A new mount drops the cap of the old files; `.chain()` below runs the reload after it.
-        app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>).before(load_assets).in_set(GameSet::Interpolate));
+        app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>).before(load_assets).in_set(GameSet::Interpolate));
         app.add_systems(
             Update,
             (
@@ -1166,7 +1166,7 @@ impl Plugin for StockShieldHitsPlugin {
                 (spawn_caps, update_caps).chain().after(update_shots).after(load_assets),
                 load_assets
                     .run_if(|state: Res<CapLoadState>| !state.tried)
-                    .run_if(resource_exists::<crate::viewer::Mounted>)
+                    .run_if(resource_exists::<crate::shared::mounted::Mounted>)
                     .run_if(resource_exists::<crate::render::textures::TextureCache>)
                     .run_if(resource_exists::<Assets<Mesh>>)
                     .run_if(resource_exists::<Assets<Image>>),

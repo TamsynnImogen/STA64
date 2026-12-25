@@ -432,7 +432,7 @@ pub fn animate(
 /// or lost its `GlobalTransform` (which could turn a board's parent into one that is not looked up).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn face_camera(
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     parents: Query<&GlobalTransform, Without<Billboard>>,
     moved: Query<&Children, (Changed<GlobalTransform>, Without<Billboard>)>,
     new_boards: Query<(), (Added<Billboard>, With<Children>)>,

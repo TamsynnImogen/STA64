@@ -24,6 +24,7 @@ pub mod bubble;
 pub mod marker;
 pub mod range;
 pub mod extras;
+pub mod hover_readout;
 pub mod readout;
 pub mod systems;
 pub use readout::armada2_look;
@@ -38,12 +39,12 @@ use bevy::transform::helper::TransformHelper;
 use sta_sim::{EntityId, PlayerId, UnitView};
 
 use crate::app::GameSet;
-use crate::input::hover::{HoverReadout, HoveredUnit};
-use crate::input::orders::OrderTargets;
+use hover_readout::HoverReadout;
+use crate::shared::selection::{HoveredUnit, OrderTargets};
 use crate::render::units::{HullShare, MarkColour, SelectRadius, TeamColour, to_bevy};
 use crate::sim_link::{ContentRes, Selection, SimEntities, SimLink};
-use crate::ui::profile::UiProfile;
-use crate::viewer::{MapTeamColours, TeamColours, owner_mark_colour};
+use crate::shared::ui_profile::UiProfile;
+use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_mark_colour};
 
 /// Radius used for units without a [`SelectRadius`].
 const DEFAULT_RADIUS: f32 = 5.0;
@@ -136,7 +137,7 @@ impl Plugin for OverlaysPlugin {
         app.init_resource::<Selection>()
             .init_resource::<GaugeStyle>()
             .init_resource::<OrderTargets>()
-            .init_resource::<crate::map::DebugOverlay>()
+            .init_resource::<crate::shared::run::DebugOverlay>()
             .init_resource::<OverlayCounts>()
             .init_resource::<HoverReadout>()
             .init_resource::<readout::BarArt>()
@@ -146,7 +147,7 @@ impl Plugin for OverlaysPlugin {
             .add_systems(Startup, make_assets.run_if(resource_exists::<Assets<Mesh>>).run_if(resource_exists::<Assets<StandardMaterial>>))
             .add_systems(
                 Update,
-                (crate::input::hover::tick_readout, marker::load_art, readout::load_art, systems::load_art, sync_overlays, marker::orient.after(crate::viewer::orbit_camera), update_bars, update_lines, billboard.after(crate::viewer::orbit_camera), extras::sync_extras, range::sync_range_discs, systems::sync_icons, count)
+                (hover_readout::tick_readout, marker::load_art, readout::load_art, systems::load_art, sync_overlays, marker::orient.after(crate::shared::camera::OrbitCamera), update_bars, update_lines, billboard.after(crate::shared::camera::OrbitCamera), extras::sync_extras, range::sync_range_discs, systems::sync_icons, count)
                     .chain()
                     .in_set(GameSet::Render)
                     .distributive_run_if(resource_exists::<SimLink>)
@@ -199,14 +200,14 @@ fn sync_overlays(
     mut commands: Commands,
     selection: Res<Selection>,
     hovered: Option<Res<HoveredUnit>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     art: Res<marker::MarkerArt>,
     inputs: ReadoutInputs,
     palette: SelectionPalette,
     ents: Res<SimEntities>,
     link: Res<SimLink>,
     targets: Res<OrderTargets>,
-    debug: Res<crate::map::DebugOverlay>,
+    debug: Res<crate::shared::run::DebugOverlay>,
     assets: Res<OverlayAssets>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     units: Query<(Option<&SelectRadius>, Option<&MarkColour>, Option<&TeamColour>, Option<&HullShare>)>,
@@ -219,7 +220,7 @@ fn sync_overlays(
     let readout_look = readout::bars_look(profile.as_deref());
     let damage_bars = readout::damage_bars(profile.as_deref());
     let roots = marker::roots_look(profile.as_deref(), content.as_deref());
-    let cutscene = crate::ui::presentation::cutscene_running(cine);
+    let cutscene = crate::shared::run::cutscene_running(cine);
     let ring_colour = |id, mark, hull| {
         palette.colour(link.curr().unit(id).map(|unit| unit.owner), mark, hull).unwrap_or(Color::srgb(0.3, 1.0, 0.4))
     };
@@ -458,7 +459,7 @@ fn update_lines(ents: Res<SimEntities>, targets: Res<OrderTargets>, units: Query
 /// Project the model container, then keep gauge height/spacing in screen pixels.
 #[allow(clippy::type_complexity)]
 fn billboard(
-    cam: Query<(Entity, &Camera, &Projection), crate::map::MainCamera>,
+    cam: Query<(Entity, &Camera, &Projection), crate::shared::camera::MainCamera>,
     parents: Query<(Option<&ModelBounds>, Option<&SelectRadius>), Without<Billboard>>,
     style: Res<GaugeStyle>,
     metadata: Query<(Entity, &Overlay, &ChildOf), With<Billboard>>,
@@ -649,10 +650,10 @@ mod tests {
         app.world_mut().insert_resource(UiProfile::Armada2);
         select(&mut app, &[1]);
         hover(&mut app, Some((2, 0)), 1.0);
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: true });
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: true });
         sync(&mut app);
         assert!(bar_units(&mut app).is_empty(), "interim: no readout bars in a cutscene");
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState::default());
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState::default());
         sync(&mut app);
         assert_eq!(bar_units(&mut app).len(), 2);
         // A neutral hover carries no team in the readout: nothing shows, selected units included.
@@ -663,7 +664,7 @@ mod tests {
 
     #[test]
     fn the_group_number_exists_only_in_the_armada_ii_look() {
-        use crate::input::select::ControlGroups;
+        use crate::shared::selection::ControlGroups;
         for profile in [None, Some(UiProfile::Lcars), Some(UiProfile::Armada1), Some(UiProfile::FleetOps), Some(UiProfile::Armada2)] {
             let mut app = rig(MIXED);
             app.update();
@@ -685,7 +686,7 @@ mod tests {
 
     #[test]
     fn the_group_number_draws_at_the_anchor_in_the_armada_ii_look() {
-        use crate::input::select::ControlGroups;
+        use crate::shared::selection::ControlGroups;
         use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
         let mut app = rig(MIXED);
         app.update();
@@ -902,11 +903,11 @@ mod tests {
         app.world_mut().insert_resource(HoveredUnit(Some(EntityId(2))));
         sync(&mut app);
         assert_eq!(markers(&mut app), vec![EntityId(1), EntityId(2)]);
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: true });
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: true });
         sync(&mut app);
         assert_eq!(counts_now(&mut app), OverlayCounts::default(), "no marker and no bars, selected or hovered");
         assert!(bar_units(&mut app).is_empty());
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState::default());
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState::default());
         sync(&mut app);
         assert_eq!(markers(&mut app), vec![EntityId(1), EntityId(2)], "back when it ends");
         assert_eq!(bar_units(&mut app), vec![(EntityId(1), OverlayKind::HullBar)]);
@@ -974,6 +975,14 @@ mod tests {
         assert!((fills[0].1.translation.x + 0.75 * 0.5).abs() < 1e-5);
     }
 
+    /// Places the camera as the player's does (`viewer::orbit_camera`).
+    fn orbit(mut cameras: Query<(&crate::shared::camera::Orbit, &mut Transform)>) {
+        for (o, mut tf) in &mut cameras {
+            let pose = crate::shared::camera::Pose { focus: o.focus, yaw: o.yaw, pitch: o.pitch, dist: o.dist };
+            *tf = Transform::from_translation(crate::shared::camera::camera_translation(&pose)).looking_at(o.focus, Vec3::Y);
+        }
+    }
+
     #[test]
     fn gauge_projection_uses_current_transforms_before_global_propagation() {
         use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo};
@@ -992,11 +1001,11 @@ mod tests {
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
             .init_resource::<bevy::input::mouse::AccumulatedMouseScroll>()
-            .add_systems(Update, (billboard.after(crate::viewer::orbit_camera), crate::viewer::orbit_camera));
+            .add_systems(Update, (orbit, billboard).chain());
         let camera_id = app.world_mut().spawn((Camera3d::default(), camera,
             Projection::Perspective(projection.clone()),
             Transform::from_xyz(0.0, 100.0, 300.0).looking_at(Vec3::ZERO, Vec3::Y),
-            crate::viewer::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.5, dist: 300.0, home: (Vec3::ZERO, 300.0) })).id();
+            crate::shared::camera::Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.5, dist: 300.0, home: (Vec3::ZERO, 300.0) })).id();
         let bounds = ModelBounds::fallback(20.0);
         let actor = app.world_mut().spawn((Transform::default(), bounds)).id();
         let bar = app.world_mut().spawn((Billboard,
@@ -1007,7 +1016,7 @@ mod tests {
             let parent = Transform::from_xyz(x, 10.0, 0.0).with_rotation(Quat::from_rotation_y(angle));
             *app.world_mut().get_mut::<Transform>(actor).unwrap() = parent;
             {
-                let mut orbit = app.world_mut().get_mut::<crate::viewer::Orbit>(camera_id).unwrap();
+                let mut orbit = app.world_mut().get_mut::<crate::shared::camera::Orbit>(camera_id).unwrap();
                 orbit.focus = Vec3::new(x * 0.5, 0.0, 0.0);
                 orbit.yaw = angle * 0.3;
                 orbit.dist = distance;
@@ -1025,44 +1034,24 @@ mod tests {
         }
     }
 
+    /// The switch itself is `map::hud_toggle`'s.
     #[test]
     fn move_order_line_requires_f11_debug_mode() {
         let mut app = rig(TWO);
-        app.init_resource::<ButtonInput<KeyCode>>();
-        // Simulate an active match so hud_toggle seeds DebugOverlay(false).
-        app.insert_resource(crate::game::SkirmishCfg {
-            seat: 0,
-            opponent: crate::app::Opponent::Idle,
-            race: None,
-            opponent_race: None,
-        });
-        app.add_systems(Update, crate::map::hud_toggle.before(sync_overlays));
         select(&mut app, &[1]);
         app.world_mut().resource_mut::<OrderTargets>().0.insert(EntityId(1), SimVec3::from_f32([30.0, 0.0, 0.0]));
-        app.update();
-        app.update();
-        assert!(!app.world().resource::<crate::map::DebugOverlay>().0);
-        assert_eq!(counts(&app).lines, 0, "move-order line must stay hidden with debug mode off");
-
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F11);
-        app.update();
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::F11);
-        app.update();
-        assert!(app.world().resource::<crate::map::DebugOverlay>().0);
-        assert_eq!(counts(&app).lines, 1, "F11 on shows the move-order line");
-
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F11);
-        app.update();
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::F11);
-        app.update();
-        assert!(!app.world().resource::<crate::map::DebugOverlay>().0);
-        assert_eq!(counts(&app).lines, 0, "F11 off despawns the move-order line");
+        for (on, lines) in [(false, 0), (true, 1), (false, 0)] {
+            app.insert_resource(crate::shared::run::DebugOverlay(on));
+            app.update();
+            app.update();
+            assert_eq!(counts(&app).lines, lines, "debug mode on: {on}");
+        }
     }
 
     #[test]
     fn ring_takes_the_team_colour_and_target_makes_a_line() {
         let mut app = rig(TWO);
-        app.world_mut().resource_mut::<crate::map::DebugOverlay>().0 = true;
+        app.world_mut().resource_mut::<crate::shared::run::DebugOverlay>().0 = true;
         select(&mut app, &[1]);
         app.world_mut().resource_mut::<OrderTargets>().0.insert(EntityId(1), SimVec3::from_f32([30.0, 0.0, 0.0]));
         app.update();

@@ -156,10 +156,10 @@ fn clear_outlines(
 fn sync_outlines(
     mut commands: Commands,
     app_state: Option<Res<State<AppState>>>,
-    flow: Option<Res<crate::game::flow::Flow>>,
+    flow: Option<Res<crate::shared::run::Flow>>,
     link: Option<Res<SimLink>>,
     local: Option<Res<LocalPlayer>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     content: Option<Res<ContentRes>>,
     roots: Option<Res<SimEntities>>,
     root_info: Query<(
@@ -167,7 +167,7 @@ fn sync_outlines(
         Option<&SelectRadius>,
         Option<&Visibility>,
     )>,
-    cameras: Query<&GlobalTransform, crate::map::MainCamera>,
+    cameras: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<PersistentShieldMaterial>>>,
     mut state: ResMut<OutlineState>,
@@ -508,7 +508,7 @@ mod tests {
         assert_eq!(count(&mut app), 0);
         assert_eq!(app.world().resource::<Assets<Mesh>>().iter().count(), 0);
         app.init_state::<AppState>();
-        app.insert_resource(crate::game::flow::Flow);
+        app.insert_resource(crate::shared::run::Flow);
         app.update(); // The front end still has a menu SimLink at this point.
         assert_eq!(count(&mut app), 0);
         assert_eq!(app.world().resource::<Assets<Mesh>>().iter().count(), 0);

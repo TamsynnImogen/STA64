@@ -1,5 +1,5 @@
 //! `app`, `clock`, `engine`, `shared` and `sim_link` are the bottom of the client's modules (ADR 0016 K3, K6):
-//! they name each other, and nothing above them.
+//! they name each other, and nothing above them. `render` stands on them alone.
 
 use std::path::{Path, PathBuf};
 
@@ -22,12 +22,12 @@ fn sources(path: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The client's other modules, by the files and folders in `src/`.
-fn above() -> Vec<String> {
+/// The client's modules that are not in `allowed`, by the files and folders in `src/`.
+fn above(allowed: &[&str]) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(src())
         .unwrap()
         .map(|e| e.unwrap().path().file_stem().unwrap().to_string_lossy().into_owned())
-        .filter(|n| !BOTTOM.contains(&n.as_str()) && !BESIDE_SIM_LINK.iter().any(|f| f.strip_suffix(".rs") == Some(n)))
+        .filter(|n| !allowed.contains(&n.as_str()) && !BESIDE_SIM_LINK.iter().any(|f| f.strip_suffix(".rs") == Some(n)))
         .collect();
     names.sort();
     names.dedup();
@@ -75,12 +75,12 @@ fn climbs_out(src: &str, depth: usize, above: &[String]) -> bool {
     })
 }
 
-#[test]
-fn the_bottom_modules_name_none_above_them() {
-    let (root, above) = (src(), above());
-    assert!(above.iter().any(|m| m == "map") && above.iter().any(|m| m == "render"), "{above:?}");
+/// The lines of `parts` (files and folders in `src/`) that name a module outside `allowed`.
+fn reads_above(parts: &[&str], allowed: &[&str]) -> Vec<String> {
+    let (root, above) = (src(), above(allowed));
+    assert!(above.iter().any(|m| m == "map") && above.iter().any(|m| m == "ui"), "{above:?}");
     let mut files = Vec::new();
-    for name in ["app.rs", "clock.rs", "engine", "shared", "sim_link.rs"].iter().chain(&BESIDE_SIM_LINK) {
+    for name in parts {
         let path = root.join(name);
         assert!(path.exists(), "{name} moved: the scan must follow it");
         sources(&path, &mut files);
@@ -89,7 +89,7 @@ fn the_bottom_modules_name_none_above_them() {
     for path in files {
         let src = std::fs::read_to_string(&path).unwrap();
         for (i, line) in src.lines().enumerate() {
-            if named(line).iter().any(|m| !BOTTOM.contains(m)) {
+            if named(line).iter().any(|m| !allowed.contains(m)) {
                 bad.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
             }
         }
@@ -97,7 +97,22 @@ fn the_bottom_modules_name_none_above_them() {
             bad.push(format!("{}: a `super::` path names a module above", path.display()));
         }
     }
+    bad
+}
+
+#[test]
+fn the_bottom_modules_name_none_above_them() {
+    let parts: Vec<&str> = ["app.rs", "clock.rs", "engine", "shared", "sim_link.rs"].into_iter().chain(BESIDE_SIM_LINK).collect();
+    let bad = reads_above(&parts, &BOTTOM);
     assert!(bad.is_empty(), "the bottom layer (ADR 0016 K3) reads a module above it; hand the fact in instead:\n{}", bad.join("\n"));
+}
+
+/// Its tests included: they go into the crate `sta64_render` with it.
+#[test]
+fn render_names_only_the_bottom_modules() {
+    let allowed: Vec<&str> = BOTTOM.into_iter().chain(["render"]).collect();
+    let bad = reads_above(&["render"], &allowed);
+    assert!(bad.is_empty(), "`render` (ADR 0016 K3) reads a module above it; hand the fact in instead:\n{}", bad.join("\n"));
 }
 
 #[test]

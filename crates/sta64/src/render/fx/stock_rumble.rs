@@ -26,8 +26,7 @@ use sta_sim::TICK_HZ;
 
 use super::stock_chunks::PieceRng;
 use crate::clock::AnimClock;
-use crate::map::{CameraLimits, MainCamera};
-use crate::viewer::Orbit;
+use crate::shared::camera::{FocusBounds, MainCamera, Orbit};
 
 /// One rumble: where, when (game time in ticks), its keys and its random stream.
 #[derive(Component, Debug, Clone)]
@@ -98,7 +97,7 @@ pub(super) fn spawn_rumble(cmds: &mut Commands, def: Option<&RumbleDef>, at: Vec
 pub(super) fn shake_camera(
     mut cmds: Commands,
     clock: Res<AnimClock>,
-    limits: Option<Res<CameraLimits>>,
+    bounds: Option<Res<FocusBounds>>,
     eye: Query<&GlobalTransform, MainCamera>,
     mut orbit: Query<&mut Orbit>,
     mut rumbles: Query<(Entity, &mut CameraRumble)>,
@@ -122,8 +121,8 @@ pub(super) fn shake_camera(
             Some(s) => {
                 for mut o in &mut orbit {
                     o.focus += Vec3::new(s.x, 0.0, s.y);
-                    if let Some(l) = &limits {
-                        o.focus = l.clamp_focus(o.focus);
+                    if let Some(b) = &bounds {
+                        o.focus = b.clamp(o.focus);
                     }
                 }
                 if r.t >= r.duration {

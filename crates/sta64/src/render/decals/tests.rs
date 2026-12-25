@@ -393,7 +393,7 @@ fn registry_images_and_text_follow_original_rows_with_explicit_orientation_contr
         let instance = ModelInstance::new(sta_core::ContentKey::NONE, model(), 1.0, &def);
         // The simulation drew row 0 or row 2, each also once repeated (a blank row 1 shows the caption).
         for id in [(0, 0), (2, 0), (0, 1), (2, 1)].map(|(row, repeat)| Some(sta_sim::craft_names::CraftName { row, repeat })) {
-            let identity = crate::ui::hud::model::craft_names::identity(&def, id);
+            let identity = crate::shared::craft_names::identity(&def, id);
             let first = identity.name.starts_with("First");
             seen[usize::from(!first)] = true;
             let output = sources(&instance, id, &def, sta_content::Profile::Fo3, &mut loader, &mut materials);

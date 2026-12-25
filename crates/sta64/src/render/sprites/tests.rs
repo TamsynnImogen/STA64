@@ -6,7 +6,7 @@ use super::material::{self, SpriteMaterial, SpriteSlots, SpriteState};
 use super::*;
 use crate::clock::{AnimClock, ClockMode};
 use crate::render::fx::specials::{UnitFade, apply_fade};
-use crate::ui::hud::ghost::{Ghost, tint_ghost};
+use crate::render::ghost::{Ghost, tint_ghost};
 use bevy::mesh::MeshTag;
 use bevy::render::storage::ShaderBuffer;
 use sta_assets::a2fmt::spr::SpriteTable;
@@ -1359,7 +1359,7 @@ fn a_still_node_draws_its_animation_at_the_time_it_stands_at_and_resumes_with_th
 
 /// `face_camera` as it was before it skipped boards: every board's rotation computed every frame.
 fn face_camera_every_board(
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     parents: Query<&GlobalTransform, Without<Billboard>>,
     mut boards: Query<(&mut Transform, &ChildOf), With<Billboard>>,
 ) {

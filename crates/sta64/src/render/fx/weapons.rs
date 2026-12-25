@@ -153,7 +153,7 @@ impl Plugin for WeaponFxPlugin {
         app.add_plugins(super::stock_bubbles::StockBubblesPlugin);
         app.init_resource::<OrdnanceRecipes>().add_systems(
             Update,
-            load_recipes.run_if(resource_exists_and_changed::<crate::viewer::Mounted>).before(spawn_fx),
+            load_recipes.run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>).before(spawn_fx),
         );
         app.add_systems(
             Update,
@@ -243,7 +243,7 @@ pub(super) fn shot_seed(shooter: EntityId, weapon: ContentKey, tick: Tick) -> f3
     (h & 1023) as f32 * 0.01
 }
 
-fn load_recipes(vfs: Res<crate::viewer::Mounted>, mut recipes: ResMut<OrdnanceRecipes>) {
+fn load_recipes(vfs: Res<crate::shared::mounted::Mounted>, mut recipes: ResMut<OrdnanceRecipes>) {
     *recipes = OrdnanceRecipes::from_vfs(&vfs.0);
 }
 
@@ -476,7 +476,7 @@ pub(super) fn update_fx(
     offsets: Option<Res<super::super::mining::VisualOffsets>>,
     clock: Res<AnimClock>,
     link: Res<SimLink>,
-    camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     mut q: Query<(Entity, &mut WeaponFx, &mut Transform, &mut FxAlpha, Option<&super::mining_beam::ModelBeam>)>,
 ) {
     let now_ticks = clock.now() * TICK_HZ as f64;

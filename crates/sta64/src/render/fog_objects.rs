@@ -248,7 +248,7 @@ pub fn update_region_sights(
     regions: Res<FogRegions>,
     fog: Option<Res<FogState>>,
     local: Res<LocalPlayer>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut sights: ResMut<RegionSights>,
     pending: GridPending,
     mut memo: Local<SightMemo>,
@@ -317,7 +317,7 @@ pub fn apply_gates(
     mut commands: Commands,
     fog: Option<Res<FogState>>,
     local: Res<LocalPlayer>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     sights: Res<RegionSights>,
     new: Query<(), Added<SightGate>>,
     mut gates: Query<(Entity, &SightGate, &mut Visibility, Has<OutOfSight>)>,
@@ -464,7 +464,7 @@ pub fn ghost_material(profile: sta_content::Profile, keys: Option<&sta_content::
 /// copy's meshes are the only ones they change).
 #[allow(clippy::type_complexity)]
 pub fn sync_ghost_team(
-    mounted: Option<Res<crate::viewer::Mounted>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
     content: Option<Res<crate::sim_link::ContentRes>>,
     ghosts: Query<(), With<GhostLight>>,
     view: Option<ResMut<crate::render::hulls::HullView>>,
@@ -699,13 +699,13 @@ mod tests {
     fn a_cutscene_and_no_local_player_hide_nothing() {
         let map = region_map();
         let mut app = app(&map);
-        app.init_resource::<crate::ui::presentation::CineractiveState>();
+        app.init_resource::<crate::shared::run::CineractiveState>();
         set_fog(&mut app, grid());
         assert_eq!(sights(&app), [Sight::Never; 2]);
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = true;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = true;
         app.update();
         assert_eq!(sights(&app), [Sight::Visible; 2]);
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         app.update();
         assert_eq!(sights(&app), [Sight::Never; 2]);
         app.insert_resource(LocalPlayer(None));
@@ -859,7 +859,7 @@ mod tests {
         let profile = Profile::Sta2Classic;
         let db = ContentBuilder::default().profile(profile).features(profile.features()).build().unwrap();
         let mut app = App::new();
-        app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+        app.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
             .insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(db)))
             .init_resource::<HullView>()
             .init_resource::<Assets<HullMaterial>>()
@@ -957,9 +957,9 @@ mod tests {
         // With the fog and shroud lifted every object is drawn; in a cutscene too.
         set_fog(&mut app, grid().lifted(true, true));
         assert_eq!((vis(&app, nebula), vis(&app, planet)), (Visibility::Inherited, Visibility::Inherited));
-        app.init_resource::<crate::ui::presentation::CineractiveState>();
+        app.init_resource::<crate::shared::run::CineractiveState>();
         set_fog(&mut app, grid());
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = true;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = true;
         app.update();
         assert_eq!((vis(&app, nebula), vis(&app, planet)), (Visibility::Inherited, Visibility::Inherited));
     }

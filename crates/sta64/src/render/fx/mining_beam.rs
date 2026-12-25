@@ -40,7 +40,7 @@ use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
 use crate::sim_link::ContentRes;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// The tractor beam's ordnance class: its model beam ends on the target hardpoint its weapon picked, unlike the other
 /// model beam classes which end at the target's centre (read from the executable, static).

@@ -67,7 +67,7 @@ hard-coded.
 | Pay-on-queue rule | Refit `QOLRules` | `Features::pay_on_queue`, read by `sta_ai` and the production code | done |
 | Edit menu, mission selector, Instant Action settings | A2X | `sta64/src/frontend`, `sta64/src/editor` | partial |
 | Refit menus and yards UI | A2X `refit_menus`, `refit_yards` | `sta_sim/src/ship_upgrades.rs`, `ui/hud/module_yard.rs` | partial |
-| Language packs (`Dynamic_Localized_Strings.h`, `label.map`) | FO | `sta_content/src/strings.rs`, `sta64/src/ui/i18n.rs` | partial |
+| Language packs (`Dynamic_Localized_Strings.h`, `label.map`) | FO | `sta_content/src/strings.rs`, `sta64/src/shared/i18n.rs` | partial |
 | Video (BIK intro/cutscenes) | A2X `video` | in-process Bink decoder (`sta_media`, `sta64/src/media`); no FFmpeg | done |
 
 ## Simulation
