@@ -55,6 +55,28 @@ fn square_rings() -> impl Iterator<Item = (i32, i32)> {
     }))
 }
 
+/// What a replacement does with a class the match's tech tree names nowhere ([`sta_content::techtree::TechTree::names`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnknownClass {
+    /// Mode 0 admits it, over a full fleet cap too: the test the hooks make there answers yes before it looks at any
+    /// requirement or capacity. Modes 1 and 2 ask whether the class is available, and there it is not (read from the
+    /// hooks, static).
+    AdmittedInModeZero,
+    /// It goes through the same tests as any other class.
+    Tested,
+}
+
+impl UnknownClass {
+    fn of(profile: sta_content::Profile) -> Self {
+        use sta_content::Profile;
+        match profile {
+            Profile::FleetOps4 | Profile::Fo4 => Self::AdmittedInModeZero,
+            // The 3.x hook has no tech test, the Armada engines have no such weapon.
+            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::Native => Self::Tested,
+        }
+    }
+}
+
 /// Which of a slot's admission tests a replacement skips: `(tech, capacity)`.
 ///
 /// Each game reads its own bypass key (read from the hooks, static). The 3.x hook has no tech
@@ -63,7 +85,7 @@ fn square_rings() -> impl Iterator<Item = (i32, i32)> {
 /// read `ignoreTechTree` and no fleet-cap key; with it, with `warpIn`, or (4.0 only) for a computer
 /// owner whose current plan skips the tech test (`ai_unchecked`, [`Sim::ai_owner_skips_tech`]) they
 /// admit the slot without their single tech test, which includes the capacity requirements. Native keeps both keys, each
-/// for its own test.
+/// for its own test. What a tree does not name has its own rule ([`Sim::slot_bypass`]).
 fn admission_bypass(profile: sta_content::Profile, options: &sta_content::lifecycle::ReplaceOptions, ai_unchecked: bool) -> (bool, bool) {
     use sta_content::Profile;
     match profile {
@@ -781,6 +803,18 @@ impl Sim {
         db.key(name).filter(|&key| db.unit(key).is_some()).map(|key| (key, [Fixed::ZERO; 3]))
     }
 
+    /// Which admission tests the slot that chose `key` skips: those its keys skip ([`admission_bypass`]), and both for a
+    /// class the tech tree does not name where [`UnknownClass`] admits it.
+    fn slot_bypass(&self, db: &ContentDb, id: EntityId, rule: &ReplaceDef, key: ContentKey) -> (bool, bool) {
+        let unknown = rule.mode == 0
+            && UnknownClass::of(db.profile()) == UnknownClass::AdmittedInModeZero
+            && db.tech_tree().zip(db.name(key)).is_some_and(|(tree, name)| !tree.names(name));
+        if unknown {
+            return (true, true);
+        }
+        admission_bypass(db.profile(), &rule.options, self.ai_skips_tech(db, id))
+    }
+
     fn replacement_choices(
         &mut self, db: &ContentDb, id: EntityId, source: ContentKey, rule: &ReplaceDef, room: usize,
     ) -> Vec<(ContentKey, [Fixed; 3])> {
@@ -817,7 +851,7 @@ impl Sim {
             if options.ignore_same_class && key == source {
                 continue;
             }
-            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options, self.ai_skips_tech(db, id));
+            let (skip_tech, skip_cap) = self.slot_bypass(db, id, rule, key);
             let reversed = reverses_tech(db.profile(), rule.mode);
             let (available, capacity) = crate::tech::replacement_allowed(
                 db, self, id, key, skip_tech, skip_cap, options.keep_owner, reversed,
@@ -999,7 +1033,7 @@ impl Sim {
             // Each result joins the census before the next one is admitted.
             // Retain this mode's tech test (including mode 1's reversal), so
             // an XML alternative must still satisfy tech and cap together.
-            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options, self.ai_skips_tech(db, id));
+            let (skip_tech, skip_cap) = self.slot_bypass(db, id, rule, key);
             let reversed = reverses_tech(db.profile(), rule.mode);
             let (available, capacity) = crate::tech::replacement_allowed(
                 db, self, id, key, matches!(rule.mode, 3 | 4) || skip_tech, skip_cap,
@@ -1556,6 +1590,42 @@ CrewCost = -30
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             sim.step(&[use_weapon(source, Target::None)]);
             assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} {key:?}");
+        }
+    }
+
+    /// A class the tech tree names nowhere is admitted in mode 0 by the 4.x and Roots hooks, over a full fleet cap too,
+    /// whoever owns the source; one the tree lists or only mentions keeps its test, and so does mode 2.
+    #[test]
+    fn a_class_the_tree_does_not_name_replaces_in_mode_zero() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4, Native};
+        let named = "replacementMode = 2\nreplacement0Condition = replace_base\n";
+        let mentioned = "<techtree><object ODF=\"replace_base.odf\"/><object ODF=\"other.odf\"><requirement>\
+            <obj>replace_result.odf</obj></requirement></object></techtree>";
+        for (profile, odf, tree, cap_full, fires) in [
+            (FleetOps4, "", "replace_base 0\n", false, true),
+            (Fo4, "", "replace_base 0\n", false, true),
+            (FleetOps4, "", "<techtree><object ODF=\"replace_base.odf\"/></techtree>", false, true),
+            (Fo4, "", "<techtree><object ODF=\"replace_base.odf\"/></techtree>", false, true),
+            (Fo4, "replacementKeepOwner = 1\n", "replace_base 0\n", true, true),
+            // Listed: withheld, or its prerequisite is missing.
+            (Fo4, "", "replace_base 0\nreplace_result -1\n", false, false),
+            (Fo4, "", "replace_base 0\nreplace_result 1 missing_prerequisite\n", false, false),
+            // Only mentioned.
+            (FleetOps4, "", mentioned, false, false),
+            (Fo4, "", mentioned, false, false),
+            // Mode 2 asks whether the class is available.
+            (Fo4, named, "replace_base 0\n", false, false),
+            (Fo4, named, "replace_base 0\nreplace_result 0\n", false, true),
+            // The 3.x hook has no tech test; STA64's own profile keeps its rule.
+            (Fo3, "", "replace_base 0\n", false, true),
+            (Native, "", "replace_base 0\n", false, false),
+        ] {
+            for owner in [OWNER, PlayerId(2)] {
+                let (mut sim, _, old, new) = capped_fixture_in(Some(profile), odf, cap_full, tree);
+                let source = sim.spawn_def(old, owner, Vec3::ZERO, HEADING).unwrap();
+                sim.step(&[Command { player: owner, ..use_weapon(source, Target::None) }]);
+                assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} {odf:?} {tree:?} {owner:?}");
+            }
         }
     }
 
