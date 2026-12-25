@@ -131,7 +131,7 @@ pub(crate) struct Row {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Closing {
     enemy: EntityId,
-    /// The least way left so far ([`UNSET`] until measured, and after a replan).
+    /// The least way left so far ([`UNSET`] until measured), or since the last counted jump.
     best: Fixed,
     /// The tick of the last progress (or excuse, or counted jump).
     pub since: u64,
@@ -275,10 +275,8 @@ impl Watchdog {
     }
 
     fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<(Vec3, Fixed)>) {
-        // The new route may be longer; the clock runs on.
-        if let Some(c) = self.closing.get_mut(id) {
-            c.best = UNSET;
-        }
+        // The closing watch keeps its least way: a longer route is a jump of the way left, and
+        // counted as one. Forgotten here, it would start over at every replan.
         if let Some(r) = self.rows.get_mut(id) {
             r.replanned = tick.max(1);
             r.best = UNSET;
