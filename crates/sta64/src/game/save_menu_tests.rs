@@ -16,7 +16,7 @@ use crate::save::tests::{app, armed, drain, run, setup, settle, start, state, te
 use crate::sim_link::SimLink;
 use crate::ui::ingame_menu::{InGameMenu, InGameMenuPlugin, MenuAct, OpenInGameMenu};
 use crate::ui::save_menu::{Ask, Entry, OpenSaveButton, OpenSaveScreen, RowLoadable, SaveAct, SaveMenuPlugin, SaveMode, SaveNameField, SaveRow, SaveScreen};
-use crate::ui::sprite_font::SpriteText;
+use crate::render::sprite_font::SpriteText;
 use crate::ui::theme::{ButtonClicked, TextField, WidgetState, click};
 
 fn menu_app(dir: &std::path::Path, map_file: bool) -> App {

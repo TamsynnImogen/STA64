@@ -8,7 +8,7 @@ use super::*;
 use crate::app::configure_sets;
 use crate::ui::ingame_menu::{InGameMenu, InGameMenuPlugin, MenuAct, OpenInGameMenu};
 use crate::ui::sprite_font::SpriteText;
-use crate::ui::theme::WidgetState;
+use crate::shared::widgets::WidgetState;
 
 fn settle(app: &mut App, frames: usize) {
     for _ in 0..frames {
