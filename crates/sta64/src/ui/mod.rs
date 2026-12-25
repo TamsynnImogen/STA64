@@ -27,6 +27,9 @@ mod radar_sampling;
 pub mod settings;
 pub mod display;
 pub mod graphics;
+pub mod options;
+pub(crate) mod shell_art;
+pub mod shell_layout;
 pub mod stock_tooltip;
 pub mod tooltip_frame;
 

@@ -1,8 +1,6 @@
 //! Shell art from the active mount, layered over the live frontend scene.
 //! Artwork paths come from Armada II shell constructors (executable, static).
 
-use std::collections::HashMap;
-
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
@@ -14,6 +12,11 @@ use sta_vfs::Vfs;
 use crate::frontend::screens::{Col, OptionsPage, Screen, ScreenRoot, ScreensConfig, stock::{Placed, ScreenLayout, SeatDrop, Slot, StockBoxNode}};
 use crate::ui::{gui_sprites::GuiButton, profile::UiProfile, theme::{DropdownSkin, Fill, Slider, Theme, UiButton, WidgetState}};
 use crate::viewer::Mounted;
+
+// Temporary, until INT-11: moved to `ui/` (ADR 0016 K3, K5).
+pub(crate) use crate::ui::shell_art::{A1_LOAD_PICTURE, OPTIONS_PICTURE, BackdropImage, ShellArt, ShellButton, ShellButtonImage, ShellStyle, apply_shell_key, load_button, read, upload};
+#[cfg(test)]
+use crate::ui::shell_art::decode;
 
 // The Fleet Ops main form and Armada II shell open these stems (static).
 pub(crate) const MAIN_PICTURE: &str = "bitmaps/main/mainbkgr";
@@ -42,8 +45,6 @@ pub(crate) const A2_SP_CARD3_OPEN: &str = "bitmaps/single/borg.bik";
 pub(crate) const A1_MAIN_PICTURE: &str = "bitmaps/main/mainbk";
 pub(crate) const A1_SINGLE_PICTURE: &str = "bitmaps/single/singlebk";
 pub(crate) const A1_MISSION_PANEL: &str = "bitmaps/sp/sppanel";
-pub(crate) const A1_LOAD_PICTURE: &str = "bitmaps/misc/loadbg";
-pub(crate) const A1_CONFIRM_PICTURE: &str = "bitmaps/misc/dbsmall2bg";
 pub(crate) const A1_DB_MS_PICTURE: &str = "bitmaps/misc/dbmsbg";
 pub(crate) const A1_SETUP_PICTURE: &str = "bitmaps/multiset/mpsbg";
 pub(crate) const A1_SP_TITLE: &str = "bitmaps/sp/sptitle";
@@ -80,129 +81,19 @@ pub(crate) const SETUP_PICTURE: &str = "bitmaps/multisetup/instactionbkg";
 // Armada II's Advanced dialog loads a separate panel over Game Setup (executable, static).
 pub(crate) const ADVANCED_PICTURE: &str = "bitmaps/multisetup/advanced/advancebkg";
 const MAP_PICKER_PICTURE: &str = "bitmaps/multisetup/mapselect/mapselectbkg";
-pub(crate) const OPTIONS_PICTURE: &str = "bitmaps/backgrounds/optionsbg";
 // Fleet Operations VCL forms and dialogs open dedicated backdrops per screen (static + data).
 const FO_GRAPHICS_PICTURE: &str = "bitmaps/backgrounds/graphicbg";
 const FO_SOUND_PICTURE: &str = "bitmaps/backgrounds/soundoptionsbackgroundscreen";
 const FO_GAME_PICTURE: &str = "bitmaps/backgrounds/gameoptbg";
 const FO_MODS_PICTURE: &str = "bitmaps/backgrounds/modoptbg";
 const FO_MAP_EDITOR_PICTURE: &str = "bitmaps/backgrounds/mapeditbg";
-pub(crate) const FO_LOAD_PICTURE: &str = "bitmaps/backgrounds/loadgamebg";
-pub(crate) const FO_SAVE_PICTURE: &str = "bitmaps/backgrounds/savegamebg";
-pub(crate) const A2_LOAD_SAVE_PICTURE: &str = "bitmaps/backgrounds/loadsavebg";
-pub(crate) const FO_WARNING_PICTURE: &str = "bitmaps/backgrounds/dlg2buttbg";
 // Sound requests the shared connection-screen bitmap (executable, static).
 const CONNECTION_PICTURE: &str = "bitmaps/multiconnect/multiplayerconnectionscreen";
 const LOBBY_PICTURE: &str = "bitmaps/multisetup/multiplaysetupbkg";
 const SLIDER_DIRECTORY: &str = "bitmaps/sharedbuttons/sliders";
 
-/// Armada II's DrawTransparentBitmap keys this color (executable, static).
-const SHELL_COLOR_KEY: [u8; 3] = [255, 0, 255];
 const OPAQUE_BACKDROP_ALPHA: f32 = 0.27;
 const KEYED_BACKDROP_ALPHA: f32 = 0.65;
-const EXTENSIONS: [&str; 3] = ["png", "bmp", "tga"];
-
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum ShellButton {
-    Main,
-    /// The main-menu column of Fleet Operations 3.x and 4.0: the small `Button1` pill, which their
-    /// main form gives its buttons where Roots' gives the wide one (read from the hook, static).
-    MainNarrow,
-    Left,
-    Center,
-    Right,
-    SmallLeft,
-    SmallRight,
-    Wide,
-    SetupBack,
-    SetupLaunch,
-    SetupMap,
-    SetupAdvanced,
-    OptionsBack,
-    OptionsToggle,
-}
-
-impl ShellButton {
-    const SUBMENU: [Self; 6] = [Self::Left, Self::Center, Self::Right, Self::SmallLeft, Self::SmallRight, Self::Wide];
-
-    const SETUP: [Self; 4] = [Self::SetupBack, Self::SetupLaunch, Self::SetupMap, Self::SetupAdvanced];
-
-    fn directory(self) -> &'static str {
-        match self {
-            Self::SetupBack | Self::SetupLaunch => "bitmaps/multisetup/buttons/footerbutts",
-            Self::SetupMap | Self::SetupAdvanced => "bitmaps/multisetup/buttons",
-            _ => "bitmaps/sharedbuttons",
-        }
-    }
-
-    /// Button state stems (normal, hover, down, disabled) in the mounted art.
-    fn stems(self) -> [&'static str; 4] {
-        match self {
-            Self::Main | Self::MainNarrow => ["button1", "button1_hoover", "button1_down", "button1_disabled"],
-            Self::Left => ["largeleft", "largeleft_high", "largelefth", ""],
-            Self::Center => ["largecenter", "largecenter_high", "largecenterh", ""],
-            Self::Right => ["largeright", "largeright_high", "largerighth", ""],
-            Self::SmallLeft => ["smallleft", "smallleft_high", "smalllefth", ""],
-            Self::SmallRight => ["smallright", "smallright_high", "smallrighth", ""],
-            Self::Wide => ["middlemedium", "middlemedium_high", "middlemediumh", ""],
-            // Brought in by the Armada II setup and options constructors (executable, static).
-            Self::SetupBack => ["mainnorm", "mainnorm_high", "mainhilit", ""],
-            Self::SetupLaunch => ["launchnorm", "launchnorm_high", "launchhilit", ""],
-            Self::SetupMap => ["mapbuttsnorm", "mapbuttsnorm_high", "mapbuttshilit", ""],
-            Self::SetupAdvanced => ["advancebuttnorm", "advancebuttnorm_high", "advancebutthilit", ""],
-            Self::OptionsBack => ["leftbutton", "leftbutton_high", "leftbuttonh", ""],
-            Self::OptionsToggle => ["dlg1button", "dlg1button_high", "dlg1buttonh", ""],
-        }
-    }
-
-    /// Preferred Fleet Operations directory + stems tried before [`Self::stems`] when mounted (static + data).
-    fn fo_stems(self) -> Option<(&'static str, [&'static str; 4])> {
-        match self {
-            // Fleet Operations' main and options columns use the wider 241x30 pill art.
-            Self::Main => Some(("bitmaps/sharedbuttons", ["middlemediumbut", "middlemediumbut_high", "middlemediumbuth", "middlemediumbut_dis"])),
-            // Fleet Operations' footer/back, setup back, and map-select action buttons use the 152x22 pill art.
-            Self::MainNarrow | Self::OptionsBack | Self::SetupBack | Self::SmallLeft | Self::SmallRight => {
-                Some(("bitmaps/sharedbuttons", ["button1", "button1_hoover", "button1_down", "button1_disabled"]))
-            }
-            // Fleet Operations' setup advanced toggle uses optbuttnorm (read from data).
-            Self::SetupAdvanced => Some(("bitmaps/multisetup/buttons", ["optbuttnorm", "optbuttnorm_high", "optbutthilit", ""])),
-            _ => None,
-        }
-    }
-
-    /// Stock Armada I directory + stems (executable, static).
-    fn a1_stems(self) -> Option<(&'static str, [&'static str; 4])> {
-        match self {
-            Self::Main | Self::MainNarrow | Self::Wide | Self::Center => {
-                Some(("bitmaps/multiset", ["nav2but1", "nav2but2", "nav2but3", "nav2but0"]))
-            }
-            Self::Left | Self::OptionsBack | Self::SetupBack | Self::SmallLeft => {
-                Some(("bitmaps/multiset", ["navback1", "navback2", "navback3", ""]))
-            }
-            Self::Right | Self::SmallRight => {
-                Some(("bitmaps/multiset", ["navmain1", "navmain2", "navmain3", ""]))
-            }
-            Self::OptionsToggle => {
-                Some(("bitmaps/multiset", ["nav3but1", "nav3but2", "nav3but3", "nav3but0"]))
-            }
-            Self::SetupLaunch => {
-                Some(("bitmaps/multiset", ["mpsstart1", "mpsstart2", "mpsstart3", "mpsstart0"]))
-            }
-            Self::SetupMap | Self::SetupAdvanced => {
-                Some(("bitmaps/multiset", ["mps128tg1", "mps128tg2", "mps128tg3", ""]))
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ShellStyle {
-    #[default]
-    Armada2,
-    FleetOps,
-    Armada1,
-}
-
 #[cfg(test)]
 fn backdrop_stems(screen: Screen, fleet_ops: bool) -> &'static [&'static str] {
     backdrop_stems_for(screen, if fleet_ops { ShellStyle::FleetOps } else { ShellStyle::Armada2 })
@@ -240,15 +131,6 @@ fn backdrop_stems_for(screen: Screen, style: ShellStyle) -> &'static [&'static s
     }
 }
 
-struct BackdropImage {
-    /// Native headings are needed if both column strips are blank.
-    blank_setup_headings: bool,
-    image: Handle<Image>,
-    opacity: f32,
-    /// Width over height of the picture, for fitting it to the screen's box.
-    aspect: f32,
-}
-
 /// Pictures drawn as a panel over the screen (a dialog or a list window), not as its backdrop.
 fn is_panel_picture(stem: &str) -> bool {
     matches!(stem, ADVANCED_PICTURE | MAP_PICKER_PICTURE | STOCK_A2_MISSION_LIST_PICTURE | A1_MISSION_PANEL)
@@ -268,22 +150,6 @@ fn backdrop_opacity(stem: &str, authored: bool, solid_panel: bool, cutout: bool)
 /// An optional, separate mount used only to resolve shell pictures and buttons.
 #[derive(Resource)]
 pub(crate) struct ShellArtSource(pub Vfs);
-
-/// Resolved files, including absences, are cached for the current mount.
-#[derive(Resource, Default)]
-pub(crate) struct ShellArt {
-    backdrops: HashMap<&'static str, Option<BackdropImage>>,
-    extras: HashMap<&'static str, Option<Handle<Image>>>,
-    dropdowns: HashMap<Col, DropdownSkin>,
-    buttons: HashMap<ShellButton, [Option<Handle<Image>>; 4]>,
-    slider: Option<[Option<Handle<Image>>; 2]>,
-    sound_page: bool,
-    sound_backdrop: Option<Option<BackdropImage>>,
-    enabled: bool,
-    using_override: bool,
-    overlay_mount: bool,
-    style: ShellStyle,
-}
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ShellBackdrop(pub Screen);
@@ -351,58 +217,6 @@ pub(crate) struct A2HoverBikState {
     emblem: Option<(&'static str, crate::media::MovieId, Handle<Image>)>,
 }
 
-/// Tracks the ImageNode supplied by this painter so existing widget images can
-/// keep their own painters and a mount switch can restore the kit fallback.
-#[derive(Component)]
-pub(crate) struct ShellButtonImage;
-
-/// Shell button art applied to an overlay menu button (in-game menu, save/load, confirm modal)
-/// outside the frontend's [`ScreenRoot`] hierarchy.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OverlayShellButton(pub ShellButton);
-
-impl ShellArt {
-    /// Load and cache a backdrop picture from the mounted VFS for an overlay screen.
-    pub(crate) fn overlay_backdrop(
-        &mut self,
-        stem: &'static str,
-        vfs: &Vfs,
-        images: &mut Assets<Image>,
-    ) -> Option<Handle<Image>> {
-        self.backdrops
-            .entry(stem)
-            .or_insert_with(|| load_backdrop(vfs, stem, false, false, images))
-            .as_ref()
-            .map(|layer| layer.image.clone())
-    }
-
-    /// Load and cache button state images from the mounted VFS for an overlay screen.
-    pub(crate) fn overlay_button(
-        &mut self,
-        kind: ShellButton,
-        style: ShellStyle,
-        vfs: &Vfs,
-        images: &mut Assets<Image>,
-    ) -> [Option<Handle<Image>>; 4] {
-        self.buttons
-            .entry(kind)
-            .or_insert_with(|| {
-                let fallback = kind.stems();
-                let preferred = match style {
-                    ShellStyle::FleetOps => kind.fo_stems(),
-                    ShellStyle::Armada1 => kind.a1_stems(),
-                    ShellStyle::Armada2 => None,
-                };
-                std::array::from_fn(|i| {
-                    preferred
-                        .and_then(|(dir, stems)| load_button(vfs, dir, stems[i], images))
-                        .or_else(|| load_button(vfs, kind.directory(), fallback[i], images))
-                })
-            })
-            .clone()
-    }
-}
-
 /// Graphics selectors whose stock ComboBox uses the medium shared button art.
 #[derive(Component)]
 pub(crate) struct OptionsDropdown;
@@ -413,65 +227,6 @@ pub(crate) struct OptionsSlider;
 
 #[derive(Component)]
 pub(crate) struct OptionsSliderThumb;
-
-fn decode(path: &str, ext: &str, data: &[u8]) -> Option<Rgba> {
-    match ext {
-        "bmp" => sta_assets::bmp::decode(data).ok(),
-        "tga" => sta_assets::decode_tga(path, data).ok(),
-        _ => {
-            let decoded = image::load_from_memory(data).ok()?;
-            let has_alpha = decoded.color().has_alpha();
-            let decoded = decoded.into_rgba8();
-            Some(Rgba {
-                width: decoded.width(),
-                height: decoded.height(),
-                pixels: decoded.into_raw(),
-                has_alpha,
-            })
-        }
-    }
-}
-
-fn read(vfs: &Vfs, stem: &str) -> Option<(Rgba, &'static str)> {
-    let mut choices: Vec<_> = EXTENSIONS.iter().filter_map(|&ext| {
-        let path = format!("{stem}.{ext}");
-        let (layer, source) = vfs.resolve(&path)?;
-        Some((layer, source, path, ext))
-    }).collect();
-    // An alternate image format in a mod can override a base-layer bitmap.
-    choices.sort_by_key(|(layer, ..)| *layer);
-    choices.into_iter().find_map(|(layer, source, path, ext)| {
-        let bytes = vfs.read_from(layer, source).ok()?;
-        decode(&path, ext, &bytes).map(|rgba| (rgba, ext))
-    })
-}
-
-fn upload(rgba: Rgba, images: &mut Assets<Image>) -> Handle<Image> {
-    let mut image = Image::new(
-        Extent3d { width: rgba.width, height: rgba.height, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        rgba.pixels,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    );
-    image.sampler = ImageSampler::linear();
-    images.add(image)
-}
-
-/// Images with an authored alpha channel use it. Legacy RGB images use the shell key.
-fn apply_shell_key(rgba: &mut Rgba) -> bool {
-    if rgba.has_alpha {
-        return false;
-    }
-    let mut keyed = false;
-    for pixel in rgba.pixels.chunks_exact_mut(4) {
-        if pixel[..3] == SHELL_COLOR_KEY {
-            pixel.fill(0);
-            keyed = true;
-        }
-    }
-    keyed
-}
 
 /// Fleet Operations normally paints the column names into the picture.
 /// Some skins leave the row empty. Only draw native headings when both
@@ -576,21 +331,6 @@ fn load_extra(vfs: &Vfs, stem_or_path: &str, images: &mut Assets<Image>) -> Opti
     Some(upload(rgba, images))
 }
 
-fn load_button(vfs: &Vfs, directory: &str, stem: &str, images: &mut Assets<Image>) -> Option<Handle<Image>> {
-    if stem.is_empty() {
-        return None;
-    }
-    let (mut rgba, _) = read(vfs, &format!("{directory}/{stem}"))?;
-    // The original uses fixed fuchsia transparency for the shell button mask.
-    for pixel in rgba.pixels.chunks_exact_mut(4) {
-        if pixel[..3] == [255, 0, 255] {
-            // Clear hidden RGB too, so filtering along a cutout cannot tint the edge.
-            pixel.fill(0);
-        }
-    }
-    Some(upload(rgba, images))
-}
-
 /// Artwork supplied to the player, race and team ComboBox constructors (executable, static).
 fn dropdown_skin(vfs: &Vfs, col: Col, images: &mut Assets<Image>) -> DropdownSkin {
     const DIR: &str = "bitmaps/multisetup/buttons/opponentbutts";
@@ -623,7 +363,7 @@ pub(crate) fn sync_dropdown_skins(
         embedded_arrow: false,
     });
     for (entity, seat, current) in &fields {
-        let next = if let Some(seat) = seat { art.dropdowns.get(&seat.col) } else { options.as_ref() };
+        let next = if let Some(seat) = seat { art.dropdowns[seat.col as usize].as_ref() } else { options.as_ref() };
         if current == next {
             continue;
         }
@@ -789,7 +529,7 @@ pub(crate) fn load_art(
     }
     if screen == Screen::Setup {
         for col in [Col::Control, Col::Race, Col::Team] {
-            art.dropdowns.entry(col).or_insert_with(|| dropdown_skin(&mounted.0, col, &mut images));
+            art.dropdowns[col as usize].get_or_insert_with(|| dropdown_skin(&mounted.0, col, &mut images));
         }
     }
     if matches!(screen, Screen::SettingsPage(OptionsPage::Sound | OptionsPage::Game | OptionsPage::Graphics))
@@ -1354,65 +1094,6 @@ pub(crate) fn paint_buttons(
                     ImageNode { image: image.clone(), color, image_mode: NodeImageMode::Stretch, ..default() },
                 ));
             }
-        }
-    }
-}
-
-type OverlayButtonPaint = (
-    Entity,
-    &'static WidgetState,
-    &'static OverlayShellButton,
-    Option<&'static mut ImageNode>,
-    &'static mut BackgroundColor,
-);
-
-/// Paints overlay buttons (in-game menu, save/load, confirm modals) using mounted shell art.
-pub(crate) fn paint_overlay_buttons(
-    mut commands: Commands,
-    mounted: Option<Res<Mounted>>,
-    profile: Option<Res<UiProfile>>,
-    mut art: ResMut<ShellArt>,
-    mut images: Option<ResMut<Assets<Image>>>,
-    mut buttons: Query<OverlayButtonPaint, Without<GuiButton>>,
-) {
-    let (Some(mounted), Some(images)) = (mounted, images.as_deref_mut()) else { return };
-    let style = match profile.as_deref() {
-        Some(UiProfile::FleetOps) => ShellStyle::FleetOps,
-        Some(UiProfile::Armada2) => ShellStyle::Armada2,
-        Some(UiProfile::Armada1) => ShellStyle::Armada1,
-        _ => return,
-    };
-    if art.style != style {
-        art.buttons.clear();
-        art.style = style;
-    }
-    for (entity, state, OverlayShellButton(kind), current, mut bg) in &mut buttons {
-        let states = art.overlay_button(*kind, style, &mounted.0, images);
-        let index = match state {
-            WidgetState::Normal => 0,
-            WidgetState::Hovered => 1,
-            WidgetState::Pressed => 2,
-            WidgetState::Disabled => 3,
-        };
-        let Some(image) = states[index].as_ref().or(states[0].as_ref()) else { continue };
-        let color = if index == 3 && states[3].is_none() {
-            Color::srgb(0.45, 0.45, 0.45)
-        } else {
-            Color::WHITE
-        };
-        if bg.0 != Color::NONE {
-            bg.0 = Color::NONE;
-        }
-        if let Some(mut node) = current {
-            if node.image != *image || node.color != color {
-                node.image = image.clone();
-                node.color = color;
-            }
-        } else {
-            commands.entity(entity).insert((
-                ShellButtonImage,
-                ImageNode { image: image.clone(), color, image_mode: NodeImageMode::Stretch, ..default() },
-            ));
         }
     }
 }
