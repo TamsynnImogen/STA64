@@ -298,6 +298,8 @@ mod tests {
         }
     }
 
+    /// The typed list holds each raw name without the blanks around it. A list of nothing but blank names is no pool:
+    /// it gives no name.
     #[test]
     fn installed_name_pools_are_read_without_splitting_craft_names() {
         let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
@@ -316,18 +318,17 @@ mod tests {
             else {
                 continue;
             };
-            let names = list(raw);
-            assert!(
-                !names.is_empty(),
-                "{} has a nonempty but unreadable pool",
-                unit.odf
-            );
+            assert!(!rows(raw).is_empty(), "{} has a nonempty but unreadable pool", unit.odf);
+            let names: Vec<&str> = list(raw).into_iter().map(str::trim).collect();
+            if names.is_empty() {
+                assert!(!instance(unit, at(0, 0)).trim().is_empty(), "{}: a blank pool leaves the unit without a name", unit.odf);
+            }
             let typed: Vec<&str> = unit.stats.possible_craft_names.iter().map(String::as_str).filter(|n| !n.trim().is_empty()).collect();
             assert_eq!(typed, names, "{}: the typed list is the raw list", unit.odf);
             for (row, name) in unit.stats.possible_craft_names.iter().enumerate().filter(|(_, n)| !n.trim().is_empty()) {
                 assert_eq!(instance(unit, at(row as u16, 0)), *name, "{} row {row}", unit.odf);
             }
-            checked += 1;
+            checked += usize::from(!names.is_empty());
         }
         assert!(
             checked > 0,

@@ -229,7 +229,7 @@ pub struct GuiCandidates {
     layouts: Vec<(String, sta_content::GuiLayout)>,
 }
 
-fn gui_names(name: &str) -> Vec<String> {
+pub(crate) fn gui_names(name: &str) -> Vec<String> {
     let Some(stem) = name.get(..name.len().saturating_sub(4)).filter(|_| name.to_ascii_lowercase().ends_with(".cfg")) else {
         return vec![name.to_owned()];
     };

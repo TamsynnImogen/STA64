@@ -355,24 +355,31 @@ mod tests {
         assert!(choice_weapon(&db, def, &view, EntityId(1), 0) && !choice_weapon(&db, def, &view, EntityId(1), 2));
     }
 
+    /// With the variables of the Roots install and of its mod that has the choice: each portrait's click turns the
+    /// starting station into the station that choice stands for.
     #[test]
     fn installed_fo4_avatar_choices_replace_the_local_starter() {
-        let Some(install) = sta_testkit::install(sta_testkit::Kind::ModFamily) else { return };
-        let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), Some("FO4")).unwrap();
+        let Some(install) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+        let Some(active_mod) = install.active_mod.as_deref() else {
+            sta_testkit::skip("set STA64_TEST_ROOTS_MOD (this test needs the mod with the choice dialog)");
+            return;
+        };
+        let vfs = sta_vfs::Vfs::mount_install(&install.root, Some(active_mod)).unwrap();
         let (index, _) = sta_content::OdfIndex::build(&vfs);
         let (db, _) = ContentDb::load(&vfs, &index).unwrap();
         let (map_db, _) = db.with_named_map_tech_tree(&vfs, "3ys");
         let db = Arc::new(map_db.unwrap_or(db));
-        for (source, choices) in [
-            ("fed_outposts", ["fed_outpostz", "fed_outposty"]),
-            (
-                "kli_kahless_stations",
-                ["kli_kahless_stationy", "kli_kahless_stationz"],
-            ),
-            ("rom_starbases", ["rom_starbasey", "rom_starbasez"]),
-            ("bor_assi_matrixs", ["bor_assi_matrixy", "bor_assi_matrixz"]),
-            ("dom_cloning_facs", ["dom_cloning_facy", "dom_cloning_facz"]),
-        ] {
+        // Every class with the dialog, and how many choices it holds.
+        let starters: Vec<_> = db.units()
+            .map(|def| (def, choices(&db, def, &sta_sim::WorldView::default(), EntityId(1)).len()))
+            .filter(|(_, count)| *count > 0)
+            .collect();
+        if starters.is_empty() {
+            sta_testkit::skip("STA64_TEST_ROOTS_MOD names a mod without the choice dialog");
+            return;
+        }
+        for (starter, count) in starters {
+            let source = &starter.odf;
             let source_key = db.key(source).unwrap();
             let player = PlayerId(0);
             let setup = GameSetup {
@@ -387,11 +394,15 @@ mod tests {
                 }],
                 options: GameOptions::default(),
             };
-            for (portrait_index, expected) in choices.into_iter().enumerate() {
+            for choice in 0..count {
                 let mut sim = Sim::from_setup(&setup);
                 let station = sim
                     .spawn_def(source_key, player, Vec3::ZERO, (Fixed::ONE, Fixed::ZERO))
                     .unwrap();
+                // A replacement weapon does not fire in its first second.
+                for _ in 0..=sta_sim::TICK_HZ {
+                    sim.step(&[]);
+                }
                 let mut app = App::new();
                 app.insert_resource(crate::ui::theme::Theme::from(crate::ui::profile::UiProfile::FleetOps))
                     .insert_resource(HudFeed {
@@ -423,12 +434,14 @@ mod tests {
                     .iter(world)
                     .map(|(entity, portrait, picture, node)| {
                         assert_eq!((node.width, node.height), (Val::Px(256.0), Val::Px(256.0)));
-                        assert!(picture.names[0].starts_with("b_avatar_"));
+                        let weapon = db.weapon(portrait.weapon).unwrap();
+                        assert_eq!(picture.names[0], format!("b_{}", weapon.odf));
                         assert_eq!(portrait.starter, station);
-                        entity
+                        let rule = weapon.replace.as_ref().unwrap_or_else(|| panic!("{} replaces nothing", weapon.odf));
+                        (entity, rule.entries[0].classes[0].odf.clone())
                     })
                     .collect();
-                assert_eq!(buttons.len(), 2, "{source}");
+                assert_eq!(buttons.len(), count, "{source}");
                 {
                     let mut feed = world.resource_mut::<HudFeed>();
                     feed.selected.push(station);
@@ -437,8 +450,9 @@ mod tests {
                         "{source} choice weapons stayed on the command bar"
                     );
                 }
-                world.write_message(ButtonClicked(buttons[portrait_index]));
-                world.write_message(ButtonClicked(buttons[1 - portrait_index]));
+                let (button, expected) = &buttons[choice];
+                world.write_message(ButtonClicked(*button));
+                world.write_message(ButtonClicked(buttons[(choice + 1) % count].0));
                 app.update();
                 let queued = std::mem::take(&mut app.world_mut().resource_mut::<CommandQueue>().0);
                 assert_eq!(queued.len(), 1);
@@ -452,7 +466,7 @@ mod tests {
                 assert!(
                     view.units
                         .iter()
-                        .any(|u| u.owner == player && db.name(u.def) == Some(expected)),
+                        .any(|u| u.owner == player && db.name(u.def) == Some(expected.as_str())),
                     "{source} should become {expected}"
                 );
                 app.world_mut().resource_mut::<HudFeed>().view = view;

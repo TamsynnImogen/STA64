@@ -741,6 +741,9 @@ fn spawn_separate_resources(commands: &mut Commands, root: Entity, layout: &Stoc
     }
 }
 
+/// The sheet's keys that hide a readout of the resource strip, by the CFG's resource id.
+const HIDDEN_RESOURCE: [&str; 6] = ["noCrew", "noOfficers", "noDilithium", "noLatinum", "noMetal", "noBiomatter"];
+
 pub(super) fn spawn_resource(commands: &mut Commands, root: Entity, layout: &StockLayout, feed: &HudFeed, theme: &Theme) {
     if super::separate_resources(layout) {
         spawn_separate_resources(commands, root, layout, feed, theme);
@@ -754,14 +757,7 @@ pub(super) fn spawn_resource(commands: &mut Commands, root: Entity, layout: &Sto
         picture(commands, root, place(origin, piece.rect), &piece.name, piece.frame);
     }
     // CFG resource IDs are different from the shared four-slot stock vector.
-    for (id, flag) in [
-        (0, "noCrew"),
-        (1, "noOfficers"),
-        (2, "noDilithium"),
-        (3, "noLatinum"),
-        (4, "noMetal"),
-        (5, "noBiomatter"),
-    ] {
+    for (id, flag) in HIDDEN_RESOURCE.into_iter().enumerate() {
         if layout.number(flag).is_some_and(|n| n != 0.0) {
             continue;
         }
@@ -1988,30 +1984,35 @@ mod tests {
         assert_eq!(whole(Fixed::from_bits(-Fixed::ONE.to_bits() - 1)), -1);
     }
 
-    /// Rule on installed data, no values: every resource readout's text rectangle lies inside
-    /// its panel (the single strip, or each separate panel of the Armada I family).
-    /// `STA64_TEST_A1_INSTALL=<Armada I root>` mounts stock Armada I (no mod); `STA64_TEST_ROOTS_INSTALL`
-    /// with an optional `STA64_TEST_ROOTS_MOD`, else `STA64_TEST_A2_STOCK_INSTALL`, mounts an Armada II family install. A set variable that
-    /// cannot be mounted or read fails; an unset one skips with a message.
+    /// Rule on installed data, no values: the text rectangle of every resource readout a race's sheets show lies
+    /// inside its panel (the single strip, or each separate panel of the Armada I family), for every playable race and
+    /// every aspect ratio it has a sheet for. The sheets of the Fleet Operations family place readouts past the
+    /// strip's right end (read from data), and STA64 draws them there in full; there a readout must only keep to the
+    /// strip's rows, start right of its left end and stay on the screen.
+    /// Runs on each install whose variable is set. One that cannot be mounted or read fails; with none it skips.
     #[test]
     fn installed_resource_text_rectangles_lie_inside_their_panels() {
         let a1 = sta_testkit::find(sta_testkit::Kind::FirstGame).map(|f| f.root.into_os_string());
-        let second = sta_testkit::find(sta_testkit::Kind::ModFamily).or_else(|| sta_testkit::find(sta_testkit::Kind::StockSecond));
-        if a1.is_none() && second.is_none() {
-            sta_testkit::skip("set STA64_TEST_A1_INSTALL (needs an Armada I install) or STA64_TEST_ROOTS_INSTALL / STA64_TEST_A2_STOCK_INSTALL");
+        let mut mounts: Vec<_> = a1.map(|root| (root, None)).into_iter().collect();
+        for kind in [sta_testkit::Kind::ModFamily, sta_testkit::Kind::StockSecond, sta_testkit::Kind::Evolution] {
+            mounts.extend(sta_testkit::find(kind).map(|found| (found.root.into_os_string(), found.active_mod)));
+        }
+        if mounts.is_empty() {
+            sta_testkit::skip("set STA64_TEST_A1_INSTALL, STA64_TEST_A2_STOCK_INSTALL, STA64_TEST_ROOTS_INSTALL or STA64_TEST_EVOLUTION_INSTALL");
             return;
         }
-        let mut mounts = Vec::new();
-        if let Some(root) = a1 {
-            mounts.push((root, None, vec!["gui_fed.cfg", "gui_kli.cfg", "gui_rom.cfg", "gui_bor.cfg"]));
-        }
-        if let Some(found) = second {
-            mounts.push((found.root.into_os_string(), found.active_mod, vec!["gui_fed.cfg"]));
-        }
-        for (root, mode, cfgs) in mounts {
+        for (root, mode) in mounts {
             let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), mode.as_deref())
                 .unwrap_or_else(|e| panic!("cannot mount {root:?} ({mode:?}): {e:?}"));
-            for cfg_name in cfgs {
+            let runs_over = !sta_content::Profile::detect(&vfs).is_stock_armada();
+            let (races, _) = sta_content::Races::load(&vfs, &sta_content::OdfIndex::build(&vfs).0);
+            let sheets: std::collections::BTreeSet<String> = races.playable().iter()
+                .filter_map(|race| race.interface.as_deref())
+                .flat_map(crate::game::gui_names)
+                .filter(|name| vfs.read(&format!("misc/{}", name.rsplit(['/', '\\']).next().unwrap_or(name))).is_some())
+                .collect();
+            assert!(!sheets.is_empty(), "no race of {root:?} ({mode:?}) has an interface sheet");
+            for cfg_name in &sheets {
                 let cfg = crate::game::gui_layout(&vfs, cfg_name).unwrap_or_else(|| panic!("{cfg_name} missing"));
                 for canvas in [Vec2::new(1024.0, 768.0), Vec2::new(2752.0, 1152.0)] {
                     let layout = StockLayout::new(&cfg, canvas);
@@ -2030,9 +2031,13 @@ mod tests {
                             checked += 1;
                         }
                     } else if let Some(panel) = layout.panel("resource") {
-                        for id in 0..6 {
+                        for (id, flag) in HIDDEN_RESOURCE.into_iter().enumerate() {
                             let Some(text) = layout.at(Vec2::new(panel.x, panel.y), &format!("resource_{id}")) else { continue };
-                            assert!(inside(panel, text), "{cfg_name}: resource_{id} text {text:?} outside panel {panel:?}");
+                            if layout.number(flag).is_some_and(|n| n != 0.0) {
+                                continue;
+                            }
+                            let room = if runs_over { R::new(panel.x, panel.y, canvas.x - panel.x, panel.h) } else { panel };
+                            assert!(inside(room, text), "{cfg_name}: resource_{id} text {text:?} outside panel {panel:?}");
                             checked += 1;
                         }
                     }
