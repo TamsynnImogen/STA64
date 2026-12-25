@@ -368,7 +368,7 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to draw the shields-down test");
         return;
     }
-    let _serial = crate::bench::frames::gpu_serial();
+    let _serial = sta_testkit::gpu_serial();
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -380,7 +380,7 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
     );
     if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>() {
         eprintln!("adapter: {} ({:?})", info.name, info.device_type);
-        if crate::bench::frames::is_software_adapter(info.device_type, &info.name) {
+        if crate::shared::adapter::is_software_adapter(info.device_type, &info.name) {
             eprintln!("SKIP: only a software adapter is available ({})", info.name);
             return;
         }
@@ -478,12 +478,12 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
     assert!(near(px(&img, 64, 34), [0, 0, 0]), "spinning band edge on: {:?}", px(&img, 64, 34));
 }
 
-/// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`): the shields-down model resolves and loads, has bands, each band's
+/// With an install variable (docs/GATED_TESTS.md): the shields-down model resolves and loads, has bands, each band's
 /// texture is mounted and its flipbook is an animation of the sprite table, and the radius of its database is positive.
 /// Skips without an install.
 #[test]
 fn install_the_shields_down_model_resolves_with_its_textures_and_flipbooks() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let m = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();

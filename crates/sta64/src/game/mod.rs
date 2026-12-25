@@ -726,8 +726,12 @@ mod convert_e2e_tests;
 #[cfg(test)]
 mod flow_tests;
 #[cfg(test)]
+mod ingame_menu_tests;
+#[cfg(test)]
 mod mission_tests;
 #[cfg(test)]
 mod net_match_tests;
+#[cfg(test)]
+mod save_menu_tests;
 #[cfg(test)]
 mod tests;

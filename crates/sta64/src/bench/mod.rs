@@ -174,7 +174,7 @@ fn run_headless_inner(cfg: &LaunchConfig) -> i32 {
         )
         .add_plugins(runner);
         if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>()
-            && frames::is_software_adapter(info.device_type, &info.name)
+            && crate::shared::adapter::is_software_adapter(info.device_type, &info.name)
         {
             eprintln!("no GPU adapter: only a software adapter is available ({})", info.name);
             return frames::NO_ADAPTER;

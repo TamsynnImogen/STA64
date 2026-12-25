@@ -2,8 +2,8 @@
 //! an image target in-process: no window, no screen capture.
 //!
 //! `STA64_GPU_TESTS=1 STA64_UI_CAPTURE_DIR=/tmp/ui cargo test -p sta64 gallery_renders_on_gpu`
-//! writes `gallery-<profile>[-<mount>].png`. With `STA64_TEST_INSTALL` (and optionally
-//! `STA64_TEST_MOD`) the install is mounted first, so the kit's text is drawn in the
+//! writes `gallery-<profile>[-<mount>].png`. With an install variable
+//! (docs/GATED_TESTS.md) the install is mounted first, so the kit's text is drawn in the
 //! mod's own sprite fonts.
 
 use std::sync::{Arc, Mutex};
@@ -102,7 +102,7 @@ fn gallery_renders_on_gpu() {
         return;
     }
     let mounted = || {
-        crate::testsupport::find(sta_testkit::Kind::Any)?.mount()
+        sta_testkit::find(sta_testkit::Kind::Any)?.mount()
     };
     let size = UVec2::new(1600, 900);
     for profile in [UiProfile::Lcars, UiProfile::Armada2, UiProfile::FleetOps] {

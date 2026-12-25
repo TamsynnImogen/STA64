@@ -149,7 +149,7 @@ fn static_offset_model_and_symbol_are_exclusive_on_gpu() {
         eprintln!("SKIP: no render adapter available");
         return;
     };
-    if crate::bench::frames::is_software_adapter(adapter.device_type, &adapter.name) {
+    if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
         eprintln!("SKIP: only a software adapter is available ({})", adapter.name);
         return;
     }

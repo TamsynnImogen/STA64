@@ -79,8 +79,8 @@ Verified locally on 2026-11-11:
   are unchanged. Independent source review found no remaining blocker.
 
 The optional GPU check is `installed_ghost_is_readable_without_lights`, gated
-by `STA64_GPU_TESTS=1 STA64_GHOST_TESTS=1 STA64_TEST_INSTALL=...`, optional
-`STA64_TEST_MOD`, `STA64_TEST_MODEL` (default `fyard`) and `STA64_GPU_OUT`.
+by `STA64_GPU_TESTS=1 STA64_GHOST_TESTS=1` and an install variable
+([GATED_TESTS.md](GATED_TESTS.md)), optional `STA64_TEST_MODEL` (default `fyard`) and `STA64_GPU_OUT`.
 It creates no window or input-device events. Proprietary inputs and captured
 images stay outside the repository. Logs are under
 `STA64-artifacts/probes/claimed-bugs/`.

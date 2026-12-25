@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-/// The modules at the bottom. `testsupport` is for their install-gated tests and goes with INT-04.
-const BOTTOM: [&str; 6] = ["app", "clock", "engine", "shared", "sim_link", "testsupport"];
+/// The modules at the bottom.
+const BOTTOM: [&str; 5] = ["app", "clock", "engine", "shared", "sim_link"];
 /// Files of `sim_link` that lie beside it (`#[path]`).
 const BESIDE_SIM_LINK: [&str; 4] = ["radar_trace.rs", "sim_link_dying_tests.rs", "sim_link_production_tests.rs", "sim_link_warp_tests.rs"];
 

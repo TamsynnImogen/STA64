@@ -1235,7 +1235,7 @@ fn attach_bee_models(
 /// [`crate::render::hulls::fade`]'s. A unit below full opacity is looked at every frame, so a part
 /// that appears later (a model loaded after the fade was set, a capture's rebound material) fades too.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn apply_fade(
+pub fn apply_fade(
     mut cmds: Commands,
     mats: Option<ResMut<Assets<StandardMaterial>>>,
     roots: Query<(Entity, Ref<UnitFade>)>,

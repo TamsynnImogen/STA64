@@ -6,6 +6,7 @@
 //! The owner keeps the systems that write the state. These five modules import nothing else from the
 //! client; the test below keeps it so.
 
+pub mod adapter;
 pub mod camera;
 pub mod i18n;
 pub mod keys;
