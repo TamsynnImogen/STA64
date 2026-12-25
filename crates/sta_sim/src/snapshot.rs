@@ -198,7 +198,8 @@ pub const FORMAT_VERSION: u16 = DEV_FORMAT;
 /// The snapshot format of every development build until the first alpha (see
 /// [`FORMAT_VERSION`]): snapshots in it are told apart by their build fingerprint, not by number.
 pub const DEV_FORMAT: u16 = 128;
-/// The last numbered format, without the build fingerprint (still loads).
+/// The last numbered format, without the build fingerprint (still loads, but for a snapshot with
+/// stuck-order watch rows: their record has grown since, so it is refused as corrupt).
 pub const PRE_DEV_FORMAT: u16 = 127;
 const PRE_MINE_ARRAY_FORMAT: u16 = 126;
 const PRE_ATTITUDE_FORMAT: u16 = 125;
@@ -506,7 +507,8 @@ struct WarpRec {
     rows: Vec<(EntityId, Fixed)>,
 }
 
-/// Format 19, changed in 20: the stuck-order watch rows (`watchdog`).
+/// Format 19, changed in 20 and in the development format: the stuck-order watch rows
+/// (`watchdog`). Numbered snapshots that hold such rows no longer decode.
 #[derive(Serialize, Deserialize)]
 struct WatchRec {
     version: u8,
