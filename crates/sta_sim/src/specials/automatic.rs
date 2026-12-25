@@ -149,6 +149,14 @@ impl Teams {
         }
     }
 
+    /// `id`'s special in slot `gone` has left: a queued cast of a later one moves along. One of the
+    /// special itself finds another weapon there and is dropped.
+    pub(super) fn vacate_slot(&mut self, id: EntityId, gone: u8) {
+        for cast in self.0.values_mut().filter_map(|team| team.queued.as_mut()).filter(|cast| cast.caster == id) {
+            cast.slot = super::a2::slot_without(cast.slot, gone).unwrap_or(cast.slot);
+        }
+    }
+
     pub(crate) fn forget(&mut self, id: EntityId) {
         self.0.retain(|_, team| {
             if team.queued.is_some_and(|cast| cast.caster == id) {
