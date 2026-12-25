@@ -124,6 +124,16 @@ impl Weapons {
         self.crew_delay = rows;
     }
 
+    /// Has `id` its shot timers yet?
+    pub(in crate::combat) fn has_mounts(&self, id: EntityId) -> bool {
+        self.mounts.get(id).is_some()
+    }
+
+    /// Is a projectile `id` fired still in flight?
+    pub(crate) fn has_shot_by(&self, id: EntityId) -> bool {
+        self.shots.iter().any(|s| s.shooter == id)
+    }
+
     /// Make a unit's mounts with their initial reload when any of its weapons
     /// uses `weapon_shot_timing` and it has none yet.
     pub(crate) fn init_mounts(&mut self, tick: u64, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, rng: &mut Rng) {

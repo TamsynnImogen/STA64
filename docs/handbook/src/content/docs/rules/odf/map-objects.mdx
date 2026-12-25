@@ -160,8 +160,11 @@ Part of [ODF files](../). The key table is on that page.
   stations in its `range`, up to `maxTargets`, of the sides its `hitCondition`
   names, the ball's own side included if you do not leave it out. It pays the
   ordnance's `specialEnergyCost` and starts its `shotDelay` even with nobody in
-  reach. The ball does not fire in the update its `lifeTimer` ends in, and
-  `damageValue` and `effectRadius` do nothing on it. **Not in STA64 yet:** the
+  reach. The ball does not fire in the update its `lifeTimer` ends in. A beam
+  (`phaser` ordnance) does its damage at the end of its own `lifeSpan` and ends
+  with the ball, so keep it shorter than what is left of `lifeTimer`; a torpedo
+  flies on. What the ball destroys counts for its team. Its
+  own `damageValue` and `effectRadius` do nothing. **Not in STA64 yet:** the
   ball's other launchers (`cannonimp`, `cannon`, `launcher`) and its `special`
   weapons fire nothing.
 

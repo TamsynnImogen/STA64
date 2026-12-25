@@ -294,6 +294,24 @@ fn the_ratio_has_two_decimals_or_zero() {
     assert!(none.rows(Tab::Military, PlayerId(0))[0].1.contains("ratio 0.00"));
 }
 
+/// An effect object is no ship of the lists and mostly gone when its victim's end is told: the kill is its team's.
+#[test]
+fn a_gone_effect_objects_kill_counts_for_its_team_and_no_class() {
+    let db = fixture();
+    let ship = |id, owner| UnitView {
+        id: EntityId(id), def: db.key("fx_cruiser").unwrap(), owner: PlayerId(owner), pos: Vec3::ZERO,
+        heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO, hull: [Fixed::from_int(100); 2], shields: [[Fixed::ZERO; 2]; 4],
+        flags: UnitFlags::SELECTABLE, progress: None, crew: None, energy: None, autonomy: None,
+    };
+    let before = WorldView { players: vec![seat(0, false), seat(1, false)], units: vec![ship(1, 0), ship(2, 1)],
+        gone_objects: vec![(EntityId(9), PlayerId(0))], ..default() };
+    let mut report = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
+    let after = WorldView { tick: 1, units: vec![ship(1, 0)], gone_objects: Vec::new(), ..before.clone() };
+    report.observe(&before, &after, &[SimEvent::Destroyed { id: EntityId(2), by: Some(EntityId(9)), cause: Removal::Exploded }], &db);
+    assert!(report.rows(Tab::Military, PlayerId(0))[0].1.contains("1 killed"));
+    assert!(report.tally_rows(PlayerId(0)).iter().all(|row| row.kills == 0));
+}
+
 #[test]
 fn races_given_without_a_replay_select_the_biomatter_path() {
     // A networked match keeps no replay: its seats' races come from the setup instead.

@@ -170,8 +170,10 @@ pub fn armed(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 /// measured: Armada I, point defence and specials, which keep their rules).
 pub const START_HOLD_TICKS: u64 = 2 * TICK_HZ as u64;
 
+/// The team upgrade on a shot that lands: the shooter's, while it is in the world. An effect object has no hull and
+/// counts all the same (the engine asks for the object and its team only; read from the executables, static).
 pub(crate) fn ordnance_damage_multiplier(units: &Entities, upgrades: &ShipUpgrades, shooter: EntityId) -> Fixed {
-    units.get(shooter).filter(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING))
+    units.get(shooter).filter(|u| (u.hull[0] > Fixed::ZERO || u.hull[1] <= Fixed::ZERO) && !u.flags.contains(UnitFlags::DYING))
         .map_or(Fixed::ONE, |u| upgrades.multiplier(u.owner, Effect::WeaponDamage))
 }
 

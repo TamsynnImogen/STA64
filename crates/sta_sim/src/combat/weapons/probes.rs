@@ -73,7 +73,7 @@ impl Weapons {
             {
                 return false;
             }
-            if w.class.0 == "areamissile" {
+            if w.is_area_missile() {
                 return in_fire_reach(db, u, t, w.range);
             }
             let (dx, dy, dz) = (t.pos.x - u.pos.x, t.pos.y - u.pos.y, t.pos.z - u.pos.z);
