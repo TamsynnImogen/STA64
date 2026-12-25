@@ -99,7 +99,7 @@
 //! exactly (the cells alone would let a leg cut a cell's corner inside a
 //! solid's reach). The leg test is exact geometry on each solid's own shape,
 //! so a craft whose way is clear never builds a grid. The path is the descent of a cost-to-go
-//! field computed from the goal cell (Dijkstra over 8-connected cells,
+//! field computed from the goal cell (A* from the goal over 8-connected cells,
 //! integer costs, ties to the lower index), so it is a pure function of the
 //! unit's position, the target and the world, and a snapshot restored
 //! mid-route continues on the same route. The real target is put back after

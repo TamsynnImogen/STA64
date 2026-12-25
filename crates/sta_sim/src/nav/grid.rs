@@ -1359,6 +1359,8 @@ mod search_tests {
         }
         g.spec.default_cost = *costs.iter().min().expect("a cost");
         g.open = g.cost.clone().into();
+        g.component.fill(NO_COMPONENT);
+        g.sizes.clear();
         g.label();
         g
     }
