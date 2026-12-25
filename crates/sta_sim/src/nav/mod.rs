@@ -167,10 +167,11 @@ const LOOK: usize = 48;
 /// A passable region smaller than this many cells is a pocket.
 const POCKET: u32 = 16;
 /// Cache sizes: grid cells in all (about 64 MB, and up to 32 MB for the open costs where no grids
-/// share them: 32 grids of [`MAX_SIDE`] a side, far more on a usual map), field cells in all (about
-/// 64 MB), nearest answers. A match needs one grid per body
-/// radius and per stuck-order keep-out at the same time; with room for fewer, each one asked for
-/// pushes out the next, and all of them are built again every tick.
+/// share them: 32 grids of [`MAX_SIDE`] a side, far more on a usual map; the opened grids have the
+/// same number of cells to themselves, up to about 96 MB), field cells in all (about 64 MB),
+/// nearest answers. A match needs one grid per body radius and per stuck-order keep-out at the
+/// same time; with room for fewer, each one asked for pushes out the next, and all of them are
+/// built again every tick.
 const GRID_CELLS: usize = 8 << 20;
 const FIELD_CELLS: usize = 8 << 20;
 const NEAREST: usize = 256;
