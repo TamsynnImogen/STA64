@@ -349,6 +349,9 @@ enum Round {
     Outlines,
 }
 
+/// A station of a scene: its class, its half axes and its place.
+type Placed = (&'static str, (i32, i32), (i32, i32));
+
 /// A large station, a small one beside it and a second large one across from them, on a map between two corners.
 fn curved_gap(profile: Profile, round: Round, turn: u32, mirrored: bool, corners: [(i32, i32); 2]) -> (Sim, (Vec3, Vec3)) {
     curved_gap_for(profile, round, turn, mirrored, corners, 120)
@@ -362,7 +365,7 @@ fn curved_gap_for(profile: Profile, round: Round, turn: u32, mirrored: bool, cor
     craft.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 1.0);
     craft.movement.too_close_to_turn = n(close);
     let mut builder = ContentDb::builder().profile(profile).unit(craft);
-    let placed: &[(&str, (i32, i32), (i32, i32))] = match round {
+    let placed: &[Placed] = match round {
         Round::Circles => &[("base", (290, 290), (0, 0)), ("post", (50, 50), (285, 90)), ("second_base", (265, 265), (320, 400))],
         Round::Outlines => &[
             ("base", (220, 220), (0, 0)),
@@ -377,7 +380,7 @@ fn curved_gap_for(profile: Profile, round: Round, turn: u32, mirrored: bool, cor
         station.hull = n(100);
         station.radius = n(x.max(z));
         if let Round::Outlines = round {
-            let (x, z) = if turn % 2 == 0 { (x, z) } else { (z, x) };
+            let (x, z) = if turn.is_multiple_of(2) { (x, z) } else { (z, x) };
             station.shield_geometry = Some(ShieldGeometry { centre: p(0, 0), axes: Vec3 { x: n(x), y: n(60), z: n(z) } });
         }
         builder = builder.unit(station);
