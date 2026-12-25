@@ -32,9 +32,17 @@
 //! is excused ([`Sim::excused_from_watch`], or [`Watchdog::excuse`] for a
 //! pass that holds a craft back later in the tick, as the wait for a moving field does) counts
 //! as progress. A new
-//! target restarts the row, so a craft chasing a moving target, a formation
-//! follower on its moving slot and a craft flying queued legs never trip it;
+//! target restarts the row, so a craft chasing a moving target and a craft flying queued legs
+//! never trip it;
 //! so does every move, stop or formation order, even to the same point.
+//!
+//! **Formation followers** (ADR 0011 G5) are excused while their leader has somewhere to go: the
+//! slot moves with it, and G6 sees to a follower far behind. Once the leader has arrived the slot
+//! stands still and a follower short of it is watched like any craft
+//! ([`Sim::watch_waiting_followers`]). With no progress for [`REPLAN`] it leaves the formation and
+//! flies on by itself, planning its own way; a stall after that ends its order as any other. (A
+//! wide formation may never dissolve, G10, so without this it could stand there for good.)
+//!
 //! Welding builders, deploying rigs and held craft are not watched. Systems
 //! that re-aim a craft every tick (attack approach, mining) have their target
 //! cleared like any other and may raise the event again after another
@@ -221,9 +229,9 @@ impl Watchdog {
 impl Sim {
     /// Whether `id` waits legitimately this tick, so the watch counts the tick as progress.
     pub(crate) fn excused_from_watch(&self, id: EntityId) -> bool {
-        // A formation follower steers at its slot, which follows the leader; the leader is
-        // watched (group cohesion first).
-        self.is_formation_follower_following(id)
+        // A formation follower steers at its slot, which follows the leader while that has
+        // somewhere to go; the leader is watched (group cohesion first).
+        self.is_formation_follower_following(id) && !self.follows_idle_leader(id)
             // A group leader paced by a held member waits with it (its followers are watched
             // on their own, or follow it).
             || self.groups.of_entity(id).is_some_and(|g| g.leader == id && g.min_cruise_speed <= crate::speed_override::HELD_SPEED)
@@ -232,6 +240,29 @@ impl Sim {
             || self.repairs.guided(id)
             // Engines held by a special, or in stasis.
             || self.specials.engines_held(id, self.clock)
+    }
+
+    /// Whether `id` follows a formation leader that has arrived or lost its order.
+    fn follows_idle_leader(&self, id: EntityId) -> bool {
+        self.groups.of_entity(id).is_some_and(|g| g.mode == crate::command::MoveMode::Formation && g.leader != id && self.leader_idle(g.leader))
+    }
+
+    /// Note the way left for the formation `followers` whose leader has nowhere left to go
+    /// (ascending groups; the planner measures every other craft). One that made no progress for
+    /// [`REPLAN`] leaves its group: from the next tick on it plans its own way to its slot point,
+    /// round the replan's keep-out. `cell`: as [`Sim::watch_progress`] takes it.
+    pub(crate) fn watch_waiting_followers(&mut self, followers: &[EntityId], cell: Option<Fixed>) {
+        for &id in followers {
+            if self.excused_from_watch(id) {
+                continue;
+            }
+            let Some((pos, target, def)) = self.units.get(id).and_then(|u| Some((u.pos, u.target?, u.def))) else { continue };
+            let body = self.body_radius(def);
+            self.watch_progress(id, target, flat_way(pos, target), target, body, cell);
+            if self.watchdog.row(id).is_some_and(|r| r.replanned != 0) {
+                self.leave_group(id);
+            }
+        }
     }
 
     /// The top speed the watch judges `id` by: its own, or its group's pace when slower.
@@ -282,6 +313,11 @@ impl Sim {
         }
         for (id, reported) in ended {
             self.watchdog.remove(id);
+            // A follower on its own way back to its slot (G6) would be given the same point
+            // again next tick.
+            if self.follows_idle_leader(id) {
+                self.leave_group(id);
+            }
             self.movement.clear_waypoints(id);
             // A patrol or warp move whose leg cannot be flown ends (the other
             // scripted orders pick a new destination).

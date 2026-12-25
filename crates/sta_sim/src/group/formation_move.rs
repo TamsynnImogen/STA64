@@ -139,6 +139,8 @@ impl Sim {
         // A group routed cloaked keeps its slots out of the nebulae that switch cloaks off too.
         let cloaked: Vec<bool> = self.groups.groups.iter().map(|g| keep_out.is_some() && self.any_cloaked(g.members.iter().map(|m| m.entity))).collect();
         let mut steered = Vec::new();
+        // The followers short of a slot that no longer moves, for the stuck-order watch.
+        let mut waiting = Vec::new();
         let rules = self.group_rules();
         let content = self.content.as_deref();
         let is_a1 = is_a1_profile(content);
@@ -229,7 +231,10 @@ impl Sim {
                         match crate::avoid::goal::follower_slot(db, obstacles, u, g.id, slot_point, leader_idle) {
                             Some(point) => point,
                             // Held: no new steering, the target it had stays.
-                            None => continue,
+                            None => {
+                                waiting.push(m.entity);
+                                continue;
+                            }
                         }
                     }
                     _ => slot_point,
@@ -286,8 +291,14 @@ impl Sim {
                 {
                     u.target = Some(slot_point);
                     steered.push(m.entity);
+                    if leader_idle {
+                        waiting.push(m.entity);
+                    }
                 }
             }
+        }
+        if !waiting.is_empty() {
+            self.watch_waiting_followers(&waiting, self.planner_cell());
         }
         trail.sort_unstable_by_key(|t| t.follower);
         let filing = !trail.is_empty();
