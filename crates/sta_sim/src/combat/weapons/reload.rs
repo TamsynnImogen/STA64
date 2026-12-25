@@ -171,6 +171,21 @@ impl Weapons {
         self.pd.delay(id, mount_count, index, delay);
     }
 
+    /// May the weapon at hardpoint `index` of `id` fire this tick?
+    pub(in crate::combat) fn may_fire(&self, id: EntityId, index: usize, tick: u64) -> bool {
+        self.mounts.get(id).and_then(|m| m.get(index)).is_none_or(|m| m.ready <= tick)
+    }
+
+    /// The weapon at hardpoint `index` of `id`, which has `count` of them, may fire again at tick `ready`.
+    pub(in crate::combat) fn set_mount_ready(&mut self, id: EntityId, count: usize, index: usize, ready: u64) {
+        if self.mounts.get(id).is_none() {
+            self.mounts.insert(id, vec![Mount { ready: 0 }; count]);
+        }
+        if let Some(mount) = self.mounts.get_mut(id).and_then(|m| m.get_mut(index)) {
+            mount.ready = ready;
+        }
+    }
+
     pub(crate) fn delay_mount(&mut self, tick: u64, id: EntityId, mount_count: usize, index: usize, delay: u64) {
         if index >= mount_count {
             return;

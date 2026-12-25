@@ -1,6 +1,7 @@
 //! One tick of the weapons: shots and beams in flight, then every mount that may fire.
 
 use super::*;
+use super::effect_objects::Volley;
 use crate::specials::CloakState;
 
 /// Ordnance classes whose damage a weapon-enhancer aura multiplies: every other class keeps
@@ -220,6 +221,26 @@ impl Weapons {
             let passive = !crate::controller::fights_on_its_own(db, def);
             if db.profile().is_armada2() && !passive && def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.probe.is_some())) {
                 self.fire_probes(tick, db, units, u, def, teams, specials, rng);
+            }
+            if super::effect_objects::is_effect_object(db.profile(), def) {
+                for (i, volley) in self.object_volleys(tick, db, units, u, def, teams, &planets, specials, rng) {
+                    let Some(w) = db.weapon(def.hardpoints[i].weapon.key) else { continue };
+                    let targets = match volley {
+                        Volley::At(targets) => targets,
+                        Volley::Point(at) => {
+                            events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
+                            continue;
+                        }
+                    };
+                    let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
+                        damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None, armada1: false, stock_upgrades };
+                    for t in targets.into_iter().filter_map(|t| units.get(t)) {
+                        // An object whose model names no node fires from its centre.
+                        let muzzle = super::fire_node::choose(db, def, i, u, t, planets(), None).unwrap_or(super::fire_node::Muzzle::Centre);
+                        self.launch(&launch, t, muzzle, specials, rng, events, &mut impact_rules);
+                    }
+                }
+                continue;
             }
             if def.hardpoints.is_empty() || (def.class.0 == "u_ball_obj" && !area_hazard) {
                 continue;
@@ -517,7 +538,7 @@ impl Weapons {
                     }
                     continue;
                 }
-                let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant };
+                let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant, armada1, stock_upgrades };
                 for (t, muzzle) in first.into_iter().chain(targets) {
                     if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
                     if shift && let Some(node) = muzzle.index() {
@@ -549,6 +570,9 @@ pub(super) struct Launch<'a> {
     pub damage_factor: Fixed,
     pub enhancer: Fixed,
     pub chant: Option<sta_content::A2Effect>,
+    /// The rules of Armada I, and of the Armada II family's upgrades.
+    pub armada1: bool,
+    pub stock_upgrades: bool,
 }
 
 impl Weapons {
@@ -561,9 +585,7 @@ impl Weapons {
         use sta_content::stock_special::Aura;
         use super::damage::ImpactRule;
 
-        let &Launch { tick, db, units, teams, subsystems, upgrades, u, def, w, i, turret, damage_factor, enhancer, chant } = volley;
-        let armada1 = db.profile() == sta_content::Profile::Sta1Classic;
-        let stock_upgrades = db.profile().is_armada2();
+        let &Launch { tick, db, units, teams, subsystems, upgrades, u, def, w, i, turret, damage_factor, enhancer, chant, armada1, stock_upgrades } = volley;
         events.push(SimEvent::Fired {
             shooter: u.id,
             weapon: w.key,

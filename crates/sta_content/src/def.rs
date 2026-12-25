@@ -2293,6 +2293,9 @@ pub struct WeaponDef {
     /// The launcher is an area launcher (`areacannon` or `areamissile`): its `hitCondition`
     /// skips one relation only and lets neutrals through (read from the executables, static).
     pub area_launcher: bool,
+    /// What a non-special area launcher searches by (Armada II family); only an effect object fires one
+    /// as a weapon of its own.
+    pub area_volley: Option<AreaVolley>,
     /// A probe torpedo ordnance behind a non-special area launcher (Armada II family; see
     /// [`ProbeDef`]).
     pub probe: Option<ProbeDef>,
@@ -2685,6 +2688,15 @@ pub struct ProbeDef {
     /// The launcher's `maxTargets` (its built-in cap when absent).
     pub max_targets: u32,
     /// The launcher's `hitCondition`: 1 skips enemies, 2 allies, any other value none.
+    pub hit_condition: u32,
+}
+
+/// The keys only the area launcher classes read ([`WeaponDef::area_volley`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaVolley {
+    /// `maxTargets` (the classes' built-in cap when absent).
+    pub max_targets: u32,
+    /// `hitCondition`; each class has its own table.
     pub hit_condition: u32,
 }
 
@@ -3087,6 +3099,7 @@ impl WeaponDef {
             cannon_targets: None,
             a1_area_cannon: None,
             area_launcher: false,
+            area_volley: None,
             probe: None,
             uni_ordnance: None,
             fleet_cloak: None,

@@ -83,7 +83,7 @@ mod reach;
 mod reload;
 mod save;
 
-use super::{a1_area_cannon, a1_beam, casualty, damage, fire_node, flight, hit_condition, hit_roll, muzzle, ordnance_motion, targeting};
+use super::{a1_area_cannon, a1_beam, casualty, damage, effect_objects, fire_node, flight, hit_condition, hit_roll, muzzle, ordnance_motion, targeting};
 use arcs::projectile_facing;
 use beams::beam_holds;
 use reload::{fleet_ops_cycle, scaled};
@@ -91,6 +91,7 @@ pub use arcs::{facing, in_arc, in_cone, in_hull_cone, in_pitched_cone};
 pub use beams::{BEAM_BREAK_RANGE_FACTOR, lands_at_end};
 pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
+pub(super) use probes::random_point;
 pub(crate) use reach::{flat, in_fire_reach, reach_radii, squared_3d, within_3d};
 pub(crate) use reload::{CannonProgress, reload_delay, shot_reload};
 pub(crate) use save::{CannonProgressRec, HitLocationsRec, ShiftNodesRec, WeaponsRec};

@@ -791,6 +791,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.base.ignore_valid_as_target = None;
     }
     d.area_launcher = is_area_launcher(&own);
+    let max_targets = |r: &mut Reader| r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32);
     // The probe torpedo is an engine class in every Armada II family game: a non-special area launcher fires one
     // at each target it hits; it scans `rangeScan` around it for `lifeSpan`. Only Roots copies `detectCloak`
     // into its scanner (read from the executables, static).
@@ -808,9 +809,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         };
         d.probe = Some(crate::def::ProbeDef {
             scan, life, sees_cloaked,
-            max_targets: r.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32),
+            max_targets: max_targets(&mut r),
             hit_condition: hit_condition(&mut r, &own),
         });
+    } else if profile.is_armada2() && d.area_launcher && d.base.special != Some(true) {
+        d.area_volley = Some(crate::def::AreaVolley { max_targets: max_targets(&mut r), hit_condition: hit_condition(&mut r, &own) });
     }
     if profile == crate::Profile::Sta1Classic && own == "areacannon" {
         use crate::def::{A1AreaCannon, A1AreaRelation};

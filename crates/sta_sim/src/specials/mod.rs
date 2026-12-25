@@ -1049,14 +1049,16 @@ impl Specials {
         // Pools start full and refill.
         let ids: Vec<EntityId> = units.iter().map(|u| u.id).collect();
         for &id in &ids {
-            let Some(e) = units
+            let Some((e, keeps)) = units
                 .get(id)
                 .and_then(|u| db.unit(u.def))
-                .and_then(|d| self.pool(id, d))
+                // An effect object's own update refills nothing (read from the executables, static).
+                .and_then(|d| Some((self.pool(id, d)?, crate::combat::effect_objects::is_effect_object(db.profile(), d))))
             else {
                 continue;
             };
             match self.energy.get_mut(id) {
+                Some(_) if keeps => {}
                 // No refill in any cloak state (read from the executable, static).
                 Some(_) if self.cloak.get(id).is_some() => {}
                 Some(v) => {
