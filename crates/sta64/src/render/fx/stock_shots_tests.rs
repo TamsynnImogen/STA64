@@ -1277,7 +1277,7 @@ fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() 
 
 #[test]
 fn white_unless_the_team_colour_flag_is_set_and_then_the_owners_for_the_listed_classes() {
-    let palette = || crate::viewer::TeamColours(vec![("empty".into(), Color::srgb(0.5, 0.5, 0.5)), ("red".into(), Color::srgb(1.0, 0.0, 0.0))]);
+    let palette = || crate::shared::team_colours::TeamColours(vec![("empty".into(), Color::srgb(0.5, 0.5, 0.5)), ("red".into(), Color::srgb(1.0, 0.0, 0.0))]);
     let colours = |flag: Option<bool>| {
         let cfg = ShotCfg { beam_miss_lifetime: None, normal_weapon_team_color: flag, ..ShotCfg::default() };
         let setup = Setup::new(cfg).fire(4, "w_phaser", 0).fire(4, "w_torp", 2).fire(4, "w_art", 4);
@@ -1694,7 +1694,10 @@ fn the_remaster_look_raises_no_flares_and_the_flare_sprites_are_resolved_for_the
 // ---------------------------------------------------------------------------------------------
 
 /// With an install variable (docs/GATED_TESTS.md): every shot definition with a stock path names a
-/// sprite of the mounted sprite table whose texture exists in the mounted files. Skips without an install.
+/// sprite of the mounted sprite table whose texture exists in the mounted files. The texture is demanded of the
+/// weapons some object mounts or a mounted weapon hands out (`extraWeapon`); an install may keep any other
+/// definition without its art, which is only printed.
+/// Skips without an install.
 #[test]
 fn install_every_stock_shot_resolves_its_sprite_and_texture() {
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
@@ -1704,6 +1707,18 @@ fn install_every_stock_shot_resolves_its_sprite_and_texture() {
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let table = sta_assets::load_sprite_table(&vfs);
+    let mut mounted: std::collections::BTreeSet<_> = db.units().flat_map(|u| &u.hardpoints).map(|h| h.weapon.key).collect();
+    loop {
+        let handed_out: Vec<_> = db.weapons()
+            .filter(|w| mounted.contains(&w.key))
+            .filter_map(|w| db.key(w.uni_ordnance.as_ref()?.extra_weapon.as_deref()?))
+            .filter(|key| !mounted.contains(key))
+            .collect();
+        if handed_out.is_empty() {
+            break;
+        }
+        mounted.extend(handed_out);
+    }
     let (mut with_path, mut drawn, mut bad) = (0, 0, Vec::new());
     let mut fallbacks: BTreeMap<&'static str, usize> = BTreeMap::new();
     for w in db.weapons().filter(|w| class_path(&w.class.0).is_some()) {
@@ -1712,7 +1727,12 @@ fn install_every_stock_shot_resolves_its_sprite_and_texture() {
             && let Some(s) = table.sprite(name)
             && sta_assets::find_texture(&vfs, &s.texture).is_none()
         {
-            bad.push(format!("{}: texture of sprite {name} is not mounted", w.odf));
+            let missing = format!("{}: the texture of sprite {name} is not in the install", w.odf);
+            if mounted.contains(&w.key) {
+                bad.push(missing);
+            } else {
+                eprintln!("no object mounts it or is handed it: {missing}");
+            }
         }
         match shot_spec_or_reason(w, &table) {
             Ok(_) => drawn += 1,
@@ -1726,6 +1746,7 @@ fn install_every_stock_shot_resolves_its_sprite_and_texture() {
         }
     }
     eprintln!("{with_path} shot definitions with a stock path, {drawn} drawn the stock way, fallbacks by reason: {fallbacks:?}");
+    assert!(db.weapons().any(|w| mounted.contains(&w.key) && class_path(&w.class.0).is_some()), "no object mounts a weapon with a stock path");
     assert!(with_path > 0 && drawn > 0, "no shot definition took the stock path ({with_path} with a class path, {drawn} drawn)");
     assert!(bad.is_empty(), "{bad:#?}");
 }

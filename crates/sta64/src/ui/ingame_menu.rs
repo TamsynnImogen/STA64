@@ -61,7 +61,7 @@ pub const MENU_Z: i32 = 960;
 use crate::app::{AppState, GameSet};
 use crate::clock::AnimClock;
 use crate::diagnostics::Diagnostics;
-use crate::frontend::screens::Settings;
+use crate::shared::settings::Settings;
 use crate::frontend::screens::stock::{self, Grade, OptionsTab, Region, StockBox};
 use crate::frontend::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::game::flow::LeaveMatch;
@@ -83,31 +83,9 @@ pub struct NetworkedMatch;
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlayerPause(pub bool);
 
-/// The page of the menu that is showing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MenuPage {
-    #[default]
-    Main,
-    Options,
-    Diagnostics,
-    /// "Leave this match?"
-    ConfirmExit,
-    /// "Quit to the desktop?"
-    ConfirmQuit,
-}
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::run::{InGameMenu, MenuPage, menu_closed};
 
-/// Whether the menu is open and where it is. Always present once the plugin is added; closed
-/// outside a match.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct InGameMenu {
-    pub open: bool,
-    pub page: MenuPage,
-}
-
-/// Run condition for the map's input systems: the menu is not over the match.
-pub fn menu_closed(menu: Option<Res<InGameMenu>>) -> bool {
-    !menu.is_some_and(|m| m.open)
-}
 
 /// Leave the current match for the main menu: single player, a campaign mission (recorded as an
 /// abandon) and, once INT-M5 listens, a networked match. The only place a player-initiated leave

@@ -363,7 +363,9 @@ rotationSpeed = 0.1   // slow tumble
 
 A **mine array** (`classLabel = "minearray"`, Armada II and Fleet Operations
 profiles) waits where it was built. When an enemy craft or station comes
-within `detectRange` of its edge, the mine chases it. Its acceleration is
+near, the mine chases it: when their squared distance is at most the product of
+the two class radii ([Firing reach](../combat/#firing-reach)), each with
+`detectRange` added. Its acceleration is
 `acceleration` divided by the distance left, plus `accelCont`, less `drag`
 times its own speed, so it gets faster as it closes in. On reaching the target
 it is gone, and its `selfDestruct` explosion goes off on the target over

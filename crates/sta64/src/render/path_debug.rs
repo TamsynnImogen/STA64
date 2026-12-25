@@ -27,7 +27,7 @@ use sta_sim::path_debug::{MovingDecision, PathDebug, PlannerHazard};
 use sta_sim::spatial::{Ellipse, Shape, Solid};
 use sta_sim::{EntityId, Vec3 as SimVec3};
 
-use crate::map::DebugOverlay;
+use crate::shared::run::DebugOverlay;
 use crate::sim_link::{Selection, SimLink};
 
 /// The most selected craft worked out at once.
@@ -133,7 +133,7 @@ fn panel(mut commands: Commands, picture: Res<PathDebugPicture>, mut panels: Que
         return;
     }
     commands.spawn((
-        crate::map::MatchEntity,
+        crate::shared::match_markers::MatchEntity,
         PathDebugPanel,
         Text::new(text),
         TextFont { font_size: bevy::text::FontSize::Px(13.0), ..default() },

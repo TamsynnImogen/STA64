@@ -6,6 +6,7 @@ use crate::command::{Command, CommandKind, Order};
 use crate::event::MinerPhase;
 use crate::world::NEUTRAL;
 use crate::{Sim, WorldSource};
+use std::sync::Arc;
 use sta_content::{DefRef, Hardpoint, WeaponDef, WeaponKind};
 
 const RANGE: i32 = 180;
@@ -25,6 +26,16 @@ fn orbit_game_tuned(profile: Option<sta_content::Profile>, range: i32, too_close
 }
 
 fn orbit_builder(profile: Option<sta_content::Profile>, range: i32, too_close: Option<i32>) -> sta_content::ContentBuilder {
+    orbit_builder_with(profile, range, |movement| {
+        if let Some(t) = too_close {
+            movement.too_close_to_turn = Fixed::from_int(t);
+            movement.path_lead = Fixed::from_int(2 * t);
+        }
+    })
+}
+
+/// [`orbit_builder`], with the freighter's movement changed by `movement`.
+fn orbit_builder_with(profile: Option<sta_content::Profile>, range: i32, movement: impl Fn(&mut crate::MoveStats)) -> sta_content::ContentBuilder {
     let base = sta_content::fake::db();
     let mut b = sta_content::ContentDb::builder().profile(profile.unwrap_or(base.profile())).features(base.features().clone());
     for u in base.units().filter(|u| u.odf != "fx_moon") {
@@ -46,10 +57,7 @@ fn orbit_builder(profile: Option<sta_content::Profile>, range: i32, too_close: O
     orbiter.odf = "fx_orbiter".into();
     orbiter.radius = Fixed::from_int(10);
     orbiter.hardpoints = vec![Hardpoint { weapon: DefRef::new("fx_minebeam"), node: "hp01".into(), arc: None }];
-    if let Some(t) = too_close {
-        orbiter.movement.too_close_to_turn = Fixed::from_int(t);
-        orbiter.movement.path_lead = Fixed::from_int(2 * t);
-    }
+    movement(&mut orbiter.movement);
     let mut moon = base.units().find(|u| u.odf == "fx_moon").unwrap().clone();
     moon.radius = Fixed::from_int(40);
     b.weapon(beam).unit(orbiter).unit(moon)
@@ -57,6 +65,14 @@ fn orbit_builder(profile: Option<sta_content::Profile>, range: i32, too_close: O
 
 fn orbit_content(b: sta_content::ContentBuilder) -> Sim {
     game_with_content(b.build().unwrap())
+}
+
+/// [`game_with_content`] on a map with these bounds.
+fn game_on_a_map(content: sta_content::ContentDb, bounds: (Vec3, Vec3)) -> Sim {
+    use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    let (map, content) = (Arc::new(sta_content::MapDef { bounds, ..sta_content::MapDef::empty() }), Arc::new(content));
+    let owner = PlayerSetup { id: PlayerId(0), team: sta_core::TeamId(0), race: "fx".into(), control: Control::Human };
+    Sim::from_setup(&GameSetup { seed: 3, map, content, players: vec![owner], options: GameOptions::default() })
 }
 
 fn flat(sim: &Sim, id: EntityId, c: Vec3) -> (f32, f32) {
@@ -676,4 +692,175 @@ fn a_refinery_with_an_offset_outline_is_unloaded_at_from_every_side() {
             }
         }
     }
+}
+
+/// What stands at the dock, and which freighters come to it, in [`trips_under_a_yard`].
+#[derive(Debug, Clone, Copy)]
+struct Yard {
+    /// The freighters' `tooCloseToTurn`, top speed and turn rate.
+    craft: (i32, f32, f32),
+    /// Semi-axes along the model's x and z of the shield outline of the yard over the entry; without one it is round.
+    outline: Option<(i32, i32)>,
+    /// A second yard, this far from the first.
+    second: Option<(i32, i32)>,
+    /// The map ends this far beyond the entry, unless the moon lies beyond it, instead of far away.
+    edge: Option<i32>,
+}
+
+const PLAIN: Yard = Yard { craft: (25, 110.0, 0.8), outline: None, second: None, edge: None };
+const AXES: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+const SIDES: [(i32, i32); 8] = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)];
+
+/// How often each of three freighters unloaded, with their moon on side `(x, z)` of a dock that has a yard over its
+/// entry; ends when each did twice, so that one that waits for ever is seen.
+fn trips_under_a_yard(profile: sta_content::Profile, (x, z): (i32, i32), yard: Yard) -> Vec<u32> {
+    let mut sim = orbit_content(line_builder(profile, yard));
+    let port = spawn(&mut sim, "refinery", PlayerId(0), v(0, 0));
+    let db = Arc::clone(sim.content().unwrap());
+    let entry = super::dock::Berth::of(&db, sim.units.get(port).unwrap()).corridor(&db, db.key("fx_orbiter").unwrap(), sim.units.get(port).unwrap()).expect("a guided dock").entry;
+    if let Some(edge) = yard.edge {
+        let half = |at: Fixed, moon: i32| at.abs().max(Fixed::from_int(1500 * moon.abs())) + Fixed::from_int(edge);
+        let end = Vec3 { x: half(Fixed::from_int(300), x), y: Fixed::from_int(500), z: half(entry.z, z) };
+        sim = game_on_a_map(line_builder(profile, yard).build().unwrap(), (Vec3 { x: -end.x, y: -end.y, z: -end.z }, end));
+        assert_eq!(spawn(&mut sim, "refinery", PlayerId(0), v(0, 0)), port);
+    }
+    let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(1200 * x, 1200 * z));
+    let miners = [0, 1, 2].map(|i| spawn(&mut sim, "fx_orbiter", PlayerId(0), v(1200 * x + 200, 1200 * z + 60 * i)));
+    assert!(miners.iter().all(|&id| sim.confinement.active_volume(sim.units.get(id).unwrap()).is_some()), "{profile:?}: every map has an edge");
+    let over = Vec3 { y: Fixed::ZERO, ..entry };
+    spawn(&mut sim, "cover", PlayerId(0), over);
+    if let Some((dx, dz)) = yard.second {
+        spawn(&mut sim, "second", PlayerId(0), Vec3 { x: over.x + Fixed::from_int(dx), z: over.z + Fixed::from_int(dz), ..over });
+    }
+    sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Mine { units: miners.to_vec(), node: moon }) }]);
+    let mut trips = vec![0; miners.len()];
+    for _ in 0..40_000 {
+        for event in sim.step(&[]).events {
+            if let SimEvent::MinerPhase { id, phase: MinerPhase::Unloading, .. } = event {
+                trips[miners.iter().position(|&m| m == id).unwrap()] += 1;
+            }
+        }
+        if trips.iter().all(|&n| n >= 2) {
+            break;
+        }
+    }
+    trips
+}
+
+/// One game per way stations and flight models work.
+const GAMES: [sta_content::Profile; 3] = [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4];
+
+fn unload_under(yard: Yard, profiles: &[sta_content::Profile], sides: &[(i32, i32)]) {
+    let mut stuck = Vec::new();
+    for &profile in profiles {
+        for &side in sides {
+            let trips = trips_under_a_yard(profile, side, yard);
+            if trips.iter().any(|&n| n < 2) {
+                stuck.push((profile, side, trips));
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{yard:?}: {stuck:?}");
+}
+
+/// A loaded freighter whose dock entry, or whose place in the line, another station covers still unloads, from
+/// eight sides, and unloads again on the next trips.
+#[test]
+fn freighters_unload_with_a_yard_over_their_place_in_the_dock_line() {
+    use sta_content::Profile;
+    unload_under(PLAIN, &[Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4], &SIDES);
+}
+
+#[test]
+fn freighters_that_stop_early_unload_with_a_yard_over_their_place() {
+    unload_under(Yard { craft: (50, 110.0, 0.8), ..PLAIN }, &GAMES, &AXES);
+}
+
+#[test]
+fn slow_freighters_unload_with_a_yard_over_their_place() {
+    unload_under(Yard { craft: (50, 30.0, 0.5), ..PLAIN }, &GAMES, &AXES);
+}
+
+#[test]
+fn freighters_unload_with_a_long_yard_over_their_place() {
+    for outline in [(40, 300), (300, 40)] {
+        unload_under(Yard { craft: (50, 110.0, 0.8), outline: Some(outline), ..PLAIN }, &GAMES, &AXES);
+    }
+}
+
+/// A second yard stands so close to the first that the way round the first is shut on that side.
+#[test]
+fn freighters_unload_with_two_yards_side_by_side_over_their_place() {
+    for second in [(150, 0), (-150, 0), (0, -150)] {
+        unload_under(Yard { craft: (50, 110.0, 0.8), second: Some(second), ..PLAIN }, &GAMES, &AXES);
+    }
+}
+
+/// Little room between the yard and the edge of the map, or none.
+#[test]
+fn freighters_unload_with_a_yard_over_their_place_at_the_edge_of_the_map() {
+    for edge in [130, 60] {
+        unload_under(Yard { craft: (50, 110.0, 0.8), edge: Some(edge), ..PLAIN }, &GAMES, &AXES);
+    }
+}
+
+/// Nowhere between where the flight model leaves a freighter at rest and the station is it taken for one still on its
+/// way: `tooCloseToTurn` may be far more than the reach its turning circle asks for.
+#[test]
+fn a_freighter_that_stopped_short_of_the_station_over_its_place_has_arrived() {
+    for profile in GAMES {
+        for craft in [(50, 110.0, 0.8), (50, 30.0, 0.5), (90, 110.0, 0.8)] {
+            let mut sim = orbit_content(line_builder(profile, Yard { craft, ..PLAIN }));
+            let port = spawn(&mut sim, "refinery", PlayerId(0), v(0, 0));
+            spawn(&mut sim, "cover", PlayerId(0), v(500, -400));
+            let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(1500, -400));
+            let db = Arc::clone(sim.content().unwrap());
+            // Three quarters of both radii and the margin steering keeps.
+            let beside = Fixed::from_int(500 + 75 + 12) + Fixed::from_int(15) / Fixed::from_int(2);
+            for (short, there) in [(0, true), (craft.0 / 2, true), (craft.0 - 1, true), (craft.0 + 20, false)] {
+                sim.units.get_mut(miner).unwrap().pos.x = beside + Fixed::from_int(short);
+                let ship = sim.units.get(miner).unwrap();
+                let arrive = super::dock::arrival(&db, ship.def, true);
+                assert_eq!(crate::avoid::stopped_at_station_over(&db, &sim.units, ship, v(500, -400), port, arrive), there, "{profile:?}, {craft:?}: {short} short");
+            }
+        }
+    }
+}
+
+/// Beside an open dock line a station changes nothing: a craft that touches it has not arrived.
+#[test]
+fn a_station_beside_an_open_dock_line_is_no_place_to_wait() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = orbit_content(line_builder(profile, PLAIN));
+        let port = spawn(&mut sim, "refinery", PlayerId(0), v(0, 0));
+        let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(590, -400));
+        spawn(&mut sim, "cover", PlayerId(0), v(500, -400));
+        let db = Arc::clone(sim.content().unwrap());
+        let ship = sim.units.get(miner).unwrap();
+        let stopped = |place, own| crate::avoid::stopped_at_station_over(&db, &sim.units, ship, place, own, Fixed::from_int(35));
+        assert!(stopped(v(500, -400), port), "{profile:?}: the covered place");
+        assert!(!stopped(v(0, -400), port), "{profile:?}: the open place");
+        assert!(!stopped(v(0, 0), port), "{profile:?}: its own dock never covers a place");
+    }
+}
+
+fn line_builder(profile: sta_content::Profile, yard: Yard) -> sta_content::ContentBuilder {
+    let mut port = sta_content::UnitDef::new("refinery", "mining");
+    port.radius = Fixed::from_int(110);
+    port.hull = Fixed::from_int(500);
+    port.dock = Some(sta_content::def::LaunchPoint {
+        offset: (Fixed::from_int(18), Fixed::ZERO), height: Fixed::from_int(4),
+        dir: (Fixed::ZERO, Fixed::ONE), clear: port.radius, node: Some("bay".into()),
+    });
+    let mut cover = sta_content::UnitDef::new("cover", "shipyard");
+    cover.radius = Fixed::from_int(100);
+    cover.hull = Fixed::from_int(500);
+    let second = sta_content::UnitDef { odf: "second".into(), ..cover.clone() };
+    cover.shield_geometry = yard.outline.map(|(x, z)| sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3 { y: Fixed::from_int(60), ..v(x, z) } });
+    let (too_close, speed, turn) = yard.craft;
+    orbit_builder_with(Some(profile), RANGE, |m| {
+        *m = crate::MoveStats::from_f32(speed, 0.8, turn, 0.8, 0.2);
+        (m.too_close_to_turn, m.path_lead) = (Fixed::from_int(too_close), Fixed::from_int(2 * too_close));
+    }).unit(port).unit(cover).unit(second)
 }

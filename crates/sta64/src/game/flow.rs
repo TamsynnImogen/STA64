@@ -33,6 +33,7 @@ use sta_sim::setup::{Control, GameSetup};
 
 use super::{LocalRace, MatchOutcome, SkirmishCfg};
 use crate::app::{AppState, GameSet, UiStep};
+use crate::shared::run::MatchFogLifted;
 use crate::frontend::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
 use crate::frontend::loading_stock::StockLoadScreen;
 use crate::frontend::scene::{MenuMap, MenuSceneConfig};
@@ -202,7 +203,9 @@ pub(crate) fn invalidate_mount_caches(
     reset(models);
     reset(moons);
     reset(silhouettes);
-    reset(surfaces);
+    if let Some(mut s) = surfaces {
+        s.forget();
+    }
     reset(bridge_art);
     reset(objectives_art);
     if let Some(mut t) = tables {
@@ -278,6 +281,8 @@ fn on_start(
         commands.insert_resource(palette);
     }
     commands.insert_resource(MapSeat(local.map(|p| p.0)));
+    let (fog_lifted, shroud_lifted) = fog.lifted();
+    commands.insert_resource(MatchFogLifted { fog: fog_lifted, shroud: shroud_lifted });
     commands.insert_resource(ActiveMatch { setup, local, speed, fog, mcp_seat, requested: false, frames: 0 });
     next.set(AppState::Loading);
 }
@@ -412,6 +417,7 @@ fn clear_match(
         }
     }
     commands.remove_resource::<ActiveMatch>();
+    commands.remove_resource::<MatchFogLifted>();
     if let Some(palette) = palette {
         if let Some(original) = &palette.0 {
             commands.insert_resource(original.clone());

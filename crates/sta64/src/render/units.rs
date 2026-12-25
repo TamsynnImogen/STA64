@@ -34,7 +34,8 @@ use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
 use crate::sim_link::{ContentRes, SimEntities};
 use crate::sim_link::{SimEntity, SimLink};
-use crate::viewer::{Mounted, TeamColours};
+use crate::shared::mounted::Mounted;
+use crate::shared::team_colours::TeamColours;
 
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
 pub use crate::shared::local_player::LocalPlayer;
@@ -127,7 +128,7 @@ pub fn drawn_scale(unit: Option<&DrawnScale>) -> f32 {
 /// cineractive (the engine's view record is 0 only for its normal camera, 1 for the tactical camera, 2 in a
 /// cineractive; read from the executable, static; that STA64's script cineractive stands for the engine's is
 /// INTERIM).
-pub(crate) fn overview_camera(tactical: Option<&crate::input::camera_tactical::TacticalView>, cine: Option<&crate::ui::presentation::CineractiveState>) -> bool {
+pub(crate) fn overview_camera(tactical: Option<&crate::shared::camera::TacticalView>, cine: Option<&crate::shared::run::CineractiveState>) -> bool {
     !tactical.is_some_and(|t| t.is_active()) && !cine.is_some_and(|c| c.on)
 }
 
@@ -138,7 +139,7 @@ pub(crate) fn overview_camera(tactical: Option<&crate::input::camera_tactical::T
 /// not otherwise see stays hidden (its own and allied cloaked units are in `visible_to` already).
 /// Any other reveal (the fog cheat, UI-46) composes with it: with the fog lifted `visible_to` is
 /// already every unit.
-pub fn cinematic_reveal(cine: Option<&crate::ui::presentation::CineractiveState>) -> bool {
+pub fn cinematic_reveal(cine: Option<&crate::shared::run::CineractiveState>) -> bool {
     cine.is_some_and(|c| c.on)
 }
 
@@ -310,7 +311,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
 #[allow(clippy::type_complexity)]
 pub fn pick_bodies(mut commands: Commands, link: Res<SimLink>, content: Res<ContentRes>, bare: Query<(Entity, &SimEntity), (Added<SimEntity>, Without<SelectRadius>)>) {
     for (e, id) in &bare {
-        let Some(r) = link.curr().unit(id.0).and_then(|u| content.0.unit(u.def)).and_then(crate::map::ghost_pick_radius) else { continue };
+        let Some(r) = link.curr().unit(id.0).and_then(|u| content.0.unit(u.def)).and_then(crate::shared::map_objects::ghost_pick_radius) else { continue };
         commands.entity(e).insert(SelectRadius(r));
     }
 }
@@ -332,9 +333,9 @@ pub fn sync_units(
     mut commands: Commands,
     link: Res<SimLink>,
     local: Res<LocalPlayer>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     teams: Option<Res<TeamColours>>,
-    map_teams: Option<Res<crate::viewer::MapTeamColours>>,
+    map_teams: Option<Res<crate::shared::team_colours::MapTeamColours>>,
     mut map: ResMut<SimEntities>,
     existing: Query<(Entity, &SimEntity), Without<FromView>>,
     mut live: Query<LiveUnits, With<FromView>>,
@@ -389,7 +390,7 @@ pub fn sync_units(
             // grade: `render::fog_objects`. Out of sight it stays drawn as before.
             // An Armada I planet stands with the backdrop: no sight rule, the layers cover it instead.
             let background = def.class.0.eq_ignore_ascii_case("background_obj")
-                || crate::map::planet_under_the_layers(content.0.profile(), &def.class.0);
+                || crate::shared::map_objects::planet_under_the_layers(content.0.profile(), &def.class.0);
             let sight = crate::render::fog_objects::sight_now(fog.as_deref(), local.0, reveal, pending.expected(), u.pos.x.to_f32(), u.pos.z.to_f32(), def.radius.to_f32());
             if background || sight != crate::render::fog_objects::Sight::Never {
                 want.entry(u.id).or_insert(u);
@@ -435,13 +436,13 @@ pub fn sync_units(
             return Color::WHITE;
         }
         // An Armada I map's own team table, where one applies (`MapTeamColours`): seat n is team n + 1.
-        crate::viewer::owner_hull_colour(teams.as_deref(), map_teams.as_deref(), owner).unwrap_or(Color::WHITE)
+        crate::shared::team_colours::owner_hull_colour(teams.as_deref(), map_teams.as_deref(), owner).unwrap_or(Color::WHITE)
     };
     let mark = |owner: PlayerId| {
         if owner == sta_sim::world::NEUTRAL {
             return Color::WHITE;
         }
-        crate::viewer::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), owner).unwrap_or(Color::WHITE)
+        crate::shared::team_colours::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), owner).unwrap_or(Color::WHITE)
     };
     let mut stale: BTreeSet<EntityId> = BTreeSet::new();
     for (id, u) in want {
@@ -605,7 +606,7 @@ fn keep_station_copies(
         commands
             .entity(e)
             .try_remove::<(SimEntity, FromView)>()
-            .try_insert((StationCopy(id), crate::map::MatchEntity, OutOfSight, copy_light(), StillSince(since), Visibility::Inherited));
+            .try_insert((StationCopy(id), crate::shared::match_markers::MatchEntity, OutOfSight, copy_light(), StillSince(since), Visibility::Inherited));
         copies.entities.insert(id, e);
     }
 }
@@ -621,7 +622,7 @@ fn sync_projections(
     map: Res<SimEntities>,
     content: Res<ContentRes>,
     teams: Option<Res<TeamColours>>,
-    map_teams: Option<Res<crate::viewer::MapTeamColours>>,
+    map_teams: Option<Res<crate::shared::team_colours::MapTeamColours>>,
     shown: Query<(Entity, &SimEntity, &ProjectionVisual, Option<&HullShare>, Option<&SystemsOff>)>,
     mut nodes: Query<(&crate::render::appearance::ModelNode, &Name, &mut Visibility)>,
 ) {
@@ -657,7 +658,7 @@ fn sync_projections(
         let colour = if owner == sta_sim::world::NEUTRAL {
             Color::WHITE
         } else {
-            crate::viewer::owner_hull_colour(teams.as_deref(), map_teams.as_deref(), owner).unwrap_or(Color::WHITE)
+            crate::shared::team_colours::owner_hull_colour(teams.as_deref(), map_teams.as_deref(), owner).unwrap_or(Color::WHITE)
         };
         let child = commands.spawn((
             Name::new(format!("projection {}", id.0)),
@@ -832,7 +833,7 @@ pub fn attach_models(
         // A resource (a moon) is neutral and never moves, but is clicked for its info and
         // as a mining target, so it gets a click radius too: of the moon the marker was swapped for.
         if build_visual.is_none() && (mobile || owned || def.resource.is_some()) {
-            let radius = if def.resource.is_some() { crate::map::resource_pick_radius(radius) } else { radius };
+            let radius = if def.resource.is_some() { crate::shared::map_objects::resource_pick_radius(radius) } else { radius };
             commands.entity(e).insert(SelectRadius(radius.max(5.0)));
         }
         let class = def.class.0.as_str();
@@ -940,8 +941,8 @@ pub fn attach_models(
             };
             model_scene::spawn_attached(&mut ctx, &model, e, parent, None, &def.raw);
         }
-        if crate::map::planet_under_the_layers(content.0.profile(), &def.class.0) {
-            ctx.commands.entity(e).insert(crate::map::BackgroundObject);
+        if crate::shared::map_objects::planet_under_the_layers(content.0.profile(), &def.class.0) {
+            ctx.commands.entity(e).insert(crate::shared::match_markers::BackgroundObject);
         }
         if def.class.0.eq_ignore_ascii_case("planet_obj") {
             model_scene::spawn_planet_nimbus(&mut ctx, &def.model, e);
@@ -1071,14 +1072,46 @@ pub(super) fn interpolated_attitude(link: &SimLink, id: EntityId, alpha: f32) ->
     Some([p0 + (p1 - p0) * alpha, b0 + (b1 - b0) * alpha])
 }
 
+/// Where and how the editor draws units when that differs from the simulation. Inserted and written by `editor`, before
+/// [`place`]; empty in play.
+#[derive(Resource, Default)]
+pub(crate) struct EditedPoses {
+    /// The unit being dragged, and where to.
+    pub(crate) position: Option<(EntityId, sta_sim::Vec3)>,
+    pub(crate) rotation: std::collections::HashMap<EntityId, EditedRotation>,
+}
+
+/// The drawn rotation of a unit whose map record has a pitch or a roll. The simulation has a heading only, and in play
+/// that is what is drawn.
+#[derive(Clone, Copy)]
+pub(crate) enum EditedRotation {
+    /// Added to the heading ([`flight_rotation`]).
+    Attitude([f32; 2]),
+    /// In place of the heading.
+    Whole(Quat),
+}
+
+impl EditedPoses {
+    fn position(&self, id: EntityId) -> Option<sta_sim::Vec3> {
+        self.position.filter(|(unit, _)| *unit == id).map(|(_, at)| at)
+    }
+
+    fn rotation(&self, id: EntityId, heading: [f32; 2]) -> Option<Quat> {
+        self.rotation.get(&id).map(|r| match *r {
+            EditedRotation::Attitude(attitude) => flight_rotation(heading, attitude),
+            EditedRotation::Whole(rotation) => rotation,
+        })
+    }
+}
+
 /// Place each unit between its last two ticks.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place(
     link: Res<SimLink>,
     clock: Res<AnimClock>,
-    edited: crate::editor::EditedPose,
-    tactical: Option<Res<crate::input::camera_tactical::TacticalView>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    edited: Option<Res<EditedPoses>>,
+    tactical: Option<Res<crate::shared::camera::TacticalView>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut scaled: Local<HashSet<Entity>>,
     mut cmds: Commands,
     mut q: Query<(Entity, &SimEntity, &mut Transform, Option<&mut DrawnScale>)>,
@@ -1112,13 +1145,13 @@ pub(crate) fn place(
                 1.0
             }
         };
-        tf.translation = to_bevy(edited.position(u.0).map_or(pos, |at| at.to_f32()));
+        tf.translation = to_bevy(edited.as_ref().and_then(|e| e.position(u.0)).map_or(pos, |at| at.to_f32()));
         // The model's front (+Z in the files) is Bevy's -Z after the mirror, which
         // is what `looking_to` points along the heading.
         let pitch = pose.map_or(0.0, |p| p.0);
         tf.rotation = pod_axes.get(&u.0).copied().map_or_else(
             || {
-                if link.curr().transit(u.0).is_none() && let Some(rotation) = edited.rotation(u.0, h) {
+                if link.curr().transit(u.0).is_none() && let Some(rotation) = edited.as_ref().and_then(|e| e.rotation(u.0, h)) {
                     return rotation;
                 }
                 if pose.is_none() && let Some(attitude) = interpolated_attitude(&link, u.0, alpha) {
@@ -1405,7 +1438,7 @@ mod view_tests {
     /// a unit drawn after it is gone (the match ended: `clear_match`) takes the palette's colours.
     #[test]
     fn the_map_team_colours_apply_while_present_and_not_after_they_are_removed() {
-        use crate::viewer::MapTeamColours;
+        use crate::shared::team_colours::MapTeamColours;
         let mut app = app_with(
             scripted(
                 "{ units: [
@@ -1601,15 +1634,15 @@ mod view_tests {
         app.update();
         assert_eq!((scale(&app, grown), scale(&app, other)), (Vec3::splat(1.5), Vec3::ONE));
         assert_eq!(click(&app), 15.0);
-        app.insert_resource(crate::input::camera_tactical::TacticalView::active_for_test());
+        app.insert_resource(crate::shared::camera::TacticalView::active_for_test());
         app.update();
         assert_eq!(scale(&app, grown), Vec3::ONE, "tactical camera");
         assert_eq!(click(&app), 10.0);
-        app.insert_resource(crate::input::camera_tactical::TacticalView::default());
-        app.insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+        app.insert_resource(crate::shared::camera::TacticalView::default());
+        app.insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
         app.update();
         assert_eq!(scale(&app, grown), Vec3::ONE, "cineractive");
-        app.insert_resource(crate::ui::presentation::CineractiveState::default());
+        app.insert_resource(crate::shared::run::CineractiveState::default());
         app.update();
         assert_eq!(scale(&app, grown), Vec3::splat(1.5), "back to the normal camera");
         let mut scripted = view(1, plain.units.clone(), Vec::new());
@@ -1754,10 +1787,10 @@ mod view_tests {
         again(&mut app);
         assert_eq!(scale(&app), Vec3::splat(0.5));
         assert_eq!(effects(&app), Some(Vec3::splat(0.5)), "the shield draw follows it");
-        app.insert_resource(crate::input::camera_tactical::TacticalView::active_for_test());
+        app.insert_resource(crate::shared::camera::TacticalView::active_for_test());
         again(&mut app);
         assert_eq!(scale(&app), Vec3::splat(0.5), "under the tactical camera too");
-        app.insert_resource(crate::input::camera_tactical::TacticalView::default());
+        app.insert_resource(crate::shared::camera::TacticalView::default());
         app.world_mut().entity_mut(plain).insert(DrawnScale { growth: 1.5, active: false, effects: Vec3::ONE });
         again(&mut app);
         assert_eq!(scale(&app), Vec3::splat(0.75), "times the strategic growth");
@@ -1885,7 +1918,7 @@ mod view_tests {
 
     #[test]
     fn a_cineractive_draws_the_enemy_fleet_and_it_is_gone_the_next_frame_after_it_ends() {
-        use crate::ui::presentation::CineractiveState;
+        use crate::shared::run::CineractiveState;
         let all = vec![unit(1, 1, 100, UnitFlags::default()), unit(2, 2, 100, UnitFlags::default()), unit(3, 2, 100, UnitFlags::default())];
         // Player 1 sees only its own unit 1; 2 and 3 belong to the enemy and are out of its sensors.
         let v = view(0, all, vec![(PlayerId(1), vec![EntityId(1)]), (PlayerId(2), vec![EntityId(2), EntityId(3)])]);
@@ -1923,7 +1956,7 @@ mod view_tests {
 
     #[test]
     fn a_cineractive_while_the_fog_is_lifted_keeps_the_revealed_units() {
-        use crate::ui::presentation::CineractiveState;
+        use crate::shared::run::CineractiveState;
         let all = vec![unit(1, 1, 100, UnitFlags::default()), unit(2, 2, 100, UnitFlags::default()), unit(3, 2, 100, UnitFlags::default())];
         let v = view(0, all, vec![(PlayerId(1), vec![EntityId(1)]), (PlayerId(2), vec![EntityId(2), EntityId(3)])]);
         let mut app = app_with(Box::new(Views(vec![v], 0)), Some(PlayerId(1)));
@@ -2053,7 +2086,7 @@ mod view_tests {
             .insert_resource(SpriteTables(Arc::new(Default::default())))
             .insert_resource(Mounted(sta_vfs::Vfs::default()))
             .insert_resource(ContentRes(db.clone()));
-        let want = [(1, Some(130.0)), (2, Some(crate::map::FIELD_RADIUS)), (3, None), (4, Some(60.0))];
+        let want = [(1, Some(130.0)), (2, Some(crate::shared::map_objects::FIELD_RADIUS)), (3, None), (4, Some(60.0))];
         run_to(&mut app, 0);
         let first: Vec<_> = want.iter().map(|&(id, r)| (radius(&mut app, id).unwrap(), r)).collect();
         for ((_, got), want) in &first {
@@ -2128,7 +2161,7 @@ mod view_tests {
         app.update();
         assert_eq!(app.world().get::<SelectRadius>(a).map(|r| r.0), Some(7.0));
         assert_eq!(app.world().get::<SelectRadius>(b).map(|r| r.0), Some(9.0));
-        assert_eq!(app.world().get::<SelectRadius>(c).map(|r| r.0), Some(crate::map::FIELD_RADIUS), "a bare one gets the definition's");
+        assert_eq!(app.world().get::<SelectRadius>(c).map(|r| r.0), Some(crate::shared::map_objects::FIELD_RADIUS), "a bare one gets the definition's");
     }
 
     /// A neutral planet outside every sensor stays drawn (the original shows its planets wherever the camera
@@ -2414,7 +2447,7 @@ mod view_tests {
 
     #[test]
     fn only_an_armada_one_planet_goes_under_the_layers() {
-        use crate::map::planet_under_the_layers;
+        use crate::shared::map_objects::planet_under_the_layers;
         use sta_content::Profile;
         assert!(planet_under_the_layers(Profile::Sta1Classic, "planet_obj"));
         assert!(!planet_under_the_layers(Profile::Sta1Classic, "background_obj"));

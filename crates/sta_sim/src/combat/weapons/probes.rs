@@ -1,6 +1,7 @@
 //! Probe launchers, which fire by themselves at everything in reach.
 
 use super::*;
+use crate::avoid::object_centre;
 
 /// The probe launcher's reach test ([`Weapons::fire_probes`]): the centre distance `d` less both radii
 /// against the range squared, as the engine compares them (read from the executable, static). Worked in
@@ -71,7 +72,8 @@ impl Weapons {
     pub(in crate::combat) fn area_candidates<'a>(&'a self, db: &'a ContentDb, units: &'a Entities, u: &'a Entity,
         w: &'a sta_content::WeaponDef, range: Fixed, condition: u32, teams: crate::relations::Diplomacy<'a>, specials: &'a Specials) -> impl Iterator<Item = &'a Entity> + 'a
     {
-        let radius = move |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
+        let radius = move |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
+        let from = object_centre(db, u);
         units.iter().filter(move |t| {
             if t.id == u.id || !matches!(t.kind, EntityKind::Craft | EntityKind::Station) || t.hull[0] <= Fixed::ZERO
                 || t.flags.contains(UnitFlags::DYING)
@@ -88,7 +90,8 @@ impl Weapons {
             if w.is_area_missile() {
                 return in_fire_reach(db, u, t, range);
             }
-            let (dx, dy, dz) = (t.pos.x - u.pos.x, t.pos.y - u.pos.y, t.pos.z - u.pos.z);
+            let at = object_centre(db, t);
+            let (dx, dy, dz) = (at.x - from.x, at.y - from.y, at.z - from.z);
             dx.abs() <= range && dz.abs() <= range && probe_reach((dx, dy, dz), radius(t) + radius(u), range)
         })
     }

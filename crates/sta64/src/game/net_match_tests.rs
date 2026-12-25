@@ -149,8 +149,7 @@ fn build_match(mut commands: Commands, active: Res<ActiveMatch>, mut browser: Re
         Ok(side) => {
             let local = side.seats.local.clone();
             let (link, game) = link(nm, &side.setup, side.sim, &data.races, side.controllers, &net.options()).expect("the peer");
-            commands.insert_resource(link);
-            commands.insert_resource(game);
+            enter(&mut commands, link, game);
             commands.insert_resource(local);
             commands.insert_resource(crate::sim_link::ContentRes(data.content.clone()));
         }
@@ -310,6 +309,7 @@ fn launch(relay: &Relay, n_guests: usize, map: usize, computers: &[usize], o: &N
     pump_apps(&mut refs(&mut apps), "the host may launch", |a| act_entity(a[0], MpAct::Launch).is_some());
     press(&mut apps[0], MpAct::Launch);
     until(&mut apps, "every app is in the match", |a| a.iter().all(playing));
+    assert!(apps.iter().all(|a| a.world().contains_resource::<crate::shared::run::NetGameRunning>()), "the renderer is told of the network game");
     apps
 }
 
@@ -722,6 +722,7 @@ fn a_peer_with_another_map_refuses_the_start_naming_it() {
     let notice = apps[1].world().resource::<Multiplayer>().notice.clone().unwrap();
     assert!(notice.contains("fx_two_bases") && notice.contains("not the host's copy"), "{notice}");
     assert!(!apps[1].world().contains_resource::<NetGame>());
+    assert!(!apps[1].world().contains_resource::<crate::shared::run::NetGameRunning>(), "the marker goes with the game");
     // The check on its own, with both failure shapes.
     let start = start_for(&data.maps[0].def);
     assert!(check_map(&start, &data.maps[0].def).is_ok());

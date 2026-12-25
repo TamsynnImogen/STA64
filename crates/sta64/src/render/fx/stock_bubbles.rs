@@ -287,7 +287,7 @@ pub(super) fn reset_on_remount(mut assets: ResMut<BubbleAssets>) {
 
 /// Load each wanted kind's model and textures from the mounted files, once per mount.
 pub(super) fn load_assets(
-    vfs: Res<crate::viewer::Mounted>,
+    vfs: Res<crate::shared::mounted::Mounted>,
     content: Res<ContentRes>,
     mut loader: crate::render::textures::LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -314,7 +314,7 @@ impl Plugin for StockBubblesPlugin {
     fn build(&self, app: &mut App) {
         crate::render::safe_mode::register_mesh_guard(app);
         app.init_resource::<BubbleAssets>();
-        app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>).before(load_assets).in_set(GameSet::Interpolate));
+        app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>).before(load_assets).in_set(GameSet::Interpolate));
         app.add_systems(
             Update,
             (
@@ -322,7 +322,7 @@ impl Plugin for StockBubblesPlugin {
                 (
                     load_assets
                         .run_if(any_with_component::<SpecialBubble>)
-                        .run_if(resource_exists::<crate::viewer::Mounted>)
+                        .run_if(resource_exists::<crate::shared::mounted::Mounted>)
                         .run_if(resource_exists::<crate::render::textures::TextureCache>)
                         .run_if(resource_exists::<Assets<Mesh>>)
                         .run_if(resource_exists::<Assets<Image>>)

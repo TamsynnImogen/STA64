@@ -7,6 +7,6 @@ purpose = "Distance within which the mine array detects and chases foes"
 
 [support]
 status = "yes"
-note = "Armada II family mine array (`minearray`): it chases the first confirmed-enemy craft or station, not dying, whose centre is within the craft's own radius plus this of the mine's centre; default 500 (read from the executables, static). Which of several it takes first is STA64's (lowest id)."
+note = "Armada II family mine array (`minearray`): it chases the first confirmed-enemy craft or station, not dying, whose squared distance from the mine is at most the product of the two class radii, each with this added; default 500 (read from the executables, static). Which of several it takes first is STA64's (lowest id)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

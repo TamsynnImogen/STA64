@@ -233,7 +233,7 @@ impl Plugin for ProfilePlugin {
 }
 
 /// F7 flips the profile (a developer key, like post FX's F8).
-fn toggle_key(keys: crate::input::input_map::FunctionKeys, mut profile: ResMut<RenderProfile>) {
+fn toggle_key(keys: crate::shared::keys::FunctionKeys, mut profile: ResMut<RenderProfile>) {
     if keys.just_pressed(KeyCode::F7) {
         *profile = profile.toggled();
     }

@@ -51,7 +51,7 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::damage::Subsystems;
-use super::rules;
+use super::rules::{self, ScoreAgainst, TargetChoice};
 use crate::event::SimEvent;
 use crate::relations::Side;
 use crate::view::UnitFlags;
@@ -173,12 +173,10 @@ fn saturating_div(a: Fixed, b: Fixed) -> Fixed {
 pub(crate) fn score(db: &ContentDb, t: &Entity) -> Fixed {
     let power = db.unit(t.def).and_then(|d| d.attack_power).unwrap_or_else(default_attack_power);
     let shields = t.shields.now.iter().fold(Fixed::ZERO, |a, s| a + *s);
-    if db.profile().has_fo_hook() {
-        saturating_div(power, t.hull[0] + shields)
-    } else if shields >= Fixed::ONE {
-        saturating_div(power, shields)
-    } else {
-        power
+    match TargetChoice::of(db.profile()).score {
+        ScoreAgainst::HullAndShields => saturating_div(power, t.hull[0] + shields),
+        ScoreAgainst::Shields if shields >= Fixed::ONE => saturating_div(power, shields),
+        ScoreAgainst::Shields => power,
     }
 }
 
@@ -188,8 +186,7 @@ pub(crate) fn score(db: &ContentDb, t: &Entity) -> Fixed {
 /// `fire`: `reach` is a weapon reach, tested as the weapons do
 /// ([`super::weapons::in_fire_reach`]); otherwise a scan distance, centre to centre.
 pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
-    // The floor is the Armada II family's; Armada I (paused) and Native keep STA64's earlier pick.
-    let floor = db.profile().is_armada2();
+    let floor = TargetChoice::of(db.profile()).has_a_score_floor;
     let mut out: Option<(Fixed, Fixed, &Entity)> = None;
     for t in candidates {
         if !(if fire { super::weapons::in_fire_reach(db, u, t, reach) } else { in_scan_reach(db, u, t, reach) }) {
@@ -214,14 +211,12 @@ pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, can
 /// The nearest of `candidates` within scan distance `reach` (centre to centre), then the lower
 /// id: in the Armada II family an attack without a commanded target falls back to it when no
 /// candidate beats the [`score_floor`]. Nearest is from surface to surface: the 3D centre
-/// distance less both bounding radii, so a large craft can be nearer than a small one whose
+/// distance less both class radii, so a large craft can be nearer than a small one whose
 /// centre is closer (read from the executable, stock and the Roots engine alike, static).
 pub(crate) fn nearest<'a>(db: &ContentDb, u: &Entity, reach: Fixed, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
-    let radius = |t: &Entity| db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius.max(Fixed::ZERO));
-    let own = radius(u);
     candidates
         .filter(|t| in_scan_reach(db, u, t, reach))
-        .map(|t| (distance_3d(u.pos, t.pos) - own - radius(t), t))
+        .map(|t| (super::weapons::sphere_gap(db, u, t), t))
         .min_by_key(|(d, t)| (*d, t.id))
         .map(|(_, t)| t)
 }
@@ -242,7 +237,7 @@ pub(crate) fn in_scan_reach(db: &ContentDb, u: &Entity, t: &Entity, reach: Fixed
 }
 
 fn squared_scan_distance(db: &ContentDb, u: &Entity, t: &Entity) -> Fixed {
-    if db.profile().is_armada2() {
+    if TargetChoice::of(db.profile()).scans_in_space {
         squared_distance_3d(u.pos, t.pos)
     } else {
         let (dx, dz) = (t.pos.x - u.pos.x, t.pos.z - u.pos.z);
@@ -258,12 +253,7 @@ pub(crate) fn scan_radius(def: &sta_content::UnitDef, reach: Fixed) -> Fixed {
     def.sensor.max(reach)
 }
 
-/// The centre distance from `a` to `b` in 3D.
-fn distance_3d(a: sta_core::Vec3, b: sta_core::Vec3) -> Fixed {
-    squared_distance_3d(a, b).sqrt()
-}
-
-/// The square of [`distance_3d`], never negative: taken in a wide integer so far points cannot wrap.
+/// The square of the 3D distance, never negative: taken in a wide integer so far points cannot wrap.
 fn squared_distance_3d(a: sta_core::Vec3, b: sta_core::Vec3) -> Fixed {
     Fixed::from_bits((super::weapons::squared_3d(a, b) >> 32).min(i128::from(i64::MAX)) as i64)
 }

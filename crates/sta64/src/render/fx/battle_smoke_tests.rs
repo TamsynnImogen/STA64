@@ -35,7 +35,7 @@ use super::warp_flash::WarpHull;
 use crate::app::configure_sets;
 use crate::render::model_scene::{PartCache, SpawnCtx, spawn};
 use crate::render::textures::{Loader, TextureCache};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 use crate::render::profile::RenderProfile;
 use crate::render::sprites::SpriteTables;
 use crate::sim_link::{ContentRes, SimEntities, SimEntity, SimLink, SimLinkPlugin};
@@ -485,7 +485,7 @@ fn battle_app() -> App {
         .insert_resource(SpriteTables(tables))
         .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0)))
         .insert_resource(RenderProfile::Stock)
-        .insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+        .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
         .init_resource::<crate::render::textures::TextureCache>()
         .init_resource::<PartCache>();
     app.add_plugins((bevy::transform::TransformPlugin, super::weapons::WeaponFxPlugin, ImpactFxPlugin, super::specials::SpecialsFxPlugin, super::persistent_shields::PersistentShieldsPlugin));

@@ -27,12 +27,12 @@ use sta_sim::appearance::SystemAppearance;
 
 use super::readout::RowArt;
 use super::{DEFAULT_RADIUS, ModelBounds, armada2_look, geometry};
-use crate::input::hover::HoverReadout;
+use super::hover_readout::HoverReadout;
 use crate::render::units::SelectRadius;
 use crate::sim_link::{ContentRes, SimEntities, SimLink};
 use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
-use crate::ui::profile::UiProfile;
-use crate::viewer::Mounted;
+use crate::shared::ui_profile::UiProfile;
+use crate::shared::mounted::Mounted;
 
 /// The sprite key of the system icons in the global GUI sprite table: entry `<key>.<n>` is system `n`'s icon.
 pub const SPRITE: &str = "select_system";
@@ -197,12 +197,12 @@ pub(super) fn sync_icons(
     profile: Option<Res<UiProfile>>,
     readout: Res<HoverReadout>,
     art: Res<SystemArt>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     ui_scale: Option<Res<UiScale>>,
     content: Option<Res<ContentRes>>,
     link: Res<SimLink>,
     ents: Res<SimEntities>,
-    cam: Query<(Entity, &Camera, &Projection), crate::map::MainCamera>,
+    cam: Query<(Entity, &Camera, &Projection), crate::shared::camera::MainCamera>,
     parents: Query<(Option<&ModelBounds>, Option<&SelectRadius>)>,
     helper: TransformHelper,
     mut existing: IconQuery,
@@ -211,7 +211,7 @@ pub(super) fn sync_icons(
     let mut scale = 1.0;
     let mut window_scale = 1.0;
     if armada2_look(profile.as_deref())
-        && !crate::ui::presentation::cutscene_running(cine)
+        && !crate::shared::run::cutscene_running(cine)
         && let Some(id) = readout.unit.filter(|id| shows(&readout, *id))
         && let Some(unit) = link.curr().unit(id)
         && content.as_deref().and_then(|c| c.0.unit(unit.def)).is_some_and(|d| sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Craft)

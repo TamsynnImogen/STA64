@@ -25,14 +25,14 @@ use sta_sim::{EntityId, Tick, UnitView, view::{UnitFlags, WarpPhase, WarpRow}};
 
 use crate::app::GameSet;
 use crate::clock::AnimClock;
-use crate::map::MainCamera;
+use crate::shared::camera::MainCamera;
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::render::sprites::{self, SpriteTables};
 use crate::render::textures::{Loader, TextureCache};
 use crate::render::units::{LocalPlayer, cinematic_reveal, drawn_units, to_bevy};
 use crate::sim_link::{ContentRes, SimEntity, SimLink};
-use crate::ui::presentation::CineractiveState;
-use crate::viewer::Mounted;
+use crate::shared::run::CineractiveState;
+use crate::shared::mounted::Mounted;
 
 const SPRITE: &str = "warp_sprite";
 const FLASH_RADII: f32 = 2.5;

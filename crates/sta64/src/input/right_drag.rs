@@ -102,7 +102,7 @@ pub(super) fn collect(
     ),
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     tactical: Option<Res<super::camera_tactical::TacticalView>>,
-    scene: Option<Res<crate::frontend::scene::MenuScene>>,
+    scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
 ) {
     let focused = window.single().ok().is_some_and(|window| window.focused);
     let active = drag.coefficient.is_some() && focused && link.is_some() && scene.is_none()

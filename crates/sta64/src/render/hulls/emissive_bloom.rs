@@ -82,7 +82,7 @@ type Cameras<'w, 's> = Query<
         RenderEntity,
         &'static Camera,
         Has<NoIndirectDrawing>,
-        Has<crate::map::BackgroundCamera>,
+        Has<crate::shared::camera::BackgroundCamera>,
         Has<crate::render::action_camera::ActionCamera>,
     ),
     With<Camera3d>,

@@ -578,7 +578,7 @@ fn lights(lights: impl Iterator<Item = (Vec3, Vec3, f32, Vec3)>, limit: usize) -
 /// The directional lights a Stock-look surface (hull or planet) is lit by: when the map aimed its own
 /// lights (`MapLightSource`), only those, else every directional light. Hulls and planets share this, so
 /// a light that is not the map's (a viewer or menu light) cannot light one and not the other while both are Stock.
-pub fn stock_light_set<'a>(lights: impl Iterator<Item = (&'a GlobalTransform, &'a DirectionalLight, Option<&'a crate::map::MapLightSource>)> + Clone) -> Vec<(Vec3, &'a DirectionalLight)> {
+pub fn stock_light_set<'a>(lights: impl Iterator<Item = (&'a GlobalTransform, &'a DirectionalLight, Option<&'a crate::shared::match_markers::MapLightSource>)> + Clone) -> Vec<(Vec3, &'a DirectionalLight)> {
     let own = lights.clone().any(|(_, _, s)| s.is_some_and(|s| s.0));
     lights.filter(|(_, l, s)| !own || (s.is_some_and(|s| s.0) && l.illuminance > 0.0))
         .map(|(t, l, _)| (t.back().as_vec3(), l)).collect()
@@ -587,11 +587,11 @@ pub fn stock_light_set<'a>(lights: impl Iterator<Item = (&'a GlobalTransform, &'
 /// Each frame: the lights, written into the materials when they changed.
 #[allow(clippy::too_many_arguments)]
 fn update_view(
-    sun: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::map::MapLightSource>)>,
+    sun: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::shared::match_markers::MapLightSource>)>,
     ambient: Option<Res<GlobalAmbientLight>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
-    (content, settings): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::frontend::screens::Settings>>),
+    (content, settings): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::shared::settings::Settings>>),
     standard: Res<Assets<StandardMaterial>>,
     mut view: ResMut<HullView>,
     sources: Query<(&HullSource, &HullPart, Option<&fade::FadedHull>)>,
@@ -1061,8 +1061,8 @@ mod tests {
         };
         println!("fconst mean lit team texel {mean:.3?} saturation {:.2}", sat(mean));
         // The own palette, plus a white-like entry as an install's file may carry (an invented value).
-        let mut palette = crate::viewer::fallback_palette();
-        palette.extend(crate::viewer::TeamColours::parse("white = 0.8 0.8 0.8"));
+        let mut palette = crate::shared::team_colours::fallback_palette();
+        palette.extend(crate::shared::team_colours::TeamColours::parse("white = 0.8 0.8 0.8"));
         for (name, col) in palette {
             let c = col.to_srgba();
             let tinted = [mean[0] * c.red as f64, mean[1] * c.green as f64, mean[2] * c.blue as f64];

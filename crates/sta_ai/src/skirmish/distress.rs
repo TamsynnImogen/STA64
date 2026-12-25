@@ -33,6 +33,7 @@
 use super::{BTreeMap, Fixed, Order, OrderKey, Role, SimEvent, SkirmishController, Tick, Vec3, WorldView, role_of};
 use super::plan::GoalKind;
 use super::posture::Difficulty;
+use super::rules::{Planner, has_the_hooks_planner_changes};
 use super::strategic_map::AI_STEP_TICKS;
 use sta_core::{EntityId, TICK_HZ};
 use sta_sim::command::Command;
@@ -115,7 +116,7 @@ fn answers(tag: Option<GoalKind>, mission: bool, hard: bool, same: bool) -> bool
 impl SkirmishController {
     /// A mission seat's distress calls (Armada II family; a mission's seats count as normal).
     pub(crate) fn enable_campaign_distress(&mut self) {
-        if self.cfg.content.profile().is_armada2() {
+        if Planner::of(self.cfg.content.profile()) == Planner::Strategic {
             self.distress = self.cfg.map.as_ref().map(|map| Distress::new(map.bounds));
         }
     }
@@ -173,7 +174,7 @@ impl SkirmishController {
         }
         if events.is_empty() { return; }
         let visible = view.visible_to(seat);
-        let hooks = self.cfg.content.profile().has_fo_hook();
+        let hooks = has_the_hooks_planner_changes(self.cfg.content.profile());
         let hard = self.difficulty == Difficulty::Hard;
         for event in events {
             let Some((target, by)) = event.registered_hit(Some(&*self.cfg.content)) else { continue; };

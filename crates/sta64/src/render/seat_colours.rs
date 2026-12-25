@@ -3,7 +3,7 @@
 //! colour, unclamped, so hulls, marks, the radar and every other reader of [`TeamColours`] follow it; the
 //! units of a changed seat take their colour again. The original writes both the team colour and the
 //! minimap colour (read from the loader source, static); STA64's palette has one entry per seat for both.
-//! An Armada I map's own team table ([`crate::viewer::MapTeamColours`]) still wins where it applies: no
+//! An Armada I map's own team table ([`crate::shared::team_colours::MapTeamColours`]) still wins where it applies: no
 //! Armada I mission writes seat colours.
 //!
 //! The palette as it was before the first write is kept and comes back when the match ends or another
@@ -14,7 +14,7 @@ use sta_core::{Fixed, PlayerId};
 
 use crate::render::units::{MarkColour, TeamColour, UnitOwner};
 use crate::sim_link::SimLink;
-use crate::viewer::{MapTeamColours, TeamColours, owner_hull_colour, owner_mark_colour};
+use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_hull_colour, owner_mark_colour};
 
 #[derive(Resource, Default)]
 pub(crate) struct ScriptSeatColours {

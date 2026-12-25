@@ -46,7 +46,8 @@ By default the runner leaves the client (`sta64`) out: its tests need a heavy bu
 which can bring a busy machine down. `--client` adds it, one group at a time (use `--group`), and the runner says
 so before it starts. It never launches a game either way.
 
-`tools/run-gated` runs `tools/agent-cargo test --workspace` once per group, with only that group's variables set
+`tools/run-gated` runs `tools/agent-cargo test --workspace` (or the cargo wrapper `STA64_AGENT_CARGO` names) once per
+group, with only that group's variables set
 (cargo's `--config env.NAME=...` form), filtered to the tests whose name contains `install`, and prints per group
 how many tests passed, failed and were skipped. The tests write only to temporary folders and never launch a game;
 the installs are read only. `tools/gated.local` holds paths of your machine and is never committed. Before each group

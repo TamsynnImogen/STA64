@@ -639,6 +639,33 @@ fn an_attack_without_a_target_ends_at_an_enemy_out_of_reach() {
     }
 }
 
+/// An attacker that cannot close the last of its way, but whose guns reach the target from where it stands, keeps its
+/// order; held out of reach, the order ends. (The guns reach 400 between the edges, the ship wants to get within 350.)
+#[test]
+fn an_attacker_held_within_its_reach_is_not_stuck() {
+    for profile in ARMADA_TWO {
+        for (between_edges, ends) in [(375, false), (425, true)] {
+            let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(profile, Some(1100)));
+            let db = Arc::clone(sim.content.as_ref().unwrap());
+            let ahead = (Fixed::ZERO, Fixed::ONE);
+            let (held, place) = (v(0, 0), v(0, 12 + 12 + between_edges));
+            let ship = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), held, ahead).unwrap();
+            let enemy = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), place, ahead).unwrap();
+            sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: enemy }) }]);
+            let mut events = Vec::new();
+            for _ in 0..2 * (REPLAN + GIVE_UP) {
+                // Its neighbours give it no room.
+                sim.units.get_mut(ship).unwrap().pos = held;
+                sim.units.get_mut(enemy).unwrap().pos = place;
+                events.extend(sim.step(&[]).events);
+            }
+            let what = format!("{profile:?}, {between_edges} between the edges");
+            assert_eq!(abandoned(&events) > 0, ends, "{what}");
+            assert_eq!(events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == ship)), !ends, "{what}");
+        }
+    }
+}
+
 /// So does the chase of an enemy as fast as the ship; one it gains on goes on.
 #[test]
 fn an_attack_without_a_target_ends_when_it_gains_nothing_on_its_enemy() {
@@ -868,6 +895,27 @@ fn a_goal_handed_to_and_fro_between_parked_craft_does_not_restart_the_watch() {
     for &id in &ids {
         assert!(sim.unit(id).unwrap().target.is_none(), "{id:?} still has its order at {:?}", sim.unit(id).unwrap().pos.to_f32());
     }
+}
+
+/// A stopped craft at the map's edge pushes the goal of another off the map and the map's limits put
+/// it back, every tick: still the same order, so the watch on it runs on.
+#[test]
+fn a_goal_pushed_off_the_map_and_put_back_does_not_restart_the_watch() {
+    let mut sim = sim_with(Vec::new(), content(200, 60));
+    let edge = sim.bounds.unwrap().1.x.to_f32() as i32 - 100;
+    put(&mut sim, v(edge - 150, 0));
+    let ship = put(&mut sim, v(edge - 100, -480));
+    go(&mut sim, &[ship], v(edge, 100), None);
+    sim.step(&[]);
+    let row = |sim: &Sim| sim.watchdog.row(ship).map(|r| (r.born, r.target));
+    let first = row(&sim).unwrap();
+    for _ in 0..10 {
+        sim.step(&[]);
+        let now = row(&sim).unwrap();
+        assert_eq!(now.0, first.0, "the watch started over");
+        assert!(now.1.x <= first.1.x, "the goal is off the map");
+    }
+    assert_ne!(row(&sim).unwrap().1, first.1, "the parked craft should push the goal");
 }
 
 /// An order given while the old goal is being moved starts a watch of its own.

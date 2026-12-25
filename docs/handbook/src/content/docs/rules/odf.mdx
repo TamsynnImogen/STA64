@@ -34,10 +34,11 @@ continue on the following lines.
 Under the classic profiles STA64 also reads values the way those games do. A text
 value counts only between its first two quotes: `texture = "ring"` names `ring`,
 while `texture = ring` (or a value with one quote) is ignored and the key keeps its
-default, with a warning. A number is the number the value starts with: `rate = 40abc`
-is 40, and a word or a quoted number such as `rate = "40"` is 0, with a warning. A
-flag is `true` or `false`, or else a whole number that is on unless it is 0, so `yes`
-is off (Armada I reads only the number). Native keeps STA64's lenient reading, where
+default, with a warning. If the closing quote is missing, the log names the file, the
+line and the key. A number is the number the value starts with: `rate = 40abc` is 40,
+and a word or a quoted number such as `rate = "40"` is 0, with a warning. A flag
+is `true` or `false`, or else a whole number that is on unless it is 0, so `yes` is off
+(Armada I reads only the number). Native keeps STA64's lenient reading, where
 quotes are optional.
 
 

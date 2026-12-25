@@ -927,13 +927,25 @@ fn sector_rule_requires_a_matching_weapon_hit_and_keeps_an_unrelated_down_event(
 }
 
 #[test]
+fn a_hit_on_an_empty_authored_sector_starts_no_collapse_whoever_fired() {
+    for (authored, by, want) in [(true, 1, 0), (true, 71, 0), (false, 71, 1)] {
+        let mut scene = sector_scene(authored, false).hit(4, "w_torp", 0, 20);
+        scene.events[0].1 = scene.events[0].1.replace("by: 1", &format!("by: {by}"));
+        scene.sides = Some([[0, 100], [100, 100], [100, 100], [100, 100]]);
+        let mut app = scene.app(Some(RenderProfile::Stock));
+        tick_to(&mut app, 6);
+        assert_eq!(down_count(&mut app), want, "authored {authored}, by {by}");
+    }
+}
+
+#[test]
 fn sector_stock_fallback_stops_its_ripple_when_a_full_sector_drains() {
     let mut scene = sector_scene(true, false).hit(4, "w_torp", 5, 0).hit(8, "w_torp", 100, 0);
     scene.sides = Some([[100, 100]; 4]);
     scene.pool_change = Some((8, [0, 100]));
     scene.events.push((8, "ShieldsDown: { id: 2, facing: 0 }".into()));
     let mut app = scene.app(Some(RenderProfile::Stock));
-    app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+    app.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
         .init_resource::<crate::render::textures::TextureCache>()
         .init_resource::<Assets<Image>>();
     tick_to(&mut app, 6);
@@ -1282,12 +1294,12 @@ fn the_cap_model_is_dropped_and_loaded_again_when_the_mounted_files_change_and_a
     use crate::render::textures::TextureCache;
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+        .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
         .init_resource::<TextureCache>()
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<Image>>()
         .init_resource::<CapLoadState>();
-    app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>));
+    app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>));
     app.update();
     let assets = ShieldCapAssets { extras: default(), mesh: default(), texture: default(), flipbook: None, r_db: 4.0, smooth_ripple: false };
     app.insert_resource(assets);
@@ -1295,7 +1307,7 @@ fn the_cap_model_is_dropped_and_loaded_again_when_the_mounted_files_change_and_a
     app.update();
     assert!(app.world().get_resource::<ShieldCapAssets>().is_some() && app.world().resource::<CapLoadState>().tried, "nothing changed: kept");
     // Another game or mod is mounted: the old cap goes and the load may be tried again.
-    app.world_mut().resource_mut::<crate::viewer::Mounted>().0 = sta_vfs::Vfs::default();
+    app.world_mut().resource_mut::<crate::shared::mounted::Mounted>().0 = sta_vfs::Vfs::default();
     app.update();
     assert!(app.world().get_resource::<ShieldCapAssets>().is_none());
     assert!(!app.world().resource::<CapLoadState>().tried, "a failed load is tried again after a change");
@@ -1335,7 +1347,7 @@ fn the_remaster_look_still_spawns_its_shield_shell_and_no_stock_cap_and_stock_th
 fn stock_uses_the_procedural_ripple_when_the_mount_has_no_cap() {
     let scene = Scene::new(1).fire(4, "w_torp").hit(10, "w_torp", 20, 0);
     let mut app = scene.app(Some(RenderProfile::Stock));
-    app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+    app.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
         .init_resource::<crate::render::textures::TextureCache>()
         .init_resource::<Assets<Image>>();
     let mut saw_ripple = false;
