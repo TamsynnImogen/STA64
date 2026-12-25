@@ -2,7 +2,10 @@
 //!
 //! # What blocks, what costs
 //!
-//! The planner is the games' own cost grid, read from their data:
+//! The planner is the games' own cost grid, read from their data. The search is STA64's own
+//! (ADR 0011 G11). The originals search a quadtree with A\*, one craft at a time, without the
+//! mover's size (read from the executable, static). Not copied: that graph, its tie order, queued
+//! nodes that are never improved, and a path walk without a length limit.
 //!
 //! - **Solids** are [`avoid`](crate::avoid)'s (SIM-21): planets, stations,
 //!   `avoidMe` props and Armada II family asteroid fields, which include Fleet Operations'

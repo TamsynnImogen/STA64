@@ -1607,13 +1607,16 @@ impl GroupCfg {
 /// profile: the header's keys ([`GroupCfg`]) over the profile's defaults, and
 /// the constants the executables carry, which no header sets.
 ///
-/// Evidence of the defaults: the leader slowdown and default move mode per
-/// profile are the values ADR 0011 G4 and G7 name (read from data). The spacing
+/// Evidence of the defaults: the leader slowdown (1.0 in stock Armada II, Fleet
+/// Operations 3.2.7 and Roots, 0.9 in Armada I) and the default move mode per
+/// profile (ADR 0011 G4) are read from data. The spacing
 /// default is needed so that formation files can be scaled when a header sets
 /// no spacing; its number was read from data while building CON-59, not from
 /// the ADR. What the engine does for an absent key was not read, so all key
 /// defaults are INTERIM. Armada I's cluster radius is read from its executable.
-/// The other constants follow ADR 0011.
+/// The other constants are the Armada II executable's (read, static; not
+/// measured); Armada I takes them too, where the stuck-follower rule is STA64's
+/// own (G6) and its dissolve constants are not read (INTERIM).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GroupRules {
     /// `FORMATION_SPACING`, world units.
