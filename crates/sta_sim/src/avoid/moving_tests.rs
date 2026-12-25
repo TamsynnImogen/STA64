@@ -830,6 +830,36 @@ fn a1_warp_flight(map: MapDef, from: Vec3, to: Vec3) -> (Option<u32>, f64) {
     (None, lost)
 }
 
+/// The top speed of an Armada I warp cruiser, from rest, on its way to a point nearer than its warp
+/// distance with a far leg queued behind it.
+fn a1_top_speed_with_a_far_leg_queued(attacks: bool) -> f32 {
+    let _g = crate::kinematics::a1::seam::set(crate::kinematics::a1_tests::params());
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: armada_one_warp(), players: vec![seat], options: GameOptions::default() });
+    let ship = put(&mut s, v(0, 0));
+    let enemy = put(&mut s, v(200, 0));
+    s.movement.set_waypoints(ship, vec![v(3000, 0)]);
+    if attacks {
+        s.weapons.set_attack(ship, enemy);
+    }
+    let u = s.units.get_mut(ship).unwrap();
+    (u.heading, u.target) = ((Fixed::ONE, Fixed::ZERO), Some(v(90, 0)));
+    let mut top = 0.0f32;
+    for _ in 0..600 {
+        s.step_kinematics(&[], &[], &[], &[]);
+        top = top.max(s.unit(ship).unwrap().speed.to_f32());
+    }
+    top
+}
+
+/// A leg queued behind an attack does not let the attacker go to warp near its target.
+#[test]
+fn an_armada_one_attacker_near_its_target_does_not_warp_for_a_queued_leg() {
+    let (attacker, mover) = (a1_top_speed_with_a_far_leg_queued(true), a1_top_speed_with_a_far_leg_queued(false));
+    assert!(attacker <= 21.0, "the attacker reached {attacker}, its impulse speed is 20");
+    assert!(mover > 30.0, "a craft on a long course flies it at warp, this one reached {mover}");
+}
+
 #[test]
 fn an_armada_one_craft_at_warp_outruns_a_field_coming_up_behind_it() {
     // At warp the craft flies a long leg across a belt; a field of the belt comes up behind it
