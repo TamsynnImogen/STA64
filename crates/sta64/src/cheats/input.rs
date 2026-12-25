@@ -418,4 +418,22 @@ mod tests {
         assert_eq!(app.world().get::<TextField>(field).unwrap().text, "z");
         assert!(!app.world().resource::<CheatInput>().open);
     }
+
+    /// The renderer's own keys do not name this box; the plugin keeps them still while it is open.
+    #[test]
+    fn the_renderers_keys_wait_while_the_box_is_open() {
+        #[derive(Resource, Default)]
+        struct Ran([u32; 2]);
+        let mut app = App::new();
+        app.add_plugins(CheatInputPlugin)
+            .init_resource::<Ran>()
+            .add_systems(Update, (|mut r: ResMut<Ran>| r.0[0] += 1).in_set(crate::app::InputStep::Reveal))
+            .add_systems(Update, (|mut r: ResMut<Ran>| r.0[1] += 1).in_set(crate::render::map_grid::GridKey));
+        app.world_mut().resource_mut::<CheatInput>().open = true;
+        app.world_mut().run_schedule(Update);
+        assert_eq!(app.world().resource::<Ran>().0, [0, 0]);
+        app.world_mut().resource_mut::<CheatInput>().open = false;
+        app.world_mut().run_schedule(Update);
+        assert_eq!(app.world().resource::<Ran>().0, [1, 1]);
+    }
 }

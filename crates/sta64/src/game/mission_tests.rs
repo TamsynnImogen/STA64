@@ -37,6 +37,7 @@ use crate::frontend::loading::LoadingPlugin;
 use crate::frontend::scene::{MenuMap, MenuScene, MenuSceneConfig, MenuSceneCorePlugin};
 use crate::frontend::screens::{Act, Screen, ScreenData, ScreensConfig, ScreensPlugin};
 use crate::media::campaign::{MissionBegan, MissionEnded};
+use crate::shared::run::MissionRunning;
 use crate::sim_link::SimLink;
 use crate::ui::presentation::{ObjectivesView, PresentationPlugin, ScriptReply};
 use crate::ui::theme::click;
@@ -164,7 +165,7 @@ fn a_synthetic_campaign_plays_from_the_screens_and_progress_survives_a_restart()
 
     // Mission 1 (federation): its script wins after a second of game time.
     start_from_screens(&mut app, 1);
-    assert!(app.world().contains_resource::<MissionHandle>() && app.world().contains_resource::<MissionRun>());
+    assert!(app.world().contains_resource::<MissionHandle>() && app.world().contains_resource::<MissionRun>() && app.world().contains_resource::<MissionRunning>());
     assert!(app.world().resource::<crate::map::MapBrowser>().maps.iter().any(|m| m == "syn_fed01"), "the mission's map is built by name");
     assert_eq!(app.world().resource::<Seen>().began, ["syn_fed01.bzn"], "MissionBegan names the map");
     // The script runs with the sim: its objective reaches the view, then it is completed and the mission ends.
@@ -187,7 +188,7 @@ fn a_synthetic_campaign_plays_from_the_screens_and_progress_survives_a_restart()
     assert_eq!((d.result, d.campaign.as_str(), d.mission), (RunResult::Won, "federation", 0));
     assert_eq!(campaigns(&app).progress.state("federation").reached, 1);
     assert_eq!(app.world().resource::<Seen>().ended, 1);
-    for gone in [app.world().contains_resource::<MissionRun>(), app.world().contains_resource::<MissionLaunch>(), app.world().contains_resource::<MissionHandle>(), app.world().contains_resource::<ActiveMatch>()] {
+    for gone in [app.world().contains_resource::<MissionRun>(), app.world().contains_resource::<MissionRunning>(), app.world().contains_resource::<MissionLaunch>(), app.world().contains_resource::<MissionHandle>(), app.world().contains_resource::<ActiveMatch>()] {
         assert!(!gone);
     }
     assert_eq!(*app.world().resource::<ObjectivesView>(), ObjectivesView::default(), "the panel is cleared");
