@@ -418,7 +418,9 @@ fn speed_at_a_point_at_a_field(legs: &[Vec3], attacks: bool) -> f64 {
     }
     let u = sim.units.get_mut(id).unwrap();
     u.stats.too_close_to_turn = Fixed::from_int(200);
-    assert!(crate::production::deploy_reach(&u.stats, crate::kinematics::Model::Smooth) < u.stats.too_close_to_turn);
+    // It turns fast, so the rigs' reach is short: shorter than where it is slow enough to stop.
+    u.stats.turn_omega = Fixed::from_int(2);
+    assert!(crate::production::deploy_reach(&u.stats, crate::kinematics::Model::Smooth) < Fixed::from_int(20));
     // Clear of the hull (475 from the centre), within the steering margin of it.
     (u.heading, u.target) = ((Fixed::ONE, Fixed::ZERO), Some(v(1519, 3000)));
     for _ in 0..1000 {
@@ -433,8 +435,8 @@ fn speed_at_a_point_at_a_field(legs: &[Vec3], attacks: bool) -> f64 {
     panic!("stands at {:?} with its order kept", sim.unit(id).unwrap().pos)
 }
 
-/// The flight model stops a craft within `tooCloseToTurn` of its point; at the edge of a solid that
-/// is an arrival as well.
+/// The flight model stops a craft within `tooCloseToTurn` of its point once it is below half its
+/// combat speed; at the edge of a solid that is an arrival as well, and no sooner.
 #[test]
 fn a_craft_that_stops_short_of_a_point_at_a_field_has_arrived() {
     assert!(speed_at_a_point_at_a_field(&[], false) < 76.0);

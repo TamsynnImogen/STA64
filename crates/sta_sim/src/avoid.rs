@@ -325,8 +325,8 @@ impl Sim {
                 let more_legs = flows && self.weapons.attack_of(id).is_none() && self.movement.course(id).is_some_and(|c| !c.waypoints.is_empty());
                 let reach = match (planned, more_legs) {
                     (true, _) => crate::production::deploy_reach(&u.stats, model),
-                    (false, true) => crate::production::arrival_reach(&u.stats, model).max(u.stats.path_lead),
-                    (false, false) => crate::production::arrival_reach(&u.stats, model),
+                    (false, true) => crate::production::arrival_reach(&u.stats, model, u.speed).max(u.stats.path_lead),
+                    (false, false) => crate::production::arrival_reach(&u.stats, model, u.speed),
                 };
                 let (dx, dz) = ((t.x - p.x).abs(), (t.z - p.z).abs());
                 if dx <= reach && dz <= reach && (dx * dx + dz * dz).sqrt() <= reach {

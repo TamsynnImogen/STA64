@@ -137,6 +137,16 @@ impl Model {
         }
     }
 
+    /// The speed under which a craft within `tooCloseToTurn` of its last point has arrived there,
+    /// for the models that end an order at that distance.
+    pub(crate) fn arrival_speed(self, st: &MoveStats) -> Option<Fixed> {
+        match self {
+            Model::Native => None,
+            Model::Smooth => Some(smooth::arrive_share() * st.combat_speed),
+            Model::A1 => Some(st.max_speed / Fixed::from_int(2)),
+        }
+    }
+
     /// Whether a unit flies through a waypoint that has another leg queued
     /// behind it, instead of coming to rest on it.
     pub fn flows_through_waypoints(self) -> bool {
@@ -1005,7 +1015,7 @@ mod smooth {
 
     /// Share of `combatSpeed` under which a unit near its final point
     /// counts as arrived.
-    fn arrive_share() -> Fixed {
+    pub(super) fn arrive_share() -> Fixed {
         Fixed::ONE / Fixed::from_int(2)
     }
 

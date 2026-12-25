@@ -111,16 +111,16 @@ pub fn deploy_reach(stats: &crate::MoveStats, model: crate::kinematics::Model) -
     orbit + orbit / Fixed::from_int(4) + crate::arrive_distance()
 }
 
-/// How close a craft must come to a point beside a solid for it to count as arrived there:
-/// [`deploy_reach`], and never less than where its own movement `model` stops it. The smooth model
-/// (SIM-15) and Armada I's stop a craft anywhere within `tooCloseToTurn` of its point; one that
-/// had to come nearer would stand there for good. No more than that, so that it ends no farther
-/// from its point than in open space.
-pub(crate) fn arrival_reach(stats: &crate::MoveStats, model: crate::kinematics::Model) -> Fixed {
+/// How close a craft flying at `speed` must come to a point beside a solid for it to count as
+/// arrived there: [`deploy_reach`], or where its own movement `model` stops it. The smooth model
+/// (SIM-15) and Armada I's end an order within `tooCloseToTurn` of its point once the craft is slow
+/// enough; one that had to come nearer would stand there for good. A faster craft is still braking
+/// and flies on, so that it ends no farther from its point than in open space.
+pub(crate) fn arrival_reach(stats: &crate::MoveStats, model: crate::kinematics::Model, speed: Fixed) -> Fixed {
     let reach = deploy_reach(stats, model);
-    match model {
-        crate::kinematics::Model::Smooth | crate::kinematics::Model::A1 => reach.max(stats.too_close_to_turn),
-        crate::kinematics::Model::Native => reach,
+    match model.arrival_speed(stats) {
+        Some(slow) if speed < slow => reach.max(stats.too_close_to_turn),
+        _ => reach,
     }
 }
 
