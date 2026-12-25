@@ -71,7 +71,7 @@ use crate::ui::theme::{Fill, ProgressBar, Theme, ThemePlugin, mix};
 use crate::viewer::Mounted;
 
 // Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
-pub(crate) use crate::shared::camera::LoadingCamera;
+pub(crate) use crate::shared::camera::{LoadingCamera, StillCamera};
 
 // ---------------------------------------------------------------------------
 // The load as stages
@@ -408,11 +408,6 @@ struct LoadingRoot;
 
 #[derive(Component)]
 pub(crate) struct LoadingSky;
-
-/// A camera that looks straight ahead, as the original does on the content's own loading screen.
-/// It shows textures untouched in every look, so the post effects leave it alone.
-#[derive(Component)]
-pub(crate) struct StillCamera;
 
 #[derive(Component)]
 struct StatusText;

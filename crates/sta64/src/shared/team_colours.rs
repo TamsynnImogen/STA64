@@ -1,4 +1,8 @@
 //! The colours of the seats: the install's palette and a map's own team table.
+//!
+//! The one exception to "no asset file formats" in `shared/`: [`TeamColours`] reads its own small text file.
+//! The reader is `sta_odf`'s; what is here is the profiles' name tables, and the palette's rules (which entry is
+//! a seat, which is neutral) are stated in those names, so the two stay in one file.
 
 use bevy::prelude::*;
 use sta_content::team_palette::TEAMCOLOR_PATHS;
@@ -54,6 +58,9 @@ pub fn palette_names(profile: sta_content::Profile) -> Option<&'static [&'static
 /// fixed name table ([`palette_names`]), so entry i is that table's name i; numbered `mpcolorNN` entries
 /// exist only in the Fleet Operations table. STA64's own palette ([`fallback_palette`]) is used when the file
 /// is absent. The hull shader multiplies lit texels by the colour, as the engine does.
+///
+/// Written by `run` at the start, `game::flow` (a match's own palette, and the mount's back after it),
+/// `render::seat_colours` (a script's colours) and `bench`.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct TeamColours(pub Vec<(String, Color)>);
 
