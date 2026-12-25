@@ -1121,7 +1121,7 @@ impl Sim {
             plans.extend(warps);
             plans.sort_by_key(|p| p.0);
         }
-        self.step_kinematics(&plans, &speed_caps, &obstacles);
+        self.step_kinematics(&plans, &speed_caps, &held, &obstacles);
         // ADR 0011 G5: the followers filing behind their leader were read by the pace caps.
         self.nav.end_formation_trail();
         self.step_mine_arrays();

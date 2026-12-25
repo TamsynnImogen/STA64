@@ -644,8 +644,9 @@ impl Sim {
     /// Step every mobile unit under the content's movement model; units
     /// with an approach plan (ascending id) step under it.
     /// `caps`: SIM-75 nebula speed caps, `(craft, (impulse, warp))` ascending,
-    /// in force for this step only.
-    pub(crate) fn step_kinematics(&mut self, plans: &[(sta_core::EntityId, Plan)], caps: &[(sta_core::EntityId, (Fixed, Fixed))], obstacles: &[crate::avoid::Obstacle]) {
+    /// in force for this step only. `detoured`: the craft that fly to a point of
+    /// [`Sim::steer_around`] this tick, ascending.
+    pub(crate) fn step_kinematics(&mut self, plans: &[(sta_core::EntityId, Plan)], caps: &[(sta_core::EntityId, (Fixed, Fixed))], detoured: &[(sta_core::EntityId, Vec3)], obstacles: &[crate::avoid::Obstacle]) {
         let model = match self.content.as_deref() {
             Some(db) => Model::for_content(db),
             None => Model::of(Profile::default()),
@@ -713,8 +714,11 @@ impl Sim {
                 u.omega = Fixed::ZERO;
                 continue;
             }
+            // A detour point is no waypoint of the course: within its lead distance the craft would
+            // already steer at the next leg, through the solid it goes round.
+            let on_detour = detoured.binary_search_by_key(&u.id, |d| d.0).is_ok();
             let queued = match self.movement.course(u.id) {
-                Some(c) if flows => c.waypoints.as_slice(),
+                Some(c) if flows && !on_detour => c.waypoints.as_slice(),
                 _ => &[],
             };
             let previous = u.pos;

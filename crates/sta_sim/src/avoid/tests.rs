@@ -258,7 +258,7 @@ fn a_single_fast_movement_step_cannot_cross_a_station() {
     // Exercise the actual motion even when a steering aim still points
     // through a station, as can happen after overshooting or during warp.
     let obstacles = sim.obstacles();
-    sim.step_kinematics(&[], &[], &obstacles);
+    sim.step_kinematics(&[], &[], &[], &obstacles);
     let unit = sim.unit(ship).unwrap();
     assert!((Fixed::from_f64(-225.01)..=Fixed::from_int(-225)).contains(&unit.pos.z), "stopped at z={:?}", unit.pos.z);
     assert_eq!(unit.target, Some(v(0, 650)));
@@ -346,7 +346,8 @@ fn a_confined_craft_resting_on_a_border_field_leaves_it() {
 
 /// A craft with a large field across its leg goes round it from wherever it is, also where the way
 /// to the point past the tangent point would graze the field: it never stands still for that, the
-/// way it is given keeps clear, and it goes round on one side to the end.
+/// way it is given keeps clear, and it goes round on one side to the end. So it does
+/// with another leg queued, which leads through the field until the craft is at its waypoint.
 #[test]
 fn a_craft_going_round_a_field_never_stands_because_its_way_grazes_it() {
     let (centre, contact) = (v(2000, 3000), 475.0);
@@ -354,7 +355,9 @@ fn a_craft_going_round_a_field_never_stands_because_its_way_grazes_it() {
     let id = put(&mut sim, "craft", 1, v(1000, 3000));
     assert_eq!(sim.force_onto_map(id), Some(true));
     let obstacles = sim.obstacles();
-    for start in (476..1000).step_by(4) {
+    // With a leg queued the craft turns to it a lead distance before the waypoint.
+    for (start, queued, reach) in (476..1000).step_by(4).flat_map(|start| [(start, false, 150.0), (start, true, 300.0)]) {
+        sim.movement.set_waypoints(id, if queued { vec![v(2600, 2300)] } else { Vec::new() });
         // Off the middle, so the leg passes the centre on a clear side.
         let to = v(3000, 3150);
         let u = sim.units.get_mut(id).unwrap();
@@ -362,25 +365,25 @@ fn a_craft_going_round_a_field_never_stands_because_its_way_grazes_it() {
         for tick in 0..3000 {
             let held = sim.steer_around(&obstacles, &[], &[], &[]);
             let u = sim.unit(id).unwrap();
-            let Some(aim) = u.target else { panic!("from {start}, tick {tick}: stands at {:?}", u.pos) };
+            let Some(aim) = u.target else { panic!("from {start}, queued {queued}, tick {tick}: stands at {:?}", u.pos) };
             // From outside the steering margin the way it is given stays out of the field.
             if gap(u.pos, centre) >= contact + 12.0 {
                 let field = obstacles.iter().find(|o| gap(o.circle().0, centre) < 1.0).unwrap().shape();
-                assert!(crate::boundary::contact::leg_keeps_clear(u.pos, aim, &field, Fixed::from_int(75)), "from {start}, tick {tick}: sent into the field from {:?} to {aim:?}", u.pos);
+                assert!(crate::boundary::contact::leg_keeps_clear(u.pos, aim, &field, Fixed::from_int(75)), "from {start}, queued {queued}, tick {tick}: sent into the field from {:?} to {aim:?}", u.pos);
             }
-            sim.step_kinematics(&[], &[], &obstacles);
+            sim.step_kinematics(&[], &[], &held, &obstacles);
             sim.restore_targets(held);
             sim.push_out_of_fields();
             let u = sim.unit(id).unwrap();
-            assert!(gap(u.pos, centre) >= contact - 1.0, "from {start}, tick {tick}: in the field at {:?}", u.pos);
+            assert!(gap(u.pos, centre) >= contact - 1.0, "from {start}, queued {queued}, tick {tick}: in the field at {:?}", u.pos);
             if u.pos.x.to_f32() > 1700.0 && u.pos.x.to_f32() < 2300.0 {
-                assert!(u.pos.z > centre.z, "from {start}, tick {tick}: changed sides at {:?}", u.pos);
+                assert!(u.pos.z > centre.z, "from {start}, queued {queued}, tick {tick}: changed sides at {:?}", u.pos);
             }
-            if gap(u.pos, to) < 150.0 {
+            if gap(u.pos, to) < reach {
                 break;
             }
         }
-        assert!(gap(sim.unit(id).unwrap().pos, to) < 150.0, "from {start}: ended at {:?}", sim.unit(id).unwrap().pos);
+        assert!(gap(sim.unit(id).unwrap().pos, to) < reach, "from {start}, queued {queued}: ended at {:?}", sim.unit(id).unwrap().pos);
     }
 }
 
