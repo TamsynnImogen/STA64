@@ -30,7 +30,7 @@ pub enum OptionsPage {
 }
 
 impl OptionsPage {
-    pub(crate) const ALL: [Self; 4] = [Self::Sound, Self::Game, Self::Graphics, Self::Controls];
+    pub const ALL: [Self; 4] = [Self::Sound, Self::Game, Self::Graphics, Self::Controls];
 
     pub fn title(self) -> String {
         crate::ui::i18n::tr(match self {
