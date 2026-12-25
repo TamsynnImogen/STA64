@@ -312,8 +312,6 @@ pub(crate) struct GroupsRecV1 {
 pub(crate) struct GroupsRec {
     pub version: u8,
     pub groups: Vec<Group>,
-    /// [`Groups::filed`].
-    pub filed: Vec<(EntityId, Vec<Vec3>)>,
 }
 
 /// Every active movement group, ascending by [`GroupId`].
@@ -532,7 +530,6 @@ impl Groups {
         GroupsRec {
             version: 2,
             groups: self.groups.clone(),
-            filed: self.filed.iter().map(|(id, points)| (id, points.clone())).collect(),
         }
     }
 
@@ -605,7 +602,6 @@ impl Groups {
                     files: Vec::new(),
                 })
                 .collect(),
-            filed: Vec::new(),
         };
         Self::from_rec(upgraded, units, content)
     }
@@ -677,11 +673,16 @@ impl Groups {
                 return Err("group leader is not a member");
             }
         }
-        if rec.filed.iter().any(|(id, points)| points.is_empty() || units.get(*id).is_none()) {
-            return Err("points in a file without a craft");
+        Ok(Groups { groups: rec.groups, filed: Table::default(), warned_relative_to_ship: false })
+    }
+
+    /// The points in files ([`Groups::filed`]) of a snapshot.
+    pub(crate) fn restore_filed(&mut self, rows: Vec<(EntityId, Vec<Vec3>)>, units: &Entities) -> Option<()> {
+        if rows.iter().any(|(id, points)| points.is_empty() || units.get(*id).is_none()) {
+            return None;
         }
-        let filed = Table::from_rows(rec.filed).ok_or("points in a file out of order")?;
-        Ok(Groups { groups: rec.groups, filed, warned_relative_to_ship: false })
+        self.filed = Table::from_rows(rows)?;
+        Some(())
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {

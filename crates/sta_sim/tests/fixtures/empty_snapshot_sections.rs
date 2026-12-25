@@ -99,6 +99,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the open spots damaged craft without a yard fly to
     0, 0, 0, 0, 0, 0, 0, 0, 0, // what the next tick takes up (nine empty lists)
     0, // the teams of effect objects that are gone
+    0, // the points of group moves' files on each craft's way
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 
