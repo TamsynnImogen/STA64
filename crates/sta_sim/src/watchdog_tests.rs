@@ -812,6 +812,37 @@ fn a_ship_gives_up_the_next_enemy_it_picks_itself_too() {
     }
 }
 
+/// A way point that times out while the guns reach the enemy leaves the attack the ship's own: when the
+/// enemy then gets out of reach, the chase still ends.
+#[test]
+fn an_own_pick_stays_watched_when_only_its_way_point_times_out() {
+    for profile in ARMADA_TWO {
+        let mut sim = walls_of(Arc::new(crate::movement::approach_tests::db(profile, Some(1100))), 2400, 400, &[500]);
+        sim.mission_switches.path_planning = Some(false);
+        sim.idle_seats.retain(|seat| *seat != PlayerId(1));
+        sim.ai_seats = vec![PlayerId(1)];
+        let (ship, enemy) = chaser(&mut sim, 1000);
+        chase(&mut sim, ship, enemy, 4 * (REPLAN + GIVE_UP), |_, _| v(0, 1000));
+        let pos = sim.unit(ship).unwrap().pos;
+        sim.units.get_mut(enemy).unwrap().pos = Vec3 { z: pos.z - Fixed::from_int(200), ..pos };
+        for _ in 0..crate::TICK_HZ {
+            sim.step(&[]);
+        }
+        assert!(sim.weapons.attack_of(ship) == Some(enemy) && sim.attack_is_watched(ship), "{profile:?}: its own pick");
+        assert!(sim.watchdog.closing.get(ship).is_none(), "{profile:?}: in reach");
+        let target = v(900, 0);
+        sim.units.get_mut(ship).unwrap().target = Some(target);
+        let row = Row { target, best: Fixed::ZERO, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false };
+        sim.watchdog.rows.insert(ship, row);
+        let events = sim.step(&[]).events;
+        assert_eq!(abandoned(&events), 1, "{profile:?}: the way point timed out");
+        assert!(sim.weapons.attack_of(ship) == Some(enemy) && sim.attack_is_watched(ship), "{profile:?}: still its own pick");
+        let (ticks, _) = chase(&mut sim, ship, enemy, 6 * (REPLAN + GIVE_UP), |_, _| v(0, 1000));
+        assert!(ticks < 3 * (REPLAN + GIVE_UP), "{profile:?}: {ticks}");
+        assert!(sim.watchdog.given_up(ship, enemy), "{profile:?}: given up");
+    }
+}
+
 /// A goal moved off a stopped craft every tick is still the goal of the same order: big craft
 /// sent between two parked ones, which hand the goal to and fro, end their orders in time.
 #[test]

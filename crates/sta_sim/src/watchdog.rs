@@ -573,6 +573,8 @@ impl Sim {
             // A watched attack that cannot get at its enemy is over.
             let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
             let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
+            // Only the way point timed out: the attack goes on, and stays the craft's own.
+            let own_pick = self.watchdog.own_picks.remove(id).filter(|_| given_up.is_none());
             if given_up.is_some() {
                 self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
                 self.scripted.remove(id);
@@ -584,6 +586,9 @@ impl Sim {
             }
             if !before.is_empty() {
                 self.watchdog.given_up.insert(id, before);
+            }
+            if let Some(enemy) = own_pick {
+                self.watchdog.own_picks.insert(id, enemy);
             }
             // A follower on its own way back to its slot (G6) would be given the same point
             // again next tick.
