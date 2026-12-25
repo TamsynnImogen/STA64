@@ -22,11 +22,13 @@
 //!   the hit location's facing blend and aim node, and what the client draws the muzzle at
 //!   ([`crate::event::SimEvent::ShotNodes`]).
 //!
-//! Armada I and Native keep their own rules: every shot leaves from the unit's centre here.
+//! Armada I and Native keep their own rules: every shot leaves from the unit's centre here
+//! ([`ShotOrigin`]).
 
 use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, Vec3};
 
+use super::rules::ShotOrigin;
 use crate::world::{Entities, Entity};
 
 /// The planets that may block a line of fire this tick: id, centre and class radius.
@@ -34,11 +36,11 @@ use crate::world::{Entities, Entity};
 pub(crate) struct Planets(Vec<(EntityId, Vec3, Fixed)>);
 
 impl Planets {
-    /// Every unit of the planet class with a radius, in the Armada II family (empty
-    /// elsewhere). The engines' planet query answers yes for the planet class only; background
+    /// Every unit of the planet class with a radius; none where planets do not stop a
+    /// shot ([`ShotOrigin`]). The engines' planet query answers yes for the planet class only; background
     /// planets and moons do not block (read from the executable, static).
     pub(crate) fn of(db: &ContentDb, units: &Entities) -> Self {
-        if !db.profile().is_armada2() {
+        if ShotOrigin::of(db.profile()) == ShotOrigin::Centre {
             return Self::default();
         }
         Self(units.iter().filter_map(|unit| {
@@ -57,8 +59,7 @@ impl Planets {
 /// Where a shot leaves from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Muzzle {
-    /// The unit's centre: a profile outside the Armada II family, or a unit whose model was not
-    /// read.
+    /// The unit's centre ([`ShotOrigin::Centre`]), or a unit whose model was not read.
     Centre,
     /// Node `index` of the weapon's resolved list, at `at` (world space).
     Node { index: u16, at: Vec3 },
@@ -86,7 +87,7 @@ impl Muzzle {
 /// `None` when the weapon has no usable node and does not fire (see the module notes).
 /// `skip`: a `HardpointShift` mount's last node, taken only when no other node is usable.
 pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entity, target: &Entity, planets: &Planets, skip: Option<u16>) -> Option<Muzzle> {
-    if !db.profile().is_armada2() {
+    if ShotOrigin::of(db.profile()) == ShotOrigin::Centre {
         return Some(Muzzle::Centre);
     }
     let hit = &def.hit_hardpoints;

@@ -162,6 +162,24 @@ fn native_keeps_the_unit_s_centre_and_ignores_planets() {
 }
 
 #[test]
+fn a_planet_on_the_line_stops_a_shot_that_needs_a_clear_node_and_no_other() {
+    use crate::combat::fire_node::{Muzzle, Planets, choose};
+    use crate::combat::rules::ShotOrigin;
+    for profile in Profile::ALL {
+        let mut duel = duel(profile, vec![Vec3::ZERO], true);
+        duel.planet(v3(0, 100));
+        let sim = &duel.sim;
+        let (u, t) = (sim.unit(duel.shooter).unwrap(), sim.unit(duel.target).unwrap());
+        let shot = choose(&duel.db, duel.db.unit(u.def).unwrap(), 0, u, t, &Planets::of(&duel.db, &sim.units), None);
+        let expected = match ShotOrigin::of(profile) {
+            ShotOrigin::Centre => Some(Muzzle::Centre),
+            ShotOrigin::ClearNode => None,
+        };
+        assert_eq!(shot, expected, "{profile:?}");
+    }
+}
+
+#[test]
 fn armada_one_and_native_choose_no_node() {
     for profile in [Profile::Sta1Classic, Profile::Native] {
         let duel = duel(profile, vec![FAR, NEAR], true);

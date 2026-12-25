@@ -92,13 +92,16 @@ impl ShieldHitShape {
     }
 }
 
-/// The shield ellipsoid ordnance hits on `def`: Armada I and every Armada II game (the Fleet
-/// Operations hooks leave the engine's shot-to-shield test alone; read from the hooks and the
-/// executables, static), scaled by `shieldScale` under Roots. Native keeps its own rule.
+/// The shield ellipsoid ordnance hits on `def`, scaled by `shieldScale` under Roots; none where shots do not
+/// stop at the shield.
 pub(crate) fn shield_hit_shape(db: &sta_content::ContentDb, def: sta_core::ContentKey) -> Option<ShieldHitShape> {
+    use sta_content::Profile;
     let profile = db.profile();
-    if profile != sta_content::Profile::Sta1Classic && !profile.is_armada2() {
-        return None;
+    match profile {
+        // Read from the executables, static; the Fleet Operations hooks leave the engine's test alone.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {}
+        // Ours: a shot flies to its aim.
+        Profile::Native => return None,
     }
     let unit = db.unit(def)?;
     Some(ShieldHitShape { shield: unit.shield_geometry?, scale: unit.shield_contact_scale(profile) })
