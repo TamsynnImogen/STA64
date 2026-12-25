@@ -79,7 +79,9 @@ In Armada II and the Fleet Operations profiles a ship's size for warp is the
 radius of its shield ellipsoid: the model's box, grown until the model fits,
 plus `shieldPad`. A larger radius makes the ship jump further forward as it
 enters and leaves warp, leave warp earlier before its goal, and lose warp
-further out from a planet. At a wormhole both sizes count, the ship's and the
+further out from a planet. The field round a planet or a black hole that
+stops warp is measured the same way: the object's own shield ellipsoid times the
+multiplier in `RTS_CFG.h`. At a wormhole both sizes count, the ship's and the
 wormhole's: the ship joins the queue within twice their sum (plus its
 `tooCloseToTurn`), and it comes out twice as far as the larger of
 `ScaleEffectRange` and the wormhole's radius, plus its own. Armada I and Native
