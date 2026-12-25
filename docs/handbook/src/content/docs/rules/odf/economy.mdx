@@ -132,6 +132,11 @@ Each profile reads the freighter and economy keys its original game reads:
   provisional. On leaving a moon, the freighter checks the current entry
   or queue point to decide when to stop circling. A readable mining
   model without the node uses its origin.
+- **Room at a dock** (Armada II family). The approach, the waiting line and the
+  exit at a repair yard or a freight station are laid out by the class radii of
+  the station and the ship (see the build point above), so a larger `shieldPad`
+  moves them further out. The nearest yard is found the same way, measured from
+  the middle of its shield ellipsoid. Armada I and Native use the model's own radius.
 - **Starbase unloading** (Armada II family). Set `dockingHardpoint` to
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node

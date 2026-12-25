@@ -174,13 +174,13 @@ impl Sim {
             }
             let owner = u.owner;
             let reach = db.unit(u.def).map_or(Fixed::ZERO, |d| d.sensor);
-            let sr = db.unit(u.def).map_or(Fixed::ZERO, |d| d.radius);
+            let sr = db.unit(u.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
             let mut best: Option<(bool, EntityId)> = None;
             for t in self.units.iter() {
                 if !self.beam_target_ok(&db, ship, t.id) {
                     continue;
                 }
-                let tr = db.unit(t.def).map_or(Fixed::ZERO, |d| d.radius);
+                let tr = db.unit(t.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
                 if surface(u, sr, t, tr) >= reach {
                     continue;
                 }
@@ -226,7 +226,7 @@ impl Sim {
             }
             let (rate, range) = rs.unwrap_or_default();
             let (Some(s), Some(t)) = (self.units.get(ship), self.units.get(target)) else { continue };
-            let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
+            let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
             let (sr, tr) = (radius(s), radius(t));
             let gap = surface(s, sr, t, tr);
             if gap > BEAM_APPROACH {

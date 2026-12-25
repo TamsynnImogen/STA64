@@ -32,7 +32,7 @@ pub(super) struct Berth {
 impl Berth {
     pub(super) fn of(db: &ContentDb, station: &Entity) -> Self {
         let def = db.unit(station.def);
-        let extent = def.map_or(Fixed::ZERO, |d| d.radius);
+        let extent = def.map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
         let approach = BerthApproach::of(db.profile());
         let Some(point) = def
             .and_then(|d| d.dock.as_ref())
@@ -108,7 +108,7 @@ pub(super) fn arrival(db: &ContentDb, def: ContentKey, authored: bool) -> Fixed 
 }
 
 pub(super) fn span(db: &ContentDb, def: ContentKey, authored: bool) -> Fixed {
-    let radius = db.unit(def).map_or(Fixed::ZERO, |d| d.radius);
+    let radius = db.unit(def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
     // Native queue positions accumulate ship diameters. Keep a wider gap
     // when a smooth mover would otherwise stall or enter the next slot.
     (radius + Fixed::from_int(10)).max(arrival(db, def, authored)) * Fixed::from_int(2)
@@ -220,12 +220,12 @@ impl Economy {
             self.docks.remove(id);
         }
         let speed = miner.stats.max_speed.max(Fixed::ONE);
-        let radius = db.unit(miner.def).map_or(Fixed::ZERO, |d| d.radius);
+        let radius = db.unit(miner.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
         let station = units
             .iter()
             .filter(|s| rate(db, s, miner, cargo, fallback).is_some())
             .min_by_key(|s| {
-                let radius_station = db.unit(s.def).map_or(Fixed::ZERO, |d| d.radius);
+                let radius_station = db.unit(s.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
                 let waiting = self
                     .docks
                     .iter()

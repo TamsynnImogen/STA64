@@ -758,6 +758,36 @@ fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, gro
     !(k.iter().all(|&v| v >= Fixed::ZERO) || k.iter().all(|&v| v <= Fixed::ZERO))
 }
 
+/// How far craft `u` is from station `s`, surface to surface: the distance to the middle of the station's collision
+/// shape less both class radii. The engine keeps an object's place at that middle; here it is off [`Entity::pos`] by
+/// the shape's own offset, which the class radius, unlike the hull circle, does not contain.
+///
+/// [`Entity::pos`]: crate::world::Entity::pos
+pub(crate) fn station_gap(db: &sta_content::ContentDb, u: &crate::world::Entity, s: &crate::world::Entity) -> Fixed {
+    let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
+    let centre = match db.unit(s.def).map(|d| collision_shape(db, s, d)) {
+        Some(Shape::Ellipse(outline)) => outline.centre,
+        _ => s.pos,
+    };
+    let d = |p: Fixed, q: Fixed| i128::from(p.to_bits()) - i128::from(q.to_bits());
+    let (dx, dz) = (d(u.pos.x, centre.x), d(u.pos.z, centre.z));
+    let sq = ((dx * dx + dz * dz) >> 32).min(i128::from(i64::MAX)) as i64;
+    Fixed::from_bits(sq).sqrt() - radius(u) - radius(s)
+}
+
+/// Whether `u`, sent to the solid station `s` without a berth, is within `limit` of it ([`station_gap`]) or as near as
+/// steering brings it ([`Sim::steer_around`] ends an order into a solid within the craft's deploy reach of the
+/// outline). The second half is STA64's own: without it a slow-turning craft, or one before a station whose outline
+/// is longer than its class radius, would wait for ever.
+pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world::Entity, s: &crate::world::Entity, limit: Fixed) -> bool {
+    station_gap(db, u, s) <= limit || db.unit(u.def).zip(db.unit(s.def)).is_some_and(|(craft, station)| {
+        let shape = collision_shape(db, s, station);
+        let reach = three_quarters(craft.radius) + Fixed::from_int(MARGIN + 1)
+            + crate::production::deploy_reach(&u.stats, Model::for_content(db));
+        matches!(shape, Shape::Ellipse(_)) && push_from_shape(u.pos, reach, &shape) != (Fixed::ZERO, Fixed::ZERO)
+    })
+}
+
 /// The shape collision pushes craft off a solid unit `e` (definition `d`): an Armada II family
 /// station's shield outline (module notes), else a station's footprint box where the
 /// station-rotation module is on (also for a model without a readable shield), else the body

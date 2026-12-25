@@ -46,7 +46,7 @@ impl DockFrame {
         let origin = add(yard.pos, rotate_offset(scale_position(node.origin, bay.scale), yard.heading));
         // The absent buffer and clearance are interim.
         let point = sub(origin, mul(forward, bay.stats.docking_buffer.unwrap_or(Fixed::ZERO)));
-        let span = bay.radius + craft.radius + length(sub(point, yard.pos)) + Fixed::from_int(25);
+        let span = bay.class_radius() + craft.class_radius() + length(sub(point, yard.pos)) + Fixed::from_int(25);
         let axis = Vec3 { x: heading.0, y: Fixed::ZERO, z: heading.1 };
         Some(Self {
             point, heading, entry: sub(point, mul(axis, span + waiting)),
@@ -59,8 +59,8 @@ impl DockFrame {
         // 1.5 times the yard's radius when the SOD has no named node.
         let (local, forward) = match bay.repair_attachment {
             Some(node) => (scale_position(node.origin, bay.scale), node.axes[2]),
-            None if bay.radius > Fixed::ZERO => (Vec3 {
-                z: bay.radius * Fixed::from_f64(1.5), ..Vec3::ZERO
+            None if bay.class_radius() > Fixed::ZERO => (Vec3 {
+                z: bay.class_radius() * Fixed::from_f64(1.5), ..Vec3::ZERO
             }, Vec3 { z: Fixed::ONE, ..Vec3::ZERO }),
             None => return None,
         };
@@ -68,7 +68,7 @@ impl DockFrame {
             min: scale_position(b.min, craft.scale),
             max: scale_position(b.max, craft.scale),
         });
-        let offset = a2_dock_offset(side, forward, bounds, craft.radius, false)
+        let offset = a2_dock_offset(side, forward, bounds, craft.class_radius(), false)
             .unwrap_or(Vec3::ZERO);
         use crate::group::{rotate_offset, unit_vec_xz};
         let forward = rotate_offset(forward, yard.heading);
@@ -84,13 +84,13 @@ impl DockFrame {
         let delta = sub(point, yard.pos);
         let along = dot(delta, axis);
         let lateral = sub(delta, mul(axis, along));
-        let clearance = bay.radius + craft.radius + span;
+        let clearance = bay.class_radius() + craft.class_radius() + span;
         let reach = (clearance * clearance - lateral.x * lateral.x - lateral.z * lateral.z).max(Fixed::ZERO).sqrt();
         let steps = (along + reach).max(Fixed::ZERO).to_bits() / span.to_bits() + 1;
         let entry = sub(point, mul(axis, span * Fixed::from_int(steps as i32) + waiting));
         // OutputQueueManager (0053a200): clear the hardpoint's plane by
         // 1.1 times the sum of the two bounding radii, along the craft nose.
-        let exit = add(origin, mul(axis, (bay.radius + craft.radius) * Fixed::from_f64(1.1)));
+        let exit = add(origin, mul(axis, (bay.class_radius() + craft.class_radius()) * Fixed::from_f64(1.1)));
         Some(Self { point, heading, entry, exit, a1_limits: None })
     }
 
