@@ -54,7 +54,7 @@ pub(super) fn beam_holds<'a>(db: &ContentDb, units: &'a Entities, specials: &Spe
     let (start, end) = b.endpoints(s, t);
     // Both games and the FO engines (stock beam routine; read from the executable and the
     // hook, static) measure the break in 3D.
-    let distance = if db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2() {
+    let distance = if db.profile().is_original_game() {
         super::ordnance_motion::length(super::ordnance_motion::difference(end, start))
     } else {
         flat(start, end).1

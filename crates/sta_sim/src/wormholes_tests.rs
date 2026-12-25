@@ -1450,6 +1450,18 @@ fn roots_routes_no_zero_warning_craft_through_a_gate_but_a_move_onto_it_still_en
     }
 }
 
+/// A craft on its way into a gate or between the two changes sides.
+#[test]
+fn a_craft_in_a_gate_changes_sides() {
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
+        let (mut sim, a, _) = world2(&db_of(profile, false));
+        let to = v(1000, 0);
+        sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::Move { units: vec![a], to, queue: false, mode: None }) }]);
+        let inside = |s: &Sim| s.wormhole_transit.in_transit(a);
+        crate::snapshot::hand_over::Scene { what: &format!("gate, {profile:?}"), units: &[a], state: &inside, ticks: [900, 200], after: 3 }.hand_over(sim);
+    }
+}
+
 /// Nine large craft ordered onto a gate all come out of its partner, also when parked craft take every exit spot and the
 /// match is saved and loaded while some are inside. Armada II family before: a craft without a free exit spot stayed in
 /// the entry gate for good. Armada I exits by its own spline and never asked for a spot.

@@ -251,3 +251,14 @@ fn a_match_saved_on_every_tick_plays_on_the_same() {
     assert!(cloaks(&events, cloaker) && cloaks(&events, prize));
     assert_eq!(events.iter().filter(|e| matches!(e, SimEvent::Built { .. })).count(), 2);
 }
+
+/// Boarding: the carrier or the prize changes sides while the crew beams over.
+#[test]
+fn a_boarded_craft_or_its_boarder_changes_sides_on_every_tick() {
+    let mut sim = game();
+    let (carrier, prize) = boarding(&mut sim, 0, 0);
+    let (_, transport) = order(0, 0, Order::Transport { units: vec![carrier], target: prize, attack: false });
+    sim.step(&[transport]);
+    let running = |s: &Sim| !s.transports.is_empty();
+    super::hand_over::Scene { what: "boarding", units: &[carrier, prize], state: &running, ticks: [30, 90], after: 3 }.hand_over(sim);
+}

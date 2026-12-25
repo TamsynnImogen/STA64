@@ -44,7 +44,7 @@ pub(super) fn instance(def: &UnitDef, assigned: Option<CraftName>, table: &Strin
 /// stock Armada II engine has the key (read from the executable, static), so those profiles ignore it. STA64's own
 /// profile keeps it.
 pub(crate) fn reads_logo_file_names(profile: sta_content::Profile) -> bool {
-    !matches!(profile, sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+    !profile.is_stock_armada()
 }
 
 pub(crate) struct Identity {

@@ -802,7 +802,7 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
                     // Hazards also reach this path in Armada I. Like a weapon hit,
                     // destruction must be distinguished from a scripted switch-off
                     // so the system comes back online when fully repaired.
-                    if db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2() {
+                    if db.profile().is_original_game() {
                         ctx.subsystems.edit(t.id, |r| r.set_destroyed(n, true));
                     }
                     hull = now - hp;

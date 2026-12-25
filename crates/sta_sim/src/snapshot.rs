@@ -2279,9 +2279,9 @@ impl Sim {
         if !warp_in_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
             return Err(corrupt("replacement results warping in outside the Fleet Operations profiles"));
         }
-        // A craft in flight belongs to the neutral owner; the side it gets back is a seat.
+        // The side a craft in flight gets back is a seat. Its unit has no side, or the one a script gave it.
         let warp_ins = crate::warp_in::WarpIns::from_rows(warp_in_rows, |id, flight| {
-            units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft && u.owner == crate::world::NEUTRAL)
+            units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft)
                 && b.players.iter().any(|(p, _)| *p == flight.owner)
         }).ok_or_else(|| corrupt("replacement results warping in out of order, repeated, of an unknown craft or of no seat"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
@@ -2587,6 +2587,9 @@ mod transport_tests;
 #[cfg(test)]
 #[path = "snapshot/every_tick_tests.rs"]
 mod every_tick_tests;
+#[cfg(test)]
+#[path = "snapshot/hand_over.rs"]
+pub(crate) mod hand_over;
 #[cfg(test)]
 #[path = "snapshot/attrs_tests.rs"]
 mod attrs_tests;
