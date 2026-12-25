@@ -1,4 +1,4 @@
-# PR #0: Ordnance that harms only the shields (damageMode 2)
+# PR #2763: Ordnance that harms only the shields (damageMode 2)
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
