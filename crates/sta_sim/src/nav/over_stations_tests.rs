@@ -211,7 +211,11 @@ fn a_craft_off_the_middle_of_a_narrow_gap_leaves_on_the_ground() {
             let ship = put(&mut sim, "fx_cruiser", v(40, 0));
             let to = v(x * 5, z * 5);
             go(&mut sim, ship, to);
-            fly(&mut sim, ship, 9000, |sim| assert!(sim.over_stations.is_empty(), "{profile:?} to {x},{z}: at {:?}", pos(sim, ship).to_f32()));
+            // Not `fly`: collision pushes it out of the gap faster than it flies.
+            for _ in 0..3000 {
+                sim.step(&[]);
+                assert!(sim.over_stations.is_empty(), "{profile:?} to {x},{z}: at {:?}", pos(&sim, ship).to_f32());
+            }
             let left = gap(pos(&sim, ship), to);
             assert!(left < 150.0, "{profile:?} to {x},{z}: stopped {left} short at {:?}", pos(&sim, ship).to_f32());
         }

@@ -178,6 +178,9 @@ fn shape_extent(shape: &Shape, grow: Fixed) -> (i64, i64, i64, i64) {
     }
 }
 
+/// Points of a leg out of a solid that [`Spec::leg_passes`] looks at; a leg is a few cells long.
+const LEG_POINTS: i32 = 8;
+
 impl Spec {
     /// The body and SIM-21's contact margin ([`crate::avoid::clearance_margin`]): how far
     /// beyond a solid a craft's centre must stay.
@@ -223,7 +226,7 @@ impl Spec {
 
     /// Whether a craft at `a` gets to `b` in a straight line without pressing into a solid:
     /// the body alone counts, less a slack for one that touches the solid it stands at. Out of
-    /// one it overlaps by more, any leg passes that does not lead further in.
+    /// one it overlaps by more, any leg passes that leads no further in, by a unit at most.
     fn leg_passes(&self, a: Vec3, b: Vec3) -> bool {
         use crate::boundary::contact::{keeps_clear, leg_keeps_clear};
         let body = (self.body - Fixed::from_int(2)).max(Fixed::ZERO);
@@ -235,10 +238,14 @@ impl Spec {
             hi_x < x0 || lo_x > x1 || hi_z < z0 || lo_z > z1 || if keeps_clear(a, s, body) {
                 leg_keeps_clear(a, b, s, body)
             } else {
-                // Off a convex outline: the leg keeps to the far side of the line through its nearest point.
-                let (x, z) = crate::spatial::push_from_shape(a, self.body, s);
-                let wide = |a: Fixed, b: Fixed| i128::from(a.to_bits()) * i128::from(b.to_bits());
-                wide(x, b.x - a.x) + wide(z, b.z - a.z) >= 0
+                // Points along the leg, not the start alone: the region round a shield outline is not quite convex.
+                let depth = |t: i32| {
+                    let on = |a: Fixed, b: Fixed| a + (b - a) * Fixed::from_int(t) / Fixed::from_int(LEG_POINTS);
+                    let (x, z) = crate::spatial::push_from_shape(Vec3 { x: on(a.x, b.x), y: a.y, z: on(a.z, b.z) }, self.body, s);
+                    (x * x + z * z).sqrt()
+                };
+                let start = depth(0) + Fixed::ONE;
+                (1..=LEG_POINTS).all(|t| depth(t) <= start)
             }
         })
     }
