@@ -58,7 +58,7 @@ use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
 use crate::command::AttackMode;
 use crate::kinematics::Plan;
-use crate::orders::missile_detonator::{self, MissileCourse};
+use crate::orders::missile_detonator::{self, DetonatorUse, MissileCourse};
 use crate::movement::gravity::GravityWells;
 use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
@@ -915,7 +915,7 @@ impl Sim {
             // of another detonator craft closes on a target's centre, a planet's edge as any attack
             // does (Armada II family, read from the executables, static).
             let closer = closer || missile.is_some();
-            let to_centre = db.profile().is_armada2() && !missile_detonator::is_planet(&db, t)
+            let to_centre = DetonatorUse::of(db.profile()) == DetonatorUse::IsTheOrder && !missile_detonator::is_planet(&db, t)
                 && missile_detonator::detonator(&db, def).is_some();
             let missile_warp = matches!(missile, Some(MissileCourse::Move { warp: true, .. }));
             let goal = if let Some(MissileCourse::Move { goal, .. }) = missile {
