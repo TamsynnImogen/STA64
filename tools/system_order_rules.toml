@@ -49,8 +49,13 @@ systems = 'editor::load_map|game::flow::drive_load'
 states = ["Loading"]
 
 [[state]]
-systems = 'game::flow::(leave_keys|on_leave)|game::mission_host::(run_mission|open_objectives_panel)|editor::(tools|toggle_key)|ui::ingame_menu::(keys_and_requests|pause_key|buttons|pause|rebuild)|game::net_match::net_duties'
+systems = 'game::flow::(leave_keys|on_leave)|game::mission_host::(run_mission|open_objectives_panel)|editor::(tools|toggle_key)|ui::ingame_menu::(keys_and_requests|pause_key|buttons|pause|rebuild)'
 states = ["InGame"]
+
+# A network match has duties from its loading screen on.
+[[state]]
+systems = 'game::net_match::net_duties'
+states = ["Loading", "InGame"]
 
 # Read in the code: why the order of these two does not matter. With `data`, only for that data.
 [[harmless]]
@@ -150,11 +155,6 @@ a = 'frontend::(campaign|screens)::on_buttons|game::flow::remount'
 b = 'ui::save_menu::(open_requests|outcomes|rebuild)'
 data = ["frontend::campaign::Campaigns", "frontend::screens::data::ScreenData", "shared::mounted::Mounted"]
 reason = "the Save and Load screens cover the menu: under them nothing is clicked and no other files are mounted"
-
-[[harmless]]
-a = 'game::flow::remount'
-b = 'ui::stock_tooltip::load_tip_delays'
-reason = "newly mounted files give the tooltip its delays a frame later, once"
 
 [[harmless]]
 a = 'frontend::screens::stock::track_box'
@@ -397,11 +397,6 @@ data = ["map::MapBrowser", "Messages<ui::notices::Notice>"]
 reason = "one frame starts a mission, opens a map in the editor or loads a save, never two of them"
 
 [[harmless]]
-a = 'game::flow::on_start|game::mission_host::on_start_mission'
-b = 'editor::open_map'
-reason = "one click starts a match or opens the editor, never both"
-
-[[harmless]]
 a = 'ui::(admirals_log::input|save_menu::clicks)'
 b = 'frontend::screens::(on_keys|on_buttons|rebuild)|frontend::campaign::on_buttons'
 data = ["Messages<ui::theme::systems::ButtonClicked>", "frontend::screens::data::ScreenData", "frontend::campaign::Campaigns", "ui::admirals_log::AdmiralsLog"]
@@ -531,12 +526,6 @@ a = 'game::convert_frontend::auto_start|game::flow::remount'
 b = 'frontend::campaign::on_buttons'
 data = ["Messages<frontend::campaign::RequestConversion>", "frontend::campaign::Campaigns", "bevy_state::state::resources::NextState<frontend::screens::Screen>"]
 reason = "the automatic conversion starts and other files are mounted from other screens than the campaign's"
-
-[[harmless]]
-a = 'save::.*'
-b = 'frontend::campaign::on_buttons'
-data = ["frontend::campaign::Campaigns"]
-reason = "a click there changes only which mission is chosen; a save reads the list of campaigns"
 
 # Systems that start, load, save or leave a match, or mount other files, by queued commands.
 [commands]
