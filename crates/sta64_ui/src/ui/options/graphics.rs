@@ -7,7 +7,9 @@ use bevy::prelude::*;
 
 #[cfg(not(target_os = "android"))]
 use crate::shared::settings::WindowSize;
-use super::{HudFitSelect, MsaaSelect, RenderScaleSelect, SettingSlider, SettingToggle, WindowSizeSelect, WindowedMode};
+use super::{HudFitSelect, MsaaSelect, RenderScaleSelect, SettingSlider, SettingToggle};
+#[cfg(not(target_os = "android"))]
+use super::{WindowSizeSelect, WindowedMode};
 use crate::shared::settings::{GRAPHICS_DETAIL_DEFAULT, GRAPHICS_DETAIL_MAX, SettingKey, Settings};
 use crate::shared::i18n::{tr, trf};
 use crate::ui::theme::{Theme, checkbox, dropdown, slider_focusable};

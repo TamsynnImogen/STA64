@@ -674,7 +674,6 @@ impl Weapons {
     pub(super) fn launch(&mut self, volley: &Launch<'_>, t: &Entity, muzzle: super::fire_node::Muzzle, specials: &Specials,
         rng: &mut Rng, events: &mut Vec<SimEvent>, impact_rules: &mut Vec<(usize, super::damage::ImpactRule)>)
     {
-        use sta_content::stock_special::Aura;
         use super::damage::ImpactRule;
 
         let &Launch { tick, db, units, teams, subsystems, upgrades, u, def, w, i, turret, damage_factor, enhancer, chant } = volley;
@@ -685,12 +684,15 @@ impl Weapons {
             hardpoint: i as u8,
             target: Target::Entity(t.id),
         });
+        let misses = |rng: &mut Rng| super::hit_roll::shot_misses(db, specials, units, teams, subsystems, tick, u, w, t, enhancer, rng);
         // Most ordnance with an effect of its own acts at its target in its first update: it does not fly, hits nothing
         // and does no damage of its own; the others fly on to their hit ([`crate::Sim::land_hit_effects`]) (read from the
-        // executables, static). An area launcher asks no hit roll for it. A `cannonimp` does, except at a stored point;
-        // STA64 leaves that out (todo). A moon or a wreck a cannon finds for its energy is a target like any other.
+        // executables, static). An area launcher asks no hit roll for it, a `cannonimp` does except at a stored point
+        // (read from the hooks, static). A moon or a wreck a cannon finds for its energy is a target like any other.
         if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
-            self.landings.push(Landed::new(u, w, Landing::On(t.id)));
+            if !super::hit_roll::special_rolls(db, w) || !misses(rng) {
+                self.landings.push(Landed::new(u, w, Landing::On(t.id)));
+            }
             return;
         }
         if crate::combat::cannon_targets::spares(db, w, t) {
@@ -701,25 +703,10 @@ impl Weapons {
         // A chant does not change the hit roll (`HitModifier` has no effect in any game,
         // read from the executable, static).
         let features = db.weapon_features(w);
-        let interference = specials.auras(db, units, tick, t, teams)
-            .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
-            .max().unwrap_or(Fixed::ZERO);
-        let chance = if features.weapon_hit_roll {
-            // `engines_held` also counts Armada I's stasis hold, which the Armada II family
-            // gets only from a special whose ordnance has Armada I's stasis class; whether
-            // the original clears the engines flag there is not traced (todo).
-            let state = super::hit_roll::TargetState {
-                engines_online: !t.flags.contains(UnitFlags::ENGINES_OFF) && !specials.engines_held(t.id, tick),
-                derelict: subsystems.get(t.id).is_some_and(|r| r.derelict),
-            };
-            super::hit_roll::hit_chance(db, w, u, t, state)
-        } else {
-            (interference > Fixed::ZERO && t.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
-        };
         let shot_nodes = |aim: Option<u16>| (muzzle.index().is_some() || aim.is_some()).then_some(SimEvent::ShotNodes {
             shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, firing: muzzle.index(), aim,
         });
-        if super::hit_roll::misses(db, w, chance, interference, enhancer, || draw(rng)) {
+        if misses(rng) {
             // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
             events.extend(shot_nodes(None));
             return;
