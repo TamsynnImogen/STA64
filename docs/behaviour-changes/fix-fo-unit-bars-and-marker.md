@@ -1,4 +1,4 @@
-# PR #NNNN: Fleet Operations 3.x, 4 and Roots: when units show bars, the marker and their group number
+# PR #2790: Fleet Operations 3.x, 4 and Roots: when units show bars, the marker and their group number
 
 Evidence grade: measured in Fleet Operations 4 and Roots, read from the executable, static, for Fleet Operations 3.x, unless a row says otherwise. Armada I and stock Armada II are unchanged.
 
