@@ -13,11 +13,11 @@
 //!   the impact flare instead (`stock_flares.rs`).
 //! - **Explosion rings** raise none, whatever set them off: only ordnance asks for a cap (read from the executables,
 //!   static). Their `Hit` names no weapon.
-//! - **Hull-only torpedoes** (`damageMode` 1, Fleet Operations hooks): a torpedo that meets raised shields draws its cap
-//!   whatever its damage does there, also with no damage at all: the stock missile routine, which the hooks' own torpedo
-//!   class runs unchanged, asks for the craft, `ignoreShield`, the shields and the contact only (read from the executable
-//!   and the hooks, static; [`hull_only_torpedo`]). Other hits the shield absorbs nothing of draw none here (not
-//!   established).
+//! - **Torpedoes** (Armada II family): one that meets raised shields draws its cap whatever its damage does there, also
+//!   with no damage at all or with damage for the hull only (`damageMode` 1, Fleet Operations hooks): the stock missile
+//!   routine, which the hooks' own torpedo class runs unchanged, asks for the craft, `ignoreShield`, the shields and the
+//!   contact only (read from the executable and the hooks, static; [`asks_only_for_raised_shields`]). Other projectiles
+//!   the shield absorbs nothing of draw none here (not established).
 //! - **Beams** (the classes `stock_shots.rs` draws): when the beam first reaches its target, once per beam,
 //!   its pole at the beam's end; the pole follows the beam's end while the beam lives, then stays fixed in
 //!   the target's frame; a cap shorter than the beam ends early and never comes back (measured; the following
@@ -709,12 +709,10 @@ pub struct CapMesh;
 #[derive(Component)]
 pub struct CapVisual(pub Entity);
 
-/// Whether `def` is a torpedo of the Fleet Operations hooks whose damage goes past the shields (`damageMode` 1). Its cap
-/// asks only whether the shields are up where it lands (read from the executable and the hooks, static).
-fn hull_only_torpedo(profile: Profile, def: &WeaponDef) -> bool {
-    profile.has_fo_hook()
-        && sta_content::weapon::flies_as_torpedo(profile, &def.class.0)
-        && def.uni_ordnance.as_deref().is_some_and(|rule| rule.damage_mode == 1)
+/// Whether `def` is a torpedo of the Armada II family. Its cap asks only whether the shields are up where it lands, not
+/// what they absorb (read from the executable and the hooks, static).
+fn asks_only_for_raised_shields(profile: Profile, def: &WeaponDef) -> bool {
+    profile.is_armada2() && sta_content::weapon::flies_as_torpedo(profile, &def.class.0)
 }
 
 /// What the hits in `later` took from the pool that a hit on `target`'s side `facing` meets: the view shows the pool
@@ -778,7 +776,7 @@ pub(super) fn collect_hits(
         let sector = timeline.then(|| Sector::hit(&content.0, link.curr(), *target, *by, *weapon, *facing)).flatten();
         let [now, max] = unit.shields[usize::from(*facing).min(3)].map(|v| v.to_f32());
         // Its hit took nothing from the pool, so the level it met is the one after it.
-        let met_shield = hull_only_torpedo(content.0.profile(), def)
+        let met_shield = asks_only_for_raised_shields(content.0.profile(), def)
             && now + taken_later(&hits[index + 1..], *target, *facing, unit_features.is_some_and(|f| f.directional_shields)) > 0.0;
         if !absorbed_hit && !met_shield && sector.is_none() {
             continue;
