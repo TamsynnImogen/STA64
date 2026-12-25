@@ -532,6 +532,9 @@ Range and arc are tested once for the weapon, from the ship's centre.
   else from the first weapon slot's list. In Fleet Operations 3.x a ship
   without `extraWeaponHardpoints` gives such a weapon no list, so it never fires
   (interim, not measured in the game).
+- A weapon gained in play waits out its first `shotDelay` like any new weapon.
+  A ship that already has a weapon of the class named by `extraWeapon` does not
+  get a second one.
 - A Fleet Operations cannon with `HardpointShift` passes over the node it fired
   from last unless no other node is usable, so its shots alternate between its
   best two usable nodes; the end of its firing cycle starts it over.

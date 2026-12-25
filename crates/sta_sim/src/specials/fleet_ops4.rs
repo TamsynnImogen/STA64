@@ -39,6 +39,8 @@ pub(super) enum Status {
     /// A button (toggled) `resourceweapon`, special `.0` of its carrier (the `Order::Special`
     /// slot), that is switched on.
     ResourceOn(u8),
+    /// The granted regeneration the effect's weapon names is switched on (it runs beside its grant).
+    GrantRunning,
 }
 
 pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) -> bool {
@@ -64,6 +66,7 @@ pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) 
     }
     if matches!(status, Status::InitialCloak | Status::CloakShield) { return w.fleet_cloak.is_some(); }
     if status == Status::Reveal { return w.fleet_cloak_reveal > 0; }
+    if status == Status::GrantRunning { return w.unordered_regeneration.is_some(); }
     if status == Status::ExtraCooldown { return crate::combat::weapons::attacks_units(w); }
     if matches!(status, Status::Ramming(_)) { return w.a2_special.is_some_and(|rule| rule.effect.is_ram()); }
     let Some(rule) = w.uni_ordnance.as_deref() else { return false };
@@ -444,16 +447,27 @@ impl Sim {
                         if db.weapon(key).is_none() || db.unit(ship_def).is_none_or(|def| def.hardpoints.is_empty()) { continue; }
                         let status = A2Status::Fleet(Status::ExtraWeapon(key));
                         let full = db.unit(ship_def).is_some_and(|def| self.specials.assimilated(target).count() >= super::stock::extra_weapon_cap(def));
-                        if let Some(prior) = self.specials.a2.effects.iter_mut().find(|e| e.target == target && e.status == status) {
+                        if let Some(at) = self.specials.a2.effects.iter().position(|e| e.target == target && e.status == status) {
+                            let prior = &mut self.specials.a2.effects[at];
                             // Reset keeps the longer of the remaining and the new time; otherwise the
                             // new time is added (read from the hooks, static).
                             prior.until = if rule.extra_timer_reset { prior.until.max(until) } else { prior.until.saturating_add(ticks) };
                             prior.source = source;
                             prior.weapon = weapon;
+                            let until = prior.until;
+                            if let Some(on) = self.specials.a2.effects.iter_mut()
+                                .find(|e| e.target == target && e.weapon == key && e.status == A2Status::Fleet(Status::GrantRunning))
+                            {
+                                on.until = until;
+                            }
                             continue;
                         }
-                        // The add routine adds only below the class's `maxExtraWeapons`.
-                        if full { continue; }
+                        // The add routine adds only below the class's `maxExtraWeapons`, and never a weapon class
+                        // the unit already has, built in or taken (read from the executable, static).
+                        let aboard = db.unit(ship_def).is_some_and(|def| def.hardpoints.iter().any(|hp| hp.weapon.key == key))
+                            || self.specials.assimilated(target).any(|taken| taken == key);
+                        if full || aboard { continue; }
+                        self.start_granted_wait(db, target, key);
                         status
                     }
                     10 if rule.boarding_rate > Fixed::ZERO => {
@@ -485,10 +499,63 @@ impl Sim {
             return self.step_ram(db, effect, target);
         }
         match status {
+            Status::ExtraWeapon(granted) => {
+                self.step_granted_regeneration(db, effect, granted);
+                None
+            }
             Status::Drain { index, per_second } => {
                 self.apply_drain(effect, DRAIN[usize::from(index)], per_second / Fixed::from_int(TICK_HZ as i32))
             }
             _ => None,
+        }
+    }
+
+    /// A granted weapon is built like any other, so it starts on its first wait (read from the executable, static).
+    pub(crate) fn start_granted_wait(&mut self, db: &ContentDb, target: EntityId, weapon: ContentKey) {
+        // What is left of an earlier grant's reload went with that weapon.
+        self.specials.a2.effects.retain(|e| e.target != target || e.weapon != weapon || e.status != A2Status::Fleet(Status::ExtraCooldown));
+        let Some(w) = db.weapon(weapon).filter(|w| crate::combat::weapons::attacks_units(w)) else { return };
+        let wait = crate::combat::weapons::first_reload(db, w, &mut self.rng);
+        if wait > 0 {
+            self.specials.fleet_cool_extra(target, weapon, self.clock.saturating_add(wait));
+        }
+    }
+
+    /// One tick of a granted regeneration without `special`. The carrier triggers it on every tick, in a fight or
+    /// not, and each trigger switches it on or off: a unit with special energy left is healed every other tick. On
+    /// one without, the weapon switches itself off within the same tick, so the next trigger always switches it on.
+    /// While the carrier's weapons are down there is no trigger, and the weapon stays on or off as it was.
+    /// (Measured in Roots; Fleet Operations 3 and 4 inferred from the same engine class. Not measured, inferred:
+    /// that a destroyed or held weapon system blocks the trigger as switched-off weapons do, and stations.)
+    fn step_granted_regeneration(&mut self, db: &ContentDb, grant: Effect, weapon: ContentKey) {
+        let Some((w, rate)) = db.weapon(weapon).and_then(|w| Some((w, w.unordered_regeneration?))) else { return };
+        let id = grant.target;
+        let Some(unit) = self.units.get(id) else { return };
+        let Some(def) = db.unit(unit.def) else { return };
+        if unit.hull[0] <= Fixed::ZERO || unit.flags.contains(UnitFlags::DYING) || unit.is_unfinished()
+            || self.specials.stasis(id, self.clock)
+        {
+            return;
+        }
+        let running = Effect { target: id, source: id, weapon, until: grant.until, status: A2Status::Fleet(Status::GrantRunning) };
+        let same = |e: &Effect| e.target == id && e.weapon == weapon && e.status == running.status;
+        let was_on = self.specials.a2.effects.iter().any(same);
+        let triggered = self.trigger_allows(db, unit, def, w, Diplomacy::new(&self.players, &self.relations));
+        let on = if triggered { !was_on && self.specials.energy_left(id, def) >= w.energy_cost } else { was_on };
+        let mut stays = false;
+        if on {
+            let ticks = Fixed::from_int(TICK_HZ as i32);
+            self.specials.ensure_pool(id, def);
+            if let Some(energy) = self.specials.energy_mut(id) {
+                *energy = (*energy - w.energy_cost / ticks).max(Fixed::ZERO);
+            }
+            let full = self.regenerate_once(db, id, rate / ticks);
+            stays = !full && self.specials.energy_left(id, def) > Fixed::ZERO;
+        }
+        if stays && !was_on {
+            self.specials.a2.effects.push(running);
+        } else if !stays && was_on {
+            self.specials.a2.effects.retain(|e| !same(e));
         }
     }
 
@@ -571,6 +638,11 @@ mod tests {
 
     /// [`uni_sim`] with the class flagged `is_starbase` when `starbase`.
     fn uni_sim_with(profile: Profile, uni: UniOrdnanceDef, starbase: bool) -> (Sim, Arc<ContentDb>, EntityId, EntityId, ContentKey) {
+        uni_sim_of(profile, uni, |_, ship| ship.is_starbase = starbase)
+    }
+
+    /// [`uni_sim`] with the granted weapon and the ship class changed by `change`.
+    fn uni_sim_of(profile: Profile, uni: UniOrdnanceDef, change: impl FnOnce(&mut WeaponDef, &mut UnitDef)) -> (Sim, Arc<ContentDb>, EntityId, EntityId, ContentKey) {
         let mut weapon = WeaponDef::new("fixture_ray", "unibeam", WeaponKind::Beam);
         weapon.uni_ordnance = Some(Box::new(uni));
         let mut extra = WeaponDef::new("fixture_extra", "phaser", WeaponKind::Beam);
@@ -581,7 +653,7 @@ mod tests {
         ship.special_energy_max = Fixed::from_int(100);
         ship.stats.max_extra_weapons = Some(1);
         ship.hardpoints.push(Hardpoint { weapon: DefRef::new("fixture_ray"), node: String::new(), arc: None });
-        ship.is_starbase = starbase;
+        change(&mut extra, &mut ship);
         let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
             .weapon(weapon).weapon(extra).unit(ship).build().unwrap());
         let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "fixture".into(), control: Control::Human };
@@ -876,6 +948,152 @@ mod tests {
             let until: Vec<_> = sim.specials.a2.effects.iter()
                 .filter(|e| matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(_)))).map(|e| e.until).collect();
             assert_eq!(until, vec![expected * HZ], "{profile:?}");
+        }
+    }
+
+    const HOOKS: [Profile; 3] = [Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+    /// A grant of a regeneration without `special` at 60 points a second for 10 s, on a ship of 1000 hull with
+    /// `energy` special energy, 900 hull points short; the weapon costs `cost` a second.
+    fn regeneration_sim(profile: Profile, energy: i32, cost: i32) -> (Sim, Arc<ContentDb>, EntityId, EntityId, ContentKey) {
+        let mut uni = rule(1, &[(9, 1.0, 10.0)]);
+        uni.extra_weapon = Some("fixture_extra".into());
+        uni.extra_timer_reset = false;
+        let (mut sim, db, source, target, ray) = uni_sim_of(profile, uni, |extra, ship| {
+            *extra = WeaponDef::new("fixture_extra", "regeneration", WeaponKind::Beam);
+            extra.unordered_regeneration = Some(Fixed::from_int(60));
+            extra.energy_cost = Fixed::from_int(cost);
+            ship.hull = Fixed::from_int(1000);
+            ship.special_energy_max = Fixed::from_int(energy);
+        });
+        for id in [source, target] {
+            sim.units.get_mut(id).unwrap().hull[0] = Fixed::from_int(100);
+        }
+        hit(&mut sim, &db, source, target, ray);
+        (sim, db, source, target, ray)
+    }
+
+    fn hull(sim: &Sim, id: EntityId) -> Fixed {
+        sim.units.get(id).unwrap().hull[0]
+    }
+
+    #[test]
+    fn a_granted_regeneration_heals_at_half_rate_with_special_energy_and_at_full_rate_without() {
+        for profile in HOOKS {
+            for (energy, healed) in [(100, 300), (0, 600)] {
+                let (mut sim, db, source, target, _) = regeneration_sim(profile, energy, 0);
+                run(&mut sim, &db, 20 * HZ);
+                let gained = hull(&sim, target) - Fixed::from_int(100);
+                assert!((gained - Fixed::from_int(healed)).abs() <= Fixed::from_int(3), "{profile:?} energy {energy}: {gained:?}");
+                assert_eq!(hull(&sim, source), Fixed::from_int(100), "{profile:?}: a ship without the grant gains nothing");
+                assert_eq!(statuses(&sim, target), vec![], "{profile:?}: the weapon went with its grant");
+            }
+        }
+    }
+
+    #[test]
+    fn a_granted_regeneration_pays_its_energy_while_it_is_on_and_needs_its_cost_to_start() {
+        for profile in HOOKS {
+            let (mut sim, db, _, target, _) = regeneration_sim(profile, 100, 10);
+            run(&mut sim, &db, 2 * HZ);
+            assert!(near(energy(&sim, target), Fixed::from_int(90)), "{profile:?}: on for half the time");
+            *sim.specials.energy_mut(target).unwrap() = Fixed::from_int(5);
+            run(&mut sim, &db, 1);
+            let before = hull(&sim, target);
+            run(&mut sim, &db, HZ);
+            assert_eq!(hull(&sim, target), before, "{profile:?}: too little energy to switch on");
+        }
+    }
+
+    /// With the weapons switched off, an off weapon stays off, an on one heals on at the full rate.
+    #[test]
+    fn a_granted_regeneration_is_not_switched_while_the_weapons_are_off() {
+        for profile in HOOKS {
+            for (ticks_on, healed) in [(0, 0), (1, 60)] {
+                let (mut sim, db, _, target, _) = regeneration_sim(profile, 100, 0);
+                run(&mut sim, &db, ticks_on);
+                sim.set_flag(target, UnitFlags::WEAPONS_OFF, true);
+                let before = hull(&sim, target);
+                run(&mut sim, &db, HZ);
+                let gained = hull(&sim, target) - before;
+                assert!(near(gained, Fixed::from_int(healed)), "{profile:?} after {ticks_on} ticks: {gained:?}");
+                run(&mut sim, &db, 20 * HZ);
+                assert_eq!(statuses(&sim, target), vec![], "{profile:?}: it ends with the grant though it is on");
+                let ended = hull(&sim, target);
+                run(&mut sim, &db, HZ);
+                assert_eq!(hull(&sim, target), ended, "{profile:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_longer_grant_keeps_the_regeneration_as_it_is() {
+        for profile in HOOKS {
+            let (mut sim, db, source, target, ray) = regeneration_sim(profile, 100, 0);
+            run(&mut sim, &db, 1);
+            sim.set_flag(target, UnitFlags::WEAPONS_OFF, true);
+            hit(&mut sim, &db, source, target, ray);
+            run(&mut sim, &db, 12 * HZ);
+            let before = hull(&sim, target);
+            run(&mut sim, &db, HZ);
+            assert!(near(hull(&sim, target) - before, Fixed::from_int(60)), "{profile:?}: still on past the first grant's end");
+        }
+    }
+
+    #[test]
+    fn a_match_saved_with_a_granted_regeneration_switched_on_plays_on_the_same() {
+        for profile in HOOKS {
+            let (mut sim, db, _, target, _) = regeneration_sim(profile, 100, 0);
+            run(&mut sim, &db, 1);
+            assert!(statuses(&sim, target).contains(&Status::GrantRunning), "{profile:?}");
+            let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+            assert_eq!(loaded.digest(), sim.digest(), "{profile:?}");
+            for _ in 0..HZ {
+                sim.step(&[]);
+                loaded.step(&[]);
+            }
+            assert_eq!(loaded.digest(), sim.digest(), "{profile:?}");
+            assert!(hull(&sim, target) > Fixed::from_int(120), "{profile:?}: whole ticks run the weapon too");
+        }
+    }
+
+    #[test]
+    fn a_weapon_class_the_ship_already_has_is_not_granted() {
+        for profile in HOOKS {
+            let mut uni = rule(1, &[(9, 1.0, 10.0)]);
+            uni.extra_weapon = Some("fixture_extra".into());
+            for built_in in [false, true] {
+                let (mut sim, db, source, target, ray) = uni_sim_of(profile, uni.clone(), |_, ship| {
+                    if built_in {
+                        ship.hardpoints.push(Hardpoint { weapon: DefRef::new("fixture_extra"), node: String::new(), arc: None });
+                    }
+                });
+                hit(&mut sim, &db, source, target, ray);
+                assert_eq!(statuses(&sim, target).len(), usize::from(!built_in), "{profile:?} built in: {built_in}");
+            }
+        }
+    }
+
+    /// The first wait of a granted weapon, a new one for each grant.
+    #[test]
+    fn a_granted_weapon_starts_on_its_first_wait() {
+        for profile in HOOKS {
+            let mut uni = rule(1, &[(9, 1.0, 1.0)]);
+            uni.extra_weapon = Some("fixture_extra".into());
+            let (mut sim, db, source, target, ray) = uni_sim_of(profile, uni, |extra, _| {
+                extra.refire = 3 * HZ;
+                extra.initial_shot_delay_modifier = Some(Fixed::ONE);
+            });
+            let extra = db.key("fixture_extra").unwrap();
+            hit(&mut sim, &db, source, target, ray);
+            assert!(!sim.specials.fleet_extra_ready(target, extra, sim.clock + 3 * HZ - 1), "{profile:?}");
+            assert!(sim.specials.fleet_extra_ready(target, extra, sim.clock + 3 * HZ), "{profile:?}");
+            // The reload the first grant's weapon had left is gone with it.
+            sim.specials.fleet_cool_extra(target, extra, sim.clock + 100 * HZ);
+            run(&mut sim, &db, 2 * HZ);
+            hit(&mut sim, &db, source, target, ray);
+            assert!(sim.specials.fleet_extra_ready(target, extra, sim.clock + 3 * HZ), "{profile:?}: a new weapon, a new wait");
+            assert!(!sim.specials.fleet_extra_ready(target, extra, sim.clock + 3 * HZ - 1), "{profile:?}");
         }
     }
 

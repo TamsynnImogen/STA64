@@ -1039,6 +1039,10 @@ impl Sim {
             self.copy_preserved_weapons(db, &source, new);
             if options.transfer_extra_weapons {
                 self.specials.copy_fleet_extra_weapons(id, new, self.clock);
+                let gained: Vec<_> = self.specials.fleet_extra_weapons(new, self.clock).collect();
+                for weapon in gained {
+                    self.start_granted_wait(db, new, weapon);
+                }
             }
             self.link_replacement(new, source.def, original);
             let new_vessel = self.units.get(new).is_some_and(|unit| {
@@ -2330,6 +2334,27 @@ CrewCost = -30
                     assert_eq!(sim.specials.fleet_extra_weapons(output, until).count(), 0, "{profile:?}: and no more");
                 }
             }
+        }
+    }
+
+    /// A weapon the replacement takes over from a grant is a new one: it starts on its first wait.
+    #[test]
+    fn a_granted_weapon_waits_again_on_the_replacement() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for profile in [Fo3, FleetOps4, Fo4] {
+            let mut gun = WeaponDef::new("granted_gun", "phaser", WeaponKind::Beam);
+            gun.damage = Fixed::ONE;
+            gun.refire = 100;
+            gun.initial_shot_delay_modifier = Some(Fixed::ONE);
+            let (mut sim, db, old, new) = fixture_built(Some(profile), "craft", "", |_| {}, |builder| builder.weapon(gun));
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let gun = db.key("granted_gun").unwrap();
+            sim.specials.add_fleet_extra_weapon(source, gun, sim.clock + 3000);
+            assert!(sim.specials.fleet_extra_ready(source, gun, sim.clock));
+            sim.step(&[use_weapon(source, Target::None)]);
+            let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+            assert!(!sim.specials.fleet_extra_ready(output, gun, sim.clock + 90), "{profile:?}");
+            assert!(sim.specials.fleet_extra_ready(output, gun, sim.clock + 100), "{profile:?}");
         }
     }
 
