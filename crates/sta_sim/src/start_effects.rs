@@ -238,6 +238,7 @@ impl Sim {
     /// from the hooks, static).
     pub(crate) fn schedule_granted_replacement(&mut self, db: &ContentDb, id: EntityId, weapon: ContentKey) {
         self.forget_granted_replacement(id, weapon);
+        self.seed_granted_replacement(db, id, weapon);
         self.schedule_replacement(db, id, granted_slot(weapon), weapon);
     }
 

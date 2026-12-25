@@ -1429,6 +1429,13 @@ impl crate::Sim {
         }
     }
 
+    /// The special an order's `slot` names on `id`: its own ones first, then those it gained in play. The engine
+    /// adds a gained weapon to the same list its buttons and special orders read (read from the executable, static).
+    pub(crate) fn ordered_special<'a>(&self, db: &'a ContentDb, id: EntityId, slot: u8) -> Option<(usize, SpecialKind, &'a WeaponDef)> {
+        let def = db.unit(self.units.get(id)?.def)?;
+        with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot))
+    }
+
     /// Whether an engage of the unit's cloaking device passes the research test: the device's
     /// weapon must be researched by the unit's owner. Rule (read from the executables and the
     /// hook DLLs, static; every game): the engine's cloak ability check, behind every engage

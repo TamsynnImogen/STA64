@@ -1428,7 +1428,7 @@ pub(super) fn special_targeted(feed: &HudFeed, members: &[(EntityId, u8)]) -> Op
     let db = feed.content.as_deref()?;
     let need_target = |&(id, slot): &(EntityId, u8)| {
         let def = feed.def(feed.view.unit(id)?)?;
-        sta_sim::specials::specials_of(db, def).nth(usize::from(slot))
+        sta_sim::specials::specials_in_view(db, def, &feed.view, id).nth(usize::from(slot))
             .filter(|(kind, _)| *kind == sta_sim::specials::SpecialKind::Replace)
             .map(|(_, weapon)| weapon.base.need_target == Some(true))
     };

@@ -366,6 +366,16 @@ impl Sim {
         }
     }
 
+    /// A `replaceweapon` that `id` is given for a while starts on its first wait, as a built-in one does.
+    pub(crate) fn seed_granted_replacement(&mut self, db: &ContentDb, id: EntityId, weapon: ContentKey) {
+        if !crate::specials::rules::weapon_start(db.profile()).specials_wait { return; }
+        let Some(w) = db.weapon(weapon).filter(|w| w.replace.is_some()) else { return };
+        let wait = crate::combat::weapons::first_reload(db, w, &mut self.rng);
+        if wait > 0 {
+            self.replacements.seed_wait(id, granted_slot(weapon), self.clock.saturating_add(wait));
+        }
+    }
+
     /// The given `weapon` of `id` ends: its timers and child slots are in the weapon object the engine deletes.
     pub(crate) fn forget_granted_replacement(&mut self, id: EntityId, weapon: ContentKey) {
         self.start_effects.drop_slot(id, granted_slot(weapon));
@@ -811,7 +821,10 @@ impl Sim {
         for id in ids {
             let Some(source) = self.units.get(id).filter(|u| !player.is_player() || u.owner == player) else { continue };
             let Some(def) = db.unit(source.def) else { continue };
-            let Some((index, SpecialKind::Replace, weapon)) = specials_indexed(db, def).nth(slot as usize) else { continue };
+            let Some((mount, SpecialKind::Replace, weapon)) = self.ordered_special(db, id, slot) else { continue };
+            // A given one keeps its state under its own slot, which it shares with its timers.
+            let index = if mount < def.hardpoints.len() { mount } else { granted_slot(weapon.key) };
+            if self.replacement_weapon(db, id, index).is_none() { continue; }
             if db.profile().has_fo_hook() && !weapon.fleet_policy.override_subsystem
                 && (source.flags.contains(UnitFlags::WEAPONS_OFF)
                     || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock))

@@ -3036,35 +3036,58 @@ fn special_key(feed: &HudFeed, slot: u8) -> u8 {
         .unwrap_or_else(|| panic!("no button for slot {slot}")).key
 }
 
+/// The fake content with the replacement weapon `ui_swap`, `built_in` on the cruiser or on no unit.
+fn swap_content(profile: sta_content::Profile, built_in: bool, on: bool) -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    let mut builder = ContentDb::builder().profile(profile).features(fake.features().clone());
+    for weapon in fake.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    let raw = sta_odf::resolve("ui_swap", &mut |_| Some("classLabel = replaceweapon\nreplacement0class0 = fx_frigate\n".to_owned())).unwrap();
+    let mut swap = sta_content::WeaponDef::new("ui_swap", "replaceweapon", sta_content::WeaponKind::Beam);
+    swap.replace = sta_content::lifecycle::replace_def(&raw);
+    swap.base.special = Some(true);
+    swap.starts_toggled_on = on;
+    builder = builder.weapon(swap);
+    for unit in fake.units() {
+        let mut unit = unit.clone();
+        if built_in && unit.odf == "fx_cruiser" {
+            unit.hardpoints.push(sta_content::Hardpoint { weapon: DefRef::new("ui_swap"), node: String::new(), arc: None });
+        }
+        builder = builder.unit(unit);
+    }
+    Arc::new(builder.build().unwrap())
+}
+
 /// #2021: a replacement weapon whose definition starts it toggled on (`isToggledOn`) shows its button lit from the
 /// start; the same weapon without the key does not.
 #[test]
 fn a_replacement_weapon_that_starts_toggled_on_has_its_button_lit() {
     for on in [false, true] {
-        let fake = sta_content::fake::db();
-        let mut builder = ContentDb::builder().profile(sta_content::Profile::Fo4).features(fake.features().clone());
-        for weapon in fake.weapons() {
-            builder = builder.weapon(weapon.clone());
-        }
-        let raw = sta_odf::resolve("ui_swap", &mut |_| Some("classLabel = replaceweapon\nreplacement0class0 = fx_frigate\n".to_owned())).unwrap();
-        let mut swap = sta_content::WeaponDef::new("ui_swap", "replaceweapon", sta_content::WeaponKind::Beam);
-        swap.replace = sta_content::lifecycle::replace_def(&raw);
-        swap.base.special = Some(true);
-        swap.starts_toggled_on = on;
-        builder = builder.weapon(swap);
-        for unit in fake.units() {
-            let mut unit = unit.clone();
-            if unit.odf == "fx_cruiser" {
-                unit.hardpoints.push(sta_content::Hardpoint { weapon: DefRef::new("ui_swap"), node: String::new(), arc: None });
-            }
-            builder = builder.unit(unit);
-        }
-        let db = Arc::new(builder.build().unwrap());
+        let db = swap_content(sta_content::Profile::Fo4, true, on);
         let feed = feed(&db);
         let cruiser = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
         let slot = sta_sim::specials::specials_indexed(&db, cruiser).position(|(_, _, w)| w.odf == "ui_swap").unwrap() as u8;
         let key = special_key(&feed, slot);
         assert_eq!(special_lit(&feed, key), on, "isToggledOn = {on}");
+    }
+}
+
+/// #2745: a replacement weapon a hit gave its craft for a while has a button, and its press orders that weapon.
+#[test]
+fn a_given_replacement_weapon_has_a_button_that_orders_it() {
+    use crate::ui::hud::{commands::SpecialPress, model};
+    for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        let db = swap_content(profile, false, false);
+        let mut feed = feed(&db);
+        Arc::make_mut(&mut feed.view).a1_specials.assimilated = vec![(EntityId(1), db.key("ui_swap").unwrap())];
+        let cruiser = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
+        let slot = sta_sim::specials::specials_indexed(&db, cruiser).count() as u8;
+        let key = special_key(&feed, slot);
+        assert_eq!(model::special_targeted(&feed, &[(EntityId(1), slot)]), Some(false), "{profile:?}: pressed without a target");
+        let orders: Vec<_> = model::special_press(&feed, key, SpecialPress::Plain).into_iter().map(|(kind, _)| kind).collect();
+        let order = Order::Special { units: vec![EntityId(1)], slot, target: sta_sim::command::Target::None };
+        assert_eq!(orders, [CommandKind::Order(order)], "{profile:?}");
     }
 }
 

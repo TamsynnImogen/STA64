@@ -549,8 +549,9 @@ Range and arc are tested once for the weapon, from the ship's centre.
   the ship's weapons switched on (inferred, not measured).
 - A given `replaceweapon` with `replacementInstantPlayer`, `replacementInstantAI`
   or `replacementInstantDerelict` starts by itself. `replacementInstantDelay`
-  counts from the hit, so it has to be shorter than `extraWeaponTime`. When the
-  gift ends, its timers and its `concurrentChilds` slots are gone; the units it
+  counts from the hit, so it has to be shorter than `extraWeaponTime`. One with
+  a button can also be used by hand, once its first `shotDelay` wait has run;
+  both ways share its `concurrentChilds`. When the gift ends, its button, its timers and its `concurrentChilds` slots are gone; the units it
   made stay.
 - A Fleet Operations cannon with `HardpointShift` passes over the node it fired
   from last unless no other node is usable, so its shots alternate between its

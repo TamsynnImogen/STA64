@@ -1213,6 +1213,61 @@ mod tests {
         }
     }
 
+    /// Its button works while the unit has it, under the conditions of a built-in one, and shares its child slots
+    /// with its timers.
+    #[test]
+    fn a_granted_replaceweapon_answers_its_button() {
+        use crate::command::{Command, CommandKind, Order, Target};
+        // The slot of the button the player sees, and a press of it.
+        let slot = |sim: &Sim, db: &ContentDb, unit: EntityId| {
+            let def = db.unit(sim.units.get(unit).unwrap().def).unwrap();
+            crate::specials::specials_in_view(db, def, &sim.view(), unit).position(|(kind, _)| kind == crate::specials::SpecialKind::Replace)
+        };
+        let press = |sim: &mut Sim, db: &Arc<ContentDb>, unit: EntityId, slot: usize| {
+            *sim = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(db))).unwrap();
+            let kind = CommandKind::Order(Order::Special { units: vec![unit], slot: slot as u8, target: Target::None });
+            sim.apply_command(&Command { player: PlayerId(1), seq: 0, kind })
+        };
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let game = |by_itself: bool, change: &dyn Fn(&mut WeaponDef)| {
+                let mut uni = rule(1, &[(9, 1.0, 3.0)]);
+                uni.extra_weapon = Some("fixture_extra".into());
+                let (mut sim, db, source, target, ray) = uni_sim_of(profile, uni, |extra, _| {
+                    self_starting(extra, HZ, |o| (o.keep_owner, o.concurrent_children) = (true, 1));
+                    extra.replace.as_mut().unwrap().instant = [by_itself, false, false];
+                    change(extra);
+                });
+                assert_eq!(slot(&sim, &db, target), None, "{profile:?}: no weapon yet");
+                hit(&mut sim, &db, source, target, ray);
+                let at = slot(&sim, &db, target).expect("the given weapon has a slot");
+                (sim, db, target, at)
+            };
+            let (mut sim, db, target, at) = game(true, &|_| ());
+            assert!(press(&mut sim, &db, target, at), "{profile:?}");
+            assert_eq!(step_saved(&mut sim, &db, 1).len(), 2, "{profile:?}: its child");
+            assert!(!press(&mut sim, &db, target, at), "{profile:?}: the one child slot is taken");
+            assert_eq!(step_saved(&mut sim, &db, 2 * HZ).len(), 2, "{profile:?}: for its timer too");
+
+            let (mut sim, db, target, at) = game(false, &|_| ());
+            assert_eq!(step_saved(&mut sim, &db, 4 * HZ), [target], "{profile:?}: unused, and the grant is over");
+            assert_eq!(slot(&sim, &db, target), None, "{profile:?}");
+            assert!(!press(&mut sim, &db, target, at), "{profile:?}: gone with its grant");
+            assert_eq!(step_saved(&mut sim, &db, HZ), [target], "{profile:?}");
+
+            let (mut sim, db, target, at) = game(false, &|w| (w.refire, w.initial_shot_delay_modifier) = (HZ, Some(Fixed::ONE)));
+            step_saved(&mut sim, &db, HZ - 1);
+            assert!(!press(&mut sim, &db, target, at), "{profile:?}: still on its first wait");
+            step_saved(&mut sim, &db, 1);
+            assert!(press(&mut sim, &db, target, at), "{profile:?}: the first wait is over");
+
+            for overrides in [false, true] {
+                let (mut sim, db, target, at) = game(false, &|w| w.fleet_policy.override_cease_fire = overrides);
+                sim.fleet_ops4.rules.cease_fire_until = sim.clock + 100;
+                assert_eq!(press(&mut sim, &db, target, at), overrides, "{profile:?}: under a cease-fire");
+            }
+        }
+    }
+
     /// Without `replacementKeepOwner` it takes the place of its carrier.
     #[test]
     fn a_granted_replaceweapon_replaces_its_carrier() {
