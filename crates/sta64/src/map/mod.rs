@@ -2117,7 +2117,7 @@ fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Opti
             "STA64 {} map view\n{}\n\n{}\n\nleft click/drag select (Shift adds)  right click move\n\
              {camera}  Tab icons  middle-drag orbit  wheel zoom  F11 hide this\n\
              Shift+F11 selected craft's paths  Ctrl+F11 planner map",
-            env!("CARGO_PKG_VERSION"),
+            sta_vfs::build::version(),
             browser.mount_summary,
             browser.info
         );
