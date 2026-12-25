@@ -1163,8 +1163,7 @@ fn selected_feed(feed: &HudFeed, selected: Vec<sta_sim::EntityId>) -> HudFeed {
 /// Apply the displayed command's ODF mask to its recipients at issue time.
 pub(super) fn action_feed<'a>(state: Option<&StockState>, feed: &'a HudFeed, act: &Act) -> std::borrow::Cow<'a, HudFeed> {
     use std::borrow::Cow;
-    let Some(meta) = state.filter(|state| state.loaded && state.profile != Some(UiProfile::Armada1))
-        .and_then(|state| metadata(&state.native, act)) else {
+    let Some(meta) = toggles::palette(state).and_then(|state| metadata(&state.native, act)) else {
         return Cow::Borrowed(feed);
     };
     if meta.source.is_empty() && meta.source_not.is_empty() && !meta.source_any {
@@ -1188,8 +1187,7 @@ pub(super) fn action_feed<'a>(state: Option<&StockState>, feed: &'a HudFeed, act
 /// every selected unit the command goes to. False without the stock HUD's command
 /// data, where the key arms the pick as before.
 pub(super) fn key_executes_at_once(state: Option<&StockState>, feed: &HudFeed, act: &Act, target: Option<sta_sim::EntityId>) -> bool {
-    let Some(meta) = state.filter(|state| state.loaded && state.profile != Some(UiProfile::Armada1))
-        .and_then(|state| metadata(&state.native, act)) else {
+    let Some(meta) = toggles::palette(state).and_then(|state| metadata(&state.native, act)) else {
         return false;
     };
     let target = target.and_then(|id| feed.view.unit(id));

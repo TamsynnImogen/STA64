@@ -169,17 +169,30 @@ pub(crate) fn colour(odf: &Odf, key: &str) -> Option<Color> {
     ))
 }
 
-/// An ODF by name through the install's index, layered as [`NativeCommands::load`] always did (stock Armada II
-/// takes the first definition, every other profile the layered one).
-fn resolve_odf(vfs: &Vfs, index: &OdfIndex, a2_first: bool, name: &str) -> Option<Odf> {
+/// An ODF of the stock HUD by name, through the install's index: stock Armada II takes the first definition of a key
+/// (evidence not recorded), every other game the layered one; for Native that is our own choice.
+pub(super) fn resolve_odf(vfs: &Vfs, index: &OdfIndex, profile: Profile, name: &str) -> Option<Odf> {
     let fetch = |n: &str, version| index.load(vfs, n, version).map(String::into_bytes);
-    if a2_first { Odf::load_layered_first(name, fetch) } else { Odf::load_layered(name, fetch) }.ok()
+    match profile {
+        Profile::Sta2Classic => Odf::load_layered_first(name, fetch),
+        Profile::Native | Profile::Sta1Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Odf::load_layered(name, fetch),
+    }.ok()
+}
+
+/// Whether the game's palette takes keys and toggles from the command files: the command list's hotkey table, the
+/// commands' `isToggle` and the input map. Armada I has no command list; the Armada II family's palette reads them
+/// (read from the executable, static). Native reads them by our own choice.
+fn reads_command_keys(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta1Classic => false,
+        Profile::Native | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
 }
 
 /// The install's shared button ODF ([`BUTTON_ODF`]), resolved as [`NativeCommands::load`] resolves it.
 pub(crate) fn shared_button_odf(vfs: &Vfs) -> Option<Odf> {
     let (index, _) = OdfIndex::build(vfs);
-    resolve_odf(vfs, &index, Profile::detect(vfs) == Profile::Sta2Classic, BUTTON_ODF)
+    resolve_odf(vfs, &index, Profile::detect(vfs), BUTTON_ODF)
 }
 
 /// The pairs of a `commandHotkeys` list, in file order. The first string of a pair is the input action label, the
@@ -225,17 +238,15 @@ impl NativeCommands {
             warn!("stock HUD command ODF index: {warning}");
         }
         let profile = Profile::detect(vfs);
-        let a2_first = profile == Profile::Sta2Classic;
-        let resolve = |name: &str| resolve_odf(vfs, &index, a2_first, name);
+        let command_keys = reads_command_keys(profile);
+        let resolve = |name: &str| resolve_odf(vfs, &index, profile, name);
         let mut names = Vec::new();
         let mut listed = None;
         let mut hotkey_pairs = None;
         if let Some(all) = resolve("allcommands.odf") {
             names.extend(all.get_strs("commandNames").into_iter().map(str::to_owned));
             listed = Some(names.iter().map(|name| odf_stem(name)).collect());
-            // Armada I has no command list; the Armada II family's palette reads the table (read from the
-            // executable, static).
-            hotkey_pairs = (profile != Profile::Sta1Classic).then(|| hotkey_pairs_of(&all.get_strs("commandHotkeys"), &names));
+            hotkey_pairs = command_keys.then(|| hotkey_pairs_of(&all.get_strs("commandHotkeys"), &names));
         } else {
             warn!("stock HUD: allcommands.odf is missing; using available command ODFs");
         }
@@ -280,7 +291,7 @@ impl NativeCommands {
                     param: odf.get("param").and_then(|value| value.trim().parse().ok()),
                     display_trade: odf.get_bool("displayTrade").unwrap_or(false),
                     is_buy: odf.get_bool("isBuy").unwrap_or(false),
-                    is_toggle: profile != Profile::Sta1Classic && odf.get_bool("isToggle").unwrap_or(false),
+                    is_toggle: command_keys && odf.get_bool("isToggle").unwrap_or(false),
                     tooltip: odf.get_str("tooltip").map(str::to_owned),
                     // A command definition's verbose text is `verbose`; it never reads `verboseTooltip`
                     // (read from the executable, static).
@@ -291,7 +302,7 @@ impl NativeCommands {
         // A pair whose command did not load gives no hotkey.
         let hotkeys = hotkey_pairs.map(|pairs: Vec<CommandHotkey>| pairs.into_iter().filter(|pair| commands.contains_key(&pair.command)).collect());
         // The Armada II family reads the input map once at start, whether or not a table names its controls.
-        let input_map = (profile != Profile::Sta1Classic).then(|| read_input_map(vfs)).flatten();
+        let input_map = command_keys.then(|| read_input_map(vfs)).flatten();
         Self {
             commands,
             groups: groups.into_iter().collect(),
