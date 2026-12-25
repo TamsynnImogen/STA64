@@ -70,7 +70,7 @@ pub struct Stored {
     pub bindings: KeyBindings,
     pub max_selection: MaxSelection,
     pub lcars: bool,
-    pub settings: crate::frontend::screens::Settings,
+    pub settings: crate::shared::settings::Settings,
     pub intro: bool,
 }
 
@@ -80,7 +80,7 @@ impl Default for Stored {
             bindings: KeyBindings::default(),
             max_selection: MaxSelection::default(),
             lcars: false,
-            settings: crate::frontend::screens::Settings::default(),
+            settings: crate::shared::settings::Settings::default(),
             intro: true,
         }
     }
@@ -181,7 +181,7 @@ impl Stored {
                 }
                 "campaign_difficulty" => sta_content::Difficulty::from_key(value)
                     .map(|level| s.settings.campaign_difficulty = level).is_some(),
-                "window_size" => crate::frontend::screens::WindowSize::from_key(value)
+                "window_size" => crate::shared::settings::WindowSize::from_key(value)
                     .map(|size| s.settings.window_size = size).is_some(),
                 "hud_layout" => crate::ui::hud::stock::layout::HudFit::from_key(value)
                     .map(|fit| s.settings.hud_fit = fit).is_some(),
@@ -239,7 +239,7 @@ impl Stored {
 
     /// The file's text.
     pub fn to_text(&self) -> String {
-        use crate::frontend::screens::SettingKey as K;
+        use crate::shared::settings::SettingKey as K;
         let mut t = format!("# STA64 settings. Written by the game; edit while it is not running.\nversion = {VERSION}\n");
         let st = &self.settings;
         let _ = writeln!(t, "ui_profile = {}", if self.lcars { "lcars" } else { "stock" });
@@ -282,8 +282,8 @@ impl Stored {
     }
 }
 
-fn number_key(name: &str) -> crate::frontend::screens::SettingKey {
-    use crate::frontend::screens::SettingKey as K;
+fn number_key(name: &str) -> crate::shared::settings::SettingKey {
+    use crate::shared::settings::SettingKey as K;
     match name {
         "master" => K::MasterVolume,
         "music" => K::MusicVolume,
@@ -295,8 +295,8 @@ fn number_key(name: &str) -> crate::frontend::screens::SettingKey {
     }
 }
 
-fn flag_key(name: &str) -> crate::frontend::screens::SettingKey {
-    use crate::frontend::screens::SettingKey as K;
+fn flag_key(name: &str) -> crate::shared::settings::SettingKey {
+    use crate::shared::settings::SettingKey as K;
     match name {
         "fullscreen" => K::Fullscreen,
         "vsync" => K::Vsync,
@@ -471,7 +471,7 @@ impl Plugin for SettingsPlugin {
         if let Some(mut r) = world.get_resource_mut::<UiPreference>() {
             r.lcars = applied.lcars;
         }
-        if let Some(mut r) = world.get_resource_mut::<crate::frontend::screens::Settings>() {
+        if let Some(mut r) = world.get_resource_mut::<crate::shared::settings::Settings>() {
             *r = applied.settings.clone();
             r.lcars_ui = applied.lcars;
         }
@@ -506,7 +506,7 @@ fn current(store: &mut SettingsStore, world: &World) -> Stored {
         s.max_selection = *r;
     }
     let mut lcars = world.get_resource::<UiPreference>().map(|p| p.lcars);
-    if let Some(r) = world.get_resource::<crate::frontend::screens::Settings>() {
+    if let Some(r) = world.get_resource::<crate::shared::settings::Settings>() {
         s.settings = r.clone();
         lcars = lcars.or(Some(r.lcars_ui));
     }
@@ -581,7 +581,7 @@ fn save_on_exit(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frontend::screens::{SettingKey, Settings, WindowSize};
+    use crate::shared::settings::{SettingKey, Settings, WindowSize};
     use crate::platform::{ConfigOs, config_dir_in};
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -903,7 +903,7 @@ mod tests {
 
     #[test]
     fn armada_ii_options_read_legacy_scroll_and_persist_separate_levels() {
-        use crate::frontend::screens::SettingKey;
+        use crate::shared::settings::SettingKey;
         let (mut stored, warnings) = Stored::parse("scroll_speed = 62\n");
         assert!(warnings.is_empty());
         assert_eq!(stored.settings.number(SettingKey::KeyboardScrollSpeed), Some(62.0));

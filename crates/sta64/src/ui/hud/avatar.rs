@@ -130,7 +130,7 @@ pub(super) fn refresh(
     local: Option<Res<LocalPlayer>>,
     theme: Res<Theme>,
     stock: Option<Res<StockState>>,
-    scene: Option<Res<crate::frontend::scene::MenuScene>>,
+    scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
     menu: Option<Res<crate::ui::ingame_menu::InGameMenu>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     mut state: ResMut<ChoiceState>,

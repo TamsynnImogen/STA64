@@ -61,7 +61,7 @@ pub const MENU_Z: i32 = 960;
 use crate::app::{AppState, GameSet};
 use crate::clock::AnimClock;
 use crate::diagnostics::Diagnostics;
-use crate::frontend::screens::Settings;
+use crate::shared::settings::Settings;
 use crate::frontend::screens::stock::{self, Grade, OptionsTab, Region, StockBox};
 use crate::frontend::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::game::flow::LeaveMatch;
