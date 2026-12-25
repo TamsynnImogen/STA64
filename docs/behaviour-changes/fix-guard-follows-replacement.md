@@ -1,4 +1,4 @@
-# PR #0000: Guards follow a ward that is replaced
+# PR #2810: Guards follow a ward that is replaced
 
 A replacement weapon (or a mission script's `ReplaceObject`) swaps a ship or station for another object. STA64 ended the order of every craft that guarded the old one, so guards of ships that change class on their own were left behind.
 
