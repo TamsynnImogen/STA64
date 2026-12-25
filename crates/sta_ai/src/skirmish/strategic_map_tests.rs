@@ -270,6 +270,12 @@ fn content(profile: Profile, settings: Settings) -> Arc<ContentDb> {
         }
         b = b.unit(u);
     }
+    for (odf, class, controlled) in [("fx_pod", "pod", true), ("fx_dumb_pod", "pod", false), ("fx_base", "starbase", true), ("fx_dumb_base", "starbase", false)] {
+        let mut u = sta_content::UnitDef::new(odf, class);
+        u.controller = controlled.then_some(sta_content::Controller::Starbase);
+        u.orders_refused = !controlled;
+        b = b.unit(u);
+    }
     Arc::new(b.build().unwrap().with_strategic_map(settings))
 }
 
@@ -407,4 +413,19 @@ fn a_saved_strategic_map_restores_and_continues_as_before() {
     // A map of another size does not take the record.
     let mut other = controller(&content(Profile::Fo4, Settings { threat_map_resolution: Some(500), ..settings() }));
     assert!(other.restore_state(&saved).is_err());
+}
+
+/// Whatever runs a controller marks the ground under it: a pod and a station too, but none without a controller, and no
+/// enemy's.
+#[test]
+fn everything_with_a_controller_explores_the_ground_under_it() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile, settings());
+        let mut ai = controller(&db);
+        let units = [(1, ME, "fx_pod", at(-3500, 3500)), (2, ME, "fx_base", at(500, 500)), (3, FRIEND, "fx_pod", at(1500, 500)),
+            (4, ME, "fx_dumb_pod", at(-2500, -2500)), (5, ME, "fx_dumb_base", at(-500, -2500)), (6, FOE, "fx_pod", at(2500, -2500))];
+        ai.think(&view(&db, 1, &units), &[], &mut Vec::new());
+        let m = ai.strategic_map().unwrap();
+        assert_eq!(units.map(|(_, _, _, pos)| m.is_explored(pos)), [true, true, true, false, false, false], "{profile:?}");
+    }
 }
