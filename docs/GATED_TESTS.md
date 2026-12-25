@@ -53,7 +53,9 @@ how many tests passed, failed and were skipped. The tests write only to temporar
 the installs are read only. `tools/gated.local` holds paths of your machine and is never committed. Before each group
 the runner unsets every exported `STA64_TEST_*` and `STA64_GPU_*` variable and gives the group's own in cargo's
 forced `env` form, so only that group's variables are in effect (`--dry-run` shows it). A value in the local file
-must not contain a double quote or a backslash; the runner says which line if it does.
+must not contain a double quote or a backslash; the runner says which line if it does. The build goes into the folder
+`CARGO_TARGET_DIR` names, else into this worktree's `target/`. Without the client it takes the wrapper's light slot.
+`tools/run-gated-selftest.sh` checks the runner without building anything.
 
 The filter finds the tests with `install` in their name; a few gated tests lack it and are not run by the runner
 until they are renamed (a follow-up), and an `#[ignore]`d gated test is never run by it. A successful test with a
