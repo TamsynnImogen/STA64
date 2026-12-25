@@ -38,7 +38,9 @@
 //!   from its owner's strategic grid and expands the search around the order's origin.
 //! - **Attack without a target** (`AttackAny`): take the best enemy in sensor
 //!   range, approach and fight it, take the next after it dies, and stop when
-//!   none is seen. Not an attack-move. Low autonomy's end state (the engine
+//!   none is seen. Not an attack-move. In the Armada II family an attack whose target dies, loses
+//!   its crew or changes sides goes on as one (`Sim::lose_targets`); at green alert it ends, at
+//!   yellow the craft closes in but fires only as its opportunity fire does (measured in Roots). Low autonomy's end state (the engine
 //!   probably holds) is not measured; every autonomy stops here.
 //! - **Attack at a point** (`AttackPoint`; also the player's armed Attack on open
 //!   space, #1151): fly to within weapon range minus 50 of the point at combat
@@ -255,6 +257,10 @@ impl Scripted {
         if self.rows.get(id).is_none() {
             self.rows.insert(id, Job::AttackAny);
         }
+    }
+    /// The craft that attack without a target, ascending.
+    pub(crate) fn attacking_without_a_target(&self) -> Vec<EntityId> {
+        self.rows.iter().filter_map(|(id, job)| matches!(job, Job::AttackAny).then_some(id)).collect()
     }
     pub(crate) fn tactical_attack(&mut self, ids: &[EntityId]) {
         for &id in ids {
@@ -759,6 +765,19 @@ impl Sim {
                     let seen = seats.then(|| visibility.iter().find(|(p, _)| *p == owner).map_or(&[][..], |(_, ids)| ids.as_slice()));
                     let derelicts = targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
                     let derelicts = if matches!(job, Job::SearchAndDestroy) { derelicts.searching() } else { derelicts };
+                    // Armada II family: an attack without a target looks for none at green, and at yellow only
+                    // for the best-scoring one (measured in Roots but for the score, which is static).
+                    let level = if matches!(job, Job::AttackAny) && crate::combat::rules::an_attack_outlives_its_target(db.profile()) {
+                        self.alerts.state(id)
+                    } else {
+                        crate::command::AlertState::Red
+                    };
+                    if level == crate::command::AlertState::Green {
+                        self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
+                        self.set_target(id, None);
+                        self.scripted.remove(id);
+                        continue;
+                    }
                     // A target marked invalid for the craft's team is no pick (`combat::invalid_target`).
                     let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t);
                     // The current target is kept within the same scan reach the picks test (3D in the
@@ -768,7 +787,7 @@ impl Sim {
                     // below the floor is no best.
                     let pick = current.or_else(|| {
                         targeting::best(&db, u, reach, false, self.units.iter().filter(|t| ok(t)))
-                            .or_else(|| db.profile().is_armada2().then(|| targeting::nearest(&db, u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
+                            .or_else(|| (db.profile().is_armada2() && level == crate::command::AlertState::Red).then(|| targeting::nearest(&db, u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
                             .map(|t| t.id)
                     }).or_else(|| {
                         // No living enemy: a computer's unit stays on the target that became a derelict.

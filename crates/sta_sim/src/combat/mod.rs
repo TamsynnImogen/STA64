@@ -63,6 +63,8 @@ mod automatic_target_tests;
 #[cfg(test)]
 mod targeting_tests;
 #[cfg(test)]
+mod lost_target_tests;
+#[cfg(test)]
 mod special_fire_tests;
 #[cfg(test)]
 mod shot_energy_tests;
