@@ -789,7 +789,7 @@ fn the_pods_of_a_station_leave_the_old_sides_business_with_it() {
         sim.step(&[]);
     }
     let pod = sim.production.research_rows()[0].0;
-    sim.units.get_mut(pod).unwrap().crew.as_mut().unwrap()[0] = Fixed::from_int(40);
+    sim.units.get_mut(pod).unwrap().crew = Some([40, 100].map(Fixed::from_int));
     accepted(&mut sim, &[order(0, Order::Recrew { units: vec![pod], on: Some(true) })]);
     let running = |s: &Sim| s.is_recrewing(pod);
     let scene = |what, sim| crate::snapshot::hand_over::Scene { what, units: &[lab, pod], state: &running, ticks: [1, 10], after: 3 }.hand_over(sim);
