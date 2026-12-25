@@ -10,4 +10,4 @@
 - [ ] `[A2 FO3 FO4 Roots]` An area launcher without `special` that is built into a craft takes the ship's target like a gun; whether the original lets it search around the ship is not established.
 - [x] `[FO3 FO4 Roots]` The button of a granted `replaceweapon` was missing and its order dropped (#2745). (done: `Sim::ordered_special`, combat/granted-replace)
 - [ ] `[FO3 FO4 Roots]` A granted `resourceweapon` or point defence with a button does not answer its press: the order looks at built-in ones only. No weapon that Roots gives is one (read from data); the other two were not checked.
-- [ ] `[FO3 FO4 Roots]` A granted special with a button other than a `replaceweapon` is ready at once instead of on its first wait. No weapon that Roots gives in play is one (read from data).
+- [ ] `[FO3 FO4 Roots]` A granted special with a button (`buttonSlot` above zero) other than a `replaceweapon` is ready at once instead of on its first wait. No weapon that Roots gives in play is one (read from data).
