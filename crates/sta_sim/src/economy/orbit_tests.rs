@@ -677,3 +677,70 @@ fn a_refinery_with_an_offset_outline_is_unloaded_at_from_every_side() {
         }
     }
 }
+
+/// A loaded freighter whose dock entry, or whose place in the line, another station covers still unloads, from
+/// eight sides, and unloads again on the next trips.
+#[test]
+fn freighters_unload_with_a_yard_over_their_place_in_the_dock_line() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (x, z) in [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)] {
+            let mut sim = orbit_content(line_builder(profile));
+            let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(1200 * x, 1200 * z));
+            let port = spawn(&mut sim, "refinery", PlayerId(0), v(0, 0));
+            let miners = [0, 1, 2].map(|i| spawn(&mut sim, "fx_orbiter", PlayerId(0), v(1200 * x + 200, 1200 * z + 60 * i)));
+            // The yard stands over the entry of the dock itself.
+            let db = Arc::clone(sim.content().unwrap());
+            let station = sim.units.get(port).unwrap();
+            let def = sim.units.get(miners[0]).unwrap().def;
+            let entry = super::dock::Berth::of(&db, station).corridor(&db, def, station).expect("a guided dock").entry;
+            spawn(&mut sim, "cover", PlayerId(0), Vec3 { y: Fixed::ZERO, ..entry });
+            assert!(!crate::avoid::stopped_at_station_over(&db, &sim.units, sim.units.get(miners[0]).unwrap(), entry, port), "still far off");
+            sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Mine { units: miners.to_vec(), node: moon }) }]);
+            let mut trips = BTreeMap::new();
+            for _ in 0..20_000 {
+                for event in sim.step(&[]).events {
+                    if let SimEvent::MinerPhase { id, phase: MinerPhase::Unloading, .. } = event {
+                        *trips.entry(id).or_insert(0) += 1;
+                    }
+                }
+                if miners.iter().all(|id| trips.get(id).is_some_and(|&n| n >= 2)) {
+                    break;
+                }
+            }
+            assert!(miners.iter().all(|id| trips.get(id).is_some_and(|&n| n >= 2)), "{profile:?}, moon at ({x}, {z}): {trips:?}");
+        }
+    }
+}
+
+/// Beside an open dock line a station changes nothing: a craft that touches it has not arrived.
+#[test]
+fn a_station_beside_an_open_dock_line_is_no_place_to_wait() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = orbit_content(line_builder(profile));
+        let port = spawn(&mut sim, "refinery", PlayerId(0), v(0, 0));
+        let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(590, -400));
+        spawn(&mut sim, "cover", PlayerId(0), v(500, -400));
+        let db = Arc::clone(sim.content().unwrap());
+        let ship = sim.units.get(miner).unwrap();
+        let stopped = |place, own| crate::avoid::stopped_at_station_over(&db, &sim.units, ship, place, own);
+        assert!(stopped(v(500, -400), port), "{profile:?}: the covered place");
+        assert!(!stopped(v(0, -400), port), "{profile:?}: the open place");
+        assert!(!stopped(v(0, 0), port), "{profile:?}: its own dock never covers a place");
+    }
+}
+
+fn line_builder(profile: sta_content::Profile) -> sta_content::ContentBuilder {
+    let mut port = sta_content::UnitDef::new("refinery", "mining");
+    port.radius = Fixed::from_int(110);
+    port.hull = Fixed::from_int(500);
+    port.dock = Some(sta_content::def::LaunchPoint {
+        offset: (Fixed::from_int(18), Fixed::ZERO), height: Fixed::from_int(4),
+        dir: (Fixed::ZERO, Fixed::ONE), clear: port.radius, node: Some("bay".into()),
+    });
+    let mut cover = sta_content::UnitDef::new("cover", "shipyard");
+    cover.radius = Fixed::from_int(100);
+    cover.hull = Fixed::from_int(500);
+    orbit_builder(Some(profile), RANGE, Some(25)).unit(port).unit(cover)
+}
