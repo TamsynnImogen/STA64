@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use super::*;
 use crate::shared::mcp_seat::LEASE_TIME;
 use sta_content::map::MapObject;
@@ -188,6 +186,7 @@ fn expired_lease_drops_pending_orders() {
 fn stdio_client_observes_and_moves_a_ship_through_the_game_schedule() {
     use std::process::{Command as Process, Stdio};
     use std::thread;
+    use std::time::Duration;
 
     let endpoint = std::env::temp_dir().join(format!("sta64-mcp-game-{}.json", std::process::id()));
     let (link, db, ours, theirs) = match_link();
