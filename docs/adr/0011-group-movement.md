@@ -4,7 +4,7 @@
 - **Date:** 2026-11-27, cut to its decisions 2026-12-25
 - **Deciders:** Cedric. G1 to G14: 2026-11-27 (#1278, recorded by #1314). G13,
   script fleets: 2026-12-15. G5, solids: 2026-12-20. G15: the intent
-  2026-12-21, the wording by merging #2418; cloaked craft 2026-12-21. G1,
+  on 2026-12-21, the wording on the PR (#2418); cloaked craft 2026-12-21. G1,
   wormholes (#2741), and G11, body size (#2684): accepted by merging. G3 and
   G12 read existing game and mod data and add no key; if they are read as
   modding decisions, Tammy approves them too.
