@@ -3841,8 +3841,8 @@ fn a_repair_team_and_a_ship_copier_can_miss() {
                     .unit(ship("caster", &["helper"])).unit(ship("target", &[])).weapon(weapon).build().unwrap());
                 let caster = spawn(&mut sim, "caster", 0, 0);
                 let target = spawn(&mut sim, "target", 0, 150);
-                let damaged = sim.units.get(target).unwrap().hull[1] / fixed(2);
-                sim.units.get_mut(target).unwrap().hull[0] = damaged;
+                // Not the engines: a target without them is always hit.
+                sim.edit_subsystem_damage(target, Subsystem::Sensors, fixed(100));
                 let mut events = sim.step(&[cast(0, caster, 0, Target::Entity(target))]).events.to_vec();
                 for _ in 0..3 {
                     events.extend(sim.step(&[]).events.iter().cloned());
@@ -3851,7 +3851,7 @@ fn a_repair_team_and_a_ship_copier_can_miss() {
                 let case = format!("{profile:?} {kind:?}, chance {chance:?}");
                 let took = match kind {
                     Kind::Gemini => events.iter().any(|event| matches!(event, SimEvent::Spawned { .. })),
-                    _ => sim.units.get(target).unwrap().hull[0] > damaged + fixed(1),
+                    _ => sim.subsystem_state(target, Subsystem::Sensors) == Some((true, Fixed::ZERO)),
                 };
                 assert_eq!(took, hits, "{case}");
                 let at = events.iter().find_map(|event| match event {
