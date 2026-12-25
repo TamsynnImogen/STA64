@@ -19,6 +19,8 @@
 //!   ([`crate::specials::Specials::passes_ordnance`]). Its warp speed is `warpInSpeed`, unless that
 //!   is [`KEEP_OWN_SPEED`]: the hooks write the craft's warp speed (not its impulse speed) and its
 //!   wish to warp, so a value at or below its impulse speed flies it at impulse, as here.
+//!   A script may still give it to a side: that stops it, as it stops any craft, so the wait
+//!   starts where it is, and the side that called it in gets it back when it is admitted.
 //! - Its order done, it waits [`ARRIVAL_HOLD`], then takes the admission test again: the 3.x
 //!   fleet cap unless `replacementIgnoreFleetCap`, the 4.0 and Roots tech test (with its capacity
 //!   requirements) unless `ignoreTechtree` or (4.0 only) the plan the computer owner held at the
@@ -73,7 +75,7 @@ pub(crate) enum Phase {
     Leaving,
 }
 
-/// One result in flight.
+/// One result in flight. Its unit belongs to the neutral owner, or to the side a script gave it to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Flight {
     /// The side it gets back when admitted.
@@ -120,7 +122,8 @@ impl WarpIns {
 
     /// The snapshot record, ascending id.
     pub(crate) fn rows(&self) -> Vec<(EntityId, Flight)> {
-        self.0.iter().map(|(id, flight)| (id, *flight)).collect()
+        let WarpIns(rows) = self;
+        rows.iter().map(|(id, flight)| (id, *flight)).collect()
     }
 
     /// `None` for rows out of order or repeated, or for one `valid` refuses.
@@ -183,6 +186,7 @@ impl Sim {
         let Some(unit) = self.units.get_mut(new).filter(|u| u.kind == EntityKind::Craft) else { return };
         let owner = unit.owner;
         unit.owner = NEUTRAL;
+        self.settle_perceived_owner(new);
         let speed_set = speed != KEEP_OWN_SPEED;
         if speed_set {
             self.edit_warp_speed(new, Some(speed));
@@ -250,12 +254,22 @@ impl Sim {
         }
     }
 
-    /// Admitted: the craft takes its side back and its own warp speed.
+    /// Admitted: the craft takes its side back and its own warp speed. The original gives the side
+    /// back with the routine a script's change of team uses, whichever side the craft has by then
+    /// (read from the hooks, static).
     fn end_warp_in(&mut self, id: EntityId, flight: Flight) {
-        self.warp_ins.remove(id);
-        if let Some(unit) = self.units.get_mut(id) {
+        if self.units.get(id).is_some_and(|unit| unit.owner != NEUTRAL) {
+            self.transfer_owner(PlayerId::SCRIPT, id, flight.owner);
+            // Left over from the flight without a side.
+            if self.perception.get(id) == Some(&NEUTRAL) {
+                self.perception.remove(id);
+            }
+        } else if let Some(unit) = self.units.get_mut(id) {
             unit.owner = flight.owner;
         }
+        self.warp_ins.remove(id);
+        self.settle_perceived_owner(id);
+        self.register_fleet_perception(id);
         if flight.speed_set {
             self.edit_warp_speed(id, None);
         }

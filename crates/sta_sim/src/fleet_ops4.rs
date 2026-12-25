@@ -27,7 +27,8 @@ pub(crate) struct State {
 
 impl State {
     pub(crate) fn record(&self) -> Record {
-        (self.fighters.iter().map(|(&id, &link)| (id, link)).collect(), self.ally_yards.iter().copied().collect())
+        let State { fighters, ally_yards, rules: _ /* a record of its own */ } = self;
+        (fighters.iter().map(|(&id, &link)| (id, link)).collect(), ally_yards.iter().copied().collect())
     }
 
     pub(crate) fn restore((fighters, yards): Record, db: Option<&ContentDb>, units: &Entities, now: Tick) -> Option<Self> {
@@ -85,7 +86,7 @@ impl MatchState {
             && self.retained_footprints.iter().all(|r| r.min.0 < r.max.0 && r.min.1 < r.max.1)
             && self.refit_log.iter().all(|(&id, row)| id == row.vessel && row.source < id
                 && row.log_id <= id && row.log_id != EntityId::NONE
-                && db.is_some_and(|db| db.unit(row.definition).is_some()))
+                && db.is_some_and(|db| db.unit(row.definition).is_some() && db.unit(row.entry).is_some()))
     }
 
     fn hash_into(&self, hash: &mut Fnv) {
@@ -102,21 +103,13 @@ impl MatchState {
             hash.u64(u64::from(row.owner.0));
             hash.u64(u64::from(row.definition.0));
             hash.u64(row.clock);
-            hash.u64(u64::from(row.evolved));
+            hash.u64(u64::from(row.entry.0));
+            hash.u64(row.origin as u64);
         }
     }
 }
 
 impl Sim {
-    pub(crate) fn log_fleet_replacement(&mut self, old: EntityId, new: EntityId, reuse: bool, evolved: bool) {
-        let Some(unit) = self.units.get(new) else { return };
-        let log = &mut self.fleet_ops4.rules.refit_log;
-        let log_id = if reuse { log.get(&old).map_or(old, |row| row.log_id) } else { new };
-        log.insert(new, crate::view::RefitRecord {
-            source: old, vessel: new, log_id, owner: unit.owner, definition: unit.def, clock: self.clock, evolved,
-        });
-    }
-
     pub(crate) fn fleet_cease_fire(&self) -> bool {
         self.clock < self.fleet_ops4.rules.cease_fire_until
     }

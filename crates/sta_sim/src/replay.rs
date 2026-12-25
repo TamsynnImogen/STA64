@@ -429,7 +429,7 @@ struct LegacyMap {
 impl From<LegacyMap> for MapDef {
     fn from(old: LegacyMap) -> Self {
         let LegacyMap { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts } = old;
-        Self { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, wormhole_names: Vec::new(), region_labels, belt_paths, belts, objective: Default::default(), a1_teams: Vec::new(), start_levels: Vec::new() }
+        Self { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, wormhole_names: Vec::new(), object_names: Vec::new(), region_labels, belt_paths, belts, objective: Default::default(), a1_teams: Vec::new(), start_levels: Vec::new() }
     }
 }
 
@@ -458,7 +458,7 @@ impl From<PreTeamsMap> for MapDef {
         Self {
             name: m.name, label: m.label, mission: m.mission, bounds: m.bounds, starts: m.starts,
             objects: m.objects, regions: m.regions, scenery: m.scenery, wormhole_links: m.wormhole_links,
-            wormhole_names: m.wormhole_names, region_labels: m.region_labels, belt_paths: m.belt_paths,
+            wormhole_names: m.wormhole_names, object_names: Vec::new(), region_labels: m.region_labels, belt_paths: m.belt_paths,
             belts: m.belts, objective: m.objective, a1_teams: Vec::new(), start_levels: Vec::new(),
         }
     }
@@ -1329,7 +1329,7 @@ mod tests {
             map: MapDef {
                 name: old.map.name, label: old.map.label, mission: old.map.mission, bounds: old.map.bounds, starts: old.map.starts,
                 objects: old.map.objects.into_iter().map(|o| sta_content::MapObject { odf: o.odf, owner: o.owner, pos: o.pos, heading: o.heading, label: o.label, initial: None }).collect(),
-                regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(), wormhole_names: Vec::new(), region_labels: Vec::new(), belt_paths: Vec::new(), belts: Vec::new(),
+                regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(), wormhole_names: Vec::new(), object_names: Vec::new(), region_labels: Vec::new(), belt_paths: Vec::new(), belts: Vec::new(),
                 objective: Default::default(), a1_teams: Vec::new(), start_levels: Vec::new(),
             },
             digests: old.digests, end_tick: old.end_tick, options: GameOptions::default(), starts: StartRec::Bare };

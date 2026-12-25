@@ -61,9 +61,8 @@ use sta_content::{ContentDb, PlanetRole, PopulationRules};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::command::Order;
-use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
-use crate::world::{Entity, EntityKind, Fnv, NEUTRAL};
+use crate::world::{Entity, Fnv, NEUTRAL};
 use crate::Sim;
 
 mod beam;
@@ -132,6 +131,33 @@ pub(crate) fn pod_of(db: &ContentDb, def: &sta_content::UnitDef) -> Option<Pod> 
     Some(Pod { party: c.party_size, orbit_range: c.orbit_range, delay: w.refire.max(1), speed })
 }
 
+/// Whether a script's crew write reaches a planet that has no crew yet (`SetCrew`).
+pub(crate) fn scripts_crew_planets(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // The call asks only whether the object is a craft, and planets are (read from the executable,
+        // static; the Fleet Operations hooks and Roots keep it).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not established.
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
+/// Whether a script's race write reaches a producer planet (`SetRace`).
+pub(crate) fn scripts_set_planet_race(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executable, static.
+        Profile::Sta2Classic => true,
+        // Not established.
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
 /// Whether a unit definition is a pod colony ship.
 pub fn is_pod_ship(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
     pod_of(db, def).is_some()
@@ -194,25 +220,10 @@ pub struct ColoniesRec {
 
 // ---- small rules, each tested ----
 
-/// Integer square root of a `u128` (Newton, exact floor).
-fn isqrt(n: u128) -> u128 {
-    if n < 2 {
-        return n;
-    }
-    let mut x = 1u128 << (128 - n.leading_zeros()).div_ceil(2);
-    loop {
-        let y = (x + n / x) >> 1;
-        if y >= x {
-            return x;
-        }
-        x = y;
-    }
-}
-
 /// Distance in 128-bit arithmetic so map-sized separations cannot wrap a 32.32 square.
 fn distance(a: Vec3, b: Vec3) -> Fixed {
     let square = |a: Fixed, b: Fixed| (i128::from(a.to_bits()) - i128::from(b.to_bits())).unsigned_abs().pow(2);
-    let d = isqrt(square(a.x, b.x).saturating_add(square(a.y, b.y)).saturating_add(square(a.z, b.z)));
+    let d = square(a.x, b.x).saturating_add(square(a.y, b.y)).saturating_add(square(a.z, b.z)).isqrt();
     Fixed::from_bits(i64::try_from(d).unwrap_or(i64::MAX))
 }
 
@@ -295,6 +306,11 @@ pub(crate) fn cancelled_population(at_start: Fixed, now: Fixed, launched: Fixed)
 }
 
 impl Colonies {
+    /// Whether `ship` is carrying out a colonize order.
+    pub(crate) fn is_colonizing(&self, ship: EntityId) -> bool {
+        self.ships.contains_key(&ship)
+    }
+
     /// Each landing colony ship's drawn scale, in entity order (`AppearanceView::landing_scales`).
     pub(crate) fn landing_scales(&self) -> Vec<(EntityId, Fixed)> {
         self.flights.landing_scales()
@@ -423,13 +439,15 @@ impl Colonies {
     }
 
     pub(crate) fn to_rec(&self) -> ColoniesRec {
+        let Colonies { planets, ships, beams: _ /* `beam_rec` */, flights: _ /* `flight_record` */ } = self;
         ColoniesRec {
             version: 1,
-            planets: self.planets.iter().map(|(id, r)| (*id, r.population.to_bits(), r.colonizer)).collect(),
-            ships: self
-                .ships
+            planets: planets.iter().map(|(&id, &PlanetRow { population, colonizer })| (id, population.to_bits(), colonizer)).collect(),
+            ships: ships
                 .iter()
-                .map(|(id, p)| (*id, p.planet, p.active, p.colonists_left.to_bits(), p.colonists_at_start.to_bits(), p.population_at_start.to_bits(), p.next_launch, p.made_row))
+                .map(|(&id, &ShipProc { planet, active, colonists_left, colonists_at_start, population_at_start, next_launch, made_row })| {
+                    (id, planet, active, colonists_left.to_bits(), colonists_at_start.to_bits(), population_at_start.to_bits(), next_launch, made_row)
+                })
                 .collect(),
         }
     }
@@ -766,35 +784,12 @@ impl Sim {
     /// the executable, static; measured on stock Armada II for the neutralized
     /// planet: ordered and automatic fire stop).
     pub(crate) fn hand_planet(&mut self, planet: EntityId, to: PlayerId) -> bool {
-        let relations = |sim: &Sim| -> Vec<(EntityId, (bool, bool))> {
-            let Some(seen) = sim.perceived_owner(planet) else { return Vec::new() };
-            let teams = Diplomacy::new(&sim.players, &sim.relations);
-            sim.weapons
-                .attacks()
-                .into_iter()
-                .filter(|&(_, target)| target == planet)
-                .filter_map(|(id, _)| {
-                    let owner = sim.units.get(id)?.owner;
-                    Some((id, (teams.is_enemy(owner, seen), teams.confirmed_ally(owner, seen))))
-                })
-                .collect()
-        };
-        let before = relations(self);
+        let before = self.views_of_target(planet);
         if !self.transfer_owner(PlayerId::SCRIPT, planet, to) {
             return false;
         }
         self.perception.remove(planet);
-        let after = relations(self);
-        for (id, relation) in before {
-            if after.contains(&(id, relation)) {
-                continue;
-            }
-            self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
-            if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft) {
-                u.target = None;
-            }
-            self.approach_warp.end(id);
-        }
+        self.end_attacks_under_a_new_view(planet, &before);
         true
     }
 

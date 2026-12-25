@@ -19,17 +19,17 @@ use sta_sim::{EntityId, Fixed, PlayerId, UnitView};
 
 use super::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
 use super::scene::MenuMap;
-use super::screens::{ScreenData, Settings, preview::PreviewCache};
+use super::screens::{ScreenData, preview::PreviewCache};
+use crate::shared::settings::Settings;
 use crate::app::{AppState, GameSet};
 use crate::game::flow::ActiveMatch;
 use crate::map::{Catalogue, PreparedMatch};
-use crate::sim_link::SimLink;
-use crate::ui::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
-use crate::ui::theme::{
-    ButtonClicked, Theme, ToggleChanged, WidgetState, button, disabled_button, font_role, kit_text,
-    toggle,
-};
-use crate::viewer::Mounted;
+use crate::shared::settings::DeploymentOptions as Options;
+use crate::sim_link::{SimLink, StepSim};
+use crate::render::sprite_font::{SpriteText, SpriteTextStyle, sprite_text_styled};
+use crate::ui::theme::{ButtonClicked, Theme, ToggleChanged, button, disabled_button, font_role, kit_text, toggle};
+use crate::shared::widgets::WidgetState;
+use crate::shared::mounted::Mounted;
 
 const ARRIVAL_SECONDS: f64 = 0.65;
 const TIPS: &[&str] = &[
@@ -38,23 +38,6 @@ const TIPS: &[&str] = &[
     "Scout before sending construction ships to an unprotected expansion.",
     "Pull damaged ships out of combat so they can fight again.",
 ];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Options {
-    pub cinematics: bool,
-    pub auto_entry: bool,
-    pub arrival: bool,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            cinematics: true,
-            auto_entry: false,
-            arrival: true,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Effect {
@@ -133,10 +116,7 @@ fn mobile(def: &UnitDef) -> bool {
 
 fn fleet(setup: &GameSetup, races: &Races, local: PlayerId) -> Vec<StartingShip> {
     // These profiles can replace their placeholder fleet once an avatar is chosen in-game.
-    if matches!(
-        setup.content.profile(),
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4
-    ) {
+    if setup.content.profile().has_fo_hook() {
         return Vec::new();
     }
     let Some(player) = setup.players.iter().find(|p| p.id == local) else {
@@ -348,8 +328,11 @@ impl Plugin for DeploymentPlugin {
             .add_systems(OnExit(AppState::Loading), clear)
             .add_systems(
                 Update,
-                (actions, refresh_controls).chain().in_set(GameSet::Ui),
-            );
+                // A click or key that enters the match counts in this frame's step of the load.
+                (actions.before_weak(crate::game::flow::drive_load), refresh_controls).chain().in_set(GameSet::Ui),
+            )
+            // The match stands still behind the briefing.
+            .configure_sets(Update, StepSim.run_if(not(resource_exists::<Deployment>)));
         visuals::register(app);
     }
 }
@@ -361,7 +344,7 @@ fn start(
     settings: Option<Res<Settings>>,
     data: Option<Res<ScreenData>>,
     mounted: Option<Res<Mounted>>,
-    strings: Option<Res<crate::ui::i18n::Strings>>,
+    strings: Option<Res<crate::shared::i18n::Strings>>,
     mission: Option<Res<crate::game::mission_host::MissionLaunch>>,
     pending_save: Option<Res<crate::save::PendingLoad>>,
     network: Option<Res<crate::game::net_match::NetStart>>,

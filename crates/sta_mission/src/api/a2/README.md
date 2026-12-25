@@ -215,7 +215,8 @@ integral ID and a finite Lua number; invalid arguments raise. A handle naming
 nothing live does nothing (the engine's guard, read from the executable,
 static); a unit with no content-defined energy pool is counted as unsupported.
 It queues an absolute SCRIPT `Edit::SetEnergy`; finite values saturate at the
-fixed-point boundary and the sim clamps to zero through the configured maximum.
+fixed-point boundary. The Armada II family stores the value as given, above the maximum or below
+zero, as the engine does (read from the executable, static); the next refill brings it back within the pool.
 Normal regeneration and cloak cost/drain still run in their usual tick phases.
 Maximum and refill rate come from the unit's resolved `maxSpecialEnergy` and
 `specialEnergyRate` ODF keys. Child/include overrides remain authoritative:

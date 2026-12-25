@@ -139,7 +139,7 @@ fn fly_from(mut u: Unit, p: &A1Params, legs: &[Vec3], secs: f64) -> Vec<S> {
     let last = *legs.last().unwrap();
     let mut out = Vec::new();
     for i in 0..(secs * TICK_HZ as f64) as u32 {
-        a1::step(&mut u, p, &queue, None, None);
+        a1::step(&mut u, p, &queue, None, None, None);
         if u.target.is_none() && !queue.is_empty() {
             u.target = Some(queue.remove(0));
         }
@@ -181,6 +181,20 @@ fn mean(xs: impl Iterator<Item = f64>) -> f64 {
 /// The steady turn rate of the authored block at speed `v`, degrees per second.
 fn rate_at(v: f64) -> f64 {
     num(a1::full_turn_rate(&play(), f(v))).to_degrees()
+}
+
+/// A craft on a detour has no queued legs, but the end of its whole course still decides on warp.
+#[test]
+fn a_craft_on_a_detour_keeps_warp_on_a_long_course() {
+    let top = |end: Option<Vec3>| {
+        let mut stats = class(A.0, A.1);
+        stats.too_close_for_warp = f(1000.0);
+        let mut u = craft(stats);
+        u.target = Some(pt(0.0, 900.0));
+        (0..240).map(|_| { a1::step(&mut u, &params(), &[], end, None, None); num(u.speed) }).fold(0.0, f64::max)
+    };
+    assert!(top(None) < 1.05 * IMPULSE, "a short course is flown at impulse");
+    assert!(top(Some(pt(0.0, 4000.0))) > 1.2 * IMPULSE, "a long one at warp");
 }
 
 #[test]
@@ -324,7 +338,7 @@ fn stopping_at_cruise_coasts_speed_times_the_lag() {
     let p = params();
     let start = u.pos.z;
     for _ in 0..(3 * TICK_HZ) {
-        a1::step(&mut u, &p, &[], None, None);
+        a1::step(&mut u, &p, &[], None, None, None);
     }
     let coast = num(u.pos.z - start);
     assert!((coast - A.0 * TAU).abs() < 0.03 * A.0 * TAU, "{coast}");
@@ -340,7 +354,7 @@ fn formation_throttle_slows_the_leader_at_warp_and_followers_take_its_live_speed
         unit.target = Some(pt(0.0, 5000.0));
         unit.speed = f(speed);
         for _ in 0..2 * TICK_HZ {
-            a1::step(&mut unit, &params(), &[], None, pace);
+            a1::step(&mut unit, &params(), &[], None, None, pace);
         }
         num(unit.speed)
     };
@@ -450,7 +464,7 @@ fn warp_distance_includes_the_height_to_the_destination() {
     let speed = |height| {
         let mut unit = craft(stats);
         unit.target = Some(Vec3 { y: f(height), ..pt(0.0, 300.0) });
-        a1::step(&mut unit, &params(), &[], None, None);
+        a1::step(&mut unit, &params(), &[], None, None, None);
         unit.speed
     };
     assert!(speed(300.0) > speed(0.0) * f(3.0));

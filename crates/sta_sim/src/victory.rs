@@ -354,8 +354,14 @@ impl Victory {
 
     /// The eliminated seats for the snapshot. The Armada I mode is not part of this row.
     pub fn to_rec(&self) -> VictoryRec {
+        let Victory {
+            eliminated,
+            // Records of their own.
+            undecided: _,
+            armada_one: _,
+        } = self;
         VictoryRec {
-            eliminated: self.eliminated.iter().map(|p| p.0).collect(),
+            eliminated: eliminated.iter().map(|p| p.0).collect(),
         }
     }
 
@@ -418,7 +424,7 @@ impl crate::Sim {
     /// under [`ArmadaOneVictory`], which has its own test, and in Native, which keeps STA64's rule
     /// that a derelict counts.
     fn seat_standing(&self) -> Option<(Vec<PlayerId>, Vec<PlayerId>)> {
-        let db = self.content.as_deref().filter(|db| db.profile() != sta_content::Profile::Native)?;
+        let db = self.content.as_deref().filter(|db| db.profile().is_original_game())?;
         if self.scripted_mission || self.victory.armada_one.is_some() {
             return None;
         }

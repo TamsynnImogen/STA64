@@ -326,6 +326,8 @@ fn every_armada_two_game_tallies_crew_dilithium_and_metal_deliveries() {
             let ship = spawn(&mut sim, "merchant", HOME, 10);
             assert!(command(&mut sim, ship, TradeAction::Load(resource)));
             until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount == n(40)));
+            let shown = sim.cargo_view().into_iter().find(|row| row.entity == ship).unwrap();
+            assert_eq!((shown.crew, shown.resource), (resource == TradeResource::Crew, resource.stock_slot()));
             assert!(command(&mut sim, ship, TradeAction::Destination(away)));
             until(&mut sim, |sim| hold(sim, ship).is_none());
         }
@@ -510,4 +512,15 @@ fn roots_sends_a_cargo_ship_back_to_its_route_after_a_gate() {
         assert_eq!(route.is_some(), trades, "{profile:?}: {route:?}");
         assert_eq!(target == Some(goal), !trades, "{profile:?}: {target:?}");
     }
+}
+
+/// A cargo ship on its way or at a dock, or a station of its route, changes sides.
+#[test]
+fn a_trading_ship_or_its_station_changes_sides() {
+    let (mut sim, _, home, away) = game_with(sta_content::Profile::Fo4);
+    let ship = spawn(&mut sim, "merchant", HOME, 100);
+    assert!(command(&mut sim, ship, TradeAction::Auto(home)));
+    assert!(command(&mut sim, ship, TradeAction::Auto(away)));
+    let docked = |s: &Sim| s.economy.traders.get(ship).is_some_and(|t| t.dock.is_some_and(|d| d.phase.is_some()));
+    crate::snapshot::hand_over::Scene { what: "trade", units: &[ship, home, away], state: &docked, ticks: [1800, 60], after: 3 }.hand_over(sim);
 }

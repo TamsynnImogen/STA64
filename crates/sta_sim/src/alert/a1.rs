@@ -40,6 +40,7 @@
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 use sta_content::ContentDb;
 
+use super::rules::{ComputerAtRed, idle_green_craft_flee};
 use crate::Sim;
 use crate::combat::targeting::Derelicts;
 use crate::command::{AlertState, Order};
@@ -75,8 +76,13 @@ impl Sim {
         self.script_ai_team(seat).unwrap_or_else(|| self.setup_computer_seat(seat))
     }
 
+    /// The match's seats no human drives ([`Sim::computer_seat`]), ascending.
+    pub(crate) fn computer_seats(&self) -> Vec<PlayerId> {
+        self.players.iter().map(|p| p.0).filter(|&seat| self.computer_seat(seat)).collect()
+    }
+
     /// The idle seats are read by the computer seats' idle rules (Armada I's engagement, the
-    /// Armada II family's pursuit, Roots' marker freighter). They are fixed by the setup, which
+    /// Armada II family's pursuit and freighters). They are fixed by the setup, which
     /// every peer and replay shares, so leaving them out of the digest hides no desync; they are
     /// hashed under Armada I only, as they were before the other readers came.
     pub(crate) fn hash_idle_seats(&self, h: &mut Fnv) {
@@ -91,7 +97,8 @@ impl Sim {
 
     /// Whether the last attacker of each unit must be kept for [`Sim::step_computer_engage`].
     pub(crate) fn a1_keeps_attackers(&self) -> bool {
-        self.armada1() && (!self.ai_seats.is_empty() || !self.idle_seats.is_empty())
+        self.content.as_deref().is_some_and(|db| ComputerAtRed::of(db.profile()) == ComputerAtRed::Engages)
+            && (!self.ai_seats.is_empty() || !self.idle_seats.is_empty())
     }
 
     /// Computer seats' idle craft at red take up the fight (see the module docs).
@@ -130,7 +137,7 @@ impl Sim {
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock);
-        let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for (id, range) in ready {
             let Some(u) = self.units.get(id) else { continue };
@@ -175,10 +182,7 @@ impl Sim {
 
     /// Send every idle green craft under threat to its shipyard.
     pub(crate) fn step_green_flee(&mut self) {
-        if !self.armada1() {
-            return;
-        }
-        let Some(db) = self.content.clone() else { return };
+        let Some(db) = self.content.clone().filter(|db| idle_green_craft_flee(db.profile())) else { return };
         let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         let threatened: Vec<&Entity> = self

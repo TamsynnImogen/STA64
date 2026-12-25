@@ -41,12 +41,108 @@ fn a_fleet_operations_press_while_engaging_decloaks_on_the_tick_after_the_cloak_
         ev.extend(run(&mut sim, &[], 30).into_iter().map(|(t, e)| (t + 11, e)));
         assert_eq!(cloak_events(&ev), [(30, true), (31, false)], "{profile:?}");
     }
-    // The stock device ignores it.
-    let (mut sim, c, _, _) = scene_in(Profile::Sta2Classic, "fx_cloaker_plain", 2000);
-    run(&mut sim, &[special(1, c, 0)], 10);
-    run(&mut sim, &[special(1, c, 0)], 1);
-    run(&mut sim, &[], 30);
-    assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked));
+}
+
+/// [`content_in`] with the profile's own switches and a `shotDelay` of 20 s on every cloaking device.
+fn slow_devices(profile: Profile) -> Arc<ContentDb> {
+    let base = content_tweaked(profile, |w| if SpecialKind::of(w) == Some(SpecialKind::Cloak) { w.refire = sta_core::seconds_to_ticks(20.0) }, |_| {});
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for u in base.units().cloned() {
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// The stock devices never wait for the weapon's `shotDelay`: not on a new ship, not before the
+/// decloak, not before the next engage.
+#[test]
+fn a_stock_cloak_has_no_wait_for_any_press() {
+    for profile in Profile::ALL {
+        for odf in ["fx_cloaker_plain", "fx_cloaker_phase"] {
+            let (mut sim, c, _, _) = scene_with(world_with(slow_devices(profile)), odf, 2000);
+            let mut press = |ticks, after: Option<CloakState>, what: &str| {
+                let ev = run(&mut sim, &[special(1, c, 0)], ticks);
+                assert!(!rejected(&ev), "{profile:?} {odf}: {what}");
+                assert_eq!(sim.specials.cloak_state(c), after, "{profile:?} {odf}: {what}");
+            };
+            press(30, Some(CloakState::Cloaked), "a new ship engages");
+            press(1, Some(CloakState::Disengaging(29)), "the tick after the cloak is full");
+            run(&mut sim, &[], 29);
+            assert_eq!(sim.specials.cloak_state(c), None, "{profile:?} {odf}");
+            let ev = run(&mut sim, &[special(1, c, 0)], 1);
+            assert!(!rejected(&ev), "{profile:?} {odf}: again at once");
+            assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Engaging(29)), "{profile:?} {odf}");
+        }
+    }
+}
+
+/// The Fleet Operations cloak waits its `shotDelay` once, from the start of a decloak to the next
+/// engage. The view says how long is left, for the button's sweep.
+#[test]
+fn a_fleet_operations_cloak_waits_only_before_it_engages_again() {
+    for profile in FLEET_PROFILES {
+        let (mut sim, c, _, _) = scene_with(world_with(slow_devices(profile)), "fx_cloaker_cool", 2000);
+        let left = |sim: &Sim| a2_special_wait_left(&sim.view(), c, 0);
+        assert!(!rejected(&run(&mut sim, &[special(1, c, 0)], 30)), "{profile:?}: a new ship engages");
+        assert_eq!((sim.specials.cloak_state(c), left(&sim)), (Some(CloakState::Cloaked), 0), "{profile:?}");
+        assert!(!rejected(&run(&mut sim, &[special(1, c, 0)], 1)), "{profile:?}: decloaks at once");
+        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Disengaging(29)), "{profile:?}");
+        // 20 s, up to 5 % more by the shot jitter.
+        let wait = left(&sim);
+        assert!((599..=630).contains(&wait), "{profile:?}: {wait}");
+        run(&mut sim, &[], 40);
+        assert_eq!(left(&sim), wait - 40, "{profile:?}");
+        assert!(rejected(&run(&mut sim, &[special(1, c, 0)], 1)), "{profile:?}: waits");
+        run(&mut sim, &[], wait - 41);
+        assert_eq!((sim.specials.cloak_state(c), left(&sim)), (None, 0), "{profile:?}: the refused press is forgotten");
+        assert!(!rejected(&run(&mut sim, &[special(1, c, 0)], 1)), "{profile:?}");
+        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Engaging(29)), "{profile:?}");
+    }
+}
+
+/// A press while a stock device engages is kept and decloaks the full cloak; one while it
+/// disengages engages again once the ship is visible. Two presses are one request.
+#[test]
+fn a_stock_cloak_keeps_a_press_made_while_it_changes() {
+    for profile in Profile::ALL {
+        for odf in ["fx_cloaker_plain", "fx_cloaker_phase"] {
+            let (mut sim, c, _, _) = scene_in(profile, odf, 2000);
+            let mut ev = run(&mut sim, &[special(1, c, 0)], 10);
+            for from in [10, 11] {
+                let press = run(&mut sim, &[special(1, c, 0)], 1);
+                assert!(!rejected(&press), "{profile:?} {odf}");
+                ev.extend(press.into_iter().map(|(t, e)| (t + from, e)));
+            }
+            let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(sim.content().unwrap().clone())).unwrap();
+            for tick in 0..60 {
+                assert_eq!(sim.step(&[]).view.digest, loaded.step(&[]).view.digest, "{profile:?} {odf}: tick {tick}");
+            }
+            assert_eq!(sim.specials.cloak_state(c), None, "{profile:?} {odf}: one decloak, nothing after it");
+            run(&mut sim, &[special(1, c, 0)], 30);
+            run(&mut sim, &[special(1, c, 0)], 5);
+            assert!(!rejected(&run(&mut sim, &[special(1, c, 0)], 1)), "{profile:?} {odf}");
+            assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Disengaging(_))), "{profile:?} {odf}");
+            run(&mut sim, &[], 25);
+            assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Engaging(_))), "{profile:?} {odf}: engages once visible");
+        }
+    }
+}
+
+/// A decloak from elsewhere uses the kept press up: the ship does not cloak again after it.
+#[test]
+fn a_decloak_uses_up_a_kept_press() {
+    for profile in Profile::ALL {
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_plain", 2000);
+        run(&mut sim, &[special(1, c, 0)], 10);
+        run(&mut sim, &[special(1, c, 0)], 20);
+        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}");
+        assert!(!rejected(&run(&mut sim, &[script_cloak(c, false)], 1)), "{profile:?}");
+        run(&mut sim, &[], 60);
+        assert_eq!(sim.specials.cloak_state(c), None, "{profile:?}");
+    }
 }
 
 #[test]
@@ -85,11 +181,15 @@ fn an_immediate_cloak_keeps_a_fleet_operations_request_which_then_decloaks() {
         assert_eq!(cloak_events(&ev), [(1, true), (1, false)], "{profile:?}: the kept request decloaks on the next step");
         assert!(sim.specials.to_rec().recloak.len() == 1, "{profile:?}: a normal decloak");
     }
-    // A stock device holds no request: nothing follows the jump.
+    // A stock device without a request: nothing follows the jump. With a kept press it decloaks.
     let (mut sim, c, _, _) = scene_in(Profile::Sta2Classic, "fx_cloaker_plain", 2000);
     let immediate = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::ImmediateCloak(c)) };
-    let ev = run(&mut sim, &[immediate], 3);
+    let ev = run(&mut sim, std::slice::from_ref(&immediate), 3);
     assert_eq!(cloak_events(&ev), [(1, true)]);
+    let (mut sim, c, _, _) = scene_in(Profile::Sta2Classic, "fx_cloaker_plain", 2000);
+    run(&mut sim, &[special(1, c, 0)], 5);
+    run(&mut sim, &[special(1, c, 0)], 1);
+    assert_eq!(cloak_events(&run(&mut sim, &[immediate], 3)), [(1, true), (1, false)]);
 }
 
 #[test]
@@ -245,6 +345,42 @@ fn a_destroyed_weapons_system_stays_off_when_the_cloak_hold_lifts() {
         run(&mut sim, &[cloak(1, c, false)], 40);
         assert_eq!(sim.specials.cloak_state(c), None, "{profile:?}");
         assert!(sim.unit(c).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), "{profile:?}: still off after the cloak");
+    }
+}
+
+/// Weapons that were off when the cloak engaged and come back on under it do not fire: the cloak holds them until
+/// the ship is visible again.
+#[test]
+fn weapons_that_come_back_on_under_a_cloak_stay_held() {
+    use crate::command::Subsystem;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for repaired in [true, false] {
+            let what = format!("{profile:?}, repaired {repaired}");
+            let db = content_tweaked(profile, |_| {}, |u| if u.odf == "fx_cloaker_plain" {
+                u.system_hit_points[crate::combat::damage::system(Subsystem::Weapons)] = Fixed::from_int(40);
+            });
+            let (mut sim, c, _, _) = scene_with(world_with(db), "fx_cloaker_plain", 300);
+            let off = if repaired {
+                Edit::SubsystemDamage(c, Subsystem::Weapons, Fixed::from_int(40))
+            } else {
+                Edit::Subsystem(c, Subsystem::Weapons, false)
+            };
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &off), "{what}");
+            run(&mut sim, &[cloak(1, c, true)], 40);
+            assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{what}");
+            assert!(sim.specials.muted.is_empty(), "{what}: the engage had nothing to hold");
+            if repaired {
+                sim.yard_repair_system(c, crate::combat::damage::system(Subsystem::Weapons), Fixed::from_int(40));
+            } else {
+                assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Subsystem(c, Subsystem::Weapons, true)), "{what}");
+            }
+            // The engage took the alert down; on red the ship fires at the enemy beside it whenever it may.
+            let red = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Alert { units: vec![c], level: crate::command::AlertState::Red }) };
+            assert!(fired_by(&run(&mut sim, &[red], 200), c).is_empty(), "{what}: held");
+            assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{what}");
+            assert!(sim.specials.muted.get(c).is_some(), "{what}: by the cloak");
+            assert!(!fired_by(&run(&mut sim, &[cloak(1, c, false)], 300), c).is_empty(), "{what}: fires once visible");
+        }
     }
 }
 

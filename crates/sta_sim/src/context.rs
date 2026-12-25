@@ -1,5 +1,5 @@
 //! Context orders: what a player's right-click on a unit means for the
-//! selection (UI-14). The client's input (`sta64::input`) and the bench's
+//! selection (UI-14). The client's input (`sta64_ui::input`) and the bench's
 //! `rclick` both ask [`context_order`], so the rule lives once, here.
 //!
 //! The rule is the originals' group vote (stock Armada II 1.1 and Fleet
@@ -48,6 +48,7 @@ use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed};
 
 use crate::command::{Order, Target, TradeAction};
+use crate::repair::rules::{YardOwner, YardRules};
 use crate::view::{Relation, UnitFlags, WorldView};
 use crate::world::EntityKind;
 use crate::PlayerId;
@@ -103,13 +104,20 @@ pub fn mines_ships(db: &ContentDb, view: &WorldView, id: EntityId, target: Entit
         && t.hull[0] > Fixed::ZERO
         && db.unit(t.def).is_some_and(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station))
         && db.unit(u.def).is_some_and(|d| d.weapon_for_ships.is_some())
-        && is_enemy(view, u.owner, t.owner)
+        && is_enemy(view, u.owner, clicked_owner(Some(db), view, t))
+}
+
+/// Whether the unit's race may trade: its current race, not its class's, as the sim's trade rules
+/// ask it (read from the executable, static). A captured or scripted unit may have changed race.
+pub fn may_trade(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
+    let races = &view.attrs.races;
+    let current = races.binary_search_by_key(&id, |row| row.0).ok().map(|i| races[i].1.as_str());
+    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| db.can_trade(current.unwrap_or(&d.race)))
 }
 
 fn is_cargo_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
-    view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| {
-        db.can_trade(&d.race) && d.trade_cargo_capacity.is_some_and(|v| v > Fixed::ZERO)
-    })
+    may_trade(db, view, id)
+        && view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.trade_cargo_capacity.is_some_and(|v| v > Fixed::ZERO))
 }
 
 /// Armed for the vote, as the sim's `Order::Attack` takes it
@@ -151,19 +159,19 @@ fn is_repair_ship(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| d.class.0.eq_ignore_ascii_case("repairship"))
 }
 
-/// Client-side yard admission. The sim rechecks ownership, completion and need when the order arrives.
+/// Client-side yard admission (`offered_access` in [`YardRules`]). The sim rechecks ownership, completion and
+/// need when the order arrives.
 pub fn repair_yard_for(db: &ContentDb, view: &WorldView, player: PlayerId, target: EntityId) -> bool {
     view.unit(target).is_some_and(|yard| {
         let Some(def) = db.unit(yard.def) else { return false };
-        let mutual = || is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player);
-        let friendly = match db.profile() {
-            sta_content::Profile::Sta1Classic => mutual(),
-            profile if profile.has_fo_hook() => yard.owner == player || mutual()
-                && (view.allied_repair_yards.binary_search(&target).is_ok()
-                    || (def.repair.allied_upgrade.is_some() && view.ai_seats.contains(&yard.owner))),
-            _ => yard.owner == player || matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
-        };
-        friendly && yard.hull[0] > Fixed::ZERO && !yard.flags.contains(UnitFlags::DYING)
+        let offered = YardRules::of(db.profile()).offered_access.allows(YardOwner {
+            own: yard.owner == player,
+            team_mate: matches!((view.player(player), view.player(yard.owner)), (Some(a), Some(b)) if a.team == b.team),
+            confirmed_ally: is_friend(view, player, yard.owner) && is_friend(view, yard.owner, player),
+            upgrade_opens: view.allied_repair_yards.binary_search(&target).is_ok()
+                || (def.repair.allied_upgrade.is_some() && view.ai_seats.contains(&yard.owner)),
+        });
+        offered && yard.hull[0] > Fixed::ZERO && !yard.flags.contains(UnitFlags::DYING)
             && yard.progress.is_none_or(|p| p >= Fixed::ONE)
             && EntityKind::of_def(def) == EntityKind::Station && def.is_repair_facility(db.profile())
     })
@@ -202,7 +210,8 @@ pub fn is_friend(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
     matches!((view.player(me), view.player(owner)), (Some(a), Some(b)) if a.team == b.team)
 }
 
-fn is_enemy(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
+/// Whether `me` holds `owner` for an enemy (a stated relation, else another team).
+pub fn is_enemy(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
     if owner == me || !owner.is_player() {
         return false;
     }
@@ -249,6 +258,48 @@ pub fn gate_action_on_offer(db: Option<&ContentDb>, view: &WorldView, own: &[Ent
         .any(|d| !d.stats.gate_routes_refused)
 }
 
+/// The owner a click on `t` is judged by: the real one, or in the Armada II family the one it shows.
+fn clicked_owner(db: Option<&ContentDb>, view: &WorldView, t: &crate::view::UnitView) -> PlayerId {
+    if db.is_some_and(|db| click_asks_the_shown_owner(db.profile())) { view.perceived_owner(t.id).unwrap_or(t.owner) } else { t.owner }
+}
+
+/// Whether a click asks the owner a unit shows (a disguise, a hologram) when it decides on an attack
+/// or on mining a ship, instead of the real one. Nothing asks who owns it first: the player's own ship
+/// and an ally's are attacked too while they show an enemy.
+fn click_asks_the_shown_owner(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executable, static; the Fleet Operations hooks and Roots keep the test.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not established.
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
+/// What the armed Attack command takes, apart from an enemy and an own unit.
+pub fn armed_attack_takes_any_owner(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Every relation, so the command tells nothing about a disguise (read from the executable,
+        // static; the Fleet Operations hooks and Roots keep the test).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not established.
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
+/// The armed Attack command refuses `target`: a planet none of `units` may attack (`canAttackPlanets`;
+/// read from the executable, static).
+pub fn attack_refuses_planet(db: &ContentDb, view: &WorldView, units: &[EntityId], target: EntityId) -> bool {
+    let def = |id| view.unit(id).and_then(|u| db.unit(u.def));
+    def(target).is_some_and(|d| matches!(d.class.0.as_str(), "planet" | "planet_obj"))
+        && !units.iter().any(|&id| def(id).is_some_and(|d| d.stats.can_attack_planets == Some(true)))
+}
+
 /// One unit's vote, with the originals' priority (higher wins; their table
 /// also ranks colonise 5, repair-other 6 and special attack 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -290,19 +341,15 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
             .collect();
         return (!movers.is_empty()).then_some(Order::Move { units: movers, to: t.pos, queue: false, mode: None });
     }
-    let target_owner = if db.is_some_and(|db| db.profile().has_fo_hook()) {
-        view.perceived_owner(target).unwrap_or(t.owner)
-    } else {
-        t.owner
-    };
-    let enemy = is_enemy(view, me, target_owner);
+    let enemy = is_enemy(view, me, clicked_owner(db, view, t));
     let Some(db) = db else {
         // No content to vote with: an enemy is attacked, as before content.
         return enemy.then(|| Order::Attack { units: own.to_vec(), target });
     };
     let trade_station = t.owner.is_player()
         && t.progress.is_none_or(|p| p >= Fixed::ONE)
-        && db.unit(t.def).is_some_and(|d| db.can_trade(&d.race) && d.trade_station.is_some());
+        && may_trade(db, view, t.id)
+        && db.unit(t.def).is_some_and(|d| d.trade_station.is_some());
     let resource = mining_node(db, view, target);
     let colonizable = colonizable_planet(db, view, target);
     let repair_yard = repair_yard_for(db, view, me, target);

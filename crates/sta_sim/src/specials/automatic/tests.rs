@@ -35,6 +35,7 @@ fn scene_on(
     build: impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>), enemy_build: impl FnOnce(&mut UnitDef, &mut Vec<UnitDef>), map: MapDef,
 ) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
     let mut weapon = WeaponDef::new("automatic", "launcher", WeaponKind::Projectile);
+    weapon.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     weapon.range = Fixed::from_int(360);
     if !matches!(effect, A2Effect::Regeneration(_)) {
         weapon.refire = Tick::from(TICK_HZ) * 20;
@@ -229,6 +230,26 @@ fn allowing_multiple_or_using_an_always_special_class_bypasses_the_team_timer() 
     }
 }
 
+/// A computer player's new craft fires no special before its first wait (`shotDelay` here) is over, alone or through
+/// the team's timer.
+#[test]
+fn a_new_crafts_automatic_special_waits_its_first_wait() {
+    const WAIT: Tick = 20 * TICK_HZ as Tick;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for bypass in [true, false] {
+            let (mut sim, _, casters, _) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), bypass, A2Effect::Polaron, A2Target::Entity,
+                |w| w.initial_shot_delay_modifier = Some(Fixed::ONE),
+            );
+            for tick in 0..WAIT {
+                assert!(casts(&sim.step(&[])).is_empty(), "{profile:?}, bypass {bypass}: at {tick}");
+            }
+            let fired: Vec<_> = (0..5).flat_map(|_| casts(&sim.step(&[]))).collect();
+            assert!(fired.contains(&casters[0]), "{profile:?}, bypass {bypass}: {fired:?}");
+        }
+    }
+}
+
 #[test]
 fn commanded_specials_are_independent_of_cadence_and_a2_autonomy() {
     let (mut sim, _, casters, foe) = scene(Profile::Sta2Classic, Control::Human, false);
@@ -269,6 +290,46 @@ fn automatic_specials_pass_over_a_marked_enemy_unless_the_weapon_ignores_the_mar
         let (mut sim, _, [first, _], foe) = scene(profile, Control::Ai("skirmish".into()), true);
         sim.invalid_targets.mark_now(foe, PlayerId(1));
         assert!(casts(&sim.step(&[])).contains(&first), "{profile:?}");
+    }
+}
+
+/// Armada II family: a derelict fills none of the enemy slots of an automatic special, whether it is cast at a
+/// unit or at a place, unless the caster is on search and destroy.
+#[test]
+fn automatic_specials_pass_over_a_derelict() {
+    for profile in ARMADA_TWO {
+        for (derelict, hunting) in [(false, false), (true, false), (true, true)] {
+            let name = format!("{profile:?} derelict {derelict} search and destroy {hunting}");
+            let expected = !derelict || hunting;
+            let hunt = |sim: &mut Sim, caster| if hunting {
+                sim.scripted = crate::orders::Scripted::from_rows(vec![(caster, crate::orders::Job::SearchAndDestroy)]).unwrap();
+            };
+            let (mut sim, _, [first, _], foe) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity, |_| {},
+            );
+            sim.subsystems.edit(foe, |r| r.derelict = derelict);
+            hunt(&mut sim, first);
+            assert_eq!(casts(&sim.step(&[])).contains(&first), expected, "{name}: at a unit");
+
+            // The crewed enemies stand out of reach, so only the derelict could be the near one.
+            let (mut sim, db, [first, _], foe) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point, located(Some(true)),
+            );
+            crowd(&mut sim, &db, foe, [[-100.0, 400.0], [-100.0, 410.0]]);
+            sim.subsystems.edit(foe, |r| r.derelict = derelict);
+            hunt(&mut sim, first);
+            assert_eq!(point_casts(&sim.step(&[])).iter().any(|cast| cast.0 == first), expected, "{name}: at a place");
+
+            // The crewed enemies in reach are marked invalid, so only the derelict could be the shielded one.
+            let (mut sim, db, [first, _], foe) = temporal_scene(profile, true, Some(true), 4.0);
+            for marked in &crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]])[1..] {
+                sim.invalid_targets.mark_now(*marked, PlayerId(0));
+            }
+            sim.subsystems.edit(foe, |r| r.derelict = derelict);
+            hunt(&mut sim, first);
+            sim.alerts.stamp(first, sim.clock);
+            assert_eq!(temporal_utility_of(&sim, &db, first).is_some(), expected, "{name}: temporal");
+        }
     }
 }
 
@@ -387,6 +448,33 @@ fn a_location_special_is_cast_at_the_mean_enemy_position() {
             let expected = vec![(first, at), (second, at)];
             assert_eq!(cast, expected, "{profile:?} AItargetLocation {flagged:?}");
         }
+    }
+}
+
+/// A Fleet Operations cannon with an object-making beam, read from its files, is cast so too, and its object stands there.
+#[test]
+fn a_fleet_operations_cannon_makes_its_object_amid_the_enemies() {
+    let files = [("automatic.odf", "classLabel = \"cannonimp\"\nspecial = 1\ntargetLocation = 1\nneedTarget = 1\nAItargetLocation = 1\n\
+        range = 360\nshotDelay = 20\ninitialShotDelayModifier = 0\nordName = \"beam\"\n"),
+        ("beam.odf", "classLabel = \"utribeam\"\nobjectName = \"field_fixture\"\nspecialEnergyCost = 40\nlifeSpan = 1\n")];
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (loaded, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &["automatic".to_owned()], &mut |file, layer| {
+            files.iter().find(|(name, _)| layer == 0 && name.eq_ignore_ascii_case(file)).map(|(_, text)| (*text).to_owned())
+        }).unwrap();
+        let cannon = loaded.weapon(loaded.key("automatic").unwrap()).unwrap().clone();
+        let (mut sim, db, [first, second], foe) = scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, growing_field(), A2Target::Point,
+            |w| { *w = cannon; w.initial_shot_delay_modifier = Some(Fixed::ZERO); },
+        );
+        let foes = crowd(&mut sim, &db, foe, [[0.0, 260.0], [60.0, 230.0]]);
+        let sum = foes.iter().map(|id| sim.units.get(*id).unwrap().pos.x).fold(Fixed::ZERO, |a, b| a + b);
+        let cast = point_casts(&sim.step(&[]));
+        assert_eq!(cast.iter().map(|(id, at)| (*id, at.x)).collect::<Vec<_>>(), [first, second].map(|id| (id, sum / Fixed::from_int(3))), "{profile:?}");
+        sim.step(&[]);
+        let made: Vec<_> = sim.units.iter().filter(|u| Some(u.def) == db.key("field_fixture")).map(|u| (u.owner, u.pos.x)).collect();
+        assert_eq!(made, vec![(sim.units.get(first).unwrap().owner, cast[0].1.x); 2], "{profile:?}");
+        let def = db.unit(sim.units.get(first).unwrap().def).unwrap();
+        assert_eq!(sim.specials.energy_left(first, def), Fixed::from_int(60), "{profile:?}: paid");
     }
 }
 
@@ -627,6 +715,89 @@ fn idle_stations_cast_by_game_and_never_for_a_human_player() {
     }
 }
 
+/// What the craft of [`a_craft_on_its_way_chooses_only_near_the_end_of_its_course`] is doing.
+#[derive(Debug, Clone, Copy)]
+enum Doing {
+    Standing,
+    /// On a move to this far away, with a further leg to that far.
+    Moving(i32, Option<i32>),
+    /// Guarding a craft this far away.
+    Guarding(i32),
+    /// On a patrol, on its way to the first point, of these two.
+    Patrolling(i32, i32),
+    /// Following the leader of a formation that is on a move to this far away.
+    Following(i32),
+    /// On an attack, its course ending this far away.
+    Attacking(i32),
+}
+
+/// Armada II family, high special weapon autonomy, a player's craft or a computer player's: on a move or a guard it
+/// chooses a special only within 750 of the end of its course, on a patrol of its last point, in a formation of the end
+/// of its leader's course, its slot counted in; one that stands or attacks always chooses, however far
+/// the enemy it sees is. Before: outside an attack only with an enemy within 750.
+#[test]
+fn a_craft_on_its_way_chooses_only_near_the_end_of_its_course() {
+    use Doing::*;
+    let to = |z: i32| Vec3 { x: Fixed::from_int(-100), y: Fixed::ZERO, z: Fixed::from_int(z) };
+    for profile in ARMADA_TWO {
+        for control in [Control::Human, Control::Ai("skirmish".into())] {
+            for (doing, chooses) in [
+                (Standing, true), (Moving(-2000, None), false), (Moving(-600, None), true), (Moving(-600, Some(-2000)), false),
+                (Guarding(-3000), false), (Guarding(-300), true), (Attacking(-2000), true),
+                (Patrolling(-300, -3000), false), (Patrolling(-3000, -300), true), (Following(-3000), false), (Following(-300), true),
+            ] {
+                let tag = format!("{profile:?} {control:?} {doing:?}");
+                let (mut sim, _, [craft, other], foe) = scene_with(
+                    profile, control.clone(), true, A2Effect::Polaron, A2Target::Entity, |w| w.range = Fixed::from_int(1000),
+                    |user, _| user.movement = sta_content::MoveStats::default(),
+                );
+                for id in [craft, other] {
+                    sim.autonomy.set_for_test(id, [0, 0]);
+                }
+                // In the scan and the weapon's range, further than 750.
+                sim.units.get_mut(foe).unwrap().pos = to(850);
+                sim.units.get_mut(other).unwrap().pos = to(if let Guarding(z) = doing { z } else { -5000 });
+                if let Guarding(_) = doing {
+                    let guard = Order::Guard { units: vec![craft], ward: other };
+                    for order in [vec![Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(guard) }], vec![], vec![]] {
+                        assert!(casts(&sim.step(&order)).is_empty(), "{tag}: low autonomy");
+                    }
+                }
+                let mut craft = craft;
+                if let Following(z) = doing {
+                    let beside = sim.units.get(craft).unwrap().pos;
+                    sim.units.get_mut(other).unwrap().pos = Vec3 { x: beside.x + Fixed::from_int(100), ..beside };
+                    let order = Order::Move { units: vec![craft, other], to: to(-3000), queue: false, mode: Some(crate::command::MoveMode::Formation) };
+                    assert!(casts(&sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }])).is_empty(), "{tag}");
+                    let leader = sim.groups.of_entity(craft).unwrap_or_else(|| panic!("{tag}: no group")).leader;
+                    craft = if leader == craft { other } else { craft };
+                    // A group breaks up near its destination, so only the leader's own course ends there.
+                    sim.movement.set_waypoints(leader, vec![to(z)]);
+                }
+                let unit = sim.units.get_mut(craft).unwrap();
+                match doing {
+                    Moving(z, _) | Attacking(z) => unit.target = Some(to(z)),
+                    Patrolling(first, last) => {
+                        unit.target = Some(to(first));
+                        sim.movement.set_waypoints(craft, vec![to(last)]);
+                        let patrol = Job::Patrol { points: vec![to(first), to(last)], leg: 0, by_script: true };
+                        sim.scripted = crate::orders::Scripted::from_rows(vec![(craft, patrol)]).unwrap();
+                    }
+                    Standing | Guarding(_) | Following(_) => {}
+                }
+                if let Moving(_, Some(then)) = doing {
+                    sim.movement.push_waypoint(craft, to(then));
+                }
+                if let Attacking(_) = doing {
+                    sim.weapons.set_attack(craft, foe);
+                }
+                sim.autonomy.set_for_test(craft, [0, 2]);
+                assert_eq!(casts(&sim.step(&[])), if chooses { vec![craft] } else { vec![] }, "{tag}");
+            }
+        }
+    }
+}
+
 /// #2400: the idle-station rule follows the controller's idle routine in the Armada II family. A
 /// human player's station that names the craft controller casts on its own as a ship does; a ship
 /// that names the starbase controller takes the idle-station rule and does not.
@@ -683,7 +854,9 @@ fn a_cease_fire_holds_automatic_casts_unless_the_weapon_overrides_it() {
 /// A second special, switched on by an order, of weapon class `class`.
 fn with_regeneration(class: &'static str) -> impl FnOnce(&mut UnitDef, &mut Vec<WeaponDef>) {
     move |user, extra| {
-        let mut regenerate = WeaponDef::new("regenerate", class, WeaponKind::Projectile);
+        let mut regenerate = WeaponDef::new("regenerate", "photontorpedo", WeaponKind::Projectile);
+        // As the parser leaves a launcher with an ordnance: `class` is the ordnance's.
+        regenerate.launcher = sta_content::ClassLabel::new(class);
         regenerate.a2_special = Some(A2SpecialDef {
             target: A2Target::Immediate, effect: A2Effect::Regeneration(Fixed::from_int(100)), duration: 1, flight: 1,
             max_targets: 1, hit_condition: 2, projectile: false,
@@ -1134,4 +1307,7 @@ fn a_zero_life_micro_drain_cast_automatically_leaves_a_snapshot_that_loads() {
     }
 }
 
+mod area;
+mod damage;
+mod point_defence;
 mod threat_peak;

@@ -121,7 +121,7 @@ fn world_with_fuse_switch(
         radius_factor: Fixed::ONE,
         rate: fixed(300),
         variance: Fixed::ZERO,
-        crew_loss: Default::default(),
+        crew_loss: Default::default(), rows: None,
     });
     let mut portal = UnitDef::new("portal", "wormhole_obj");
     portal.hull = fixed(100);
@@ -473,12 +473,37 @@ fn galaxy_rendezvous_from(separation: i32) {
     );
 }
 
-/// A fusion special that switches to attack ends in the follow-up attack without a target, which
-/// is the saucer's new order: the fusion is cancelled and neither half is replaced. The saucer has
-/// the COMBAT bit and only a special, which the engine counts as a weapon list (read from the
-/// executable, static).
+/// Two halves whose meeting points lie at the edge of a solid, so that the steering moves them out,
+/// still count as there and join, from afar and from where they need not move at all.
 #[test]
-fn an_integration_that_switches_to_attack_takes_the_attack_and_the_fusion_lapses_without_replacement() {
+fn halves_that_meet_at_the_edge_of_a_field_join() {
+    for start in [400, 65] {
+        let empty = world(Profile::Sta2Classic);
+        let content = empty.content.clone().unwrap();
+        let body = empty.body_radius(content.key("fsaucer").unwrap());
+        // The meeting points lie on z = 0, a few units clear of the hulls' contact with the field.
+        let centre = Vec3 { z: -(body + fixed(204)), ..Vec3::ZERO };
+        let mut map = MapDef::empty();
+        map.regions = vec![sta_content::Region {
+            kind: sta_content::RegionKind::AsteroidField,
+            odf: "field".into(),
+            shape: sta_content::RegionShape::Sphere { centre, radius: fixed(200) },
+        }];
+        let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "test".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 7, content, map: Arc::new(map), options: GameOptions::default(), players: vec![seat] });
+        let (saucer, bridge) = (spawn(&mut sim, "fsaucer", 0, -start), spawn(&mut sim, "fbbridge", 0, start));
+        for id in [saucer, bridge] {
+            sim.units.get_mut(id).unwrap().stats.too_close_to_turn = fixed(50);
+        }
+        assert!(!sim.obstacles().is_empty());
+        sim.step(&[cast(0, saucer, 0, Target::None)]);
+        let joined = (0..1200).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Transformed { .. })));
+        assert!(joined, "from {start}: {:?} {:?}", sim.unit(saucer).map(|u| u.pos.to_f32()), sim.unit(bridge).map(|u| u.pos.to_f32()));
+    }
+}
+
+/// The halves of a separated craft, apart, with a fusion special that switches to attack.
+fn halves_that_switch_to_attack() -> (Sim, EntityId, EntityId) {
     let mut sim = world_with_fuse_switch(Profile::Sta2Classic, Fixed::ZERO, 60, |_| {}, None, None);
     let galaxy = spawn(&mut sim, "fgalaxy", 0, 0);
     let split = sim.step(&[cast(0, galaxy, 0, Target::None)]);
@@ -495,8 +520,30 @@ fn an_integration_that_switches_to_attack_takes_the_attack_and_the_fusion_lapses
     for (id, x) in [(saucer, -180), (bridge, 180)] {
         sim.units.get_mut(id).unwrap().pos = at(x);
     }
-    // Looked at before the tick: an attack without a target ends by itself when no enemy is seen.
+    (sim, saucer, bridge)
+}
+
+/// The press of a fusion special gives no order of its own, so `switchToAttack` does not end the
+/// fusion in an attack (read from the executable, static).
+#[test]
+fn a_fusion_special_that_switches_to_attack_still_fuses() {
+    let (mut sim, saucer, _) = halves_that_switch_to_attack();
     assert!(sim.apply_command(&cast(0, saucer, 0, Target::None)));
+    assert!(!matches!(sim.scripted.job(saucer), Some(crate::orders::Job::AttackAny)), "no attack follows the press");
+    let joined = (0..60 * TICK_HZ).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Transformed { .. })));
+    assert!(joined, "the halves fuse");
+}
+
+/// An attack without a target ordered after the fusion special is the saucer's new order: the
+/// fusion is cancelled and neither half is replaced. The saucer has the COMBAT bit and only a
+/// special, which the engine counts as a weapon list (read from the executable, static).
+#[test]
+fn an_attack_ordered_during_a_fusion_lets_it_lapse_without_replacement() {
+    let (mut sim, saucer, bridge) = halves_that_switch_to_attack();
+    assert!(sim.apply_command(&cast(0, saucer, 0, Target::None)));
+    let attack = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::AttackAny { units: vec![saucer] }) };
+    // Looked at before the tick: an attack without a target ends by itself when no enemy is seen.
+    assert!(sim.apply_command(&attack));
     assert!(
         matches!(sim.scripted.job(saucer), Some(crate::orders::Job::AttackAny)),
         "the saucer takes the attack without a target"
@@ -600,7 +647,7 @@ fn a_running_out_hologram_that_outlasts_the_run_out_is_refused_on_load() {
     sim.step(&[cast(0, source, 2, Target::Entity(enemy))]);
     sim.step(&[cast(0, source, 2, Target::None)]);
     let db = sim.content.clone();
-    let ok = |sim: &Sim| sim.specials.a2.federation.valid(sim.clock, &sim.units, db.as_deref());
+    let ok = |sim: &Sim| sim.specials.a2.valid(sim.clock, &sim.units, db.as_deref());
     assert!(ok(&sim), "a fresh run-out is valid");
     sim.specials.a2.federation.stretch_run_out(TICK_HZ.into());
     assert!(!ok(&sim), "a run-out beyond the half second is not");

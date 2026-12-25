@@ -106,11 +106,11 @@ paths fall under an open freeze wait; ones elsewhere carry on.
 - Open it as a draft until the *done when* check passes on your branch; mark
   it ready after that. The user merges; agents never merge their own PRs.
 - CI on a PR runs `core crates` on `ubuntu-latest` always, and `sta64` on
-  `ubuntu-latest` only when the PR touches `crates/sta64/`, `assets/`,
+  `ubuntu-latest` only when the PR touches a `crates/sta64*/` folder, `assets/`,
   `bench/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or the CI
   workflow. `core crates` runs the tests, clippy and the `sta-bench` report;
   `sta64` runs clippy (`--all-targets`, which covers the check) and the
-  release tests; on a PR the sta64 crate is built at opt-level 1 and the
+  release tests; on a PR the `sta64*` crates are built at opt-level 1 and the
   sim-only bench smoke is left to `tests/sim_only.rs`, while pushes to `main`
   also run the smoke and build with the shipped profile (a PR that only touches `docs/` runs only the Python
   `docs check`, and the handbook build when it touches `docs/handbook/` or
@@ -126,7 +126,7 @@ paths fall under an open freeze wait; ones elsewhere carry on.
   scripts, the CI workflow. Not for determinism or file formats as such.
 - Whoever merged a PR that turns `main` red on another OS fixes it or reverts
   it first, before other work. This binds agents and people alike.
-- Because a PR that does not touch `sta64` no longer builds it, run
+- Because a PR that does not touch a `sta64*` crate no longer builds them, run
   `cargo check --workspace --all-targets` and the tests of every crate you
   changed locally before pushing (see "Builds"), whatever CI will run.
 - Rebase on `origin/main` before asking for review. Regenerate `Cargo.lock`
@@ -171,8 +171,21 @@ paths fall under an open freeze wait; ones elsewhere carry on.
     `python3 tools/changesets.py check` (CI runs all three). Before the draft
     PR exists, a new behaviour-change file fails only its heading check:
     push, open the draft, then put the number in.
+- Add no new test of the game profile outside a subject's `rules.rs` or a full `match`
+  ([ADR 0017](docs/adr/0017-simulation-state-and-profile-rules.md)); CI checks it, locally
+  `python3 tools/profile_guard.py check`. The tool prints the comment form for a justified exception.
 - Never push to `main`, never force-push a branch someone else has pulled.
 - After the PR is pushed and the worktree is clean, remove the worktree.
+
+## Releasing a version
+
+Use `tools/release.py`, not the single `git tag` and `gh release` commands:
+`status`, `prepare`, `tag`, `android` and `publish`, each with the version
+(`python3 tools/release.py status 1.1.0-alpha.1` says which step is next). The
+steps are explained in [.changeset/README.md](.changeset/README.md),
+"Releasing". An agent runs `prepare`, `tag`, `android` or `publish` only when
+the user asks for that release, passes `--yes` only for a step the user has
+approved, and never merges the release PR itself.
 
 ## Releasing a claim
 
@@ -330,7 +343,7 @@ Recorded as [ADR 0003](docs/adr/0003-clean-room-content-policy.md); the rules be
 ## Builds
 
 The repository is built on people's own machines, often by several sessions
-at once. Bevy makes `sta64` heavy.
+at once. Bevy makes the `sta64*` crates heavy.
 
 - Run cargo through the wrapper, which encodes the machine-wide policy (low
   priority, a lock per build class so heavy builds queue instead of piling up,
@@ -340,6 +353,7 @@ at once. Bevy makes `sta64` heavy.
   ```sh
   tools/agent-cargo check -p sta_sim          # light crate
   tools/agent-cargo check -p sta64            # heavy (Bevy), inferred
+  tools/agent-cargo test -p sta64_shared      # heavy: test the sta64* crate you changed, not only sta64
   tools/agent-cargo check --workspace --all-targets   # shared check target dir
   tools/agent-cargo --dry-run test -p sta_sim # print lock, env, command; run nothing
   ```

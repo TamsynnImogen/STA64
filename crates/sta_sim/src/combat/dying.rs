@@ -1,7 +1,7 @@
-//! The dying phase (issue #1100, `Features::dying_phase`, on in both stock games).
+//! The dying phase (issue #1100, `Features::dying_phase`, on in every original game).
 //!
 //! A craft or station whose hull reaches zero from hits (weapons, the nebula, a script's
-//! damage) is not removed at once. It enters a dying phase and is removed, with
+//! damage) or whose self-destruct countdown runs out is not removed at once. It enters a dying phase and is removed, with
 //! [`SimEvent::Destroyed`], on the tick the phase ends. Rules and grades:
 //!
 //! - Length: [`DYING_STANDING_TICKS`] for ordinary stationary craft and [`DYING_MOVING_TICKS`]
@@ -16,7 +16,8 @@
 //! - Each further hit that lands during the phase does no damage (the hull is at zero, so
 //!   `damage::apply` sends it with a zero split) and takes [`DYING_HIT_STEP_TICKS`] off what
 //!   is left; a hit with less than that left removes the unit on the next tick (measured,
-//!   repeated). A hit that lands on the tick the hull reaches zero does not shorten the phase
+//!   repeated). Outside Native only a hit that would do damage counts
+//!   ([`Sim::hits_on_dying`]). A hit that lands on the tick the hull reaches zero does not shorten the phase
 //!   (read from the executable, static; not measured).
 //! - The unit is flagged `DYING` at once and [`SimEvent::Dying`] is sent with the first lethal
 //!   hitter; `Destroyed` at removal names the same one.
@@ -49,9 +50,10 @@
 //!   speeds only).
 
 use serde::{Deserialize, Serialize};
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick};
 
+use super::rules::{DyingDrift, OrdersWithoutController};
 use crate::command::Order;
 use crate::event::SimEvent;
 use crate::view::UnitFlags;
@@ -107,6 +109,11 @@ impl Dying {
         self.rows.remove(id);
     }
 
+    /// Is a unit dying by `id`?
+    pub(crate) fn killed_by(&self, id: EntityId) -> bool {
+        self.rows.iter().any(|(_, row)| row.by == Some(id))
+    }
+
     pub(crate) fn replace_attacker(&mut self, old: EntityId, new: EntityId) {
         for (_, row) in self.rows.iter_mut() {
             if row.by == Some(old) {
@@ -121,7 +128,8 @@ impl Dying {
     }
 
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Row)> {
-        self.rows.iter().map(|(id, r)| (id, *r)).collect()
+        let Dying { rows } = self;
+        rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
     /// The rows a snapshot taken at the end of a step holds (`tick` is the next tick):
@@ -194,6 +202,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | TacticalAttack { units, .. }
         | Formation { units, .. }
         | Special { units, .. }
+        | SpecialPressed { units, .. }
         | Cloak { units, .. }
         | Mine { units, .. }
         | Autonomy { units, .. }
@@ -226,6 +235,19 @@ fn actors(order: &mut Order) -> Actors<'_> {
     }
 }
 
+/// Whether a hit that can do no damage (zero damage, or a target that is phase cloaked or invincible)
+/// still shortens a dying unit's phase.
+fn harmless_hits_shorten(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile::*;
+    match profile {
+        // The damage routine returns before its dying branch (read from the executables, static; the
+        // hooks leave the routine unchanged).
+        Sta1Classic | Sta2Classic | Fo3 | FleetOps4 | Fo4 => false,
+        // Ours: STA64's earlier rule.
+        Native => true,
+    }
+}
+
 impl Sim {
     /// Whether `id` is in its dying phase.
     pub fn is_dying(&self, id: EntityId) -> bool {
@@ -249,22 +271,25 @@ impl Sim {
     /// order nothing ever acts on is not kept: no query reads it (the command queries read the
     /// current command, which only the controller sets). Gifts change the owner, not the unit's
     /// orders, and production orders are left as they were (their route through the controller
-    /// is not traced). In the Armada II family a mission script's cloak writes the object directly and is taken.
+    /// is not traced). What each game does with such an object: [`OrdersWithoutController`].
     pub(crate) fn order_for_the_living(&self, order: &Order, by_script: bool) -> Living {
-        let db = self.content.as_deref().filter(|db| db.profile() != sta_content::Profile::Native);
-        let controlled = db.is_some()
+        let db = self.content.as_deref();
+        let refuses = match db.map_or(OrdersWithoutController::Taken, |db| OrdersWithoutController::of(db.profile())) {
+            OrdersWithoutController::Taken => false,
+            OrdersWithoutController::Refused => true,
+            OrdersWithoutController::OnlyAScriptsCloak => !(by_script && matches!(order, Order::Cloak { .. })),
+        };
+        let controlled = refuses
             && !matches!(order, Order::GiftUnits { .. } | Order::Build { .. } | Order::BuildFacing { .. }
-                | Order::CancelBuild { .. } | Order::Rally { .. })
-            && !(by_script && matches!(order, Order::Cloak { .. }) && db.is_some_and(|db| db.profile().is_armada2()));
+                | Order::CancelBuild { .. } | Order::Rally { .. });
         if !controlled && self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
             return Living::All;
         }
         let no_controller = |id| controlled && db.is_some_and(|db| {
             self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| crate::controller::refuses_orders(db, def))
         });
-        // Roots lets Stop cancel a priority repair (engine changelog).
         let cancel_repair = matches!(order, Order::Stop { .. })
-            && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
+            && db.is_some_and(|db| crate::repair::rules::stop_ends_a_priority_repair(db.profile()));
         let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id)
             || (!cancel_repair && self.repairs.is_priority(id)) || no_controller(id);
         let mut order = order.clone();
@@ -303,18 +328,17 @@ impl Sim {
                 now.push((id, by));
                 continue;
             };
-            // The hero's long phase is part of the stock dying phase in both games and in the
-            // FO engines, which keep the stock routine (read from the executable and the hook,
-            // static); only Native, which has no stock phase, leaves it out.
-            let profile = db.profile();
-            let duration = if profile == sta_content::Profile::Fo4 {
-                roots_phase_ticks(u.speed, def)
-            } else if (profile == sta_content::Profile::Sta1Classic || profile.is_armada2())
-                && def.stats.is_hero == Some(true)
-            {
-                DYING_HERO_TICKS + DYING_LATE_TICKS
-            } else {
-                phase_ticks(u.speed)
+            let hero = def.stats.is_hero == Some(true);
+            let duration = match db.profile() {
+                // Read from the executable, static; not measured.
+                Profile::Fo4 => roots_phase_ticks(u.speed, def),
+                // Measured in both games, the hero's long phase read from the executables, static; the Fleet
+                // Operations hooks keep the routine (static).
+                Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => {
+                    if hero { DYING_HERO_TICKS + DYING_LATE_TICKS } else { phase_ticks(u.speed) }
+                }
+                // Ours: a hero has no phase of its own.
+                Profile::Native => phase_ticks(u.speed),
             };
             let ends = self.clock.saturating_add(duration);
             self.dying.rows.insert(id, Row { ends, by });
@@ -323,9 +347,9 @@ impl Sim {
             self.weapons.ammunition.forget_markers(id);
             u.target = None;
             u.omega = Fixed::ZERO;
-            if db.profile() != sta_content::Profile::Sta1Classic {
-                // INTERIM: dying was measured at impulse-range speeds only.
-                u.speed = u.speed.min(u.stats.max_speed);
+            match DyingDrift::of(db.profile()) {
+                DyingDrift::KeepsSpeed => {}
+                DyingDrift::CutAndDecays => u.speed = u.speed.min(u.stats.max_speed),
             }
             // Its orders end: attack, scripted job, course, mining and the stuck-order watch.
             self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
@@ -354,18 +378,31 @@ impl Sim {
         }
     }
 
-    /// Every `Hit` in `self.events[from..]` on a unit that was already dying takes
-    /// [`DYING_HIT_STEP_TICKS`] off its phase, never past the next tick. Call before this
-    /// tick's kills start their phases.
-    pub(crate) fn shorten_dying(&mut self, from: usize) {
+    /// The units already dying that the hits in `self.events[from..]` land on, one entry per hit that
+    /// counts against the phase. Call before `damage::apply`, while each hit still carries its raw
+    /// damage.
+    pub(crate) fn hits_on_dying(&self, db: &ContentDb, from: usize) -> Vec<EntityId> {
         if self.dying.is_empty() {
-            return;
+            return Vec::new();
         }
+        let harmless_counts = harmless_hits_shorten(db.profile());
+        self.events[from..].iter().filter_map(|e| match *e {
+            SimEvent::Hit { target, hull, .. } if self.dying.contains(target) => {
+                let hurts = || hull > Fixed::ZERO && self.units.get(target).is_some_and(|t| {
+                    !self.specials.phased(db, t) && !self.specials.invincible(Some(db), t, self.clock)
+                });
+                (harmless_counts || hurts()).then_some(target)
+            }
+            _ => None,
+        }).collect()
+    }
+
+    /// Each entry of `hits` ([`Sim::hits_on_dying`]) takes [`DYING_HIT_STEP_TICKS`] off its unit's
+    /// phase, never past the next tick. Call before this tick's kills start their phases.
+    pub(crate) fn shorten_dying(&mut self, hits: &[EntityId]) {
         let next = self.clock + 1;
-        for e in &self.events[from..] {
-            if let SimEvent::Hit { target, .. } = e
-                && let Some(r) = self.dying.rows.get_mut(*target)
-            {
+        for &id in hits {
+            if let Some(r) = self.dying.rows.get_mut(id) {
                 r.ends = r.ends.saturating_sub(DYING_HIT_STEP_TICKS).max(next);
             }
         }
@@ -376,6 +413,12 @@ impl Sim {
     pub(crate) fn remove_dead(&mut self) -> Vec<PlayerId> {
         if self.dying.is_empty() {
             return Vec::new();
+        }
+        // A paused craft stays in its dying phase.
+        for id in self.paused_updates() {
+            if let Some(row) = self.dying.rows.get_mut(id) {
+                row.ends = row.ends.saturating_add(1);
+            }
         }
         let due: Vec<(EntityId, Option<EntityId>)> =
             self.dying.rows.iter().filter(|(_, r)| r.ends <= self.clock).map(|(id, r)| (id, r.by)).collect();
@@ -393,18 +436,18 @@ impl Sim {
             return;
         }
         let obstacles = if self.confinement.is_active() { self.obstacles() } else { Vec::new() };
-        let armada_one = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
-        let ids: Vec<EntityId> = self.dying.rows.iter().map(|(id, _)| id).collect();
+        let drift = self.content.as_deref().map_or(DyingDrift::CutAndDecays, |db| DyingDrift::of(db.profile()));
+        let paused = self.paused_updates();
+        let ids: Vec<EntityId> = self.dying.rows.iter().map(|(id, _)| id).filter(|id| paused.binary_search(id).is_err()).collect();
         for id in ids {
             let radius = self.units.get(id).map_or(Fixed::ZERO, |u| self.full_radius(u.def) * Fixed::from_int(3) / Fixed::from_int(4));
             let dock = self.economy.collision_dock_of(id);
             let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft || u.mobile_station) else { continue };
             let previous = u.pos;
             u.omega = Fixed::ZERO;
-            if armada_one {
-                self.black_hole_drift.coast_a1(u);
-            } else {
-                crate::kinematics::coast(u);
+            match drift {
+                DyingDrift::KeepsSpeed => self.black_hole_drift.coast_a1(u),
+                DyingDrift::CutAndDecays => crate::kinematics::coast(u),
             }
             if self.confinement.is_active() && u.pos != previous {
                 crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, &obstacles, dock);

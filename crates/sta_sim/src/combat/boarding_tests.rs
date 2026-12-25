@@ -494,7 +494,7 @@ fn a_scripted_capture_run_is_pinned() {
     assert_eq!(w.sim.digest(), CAPTURE_RUN_DIGEST, "{:#x}", w.sim.digest());
 }
 
-const CAPTURE_RUN_DIGEST: u64 = 0x21be_b6e8_ccab_4c90;
+const CAPTURE_RUN_DIGEST: u64 = 0xaa83_77fe_3fbd_b7bc;
 
 #[test]
 fn the_sample_state_is_well_formed() {
@@ -1063,6 +1063,20 @@ fn a_starbase_taken_by_fighting_shares_the_old_owners_sight_with_the_capturer_fo
         let out = w.sim.step(&[]);
         assert_eq!(w.sim.clock, end);
         assert!(!sees(&out, 0, theirs), "{profile:?}: 5 s and no longer");
+    }
+}
+
+/// Boarders take a unit their own side is shooting at: the attack of the capturer's ship ends with the capture
+/// (Armada II family; read from the executable, static).
+#[test]
+fn a_capture_ends_the_capturers_attack_on_the_unit() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut w = world_with(capture_db(profile, false), PlayerId(1), "beta", 300);
+        let alpha = w.db.key("alpha").unwrap();
+        let shooter = w.sim.spawn_def(alpha, PlayerId(0), at(-20_000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        w.sim.weapons.set_attack(shooter, w.target);
+        take_by_fight(&mut w);
+        assert_eq!(w.sim.weapons.attack_of(shooter), None, "{profile:?}");
     }
 }
 

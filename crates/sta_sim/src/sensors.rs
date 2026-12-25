@@ -7,7 +7,8 @@
 //!
 //! Rules:
 //!
-//! - A player sees every entity of its own team (allies share vision).
+//! - A player sees every entity of its own team (allies share vision), but one with `clearsFog = 0`
+//!   (Fleet Operations hooks) only while another scanner of the team covers it ([`Seer::shown_to_owner`]).
 //! - Armada II family: a seat that has just taken a starbase by fighting boarders sees what the
 //!   station's old owner sees, one way, for a few seconds ([`Specials::capture_views`]).
 //! - A player also sees every other entity that is within the sensor range of
@@ -78,7 +79,7 @@ pub(crate) fn range_override(
     tick: Tick,
 ) -> Option<Fixed> {
     let held = specials.a2_held(e.id, Subsystem::Sensors, tick);
-    let Some(def) = content.filter(|db| db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2()).and_then(|db| db.unit(e.def)) else {
+    let Some(def) = content.filter(|db| db.profile().is_original_game()).and_then(|db| db.unit(e.def)) else {
         return held.then_some(Fixed::ZERO);
     };
     let n = crate::combat::damage::system(Subsystem::Sensors);
@@ -188,6 +189,10 @@ struct Seer {
     /// How far it uncovers explored ground without seeing it live (`clearsFog = 0`); zero for one that sees,
     /// whose sight explores as well. No rule of the sim asks it.
     explores: Fixed,
+    /// Its owner sees it wherever it is. Off for `clearsFog = 0` under the three Fleet Operations hooks, which leave
+    /// the owner's own bit out of the object's sight mask (read from the hooks, static): then it takes another
+    /// scanner of the owner or an ally, as for a stranger's object.
+    shown_to_owner: bool,
     /// It sees cloaked entities (only asked of an entity that sees at all).
     detector: bool,
 }
@@ -240,9 +245,10 @@ impl Inputs {
                     Some((_, def)) if !def.clears_fog => (Fixed::ZERO, base),
                     _ => (base, Fixed::ZERO),
                 };
+                let shown_to_owner = def.is_none_or(|(_, def)| def.clears_fog);
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
                 Seer { id: e.id, owner: e.owner, pos: e.pos,
-                    cloaked: e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err(), range, explores, detector }
+                    cloaked: e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err(), range, explores, shown_to_owner, detector }
             })
             .collect();
         let players: Vec<PlayerId> = dip.players.iter().map(|&(p, _)| p).collect();
@@ -320,7 +326,7 @@ fn sight(inputs: &Inputs) -> Passes {
         .map(|(&owner, borrowed)| {
             let mut seen = vec![false; inputs.seers.len()];
             for (i, e) in inputs.seers.iter().enumerate().filter(|(_, e)| e.owner == owner || borrowed.binary_search(&e.id).is_ok()) {
-                seen[i] = true;
+                seen[i] |= e.shown_to_owner;
                 if e.range > Fixed::ZERO {
                     for j in grid.overlapping_indices(e.pos, e.range) {
                         seen[j] |= e.detector || !inputs.seers[j].cloaked;
@@ -626,6 +632,50 @@ mod tests {
                         assert!(sees(near_plain), "{profile:?} {class}: seat {viewer} beside the plain one");
                     }
                 }
+            }
+        }
+    }
+
+    /// `clearsFog = 0` under the Fleet Operations hooks: the owner sees its own object, a craft or an effect object, only
+    /// while another craft of its own or of an ally covers it. The other games show an owner all it has. Read from the
+    /// hooks, static.
+    #[test]
+    fn an_object_without_clears_fog_is_seen_by_its_owner_only_through_another_scanner() {
+        use sta_content::{ContentDb, MapDef, Profile, UnitDef};
+        for profile in Profile::ALL {
+            for class in ["craft", "u_ball_obj"] {
+                let def = |name: &str, class: &str, clears| {
+                    let mut unit = UnitDef::new(name, class);
+                    (unit.hull, unit.sensor, unit.clears_fog) = (Fixed::from_int(10), Fixed::from_int(100), clears);
+                    // Without a lifetime an effect object is gone on its first update.
+                    unit.life = Some(1000);
+                    unit
+                };
+                let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+                    .unit(def("fx_blind", class, false)).unit(def("fx_shown", class, true)).unit(def("fx_scout", "craft", true)).build().unwrap());
+                let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
+                    players: vec![seat(0, 0), seat(1, 0), seat(2, 1)], options: GameOptions::default() });
+                let mut spawn = |name: &str, owner, x| sim.spawn_def(db.key(name).unwrap(), PlayerId(owner), at(x, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+                let alone = spawn("fx_blind", 0, 0);
+                let shown = spawn("fx_shown", 0, 1000);
+                let by_own = spawn("fx_blind", 0, 3000);
+                spawn("fx_scout", 0, 3050);
+                let by_ally = spawn("fx_blind", 0, 5000);
+                spawn("fx_scout", 1, 5050);
+                let by_enemy = spawn("fx_blind", 0, 7000);
+                spawn("fx_scout", 2, 7050);
+                sim.step(&[]);
+                let view = sim.view();
+                let sees = |viewer, id| view.visible_to(PlayerId(viewer)).iter().any(|u| u.id == id);
+                let hook = profile.has_fo_hook();
+                for viewer in [0, 1] {
+                    assert_eq!(sees(viewer, alone), !hook, "{profile:?} {class}: seat {viewer}, nobody near");
+                    assert_eq!(sees(viewer, by_enemy), !hook, "{profile:?} {class}: seat {viewer}, an enemy near");
+                    assert!(sees(viewer, shown), "{profile:?} {class}: seat {viewer}, the key at 1");
+                    assert!(sees(viewer, by_own), "{profile:?} {class}: seat {viewer}, an own craft near");
+                    assert!(sees(viewer, by_ally), "{profile:?} {class}: seat {viewer}, an ally's craft near");
+                }
+                assert!(sees(2, by_enemy), "{profile:?} {class}: the enemy beside it sees it");
             }
         }
     }

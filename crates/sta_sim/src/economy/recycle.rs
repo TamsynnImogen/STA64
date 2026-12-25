@@ -3,7 +3,7 @@
 //!
 //! - *Order (S).* `Order::Decommission { units, yard }` for live, finished, own crafts and
 //!   stations that a script has not made undecommissionable (`SetCanBeDecommissioned`).
-//!   Roots/FO4 also refuses a station while a launched hostile transporter party is in
+//!   Roots also refuses a station while a launched hostile transporter party is in
 //!   flight to it (D: installed Roots `Engine_Changelog.txt:64`; exact pulse timing ours).
 //! - *Where (S, D).* A station, or a craft with `recyclesInPlace = 1`, is recycled where it
 //!   stands. Any other craft goes to the named yard when it is one of its owner's live,
@@ -24,12 +24,17 @@
 //!   `recycleMetalFraction`; in place, the unit's race's (default 0.8, S). Biomatter cost times
 //!   `cfgBIOMATTER_RECYCLE_FRACTION` (absent: 0). The unit's crew goes back to the team pool
 //!   (A2 `AddCrew`). Latinum is not returned. Then the unit leaves the world without dying.
+//!   The costs are what the owner pays for a build at that moment ([`crate::economy::Economy::build_cost`]):
+//!   the engine and the Fleet Operations 4 and Roots hooks read them through the team's cost
+//!   getters (S). The Fleet Operations 3 hook pays no fractions: only the authored amounts below,
+//!   so a unit that sets none returns its crew alone (S); there the fractions only choose the yard.
 //! - *End (S, ours).* Any other order, the yard's loss or the unit's end stops it; nothing is
 //!   refunded then.
 //!
-//! - *FO/Roots keys (D; payout inferred from the key names, not measured).* A unit that sets any
+//! - *FO/Roots keys (S).* A unit that sets any
 //!   of `recycleDilithium` / `recycleLatinum` / `recycleMetal` / `recycleBiomatter` returns those
-//!   amounts instead of the fractions (the crew still goes back); `recycleTime` (seconds) replaces
+//!   amounts instead of the fractions (the crew still goes back), each times the owner's cost factor
+//!   (unit cost modifier times a computer seat's handicap), not truncated; `recycleTime` (seconds) replaces
 //!   build time x `DECONSTRUCT_PERCENT_TIME`. The hooks multiply that base by the owner's
 //!   computer build-time factor (slider times level handicap, any game type, read from the hooks,
 //!   static) and then by the setup modifier for the classes it scales.
@@ -43,10 +48,12 @@
 //! fixed ship or station decommission line (read from the executable, static).
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, Profile};
+use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, Tick, Vec3};
 
+use super::rules::{RecycleCost, RecycleRules, RecycleTime};
 use crate::Sim;
+use crate::avoid::has_reached_station;
 use crate::command::TeamOp;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
@@ -114,7 +121,8 @@ impl Recycles {
     }
 
     pub(crate) fn to_rec(&self) -> RecyclesRec {
-        RecyclesRec { version: 1, jobs: self.jobs.clone() }
+        let Recycles { jobs } = self;
+        RecyclesRec { version: 1, jobs: jobs.clone() }
     }
 
     /// No unit twice, none its own yard, every id in the world.
@@ -146,6 +154,30 @@ fn dist(a: Vec3, b: Vec3) -> Fixed {
     Fixed::from_bits(((dx * dx + dz * dz) >> 32).min(i128::from(i64::MAX)) as i64).sqrt()
 }
 
+/// The ticks a unit of `def` recycles for: its `recycleTime` (seconds) where set, else `percent` of its
+/// build time, scaled by the owner's computer factor `ai` (`crate::ai_handicap`) and the match's
+/// build time option `setup` as `time` says.
+pub(super) fn recycle_ticks(time: RecycleTime, def: &sta_content::UnitDef, percent: Fixed, ai: Option<f64>, setup: Option<f32>) -> Fixed {
+    let base = |build: u64| match def.repair.recycle_time {
+        Some(t) => mul(t, Fixed::from_int(sta_core::TICK_HZ as i32)),
+        None => mul(Fixed::from_int(build.min(i32::MAX as u64) as i32), percent),
+    };
+    match time {
+        RecycleTime::ShareOfScaledBuildTime => base(def.build.ticks_for(ai, setup)),
+        RecycleTime::ScaledAfterwards => {
+            let mut ticks = base(def.build.ticks);
+            if let Some(ai) = ai {
+                ticks = mul(ticks, Fixed::from_f64(ai));
+            }
+            // The classes it scales: `sta_content::build_time::SetupScale`.
+            if def.build.setup_scale.recycle && let Some(setup) = setup {
+                ticks = mul(ticks, Fixed::from_f64(f64::from(setup)));
+            }
+            ticks
+        }
+    }
+}
+
 impl Sim {
     /// A race's recycle fractions (dilithium, metal), the engine's 0.8 where it sets none.
     fn race_recycle(db: &ContentDb, race: &str) -> (Fixed, Fixed) {
@@ -153,19 +185,21 @@ impl Sim {
         (r.recycle_dilithium.unwrap_or(RACE_DEFAULT_FRACTION), r.recycle_metal.unwrap_or(RACE_DEFAULT_FRACTION))
     }
 
-    /// Use the same cost basis to compare facilities and pay fractions. Explicit
-    /// hook amounts have their own settlement rule and retain the old yard choice.
+    /// The costs the recycle fractions apply to ([`RecycleRules::cost`]), to compare facilities and to
+    /// pay. The price paid is the team's cost getters': race rules, unit cost modifier and computer
+    /// handicap, truncated (read from the executable and the hooks, static).
     fn recycle_cost<'a>(
         &self,
         db: &ContentDb,
         owner: PlayerId,
         def: &'a sta_content::UnitDef,
     ) -> std::borrow::Cow<'a, [Fixed]> {
-        if db.scaled_recycle_cost() && def.repair.recycle_amounts.is_none() {
-            self.economy.scaled_cost(owner, &def.build.cost).into()
-        } else if db.profile() == Profile::Sta2Classic {
-            // Stock Armada II pays its recycle fractions of the team's build-cost getter: a computer
-            // seat's handicapped, truncated cost (read from the executable, static).
+        let price_paid = match RecycleRules::of(db.profile()).cost {
+            RecycleCost::Listed => false,
+            RecycleCost::PricePaid => true,
+            RecycleCost::PricePaidWithoutAmounts => db.scaled_recycle_cost() && def.repair.recycle_amounts.is_none(),
+        };
+        if price_paid {
             self.economy.build_cost(owner, &def.build.cost).into()
         } else {
             def.build.cost.as_slice().into()
@@ -190,6 +224,7 @@ impl Sim {
     /// `Order::Decommission`.
     pub(crate) fn apply_decommission(&mut self, player: PlayerId, units: &[EntityId], yard: Option<EntityId>) -> bool {
         let Some(db) = self.content.clone() else { return false };
+        let rules = RecycleRules::of(db.profile());
         let mut ids = units.to_vec();
         ids.sort();
         ids.dedup();
@@ -202,7 +237,7 @@ impl Sim {
                 || (player.is_player() && u.owner != player)
                 || self.switches.get(id).no_decommission
                 || self.recycles.job_of(id).is_some()
-                || (db.profile() == Profile::Fo4 && u.kind == EntityKind::Station && self.has_incoming_hostile_party(id, u.owner))
+                || (rules.boarding_party_blocks_station && u.kind == EntityKind::Station && self.has_incoming_hostile_party(id, u.owner))
             {
                 continue;
             }
@@ -298,7 +333,7 @@ impl Sim {
         let Some(db) = self.content.clone() else { return };
         let percent = db.rules().cfg.deconstruct_percent_time.unwrap_or(DEFAULT_DECONSTRUCT).max(Fixed::ZERO);
         let times = self.production.build_times();
-        let factor = times.setup;
+        let rules = RecycleRules::of(db.profile());
         let mut heads: Vec<EntityId> = Vec::new();
         let mut done: Vec<EntityId> = Vec::new();
         for (id, job) in self.recycles.jobs.clone() {
@@ -312,32 +347,13 @@ impl Sim {
                 }
                 continue;
             }
-            // FO/Roots `recycleTime` (seconds) where set, else build time x the header's share.
-            // Stock Armada II takes the share of the build time the build-time modifier already
-            // scaled; the hooks scale their recycle time by it afterwards, by their own class
-            // test (`sta_content::build_time::SetupScale`; read from the executable and hooks,
-            // static). Stock Armada II's build time is the recycled unit's team's, so a computer
-            // seat's build-time handicap scales it too (`crate::ai_handicap`).
-            let hooks = db.profile().has_fo_hook();
-            let build = if hooks { def.build.ticks } else { def.build.ticks_for(times.ai(u.owner), factor) };
-            let mut ticks = match def.repair.recycle_time {
-                Some(t) => mul(t, Fixed::from_int(sta_core::TICK_HZ as i32)),
-                None => mul(Fixed::from_int(build.min(i32::MAX as u64) as i32), percent),
-            };
-            // The hooks scale the base by the owner's computer factor at the start, any class
-            // (rule read from the hooks, static; `crate::ai_handicap`).
-            if hooks && let Some(ai) = times.ai(u.owner) {
-                ticks = mul(ticks, Fixed::from_f64(ai));
-            }
-            if hooks && def.build.setup_scale.recycle && let Some(factor) = factor {
-                ticks = mul(ticks, Fixed::from_f64(f64::from(factor)));
-            }
+            let ticks = recycle_ticks(rules.time, def, percent, times.ai(u.owner), times.setup);
             let start = |left: Option<Tick>| left.unwrap_or_else(|| (ticks.to_bits() >> 32).max(0) as Tick);
             let left = match job.yard {
                 None => Some(start(job.left)),
                 Some(y) => {
                     let Some(yd) = self.units.get(y) else { continue };
-                    let gap = dist(u.pos, yd.pos) - def.radius - db.unit(yd.def).map_or(Fixed::ZERO, |d| d.radius);
+                    let (docks, waits) = (has_reached_station(&db, u, yd, DOCK_GAP), has_reached_station(&db, u, yd, WAIT_GAP));
                     let ypos = yd.pos;
                     let head = !heads.contains(&y);
                     if head {
@@ -345,17 +361,22 @@ impl Sim {
                     }
                     if job.left.is_some() {
                         job.left
-                    } else if head && gap <= DOCK_GAP {
+                    } else if head && docks {
                         self.set_target(id, None);
                         Some(start(None))
                     } else {
-                        let hold = !head && gap <= WAIT_GAP;
+                        let hold = !head && waits;
                         self.set_target(id, if hold { None } else { Some(ypos) });
                         None
                     }
                 }
             };
-            let next = left.map(|t| t.saturating_sub(1));
+            // The craft counts the time down and the yard starts and ends the work, each in its own update.
+            let skipped = |id| self.specials.update_skipped(db.profile(), id, self.clock);
+            let next = match job.yard.is_some_and(skipped) {
+                true if job.left.is_none() => None,
+                yard => left.map(|t| if skipped(id) { t } else { t.saturating_sub(1).max(Tick::from(yard)) }),
+            };
             if next == Some(0) {
                 done.push(id);
             }
@@ -386,9 +407,13 @@ impl Sim {
         let bio = db.rules().cfg.biomatter_recycle_fraction.unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
         let paid = self.recycle_cost(db, owner, def);
         let cost = |i: usize| paid.get(i).copied().unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
-        // FO/Roots amounts where any is set, in place of the fractions (inferred from the keys).
-        let refund: Vec<(u8, Fixed)> = match def.repair.recycle_amounts {
-            Some(a) => (0u8..4).map(|s| (s, a[usize::from(s)])).collect(),
+        // The hooks' amounts, times the owner's cost factor and not truncated (read from the three
+        // hooks, static).
+        let factor = self.economy.amount_factor(owner);
+        let pays_fractions = RecycleRules::of(db.profile()).pays_fractions;
+        let amounts = def.repair.recycle_amounts.or((!pays_fractions).then_some([Fixed::ZERO; 4]));
+        let refund: Vec<(u8, Fixed)> = match amounts {
+            Some(a) => (0u8..4).map(|s| (s, super::seat::scaled_amount(a[usize::from(s)], factor))).collect(),
             None => vec![(0u8, mul(cost(0), fd)), (2, mul(cost(2), fm)), (3, mul(cost(3), bio))],
         };
         for (slot, amount) in refund {

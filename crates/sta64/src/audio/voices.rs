@@ -38,6 +38,8 @@
 //!   (#2020): heard when the unit is the local player's, or the event is `Global`.
 //! - A [`SimEvent::ReplacementSaid`] plays the replacement weapon's `replacementEvent` (Fleet Operations hooks),
 //!   heard by the speaker's owner only.
+//! - A [`SimEvent::PauseLanded`] plays the computer's warning of it ([`super::pause_warning`]), with the event's text
+//!   and its mark on the minimap.
 //! - A [`SimEvent::BuildCancelled`] says the producer's cancel lines ([`cancel_lines`]) and a
 //!   [`SimEvent::StartRefused`] the line of the first lack ([`refusal_line`]), Armada II family, for the local
 //!   player's own units only.
@@ -45,10 +47,10 @@
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
 //!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
 //!
-//! While a script's cineractive is on ([`crate::ui::presentation::CineractiveState`]) all of
+//! While a script's cineractive is on ([`crate::shared::run::CineractiveState`]) all of
 //! these are dropped, not queued; scripted voice lines are unaffected.
 //!
-//! Race: [`sync_race`] passes on the race the local player chose ([`crate::game::LocalRace`]),
+//! Race: [`sync_race`] passes on the race the local player chose ([`crate::shared::local_player::LocalRace`]),
 //! else the race most of its units belong to ([`sta_content::dominant_race`]), when it changes.
 //! It applies to every event-named sound, so advisor lines of AUD-02 and AUD-04 follow it too.
 
@@ -62,9 +64,9 @@ use sta_sim::event::SimEvent;
 use sta_sim::production::afford::Shortfall;
 use sta_sim::{EntityId, PlayerId};
 
-use super::{Resolver, play_sounds};
+use super::{Resolver, pause_warning, play_sounds};
 use crate::app::GameSet;
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{Bus, ContentRes, OrderIssued, OrderKind, PlaySound, Selection, SelectionChanged, SimLink, SimMsg, StopSounds};
 
 /// Event names for alerts, which no ODF carries.
@@ -492,7 +494,7 @@ pub fn special_voice(
 }
 
 fn is_fleet_ops(profile: Profile) -> bool {
-    matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
+    profile.has_fo_hook()
 }
 
 /// The line an order says, by the original engine's order handler (read from the executable,
@@ -650,14 +652,14 @@ struct VoiceState {
 
 /// Whether a waiting build of `item` says its team race's `insufficientOfficersEvent` (Armada II family; read from the
 /// executable and the Fleet Operations hooks, static): the build start tests the dilithium first (a shortfall there
-/// is the dilithium line, which STA64 does not say yet), then a positive `officerCost` against the team's free
-/// officers. A view limit of 0 is a seat without an officer limit.
-pub fn officer_shortage(db: &sta_content::ContentDb, player: &sta_sim::view::PlayerView, item: sta_core::ContentKey) -> bool {
+/// is the dilithium line, which STA64 does not say yet; the cost is the one the player pays), then a positive
+/// `officerCost` against the team's free officers. A view limit of 0 is a seat without an officer limit.
+pub fn officer_shortage(db: &sta_content::ContentDb, view: &sta_sim::WorldView, me: PlayerId, item: sta_core::ContentKey) -> bool {
     use sta_content::resources::DILITHIUM;
-    let Some(def) = db.unit(item) else { return false };
+    let (Some(def), Some(player)) = (db.unit(item), view.player(me)) else { return false };
     let cost = def.build.officers;
     let [census, limit] = player.officers;
-    let dilithium = def.build.cost.get(DILITHIUM).copied().unwrap_or_default();
+    let dilithium = view.build_cost(me, &def.build.cost).get(DILITHIUM).copied().unwrap_or_default();
     db.profile().is_armada2()
         && cost > sta_sim::Fixed::ZERO
         && limit > sta_sim::Fixed::ZERO
@@ -673,16 +675,19 @@ pub fn head_waits_for_officers(
     production: &[sta_sim::production::view::ProductionView],
     me: PlayerId,
 ) -> bool {
-    let Some(player) = view.player(me) else { return false };
     production
         .iter()
         .filter(|p| view.unit(p.builder).is_some_and(|u| u.owner == me))
         .filter_map(|p| p.jobs.first())
-        .any(|job| job.queue_id.is_some() && !job.started && !job.paid && officer_shortage(db, player, job.def))
+        .any(|job| job.queue_id.is_some() && !job.started && !job.paid && officer_shortage(db, view, me, job.def))
 }
 
 /// Adds the select / order / alert voices and the race hook.
 pub struct VoicePlugin;
+
+/// Asks for the voices of this frame.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct VoiceRun;
 
 impl Plugin for VoicePlugin {
     fn build(&self, app: &mut App) {
@@ -694,7 +699,7 @@ impl Plugin for VoicePlugin {
             .init_resource::<VoiceConfig>()
             .init_resource::<VoiceState>()
             .init_resource::<Selection>()
-            .add_systems(Update, (sync_race, assess_combat, run_voices).chain().in_set(GameSet::Audio).before(play_sounds));
+            .add_systems(Update, (sync_race.in_set(crate::app::AudioStep::Race), assess_combat, run_voices.in_set(crate::app::AudioStep::Play).in_set(VoiceRun)).chain().in_set(GameSet::Audio).before(play_sounds));
     }
 }
 
@@ -703,7 +708,7 @@ fn sync_race(
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
     local: Option<Res<LocalPlayer>>,
-    chosen: Option<Res<crate::game::LocalRace>>,
+    chosen: Option<Res<crate::shared::local_player::LocalRace>>,
     mut resolver: ResMut<Resolver>,
     mut st: ResMut<VoiceState>,
     mut sent: Local<Option<Option<String>>>,
@@ -786,14 +791,14 @@ fn run_voices(
     mut selected: MessageReader<SelectionChanged>,
     mut orders: MessageReader<OrderIssued>,
     mut sim: MessageReader<SimMsg>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    (script_sounds, movies): (Option<Res<crate::ui::presentation::ScriptSounds>>, Option<Res<crate::media::Movies>>),
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
+    (script_sounds, movies): (Option<Res<crate::ui::presentation::ScriptSounds>>, Option<Res<crate::shared::movies::MoviesPlaying>>),
     mut was_cutscene: Local<bool>,
     mut st: ResMut<VoiceState>,
     mut out: MessageWriter<PlaySound>,
     mut stop: MessageWriter<StopSounds>,
 ) {
-    let cutscene = crate::ui::presentation::cutscene_running(cine);
+    let cutscene = crate::shared::run::cutscene_running(cine);
     // A line of ours still playing when the cutscene starts is cut. Only `Bus::Voice`'s static
     // sounds stop (alerts and acknowledgements): scripted lines are on `Bus::Ui` and a movie's
     // sound is a stream the mixer does not list, so neither is touched.
@@ -838,6 +843,7 @@ fn run_voices(
     let mut replacement_lines = Vec::new();
     let mut cancels = Vec::new();
     let mut refusals = Vec::new();
+    let mut pauses = Vec::new();
     for SimMsg(ev) in sim.read() {
         match ev {
             SimEvent::BuildStarted { builder, what } => builds.push((*builder, Some(*what), BuildPhase::Begin)),
@@ -847,7 +853,7 @@ fn run_voices(
             SimEvent::NebulaWarning { id } => computer_lines.push((*id, NEBULA_DEATH_IMMINENT)),
             SimEvent::SalvageTowStarted { id } => computer_lines.push((*id, SALVAGE_TOW)),
             SimEvent::Hit { target, by, weapon, .. } => {
-                let registered = db.registers_target_hit(*weapon);
+                let registered = ev.registered_hit(Some(&**db)).is_some();
                 if registered {
                     hits.push((*target, *by));
                 }
@@ -861,6 +867,7 @@ fn run_voices(
             SimEvent::CloakStarted { id, on, .. } => cloaks.push((*id, *on)),
             SimEvent::BuildCancelled { builder, what } => cancels.push((*builder, *what)),
             SimEvent::StartRefused { by, shortage } => refusals.push((*by, *shortage)),
+            SimEvent::PauseLanded { owner, weapon, at } => pauses.push((*owner, *weapon, *at)),
             SimEvent::ReplacementSaid { speaker, weapon } => {
                 if let Some(name) = db.weapon(*weapon).and_then(|w| w.replace.as_ref()).and_then(|r| r.options.event.clone()) {
                     replacement_lines.push((*speaker, name));
@@ -1055,6 +1062,14 @@ fn run_voices(
             out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None });
         }
     }
+    // The computer's warning of a pause, at the pause's place.
+    for (by, weapon, at) in pauses {
+        let Some(name) = pause_warning::event(profile, db.weapon(weapon)) else { continue };
+        let heard = |info: super::EventInfo| pause_warning::reaches(profile, info.global, &resolver.0.event_show(name), view, me, by);
+        if resolver.0.event(name).is_some_and(heard) {
+            out.write(PlaySound { name: name.to_owned(), at: Some(at), bus: Bus::Voice, source: None });
+        }
+    }
     for (target, by) in alert_hits {
         let owner_of = |id: &EntityId| view.unit(*id).or_else(|| link.prev().unit(*id)).map(|u| u.owner);
         if owner_of(&target) != Some(me) || owner_of(&by).is_none_or(|o| o == me) {
@@ -1153,6 +1168,10 @@ mod tests {
             shot.sounds.shot_info = Some(event.into());
             builder = builder.weapon(shot);
         }
+        // A launcher of a pause that names the computer's event 8.
+        let mut pause = sta_content::WeaponDef::new("pause", "areamissile", sta_content::WeaponKind::Projectile);
+        pause.base.hit_chance_mode = 8;
+        builder = builder.weapon(pause);
         // Replacement weapons with a `replacementEvent`: an ordinary one, a `Global` one and one the events table does not have.
         for (name, event) in [("swap_plain", "MadeUpSwap"), ("swap_global", "GlobalSwap"), ("swap_unknown", "UnknownSwap")] {
             let mut swap = sta_content::WeaponDef::new(name, "replaceweapon", sta_content::WeaponKind::Beam);
@@ -1390,6 +1409,16 @@ mod tests {
             assert!(!waits(&view(0, [100, 0, 0, 0], [2, 7]), &head(false, false)), "{profile:?}");
             // Dilithium short: the dilithium test comes first.
             assert!(!waits(&view(0, [99, 0, 50, 0], [3, 7]), &head(false, false)), "{profile:?}");
+            // The same stock covers half the price.
+            let mut half = view(0, [99, 0, 50, 0], [3, 7]);
+            half.cost_rules = vec![sta_sim::view::CostRule {
+                player: PlayerId(0),
+                latinum_scale: sta_sim::Fixed::ONE,
+                unused: vec![false; 4],
+                factor: None,
+                unit_cost: Some(0.5f32.to_bits()),
+            }];
+            assert_eq!(waits(&half, &head(false, false)), a2, "{profile:?}");
             // No officer limit on the seat.
             assert!(!waits(&view(0, [100, 0, 0, 0], [3, 0]), &head(false, false)), "{profile:?}");
             // A started or prepaid head, or another player's yard.
@@ -1647,6 +1676,32 @@ mod tests {
             assert!(run(1, "swap_plain", profile).is_empty(), "{profile:?}: another player's vessel is not heard");
             assert!(run(1, "swap_global", profile).is_empty(), "{profile:?}: a captain line is the owner's only, Global or not");
             assert!(run(0, "swap_unknown", profile).is_empty(), "{profile:?}: an unknown event is silent");
+        }
+    }
+
+    /// The computer warns the team that launched the pause, and shows the event at the pause's place; another team gets
+    /// the lines of a `Global` event only (`super::pause_warning` tests who else).
+    #[test]
+    fn a_pause_is_announced_with_what_its_event_shows() {
+        for (profile, line) in [
+            (Profile::Sta2Classic, "TemporalDisplacementWarning"), (Profile::Fo3, "TemporalDisplacementWarning"),
+            (Profile::FleetOps4, "TemporalDisplacementWarning"), (Profile::Fo4, "BaseUnderAttack"),
+        ] {
+            for owner in [0, 1] {
+                let weapon = db(profile).key("pause").unwrap().0;
+                let mut r = rig_as(&format!(
+                    r#"{{ units: [{{ id: 2, def: "cruiser", owner: 0, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }}],
+                      events: [{{ at: 20, event: {{ PauseLanded: {{ owner: {owner}, weapon: {weapon}, at: {{ x: 5, y: 0, z: 7 }} }} }} }}] }}"#
+                ), profile);
+                let (mut lines, mut places) = (Vec::new(), Vec::new());
+                for _ in 0..30 {
+                    lines.extend(r.frame());
+                    places.extend(r.app.world_mut().resource_mut::<Messages<crate::sim_link::EventShown>>().drain().map(|e| e.at.to_f32()));
+                }
+                let own = usize::from(owner == 0);
+                assert_eq!(lines, vec![line; own], "{profile:?}, launched by {owner}");
+                assert_eq!(places, vec![[5.0, 0.0, 7.0]; own], "{profile:?}, launched by {owner}");
+            }
         }
     }
 
@@ -2275,7 +2330,7 @@ mod tests {
             hit(200, 1)
         );
         let mut r = rig(&tl);
-        r.app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+        r.app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
         // The start edge cuts a speech line still playing: one stop of the voice bus, once.
         r.app.update();
         let stops = r.log.drain().into_iter().filter(|c| matches!(c, Call::StopBus { bus: Bus::Voice })).count();
@@ -2293,7 +2348,7 @@ mod tests {
         r.app.update();
         assert!(r.log.drain().iter().any(|c| matches!(c, Call::Play { name, .. } if name == "Narration")));
         // Control returns: the dropped base alert is not replayed, a new event announces.
-        r.app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        r.app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         let mut after = Vec::new();
         for _ in 0..150 {
             after.extend(r.frame());
@@ -2337,6 +2392,24 @@ mod tests {
             }
             assert_eq!(all.first().map(String::as_str), line, "{weapon}");
             assert_eq!(r.app.world().resource::<VoiceState>().last_combat.contains_key(&EntityId(1)), fought, "{weapon}");
+        }
+    }
+
+    /// The ring of a self-destruct, a latinum load or a mine array names neither weapon nor shooter: it says no
+    /// under-attack line and is no fight. An artillery round's names its shooter and does both. Before: every ring did.
+    #[test]
+    fn only_a_blast_with_a_shooter_says_the_under_attack_line() {
+        for profile in ALL_PROFILES {
+            for (by, fought) in [(9, true), (0, false)] {
+                let event = format!("{{ at: 20, event: {{ Hit: {{ target: 1, by: {by}, weapon: {}, facing: 0, shield: 0, hull: 5, at: {{ x: 0, y: 0, z: 0 }} }} }} }}", sta_sim::ContentKey::NONE.0);
+                let mut r = rig_as(&WORLD.replace("events: []", &format!("events: [{event}]")), profile);
+                let mut all = Vec::new();
+                for _ in 0..40 {
+                    all.extend(r.frame());
+                }
+                assert_eq!(all, if fought { vec!["EnemyEngaged".to_owned()] } else { Vec::new() }, "{profile:?}: by {by}");
+                assert_eq!(r.app.world().resource::<VoiceState>().last_combat.contains_key(&EntityId(1)), fought, "{profile:?}: by {by}");
+            }
         }
     }
 
@@ -2485,7 +2558,7 @@ mod tests {
     fn the_chosen_race_wins_over_the_units_and_enemies_do_not_speak() {
         let mut r = rig(WORLD);
         // Federation (the units say so); the player chose Romulan.
-        r.app.world_mut().insert_resource(crate::game::LocalRace { name: "romulan".into(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false, button_sounds: None });
+        r.app.world_mut().insert_resource(crate::shared::local_player::LocalRace { name: "romulan".into(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false, button_sounds: None });
         r.frame();
         assert_eq!(*r.races.lock().unwrap(), [Some("federation".to_owned()), Some("romulan".to_owned())]);
         // An enemy warbird being selected is silent; an own unit speaks.

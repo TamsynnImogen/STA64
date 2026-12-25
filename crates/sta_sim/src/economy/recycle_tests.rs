@@ -505,26 +505,85 @@ fn hook_recycle_scales_ships_and_trade_stations_not_evolve_items() {
     }
 }
 
-/// A stock Armada II world whose seat 1 is a computer seat of the hard level, with an invented
-/// hard cost factor of 0.3.
-fn hard_seat_world(profile: Profile, computer: bool) -> W {
-    let d = db_profile(profile, |u| if u.odf == "fx_cruiser" { u.repair.recycles_in_place = Some(true) });
+/// A world whose seat 1 is a human or a computer seat of the hard level, with an invented hard cost
+/// factor of 0.3 and the unit cost option at `unit_percent`; the cruiser recycles in place and
+/// returns `amounts` where given.
+fn cost_factor_world(profile: Profile, computer: bool, unit_percent: u16, amounts: Option<[Fixed; 4]>) -> W {
+    let d = db_profile(profile, |u| {
+        if u.odf == "fx_cruiser" {
+            u.repair.recycles_in_place = Some(true);
+            u.repair.recycle_amounts = amounts;
+        }
+    });
     let (rules, warnings) = sta_content::Rules::from_header("float HARD_AI_COST_HANDICAP = 0.3;\n");
     assert!(warnings.is_empty(), "{warnings:?}");
     let d = Arc::new((*d).clone().with_rules(rules));
     let control = if computer { Control::Ai(crate::ai_handicap::SKIRMISH_HARD.into()) } else { Control::Idle };
     let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
-    let mut sim = Sim::from_setup(&GameSetup { seed: 4, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&d), players: vec![seat(1, control), seat(2, Control::Idle)], options: GameOptions::default() });
+    let mut sim = Sim::from_setup(&GameSetup { seed: 4, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&d), players: vec![seat(1, control), seat(2, Control::Idle)], options: GameOptions { unit_cost_percent: unit_percent, ..GameOptions::default() } });
     let ahead = (Fixed::ZERO, Fixed::ONE);
     let yard = sim.spawn_def(d.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), ahead).unwrap();
     let ship = sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), ahead).unwrap();
     W { sim, yard, ship }
 }
 
+/// What recycling the ship of `w` adds to seat 1's stock, per resource id.
+fn refund(mut w: W) -> [f32; 4] {
+    let ship = w.ship;
+    let before: Vec<Fixed> = (0..4).map(|s| w.stock(s)).collect();
+    assert!(!rejected(&w.order(vec![ship], None)));
+    w.run(260);
+    assert!(w.sim.unit(ship).is_none(), "recycled");
+    std::array::from_fn(|s| (w.stock(s) - before[s]).to_f32())
+}
+
+/// The fractions are paid of what the owner pays for a build: 0.8 of 600 dilithium and 300 metal
+/// under the unit cost option and a computer seat's handicap. The Fleet Operations 3
+/// hook has no fractions: a unit without amounts of its own returns no resources.
+#[test]
+fn a_fractional_refund_is_a_share_of_the_price_the_owner_pays() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (computer, percent, factor) in [(false, 100, 1.0), (false, 50, 0.5), (false, 150, 1.5), (true, 100, 0.3), (true, 50, 0.15)] {
+            let factor = if profile == Profile::Fo3 { 0.0 } else { factor };
+            let got = refund(cost_factor_world(profile, computer, percent, None));
+            // A truncated cost is up to one whole unit below the exact product.
+            assert!((got[0] - 480.0 * factor).abs() < 1.0 && (got[2] - 240.0 * factor).abs() < 1.0, "{profile:?} computer {computer} {percent}: {got:?}");
+        }
+    }
+}
+
+/// The three hooks scale a unit's own recycle amounts by the same factor, without truncating.
+#[test]
+fn the_hooks_recycle_amounts_take_the_owners_cost_factor() {
+    let amounts = [273, 101, 0, 9].map(Fixed::from_int);
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (computer, percent, factor) in [(false, 100, 1.0), (false, 50, 0.5), (false, 150, 1.5), (true, 100, 0.3), (true, 50, 0.15)] {
+            let got = refund(cost_factor_world(profile, computer, percent, Some(amounts)));
+            for (got, listed) in got.iter().zip([273.0, 101.0, 0.0, 9.0]) {
+                assert!((got - listed * factor).abs() < 0.01, "{profile:?} computer {computer} {percent}: {got} of {listed}");
+            }
+        }
+    }
+}
+
+/// The yard's own fraction weighs what the owner pays: when everything is free, the nearer yard wins
+/// over the one that pays metal back.
+#[test]
+fn the_yard_choice_weighs_the_price_the_owner_pays() {
+    for (unit, takes_far) in [(None, true), (Some(0.0f32), false)] {
+        let d = recycling_db(false, false);
+        let mut w = world(d.clone(), 600);
+        w.sim.economy.set_unit_cost(unit.map(f32::to_bits));
+        let far = w.sim.spawn_def(d.key("fx_station").unwrap(), PlayerId(1), v(0, 1600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        assert!(!rejected(&w.order(vec![w.ship], None)));
+        assert_eq!(w.sim.recycles.job_of(w.ship).unwrap().yard, Some(if takes_far { far } else { w.yard }), "{unit:?}");
+    }
+}
+
 #[test]
 fn a_stock_computer_seat_is_refunded_a_share_of_its_handicapped_truncated_cost() {
     for (computer, dilithium, metal) in [(true, 144.0, 72.0), (false, 480.0, 240.0)] {
-        let mut w = hard_seat_world(Profile::Sta2Classic, computer);
+        let mut w = cost_factor_world(Profile::Sta2Classic, computer, 100, None);
         let (ship, before) = (w.ship, [w.stock(0), w.stock(2)]);
         assert!(!rejected(&w.order(vec![ship], None)));
         w.run(260);
@@ -585,5 +644,66 @@ fn hook_recycle_takes_the_owners_computer_factor() {
             u.build.setup_scale = sta_content::build_time::SetupScale { build: false, recycle: false };
         };
         assert!(recycle_ticks_for(profile, hard(), 50, station).abs_diff(150) <= 2, "{profile:?}: computer factor only");
+    }
+}
+
+/// The unit places round a yard a test sends its ship from.
+const SIDES: [(i32, i32); 8] = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)];
+
+/// Armada II family: a yard whose shield outline lies off its origin, its class radius (the longest half axis) above and
+/// below the hull circle, takes a ship from every side, a nimble one and one that turns so slowly that steering ends its
+/// approach far outside the gap.
+#[test]
+fn a_yard_with_an_offset_outline_takes_a_ship_from_every_side() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (hull, axes) in [(260, [90.0, 60.0, 200.0]), (120, [90.0, 60.0, 200.0])] {
+            for turn in [2.0, 0.15] {
+                let d = db_profile(profile, |u| match u.odf.as_str() {
+                    "fx_yard" => {
+                        (u.radius, u.build_radius) = (Fixed::from_int(hull), Fixed::from_int(200));
+                        u.shield_geometry = Some(sta_content::def::ShieldGeometry {
+                            centre: Vec3 { x: Fixed::from_int(40), y: Fixed::ZERO, z: Fixed::from_int(-60) },
+                            axes: Vec3::from_f32(axes),
+                        });
+                    }
+                    "fx_cruiser" => {
+                        (u.radius, u.build_radius) = (Fixed::from_int(60), Fixed::from_int(45));
+                        u.movement = sta_content::MoveStats::from_f32(100.0, 1.0, turn, 1.0, 0.2);
+                    }
+                    _ => {}
+                });
+                for (x, z) in SIDES {
+                    let mut w = world(Arc::clone(&d), 1200);
+                    w.sim.units.get_mut(w.ship).unwrap().pos = v(1200 * x, 1200 * z);
+                    let yard = w.yard;
+                    assert!(!rejected(&w.order(vec![w.ship], Some(yard))));
+                    let taken = (0..90 * sta_core::TICK_HZ).any(|_| {
+                        w.sim.step(&[]);
+                        w.sim.unit(w.ship).is_none()
+                    });
+                    assert!(taken, "{profile:?}, hull {hull}, turn {turn}, from ({x}, {z}): at {:?}", w.sim.unit(w.ship).map(|u| u.pos.to_f32()));
+                }
+            }
+        }
+    }
+}
+
+/// The gap to a station is measured from the middle of its outline, less both class radii.
+#[test]
+fn the_gap_to_a_station_is_measured_from_its_outlines_middle() {
+    let d = db_profile(Profile::Sta2Classic, |u| match u.odf.as_str() {
+        "fx_yard" => {
+            (u.radius, u.build_radius) = (Fixed::from_int(260), Fixed::from_int(200));
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry {
+                centre: Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(-60) }, axes: Vec3::from_f32([90.0, 60.0, 200.0]),
+            });
+        }
+        "fx_cruiser" => (u.radius, u.build_radius) = (Fixed::from_int(60), Fixed::from_int(45)),
+        _ => {}
+    });
+    for (z, gap) in [(1000, 1060 - 245), (-1000, 940 - 245)] {
+        let w = world(Arc::clone(&d), z);
+        let (ship, yard) = (w.sim.units.get(w.ship).unwrap(), w.sim.units.get(w.yard).unwrap());
+        assert!((crate::avoid::surface_gap(&d, ship, yard) - Fixed::from_int(gap)).abs() < Fixed::from_f64(0.01), "{z}");
     }
 }

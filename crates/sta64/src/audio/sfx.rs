@@ -40,7 +40,7 @@ use sta_sim::{ContentKey, EntityId, Fixed, PlayerId, Vec3 as SimVec3};
 
 use super::play_sounds;
 use crate::app::GameSet;
-use crate::render::units::LocalPlayer;
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{Bus, ContentRes, PlaySound, SimLink, SimMsg};
 
 /// Sound names the sim events do not carry themselves.
@@ -151,34 +151,45 @@ impl Plugin for SfxPlugin {
             .init_resource::<SfxState>()
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_units)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_units)
-            .add_systems(Update, run_sfx.in_set(GameSet::Audio).before(play_sounds));
+            .add_systems(Update, run_sfx.in_set(GameSet::Audio).in_set(crate::app::AudioStep::Play)
+                // An event's sound is asked for before the voice that comments on it.
+                .before_weak(super::voices::VoiceRun).before(play_sounds));
     }
 }
 
 /// Map-space position of the camera (the renderer mirrors Z).
-pub(super) fn camera_map_pos(cam: &Query<&GlobalTransform, crate::map::MainCamera>) -> Option<Vec3> {
+pub(super) fn camera_map_pos(cam: &Query<&GlobalTransform, crate::shared::camera::MainCamera>) -> Option<Vec3> {
     cam.iter().next().map(|t| {
         let p = t.translation();
         Vec3::new(p.x, p.y, -p.z)
     })
 }
 
-/// What the local player sees, for who hears a sound: the player's own units and those in the player's visible list;
-/// with no fog data or no local player, everything.
+/// What the local player sees, for who hears a sound: the player's own units, but not one with `clearsFog = 0` that the
+/// player does not see (Fleet Operations hooks and executable, static), and those in the player's visible list; with no
+/// fog data or no local player, everything.
 pub(super) struct Sight {
     visible: Option<HashSet<EntityId>>,
     me: Option<PlayerId>,
+    /// Own objects out of the player's sight.
+    unseen: HashSet<EntityId>,
 }
 
 impl Sight {
-    pub(super) fn new(view: &sta_sim::WorldView, me: Option<PlayerId>, reveal: bool) -> Self {
-        let visible = me.filter(|_| !view.visibility.is_empty()).map(|p| crate::engine::presentation::drawn_units(view, Some(p), reveal).into_iter().map(|u| u.id).collect());
-        Sight { visible, me }
+    pub(super) fn new(view: &sta_sim::WorldView, content: &sta_content::ContentDb, me: Option<PlayerId>, reveal: bool) -> Self {
+        let visible: Option<HashSet<EntityId>> = me.filter(|_| !view.visibility.is_empty()).map(|p| crate::engine::presentation::drawn_units(view, Some(p), reveal).into_iter().map(|u| u.id).collect());
+        let unseen = visible.as_ref().map_or_else(HashSet::new, |visible| {
+            view.units.iter()
+                .filter(|u| Some(u.owner) == me && !visible.contains(&u.id) && content.unit(u.def).is_some_and(|d| !d.clears_fog))
+                .map(|u| u.id)
+                .collect()
+        });
+        Sight { visible, me, unseen }
     }
 
     pub(super) fn sees(&self, id: EntityId, owner: PlayerId) -> bool {
         match (&self.visible, self.me) {
-            (Some(v), Some(p)) => v.contains(&id) || owner == p,
+            (Some(v), Some(p)) => v.contains(&id) || owner == p && !self.unseen.contains(&id),
             _ => true,
         }
     }
@@ -196,11 +207,11 @@ pub(super) struct Hearing {
 impl Hearing {
     /// `eye`: the camera; `max_distance`: `maximumDistance3D`. Fleet Operations 3.x has no silence far away: its sound
     /// system holds the level of the maximum distance beyond it (its documented model, inferred).
-    pub(super) fn new(view: &sta_sim::WorldView, me: Option<PlayerId>, cine: Option<&crate::ui::presentation::CineractiveState>, profile: sta_content::Profile, eye: Option<Vec3>, max_distance: f32) -> Self {
-        let preset = cine.is_some_and(|c| c.on);
+    pub(super) fn new(view: &sta_sim::WorldView, content: &sta_content::ContentDb, me: Option<PlayerId>, camera: &super::CameraView, eye: Option<Vec3>, max_distance: f32) -> Self {
+        let profile = content.profile();
         Hearing {
-            sight: Sight::new(view, me, crate::render::units::cinematic_reveal(cine)),
-            ear: eye.map(|e| Vec3::new(e.x, super::mixer::listener_height(Some(profile), e.y, preset), e.z)),
+            sight: Sight::new(view, content, me, crate::render::units::cinematic_reveal(camera.cine.as_deref())),
+            ear: eye.map(|e| Vec3::new(e.x, super::mixer::listener_height(Some(profile), e.y, camera.is_normal()), e.z)),
             reach: if profile == sta_content::Profile::Fo3 { f32::INFINITY } else { max_distance },
         }
     }
@@ -227,7 +238,7 @@ impl Hearing {
 /// sight each frame only; stock Armada II starts none then and ends a running one (both read, static). Armada I and
 /// Native keep STA64's rule: none starts.
 pub(super) fn plays_on_unheard(profile: sta_content::Profile) -> bool {
-    matches!(profile, sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+    profile.has_fo_hook()
 }
 
 /// One sound wanted this frame.
@@ -265,7 +276,7 @@ fn fusion_off_sound(db: &sta_content::ContentDb, old: &sta_content::UnitDef, new
         return None;
     }
     old.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).find(|w| {
-        w.class.0 == "fusingweapon"
+        w.launcher_in(&["fusingweapon"])
             && (w.stock_object.as_deref().is_some_and(|fused| fused.eq_ignore_ascii_case(&new.odf))
                 || matches!(&w.federation, Some(sta_content::def::FederationWeaponDef::Integrate { combined, .. })
                     if combined.eq_ignore_ascii_case(&new.odf)))
@@ -348,13 +359,13 @@ fn run_sfx(
     content: Option<Res<ContentRes>>,
     local: Option<Res<LocalPlayer>>,
     cfg: Res<SfxConfig>,
-    cam: Query<&GlobalTransform, crate::map::MainCamera>,
+    cam: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     mut msgs: MessageReader<SimMsg>,
     (mut mining, mut beam_impacts, hit_shields, deaths): SfxShotInputs,
     mut st: ResMut<SfxState>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    camera: super::CameraView,
     script_sounds: Option<Res<crate::ui::presentation::ScriptSounds>>,
-    movies: Option<Res<crate::media::Movies>>,
+    movies: Option<Res<crate::shared::movies::MoviesPlaying>>,
     mut out: MessageWriter<PlaySound>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
@@ -362,8 +373,8 @@ fn run_sfx(
     // The advisor lines ("construction complete") are speech: dropped, not replayed, while a
     // cutscene runs, a script's message or music plays or a movie plays. Weapons, hits and
     // explosions are sound effects and play on.
-    let reveal = crate::render::units::cinematic_reveal(cine.as_deref());
-    let running = cine.as_deref().is_some_and(|c| c.on);
+    let reveal = crate::render::units::cinematic_reveal(camera.cine.as_deref());
+    let running = camera.cine.as_deref().is_some_and(|c| c.on);
     let cutscene = crate::ui::presentation::event_voices_silenced(running, script_sounds.as_deref(), movies.as_deref());
     let (Some(link), Some(content)) = (link, content) else {
         msgs.clear();
@@ -379,7 +390,7 @@ fn run_sfx(
     let db = &content.0;
     let me = local.and_then(|l| l.0);
     let view = link.curr();
-    let hearing = Hearing::new(view, me, cine.as_deref(), db.profile(), camera_map_pos(&cam), cfg.max_distance);
+    let hearing = Hearing::new(view, db, me, &camera, camera_map_pos(&cam), cfg.max_distance);
     let sees = |id: EntityId, owner: PlayerId| hearing.sees(id, owner);
     let plays_on = plays_on_unheard(db.profile());
     // A sound of the object `id`, dropped here only where one that is not seen does not start.
@@ -442,6 +453,8 @@ fn run_sfx(
                     want.push(Want::placed(sound, *at));
                 }
             }
+            // An explosion ring's hit names no weapon and has no sound of its own; the explosion has.
+            SimEvent::Hit { weapon, .. } if *weapon == sta_sim::ContentKey::NONE => {}
             SimEvent::Hit { target, by, weapon, shield, at, .. } => {
                 // The impact explosion's sound goes with the explosion: a torpedo's at its hit, by the shields right
                 // after it (`HitShields`; Roots: a class whose hit effects see full shields takes the shield one); a
@@ -586,6 +599,32 @@ mod tests {
     impl SoundResolver for Any {
         fn resolve(&mut self, name: &str) -> Option<Sound> {
             Some(Sound { name: name.to_owned(), sample_rate: 8000, frames: Arc::from(vec![[0.0, 0.0]]) })
+        }
+    }
+
+    /// An own object with `clearsFog = 0` out of the player's sight is silent; any other own object is heard, listed or not.
+    #[test]
+    fn an_own_object_the_player_does_not_see_is_silent_only_with_clears_fog_off() {
+        for clears in [true, false] {
+            let fake = sta_content::fake::db();
+            let mut b = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4);
+            for w in fake.weapons() {
+                b = b.weapon(w.clone());
+            }
+            for u in fake.units() {
+                let mut u = u.clone();
+                u.clears_fog = clears;
+                b = b.unit(u);
+            }
+            let db = b.build().unwrap();
+            let text = r#"{ units: [{ id: 1, def: "fx_cruiser", owner: 0, hull: 800, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }] }"#;
+            let mut view = (*sta_sim::WorldSource::view(&ScriptedSource::from_json5(text, &db).unwrap())).clone();
+            view.visibility = vec![(PlayerId(0), vec![])];
+            let sees = |view: &sta_sim::WorldView, id| Sight::new(view, &db, Some(PlayerId(0)), false).sees(EntityId(id), PlayerId(0));
+            assert_eq!(sees(&view, 1), clears);
+            assert!(sees(&view, 2), "an own object that is gone: its last sound");
+            view.visibility = vec![(PlayerId(0), vec![EntityId(1)])];
+            assert!(sees(&view, 1), "in sight");
         }
     }
 
@@ -801,7 +840,8 @@ mod tests {
             for w in fake.weapons() {
                 b = b.weapon(w.clone());
             }
-            let mut fuse = sta_content::WeaponDef::new("fx_fuse", "fusingweapon", sta_content::WeaponKind::Beam);
+            let mut fuse = sta_content::WeaponDef::new("fx_fuse", "phaser", sta_content::WeaponKind::Beam);
+            fuse.launcher = sta_content::ClassLabel::new("fusingweapon");
             fuse.stock_object = Some(fused.to_owned());
             fuse.sounds.off = Some("fuse_off.wav".to_owned());
             b = b.weapon(fuse);
@@ -1033,6 +1073,11 @@ mod tests {
 
     /// What the mixer hears of a gate that opens on tick 2, seen on the ticks `seen`: each change, the start first.
     fn gate_heard_changes(profile: sta_content::Profile, seen: &[std::ops::Range<sta_sim::Tick>], eye: Option<Vec3>) -> Vec<Ear> {
+        gate_heard_in(profile, seen, eye, false)
+    }
+
+    /// [`gate_heard_changes`], in the tactical view when `tactical`.
+    fn gate_heard_in(profile: sta_content::Profile, seen: &[std::ops::Range<sta_sim::Tick>], eye: Option<Vec3>, tactical: bool) -> Vec<Ear> {
         let tl = r#"{ units: [{ id: 1, def: "fx_station", owner: 1, rails: [{ at: 0, pos: { x: 3, y: 0, z: 4 } }] },
                               { id: 2, def: "fx_cruiser", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }],
                       events: [{ at: 2, event: { WormholeOpening: { gate: 1 } } }] }"#;
@@ -1048,6 +1093,9 @@ mod tests {
         let db = b.build().unwrap();
         let source = GateInSight(ScriptedSource::from_json5(tl, &db).unwrap(), seen.to_vec());
         let (mut app, log) = scene_from(db, source, Some(PlayerId(0)));
+        if tactical {
+            app.insert_resource(crate::shared::camera::TacticalView::active_for_test());
+        }
         if let Some(eye) = eye {
             app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_translation(eye)));
         }
@@ -1108,6 +1156,7 @@ mod tests {
         // High above the gate the camera is past the maximum distance and the lowered listener is not.
         let above = Some(Vec3::new(3.0, max * 1.5, -4.0));
         assert_eq!(gate_heard_changes(Profile::Fo4, &[0..1000], above), [Ear::Heard]);
+        assert_eq!(gate_heard_in(Profile::Fo4, &[0..1000], above, true), [Ear::Muted], "the tactical view does not lower it");
         assert_eq!(gate_heard_changes(Profile::Sta2Classic, &[0..1000], above), []);
     }
 
@@ -1290,6 +1339,19 @@ mod tests {
         }
     }
 
+    /// An explosion ring's hits name no weapon and are silent in every game. Before: each played the plain hit sound.
+    #[test]
+    fn a_rings_hits_make_no_sound() {
+        let ring = FIRING.replace("by: 1, weapon: BEAM", &format!("by: 0, weapon: {}", sta_sim::ContentKey::NONE.0));
+        for profile in sta_content::Profile::ALL {
+            let count = |timeline: &str| {
+                let (mut app, log) = scene_in(fake_as(profile, |_| {}), timeline, Some(PlayerId(0)));
+                run(&mut app, &log, 30).len()
+            };
+            assert_eq!(count(&ring) + 1, count(FIRING), "{profile:?}: the beam's hit sounds, the ring's does not");
+        }
+    }
+
     #[test]
     fn the_hit_sound_and_the_impact_explosion_sound_both_reach_the_mixer() {
         for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
@@ -1441,11 +1503,11 @@ mod tests {
                                { at: 30, event: { Built: { builder: 1, id: 6 } } },
                                { at: 3, event: { Fired: { shooter: 1, weapon: BEAM, hardpoint: 0, target: { Entity: 5 } } } }] }"#;
         let (mut app, log) = scene(tl, Some(PlayerId(0)));
-        app.world_mut().insert_resource(crate::ui::presentation::CineractiveState { on: true, skippable: false });
+        app.world_mut().insert_resource(crate::shared::run::CineractiveState { on: true, skippable: false });
         let during = run(&mut app, &log, 16);
         assert!(!during.iter().any(|p| p.0.contains("ConstructionComplete")), "advisor speech is dropped: {during:?}");
         assert!(during.iter().any(|p| p.0 == "fx_beam_fire"), "real sound effects play on: {during:?}");
-        app.world_mut().resource_mut::<crate::ui::presentation::CineractiveState>().on = false;
+        app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = false;
         let after = run(&mut app, &log, 500);
         let said: Vec<_> = after.iter().filter(|p| p.0.contains("ConstructionComplete")).collect();
         assert_eq!(said.len(), 1, "only the later one: {after:?}");

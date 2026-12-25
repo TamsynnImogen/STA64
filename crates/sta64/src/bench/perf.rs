@@ -35,6 +35,8 @@ use bevy::prelude::*;
 
 use crate::app::LaunchConfig;
 
+use crate::shared::launch_options::PerfOpts;
+
 /// What a variant can switch, by name: classes of things hidden, and quality settings
 /// ([`crate::render::quality`]).
 pub const TOGGLES: &[(&str, &str)] = &[
@@ -62,52 +64,6 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("freeze-rocks", "rock materials not rewritten when the camera moves (lighting goes stale: measurement only)"),
     ("freeze-hulls", "hull materials not rewritten when the camera moves (measurement only)"),
 ];
-
-/// The `--perf*` options.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PerfOpts {
-    pub out: Option<PathBuf>,
-    pub frames: u32,
-    pub warmup: u32,
-    pub reps: u32,
-    pub variants: Vec<String>,
-    /// `still` (the scene's camera) or `sweep` (it swings about the point it looks at).
-    pub camera: String,
-    pub systems: bool,
-    pub sync: bool,
-}
-
-impl Default for PerfOpts {
-    fn default() -> Self {
-        PerfOpts { out: None, frames: 300, warmup: 90, reps: 3, variants: vec!["base".into()], camera: "still".into(), systems: false, sync: true }
-    }
-}
-
-impl PerfOpts {
-    pub fn set(&mut self, flag: &str, v: Option<&str>) -> Result<(), String> {
-        let num = |v: Option<&str>| v.and_then(|v| v.parse::<u32>().ok()).filter(|n| *n > 0).ok_or_else(|| format!("{flag} (needs a number)"));
-        match flag {
-            "--perf" => self.out = v.map(PathBuf::from),
-            "--perf-frames" => self.frames = num(v)?,
-            "--perf-warmup" => self.warmup = num(v)?,
-            "--perf-reps" => self.reps = num(v)?,
-            "--perf-variants" => {
-                self.variants = v.unwrap_or("").split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
-                if self.variants.is_empty() {
-                    return Err("--perf-variants (needs at least one, e.g. base)".into());
-                }
-            }
-            "--perf-camera" => match v {
-                Some(c @ ("still" | "sweep")) => self.camera = c.into(),
-                _ => return Err("--perf-camera (still or sweep)".into()),
-            },
-            "--perf-systems" => self.systems = true,
-            "--perf-no-sync" => self.sync = false,
-            _ => return Err(flag.into()),
-        }
-        Ok(())
-    }
-}
 
 /// The names in a variant (`a+b`), each a toggle or `base`.
 fn parse_variant(v: &str) -> Result<Vec<&str>, String> {
@@ -368,10 +324,10 @@ fn apply_variant(
     hulls: Option<ResMut<crate::render::hulls::HullLighting>>,
     quality: Option<ResMut<crate::render::quality::RenderQuality>>,
     switches: Option<ResMut<crate::render::quality::PerfSwitches>>,
-    render_scale: Option<ResMut<crate::render::render_scale::RenderScale>>,
+    render_scale: Option<ResMut<crate::shared::settings::RenderScale>>,
     mut commands: Commands,
     action: Option<Res<crate::render::action_camera::ActionBench>>,
-    mut action_cams: Query<&mut Msaa, Or<(With<crate::render::action_camera::ActionCamera>, With<crate::render::action_camera::ActionSky>)>>,
+    mut action_cams: Query<&mut Msaa, Or<(With<crate::shared::camera::ActionCamera>, With<crate::render::action_camera::ActionSky>)>>,
 ) {
     for mut m in &mut action_cams {
         let want = if run.plan.get(run.at).is_some_and(|&i| run.variants[i].1.iter().any(|x| x == "action-msaa4")) { Msaa::Sample4 } else { Msaa::Off };
@@ -421,7 +377,7 @@ fn apply_variant(
         }
     }
     if let Some(mut s) = render_scale {
-        use crate::render::render_scale::RenderScale;
+        use crate::shared::settings::RenderScale;
         let want = if on("scale-50") { RenderScale::Percent(50) } else if on("scale-75") { RenderScale::Percent(75) } else { RenderScale::Automatic };
         if *s != want {
             *s = want;
@@ -451,7 +407,7 @@ fn apply_variant(
 /// from the scene's pose, so it does not drift), as a player panning does: what is keyed to
 /// the camera's movement (rock materials, shadow fit, culling) is exercised.
 #[allow(clippy::type_complexity)]
-fn sweep(run: Res<PerfRun>, mut cameras: Query<(&mut Transform, &Camera), (With<Camera3d>, Without<crate::map::BackgroundCamera>)>) {
+fn sweep(run: Res<PerfRun>, mut cameras: Query<(&mut Transform, &Camera), (With<Camera3d>, Without<crate::shared::camera::BackgroundCamera>)>) {
     if run.opts.camera != "sweep" {
         return;
     }

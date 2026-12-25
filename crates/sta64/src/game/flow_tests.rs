@@ -13,7 +13,8 @@ use sta_sim::Sim;
 use sta_sim::command::LocalRouter;
 
 use super::flow::*;
-use super::LocalRace;
+use crate::shared::run::LeaveMatch;
+use crate::shared::local_player::LocalRace;
 use crate::app::{AppState, configure_sets};
 use crate::audio::{Call, CallLog, Mixer, MusicConfig, MusicContext, NullAudio};
 use crate::frontend::loading::{LoadProgress, LoadingPlugin};
@@ -130,14 +131,14 @@ fn front_end_to_match_and_back() {
     assert_eq!(plays(&log).last().map(String::as_str), Some("audio-test:200"), "the menu tune loops until the match starts, then the game playlist");
 
     // Leave: back at the front end on the main screen, the match cleaned up, the menu music again.
-    app.world_mut().insert_resource(crate::viewer::MapTeamColours(vec![[0, 0], [1, 1]]));
+    app.world_mut().insert_resource(crate::shared::team_colours::MapTeamColours(vec![[0, 0], [1, 1]]));
     app.world_mut().write_message(LeaveMatch);
     settle(&mut app, 4);
     assert_eq!(state(&app), AppState::FrontEnd);
     assert_eq!(screen(&app), Screen::Main);
     assert!(!app.world().contains_resource::<ActiveMatch>());
     assert!(!app.world().contains_resource::<LocalRace>());
-    assert!(!app.world().contains_resource::<crate::viewer::MapTeamColours>(), "the map's team colours end with the match");
+    assert!(!app.world().contains_resource::<crate::shared::team_colours::MapTeamColours>(), "the map's team colours end with the match");
     assert_eq!(app.world().resource::<MapSeat>().0, None);
     assert!(app.world().contains_resource::<MenuScene>(), "the scene is open again");
     assert!(app.world().resource::<SimLink>().player() != player, "only the scene's link is left");
@@ -215,7 +216,7 @@ fn menu_screens_follow_authored_views_and_setup_subscreens_inherit_setup() {
     press(&mut app, Act::PickMap);
     assert_eq!(screen(&app), Screen::MapSelect);
     assert_eq!(app.world().resource::<MenuScene>().view(), "planning");
-    let marks = app.world().resource::<crate::bench::marks::RenderMarks>().lines();
+    let marks = app.world().resource::<crate::render::marks::RenderMarks>().lines();
     assert_eq!(marks.iter().filter(|mark| mark.starts_with("render.menu.view view=planning ")).count(), 1);
     press(&mut app, Act::Goto(Screen::Setup));
 
@@ -231,7 +232,7 @@ fn menu_screens_follow_authored_views_and_setup_subscreens_inherit_setup() {
 
 #[test]
 fn instant_action_applies_the_chosen_palette_and_restores_the_mount() {
-    use crate::viewer::{TeamColours, owner_hull_colour, owner_mark_colour};
+    use crate::shared::team_colours::{TeamColours, owner_hull_colour, owner_mark_colour};
     use sta_sim::PlayerId;
 
     let (mut app, _) = app();
@@ -297,7 +298,7 @@ fn observer_starts_without_taking_any_of_the_four_map_seats() {
     let setup = draft.to_setup(&data).expect("observer setup");
     assert_eq!(setup.players.len(), 4);
     assert!(setup.players.iter().all(|p| matches!(p.control, sta_sim::setup::Control::Ai(_))));
-    app.world_mut().write_message(crate::frontend::screens::StartGame(setup, crate::clock::MatchSpeed::Normal, None, Default::default(), None));
+    app.world_mut().write_message(crate::frontend::screens::StartGame(setup, crate::clock::MatchSpeed::Normal, None, crate::frontend::screens::SetupFog::ShroudOnly, None));
     for _ in 0..200 {
         app.update();
         if state(&app) == AppState::InGame {
@@ -306,6 +307,7 @@ fn observer_starts_without_taking_any_of_the_four_map_seats() {
     }
     assert_eq!(state(&app), AppState::InGame);
     assert_eq!(app.world().resource::<ActiveMatch>().local, None);
+    assert_eq!(*app.world().resource::<crate::shared::run::MatchFogLifted>(), crate::shared::run::MatchFogLifted { fog: true, shroud: false }, "the setup's choice reaches the renderer");
     assert_eq!(app.world().resource::<MapSeat>().0, None);
     let link = app.world().resource::<SimLink>();
     assert!(link.is_observer());
@@ -374,8 +376,9 @@ fn the_context_follows_the_app_state() {
 fn remounting_between_campaign_and_campaign_less_content_keeps_the_resources_systems_read() {
     use crate::frontend::campaign::Campaigns;
     use crate::media::campaign::{CampaignMoviesPlugin, MissionMovies};
-    use crate::media::mission::Requested;
-    use crate::media::{MovieFinished, StopMovie};
+    use crate::shared::movies::Requested;
+    use crate::media::StopMovie;
+    use crate::shared::movies::MovieFinished;
 
     fn apply(app: &mut App, loaded: Option<(Campaigns, MissionMovies)>) {
         let mut commands = app.world_mut().commands();
@@ -422,7 +425,7 @@ fn a_failed_remount_keeps_the_active_mod_identity() {
     assert!(!root.exists());
     let vfs = sta_vfs::Vfs::default();
     let browser = crate::map::browser(&vfs, None, String::new());
-    app.insert_resource(crate::viewer::Mounted(vfs))
+    app.insert_resource(crate::shared::mounted::Mounted(vfs))
         .insert_resource(crate::map::Catalogue::default())
         .insert_resource(browser)
         .insert_resource(FlowConfig { install_root: Some(root) })
@@ -446,7 +449,7 @@ fn check_menu_remount(direct_data: bool) {
     use crate::frontend::scene::{MenuCamera, MenuScenePlugin};
     use crate::frontend::screens::{ActiveMod, ModChosen, SelectedMod};
     use crate::sim_link::SimEntities;
-    use crate::viewer::Mounted;
+    use crate::shared::mounted::Mounted;
 
     fn camera(app: &mut App) -> Entity {
         let world = app.world_mut();
@@ -658,7 +661,7 @@ fn instant_action_map_catalogue_uses_authored_map_kind_and_a1_scripts() {
 fn a_remount_invalidates_the_name_caches() {
     use crate::render::textures::TextureCache;
     use crate::render::units::UnitModels;
-    use crate::viewer::Mounted;
+    use crate::shared::mounted::Mounted;
     let (mut app, _) = app();
     app.insert_resource(Mounted(sta_vfs::Vfs::default()))
         .init_resource::<TextureCache>()
@@ -672,6 +675,23 @@ fn a_remount_invalidates_the_name_caches() {
     app.world_mut().resource_mut::<Mounted>().0 = sta_vfs::Vfs::default();
     settle(&mut app, 2);
     assert!(app.world().resource::<TextureCache>().map.is_empty(), "the old mount's misses do not survive");
+}
+
+/// The bridge's and the objectives panel's pictures are read again from the new mount too (what an empty store does then
+/// is tested in `ui`).
+#[test]
+fn a_remount_replaces_the_picture_stores_of_the_bridge_and_the_objectives() {
+    use bevy::ecs::system::RunSystemOnce;
+    use crate::ui::bridge_scene::BridgeArt;
+    use crate::ui::objectives_panel::ObjectivesArt;
+    let mut world = World::new();
+    world.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()));
+    world.init_resource::<BridgeArt>();
+    world.init_resource::<ObjectivesArt>();
+    world.clear_trackers();
+    assert!(!world.is_resource_changed::<BridgeArt>() && !world.is_resource_changed::<ObjectivesArt>());
+    world.run_system_once(invalidate_mount_caches).unwrap();
+    assert!(world.is_resource_changed::<BridgeArt>() && world.is_resource_changed::<ObjectivesArt>());
 }
 
 /// Two races, the second not playable, each with a music file.
@@ -706,10 +726,10 @@ fn each_game_has_its_own_menu_music_rule() {
     let list = |m: &MenuMusic| m.playlist(1);
     for profile in Profile::ALL {
         let races = musical_races(profile);
-        let with = menu_music(profile, Some(&cfg), &races, &exists);
-        let without = menu_music(profile, Some(&header("")), &races, &exists);
-        let blank = menu_music(profile, Some(&header("#define cfgSOUND_SHELL_MUSIC \"\"\n#define cfgSOUND_LOADING_MUSIC \"\"\n")), &races, &exists);
-        assert_eq!(without, menu_music(profile, None, &races, &exists), "{profile:?}: no header reads as no key");
+        let with = menu_music(profile, Some(&cfg), &races, &exists, &exists);
+        let without = menu_music(profile, Some(&header("")), &races, &exists, &exists);
+        let blank = menu_music(profile, Some(&header("#define cfgSOUND_SHELL_MUSIC \"\"\n#define cfgSOUND_LOADING_MUSIC \"\"\n")), &races, &exists, &exists);
+        assert_eq!(without, menu_music(profile, None, &races, &exists, &exists), "{profile:?}: no header reads as no key");
         match profile {
             Profile::Sta1Classic | Profile::Sta2Classic => {
                 for m in [&with, &without, &blank] {
@@ -734,8 +754,11 @@ fn each_game_has_its_own_menu_music_rule() {
                 assert_eq!(list(&with).len(), 1 + pool.len(), "{profile:?}");
             }
         }
-        let nothing = menu_music(profile, Some(&cfg), &races, &|_| false);
+        let nothing = menu_music(profile, Some(&cfg), &races, &|_| false, &|_| false);
         assert_eq!(nothing, MenuMusic::default(), "{profile:?}: files the mount lacks are left out");
+        // Only another encoding of the files is there: the shell and loading tracks take it, the pool does not.
+        let other = menu_music(profile, Some(&cfg), &races, &exists, &|_| false);
+        assert_eq!(other, MenuMusic { pool: Vec::new(), ..with }, "{profile:?}");
     }
 }
 
@@ -792,7 +815,7 @@ fn the_menu_playlist_is_drawn_again_after_a_match_and_wraps() {
 fn authored_loading_track_plays_between_the_shell_and_the_match() {
     let (mut app, log) = app();
     let header = header("#define cfgSOUND_SHELL_MUSIC \"audio-test:110\"\n#define cfgSOUND_LOADING_MUSIC \"audio-test:120\"\n");
-    app.insert_resource(menu_music(sta_content::Profile::FleetOps4, Some(&header), &sta_content::Races::default(), &|_| true));
+    app.insert_resource(menu_music(sta_content::Profile::FleetOps4, Some(&header), &sta_content::Races::default(), &|_| true, &|_| true));
     settle(&mut app, 4);
     assert_eq!(plays(&log).first().map(String::as_str), Some("audio-test:110"));
     press(&mut app, Act::Goto(Screen::Setup));

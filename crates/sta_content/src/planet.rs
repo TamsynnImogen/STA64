@@ -24,7 +24,7 @@ const ROLE_KEY: &str = "STA64_planetRole";
 
 fn default_role(profile: Profile, class: &str) -> Option<PlanetRole> {
     match class {
-        "planet_obj" if profile == Profile::Sta1Classic || profile.is_armada2() => Some(PlanetRole::Background),
+        "planet_obj" if profile.is_original_game() => Some(PlanetRole::Background),
         "planet" if profile.is_armada2() => Some(PlanetRole::Producer),
         _ => None,
     }

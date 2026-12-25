@@ -7,5 +7,5 @@ purpose = "Weapon targets a ground position rather than the object itself"
 
 [support]
 status = "yes"
-note = "Weapon fires at a ground point; the target masks pass at once."
+note = "Weapon fires at a ground point; the target masks pass at once. Which point a weapon of an effect object (class `u_ball_obj`) shoots at is not established, and STA64 fires nothing there; no effect object in Roots' own data has one (read from data)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -300,6 +300,13 @@ pub fn find_sound(vfs: &Vfs, name: &str) -> Option<(String, SoundFormat)> {
     find_best(vfs, name, &SOUND_DIRS, &formats)
 }
 
+/// Whether a standard directory holds the very file `name` names, extension included (a folder in
+/// `name` is ignored). [`find_sound`] also accepts another encoding of the same stem.
+pub fn has_named_sound(vfs: &Vfs, name: &str) -> bool {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name).trim().to_ascii_lowercase();
+    !file.is_empty() && SOUND_DIRS.iter().any(|dir| vfs.resolve(&format!("{dir}/{file}")).is_some())
+}
+
 /// Every sound file in the standard directories. Use [`SoundLookup::list`]
 /// when the mounted profile is known.
 pub fn list_sounds(vfs: &Vfs) -> Vec<String> {
@@ -346,11 +353,50 @@ pub struct Event {
     pub voice: bool,
     /// `Global`: every team hears it, not only the team that triggered it.
     pub global: bool,
+    /// `Marker`: a ring on the minimap where the event happens.
+    pub marker: Option<EventMarker>,
+}
+
+/// An event's `Marker` line (Armada II's event reader; read from the executable, static). The words are matched in
+/// this exact case; one that is absent keeps its default.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EventMarker {
+    /// `radius`: the ring's starting radius.
+    pub radius: i32,
+    /// `shrink`: the seconds it takes to lose one unit of radius.
+    pub shrink: f32,
+    /// `time`: the ring starts again whenever it has shrunk away, until this many seconds have passed.
+    pub time: f32,
+    /// `color`: red, green and blue, 0 to 1.
+    pub color: [f32; 3],
+}
+
+impl Default for EventMarker {
+    fn default() -> Self {
+        Self { radius: 10, shrink: 0.2, time: 0.0, color: [1.0; 3] }
+    }
+}
+
+impl EventMarker {
+    fn parse(args: &str) -> EventMarker {
+        let words: Vec<&str> = args.split_whitespace().collect();
+        let number = |key: &str, nth: usize| {
+            let at = words.iter().position(|w| *w == key)?;
+            words.get(at + nth)?.parse::<f32>().ok().filter(|v| v.is_finite())
+        };
+        let default = EventMarker::default();
+        EventMarker {
+            radius: number("radius", 1).map_or(default.radius, |v| v as i32),
+            shrink: number("shrink", 1).unwrap_or(default.shrink),
+            time: number("time", 1).unwrap_or(default.time),
+            color: std::array::from_fn(|i| number("color", i + 1).unwrap_or(default.color[i])),
+        }
+    }
 }
 
 impl Default for Event {
     fn default() -> Self {
-        Self { name: String::new(), sounds: Vec::new(), table: false, priority: None, text: None, trigger_interval: None, voice: true, global: false }
+        Self { name: String::new(), sounds: Vec::new(), table: false, priority: None, text: None, trigger_interval: None, voice: true, global: false, marker: None }
     }
 }
 
@@ -446,6 +492,7 @@ impl Events {
                     "voice" => e.voice = args.trim().parse::<i32>().map_or(e.voice, |v| v != 0),
                     "soundpriority" => e.priority = args.trim().parse().ok(),
                     "triggerinterval" => e.trigger_interval = args.trim().parse().ok(),
+                    "marker" => e.marker = Some(EventMarker::parse(args)),
                     "text" => e.text = quoted(args).map(str::to_owned),
                     _ => {}
                 }
@@ -862,6 +909,15 @@ CANNOTREPAIR{
     }
 
     #[test]
+    fn an_events_marker_keeps_the_default_of_every_word_it_does_not_have() {
+        let ev = Events::parse("A{\nMarker radius 32 shrink 0.05 time 4 color 1 0 0.5\n}\nB{\nMarker Radius 32 time 2\n}\nC{\nGlobal\n}\n");
+        let marker = |name: &str| ev.get(name).unwrap().marker;
+        assert_eq!(marker("A"), Some(EventMarker { radius: 32, shrink: 0.05, time: 4.0, color: [1.0, 0.0, 0.5] }));
+        assert_eq!(marker("B"), Some(EventMarker { time: 2.0, ..EventMarker::default() }), "the words are matched in lower case");
+        assert_eq!(marker("C"), None);
+    }
+
+    #[test]
     fn event_pool_follows_the_table_rule() {
         let ev = Events::parse(EVENTS);
         let pool = |n: &str, r: Option<&str>| ev.pool(n, r).iter().map(|s| s.file.as_str()).collect::<Vec<_>>();
@@ -897,6 +953,22 @@ CANNOTREPAIR{
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_named_sound_is_the_very_file_not_another_encoding() {
+        let dir = std::env::temp_dir().join(format!("sta64-named-sound-{}", std::process::id()));
+        write(&dir, "sounds/music/Theme.ogg", b"");
+        let mut vfs = Vfs::default();
+        vfs.push_dir("base".into(), dir.clone()).unwrap();
+        for name in ["theme.ogg", "THEME.OGG", "music\\theme.ogg"] {
+            assert!(has_named_sound(&vfs, name), "{name}");
+        }
+        for name in ["theme.wav", "theme", "other.ogg", ""] {
+            assert!(!has_named_sound(&vfs, name), "{name}");
+        }
+        assert!(find_sound(&vfs, "theme.wav").is_some(), "the general lookup goes by the stem");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

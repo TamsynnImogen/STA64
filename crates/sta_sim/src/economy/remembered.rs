@@ -37,6 +37,7 @@ use std::collections::BTreeMap;
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId};
 
+use super::rules::{FreighterRules, FreighterWork};
 use super::{Economy, Miner, Phase, capacity_for, cfg_of, dock, full, script_world};
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, EntityKind};
@@ -56,7 +57,7 @@ pub(super) enum Memory {
 
 /// A station a Mine order may aim at to be remembered: a live unit of a transfer class.
 pub(crate) fn is_drop_off_target(db: &ContentDb, station: &Entity) -> bool {
-    db.profile().is_armada2()
+    FreighterRules::of(db.profile()).work == FreighterWork::RunByFreighter
         && !station.flags.contains(UnitFlags::DYING)
         && station.hull[0] > Fixed::ZERO
         && db.unit(station.def).is_some_and(|d| d.receives_freight() && EntityKind::of_def(d) == EntityKind::Station)
@@ -76,7 +77,7 @@ pub(crate) fn offers_drop_off(db: &ContentDb, freighter: &crate::view::UnitView,
         && freighter.owner == station.owner
         && !station.flags.contains(UnitFlags::DYING)
         && station.progress.is_none_or(|p| p >= Fixed::ONE)
-        && db.profile().is_armada2()
+        && FreighterRules::of(db.profile()).work == FreighterWork::RunByFreighter
         && db.unit(freighter.def).is_some_and(|d| d.mines())
         && db.unit(station.def).is_some_and(|d| {
             d.receives_freight()
@@ -138,7 +139,7 @@ impl Economy {
             return false;
         }
         let loaded_full = full(capacity_for(db, def, m.res, cfg.capacity), m.cargo);
-        if super::node_choice::unloads_before_picking(db) {
+        if !FreighterRules::of(db.profile()).keeps_load_without_node {
             // Stock, Fleet Operations 3.x and Evolution: the remembered station, else the nearest.
             memory == Memory::Valid || self.has_drop_off(db, units, id, m.res, cfg.unload)
         } else {
@@ -154,8 +155,9 @@ impl Economy {
     }
 
     /// An `Order::Mine` aimed at the transfer station `station` ([`is_drop_off_target`]): the
-    /// freighters among `ids` (own units for players) remember it. `ai_seats` keep their node.
-    pub(crate) fn order_mine_station(&mut self, db: &ContentDb, units: &Entities, player: PlayerId, ids: &[EntityId], station: EntityId, ai_seats: &[PlayerId]) -> Vec<EntityId> {
+    /// freighters among `ids` (own units for players) remember it. The freighters of `computer_seats`
+    /// ([`crate::Sim::computer_seats`]) keep their node.
+    pub(crate) fn order_mine_station(&mut self, db: &ContentDb, units: &Entities, player: PlayerId, ids: &[EntityId], station: EntityId, computer_seats: &[PlayerId]) -> Vec<EntityId> {
         let mut ids: Vec<EntityId> = ids
             .iter()
             .copied()
@@ -172,7 +174,7 @@ impl Economy {
             let u = units.get(id).expect("checked above");
             self.remembered.insert(id, station);
             let old = self.miners.get(id).copied();
-            let keeps_node = ai_seats.contains(&u.owner) && old.is_some_and(|m| m.node != EntityId::NONE);
+            let keeps_node = computer_seats.contains(&u.owner) && old.is_some_and(|m| m.node != EntityId::NONE);
             let mut m = old.unwrap_or(Miner {
                 node: EntityId::NONE,
                 res: script_world::default_slot(db, u.def),
@@ -214,7 +216,7 @@ impl Economy {
             return None;
         }
         if !rows.is_empty() {
-            let db = db.filter(|db| db.profile().is_armada2())?;
+            let db = db.filter(|db| FreighterRules::of(db.profile()).work == FreighterWork::RunByFreighter)?;
             let ok = rows.iter().all(|&(f, s)| {
                 f != s
                     && units.get(f).is_some_and(|u| u.kind == EntityKind::Craft && cfg_of(db, u.def).is_some())

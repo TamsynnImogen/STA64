@@ -87,7 +87,7 @@ impl Sim {
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;
         let mut placed = Vec::with_capacity(s.map.objects.len());
-        for o in &s.map.objects {
+        for (index, o) in s.map.objects.iter().enumerate() {
             let Some(key) = s
                 .content
                 .key(&o.odf)
@@ -119,6 +119,13 @@ impl Sim {
             if let Some(label) = o.label.as_ref().or(s.content.unit(key).and_then(|def| def.stats.label.as_ref())) {
                 sim.labels.insert(id, label.clone());
             }
+            // The engine reads a craft's or station's name from the map after its class's draw and
+            // sets it as a script would (read from the executable, static).
+            if let Some(named) = s.map.object_names.iter().find(|named| named.object as usize == index)
+                && sim.units.get(id).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station))
+            {
+                sim.set_craft_name(id, &named.name);
+            }
             placed.push(Some(id));
         }
         sim.link_map_wormholes(&s.map.wormhole_links, &placed);
@@ -129,6 +136,8 @@ impl Sim {
         sim.refresh_seat_rules();
         sim.refresh_ship_upgrades();
         sim.assign_craft_names();
+        // The map's own derelicts: nothing attacks them yet, and the first order on one stands.
+        sim.end_attacks_on_lost_crews();
         (sim, warnings)
     }
 
@@ -496,10 +505,13 @@ impl Sim {
             return false;
         };
         let removed_def = removed.def;
+        self.remember_effect_object(&removed);
         self.weapons.forget_unit(id);
         self.a1_maneuvers.forget(id);
         self.automatic_specials.forget(id);
         self.ranks.remove(id);
+        self.downed_shields.remove(id);
+        self.retreat_spots.remove(id);
         self.fleet_ops4.remove(id, self.clock);
         self.labels.remove(id);
         self.craft_names.forget(id, removed_def);
@@ -558,13 +570,15 @@ impl Sim {
         self.recycles.remove_entity(id);
         self.nebula_shields.remove_entity(id);
         self.scripted.remove(id);
+        self.end_guards_of(id);
         self.switches.remove(id);
         self.alerts.remove(id);
         self.dying.remove(id);
         self.leave_group(id);
         let a1 = self.content.as_deref().is_some_and(|db| db.features().a1_compat);
         self.wormhole_links.removed(id, a1);
-        self.remove_wormhole_actor(id);
+        let gate = self.is_gate_class(removed.def).then_some(removed.pos);
+        self.remove_wormhole_actor(id, gate);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });
             if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) {
@@ -676,7 +690,7 @@ impl Sim {
             Edit::SetRelation { from, to, relation } => self.set_relation(from, to, relation),
             Edit::ForceOntoMap { id, enabled } => self.units.get(id).is_some_and(|u| self.confinement.set(u, enabled)),
             Edit::Damage(id, amount) => {
-                let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
+                let rules = self.cannot_die_rules(from);
                 // Straight to the hull, past the shields; lethal unless immortal.
                 let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock));
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
@@ -685,7 +699,7 @@ impl Sim {
                 if invincible {
                     return true;
                 }
-                let floor = crate::combat::damage::hull_floor(u, stock_a2);
+                let floor = crate::combat::damage::hull_floor(u, rules);
                 let before = u.hull[0];
                 u.hull[0] = (before - amount).max(floor).min(before);
                 let taken = before - u.hull[0];
@@ -700,16 +714,24 @@ impl Sim {
                 true
             }
             Edit::Hull(id, to) => {
-                let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
+                let unlimited = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| match db.profile() {
+                    // The engine's health write has no upper limit (read from the executable, static).
+                    sta_content::Profile::Sta2Classic | sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4 => true,
+                    // Not established.
+                    sta_content::Profile::Sta1Classic => false,
+                    // Ours.
+                    sta_content::Profile::Native => false,
+                });
+                let rules = self.cannot_die_rules(from);
                 let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock));
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };
-                let mut floor = crate::combat::damage::hull_floor(u, stock_a2);
+                let mut floor = crate::combat::damage::hull_floor(u, rules);
                 if invincible {
                     floor = floor.max(u.hull[0]);
                 }
-                u.hull[0] = if stock_a2 && matches!(u.kind, EntityKind::Craft | EntityKind::Station) { to.max(floor) } else { to.max(floor).min(u.hull[1]) };
+                u.hull[0] = if unlimited && matches!(u.kind, EntityKind::Craft | EntityKind::Station) { to.max(floor) } else { to.max(floor).min(u.hull[1]) };
                 if u.hull[0] <= Fixed::ZERO {
                     return self.despawn_by_script(id);
                 }
@@ -733,7 +755,7 @@ impl Sim {
                 let Some(db) = self.content.as_deref() else {
                     return false;
                 };
-                self.specials.set_energy(&self.units, db, id, to)
+                self.specials.write_energy(&self.units, db, id, to)
             }
             Edit::Engines(id, on) => {
                 if on && self.a2_enable_clears_flag(id, crate::command::Subsystem::Engines) {
@@ -759,18 +781,17 @@ impl Sim {
                 true
             }
             Edit::Weapons(id, on) => {
-                // Where a cloak holds the weapons (Roots), a cloaked craft keeps that hold's own
-                // rule (`edit_weapons_under_cloak`).
-                let cloak_rule = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
-                if on && !(cloak_rule && self.specials.cloak_state(id).is_some()) && self.a2_enable_clears_flag(id, crate::command::Subsystem::Weapons) {
+                // Where the switch and a cloak's hold are apart, a craft whose cloak holds its weapons keeps
+                // the hold's own rule (`edit_weapons_under_cloak`). A cloak that leaves the weapons on
+                // changes nothing: a destroyed or absent weapons system stays off.
+                let apart = self.content.clone().filter(|db| crate::specials::rules::script_switch_is_not_the_cloaks(db));
+                let cloak_holds = apart.as_deref().zip(self.units.get(id)).is_some_and(|(db, unit)| self.specials.cloak_holds_weapons(db, unit));
+                if on && !cloak_holds && self.a2_enable_clears_flag(id, crate::command::Subsystem::Weapons) {
                     return true;
                 }
-                let held = if let Some(db) = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic
-                    && !db.rules().legacy_a1_cloaked_specials() || db.profile() == sta_content::Profile::Fo4) && let Some(unit) = self.units.get(id)
-                {
-                    self.specials.edit_weapons_under_cloak(db, unit, on)
-                } else {
-                    !on
+                let held = match (apart, self.units.get(id)) {
+                    (Some(db), Some(unit)) => self.specials.edit_weapons_under_cloak(&db, unit, on),
+                    _ => !on,
                 };
                 let done = self.set_flag(id, UnitFlags::WEAPONS_OFF, held);
                 if done {
@@ -810,7 +831,7 @@ impl Sim {
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)) else {
                     return false;
                 };
-                let planet = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+                let planet = self.content.as_deref().filter(|db| crate::colony::scripts_crew_planets(db.profile()))
                     .and_then(|db| db.unit(u.def)).filter(|def| def.planet_role == Some(sta_content::PlanetRole::Producer));
                 let max = if let Some([_, max]) = u.crew {
                     max
@@ -842,6 +863,13 @@ impl Sim {
             // The rest land with the package that owns what they change.
             _ => false,
         }
+    }
+
+    /// How a unit that cannot die takes a hull edit from `from`: a mission's by the game's rules, the
+    /// editor's and the bench's down to one point.
+    fn cannot_die_rules(&self, from: PlayerId) -> crate::combat::rules::CannotDieRules {
+        let script = self.content.as_deref().filter(|_| from == PlayerId::SCRIPT).map(|db| db.profile());
+        crate::combat::rules::CannotDieRules::of(script.unwrap_or(sta_content::Profile::Native))
     }
 
     pub(crate) fn set_flag(&mut self, id: EntityId, flag: UnitFlags, on: bool) -> bool {

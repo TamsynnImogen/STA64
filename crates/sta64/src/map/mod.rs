@@ -17,7 +17,7 @@ use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
 use crate::render::units::SelectRadius;
 use crate::sim_link::{CommandQueue, ContentRes, Selection, SimEntity, SimLink};
-use crate::viewer::{Mounted, Orbit, TeamColours};
+use crate::shared::{mounted::Mounted, camera::Orbit, team_colours::TeamColours};
 use bevy::app::{HierarchyPropagatePlugin, Propagate};
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ClearColorConfig, PerspectiveProjection, Projection};
@@ -32,6 +32,14 @@ use sta_content::{ContentDb, MapDef, OdfIndex};
 use sta_sim::command::LocalRouter;
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{ContentKey, EntityId, Fixed, PlayerId, Sim, TeamId, Vec3 as SimVec3};
+
+use crate::shared::camera::{BACKGROUND_LAYER, BackgroundCamera, MainCamera, SCENE_FAR};
+use crate::shared::match_markers::{MapLightSource, BackgroundObject, MatchEntity};
+use crate::shared::run::DebugOverlay;
+use crate::shared::map_objects::{
+    FIELD_RADIUS, PLANET_FALLBACK_RADIUS, ghost_pick_radius, planet_under_the_layers, resource_pick_radius,
+};
+use crate::shared::camera::FocusBounds;
 
 #[derive(Resource)]
 pub struct MapBrowser {
@@ -213,9 +221,6 @@ impl Placed {
     }
 }
 
-/// The displayed radius of a producer planet without a model, before or after
-/// its map-linked pick ghost is rebuilt from the content definition.
-const PLANET_FALLBACK_RADIUS: f32 = 500.0;
 
 /// Both the map loader and the live editor size the procedural sphere
 /// from the source model, never from its gameplay collision radius.
@@ -225,55 +230,12 @@ pub(crate) fn planet_radius(odf: &sta_odf::Odf, bounds: Option<([f32; 3], [f32; 
         .unwrap_or(PLANET_FALLBACK_RADIUS) * scale
 }
 
-fn producer_pick_radius(def: &sta_content::UnitDef) -> f32 {
-    let radius = def.radius.to_f32();
-    if radius > 0.0 {
-        radius.max(5.0)
-    } else {
-        let scale = def.scale.to_f32();
-        PLANET_FALLBACK_RADIUS * if scale > 0.0 { scale } else { 1.0 }
-    }
-}
 
 fn linked_planet_pick_radius(def: &sta_content::UnitDef, displayed_radius: f32) -> Option<f32> {
     matches!(def.planet_role, Some(sta_content::PlanetRole::Producer))
         .then_some(displayed_radius.max(5.0))
 }
 
-/// The click radius of a sim object the map draws some other way (a planet, a resource node
-/// without a mesh of its own): its definition's `radius`, for a thing a player can mine or colonise (a resource node, a
-/// producer planet). `None` for scenery, background planets included.
-pub(crate) fn ghost_pick_radius(def: &sta_content::UnitDef) -> Option<f32> {
-    let r = def.radius.to_f32();
-    if matches!(def.planet_role, Some(sta_content::PlanetRole::Background)) {
-        return None;
-    }
-    if matches!(def.planet_role, Some(sta_content::PlanetRole::Producer)) {
-        return Some(producer_pick_radius(def));
-    }
-    if def.resource.is_some() {
-        return Some(resource_pick_radius(r));
-    }
-    // A map wormhole (a gate) can be hovered, inspected and selected; a right-click on it is a move
-    // onto its centre (`sta_sim::context`), which the sim takes as a go-through where gates
-    // travel. Content loading fills `radius` from the model, so a gate has this body today; one seen again after leaving sight is drawn by
-    // the units view, which gives it no model radius, so this keeps its body.
-    if def.class.0.eq_ignore_ascii_case("wormhole_obj") && r > 0.0 {
-        return Some(r.max(5.0));
-    }
-    None
-}
-
-/// The radius a latinum nebula (a resource volume) is drawn as gas at, and so the
-/// click radius of a resource node whose model has no extent of its own.
-pub(crate) const FIELD_RADIUS: f32 = 100.0;
-
-/// Click radius of a resource node from its model's bounding radius `r` (zero when the
-/// model has no extent): a node with none (the latinum nebula's SOD has none) is a
-/// volume, picked by the field it is drawn as.
-pub(crate) fn resource_pick_radius(r: f32) -> f32 {
-    if r > 0.0 { r.max(5.0) } else { FIELD_RADIUS }
-}
 
 pub(crate) fn match_map_path(vfs: &sta_vfs::Vfs, name: &str) -> String {
     let bzn = format!("bzn/{name}.bzn");
@@ -311,7 +273,7 @@ pub(crate) struct SimSide {
 /// What a campaign mission adds to the sim: its script and the seat's race.
 pub(crate) struct MissionSide {
     pub(crate) handle: crate::game::mission_host::MissionHandle,
-    pub(crate) local: Option<crate::game::LocalRace>,
+    pub(crate) local: Option<crate::shared::local_player::LocalRace>,
 }
 
 /// Parsed layout and authoritative match state, prepared without touching render ECS or the GPU.
@@ -519,8 +481,6 @@ pub(crate) struct MapRoot;
 /// Camera limits for the current map (Bevy space) and settings from RTS_CFG.h.
 #[derive(Resource)]
 pub struct CameraLimits {
-    lo: Vec3,
-    hi: Vec3,
     max_dist: f32,
     /// Pixels from the window edge that scroll the view (`SCROLL_BORDER_WIDTH`).
     border: f32,
@@ -532,7 +492,6 @@ pub struct CameraLimits {
     /// `OVERVIEW_INIT_ROTATION` and the look point's height, the middle of
     /// `SHIP_COMBAT_FLOOR` / `SHIP_COMBAT_CEILING`.
     pub start: StartCamera,
-    pub(crate) tactical: crate::input::camera_tactical::TacticalConfig,
 }
 
 /// The original's strategy camera at a mission's start (A1 `Armada.exe` and A2 `Armada2.exe`,
@@ -573,48 +532,26 @@ impl StartCamera {
     }
 
     /// The orbit pose over `look` (game space x, z): focus, yaw, pitch and distance in Bevy space.
-    pub fn pose(&self, look_x: f32, look_z: f32) -> crate::input::camera_cinematic::Pose {
+    pub fn pose(&self, look_x: f32, look_z: f32) -> crate::shared::camera::Pose {
         let back = (self.height * self.focus).sqrt();
         let look = [look_x, self.look_y, look_z];
         // The eye is above the look point even where the height is under the combat plane.
         let eye = [look_x - self.rotation.sin() * back, self.height.max(self.look_y + 1.0), look_z - self.rotation.cos() * back];
-        crate::input::camera_cinematic::pose_looking(crate::render::units::to_bevy(eye), crate::render::units::to_bevy(look))
+        crate::shared::camera::pose_looking(crate::render::units::to_bevy(eye), crate::render::units::to_bevy(look))
     }
 }
 
 impl CameraLimits {
     pub fn from_cfg(cfg: Option<&sta_assets::cfg_h::CfgH>) -> CameraLimits {
         CameraLimits {
-            lo: Vec3::splat(-1e9),
-            hi: Vec3::splat(1e9),
             max_dist: 1e9,
             border: cfg.and_then(|c| c.f32("SCROLL_BORDER_WIDTH")).unwrap_or(8.0),
             min_height: cfg.and_then(|c| c.f32("OVERVIEW_MIN_HEIGHT")).filter(|v| v.is_finite()),
             max_height: cfg.and_then(|c| c.f32("OVERVIEW_MAX_HEIGHT")).filter(|v| v.is_finite() && *v > 0.0),
             start: StartCamera::from_cfg(cfg),
-            tactical: crate::input::camera_tactical::TacticalConfig::from_cfg(cfg),
         }
     }
 }
-
-/// The render layer of what is drawn before the scene: the sky, the starfield and
-/// the background objects. Stock draws them, then clears the depth for the scene, so
-/// they never hide it; here the background camera draws this layer and the main
-/// camera draws the scene over it with its own depth.
-pub const BACKGROUND_LAYER: usize = 1;
-
-/// The camera that draws [`BACKGROUND_LAYER`], a child of the main camera.
-#[derive(Component)]
-pub struct BackgroundCamera;
-
-/// The main (scene) camera, for queries that want the one camera the player moves.
-pub type MainCamera = (
-    With<Camera3d>,
-    Without<BackgroundCamera>,
-    Without<crate::render::action_camera::ActionCamera>,
-    Without<crate::ui::bridge_scene::view::BridgeCamera>,
-    Without<crate::frontend::loading::LoadingCamera>,
-);
 
 #[derive(Component)]
 #[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
@@ -623,19 +560,6 @@ pub(crate) struct Sky;
 #[derive(Component)]
 pub(crate) struct BackgroundCube(pub(crate) String);
 
-/// A `background_obj` (suns, background planets, wrecks, gates) at its place in the
-/// map, drawn before the scene; also an Armada I planet (see [`planet_under_the_layers`]).
-#[derive(Component)]
-#[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
-pub(crate) struct BackgroundObject;
-
-/// Armada I's planets are map props: drawn whether or not their ground was ever explored, with the
-/// shroud and the fog laid over them wherever those cover the ground behind (measured on the
-/// original). Drawn by the background camera, they get exactly that from the layers it draws after
-/// its objects. Armada II and the other profiles keep their sight rule (`render::fog_objects`).
-pub(crate) fn planet_under_the_layers(profile: sta_content::Profile, class: &str) -> bool {
-    profile == sta_content::Profile::Sta1Classic && class.eq_ignore_ascii_case("planet_obj")
-}
 
 // The legacy engines choose procedural objects by class. Only Native
 // exposes a separate switch to omit the ordinary model.
@@ -643,9 +567,6 @@ pub(crate) fn suppress_model(profile: sta_content::Profile, odf: &sta_odf::Odf) 
     profile == sta_content::Profile::Native && odf.i64("dont_load_SOD").unwrap_or(0) != 0
 }
 
-/// Shared F11 debug overlay state: hidden by default in matches, visible in the bare map viewer.
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DebugOverlay(pub bool);
 
 #[derive(Component)]
 pub(crate) struct MapHud;
@@ -732,11 +653,6 @@ fn follow_map_lights(
 #[derive(Component)]
 pub(crate) struct AsteroidField;
 
-/// Whether the map's own `dlight` aimed this light (the Stock hull look uses only those;
-/// an unaimed one is the viewer's default).
-#[derive(Component, Default)]
-pub struct MapLightSource(pub bool);
-
 /// An asteroid field's rocks and the entities that draw them (`render::asteroid_field`).
 #[derive(Component)]
 pub(crate) struct RockMotion {
@@ -799,7 +715,7 @@ type MapState<'w> = (
     ResMut<'w, Selection>,
     ResMut<'w, CommandQueue>,
     ResMut<'w, AnimClock>,
-    ResMut<'w, CameraLimits>,
+    (ResMut<'w, CameraLimits>, ResMut<'w, FocusBounds>),
     ResMut<'w, Assets<crate::render::planet::PlanetMaterial>>,
     Res<'w, MapSeat>,
     Option<Res<'w, crate::game::SkirmishCfg>>,
@@ -810,7 +726,7 @@ type MapState<'w> = (
     crate::game::net_match::NetBuild<'w>,
     Option<Res<'w, crate::mcp::AuthorizedSeat>>,
     Option<Res<'w, crate::game::scene_launch::SceneLaunch>>,
-    Option<Res<'w, crate::frontend::screens::Settings>>,
+    Option<Res<'w, crate::shared::settings::Settings>>,
 );
 
 /// The ambient light and the two map lights, as one system parameter.
@@ -839,7 +755,7 @@ impl Plugin for MapPlugin {
                 brightness: 60.0,
                 ..default()
             })
-            .insert_resource(crate::viewer::OrbitButtons {
+            .insert_resource(crate::shared::camera::OrbitButtons {
                 rotate: MouseButton::Middle,
                 pan: None,
             })
@@ -854,18 +770,21 @@ impl Plugin for MapPlugin {
             .add_plugins(crate::render::strategic::StrategicPlugin)
             .init_resource::<crate::render::strategic::Silhouettes>()
             .init_resource::<DebugOverlay>()
-            .init_resource::<crate::input::camera_tactical::TacticalView>()
+            .init_resource::<FocusBounds>()
+            .init_resource::<crate::shared::camera::TacticalView>()
             .add_message::<crate::input::select::CameraFocus>()
             .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
             .add_plugins(HierarchyPropagatePlugin::<RenderLayers>::new(PostUpdate))
             .add_systems(OnEnter(crate::app::AppState::FrontEnd), clear_match);
         // Behind the front end the match's cameras, lights and texts exist only from the
         // loading screen to the front end's return (INT-M4); otherwise from the start.
-        if app.world().contains_resource::<crate::game::flow::Flow>() {
+        if app.world().contains_resource::<crate::shared::run::Flow>() {
             app.add_systems(OnEnter(crate::app::AppState::Loading), setup);
         } else {
             app.add_systems(Startup, setup);
         }
+        app.init_resource::<crate::input::camera_tactical::TacticalConfig>();
+        crate::platform::keep_surfaces(app);
         app.add_systems(Update, crate::render::belts::follow_belts.in_set(crate::app::GameSet::Interpolate));
         app.add_systems(Update, follow_map_lights.after(MapRebuild).after(crate::app::GameSet::SimLink).before(crate::app::GameSet::Render));
         app.add_systems(
@@ -874,56 +793,54 @@ impl Plugin for MapPlugin {
                     crate::clock::advance_idle_clock.run_if(
                         not(resource_exists::<crate::sim_link::SimLink>)
                             .or_else(resource_exists::<crate::sim_link::SimHeld>)
-                            .or_else(not(crate::editor::play_mode)),
+                            .or_else(not(crate::shared::run::play_mode)),
                     ),
-                    input.run_if(crate::ui::ingame_menu::menu_closed)
-                        .run_if(crate::cheats::input::game_input_free)
-                        .run_if(not(crate::ui::presentation::cutscene_running)),
-                    rebuild.in_set(MapRebuild),
+                    // The camera's Home key and a new map's own view win over a script's shot of the same frame.
+                    input.after_weak(crate::input::camera_cinematic::consume).run_if(crate::shared::run::menu_closed)
+                        .run_if(crate::shared::text_entry::game_input_free)
+                        .run_if(not(crate::shared::run::cutscene_running)),
+                    rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume),
                     (crate::render::stock::nebula::follow_regions, crate::render::stock::nebula::switch).chain(),
-                    radar_click.run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free),
+                    radar_click.run_if(crate::shared::run::menu_closed).run_if(crate::shared::text_entry::game_input_free),
                     // Under the in-game menu (UI-34) the camera stands still.
                     crate::input::camera_tactical::update
                         .after(crate::input::camera_cinematic::consume)
                         .before(crate::app::GameSet::Render)
-                        .run_if(crate::ui::ingame_menu::menu_closed)
-                        .run_if(crate::cheats::input::game_input_free),
+                        .run_if(crate::shared::run::menu_closed)
+                        .run_if(crate::shared::text_entry::game_input_free),
                     (
                         pan_keys.after(crate::app::GameSet::Input),
-                        crate::viewer::orbit_camera,
+                        crate::viewer::orbit_camera.in_set(crate::shared::camera::OrbitCamera),
                     ).chain()
-                        .run_if(crate::ui::ingame_menu::menu_closed)
-                        .run_if(crate::cheats::input::game_input_free)
+                        .run_if(crate::shared::run::menu_closed)
+                        .run_if(crate::shared::text_entry::game_input_free)
                         .run_if(crate::editor::canvas_input_free)
-                        .run_if(crate::input::camera_tactical::overview_active),
+                        .run_if(crate::shared::camera::overview_active),
                     radar_camera,
                     pause_spin,
                     move_rocks.after(pause_spin),
                     (crate::render::spin::spin_mesh_nodes, crate::render::spin::turn, crate::render::spin::up_spin),
-                    (sky::apply_script_background, sky_follows_camera).chain(),
+                    (sky::apply_script_background, sky_follows_camera
+                        // The sky is centred on where a scripted shot puts the camera in this frame.
+                        .after_weak(crate::input::camera_cinematic::hold)).chain(),
                     hud,
-                    hud_toggle,
+                    hud_toggle.before_weak(crate::app::GameSet::Render),
                     fps,
                     model_scene::animate,
                     // Before the systems that hand nodes material copies (the cloak and build fade, the
                     // placement ghost), so the copy is taken from this frame's values.
-                    crate::render::sprites::animate.before(crate::render::fx::specials::apply_fade).before(crate::ui::hud::ghost::tint_ghost),
+                    crate::render::sprites::animate.before(crate::render::fx::specials::apply_fade).before(crate::render::ghost::tint_ghost),
                     crate::render::sprites::face_camera,
                     crate::render::particles::simulate,
                     crate::render::particles::draw,
                 )
                     .chain()
                     .after(crate::app::GameSet::SimLink)
-                    .run_if(crate::game::flow::match_running)
-                    .run_if(crate::platform::foreground),
+                    .run_if(crate::shared::run::match_running)
+                    .run_if(crate::shared::run::foreground),
             );
     }
 }
-
-/// What the match's own cameras, lights and texts are tagged with, to take them
-/// down when the front end returns.
-#[derive(Component)]
-pub(crate) struct MatchEntity;
 
 /// Back at the front end: the map, its sky, the match's cameras and the match's unit and effect
 /// entities go, with what maps them (UI-34: nothing of the match may outlive it).
@@ -945,8 +862,8 @@ pub(crate) fn clear_match(
     commands.remove_resource::<crate::render::fog::FogState>();
     commands.remove_resource::<crate::render::fog_objects::FogRegions>();
     commands.remove_resource::<ArmadaOneLights>();
-    commands.insert_resource(crate::input::camera_tactical::TacticalView::default());
-    commands.remove_resource::<crate::ui::hud::instance_names::InstanceNames>();
+    commands.insert_resource(crate::shared::camera::TacticalView::default());
+    commands.remove_resource::<crate::shared::instance_names::InstanceNames>();
     // The playtest capture's record of how the match began (a networked match does not write one).
     commands.remove_resource::<crate::capture::MatchMeta>();
     for e in &q {
@@ -986,8 +903,6 @@ fn sight_gate(
         ))
         .id()
 }
-
-pub(crate) const SCENE_FAR: f32 = 400_000.0;
 
 fn setup(mut commands: Commands) {
     let projection = Projection::Perspective(PerspectiveProjection {
@@ -1089,7 +1004,7 @@ fn setup(mut commands: Commands) {
 /// Camera distance a skirmish opens at, over the player's start.
 const START_DIST: f32 = 2500.0;
 
-fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::editor::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
+pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::shared::run::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
     let n = browser.maps.len() as isize;
     if n == 0 {
         return;
@@ -1111,7 +1026,7 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut o
         browser.dirty = true;
     }
     let reset = if browsing { KeyCode::KeyR } else { KeyCode::Home };
-    if crate::input::keys::plain_modifiers(&keys) && keys.just_pressed(reset) {
+    if crate::shared::keys::plain_modifiers(&keys) && keys.just_pressed(reset) {
         for mut o in &mut orbit {
             (o.focus, o.dist) = o.home;
         }
@@ -1122,15 +1037,15 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut o
 /// the map's rectangle (a strip beside a non-square map does nothing).
 fn radar_click(
     mut clicks: MessageReader<crate::ui::radar::RadarClick>,
-    limits: Res<CameraLimits>,
+    bounds: Res<FocusBounds>,
     mut q: Query<&mut Orbit>,
-    mode: Option<Res<crate::input::camera_tactical::TacticalView>>,
+    mode: Option<Res<crate::shared::camera::TacticalView>>,
 ) {
     let Some(at) = clicks.read().filter_map(crate::ui::radar::camera_point).last() else { return };
-    if !crate::input::camera_tactical::overview_active(mode) { return; }
+    if !crate::shared::camera::overview_active(mode) { return; }
     for mut o in &mut q {
         let at = Vec3::new(at.x, 0.0, -at.y);
-        o.focus = at.clamp(limits.lo, limits.hi);
+        o.focus = bounds.clamp(at);
     }
 }
 
@@ -1162,16 +1077,16 @@ fn radar_camera(
 fn pan_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    limits: Res<CameraLimits>,
-    settings: Option<Res<crate::frontend::screens::Settings>>,
+    (limits, bounds): (Res<CameraLimits>, Res<FocusBounds>),
+    settings: Option<Res<crate::shared::settings::Settings>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     right_drag: Option<Res<crate::input::right_drag::OverviewDrag>>,
-    (instant, editor, seat): (Option<Res<ActiveMatch>>, Option<Res<crate::editor::AuthoringRun>>, Option<Res<MapSeat>>),
+    (instant, editor, seat): (Option<Res<ActiveMatch>>, Option<Res<crate::shared::run::AuthoringRun>>, Option<Res<MapSeat>>),
     mut q: Query<(&mut Orbit, &Transform)>,
 ) {
     // A script's camera shot may sit outside the player's overview heights.
-    let scripted = crate::ui::presentation::cutscene_running(cine);
+    let scripted = crate::shared::run::cutscene_running(cine);
     let edge = window.single().ok().and_then(|w| {
         let c = w.cursor_position()?;
         let (wd, ht, b) = (w.width(), w.height(), limits.border);
@@ -1189,7 +1104,7 @@ fn pan_keys(
     let rate = |percent: f32| 0.4 + 0.008 * percent.clamp(0.0, 100.0);
     let mouse_rate = settings.as_ref().map_or(0.8, |s| rate(s.scroll_speed));
     let keyboard_rate = settings.as_ref().map_or(0.8, |s| rate(s.keyboard_scroll_speed.unwrap_or(s.scroll_speed)));
-    let keyboard_pan = crate::input::keys::plain_modifiers(&keys);
+    let keyboard_pan = crate::shared::keys::plain_modifiers(&keys);
     for (mut o, tf) in &mut q {
         let fwd = Vec3::new(tf.forward().x, 0.0, tf.forward().z).normalize_or_zero();
         let right = Vec3::new(tf.right().x, 0.0, tf.right().z).normalize_or_zero();
@@ -1208,16 +1123,12 @@ fn pan_keys(
             let delta = drag.displacement(tf.translation.y, limits.start.height);
             o.focus += right * delta.x - fwd * delta.y;
         }
-        o.focus = o.focus.clamp(limits.lo, limits.hi);
+        o.focus = bounds.clamp(o.focus);
         o.dist = if scripted { o.dist.clamp(50.0, limits.max_dist) } else { limits.clamp_dist(o.dist, o.pitch, o.focus.y) };
     }
 }
 
 impl CameraLimits {
-    pub(crate) fn clamp_focus(&self, focus: Vec3) -> Vec3 {
-        focus.clamp(self.lo, self.hi)
-    }
-
     /// The orbit distance kept within the map's size and, where the cfg sets them, within
     /// `OVERVIEW_MIN_HEIGHT` .. `OVERVIEW_MAX_HEIGHT` of eye height over the look point's plane
     /// (the original's overview camera, the keys read from data; the parabola it zooms along is
@@ -1273,11 +1184,11 @@ fn sky_follows_camera(camera: Query<&Transform, (MainCamera, Without<Sky>)>, mut
 
 /// Insert the map's own team colours as a resource when the map has them and no skirmish runs; remove
 /// the old map's otherwise. Returns what was inserted.
-fn set_map_team_colours(commands: &mut Commands, map: &sta_bzn::Map, skirmish: bool) -> Option<crate::viewer::MapTeamColours> {
-    let colours = if skirmish { None } else { crate::viewer::MapTeamColours::from_map(map) };
+fn set_map_team_colours(commands: &mut Commands, map: &sta_bzn::Map, skirmish: bool) -> Option<crate::shared::team_colours::MapTeamColours> {
+    let colours = if skirmish { None } else { crate::shared::team_colours::MapTeamColours::from_map(map) };
     match &colours {
         Some(m) => commands.insert_resource(m.clone()),
-        None => commands.remove_resource::<crate::viewer::MapTeamColours>(),
+        None => commands.remove_resource::<crate::shared::team_colours::MapTeamColours>(),
     }
     colours
 }
@@ -1304,7 +1215,7 @@ fn rebuild(
     lighting: Lighting,
 ) {
     let (mut silhouettes, mut ambient, mut lights) = lighting;
-    let (mut particles, mut selection, mut queue, mut clock, mut limits, mut planet_materials, seat, skirmish_cfg, instant, mission_launch, profile, profile_effects, mut net, mcp_seat, scene_launch, settings) = state;
+    let (mut particles, mut selection, mut queue, mut clock, (mut limits, mut focus_bounds), mut planet_materials, seat, skirmish_cfg, instant, mission_launch, profile, profile_effects, mut net, mcp_seat, scene_launch, settings) = state;
     let gas_volumes = crate::render::stock::nebula::volumetric(profile.as_deref(), profile_effects.as_deref());
     if !browser.dirty {
         return;
@@ -1313,7 +1224,7 @@ fn rebuild(
     particles.clear();
     // The old map's sim goes; the new one is linked once its ships are placed.
     commands.remove_resource::<SimLink>();
-    commands.insert_resource(crate::input::camera_tactical::TacticalView::default());
+    commands.insert_resource(crate::shared::camera::TacticalView::default());
     selection.0.clear();
     queue.0.clear();
     *clock = AnimClock::new(clock.mode(), clock.seed());
@@ -1464,9 +1375,9 @@ fn rebuild(
         None => {}
     }
     let map_def = setup.map.clone();
-    // The names this map gives its objects, joined to the sim's ids by label (host-only; the
+    // The names this map gives its objects other than craft and stations, joined to the sim's ids by label (host-only; the
     // HUD reads them). A map without names gives an empty table.
-    let mut instance_names = crate::ui::hud::instance_names::InstanceNames::of(&map, sim.labels.iter().map(|(id, l)| (id, l.as_str())));
+    let mut instance_names = crate::ui::hud::instance_names::names_of_map(&map, &sim);
     let mut placed = Placed::of(&sim);
     if let Some(bytes) = source_bytes
         && (authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)))
@@ -1506,7 +1417,7 @@ fn rebuild(
             .unwrap_or(&map.race);
         commands.insert_resource(crate::game::local_race(&races, race));
     }
-    commands.insert_resource(crate::render::units::LocalPlayer(seat_player));
+    commands.insert_resource(crate::shared::local_player::LocalPlayer(seat_player));
     let mut fog_regions = crate::render::fog_objects::FogRegions::of_map(&map_def);
     // With a local player a fog grid is expected: the gates start hidden and `apply_gates` shows what is seen.
     let gates_start_hidden = seat_player.is_some();
@@ -1525,7 +1436,7 @@ fn rebuild(
         // The map grid's first mode per view, from the mounted `RTS_CFG.h` (a new match starts from it again).
         let rts = sta_content::layered::cfg_h(&vfs.0, "RTS_CFG.h");
         commands.insert_resource(crate::render::map_grid::GridModes::from_cfg(rts.as_ref()));
-        limits.tactical = crate::input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref());
+        commands.insert_resource(crate::input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()));
         commands.insert_resource(crate::render::fog::FogBounds {
             min: Vec2::new(lo.x.to_f32(), lo.z.to_f32()),
             max: Vec2::new(hi.x.to_f32(), hi.z.to_f32()),
@@ -2046,8 +1957,7 @@ fn rebuild(
     // Keep the focus over the map (with a margin) and the zoom within its size.
     let margin = size.x.max(size.z) * 0.25;
     let (a, b) = (Vec3::new(lo.x, lo.y, -(lo.z + size.z)), Vec3::new(lo.x + size.x, lo.y + size.y, -lo.z));
-    limits.lo = a.min(b) - Vec3::splat(margin);
-    limits.hi = a.max(b) + Vec3::splat(margin);
+    *focus_bounds = FocusBounds { lo: a.min(b) - Vec3::splat(margin), hi: a.max(b) + Vec3::splat(margin) };
     limits.max_dist = size.x.max(size.z).max(2000.0) * 2.0;
 
     // Sim entities the renderer draws some other way (planets, nebulae, rocks, things
@@ -2076,10 +1986,7 @@ fn rebuild(
     match net_match {
         // The link steps only through the lockstep peer (the sim's replay is the peer's).
         Some(nm) => match crate::game::net_match::link(nm, &setup, sim, &races, controllers, &net.options()) {
-            Ok((link, game)) => {
-                commands.insert_resource(link);
-                commands.insert_resource(game);
-            }
+            Ok((link, game)) => crate::game::net_match::enter(&mut commands, link, game),
             Err(why) => net_error = Some(why),
         },
         None => {
@@ -2176,7 +2083,7 @@ pub(crate) const HUD_TEXT_WIDTH_PCT: f32 = 33.0;
 
 fn fps(
     diag: Res<bevy::diagnostic::DiagnosticsStore>,
-    settings: Option<Res<crate::frontend::screens::Settings>>,
+    settings: Option<Res<crate::shared::settings::Settings>>,
     mut q: Query<(&mut Text, &mut Visibility), With<FpsText>>,
 ) {
     let visible = settings.as_deref().is_some_and(|settings| settings.show_fps);
@@ -2196,7 +2103,7 @@ fn fps(
     }
 }
 
-fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Option<Res<crate::editor::AuthoringRun>>, seat: Option<Res<MapSeat>>, mut q: Query<&mut Text, With<MapHud>>) {
+fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Option<Res<crate::shared::run::AuthoringRun>>, seat: Option<Res<MapSeat>>, mut q: Query<&mut Text, With<MapHud>>) {
     if !browser.is_changed() {
         return;
     }
@@ -2220,11 +2127,13 @@ fn hud(browser: Res<MapBrowser>, instant: Option<Res<ActiveMatch>>, editor: Opti
 /// The map view's debug text sits where a match puts its command grid, so a match
 /// starts with it hidden; F11 shows or hides it (and debug overlays such as move-order lines).
 /// The bare map view starts with debug overlays visible.
+#[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 pub(crate) fn hud_toggle(
     keys: Res<ButtonInput<KeyCode>>,
+    function_keys: crate::shared::keys::FunctionKeys,
     skirmish: Option<Res<crate::game::SkirmishCfg>>,
     instant: Option<Res<ActiveMatch>>,
-    editor: Option<Res<crate::editor::AuthoringRun>>,
+    editor: Option<Res<crate::shared::run::AuthoringRun>>,
     mut seeded: Local<bool>,
     mut debug: ResMut<DebugOverlay>,
     mut q: Query<&mut Visibility, With<MapHud>>,
@@ -2234,7 +2143,7 @@ pub(crate) fn hud_toggle(
         debug.0 = skirmish.is_none() && instant.is_none();
     }
     // Shift+F11 and Ctrl+F11 pick the path debug overlay's layers (`render::path_debug`).
-    if crate::render::path_debug::plain_f11(&keys) {
+    if crate::render::path_debug::plain_f11(&keys) && function_keys.just_pressed(KeyCode::F11) {
         debug.0 = !debug.0;
     }
     let want = if debug.0 && editor.is_none() { Visibility::Inherited } else { Visibility::Hidden };
@@ -2247,6 +2156,12 @@ pub(crate) fn hud_toggle(
 
 #[cfg(test)]
 mod a1_start_tests;
+#[cfg(test)]
+mod planet_lights_frame_tests;
+#[cfg(test)]
+mod schedule_tests;
+#[cfg(test)]
+mod unit_model_install_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2416,6 +2331,25 @@ mod tests {
 
     use super::*;
 
+    /// A match starts without the debug overlay; F11 switches it on and off.
+    #[test]
+    fn f11_switches_the_debug_overlay_of_a_match() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<DebugOverlay>()
+            .insert_resource(crate::game::SkirmishCfg { seat: 0, opponent: crate::app::Opponent::Idle, race: None, opponent_race: None })
+            .add_systems(Update, hud_toggle);
+        app.update();
+        assert!(!app.world().resource::<DebugOverlay>().0);
+        for on in [true, false] {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F11);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(KeyCode::F11);
+            app.update();
+            assert_eq!(app.world().resource::<DebugOverlay>().0, on);
+        }
+    }
+
     #[test]
     fn the_eye_stays_within_the_cfgs_overview_heights() {
         let cfg = sta_assets::cfg_h::CfgH::parse("float OVERVIEW_MAX_HEIGHT = 700.0;\nfloat OVERVIEW_MIN_HEIGHT = 100.0;\n");
@@ -2438,7 +2372,7 @@ mod tests {
     /// no skirmish, removed for a skirmish, a map without a table, and the next map.
     #[test]
     fn the_map_view_inserts_and_removes_the_map_team_colours() {
-        use crate::viewer::MapTeamColours;
+        use crate::shared::team_colours::MapTeamColours;
         #[derive(Resource)]
         struct Step(sta_bzn::Map, bool);
         fn run(mut commands: Commands, step: Res<Step>) {
@@ -2468,13 +2402,13 @@ mod tests {
         assert_eq!(*app.world().get::<Visibility>(entity).unwrap(), Visibility::Hidden);
         assert_eq!(app.world().get::<Text>(entity).unwrap().0, "pending");
 
-        let settings = crate::frontend::screens::Settings { show_fps: true, ..Default::default() };
+        let settings = crate::shared::settings::Settings { show_fps: true, ..Default::default() };
         app.insert_resource(settings);
         app.update();
         assert_eq!(*app.world().get::<Visibility>(entity).unwrap(), Visibility::Inherited);
         assert_eq!(app.world().get::<Text>(entity).unwrap().0, "0 fps");
 
-        app.world_mut().resource_mut::<crate::frontend::screens::Settings>().show_fps = false;
+        app.world_mut().resource_mut::<crate::shared::settings::Settings>().show_fps = false;
         app.update();
         assert_eq!(*app.world().get::<Visibility>(entity).unwrap(), Visibility::Hidden);
     }
@@ -2488,7 +2422,7 @@ mod tests {
         let p = s.pose(1000.0, 2000.0);
         // Looks at (1000, 38.5, 2000) from 300 units back in -z (game), i.e. +z in Bevy.
         assert!(p.focus.distance(Vec3::new(1000.0, 38.5, -2000.0)) < 1e-3, "{:?}", p.focus);
-        let eye = crate::input::camera_cinematic::camera_translation(&p);
+        let eye = crate::shared::camera::camera_translation(&p);
         assert!(eye.distance(Vec3::new(1000.0, 450.0, -1700.0)) < 1e-2, "{eye:?}");
         assert!((p.dist - 509.4).abs() < 0.5, "{}", p.dist);
         assert!((p.pitch.to_degrees() - 53.9).abs() < 0.1, "{}", p.pitch.to_degrees());
@@ -2698,12 +2632,12 @@ mod tests {
         assert!(matches!(side.skirmish, Some(Ok(_))), "a scene plays like a match");
     }
 
-    /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`, empty for none): the map
+    /// With an install variable (docs/GATED_TESTS.md): the map
     /// view's sim side on real maps. Every BZN object the sim made a unit of finds its
     /// entity again, a ship obeys a move order, and two hostile ships fight.
     #[test]
     fn install_maps_build_a_sim_that_moves_and_fights() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
@@ -2809,11 +2743,11 @@ mod tests {
         assert!(hits > 0, "{}: armed ships in range hit each other", a.odf);
     }
 
-    /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`): every mobile builder in the
+    /// With an install variable (docs/GATED_TESTS.md): every mobile builder in the
     /// install deploys a structure at a site abeam of it, however wide its turning circle.
     #[test]
     fn install_construction_ships_deploy_at_a_site_abeam() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();

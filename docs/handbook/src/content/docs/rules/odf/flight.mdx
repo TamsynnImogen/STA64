@@ -9,8 +9,11 @@ sources:
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/kinematics.rs
   - crates/sta_sim/src/movement.rs
+  - crates/sta_sim/src/movement/approach.rs
+  - crates/sta_sim/src/wormholes.rs
+  - crates/sta_sim/src/group.rs
   - crates/sta_content/src/rules.rs
-  - crates/sta64/src/input/where_point.rs
+  - crates/sta64_ui/src/input/where_point.rs
   - crates/sta_ai/src/skirmish/fleets.rs
   - crates/sta_mission/src/api/roots_objects.rs
   - crates/sta_sim/src/avoid.rs
@@ -18,6 +21,7 @@ sources:
   - crates/sta_sim/src/spatial.rs
   - crates/sta_sim/src/boundary/contact.rs
   - crates/sta_sim/src/repair/dock.rs
+  - crates/sta_sim/src/repair/rules.rs
   - crates/sta_sim/src/group/formation_move.rs
   - crates/sta_sim/src/orders/guard.rs
   - crates/sta_sim/src/combat/fire_node.rs
@@ -39,6 +43,9 @@ Part of [ODF files](../). The key table is on that page.
 In Armada II and the Fleet Operations profiles, craft separate by default.
 Set `avoidMe = 0` on either craft to let the two pass through each other
 without a separation push. The craft still has to avoid solid obstacles.
+For this push every craft is a sphere of its model's radius. `shieldPad` does not
+change it, unlike in the original, where craft touch by their padded shield
+ellipsoids.
 These games read `avoidMe` for craft only: on any other object (a prop, a
 latinum field) it changes nothing, and such an object never blocks a craft.
 Native still makes a prop with `avoidMe = 1` solid.
@@ -70,6 +77,20 @@ A station whose model cannot be read is a circle round its origin, or its
 footprint box where the station-rotation option is on. In Armada I and
 Native every station keeps the circle.
 
+## Object size at warp and at wormholes
+
+In Armada II and the Fleet Operations profiles a ship's size for warp is the
+radius of its shield ellipsoid: the model's box, grown until the model fits,
+plus `shieldPad`. A larger radius makes the ship jump further forward as it
+enters and leaves warp, leave warp earlier before its goal, and lose warp
+further out from a planet. The field round a planet or a black hole that
+stops warp is measured the same way: the object's own shield ellipsoid times the
+multiplier in `RTS_CFG.h`. At a wormhole both sizes count, the ship's and the
+wormhole's: the ship joins the queue within twice their sum (plus its
+`tooCloseToTurn`), and it comes out twice as far as the larger of
+`ScaleEffectRange` and the wormhole's radius, plus its own. Armada I and Native
+use the model's own radius for warp, and no size at a wormhole.
+
 ## Move goals inside a stopped object
 
 In Armada II and the Fleet Operations profiles, a craft whose move goal lies
@@ -96,6 +117,9 @@ the two objects' full bounding radii added together.
   behind and flies its own point back takes the plain move-goal rule on it.
 - A class with `is_starbase = 1`, and any moving station, never has its goal
   displaced.
+- A craft ordered onto a wormhole gate keeps the gate as its goal, whatever
+  stands there.
+- A craft on its way to a yard for repair keeps the point the yard gives it.
 - A goal on the straight line from the craft through the object's centre is
   left as it is, as in the original; a goal exactly at the centre is left as
   it is too (STA64's choice: the original's result is undefined there).
@@ -109,8 +133,9 @@ beside its ward. In Armada II and the Fleet Operations profiles it follows the
 original:
 
 - When the order is given, the guard takes an offset from the ward toward where
-  it stands, as long as the larger of a multiple of the two bounding radii and
-  the rules file's `FORMATION_SPACING`.
+  it stands, as long as the larger of 1.25 times the two class radii (the
+  largest radius of the shield ellipsoid, `shieldPad` included) and the rules
+  file's `FORMATION_SPACING`.
 - Its enemy is the ward's attacker when the ward was hit very recently, else
   what an idle craft would pick in its weapon reach. It fires at that enemy
   without an attack order, so it never chases it.
@@ -136,6 +161,14 @@ as for formation followers), turns toward an enemy at its own turn rate, and
 takes as the ward's attacker the nearest enemy aiming at the ward (STA64 keeps
 no record of who hit the ward last). All three are interim. Armada I keeps its own guard rule. Native keeps STA64's own station.
 
+## Formation spacing
+
+A formation file gives its slots in units of its own `m_shipRadius`. The whole
+formation is scaled by the largest ship in the group, by the size of its model
+seen from above, and never by less than a radius of 28. So one ship with a
+large model spreads the whole group. `shieldPad` does not change the spacing;
+in the Armada II family of originals it does.
+
 ## Formations past solids
 
 A group plans one route, the leader's, sized for its largest member. In a
@@ -144,10 +177,12 @@ asteroid field, a station or a planet the leader passes beside (one side of a
 narrow gap, say), that member follows the leader's track instead and takes
 its place again once the way is clear: the members file through behind the
 leader, each its slot's distance back (a member whose slot is ahead of the
-leader goes through first). In a group move only points on the way are left
-out: a point of the member's route that would put it into such a solid is
-dropped, and its own route planning goes round from the points either side.
-A straight leg past a narrow gap can still split a group in a group move. A
+leader goes through first). In a group move, where each member flies its own
+line beside the leader's, a member whose line meets such a solid files past it
+on the leader's track and then returns to its line. On that stretch a craft
+close behind another slows a little to let it go first, so the group arrives
+slightly later but together; elsewhere each member keeps its own speed. Armada I
+has no such file: there each member plans its own way past the solid. A
 slot at the destination is not moved. This is STA64's own rule, in every
 profile: the original games leave such a member to its steering, which can
 split the group or hold the member against the solid.
@@ -161,7 +196,10 @@ no flight control: it never moves or turns, and the file's other keys
 ignored, as in the original engine. With one, a
 physics file that leaves out `impulseSpeed`, `tooCloseToTurn` or
 `pathLeadDistance` gets the original engine's own value for each, so the craft
-moves; a negative `pathLeadDistance` counts by its size.
+moves; a negative `pathLeadDistance` counts by its size. In the Armada II family
+a ship turns to its next waypoint once it is within `pathLeadDistance` of the
+current one, or within its own radius plus ten units where that is more; in
+Armada I only `pathLeadDistance` counts.
 
 The physics file's `physics` key picks the flight control by the start of its
 value, in any case: `smooth`, `borg` or `hover`. An absent or unknown value

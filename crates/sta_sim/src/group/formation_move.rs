@@ -1,6 +1,13 @@
 //! Formation move and the group's route (SIM-77, ADR 0011 G5, G6, G8, G10;
 //! Armada II family).
 //!
+//! A follower steers at the leader's aim point plus its slot offset, or at the leader's position
+//! plus the offset while the leader has no move order. The offset is rotated by the leader's
+//! facing, taken each tick, so the slots turn rigidly with the leader and outer slots swing wide;
+//! the final point is the leader's last waypoint plus the rotated offset. Armada I does not rotate
+//! it (`crate::group::a1`). The Armada II family has a rule for a follower whose slot lies behind
+//! it (it does not steer for the slot) that was read only in part and is not implemented.
+//!
 //! Evidence: read from the executable, static, not measured (TOOL-26); the
 //! leader's grid-radius choice (largest body radius in the group) is STA64's,
 //! as is keeping followers out of hazard nebulae (#1543): while the leader flies
@@ -9,8 +16,8 @@
 //! instead; and a follower whose leg to its slot point passes a hazard nebula
 //! its slot is not in plans that leg. On the leader's last leg slots stay where
 //! they are: a destination slot in a nebula is flown into, as stock Armada I's
-//! group move does (measured). A follower whose slot lane meets a solid the leader is clear of
-//! files in behind the leader instead (ADR 0011 G5, the solids rule; `crate::group::solids`).
+//! group move does (measured; the formation move near a nebula is not). A follower whose slot
+//! lane meets a solid the leader is clear of files in behind the leader instead (ADR 0011 G5, the solids rule; `crate::group::solids`).
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
@@ -43,7 +50,8 @@ pub(crate) fn within_xz(a: Vec3, b: Vec3, r: Fixed) -> bool {
 }
 
 impl Sim {
-    /// If `id` is the leader of an active `MoveMode::Formation` group under the
+    /// If `id` is the leader of an active group, in either move mode (in Armada I only in
+    /// `MoveMode::Formation`: its group moves have no file, G5), under the
     /// Armada II family rules, return the largest body radius across its
     /// members so the leader plans on a grid every member can fly (ADR 0011 G5;
     /// STA64's grid choice).
@@ -52,7 +60,7 @@ impl Sim {
             return None;
         }
         let g = self.groups.of_entity(id)?;
-        if g.mode != MoveMode::Formation || g.leader != id {
+        if g.leader != id || (g.mode != MoveMode::Formation && is_a1_profile(self.content.as_deref())) {
             return None;
         }
         Some(
@@ -135,10 +143,13 @@ impl Sim {
         let mut trail = Vec::new();
         // `avoidanceClass` follow branch (Armada II family; `crate::avoid::goal`).
         let goal_rule = self.follower_obstacles();
+        let gates = if goal_rule.is_some() { self.paired_gates() } else { Vec::new() };
         let leaders_idle: Vec<bool> = self.groups.groups.iter().map(|g| self.leader_idle(g.leader)).collect();
         // A group routed cloaked keeps its slots out of the nebulae that switch cloaks off too.
         let cloaked: Vec<bool> = self.groups.groups.iter().map(|g| keep_out.is_some() && self.any_cloaked(g.members.iter().map(|m| m.entity))).collect();
         let mut steered = Vec::new();
+        // The followers short of a slot that no longer moves, for the stuck-order watch.
+        let mut waiting = Vec::new();
         let rules = self.group_rules();
         let content = self.content.as_deref();
         let is_a1 = is_a1_profile(content);
@@ -225,17 +236,31 @@ impl Sim {
                 // The follow branch, for a follower steering at its slot (a solo follower's
                 // point takes the plain-move rule in `crate::avoid::goal`).
                 let slot_point = match &goal_rule {
-                    Some((db, obstacles)) if m.state.solo_target.is_none() => {
+                    // On a gate the follower is bound for that gate like its leader: the slot stays.
+                    Some((db, obstacles)) if m.state.solo_target.is_none() && !crate::wormholes::enters_gate_at(&gates, slot_point, u.owner) => {
                         match crate::avoid::goal::follower_slot(db, obstacles, u, g.id, slot_point, leader_idle) {
                             Some(point) => point,
                             // Held: no new steering, the target it had stays.
-                            None => continue,
+                            None => {
+                                waiting.push(m.entity);
+                                continue;
+                            }
                         }
                     }
                     _ => slot_point,
                 };
+                // A place beyond the map's limits is moved onto the map before the follower steers at it
+                // (read from the executable, static, Armada II).
+                let slot_point = self.confinement.active_volume(u).map_or(slot_point, |v| v.check(slot_point, true).position);
                 let dist = flat_dist_xz(u.pos, slot_point);
                 let arrive = u.stats.too_close_to_turn.max(arrive_floor);
+                // Without a goal and within `tooCloseToTurn` of its place beside a leader that has arrived: it
+                // has arrived too (Armada II family: read from the executable, static; Armada I: STA64's own).
+                // Sent again it would end its move at once, over and over, and never be done. Near as its
+                // flight model measures its arrival.
+                if leader_idle && u.target.is_none() && m.state.solo_target.is_none() && crate::kinematics::way_to_rest(u, slot_point) < arrive {
+                    continue;
+                }
 
                 // INTERIM (STA64's own G6 return rule): rejoin formation
                 // following once back within `stuck_near_distance` of the live
@@ -286,8 +311,14 @@ impl Sim {
                 {
                     u.target = Some(slot_point);
                     steered.push(m.entity);
+                    if leader_idle {
+                        waiting.push(m.entity);
+                    }
                 }
             }
+        }
+        if !waiting.is_empty() {
+            self.watch_waiting_followers(&waiting, self.planner_cell());
         }
         trail.sort_unstable_by_key(|t| t.follower);
         let filing = !trail.is_empty();
@@ -297,5 +328,66 @@ impl Sim {
         }
         steered.sort_unstable();
         self.route_formation_followers(wells, &steered)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sta_content::{BorgFlight, BorgLinear, ContentDb, FlightControl, MoveStats, Profile, UnitDef};
+    use sta_core::{EntityId, Fixed, PlayerId, Vec3};
+
+    use crate::WorldSource;
+    use crate::command::{Command, CommandKind, MoveMode, Order};
+    use crate::movement::approach_tests;
+
+    /// A follower without a goal near its place beside a leader that has arrived is done, also while
+    /// another member holds the group together; pushed away from it, it flies back. With Borg flight
+    /// control, which does not look at its orders every tick, so that a goal set again shows.
+    #[test]
+    fn a_follower_at_rest_near_its_place_has_arrived() {
+        let fx = Fixed::from_int;
+        let v = |x: i32, z: i32| Vec3 { x: fx(x), y: Fixed::ZERO, z: fx(z) };
+        let mut u = UnitDef::new("fx_box", "craft");
+        u.movement = MoveStats::from_f32(120.0, 1.0, 1.0, 1.0, 1.0);
+        u.movement.too_close_to_turn = fx(60);
+        u.movement.control = FlightControl::Borg;
+        let linear = BorgLinear { braccel_control_stiffness: fx(4), front_back_inertia: fx(5), too_slow_to_turn: fx(4) };
+        u.movement.borg = Some(BorgFlight { sets: [linear; 2], max_rotation_speed: Fixed::ONE, rotation_acceleration: fx(2), rotation_stiffness: fx(2) });
+        u.hull = fx(1000);
+        u.radius = fx(30);
+        let db = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features()).unit(u).build().unwrap();
+        let mut sim = approach_tests::sim(db);
+        let ship = sim.content().unwrap().key("fx_box").unwrap();
+        let ids: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(ship, PlayerId(1), v(i * 300, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
+        let order = Order::Move { units: ids.clone(), to: v(300, 6000), queue: false, mode: Some(MoveMode::Formation) };
+        sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
+        // The leader has lost its goal far from the ordered point, so the group stays together.
+        let g = sim.group_of(ids[0]).unwrap().clone();
+        sim.set_target(g.leader, None);
+        for _ in 0..60 {
+            sim.step(&[]);
+        }
+        let leader = sim.units.get(g.leader).unwrap();
+        let (at, heading) = (leader.pos, leader.heading);
+        let followers: Vec<_> = g.members.iter().filter(|m| m.entity != g.leader).collect();
+        let (member, under_way) = (followers[0], followers[1].entity);
+        let from = g.leader_member().offset;
+        let rot = super::rotate_offset(Vec3 { x: member.offset.x - from.x, y: Fixed::ZERO, z: member.offset.z - from.z }, heading);
+        let mut goals = |off: i32, height: i32| {
+            let u = sim.units.get_mut(member.entity).unwrap();
+            u.pos = Vec3 { x: at.x + rot.x + fx(off), y: at.y + fx(height), z: at.z + rot.z };
+            (u.speed, u.target) = (Fixed::ZERO, None);
+            let sent = (0..10).filter(|_| {
+                sim.units.get_mut(under_way).unwrap().pos = v(-3000, 0);
+                sim.step(&[]);
+                sim.units.get(member.entity).unwrap().target.is_some()
+            });
+            let sent = sent.count();
+            assert!(sim.group_of(member.entity).is_some(), "still one group");
+            sent
+        };
+        assert_eq!(goals(40, 0), 0, "in its place");
+        assert!(goals(90, 0) > 0, "away from it");
+        assert!(goals(0, 90) > 0, "above it");
     }
 }

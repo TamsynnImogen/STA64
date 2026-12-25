@@ -379,7 +379,7 @@ impl TechTree {
     /// hook's reader: Fleet Operations 4 and Roots, which runs the same
     /// reader (hook, static).
     pub fn fleet_ops_reader(profile: Profile) -> bool {
-        matches!(profile, Profile::FleetOps4 | Profile::Fo4)
+        profile.is_fleet_ops4_family()
     }
 
     /// Drop each requirement `<obj>` of an XML entry that `known` does not
@@ -543,6 +543,20 @@ impl TechTree {
     /// Entry for an ODF (name with or without `.odf`, any case).
     pub fn entry(&self, odf: &str) -> Option<&TechEntry> {
         self.entries.get(&stem(odf))
+    }
+
+    /// Whether the tree names `odf` at all: as an entry, in a requirement of any entry or in a capacity list. The
+    /// Fleet Operations 4 and Roots readers make an item for every class a tree file names (read from the hooks,
+    /// static).
+    pub fn names(&self, odf: &str) -> bool {
+        let me = stem(odf);
+        self.entries.contains_key(&me)
+            || self.entries.values().flat_map(|e| &e.requirements).flat_map(|r| &r.conditions).any(|c| match c {
+                Condition::Have { odf, .. } => *odf == me,
+                Condition::OtherTeam(team) => team.objects.iter().any(|(odf, _)| *odf == me),
+                Condition::Race(_) | Condition::Unique { .. } | Condition::CapList { .. } => false,
+            })
+            || self.caps.values().any(|list| list.members.iter().any(|(odf, _)| *odf == me))
     }
 
     /// The stock engine's `Possible` for `odf`: the tree lists it, it is not withheld (`-1`, `-2`), and nothing it

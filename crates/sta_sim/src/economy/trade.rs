@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, TradeStationDef};
+use sta_content::{ContentDb, Profile, TradeStationDef};
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
+use super::rules::scripts_work_with_cargo_ships;
 use super::{Economy, dist, dock, per_tick, set_target};
 use crate::attrs::Attrs;
 use crate::command::{TradeAction, TradeResource};
@@ -102,6 +103,8 @@ pub(crate) struct TradeStep<'a> {
     pub production: &'a crate::production::Production,
     pub bounds: Option<(Vec3, Vec3)>,
     pub tick: u64,
+    /// The craft whose update is skipped this tick, ascending ([`crate::specials::Specials::update_skipped`]).
+    pub paused: &'a [EntityId],
 }
 
 impl<'a> TradeRules<'a> {
@@ -145,6 +148,10 @@ fn spatial_distance(a: Vec3, b: Vec3) -> Fixed {
 }
 
 impl Merchant {
+    pub(crate) fn has_route(&self) -> bool {
+        self.route.is_some()
+    }
+
     fn target(self) -> Option<EntityId> {
         match self.route? {
             Route::Goods => {
@@ -227,7 +234,7 @@ impl Sim {
 
     /// `LoadCargoShip` fills the hold directly without debiting the team or issuing a move.
     pub(crate) fn load_script_trade_cargo(&mut self, id: EntityId, resource: TradeResource) -> bool {
-        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return false };
+        let Some(db) = self.content.as_deref().filter(|db| scripts_work_with_cargo_ships(db.profile())) else { return false };
         let Some(ship) = self.units.get(id).filter(|ship| operational(ship)
             && db.unit(ship.def).is_some_and(|def| def.class.0 == "cargo_ship")) else { return false };
         let Some(amount) = capacity(db, ship).filter(|&amount| amount > Fixed::ZERO) else { return false };
@@ -248,16 +255,16 @@ impl Sim {
 
     pub(crate) fn mission_cargo_view(&self) -> MissionCargoView {
         let Some(db) = self.content.as_deref() else { return MissionCargoView::default() };
-        let a2 = db.profile().is_armada2();
+        let cargo_ships = scripts_work_with_cargo_ships(db.profile());
         let script_rows = MissionCargoView {
             nodes: self.economy.node_amounts(db, &self.units),
             cargo_ships: self.economy.cargo_ship_rows(db, &self.units),
             colony_ships: self.colonies.ship_views(),
             ..Default::default()
         };
-        if !a2 && !db.features().a1_compat { return script_rows; }
+        if !cargo_ships && !db.features().a1_compat { return script_rows; }
         let mut view = MissionCargoView { holds: self.cargo_view(), ..script_rows };
-        if a2 {
+        if cargo_ships {
             for row in &view.holds {
                 let id = row.entity;
                 let Some(unit) = self.units.get(id).filter(|unit| operational(unit)
@@ -694,6 +701,7 @@ impl Economy {
         let ids: Vec<_> = self
             .traders
             .iter()
+            .filter(|(id, _)| step.paused.binary_search(id).is_err())
             .filter(|(_, t)| t.route.is_some() || matches!(t.dock.and_then(|d| d.phase), Some(Phase::Depart(_))))
             .map(|(id, _)| id)
             .collect();
@@ -817,8 +825,14 @@ impl Economy {
                             self.unload_resource(owner, resource, amount);
                             if resource == TradeResource::Latinum {
                                 self.register_latinum_trade(ship_owner, owner, amount);
-                            } else if db.profile().is_armada2() {
-                                self.register_other_trade(ship_owner, owner, resource, amount);
+                            } else {
+                                let counts_every_resource = match db.profile() {
+                                    Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
+                                    Profile::Sta1Classic | Profile::Native => false, // ours; Armada I has no trade
+                                };
+                                if counts_every_resource {
+                                    self.register_other_trade(ship_owner, owner, resource, amount);
+                                }
                             }
                         }
                         _ => {}
@@ -1184,6 +1198,7 @@ impl Economy {
             // A craft that both trades and mines: its mining record's resource when the trade
             // hold names none.
             carried: resource.or_else(|| self.miners.get(unit.id).map(|m| m.res)),
+            crew: hold.is_some_and(|h| h.cargo == Cargo::Resource(TradeResource::Crew)),
         })
     }
 }

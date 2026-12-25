@@ -22,7 +22,8 @@
 //!   autonomy (stock: not at high; Roots: only at low).
 //! - When the leader is lost while a stay-in-formation send is under way, the new leader stops
 //!   and the others take their slots on it: the fleet halts where it is (the engine's leader
-//!   replacement does not send a script fleet's move again) until its stage machine sends it again.
+//!   replacement does not send a script fleet's move again; that the fleet then halts is inferred)
+//!   until its stage machine sends it again.
 //!   STA64 makes that halt one formation move to the new leader's position. A player's group
 //!   instead goes on under its new leader (ADR 0011 G9).
 //!
@@ -171,7 +172,7 @@ pub(super) struct Live {
 pub(super) struct Store {
     next: u32,
     pub fleets: BTreeMap<u32, Fleet>,
-    /// The last hit each object took (game clock tick) and by whom.
+    /// The last enemy hit each object took (game clock tick) and by whom.
     pub hits: BTreeMap<EntityId, (u64, EntityId)>,
 }
 
@@ -227,10 +228,13 @@ pub(crate) fn tick(lua: &Lua, ctx: &Shared) {
     let mut store = st.borrow_mut();
     let mut c = ctx.borrow_mut();
     let now = c.view.clock;
-    for event in &c.events {
-        if let SimEvent::Hit { target, by, .. } = event {
-            store.hits.insert(*target, (now, *by));
-        }
+    // Only a registered hit by an enemy of the object's team counts (`SimEvent::enemy_hit`).
+    let enemies = |target: EntityId, by: EntityId| {
+        let (of, from) = c.view.unit(target).zip(c.view.unit(by))?;
+        Some(c.relation(of.owner, from.owner) == Relation::Enemy)
+    };
+    for (target, by) in c.events.iter().filter_map(|e| e.enemy_hit(c.content.as_deref(), enemies)) {
+        store.hits.insert(target, (now, by));
     }
     // Only the longest window is ever asked for.
     let keep = ticks(30.0);

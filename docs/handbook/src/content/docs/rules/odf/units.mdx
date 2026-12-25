@@ -3,8 +3,8 @@ title: Units, overrides and craft names
 description: Base definitions, one-value overrides and craft names.
 status: works
 sources:
-  - crates/sta64/src/render/units/swarm.rs
-  - crates/sta64/src/render/units/swarm/motion.rs
+  - crates/sta64_render/src/render/units/swarm.rs
+  - crates/sta64_render/src/render/units/swarm/motion.rs
   - crates/sta_odf/src/lib.rs
   - crates/sta_odf/src/cst.rs
   - docs/ODF_FMT.md
@@ -19,13 +19,14 @@ sources:
   - crates/sta_mission/src/api/spawn.rs
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/craft_names.rs
-  - crates/sta64/src/ui/hud/craft_names.rs
-  - crates/sta64/src/ui/hud/model.rs
+  - crates/sta64_shared/src/shared/craft_names.rs
+  - crates/sta64_ui/src/ui/hud/model.rs
   - crates/sta_sim/src/combat/dying.rs
   - crates/sta_sim/src/world.rs
   - crates/sta_sim/src/controller.rs
-  - crates/sta64/src/input/select.rs
+  - crates/sta64_ui/src/input/select.rs
   - crates/sta_sim/src/repair/ship.rs
+  - crates/sta_sim/src/repair/rules.rs
   - crates/sta_sim/src/specials/automatic.rs
   - crates/sta_sim/src/alert.rs
   - crates/sta_sim/src/alert/a2.rs
@@ -256,8 +257,8 @@ stop it, so in Roots, where the idle assist acts only at high movement
 autonomy, this is how a computer craft at medium or low autonomy answers an
 attacker.
 
-Who counts as a computer player for these idle rules (the pursuit, Roots'
-back-to-work freighters, Roots' buffer attack patterns and, in Fleet
+Who counts as a computer player for these idle rules (the pursuit, how a
+freighter chooses its node, Roots' back-to-work freighters, Roots' buffer attack patterns and, in Fleet
 Operations 4.0 and Roots, the holding beam's automatic cast) is the seat's AI
 team flag, which a mission script can switch (every Armada II family game).
 `SetIsAITeam(team, true)` on the human's seat makes its craft act as a

@@ -1035,33 +1035,59 @@ fn an_attack_order_ends_when_the_planet_empties_and_a_new_one_does_not_fire() {
 }
 
 #[test]
-fn stock_a2_scripts_can_set_a_producer_planets_garrison_and_race() {
+fn armada_two_family_scripts_can_set_a_producer_planets_garrison_and_race() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        a_script_crews_a_planet(profile);
+    }
+}
+
+fn a_script_crews_a_planet(profile: sta_content::Profile) {
     let mut producer = planet("producer", 1, 1.0, true, 300);
     producer.maximum_crew = Some(n(300));
     let mut station = UnitDef::new("station", "research");
     station.race = "borg".into();
     station.hull = n(500);
-    let db = Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta2Classic)
-        .features(sta_content::Profile::Sta2Classic.features())
+    let db = Arc::new(ContentDb::builder().profile(profile)
+        .features(profile.features())
         .unit(producer).unit(station).build().unwrap());
     let mut sim = game(Arc::clone(&db));
     let planet = spawn(&mut sim, "producer", NEUTRAL, at(0, 0));
     let station = spawn(&mut sim, "station", PlayerId(1), at(300, 0));
-    for edit in [Edit::UnitCrew(planet, n(20)), Edit::UnitRace(planet, "BORG".into()), Edit::DerelictAllowed(station, true)] {
+    for edit in [Edit::UnitCrew(planet, n(20)), Edit::DerelictAllowed(station, true)] {
         assert!(run_cmd(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(edit)));
     }
+    let race = run_cmd(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(Edit::UnitRace(planet, "BORG".into())));
+    assert_eq!(race, profile == sta_content::Profile::Sta2Classic, "{profile:?}: the race is not established elsewhere");
 
     let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
     assert_eq!(restored.digest(), sim.digest());
     assert_eq!(restored.view().unit(planet).unwrap().crew, Some([n(20), n(300)]));
-    assert_eq!(restored.attrs.race(planet), Some("borg"));
+    assert_eq!(restored.attrs.race(planet), race.then_some("borg"));
     assert!(restored.switches(station).unwrap().derelict_ok);
     assert_eq!(restored.planet_population(planet), sim.planet_population(planet));
 
     assert!(run_cmd(&mut restored, PlayerId::SCRIPT, CommandKind::Edit(Edit::UnitCrew(planet, Fixed::ZERO))));
     assert!(restored.subsystems.get(planet).is_some_and(|row| row.derelict));
-    let empty = Sim::from_snapshot(&restored.snapshot(), Some(db)).unwrap();
+    let empty = Sim::from_snapshot(&restored.snapshot(), Some(Arc::clone(&db))).unwrap();
     assert_eq!(empty.digest(), restored.digest());
+
+    // A save with a race that no script could have written is refused.
+    restored.attrs.set_race(planet, "borg");
+    assert_eq!(Sim::from_snapshot(&restored.snapshot(), Some(db)).is_ok(), race, "{profile:?}");
+}
+
+#[test]
+fn a_script_gives_no_crew_to_a_planet_without_one_outside_the_armada_two_family() {
+    for profile in [sta_content::Profile::Sta1Classic, sta_content::Profile::Native] {
+        let mut producer = planet("producer", 1, 1.0, true, 300);
+        producer.maximum_crew = Some(n(300));
+        let db = Arc::new(ContentDb::builder().profile(profile).unit(producer).build().unwrap());
+        let mut sim = game(db);
+        let planet = spawn(&mut sim, "producer", NEUTRAL, at(0, 0));
+        assert!(sim.unit(planet).unwrap().crew.is_none(), "{profile:?}");
+        assert!(!run_cmd(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(Edit::UnitCrew(planet, n(20)))), "{profile:?}");
+    }
 }
 
 #[test]
@@ -1129,4 +1155,18 @@ fn a_landing_colony_ship_shrinks_in_the_view() {
     assert!(sim.unit(ship).is_none(), "descent finishes");
     assert!(last < Fixed::ONE / Fixed::from_int(2), "near the surface the ship is drawn much smaller: {last:?}");
     assert!(sim.view().appearance.landing_scales.is_empty());
+}
+
+/// A colony ship whose pods fly, one that lands, or the planet changes sides.
+#[test]
+fn a_colonizing_ship_or_its_planet_changes_sides() {
+    use crate::snapshot::hand_over::Scene;
+    let mut sim = game(stock_pod_content());
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+    let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+    assert!(colonize(&mut sim, 0, ship, planet));
+    let pods = |s: &Sim| s.colonies.process(ship).is_some_and(|p| p.active);
+    Scene { what: "pods", units: &[ship, planet], state: &pods, ticks: [100, 60], after: 3 }.hand_over(sim.clone());
+    let landing = |s: &Sim| s.colonies.flights.is_landing(ship);
+    Scene { what: "landing", units: &[ship, planet], state: &landing, ticks: [3000, 40], after: 3 }.hand_over(sim);
 }

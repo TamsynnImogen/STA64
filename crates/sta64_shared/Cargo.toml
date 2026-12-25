@@ -1,0 +1,28 @@
+[package]
+name = "sta64_shared"
+description = "STA64 client: the state, ordering and sim link its crates share (ADR 0016)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints.rust]
+# `pub` only for what another crate uses (ADR 0016 K4).
+unreachable_pub = "warn"
+
+[dependencies]
+# Every `sta64*` crate names the same Bevy features: another set would rebuild Bevy on each switch of `-p`.
+bevy = { workspace = true, features = ["dds", "png", "jpeg"] }
+sta_vfs.workspace = true
+sta_bzn.workspace = true
+sta_mission.workspace = true
+sta_odf.workspace = true
+sta_sim.workspace = true
+sta_content.workspace = true
+serde_json.workspace = true
+getrandom.workspace = true
+
+[dev-dependencies]
+sta_testkit.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+bevy = { workspace = true, features = ["android-native-activity"] }

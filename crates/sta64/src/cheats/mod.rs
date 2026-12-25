@@ -13,7 +13,7 @@ use crate::game::mission_host::MissionHandle;
 use crate::game::net_match::NetGame;
 use crate::sim_link::{ContentRes, Selection, SimLink};
 use crate::ui::ingame_menu::NetworkedMatch;
-use crate::ui::notices::{Notice, Severity};
+use crate::shared::notices::{Notice, Severity};
 use crate::ui::theme::{Theme, kit_text};
 use input::CheatSubmitted;
 
@@ -65,7 +65,7 @@ fn code(profile: Profile, text: &str) -> Option<Code> {
 /// A1/A2: 2,000 dilithium. FO: 10,000 dilithium, 10,000 latinum (usually Tritanium),
 /// 200 biomatter (usually Supply). This is the stock FO handler, not A2FOCheats' optional override.
 fn grants(profile: Profile) -> [(u8, i32); 3] {
-    if matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic) {
+    if profile.is_stock_armada() {
         [(0, 2000), (1, 0), (3, 0)]
     } else {
         [(0, 10_000), (1, 10_000), (3, 200)]
@@ -155,7 +155,10 @@ fn requests(
         Code::DisableShields => units
             .iter()
             .filter(|u| u.shields.iter().any(|s| s[1] > Fixed::ZERO))
-            .map(|u| CommandKind::Edit(Edit::Subsystem(u.id, Subsystem::Shields, false)))
+            // The switch alone stops only the regeneration in the original games' profiles. That the code
+            // also takes the shields down is not established from an original.
+            .flat_map(|u| [Edit::Subsystem(u.id, Subsystem::Shields, false), Edit::ShieldPercent(u.id, Fixed::ZERO)])
+            .map(CommandKind::Edit)
             .collect(),
         _ => Vec::new(),
     }
@@ -206,11 +209,11 @@ fn dispatch(
     content: Option<Res<ContentRes>>,
     selection: Option<Res<Selection>>,
     net: Option<Res<NetGame>>,
-    input: Option<Res<input::CheatInput>>,
+    input: Option<Res<crate::shared::text_entry::CheatInput>>,
     network: Option<Res<NetworkedMatch>>,
     scene: Option<Res<crate::frontend::scene::MenuScene>>,
     mission: Option<Res<MissionHandle>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut display: ResMut<DebugDisplay>,
     mut notices: MessageWriter<Notice>,
     mut exit: MessageWriter<AppExit>,
@@ -285,7 +288,7 @@ fn fps_overlay(
     display: Res<DebugDisplay>,
     theme: Res<Theme>,
     time: Option<Res<Time<Real>>>,
-    mut texts: Query<(Entity, &mut crate::ui::sprite_font::SpriteText), With<FpsText>>,
+    mut texts: Query<(Entity, &mut crate::render::sprite_font::SpriteText), With<FpsText>>,
 ) {
     if !display.fps {
         for (entity, _) in &mut texts {
@@ -324,7 +327,7 @@ impl Plugin for CheatsPlugin {
             .init_resource::<DebugDisplay>()
             .add_message::<Notice>()
             .add_message::<AppExit>()
-            .add_systems(Update, dispatch.in_set(GameSet::Input))
+            .add_systems(Update, dispatch.in_set(GameSet::Input).in_set(crate::app::InputStep::Cheats))
             .add_systems(Update, fps_overlay.in_set(GameSet::Ui));
     }
 }

@@ -4,12 +4,16 @@ use sta_content::{A1SpecialKind, A2Effect, A2Target, ContentDb, Profile, WeaponD
 use sta_content::stock_special::{Beam, FieldKind, StockSpecial};
 use sta_core::{ContentKey, Fixed, TICK_HZ, Vec3};
 
+use crate::combat::weapons::sphere_gap;
 use crate::command::{Subsystem, Target};
 use crate::relations::Diplomacy;
+use crate::specials::rules::untargeted_special_asks_reach;
 use crate::specials::{a1, a2};
 use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
+
+use super::rules::{POINT_DEFENCE_ALLIES, PointDefenceScore, free_ordnance_defence_always_on, point_defence_score, scores_damage_specials};
 
 pub(super) fn distance(a: Vec3, b: Vec3) -> Fixed {
     let squared = [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter()
@@ -49,6 +53,17 @@ fn growing_field_power_weight(profile: Profile) -> Fixed {
     if profile == Profile::Fo4 { Fixed::from_f64(0.2) } else { Fixed::from_f64(0.1) }
 }
 
+/// The hologram emitter needs at least this many assessed enemies (read from the executables, static; every
+/// Armada II family game).
+const HOLOGRAM_MIN_ENEMIES: usize = 3;
+/// The hologram emitter's score per point of the assessed enemies' summed `attackPower` (read from the executables,
+/// static; every Armada II family game, Roots too).
+const HOLOGRAM_POWER_WEIGHT: f64 = 0.1;
+
+/// The micro drain's score reaches its cap of 1 at this many assessed enemies (read from the executables, static;
+/// every Armada II family game).
+const MICRO_DRAIN_FULL_ENEMIES: i32 = 4;
+
 /// The repulsion wave's score per unit of the assessed enemies' to the allies' summed shields (read from
 /// the executable, static; every Armada II family game).
 const REPULSION_WAVE_SHIELD_WEIGHT: f64 = 0.5;
@@ -73,8 +88,9 @@ const MIN_THREAT_PEAK: i32 = 1500;
 const THREAT_PEAK_DIVISOR: i32 = 2000;
 
 /// Stands in for the float infinity of a score divided by zero (the original's x87 gives `+inf`, which
-/// beats every other score); finite so that the team multipliers cannot overflow it.
-const UNBOUNDED_SCORE: Fixed = Fixed::from_int(1 << 24);
+/// beats every other score); finite so that the team multipliers cannot overflow it. A multiplied score is capped
+/// here again, so two unbounded ones stay equal, as two infinities do.
+pub(super) const UNBOUNDED_SCORE: Fixed = Fixed::from_int(1 << 24);
 
 /// `a / b` for a score: [`UNBOUNDED_SCORE`] when `b` is zero and `a` is not, `None` for `0 / 0` (a NaN in
 /// the original, which never compares higher), otherwise the quotient capped at [`UNBOUNDED_SCORE`].
@@ -118,15 +134,25 @@ fn crew_fraction(unit: &Entity) -> Fixed {
 /// - The repulsion wave: none while the allies outnumber the enemies, otherwise the enemies' summed
 ///   shield points over the allies' times [`REPULSION_WAVE_SHIELD_WEIGHT`] (no allied shields: the
 ///   highest score).
+/// - The hologram emitter: at least [`HOLOGRAM_MIN_ENEMIES`] enemies, then their summed `attackPower` times
+///   [`HOLOGRAM_POWER_WEIGHT`], plus a random part ([`hologram_draw`]).
+/// - The micro drain: [`micro_drain_score`].
 fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect, rng: &mut crate::Rng) -> Option<Fixed> {
     let shields = |units: &[&Entity]| units.iter().fold(Fixed::ZERO, |sum, unit| sum + shield_points(unit, false).0);
+    let power = || combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit));
     let score = match effect {
+        A2Effect::Stock(StockSpecial::HoloEmitter) => {
+            if combat.enemies.len() < HOLOGRAM_MIN_ENEMIES {
+                return None;
+            }
+            power() * Fixed::from_f64(HOLOGRAM_POWER_WEIGHT) + hologram_draw(rng)
+        }
+        A2Effect::MicroDrain { .. } => micro_drain_score(combat),
         A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Ultritium, .. }) => {
             if combat.enemies.len() < GROWING_FIELD_MIN_ENEMIES {
                 return None;
             }
-            combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit))
-                * growing_field_power_weight(db.profile()) + growing_field_draw(rng)
+            power() * growing_field_power_weight(db.profile()) + growing_field_draw(rng)
         }
         A2Effect::Stock(StockSpecial::Repulsion { cone_cos: Some(_), .. }) => {
             if combat.allies.len() > combat.enemies.len() {
@@ -143,8 +169,34 @@ fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect, rng: &mu
 /// equal steps, drawn anew each time a weapon ready to fire is scored, once per unit candidate where it
 /// has any (read from the executables, static; every Armada II family game).
 pub(super) fn growing_field_draw(rng: &mut crate::Rng) -> Fixed {
+    score_draw(rng, 4)
+}
+
+/// The random part of the hologram emitter's score: from zero to a half inclusive, drawn as [`growing_field_draw`]
+/// is.
+pub(super) fn hologram_draw(rng: &mut crate::Rng) -> Fixed {
+    score_draw(rng, 2)
+}
+
+/// A draw from zero to `1 / part` inclusive, in 100,000 equal steps.
+fn score_draw(rng: &mut crate::Rng, part: i32) -> Fixed {
     const STEPS: u64 = 100_000;
-    Fixed::from_int((rng.next_u64() % (STEPS + 1)) as i32) / Fixed::from_int(4 * STEPS as i32)
+    Fixed::from_int((rng.next_u64() % (STEPS + 1)) as i32) / Fixed::from_int(part * STEPS as i32)
+}
+
+/// The micro drain's score: the assessed enemies over [`MICRO_DRAIN_FULL_ENEMIES`], at most 1.
+fn micro_drain_score(combat: &Situation<'_>) -> Fixed {
+    (Fixed::from_int(combat.enemies.len() as i32) / Fixed::from_int(MICRO_DRAIN_FULL_ENEMIES)).min(Fixed::ONE)
+}
+
+/// The score of a special that only does damage: its base damage per point of special energy a shot costs,
+/// whatever its target. A shot that costs nothing beats every other special ([`score_ratio`]); one without
+/// damage, or one that gives energy, has no score.
+fn damage_per_energy(weapon: &WeaponDef) -> Option<Fixed> {
+    if weapon.energy_cost < Fixed::ZERO {
+        return None;
+    }
+    score_ratio(weapon.damage, weapon.energy_cost).filter(|score| *score > Fixed::ZERO)
 }
 
 /// The mean position of `units` (not empty).
@@ -156,21 +208,18 @@ fn enemy_centre(units: &[&Entity]) -> Vec3 {
     Vec3 { x: sum.0 / n, y: sum.1 / n, z: sum.2 / n }
 }
 
-/// Armada II family: a location special first asks that the nearest assessed enemy, surface to surface,
-/// is within the weapon's `range`, unless the weapon targets allied craft (read from the executable,
-/// static). No assessed enemy: never.
-fn location_in_reach(db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> bool {
-    if combat.enemies.is_empty() {
-        return false;
-    }
+/// Armada II family: a location special needs an assessed enemy, and one in reach ([`nearest_in_reach`]).
+fn location_in_reach(db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, closest: Option<&Entity>) -> bool {
+    !combat.enemies.is_empty() && nearest_in_reach(db, combat, weapon, closest)
+}
+
+/// Armada II family: a special scored without a unit target first asks that the nearest assessed enemy, surface to
+/// surface, is within the weapon's `range`, unless the weapon targets allied craft (read from the executable, static).
+fn nearest_in_reach(db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, closest: Option<&Entity>) -> bool {
     if weapon.base.targets.allied_craft == Some(true) {
         return true;
     }
-    let [_, _, closest] = combat.enemy_candidates(db);
-    let own_radius = db.unit(combat.caster.def).map_or(Fixed::ZERO, |def| def.radius);
-    closest.is_some_and(|enemy| {
-        distance(combat.caster.pos, enemy.pos) - own_radius - db.unit(enemy.def).map_or(Fixed::ZERO, |def| def.radius) <= weapon.range
-    })
+    closest.is_some_and(|enemy| sphere_gap(db, combat.caster, enemy) <= weapon.range)
 }
 
 pub(super) struct Situation<'a> {
@@ -190,12 +239,8 @@ impl<'a> Situation<'a> {
             .filter(move |target| distance(self.caster.pos, target.pos) <= range)
     }
 
-    /// Native tactical selection tests the threatening, shielded and nearest enemy in that order.
-    fn enemy_candidates(&self, db: &ContentDb) -> [Option<&'a Entity>; 3] {
-        self.enemy_candidates_where(db, |_| true)
-    }
-
-    /// [`Self::enemy_candidates`] among the enemies `keep` lets through.
+    /// The threatening, the shielded and the nearest enemy, in that order, among the enemies `keep`
+    /// lets through. [`Sim::enemy_picks`] leaves out derelicts as well.
     pub(super) fn enemy_candidates_where(&self, db: &ContentDb, keep: impl Fn(&Entity) -> bool) -> [Option<&'a Entity>; 3] {
         use std::cmp::Reverse;
         let armada_one = db.profile() == Profile::Sta1Classic;
@@ -214,11 +259,7 @@ impl<'a> Situation<'a> {
             (value, Reverse(enemy.id))
         });
         let shielded = enemies.clone().max_by_key(|enemy| (shield_points(enemy, armada_one).0, Reverse(enemy.id)));
-        let own_radius = db.unit(self.caster.def).map_or(Fixed::ZERO, |def| def.radius);
-        let closest = enemies.min_by_key(|enemy| {
-            let radius = db.unit(enemy.def).map_or(Fixed::ZERO, |def| def.radius);
-            (distance(self.caster.pos, enemy.pos) - own_radius - radius, enemy.id)
-        });
+        let closest = enemies.min_by_key(|enemy| (sphere_gap(db, self.caster, enemy), enemy.id));
         [threat, shielded, closest]
     }
 
@@ -243,6 +284,51 @@ impl Sim {
         self.alerts.since_hit(unit.id, self.clock).is_some_and(|ticks| ticks < u64::from(TICK_HZ))
     }
 
+    /// The score of switching the point defence `weapon` of the caster on ([`point_defence_score`]).
+    ///
+    /// The Fleet Operations hooks' ordnance defence has a score of its own, which asks for a target (read from the
+    /// hooks, static). Such a weapon needs none, so the computer does not switch it on, but for one that costs nothing
+    /// in Roots ([`free_ordnance_defence_always_on`]); one that needs a target is not modelled.
+    pub(super) fn point_defence_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rng: &mut crate::Rng) -> Option<Fixed> {
+        if weapon.ordnance_defence {
+            return (weapon.energy_cost == Fixed::ZERO && free_ordnance_defence_always_on(db.profile())).then_some(Fixed::ONE);
+        }
+        if combat.allies.len() < POINT_DEFENCE_ALLIES {
+            return None;
+        }
+        let hit = self.recently_attacked_for_special(combat.caster);
+        match point_defence_score(db.profile()) {
+            PointDefenceScore::NotChosen => None,
+            PointDefenceScore::HitOrEnemyPower if hit => Some(Fixed::from_f64(0.75)),
+            PointDefenceScore::HitOrEnemyPower => {
+                Some(combat.enemies.iter().fold(Fixed::ZERO, |sum, enemy| sum + attack_power(db, enemy)) / Fixed::from_int(2))
+            }
+            PointDefenceScore::DrawnAfterHit => hit.then(|| Fixed::from_f64(0.5) + score_draw(rng, 2)),
+        }
+    }
+
+    /// The threatening, the shielded and the nearest enemy among those `keep` lets through. In the Armada II
+    /// family no slot holds a derelict, unless the caster is on search and destroy or of the exempt race.
+    fn enemy_picks<'a>(&self, db: &ContentDb, combat: &Situation<'a>, keep: impl Fn(&Entity) -> bool) -> [Option<&'a Entity>; 3] {
+        let caster = combat.caster;
+        let derelicts = crate::combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+        let derelicts = if matches!(self.scripted.job(caster.id), Some(crate::orders::Job::SearchAndDestroy)) { derelicts.searching() } else { derelicts };
+        let asked = crate::combat::rules::derelict_picks(db.profile()).specials_leave;
+        combat.enemy_candidates_where(db, |enemy| keep(enemy) && !(asked && derelicts.spares(db, caster, enemy.id)))
+    }
+
+    /// [`Self::enemy_picks`] among the enemies not marked invalid for the caster's team, where the original measures
+    /// the nearest enemy's distance (read from the executable, static).
+    fn unmarked_picks<'a>(&self, db: &ContentDb, combat: &Situation<'a>) -> [Option<&'a Entity>; 3] {
+        self.enemy_picks(db, combat, |enemy| !self.invalid_targets.marked(enemy.id, combat.caster.owner))
+    }
+
+    /// Whether the automatic choice may score `weapon`, which needs no target ([`untargeted_special_asks_reach`]).
+    fn untargeted_in_reach(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> bool {
+        !untargeted_special_asks_reach(db.profile())
+            || nearest_in_reach(db, combat, weapon, self.unmarked_picks(db, combat)[2])
+    }
+
     fn special_energy(&self, db: &ContentDb, unit: &Entity) -> (Fixed, Fixed) {
         let max = db.unit(unit.def).map_or(Fixed::ZERO, |def| self.specials.max_energy(unit.id, def));
         (self.specials.energy_of(unit.id).unwrap_or(max), max)
@@ -253,6 +339,7 @@ impl Sim {
         let armada_one = db.profile() == Profile::Sta1Classic;
         let enemy_count = || Fixed::from_int(combat.enemies_in(weapon.range).count() as i32);
         match data.kind {
+            Mines if !self.untargeted_in_reach(db, combat, weapon) => None,
             Mines if armada_one => Some((Fixed::ONE / Fixed::from_int(2), Target::None)),
             Mines if combat.allies.len() < combat.enemies.len() => Some((Fixed::ONE, Target::None)),
             Mines => Some(((enemy_count() / Fixed::from_int(4)).min(Fixed::ONE), Target::None)),
@@ -296,7 +383,10 @@ impl Sim {
         let caster = combat.caster;
         let (energy, _) = self.special_energy(db, caster);
         if rule.target == A2Target::Immediate {
-            return self.immediate_utility(db, combat, weapon, rule.effect, energy).map(|score| (score, Target::None));
+            if !matches!(rule.effect, A2Effect::Regeneration(_)) && !self.untargeted_in_reach(db, combat, weapon) {
+                return None;
+            }
+            return self.immediate_utility(db, combat, weapon, rule.effect, energy, rng).map(|score| (score, Target::None));
         }
         // Armada II family: a weapon that needs a target and sets `AItargetLocation` is scored only
         // without a unit target and fired at the position its effect's score gives; its unit picks are
@@ -328,7 +418,7 @@ impl Sim {
             // team; a weapon with `ignoreValidAsTarget` picks among all enemies (read from the
             // executable, static; `combat::invalid_target`).
             let ignores = weapon.base.ignore_valid_as_target == Some(true);
-            combat.enemy_candidates_where(db, |enemy| ignores || !self.invalid_targets.marked(enemy.id, caster.owner))
+            self.enemy_picks(db, combat, |enemy| ignores || !self.invalid_targets.marked(enemy.id, caster.owner))
         } else {
             return None;
         };
@@ -405,8 +495,9 @@ impl Sim {
                     Fixed::ONE
                 }
             }
-            // Armada II family: the growing-field cannon and the repulsion wave score the situation
-            // and not the unit (read from the executable, static).
+            A2Effect::Damage if scores_damage_specials(db.profile()) => damage_per_energy(weapon)?,
+            // Armada II family: these effects score the situation and not the unit (read from the
+            // executable, static).
             effect if !armada_one => area_score(db, combat, effect, rng)?,
             _ => return None,
         };
@@ -445,7 +536,7 @@ impl Sim {
         let energy_fraction = if max_energy > Fixed::ZERO { energy / max_energy } else { Fixed::ZERO };
         let min_energy = Fixed::from_f64(HOLDING_BEAM_MIN_ENERGY);
         let red = crate::combat::boarding::crew_red_status(db, self.unit_race(caster.id).unwrap_or(""));
-        if !matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4) {
+        if !db.profile().is_fleet_ops4_family() {
             if energy_fraction < min_energy {
                 return None;
             }
@@ -491,7 +582,7 @@ impl Sim {
     /// a location score here are never chosen this way (the original fires them at a position left from
     /// an earlier score).
     fn location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
-        if !location_in_reach(db, combat, weapon) {
+        if !location_in_reach(db, combat, weapon, self.unmarked_picks(db, combat)[2]) {
             return None;
         }
         if let A2Effect::Stock(StockSpecial::NebulaFlux { .. }) = effect {
@@ -505,7 +596,7 @@ impl Sim {
                     && self.in_nebula_at(enemy.pos))
                 .map(|enemy| (NEBULA_FLUX_SCORE, Target::Point(enemy.pos)));
         }
-        // The growing-field cannon and the repulsion wave fire at the mean position of the assessed enemies.
+        // These fire at the mean position of the assessed enemies.
         area_score(db, combat, effect, rng).map(|score| (score, Target::Point(enemy_centre(&combat.enemies))))
     }
 
@@ -521,13 +612,13 @@ impl Sim {
     /// `threat /` [`THREAT_PEAK_DIVISOR`] once it is at least [`MIN_THREAT_PEAK`], and the weapon is cast
     /// there, at the map's middle height.
     fn temporal_location_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> Option<(Fixed, Target)> {
-        if !location_in_reach(db, combat, weapon) {
+        if !location_in_reach(db, combat, weapon, self.unmarked_picks(db, combat)[2]) {
             return None;
         }
         let caster = combat.caster;
         let power = combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit));
         let minimum = Fixed::from_f64(TEMPORAL_MIN_ENEMY_POWER);
-        let [_, shielded, _] = combat.enemy_candidates_where(db, |enemy| !self.invalid_targets.marked(enemy.id, caster.owner));
+        let [_, shielded, _] = self.unmarked_picks(db, combat);
         if !self.recently_attacked_for_special(caster) || shielded.is_none() || power <= minimum {
             let peak = self.threat_peaks.of(caster.owner).filter(|peak| peak.threat >= Fixed::from_int(MIN_THREAT_PEAK))?;
             return Some((peak.threat / Fixed::from_int(THREAT_PEAK_DIVISOR), Target::Point(self.threat_peak_point(peak))));
@@ -541,7 +632,7 @@ impl Sim {
         Some((score, Target::Point(enemy_centre(&combat.enemies))))
     }
 
-    fn immediate_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, energy: Fixed) -> Option<Fixed> {
+    fn immediate_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, energy: Fixed, rng: &mut crate::Rng) -> Option<Fixed> {
         let armada_one = db.profile() == Profile::Sta1Classic;
         let n = Fixed::from_int(combat.enemies.len() as i32);
         let enemy_power = || combat.enemies.iter().fold(Fixed::ZERO, |score, unit| score + attack_power(db, unit));
@@ -550,7 +641,8 @@ impl Sim {
             A2Effect::Regeneration(_) if energy >= Fixed::from_int(100)
                 && self.recently_attacked_for_special(combat.caster)
                 && shield_ratio(combat.caster, armada_one) <= Fixed::from_f64(0.5) => Fixed::ONE,
-            A2Effect::MicroDrain { .. } => (n / Fixed::from_int(4)).min(Fixed::ONE),
+            A2Effect::MicroDrain { .. } => micro_drain_score(combat),
+            A2Effect::Stock(StockSpecial::HoloEmitter) if !armada_one => area_score(db, combat, effect, rng)?,
             // Roots: a shield remodulation that needs no target scores the caster itself, as the
             // targeted one scores its target (read from the Roots executable, static). The other games
             // would score a missing unit; STA64 never casts it there.
@@ -574,7 +666,7 @@ impl Sim {
                 if enemy_power() <= allied_power() {
                     Fixed::from_f64(0.1)
                 } else {
-                    if combat.enemy_candidates(db)[1].is_some_and(|enemy| {
+                    if self.unmarked_picks(db, combat)[1].is_some_and(|enemy| {
                         self.is_derelict(enemy.id) == Some(true) || db.unit(enemy.def).is_some_and(|def| def.is_starbase)
                     }) {
                         return None;
@@ -591,7 +683,7 @@ impl Sim {
                 let system = if effect == A2Effect::Myotron { Subsystem::Weapons } else { Subsystem::Sensors };
                 let mut total = Fixed::ZERO;
                 let mut matches = Fixed::ZERO;
-                for (rank, target) in combat.enemy_candidates(db).into_iter().enumerate() {
+                for (rank, target) in self.enemy_picks(db, combat, |_| true).into_iter().enumerate() {
                     let Some(target) = target else { continue };
                     let working = self.subsystem_state(target.id, system).is_some_and(|(on, _)| on)
                         && !self.subsystems.get(target.id).is_some_and(|row| row.derelict);

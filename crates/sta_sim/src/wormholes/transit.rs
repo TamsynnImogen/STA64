@@ -207,14 +207,14 @@ impl Spline {
     }
 
     /// Armada II's queue spline is set from one endpoint's tangent and the midpoint.
-    /// The midpoint bows up over the opening by twice the craft's radius (executable, static).
-    pub(crate) fn a2_entry(from: Vec3, heading: (Fixed, Fixed), centre: Vec3, radius: Fixed) -> Spline {
+    /// The midpoint bows up over the opening by `radii`, the gate's class radius plus the craft's (executable, static).
+    pub(crate) fn a2_entry(from: Vec3, heading: (Fixed, Fixed), centre: Vec3, radii: Fixed) -> Spline {
         let tangent = distance(from, centre);
-        Self::through_middle(from, centre, (heading.0 * tangent, heading.1 * tangent), centre.y + radius * Fixed::from_int(2))
+        Self::through_middle(from, centre, (heading.0 * tangent, heading.1 * tangent), centre.y + radii)
     }
 
-    pub(crate) fn a2_exit(centre: Vec3, to: Vec3, heading: (Fixed, Fixed), tangent: Fixed, radius: Fixed) -> Spline {
-        let reverse = Self::through_middle(to, centre, (-heading.0 * tangent, -heading.1 * tangent), to.y + radius * Fixed::from_int(2));
+    pub(crate) fn a2_exit(centre: Vec3, to: Vec3, heading: (Fixed, Fixed), tangent: Fixed, radii: Fixed) -> Spline {
+        let reverse = Self::through_middle(to, centre, (-heading.0 * tangent, -heading.1 * tangent), to.y + radii);
         Spline { p0: centre, m0: scale(reverse.m1, -Fixed::ONE), p1: to, m1: scale(reverse.m0, -Fixed::ONE) }
     }
 
@@ -411,11 +411,12 @@ impl Transits {
     }
 
     pub(crate) fn to_rec(&self) -> TransitsRec {
+        let Transits { gates, pending, transits, stuffed: _, emptied: _ /* records of their own */ } = self;
         TransitsRec {
             version: 1,
-            gates: self.gates.iter().map(|(&k, &v)| (k, v)).collect(),
-            pending: self.pending.iter().map(|(&k, &v)| (k, v)).collect(),
-            transits: self.transits.iter().map(|(&k, &v)| (k, v)).collect(),
+            gates: gates.iter().map(|(&k, &v)| (k, v)).collect(),
+            pending: pending.iter().map(|(&k, &v)| (k, v)).collect(),
+            transits: transits.iter().map(|(&k, &v)| (k, v)).collect(),
         }
     }
 
@@ -468,6 +469,15 @@ mod tests {
         assert_eq!(s.at(Fixed::ONE), v(1000, 0, -75));
         let up = s.tangent(Fixed::ZERO);
         assert!((up.y.to_f32() - 22.5).abs() < 0.01 && (up.z.to_f32() + 33.75).abs() < 0.01, "the nose mirrored: {up:?}");
+    }
+
+    #[test]
+    fn the_armada_ii_splines_rise_by_both_radii_half_way() {
+        let (half, radii, ahead) = (Fixed::ONE / Fixed::from_int(2), Fixed::from_int(40), (Fixed::ONE, Fixed::ZERO));
+        let entry = Spline::a2_entry(v(-200, 0, 0), ahead, v(0, -30, 0), radii);
+        assert_eq!(entry.at(half).y, Fixed::from_int(10), "over the gate's centre");
+        let exit = Spline::a2_exit(v(0, -30, 0), v(200, 5, 0), ahead, Fixed::from_int(100), radii);
+        assert_eq!(exit.at(half).y, Fixed::from_int(45), "over the end point");
     }
 
     #[test]

@@ -8,10 +8,13 @@ use bevy::prelude::*;
 use bevy::render::{RenderPlugin, view::screenshot::{Screenshot, ScreenshotCaptured}};
 use bevy::window::ExitCondition;
 
-use super::{OptionsTab, StockBox, layout};
+use super::layout;
+use crate::ui::{options::OptionsTab, shell_layout::StockBox};
 use crate::app::{AppState, configure_sets};
-use crate::frontend::screens::{ActiveMod, Col, OptionsPage, SetupDraft, Screen, ScreenData, ScreensCamera, ScreensConfig, ScreensPlugin};
-use crate::ui::profile::{UiProfile, UiProfilePlugin};
+use crate::frontend::screens::{ActiveMod, Col, SetupDraft, Screen, ScreenData, ScreensConfig, ScreensPlugin};
+use crate::ui::{options::OptionsPage, shell_layout::ScreensCamera};
+use crate::ui::profile::UiProfilePlugin;
+use crate::shared::ui_profile::UiProfile;
 
 fn capture(size: UVec2, name: &str, mod_title: Option<&str>, mounted: Option<sta_vfs::Vfs>, screen: Screen, shell_art: Option<sta_vfs::Vfs>) {
     capture_with_data(size, name, mod_title, mounted, screen, shell_art, None);
@@ -41,7 +44,7 @@ fn capture_with_data(
     }
     if setup.is_some() {
         // Let ProfileSync choose both the profile and its theme from the mount.
-        app.insert_resource(crate::ui::i18n::Strings::load(mounted.as_ref().unwrap(), "english"));
+        app.insert_resource(crate::shared::i18n::Strings::load(mounted.as_ref().unwrap(), "english"));
     } else {
         app.insert_resource(UiProfile::Armada2);
     }
@@ -55,7 +58,7 @@ fn capture_with_data(
         .insert_state(if ingame { AppState::InGame } else { AppState::FrontEnd })
         .add_plugins(UiProfilePlugin);
     if let Some(vfs) = mounted {
-        app.insert_resource(crate::viewer::Mounted(vfs));
+        app.insert_resource(crate::shared::mounted::Mounted(vfs));
     }
     if let Some(vfs) = shell_art {
         app.insert_resource(crate::frontend::shell_art::ShellArtSource(vfs));
@@ -76,7 +79,7 @@ fn capture_with_data(
     app.insert_resource(ScreensCamera(camera)).add_plugins(ScreensPlugin);
     if ingame {
         app.add_plugins(crate::ui::ingame_menu::InGameMenuPlugin)
-            .insert_resource(crate::ui::ingame_menu::InGameMenu { open: true, page: crate::ui::ingame_menu::MenuPage::Options });
+            .insert_resource(crate::shared::run::InGameMenu { open: true, page: crate::shared::run::MenuPage::Options });
     }
     app.finish();
     app.cleanup();
@@ -240,15 +243,15 @@ fn capture_with_data(
         if ingame {
             assert_eq!(app.world().resource::<OptionsTab>().0, 2);
         }
-        let controls = app.world_mut().query::<&crate::frontend::screens::view::SettingToggle>()
+        let controls = app.world_mut().query::<&crate::ui::options::SettingToggle>()
             .iter(app.world()).count();
         assert_eq!(controls, 6);
-        let mut areas = app.world_mut().query::<(&super::GraphicsPart, &ComputedNode, &bevy::ui::UiGlobalTransform)>();
+        let mut areas = app.world_mut().query::<(&crate::ui::options::GraphicsPart, &ComputedNode, &bevy::ui::UiGlobalTransform)>();
         let rects: Vec<_> = areas.iter(app.world()).map(|(p, node, transform)| (*p, Rect::from_center_size(transform.translation, node.size()))).collect();
         let bounds = |part| rects.iter().find(|(p, _)| *p == part).expect("graphics region").1;
-        let toggles = bounds(super::GraphicsPart::Toggles);
-        let detail = bounds(super::GraphicsPart::Detail);
-        let footer = bounds(super::GraphicsPart::Footer);
+        let toggles = bounds(crate::ui::options::GraphicsPart::Toggles);
+        let detail = bounds(crate::ui::options::GraphicsPart::Detail);
+        let footer = bounds(crate::ui::options::GraphicsPart::Footer);
         assert!(toggles.max.y <= detail.min.y + 1.0, "{name}: options overlap detail controls");
         assert!(detail.max.y <= footer.min.y + 1.0, "{name}: detail controls overlap footer");
         let bottom = if ingame { 532.0 } else { 560.0 } / 600.0 * size.y as f32;
@@ -306,7 +309,7 @@ fn main_menu_renders_without_a_window() {
     }
     capture(UVec2::new(1920, 1080), "short-mod", Some("Roots"), None, Screen::Main, None);
     capture(UVec2::new(1920, 1080), "long-mod", Some("Expanded Fleet Operations and Starship Construction Project"), None, Screen::Main, None);
-    if let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) {
+    if let Some(found) = sta_testkit::find(sta_testkit::Kind::Any) {
         let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref())
             .expect("main-menu capture install mount");
         capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::Main, None);
@@ -330,7 +333,7 @@ fn graphics_options_render_without_a_window() {
     ] {
         capture(size, name, None, None, Screen::SettingsPage(OptionsPage::Graphics), None);
     }
-    if let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) {
+    if let Some(found) = sta_testkit::find(sta_testkit::Kind::Any) {
         let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref())
             .expect("graphics capture install mount");
         capture(UVec2::new(1920, 1080), "mounted", None, Some(vfs), Screen::SettingsPage(OptionsPage::Graphics), None);
@@ -342,8 +345,8 @@ fn armada_ii_art_blends_over_the_menu_camera_with_roots_mounted() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
         return;
     }
-    let Some(roots) = crate::testsupport::find(sta_testkit::Kind::ModFamily) else { return };
-    let Some(a2) = crate::testsupport::find(sta_testkit::Kind::StockSecond) else { return };
+    let Some(roots) = sta_testkit::find(sta_testkit::Kind::ModFamily) else { return };
+    let Some(a2) = sta_testkit::find(sta_testkit::Kind::StockSecond) else { return };
     let game = sta_vfs::Vfs::mount_install(&roots.root, roots.active_mod.as_deref()).unwrap();
     let art = sta_vfs::Vfs::mount_install(&a2.root, a2.active_mod.as_deref()).unwrap();
     for (name, screen) in [
@@ -358,7 +361,7 @@ fn armada_ii_art_blends_over_the_menu_camera_with_roots_mounted() {
 #[test]
 fn mounted_setup_and_advanced_controls_fit_compact_and_wide_displays() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
-    let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::find(sta_testkit::Kind::Any) else { return };
     let (game, _) = sta_content::profile::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
     let mut catalogue = crate::map::Catalogue::default();
     let data = crate::game::flow::front_end_data(&game, &mut catalogue, Some(&found.root)).unwrap().screens;
@@ -372,7 +375,7 @@ fn mounted_setup_and_advanced_controls_fit_compact_and_wide_displays() {
 #[test]
 fn open_side_and_team_lists_show_every_row_of_the_mounted_content() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
-    let Some(found) = crate::testsupport::find(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::find(sta_testkit::Kind::Any) else { return };
     let (game, _) = sta_content::profile::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
     let mut catalogue = crate::map::Catalogue::default();
     let data = crate::game::flow::front_end_data(&game, &mut catalogue, Some(&found.root)).unwrap().screens;

@@ -1,57 +1,49 @@
 //! Yard repair at runtime (SIM-40): `Order::Repair`, the yard queues and the
 //! service of the ship at the head of each queue.
 //!
-//! Rules, with their grades (**S** read from the Armada II executable,
-//! static; **D** read from data; **ours** STA64's own choice; nothing here is
-//! measured on a running game):
+//! What differs between the games is in [`super::rules`]. The rest, with
+//! grades (**S** read from the Armada II executable, static; **D** read from
+//! data; **ours** STA64's own choice; nothing here is measured on a running
+//! game):
 //!
 //! - *Yards (D, S).* A finished, live station whose ODF says
-//!   `repairFacility = 1`, owned by: the ship's owner in Sta2Classic (stock
-//!   takes its own team object's yards only, S); the owner or a confirmed ally
-//!   in Armada I; the owner or a confirmed ally's yard opened by its
-//!   `alliedRepairUpgrade` in the FO profiles (H; or an AI-owned ally yard
-//!   whose class names one, without the upgrade built); the owner or a team mate in
-//!   Native (ours).
+//!   `repairFacility = 1`, of the ship's owner or, by game, of a
+//!   team mate or ally ([`super::rules::YardAccess`]).
 //! - *Ships (D).* A live craft that can move, owned by the ordering player
 //!   (any for scripts), whose ODF does not say `canShipyardRepair = 0`, and
 //!   that needs repair (below).
-//! - *Which yard (S).* The order's yard when it is eligible, else the lowest
-//!   `surface distance / speed + 5 x queue length` (`super::select_repair_yard`);
-//!   the FO hooks' replacement weighs the queue 2 (H; Armada I takes the nearest).
+//! - *Which yard (S).* The order's yard when it is eligible, else, by
+//!   game, the nearest or the one with the shortest travel and queue
+//!   ([`super::rules::YardChoice`]).
 //! - *Needs repair (S).* Hull below maximum, shields below maximum, a damaged
 //!   system, or at least 0.1 crew missing that the team pool can give.
-//! - *Roots* (Fo4 profile): both reaches are [`ROOTS_EXTRA_REACH`] larger (changelog, not
-//!   measured).
-//! - *Queue (S, ours).* Armada II-family ships approach the yard's repair
-//!   hardpoint in queue order and receive service once aligned. The legacy
-//!   proximity path remains for other profiles or yards without geometry.
+//! - *Queue (S, ours).* Ships approach the yard's repair hardpoint in queue
+//!   order and receive service once aligned. Without a berth, by game or for
+//!   want of geometry, the ship is served near the yard
+//!   ([`super::rules::Berth`]).
 //! - *Service per second (S).* Crew: `BASE_CREW_PER_SEC` (`yard_crew_per_sec`)
 //!   from the team pool, up to the missing crew. Shields: 50 x the unit's
 //!   `shieldRate`. Each damaged system: 100 / its modified repair time per
-//!   point (Armada I's key is the whole system's time, divided by its hit
-//!   points: `super::seconds_per_hit_point`)
+//!   point (`super::seconds_per_hit_point`)
 //!   (`super::a2_modified_system_time` with the race's `repairStrength`,
 //!   `repairYellow`, `repairRed`, `crewYellowStatus`, `crewRedStatus`; the
 //!   engine's defaults 1, 2, 4, 0.5, 0.25 when the race leaves them out, S).
 //!   Hull: 100 x `healthRate`, which defaults to 0.2 x `shieldRate` (S).
-//! - *A system with no `<system>RepairTime`*: the engine's built-in time per
-//!   point (`super::passive::ABSENT_SECONDS_PER_POINT`, S) in the Armada II
-//!   family, as passive repair; Armada I and Native restore it at once.
+//! - *A system with no `<system>RepairTime`*: by game whole at once or at the
+//!   engine's built-in time per point ([`super::rules::SystemRules`]).
 //! - *End.* A docked ship clears the yard before taking its rally order.
 //!   Any other order, Stop, the yard's loss or a change of owner of either
 //!   ends it; nothing is refunded (there is no cost).
-//!
-//! Roots refills the special energy of a ship whose
-//! repair ends at the head of a queue, and a second repair order to a queued
-//! ship keeps its place (priority repair; changelog, not measured).
 
 use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
-use super::{FLEET_OPS_QUEUE_WEIGHT, RepairTimeFactors, STOCK_QUEUE_WEIGHT, YardCandidate, select_repair_yard};
+use super::{RepairTimeFactors, YardCandidate};
 use super::dock::{DockFrame, DockMotion};
+use super::rules::{ShieldRepair, YardOwner, YardRules};
 use crate::Sim;
+use crate::avoid::{has_reached_station, surface_gap};
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
 
@@ -68,7 +60,7 @@ pub const ROOTS_EXTRA_REACH: Fixed = Fixed::from_bits(50 << 32);
 
 /// The dock and wait reaches of `db`'s profile.
 pub fn reaches(db: &ContentDb) -> (Fixed, Fixed) {
-    let extra = if db.profile() == sta_content::Profile::Fo4 { ROOTS_EXTRA_REACH } else { Fixed::ZERO };
+    let extra = YardRules::of(db.profile()).extra_reach;
     (DOCK_REACH + extra, WAIT_REACH + extra)
 }
 
@@ -76,10 +68,10 @@ pub fn reaches(db: &ContentDb) -> (Fixed, Fixed) {
 const CREW_SLACK: Fixed = Fixed::from_bits(429_496_730);
 
 /// The yard queues: `(yard, ships in arrival order)`, ascending yard; and the repair ships'
-/// beams (SIM-41): `(repair ship, target, unflagged)`, ascending ship; `unflagged`: under Roots,
+/// beams (SIM-41): `(repair ship, target, unflagged)`, ascending ship; `unflagged`:
 /// the order came from the repair ship's own search, which gives it without the flag a player's
 /// order carries, so at medium movement autonomy the ship does not close in for it
-/// (`repair::ship`). False in every other profile, which has no such hold.
+/// (`repair::ship`). False where the rules have no such hold.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Repairs {
     queues: Vec<(EntityId, Vec<EntityId>)>,
@@ -109,7 +101,7 @@ impl Repairs {
         self.beams.iter().find(|(s, _, _)| *s == ship).map(|(_, t, _)| *t)
     }
 
-    pub(super) fn set_beam(&mut self, ship: EntityId, target: EntityId, unflagged: bool) {
+    pub(crate) fn set_beam(&mut self, ship: EntityId, target: EntityId, unflagged: bool) {
         self.end(ship);
         match self.beams.binary_search_by_key(&ship, |(s, _, _)| *s) {
             Ok(i) => self.beams[i] = (ship, target, unflagged),
@@ -175,9 +167,8 @@ impl Repairs {
         let mut ships: Vec<_> = self.motions.iter().map(|&(ship, _, _)| ship).collect();
         for (yard, line) in &self.queues {
             let Some(y) = units.get(*yard) else { continue };
-            let yr = db.unit(y.def).map_or(Fixed::ZERO, |d| d.radius);
             ships.extend(line.iter().copied().filter(|&ship| {
-                units.get(ship).is_some_and(|u| surface(u, db.unit(u.def).map_or(Fixed::ZERO, |d| d.radius), y, yr) <= wait_reach)
+                units.get(ship).is_some_and(|u| has_reached_station(db, u, y, wait_reach))
             }));
         }
         ships.retain(|&ship| units.get(ship).is_some());
@@ -315,7 +306,8 @@ impl Repairs {
     }
 
     pub(crate) fn to_rec(&self) -> RepairsRec {
-        RepairsRec { version: 2, queues: self.queues.clone(), beams: self.beams.clone() }
+        let Repairs { queues, beams, motions: _ /* `dock_motions` */, priority: _ /* `priority_rows` */ } = self;
+        RepairsRec { version: 2, queues: queues.clone(), beams: beams.clone() }
     }
 
     /// Ascending yards, no empty queue, no ship twice, every id in the world; beams by
@@ -350,14 +342,6 @@ fn mul(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(((i128::from(a.to_bits()) * i128::from(b.to_bits())) >> 32).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
 }
 
-/// Centre distance minus both radii, in 128-bit arithmetic.
-pub(super) fn surface(a: &Entity, ra: Fixed, b: &Entity, rb: Fixed) -> Fixed {
-    let d = |p: Fixed, q: Fixed| i128::from(p.to_bits()) - i128::from(q.to_bits());
-    let (dx, dz) = (d(a.pos.x, b.pos.x), d(a.pos.z, b.pos.z));
-    let sq = ((dx * dx + dz * dz) >> 32).min(i128::from(i64::MAX)) as i64;
-    Fixed::from_bits(sq).sqrt() - ra - rb
-}
-
 /// `per_second / TICK_HZ`: one tick's share.
 fn per_tick(per_second: Fixed) -> Fixed {
     Fixed::from_bits(per_second.to_bits() / i64::from(TICK_HZ))
@@ -378,22 +362,17 @@ impl Sim {
     pub(super) fn repair_yard_ok(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
         self.units.get(yard).is_some_and(|y| {
             let Some(def) = db.unit(y.def) else { return false };
-            let diplomacy = crate::relations::Diplomacy::new(&self.players, &self.relations);
-            let friendly = match db.profile() {
-                sta_content::Profile::Sta1Classic => diplomacy.confirmed_ally(owner, y.owner),
-                profile if profile.has_fo_hook() => y.owner == owner || diplomacy.confirmed_ally(owner, y.owner)
-                    && (self.fleet_ops4.ally_yards.contains(&yard)
-                        || (def.repair.allied_upgrade.is_some() && self.ai_seats.contains(&y.owner))),
-                // Stock Armada II takes the ship's own team object's yards only (read from the
-                // executable, static); a team-game ally's yard is not one.
-                sta_content::Profile::Sta2Classic => y.owner == owner,
-                _ => self.repair_team(y.owner, owner),
-            };
             y.kind == EntityKind::Station
                 && alive(y)
                 && y.progress.is_none_or(|p| p >= Fixed::ONE)
-                && friendly
                 && def.is_repair_facility(db.profile())
+                && YardRules::of(db.profile()).access.allows(YardOwner {
+                    own: y.owner == owner,
+                    team_mate: self.repair_team(y.owner, owner),
+                    confirmed_ally: crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(owner, y.owner),
+                    upgrade_opens: self.fleet_ops4.ally_yards.contains(&yard)
+                        || (def.repair.allied_upgrade.is_some() && self.ai_seats.contains(&y.owner)),
+                })
         })
     }
 
@@ -418,6 +397,28 @@ impl Sim {
         })
     }
 
+    /// The yard a craft with no named one goes to.
+    fn choose_yard(&self, db: &ContentDb, u: &Entity) -> Option<EntityId> {
+        let candidates: Vec<YardCandidate> = self
+            .units
+            .iter()
+            .filter(|y| self.repair_yard_ok(db, y.id, u.owner))
+            .map(|y| YardCandidate {
+                id: y.id,
+                surface_distance: surface_gap(db, u, y),
+                queued: self.repairs.len_at(y.id),
+            })
+            .collect();
+        YardRules::of(db.profile()).choice.pick(&candidates, u.stats.max_speed)
+    }
+
+    /// Whether [`Sim::apply_repair`] without a named yard would send the craft `id` to one.
+    pub(super) fn finds_yard(&self, db: &ContentDb, id: EntityId) -> bool {
+        self.units.get(id).and_then(|u| Some((u, db.unit(u.def)?))).is_some_and(|(u, def)| {
+            def.repair.can_shipyard_repair != Some(false) && self.needs_repair(db, id) && self.choose_yard(db, u).is_some()
+        })
+    }
+
     /// `Order::Repair`: queue each eligible ship at the given yard, else the
     /// best one. False when no ship was queued.
     pub(crate) fn apply_repair(&mut self, player: PlayerId, units: &[EntityId], yard: Option<EntityId>, priority: bool) -> bool {
@@ -435,7 +436,7 @@ impl Sim {
         }
         let mut taken = Vec::new();
         let mut kept = false;
-        let roots = db.profile() == sta_content::Profile::Fo4;
+        let rules = YardRules::of(db.profile());
         for id in ids {
             let Some(u) = self.units.get(id) else { continue };
             let Some(def) = db.unit(u.def) else { continue };
@@ -448,36 +449,15 @@ impl Sim {
             {
                 continue;
             }
-            // Roots' priority repair: a second order to a ship already queued (at the named yard,
-            // or at any when none is named) keeps its yard and its place (changelog, not measured).
-            if (roots || priority) && let Some(at) = self.repairs.yard_of(id) && yard.is_none_or(|y| y == at) {
+            // A second order to a ship already queued, at the named yard or at any when none is named.
+            if (rules.second_order_keeps_place || priority) && let Some(at) = self.repairs.yard_of(id) && yard.is_none_or(|y| y == at) {
                 if priority { self.repairs.prioritize(id); }
                 kept = true;
                 continue;
             }
-            let owner = u.owner;
             let chosen = match yard {
-                Some(y) => self.repair_yard_ok(&db, y, owner).then_some(y),
-                None => {
-                    let speed = u.stats.max_speed;
-                    let radius = def.radius;
-                    let candidates: Vec<YardCandidate> = self
-                        .units
-                        .iter()
-                        .filter(|y| self.repair_yard_ok(&db, y.id, owner))
-                        .map(|y| YardCandidate {
-                            id: y.id,
-                            surface_distance: surface(u, radius, y, db.unit(y.def).map_or(Fixed::ZERO, |d| d.radius)),
-                            queued: self.repairs.len_at(y.id),
-                        })
-                        .collect();
-                    if db.profile() == sta_content::Profile::Sta1Classic {
-                        candidates.into_iter().min_by_key(|candidate| (candidate.surface_distance, candidate.id)).map(|candidate| candidate.id)
-                    } else {
-                        let weight = if db.profile().has_fo_hook() { FLEET_OPS_QUEUE_WEIGHT } else { STOCK_QUEUE_WEIGHT };
-                        select_repair_yard(&candidates, speed, weight)
-                    }
-                }
+                Some(y) => self.repair_yard_ok(&db, y, u.owner).then_some(y),
+                None => self.choose_yard(&db, u),
             };
             let Some(y) = chosen else { continue };
             self.repairs.push(y, id);
@@ -559,8 +539,7 @@ impl Sim {
                 Some(motion) => motion == DockMotion::Docked,
                 None => self.units.get(head).is_some_and(|u| {
                     let framed = db.unit(u.def).zip(db.unit(y.def)).is_some_and(|(craft, bay)| DockFrame::new(db.profile(), y, bay, craft, Fixed::ZERO).is_some());
-                    let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
-                    !framed && surface(u, radius(u), y, radius(y)) <= dock_reach
+                    !framed && has_reached_station(db, u, y, dock_reach)
                 }),
             });
             let row = ProducerRow::entry(rows, *yard);
@@ -585,6 +564,9 @@ impl Sim {
         let queues = self.repairs.queues.clone();
         self.step_repair_departures(&db);
         for (yard, ships) in queues {
+            if self.specials.update_skipped(db.profile(), yard, self.clock) {
+                continue;
+            }
             // Drop what is no longer valid: a dead yard, a ship gone, moved to another owner,
             // or (after its own repair) no longer in need.
             let mut head = !self.repairs.motions.iter().any(|&(_, dock, motion)| dock == yard && motion == DockMotion::Leaving);
@@ -598,9 +580,8 @@ impl Sim {
                 let valid = !stranded && owner.is_some_and(|o| self.repair_yard_ok(&db, yard, o))
                     && self.units.get(ship).is_some_and(|u| alive(u) && u.kind == EntityKind::Craft);
                 if !valid || !self.needs_repair(&db, ship) {
-                    // Roots: the yard refills the special energy of the ship it just finished
-                    // (the docked head of its queue; changelog, not measured).
-                    if valid && head && db.profile() == sta_content::Profile::Fo4 {
+                    // The ship the yard just finished is the docked head of its queue.
+                    if valid && head && YardRules::of(db.profile()).refills_special_energy {
                         self.specials.set_energy(&self.units, &db, ship, Fixed::from_int(i32::MAX));
                     }
                     self.repairs.end(ship);
@@ -616,7 +597,7 @@ impl Sim {
                 if let (Some(craft), Some(bay)) = (db.unit(u.def), db.unit(y.def))
                     && let Some(frame) = dock_frame(&db, y, bay, craft, waiting)
                 {
-                    waiting = waiting + (craft.radius * Fixed::from_int(2)).max(Fixed::from_int(25));
+                    waiting = waiting + (craft.class_radius() * Fixed::from_int(2)).max(Fixed::from_int(25));
                     if head {
                         self.step_repair_approach(&db, ship, yard, frame, motion);
                         head = false;
@@ -625,18 +606,17 @@ impl Sim {
                     }
                     continue;
                 }
-                let (ur, yr) = (db.unit(u.def).map_or(Fixed::ZERO, |d| d.radius), db.unit(y.def).map_or(Fixed::ZERO, |d| d.radius));
-                let gap = surface(u, ur, y, yr);
+                let (docks, waits) = (has_reached_station(&db, u, y, dock_reach), has_reached_station(&db, u, y, wait_reach));
                 let ypos = y.pos;
                 if head {
                     head = false;
-                    if gap <= dock_reach {
+                    if docks {
                         self.set_target(ship, None);
                         self.service(&db, ship);
                     } else {
                         self.set_target(ship, Some(ypos));
                     }
-                } else if gap <= wait_reach {
+                } else if waits {
                     self.set_target(ship, None);
                 } else {
                     self.set_target(ship, Some(ypos));
@@ -654,6 +634,10 @@ impl Sim {
     }
 
     fn step_repair_approach(&mut self, db: &ContentDb, ship: EntityId, yard: EntityId, frame: DockFrame, motion: Option<DockMotion>) {
+        // A paused ship does not follow the approach; the yard goes on working on a docked one.
+        if motion != Some(DockMotion::Docked) && self.specials.update_skipped(db.profile(), ship, self.clock) {
+            return;
+        }
         let entry = self.repair_entry(frame.entry);
         let u = self.units.get_mut(ship).expect("valid repair ship");
         match motion {
@@ -696,6 +680,9 @@ impl Sim {
             }
         }).collect();
         for (ship, yard, launch) in leaving {
+            if self.specials.update_skipped(db.profile(), ship, self.clock) {
+                continue;
+            }
             if let Some(exit) = launch {
                 if let Some(u) = self.units.get_mut(ship).filter(|u| alive(u)) {
                     if !u.mobile() || !super::dock::launch_step(u, exit) { continue; }
@@ -746,21 +733,19 @@ impl Sim {
         self.restore_shields(db, id, Fixed::ONE);
     }
 
-    /// Shields at [`SHIELD_REPAIR_PACE`] times the unit's own recharge rate, times `scale` (S). The Armada II family runs the craft's
-    /// `shieldDelay` countdown at that pace first and regenerates only with what is left
-    /// ([`Sim::dock_shield_countdown`]).
+    /// Shields at [`SHIELD_REPAIR_PACE`] times the unit's own recharge rate, times `scale` (S), under
+    /// [`ShieldRepair::AfterShieldDelay`] with what the craft's `shieldDelay` countdown leaves
+    /// of it ([`Sim::dock_shield_countdown`]).
     pub(super) fn restore_shields(&mut self, db: &ContentDb, id: EntityId, scale: Fixed) {
         let Some(u) = self.units.get(id) else { return };
         let Some(def) = db.unit(u.def) else { return };
         let shield_rate = def.shields.recharge * Fixed::from_int(TICK_HZ as i32);
         let below = u.shields.now.iter().zip(u.shields.caps()).take(if u.shields.directional { 4 } else { 1 }).any(|(now, max)| *now < max);
         let full = mul(SHIELD_REPAIR_PACE, scale);
-        let ticks = if !db.profile().is_armada2() {
-            full
-        } else if below && def.shields.recharge > Fixed::ZERO {
-            self.dock_shield_countdown(db, id, full)
-        } else {
-            return;
+        let ticks = match YardRules::of(db.profile()).shields {
+            ShieldRepair::AtOnce => full,
+            ShieldRepair::AfterShieldDelay if below && def.shields.recharge > Fixed::ZERO => self.dock_shield_countdown(db, id, full),
+            ShieldRepair::AfterShieldDelay => return,
         };
         let Some(u) = self.units.get_mut(id) else { return };
         if u.shields.max > Fixed::ZERO && ticks > Fixed::ZERO {
@@ -833,6 +818,5 @@ mod rows_tests;
 /// however far the entry stepped.
 pub(super) fn dock_frame(db: &ContentDb, yard: &crate::world::Entity, bay: &sta_content::UnitDef, craft: &sta_content::UnitDef, waiting: Fixed) -> Option<DockFrame> {
     let head = DockFrame::new(db.profile(), yard, bay, craft, Fixed::ZERO)?;
-    let reach = craft.radius * Fixed::from_int(3) / Fixed::from_int(4) + crate::avoid::clearance_margin();
-    Some(head.clear_of(&crate::avoid::collision_shape(db, yard, bay), reach).behind(waiting))
+    Some(head.clear_of_station(db, yard, craft).behind(waiting))
 }

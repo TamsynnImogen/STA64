@@ -40,6 +40,11 @@ fn near(a: Fixed, b: Fixed) -> bool {
 /// The approach scene's content for `profile` plus [`LARGE`]: the same ship with a big hull, a
 /// slow impulse and a fast warp.
 fn db(profile: Profile) -> Arc<ContentDb> {
+    db_sized(profile, 90, 0)
+}
+
+/// [`db`] with [`LARGE`]'s hull circle and class radius (0: none, the hull circle stands in).
+fn db_sized(profile: Profile, hull: i32, class: i32) -> Arc<ContentDb> {
     let base = approach_tests::db(profile, Some(1100));
     let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
     for w in base.weapons() {
@@ -50,7 +55,8 @@ fn db(profile: Profile) -> Arc<ContentDb> {
     }
     let mut large = base.units().find(|u| u.odf == SMALL).unwrap().clone();
     large.odf = LARGE.into();
-    large.radius = n(90);
+    large.radius = n(hull);
+    large.build_radius = n(class);
     large.movement.max_speed = n(60);
     large.movement.combat_speed = n(30);
     large.movement.warp_speed = n(900);
@@ -261,6 +267,57 @@ fn leaving_drops_to_impulse_at_once_and_shifts_forward_over_the_first_half() {
     }
     let u = unit(&sim, s);
     assert!(u.target.is_none() && u.speed == Fixed::ZERO && (u.pos.z - goal.z).abs() < n(20), "{:?}", u.pos);
+}
+
+/// The Armada II family measures warp by the class radius, larger or smaller than the hull circle: the ramp in and
+/// out, and the lead before the goal. A snapshot inside either ramp loads. Before: the hull circle.
+#[test]
+fn warp_is_measured_by_the_class_radius() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (hull, class) in [(5, 140), (90, 40)] {
+            let tag = format!("{profile:?}, hull {hull}, class {class}");
+            let db = db_sized(profile, hull, class);
+            let mut sim = approach_tests::sim_with(Arc::clone(&db));
+            let s = spawn(&mut sim, &db, LARGE, 1, v(0, 0));
+            sim.step(&[warp_move(s, v(0, 7500))]);
+            for want in [ENTERING, WARP_OUT] {
+                let before = until(&mut sim, s, Some(want), 60 * HZ);
+                let (vi, vw) = (before.stats.max_speed, before.stats.warp_speed);
+                let ramp = sim.approach_warp.ramp(s).unwrap();
+                let (k, dv) = (stretch(vw, vi), vw - if want == ENTERING { before.speed } else { vi });
+                assert_eq!((ramp.shift, ramp.ticks), ((k - Fixed::ONE) * n(class), ramp_ticks(n(class), k, dv)), "{tag}: phase {want}");
+                let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+                assert_eq!(back.digest(), sim.digest(), "{tag}: phase {want}");
+                if want == WARP_OUT {
+                    let (left, lead) = (n(7500) - before.pos.z, warp_lead(vw, vi, n(class)));
+                    assert!(left < lead && left > lead - vw / hz() * n(2), "{tag}: {left:?}, the lead is {lead:?}");
+                }
+            }
+        }
+    }
+}
+
+/// An attack approach leaves warp the earlier the larger the class radius is, with one and the same hull. The goal in
+/// front of the target and the distance at which combat speed starts both count the attacker's class radius. Where the
+/// lead ends the warp (Roots), its own share by the class radius comes on top; in stock Armada II combat speed ends it
+/// before that.
+#[test]
+fn an_attack_approach_leaves_warp_by_the_class_radius() {
+    let leaves_at = |profile: Profile, class: i32| {
+        let db = db_sized(profile, 90, class);
+        let mut sim = approach_tests::sim_with(Arc::clone(&db));
+        let s = spawn(&mut sim, &db, LARGE, 1, v(0, 0));
+        let t = spawn(&mut sim, &db, "st_target", 2, v(0, 5500));
+        sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![s], target: t }) }]);
+        until(&mut sim, s, Some(WARP_OUT), 60 * HZ).pos.z
+    };
+    let lead = warp_lead(n(900), n(60), n(240)) - warp_lead(n(900), n(60), n(40));
+    let radii = n(240 - 40);
+    for (profile, apart) in [(Profile::Fo4, radii + lead), (Profile::Sta2Classic, radii)] {
+        let (large, small) = (leaves_at(profile, 240), leaves_at(profile, 40));
+        // to a tick of travel at warp, for either
+        assert!((small - large - apart).abs() < n(900) / hz() * n(2), "{profile:?}: {small:?} and {large:?}, expected {apart:?} apart");
+    }
 }
 
 #[test]

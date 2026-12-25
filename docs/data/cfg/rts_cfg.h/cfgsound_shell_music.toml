@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "cfgSOUND_SHELL_MUSIC"
 status = { A1 = "no", A2 = "no", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "Guide p. 113. Mounted filename for the menu in sta64/game/flow.rs. Absent uses the hook's default name, blank names no file. FO3 loops the file; FO4 and Roots play it first, then every race's music shuffled (read from the executable, static). Measurement awaits under #2377."
+note = "Guide p. 113. Mounted filename for the menu in sta64/game/flow.rs. Absent uses the hook's default name, blank names no file. FO3 loops the file (read from the executable, static). FO4 and Roots play it first, then every race's music shuffled, and wrap to the same order (measured); a race track needs its exact file name (measured). Roots' new order after a match is inferred. The absent-key default is not measured (#2377)."

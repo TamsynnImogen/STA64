@@ -73,6 +73,14 @@ impl SpecialAttack {
 }
 
 impl Scripted {
+    /// `id`'s special in slot `gone` has left: an ordered later one moves along. An order of the
+    /// special itself finds another weapon there and ends.
+    pub(crate) fn vacate_special_slot(&mut self, id: EntityId, gone: u8) {
+        if let Some(process) = self.special_attacks.get_mut(id) && process.slot > gone {
+            process.slot -= 1;
+        }
+    }
+
     pub(crate) fn a1_special_pending(&self, id: EntityId) -> bool {
         self.special_attacks.get(id).is_some()
     }
@@ -139,7 +147,8 @@ impl LastSpecialBeneficial {
 
     /// The snapshot record: the listed crafts in id order.
     pub(crate) fn rows(&self) -> Vec<EntityId> {
-        self.0.iter().copied().collect()
+        let LastSpecialBeneficial(crafts) = self;
+        crafts.iter().copied().collect()
     }
 
     /// `None` for rows out of order, repeated or of an unknown entity.
@@ -305,7 +314,7 @@ impl Sim {
             return Vec::new();
         }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
-        let derelicts = crate::combat::targeting::Derelicts::of(db, &self.subsystems, &self.ai_seats, &self.idle_seats);
+        let derelicts = crate::combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
         let planets = crate::combat::fire_node::Planets::of(db, &self.units);
         let mut rows = Vec::new();
@@ -330,6 +339,7 @@ impl Sim {
                 && seen.is_none_or(|ids| ids.binary_search(&ordered).is_ok())
                 && dip.units_enemy(crate::relations::Side::of(u, u.owner), side(o))
                 && !self.marked_for(u, o)
+                && !self.nebula_hides(db, u, o)
                 && !planets.block(u.pos, o.pos, ordered)
                 && (!targeting_me_only || self.weapons.current_target(ordered) == Some(id));
             if valid {
@@ -338,13 +348,24 @@ impl Sim {
             let reach = def.sensor.max(range);
             let candidates = self.units.iter().filter(|t| crate::combat::weapons::within_3d(u.pos, t.pos, reach)
                 && crate::combat::targeting::candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
-                && !self.marked_for(u, t));
+                && !self.marked_for(u, t) && !self.nebula_hides(db, u, t));
             match crate::combat::targeting::best(db, u, reach, false, candidates) {
                 Some(pick) if pick.id == ordered => {}
                 pick => rows.push((id, pick.map(|p| p.id))),
             }
         }
         rows
+    }
+
+    /// A special ordered at a target under a cease-fire its weapon does not override: the craft
+    /// stops instead ([`Sim::step_a1_special_attack`]). True when it did.
+    pub(crate) fn stop_special_under_cease_fire(&mut self, db: &ContentDb, c: &crate::command::Command, id: EntityId, slot: u8, target: Target) -> bool {
+        let stops = !self.ai_seats.contains(&c.player) && self.a2_special_hold_valid(db, c.player, id, slot, target)
+            && self.units.get(id).is_some_and(|u| u.kind == EntityKind::Craft);
+        stops && self.apply_command(&crate::command::Command {
+            player: c.player, seq: c.seq,
+            kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![id] }),
+        })
     }
 
     /// Whether `id`'s special in `slot` has `warpEnable` on (absent: off).
@@ -381,6 +402,13 @@ impl Sim {
             self.finish_a1_special_attack(id);
             return;
         };
+        // The engine's attack routine turns the order into a stop while a cease-fire is on (read
+        // from the executable, static). STA64 lets a weapon that overrides the cease-fire go on.
+        if self.fleet_cease_fire() && !weapon.fleet_policy.override_cease_fire {
+            self.finish_a1_special_attack(id);
+            self.set_target(id, None);
+            return;
+        }
         let at = match target {
             Target::None => None,
             Target::Point(at) => Some(at),

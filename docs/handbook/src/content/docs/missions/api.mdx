@@ -30,8 +30,8 @@ sources:
   - crates/sta_mission/src/api/script_text.rs
   - crates/sta_mission/src/api/script_draw.rs
   - crates/sta_sim/src/script_draw.rs
-  - crates/sta64/src/ui/script_text.rs
-  - crates/sta64/src/render/seat_colours.rs
+  - crates/sta64_ui/src/ui/script_text.rs
+  - crates/sta64_render/src/render/seat_colours.rs
   - crates/sta_mission/src/api/condition_monitor.rs
   - crates/sta_mission/src/api/hook_buckets.rs
   - crates/sta_mission/src/api/shots.rs
@@ -65,8 +65,8 @@ sources:
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/api/a1/seams.rs
   - crates/sta_mission/src/api/a2/titles.rs
-  - crates/sta64/src/ui/radar_ping.rs
-  - crates/sta64/src/render/units.rs
+  - crates/sta64_ui/src/ui/radar_ping.rs
+  - crates/sta64_render/src/render/units.rs
   - crates/sta_mission/src/sandbox.rs
   - docs/MMM_API.md
   - tools/mmm_inventory.py
@@ -316,8 +316,8 @@ from their executables. Several names say less than the call does:
   thrown earlier in the same script call counts at once.
 - `SetIsAITeam(t, b)` (Armada II) and Roots' `player.isAI = b` also set the
   team's AI flag that the computer players' idle rules of units read (the
-  red-alert pursuit, Roots' back-to-work freighters): it lasts on the human's
-  team and on a team `isAI = false` made human; a computer team's flag comes
+  red-alert pursuit, how a freighter chooses its node, Roots' back-to-work
+  freighters): it lasts on the human's team and on a team `isAI = false` made human; a computer team's flag comes
   straight back on.
 - `GetLocationOfFlag(flag)` (Armada II) returns the handle of the unit carrying
   the flag, not a place; 0 without a carrier. `GetRealTeamOfFlag` and
@@ -350,6 +350,17 @@ from their executables. Several names say less than the call does:
   the nearest searches with a viewing team) use the team's own scan: what a
   confirmed ally sees does not count, as in Armada II.
 - The trailing integer of Armada I `Goto`, `Stop` and `Attack` is never read.
+- `CraftCannotDie(h, true)` in the Armada II family: the hull never falls below
+  a tenth of its maximum, whatever takes it down. Timed effects do not switch
+  the engines off, and hits and `DamageEngines` pass them over unless
+  `ButItCanBeDerelicted(h, true)` is set too. `DisableEngines` still works.
+- `DisableShieldGenerator` stops the shields regenerating; the shields left keep
+  absorbing hits.
+- `CraftCanRepair`, `ButItCanBeDerelicted` and `SetSpecialForcesFlag` reach
+  stations as well as ships in the Armada II family. In Armada I only
+  `SetSpecialForcesFlag` does.
+- `SetCrew` gives a producer planet its garrison in the Armada II family, also
+  when it has none yet.
 
 ### Calls the original games accept and ignore
 
@@ -460,7 +471,8 @@ These follow the original engines, read from their executables:
   takes the same three forms or a `bool` (no target: the camera looks along
   the eye's path, or along the offset's path when `true`). An unknown path or
   point ignores the whole call. Each shot is a hard cut and resets both
-  offsets.
+  offsets. When an object of the shot is destroyed, removed or replaced, the shot
+  stays at its last place; place a new shot to go on with a replacement.
 - `CineractiveCameraOffset(x, y, z, rel)` / `(path, speed, rel)` moves the eye,
   and `CineractiveTargetOffset` with the same forms moves the point looked at;
   `rel` turns the offset with the eye (or the target), and the path form runs

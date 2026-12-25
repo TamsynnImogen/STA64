@@ -33,6 +33,7 @@ use sta_content::ContentDb;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick};
 
 use super::Economy;
+use super::rules::MiningYield;
 use crate::world::{Entities, Fnv};
 
 /// The most live shots one miner counts: a shot without a `lifeSpan` never ends while the work goes
@@ -57,7 +58,7 @@ pub(crate) type BeamRow = (EntityId, u8, Tick, Vec<Tick>);
 /// The mining weapon a freighter of `def` mines `res` with, when the Armada II family's beam window
 /// applies to it: a hardpoint whose weapon's ordnance is a mining beam.
 fn mining_weapon(db: &ContentDb, def: ContentKey, res: u8) -> Option<&sta_content::WeaponDef> {
-    if !db.profile().is_armada2() {
+    if MiningYield::of(db.profile()) != MiningYield::NodeRatePerBeamShot {
         return None;
     }
     let unit = db.unit(def)?;
@@ -133,7 +134,7 @@ impl Economy {
     }
 
     pub(crate) fn beam_rows(&self) -> Vec<BeamRow> {
-        self.beams.iter().map(|(&id, c)| (id, c.res, c.next_shot, c.ends.clone())).collect()
+        self.beams.iter().map(|(&id, BeamClock { res, next_shot, ends })| (id, *res, *next_shot, ends.clone())).collect()
     }
 
     /// Restore [`Self::beam_rows`]; `None` for rows out of order, with an unknown resource or a
@@ -146,7 +147,7 @@ impl Economy {
         }
         let mut beams = BTreeMap::new();
         for (id, res, next_shot, ends) in rows {
-            let db = db.filter(|db| db.profile().is_armada2())?;
+            let db = db.filter(|db| MiningYield::of(db.profile()) == MiningYield::NodeRatePerBeamShot)?;
             let def = units.get(id).filter(|u| super::cfg_of(db, u.def).is_some()).map(|u| u.def)?;
             if usize::from(res) >= super::RESOURCES || mining_weapon(db, def, res).is_none()
                 || ends.windows(2).any(|w| w[0] > w[1]) || ends.len() as u64 > MAX_LIVE
@@ -195,7 +196,7 @@ impl Economy {
         if rows.windows(2).any(|w| w[0].0 >= w[1].0) || rows.iter().any(|&(_, f)| f < 0) {
             return None;
         }
-        if !rows.is_empty() && !db.is_some_and(|db| db.profile().is_armada2()) {
+        if !rows.is_empty() && !db.is_some_and(|db| MiningYield::of(db.profile()) == MiningYield::NodeRatePerBeamShot) {
             return None;
         }
         self.mining_difficulty = rows.into_iter().map(|(p, f)| (p, Fixed::from_bits(f))).collect();
@@ -236,7 +237,7 @@ pub(crate) fn mining_difficulty_of(
     humans: impl Iterator<Item = PlayerId>,
 ) -> Vec<(PlayerId, Fixed)> {
     let Some(level) = options.campaign_difficulty.filter(|_| !networked) else { return Vec::new() };
-    if !db.profile().is_armada2() {
+    if MiningYield::of(db.profile()) != MiningYield::NodeRatePerBeamShot {
         return Vec::new();
     }
     let Some(factor) = db.rules().cfg.mining_difficulty_factor(level) else { return Vec::new() };

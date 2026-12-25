@@ -50,16 +50,18 @@ use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{EntityId, Fixed, PlayerId, Sim, TICK_HZ, TeamId, Tick, WorldSource};
 
 use crate::app::GameSet;
-use crate::bench::marks::RenderMarks;
+use crate::render::marks::RenderMarks;
 use crate::clock::AnimClock;
+use crate::shared::run::MenuSceneOpen;
 use crate::render::fx::specials::{CLOAKED_ALPHA, ManualFade, UnitFade};
 use crate::render::planet::{KEY_LUX, PlanetMaterial};
 use crate::render::model_scene::PartCache;
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
-use crate::render::units::{FromView, LocalPlayer, NeedsModel, to_bevy};
+use crate::render::units::{FromView, NeedsModel, to_bevy};
+use crate::shared::local_player::LocalPlayer;
 use crate::sim_link::{ContentRes, SimEntities, SimEntity, SimLink};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// The built-in map: Refit's `render3d/content/menu/map.ini`, unchanged.
 pub const BUILTIN_MAP: &str = include_str!("../../../../assets/menu/map.ini");
@@ -1130,6 +1132,7 @@ impl Plugin for MenuScenePlugin {
         }
         if !app.is_plugin_added::<crate::render::planet::PlanetPlugin>() {
             app.add_plugins(crate::render::planet::PlanetPlugin);
+            crate::platform::keep_surfaces(app);
         }
         if !app.is_plugin_added::<crate::render::units::UnitsRenderPlugin>() {
             app.add_plugins(crate::render::units::UnitsRenderPlugin);
@@ -1162,12 +1165,14 @@ fn open(mut commands: Commands, config: Res<MenuSceneConfig>, clock: Res<AnimClo
     commands.insert_resource(LocalPlayer(None));
     commands.insert_resource(SimLink::new(Box::new(built.sim), Box::new(LocalRouter::new()), PlayerId::BENCH));
     let director = Director::new(config.map.clone(), &config.view);
+    commands.insert_resource(MenuSceneOpen);
     commands.insert_resource(MenuScene { director, slots: built.slots, substituted: built.substituted, t0: clock.now() });
 }
 
 fn close(mut commands: Commands, mut frame: ResMut<MenuFrame>, mut entities: ResMut<SimEntities>) {
     clear_ships(&mut commands, &mut entities);
     commands.remove_resource::<MenuScene>();
+    commands.remove_resource::<MenuSceneOpen>();
     commands.remove_resource::<SimLink>();
     commands.remove_resource::<ContentRes>();
     frame.0 = None;
@@ -1585,7 +1590,7 @@ fn run_inner(cfg: &crate::app::LaunchConfig) -> i32 {
         )
         .add_plugins(runner);
         if let Some(info) = app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>()
-            && crate::bench::frames::is_software_adapter(info.device_type, &info.name)
+            && crate::shared::adapter::is_software_adapter(info.device_type, &info.name)
         {
             eprintln!("no GPU adapter: only a software adapter is available ({})", info.name);
             return crate::bench::frames::NO_ADAPTER;
@@ -1636,13 +1641,14 @@ mod tests {
         use bevy::window::ExitCondition;
         use crate::app::AppState;
         use crate::frontend::shell_art::{AdvancedBackdrop, OptionsDropdown, OptionsSlider, ShellBackdrop};
-        use crate::frontend::screens::{OptionsPage, Screen, ScreensConfig, ScreensPlugin};
+        use crate::frontend::screens::{Screen, ScreensConfig, ScreensPlugin};
+        use crate::ui::options::OptionsPage;
         use crate::ui::profile::UiProfilePlugin;
 
         if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
             return;
         }
-        let Some(root) = crate::testsupport::install(sta_testkit::Kind::StockSecond) else { return };
+        let Some(root) = sta_testkit::install(sta_testkit::Kind::StockSecond) else { return };
         let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
         let data = crate::game::flow::front_end_data(&vfs, &mut crate::map::Catalogue::default(), Some(&root)).unwrap();
         let mut app = App::new();
@@ -1666,7 +1672,7 @@ mod tests {
             .insert_resource(Mounted(vfs))
             .insert_resource(FrameTarget(target.clone()))
             .insert_resource(ClearColor(Color::BLACK))
-            .insert_resource(crate::frontend::screens::stock::StockBox(Vec2::new(1280.0, 720.0)))
+            .insert_resource(crate::ui::shell_layout::StockBox(Vec2::new(1280.0, 720.0)))
             .insert_resource(ScreensConfig { own_camera: false, fit_scale: false, start: Screen::Setup, ..default() })
             .add_plugins((crate::sim_link::SimLinkPlugin, UiProfilePlugin, ScreensPlugin))
             .add_plugins((crate::render::fx::FxMaterialsPlugin, crate::render::fx::specials::SpecialsFxPlugin, crate::render::hulls::HullPlugin, MenuScenePlugin));
@@ -2028,6 +2034,7 @@ mod tests {
         let mut app = app();
         run(&mut app, 3);
         assert!(app.world().contains_resource::<MenuScene>());
+        assert!(app.world().contains_resource::<MenuSceneOpen>(), "the renderer is told");
         assert!(app.world().contains_resource::<SimLink>(), "the ships' sim is linked");
         assert_eq!(app.world().resource::<SimLink>().curr().units.len(), MenuMap::builtin().ships.len());
         assert_eq!(app.world().resource::<MenuScene>().view(), "main");
@@ -2060,6 +2067,7 @@ mod tests {
         app.world_mut().remove_resource::<MenuSceneConfig>();
         run(&mut app, 2);
         assert!(!app.world().contains_resource::<MenuScene>());
+        assert!(!app.world().contains_resource::<MenuSceneOpen>());
         assert!(!app.world().contains_resource::<SimLink>());
         // Opened again, it starts over.
         app.insert_resource(MenuSceneConfig::new(Arc::new(sta_content::fake::db()), MenuMap::builtin(), sta_content::fake::two_bases()));
@@ -2067,11 +2075,11 @@ mod tests {
         assert!(app.world().contains_resource::<MenuScene>());
     }
 
-    /// With `STA64_TEST_INSTALL` (+ optional `STA64_TEST_MOD`): the scene builds over the install's
+    /// With an install variable (docs/GATED_TESTS.md): the scene builds over the install's
     /// content, every ship of the map drawn by a ship the install has.
     #[test]
     fn install_content_has_the_menus_ships() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let m = found.mod_string();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();

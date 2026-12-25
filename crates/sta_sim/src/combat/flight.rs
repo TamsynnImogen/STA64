@@ -102,7 +102,12 @@ pub fn flies(profile: Profile, features: &Features, w: &WeaponDef) -> bool {
 /// engines, which keep it unpatched (read from the executable and the hook, static). They take
 /// the stock default life, the 3D launch and flight, and drop a target that turns hidden.
 pub(super) fn stock(profile: Profile) -> bool {
-    profile == Profile::Sta1Classic || profile.is_armada2()
+    match profile {
+        // Read from the executables and the hooks, static.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Ours.
+        Profile::Native => false,
+    }
 }
 
 /// The shot's life in ticks. Other profiles keep the authored positive-life rule.
@@ -256,10 +261,13 @@ fn fly_stock(db: &ContentDb, s: &mut Shot, mut flight: Flight, weapon: &WeaponDe
                 heading = steer(heading, aim, limit.clamp(Fixed::ZERO, tangent));
             } else {
                 heading = aim;
-                let shields_up = if db.profile() == Profile::Sta1Classic {
-                    t.hull[0] > crate::combat::casualty::A1_HEALTH_ZERO
-                } else {
-                    t.shields.now[0] > Fixed::ZERO
+                let shields_up = match db.profile() {
+                    // Its one health pool stands in for the shields; that the shot asks for it is not established.
+                    Profile::Sta1Classic => t.hull[0] > crate::combat::casualty::A1_HEALTH_ZERO,
+                    // Not established for the shot either.
+                    Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => t.shields.now[0] > Fixed::ZERO,
+                    // Not reached: no torpedo of Native flies here (`stock`).
+                    Profile::Native => t.shields.now[0] > Fixed::ZERO,
                 };
                 if shields_up && weapon.base.ignore_shield != Some(true)
                     && let Some(shape) = super::ordnance_motion::shield_hit_shape(db, t.def)

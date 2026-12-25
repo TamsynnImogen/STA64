@@ -8,6 +8,24 @@
 # Policy: low priority (renice 19), one build per lock class at a time (flock),
 # `--jobs 2`, CARGO_INCREMENTAL=0, CARGO_PROFILE_DEV_DEBUG=0.
 #
+# Build folder and the sccache key: sccache puts every CARGO_* variable of the
+# rustc process into its key (a few excepted), and CARGO_TARGET_DIR differs per
+# worktree, so worktrees with their own folders never shared a compiled
+# dependency (measured with sccache 0.18.0: 508 compile requests, 0 hits). The
+# wrapper therefore never hands CARGO_TARGET_DIR to cargo: the folder (the
+# caller's CARGO_TARGET_DIR, or the shared check directory for --check) goes to
+# cargo as `--config 'build.target-dir="<absolute dir>"'`, put after a leading
+# `+toolchain`, and CARGO_TARGET_DIR is unset in the child. A `--target-dir` of
+# the caller still wins (a flag outranks configuration), and a `--config
+# build.target-dir=...` of the caller, written later, outranks ours. `clippy`
+# is the exception: it does not hand `--config` on to the `cargo check` it runs
+# inside, so it also gets the folder as `--target-dir`, unless the caller gave
+# that flag; a caller's `--config build.target-dir=...` has no effect there. Whatever
+# the child (a test binary, a build script) reads of CARGO_TARGET_DIR is empty
+# then. The bench class (not cargo) keeps its environment as it is. The other
+# CARGO_* variables set here are the same in every worktree, so they do not
+# split the cache; CARGO_MANIFEST_DIR and the like are set by cargo per crate.
+#
 # Incremental builds (opt-in, off by default): `--incremental` or
 # STA64_INCREMENTAL=1 leaves CARGO_INCREMENTAL unset in cargo's environment
 # (also when the caller exported 0 or 1; 1 makes sccache abort), so the
@@ -210,13 +228,21 @@ fi
 if [ "$class" = bench ]; then :
 elif [ "$incr" = 1 ]; then unsets=(-u CARGO_INCREMENTAL)
 else envs+=(CARGO_INCREMENTAL=0); fi
+if [ "$class" != bench ]; then unsets+=(-u CARGO_TARGET_DIR); fi
 check_dir=${STA64_CHECK_DIR:-$main_root/.claude/target-check}
 if [ "$class" = check ] && [ "$dry" = 0 ] && [ -n "${STA64_LOCK_DIR:-}" ] && [ -z "${STA64_CHECK_DIR:-}" ]; then
   # A lock directory that is not the live one guards nothing about the live check directory.
   echo "agent-cargo: STA64_LOCK_DIR is set but STA64_CHECK_DIR is not: the live check directory would be modified without its lock. Set both or neither." >&2
   exit 2
 fi
-[ "$class" = check ] && envs+=("CARGO_TARGET_DIR=$check_dir")
+# The build folder, as an absolute path (cargo resolves a relative one against the
+# working directory; the config value below must not depend on that).
+tdir=""
+if [ "$class" = check ]; then tdir=$check_dir
+elif [ "$class" != bench ]; then tdir=${CARGO_TARGET_DIR:-}; fi
+if [ -n "$tdir" ]; then
+  case "$tdir" in /*|[A-Za-z]:[\\/]*) ;; *) tdir=$(pwd)/$tdir ;; esac
+fi
 if [ "$class" = bench ]; then envs=(STA64_BENCH_LOCK=1); fi
 
 sccache_on=0
@@ -234,6 +260,28 @@ if [ "$class" != bench ] && [ "${STA64_MOLD:-0}" = 1 ]; then
     envs+=("RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=mold")
   else
     echo "agent-cargo: STA64_MOLD=1 but mold is not on PATH; linking normally" >&2
+  fi
+fi
+
+# The cargo command line: the build folder as configuration (see the header).
+cargs=("${args[@]}")
+if [ -n "$tdir" ]; then
+  q=${tdir//\\/\\\\}; q=${q//\"/\\\"}   # TOML basic string: escape \ and "
+  cfg="build.target-dir=\"$q\""
+  if [[ "${args[0]}" == +* ]]; then cargs=("${args[0]}" --config "$cfg" "${args[@]:1}")
+  else cargs=(--config "$cfg" "${args[@]}"); fi
+  # `cargo clippy` runs an inner `cargo check` that does not get --config, so it would
+  # build into the worktree's own target/. A --target-dir flag is handed on.
+  hasdir=0; clip=-1
+  for i in "${!cargs[@]}"; do
+    case "${cargs[$i]}" in
+      --) break ;;
+      --target-dir|--target-dir=*) hasdir=1 ;;
+      clippy) [ "$clip" = -1 ] && clip=$i ;;
+    esac
+  done
+  if [ "$clip" != -1 ] && [ "$hasdir" = 0 ]; then
+    cargs=("${cargs[@]:0:$((clip + 1))}" --target-dir "$tdir" "${cargs[@]:$((clip + 1))}")
   fi
 fi
 
@@ -255,9 +303,10 @@ if [ "$dry" = 1 ]; then
   [ "$class" = check ] && echo "stamp:  $check_dir/.agent-cargo-worktree = $here (differs: workspace crates' fingerprints are deleted first)"
   echo "sccache: $([ "$sccache_on" = 1 ] && echo on || echo off)"
   for e in "${envs[@]}"; do echo "env:    $e"; done
-  [ "${#unsets[@]}" -gt 0 ] && echo "env:    unset CARGO_INCREMENTAL (incremental on)"
+  [ "$incr" = 1 ] && [ "$class" != bench ] && echo "env:    unset CARGO_INCREMENTAL (incremental on)"
+  [ "$class" != bench ] && echo "env:    unset CARGO_TARGET_DIR (the folder goes to cargo as --config build.target-dir${tdir:+ = $tdir})"
   if [ "$class" = bench ]; then printf 'cmd:   '; else printf 'cmd:    cargo'; fi
-  printf ' %q' "${args[@]}"; echo
+  if [ "$class" = bench ]; then printf ' %q' "${args[@]}"; else printf ' %q' "${cargs[@]}"; fi; echo
   exit 0
 fi
 
@@ -437,7 +486,7 @@ fi
 if [ "$class" = bench ]; then
   env "${envs[@]}" "${args[@]}" 9>&- &
 else
-  env ${unsets[@]+"${unsets[@]}"} "${envs[@]}" cargo "${args[@]}" 9>&- &
+  env ${unsets[@]+"${unsets[@]}"} "${envs[@]}" cargo "${cargs[@]}" 9>&- &
 fi
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null' TERM INT HUP

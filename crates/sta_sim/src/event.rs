@@ -8,7 +8,11 @@
 //! - Evolution: new variants freely; consumers must ignore unknown ones.
 
 use serde::{Deserialize, Serialize};
+use sta_content::ContentDb;
+use sta_content::stock_special::is_repulsion_wave;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
+
+use crate::specials::rules::repulsion_wave_registers;
 
 pub use crate::command::Target;
 
@@ -46,7 +50,8 @@ pub enum SimEvent {
     Destroyed { id: EntityId, by: Option<EntityId>, cause: Removal },
     Fired { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: Target },
     /// `facing`: 0 fore, 1 aft, 2 port, 3 starboard. `shield`/`hull`: damage
-    /// taken by each.
+    /// taken by each. An explosion ring's hit names no weapon ([`ContentKey::NONE`]), and only an
+    /// artillery round's ring names a shooter; any other's has `by` [`EntityId::NONE`].
     Hit { target: EntityId, by: EntityId, weapon: ContentKey, facing: u8, shield: Fixed, hull: Fixed, at: Vec3 },
     ShieldsDown { id: EntityId, facing: u8 },
     BuildStarted { builder: EntityId, what: ContentKey },
@@ -191,6 +196,54 @@ pub enum SimEvent {
     /// after a way home that failed), and the computer warns the derelict's owner (read from the
     /// executable, static). Not hashed. Appended to preserve event tags.
     SalvageTowStarted { id: EntityId },
+    /// The engine's own changes of class (an evolver's end, ships that join, a ship that separates):
+    /// the after-match log ends the entries of `old` and opens those of `new`, both with `how`
+    /// (Armada II family; read from the executables, static). Before the [`SimEvent::Replaced`] of
+    /// the same change. Not hashed. Appended to preserve event tags.
+    Transformed { old: Vec<EntityId>, new: Vec<EntityId>, how: sta_content::def::LogOrigin },
+    /// `new` took the name of `old`, whose place it takes (`replacementKeepName`, a promotion): a
+    /// tactical camera on `old` goes on with `new` (read from the hooks, static). The first ship or
+    /// station of several. Not hashed. Appended to preserve event tags.
+    NameHandedOn { old: EntityId, new: EntityId },
+    /// Armada II family: a pause of the team `owner`, launched by `weapon`, took hold at `at`, whether or not it
+    /// caught a craft; the computer warns of it (read from the executables, static). Not hashed. Appended to preserve
+    /// event tags.
+    PauseLanded { owner: PlayerId, weapon: ContentKey, at: Vec3 },
+}
+
+impl SimEvent {
+    /// The unit hit and its attacker, when this is a hit the target registers: its alert, answer to the
+    /// attacker, under-attack voice, distress call and fleet timing follow such hits only. Not registered:
+    ///
+    /// - a shot of ordnance with `registerTargetHit = 0` ([`ContentDb::registers_target_hit`]);
+    /// - a hit that names no attacker: the ring of a self-destruct, a latinum load or a mine array;
+    /// - a repulsion wave's, but in Armada I ([`repulsion_wave_registers`]).
+    ///
+    /// An artillery round's ring names its shooter and no weapon, so it registers whatever its launcher's
+    /// `registerTargetHit` says (Armada II family: read from the executable and the hooks, static;
+    /// Armada I: inferred).
+    pub fn registered_hit(&self, db: Option<&ContentDb>) -> Option<(EntityId, EntityId)> {
+        match *self {
+            SimEvent::Hit { target, by, weapon, .. }
+                if by != EntityId::NONE
+                    && db.is_none_or(|db| {
+                        db.registers_target_hit(weapon)
+                            && (repulsion_wave_registers(db.profile()) || !db.weapon(weapon).is_some_and(is_repulsion_wave))
+                    }) => Some((target, by)),
+            _ => None,
+        }
+    }
+
+    /// The unit hit and its attacker, when this is a registered hit by an enemy: what the original keeps as the time
+    /// of a unit's last enemy hit. `enemies(target, attacker)` is `None` when one of the two is no longer in the
+    /// world. A shot whose shooter is gone does not count, but an artillery round's ring does, whoever fired it: the
+    /// original asks the shot for its shooter, while the ring carries a team, which STA64 does not keep (Armada II
+    /// family: read from the executable and the Roots hooks, static; Armada I and Native follow the same rule, unread).
+    pub fn enemy_hit(&self, db: Option<&ContentDb>, enemies: impl FnOnce(EntityId, EntityId) -> Option<bool>) -> Option<(EntityId, EntityId)> {
+        let (target, by) = self.registered_hit(db)?;
+        let ring = matches!(self, SimEvent::Hit { weapon, .. } if *weapon == ContentKey::NONE);
+        enemies(target, by).unwrap_or(ring).then_some((target, by))
+    }
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.

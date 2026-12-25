@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{Aip, ContentDb, MapDef, StrategicMap as Settings};
+use sta_content::{Aip, ContentDb, MapDef, Profile, StrategicMap as Settings};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TeamId, Tick, Vec3};
 use sta_sim::command::{CommandKind, Order};
 use sta_sim::setup::Controller;
@@ -202,8 +202,35 @@ fn a_hit_the_target_does_not_register_is_no_attack_for_a_fleet() {
         let mut ai = controller(&content(Profile::Fo4), "", false);
         let fleets = ai.fleets.as_mut().unwrap();
         let hit = SimEvent::Hit { target: EntityId(2), by: EntityId(9), weapon: db.key("fx_quiet").unwrap(), facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(0, 0) };
-        fleets.note_hits(&db, 10, &[hit]);
+        let units = [(2, ME, "fx_frigate", at(0, 0)), (9, FOE, "fx_frigate", at(200, 0))];
+        fleets.note_hits(&db, &view(&content(Profile::Fo4), 10, &units), &[hit]);
         assert_eq!(fleets.under_attack(EntityId(2), 10, ATTACK_HIT_WINDOW), registers);
+    }
+}
+
+/// Only an enemy's hit counts for a fleet. Of an attacker that is gone only an artillery ring counts (it names no
+/// weapon), not a shot; a blast that names no attacker does not. A later hit that does not count leaves the enemy's in place. Before: every hit counted.
+#[test]
+fn only_an_enemys_hit_is_an_attack_for_a_fleet() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let units = [(2, ME, "fx_frigate", at(0, 0)), (3, ME, "fx_frigate", at(100, 0)), (9, FOE, "fx_frigate", at(200, 0))];
+        let shot = db.key("fx_beam").unwrap();
+        let hit_with = |by: u32, weapon| SimEvent::Hit { target: EntityId(2), by: EntityId(by), weapon, facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(0, 0) };
+        let hit = |by: u32| hit_with(by, ContentKey::NONE);
+        for (by, weapon, counts) in [
+            (9, shot, true), (9, ContentKey::NONE, true), (3, shot, false), (3, ContentKey::NONE, false),
+            (77, shot, false), (77, ContentKey::NONE, true), (EntityId::NONE.0, ContentKey::NONE, false),
+        ] {
+            let mut ai = controller(&db, "", false);
+            let fleets = ai.fleets.as_mut().unwrap();
+            fleets.note_hits(&db, &view(&db, 10, &units), &[hit_with(by, weapon)]);
+            assert_eq!(fleets.under_attack(EntityId(2), 10, ATTACK_HIT_WINDOW), counts, "{profile:?}: by {by}, {weapon:?}");
+        }
+        let mut ai = controller(&db, "", false);
+        let fleets = ai.fleets.as_mut().unwrap();
+        fleets.note_hits(&db, &view(&db, 10, &units), &[hit(9), hit(3), hit(EntityId::NONE.0)]);
+        assert_eq!(fleets.hits.get(&EntityId(2)), Some(&(10, EntityId(9))), "{profile:?}");
     }
 }
 
@@ -707,5 +734,79 @@ fn roots_takes_a_colony_ship_out_of_its_fleet_on_a_colonize_order() {
         if roots {
             assert!(orders.iter().all(|o| !mentions(o, EntityId(1))), "{profile:?}: {orders:?}");
         }
+    }
+}
+
+/// Which owner a fleet asks of a disguised enemy: the shown one of an attacker, the real one of a
+/// station it besieges.
+#[test]
+fn a_disguise_covers_an_attacker_but_not_a_besieged_station() {
+    let db = content(Profile::Sta2Classic);
+    let units = [(1, ME, "fx_frigate", at(0, 0)), (3, ME, "fx_frigate", at(200, 0)), (8, FOE, "fx_station", at(900, 0)),
+        (9, FOE, "fx_frigate", at(300, 0))];
+    let hit = [SimEvent::Hit { target: EntityId(3), by: EntityId(9), weapon: ContentKey::NONE, facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(200, 0) }];
+    for (shown, sent) in [(FOE, true), (ME, false)] {
+        let mut ai = controller(&db, "", false);
+        found(&mut ai, FleetKind::Siege, &[1], at(0, 0));
+        let mut v = view(&db, 0, &units);
+        v.perceived_owners = vec![(EntityId(8), shown), (EntityId(9), shown)];
+        ai.observe_fleets(&v, &hit, &mut Vec::new());
+        let (mut s, fleets) = ai.step(&v).unwrap();
+        let mut fleet = fleets.fleets.swap_remove(0);
+        assert!(send_defenders(&mut fleet, fleets, &[EntityId(1)], EntityId(3), &mut s));
+        assert_eq!(!s.acts.is_empty(), sent, "shown {shown:?}");
+        list_defences(&mut fleet, &s, true);
+        assert_eq!(fleet.listed, [EntityId(8)], "shown {shown:?}");
+    }
+}
+
+/// A computer's ship whose fleet sends it at an enemy it cannot get at: once the sim has ended that
+/// attack, neither the planner nor the ship itself starts it again and again.
+#[test]
+fn a_fleet_does_not_start_an_attack_it_cannot_carry_out_over_and_over() {
+    use sta_content::{Region, RegionKind, RegionShape};
+    use sta_sim::command::{AlertState, Command, Edit};
+    use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    use sta_sim::{Sim, WorldSource};
+    const MINUTE: u64 = 60 * sta_core::TICK_HZ as u64;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let mut map = MapDef::empty();
+        map.bounds = BOUNDS;
+        // The enemy stands in the middle of a field wider than the guns reach.
+        map.regions = vec![Region { kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Sphere { centre: at(0, 0), radius: n(900) } }];
+        let seat = |id: PlayerId, control| PlayerSetup { id, team: TeamId(id.0), race: "fx".into(), control };
+        let setup = GameSetup {
+            seed: 5, map: Arc::new(map), content: Arc::clone(&db),
+            players: vec![seat(ME, Control::Ai(crate::skirmish::SKIRMISH.into())), seat(FOE, Control::Idle)],
+            options: GameOptions::default(),
+        };
+        let mut sim = Sim::from_setup(&setup);
+        let ahead = (Fixed::ONE, Fixed::ZERO);
+        let ship = sim.spawn_def(db.key("fx_frigate").unwrap(), ME, at(-1100, 0), ahead).unwrap();
+        let foe = sim.spawn_def(db.key("fx_miner").unwrap(), FOE, at(0, 0), ahead).unwrap();
+        sim.step(&[Edit::Alert(ship, AlertState::Red), Edit::Engines(foe, false)]
+            .map(|edit| Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(edit) }));
+        let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, ME).unwrap());
+        found(&mut ai, FleetKind::Attack, &[ship.0], at(-1100, 0));
+        ai.fleets.as_mut().unwrap().fleets[0].stage = Stage::MoveIn;
+        let (mut events, mut orders, mut attacked) = (Vec::new(), Vec::new(), Vec::new());
+        for tick in 0..8 * MINUTE {
+            let view = sim.view();
+            let mut out = Vec::new();
+            ai.think(&view, &events, &mut out);
+            orders.extend(out.iter().filter_map(|c| match &c.kind {
+                CommandKind::Order(o @ (Order::Attack { .. } | Order::AttackAny { .. })) if mentions(o, ship) => Some(tick),
+                _ => None,
+            }));
+            events = sim.step(&out).events;
+            if view.attrs.order_rows.iter().any(|row| row.unit == ship && row.attack.is_some()) {
+                attacked.push(tick);
+            }
+        }
+        let starts = attacked.windows(2).filter(|w| w[1] != w[0] + 1).count() + 1;
+        assert!(!orders.is_empty() && !attacked.is_empty(), "{profile:?}: the fleet attacks");
+        assert!(starts <= orders.len(), "{profile:?}: {starts} attacks on {} orders", orders.len());
+        assert!(attacked.last().is_some_and(|&t| t < 3 * MINUTE), "{profile:?}: attacks still at {:?}", attacked.last());
     }
 }

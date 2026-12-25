@@ -40,6 +40,15 @@ fn the_entry_voice_is_said_once_per_entry_for_types_one_and_two() {
 }
 
 #[test]
+fn a_match_loaded_inside_the_nebula_does_not_say_it_again() {
+    let mut s = sim_in(Profile::Sta2Classic, vec![neb("fx_danger", v(1000, 1000), 300)]);
+    let id = put(&mut s, "fx_cruiser", 1, v(1000, 1000));
+    assert_eq!(entries(&run(&mut s, 5), id), 1);
+    let mut loaded = Sim::from_snapshot(&s.snapshot(), s.content().cloned()).unwrap();
+    assert_eq!(entries(&run(&mut loaded, 5), id), 0);
+}
+
+#[test]
 fn a_craft_that_starts_inside_says_it_on_its_first_tick() {
     let mut s = sim_in(Profile::Sta2Classic, vec![neb("fx_danger", v(1000, 1000), 300)]);
     let id = put(&mut s, "fx_cruiser", 1, v(1000, 1000));

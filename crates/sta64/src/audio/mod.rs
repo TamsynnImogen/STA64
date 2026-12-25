@@ -18,6 +18,7 @@ mod event_gate;
 mod mixer;
 mod music;
 mod null;
+mod pause_warning;
 mod resilient;
 mod sfx;
 mod ui;
@@ -31,7 +32,11 @@ use bevy::prelude::*;
 use bevy::time::Real;
 
 pub use event_gate::{Admit, EventGate, EventInfo};
-pub use mixer::{AudioBackend, DistanceModel, Doppler, KiraAudio, ListenerClamp, MixBus, Mixer, Sound, SoundSystem, SourceMotion, StreamFault, Volumes};
+pub use mixer::{
+    AudioBackend, DistanceModel, Doppler, KiraAudio, ListenerClamp, Mixer, Sound, SoundSystem, SourceMotion,
+    StreamFault,
+};
+use crate::shared::sound::{MixBus, Volumes};
 pub use resilient::{Policy, Resilient};
 pub use music::{Context as MusicContext, MusicConfig, MusicPlugin};
 pub use null::{Call, CallLog, NullAudio};
@@ -40,7 +45,8 @@ pub use ui::{UiContext, UiSound, UiSoundPlugin, UiSounds};
 pub use voices::{VoiceConfig, VoiceNames, VoicePlugin};
 
 use crate::app::{GameSet, Mode};
-use crate::sim_link::{Bus, FadeScriptSound, PlayScriptSound, PlaySound, StopScriptSound, StopSounds};
+use crate::shared::sound::{ReportsSoundLengths, SoundMute, SoundStarted};
+use crate::sim_link::{Bus, EventMarker, EventShow, EventShown, FadeScriptSound, PlayScriptSound, PlaySound, StopScriptSound, StopSounds};
 
 /// Turns a bare sound name into decoded audio.
 pub trait SoundResolver: Send + Sync {
@@ -64,6 +70,11 @@ pub trait SoundResolver: Send + Sync {
     /// (or a resolver without tables).
     fn event(&self, _name: &str) -> Option<EventInfo> {
         None
+    }
+
+    /// What the event `name` shows beside its sound.
+    fn event_show(&self, _name: &str) -> EventShow {
+        EventShow::default()
     }
 
     /// The install's `audio.odf`; `None` when it has none (or the resolver reads no install).
@@ -107,25 +118,6 @@ pub struct AudioTestTones(pub bool);
 
 #[derive(Resource)]
 pub struct Resolver(pub Box<dyn SoundResolver>);
-
-/// What became of a sound request: the clip's length once it was resolved and handed to
-/// the backend, `None` when it resolved to nothing or the bus dropped it. A mission waiting for
-/// its message to end (`IsAudioMessageDone`) is answered from this (`ui::presentation`); the
-/// length is the clip's own (frames over sample rate), so it is the time the player hears.
-#[derive(Message, Debug, Clone, PartialEq)]
-pub struct SoundStarted {
-    pub name: String,
-    pub bus: Bus,
-    pub seconds: Option<f32>,
-    /// The stream's mission handle, for AudioMessage or script music.
-    pub script_id: Option<u32>,
-}
-
-/// Inserted by [`AudioPlugin`]: the audio layer reports [`SoundStarted`] for every request, so a
-/// mission's message ends when its clip does. Without it (a build with no audio layer) a message
-/// ends at once.
-#[derive(Resource, Debug, Default)]
-pub struct ReportsSoundLengths;
 
 /// The real resolver (CON-10): file names and event names through the install's
 /// sound tables, decoded once and cached. Owns its own mount of the install
@@ -200,6 +192,13 @@ impl SoundResolver for BankResolver {
         let id = self.bank.events.id(name.trim())?;
         let e = self.bank.events.by_id(id)?;
         Some(EventInfo { id, voice: e.voice, priority: e.priority(), interval: e.trigger_interval(), global: e.global })
+    }
+
+    fn event_show(&self, name: &str) -> EventShow {
+        self.bank.events.get(name.trim()).map_or_else(EventShow::default, |e| EventShow {
+            text: e.text.clone(),
+            marker: e.marker.map(|m| EventMarker { radius: m.radius, shrink: m.shrink, time: m.time, color: m.color }),
+        })
     }
 
     fn resolve(&mut self, name: &str) -> Option<Sound> {
@@ -281,15 +280,16 @@ impl Plugin for AudioPlugin {
             .add_message::<StopScriptSound>()
             .add_message::<FadeScriptSound>()
             .add_message::<SoundStarted>()
+            .add_message::<EventShown>()
             .init_resource::<ReportsSoundLengths>()
             .init_resource::<VoiceGate>()
             .init_resource::<Volumes>()
             .init_resource::<SoundMute>()
             .insert_resource(Resolver(Box::new(StubResolver::default())))
             .add_systems(Update, remount_sound.after(GameSet::Ui).before(GameSet::Audio)
-                .run_if(resource_exists_and_changed::<crate::viewer::Mounted>)
-                .run_if(not(resource_added::<crate::viewer::Mounted>)))
-            .add_systems(Update, (sync_volumes, sync_distance_model, sync_listener, play_sounds, move_sources, play_script_sounds, stop_sounds, stop_script_sounds, fade_script_sounds, audio_test_key).chain().in_set(GameSet::Audio));
+                .run_if(resource_exists_and_changed::<crate::shared::mounted::Mounted>)
+                .run_if(not(resource_added::<crate::shared::mounted::Mounted>)))
+            .add_systems(Update, (sync_volumes, sync_distance_model, sync_listener, play_sounds, move_sources, play_script_sounds, stop_sounds, stop_script_sounds, fade_script_sounds, audio_test_key).chain().in_set(GameSet::Audio).in_set(crate::app::AudioStep::Play));
         // Manual check: `sta64 --audio-test` plays a tone on each bus at startup, F9 repeats it.
         if tones {
             app.add_systems(Startup, test_tones);
@@ -300,46 +300,11 @@ impl Plugin for AudioPlugin {
 /// Follow the accepted mount before any music or effect resolves. A rejected
 /// menu choice never commits Mounted and must leave the current bank alone.
 /// Vfs clones share the layer indices and archive handles.
-fn remount_sound(mounted: Res<crate::viewer::Mounted>, mut resolver: ResMut<Resolver>, mut commands: Commands) {
+fn remount_sound(mounted: Res<crate::shared::mounted::Mounted>, mut resolver: ResMut<Resolver>, mut commands: Commands) {
     let mut fresh = BankResolver::new(mounted.0.clone());
     fresh.race = resolver.0.race();
     commands.insert_resource(fresh.ui_sounds());
     resolver.0 = Box::new(fresh);
-}
-
-/// A mission script's `MuteSounds(f)`: a linear multiplier on every sound the game makes (world
-/// and effect sounds, event voices, the ambient music) except the script's own streams
-/// (`AudioMessage`, `PlayMusic`), which stay at full level. Read from the Armada II executable,
-/// static: every sound's volume is its class volume times this unless it is a script stream; the
-/// engine's only writer is the script call, which the stock scripts pair with an un-mute. STA64
-/// resets it when the front end is entered. A movie's sound is on the UI bus too and so exempt
-/// (inferred, not measured: the mute exists to make room for the narration and the movie). STA64
-/// deviation: the HUD's click and error sounds are on the UI bus as well and are not scaled either.
-/// Applied to Armada I and the Fleet Operations family
-/// as well: not established there. Not measured on the running original.
-#[derive(Resource, Debug, Clone, Copy, PartialEq)]
-pub struct SoundMute(pub f32);
-
-impl Default for SoundMute {
-    fn default() -> Self {
-        Self(1.0)
-    }
-}
-
-impl SoundMute {
-    /// Sets the multiplier from a script's argument; a value that is not a number is ignored and
-    /// one outside 0 to 1 is held to it (a bus cannot be louder than the user set it).
-    pub fn set(&mut self, factor: f32) {
-        if factor.is_finite() {
-            self.0 = factor.clamp(0.0, 1.0);
-        }
-    }
-
-    /// The volumes the buses play at: the music, effect and voice buses carry the sounds the
-    /// multiplier applies to; the UI bus carries the script's streams (and menu clicks) and is exempt.
-    fn apply(self, v: &Volumes) -> Volumes {
-        Volumes { music: v.music * self.0, sfx: v.sfx * self.0, voice: v.voice * self.0, ..*v }
-    }
 }
 
 fn sync_volumes(volumes: Res<Volumes>, mute: Option<Res<SoundMute>>, mut mixer: NonSendMut<Mixer>, mut sent: Local<Option<Volumes>>) {
@@ -371,16 +336,30 @@ fn sync_distance_model(resolver: Res<Resolver>, mut mixer: NonSendMut<Mixer>, mu
     }
 }
 
+/// Which view the camera shows, for every system that places the listener.
+#[derive(bevy::ecs::system::SystemParam)]
+struct CameraView<'w> {
+    cine: Option<Res<'w, crate::shared::run::CineractiveState>>,
+    tactical: Option<Res<'w, crate::shared::camera::TacticalView>>,
+}
+
+impl CameraView<'_> {
+    /// Neither the tactical view nor a cineractive.
+    fn is_normal(&self) -> bool {
+        crate::render::units::overview_camera(self.tactical.as_deref(), self.cine.as_deref())
+    }
+}
+
 /// The listener: the camera's position and right-hand direction, and its velocity, the camera's movement over the
 /// frame's time (zero on the first frame and on a frame with no time), as every game of the Armada II family sets it
 /// each frame (read from the executables and hooks, static). The Fleet Operations games take the frame's game time
 /// ([`Doppler::in_game_time`]), so a camera sweep shifts more in a slower game and not at all in a paused one, and
 /// Fleet Operations 4 lowers the listener ([`mixer::listener_height`]); the velocity is the camera's own.
 fn sync_listener(
-    cam: Query<&GlobalTransform, crate::map::MainCamera>,
+    cam: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     time: Option<Res<Time<Real>>>,
     clock: Option<Res<crate::clock::AnimClock>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    camera: CameraView,
     resolver: Res<Resolver>,
     mut mixer: NonSendMut<Mixer>,
     mut last: Local<Option<[f32; 3]>>,
@@ -390,7 +369,7 @@ fn sync_listener(
         // Sounds are placed in map space; the renderer mirrors Z, so mirror the camera back.
         let (p, r) = (t.translation(), t.right());
         let pos = [p.x, p.y, -p.z];
-        let height = mixer::listener_height(resolver.0.profile(), p.y, crate::ui::presentation::cutscene_running(cine));
+        let height = mixer::listener_height(resolver.0.profile(), p.y, camera.is_normal());
         mixer.backend.set_listener([p.x, height, -p.z], [r.x, r.y, -r.z]);
         let rate = clock.filter(|_| doppler.is_some_and(|d| d.in_game_time())).map_or(1.0, |c| c.game_rate() as f32);
         let dt = time.map_or(0.0, |t| t.delta_secs()) * rate;
@@ -409,10 +388,10 @@ fn sync_listener(
 fn move_sources(
     link: Option<Res<crate::sim_link::SimLink>>,
     content: Option<Res<crate::sim_link::ContentRes>>,
-    local: Option<Res<crate::render::units::LocalPlayer>>,
-    cine: Option<Res<crate::ui::presentation::CineractiveState>>,
+    local: Option<Res<crate::shared::local_player::LocalPlayer>>,
+    camera: CameraView,
     cfg: Option<Res<sfx::SfxConfig>>,
-    cam: Query<&GlobalTransform, crate::map::MainCamera>,
+    cam: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     mut mixer: NonSendMut<Mixer>,
     mut last: Local<std::collections::HashMap<u32, SourceMotion>>,
 ) {
@@ -427,7 +406,7 @@ fn move_sources(
         return;
     }
     let view = link.curr();
-    let hearing = sfx::Hearing::new(view, local.and_then(|l| l.0), cine.as_deref(), profile, sfx::camera_map_pos(&cam), cfg.map_or(f32::INFINITY, |c| c.max_distance));
+    let hearing = sfx::Hearing::new(view, &content.0, local.and_then(|l| l.0), &camera, sfx::camera_map_pos(&cam), cfg.map_or(f32::INFINITY, |c| c.max_distance));
     for source in sources {
         let unit = view.unit(sta_sim::EntityId(source));
         let heard = unit.is_some_and(|u| hearing.hears(u.id, u.owner, &u.pos));
@@ -470,6 +449,7 @@ fn play_sounds(
     time: Option<Res<Time<Real>>>,
     mut gate: ResMut<VoiceGate>,
     mut started: MessageWriter<SoundStarted>,
+    mut shown: MessageWriter<EventShown>,
 ) {
     mixer.backend.advance(time.as_ref().map_or(0.0, |t| t.delta_secs_f64()));
     let now = time.map_or(0.0, |t| t.elapsed_secs_f64());
@@ -496,6 +476,9 @@ fn play_sounds(
         if m.bus == Bus::Voice {
             if let Some(info) = resolver.0.event(&m.name) {
                 if gate.0.trigger(now, &info) {
+                    if let Some(at) = m.at {
+                        shown.write(EventShown { at, show: resolver.0.event_show(&m.name) });
+                    }
                     events.push((m.name.clone(), info));
                 }
                 continue;
@@ -570,8 +553,8 @@ fn test_tones(mut out: MessageWriter<PlaySound>) {
     out.write_batch(tone_requests());
 }
 
-fn audio_test_key(keys: Option<Res<ButtonInput<KeyCode>>>, mut out: MessageWriter<PlaySound>) {
-    if keys.is_some_and(|k| k.just_pressed(KeyCode::F9)) {
+fn audio_test_key(keys: crate::shared::keys::FunctionKeys, mut out: MessageWriter<PlaySound>) {
+    if keys.just_pressed(KeyCode::F9) {
         out.write_batch(tone_requests());
     }
 }
@@ -597,14 +580,19 @@ mod tests {
                 Some(self.0)
             }
         }
-        let heard = |profile, speed: f64, paused: bool, preset: bool| {
+        #[derive(Clone, Copy, PartialEq)]
+        enum View { Normal, Tactical, Cineractive }
+        let heard = |profile, speed: f64, paused: bool, view: View| {
             let (mut app, log) = app();
             app.insert_resource(Resolver(Box::new(Game(profile))));
             let mut clock = crate::clock::AnimClock::default();
             clock.set_game_speed(speed);
             clock.set_paused(paused);
             app.insert_resource(clock);
-            app.insert_resource(crate::ui::presentation::CineractiveState { on: preset, skippable: false });
+            app.insert_resource(crate::shared::run::CineractiveState { on: view == View::Cineractive, skippable: false });
+            if view == View::Tactical {
+                app.insert_resource(crate::shared::camera::TacticalView::active_for_test());
+            }
             let mut time = Time::<Real>::default();
             time.update_with_duration(std::time::Duration::from_millis(500));
             time.update_with_duration(std::time::Duration::from_millis(500));
@@ -620,16 +608,18 @@ mod tests {
             (velocity, height)
         };
         use sta_content::Profile;
-        let (one, height) = heard(Profile::Fo4, 1.0, false, false);
+        let (one, height) = heard(Profile::Fo4, 1.0, false, View::Normal);
         assert!((one[0] - 20.0).abs() < 1e-3 && (one[1] - 40.0).abs() < 1e-3, "the camera's own height moves: {one:?}");
         assert!((height - 36.0).abs() < 1e-3, "{height}");
         // The same sweep in a game twice as fast covers half the distance per game second.
-        assert!((heard(Profile::Fo4, 2.0, false, false).0[0] - 10.0).abs() < 1e-3);
-        assert!((heard(Profile::Fo3, 2.0, false, false).0[0] - 10.0).abs() < 1e-3);
-        assert_eq!(heard(Profile::Fo4, 1.0, true, false).0, [0.0; 3], "no game time passes while paused");
-        assert!((heard(Profile::Sta2Classic, 2.0, false, false).0[0] - 20.0).abs() < 1e-3, "stock: real time (INTERIM)");
-        assert_eq!(heard(Profile::Fo4, 1.0, false, true).1, 120.0, "a preset view keeps the camera's height");
-        assert_eq!(heard(Profile::Sta2Classic, 1.0, false, false).1, 120.0);
+        assert!((heard(Profile::Fo4, 2.0, false, View::Normal).0[0] - 10.0).abs() < 1e-3);
+        assert!((heard(Profile::Fo3, 2.0, false, View::Normal).0[0] - 10.0).abs() < 1e-3);
+        assert_eq!(heard(Profile::Fo4, 1.0, true, View::Normal).0, [0.0; 3], "no game time passes while paused");
+        assert!((heard(Profile::Sta2Classic, 2.0, false, View::Normal).0[0] - 20.0).abs() < 1e-3, "stock: real time (INTERIM)");
+        for view in [View::Tactical, View::Cineractive] {
+            assert_eq!(heard(Profile::Fo4, 1.0, false, view).1, 120.0, "a preset view keeps the camera's height");
+        }
+        assert_eq!(heard(Profile::Sta2Classic, 1.0, false, View::Normal).1, 120.0);
     }
 
     #[test]
@@ -758,7 +748,7 @@ mod tests {
     }
 
     fn check_sound_remount(direct_data: bool) {
-        use crate::viewer::Mounted;
+        use crate::shared::mounted::Mounted;
         let dir = std::env::temp_dir().join(format!("sta64-voices-remount-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let data = dir.join("Data");
@@ -796,14 +786,14 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
-    /// Install-gated (`STA64_TEST_INSTALL`, a Roots install with the STA2 Classic mod; override the
-    /// folder with `STA64_TEST_MOD`): base mount, switch to the mod, switch back. For every race
+    /// Install-gated (`STA64_TEST_ROOTS_INSTALL`, a Roots install with the STA2 Classic mod; override the
+    /// folder with `STA64_TEST_ROOTS_MOD`): base mount, switch to the mod, switch back. For every race
     /// of the Instant Action list, the select and acknowledge events of its units resolve through
     /// the live resolver as they do on a fresh mount of the same layers. Prints the table.
     #[test]
     fn real_install_voices_follow_the_front_end_mod_switch() {
-        use crate::viewer::Mounted;
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+        use crate::shared::mounted::Mounted;
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
         let root = found.root_string();
         let modname = found.active_mod.clone().unwrap_or_else(|| "STA2 Classic Mod".into());
         let root = std::path::PathBuf::from(root);
@@ -928,7 +918,7 @@ mod tests {
         let (mut app, log) = app();
         app.world_mut().resource_mut::<Volumes>().music = 0.25;
         app.update();
-        assert_eq!(log.drain(), vec![Call::BusVolume { bus: MixBus::Music, volume: 0.25 }]);
+        assert_eq!(log.drain(), vec![Call::BusVolume { bus: crate::shared::sound::MixBus::Music, volume: 0.25 }]);
         app.update();
         assert!(log.calls().is_empty());
     }
@@ -949,17 +939,17 @@ mod tests {
             _ => None,
         });
         let user = *app.world().resource::<Volumes>();
-        assert_eq!(sent(MixBus::Sfx), Some(user.sfx * 0.37), "a weapon sound's bus is scaled");
-        assert_eq!(sent(MixBus::Voice), Some(user.voice * 0.37));
-        assert_eq!(sent(MixBus::Music), Some(user.music * 0.37));
-        assert_eq!(sent(MixBus::Ui), None, "the script's streams keep the user's level");
-        assert_eq!(sent(MixBus::Master), None);
-        assert_eq!(sent(MixBus::from(crate::media::MOVIE_BUS)), None, "a movie's sound keeps the user's level");
+        assert_eq!(sent(crate::shared::sound::MixBus::Sfx), Some(user.sfx * 0.37), "a weapon sound's bus is scaled");
+        assert_eq!(sent(crate::shared::sound::MixBus::Voice), Some(user.voice * 0.37));
+        assert_eq!(sent(crate::shared::sound::MixBus::Music), Some(user.music * 0.37));
+        assert_eq!(sent(crate::shared::sound::MixBus::Ui), None, "the script's streams keep the user's level");
+        assert_eq!(sent(crate::shared::sound::MixBus::Master), None);
+        assert_eq!(sent(crate::shared::sound::MixBus::from(crate::media::MOVIE_BUS)), None, "a movie's sound keeps the user's level");
         // Un-muting restores the user's levels.
         app.world_mut().resource_mut::<SoundMute>().set(1.0);
         app.update();
         let back = log.drain();
-        assert!(back.contains(&Call::BusVolume { bus: MixBus::Sfx, volume: user.sfx }), "{back:?}");
+        assert!(back.contains(&Call::BusVolume { bus: crate::shared::sound::MixBus::Sfx, volume: user.sfx }), "{back:?}");
     }
 
     #[test]
@@ -980,7 +970,7 @@ mod tests {
         app.insert_non_send(Mixer::new(Box::new(null)));
         app.add_plugins(AudioPlugin::default());
         app.update();
-        assert_eq!(log.drain().len(), MixBus::ALL.len());
+        assert_eq!(log.drain().len(), crate::shared::sound::MixBus::ALL.len());
     }
 
     #[test]

@@ -35,7 +35,8 @@ impl Maneuvers {
     }
 
     pub(crate) fn rows(&self) -> Vec<(EntityId, Maneuver)> {
-        self.0.iter().map(|(&actor, &row)| (actor, row)).collect()
+        let Maneuvers(rows) = self;
+        rows.iter().map(|(&actor, &row)| (actor, row)).collect()
     }
 
     pub(crate) fn from_rows(rows: Vec<(EntityId, Maneuver)>, enabled: bool, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {

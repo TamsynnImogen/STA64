@@ -1,28 +1,20 @@
-//! Point defence (AI-04): the skirmish AI switches a ship's or station's PD
-//! weapon on while it is under attack and off again once it has been quiet.
+//! Point defence (AI-04) under STA64's own rules: the skirmish AI switches a ship's or station's PD weapon on once
+//! an enemy hits it. In the other games the sim itself makes this choice with those of the other specials
+//! (`sta_sim`'s `specials::automatic`), so nothing is ordered here.
 //!
-//! Evidence (implements D5, D9): the PD weapon is a toggled special
-//! (`toggle = 1`, read from the data of Classic and FO 4.0). The original
-//! engine's special-weapon autonomy scores the weapon class with a utility
-//! that is zero unless the craft is under attack (read from the executable,
-//! static); the rule that consumes the score, and when the engine switches
-//! PD off, were not read and are not measured. The AIP data has no PD
-//! instruction. So this policy is STA64's own, built on that one fact:
-//! under attack (an enemy fired at it, or hit it) -> on if the pool can pay
-//! the weapon's cost; no attack for [`QUIET`] ticks -> off.
+//! The rule follows the originals' in what a hit is ([`SimEvent::enemy_hit`], in the last [`RECENT`] ticks) and in
+//! that the computer never switches point defence off again: only empty energy does. The allies the originals ask
+//! for are left out, our own choice. The pool must hold twice the weapon's cost, so that an emptied one does not
+//! make it flap.
 //!
-//! The AI reads the unit's own energy from the view and learns the switch
-//! from `SimEvent::PointDefenceChanged`; it sends `Order::Special` with
-//! [`sta_sim::specials::point_defence_slot`] (the unit's first PD weapon).
+//! The AI reads the unit's own energy from the view and learns the switch from `SimEvent::PointDefenceChanged`; it
+//! sends `Order::Special` with [`sta_sim::specials::point_defence_slot`] (the unit's first PD weapon).
 //!
-//! Limits, known: the view does not carry the PD switch, so a controller
-//! built mid-game (snapshot load, replay seek) or handed a unit whose PD is
-//! already on assumes it is off, and a script that toggles PD behind its
-//! back is not seen; a UI-31 seam field would fix this. The policy does not
-//! tell beam attacks (which PD cannot stop) from ordnance, and it asks for
-//! twice the weapon's cost in the pool before switching on again, so an
-//! emptied pool does not make it flap.
+//! Limits, known: a controller built mid-game (snapshot load, replay seek) or handed a unit whose PD is already on
+//! assumes it is off, and a script that toggles PD behind its back is not seen. The policy does not tell beam
+//! attacks (which PD cannot stop) from ordnance.
 
+use sta_content::Profile;
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick};
 use sta_sim::command::{Command, Order, Target};
 use sta_sim::specials::point_defence_slot;
@@ -30,40 +22,58 @@ use sta_sim::view::WorldView;
 use sta_sim::SimEvent;
 
 use super::SkirmishController;
+use super::fleets::enemies;
 
-/// Ticks without an attack before PD is switched off: three seconds.
-pub(super) const QUIET: Tick = 3 * TICK_HZ as Tick;
+/// How long a hit counts: one second, as in the originals.
+const RECENT: Tick = TICK_HZ as Tick;
+
+/// Whether this controller switches point defence on; else the sim chooses it.
+fn orders_point_defence(profile: Profile) -> bool {
+    match profile {
+        // Ours: the sim's choice of specials does not run here.
+        Profile::Native => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+    }
+}
 
 impl SkirmishController {
-    /// Note an attack on `target` at `tick`; the event stream is global, so
-    /// only own units are looked up later.
-    pub(super) fn note_attack(&mut self, tick: Tick, event: &SimEvent) {
-        self.pd_attacked.retain(|_, (t, _)| tick.saturating_sub(*t) < QUIET);
-        match event {
-            SimEvent::Fired { shooter, target: Target::Entity(t), .. } | SimEvent::Hit { by: shooter, target: t, .. } => {
-                self.pd_attacked.insert(*t, (tick, *shooter));
-            }
-            SimEvent::PointDefenceChanged { id, on } => {
-                if *on {
-                    self.pd_on.insert(*id);
-                } else {
-                    self.pd_on.remove(id);
+    /// Note the hits and switches among the events of the tick `view` closes.
+    pub(super) fn note_attacks(&mut self, view: &WorldView, events: &[SimEvent]) {
+        if !orders_point_defence(self.cfg.content.profile()) {
+            return;
+        }
+        let tick = view.tick;
+        self.pd_attacked.retain(|_, (t, _)| tick.saturating_sub(*t) < RECENT);
+        for event in events {
+            match *event {
+                SimEvent::PointDefenceChanged { id, on: true } => {
+                    self.pd_on.insert(id);
+                }
+                SimEvent::PointDefenceChanged { id, on: false } => {
+                    self.pd_on.remove(&id);
+                }
+                _ => {
+                    if let Some((target, by)) = event.enemy_hit(Some(&*self.cfg.content), |target, by| enemies(view, target, by)) {
+                        self.pd_attacked.insert(target, (tick, by));
+                    }
                 }
             }
-            _ => {}
         }
     }
 
-    /// Toggle PD on own units that have it.
-    pub(super) fn point_defence(&mut self, view: &WorldView, me: &sta_sim::view::PlayerView, out: &mut Vec<Command>) {
+    /// Switch PD on for own units that have it and were hit.
+    pub(super) fn point_defence(&mut self, view: &WorldView, out: &mut Vec<Command>) {
         let db = std::sync::Arc::clone(&self.cfg.content);
+        if !orders_point_defence(db.profile()) {
+            return;
+        }
         let seat = self.cfg.player;
         let tick = view.tick;
         let mut live: Vec<EntityId> = Vec::new();
         for u in view.units.iter().filter(|u| u.owner == seat) {
             live.push(u.id);
             // A special-forces craft gets no automatic special-weapon use (LUA-28).
-            if view.is_special_forces(u.id) {
+            if view.is_special_forces(u.id) || self.pd_on.contains(&u.id) || !self.pd_attacked.contains_key(&u.id) {
                 continue;
             }
             let Some(def) = db.unit(u.def) else { continue };
@@ -73,23 +83,7 @@ impl SkirmishController {
                 continue;
             }
             let cost = w.energy_cost;
-            // An attack counts when its shooter is an enemy of this seat.
-            let enemy = |shooter: EntityId| {
-                view.units
-                    .binary_search_by_key(&shooter, |s| s.id)
-                    .ok()
-                    .map(|i| view.units[i].owner)
-                    .is_some_and(|o| me.relations.iter().any(|&(p, r)| p == o && r == sta_sim::view::Relation::Enemy))
-            };
-            let attacked = self
-                .pd_attacked
-                .get(&u.id)
-                .is_some_and(|&(t, shooter)| tick.saturating_sub(t) < QUIET && enemy(shooter));
-            let on = self.pd_on.contains(&u.id);
-            let can_pay = u.energy.is_some_and(|[now, _]| now >= cost + cost && now > Fixed::ZERO);
-            // A weapon without `toggle` is not switched off by an order (R6): sending one would be
-            // refused on every think, so the AI leaves it on.
-            if (attacked && !on && can_pay) || (!attacked && on && w.toggle) {
+            if u.energy.is_some_and(|[now, _]| now >= cost + cost && now > Fixed::ZERO) {
                 let order = Order::Special { units: vec![u.id], slot, target: Target::None };
                 // No units in the record: a refused toggle must not clear the
                 // unit's move, attack or mining state (`absorb`).

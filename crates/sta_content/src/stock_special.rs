@@ -510,7 +510,7 @@ pub(crate) fn repulsion_wave(mut wave: Option<&mut Reader<'_>>, armada2: bool) -
 }
 
 /// Is this weapon's special the repulsion wave, whose numbers come from its explosion ODF?
-pub(crate) fn is_repulsion_wave(weapon: &crate::WeaponDef) -> bool {
+pub fn is_repulsion_wave(weapon: &crate::WeaponDef) -> bool {
     weapon.a2_special.is_some_and(|special| {
         matches!(special.effect, crate::A2Effect::Stock(StockSpecial::Repulsion { cone_cos: Some(_), .. }))
     })
@@ -660,6 +660,8 @@ pub(crate) fn parse(
         // reads through [`repulsion_wave`] (read from the executables, static).
         ("cannon", Some("repulsionwave")) => return Some(repulsion_wave(None, !a1)),
         ("areacannon", Some("holoemitter")) => StockSpecial::HoloEmitter,
+        // Armada I's area missile was not compared.
+        ("areamissile", Some("holoemitter")) if !a1 => StockSpecial::HoloEmitter,
         ("cannon", Some("nanitesordnance")) => StockSpecial::Nanites {
             ai_duration: sta_core::seconds_to_ticks(
                 ord.num("AIeffectTime").unwrap_or(10.0).max(0.0),
@@ -673,7 +675,9 @@ pub(crate) fn parse(
             shrink: 0,
             scale: Fixed::ONE,
         },
-        ("cannon", Some("utribeam")) => StockSpecial::Field {
+        // The beam makes the object, so the Fleet Operations cannon that fires one does it too
+        // (`crate::weapon` leaves it out for the stock engine).
+        ("cannon" | "cannonimp", Some("utribeam")) => StockSpecial::Field {
             kind: FieldKind::Ultritium,
             growth: ord.ticks("lifeSpan"),
             shrink: 0,

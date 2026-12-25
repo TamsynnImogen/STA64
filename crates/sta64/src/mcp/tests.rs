@@ -1,9 +1,10 @@
 use super::*;
+use crate::shared::mcp_seat::LEASE_TIME;
 use sta_content::map::MapObject;
-use sta_sim::command::LocalRouter;
+use sta_sim::command::{Command, CommandKind, LocalRouter, Order};
 use sta_sim::replay::Replay;
 use sta_sim::setup::{Control, Controller, GameOptions, GameSetup, PlayerSetup};
-use sta_sim::{EntityId, Fixed, Sim, TeamId, Vec3, WorldView};
+use sta_sim::{EntityId, Fixed, Sim, SimEvent, TeamId, Vec3, WorldView};
 
 const HUMAN: PlayerId = PlayerId(0);
 const COMPUTER: PlayerId = PlayerId(1);
@@ -185,6 +186,7 @@ fn expired_lease_drops_pending_orders() {
 fn stdio_client_observes_and_moves_a_ship_through_the_game_schedule() {
     use std::process::{Command as Process, Stdio};
     use std::thread;
+    use std::time::Duration;
 
     let endpoint = std::env::temp_dir().join(format!("sta64-mcp-game-{}.json", std::process::id()));
     let (link, db, ours, theirs) = match_link();

@@ -236,6 +236,9 @@ pub enum Order {
     A1SpecialAttack { caster: EntityId, slot: u8, target: Target },
     /// Place a station with one to three clockwise quarter turns about model up.
     BuildFacing { builder: EntityId, what: ContentKey, at: Vec3, turns: u8 },
+    /// The press of a special's button reached these craft too but leaves their weapon in `slot`
+    /// as it is (Armada II family): see [`crate::orders`]' `special_press`. Appended tag 39.
+    SpecialPressed { units: Vec<EntityId>, slot: u8 },
 }
 
 /// A manually selected Armada II combat flight pattern.
@@ -406,8 +409,9 @@ pub enum Edit {
     /// that tick (see [`crate::present`]).
     Present(crate::present::Presentation),
     /// A subsystem on or off (mission `Disable*` calls). `Engines` and
-    /// `Weapons` act like [`Edit::Engines`] / [`Edit::Weapons`]; `Shields` drops its pools
-    /// while off and resumes recharge when enabled (UI-47). `LifeSupport` and `Sensors`
+    /// `Weapons` act like [`Edit::Engines`] / [`Edit::Weapons`]; `Shields` stops
+    /// their recharge until enabled again; the shields left stay up, except in the Native profile,
+    /// which drops them. `LifeSupport` and `Sensors`
     /// switches are recorded (SIM-55; combat consequences remain incomplete).
     Subsystem(EntityId, Subsystem, bool),
     /// Alert state (mission `SetRedAlert` and friends). Rejected until a
@@ -431,8 +435,9 @@ pub enum Edit {
     /// Appended to preserve every existing postcard Edit tag.
     SpawnRequest { request: u64, odf: ContentKey, player: PlayerId, pos: Vec3, heading: (Fixed, Fixed) },
     /// Set absolute hull at application time without changing shields.
-    /// Clamped to 0..max hull, with the existing immortal floor (one hull,
-    /// bounded by max). Zero destroys a mortal target normally. Requires a
+    /// Not below 0, and held at the maximum, but a script's write to a craft or station of the Armada II
+    /// family has no upper limit. A unit that cannot die keeps a tenth of its maximum on a script's
+    /// write in that family, one point otherwise (`combat/rules.rs`). Zero destroys a mortal target normally. Requires a
     /// live target and SCRIPT/BENCH privileges; ordinary players are rejected.
     /// Appended to preserve every existing postcard Edit tag.
     Hull(EntityId, Fixed),
@@ -501,12 +506,12 @@ pub enum Edit {
     /// Appended tag 31.
     AllowAsTarget { id: EntityId, player: PlayerId, allowed: bool },
     /// Mission `CraftCanRepair` (SIM-58): false stops shield regeneration.
-    /// Craft only. Appended tag 32.
+    /// Craft; stations too in the Armada II family. Appended tag 32.
     CraftCanRepair(EntityId, bool),
-    /// Mission `ButItCanBeDerelicted` (SIM-58): stored, no derelict state yet.
-    /// Craft only. Appended tag 33.
+    /// Mission `ButItCanBeDerelicted` (SIM-58): a craft that cannot die may become derelict, and
+    /// its engines take damage. Craft; stations too in the Armada II family. Appended tag 33.
     DerelictAllowed(EntityId, bool),
-    /// Mission `CraftCanRecrew` (SIM-58): stored, no per-craft recrew yet.
+    /// Mission `CraftCanRecrew` (SIM-58): false keeps the craft from taking on crew.
     /// Craft only. Appended tag 34.
     CanRecrew(EntityId, bool),
     /// Mission `HideObject` (SIM-58): the hidden flag (drawing only in the
@@ -516,7 +521,7 @@ pub enum Edit {
     /// [`crate::switches::MAX_NAME_BYTES`] bytes; empty clears. Appended tag 36.
     Name(EntityId, String),
     /// Mission `SetSpecialForcesFlag` (SIM-58): the flag the original's script
-    /// order gate, assist and AI planner read. Craft only. Appended tag 37.
+    /// order gate, assist and AI planner read. Craft; stations too, but not in the Native profile. Appended tag 37.
     SpecialForces(EntityId, bool),
     /// Roots `Entity.maxHull =` (SIM-54): this unit's maximum hull. A negative
     /// value is accepted and ignored (the original keeps the old maximum);
@@ -531,9 +536,10 @@ pub enum Edit {
     /// Appended tag 39.
     MaxCrew(EntityId, Fixed),
     /// Roots `Entity.hullValue =` (SIM-54; A2 `SetCurrentHealth` and Roots `Entity.hull =` still send
-    /// [`Edit::Hull`], which clamps): the unit's
+    /// [`Edit::Hull`]): the unit's
     /// current hull in points, with no upper clamp (it may exceed the maximum).
-    /// An immortal unit ignores a lower value; zero or less leaves the least
+    /// A unit that cannot die keeps a tenth of its maximum in the Armada II family and ignores a lower
+    /// value elsewhere; zero or less leaves the least
     /// positive hull (the original does not destroy at 0, the next hit does).
     /// Rejected for a dying unit. SCRIPT/BENCH only. Appended tag 40.
     HullValue(EntityId, Fixed),
@@ -1383,6 +1389,7 @@ mod tests {
             (29, Order::StandDown { units: units.clone() }),
             (32, Order::TacticalAttackPoint { units: units.clone(), at: Vec3::ZERO }),
             (33, Order::TacticalAttack { units, target: EntityId(8) }),
+            (39, Order::SpecialPressed { units: vec![EntityId(7)], slot: 1 }),
             (34, Order::SetDiplomacy { to: PlayerId(2), relation: crate::view::Relation::Neutral }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();

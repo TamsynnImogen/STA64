@@ -8,13 +8,18 @@ pub(crate) mod cannon_targets;
 pub mod casualty;
 pub mod damage;
 pub mod dying;
+pub(crate) mod effect_objects;
 pub mod flight;
 pub(crate) mod fire_node;
 pub(crate) mod ordnance_motion;
+pub(crate) mod hit_condition;
 pub mod hit_roll;
+pub(crate) mod rules;
+pub(crate) mod system_rules;
 pub mod invalid_target;
 pub mod muzzle;
 pub mod pd;
+pub(crate) mod target_lists;
 pub mod targeting;
 pub mod weapons;
 #[cfg(test)]
@@ -26,6 +31,8 @@ mod artillery_defence_tests;
 mod boarding_tests;
 #[cfg(test)]
 mod casualty_tests;
+#[cfg(test)]
+mod rules_tests;
 #[cfg(test)]
 mod damage_tests;
 #[cfg(test)]
@@ -57,8 +64,16 @@ pub(crate) mod engine_timing_tests;
 #[cfg(test)]
 mod first_shot_tests;
 #[cfg(test)]
+mod automatic_target_tests;
+#[cfg(test)]
 mod targeting_tests;
 #[cfg(test)]
+mod lost_target_tests;
+#[cfg(test)]
 mod special_fire_tests;
+#[cfg(test)]
+mod shot_energy_tests;
+#[cfg(test)]
+mod granted_weapons_tests;
 #[cfg(test)]
 mod invalid_target_tests;

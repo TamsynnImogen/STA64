@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "If false, a hit does not draw the struck craft toward its attacker; events still fire"
 
 [support]
-status = "partial"
-note = "With 0 the struck object keeps no record of the hit in the engine: no last attacker, no enemy-hit time, no under-attack voice, no distress call (read from the hooks, static). STA64 skips the alert, the answer to the attacker, the invalid-target mark, the assist record, the computer player's distress calls and fleet timing, the under-attack voice and the after-combat line. Limit: the hooks still register an explosion's hit whatever its weapon says (read from the hooks, static); STA64 goes by the weapon alone, so such a blast draws no distress call or under-attack voice."
+status = "yes"
+note = "With 0 the struck object keeps no record of the hit in the engine: no last attacker, no enemy-hit time, no under-attack voice, no distress call (read from the hooks, static). STA64 skips the alert, the answer to the attacker, the invalid-target mark, the assist record, the computer player's distress calls, fleet timing and point defence, the under-attack voice and the after-combat line. An artillery round's explosion ring is registered whatever its weapon says, and the ring of a self-destruct, a latinum freighter or a mine array and a repulsion wave never (read from the executables and the hooks, static). Beams, a tractor and a holding beam included, follow the key like any ordnance (read from the hooks, static). STA64's own battle music counts such hits all the same. Accepted difference: an artillery round's ring whose shooter is gone (docs/DIFFERENCES.md)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

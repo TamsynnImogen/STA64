@@ -6,14 +6,21 @@ sources:
   - crates/sta_content/src/special_wave.rs
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/orders/flow.rs
+  - crates/sta_sim/src/orders/special_press.rs
   - crates/sta_sim/src/orders/a1_special_attack.rs
   - crates/sta_sim/src/combat/weapons.rs
+  - crates/sta_sim/src/combat/weapons/
+  - crates/sta_sim/src/combat/hit_condition.rs
   - crates/sta_content/src/stock_special.rs
   - crates/sta_content/src/weapon.rs
-  - crates/sta64/src/ui/hud/stock/drift.rs
+  - crates/sta_content/src/weapon/specials.rs
+  - crates/sta64_ui/src/ui/hud/stock/drift.rs
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/specials/stock.rs
   - crates/sta_sim/src/specials/a2.rs
+  - crates/sta_sim/src/specials/a2/
+  - crates/sta_sim/src/specials/automatic/rules.rs
+  - crates/sta_sim/src/specials/automatic/utility.rs
   - crates/sta_sim/src/combat/boarding.rs
   - crates/sta_sim/src/specials/fleet_ops4.rs
   - crates/sta_sim/src/specials/a2_federation.rs
@@ -21,22 +28,26 @@ sources:
   - crates/sta_sim/src/specials/mod.rs
   - crates/sta_sim/src/combat/pd.rs
   - crates/sta_sim/src/nebula/shields.rs
-  - crates/sta64/src/render/fx/stock_cloak.rs
-  - crates/sta64/src/ui/hud/stock/mod.rs
-  - crates/sta64/src/ui/hud/commands.rs
+  - crates/sta64_render/src/render/fx/stock_cloak.rs
+  - crates/sta64_ui/src/ui/hud/stock/mod.rs
+  - crates/sta64_ui/src/ui/hud/commands.rs
   - crates/sta_content/src/techtree.rs
-  - crates/sta64/src/ui/hud/model.rs
-  - crates/sta64/src/ui/hud/avatar.rs
+  - crates/sta64_ui/src/ui/hud/model.rs
+  - crates/sta64_ui/src/ui/hud/avatar.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/mine_array.rs
   - crates/sta_sim/src/mine_array.rs
   - crates/sta_sim/src/colony/beam.rs
   - crates/sta_sim/src/colony/mod.rs
   - crates/sta_sim/src/specials/a1.rs
+  - crates/sta_sim/src/specials/a1/mines.rs
+  - crates/sta_sim/src/specials/automatic.rs
+  - crates/sta_sim/src/specials/rules.rs
+  - crates/sta_sim/src/specials/ordnance_effects.rs
   - crates/sta_sim/src/specials/a1_support.rs
   - crates/sta_sim/src/specials/probe.rs
   - crates/sta_sim/src/sensors.rs
-  - crates/sta64/src/render/fog.rs
+  - crates/sta64_render/src/render/fog.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -47,6 +58,25 @@ import StatusBadge from '../../../../components/StatusBadge.astro';
 <StatusBadge status="works" />
 
 Part of [ODF files](../). The key table is on that page.
+
+## Temporal weapons
+
+A weapon whose ordnance has `classLabel = "temporal"` holds every craft and
+station within the ordnance's `Radius` for `lifeSpan` seconds. In the Armada II
+family (`sta2classic`, `fo3`, `fleetops4`, `fo4`) it spares only the firing ship
+and its allies: neutral and cloaked craft are held too. Armada I holds enemies
+that are not cloaked.
+
+In the Armada II family everything of the held object's own stands still: it
+does not move, turn or drift, its special energy, shields and hull do not
+recover, its cloaking device neither engages nor disengages, no crew leaves or
+boards it, and a yard, repair ship, station or freighter does no work. Its
+weapons do not reload, its special weapons do not get ready again, a resource
+weapon pays nothing, and nobody pushes it aside. When the time is up it goes on
+where it was, at the speed it had. Orders, mission scripts
+and their timers, nebula effects and shots in flight run on. Other timed effects
+on the held craft, such as a chant or a disabled system, stand still too, and a
+craft held while it is dying goes that much later.
 
 ## Special weapons that move ships
 
@@ -126,11 +156,52 @@ Part of [ODF files](../). The key table is on that page.
   these two classes read `maxTargets` and `hitCondition`. `maxTargets` caps the
   targets of one shot; without it the class's own built-in cap applies (not
   unlimited).
-  `hitCondition = 2` skips allies, `1` skips enemies, any other value skips
-  nobody, and neutral ships are never skipped. In the Armada II family the
-  weapon's target masks (`targetEnemyCraft` and its neighbours) still decide
-  which allies and enemies a special takes. Any other launcher ignores both
-  keys and takes every target it finds.
+  `hitCondition = 2` skips allies and `1` skips enemies; neutral ships pass
+  both, and `0` skips nobody, your own ships and stations included. In the
+  Armada II family the weapon's target masks (`targetEnemyCraft` and its
+  neighbours) do not limit whom such a special hits, and at `0` to `2` it hits
+  cloaked ships too; the masks still decide what the player can click where
+  `needTarget = 1`. Set `hitCondition = 2` on a harmful one to spare your own
+  side. An `areacannon` hits planets only with both `targetEnemyPlanets = 1` and
+  `targetEnemyPlanetsOnly = 1`, and then nothing else. Any other launcher ignores both keys and takes every
+  target it finds.
+
+  In the Armada II family such a special looks for its targets around its own
+  ship. With `needTarget = 1` the player still clicks a unit, but the click only
+  starts the launch: the clicked unit is hit only if the search finds it. The
+  `specialEnergyCost` is paid and the weapon reloads even when nobody is found.
+  In Fleet Operations and Roots both launchers ask
+  their `validTargets` of every unit they find.
+
+  From 3 up the value alone decides, whatever the target masks say, and neutral
+  ships are never hit. "Own" includes every ship of the caster's side.
+
+  | `hitCondition` | `areacannon` (Fleet Operations 3.x, 4 and Roots) | `areamissile` (Roots) |
+  |---|---|---|
+  | 3 | own, allied and enemy, not cloaked | own and allied with shields up but not full |
+  | 4 | own and allied, not cloaked | the same, with a damaged hull as well |
+  | 5 | enemy, not cloaked | own and allied with a damaged hull |
+  | 6 | own, allied and enemy | as 5 |
+  | 7 | own and allied | as 5 |
+  | 8 | enemy | as 5 |
+  | 9 and up | nobody | as 5 |
+  | negative | nobody | skips nobody |
+
+  "Not cloaked" leaves out a full cloak in Roots, and any cloak state, also one
+  still engaging or disengaging, in Fleet Operations 3.x and 4. The other
+  values take cloaked ships too. From 3 up the area cannon hits no enemy marked
+  invalid for its team. Stations count as ships throughout. Where the table
+  has no column for the profile, these values skip nobody.
+- **Hologram emitter** (`holoemitter` ordnance). A disguised unit shows the
+  caster's side for `specialValue` seconds. Launch it from an `areacannon`, or in
+  the Armada II family also from an `areamissile`; it acts at once and does not
+  fly. In the Armada II family it disguises ships and stations, but no unit of the
+  caster's own team, none that is disguised already and none whose class sets
+  `is_starbase = 1`; such a unit still takes one of the `maxTargets` places, but
+  does not count as hit. A unit it disguises gets a stop order: it drops its
+  attack, its course and its queued waypoints, and takes new orders. The
+  Armada I profile disguises ships only. Set `hitCondition = 2` to leave allies
+  alone.
 - **Containment breach** (`containbreach` ordnance, every game). On its first
   update with a target it switches that target's life support off for
   `specialValue` seconds, then removes itself: it acts at once, also from an
@@ -204,6 +275,44 @@ same ordnance (or neither has one); every Fleet Operations build also asks for
 the same `buttonSlot`. A weapon of a mode already in the list takes no place of
 its own.
 
+A special that a hit gives for a time (`extraWeapon`, `extraWeaponTime`) has the
+button after the ship's own ones. When the time is over, everything it does ends
+with it: its recharge, a regeneration, speed boost, aura or reflector it switched
+on, a self-destruct countdown, and its beam, gate, hologram or fusion. A ship
+whose countdown has already run out still blows up. Specials given later move up
+one button and keep running.
+
+### What a ship casts on its own
+
+A computer player's ships choose their specials themselves, and so do a human
+player's ships on medium or high special-weapon autonomy (on medium only with
+more than half of their special energy). A ship casts the ready special with
+the highest score. A computer player's team casts at an interval, best score
+first; a human player's ships do not wait for one another. In Armada II, Fleet
+Operations and Roots a ship on a move or a guard chooses only within 750 of the
+end of its way (on medium autonomy anywhere); a standing one always may. A
+special that needs no target (`needTarget = 0`) is chosen there only while the
+nearest enemy is within its `range`, unless it has `targetAlliedCraft = 1`.
+
+In Armada II, Fleet Operations and Roots, a special that only does damage
+scores its ordnance's `damageBase` divided by the `specialEnergyCost`. One
+that costs nothing comes before every other special, so give a strong damage
+special a cost if the ship should keep using its other specials.
+
+A `special` point defence is one of these choices. It is switched on only with
+at least three allies near, and:
+
+- in Armada II and the Fleet Operations profiles after an enemy hit in the last
+  second, with a drawn score between a half and one;
+- in Armada I after such a hit, or else by half the summed `attackPower` of the
+  enemies near.
+
+Nobody switches it off again but the empty special energy, and while it is on
+the ship chooses no other special. An `OrdnanceDefenseWeapon` is left to
+orders, with one exception: in Roots one without a `specialEnergyCost` is
+switched on as soon as the ship may choose. Give it a cost if the ship should
+use its other specials.
+
 ### Several ships selected
 
 The palette has its own special list, twelve places in stock Armada II and
@@ -226,11 +335,17 @@ weapon of that mode. For a ship that cannot fire now:
   down the order is kept, until they are back, another order comes or the target
   is lost.
 - Ram weapons, transwarp drives and terrain artillery follow the same rule. A
-  ship whose weapon needs several ships (`multiReqClass0`) keeps its orders, as
-  in the original.
+  ship whose weapon needs several ships (`multiReqClass0`) and that is ordered
+  at a target keeps its orders.
+
+The press is an order to all of these ships, even when nothing fires. A ship
+that attacks a target forgets it and goes on attacking whatever enemy it finds;
+a special order still waiting for its target is dropped; and unless the weapon
+sets `warpEnable` a ship at warp drops to impulse speed. A move or another task
+goes on.
 
 If any of those ships has the weapon switched on, a press switches it off on those ships and leaves the
-others alone. Hold Shift to switch it on instead. Only ships that can fire the
+weapons of the others alone. Hold Shift to switch it on instead. Only ships that can fire the
 weapon now count for the button's light: in stock Armada II all of them must
 have it on for the button to light up, in Fleet Operations one is enough. A
 ship that cannot fire it now (out of energy, recharging, weapons down) neither
@@ -266,6 +381,12 @@ Not yet in STA64: the unit under the cursor when a special's hotkey is pressed
 is left out of the merge and taken as the target, and decides by the weapon's
 target keys whether the button shows.
 
+Also not yet in STA64: a special weapon has a button and an effect only when
+STA64 knows its launcher class together with its ordnance class. In the
+originals any launcher with `special = 1` gets a button and fires the ordnance
+it names. Missing are mainly a plain `launcher` or a `cannonimp` with an
+ordinary damaging shot.
+
 Armada I places its specials on the rail at 1 to 5 instead, and Native shows
 every special except one with `buttonSlot = -1`, ordered by slot, and a
 selection of several ships shows only the specials every ship has at the same
@@ -277,24 +398,29 @@ In the Armada II family and every Fleet Operations build, ordering a special
 weapon changes what the craft is doing, by keys of the weapon:
 
 - `warpEnable` (absent: off). A special on a weapon without it ends the
-  craft's warp. The special order replaces the craft's movement and attack
-  orders. A freighter's Mine order turned attack (`weaponIndexForShips`) ends
+  craft's warp. A special ordered at a target replaces the craft's movement and
+  attack orders; after one without a target a move goes on at impulse speed. A freighter's Mine order turned attack (`weaponIndexForShips`) ends
   a warp move with the course it replaces, and a weapon without the key drops
   the warp even when a running beam keeps the order as it was.
 - A special ordered at a unit or a point out of reach is kept: the craft closes
   in and fires once in reach, then takes the follow-up below. A new order
-  cancels it. If the special is not ready when the craft comes in reach (its
+  cancels it. A craft that cannot move, or a station, waits until the target
+  comes into reach. A cease-fire that the weapon does not override turns the
+  waiting order into a stop. If the special is not ready when the craft comes in reach (its
   reload still runs, or it lacks special energy or ammunition), nothing fires
   and the order ends there, with the same follow-up. A fully cloaked craft whose
   weapon does not set `cloakEnable` decloaks once in reach and then fires; for a
   special at a point only Roots does so.
-- `switchToAttack` (absent: on). Once the special has fired, an enemy target
+- `switchToAttack` (absent: on). Once a special ordered at a target has fired,
+  an enemy target
   whose ordnance does not set `forceInvalidateTarget` becomes an attack order
   on it; any other special becomes an attack order without a target, which a
   craft with a regular weapon takes when its class has the COMBAT type bit
   (`combat = 1`). With the
   key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
-  leaves its order alone (a cloak stops a craft that is in an attack state).
+  leaves its order alone. A special without a target has no follow-up: the craft
+  goes on with what it was doing, an attack without its ordered target. Such an
+  attack does not bring a cloaked craft out of its cloak.
 - `beneficial` (absent: off). While a special ordered at a unit waits to fire,
   the craft's regular weapons take that unit as their target only when the
   special is not beneficial, the unit is visible to the craft's owner and no
@@ -331,8 +457,10 @@ weapon changes what the craft is doing, by keys of the weapon:
 no new target, switches it off (every game). The wormhole generator class
 starts with it on, and the cloak, cloak detection, reflection, regeneration,
 speed boost, area-effect, hologram and toggled-beam classes always have it on,
-whatever the file says. With `toggle = 0` a second order leaves point defence
-on, and it goes off only when its special energy runs out; a regeneration,
+whatever the file says. In the Armada II family switching point defence on
+takes its full `specialEnergyCost`, and while a reflector or a `special` point
+defence is on, a computer ship picks no other special. With `toggle = 0` a
+second order leaves point defence on, and it goes off only when its special energy runs out; a regeneration,
 speed boost or area effect goes off on a second order because its class forces
 the key. A self-destruct countdown is the exception: its class leaves `toggle`
 off, yet a second order cancels the countdown.
@@ -360,6 +488,21 @@ reach the gate closes at once, and on arrival the craft opens a gate at the new
 point if the weapon is ready and its energy is there. With `needTarget = 0` the
 repeat is ignored. A gate weapon that leaves `needTarget` out, and a running
 fusion, still refuse such an order in STA64.
+
+A new ship's special does not start ready. In every Armada II game its first wait
+is a random share of `shotDelay`, drawn when the ship appears. The Fleet Operations 4.0
+and Roots profiles (`fleetops4` and `fo4`) read `initialShotDelayModifier` for it:
+
+| `initialShotDelayModifier` | first wait |
+|---|---|
+| `0` | none, ready at once |
+| above 0, for example `0.5` | that share of `shotDelay` |
+| below 0, for example `-0.5` | a random time up to that share of `shotDelay` |
+| left out | as `-1`: a random time up to the whole `shotDelay` |
+
+Until the wait is over an order in reach is used up without a shot. The same
+holds for replacement weapons (`replaceweapon`). A ship that replaces another
+takes over the wait of a weapon with `preserveStatus = 1`.
 
 The reload a special's shot or a toggled weapon's switch-on starts is timed as
 a regular weapon's (Armada II family): `shotDelay`, shortened or stretched by
@@ -448,26 +591,33 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   ship's regular weapons from the engage to the end of the disengage. In
   `sta2classic`, `fo3`, `fleetops4` and `fo4` special weapons are ordered as
   usual while the cloak engages or disengages; from a full cloak only one
-  with `cloakEnable` may be fired or switched on. A computer player picks
+  with `cloakEnable` may be fired or switched on. The key does nothing for an
+  ordinary weapon: a full cloak holds it with the key or without. A computer player picks
   only `cloakEnable` specials in every cloak state. The engage switches off
-  every toggled-on weapon except the cloak: a toggled point defence,
-  switched-on auras and boosts, sustained beams. Point defence does not read
+  every toggled-on weapon except the cloak: a toggled point defence, a
+  reflector (which may be switched on again and then stays on), switched-on
+  auras and boosts, sustained beams. Point defence does not read
   the cloak's hold: the Fleet Operations ordnance defence keeps firing from a
   full cloak, and a toggled point defence switched on again (with
   `cloakEnable`, from a full cloak) fires too, unless the weapons system is
   destroyed or a mission script switched the weapons off. A weapons system
   destroyed during a cloak stays off when the cloak's hold lifts. In
-  `sta1classic` and `fo4` weapons a script switches off during a cloak stay
-  off after it (in `fo4` an interim rule, derived from the shared weapons
-  switch).
+  every original game weapons a script switches off during a cloak stay off
+  after it.
 - Inside an allied cloak enhancer's range (`sta2classic`, `fo3`, `fleetops4`,
   `fo4`), every ship that is able to cloak (device researched, enough special
   energy for its cost, weapons system on), cloaked or not, has every cloak fire
-  gate open in every cloak state, and firing does not decloak it. The original
+  gate open in every cloak state, for ordinary weapons, specials and a toggled
+  point defence, `cloakEnable` or not, and firing does not decloak it. The original
   keeps this a short time after the ship leaves the range; STA64 ends it at
   once for now.
-- Mines in `sta2classic`, `fo3`, `fleetops4` and `fo4` ignore a ship whose
-  cloak engages, is cloaked or disengages.
+- Mines in `sta2classic`, `fo3`, `fleetops4` and `fo4`, anti-matter and gravity
+  mines alike, ignore a ship whose cloak engages, is cloaked or disengages.
+  They also ignore neutral units, derelicts and units that do not count the
+  mine's owner as an enemy; a unit under a hologram answers as the team it
+  shows. A unit with `invalidAsTarget` is taken like any other. `detectRadius` is measured to the target's hull,
+  not its centre. With `canAttackStations = 0` on the mine they leave out
+  units whose class sets `is_starbase`; without the key they take them too.
 - A nebula with `disableCloak` decloaks a fully cloaked ship. An engaging ship
   finishes its engage first in `sta2classic`; the Fleet Operations profiles
   take an engaging cloak straight into a full disengage; `sta1classic` stops
@@ -509,8 +659,14 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   cloaked texture and the enhanced-cloak light are not drawn yet. A mission's
   immediate cloak shows the cloaked opacity at once, with no ramp, also when it
   cuts short an engage that was under way.
-- The cloak button is ignored while a stock device is still engaging or
-  disengaging (the Fleet Operations cloak keeps it, see below). A decloak order from a mission script is ignored while engaging
+- `shotDelay` and `initialShotDelayModifier` do nothing on the two stock device
+  classes: the ship may decloak on the tick its cloak is full, and cloak again
+  on the tick it is visible.
+- A cloak button press while the device engages is kept: the ship finishes
+  cloaking and then decloaks. A press while it disengages is kept too, and the
+  ship engages again once it is visible. Several presses count as one, and any
+  decloak uses it up.
+- A decloak order from a mission script is ignored while engaging
   in `sta1classic`, `sta2classic` and `native`; in the Fleet Operations
   profiles it lets the engage finish and starts a full disengage at once.
 
@@ -520,15 +676,16 @@ In the Fleet Operations profiles (`fo3`, `fleetops4`, `fo4`) the
 - A request without enough special energy stays pending and engages as soon as
   the pool holds `specialEnergyCost`. The stock device classes drop it.
 - After a decloak the cloak cannot engage again until its `shotDelay` has run
-  out; requests in that time are dropped, not kept. The wait is timed as a
+  out, counted from the start of the decloak; requests in that time are
+  dropped, not kept. This is its only wait: a new ship may cloak at once, and a
+  full cloak may be dropped at once. In `fleetops4` and `fo4` the button shows
+  the wait as a clock sweep. The wait is timed as a
   shot's reload: the team's weapon reload upgrades, the shot's random spread
   where the profile has one and, where crew slows reloads
   (`crewAffectsWeaponDelay`), a weakened crew stretch it.
   `ignoreShotDelayEffects` does not change it.
-- A cloak button press while the cloak engages is kept, and the ship decloaks
-  on the tick after the cloak completes. A press while it disengages is kept
-  once the `shotDelay` wait has run, and the ship engages again as soon as it
-  is visible. A mission's immediate cloak keeps a request that was waiting:
+- A cloak button press while it disengages is kept only once the `shotDelay`
+  wait has run. A mission's immediate cloak keeps a request that was waiting:
   the ship then starts to decloak on the next tick, unless the wait still runs.
 - A fully cloaked ship whose device its team no longer has researched decloaks
   on the next tick.
@@ -633,6 +790,41 @@ crew use costs. The detector, repair, sleeper agent and sabotage classes
 still read those costs. Special energy, cloak drain and unit construction
 costs follow their own rules.
 
+### Ram weapons
+
+A ram (`classLabel = "ramweapon"`, Fleet Operations and Roots) has no test of
+contact. The ship flies at its target and strikes as soon as the target is
+within the weapon's `range` plus the class radii of both ships, the reach of any
+other weapon. Without `range` that is the weapon class's default. A small
+`range` makes the ship strike closer to the hull. If the weapon has a fire arc,
+the run goes on until the target is inside it; a target too close to turn to can
+leave the ship standing.
+
+### A regeneration given by a hit
+
+A hit with `extraWeapon` can give a unit a weapon of class `regeneration` that
+does not set `special`. It has no button: the unit switches it by itself, once
+on every update, in a fight or not. `regenModifier` is the hull and shield
+points a second while it is on, and it also repairs the ship's systems.
+
+- A unit with special energy is healed only half the time, so at half of
+  `regenModifier`.
+- A unit without special energy is healed at the full `regenModifier`.
+- `specialEnergyCost` is paid per second while it is on. A unit with less
+  energy than that cannot switch it on.
+- **While the unit's weapons are switched off, nothing switches the
+  regeneration.** If it was off at that moment, it heals nothing until the
+  weapons come back on. If it was on, it stays on and heals at the full rate,
+  also on a unit with special energy, until the hull and shields are full, the
+  energy is gone or the gift ends. This looks odd, but it is what the original
+  does.
+- It ends with the gift (`extraWeaponTime`), switched on or not.
+
+This was measured in Roots; Fleet Operations 3.x and 4.0 are inferred from the
+same engine class. Not measured: a station, a unit whose weapon system is
+destroyed, and a cloaked unit whose cloak does not let the weapon fire (STA64
+treats the last two like weapons switched off).
+
 ## Nanites: the scrambled HUD
 
 A `nanitesordnance` hit on a computer player stops its orders for
@@ -672,7 +864,7 @@ not a special (`special = 0`) and whose ordnance has
 `classLabel = "probetorpedo"` fires probes. When its shot timer (`shotDelay`)
 allows, it picks every craft and station within its `range` along each ground
 axis (a square around the carrier; not the carrier itself, up to `maxTargets`,
-skipping enemies with `hitCondition = 1` and allies with `hitCondition = 2`)
+past its `hitCondition` and `validTargets`, see the area launchers above)
 and fires one probe from the carrier at each.
 With none in reach it fires one probe at a point `range` away.
 

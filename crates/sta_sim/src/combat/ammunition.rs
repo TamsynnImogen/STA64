@@ -167,9 +167,10 @@ impl Ammunition {
     }
 
     pub(crate) fn record(&self) -> Record {
+        let Ammunition { spent, activity } = self;
         Record {
-            spent: self.spent.iter().map(|(&id, &row)| (id, row)).collect(),
-            activity: self.activity.iter().map(|(&id, &row)| (id, row)).collect(),
+            spent: spent.iter().map(|(&id, &row)| (id, row)).collect(),
+            activity: activity.iter().map(|(&id, &row)| (id, row)).collect(),
         }
     }
 
@@ -334,5 +335,17 @@ mod tests {
             assert_eq!(restored.step(&[]).events, sim.step(&[]).events);
         }
         assert_eq!(sim.view().ammunition.resupply_target(provider, 0), None);
+    }
+
+    /// A provider or the craft it supplies changes sides.
+    #[test]
+    fn a_unit_being_supplied_or_its_provider_changes_sides() {
+        let (db, mut sim) = setup();
+        let provider = sim.spawn_def(db.key("carrier").unwrap(), PlayerId(0), Vec3::ZERO, AHEAD).unwrap();
+        let def = db.unit(db.key("fighter").unwrap()).unwrap();
+        let craft = sim.spawn_def(def.key, PlayerId(0), at(0, 20, 40), AHEAD).unwrap();
+        assert!(sim.weapons.ammunition.spend(sim.units.get(craft).unwrap(), def, [Fixed::ZERO, Fixed::ZERO, Fixed::ONE]));
+        let supplied = |s: &Sim| s.view().ammunition.resupply_target(provider, 0) == Some(craft);
+        crate::snapshot::hand_over::Scene { what: "resupply", units: &[provider, craft], state: &supplied, ticks: [30, 30], after: 3 }.hand_over(sim);
     }
 }

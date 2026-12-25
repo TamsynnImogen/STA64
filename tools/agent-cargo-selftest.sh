@@ -3,7 +3,7 @@
 # resolution through --dry-run, plus a real lock-contention check that runs
 # no cargo (a fake `cargo` on PATH). Usage: tools/agent-cargo-selftest.sh
 set -u
-unset STA64_QUEUE STA64_QUEUE_KEY STA64_QUEUE_ACTIVE STA64_QUEUE_STALE STA64_MOLD STA64_LOCK_WAIT STA64_LOCK_DIR RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC_WRAPPER CARGO_BUILD_JOBS STA64_INCREMENTAL CARGO_INCREMENTAL
+unset CARGO_TARGET_DIR STA64_QUEUE STA64_QUEUE_KEY STA64_QUEUE_ACTIVE STA64_QUEUE_STALE STA64_MOLD STA64_LOCK_WAIT STA64_LOCK_DIR RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC_WRAPPER CARGO_BUILD_JOBS STA64_INCREMENTAL CARGO_INCREMENTAL
 here=$(cd "$(dirname "$0")" && pwd)
 w=$here/agent-cargo
 fails=0
@@ -30,8 +30,9 @@ o=$(dry check -psta64);              expect heavy-psta64 "$o" "class:  heavy"
 o=$(dry test -p sta_sim -p sta64);   expect heavy-mixed "$o" "class:  heavy"
 o=$(dry check --workspace --all-targets); expect check-class "$o" "class:  check"
 expect check-lock "$o" "check.lock"; expect check-target "$o" "target-check"
+refute check-no-env "$o" "env:    CARGO_TARGET_DIR="; expect check-cfg "$o" "build.target-dir"
 expect check-stamp-dry "$o" "stamp:  "
-o=$(STA64_CHECK_DIR=/z/cd dry check --workspace); expect check-dir-override "$o" "CARGO_TARGET_DIR=/z/cd"
+o=$(STA64_CHECK_DIR=/z/cd dry check --workspace); expect check-dir-override "$o" "build.target-dir=\\\"/z/cd\\\""
 o=$(dry test --workspace);           expect ws-test-heavy "$o" "class:  heavy"; refute ws-test-target "$o" "target-check"
 o=$(dry --light build -p sta64);     expect forced-light "$o" "class:  light"
 o=$(dry --heavy test -p sta_sim);    expect forced-heavy "$o" "class:  heavy"; expect heavy-lock "$o" "heavy.lock"
@@ -50,6 +51,24 @@ o=$(dry --no-queue --heavy check -p x); expect no-queue-flag "$o" "queue:  off"
 o=$(STA64_QUEUE=0 dry --queue --heavy check -p x); expect queue-flag "$o" "queue:  $tmp/locks/queue/heavy"
 o=$(dry --bench ./a2test run hud);   expect bench-class "$o" "class:  bench"; expect bench-lock "$o" "bench.lock (shared)"
 expect bench-cmd "$o" "cmd:    ./a2test run hud"; refute bench-no-cargo "$o" "CARGO_INCREMENTAL"
+
+# Build folder (see "Build folder and the sccache key" in tools/agent-cargo): the
+# variable never reaches cargo, the folder does, as configuration.
+o=$(CARGO_TARGET_DIR=/b/one dry check -p sta_sim); expect tdir-cfg "$o" "cargo --config build.target-dir=\\\"/b/one\\\" check -p sta_sim"
+expect tdir-unset "$o" "unset CARGO_TARGET_DIR"; refute tdir-not-env "$o" "env:    CARGO_TARGET_DIR="
+o=$(CARGO_TARGET_DIR=rel/x dry check -p sta_sim); expect tdir-relative "$o" "build.target-dir=\\\"$PWD/rel/x\\\""
+o=$(CARGO_TARGET_DIR=/b/one dry +nightly check -p sta_sim); expect tdir-toolchain "$o" "cargo +nightly --config build.target-dir="
+o=$(dry check -p sta_sim); expect tdir-none "$o" "cmd:    cargo check -p sta_sim"; expect tdir-none-unset "$o" "unset CARGO_TARGET_DIR"
+# clippy does not hand --config on to its inner check: it gets the folder as a flag too, unless the caller gave one.
+o=$(CARGO_TARGET_DIR=/b/one dry clippy -p sta_sim); expect tdir-clippy "$o" "build.target-dir=\\\"/b/one\\\" clippy --target-dir /b/one -p sta_sim"
+o=$(CARGO_TARGET_DIR=/b/one dry +nightly clippy -p sta_sim); expect tdir-clippy-toolchain "$o" "clippy --target-dir /b/one -p sta_sim"
+o=$(CARGO_TARGET_DIR=/b/one dry clippy -p sta_sim --target-dir /b/flag); expect tdir-clippy-flag "$o" "clippy -p sta_sim --target-dir /b/flag"; refute tdir-clippy-flag-once "$o" "--target-dir /b/one"
+o=$(CARGO_TARGET_DIR=/b/one dry clippy --target-dir=/b/flag -p sta_sim); expect tdir-clippy-flag-eq "$o" "clippy --target-dir=/b/flag -p sta_sim"; refute tdir-clippy-flag-eq-once "$o" "--target-dir /b/one"
+o=$(CARGO_TARGET_DIR=/b/one dry clippy -p sta_sim -- --target-dir /b/arg); expect tdir-clippy-dashdash "$o" "clippy --target-dir /b/one -p sta_sim -- --target-dir /b/arg"
+o=$(CARGO_TARGET_DIR=/b/one dry test -p sta_sim -- clippy); expect tdir-clippy-arg "$o" "test -p sta_sim -- clippy"; refute tdir-clippy-arg-unchanged "$o" "--target-dir"
+o=$(CARGO_TARGET_DIR=/b/one dry check -p sta_sim); refute tdir-other-unchanged "$o" "--target-dir"
+o=$(dry clippy -p sta_sim); expect tdir-clippy-none "$o" "cmd:    cargo clippy -p sta_sim"
+o=$(CARGO_TARGET_DIR=/b/one dry --bench ./a2test run hud); refute tdir-bench "$o" "target-dir"; refute tdir-bench-unset "$o" "unset CARGO_TARGET_DIR"; expect tdir-bench-cmd "$o" "cmd:    ./a2test run hud"
 
 # Incremental knob (opt-in): default keeps CARGO_INCREMENTAL=0; the knob leaves it unset.
 o=$(dry check -p sta_sim);                       expect incr-default "$o" "CARGO_INCREMENTAL=0"; refute incr-default-unset "$o" "unset CARGO_INCREMENTAL"
@@ -91,6 +110,20 @@ if command -v flock >/dev/null 2>&1; then
   o=$(CARGO_INCREMENTAL=1 run "$w" --incremental --light check -p x); expect child-incr-caller1 "$o" "child CARGO_INCREMENTAL=absent"
   o=$(STA64_INCREMENTAL=1 CARGO_INCREMENTAL=1 run "$w" --check check -p x); expect child-incr-check "$o" "child CARGO_INCREMENTAL=0"
   expect child-incr-check-notice "$o" "incremental ignored"
+  # The child's build folder: the variable is absent, the folder is the --config argument;
+  # a caller's --target-dir stays in the arguments (cargo lets the flag win); check uses the shared folder.
+  printf '#!/bin/sh\necho "child CARGO_TARGET_DIR=${CARGO_TARGET_DIR-absent}"\necho "child args: $*"\n' > "$tmp/bin/cargo"; chmod +x "$tmp/bin/cargo"
+  o=$(CARGO_TARGET_DIR=/b/two run "$w" --light check -p x)
+  expect child-tdir-absent "$o" "child CARGO_TARGET_DIR=absent"; expect child-tdir-cfg "$o" 'child args: --config build.target-dir="/b/two" check -p x'
+  o=$(CARGO_TARGET_DIR=/b/two run "$w" --light check -p x --target-dir /b/flag)
+  expect child-flag-wins "$o" 'check -p x --target-dir /b/flag'
+  o=$(CARGO_TARGET_DIR='/b/we ird"d' run "$w" --light check -p x); expect child-tdir-quoting "$o" 'build.target-dir="/b/we ird\"d"'
+  o=$(CARGO_TARGET_DIR=/b/two run "$w" --light +nightly check -p x); expect child-toolchain-first "$o" 'child args: +nightly --config build.target-dir="/b/two" check -p x'
+  o=$(CARGO_TARGET_DIR=/b/two run "$w" --check check --workspace)
+  expect child-check-absent "$o" "child CARGO_TARGET_DIR=absent"; expect child-check-shared "$o" "build.target-dir=\"$tmp/target-check\""
+  o=$(run "$w" --light check -p x); expect child-no-tdir "$o" "child args: check -p x"
+  printf '#!/bin/sh\necho "bench CARGO_TARGET_DIR=${CARGO_TARGET_DIR-absent}"\n' > "$tmp/bin/benchprog"; chmod +x "$tmp/bin/benchprog"
+  o=$(CARGO_TARGET_DIR=/b/two run "$w" --bench "$tmp/bin/benchprog"); expect child-bench-env-kept "$o" "bench CARGO_TARGET_DIR=/b/two"
   printf '#!/bin/sh\necho ran-fake-cargo\nsleep 5 >/dev/null 2>&1 &\nexit 3\n' > "$tmp/bin/cargo"; chmod +x "$tmp/bin/cargo"
   [ "$rc" = 3 ] || { echo "FAIL exit-code: $rc, want 3"; fails=$((fails+1)); }
   ( exec 8>"$tmp/locks/heavy.lock"; flock -n 8 ) || { echo "FAIL lock-leak (background child kept the lock)"; fails=$((fails+1)); }

@@ -38,6 +38,8 @@ struct Cfg {
     loss: Option<OrdnanceCrewLoss>,
     variance: f64,
     invincible: bool,
+    /// `damageMode` of the Fleet Operations hooks' own ordnance classes.
+    damage_mode: i32,
 }
 
 impl Default for Cfg {
@@ -61,6 +63,7 @@ impl Default for Cfg {
             loss: Some(PHASER),
             variance: 0.0,
             invincible: false,
+            damage_mode: 0,
         }
     }
 }
@@ -92,6 +95,12 @@ fn db(c: &Cfg) -> Arc<ContentDb> {
     w.crew_loss = c.loss;
     w.base.ignore_shield = c.ignore_shield.then_some(true);
     w.damage_variance = fx(c.variance);
+    if c.damage_mode != 0 {
+        w.uni_ordnance = Some(Box::new(sta_content::def::UniOrdnanceDef {
+            damage_mode: c.damage_mode, rolls: 0, effects: Default::default(), drain_rates: [Fixed::ZERO; 4], extra_weapon: None,
+            extra_timer_reset: true, boarding_rate: Fixed::ZERO, boarding_subtract: false,
+        }));
+    }
     let mut rules = Rules::default();
     rules.cfg.shield_damage_protection = c.cfg_protection.map(fx);
     Arc::new(b.weapon(w).build().unwrap().with_rules(rules))
@@ -549,30 +558,76 @@ fn edit_other(s: &mut Sim, id: EntityId) {
     s.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(id, fx(5.0))) }]);
 }
 
+/// The Armada II family: a craft that cannot die keeps its engines and a tenth of its hull, until it may
+/// become derelict (the engines) or for good (the hull).
 #[test]
-fn stock_a2_cannot_die_protects_engines_and_keeps_the_native_hull_floor() {
+fn the_armada_two_family_protects_the_engines_and_a_tenth_of_the_hull_of_a_craft_that_cannot_die() {
     use crate::command::{Edit, Subsystem};
 
-    let d = db(&Cfg { hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0], hp: 20.0, ..Cfg::default() });
-    let (mut s, id) = sim(&d, 1);
-    s.units.get_mut(id).unwrap().shields.now.fill(Fixed::ZERO);
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(id, true)));
-    hit(&mut s, &d, id, 60.0);
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::SubsystemDamage(id, Subsystem::Engines, fx(60.0))));
-    assert_eq!(s.subsystem_state(id, Subsystem::Engines), Some((true, Fixed::ZERO)));
-    assert_eq!(hull(&s, id), 100_000.0);
-    assert_eq!(crew(&s, id), 250.0);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let d = db(&Cfg { profile, hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0], hp: 20.0, ..Cfg::default() });
+        let (mut s, id) = sim(&d, 1);
+        s.units.get_mut(id).unwrap().shields.now.fill(Fixed::ZERO);
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(id, true)));
+        hit(&mut s, &d, id, 60.0);
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::SubsystemDamage(id, Subsystem::Engines, fx(60.0))));
+        assert_eq!(s.subsystem_state(id, Subsystem::Engines), Some((true, Fixed::ZERO)), "{profile:?}");
+        assert_eq!(hull(&s, id), 100_000.0, "{profile:?}");
+        assert_eq!(crew(&s, id), 250.0, "{profile:?}");
 
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(150_000.0))));
-    assert_eq!(hull(&s, id), 150_000.0);
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, Fixed::ZERO)));
-    assert_eq!(hull(&s, id), 10_000.0);
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(50_000.0))));
-    assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::DerelictAllowed(id, true)));
-    hit(&mut s, &d, id, 60.0);
-    assert!(!s.subsystem_state(id, Subsystem::Engines).unwrap().0);
-    hit(&mut s, &d, id, 60_000.0);
-    assert_eq!(hull(&s, id), 10_000.0);
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(150_000.0))));
+        assert_eq!(hull(&s, id), 150_000.0, "{profile:?}: a health write has no upper limit");
+        for write in [Edit::Hull(id, Fixed::ZERO), Edit::Damage(id, fx(500_000.0)), Edit::HullValue(id, Fixed::ONE)] {
+            s.units.get_mut(id).unwrap().hull[0] = fx(100_000.0);
+            assert!(s.apply_edit(PlayerId::SCRIPT, &write));
+            assert_eq!(hull(&s, id), 10_000.0, "{profile:?} {write:?}");
+        }
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(50_000.0))));
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::DerelictAllowed(id, true)));
+        hit(&mut s, &d, id, 60.0);
+        assert!(!s.subsystem_state(id, Subsystem::Engines).unwrap().0, "{profile:?}");
+        hit(&mut s, &d, id, 60_000.0);
+        assert_eq!(hull(&s, id), 10_000.0, "{profile:?}");
+    }
+}
+
+/// Elsewhere a craft that cannot die goes down to one point, and Native's engines take the hits.
+#[test]
+fn outside_the_armada_two_family_a_craft_that_cannot_die_keeps_one_point() {
+    use crate::command::Edit;
+
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let d = db(&Cfg { profile, hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0], hp: 20.0, ..Cfg::default() });
+        let (mut s, id) = sim(&d, 1);
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(id, true)));
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Damage(id, fx(500_000.0))));
+        assert_eq!(hull(&s, id), 1.0, "{profile:?}");
+    }
+}
+
+/// The Armada II family: no timed effect switches off the engines of a craft that cannot die, even one
+/// that may become derelict; its other systems go off.
+#[test]
+fn a_timed_effect_leaves_the_engines_of_a_craft_that_cannot_die_running() {
+    use crate::command::{Edit, Subsystem};
+
+    for profile in Profile::ALL {
+        for derelict in [false, true] {
+            let d = db(&Cfg { profile, hp: 20.0, ..Cfg::default() });
+            let (mut s, id) = sim(&d, 1);
+            assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::DerelictAllowed(id, derelict)));
+            for cannot_die in [false, true] {
+                assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(id, cannot_die)));
+                let until = s.clock + 20;
+                s.specials.hold_a2_for_test(id, Subsystem::Engines, until);
+                s.specials.hold_a2_for_test(id, Subsystem::Sensors, until);
+                s.step(&[]);
+                let on = |sub| s.subsystem_state(id, sub).unwrap().0;
+                assert_eq!(on(Subsystem::Engines), cannot_die && profile.is_armada2(), "{profile:?} derelict {derelict}, cannot die {cannot_die}");
+                assert!(!on(Subsystem::Sensors), "{profile:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -955,4 +1010,39 @@ fn aim_nodes_tilt_with_a_pitched_target() {
     t.def = d.key("ship").unwrap();
     let at = super::casualty::aim_offset(&d, AimLocation::System(0), Some(0), &t);
     assert!(at.y > fx(4.0), "the aim point rises with the nose: {at:?}");
+}
+
+/// Fleet Operations hooks, `damageMode`: 1 sends all damage past the shields, 2 keeps all of it from what is behind
+/// them, both the part that bleeds through and what is more than the shields hold. Read from the hooks and the
+/// executable, static.
+#[test]
+fn damage_mode_sends_a_hit_to_the_hull_or_to_the_shields_alone() {
+    const FULL: f64 = 100_000.0;
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        // The shields before a hit of 70, of which the shields can stop 56; what shields and hull lose.
+        for (mode, before, shield_loss, hull_loss) in [
+            (0, FULL, 56.0, 14.0), (0, 20.0, 20.0, 50.0), (0, 0.0, 0.0, 70.0),
+            (1, FULL, 0.0, 70.0), (1, 20.0, 0.0, 70.0), (1, 0.0, 0.0, 70.0),
+            (2, FULL, 56.0, 0.0), (2, 20.0, 20.0, 0.0), (2, 0.0, 0.0, 0.0),
+        ] {
+            let d = db(&Cfg { profile, damage_mode: mode, hull_hit: Some(100.0), loss: None, ..Cfg::default() });
+            let (mut s, id) = sim(&d, 1);
+            s.units.get_mut(id).unwrap().shields.now[0] = fx(before);
+            hit(&mut s, &d, id, 70.0);
+            near(before - num(s.units.get(id).unwrap().shields.now[0]), shield_loss, 0.001);
+            near(FULL - hull(&s, id), hull_loss, 0.001);
+        }
+        // Neither the crew nor a system behind empty shields is hurt either.
+        for (mode, hurt) in [(0, true), (2, false)] {
+            let base = Cfg { profile, damage_mode: mode, loss: None, hp: 14.0, ..Cfg::default() };
+            for c in [Cfg { crew_hit: 100.0, ..base.clone() }, Cfg { hit_percent: [100.0, 0.0, 0.0, 0.0, 0.0], ..base }] {
+                let d = db(&c);
+                let (mut s, id) = sim(&d, 1);
+                s.units.get_mut(id).unwrap().shields.now[0] = Fixed::ZERO;
+                hit(&mut s, &d, id, 70.0);
+                let system = s.subsystems.get(id).is_some_and(|row| row.damage[0] != 0);
+                assert_eq!(crew(&s, id) < 250.0 || system, hurt, "{profile:?}: damageMode {mode}");
+            }
+        }
+    }
 }

@@ -589,7 +589,7 @@ pub(crate) fn unit_def_as(
     // Every game reads a system's hit points as a whole number: fractions truncate, zero or less
     // is no system, and a craft whose ODF leaves the key out keeps the engine's minimal system
     // (read from the executables, static). STA64's own profile keeps absent as no system.
-    let craft_systems = profile != crate::Profile::Native && has_craft_systems_in(profile, class);
+    let craft_systems = profile.is_original_game() && has_craft_systems_in(profile, class);
     d.system_hit_points = SYSTEM_HIT_POINT_KEYS.map(|key| match r.num(key) {
         // STA64's own profile keeps fractional hit points.
         Some(v) if profile == crate::Profile::Native => Fixed::from_f64(v.max(0.0)),
@@ -935,7 +935,7 @@ pub(crate) fn unit_def_as(
     // Black holes: every game reads the same class keys and runs the same pull, horizon and warp
     // routines; the 3.x, Evolution and Roots engines carry them unchanged (read from the executables,
     // static). Native has no black hole.
-    if (profile == crate::Profile::Sta1Classic || profile.is_armada2()) && d.class.0 == "blackhole_obj" {
+    if profile.is_original_game() && d.class.0 == "blackhole_obj" {
         d.black_hole = Some(crate::def::BlackHoleDef {
             radius: Fixed::from_f64(r.num("GravityRadius").unwrap_or(50.0).clamp(0.0, 32_000.0)),
             event_radius: Fixed::from_f64(r.num("EventRadius").unwrap_or(10.0).clamp(0.0, 32_000.0)),
@@ -1006,7 +1006,7 @@ pub(crate) fn unit_def_as(
     // `defaultSpecialWeaponAutonomy`, `defaultMovementAutonomy` and `defaultAlertStatus`: only the
     // Evolution and Roots hooks read them, in the same creation step; Armada I, stock Armada II and
     // the 3.x hook do not (read from the executable and hooks, static).
-    if matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
+    if profile.is_fleet_ops4_family() {
         d.stats.default_special_weapon_autonomy = creation_default(odf, "defaultSpecialWeaponAutonomy", &file, warnings);
         d.stats.default_movement_autonomy = creation_default(odf, "defaultMovementAutonomy", &file, warnings);
         d.stats.default_alert_status = creation_default(odf, "defaultAlertStatus", &file, warnings);
@@ -1027,7 +1027,7 @@ pub(crate) fn unit_def_as(
     // Only objects STA64 gives orders to at all can refuse them: craft and stations (a map
     // object's controller does nothing STA64 models).
     let commandable = d.class.is_craft() || d.class.is_station() || d.movement.max_speed > Fixed::ZERO;
-    d.orders_refused = profile != crate::Profile::Native && commandable && d.controller.is_none();
+    d.orders_refused = profile.is_original_game() && commandable && d.controller.is_none();
     // Armada II family: such a unit does nothing on its own either (`sta_sim::controller`), so a
     // name the game does not know (often misspelt) is worth a hint to the mod author. An absent
     // name is not warned: many fixture and helper files leave it out.

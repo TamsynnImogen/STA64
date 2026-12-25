@@ -1,16 +1,16 @@
-//! Why a player cannot pay for a build, from what a client sees ([`PlayerView`]).
+//! Why a player cannot pay for a build, from what a client sees ([`WorldView`]).
 //!
 //! The sim's own payment test ([`super::can_pay`]) and this one share [`first_short`] and
-//! [`crew_short`], so a client that asks before it sends an order gets the answer the sim will give,
+//! [`crew_short`], and both test the cost the player pays ([`WorldView::build_cost`]: the race's
+//! cost rules, the match's unit cost modifier and a computer seat's handicap), so a client that asks before it sends an order gets the answer the sim will give,
 //! and can name what is short. The officer test is the admission rule of [`super::officers`] over
 //! the view's `[census, limit]`. Armada I's officer-quarters crew is not tested here.
-//! The one thing a view cannot carry is the seat race's latinum factor (a team the data frees of
-//! latinum); a client asking for such a seat sees the unscaled latinum cost.
 
-use sta_content::ContentDb;
-use sta_core::{ContentKey, Fixed};
+use sta_content::{ContentDb, UnitDef};
+use sta_core::{ContentKey, Fixed, PlayerId};
 
-use crate::view::PlayerView;
+use super::rules::{BuildCrewRules, CrewCharge};
+use crate::view::WorldView;
 
 /// What is missing for a build; also what a refused start lacked first ([`crate::SimEvent::StartRefused`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -49,21 +49,35 @@ pub(crate) fn start_shortfall(stock: &[Fixed], cost: &[Fixed], officers_short: b
 /// Whether a team holding `crew` (`None`: no crew pool, not tested) cannot start a build of `d`:
 /// in the Armada II family a build starts only when the built class's `crewCost` is at most the
 /// team crew, with no exception for a cost of 0 (read from the executables and hooks, static).
-pub fn crew_short(db: &ContentDb, d: &sta_content::UnitDef, crew: Option<Fixed>) -> bool {
-    db.profile().is_armada2() && crew.is_some_and(|pool| d.crew > pool)
+pub fn crew_short(db: &ContentDb, d: &UnitDef, crew: Option<Fixed>) -> bool {
+    let charge = BuildCrewRules::of(db.profile()).charge;
+    charge == CrewCharge::WholeCrewCost && !charge.admits(d, crew)
 }
 
-/// Why `p` cannot start building `def` now, `None` when it can. A view limit of 0 reads as "no
-/// officer limit" (the view shows `[0, 0]` for a seat without one).
-pub fn build_shortfall(db: &ContentDb, p: &PlayerView, def: ContentKey) -> Option<Shortfall> {
-    let d = db.unit(def)?;
-    if let Some(i) = first_short(&p.resources, &d.build.cost) {
-        return Some(Shortfall::Resource(i));
-    }
-    if crew_short(db, d, p.crew) {
-        return Some(Shortfall::Crew);
-    }
-    let cost = d.build.officers.max(Fixed::ZERO);
+/// The first resource id `player`'s stock lacks for the cost they pay for `d`; a player the view
+/// does not hold has no stock.
+pub fn resource_short(view: &WorldView, player: PlayerId, d: &UnitDef) -> Option<usize> {
+    let have = view.player(player).map_or(&[][..], |p| p.resources.as_slice());
+    first_short(have, &view.build_cost(player, &d.build.cost))
+}
+
+/// Why `player` cannot start building `def` now, `None` when they can (or the view does not hold
+/// them). A view limit of 0 reads as "no officer limit" (the view shows `[0, 0]` for a seat
+/// without one). What is named first is what the game's own start test names.
+pub fn build_shortfall(db: &ContentDb, view: &WorldView, player: PlayerId, def: ContentKey) -> Option<Shortfall> {
+    use sta_content::Profile;
+    let (d, p) = (db.unit(def)?, view.player(player)?);
+    let officers = d.build.officers.max(Fixed::ZERO);
     let [census, limit] = p.officers;
-    (limit > Fixed::ZERO && cost > Fixed::ZERO && Fixed::from_bits(census.to_bits().saturating_add(cost.to_bits())) > limit).then_some(Shortfall::Officers)
+    let officers_short = limit > Fixed::ZERO && officers > Fixed::ZERO && Fixed::from_bits(census.to_bits().saturating_add(officers.to_bits())) > limit;
+    match db.profile() {
+        // The order of the start itself (read from the executable and the hooks, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            start_shortfall(&p.resources, &view.build_cost(player, &d.build.cost), officers_short, crew_short(db, d, p.crew))
+        }
+        // Every resource, then officers. Armada I: its order is not established; Native: ours, not chosen.
+        Profile::Sta1Classic | Profile::Native => {
+            resource_short(view, player, d).map(Shortfall::Resource).or(officers_short.then_some(Shortfall::Officers))
+        }
+    }
 }

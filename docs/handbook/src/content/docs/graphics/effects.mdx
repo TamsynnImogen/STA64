@@ -6,41 +6,41 @@ sidebar:
   order: 6
 sources:
   - crates/sta_content/src/weapon/muzzle_flash.rs
-  - crates/sta64/src/render/fx/recipe.rs
-  - crates/sta64/src/render/fx/weapons.rs
-  - crates/sta64/src/render/fx/mod.rs
-  - crates/sta64/src/render/fx/repair_sparks.rs
-  - crates/sta64/src/render/fx/bees.rs
-  - crates/sta64/src/render/fx/stock_weld_sparks.rs
-  - crates/sta64/src/render/construction.rs
-  - crates/sta64/src/render/fx/stock_shields_down.rs
-  - crates/sta64/src/render/fx/stock_shield_hits.rs
+  - crates/sta64_render/src/render/fx/recipe.rs
+  - crates/sta64_render/src/render/fx/weapons.rs
+  - crates/sta64_render/src/render/fx/mod.rs
+  - crates/sta64_render/src/render/fx/repair_sparks.rs
+  - crates/sta64_render/src/render/fx/bees.rs
+  - crates/sta64_render/src/render/fx/stock_weld_sparks.rs
+  - crates/sta64_render/src/render/construction.rs
+  - crates/sta64_render/src/render/fx/stock_shields_down.rs
+  - crates/sta64_render/src/render/fx/stock_shield_hits.rs
   - crates/sta_sim/src/combat/ordnance_motion.rs
-  - crates/sta64/src/render/fx/stock_bubbles.rs
-  - crates/sta64/src/render/overlays/bubble.rs
-  - crates/sta64/src/render/nebula.rs
-  - crates/sta64/src/render/stock/nebula_light.rs
-  - crates/sta64/src/render/stock/object_lights.rs
-  - crates/sta64/src/render/stock/wave_lights.rs
-  - crates/sta64/src/render/fx/a1.rs
-  - crates/sta64/src/render/shared_team_colour.rs
-  - crates/sta64/src/render/fx/scaled_ordnance.rs
-  - crates/sta64/src/clock.rs
-  - crates/sta64/src/render/fx/stock_shots.rs
-  - crates/sta64/src/render/fx/stock_transport.rs
-  - crates/sta64/src/render/fx/mining_beam.rs
+  - crates/sta64_render/src/render/fx/stock_bubbles.rs
+  - crates/sta64_render/src/render/overlays/bubble.rs
+  - crates/sta64_render/src/render/nebula.rs
+  - crates/sta64_render/src/render/stock/nebula_light.rs
+  - crates/sta64_render/src/render/stock/object_lights.rs
+  - crates/sta64_render/src/render/stock/wave_lights.rs
+  - crates/sta64_render/src/render/fx/a1.rs
+  - crates/sta64_render/src/render/shared_team_colour.rs
+  - crates/sta64_render/src/render/fx/scaled_ordnance.rs
+  - crates/sta64_shared/src/clock.rs
+  - crates/sta64_render/src/render/fx/stock_shots.rs
+  - crates/sta64_render/src/render/fx/stock_transport.rs
+  - crates/sta64_render/src/render/fx/mining_beam.rs
   - crates/sta_content/src/weapon.rs
-  - crates/sta64/src/render/planet.rs
-  - crates/sta64/src/render/planet_rules.rs
-  - crates/sta64/src/render/profile.rs
-  - crates/sta64/src/render/fx/stock_explosions.rs
-  - crates/sta64/src/render/fx/stock_special_waves.rs
+  - crates/sta64_render/src/render/planet.rs
+  - crates/sta64_render/src/render/planet_rules.rs
+  - crates/sta64_render/src/render/profile.rs
+  - crates/sta64_render/src/render/fx/stock_explosions.rs
+  - crates/sta64_render/src/render/fx/stock_special_waves.rs
   - crates/sta_content/src/special_wave.rs
-  - crates/sta64/src/render/fx/scaled_ordnance.rs
+  - crates/sta64_render/src/render/fx/scaled_ordnance.rs
   - crates/sta_content/src/stock_special.rs
-  - crates/sta64/src/render/fx/commando_fall.rs
-  - crates/sta64/src/render/anim.rs
-  - crates/sta64/src/render/planet.wesl
+  - crates/sta64_render/src/render/fx/commando_fall.rs
+  - crates/sta64_render/src/render/anim.rs
+  - crates/sta64_render/src/render/planet.wesl
 adr:
   - "0004 D12"
 ---
@@ -211,6 +211,15 @@ names the model drawn on its shield while the shields are held at zero, in place
 of the default one. Without the key, or if the model is not in the mounted files,
 the default model is drawn; the log names a model that does not load. Armada I and
 Armada II do not read the key.
+
+The effect starts when a hit empties the shields, or hits a craft whose shields are
+already at zero. A craft that is loaded, created or crewed again with empty shields
+has it too. It ends when the shields return or the craft becomes derelict, and it
+never starts on a cloaked craft.
+
+Each mesh node of the model plays its own keyed animation: its movement, its size, or
+both at once, each on its own period. A size close to zero hides the node for that
+moment, which makes it flicker.
 
 ```ini title="mymod_cruiser.odf"
 ShieldDown = "sample_shields_down"

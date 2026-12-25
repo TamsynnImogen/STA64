@@ -13,8 +13,10 @@ use sta_sim::setup::{Control, GameSetup};
 use super::layout::{self, Slot, region};
 use super::*;
 use crate::app::{AppState, configure_sets};
-use crate::frontend::screens::{Act, OptionsPage, ScreenRoot, ScreensConfig, ScreensPlugin, StartGame};
-use crate::ui::theme::{Dropdown, DropdownOption, Theme, WidgetState, kit_click};
+use crate::frontend::screens::{Act, ScreenRoot, ScreensConfig, ScreensPlugin, StartGame};
+use crate::ui::options::OptionsPage;
+use crate::ui::theme::{Dropdown, DropdownOption, Theme, kit_click};
+use crate::shared::widgets::WidgetState;
 
 /// What the screens sent out.
 #[derive(Resource, Default)]
@@ -222,7 +224,7 @@ fn setup_keeps_real_seat_rows_and_all_sixteen_colours_in_one_strip() {
         }).collect();
         data.maps = vec![crate::frontend::screens::data::MapEntry::new(map)];
         let palette = (1..=16).map(|i| format!("mpcolor{i:02} = {} 0.3 0.6", i as f32 / 16.0)).collect::<Vec<_>>().join("\n");
-        data.colours = crate::viewer::TeamColours(crate::viewer::TeamColours::parse(&palette));
+        data.colours = crate::shared::team_colours::TeamColours(crate::shared::team_colours::TeamColours::parse(&palette));
         let mut app = app_with(data, None, 1.0);
         go(&mut app, Screen::Setup);
         let all = placed(&mut app);
@@ -488,7 +490,7 @@ fn a_localised_setup_caption_fits_its_own_box_without_scaling_its_control() {
     let panel = app.world_mut().spawn((Node::default(), CaptionBox::Plain)).id();
     let caption = app.world_mut().spawn((
         ChildOf(panel), Node::default(),
-        crate::ui::sprite_font::sprite_text("A long title", 17.0, Color::WHITE),
+        crate::render::sprite_font::sprite_text("A long title", 17.0, Color::WHITE),
     )).id();
     app.world_mut().get_mut::<ComputedNode>(panel).unwrap().size = Vec2::new(160.0, 48.0);
     for (width, height, fit) in [(320.0, 30.0, 0.5), (150.0, 60.0, 0.8), (120.0, 40.0, 1.0)] {
@@ -786,12 +788,12 @@ fn warp_allowed_is_offered_only_where_the_content_has_it_and_cancel_and_default_
 fn warp_allowed_reads_its_captions_through_the_two_label_keys_and_falls_back_to_its_own_wording() {
     let text_on_screen = |app: &mut App, want: &str| {
         let want = want.to_lowercase();
-        app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).any(|t| t.text.to_lowercase() == want)
+        app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).any(|t| t.text.to_lowercase() == want)
     };
     let mut data = four_races();
     data.content = warp_content(sta_content::Profile::Sta2Classic, None);
     // label data authored here, with invented texts
-    let authored = crate::ui::i18n::Strings::from_pairs("english", &[]).with_labels("+ warp_enabled {Alpha text}\n+ warp_disabled {Beta text}\n");
+    let authored = crate::shared::i18n::Strings::from_pairs("english", &[]).with_labels("+ warp_enabled {Alpha text}\n+ warp_disabled {Beta text}\n");
     let mut app = app_with(data.clone(), None, 1.0);
     app.insert_resource(authored);
     go(&mut app, Screen::Advanced);
@@ -800,7 +802,7 @@ fn warp_allowed_reads_its_captions_through_the_two_label_keys_and_falls_back_to_
     assert!(text_on_screen(&mut app, "Beta text") && !text_on_screen(&mut app, "Alpha text"));
     // label data without the keys: STA64's own wording
     let mut app = app_with(data, None, 1.0);
-    app.insert_resource(crate::ui::i18n::Strings::from_pairs("english", &[]).with_labels("+ other_key {Gamma text}\n"));
+    app.insert_resource(crate::shared::i18n::Strings::from_pairs("english", &[]).with_labels("+ other_key {Gamma text}\n"));
     go(&mut app, Screen::Advanced);
     assert!(text_on_screen(&mut app, "Warp: On"));
     press(&mut app, Act::ToggleWarp);
@@ -890,7 +892,7 @@ fn the_faction_dropdown_lists_the_playable_factions_in_skirmish_order() {
 fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
     for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
         let mut data = ScreenData::fake();
-        data.races = Arc::new(crate::testsupport::races_barring_one());
+        data.races = Arc::new(crate::frontend::testkit::races_barring_one());
         Arc::make_mut(&mut data.maps[1].def).objective = sta_content::MapObjective::CaptureTheFlag;
         let mut app = app_with(data.clone(), None, 1.0);
         app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
@@ -913,7 +915,7 @@ fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
         assert!(app.world().resource::<SetupDraft>().to_setup(&data).is_none());
         assert!(!app.world_mut().query::<&Act>().iter(app.world()).any(|act| *act == Act::Launch), "{layout:?}");
         let says = |app: &mut App| {
-            app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).any(|t| t.text.contains("barred cannot be played"))
+            app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).any(|t| t.text.contains("barred cannot be played"))
                 || app.world_mut().query::<&Text>().iter(app.world()).any(|t| t.0.contains("barred cannot be played"))
         };
         assert!(says(&mut app), "{layout:?}");
@@ -1012,7 +1014,7 @@ fn both_setup_layouts_offer_mcp_and_use_installed_control_labels() {
     let header = "\"GUI_PLAYER\", \"Local Captain\", \"Computer Easy\", \"Cadet\", \"Computer Medium\", \"Officer\", \"Computer Hard\", \"Admiral\"";
     for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
         let mut app = app_with(four_races(), None, 1.0);
-        app.insert_resource(crate::ui::i18n::Strings::from_game("english", header));
+        app.insert_resource(crate::shared::i18n::Strings::from_game("english", header));
         app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
         go(&mut app, Screen::Setup);
 
@@ -1068,8 +1070,8 @@ fn the_preview_shows_the_start_positions_of_the_picked_map() {
     let draft = app.world().resource::<SetupDraft>().clone();
     let theme = app.world().resource::<Theme>().clone();
     let browse = app.world().resource::<crate::frontend::screens::Browse>().clone();
-    let settings = app.world().resource::<crate::frontend::screens::Settings>().clone();
-    let controls = app.world().resource::<super::controls::ControlsDraft>().clone();
+    let settings = app.world().resource::<crate::shared::settings::Settings>().clone();
+    let controls = app.world().resource::<crate::ui::options::controls::ControlsDraft>().clone();
     let selected = app.world().resource::<crate::frontend::screens::SelectedMod>().clone();
     let active_mod = app.world().resource::<crate::frontend::screens::ActiveMod>().clone();
     let scroll = *app.world().resource::<crate::frontend::screens::ListScroll>();
@@ -1098,10 +1100,10 @@ fn main_menu_buttons_go_where_they_say() {
 
 #[test]
 fn main_menu_has_the_fleet_ops_column_and_mod_manager_route() {
-    use crate::ui::sprite_font::SpriteText;
-    use crate::frontend::shell_art::ShellButton;
+    use crate::render::sprite_font::SpriteText;
+    use crate::ui::shell_art::ShellButton;
     use super::main_menu::MainMenuLabel;
-    use crate::ui::theme::UiButton;
+    use crate::shared::widgets::UiButton;
 
     let mut app = app();
     let order = [Slot::MainSinglePlayer, Slot::MainInstantAction, Slot::MainMultiplayer, Slot::MainMapEditor, Slot::MainMods, Slot::MainOptions, Slot::MainCredits, Slot::MainExit];
@@ -1133,7 +1135,7 @@ fn main_menu_has_the_fleet_ops_column_and_mod_manager_route() {
 #[test]
 fn main_menu_uses_active_mod_display_name_and_wraps_long_names() {
     use crate::frontend::screens::{ActiveMod, SelectedMod};
-    use crate::ui::sprite_font::{SpriteText, SpriteTextStyle};
+    use crate::render::sprite_font::{SpriteText, SpriteTextStyle};
 
     let mut data = ScreenData::fake();
     let name = "A Very Long Mod Name With Federation, Klingon, Romulan And More Ships";
@@ -1160,7 +1162,7 @@ fn main_menu_uses_active_mod_display_name_and_wraps_long_names() {
 
 #[test]
 fn stock_look_keeps_label_case_and_moves_the_mod_manager_under_options() {
-    use crate::ui::sprite_font::SpriteText;
+    use crate::render::sprite_font::SpriteText;
 
     let mut app = app();
     app.world_mut().resource_mut::<Theme>().caps_buttons = false;
@@ -1177,7 +1179,7 @@ fn stock_look_keeps_label_case_and_moves_the_mod_manager_under_options() {
 
 #[test]
 fn main_menu_focus_skips_unavailable_rows_and_keeps_dark_fallback() {
-    use crate::ui::sprite_font::SpriteText;
+    use crate::render::sprite_font::SpriteText;
     use crate::ui::theme::{KitFocus, focus_order, move_focus};
 
     let mut app = app();
@@ -1205,7 +1207,8 @@ fn main_menu_focus_skips_unavailable_rows_and_keeps_dark_fallback() {
 #[cfg(not(target_os = "android"))]
 #[test]
 fn options_pages_open_separately_and_settings_follow() {
-    use crate::frontend::screens::{SettingKey, WindowSize, view::{SettingSlider, SettingToggle, WindowSizeSelect}};
+    use crate::shared::settings::{SettingKey, WindowSize};
+    use crate::ui::options::{SettingSlider, SettingToggle, WindowSizeSelect};
     use crate::ui::theme::{Dropdown, DropdownChanged, SliderChanged, ToggleChanged};
     let mut app = app_with(ScreenData::fake(), Some((1100, 700)), 1.0);
     go(&mut app, Screen::Settings);
@@ -1215,13 +1218,13 @@ fn options_pages_open_separately_and_settings_follow() {
     let size = app.world_mut().query_filtered::<Entity, With<WindowSizeSelect>>().single(app.world()).unwrap();
     assert_eq!(app.world().get::<Dropdown>(size).unwrap().selected, 0);
     pick(&mut app, size, 3);
-    assert_eq!(app.world().resource::<crate::frontend::screens::Settings>().window_size, WindowSize::R1600x900);
+    assert_eq!(app.world().resource::<crate::shared::settings::Settings>().window_size, WindowSize::R1600x900);
     let window = app.world_mut().query_filtered::<&Window, With<PrimaryWindow>>().single(app.world()).unwrap();
     assert_eq!((window.resolution.physical_width(), window.resolution.physical_height()), (1600, 900));
     let size = app.world_mut().query_filtered::<Entity, With<WindowSizeSelect>>().single(app.world()).unwrap();
     app.world_mut().write_message(DropdownChanged { entity: size, index: usize::MAX });
     settle(&mut app);
-    assert_eq!(app.world().resource::<crate::frontend::screens::Settings>().window_size, WindowSize::R1600x900);
+    assert_eq!(app.world().resource::<crate::shared::settings::Settings>().window_size, WindowSize::R1600x900);
     let toggle = app.world_mut().query::<(Entity, &SettingToggle)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::Vsync).map(|(e, _)| e).unwrap();
     app.world_mut().write_message(ToggleChanged { entity: toggle, on: false });
     settle(&mut app);
@@ -1231,7 +1234,7 @@ fn options_pages_open_separately_and_settings_follow() {
     let slider = app.world_mut().query::<(Entity, &SettingSlider)>().iter(app.world()).find(|(_, k)| k.0 == SettingKey::MusicVolume).map(|(e, _)| e).unwrap();
     app.world_mut().write_message(SliderChanged { entity: slider, value: 12.0 });
     settle(&mut app);
-    let s = app.world().resource::<crate::frontend::screens::Settings>();
+    let s = app.world().resource::<crate::shared::settings::Settings>();
     assert_eq!(s.music, 12.0);
     assert!(!s.vsync);
     go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
@@ -1241,7 +1244,8 @@ fn options_pages_open_separately_and_settings_follow() {
 
 #[test]
 fn armada_ii_game_and_sound_controls_write_independent_settings() {
-    use crate::frontend::screens::{SettingKey, Settings, view::SettingSlider};
+    use crate::shared::settings::{SettingKey, Settings};
+    use crate::ui::options::SettingSlider;
     use crate::ui::theme::SliderChanged;
     let mut data = ScreenData::fake();
     data.content = warp_content(sta_content::Profile::Sta2Classic, None);
@@ -1266,18 +1270,18 @@ fn armada_ii_game_and_sound_controls_write_independent_settings() {
 #[cfg(not(target_os = "android"))]
 #[test]
 fn hud_layout_dropdown_follows_the_setting() {
-    use crate::frontend::screens::view::HudFitSelect;
-    use crate::ui::hud::stock::layout::HudFit;
+    use crate::ui::options::HudFitSelect;
+    use crate::shared::settings::HudFit;
     use crate::ui::theme::{Dropdown, DropdownChanged};
     let mut app = app_with(ScreenData::fake(), Some((1100, 700)), 1.0);
     go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
     let field = app.world_mut().query_filtered::<Entity, With<HudFitSelect>>().single(app.world()).unwrap();
     assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 0);
     pick(&mut app, field, 1);
-    assert_eq!(app.world().resource::<crate::frontend::screens::Settings>().hud_fit, HudFit::Stretched);
+    assert_eq!(app.world().resource::<crate::shared::settings::Settings>().hud_fit, HudFit::Stretched);
     app.world_mut().write_message(DropdownChanged { entity: field, index: usize::MAX });
     settle(&mut app);
-    assert_eq!(app.world().resource::<crate::frontend::screens::Settings>().hud_fit, HudFit::Stretched);
+    assert_eq!(app.world().resource::<crate::shared::settings::Settings>().hud_fit, HudFit::Stretched);
     go(&mut app, Screen::Main);
     go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
     let field = app.world_mut().query_filtered::<Entity, With<HudFitSelect>>().single(app.world()).unwrap();
@@ -1288,8 +1292,8 @@ fn hud_layout_dropdown_follows_the_setting() {
 /// in the wide and the compact layout.
 #[test]
 fn render_scale_dropdown_follows_the_setting() {
-    use crate::frontend::screens::view::RenderScaleSelect;
-    use crate::render::render_scale::RenderScale;
+    use crate::ui::options::RenderScaleSelect;
+    use crate::shared::settings::RenderScale;
     use crate::ui::theme::Dropdown;
     for profile in [sta_content::Profile::Native, sta_content::Profile::Sta2Classic] {
         for size in [(1100, 700), (800, 600)] {
@@ -1300,7 +1304,7 @@ fn render_scale_dropdown_follows_the_setting() {
             let field = app.world_mut().query_filtered::<Entity, With<RenderScaleSelect>>().single(app.world()).unwrap();
             assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 0, "{size:?}");
             pick(&mut app, field, 3);
-            assert_eq!(app.world().resource::<crate::frontend::screens::Settings>().render_scale, RenderScale::Percent(50));
+            assert_eq!(app.world().resource::<crate::shared::settings::Settings>().render_scale, RenderScale::Percent(50));
             go(&mut app, Screen::Main);
             go(&mut app, Screen::SettingsPage(OptionsPage::Graphics));
             let field = app.world_mut().query_filtered::<Entity, With<RenderScaleSelect>>().single(app.world()).unwrap();
@@ -1313,16 +1317,16 @@ fn render_scale_dropdown_follows_the_setting() {
 /// stock buttons. Needs `STA64_TEST_INSTALL` (and `STA64_TEST_MOD`).
 #[test]
 fn captions_come_from_the_installs_label_map() {
-    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let active = found.active_mod.clone();
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active.as_deref()).unwrap();
-    let strings = crate::ui::i18n::Strings::load(&vfs, "english");
+    let strings = crate::shared::i18n::Strings::load(&vfs, "english");
     let native = |k: &str| strings.native_label(k).map(str::to_owned);
     let mut app = app();
     app.insert_resource(strings.clone());
     go(&mut app, Screen::Setup);
-    let texts: Vec<String> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+    let texts: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
     let mut found = 0;
     for key in ["launch", "select_map", "previous_menu"] {
         if let Some(text) = native(key) {
@@ -1345,7 +1349,7 @@ fn the_options_page_survives_a_rebuild() {
 
 #[test]
 fn controls_editor_keeps_page_text_and_applies_only_valid_bindings() {
-    use crate::input::keys::{Action, KeyBindings};
+    use crate::shared::keys::{Action, KeyBindings};
     use crate::ui::theme::TextField;
     let mut app = app();
     go(&mut app, Screen::SettingsPage(OptionsPage::Controls));
@@ -1403,7 +1407,8 @@ fn a_dropdown_keeps_keyboard_focus_through_the_rebuild_its_choice_causes() {
 #[cfg(not(target_os = "android"))]
 #[test]
 fn graphics_checkboxes_and_multisampling_apply_in_the_shared_panel() {
-    use crate::frontend::screens::{Settings, SettingKey, view::{MsaaSelect, SettingToggle, WindowedMode}};
+    use crate::shared::settings::{Settings, SettingKey};
+    use crate::ui::options::{MsaaSelect, SettingToggle, WindowedMode};
     use crate::render::{quality::RenderQuality, post::PostFx};
     let mut app = app_with(ScreenData::fake(), Some((1280, 720)), 1.0);
     app.insert_resource(RenderQuality::default()).insert_resource(PostFx::default());
@@ -1430,7 +1435,8 @@ fn graphics_checkboxes_and_multisampling_apply_in_the_shared_panel() {
 
 #[test]
 fn bloom_checkbox_shows_live_preset_and_reapplies_an_unchanged_saved_choice() {
-    use crate::frontend::screens::{Settings, SettingKey, view::SettingToggle};
+    use crate::shared::settings::{Settings, SettingKey};
+    use crate::ui::options::SettingToggle;
     use crate::render::post::PostFx;
     use crate::ui::theme::Checkbox;
     let mut app = app();
@@ -1528,7 +1534,7 @@ fn a_shared_slot_is_one_choice_for_both_seats_and_random() {
 fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
     use sta_sim::WorldSource;
 
-    let found = crate::testsupport::install_with_mod(sta_testkit::Kind::Any).expect("set STA64_TEST_INSTALL");
+    let found = sta_testkit::install_with_mod(sta_testkit::Kind::Any).expect("set STA64_TEST_INSTALL");
     let (vfs, _) = sta_content::profile::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
     let mut catalogue = crate::map::Catalogue::default();
     let mut data = crate::game::flow::front_end_data(&vfs, &mut catalogue, Some(&found.root)).unwrap().screens;
@@ -1538,7 +1544,7 @@ fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
     assert!(!data.maps.is_empty(), "no matching deathmatch");
     let ids = data.races_for_map(0);
     assert!(ids.len() >= 2);
-    let strings = crate::ui::i18n::Strings::load(&vfs, "english");
+    let strings = crate::shared::i18n::Strings::load(&vfs, "english");
     let labels: Vec<_> = ids.iter().map(|id| data.race_label(id, Some(&strings))).collect();
     eprintln!("{}: {} sides, {} distinct captions", data.maps[0].def.name, ids.len(), labels.iter().collect::<std::collections::BTreeSet<_>>().len());
     let mut app = app_with(data.clone(), None, 1.0);

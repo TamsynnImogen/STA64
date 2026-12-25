@@ -42,9 +42,9 @@ use super::frames::{Capture, View};
 use super::{BenchRes, bench_frame};
 use crate::app::{FrameCamera, GameSet, LaunchConfig};
 use crate::clock::AnimClock;
-use crate::map::MatchEntity;
+use crate::shared::match_markers::MatchEntity;
 use crate::sim_link::{BenchDriven, SimEntities, SimLink};
-use crate::viewer::{Mounted, TeamColours};
+use crate::shared::{mounted::Mounted, team_colours::TeamColours};
 
 /// The bench's run config on the install `--install-root`/`--mod` name, with the
 /// scene's `Map=` loaded.
@@ -76,6 +76,7 @@ pub(super) fn add(app: &mut App, cfg: &LaunchConfig, scene_camera: Option<BenchC
         .insert_resource(TeamColours::load(&vfs))
         .insert_resource(crate::map::MapSeat(None))
         .insert_resource(crate::map::CameraLimits::from_cfg(rts.as_ref()))
+        .insert_resource(crate::input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
         .insert_resource(Mounted(vfs))
         .insert_resource(maps)
         // The bench steps its own sim; the link only holds the views it is fed.
@@ -263,7 +264,7 @@ fn replaced(map: &WorldView, bench: &WorldView) -> Vec<EntityId> {
 
 /// The scene's camera as the map view's own orbit (focus, yaw, pitch, distance in render
 /// space), so its camera system and the sky that follows the camera both use it.
-fn aim_orbit(bench: ResMut<BenchRes>, view: Res<View>, run: Option<Res<FrameCameraRun>>, clock: Res<AnimClock>, mut orbit: Query<&mut crate::viewer::Orbit>) {
+fn aim_orbit(bench: ResMut<BenchRes>, view: Res<View>, run: Option<Res<FrameCameraRun>>, clock: Res<AnimClock>, mut orbit: Query<&mut crate::shared::camera::Orbit>) {
     let mut bench = bench;
     let Some((eye, look)) = frame_pose(&view, bench.0.get(), run.as_deref(), &clock) else { return };
     let d = eye - look;
@@ -352,14 +353,14 @@ mod tests {
         assert!(closest < dist * 0.11 && closest > dist * 0.099, "{closest} of {dist}");
     }
 
-    /// With `STA64_TEST_INSTALL` (+ `STA64_TEST_MOD`, `STA64_TEST_MAP`, default the install's
+    /// With an install variable (docs/GATED_TESTS.md; `STA64_TEST_MAP` picks the map, default the install's
     /// first map): the map view draws the BZN's objects against the ids of *its own* sim of
     /// the map (`map::build_sim`), and the bench's views (which replace that sim as the
     /// link's source) must name the same objects by the same ids, with the same definition,
     /// owner and place, or the map's ships would be drawn as another unit. Unit by unit.
     #[test]
     fn the_bench_sim_of_a_map_has_the_map_views_entity_ids() {
-        let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
         let root = found.root_string();
         let mod_name = found.active_mod.clone();
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), mod_name.as_deref()).expect("mount");

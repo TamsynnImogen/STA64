@@ -2,7 +2,7 @@
 
 - [ ] Station zero-shield hold (#1635, #1601): interim; stations get the hold by the coordinator's decision, not measured on the original for stations.
 - [ ] Planet drawn extent (#1635, #1598): the planet's radius rule is interim; compare the drawn planet extent with the solid it covers.
-- [ ] German text files (#1635, #1589): the text readers in `ui/i18n.rs` may still decode German files lossily; check.
+- [ ] German text files (#1635, #1589): the text readers in `shared/i18n.rs` may still decode German files lossily; check.
 - [ ] Dying ships (#1638, #1620): the ghosting of moving dying ships (position extrapolation) is not traced, and the Remaster-look shield effects (`impacts.rs`) are not checked against the new dying rule.
 - [ ] Wormhole helper objects (#1638, #1633): helpers with the hidden flag are not verified to still work after losing their root.
 - [ ] Recrew highlight (#1644, #1591): the rule for a mixed selection (lit only when every selected station recrews) is not established. (fix: A palette button's state over a selection asks only the selected units the command applies to (others are ignored, and with several selected the unit under the pointer is skipped): it is on only when every one of them can do it now, greyed as soon as one cannot, and absent when it applies to none. Only Transport is the exception (on when any can). So Recrew is lit only when every selected recrew-capable unit can recrew now; STA64 lights it when any can; read from the executable, static) (build-ready: Armada II, Fleet Operations 3.x, 4.0 and Roots: a palette button is lit only when every selected unit it applies to can do it now (Transport: any) (executable, static). A1: not read; keep today's)

@@ -49,6 +49,7 @@
 //! and never orders an attack on a non-enemy hashes nothing new.
 
 use serde::{Deserialize, Serialize};
+use sta_content::Profile;
 use sta_core::{EntityId, PlayerId, TICK_HZ};
 
 use crate::Sim;
@@ -59,6 +60,7 @@ use crate::world::{EntityKind, Fnv, Table};
 
 pub(crate) mod a1;
 pub(crate) mod a2;
+pub(crate) mod rules;
 
 /// Yellow alert fires at other targets for 15 s after an enemy hit.
 pub const YELLOW_WINDOW_TICKS: u64 = 15 * TICK_HZ as u64;
@@ -158,10 +160,10 @@ impl Alerts {
     }
 
     /// What `id` may fire at besides its ordered target at tick `now`.
-    pub(crate) fn opportunity(&self, id: EntityId, now: u64, armada1: bool) -> Opportunity {
+    pub(crate) fn opportunity(&self, id: EntityId, now: u64, returns_fire_only: bool) -> Opportunity {
         match self.level.get(id).copied() {
             None => Opportunity::Any,
-            Some(YELLOW) if armada1 => Opportunity::Attackers,
+            Some(YELLOW) if returns_fire_only => Opportunity::Attackers,
             Some(YELLOW) if self.since_hit(id, now).is_some_and(|age| age < YELLOW_WINDOW_TICKS) => Opportunity::Any,
             Some(_) => Opportunity::No,
         }
@@ -286,12 +288,13 @@ impl Alerts {
     }
 
     pub(crate) fn to_rec(&self) -> AlertRec {
+        let Alerts { level, enemy_hit: _ /* `hits` below */, aim: _ /* `aim_rows` */, ally, ally_last } = self;
         AlertRec {
             version: 1,
-            level: self.level.iter().map(|(id, c)| (id, *c)).collect(),
+            level: level.iter().map(|(id, c)| (id, *c)).collect(),
             enemy_hit: self.hits(),
-            ally: self.ally.clone(),
-            ally_last: self.ally_last.clone(),
+            ally: ally.clone(),
+            ally_last: ally_last.clone(),
         }
     }
 
@@ -380,11 +383,13 @@ impl Sim {
     /// `Edit::Alert`: a live craft or station (a prop, a shot, a dying unit and
     /// a gone one are rejected). Red drops the row.
     pub(crate) fn order_alert(&mut self, owner: PlayerId, ids: &[EntityId], level: AlertState) -> bool {
+        let ends_attack = level != AlertState::Red
+            && self.content.as_deref().is_some_and(|db| rules::a_lower_alert_ends_the_attack(db.profile()));
         let mut accepted = false;
         for &id in ids {
             if self.unit(id).is_some_and(|u| !owner.is_player() || u.owner == owner) {
                 let taken = self.edit_alert(id, level);
-                if taken && level != AlertState::Red && self.armada1() {
+                if taken && ends_attack {
                     self.drop_attack_for_alert(owner, id);
                 }
                 accepted |= taken;
@@ -407,7 +412,7 @@ impl Sim {
     /// (`weapons` reads [`Alerts::opportunity`] directly; this is the test seam.)
     #[cfg(test)]
     pub(crate) fn opportunity_fire_allowed(&self, id: EntityId) -> bool {
-        self.alerts.opportunity(id, self.clock, self.armada1()) != Opportunity::No
+        self.alerts.opportunity(id, self.clock, self.content.as_deref().is_some_and(|db| rules::a_wary_unit_returns_fire_only(db.profile()))) != Opportunity::No
     }
 
     /// Idle-assist gate: true for a green unit (red and yellow assist alike).
@@ -421,11 +426,11 @@ impl Sim {
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         let tick = self.clock;
         let mut stamps = Vec::new();
-        // A hit whose shooter is already gone from the world (removed before this
-        // pass) is not stamped: whether the original stamps it is not established (TODO).
+        // A hit whose shooter is already gone is not stamped. For a shot that is the original's rule; the
+        // ring of an artillery round carries a team there and counts, an accepted difference
+        // (docs/DIFFERENCES.md).
         for e in &self.events[from..] {
-            if let SimEvent::Hit { target, by, weapon, .. } = *e
-                && self.content.as_deref().is_none_or(|db| db.registers_target_hit(weapon))
+            if let Some((target, by)) = e.registered_hit(self.content.as_deref())
                 && target != by
                 && let (Some(v), Some(a)) = (self.units.get(target), self.units.get(by))
                 && dip.is_enemy(v.owner, a.owner)
@@ -453,14 +458,17 @@ impl Sim {
     }
 
     /// A human player's craft that engages a stock cloaking device at red alert goes to yellow.
-    /// Rule (stock Armada II and the Fleet Operations hooks' stock devices; read from the
-    /// executable, static): the engage branch of the device sets a human-controlled craft at alert
-    /// 0 (red) to alert 1 (yellow); the engine's enum is 0 red, 1 yellow, 2 green. Armada I has no such step, and Roots patches it out; the
-    /// Fleet Operations cloak (`cloakingdeviceimp`) is a hook class that never touches the alert.
+    /// The Fleet Operations cloak (`cloakingdeviceimp`) is a hook class that never touches the alert.
     pub(crate) fn raise_alert_of_cloakers(&mut self, from: usize) {
         let Some(db) = self.content.clone() else { return };
-        if !matches!(db.profile(), sta_content::Profile::Sta2Classic | sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4) {
-            return;
+        match db.profile() {
+            // The engage branch of the device sets the alert (read from the executable, static; the Fleet
+            // Operations hooks keep the stock devices).
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => {}
+            // No such step in Armada I, patched out in Roots (read from the executables, static).
+            Profile::Sta1Classic | Profile::Fo4 => return,
+            // Ours, not chosen.
+            Profile::Native => return,
         }
         let ids: Vec<EntityId> = self.events[from..]
             .iter()

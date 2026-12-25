@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use sta_core::{EntityId, Fixed};
 
+use crate::combat::system_rules::SystemSwitch;
 use crate::command::{Subsystem, SystemField};
 use crate::view::UnitFlags;
 use crate::world::{Entities, EntityKind, Fnv};
@@ -85,7 +86,8 @@ impl CraftSystems {
     }
 
     pub(crate) fn rows(&self) -> Vec<(EntityId, Row)> {
-        self.0.iter().map(|(&id, &r)| (id, r)).collect()
+        let CraftSystems(rows) = self;
+        rows.iter().map(|(&id, &r)| (id, r)).collect()
     }
 
     /// Rows out of order, of anything but a live craft or station, or default are refused.
@@ -111,6 +113,11 @@ impl CraftSystems {
             }
         }
     }
+}
+
+/// Whether a script made the craft or station `id` one that cannot die.
+fn cannot_die(units: &crate::world::Entities, id: EntityId) -> bool {
+    units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.flags.contains(UnitFlags::IMMORTAL))
 }
 
 impl Sim {
@@ -147,10 +154,10 @@ impl Sim {
                 // waiting to switch it on). Elsewhere a destroyed system keeps its latch and stays
                 // off until the repair that makes it whole.
                 let latched = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
-                if on && latched && self.armada2_family() {
+                if on && latched && self.systems_have_two_flags() {
                     self.subsystems.edit(id, |r| r.set_destroyed(n, false));
                 }
-                if !(on && latched) || self.armada2_family() {
+                if !(on && latched) || self.systems_have_two_flags() {
                     self.set_system_switch(id, n, !on);
                 }
                 self.craft_systems.edit(id, |r| r.returning = if on { r.returning & !bit } else { r.returning | bit });
@@ -211,6 +218,22 @@ impl Sim {
         }
     }
 
+    /// A timed effect does not reach the engines of a craft that cannot die (the engine asks at every
+    /// tick of the effect; read from the executable, static): what this tick's effects gave ends here.
+    pub(crate) fn free_protected_engines(&mut self) {
+        if !self.content.as_deref().is_some_and(|db| crate::combat::rules::CannotDieRules::of(db.profile()).engines_ignore_timed_effects) {
+            return;
+        }
+        let units = &self.units;
+        self.specials.free_engines(|id| cannot_die(units, id));
+    }
+
+    /// Whether timed effects pass over the engines of `id` ([`Sim::free_protected_engines`]).
+    pub(crate) fn engines_spared(&self, id: EntityId) -> bool {
+        self.content.as_deref().is_some_and(|db| crate::combat::rules::CannotDieRules::of(db.profile()).engines_ignore_timed_effects)
+            && cannot_die(&self.units, id)
+    }
+
     /// System `n` of `id` is off and comes back on under the step rule once it may.
     pub(crate) fn mark_returning(&mut self, id: EntityId, n: usize) {
         if self.system_switched_off(id, n) {
@@ -222,20 +245,19 @@ impl Sim {
     /// II family skips such a system and nothing switches it back on (read from the executable,
     /// static).
     pub(crate) fn permanently_disabled(&self, id: EntityId, n: usize) -> bool {
-        self.armada2_family() && self.craft_systems.get(id).permanent & (1 << n) != 0
+        self.systems_have_two_flags() && self.craft_systems.get(id).permanent & (1 << n) != 0
     }
 
-    /// Stock Armada II and the Fleet Operations engines and Roots: the system rules below run the
-    /// same engine code in each (read from the executables, static, same code).
-    pub(crate) fn armada2_family(&self) -> bool {
-        self.content.as_deref().is_some_and(|db| db.profile().is_armada2())
+    /// Whether a system has an online and a permanent-disable flag ([`SystemSwitch::OnlineAndPermanent`]).
+    pub(crate) fn systems_have_two_flags(&self) -> bool {
+        self.content.as_deref().is_some_and(|db| SystemSwitch::of(db.profile()) == SystemSwitch::OnlineAndPermanent)
     }
 
     /// An Armada II `Disable<System>(on)` call in the Armada II family: the engine's
     /// permanent-disable routine, so it sets or clears the same flag `permanentDisable` reads and
     /// the repairs honour (read from the executable, static). Other profiles keep no row.
     pub(crate) fn note_a2_disable(&mut self, id: EntityId, sub: Subsystem, on: bool) {
-        if !self.armada2_family()
+        if !self.systems_have_two_flags()
             || !self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))
         {
             return;
@@ -255,7 +277,7 @@ impl Sim {
     /// keeps the immediate switch.
     pub(crate) fn a2_enable_clears_flag(&mut self, id: EntityId, sub: Subsystem) -> bool {
         let n = crate::combat::damage::system(sub);
-        if !self.armada2_family()
+        if !self.systems_have_two_flags()
             || !self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !u.flags.contains(UnitFlags::DYING))
             || !self.system_points(id, n).is_some_and(|[_, _, full]| full > Fixed::ZERO || self.system_absent(id, n))
         {
@@ -272,7 +294,7 @@ impl Sim {
     /// class's systems (read from the executables, static). Nothing in the engine brings such a
     /// system back; a script's raw `active = true` still does.
     pub(crate) fn absent_systems_off(&mut self, id: EntityId) {
-        if !self.armada2_family() {
+        if !self.systems_have_two_flags() {
             return;
         }
         let Some(u) = self.units.get(id).filter(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)) else { return };
@@ -291,7 +313,7 @@ impl Sim {
     /// with a row, the flag alone. Elsewhere also every craft with a system switched off, which
     /// reads as permanently disabled unless the step rule brings it back.
     pub(crate) fn craft_system_rows(&self) -> Vec<SystemRow> {
-        if !self.armada2_family() {
+        if !self.systems_have_two_flags() {
             return self.craft_system_rows_elsewhere();
         }
         self.craft_systems.0.iter()

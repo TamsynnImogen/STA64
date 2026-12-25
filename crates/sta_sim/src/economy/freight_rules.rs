@@ -83,10 +83,10 @@ impl Economy {
     /// scaled.
     pub(crate) fn charge_destroyed(&mut self, owner: PlayerId, cost: &sta_content::DestroyedCost) {
         let limit = Fixed::from_int(POOL_LIMIT);
-        let factor = self.cost_factors(owner).map(|(unit, handicap)| unit * handicap);
+        let factor = self.amount_factor(owner);
         let stock = self.slot(owner);
         for (pool, &c) in stock.iter_mut().zip(&cost.resources) {
-            let c = factor.map_or(c, |m| Fixed::from_f64(f64::from(c.to_f32() * m)));
+            let c = super::seat::scaled_amount(c, factor);
             *pool = (*pool - c).max(Fixed::ZERO).min(limit.max(*pool));
         }
         if cost.crew > Fixed::ZERO {
@@ -113,7 +113,7 @@ impl crate::Sim {
     /// mining, repair, transport, decommission, rig work, wormhole passage). One with no node to
     /// mine waits where it is and looks again every update (`node_choice::keeps_looking`).
     pub(crate) fn resume_mining_when_idle(&mut self) {
-        let Some(db) = self.content.clone().filter(|db| db.profile() == sta_content::Profile::Fo4) else { return };
+        let Some(db) = self.content.clone().filter(|db| FreighterRules::of(db.profile()).marked_freighters_resume_mining) else { return };
         let resume: Vec<(EntityId, PlayerId)> = self.units.iter().filter(|u| {
             u.kind == EntityKind::Craft
                 && !self.computer_seat(u.owner)

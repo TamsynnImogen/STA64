@@ -7,7 +7,7 @@
 //!   and repair ship controllers run it too, [`crate::controller::IdleRoutine::assists`]) runs a
 //!   branch of its own for a unit of a computer seat (a computer player's seat; in a scripted
 //!   mission also an idle seat, which stands in for the mission's own computer sides, see
-//!   `Sim::pursuit_seat`) before the idle assist. It runs per craft inside the
+//!   `Sim::a2_computer_seat`) before the idle assist. It runs per craft inside the
 //!   engine's craft update, not in the computer player's planner, so it lives here.
 //! - Gate: the unit is idle (no order STA64 keeps, not queued or docked at a yard for repair: the
 //!   routine runs only in the stop state), at red alert, its class may attack
@@ -37,43 +37,38 @@
 //! seat's scout order arrives may pursue in STA64. The engine's routine also
 //! needs the craft on the map's ground plan. TODO `docs/todo/odf-ainame-red-alert-pursuit.md`.
 
+use sta_content::ContentDb;
 use sta_core::{EntityId, TICK_HZ};
 
+use super::rules::ComputerAtRed;
 use crate::Sim;
-use crate::combat::targeting::{Derelicts, best, candidate, scan_radius};
+use crate::combat::target_lists::TargetLists;
+use crate::combat::targeting::{Derelicts, best, candidate, in_scan_reach, scan_radius, unit_may_pick};
 use crate::command::AlertState;
 use crate::view::UnitFlags;
 
 impl Sim {
-    /// Whether `seat` takes the pursuit: a computer player's seat, or in a scripted mission also
-    /// an idle seat, which stands in for the mission's own computer sides (the engine's AI-team
-    /// flag, which every computer start location and the script's switch set). Outside missions
-    /// STA64's idle seats (an Idle or agent-played seat, a computer seat whose AI was switched
-    /// off, a bench scene's seats) have no counterpart in the original and do not pursue. A flag
-    /// a mission script left on the seat decides instead ([`crate::ai_team`]).
-    fn pursuit_seat(&self, seat: sta_core::PlayerId) -> bool {
-        self.script_ai_team(seat).unwrap_or_else(|| {
-            self.ai_seats.contains(&seat) || (self.scripted_mission && self.idle_seats.contains(&seat))
-        })
-    }
-
     /// Computer seats' idle craft at red take up the pursuit (see the module docs). Runs before
     /// the idle assist, as in the engine's idle routine.
     pub(crate) fn step_computer_pursuit(&mut self) {
-        let Some(db) = self.content.clone().filter(|db| db.profile().is_armada2()) else { return };
-        if !self.players.iter().any(|&(p, _)| self.pursuit_seat(p)) {
+        let Some(db) = self.content.clone() else { return };
+        let cloaked_and_scouts_too = match ComputerAtRed::of(db.profile()) {
+            ComputerAtRed::Nothing | ComputerAtRed::Engages => return,
+            ComputerAtRed::Pursues => false,
+            ComputerAtRed::PursuesCloakedToo => true,
+        };
+        if !self.players.iter().any(|&(p, _)| self.a2_computer_seat(p)) {
             return;
         }
-        let roots = db.profile() == sta_content::Profile::Fo4;
         let stock_gates = self.a2_gate_transit();
         let ready: Vec<EntityId> = self
             .units
             .iter()
             .filter(|u| {
-                self.pursuit_seat(u.owner)
+                self.a2_computer_seat(u.owner)
                     && !u.is_unfinished()
                     && !u.flags.contains(UnitFlags::DYING)
-                    && (roots || !u.flags.contains(UnitFlags::CLOAKED))
+                    && (cloaked_and_scouts_too || !u.flags.contains(UnitFlags::CLOAKED))
                     && self.alerts.state(u.id) == AlertState::Red
                     && u.target.is_none()
                     && self.weapons.attack_of(u.id).is_none()
@@ -95,7 +90,7 @@ impl Sim {
                         && crate::combat::weapons::armed(&db, def)
                         && !def.mines()
                         && !crate::colony::is_colony_ship(&db, def)
-                        && (roots || !def.scout || self.scout_plans.roam(u.owner).is_none())
+                        && (cloaked_and_scouts_too || !def.scout || self.scout_plans.roam(u.owner).is_none())
                 })
             })
             .map(|u| u.id)
@@ -103,41 +98,56 @@ impl Sim {
         if ready.is_empty() {
             return;
         }
+        let picks = self.idle_picks(&db, ready.clone());
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
-        let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
-        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
         for id in ready {
             let Some(u) = self.units.get(id) else { continue };
-            let Some(def) = db.unit(u.def) else { continue };
-            let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
-            // The idle pick: the weapons' choice at red (`weapons::pick`), kept even out of reach.
-            let reach = scan_radius(def, crate::movement::approach::attack_range(&db, def).unwrap_or(def.sensor));
-            let pick = best(
-                &db,
-                u,
-                reach,
-                false,
-                self.units.iter().filter(|t| {
-                    candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
-                        && !self.weapons.screened(u.id, t.id)
-                        && !self.marked_for(u, t)
-                }),
-            )
-            .map(|t| t.id);
+            let pick = picks.binary_search_by_key(&id, |row| row.0).ok().map(|i| picks[i].1);
             // Else the last attacker, when an enemy hit the unit within the last second.
             let answer = || {
                 let hit = self.alerts.since_hit(u.id, self.clock).is_some_and(|age| age < u64::from(TICK_HZ));
                 let (_, by) = self.engagement.hit_of(u.id).filter(|_| hit)?;
-                self.units.get(by).filter(|t| candidate(&db, u, t, dip, &self.perception, None, None, derelicts)).map(|t| t.id)
+                self.units.get(by).filter(|t| candidate(&db, u, t, dip, &self.perception, None, None, derelicts) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id)).map(|t| t.id)
             };
             if let Some(t) = pick.or_else(answer) {
                 orders.push((u.id, t));
             }
         }
         for (u, t) in orders {
-            self.weapons.set_attack(u, t);
+            self.attack_own_pick(u, t);
         }
+    }
+
+    /// The target each of `ids` (ascending) holds in its idle pick, for those that hold one: the
+    /// weapons' choice at red (`weapons::pick`), the best-scoring enemy within the scan radius, kept
+    /// even out of reach. An unarmed craft picks none.
+    pub(crate) fn idle_picks(&mut self, db: &ContentDb, ids: Vec<EntityId>) -> Vec<(EntityId, EntityId)> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
+        let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let mut lists = TargetLists::new(db, &self.units, dip, &self.perception, &self.switches);
+        let pick = |id: EntityId| {
+            let u = self.units.get(id)?;
+            let def = db.unit(u.def).filter(|def| crate::combat::weapons::armed(db, def))?;
+            let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
+            let reach = scan_radius(def, crate::movement::approach::attack_range(db, def).unwrap_or(def.sensor));
+            // With the owner's list: `targeting::candidate`.
+            let enemies = lists.enemies(u.owner, seen).iter().copied().filter(|t| {
+                in_scan_reach(db, u, t, reach)
+                    && unit_may_pick(db, u, t, dip, &self.perception, derelicts)
+                    && !db.unit(t.def).is_some_and(|d| d.invalid_as_target)
+                    && !self.weapons.screened(u.id, t.id)
+                    && !self.marked_for(u, t)
+                    && !self.watchdog.given_up(u.id, t.id)
+            });
+            best(db, u, reach, false, enemies).map(|t| (id, t.id))
+        };
+        ids.into_iter().filter_map(pick).collect()
     }
 }
 

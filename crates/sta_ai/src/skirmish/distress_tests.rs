@@ -159,6 +159,23 @@ fn a_station_call_forces_a_pass_and_sends_the_idle_strike_forces() {
     assert!(!ai.forced_pass);
 }
 
+/// A blast that names no shooter (a self-destruct, a latinum load, a mine) calls no help; an artillery round's, which
+/// names its shooter and no weapon, does.
+#[test]
+fn only_a_blast_with_a_shooter_calls_help() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        for (by, calls) in [(EntityId(ATTACKER), true), (EntityId::NONE, false)] {
+            let SimEvent::Hit { target, weapon, facing, shield, hull, at, .. } = hit(STATION) else { unreachable!() };
+            assert_eq!(weapon, ContentKey::NONE);
+            let ring = SimEvent::Hit { target, by, weapon, facing, shield, hull, at };
+            let mut ai = controller(&db, Difficulty::Normal, true);
+            answered(&mut ai, &view(&db, 30, &field()), &[ring]);
+            assert_eq!(ai.forced_pass, calls, "{profile:?}");
+        }
+    }
+}
+
 #[test]
 fn easy_skirmish_seats_never_call() {
     let db = content(Profile::Sta2Classic);
@@ -312,5 +329,17 @@ fn a_map_pass_is_reported_where_a_weapon_is_aimed_at_the_threat_peak() {
         assert_eq!(passes(&mut ai, 2 * slot), 0);
         answered(&mut ai, &view(&db, 2 * slot, &field()), &[hit(STATION)]);
         assert_eq!(passes(&mut ai, 3 * slot), usize::from(reports), "forced");
+    }
+}
+
+/// The call asks the owner the attacker shows: a disguised enemy's fire brings nobody.
+#[test]
+fn an_attacker_in_our_colours_is_not_answered() {
+    let db = content(Profile::Sta2Classic);
+    for (shown, answer) in [(FOE, vec![2, 3]), (ME, vec![])] {
+        let mut ai = controller(&db, Difficulty::Normal, true);
+        let mut v = view(&db, 30, &field());
+        v.perceived_owners = vec![(EntityId(ATTACKER), shown)];
+        assert_eq!(answered(&mut ai, &v, &[hit(STATION)]), answer);
     }
 }

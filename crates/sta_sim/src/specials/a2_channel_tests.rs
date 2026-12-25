@@ -25,6 +25,7 @@ fn ship(name: &str, mounts: &[&str]) -> UnitDef {
 /// A bore with weapon range 300 and the given `attackRange`.
 fn sim(profile: Profile, attack_range: i32) -> (Sim, EntityId, EntityId) {
     let mut bore = WeaponDef::new("bore", "bore", WeaponKind::Beam);
+    bore.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     bore.base.special = Some(true);
     bore.range = Fixed::from_int(300);
     bore.energy_cost = Fixed::ONE;
@@ -104,6 +105,7 @@ fn a_bore_without_attack_range_ends_at_once() {
 fn stock_beam(profile: Profile, effect: sta_content::stock_special::Beam) -> (Sim, EntityId, EntityId) {
     use sta_content::stock_special::StockSpecial;
     let mut ray = WeaponDef::new("ray", "ray", WeaponKind::Beam);
+    ray.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     ray.base.special = Some(true);
     ray.range = Fixed::from_int(300);
     ray.energy_cost = Fixed::ONE;
@@ -232,6 +234,7 @@ fn tractor(profile: Profile) -> (Sim, EntityId, EntityId) {
 
 fn tractor_with_life(profile: Profile, life: sta_core::Tick) -> (Sim, EntityId, EntityId) {
     let mut beam = WeaponDef::new("tractor", "tractor_bm", WeaponKind::Beam);
+    beam.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     beam.base.special = Some(true);
     beam.range = Fixed::from_int(300);
     beam.a2_special = Some(A2SpecialDef {
@@ -339,6 +342,7 @@ fn a_tractor_beam_breaks_past_its_multiple_of_the_weapon_range() {
 fn a_cloak_engage_ends_the_casters_sustained_beam() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4] {
         let mut bore = WeaponDef::new("bore", "bore", WeaponKind::Beam);
+        bore.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         bore.base.special = Some(true);
         bore.range = Fixed::from_int(300);
         bore.energy_cost = Fixed::ONE;
@@ -350,6 +354,7 @@ fn a_cloak_engage_ends_the_casters_sustained_beam() {
         device.effect_ticks = 30;
         device.disable_weapons = true;
         let mut aura = WeaponDef::new("aura", "aura", WeaponKind::Beam);
+        aura.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         aura.base.special = Some(true);
         aura.range = Fixed::from_int(300);
         aura.a2_special = Some(A2SpecialDef {
@@ -389,6 +394,7 @@ fn refire_sim(profile: Profile, toggle: bool, far: i32) -> (Sim, EntityId, Entit
 /// [`refire_sim`], the bore with `forceInvalidateTarget` as asked.
 fn refire_sim_with(profile: Profile, toggle: bool, far: i32, invalidate: bool) -> (Sim, EntityId, EntityId, EntityId) {
     let mut bore = WeaponDef::new("bore", "bore", WeaponKind::Beam);
+    bore.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     bore.base.special = Some(true);
     bore.range = Fixed::from_int(300);
     bore.energy_cost = Fixed::ONE;
@@ -490,6 +496,7 @@ fn shield_inversion_drains_only_while_the_targets_shields_cover_the_whole_tick()
     use sta_core::TICK_HZ;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let mut beam = WeaponDef::new("invert", "inversion_bm", WeaponKind::Beam);
+        beam.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
         beam.base.special = Some(true);
         beam.range = Fixed::from_int(300);
         beam.a2_special = Some(A2SpecialDef {
@@ -537,7 +544,8 @@ fn guarded_sim(profile: Profile, refire: u32) -> (Sim, EntityId, EntityId) {
     let (sim, caster, first, _) = refire_sim(profile, true, 120);
     let mut db = (**sim.content.as_ref().unwrap()).clone();
     let mut bore = db.weapons().find(|w| w.odf == "bore").unwrap().clone();
-    bore.class = sta_content::ClassLabel::new("toggleweapon");
+    // As the parser leaves a launcher with an ordnance: `class` is the ordnance's.
+    (bore.launcher, bore.class) = (sta_content::ClassLabel::new("toggleweapon"), sta_content::ClassLabel::new("phaser"));
     bore.refire = refire.into();
     let mut b = ContentDb::builder().profile(profile).features(profile.features());
     for u in db.units().cloned() {
@@ -706,6 +714,7 @@ fn a_toggle_repeat_in_reach_refused_by_the_trigger_is_kept() {
 /// halves reloads.
 fn timed_sim(profile: Profile, seed: u64, refire: u32, crew: i32, pod: bool, edit: impl Fn(&mut WeaponDef)) -> (Sim, EntityId, EntityId) {
     let mut bore = WeaponDef::new("bore", "toggleweapon", WeaponKind::Beam);
+    bore.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     bore.base.special = Some(true);
     bore.range = Fixed::from_int(300);
     bore.energy_cost = Fixed::ONE;

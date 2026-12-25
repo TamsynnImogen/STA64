@@ -127,7 +127,8 @@ impl Relations {
     }
 
     pub fn to_rows(&self) -> RelationRows {
-        self.rows.iter().map(|((a, b), r)| (a.0, b.0, code(*r))).collect()
+        let Relations { rows } = self;
+        rows.iter().map(|((a, b), r)| (a.0, b.0, code(*r))).collect()
     }
 
     /// Rebuild from snapshot rows; an error naming the reason unless the rows ascend strictly,
@@ -205,7 +206,8 @@ impl EnemyOfAll {
 
     /// The snapshot record: the marked units in id order.
     pub(crate) fn rows(&self) -> Vec<EntityId> {
-        self.0.iter().copied().collect()
+        let EnemyOfAll(units) = self;
+        units.iter().copied().collect()
     }
 
     /// `None` for rows out of order, repeated or of an unknown entity.
@@ -289,7 +291,10 @@ impl<'a> Diplomacy<'a> {
 
     /// `a` may pick `b` on its own: both are seats and a's view of b is Enemy.
     pub fn is_enemy(&self, a: PlayerId, b: PlayerId) -> bool {
-        self.is_seat(a) && self.is_seat(b) && self.view(a, b) == Relation::Enemy
+        match (team_of(self.players, a), team_of(self.players, b)) {
+            (Some(x), Some(y)) => a != b && self.rel.get(a, b).map_or(x != y, |view| view == Relation::Enemy),
+            _ => false,
+        }
     }
 
     /// Unit `a` may pick unit `b` on its own: when either carries the enemy-of-all-unlike flag and
@@ -300,6 +305,17 @@ impl<'a> Diplomacy<'a> {
             return a.class != b.class;
         }
         self.is_enemy(a.owner, b.owner)
+    }
+
+    /// May a unit of `a` be the enemy of one whose owner it takes for `b`, as far as the owners decide it? While any
+    /// unit carries the enemy-of-all-unlike flag they decide nothing.
+    pub(crate) fn owners_may_be_enemies(&self, a: PlayerId, b: PlayerId) -> bool {
+        !self.owners_decide_enemies() || self.is_enemy(a, b)
+    }
+
+    /// Does no unit carry the enemy-of-all-unlike flag, so [`Self::units_enemy`] is [`Self::is_enemy`] of the owners?
+    pub(crate) fn owners_decide_enemies(&self) -> bool {
+        self.unlike.is_empty()
     }
 
     /// Unit `b` counts as unit `a`'s ally: when `a` carries the enemy-of-all-unlike flag and `b`'s
@@ -344,15 +360,54 @@ impl Sim {
                 })
                 .map(|(shooter, _)| shooter)
                 .collect();
-            self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &dropped);
-            for id in dropped {
-                if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == crate::world::EntityKind::Craft) {
-                    u.target = None;
-                }
-                self.approach_warp.end(id);
-            }
+            self.lose_targets(&dropped);
         }
         true
+    }
+
+    /// How each craft that attacks `target`, by order or on its own, sees the owner it shows.
+    pub(crate) fn views_of_target(&self, target: EntityId) -> Vec<(EntityId, Relation)> {
+        let Some(shown) = self.perceived_owner(target) else { return Vec::new() };
+        let teams = Diplomacy::new(&self.players, &self.relations);
+        self.weapons.attackers_of(target).into_iter()
+            .filter_map(|id| Some((id, teams.view(self.units.get(id)?.owner, shown))))
+            .collect()
+    }
+
+    /// After `target` shows another owner: the attacks on it let go of it whose craft now sees it otherwise than in
+    /// `before` ([`Self::views_of_target`] from before the change).
+    pub(crate) fn end_attacks_under_a_new_view(&mut self, target: EntityId, before: &[(EntityId, Relation)]) {
+        let after = self.views_of_target(target);
+        let ended: Vec<_> = before.iter().filter(|row| !after.contains(row)).map(|row| row.0).collect();
+        self.lose_targets(&ended);
+    }
+
+    pub(crate) fn end_attacks(&mut self, ids: &[EntityId]) {
+        self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, ids);
+        for &id in ids {
+            if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == crate::world::EntityKind::Craft) {
+                u.target = None;
+            }
+            self.approach_warp.end(id);
+        }
+    }
+}
+
+/// An attack on a craft or station ends when the attacker comes to see the owner it shows otherwise (enemy,
+/// neutral, ally) than when the attack began, as after a capture or a change of the shown owner.
+pub(crate) fn attack_ends_with_the_view(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Measured: ordered and picked attacks, on a human's and a computer's seat. The real owner alone does not
+        // count.
+        Profile::Fo4 => true,
+        // The attack state compares the two at every step (read from the executable, static; the Fleet Operations
+        // hooks keep it).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => true,
+        // Not established.
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
     }
 }
 

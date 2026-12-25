@@ -18,7 +18,11 @@ fn db() -> Arc<ContentDb> {
 
 /// `generator_absent`: the ship's authored generator has no hit points (the loader's flag).
 fn db_with(generator_absent: bool) -> Arc<ContentDb> {
-    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+    db_of(Profile::Sta2Classic, generator_absent)
+}
+
+fn db_of(profile: Profile, generator_absent: bool) -> Arc<ContentDb> {
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
     let mut ship = UnitDef::new("ship", "craft");
     ship.hull = Fixed::from_int(500);
     ship.shields.max = Fixed::from_int(400);
@@ -120,11 +124,11 @@ fn switches_are_recorded_and_engines_and_weapons_stay_flags() {
 }
 
 #[test]
-fn disabled_shields_drop_stop_regenerating_and_resume_without_changing_the_maximum() {
+fn disabled_shields_keep_stop_regenerating_and_resume_without_changing_the_maximum() {
     let (mut sim, id, _) = world();
     assert!(script(&mut sim, Edit::Subsystem(id, Subsystem::Shields, false)));
     for _ in 0..10 { sim.step(&[]); }
-    assert_eq!(now(&sim, id), Fixed::ZERO);
+    assert_eq!(now(&sim, id), Fixed::from_int(400), "the switch leaves the shields");
     assert_eq!(sim.units.get(id).unwrap().shields.max, Fixed::from_int(400));
     // The Armada II family: shields set while the generator is off keep absorbing, but do not
     // regenerate (read from the executables, static).
@@ -188,6 +192,21 @@ fn a_switched_off_generator_keeps_the_shields_left_in_the_armada_two_family() {
     loaded.step(&[]);
     assert_eq!(now(&loaded, id), charged);
     assert!(!loaded.subsystem_state(id, Subsystem::Shields).unwrap().0);
+}
+
+/// A script's switch-off of the shield generator leaves the shields in every original game; Native
+/// takes them down.
+#[test]
+fn a_script_switching_the_generator_off_leaves_the_shields_in_the_originals() {
+    for profile in Profile::ALL {
+        let (mut sim, id, _) = world_with(db_of(profile, false));
+        // Not full, so that a regeneration would show.
+        sim.units.get_mut(id).unwrap().shields.now[0] = Fixed::from_int(300);
+        assert!(script(&mut sim, Edit::Subsystem(id, Subsystem::Shields, false)));
+        for _ in 0..10 { sim.step(&[]); }
+        let left = if profile == Profile::Native { Fixed::ZERO } else { Fixed::from_int(300) };
+        assert_eq!(now(&sim, id), left, "{profile:?}");
+    }
 }
 
 #[test]
@@ -444,10 +463,14 @@ fn hull_value_is_the_current_hull_without_an_upper_clamp_and_never_kills() {
     assert!(hull(&sim, id)[0] > Fixed::ZERO);
     assert!(script(&mut sim, Edit::Immortal(id, true)));
     assert!(script(&mut sim, Edit::HullValue(id, Fixed::from_int(300))));
-    // The hull regenerates between edits in the Armada II family; a lower value never lands.
-    let kept = hull(&sim, id)[0];
-    assert!(script(&mut sim, Edit::HullValue(id, Fixed::from_int(100))));
-    assert!(hull(&sim, id)[0] >= kept && kept >= Fixed::from_int(300), "an immortal unit ignores a lower value");
+    assert!(hull(&sim, id)[0] >= Fixed::from_int(300));
+    // An immortal unit takes a lower value down to a tenth of its maximum (the hull regenerates a
+    // little between edits in the Armada II family).
+    for (to, left) in [(100, 100), (10, 50)] {
+        assert!(script(&mut sim, Edit::HullValue(id, Fixed::from_int(to))));
+        let now = hull(&sim, id)[0];
+        assert!(now >= Fixed::from_int(left) && now < Fixed::from_int(left + 1), "{to}: {now:?}");
+    }
 }
 
 #[test]

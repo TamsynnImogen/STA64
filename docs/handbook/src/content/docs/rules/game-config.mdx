@@ -15,8 +15,8 @@ sources:
   - crates/sta_content/src/digest.rs
   - crates/sta_content/src/db.rs
   - crates/sta_content/examples/check_pack.rs
-  - crates/sta64/src/render/space.rs
-  - crates/sta64/src/input/where_point.rs
+  - crates/sta64_render/src/render/space.rs
+  - crates/sta64_ui/src/input/where_point.rs
 adr:
   - "0004 D9"
   - "0004 D10"
@@ -187,7 +187,7 @@ is not in the rules digest. Other keys are ignored.
 
 :::note[Unverified]
 The exact `ART_CFG.h` keys STA64 reads (as opposed to the file's use in
-`crates/sta64/src/render/space.rs` and the texture code) were not enumerated for
+`crates/sta64_render/src/render/space.rs` and the texture code) were not enumerated for
 this page. The `--cfg-unread` report lists the keys of your copy that STA64 does
 not read.
 :::

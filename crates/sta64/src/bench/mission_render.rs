@@ -84,6 +84,8 @@ use crate::frontend::campaign::{Campaigns, StartMission};
 use crate::game::mission_host::{MissionHandle, MissionLaunch};
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 
+use crate::shared::launch_options::{MissionRenderOpts as Opts, Triggers};
+
 /// Sim ticks a frame runs before `--fast-until` (the clock's own cap per frame).
 pub const FAST_TICKS: u32 = AnimClock::MAX_TICKS_PER_FRAME;
 /// Frames the picture is held still before it is captured: pipelines, textures and the UI
@@ -96,89 +98,13 @@ const PROMPT_FRAMES: u32 = 4;
 /// Frames a mission may take to start (front end, loading) before the run gives up.
 const START_FRAMES: u64 = 20_000;
 
-/// The kinds of presentation events that dump a frame (`--dump-on`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Triggers {
-    pub shot: bool,
-    pub cineractive: bool,
-    pub bridge: bool,
-    pub movie: bool,
-    pub fade: bool,
-    pub title: bool,
+/// Where the dumps go when `--frame-dir` gives no folder: `mission-frames/<stem>-<unix secs>`
+/// in the user data directory.
+pub fn default_dir(opts: &Opts) -> Option<PathBuf> {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    crate::shared::user_dirs::data_dir().map(|d| d.join("mission-frames").join(format!("{}-{secs}", opts.mission)))
 }
 
-impl Triggers {
-    pub fn parse(list: &str) -> Result<Triggers, String> {
-        let mut t = Triggers::default();
-        for w in list.split(',').map(str::trim).filter(|w| !w.is_empty()) {
-            match w {
-                "shot" => t.shot = true,
-                "cineractive" => t.cineractive = true,
-                "bridge" => t.bridge = true,
-                "movie" => t.movie = true,
-                "fade" => t.fade = true,
-                "title" => t.title = true,
-                "all" => t = Triggers { shot: true, cineractive: true, bridge: true, movie: true, fade: true, title: true },
-                other => return Err(format!("--dump-on {other} (shot, cineractive, bridge, movie, fade, title or all)")),
-            }
-        }
-        Ok(t)
-    }
-}
-
-/// `--mission-render` and its options.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Opts {
-    /// The mission's map stem, as the campaign lists it.
-    pub mission: String,
-    /// The scripted player (a playthrough plan file).
-    pub plan: Option<PathBuf>,
-    pub dump_on: Triggers,
-    /// Sim seconds to dump at.
-    pub dump_at: Vec<f64>,
-    pub dump_every: Option<u32>,
-    /// Sim seconds run at [`FAST_TICKS`] a frame.
-    pub fast_until: f64,
-    /// Sim seconds after which the run ends (default: when the mission has ended).
-    pub stop_at: Option<f64>,
-    /// `--keep-alive <label,..>`: a test aid, not play. These labelled units of the map are made
-    /// immortal (they keep one hull point) when the mission is in game, for a plan that plays the
-    /// script's steps but cannot win its fights. The aid is logged in `plan.jsonl`.
-    pub keep_alive: Vec<String>,
-}
-
-/// The flags [`Opts::set`] reads; each takes a value.
-pub const FLAGS: [&str; 8] = ["--mission-render", "--plan", "--dump-on", "--dump-at", "--dump-every", "--fast-until", "--stop-at", "--keep-alive"];
-
-impl Opts {
-    /// One flag and its value.
-    pub fn set(&mut self, flag: &str, value: Option<&str>) -> Result<(), String> {
-        let v = value.ok_or_else(|| format!("{flag} needs a value"))?;
-        let secs = |v: &str| v.parse::<f64>().ok().filter(|s| s.is_finite() && *s >= 0.0).ok_or_else(|| format!("{flag} {v} (needs seconds)"));
-        match flag {
-            "--mission-render" => self.mission = v.to_ascii_lowercase(),
-            "--plan" => self.plan = Some(PathBuf::from(v)),
-            "--dump-on" => self.dump_on = Triggers::parse(v)?,
-            "--dump-at" => {
-                self.dump_at = v.split(',').map(|s| secs(s.trim())).collect::<Result<_, _>>()?;
-                self.dump_at.sort_by(f64::total_cmp);
-            }
-            "--dump-every" => self.dump_every = Some(v.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("{flag} {v} (needs a frame count)"))?),
-            "--fast-until" => self.fast_until = secs(v)?,
-            "--stop-at" => self.stop_at = Some(secs(v)?),
-            "--keep-alive" => self.keep_alive = v.split(',').map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
-            other => return Err(format!("{other} is not a mission render flag")),
-        }
-        Ok(())
-    }
-
-    /// Where the dumps go when `--frame-dir` gives no folder: `mission-frames/<stem>-<unix secs>`
-    /// in the user data directory.
-    pub fn default_dir(&self) -> Option<PathBuf> {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        crate::platform::data_dir().map(|d| d.join("mission-frames").join(format!("{}-{secs}", self.mission)))
-    }
-}
 
 /// The front end's campaigns as a player's start loads them (the converted missions of the user
 /// data mounted), with every mission open and no progress read or written: a render run leaves
@@ -310,7 +236,7 @@ impl Plugin for MissionRenderPlugin {
         .insert_non_send(PlanRun { source, plan: None, last: None, resumes: Vec::new(), aided: Default::default(), warned: Default::default() })
         // Read whether or not the app plays movies (a test app may have no media plugin).
         .add_message::<crate::media::PlayMovie>()
-        .add_message::<crate::media::MovieFinished>()
+        .add_message::<crate::shared::movies::MovieFinished>()
         .add_message::<StartMission>()
         .add_message::<SimMsg>()
         .insert_resource(TimeUpdateStrategy::ManualDuration(step_of(1)))
@@ -377,7 +303,7 @@ fn launch(
     mut run: ResMut<Run>,
     state: Res<State<AppState>>,
     campaigns: Option<Res<Campaigns>>,
-    settings: Option<ResMut<crate::frontend::screens::Settings>>,
+    settings: Option<ResMut<crate::shared::settings::Settings>>,
     mut start: MessageWriter<StartMission>,
 ) {
     run.frames += 1;
@@ -456,7 +382,7 @@ fn drive_plan(
     handle: Option<Res<MissionHandle>>,
     content: Option<Res<ContentRes>>,
     launch: Option<Res<MissionLaunch>>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
 ) {
     let (Some(mut link), Some(handle), Some(content)) = (link, handle, content) else { return };
     if *state.get() != AppState::InGame || run.holding() {
@@ -559,7 +485,7 @@ fn watch(
     mut run: ResMut<Run>,
     mut msgs: MessageReader<SimMsg>,
     mut plays: MessageReader<crate::media::PlayMovie>,
-    mut finished: MessageReader<crate::media::MovieFinished>,
+    mut finished: MessageReader<crate::shared::movies::MovieFinished>,
     link: Option<Res<SimLink>>,
     fade: Option<Res<crate::ui::presentation::FadeState>>,
     state: Res<State<AppState>>,
@@ -722,15 +648,15 @@ fn finish(mut run: ResMut<Run>, state: Res<State<AppState>>, link: Option<Res<Si
 fn kind_of(world: &World, e: Entity) -> &'static str {
     let has = |id: Option<bevy::ecs::component::ComponentId>| id.is_some_and(|id| world.entity(e).contains_id(id));
     let c = world.components();
-    if has(c.component_id::<crate::map::BackgroundCamera>()) {
+    if has(c.component_id::<crate::shared::camera::BackgroundCamera>()) {
         "background"
-    } else if has(c.component_id::<crate::ui::bridge_scene::view::BridgeCamera>()) {
+    } else if has(c.component_id::<crate::shared::camera::BridgeCamera>()) {
         "bridge"
     } else if has(c.component_id::<crate::render::render_scale::CompositeCamera>()) {
         "composite"
-    } else if has(c.component_id::<crate::render::action_camera::ActionCamera>()) {
+    } else if has(c.component_id::<crate::shared::camera::ActionCamera>()) {
         "action"
-    } else if has(c.component_id::<crate::frontend::loading::LoadingCamera>()) {
+    } else if has(c.component_id::<crate::shared::camera::LoadingCamera>()) {
         "loading"
     } else if has(c.component_id::<Camera3d>()) {
         "3d"
@@ -741,7 +667,8 @@ fn kind_of(world: &World, e: Entity) -> &'static str {
 
 /// The presentation state as drawn: one JSON object.
 pub fn sample(world: &mut World) -> serde_json::Value {
-    use crate::ui::presentation::{BridgeState, CineractiveState, FadeState};
+    use crate::ui::presentation::{BridgeState, FadeState};
+    use crate::shared::run::CineractiveState;
     use serde_json::json;
     let tick = world.get_resource::<SimLink>().map_or(0, |l| l.real_curr().tick);
     let fade = world.get_resource::<FadeState>().copied().unwrap_or_default();
@@ -749,10 +676,10 @@ pub fn sample(world: &mut World) -> serde_json::Value {
     let bridge = world.get_resource::<BridgeState>().cloned().unwrap_or_default();
     let overlay = world.get_resource::<crate::ui::bridge_scene::BridgeOverlay>().and_then(|o| o.drawn());
     let movies = world.get_resource::<crate::media::Movies>().map(|m| {
-        let bridge_panel = world.get_resource::<crate::media::BridgeScreen>().is_some_and(|s| m.panel_busy_for(&s.image));
+        let bridge_panel = world.get_resource::<crate::shared::movies::BridgeScreen>().is_some_and(|s| world.resource::<crate::shared::movies::MoviesPlaying>().panel_busy_for(&s.image));
         json!({ "busy": m.busy(), "fullscreen": m.fullscreen_busy(), "panel": m.panel_busy(), "bridge_screen": bridge_panel })
     });
-    let cam = world.get_resource::<crate::input::camera_cinematic::CinematicCamera>().map(|c| json!({ "locked": c.locked, "shots": c.shots, "shot_placed": c.model.shot_placed }));
+    let cam = world.get_resource::<crate::shared::camera::CinematicCamera>().map(|c| json!({ "locked": c.locked, "shots": c.shots, "shot_placed": c.model.shot_placed }));
     let frame = world.get_resource::<FrameTarget>().map(|t| t.0.id());
     let mut cameras = Vec::new();
     let mut q = world.query::<(Entity, &Camera, &RenderTarget, Option<&GlobalTransform>)>();

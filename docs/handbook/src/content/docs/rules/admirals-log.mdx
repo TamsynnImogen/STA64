@@ -3,16 +3,18 @@ title: Admiral's Log
 description: How the end-of-game log scores a match, which config entries set the weights, when the log opens, and how its layout file places the window.
 status: partial
 sources:
-  - crates/sta64/src/ui/admirals_log/scoring.rs
-  - crates/sta64/src/ui/admirals_log/report.rs
-  - crates/sta64/src/ui/admirals_log/mod.rs
-  - crates/sta64/src/ui/admirals_log/stock.rs
+  - crates/sta64_ui/src/ui/admirals_log/scoring.rs
+  - crates/sta64_ui/src/ui/admirals_log/report.rs
+  - crates/sta64_ui/src/ui/admirals_log/mod.rs
+  - crates/sta64_ui/src/ui/admirals_log/stock.rs
   - crates/sta_content/src/admirals_log.rs
   - crates/sta_content/src/admirals_log/individual.rs
   - crates/sta_content/src/admirals_log/timeline.rs
-  - crates/sta64/src/ui/admirals_log/stock/timeline.rs
+  - crates/sta64_ui/src/ui/admirals_log/stock/timeline.rs
   - crates/sta_content/src/race.rs
-  - crates/sta64/src/ui/admirals_log/stock/individual.rs
+  - crates/sta_sim/src/ship_log.rs
+  - crates/sta_sim/src/ship_log/rules.rs
+  - crates/sta64_ui/src/ui/admirals_log/stock/individual.rs
   - docs/data/cfg/
   - docs/data/odf/
 adr:
@@ -148,6 +150,41 @@ room and a taller gap:
 ```ini
 bottomY    = 540
 barHeight  = 8
+```
+
+### Ship names
+
+Each entry of the Ships screen starts with the ship's own name, then its class in brackets. The name is
+the one the ship had last: drawn from `possibleCraftNames`, given by the map file or set by a
+mission. A ship without a name shows only the class in brackets. A replacement weapon with
+`replacementKeepName = 1` passes the old name on, so the log shows it; without the key the entry the new ship
+goes by has the new ship's name. See [Names for craft](../odf/units/#names-for-craft).
+
+### Ships that change class
+
+A ship that turns into another is not listed as recycled.
+
+- **The engine's own changes** (an evolver's end, ships that join, a ship that separates) end the old
+  entries and open the new ones with the same word.
+- **A replacement weapon** (Fleet Operations 3.x, 4.0 and Roots) decides with two keys:
+
+| Key | Value | What the log does |
+|---|---|---|
+| `replacementRegisterAsNew` | `0` | the first ship the weapon makes goes on under the old entry. The entry keeps the class it was opened with, and later kills and the loss count for that class. Any further results open entries of their own |
+| | `1` or absent | every result opens an entry and counts as built. The old entry stays, without a line for its end |
+| `replacementCreationType` | `0` or absent | the new entry says the ship was built |
+| | `1`, `2`, `3` | it says the ship evolved, was joined or separated, in the game's own words |
+| | `4`, `5` | taken or assimilated: no line says how it came |
+
+`replacementCreationType` does nothing for a ship that goes on under the old entry. With
+`replacementKeepOwner = 1` and `replacementRegisterAsNew = 0` the old ship and the new one share an
+entry, and the later loss is the one it shows. A rank promotion always goes on under the
+old entry, and so does a script's `Entity:replace` of a ship or station by another. An invented refit that stays one ship in the log:
+
+```ini
+classLabel = "replaceweapon"
+replacement0Class0 = "my_cruiser_refit"
+replacementRegisterAsNew = 0
 ```
 
 ## The Timeline screen

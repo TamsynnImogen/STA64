@@ -86,7 +86,7 @@ impl Sim {
                 &target,
                 Diplomacy::new(&self.players, &self.relations),
                 reach,
-                channel.mine,
+                channel.mine.then(|| self.perceived_owner(target.id)).flatten(),
             )
             || self.assimilation_refused(rule, channel.target)
             || matches!(rule.effect, A2Effect::TractorBeam(_)) && !self.is_match_flag(channel.target)
@@ -301,7 +301,7 @@ fn shield_total(shields: &Shields) -> Fixed {
         .fold(Fixed::ZERO, |sum, n| sum + n.max(Fixed::ZERO))
 }
 
-fn shield_room(shields: &Shields) -> Fixed {
+pub(in crate::specials) fn shield_room(shields: &Shields) -> Fixed {
     shields.now[..count(shields)]
         .iter()
         .copied()
@@ -324,7 +324,7 @@ fn take_shields(shields: &mut Shields, mut amount: Fixed) {
     }
 }
 
-fn give_shields(shields: &mut Shields, mut amount: Fixed) {
+pub(in crate::specials) fn give_shields(shields: &mut Shields, mut amount: Fixed) {
     let n = count(shields);
     let caps = shields.caps();
     for (pool, cap) in shields.now[..n].iter_mut().zip(caps) {

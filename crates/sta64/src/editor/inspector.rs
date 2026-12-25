@@ -219,7 +219,7 @@ pub(super) fn rows(
 
     let craft = Section::new("Craft");
     let name_section = if is_craft(def) { craft } else { Section::new(subclass(def).unwrap_or("GameObject")) };
-    use crate::ui::hud::model::craft_names;
+    use crate::shared::craft_names;
     let identity = craft_names::identity_in(def, view.craft_name(id), strings);
     let name = view.attrs.names.iter().find(|row| row.0 == id).map(|row| row.1.as_str())
         .or_else(|| object.map(|object| object.instance_name.as_str()).filter(|name| !name.is_empty()))

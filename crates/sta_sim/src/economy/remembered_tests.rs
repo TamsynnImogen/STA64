@@ -294,3 +294,23 @@ fn a_damaged_freighter_on_an_own_starbase_that_repairs_votes_mine() {
     // The freighter's own action on a drop-off comes first, as the engine's does.
     assert_eq!(crate::context::context_order(Some(&db), &sim.view(), HUMAN, &[f], station), Some(Order::Mine { units: vec![f], node: station }));
 }
+
+/// The station unloads a freighter in its own update: one held by a temporal weapon takes nothing in meanwhile.
+#[test]
+fn a_paused_station_does_not_unload() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, f, near, _) = two_stations(profile, HUMAN, 40);
+        mine(&mut sim, HUMAN, f, near);
+        assert_eq!(unloads_at(&mut sim, f, 3000), Some(near), "{profile:?}");
+        let load = sim.economy.cargo(f);
+        let run = |sim: &mut Sim| for _ in 0..5 { sim.step(&[]); };
+        let mut free = sim.clone();
+        run(&mut free);
+        assert_ne!(free.economy.cargo(f), load, "{profile:?}: unloads when free");
+        sim.specials.hold_stasis_for_test(near, sim.clock + 5);
+        run(&mut sim);
+        assert_eq!(sim.economy.cargo(f), load, "{profile:?}");
+        run(&mut sim);
+        assert_ne!(sim.economy.cargo(f), load, "{profile:?}: goes on afterwards");
+    }
+}

@@ -14,7 +14,7 @@
 //! - **Flight.** A scout that is not at red alert, was hit by an enemy within the last second and
 //!   is not already fleeing flies to its flee point once; reaching it (or stalling, or a new point)
 //!   ends the flight. The flee point is next to the nearest own shipyard or starbase that is not
-//!   derelict (on the line from it to the scout, [`YARD_CLEARANCE`] times both radii from its
+//!   derelict (on the line from it to the scout, [`YARD_CLEARANCE`] times both class radii from its
 //!   centre), or the scout's own position without one. A computer player's scout takes the first
 //!   live `nebulaType` 4 nebula of the map instead, in map order whatever its distance: the
 //!   engine's nearest-refuge search keeps a flag where the distance belongs, so the first
@@ -42,7 +42,7 @@ const STALL_SECONDS: u64 = 6;
 /// Random map points tried before the last one stands (an engine constant; read from the
 /// executable, static).
 const POINT_TRIES: usize = 100;
-/// The flee point's distance from the yard's centre, in the two bounding radii summed (an engine
+/// The flee point's distance from the yard's centre, in the two class radii summed (an engine
 /// constant, 1.2; read from the executable, static).
 const YARD_CLEARANCE: Fixed = Fixed::from_bits(5_153_960_755);
 
@@ -92,7 +92,8 @@ impl ScoutPlans {
     }
 
     pub(crate) fn rows(&self) -> &[(PlayerId, Fixed)] {
-        &self.0
+        let ScoutPlans(rows) = self;
+        rows
     }
 
     /// Restore [`Self::rows`]; `None` out of order or out of range.
@@ -189,7 +190,7 @@ impl Sim {
 
     fn scout_flee_point(&self, id: EntityId, pos: Vec3, owner: PlayerId) -> Vec3 {
         let Some(db) = self.content.as_deref() else { return pos };
-        let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
+        let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
         let own = self.units.get(id).map_or(Fixed::ZERO, radius);
         let mut nearest: Option<(u128, &crate::world::Entity)> = None;
         for yard in self.units.iter() {
@@ -206,14 +207,15 @@ impl Sim {
         }
         let (mut at, mut best) = (pos, u128::MAX);
         if let Some((_, yard)) = nearest {
-            let away = Vec3 { x: pos.x - yard.pos.x, y: pos.y - yard.pos.y, z: pos.z - yard.pos.z };
+            let centre = crate::avoid::object_centre(db, yard);
+            let away = Vec3 { x: pos.x - centre.x, y: pos.y - centre.y, z: pos.z - centre.z };
             let length = (away.x * away.x + away.y * away.y + away.z * away.z).sqrt();
             let reach = (radius(yard) + own) * YARD_CLEARANCE;
             at = if length > Fixed::ZERO {
                 let k = reach / length;
-                Vec3 { x: yard.pos.x + away.x * k, y: yard.pos.y + away.y * k, z: yard.pos.z + away.z * k }
+                Vec3 { x: centre.x + away.x * k, y: centre.y + away.y * k, z: centre.z + away.z * k }
             } else {
-                yard.pos
+                centre
             };
             best = distance_squared(pos, at);
         }

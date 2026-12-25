@@ -30,6 +30,13 @@ impl Sim {
         }
     }
 
+    /// Drops a perceived owner that has become the real one: only a differing one is kept and saved.
+    pub(crate) fn settle_perceived_owner(&mut self, id: EntityId) {
+        if self.units.get(id).is_some_and(|unit| self.perception.get(id) == Some(&unit.owner)) {
+            self.perception.remove(id);
+        }
+    }
+
     pub(crate) fn set_perceived_owner(&mut self, id: EntityId, to: PlayerId) -> bool {
         if !valid_destination(&self.players, to) {
             return false;
@@ -40,11 +47,15 @@ impl Sim {
         if unit.flags.contains(UnitFlags::DYING) {
             return false;
         }
-        if to == unit.owner {
+        let own = to == unit.owner;
+        let ends = self.content.as_deref().is_some_and(|db| crate::relations::attack_ends_with_the_view(db.profile()));
+        let before = if ends { self.views_of_target(id) } else { Vec::new() };
+        if own {
             self.perception.remove(id);
         } else {
             self.perception.insert(id, to);
         }
+        self.end_attacks_under_a_new_view(id, &before);
         true
     }
 }

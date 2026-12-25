@@ -28,8 +28,9 @@
 //! - Armada I: only a combat copy, which is handed the entry itself (read from the executable,
 //!   static).
 //!
-//! The setter also takes a script's name for a craft in every profile but Armada I's, where that
-//! name stays an override over the drawn one.
+//! The setter also takes the name a map file gives a craft or station it places, and a script's
+//! name for a craft in every profile but Armada I's, where that name stays an override over the
+//! drawn one.
 //!
 //! A blank entry (`""`) is a row like any other: the engine's list reader keeps it, the draw is
 //! over every row and the first-unused search may land on it (read from the executable, static).
@@ -139,7 +140,9 @@ impl CraftNames {
     }
 
     pub(crate) fn rows(&self) -> Vec<(EntityId, CraftName)> {
-        self.iter().collect()
+        // `from_rows` counts `uses` again; every craft of a snapshot has had its turn (`scanned`).
+        let CraftNames { rows, uses: _, scanned: _ } = self;
+        rows.iter().map(|(id, n)| (id, *n)).collect()
     }
 
     /// Rebuild from a snapshot's rows once the units exist. `None` if a row names a unit that
@@ -206,7 +209,8 @@ impl Sim {
 
     /// The name a craft hands on: the one set as text, else its entry with the suffix, as shown.
     /// `None` for a craft that never had one (its class lists none); a craft whose name was
-    /// emptied, or that drew a blank entry, hands on the empty name.
+    /// emptied, or that drew a blank entry, hands on the empty name, a blank entry with a letter
+    /// the letter alone.
     pub(crate) fn carried_craft_name(&self, id: EntityId) -> Option<String> {
         if let Some(text) = self.switches.get(id).name {
             return Some(text);
@@ -217,7 +221,14 @@ impl Sim {
             return None;
         }
         let base = self.craft_names.rows.get(id).and_then(|name| Some((name, names.get(usize::from(name.row))?)));
-        Some(base.filter(|(_, base)| !base.trim().is_empty()).map_or_else(String::new, |(name, base)| name.display(base)))
+        Some(base.map_or_else(String::new, |(name, base)| name.display(if base.trim().is_empty() { "" } else { base })))
+    }
+
+    /// [`Sim::carried_craft_name`] of a craft that is being replaced: one made earlier in the same
+    /// tick draws its name first, as the engine's constructor would have.
+    pub(crate) fn handed_on_craft_name(&mut self, id: EntityId) -> Option<String> {
+        self.assign_craft_names();
+        self.carried_craft_name(id)
     }
 
     /// The engine's name setter (see the module's documentation).
@@ -238,16 +249,6 @@ impl Sim {
             kept = Some(cut(text));
         }
         self.switches.set_name(id, kept);
-    }
-
-    /// A script's name that is an entry of the class's list is kept as text too, with its suffix:
-    /// the client shows a text before the name its map gave the craft, and the entry after it.
-    pub(crate) fn show_entry_as_text(&mut self, id: EntityId) {
-        if self.craft_names.rows.get(id).is_some()
-            && let Some(name) = self.carried_craft_name(id).filter(|name| !name.is_empty())
-        {
-            self.switches.set_name(id, Some(cut(&name)));
-        }
     }
 
     /// Name a combat copy after its original, a craft of the same class.

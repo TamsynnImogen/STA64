@@ -226,8 +226,8 @@ impl Attrs {
     }
 
     pub(crate) fn to_rec(&self) -> AttrsRec {
-        let v = self.view();
-        AttrsRec { version: 1, races: v.races, player_races: v.player_races }
+        let Attrs { races, player_races } = self;
+        AttrsRec { version: 1, races: races.iter().map(|(id, race)| (id, race.clone())).collect(), player_races: player_races.clone() }
     }
 
     /// Why a record is refused: an unknown version, rows out of order, an empty or over-long text.
@@ -329,9 +329,16 @@ impl crate::Sim {
             return false;
         }
         let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock));
+        let profile = self.content.as_deref().map_or(sta_content::Profile::Native, |db| db.profile());
+        let rules = crate::combat::rules::CannotDieRules::of(profile);
         let u = self.units.get_mut(id).expect("live");
-        let to = to.max(Fixed::from_bits(1)).min(Fixed::from_int(CAP as i32));
-        if !((invincible || u.flags.contains(crate::view::UnitFlags::IMMORTAL)) && to < u.hull[0]) {
+        let mut to = to.max(Fixed::from_bits(1)).min(Fixed::from_int(CAP as i32));
+        let mut only_up = invincible;
+        if u.flags.contains(crate::view::UnitFlags::IMMORTAL) {
+            // A craft that cannot die: down to a tenth of its maximum, or no lower than it is.
+            if rules.keeps_a_tenth_of_its_hull { to = to.max(crate::combat::damage::hull_floor(u, rules)) } else { only_up = true }
+        }
+        if !(only_up && to < u.hull[0]) {
             u.hull[0] = to;
         }
         true
@@ -356,7 +363,7 @@ impl crate::Sim {
     }
 
     pub(crate) fn edit_unit_race(&mut self, id: EntityId, race: &str) -> bool {
-        let producer_planet = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta2Classic)
+        let producer_planet = self.content.as_deref().filter(|db| crate::colony::scripts_set_planet_race(db.profile()))
             .and_then(|db| db.unit(self.units.get(id)?.def)).is_some_and(|def| def.planet_role == Some(sta_content::PlanetRole::Producer));
         let live_planet = producer_planet && self.units.get(id).is_some_and(|u| u.hull[0] > Fixed::ZERO
             && !u.flags.contains(crate::view::UnitFlags::DYING));
