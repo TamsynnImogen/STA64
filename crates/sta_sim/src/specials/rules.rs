@@ -65,3 +65,16 @@ pub(crate) fn script_switch_is_not_the_cloaks(db: &ContentDb) -> bool {
         Profile::Native => false,
     }
 }
+
+/// An area launcher searches around its own craft whatever was clicked (the click only starts it), and pays and
+/// reloads before the search, also when it finds nobody.
+pub(crate) fn area_launcher_searches_itself(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => false,
+        // Its area cannon has a search of its own (`combat::a1_area_cannon`); the area missile was not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; the area missile measured in Roots.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}

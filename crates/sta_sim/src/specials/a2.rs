@@ -8,6 +8,7 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::{SpecialKind, Specials, a1, specials_indexed};
 use crate::Sim;
+use crate::combat::hit_condition::{Condition, hit_condition, passes_over, wanted_side};
 use crate::combat::weapons::{flat, shield_facing, shot_reload};
 use crate::command::{Subsystem, Target};
 use crate::event::SimEvent;
@@ -241,7 +242,9 @@ pub fn a2_special_can_snap_to_entity(view: &WorldView, db: &ContentDb, unit: Ent
         .is_some_and(|(_, weapon, rule)| terrain_artillery(weapon, rule))
 }
 
-fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation: Relation) -> bool {
+/// Whether the special takes a target of `def` seen as `relation`, after an area launcher's `hitCondition` said
+/// `condition` of it (`None` for any other weapon, and for the unit clicked to start one).
+fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation: Relation, condition: Option<Condition>) -> bool {
     use sta_content::stock_special::Beam;
     if let A2Effect::Stock(StockSpecial::Beam { effect, .. }) = rule.effect {
         match effect {
@@ -274,27 +277,32 @@ fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation: Relation)
             | A2Effect::DeathChant { .. }
             | A2Effect::ShieldProjector(_)
     );
-    // An area launcher's `hitCondition` skips one relation only: 2 allies, 1 enemies, any other value
-    // none; neutrals always pass (read from the executables, static; no hook reads the key).
-    let area = w.area_launcher && rule.target == A2Target::Immediate;
-    if area && (rule.hit_condition == 1 && relation == Relation::Enemy
-        || rule.hit_condition == 2 && relation == Relation::Ally)
-    {
+    if condition == Some(Condition::Skip) {
         return false;
     }
+    let decided = condition == Some(Condition::Take);
+    let cannon = w.class.0 != "areamissile";
     if def.planet_role.is_some() {
+        // The area cannon takes a planet only with both planet keys, and then no ship (read from the executable, static).
+        if decided && cannon {
+            return mask.enemy_planets == Some(true) && mask.enemy_planets_only == Some(true);
+        }
         return relation == Relation::Enemy
             && (mask.enemy_planets == Some(true) || mask.enemy_planets_only == Some(true));
     }
-    if mask.enemy_planets_only == Some(true) {
+    if mask.enemy_planets_only == Some(true) && !(decided && !cannon) {
         return false;
+    }
+    if decided {
+        return matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station);
     }
     match (relation, EntityKind::of_def(def)) {
         (Relation::Enemy, EntityKind::Craft) => mask.enemy_craft.unwrap_or(!defaults_ally),
         (Relation::Enemy, EntityKind::Station) => mask.enemy_buildings.unwrap_or(!defaults_ally),
         (Relation::Ally, EntityKind::Craft) => mask.allied_craft.unwrap_or(defaults_ally),
         (Relation::Ally, EntityKind::Station) => mask.allied_buildings.unwrap_or(defaults_ally),
-        (Relation::Neutral, EntityKind::Craft | EntityKind::Station) => area,
+        // Neutrals pass an area launcher that leaves them open (read from the executables, static).
+        (Relation::Neutral, EntityKind::Craft | EntityKind::Station) => condition.is_some(),
         _ => false,
     }
 }
@@ -313,6 +321,16 @@ fn valid_def(w: &WeaponDef, def: &UnitDef) -> bool {
         || matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor)))
 }
 
+/// Does this special look for its targets around its caster by `hitCondition`? One that needs a target does too,
+/// where the click only starts it ([`super::rules::area_launcher_searches_itself`]).
+fn area_search(db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef) -> bool {
+    w.area_launcher && match rule.target {
+        A2Target::Immediate => true,
+        A2Target::Entity => super::rules::area_launcher_searches_itself(db.profile()),
+        A2Target::Point => false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn target_ok(
     db: &ContentDb,
@@ -325,16 +343,29 @@ pub(super) fn target_ok(
     // The owner the target of a converted Mine attack shows: the engine asks that one.
     mine: Option<PlayerId>,
 ) -> bool {
+    let relation = dip.view(caster.owner, mine.unwrap_or(target.owner));
+    // The unit clicked to start an area launcher is judged by the weapon's target masks.
+    let condition = (w.area_launcher && rule.target == A2Target::Immediate)
+        .then(|| hit_condition(db, w, rule.hit_condition, relation, target));
+    judged(db, w, rule, caster, target, relation, condition, mine.is_some())
+        && (rule.effect.is_ram() || reach.is_none_or(|reach| a1::in_range(caster.pos, target.pos, reach)))
+}
+
+/// [`target_ok`] but for the reach, after `condition` ([`allowed`]).
+#[allow(clippy::too_many_arguments)]
+fn judged(
+    db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, caster: &Entity, target: &Entity, relation: Relation,
+    condition: Option<Condition>, mine: bool,
+) -> bool {
     target.hull[0] > Fixed::ZERO
         && !target.is_unfinished()
         && db.unit(target.def).is_some_and(|def| {
-            let relation = dip.view(caster.owner, mine.unwrap_or(target.owner));
-            valid_def(w, def) && (allowed(w, rule, def, relation) || mine.is_some() && neutral_passes(def, relation)
+            valid_def(w, def) && (allowed(w, rule, def, relation, condition) || mine && neutral_passes(def, relation)
                 || (matches!(rule.effect, A2Effect::TractorBeam(_)) && target.kind == EntityKind::Craft
                     && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
-        && (target.owner == caster.owner || !target.flags.contains(UnitFlags::CLOAKED))
-        && (rule.effect.is_ram() || reach.is_none_or(|reach| a1::in_range(caster.pos, target.pos, reach)))
+        // A condition that decides alone has asked for the cloak where it matters.
+        && (condition == Some(Condition::Take) || target.owner == caster.owner || !target.flags.contains(UnitFlags::CLOAKED))
 }
 
 /// [`target_ok`] with the reach of [`special_in_reach`] (a ram needs none): the test for an
@@ -486,7 +517,7 @@ pub fn a2_special_target_ok(
                         .is_ok_and(|i| view.visibility[i].1.binary_search(&id).is_ok()))
                 && db
                     .unit(t.def)
-                    .is_some_and(|def| valid_def(w, def) && allowed(w, rule, def, relation))
+                    .is_some_and(|def| valid_def(w, def) && allowed(w, rule, def, relation, None))
                 && (rule.effect.is_ram() || closes_in || if db.features().fire_reach_radii {
                     crate::combat::weapons::within_3d(u.pos, t.pos, w.range + crate::combat::weapons::reach_radii(db, u.def, t.def))
                 } else {
@@ -1744,12 +1775,13 @@ impl Sim {
                         && arc.is_none_or(|arc| arc.allows(caster.heading, caster.pos, t.pos)))
                     .into_iter().map(|t| t.id).collect()
             }
-            (Target::Entity(t), _, _) => vec![t],
+            (Target::Entity(t), _, _) if !area_search(db, w, rule) => vec![t],
             // Roots: a shield remodulation that needs no target remodulates its own carrier (read from
             // the Roots engine's change notes, data; the computer's score of it is read from the Roots
             // executable, static).
             (Target::None, _, None) if rule.effect == A2Effect::Remodulate && rule.target == A2Target::Immediate
                 && db.profile() == Profile::Fo4 => vec![id],
+            _ if area_search(db, w, rule) => self.area_launcher_targets(db, w, rule, &caster),
             _ => {
                 let mut targets: Vec<_> = self
                     .units
@@ -1767,7 +1799,9 @@ impl Sim {
         };
         // The Armada I area launcher fires and charges before scanning the grid.
         let fires_without_targets = area_rule.is_some() || rule.effect == A2Effect::ContainmentBreach;
-        if targets.is_empty() && toggle.is_none() && !fires_without_targets {
+        // One of the Armada II family pays and reloads, and nothing leaves it.
+        let pays_without_targets = area_search(db, w, rule) && super::rules::area_launcher_searches_itself(db.profile());
+        if targets.is_empty() && toggle.is_none() && !fires_without_targets && !pays_without_targets {
             return Some(false);
         }
 
@@ -1798,6 +1832,7 @@ impl Sim {
             });
         }
         if fires_without_targets && targets.is_empty() {
+            let target = if area_search(db, w, rule) { Target::None } else { target };
             self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
         }
         for (i, target) in targets.into_iter().enumerate() {
@@ -1853,6 +1888,27 @@ impl Sim {
             // after this tick's special-shot update leaves nothing behind for the next tick.
         }
         Some(true)
+    }
+
+    /// Whom an area launcher on `caster` hits: up to `maxTargets` in its range, nearest first, by its `hitCondition`;
+    /// `validTargets` counts for each of them (the area missile measured in Roots; the rest read from the hooks, static).
+    fn area_launcher_targets(&self, db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, caster: &Entity) -> Vec<EntityId> {
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        let mut targets: Vec<_> = self.units.iter()
+            .filter(|t| {
+                let relation = dip.view(caster.owner, t.owner);
+                let condition = hit_condition(db, w, rule.hit_condition, relation, t);
+                t.id != caster.id
+                    && condition != Condition::Skip
+                    && special_in_reach(db, caster, t, w.range)
+                    && judged(db, w, rule, caster, t, relation, Some(condition), false)
+                    && !passes_over(db.profile(), w, rule.hit_condition, relation, self.specials.cloak_state(t.id), self.marked_for(caster, t))
+                    && crate::combat::hit_roll::valid_target(db, w, t)
+            })
+            .map(|t| (flat(caster.pos, t.pos).1, t.id))
+            .collect();
+        targets.sort_unstable();
+        targets.into_iter().take(rule.max_targets as usize).map(|(_, id)| id).collect()
     }
 
     /// The tech assimilation weapon's `CanAttack` refuses a target that may not be
@@ -2141,11 +2197,13 @@ impl Sim {
             let relation = Diplomacy::new(&self.players, &self.relations).view(shot.owner, t.owner);
             // The area launcher checked its directional stance when it created this shot.
             let area_shot = db.profile() == Profile::Sta1Classic && w.a1_area_cannon.is_some();
+            // The others ask for the side again, not for the damage or the cloak that chose the target.
+            let condition = area_search(db, w, rule).then(|| wanted_side(db.profile(), w, rule.hit_condition, relation));
             // A mine chose its target with the target's own view of the layer and asks nothing more on the way, nor
             // whether it is in stasis (read from the executable, static).
             let mine = matches!(rule.effect, A2Effect::Stock(StockSpecial::GravityMine { .. }))
                 && super::rules::mine_picks_enemies(db.profile());
-            if mine || (area_shot || db.unit(t.def).is_some_and(|def| allowed(w, rule, def, relation)))
+            if mine || (area_shot || db.unit(t.def).is_some_and(|def| allowed(w, rule, def, relation, condition)))
                 && !self.specials.stasis(t.id, self.clock)
             {
                 self.a2_impact(db, w, rule, shot);

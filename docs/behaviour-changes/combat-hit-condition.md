@@ -1,0 +1,17 @@
+# PR #2671: Area launchers choose their targets as the originals do (hitCondition, target masks, validTargets)
+
+Evidence grade: both tables measured in Roots on ships, the cannon's cloak test there on own ones; marks, fully cloaked allies and enemies and everything in Fleet Operations 3.x and 4 read from the hooks, static. A clicked launcher's own search and its cost with nobody there: the area missile measured in Roots, the rest read from the executables, static. No target mask: measured in Roots with both launchers, read from the executable for Armada II and the Fleet Operations builds, static. No cloak test at 0 to 2, stations, planets: read, static. `validTargets`: the missile measured in Roots, the rest read from the hooks, static.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| `hitCondition` 3 to 8, `areacannon` | FO3, FO4, Roots | skipped nobody; the weapon's target masks chose | 3 and 6: own, allied and enemy; 4 and 7: own and allied; 5 and 8: enemy; 3 to 5 pass over a full cloak (Roots) or any cloak state (FO3, FO4), 6 to 8 also take fully cloaked craft; stations as ships; never a neutral or an enemy marked invalid for the team | the hooks replace the test |
+| `hitCondition` 9 and up or negative, `areacannon` | FO3, FO4, Roots | skipped nobody | hits nobody | the same |
+| `hitCondition` 3 and up, `areamissile` | Roots | skipped nobody | own and allied craft only: 3 with shields up but not full, 4 with a damaged hull as well, 5 and up with a damaged hull whatever the shields | Roots' engine adds the test |
+| engine overload and shield disruptor on an `areacannon` or `areamissile` | FO3, FO4, Roots | skipped nobody from 3 up | by the launcher's table; 0 to 2 also hit cloaked ships (Sta2Classic too) | the same launcher classes |
+| special of an `areacannon` or `areamissile` with `needTarget = 1` | Sta2Classic, FO3, FO4, Roots | hit the clicked unit and asked no `hitCondition` | the click only starts it: it searches around its own craft by `hitCondition` and `maxTargets`, and may pass over the clicked unit | the launcher never reads the clicked unit |
+| the same launchers with nobody to hit, clicked or not | Sta2Classic, FO3, FO4, Roots | order refused, nothing paid | the energy is paid and the weapon reloads, no shot leaves | the cost comes before the search |
+| target masks of an `areacannon` or `areamissile` special, at `hitCondition` 0 to 2 and wherever a higher value filters nobody | Sta2Classic, FO3, FO4, Roots | without the keys only enemies and neutrals were hit (own and allied for repair effects); the masks were asked at launch and arrival | not asked: 0 hits own, allied, enemy and neutral ships and stations, 1 all but enemies, 2 all but own and allied | the launchers' search reads no side mask |
+| a fully cloaked ship in range of these launchers, same values | Sta2Classic, FO3, FO4, Roots | only own ones were hit | hit | the search asks no cloak |
+| planets and an `areacannon` | Sta2Classic, FO3, FO4, Roots | an enemy planet with `targetEnemyPlanets` or `targetEnemyPlanetsOnly` | only with both keys | the search asks both |
+| `validTargets` of an `areacannon` or `areamissile`, probes and Armada I effects included | FO3, FO4, Roots | not asked of the units it finds | asked | the fire test the search calls asks it |
+| probes of an `areacannon` | FO3, FO4, Roots | aimed at every craft from 3 up | by the cannon's table | the same launcher class |

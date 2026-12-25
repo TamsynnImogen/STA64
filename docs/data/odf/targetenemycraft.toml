@@ -7,5 +7,5 @@ purpose = "Allows or forbids firing at enemy ships"
 
 [support]
 status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
-note = "Target mask for enemy ships in the can-attack test of the Armada II family; STA64 matches that shape. Armada I reads them only for the special-weapon cursor and the computer player's special pick, never for regular, automatic or ordered fire (read from the executable, static); STA64 keeps the masks off in that profile, where regular fire matches."
+note = "Target mask for enemy ships in the can-attack test of the Armada II family; STA64 matches that shape. The area launchers' search does not ask it (measured in Roots; the executable, static). Armada I reads them only for the special-weapon cursor and the computer player's special pick, never for regular, automatic or ordered fire (read from the executable, static); STA64 keeps the masks off in that profile, where regular fire matches."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

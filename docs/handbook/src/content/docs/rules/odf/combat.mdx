@@ -857,7 +857,9 @@ validTargets = 0
   until it gets a new one. A computer player does not pick such a target.
 - A multi-target cannon (`cannonimp`) counts only targets it can fire at, and
   its `hitInvalid` does not override the table.
-- Shots at a place, and the units an area effect reaches, are not limited.
+- An area launcher (`areacannon`, `areamissile`) hits only units its table
+  allows. Shots at a place, and the units a blast or a wave reaches, are not
+  limited.
 - An ordnance defence weapon looks up the class of the incoming ordnance, not of
   the craft (`fleetops4` and `fo4`; not in `fo3` yet).
 
