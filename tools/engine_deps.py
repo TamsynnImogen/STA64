@@ -22,7 +22,7 @@ def audit(metadata):
     errors = []
     for root in metadata["workspace_members"]:
         name = names[root]
-        client = name in ("sta64", "sta64_shared") or (name == "sta_tools" and "shell" in nodes[root]["features"])
+        client = name in ("sta64", "sta64_render", "sta64_shared") or (name == "sta_tools" and "shell" in nodes[root]["features"])
         seen = {root}
         pending = deque([(root, [name])])
         found = set()

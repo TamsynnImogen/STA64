@@ -11,7 +11,6 @@ mod editor;
 pub mod bench;
 mod cheats;
 pub mod game;
-pub mod placement;
 pub mod plugins;
 
 mod platform;
@@ -30,13 +29,11 @@ mod input;
 mod map;
 mod mcp;
 mod media;
-mod render;
 mod ui;
 mod viewer;
-#[cfg(test)]
-mod import_guard;
 
-// The crate below, under the names its modules had here (ADR 0016 K5).
+// The crates below, under the names their modules had here (ADR 0016 K5).
+use sta64_render::render;
 use sta64_shared::{app, clock, engine, shared, sim_link};
 
 use app::LaunchConfig;
@@ -220,7 +217,7 @@ pub fn run(mut cfg: LaunchConfig) {
     let mut app = App::new();
     let mut catalogue = map::Catalogue::with_report(report.clone());
     app.insert_resource(report)
-        .init_resource::<diagnostics::Diagnostics>()
+        .init_resource::<shared::diagnostics::Diagnostics>()
         .add_systems(PreUpdate, diagnostics::refresh);
     let plugins = DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: bench::perf::framelog::layer, ..default() }).set(ImagePlugin::default_linear());
     let frame_size = cfg.frame_size.unwrap_or((1280, 720));
@@ -302,6 +299,7 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(game::flow::FlowConfig { install_root: cfg.install_root.clone() })
             .insert_resource(map::MapSeat(None))
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
+            .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
             .insert_resource(viewer::Mounted(vfs))
             .insert_resource(maps);
     } else if cfg.windowed_scene() {
@@ -316,6 +314,7 @@ pub fn run(mut cfg: LaunchConfig) {
                 app.insert_resource(map::MapSeat(None))
                     .insert_resource(catalogue)
                     .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
+                    .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
                     .insert_resource(viewer::Mounted(vfs))
                     .insert_resource(maps)
                     .insert_resource(launch);
@@ -338,6 +337,7 @@ pub fn run(mut cfg: LaunchConfig) {
         app.insert_resource(map::MapSeat(seat))
             .insert_resource(catalogue)
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
+            .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
             .insert_resource(viewer::Mounted(vfs))
             .insert_resource(maps);
     } else {

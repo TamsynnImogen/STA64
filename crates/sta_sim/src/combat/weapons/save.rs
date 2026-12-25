@@ -79,6 +79,7 @@ impl Weapons {
             attack_points: Vec::new(),
             hidden: Vec::new(),
             ended: Vec::new(),
+            landings: Vec::new(),
             crew_delay: Vec::new(),
             guard_fire: Vec::new(),
             special_fire: Vec::new(),

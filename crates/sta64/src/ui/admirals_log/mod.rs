@@ -102,21 +102,21 @@ impl AdmiralsLog {
 }
 
 /// A network match records the setup on its peer, not on the local link.
-pub(crate) fn match_title(link: &SimLink, net: Option<&crate::game::net_match::NetGame>) -> String {
+pub(crate) fn match_title(link: &SimLink, net: Option<&crate::shared::run::NetSetup>) -> String {
     if let Some(replay) = link.replay() {
         return replay.map.name.clone();
     }
-    net.map_or_else(|| "Match".to_owned(), |game| game.with_peer(|p| p.replay().map.name.clone()))
+    net.map_or_else(|| "Match".to_owned(), |game| game.map.clone())
 }
 
 fn start(
     mut log: ResMut<AdmiralsLog>,
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
-    net: Option<Res<crate::game::net_match::NetGame>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
+    net: Option<Res<crate::shared::run::NetSetup>>,
     editing: Option<Res<crate::shared::run::EditorOpen>>,
-    authoring: Option<Res<crate::editor::AuthoringRun>>,
+    authoring: Option<Res<crate::shared::run::AuthoringRun>>,
 ) {
     log.dialog = None;
     log.current = None;
@@ -137,7 +137,7 @@ fn start(
     let mut report = Report::new(link.real_curr(), &content.0, title, link.player(), replay, cfg.as_ref());
     if replay.is_none() && let Some(net) = net {
         // A networked link keeps no replay; the seats' races come from the match setup.
-        report.set_races(&net.read(|n| n.races.clone()));
+        report.set_races(&net.races);
     }
     log.current = Some(report);
 }
@@ -145,7 +145,7 @@ fn start(
 /// Whether the match that ends now opens no log: a tutorial, or a game left to load another (the
 /// original skips the log after the map editor, a load or restart in game, a tutorial and Exit to
 /// Windows; the editor has no report and Exit to Windows never leaves the state).
-fn skips_log(mission: Option<&crate::game::mission_host::MissionRun>, loading: bool) -> bool {
+fn skips_log(mission: Option<&crate::shared::mission_run::MissionRun>, loading: bool) -> bool {
     loading || mission.is_some_and(|m| m.campaign == TUTORIAL_CAMPAIGN)
 }
 
@@ -153,8 +153,8 @@ fn finish(
     mut log: ResMut<AdmiralsLog>,
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
-    mission: Option<Res<crate::game::mission_host::MissionRun>>,
-    loading: Option<Res<crate::save::PendingLoad>>,
+    mission: Option<Res<crate::shared::mission_run::MissionRun>>,
+    loading: Option<Res<crate::shared::saves::LoadPending>>,
     state: Option<Res<State<AppState>>>,
 ) {
     log.dialog = None;
@@ -165,9 +165,9 @@ fn finish(
     let result = if let Some(mission) = mission {
         mission.outcome.as_ref().map(|result| if result.won { "Victory" } else { "Defeat" })
     } else {
-        crate::game::verdict(link.real_curr(), link.player()).map(|result| match result {
-            crate::game::Verdict::Victory => "Victory",
-            crate::game::Verdict::Defeat => "Defeat",
+        crate::shared::outcome::verdict(link.real_curr(), link.player()).map(|result| match result {
+            crate::shared::outcome::Verdict::Victory => "Victory",
+            crate::shared::outcome::Verdict::Defeat => "Defeat",
         })
     };
     report.result = Some(result.unwrap_or("Abandoned"));
@@ -244,7 +244,7 @@ fn input(
 }
 
 fn export(report: &Report) -> std::io::Result<std::path::PathBuf> {
-    let dir = crate::platform::data_dir().ok_or_else(|| std::io::Error::other("No user data folder"))?;
+    let dir = crate::shared::user_dirs::data_dir().ok_or_else(|| std::io::Error::other("No user data folder"))?;
     let suffix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |time| time.as_nanos());
     let path = dir.join("admirals-log").join(format!("log-{suffix}-{}.txt", std::process::id()));
@@ -288,8 +288,8 @@ fn chart(parent: &mut Box_, theme: &Theme, report: &Report, seat: PlayerId) {
 struct ClassicParams<'w, 's> {
     profile: Option<Res<'w, UiProfile>>,
     strings: Option<Res<'w, Strings>>,
-    colours: Option<Res<'w, crate::viewer::TeamColours>>,
-    mounted: Option<Res<'w, crate::viewer::Mounted>>,
+    colours: Option<Res<'w, crate::shared::team_colours::TeamColours>>,
+    mounted: Option<Res<'w, crate::shared::mounted::Mounted>>,
     images: Option<ResMut<'w, Assets<Image>>>,
     art: ResMut<'w, stock::LogArt>,
     window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
@@ -384,7 +384,7 @@ fn draw(mut commands: Commands, log: Res<AdmiralsLog>, theme: Res<Theme>, roots:
 }
 
 /// Install art belongs to the mount it was read from.
-fn forget_art(mounted: Option<Res<crate::viewer::Mounted>>, mut art: ResMut<stock::LogArt>) {
+fn forget_art(mounted: Option<Res<crate::shared::mounted::Mounted>>, mut art: ResMut<stock::LogArt>) {
     if mounted.is_some_and(|m| m.is_changed()) { art.clear(); }
 }
 
@@ -416,7 +416,7 @@ impl Plugin for AdmiralsLogPlugin {
             .init_resource::<SteppedTicks>()
             .add_systems(Update, follow_ticks.in_set(GameSet::SimLink).after(StepSim))
             // On Escape the pause menu must see that its overlay still owns the key.
-            .add_systems(Update, input.in_set(GameSet::Ui).in_set(crate::app::UiStep::MatchLog).after(crate::game::flow::leave_keys))
+            .add_systems(Update, input.in_set(GameSet::Ui).in_set(crate::app::UiStep::MatchLog))
             .add_systems(Update, draw.in_set(GameSet::Ui).after(input));
     }
 }

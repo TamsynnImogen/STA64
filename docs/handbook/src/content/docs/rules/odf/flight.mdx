@@ -11,6 +11,7 @@ sources:
   - crates/sta_sim/src/movement.rs
   - crates/sta_sim/src/movement/approach.rs
   - crates/sta_sim/src/wormholes.rs
+  - crates/sta_sim/src/group.rs
   - crates/sta_content/src/rules.rs
   - crates/sta64/src/input/where_point.rs
   - crates/sta_ai/src/skirmish/fleets.rs
@@ -42,6 +43,9 @@ Part of [ODF files](../). The key table is on that page.
 In Armada II and the Fleet Operations profiles, craft separate by default.
 Set `avoidMe = 0` on either craft to let the two pass through each other
 without a separation push. The craft still has to avoid solid obstacles.
+For this push every craft is a sphere of its model's radius. `shieldPad` does not
+change it, unlike in the original, where craft touch by their padded shield
+ellipsoids.
 These games read `avoidMe` for craft only: on any other object (a prop, a
 latinum field) it changes nothing, and such an object never blocks a craft.
 Native still makes a prop with `avoidMe = 1` solid.
@@ -155,6 +159,14 @@ A guard flies at its own speed (the original matches it to the ward's speed,
 as for formation followers), turns toward an enemy at its own turn rate, and
 takes as the ward's attacker the nearest enemy aiming at the ward (STA64 keeps
 no record of who hit the ward last). All three are interim. Armada I keeps its own guard rule. Native keeps STA64's own station.
+
+## Formation spacing
+
+A formation file gives its slots in units of its own `m_shipRadius`. The whole
+formation is scaled by the largest ship in the group, by the size of its model
+seen from above, and never by less than a radius of 28. So one ship with a
+large model spreads the whole group. `shieldPad` does not change the spacing;
+in the Armada II family of originals it does.
 
 ## Formations past solids
 

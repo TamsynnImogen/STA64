@@ -1015,7 +1015,7 @@ mod tests {
                 if !lower.starts_with("gui") || !lower.ends_with(".cfg") {
                     continue;
                 }
-                let Some(cfg) = crate::game::gui_layout(&vfs, &name) else { continue };
+                let Some(cfg) = crate::ui::hud::gui_sheet::gui_layout(&vfs, &name) else { continue };
                 let mut prefixes: Vec<(String, (i32, i32))> = Vec::new();
                 for (key, panel) in &cfg.panels {
                     let origin = panel.area.map_or((0, 0), |r| (r.x, r.y));

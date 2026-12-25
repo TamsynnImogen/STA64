@@ -1098,9 +1098,6 @@ impl Sim {
     /// pause puts it off by one here, right after the weapons step that skipped the craft. The replacement weapons have
     /// their steps at the start of the tick and put their waits off there ([`Sim::step_replacement_holds`],
     /// [`Sim::step_start_effects`]).
-    ///
-    /// The time a weapon was given for stands still as well: the engine counts it in an effect on the craft, and on a
-    /// paused one it runs the pause's own timer only (read from the executables and the hooks, static).
     pub(crate) fn hold_weapon_waits(&mut self, profile: Profile) {
         let now = self.clock;
         let held = self.specials.skipped_updates(profile, now);
@@ -1114,7 +1111,11 @@ impl Sim {
             }
         };
         self.weapons.waits().chain(self.specials.weapon_waits()).for_each(put_off);
-        self.specials.a2.gift_times().for_each(put_off);
+    }
+
+    /// [`Specials::skipped_updates`] of this tick.
+    pub(crate) fn paused_updates(&self) -> Vec<EntityId> {
+        self.content.as_ref().map_or_else(Vec::new, |db| self.specials.skipped_updates(db.profile(), self.clock))
     }
 
     pub(crate) fn step_a1_timers(&mut self, db: &ContentDb) {
@@ -1133,9 +1134,11 @@ impl Sim {
                 self.specials.a1.holds.remove(id);
                 continue;
             };
-            // A clone's lifetime is counted by its own update.
+            // A clone's lifetime, and how long its engines or shields are down, are counted by its own update.
             if self.specials.update_skipped(db.profile(), id, tick) {
-                self.specials.a1.edit_hold(id, |h| if h.clone_until != 0 { h.clone_until = h.clone_until.saturating_add(1); });
+                self.specials.a1.edit_hold(id, |h| for until in [&mut h.clone_until, &mut h.engines, &mut h.shields] {
+                    if *until != 0 { *until = until.saturating_add(1); }
+                });
             }
             let hold = *self.specials.a1.holds.get(id).expect("listed hold");
             if hold.clone_until != 0 && hold.clone_until <= tick {

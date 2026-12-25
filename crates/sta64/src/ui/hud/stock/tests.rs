@@ -298,7 +298,7 @@ fn installed_armada1_guis_draw_three_resource_readouts_inside_the_window() {
     };
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).unwrap();
     for cfg_name in ["gui_fed.cfg", "gui_kli.cfg", "gui_rom.cfg", "gui_bor.cfg"] {
-        let layout = crate::game::gui_layout(&vfs, cfg_name).unwrap_or_else(|| panic!("{cfg_name} missing"));
+        let layout = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg_name).unwrap_or_else(|| panic!("{cfg_name} missing"));
         assert!(!layout.panels.contains_key("resource"), "{cfg_name} now has a resource panel");
         for aspect in [4.0_f32 / 3.0, 16.0 / 9.0] {
             let config = HudConfig { gui: Some(layout.clone()), aspect, fit_scale: false, ..default() };
@@ -451,7 +451,7 @@ fn installed_sta2_classic_personnel_respects_race_cfg() {
         ("gui_fed.cfg", true), ("gui_kli.cfg", true), ("gui_rom.cfg", true),
         ("gui_bor.cfg", true), ("gui_species8472.cfg", false),
     ] {
-        let cfg = crate::game::gui_layout(&vfs, cfg_name).unwrap_or_else(|| panic!("{cfg_name} missing"));
+        let cfg = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg_name).unwrap_or_else(|| panic!("{cfg_name} missing"));
         let layout = StockLayout::new(&cfg, Vec2::new(1920.0, 1080.0));
         assert_eq!(layout.number("noCrew").is_some_and(|n| n != 0.0), !crew_visible, "{cfg_name}");
         assert!(!layout.number("noOfficers").is_some_and(|n| n != 0.0), "{cfg_name}");
@@ -2575,7 +2575,7 @@ fn installed_layouts_give_a_window_exactly_where_they_declare_one_and_its_art_re
         };
         for cfg in vfs.list("misc").into_iter().filter(|p| p.rsplit('/').next().is_some_and(|f| f.starts_with("gui_") && f.ends_with(".cfg"))) {
             let file = cfg.rsplit('/').next().unwrap();
-            let Some(gui) = crate::game::gui_layout(&vfs, file) else { continue };
+            let Some(gui) = crate::ui::hud::gui_sheet::gui_layout(&vfs, file) else { continue };
             let layout = StockLayout::for_aspect_fit(&gui, 4.0 / 3.0, super::layout::HudFit::Centred);
             let mut world = World::new();
             let root_entity = world.spawn_empty().id();

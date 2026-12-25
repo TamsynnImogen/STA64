@@ -2,6 +2,8 @@
 //! hand: the not-allowed reason, the install's captions, and the layout in three window shapes. The
 //! screens over a match started from the front end are in `game::save_menu_tests`.
 
+use std::path::PathBuf;
+
 use bevy::state::app::StatesPlugin;
 use bevy::window::{PrimaryWindow, WindowResolution};
 use super::*;
@@ -41,7 +43,7 @@ fn bare(width: u32, height: u32) -> App {
     app.add_plugins((MinimalPlugins, StatesPlugin));
     configure_sets(&mut app);
     // A folder that does not exist: an empty list, and the user's own saves are never read.
-    app.insert_resource(crate::save::SaveDir(Some(std::env::temp_dir().join("sta64-ui56-no-such-saves")))).insert_state(AppState::InGame).add_plugins((InGameMenuPlugin, SaveMenuPlugin));
+    app.insert_state(AppState::InGame).add_plugins((InGameMenuPlugin, SaveMenuPlugin));
     app.world_mut().spawn((Window { resolution: WindowResolution::new(width, height), ..default() }, PrimaryWindow));
     settle(&mut app, 3);
     app
@@ -49,7 +51,7 @@ fn bare(width: u32, height: u32) -> App {
 
 #[test]
 fn save_is_not_allowed_in_a_networked_match_and_in_a_replay_and_load_is_off_in_a_networked_match() {
-    use crate::save::SaveBlock;
+    use crate::shared::saves::SaveBlock;
     use crate::ui::ingame_menu::NetworkedMatch;
     for (block, word) in [(SaveBlock::Networked, "networked"), (SaveBlock::NoJournal, "replay")] {
         let mut a = bare(1280, 720);
@@ -238,11 +240,11 @@ fn the_installs_caption_keys_win_over_the_screens_own_text() {
     // On the screen: the not-allowed line and the refused save's line lead with the install's text.
     let mut a = bare(1280, 720);
     a.world_mut().insert_resource(strings);
-    a.world_mut().insert_resource(SaveAvailability(Some(crate::save::SaveBlock::Networked)));
+    a.world_mut().insert_resource(SaveAvailability(Some(crate::shared::saves::SaveBlock::Networked)));
     a.world_mut().write_message(OpenSaveScreen(SaveMode::Save));
     settle(&mut a, 3);
     assert!(texts(&mut a).iter().any(|t| t.starts_with("Authored: not now: ")), "{:?}", texts(&mut a));
-    a.world_mut().write_message(SaveOutcome::Refused(container::SaveError::Invalid("x".into())));
+    a.world_mut().write_message(SaveOutcome::Refused(sta_sim::save::SaveError::Invalid("x".into())));
     settle(&mut a, 3);
     assert!(texts(&mut a).iter().any(|t| t.starts_with("Authored: failed: ")), "{:?}", texts(&mut a));
     let _ = std::fs::remove_dir_all(&dir);

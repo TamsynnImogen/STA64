@@ -90,7 +90,7 @@ reason = "each writes its own part of the planet's material"
 
 [[harmless]]
 a = 'ui::shell_art::paint_overlay_buttons'
-b = 'frontend::shell_art::.*'
+b = '(frontend|ui)::shell_art::.*'
 data = ["ui::shell_art::ShellArt"]
 reason = "the menu's pictures are loaded once; a button gets its own a frame later"
 
@@ -105,7 +105,7 @@ b = 'save::refresh_availability|ui::profile::sync_profile'
 reason = "the screen is rebuilt when what it shows changed: a frame later, once"
 
 [[harmless]]
-a = 'ui::save_menu::(clicks|open_requests|outcomes)|save::cache_facts'
+a = 'save::(list_saves|cache_facts)'
 b = 'game::flow::drive_load'
 reason = "drive_load runs only while a match loads, when no Save screen is open and no match facts are kept"
 
@@ -152,7 +152,7 @@ reason = "the tools run only while the editor is open, selection and orders only
 
 [[harmless]]
 a = 'frontend::(campaign|screens)::on_buttons|game::flow::remount'
-b = 'ui::save_menu::(open_requests|outcomes|rebuild)'
+b = 'save::list_saves|ui::save_menu::rebuild'
 data = ["frontend::campaign::Campaigns", "frontend::screens::data::ScreenData", "shared::mounted::Mounted"]
 reason = "the Save and Load screens cover the menu: under them nothing is clicked and no other files are mounted"
 
@@ -190,7 +190,7 @@ reason = "a nebula the script turns starts a frame later, once"
 [[harmless]]
 a = 'ui::ingame_menu::buttons'
 b = 'editor::tools'
-data = ["Messages<game::flow::LeaveMatch>"]
+data = ["Messages<shared::run::LeaveMatch>"]
 reason = "both only ask to leave the match"
 
 [[harmless]]
@@ -343,7 +343,7 @@ reason = "the focus goes back to a control drawn anew, closed and without text: 
 [[harmless]]
 a = 'ui::bridge_scene::.*|media::.*|ui::hud::cinematic::show'
 b = 'media::.*|frontend::shell_art::sync_a2_hover_biks|ui::hud::cinematic::show'
-data = ["media::Movies"]
+data = ["media::Movies", "shared::movies::MoviesPlaying"]
 reason = "a movie's picture appears or goes a frame later, once"
 
 [[harmless]]
@@ -459,7 +459,7 @@ reason = "the loading bar fills a frame later; the HUD has bars of its own"
 [[harmless]]
 a = 'cheats::input::sync_overlay'
 b = 'ui::hud::press'
-data = ["cheats::input::CheatInput"]
+data = ["shared::text_entry::CheatInput"]
 reason = "the input line opened by a button is drawn a frame later, once"
 
 [[harmless]]

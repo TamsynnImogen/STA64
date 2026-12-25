@@ -24,7 +24,7 @@ use bevy::prelude::*;
 
 use crate::ui::gui_sprites::GuiImage;
 use crate::ui::theme::WidgetState;
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// The standard button border picture: the button panel's default when the interface config names none (Armada II
 /// family) and every Armada I command button's. A fixed lookup name of the engines (read from the executable,

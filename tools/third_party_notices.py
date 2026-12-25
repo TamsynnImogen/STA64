@@ -196,7 +196,7 @@ def embedded(packages):
     # lua-src is a build dependency, so `linked_crates` does not list it, but the
     # Lua it compiles is part of the binary.
     lua = ROOT / "vendor" / "lua-src"
-    ofl = read(ROOT / "crates/sta64/assets/ui/OFL-NotoSans.txt")
+    ofl = read(ROOT / "crates/sta64_render/assets/ui/OFL-NotoSans.txt")
     ofl_body = ofl[ofl.index("This Font Software is licensed"):]
     refit = read(ROOT / "crates/a2fmt/LICENSE")
     return [

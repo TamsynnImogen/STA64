@@ -25,7 +25,7 @@ use sta_vfs::Vfs;
 use super::radar::{RadarMap, RadarSquare, RadarState, StockRadar};
 use crate::render::fog::{FogGrid, FogState, Layer};
 use crate::render::fog_pattern::{DEFAULT_FOG, DEFAULT_SHROUD, mean_colour, read_pattern};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 /// How much of the map the fog hides (Refit draws it at 60%).
 pub const FOG_ALPHA: f32 = 0.6;

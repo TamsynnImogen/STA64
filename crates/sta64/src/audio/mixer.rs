@@ -10,60 +10,9 @@ use kira::track::{TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Frame, Panning, Tween};
 
 use crate::media::PcmStream;
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::sound::{MixBus, Volumes};
 use crate::sim_link::Bus;
-
-/// Mixer buses: the four `PlaySound` buses plus the master they all route to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MixBus {
-    Master,
-    Music,
-    Sfx,
-    Voice,
-    Ui,
-}
-
-impl MixBus {
-    pub const ALL: [MixBus; 5] = [MixBus::Master, MixBus::Music, MixBus::Sfx, MixBus::Voice, MixBus::Ui];
-}
-
-impl From<Bus> for MixBus {
-    fn from(b: Bus) -> Self {
-        match b {
-            Bus::Music => MixBus::Music,
-            Bus::Sfx => MixBus::Sfx,
-            Bus::Voice => MixBus::Voice,
-            Bus::Ui => MixBus::Ui,
-        }
-    }
-}
-
-/// Linear volumes (0 = silent, 1 = full); defaults until a settings struct exists.
-#[derive(Resource, Debug, Clone, Copy, PartialEq)]
-pub struct Volumes {
-    pub master: f32,
-    pub music: f32,
-    pub sfx: f32,
-    pub voice: f32,
-    pub ui: f32,
-}
-
-impl Default for Volumes {
-    fn default() -> Self {
-        Self { master: 1.0, music: 0.7, sfx: 1.0, voice: 1.0, ui: 1.0 }
-    }
-}
-
-impl Volumes {
-    pub fn get(&self, b: MixBus) -> f32 {
-        match b {
-            MixBus::Master => self.master,
-            MixBus::Music => self.music,
-            MixBus::Sfx => self.sfx,
-            MixBus::Voice => self.voice,
-            MixBus::Ui => self.ui,
-        }
-    }
-}
 
 /// Decoded stereo audio, cheap to clone.
 #[derive(Debug, Clone)]

@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 bevy = { workspace = true, features = ["dds", "png", "jpeg"] }
+sta64_render.workspace = true
 sta64_shared.workspace = true
 sta_vfs.workspace = true
 sta_assets.workspace = true
@@ -39,7 +40,6 @@ winresource = "0.1.34"
 
 [dev-dependencies]
 sta_testkit.workspace = true
-naga = { version = "30.0.1", features = ["wgsl-in"] }
 png = "0.18"
 
 # The Android activity glue is enabled only for the native Android target.

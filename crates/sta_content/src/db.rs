@@ -2499,6 +2499,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             c.fixed("ordnance_pause_radius", *radius).int("ordnance_pause_ticks", *duration);
         }
         Some(crate::weapon::OrdnanceEffect::MakeObject { object }) => { c.text("ordnance_object", object); }
+        Some(crate::weapon::OrdnanceEffect::DisableWeapons { duration }) => { c.int("ordnance_disable_ticks", *duration); }
     }
     // Only for a probe launcher, so other content keeps its digest.
     if let Some(probe) = w.probe {

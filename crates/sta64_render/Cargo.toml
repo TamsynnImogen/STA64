@@ -1,0 +1,32 @@
+[package]
+name = "sta64_render"
+description = "STA64 client: everything drawn on the map (ADR 0016)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints.rust]
+# `pub` only for what another crate uses (ADR 0016 K4).
+unreachable_pub = "warn"
+
+[dependencies]
+# Every `sta64*` crate names the same Bevy features: another set would rebuild Bevy on each switch of `-p`.
+bevy = { workspace = true, features = ["dds", "png", "jpeg"] }
+sta64_shared.workspace = true
+sta_vfs.workspace = true
+sta_assets.workspace = true
+sta_surface.workspace = true
+sta_odf.workspace = true
+sta_sim.workspace = true
+sta_content.workspace = true
+sta_core.workspace = true
+sta_bench.workspace = true
+image.workspace = true
+
+[dev-dependencies]
+sta_testkit.workspace = true
+sta_bzn.workspace = true
+naga = { version = "30.0.1", features = ["wgsl-in"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+bevy = { workspace = true, features = ["android-native-activity"] }

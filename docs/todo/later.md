@@ -152,7 +152,7 @@
 - [ ] Stock look: asteroids look exactly as before (stock texture).
 - [ ] A1 fed1 opening: title 'PREMONITIONS' fades out at 10 s over 1 s; voice line plays out before the zoom-out; control returns after the 5 s zoom-out (playtest with sound).
 - [ ] A1 title font (title.spr) and size: measure on the original-game bench.
-- [x] Shipyard repair-dock animation (`repairAnimation`, flags 2/4 at `SetRepairDock`) once the sim has a repair dock. (done: repairAnimation in crates/sta64/src/render/anim.rs)
+- [x] Shipyard repair-dock animation (`repairAnimation`, flags 2/4 at `SetRepairDock`) once the sim has a repair dock. (done: repairAnimation in crates/sta64_render/src/render/anim.rs)
 - [ ] A windowless GPU frame of a stock mining station docked and undocked.
 - [ ] Units with `animation` off that are not transfer stations: the engine rests their ambient tracks; decide after a visual check.
 - [x] check: `latinumCostModifier` documented as an STA64 race ODF key in the modding docs (done: latinumCostModifier documented in docs/handbook/src/content/docs/rules/races.mdx)

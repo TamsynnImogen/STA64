@@ -181,6 +181,38 @@ fn active_formation_and_queued_waypoints_are_confined() {
     assert!(second, "queued leg never became active");
 }
 
+/// A formation led along the map's edge: the place of its outer craft lies outside the map's limits.
+/// It is moved onto the map, so the craft flies there and not to a solid far away.
+#[test]
+fn a_formation_place_beyond_the_edge_is_moved_onto_the_map() {
+    let rocks = Region {
+        kind: RegionKind::AsteroidField,
+        odf: "rocks".into(),
+        shape: RegionShape::Sphere { centre: p(1500, 1000), radius: n(200) },
+    };
+    let mut game = setup(content(false), vec![rocks], vec![]);
+    Arc::make_mut(&mut game.map).bounds = (p(-3000, -3000), p(3000, 3000));
+    let mut sim = Sim::from_setup(&game);
+    let ids = [spawn(&mut sim, 0, p(2500, -1500)), spawn(&mut sim, 0, p(2800, -1500))];
+    let line = Order::Formation { units: ids.to_vec(), kind: FORM_LINE };
+    accepted(&sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(line) }]).events);
+    accepted(&sim.step(&[mv(0, 2, &ids, p(2890, 1500), false)]).events);
+    let mut at_edge = false;
+    for _ in 0..2400 {
+        sim.step(&[]);
+        for target in ids.iter().filter_map(|&id| sim.unit(id).unwrap().target) {
+            at_edge |= target.x > n(2899);
+            assert!(target.x <= n(2900), "a place beyond the edge: {:?}", target.to_f32());
+        }
+    }
+    assert!(at_edge, "no place at the edge: the scene proves nothing");
+    for id in ids {
+        let unit = sim.unit(id).unwrap();
+        assert!(unit.target.is_none(), "{id:?} still under way at {:?}", unit.pos.to_f32());
+        assert!((unit.pos.z - n(1500)).abs() < n(300) && unit.pos.x > n(2400), "{id:?} stopped at {:?}", unit.pos.to_f32());
+    }
+}
+
 #[test]
 fn station_solid_blocks_craft_of_any_owner() {
     let db = content(true);
@@ -349,6 +381,9 @@ enum Round {
     Outlines,
 }
 
+/// A station of a scene: its class, its half axes and its place.
+type Placed = (&'static str, (i32, i32), (i32, i32));
+
 /// A large station, a small one beside it and a second large one across from them, on a map between two corners.
 fn curved_gap(profile: Profile, round: Round, turn: u32, mirrored: bool, corners: [(i32, i32); 2]) -> (Sim, (Vec3, Vec3)) {
     curved_gap_for(profile, round, turn, mirrored, corners, 120)
@@ -362,7 +397,7 @@ fn curved_gap_for(profile: Profile, round: Round, turn: u32, mirrored: bool, cor
     craft.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 1.0);
     craft.movement.too_close_to_turn = n(close);
     let mut builder = ContentDb::builder().profile(profile).unit(craft);
-    let placed: &[(&str, (i32, i32), (i32, i32))] = match round {
+    let placed: &[Placed] = match round {
         Round::Circles => &[("base", (290, 290), (0, 0)), ("post", (50, 50), (285, 90)), ("second_base", (265, 265), (320, 400))],
         Round::Outlines => &[
             ("base", (220, 220), (0, 0)),
@@ -377,7 +412,7 @@ fn curved_gap_for(profile: Profile, round: Round, turn: u32, mirrored: bool, cor
         station.hull = n(100);
         station.radius = n(x.max(z));
         if let Round::Outlines = round {
-            let (x, z) = if turn % 2 == 0 { (x, z) } else { (z, x) };
+            let (x, z) = if turn.is_multiple_of(2) { (x, z) } else { (z, x) };
             station.shield_geometry = Some(ShieldGeometry { centre: p(0, 0), axes: Vec3 { x: n(x), y: n(60), z: n(z) } });
         }
         builder = builder.unit(station);

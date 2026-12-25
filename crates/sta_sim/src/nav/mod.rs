@@ -351,7 +351,9 @@ impl Cache {
             self.opened[..=i].rotate_right(1);
             return self.opened[0].1.clone();
         }
-        let made = grid.opened(spec).map(|g| {
+        // Near solids that are where they were for the last answer, the search is not repeated.
+        let last = self.opened.iter().find(|(s, _)| s.same_but_solids(spec)).map(|(s, o)| (s, o.as_ref().map(|(_, g)| &**g)));
+        let made = grid.opened(spec, last).map(|g| {
             // A solid that creeps leaves most openings as they were: the same cells keep their fields.
             let same = self.opened.iter().filter_map(|(_, o)| o.as_ref()).find(|(_, o)| o.same_opened(&g)).map(|(id, _)| *id);
             let id = same.unwrap_or_else(|| {
@@ -686,6 +688,12 @@ impl KeepOut {
         }
         p
     }
+}
+
+/// The solids and hazards of [`Sim::goal_is_clear`], made once for a search.
+pub(crate) struct GoalGround {
+    solids: Vec<Shape>,
+    keep_out: Option<KeepOut>,
 }
 
 pub(crate) struct ScoutTerrain(Vec<Shape>);
@@ -1302,6 +1310,22 @@ impl Sim {
             Vec::new()
         };
         (!plan.is_empty() || !black_holes.is_empty()).then(|| KeepOut { plan, floor: cell_cost(rules.default_cost, &rules).max(1), black_holes })
+    }
+
+    /// What a goal the sim chooses itself must keep clear of ([`Sim::goal_is_clear`]).
+    pub(crate) fn goal_ground(&mut self) -> GoalGround {
+        let (solids, _) = self.planner_obstacles(&self.pathing_rules());
+        GoalGround { solids: solids.iter().map(crate::avoid::Obstacle::shape).collect(), keep_out: self.formation_keep_out() }
+    }
+
+    /// Whether a craft of `body` may be sent to `at` instead of close by `to`, the point of its order: on
+    /// the map, clear of what the planner blocks (solids, black holes), in no hazard nebula or belt track
+    /// that `to` is not in too, and on no wormhole gate. Not whether a way leads there.
+    pub(crate) fn goal_is_clear(&self, ground: &GoalGround, at: Vec3, to: Vec3, body: Fixed, cloaked: bool) -> bool {
+        crate::boundary::keep_on_map(at, self.bounds, body) == at
+            && ground.solids.iter().all(|s| crate::boundary::contact::keeps_clear(at, s, body))
+            && ground.keep_out.as_ref().is_none_or(|k| !k.keeps_out(at, to, cloaked))
+            && !self.is_gate_destination(at)
     }
 
     /// [`Sim::route_orders`] (`followers`: `None`), or [`Sim::route_formation_followers`].

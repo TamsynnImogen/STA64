@@ -270,7 +270,7 @@ pub(super) fn press(
     feed: Res<HudFeed>,
     mut state: ResMut<ChoiceState>,
     mut queue: ResMut<CommandQueue>,
-    cheat: Option<Res<crate::cheats::input::CheatInput>>,
+    cheat: Option<Res<crate::shared::text_entry::CheatInput>>,
 ) {
     let selected = clicks
         .read()

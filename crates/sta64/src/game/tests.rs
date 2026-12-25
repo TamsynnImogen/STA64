@@ -337,7 +337,7 @@ fn install_skirmish_rig_starts_building() {
             let at = sta_sim::Vec3::from_f32([rig.pos.x.to_f32() + d * r.sin(), rig.pos.y.to_f32(), rig.pos.z.to_f32() + d * r.cos()]);
             // Use the live placement ghost's oriented footprints and map regions.
             // The older square-footprint helper can miss an overlapping structure.
-            let ghost = crate::placement::ghost_site_with_context(
+            let ghost = crate::ui::hud::placement::ghost_site_with_context(
                 &db, Some(&bounds), &view, what.key, rig.id, at, 0, regions, link.production(),
             );
             let clear = ghost.status.is_ok();

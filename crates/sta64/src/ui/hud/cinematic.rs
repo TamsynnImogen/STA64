@@ -20,7 +20,7 @@ use super::layout::{HudLayout, R, VIEWSCREEN_PAD};
 use super::panels::HudRoot;
 use super::stock::{self, layout::StockLayout};
 use super::{HudConfig, HudLayoutRes};
-use crate::media::{Movies, PanelKind, PanelScreen};
+use crate::shared::movies::{MoviesPlaying, PanelKind, PanelScreen};
 use crate::ui::gui_sprites::GuiImage;
 use crate::ui::profile::UiProfile;
 use crate::ui::theme::Theme;
@@ -200,7 +200,7 @@ pub(super) fn build(
 
 /// Show the panel while a movie plays in a panel; fit the picture to the display rectangle.
 pub(super) fn show(
-    movies: Option<Res<Movies>>,
+    movies: Option<Res<MoviesPlaying>>,
     images: Option<Res<Assets<Image>>>,
     screen: Option<Res<PanelScreen>>,
     mut panels: Query<&mut Node, With<CinematicPanel>>,
@@ -233,7 +233,6 @@ mod tests {
 
     use super::*;
     use crate::app::configure_sets;
-    use crate::media::{MovieId, MovieTarget, PlayMovie};
     use crate::sim_link::Selection;
     use crate::ui::hud::{ExternalFeed, HudFeed, HudPlugin};
 
@@ -365,7 +364,7 @@ cinematicDisplayArea = 20 30 360 240
             .insert_resource(Selection::default())
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<Movies>()
+            .init_resource::<MoviesPlaying>()
             .add_plugins(HudPlugin);
         app.update();
         app.update();
@@ -378,7 +377,7 @@ cinematicDisplayArea = 20 30 360 240
 
     fn queue_panel_movie(app: &mut App) {
         let image = app.world().resource::<PanelScreen>().image.clone();
-        app.world_mut().resource_mut::<Movies>().queue_for_test(PlayMovie { id: MovieId(1), name: "clip".into(), target: MovieTarget::Panel(image), skippable: true, plays: 1 });
+        app.insert_resource(MoviesPlaying { busy: true, panels: vec![image.id()] });
     }
 
     #[test]
@@ -475,7 +474,7 @@ cinematicDisplayArea = 20 30 360 240
             eprintln!("SKIP: no {sheet} in this install (set STA64_TEST_CFG to one it has)");
             return;
         }
-        let gui = crate::game::gui_layout(&vfs, &sheet).expect("installed sheet");
+        let gui = crate::ui::hud::gui_sheet::gui_layout(&vfs, &sheet).expect("installed sheet");
         for (aspect, fit) in [4.0 / 3.0, 16.0 / 10.0, 16.0 / 9.0, 21.0 / 9.0].into_iter().flat_map(|a| super::stock::layout::HudFit::ALL.map(|f| (a, f))) {
             let l = StockLayout::for_aspect_fit(&gui, aspect, fit);
             let Some(spec) = stock_spec(&l) else {

@@ -56,7 +56,9 @@ use super::{Seats, local_race};
 use crate::app::{AppState, GameSet};
 use crate::frontend::lobby::{Multiplayer, NetGameReady, NetLaunch, NetMatch};
 use crate::frontend::screens::{Screen, StartGame};
-use crate::shared::run::NetGameRunning;
+use crate::shared::run::{NetGameRunning, NetSetup};
+// Temporary, until INT-11: moved to `shared/` (ADR 0016 K3, K5).
+pub use crate::shared::text_entry::ChatTarget;
 use crate::sim_link::SimLink;
 use crate::ui::notices::{ChatMsg, Notice, Severity};
 
@@ -152,17 +154,13 @@ pub struct Dropped {
     pub last_turn: u32,
 }
 
-/// The destinations selected in the match communications panel.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ChatTarget {
-    #[default]
-    All,
-    Allies,
-    Enemies,
-    Private(PlayerId),
+/// The chat's destinations as the lockstep peer knows them.
+trait ChatRecipients {
+    fn scope(self) -> ChatScope;
+    fn includes(self, view: &WorldView, sender: PlayerId, seat: PlayerId) -> bool;
 }
 
-impl ChatTarget {
+impl ChatRecipients for ChatTarget {
     fn scope(self) -> ChatScope {
         match self {
             Self::All => ChatScope::All,
@@ -899,9 +897,10 @@ pub fn net_duties(game: Option<Res<NetGame>>, mut notices: MessageWriter<Notice>
     }
 }
 
-/// The match runs over the network from here: its link, its peer, and [`NetGameRunning`], which tells the renderer.
-/// [`clear_net`] takes the last two away.
+/// The match runs over the network from here: its link, its peer, [`NetGameRunning`], which tells the renderer, and
+/// [`NetSetup`], which tells the Admiral's Log what the link keeps no record of. [`clear_net`] takes the last three away.
 pub fn enter(commands: &mut Commands, link: SimLink, game: NetGame) {
+    commands.insert_resource(NetSetup { map: game.with_peer(|p| p.replay().map.name.clone()), races: game.read(|n| n.races.clone()) });
     commands.insert_resource(link);
     commands.insert_resource(game);
     commands.insert_resource(NetGameRunning);
@@ -916,6 +915,7 @@ pub fn clear_net(mut commands: Commands, game: Option<Res<NetGame>>, start: Opti
     }
     commands.remove_resource::<NetGame>();
     commands.remove_resource::<NetGameRunning>();
+    commands.remove_resource::<NetSetup>();
     if let Some(mut s) = start
         && let Some(nm) = s.0.take()
     {

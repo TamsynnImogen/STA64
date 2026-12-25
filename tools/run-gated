@@ -146,7 +146,7 @@ for g in "${selected[@]}"; do
   for n in $(compgen -e | grep -E '^STA64_(TEST|GPU)'); do clean+=(-u "$n"); done
   scope=(--workspace)
   if [ $light -eq 1 ]; then
-    scope+=(--exclude sta64 --exclude sta64_shared)
+    scope+=(--exclude sta64 --exclude sta64_render --exclude sta64_shared)
   elif [ $dry -eq 0 ]; then
     echo "$g: building the client's tests (heavy: needs a machine with plenty of free memory and no other client build running)"
   fi

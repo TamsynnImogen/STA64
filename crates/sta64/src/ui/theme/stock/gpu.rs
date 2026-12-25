@@ -42,7 +42,7 @@ fn capture(profile: UiProfile, vfs: Option<sta_vfs::Vfs>, open_dropdown: bool, l
     configure_sets(&mut app);
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(profile).insert_resource(crate::ui::theme::Theme::from(profile)).insert_resource(UiScale(size.y as f32 / 1080.0));
     if let Some(vfs) = vfs {
-        app.insert_resource(crate::viewer::Mounted(vfs));
+        app.insert_resource(crate::shared::mounted::Mounted(vfs));
     }
     let mut image = Image::new_target_texture(size.x, size.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;

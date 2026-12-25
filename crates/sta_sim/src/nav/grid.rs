@@ -349,6 +349,11 @@ impl Spec {
             .collect()
     }
 
+    /// Whether `other` differs at most in where the solids are.
+    pub(crate) fn same_but_solids(&self, other: &Spec) -> bool {
+        self.body == other.body && self.same_open_costs(other)
+    }
+
     /// Whether `other` has the same [`Spec::open_costs`]: everything but the body and the solids.
     fn same_open_costs(&self, other: &Spec) -> bool {
         // Every field by name: a new one has to be judged here.

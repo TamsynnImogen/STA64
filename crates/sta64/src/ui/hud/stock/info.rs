@@ -1920,7 +1920,7 @@ mod tests {
             _ => return,
         };
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(&mode)).unwrap();
-        let cfg = crate::game::gui_layout(&vfs, cfg_name).unwrap();
+        let cfg = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg_name).unwrap();
         let layout = StockLayout::new(&cfg, Vec2::new(1920.0, 1080.0));
         let origin = layout.info_origin(1);
         assert!(!crate::ui::sprite_font::read_fonts(&vfs).is_empty(), "{mode}: no parsed sprite fonts");
@@ -1928,7 +1928,7 @@ mod tests {
         app.add_plugins(MinimalPlugins);
         app.add_plugins(crate::ui::sprite_font::SpriteFontPlugin);
         app.init_resource::<Assets<Image>>();
-        app.insert_resource(crate::viewer::Mounted(vfs));
+        app.insert_resource(crate::shared::mounted::Mounted(vfs));
         app.update();
         assert!(!app.world().resource::<crate::ui::sprite_font::SpriteFonts>().fonts.is_empty(), "{mode}: no supported sprite font sheets");
         for (i, ship) in ["USS Dunlop", "USS Hayduk"].into_iter().enumerate() {
@@ -2012,11 +2012,11 @@ mod tests {
                 let own = race.interface.as_deref().unwrap_or_else(|| panic!("a playable race of {root:?} ({mode:?}) names no interface sheet: {}", race.name));
                 assert!(present(own), "the interface sheet {own} of a playable race is not in {root:?} ({mode:?})");
                 // The sheets for other aspects are optional.
-                sheets.extend(crate::game::gui_names(own).into_iter().filter(|name| present(name)));
+                sheets.extend(crate::ui::hud::gui_sheet::gui_names(own).into_iter().filter(|name| present(name)));
             }
             assert!(!sheets.is_empty(), "{root:?} ({mode:?}) has no playable race");
             for cfg_name in &sheets {
-                let cfg = crate::game::gui_layout(&vfs, cfg_name).unwrap_or_else(|| panic!("{cfg_name} missing"));
+                let cfg = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg_name).unwrap_or_else(|| panic!("{cfg_name} missing"));
                 for canvas in [Vec2::new(1024.0, 768.0), Vec2::new(2752.0, 1152.0)] {
                     let layout = StockLayout::new(&cfg, canvas);
                     let inside = |outer: R, inner: R| {

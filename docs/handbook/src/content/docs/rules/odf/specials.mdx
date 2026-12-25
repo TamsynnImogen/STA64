@@ -28,7 +28,7 @@ sources:
   - crates/sta_sim/src/specials/mod.rs
   - crates/sta_sim/src/combat/pd.rs
   - crates/sta_sim/src/nebula/shields.rs
-  - crates/sta64/src/render/fx/stock_cloak.rs
+  - crates/sta64_render/src/render/fx/stock_cloak.rs
   - crates/sta64/src/ui/hud/stock/mod.rs
   - crates/sta64/src/ui/hud/commands.rs
   - crates/sta_content/src/techtree.rs
@@ -47,7 +47,7 @@ sources:
   - crates/sta_sim/src/specials/a1_support.rs
   - crates/sta_sim/src/specials/probe.rs
   - crates/sta_sim/src/sensors.rs
-  - crates/sta64/src/render/fog.rs
+  - crates/sta64_render/src/render/fog.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -75,8 +75,8 @@ weapons do not reload, its special weapons do not get ready again, a resource
 weapon pays nothing, and nobody pushes it aside. When the time is up it goes on
 where it was, at the speed it had. Orders, mission scripts
 and their timers, nebula effects and shots in flight run on. Other timed effects
-on the held craft, such as a chant or a disabled system, stand still in the
-original too; in STA64 they run on for now.
+on the held craft, such as a chant or a disabled system, stand still too, and a
+craft held while it is dying goes that much later.
 
 ## Special weapons that move ships
 

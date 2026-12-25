@@ -1234,6 +1234,9 @@ impl Sim {
             let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, combat::targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
             self.seed_first_waits(&db);
             self.hold_weapon_waits(db.profile());
+            for shot in self.weapons.take_landings() {
+                self.land_ordnance_effect(&db, shot.weapon, shot.shooter, shot.landing);
+            }
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {
                 impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
@@ -1279,6 +1282,7 @@ impl Sim {
                 }
             }
             self.apply_uni_ordnance(&db, from);
+            self.land_hit_effects(&db, from);
             self.nebula_voices(&db, &nebulae);
             if !nebulae.is_empty() {
                 killed.extend(self.nebula_damage(&db, &nebulae));

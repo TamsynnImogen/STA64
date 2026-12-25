@@ -762,7 +762,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_sky_comes_from_the_mount_else_from_the_folder_beside_data() {
-        let sod = |materials: &[&str]| crate::render::model_scene::tests::sod_with_texture_materials(materials);
+        let sod = |materials: &[&str]| crate::render::model_scene::sod_with_texture_materials(materials);
         let (root, _) = mount(&[], &[]);
         let write = |path: &str, bytes: Vec<u8>| {
             let path = root.join(path);

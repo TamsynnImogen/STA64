@@ -21,10 +21,10 @@
 //!   formation is centred on the cluster's centroid, oriented along the mean
 //!   of its members' headings, and each slot's offset (stored in multiples of
 //!   `FORMATION_SPACING`, like `m_shipRadius`) is scaled to world units as
-//!   `slot.offset * (max(largest_member_radius, 28) / m_shipRadius)` (INTERIM:
-//!   uses `UnitDef::radius` until SIM-32 lands; the 28-unit floor is STA64's
-//!   own interim value and stays in `sta_sim` until moved into `GroupRules`
-//!   under G12). Each slot goes to the nearest unassigned
+//!   `slot.offset * (max(largest_member_radius, 28) / m_shipRadius)` by the
+//!   members' collision radius; the engine's own class radius is an accepted
+//!   difference in the Armada II family (`docs/DIFFERENCES.md`). The 28-unit
+//!   floor stays in `sta_sim` until moved into `GroupRules` under G12. Each slot goes to the nearest unassigned
 //!   craft whose `shipType` letter appears earliest in the slot's priority list
 //!   (`?` matches any craft). Content without formation files falls back to
 //!   SIM-02's hard-coded formation kinds (`FORM_NONE`..`FORM_WEDGE`), and
@@ -54,7 +54,11 @@ pub mod a1;
 pub mod formation_move;
 pub mod group_move;
 pub mod pace;
+mod places;
+mod rules;
 pub(crate) mod solids;
+#[cfg(test)]
+mod cluster_places_tests;
 
 use std::collections::BTreeSet;
 
@@ -67,9 +71,8 @@ use crate::movement::{FORM_NONE, FORM_WEDGE, fallback_slots};
 use crate::world::{Entities, Fnv, Table};
 use crate::Sim;
 
-/// Minimum formation scale radius, world units (STA64's own interim floor on
-/// `UnitDef::radius` until SIM-32 lands and until this constant moves into
-/// `sta_content::GroupRules` under G12).
+/// Minimum formation scale radius, world units: the floor on the largest member's
+/// radius (read from the executables, static, stock Armada II and Roots; moves into `sta_content::GroupRules` under G12).
 pub const FORMATION_RADIUS_FLOOR: Fixed = Fixed::from_int(28);
 
 /// First `Order::Formation::kind` value reserved for content formation file ids
@@ -1003,7 +1006,7 @@ fn assign_content_slots(
         .or_else(|| unit_vec_xz(cluster_dest.x - centroid.x, cluster_dest.z - centroid.z))
         .unwrap_or((Fixed::ZERO, Fixed::ONE));
 
-    // Scale by largest member radius over m_shipRadius (G3; floor 28, INTERIM until SIM-32).
+    // Scale by largest member radius over m_shipRadius (G3; floor 28; which radius: `docs/DIFFERENCES.md`).
     // Both `slot.offset` and `formation.radius` are in multiples of `FORMATION_SPACING`, so
     // `slot.offset * (max_r / formation.radius)` scales directly to world units without
     // multiplying and dividing by `spacing`.
@@ -1261,6 +1264,8 @@ impl Sim {
         };
 
         let mut targets: Vec<(EntityId, Vec<Vec3>)> = Vec::with_capacity(ids.len());
+        let apart = self.content.as_deref().is_some_and(|db| rules::cluster_places_are_kept_apart(db.profile()));
+        let mut given = places::Places::default();
         for (cluster, cluster_dest) in clusters.into_iter().zip(dests) {
             let centroid = cluster.centroid();
             let bearing = if is_a1 {
@@ -1416,6 +1421,25 @@ impl Sim {
             } else {
                 Vec3::ZERO
             };
+            // Where a craft of this cluster comes to rest, relative to the cluster's destination.
+            let place = |offset: Vec3| {
+                let rel = Vec3 {
+                    x: offset.x - layout_centre.x,
+                    y: offset.y - layout_centre.y,
+                    z: offset.z - layout_centre.z,
+                };
+                rotate_offset(rel, bearing)
+            };
+            let cluster_dest = if has_offsets && apart {
+                let places: Vec<(Vec3, Fixed)> = members
+                    .iter()
+                    .map(|m| (place(m.offset), self.unit(m.entity).map_or(Fixed::ZERO, |u| self.body_radius(u.def))))
+                    .collect();
+                let cloaked = self.any_cloaked(members.iter().map(|m| m.entity));
+                given.settle(self, cluster_dest, to, (bearing.1, -bearing.0), &places, cloaked)
+            } else {
+                cluster_dest
+            };
             let leader_offset = members
                 .iter()
                 .find(|m| m.entity == leader)
@@ -1423,17 +1447,7 @@ impl Sim {
             let mut files = Vec::new();
             if resolved_mode == MoveMode::Group && start_now {
                 let leader_dest = if has_offsets {
-                    let rel = Vec3 {
-                        x: leader_offset.x - layout_centre.x,
-                        y: leader_offset.y - layout_centre.y,
-                        z: leader_offset.z - layout_centre.z,
-                    };
-                    let rot = rotate_offset(rel, bearing);
-                    Vec3 {
-                        x: cluster_dest.x + rot.x,
-                        y: cluster_dest.y + rot.y,
-                        z: cluster_dest.z + rot.z,
-                    }
+                    places::add(cluster_dest, place(leader_offset))
                 } else {
                     cluster_dest
                 };
@@ -1455,17 +1469,7 @@ impl Sim {
                     let target = if !has_offsets {
                         cluster_dest
                     } else {
-                        let rel = Vec3 {
-                            x: m.offset.x - layout_centre.x,
-                            y: m.offset.y - layout_centre.y,
-                            z: m.offset.z - layout_centre.z,
-                        };
-                        let rot = rotate_offset(rel, bearing);
-                        Vec3 {
-                            x: cluster_dest.x + rot.x,
-                            y: cluster_dest.y + rot.y,
-                            z: cluster_dest.z + rot.z,
-                        }
+                        places::add(cluster_dest, place(m.offset))
                     };
                     targets.push((m.entity, vec![target]));
                 }

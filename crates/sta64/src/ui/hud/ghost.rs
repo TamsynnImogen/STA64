@@ -7,7 +7,7 @@
 //! Whether the site is clear is [`sta_sim::production::site::check_site`], the
 //! rule the sim applies to the order, fed with the same view, so the ghost and
 //! the sim agree; [`site_status`] is the one entry the click uses too
-//! (both go through [`crate::placement::ghost_site`]).
+//! (both go through [`crate::ui::hud::placement::ghost_site`]).
 
 use bevy::prelude::*;
 use sta_sim::production::site::{self, SiteError};
@@ -36,9 +36,9 @@ impl PlacementInputs<'_, '_> {
         bounds: Option<&(SimVec3, SimVec3)>,
         armed: &Armed,
         at: SimVec3,
-    ) -> crate::placement::GhostSite {
+    ) -> crate::ui::hud::placement::GhostSite {
         let Some(db) = feed.content.as_deref() else {
-            return crate::placement::GhostSite { at, heading: site::cardinal_heading(armed.turns), status: Ok(()), orbit: None };
+            return crate::ui::hud::placement::GhostSite { at, heading: site::cardinal_heading(armed.turns), status: Ok(()), orbit: None };
         };
         let regions: Vec<_> = self
             .maps
@@ -47,7 +47,7 @@ impl PlacementInputs<'_, '_> {
             .collect();
         let production = self.link.as_ref()
             .map_or(&[][..], |link| link.production());
-        crate::placement::ghost_site_with_context(
+        crate::ui::hud::placement::ghost_site_with_context(
             db,
             bounds,
             &feed.view,
@@ -165,7 +165,7 @@ pub(crate) fn sync_footprints(
         With<FootprintGrid>,
     >,
     mut assets: Option<ResMut<FootprintAssets>>,
-    mounted: Option<Res<crate::viewer::Mounted>>,
+    mounted: Option<Res<crate::shared::mounted::Mounted>>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) {
@@ -250,7 +250,7 @@ pub(crate) fn sync_footprints(
 }
 
 /// Where `armed` would be built for a cursor at `at`, and whether the site is legal: the same
-/// [`crate::placement::ghost_site`] rule the ghost draws, so the click and the ghost agree (an
+/// [`crate::ui::hud::placement::ghost_site`] rule the ghost draws, so the click and the ghost agree (an
 /// orbital station snaps onto a planet's orbit); the order itself carries the raw cursor point, which the
 /// sim snaps the same way. No content loaded: the cursor point, `Ok`.
 pub fn site_status(
@@ -262,7 +262,7 @@ pub fn site_status(
     let Some(db) = feed.content.as_deref() else {
         return (at, Ok(()));
     };
-    let site = crate::placement::ghost_site_with_context(db, bounds, &feed.view, armed.what, armed.builder, at, armed.turns, &[], &[]);
+    let site = crate::ui::hud::placement::ghost_site_with_context(db, bounds, &feed.view, armed.what, armed.builder, at, armed.turns, &[], &[]);
     (site.at, site.status)
 }
 

@@ -7,7 +7,7 @@ use sta_sim::{EntityId, Fixed};
 use super::{info::{chosen_rect, node}, layout::StockLayout};
 use super::super::{layout::R, model::HudFeed};
 use crate::ui::{gui_sprites::GuiImage, i18n::Strings, notices::Tooltip};
-use crate::viewer::Mounted;
+use crate::shared::mounted::Mounted;
 
 const FACES: [&str; 4] = ["Forward", "Aft", "Port", "Starboard"];
 // A2FOCraftIdentity graphic slots in screen order, read from module data.

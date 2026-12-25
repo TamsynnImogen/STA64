@@ -176,7 +176,6 @@ fn direct_match_controls_apply_after_input_and_reset_only_keys() {
 
 #[test]
 fn armada_one_mission_pause_menu_opens_objectives_and_skirmish_or_other_profiles_hide_it() {
-    use crate::game::mission_host::MissionRun;
     use crate::ui::presentation::ObjectivesView;
     use crate::ui::profile::UiProfile;
 
@@ -195,16 +194,7 @@ fn armada_one_mission_pause_menu_opens_objectives_and_skirmish_or_other_profiles
 
     // Mission under Armada II: Objectives entry is hidden (A2 has its HUD button).
     app.insert_resource(UiProfile::Armada2);
-    app.insert_resource(MissionRun {
-        campaign: "test".into(),
-        mission: 0,
-        began: true,
-        outcome: None,
-        close_at: None,
-        leaving: false,
-        errors_seen: 0,
-        blocked: None,
-    });
+    app.insert_resource(crate::shared::run::MissionRunning);
     settle(&mut app, 2);
     assert!(app.world_mut().query::<&MenuAct>().iter(app.world()).all(|a| *a != MenuAct::Objectives));
 
