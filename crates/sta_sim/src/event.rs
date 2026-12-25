@@ -8,7 +8,11 @@
 //! - Evolution: new variants freely; consumers must ignore unknown ones.
 
 use serde::{Deserialize, Serialize};
+use sta_content::ContentDb;
+use sta_content::stock_special::is_repulsion_wave;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
+
+use crate::specials::rules::repulsion_wave_registers;
 
 pub use crate::command::Target;
 
@@ -46,7 +50,8 @@ pub enum SimEvent {
     Destroyed { id: EntityId, by: Option<EntityId>, cause: Removal },
     Fired { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: Target },
     /// `facing`: 0 fore, 1 aft, 2 port, 3 starboard. `shield`/`hull`: damage
-    /// taken by each.
+    /// taken by each. An explosion ring's hit names no weapon ([`ContentKey::NONE`]), and only an
+    /// artillery round's ring names a shooter; any other's has `by` [`EntityId::NONE`].
     Hit { target: EntityId, by: EntityId, weapon: ContentKey, facing: u8, shield: Fixed, hull: Fixed, at: Vec3 },
     ShieldsDown { id: EntityId, facing: u8 },
     BuildStarted { builder: EntityId, what: ContentKey },
@@ -200,6 +205,30 @@ pub enum SimEvent {
     /// tactical camera on `old` goes on with `new` (read from the hooks, static). The first ship or
     /// station of several. Not hashed. Appended to preserve event tags.
     NameHandedOn { old: EntityId, new: EntityId },
+}
+
+impl SimEvent {
+    /// The unit hit and its attacker, when this is a hit the target registers: its alert, answer to the
+    /// attacker, under-attack voice, distress call and fleet timing follow such hits only. Not registered:
+    ///
+    /// - a shot of ordnance with `registerTargetHit = 0` ([`ContentDb::registers_target_hit`]);
+    /// - a hit that names no attacker: the ring of a self-destruct, a latinum load or a mine array;
+    /// - a repulsion wave's, but in Armada I ([`repulsion_wave_registers`]).
+    ///
+    /// An artillery round's ring names its shooter and no weapon, so it registers whatever its launcher's
+    /// `registerTargetHit` says (Armada II family: read from the executable and the hooks, static;
+    /// Armada I: inferred).
+    pub fn registered_hit(&self, db: Option<&ContentDb>) -> Option<(EntityId, EntityId)> {
+        match *self {
+            SimEvent::Hit { target, by, weapon, .. }
+                if by != EntityId::NONE
+                    && db.is_none_or(|db| {
+                        db.registers_target_hit(weapon)
+                            && (repulsion_wave_registers(db.profile()) || !db.weapon(weapon).is_some_and(is_repulsion_wave))
+                    }) => Some((target, by)),
+            _ => None,
+        }
+    }
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.

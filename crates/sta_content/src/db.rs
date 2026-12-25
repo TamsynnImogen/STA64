@@ -1820,7 +1820,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if let Some(rule) = &u.wreckage {
         c.raw("wreckage", &name(&rule.target)).int("wreckage_threshold", rule.threshold);
     }
-    if let Some(blast) = u.self_destruct_blast {
+    if let Some(blast) = &u.self_destruct_blast {
         let mut rule = Canon::new();
         blast_canon(&mut rule, blast);
         c.raw("self_destruct_blast", &group(&mut rule));
@@ -2692,7 +2692,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         if ground.life > 0 {
             rule.int("life", ground.life);
         }
-        if let Some(blast) = ground.blast {
+        if let Some(blast) = &ground.blast {
             blast_canon(&mut rule, blast);
         }
         c.raw("ground_ordnance", &group(&mut rule));
@@ -3338,9 +3338,9 @@ fn digest_of(db: &ContentDb) -> ContentDigest {
 }
 
 
-/// A shockwave blast's rule in the digest. The crew keys enter only when one is set, so data
-/// without them keeps its text.
-fn blast_canon(rule: &mut Canon, blast: crate::SelfDestructBlast) {
+/// A shockwave blast's rule in the digest. The crew keys and the rows per target class enter only
+/// when one is set, so data without them keeps its text.
+fn blast_canon(rule: &mut Canon, blast: &crate::SelfDestructBlast) {
     rule.fixed("damage", blast.damage).fixed("radius_factor", blast.radius_factor).fixed("rate", blast.rate);
     if blast.variance > Fixed::ZERO {
         rule.fixed("variance", blast.variance);
@@ -3348,6 +3348,19 @@ fn blast_canon(rule: &mut Canon, blast: crate::SelfDestructBlast) {
     if blast.crew_loss != crate::OrdnanceCrewLoss::default() {
         let law = blast.crew_loss;
         rule.fixed("crew_threshold", law.threshold).fixed("shield_crew", law.shield).fixed("hull_crew", law.hull);
+    }
+    if let Some(rows) = blast.rows.as_deref() {
+        for (key, table) in [
+            ("damage_rows", &rows.damage),
+            ("variance_rows", &rows.variance),
+            ("crew_threshold_rows", &rows.threshold),
+            ("shield_crew_rows", &rows.shield_crew),
+            ("hull_crew_rows", &rows.hull_crew),
+        ] {
+            if table.iter().next().is_some() {
+                rule.list(key, table.iter().map(|(name, v)| format!("{}:{}", quoted(name), fixed_text(v))));
+            }
+        }
     }
 }
 #[cfg(test)]

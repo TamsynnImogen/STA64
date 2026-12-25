@@ -159,6 +159,23 @@ fn a_station_call_forces_a_pass_and_sends_the_idle_strike_forces() {
     assert!(!ai.forced_pass);
 }
 
+/// A blast that names no shooter (a self-destruct, a latinum load, a mine) calls no help; an artillery round's, which
+/// names its shooter and no weapon, does.
+#[test]
+fn only_a_blast_with_a_shooter_calls_help() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        for (by, calls) in [(EntityId(ATTACKER), true), (EntityId::NONE, false)] {
+            let SimEvent::Hit { target, weapon, facing, shield, hull, at, .. } = hit(STATION) else { unreachable!() };
+            assert_eq!(weapon, ContentKey::NONE);
+            let ring = SimEvent::Hit { target, by, weapon, facing, shield, hull, at };
+            let mut ai = controller(&db, Difficulty::Normal, true);
+            answered(&mut ai, &view(&db, 30, &field()), &[ring]);
+            assert_eq!(ai.forced_pass, calls, "{profile:?}");
+        }
+    }
+}
+
 #[test]
 fn easy_skirmish_seats_never_call() {
     let db = content(Profile::Sta2Classic);

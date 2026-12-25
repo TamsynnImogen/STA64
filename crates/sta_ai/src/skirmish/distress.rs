@@ -176,8 +176,7 @@ impl SkirmishController {
         let hooks = self.cfg.content.profile().has_fo_hook();
         let hard = self.difficulty == Difficulty::Hard;
         for event in events {
-            let SimEvent::Hit { target, by, weapon, .. } = *event else { continue; };
-            if !self.cfg.content.registers_target_hit(weapon) { continue; }
+            let Some((target, by)) = event.registered_hit(Some(&*self.cfg.content)) else { continue; };
             let (Some(struck), Some(attacker)) = (view.unit(target), view.unit(by)) else { continue; };
             // The engines ask the owner the attacker shows (read from the executable, static).
             let shown = view.perceived_owner(by).unwrap_or(attacker.owner);

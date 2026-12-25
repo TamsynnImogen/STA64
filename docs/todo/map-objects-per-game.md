@@ -9,7 +9,7 @@
 ## Follow-ups
 
 - [x] Shockwave blast crew law (combat claim #883, `combat/damage.rs`): a blast uses its own shockwave ODF's `damageThreshold`, `shieldCrewModifier` and `hullCrewModifier` with a hit-location roll each frame (#2049).
-- [ ] Self-destruct blasts: after the square-box search, also test the 3-D distance against the blast's reach, as artillery blasts already do (#1785), in every profile that has the blast. (build-ready: A2 family: shockwave routines test the 3-D distance after the box query (executable, static))
+- [x] Self-destruct blasts: after the square-box search, also test the 3-D distance against the blast's reach, as artillery blasts already do (#1785), in every profile that has the blast. (build-ready: A2 family: shockwave routines test the 3-D distance after the box query (executable, static))
 - [ ] Repulsion wave, every game: the wave should grow at the rate its explosion sets, out to the explosion radius; while a craft is inside the grown arc it takes the explosion damage each tick, and craft that are not stations are pushed and lose their engines for a time. STA64 hits every craft in the cone at once. Bench: how long the explosion keeps hitting.
 - [x] Install-gated artillery test (`combat/artillery_tests.rs`, claim #883): add the Fleet Operations installs to `installed_stock_artillery_fires_its_shockwave`. (accepted: Test-only: add FO installs to an install-gated test)
 - [x] Nebula light (render): colour from the `*_glow` keys with the engines' falloff defaults and the `*_glow_range` pulse, in place of STA64's own colour, reach and intensity (#1785). (done: `render/stock/nebula_light.rs`; the pulse rate interim is in `nebula-light.md`)

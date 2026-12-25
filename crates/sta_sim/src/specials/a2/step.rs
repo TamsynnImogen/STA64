@@ -136,7 +136,7 @@ impl Sim {
                     self.specials.a2.rounds.extend(round);
                 } else {
                     self.events.push(SimEvent::GroundImpact { weapon: w.key, at: shot.at });
-                    if let Some(blast) = ground.blast {
+                    if let Some(blast) = &ground.blast {
                         let radius = ground.radius * blast.radius_factor;
                         if radius > Fixed::ZERO {
                             self.specials.a2.blasts.push(Blast {

@@ -43,7 +43,7 @@ impl Sim {
     /// no radius), and the craft's own explosion rules stay as they are.
     pub(crate) fn queue_latinum_blast(&mut self, db: &ContentDb, id: EntityId, radius: Fixed) -> bool {
         let Some(craft) = self.units.get(id) else { return false };
-        if radius <= Fixed::ZERO || db.unit(craft.def).and_then(|d| d.self_destruct_blast).is_none() {
+        if radius <= Fixed::ZERO || db.unit(craft.def).is_none_or(|d| d.self_destruct_blast.is_none()) {
             return false;
         }
         self.specials.a2.blasts.push(Blast {
@@ -62,7 +62,7 @@ impl Sim {
     /// `false`: no blast (no self-destruct explosion rule, or no radius).
     pub(crate) fn queue_mine_blast(&mut self, db: &ContentDb, mine: EntityId, at: Vec3, radius: Fixed) -> bool {
         let Some(def) = self.units.get(mine).map(|m| m.def) else { return false };
-        if radius <= Fixed::ZERO || db.unit(def).and_then(|d| d.self_destruct_blast).is_none() {
+        if radius <= Fixed::ZERO || db.unit(def).is_none_or(|d| d.self_destruct_blast.is_none()) {
             return false;
         }
         self.specials.a2.blasts.push(Blast { source: mine, def, weapon: ContentKey::NONE, at, radius, reached: Fixed::ZERO });
@@ -72,7 +72,7 @@ impl Sim {
     fn queue_self_destruct_blast(&mut self, db: &ContentDb, effect: Effect) {
         let Some(A2Effect::SelfDestruct(radius)) = db.weapon(effect.weapon).and_then(|w| w.a2_special).map(|s| s.effect) else { return };
         let Some(caster) = self.units.get(effect.target) else { return };
-        if let Some(blast) = db.unit(caster.def).and_then(|d| d.self_destruct_blast) {
+        if let Some(blast) = db.unit(caster.def).and_then(|d| d.self_destruct_blast.as_ref()) {
             let radius = radius * blast.radius_factor;
             if radius > Fixed::ZERO {
                 self.specials.a2.blasts.push(Blast {
@@ -89,47 +89,54 @@ impl Sim {
 
     pub(super) fn step_a2_blasts(&mut self, db: &ContentDb) {
         let ticks = Fixed::from_int(TICK_HZ as i32);
+        let ring = crate::specials::rules::ring_hits(db.profile());
         for mut blast in std::mem::take(&mut self.specials.a2.blasts) {
             let artillery = if blast.def == ContentKey::NONE { db.weapon(blast.weapon) } else { None };
             let rule = if let Some(weapon) = artillery {
-                weapon.ground_ordnance.as_ref().and_then(|ground| ground.blast)
+                weapon.ground_ordnance.as_ref().and_then(|ground| ground.blast.as_ref())
             } else {
-                db.unit(blast.def).and_then(|d| d.self_destruct_blast)
+                db.unit(blast.def).and_then(|d| d.self_destruct_blast.as_ref())
             };
             let Some(rule) = rule else { continue; };
             let step = (rule.rate * Fixed::from_int(2) / ticks).max(Fixed::from_bits(1));
             blast.reached = add_capped(blast.reached, step, blast.radius);
-            let spatial = artillery.is_some_and(crate::combat::weapons::regular_artillery);
+            // The hit never names a weapon, and a shooter only where `RingHits` says so.
+            let names_source = if artillery.is_some() { ring.artillery_names_shooter } else { ring.others_name_exploder };
+            let by = if names_source { blast.source } else { EntityId::NONE };
             let credit = self.blast_credit(db, &blast);
             for target in self.units.iter().filter(|u| {
                 matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                     && u.hull[0] > Fixed::ZERO
                     && a1::in_range(blast.at, u.pos, blast.reached)
             }) {
-                let (dx, dy, dz) = (target.pos.x - blast.at.x, target.pos.y - blast.at.y, target.pos.z - blast.at.z);
-                if spatial && dy.abs() > blast.reached {
+                if ring.skips_phased && self.specials.phased(db, target) {
                     continue;
                 }
-                let height = if spatial { dy * dy } else { Fixed::ZERO };
-                let d = (dx * dx + dz * dz + height).sqrt();
+                // The distance is the one in space (read from the executables, static).
+                let (dx, dy, dz) = (target.pos.x - blast.at.x, target.pos.y - blast.at.y, target.pos.z - blast.at.z);
+                if dy.abs() > blast.reached {
+                    continue;
+                }
+                let d = (dx * dx + dz * dz + dy * dy).sqrt();
                 let share = (Fixed::ONE - d / blast.reached).max(Fixed::ZERO);
                 if share <= Fixed::ZERO {
                     continue;
                 }
                 // Each frame the shockwave deals `damageBase + damageVariance x U[-1, 1]` times the
-                // falloff (read from the executables, static).
-                let per_tick = crate::combat::casualty::varied(rule.damage, rule.variance, &mut self.rng) / ticks;
+                // falloff, both by the target's class (read from the executables, static).
+                let (damage, variance, crew_loss) = rule.against(db.unit(target.def).map_or("", |d| d.odf.as_str()));
+                let per_tick = crate::combat::casualty::varied(damage, variance, &mut self.rng) / ticks;
                 let hull = per_tick * share;
                 if hull <= Fixed::ZERO {
                     continue;
                 }
                 // The hit goes through shields, a location roll and the crew laws with the
                 // shockwave's own crew keys (read from the executables, static).
-                self.specials.a2.blast_hits.push((self.events.len(), rule.crew_loss, credit));
+                self.specials.a2.blast_hits.push((self.events.len(), crew_loss, credit));
                 self.events.push(SimEvent::Hit {
                     target: target.id,
-                    by: blast.source,
-                    weapon: blast.weapon,
+                    by,
+                    weapon: ContentKey::NONE,
                     facing: shield_facing(target, blast.at),
                     shield: Fixed::ZERO,
                     hull,

@@ -413,10 +413,10 @@ impl State {
                     && blast.radius > blast.reached
                     && db.is_some_and(|db| {
                         if blast.def == ContentKey::NONE {
-                            db.weapon(blast.weapon).and_then(|w| w.ground_ordnance.as_ref()?.blast).is_some()
+                            db.weapon(blast.weapon).and_then(|w| w.ground_ordnance.as_ref()?.blast.as_ref()).is_some()
                         } else {
                             // A latinum freighter's or a mine array's blast has no weapon.
-                            db.unit(blast.def).and_then(|def| def.self_destruct_blast).is_some()
+                            db.unit(blast.def).is_some_and(|def| def.self_destruct_blast.is_some())
                                 && (blast.weapon == ContentKey::NONE
                                     || by_key(blast.weapon).is_some_and(|w| matches!(w.effect, A2Effect::SelfDestruct(_))))
                         }
@@ -588,6 +588,9 @@ impl State {
 #[path = "a2_federation_tests.rs"]
 mod federation_tests;
 
+#[cfg(test)]
+#[path = "a2_ring_tests.rs"]
+mod ring_tests;
 #[cfg(test)]
 #[path = "first_wait_tests.rs"]
 mod first_wait_tests;
