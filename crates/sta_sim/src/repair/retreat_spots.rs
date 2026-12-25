@@ -28,7 +28,7 @@ pub(crate) struct RetreatSpot {
 }
 
 /// The spots, ascending by craft.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct RetreatSpots(Table<RetreatSpot>);
 
 impl RetreatSpots {
