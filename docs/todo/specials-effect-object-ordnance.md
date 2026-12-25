@@ -4,7 +4,7 @@
 
 - [ ] The effects (`crates/sta_sim/src/specials/ordnance_effects.rs`) are not launched by any weapon yet: the effect objects' area missiles come first, then their cannons, then the ion storm's button and cost.
 - [ ] A pause ordnance also gives its team a message; in Roots the launcher's `hitChanceMod` chooses which. Not built.
-- [ ] Armada II family, a paused craft (`Specials::update_skipped`): the other timed effects on it (a chant, a disabled system, a shared view, a drain) also stand still in the engine (read from the executables, static). In STA64 they run on: they store the tick they end at in many places, and each needs its own change.
+- [ ] Armada II family, a paused craft (`Specials::update_skipped`): the other timed effects on it (a chant, a disabled system, a shared view, a drain) also stand still in the engine (read from the executables, static). In STA64 they run on, except the time of a given weapon (`extraWeaponTime`): they store the tick they end at in many places, and each needs its own change.
 - [ ] Armada II family: a paused mining station stops unloading its freighters in the engine (read from the executables, static); in STA64 only a paused freighter stops. The unloading is part of the freighter's step here.
 - [ ] Armada II family: a mining beam fired before the pause still brings its load in the engine (read from the executables, static); in STA64 a paused freighter takes nothing in.
 - [ ] Armada II family: a paused craft that is dying stays in its dying phase in the engine (read from the executables, static); in STA64 the phase runs on.
