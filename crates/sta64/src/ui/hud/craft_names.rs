@@ -6,6 +6,7 @@
 use sta_content::UnitDef;
 use sta_content::strings::StringTable;
 use sta_sim::craft_names::CraftName;
+use sta_sim::{EntityId, WorldView};
 
 pub(crate) fn unit_name(def: &UnitDef) -> Option<&str> {
     def.raw
@@ -28,6 +29,14 @@ fn drawn(def: &UnitDef, assigned: Option<CraftName>) -> Option<(usize, String)> 
     let row = usize::from(assigned.row);
     let base = def.stats.possible_craft_names.get(row)?.trim();
     (!base.is_empty()).then(|| (row, assigned.display(base)))
+}
+
+/// The name the simulation holds as text for a unit (set by a script or the map file, or handed on by another craft),
+/// or `None` when it holds none or a blank one.
+pub(crate) fn given(view: &WorldView, id: EntityId) -> Option<&str> {
+    let set = &view.attrs.names;
+    let at = set.binary_search_by_key(&id, |name| name.0).ok()?;
+    Some(set[at].1.as_str()).filter(|name| !name.trim().is_empty())
 }
 
 /// The craft name the simulation drew for a unit from its definition's `possibleCraftNames`, or `None`
