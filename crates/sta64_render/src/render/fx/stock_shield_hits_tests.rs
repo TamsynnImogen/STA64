@@ -8,7 +8,7 @@ use crate::sim_link::SimLinkPlugin;
 use bevy::time::TimeUpdateStrategy;
 use sta_assets::a2fmt::Matrix34;
 use sta_assets::a2fmt::spr::SpriteTable;
-use sta_assets::model::{Group, LightingMaterial, Maps, Mesh as ModelMesh, Node, SourceFormat};
+use sta_assets::model::{Group, LightingMaterial, Maps, Mesh as ModelMesh, Model, Node, NodeKind, SourceFormat};
 use sta_content::{ContentBuilder, ContentDb, ShotLook, UnitDef, WeaponKind};
 use sta_sim::command::LocalRouter;
 use sta_sim::fake::ScriptedSource;

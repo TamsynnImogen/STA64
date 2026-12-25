@@ -8,7 +8,8 @@
 //! step time: the circle is drawn `r + 1` units out, loses one unit each step and is gone after
 //! `r` steps; a script that calls again restarts it. It stands where the object or path point was
 //! at the call, lies over the blips and fog and under the camera's outline, is cut at the
-//! minimap's edge, and stands still while the game is paused. `MinimapMessage` draws white;
+//! minimap's edge, and stands still while the game is paused. The mark of an events-table entry (`Marker`, shown for
+//! an [`EventShown`]) is the same ring, which starts again until the mark's `time` is over. `MinimapMessage` draws white;
 //! `UI:addMinimapMark` gives a position and a colour of its own (the loader hands the engine the
 //! same mark, `mmm_loader` source). No call draws in the 3D view, shows text or plays a sound
 //! (Armada II read from the executable, static: the mark routine does nothing else).
@@ -24,7 +25,7 @@ use crate::app::AppState;
 use crate::clock::AnimClock;
 use crate::input::camera_cinematic::ScenePaths;
 use crate::input::select::CameraFocus;
-use crate::sim_link::{SimLink, SimMsg};
+use crate::sim_link::{EventShown, SimLink, SimMsg};
 
 /// The outline's sides.
 const SEGMENTS: usize = 20;
@@ -38,6 +39,10 @@ struct Ping {
     at: Vec2,
     /// Units still to lose.
     radius: u32,
+    /// The radius the ring starts with, and starts again with as long as `life` lasts.
+    full: u32,
+    /// Seconds in which the ring starts again; 0 for one ring.
+    life: f64,
     /// Seconds per unit.
     step: f64,
     /// Seconds into the current step.
@@ -61,6 +66,10 @@ impl Pings {
             let steps = ((p.into + 1e-9) / p.step) as u32;
             p.into -= f64::from(steps) * p.step;
             p.radius = p.radius.saturating_sub(steps);
+            p.life -= dt;
+            if p.radius == 0 && p.life > 1e-9 {
+                p.radius = p.full;
+            }
             p.radius > 0
         });
     }
@@ -88,7 +97,7 @@ fn ping_of(args: &[Arg], link: Option<&SimLink>, paths: &ScenePaths) -> Option<P
     };
     let radius = u32::try_from(*radius).ok().filter(|r| *r > 0)?;
     let step = f64::from(step.to_f32());
-    (step > 0.0).then_some(Ping { at, radius, step, into: 0.0, color: Color::WHITE })
+    (step > 0.0).then_some(Ping { at, radius, full: radius, life: 0.0, step, into: 0.0, color: Color::WHITE })
 }
 
 /// The ring `UI:addMinimapMark(position, radius, step, colour)` asks for (`sta_mission`'s
@@ -100,10 +109,22 @@ fn mark_of(args: &[Arg]) -> Option<Ping> {
     let radius = u32::try_from(*radius).ok().filter(|r| *r > 0)?;
     let step = f64::from(step.to_f32());
     let color = Color::srgb(r.to_f32(), g.to_f32(), b.to_f32());
-    (step > 0.0).then_some(Ping { at: Vec2::new(x.to_f32(), z.to_f32()), radius, step, into: 0.0, color })
+    (step > 0.0).then_some(Ping { at: Vec2::new(x.to_f32(), z.to_f32()), radius, full: radius, life: 0.0, step, into: 0.0, color })
+}
+
+/// The ring of an event's `Marker`; `None` for an empty one, as for `ping_of`.
+fn event_ping(EventShown { at, show }: &EventShown) -> Option<Ping> {
+    let marker = show.marker?;
+    let radius = u32::try_from(marker.radius).ok().filter(|r| *r > 0)?;
+    let [red, green, blue] = marker.color;
+    let at = Vec2::new(at.x.to_f32(), at.z.to_f32());
+    (marker.shrink > 0.0).then_some(Ping {
+        at, radius, full: radius, life: marker.time.into(), step: marker.shrink.into(), into: 0.0, color: Color::srgb(red, green, blue),
+    })
 }
 
 fn update(
+    mut shown: MessageReader<EventShown>,
     mut events: MessageReader<SimMsg>,
     link: Option<Res<SimLink>>,
     paths: Option<Res<ScenePaths>>,
@@ -112,6 +133,7 @@ fn update(
     mut focus: MessageWriter<CameraFocus>,
 ) {
     pings.advance(clock.map_or(0.0, |c| c.now()));
+    pings.list.extend(shown.read().filter_map(event_ping));
     let none = ScenePaths::default();
     for SimMsg(e) in events.read() {
         if let SimEvent::SpyPlanted { observer, at } = e {
@@ -131,7 +153,7 @@ fn update(
                     duration / f64::from(radius)
                 };
                 let [red, green, blue] = color.map(sta_core::Fixed::to_f32);
-                pings.list.push(Ping { at: Vec2::new(at.x.to_f32(), at.z.to_f32()), radius, step, into: 0.0, color: Color::srgb(red, green, blue) });
+                pings.list.push(Ping { at: Vec2::new(at.x.to_f32(), at.z.to_f32()), radius, full: radius, life: 0.0, step, into: 0.0, color: Color::srgb(red, green, blue) });
             }
             continue;
         }
@@ -235,6 +257,7 @@ impl Plugin for RadarPingPlugin {
         app.init_resource::<Pings>()
             .add_message::<SimMsg>()
             .add_message::<CameraFocus>()
+            .add_message::<EventShown>()
             .add_systems(OnEnter(AppState::FrontEnd), reset)
             .add_systems(Update, (
                 update.in_set(PingUpdate),

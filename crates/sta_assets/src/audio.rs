@@ -353,11 +353,50 @@ pub struct Event {
     pub voice: bool,
     /// `Global`: every team hears it, not only the team that triggered it.
     pub global: bool,
+    /// `Marker`: a ring on the minimap where the event happens.
+    pub marker: Option<EventMarker>,
+}
+
+/// An event's `Marker` line (Armada II's event reader; read from the executable, static). The words are matched in
+/// this exact case; one that is absent keeps its default.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EventMarker {
+    /// `radius`: the ring's starting radius.
+    pub radius: i32,
+    /// `shrink`: the seconds it takes to lose one unit of radius.
+    pub shrink: f32,
+    /// `time`: the ring starts again whenever it has shrunk away, until this many seconds have passed.
+    pub time: f32,
+    /// `color`: red, green and blue, 0 to 1.
+    pub color: [f32; 3],
+}
+
+impl Default for EventMarker {
+    fn default() -> Self {
+        Self { radius: 10, shrink: 0.2, time: 0.0, color: [1.0; 3] }
+    }
+}
+
+impl EventMarker {
+    fn parse(args: &str) -> EventMarker {
+        let words: Vec<&str> = args.split_whitespace().collect();
+        let number = |key: &str, nth: usize| {
+            let at = words.iter().position(|w| *w == key)?;
+            words.get(at + nth)?.parse::<f32>().ok().filter(|v| v.is_finite())
+        };
+        let default = EventMarker::default();
+        EventMarker {
+            radius: number("radius", 1).map_or(default.radius, |v| v as i32),
+            shrink: number("shrink", 1).unwrap_or(default.shrink),
+            time: number("time", 1).unwrap_or(default.time),
+            color: std::array::from_fn(|i| number("color", i + 1).unwrap_or(default.color[i])),
+        }
+    }
 }
 
 impl Default for Event {
     fn default() -> Self {
-        Self { name: String::new(), sounds: Vec::new(), table: false, priority: None, text: None, trigger_interval: None, voice: true, global: false }
+        Self { name: String::new(), sounds: Vec::new(), table: false, priority: None, text: None, trigger_interval: None, voice: true, global: false, marker: None }
     }
 }
 
@@ -453,6 +492,7 @@ impl Events {
                     "voice" => e.voice = args.trim().parse::<i32>().map_or(e.voice, |v| v != 0),
                     "soundpriority" => e.priority = args.trim().parse().ok(),
                     "triggerinterval" => e.trigger_interval = args.trim().parse().ok(),
+                    "marker" => e.marker = Some(EventMarker::parse(args)),
                     "text" => e.text = quoted(args).map(str::to_owned),
                     _ => {}
                 }
@@ -866,6 +906,15 @@ CANNOTREPAIR{
         let b = ev.get("B").unwrap();
         assert!(!b.voice && b.global);
         assert_eq!((b.priority(), b.trigger_interval()), (1, 0.0));
+    }
+
+    #[test]
+    fn an_events_marker_keeps_the_default_of_every_word_it_does_not_have() {
+        let ev = Events::parse("A{\nMarker radius 32 shrink 0.05 time 4 color 1 0 0.5\n}\nB{\nMarker Radius 32 time 2\n}\nC{\nGlobal\n}\n");
+        let marker = |name: &str| ev.get(name).unwrap().marker;
+        assert_eq!(marker("A"), Some(EventMarker { radius: 32, shrink: 0.05, time: 4.0, color: [1.0, 0.0, 0.5] }));
+        assert_eq!(marker("B"), Some(EventMarker { time: 2.0, ..EventMarker::default() }), "the words are matched in lower case");
+        assert_eq!(marker("C"), None);
     }
 
     #[test]

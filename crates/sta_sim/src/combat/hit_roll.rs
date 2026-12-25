@@ -82,10 +82,14 @@
 //! A table row names a unit ODF, with or without `.odf`, in any case.
 
 use sta_content::{ContentDb, Lookup, WeaponDef};
-use sta_core::Fixed;
+use sta_core::{Fixed, Tick};
 
 use super::rules::{HitRollRules, SpeedShare};
-use crate::world::{Entity, EntityKind};
+use crate::Rng;
+use crate::relations::Diplomacy;
+use crate::specials::Specials;
+use crate::view::UnitFlags;
+use crate::world::{Entities, Entity, EntityKind};
 
 /// The row of `table` for the unit ODF `odf`, if any ([`Lookup::row`]).
 pub(super) fn row(table: &Lookup, odf: &str) -> Option<Fixed> {
@@ -209,6 +213,39 @@ pub(super) fn misses(db: &ContentDb, weapon: &WeaponDef, chance: Option<Fixed>, 
         return false;
     }
     draw() > chance
+}
+
+/// Does this special weapon's shot at an object ask the hit roll? The weapon's common update asks it, which only some
+/// classes run and have a miss for ([`HitRollRules::special_launchers`]); toggled weapons, area launchers, mine layers and
+/// the other special classes have an update of their own. No test for whose craft the target is: a beam that helps an
+/// own craft can miss it too (read from the executables, static).
+pub(crate) fn special_rolls(db: &ContentDb, weapon: &WeaponDef) -> bool {
+    !weapon.area_launcher && weapon.launcher_in(HitRollRules::of(db.profile()).special_launchers)
+}
+
+/// The hit roll of a shot of `weapon` by `shooter` at `target`: true when it misses. `enhancer`: the range factor of
+/// the shooter's weapon enhancer.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shot_misses(db: &ContentDb, specials: &Specials, units: &Entities, teams: Diplomacy<'_>,
+    subsystems: &super::damage::Subsystems, tick: Tick, shooter: &Entity, weapon: &WeaponDef, target: &Entity, enhancer: Fixed,
+    rng: &mut Rng) -> bool {
+    use sta_content::stock_special::Aura;
+    let interference = specials.auras(db, units, tick, target, teams)
+        .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
+        .max().unwrap_or(Fixed::ZERO);
+    let chance = if db.weapon_features(weapon).weapon_hit_roll {
+        // `engines_held` also counts Armada I's stasis hold, which the Armada II family
+        // gets only from a special whose ordnance has Armada I's stasis class; whether
+        // the original clears the engines flag there is not traced (todo).
+        let state = TargetState {
+            engines_online: !target.flags.contains(UnitFlags::ENGINES_OFF) && !specials.engines_held(target.id, tick),
+            derelict: subsystems.get(target.id).is_some_and(|r| r.derelict),
+        };
+        hit_chance(db, weapon, shooter, target, state)
+    } else {
+        (interference > Fixed::ZERO && target.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
+    };
+    misses(db, weapon, chance, interference, enhancer, || super::weapons::draw(rng))
 }
 
 /// What a hit of `weapon` does to `target` before shields: its `damageBase`

@@ -135,7 +135,7 @@ impl Sim {
             }
             OrdnanceEffect::Pause { radius, duration } => {
                 let Some(place) = place else { return false };
-                self.pause_craft_around(shooter, place, *radius, self.clock.saturating_add(*duration));
+                self.pause_craft_around(shooter, weapon, place, *radius, self.clock.saturating_add(*duration));
                 true
             }
             OrdnanceEffect::DisableWeapons { duration } => {
@@ -169,8 +169,9 @@ impl Sim {
     }
 
     /// Every craft and station within `radius` (flat) of `place`, but for the shooter and whoever its team holds for an
-    /// ally, cloaked or without a crew too.
-    pub(super) fn pause_craft_around(&mut self, shooter: Shooter, place: Vec3, radius: Fixed, until: sta_core::Tick) {
+    /// ally, cloaked or without a crew too. The computer warns of it, whoever is there.
+    pub(super) fn pause_craft_around(&mut self, shooter: Shooter, weapon: ContentKey, place: Vec3, radius: Fixed, until: sta_core::Tick) {
+        self.events.push(SimEvent::PauseLanded { owner: shooter.owner, weapon, at: place });
         let teams = Diplomacy::new(&self.players, &self.relations);
         let paused: Vec<_> = self.units.iter()
             .filter(|t| t.id != shooter.id && craft(t) && !t.is_unfinished()

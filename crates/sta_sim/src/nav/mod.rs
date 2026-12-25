@@ -99,7 +99,7 @@
 //! exactly (the cells alone would let a leg cut a cell's corner inside a
 //! solid's reach). The leg test is exact geometry on each solid's own shape,
 //! so a craft whose way is clear never builds a grid. The path is the descent of a cost-to-go
-//! field computed from the goal cell (Dijkstra over 8-connected cells,
+//! field computed from the goal cell (A* from the goal over 8-connected cells,
 //! integer costs, ties to the lower index), so it is a pure function of the
 //! unit's position, the target and the world, and a snapshot restored
 //! mid-route continues on the same route. The real target is put back after
@@ -371,9 +371,9 @@ impl Cache {
     }
 
     /// Where a craft at `p` stands on `grid` and the cell it can fly to for `t`. `None` where it
-    /// has no cell to plan from or sits in a pocket ([`POCKET`]).
-    fn ends(&mut self, id: u64, grid: &Grid, p: Vec3, t: Vec3) -> Option<Ends> {
-        let start = grid.entry(p)?;
+    /// has no cell to plan from or sits in a pocket ([`POCKET`]). `spec` is the spec asked for ([`Grid::entry`]).
+    fn ends(&mut self, id: u64, grid: &Grid, spec: &Spec, p: Vec3, t: Vec3) -> Option<Ends> {
+        let start = grid.entry(spec, p)?;
         let component = grid.component(start)?;
         // Wedged in a pocket between solids: SIM-21 gets it out, not an order end.
         if grid.size(component) < POCKET {
@@ -394,7 +394,7 @@ impl Cache {
     /// reach `t` or leaves the craft in a pocket, the one with the narrow ways opened, if that can.
     fn grid_to(&mut self, spec: &Spec, p: Vec3, t: Vec3) -> (u64, Arc<Grid>, Option<Ends>) {
         let (id, grid) = self.grid_for(spec);
-        let ends = self.ends(id, &grid, p, t);
+        let ends = self.ends(id, &grid, spec, p, t);
         if ends.is_some_and(|e| e.exact) {
             self.looked = Some(Looked::NotNeeded);
             return (id, grid, ends);
@@ -422,7 +422,7 @@ impl Cache {
         {
             self.looks += 1;
         }
-        let better = self.opened_for(spec, &grid).and_then(|(id, open)| Some((id, self.ends(id, &open, p, t)?, open)));
+        let better = self.opened_for(spec, &grid).and_then(|(id, open)| Some((id, self.ends(id, &open, spec, p, t)?, open)));
         let reached = better.as_ref().is_some_and(|b| b.1.exact);
         self.looked = Some(if reached { Looked::Reached(None) } else { Looked::Failed });
         match better {
@@ -447,7 +447,7 @@ impl Cache {
             .position(|(g, f)| *g == id && f.goal == goal)
         {
             let mut e = self.fields.remove(i);
-            if !e.1.settled(start) {
+            if !e.1.settled(grid, start) {
                 Arc::make_mut(&mut e.1).settle(grid, start);
             }
             self.fields.insert(0, e.clone());

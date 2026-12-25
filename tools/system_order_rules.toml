@@ -470,7 +470,7 @@ reason = "the loading bar fills a frame later; the HUD has bars of its own"
 
 [[harmless]]
 a = 'cheats::input::sync_overlay'
-b = 'ui::hud::press'
+b = 'ui::hud::press::press'
 data = ["shared::text_entry::CheatInput"]
 reason = "the input line opened by a button is drawn a frame later, once"
 

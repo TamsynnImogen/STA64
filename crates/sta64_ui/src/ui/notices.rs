@@ -35,7 +35,7 @@ use super::stock_tooltip::{TipStock, load_tip_delays, stock_tip_box};
 use super::tooltip_frame::{TipFrameText, TooltipMode};
 use super::theme::Theme;
 use crate::app::GameSet;
-use crate::sim_link::{ContentRes, SimLink, SimMsg};
+use crate::sim_link::{ContentRes, EventShown, SimLink, SimMsg};
 use crate::shared::i18n::{tr, trf};
 use crate::ui::profile::ProfileSync;
 
@@ -355,6 +355,15 @@ fn events_to_notices(
             out.write(Notice::new(severity, text));
         } else if let Some(n) = notice_for(&m.0, me, lookup) {
             out.write(n);
+        }
+    }
+}
+
+/// The text of an event that names one, looked up in the game's string table.
+fn event_texts(mut shown: MessageReader<EventShown>, strings: Option<Res<crate::shared::i18n::Strings>>, mut out: MessageWriter<Notice>) {
+    for EventShown { show, .. } in shown.read() {
+        if let Some(label) = &show.text {
+            out.write(Notice::new(Severity::Info, strings.as_deref().map_or(label.as_str(), |table| table.game_text(label))));
         }
     }
 }
@@ -1014,6 +1023,7 @@ impl Plugin for NoticePlugin {
             .add_message::<SimMsg>()
             .add_message::<crate::sim_link::OrderIssued>()
             .add_message::<Notice>()
+            .add_message::<EventShown>()
             .add_message::<ChatMsg>()
             .init_resource::<Notices>()
             .init_resource::<ChatLog>()
@@ -1028,7 +1038,7 @@ impl Plugin for NoticePlugin {
             .add_observer(on_over)
             .add_observer(on_out)
             .add_systems(Startup, (spawn_roots, super::tooltip_frame::spawn_root))
-            .add_systems(Update, ((events_to_notices.after(crate::ui::presentation::consume), engines_offline_hint, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
+            .add_systems(Update, ((events_to_notices.after(crate::ui::presentation::consume), engines_offline_hint, event_texts, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
             .add_systems(PostUpdate, position_tip.after(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::PostLayout));
     }
 }
@@ -1089,6 +1099,19 @@ mod tests {
         let shown: Vec<_> = texts(&mut app).into_iter().filter(|t| !t.is_empty()).collect();
         assert!(shown.is_empty(), "{shown:?}");
         assert!(app.world().resource::<ChatLog>().lines.is_empty());
+    }
+
+    #[test]
+    fn an_events_text_shows_as_a_notice() {
+        use crate::sim_link::EventShow;
+        let mut app = rig();
+        for text in [Some("A made up warning"), None] {
+            let show = EventShow { text: text.map(str::to_owned), marker: None };
+            app.world_mut().write_message(EventShown { at: sta_sim::Vec3::ZERO, show });
+        }
+        app.update();
+        let lines: Vec<_> = app.world().resource::<ChatLog>().lines.iter().map(|line| line.text.clone()).collect();
+        assert_eq!(lines, ["A made up warning"]);
     }
 
     #[test]

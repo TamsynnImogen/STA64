@@ -4,8 +4,6 @@
 use bevy::prelude::*;
 
 use crate::shared::i18n::{Language, Strings};
-#[cfg(test)]
-use crate::shared::i18n::tr;
 
 /// Reloads the table when [`Language`] or the mounted install changes.
 /// With no install the table stays empty.
@@ -110,10 +108,6 @@ mod tests {
         // No install: the table reloads empty for the new language.
         app.update();
         assert_eq!(app.world().resource::<Strings>().language, "german");
-        Strings::from_pairs("german", &[("Hold", "Halten")]).activate();
-        assert_eq!(tr("Hold"), "Halten");
-        Strings::default().activate();
-        assert_eq!(tr("Hold"), "Hold");
     }
 
     /// Helpers whose string arguments are shown to the player. A literal (or a

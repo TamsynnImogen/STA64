@@ -378,3 +378,49 @@ fn a_solo_follower_point_inside_a_parked_craft_is_displaced_and_kept() {
         assert!(dist(kept, solo) > 1.0, "{profile:?}: solo point not displaced: {kept:?}");
     }
 }
+
+/// A goal on a parked craft's very middle is not displaced: the craft comes to rest touching the
+/// parked one, well before the stuck-order watch would end its order. The same for a crowd.
+#[test]
+fn a_craft_sent_onto_a_parked_one_has_arrived_when_it_touches_it() {
+    for profile in DISPLACING {
+        for count in [1, 4] {
+            let mut sim = sim(profile);
+            put(&mut sim, "tq_cutter", p3(600, 0, 0));
+            let movers: Vec<EntityId> = (0..count).map(|i| put(&mut sim, "tq_cutter", p3(0, 0, i * 60))).collect();
+            for &m in &movers {
+                go(&mut sim, &[m], p3(600, 0, 0));
+            }
+            run(&mut sim, 1200);
+            for &m in &movers {
+                assert_eq!(target(&sim, m), None, "{profile:?} {count}: at {:?}", pos(&sim, m));
+                assert!(dist(pos(&sim, m), p3(600, 0, 0)) <= 6.0 * RADIUS as f64, "{profile:?} {count}: {:?}", pos(&sim, m));
+            }
+        }
+    }
+}
+
+/// Only a taken goal, near, beside a parked craft, after a wait: a free one, one farther off, an
+/// untouched parked craft and a craft that has only just come to a stop leave the order as it is.
+#[test]
+fn a_craft_rests_early_only_against_a_parked_craft_and_near_a_taken_goal() {
+    // The mover at the origin; the parked craft it touches; the goal; another parked craft; the
+    // ticks without progress.
+    for (touched, goal, other, idle, rests) in [
+        (p3(41, 0, 0), p3(80, 0, 0), p3(85, 0, 0), 150, true),
+        (p3(41, 0, 0), p3(80, 0, 0), p3(85, 0, 0), 149, false),
+        (p3(41, 0, 0), p3(110, 0, 0), p3(300, 0, 0), 150, false),
+        (p3(41, 0, 0), p3(130, 0, 0), p3(135, 0, 0), 150, false),
+        (p3(60, 0, 0), p3(80, 0, 0), p3(300, 0, 0), 150, false),
+    ] {
+        let mut sim = sim(Profile::Sta2Classic);
+        let m = put(&mut sim, "tq_cutter", p3(0, 0, 0));
+        put(&mut sim, "tq_cutter", touched);
+        put(&mut sim, "tq_cutter", other);
+        sim.unit_mut(m).unwrap().target = Some(goal);
+        sim.watch_orders();
+        sim.clock += idle;
+        sim.rest_at_taken_goals();
+        assert_eq!(target(&sim, m).is_none(), rests, "touching {touched:?}, goal {goal:?}, {idle} ticks");
+    }
+}

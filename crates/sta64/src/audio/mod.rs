@@ -18,6 +18,7 @@ mod event_gate;
 mod mixer;
 mod music;
 mod null;
+mod pause_warning;
 mod resilient;
 mod sfx;
 mod ui;
@@ -45,7 +46,7 @@ pub use voices::{VoiceConfig, VoiceNames, VoicePlugin};
 
 use crate::app::{GameSet, Mode};
 use crate::shared::sound::{ReportsSoundLengths, SoundMute, SoundStarted};
-use crate::sim_link::{Bus, FadeScriptSound, PlayScriptSound, PlaySound, StopScriptSound, StopSounds};
+use crate::sim_link::{Bus, EventMarker, EventShow, EventShown, FadeScriptSound, PlayScriptSound, PlaySound, StopScriptSound, StopSounds};
 
 /// Turns a bare sound name into decoded audio.
 pub trait SoundResolver: Send + Sync {
@@ -69,6 +70,11 @@ pub trait SoundResolver: Send + Sync {
     /// (or a resolver without tables).
     fn event(&self, _name: &str) -> Option<EventInfo> {
         None
+    }
+
+    /// What the event `name` shows beside its sound.
+    fn event_show(&self, _name: &str) -> EventShow {
+        EventShow::default()
     }
 
     /// The install's `audio.odf`; `None` when it has none (or the resolver reads no install).
@@ -188,6 +194,13 @@ impl SoundResolver for BankResolver {
         Some(EventInfo { id, voice: e.voice, priority: e.priority(), interval: e.trigger_interval(), global: e.global })
     }
 
+    fn event_show(&self, name: &str) -> EventShow {
+        self.bank.events.get(name.trim()).map_or_else(EventShow::default, |e| EventShow {
+            text: e.text.clone(),
+            marker: e.marker.map(|m| EventMarker { radius: m.radius, shrink: m.shrink, time: m.time, color: m.color }),
+        })
+    }
+
     fn resolve(&mut self, name: &str) -> Option<Sound> {
         // xorshift64
         self.rng ^= self.rng << 13;
@@ -267,6 +280,7 @@ impl Plugin for AudioPlugin {
             .add_message::<StopScriptSound>()
             .add_message::<FadeScriptSound>()
             .add_message::<SoundStarted>()
+            .add_message::<EventShown>()
             .init_resource::<ReportsSoundLengths>()
             .init_resource::<VoiceGate>()
             .init_resource::<Volumes>()
@@ -435,6 +449,7 @@ fn play_sounds(
     time: Option<Res<Time<Real>>>,
     mut gate: ResMut<VoiceGate>,
     mut started: MessageWriter<SoundStarted>,
+    mut shown: MessageWriter<EventShown>,
 ) {
     mixer.backend.advance(time.as_ref().map_or(0.0, |t| t.delta_secs_f64()));
     let now = time.map_or(0.0, |t| t.elapsed_secs_f64());
@@ -461,6 +476,9 @@ fn play_sounds(
         if m.bus == Bus::Voice {
             if let Some(info) = resolver.0.event(&m.name) {
                 if gate.0.trigger(now, &info) {
+                    if let Some(at) = m.at {
+                        shown.write(EventShown { at, show: resolver.0.event_show(&m.name) });
+                    }
                     events.push((m.name.clone(), info));
                 }
                 continue;

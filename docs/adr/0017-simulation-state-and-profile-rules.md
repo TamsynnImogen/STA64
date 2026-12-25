@@ -1,7 +1,8 @@
 # ADR 0017: Rules per game in one place per subject
 
 - **Status:** accepted
-- **Date:** 2026-12-17, cut to its rules half and accepted 2026-12-24
+- **Date:** 2026-12-17, cut to its rules half and accepted 2026-12-24; R10
+  amended after the client split (packages for the client; accepted by merging)
 - **Deciders:** Cedric (2026-12-24); accepted with the merge of #2637.
 - **Relates to:** [ADR 0002](0002-deterministic-simulation.md) (digests);
   [ADR 0004](0004-modding-v1.md) D2, D5, D9, D10, D11;
@@ -9,7 +10,7 @@
   [ADR 0010](0010-save-and-load.md) V1;
   [ADR 0011](0011-group-movement.md) G12 (`GroupRules::defaults(profile)`);
   [ADR 0016](0016-split-the-sta64-crate.md) (the client's crates); WORKPLAN
-  TOOL-29 and SIM-84 to SIM-88
+  TOOL-29, SIM-84 to SIM-88, UI-58 to UI-61 and RND-39 to RND-41
 
 The first version was called "Simulation state in owned parts, profile rules
 resolved once, crate split deferred". The file keeps that name so that links to
@@ -144,13 +145,14 @@ gain.
 **R10. The big simulation subjects are converted now, the rest when other work
 opens the files.** First the guard (TOOL-29), then the pilot, repair (SIM-84),
 which sets the pattern. Then replacement and start effects, specials and cloak,
-combat, economy and production (SIM-85 to SIM-88), one subject per PR. Orders,
-movement, spawning, snapshots, the computer player, missions and the client
-have no packages of their own: work that opens such a file for another reason
-converts the subject it touches, in a PR of its own before or after. A client
-subject waits until the crate it lives in has moved, if ADR 0016's split goes
-ahead. Stopping after any subject is fine: a finished one is finished, and the
-guard keeps the rest from growing.
+combat, economy and production (SIM-85 to SIM-88), one subject per PR. In the
+client, the HUD's commands (UI-58 to UI-61) and the shield, cloak and shot
+effects (RND-39 to RND-41) follow, now that ADR 0016's split has moved their
+crates. Orders, movement, spawning, snapshots, the computer player, missions and
+the rest of the client have no packages of their own: work that opens such a
+file for another reason converts the subject it touches, in a PR of its own
+before or after. Stopping after any subject is fine: a finished one is finished,
+and the guard keeps the rest from growing.
 
 *Not converted:* the loaders in `sta_content`; file and folder names per game;
 restoring old snapshots and hashes; a rule used once and already in a full
