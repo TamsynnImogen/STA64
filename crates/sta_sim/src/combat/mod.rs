@@ -70,4 +70,6 @@ mod special_fire_tests;
 #[cfg(test)]
 mod shot_energy_tests;
 #[cfg(test)]
+mod granted_weapons_tests;
+#[cfg(test)]
 mod invalid_target_tests;

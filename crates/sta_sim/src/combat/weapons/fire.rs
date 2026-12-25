@@ -363,6 +363,19 @@ impl Weapons {
                 }
                 let affordable = self.ammunition.affordable(u, def, w.ammunition_cost);
                 if affordable == 0 { continue; }
+                // Its place in its numbered delay cycle; a granted weapon keeps its own with its grant.
+                let progress = if temporary { specials.granted_cycle(u.id, key) } else { self.cannon_cycles.get(&(u.id, i as u8)).copied() };
+                let cycle_reset = progress.and_then(|p| p.reset_at).is_some_and(|reset| tick >= reset);
+                if temporary && let Some(area) = w.area_volley {
+                    // The carrier triggers a granted weapon on every tick, in a fight or not (measured in Roots with a
+                    // regeneration; for the area launchers inferred). They ask for no target and search around it.
+                    if super::effect_objects::ordnance_acts(w) {
+                        self.fire_granted_area(area, &Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret: None,
+                            damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: specials.a2_chant(db, u.id, tick), armada1, stock_upgrades },
+                            affordable, progress, &planets, specials, rng, events, &mut impact_rules);
+                    }
+                    continue;
+                }
                 let mut arc = ArcGate::for_unit_mount(db, def, w, hardpoint_arc);
                 if let Some(mount) = turret {
                     arc = arc.with_traverse(mount.yaw_limits, mount.pitch_limits);
@@ -372,8 +385,7 @@ impl Weapons {
                 if self.shift_nodes.get(&(u.id, i as u8)).is_some_and(|&(weapon, _)| weapon != w.key) {
                     self.shift_nodes.remove(&(u.id, i as u8));
                 }
-                let skip = self.shift_nodes.get(&(u.id, i as u8)).map(|&(_, node)| node).filter(|_| shift
-                    && !self.cannon_cycles.get(&(u.id, i as u8)).and_then(|p| p.reset_at).is_some_and(|reset| tick >= reset));
+                let skip = self.shift_nodes.get(&(u.id, i as u8)).map(|&(_, node)| node).filter(|_| shift && !cycle_reset);
                 // The node a shot at `t` leaves from; `None`: no usable node, no shot (`fire_node`).
                 // `validTargets` is part of the same test.
                 let fires_from = |t: &Entity| super::hit_roll::valid_target(db, w, t)
@@ -394,7 +406,7 @@ impl Weapons {
                 let (range_factor, enhancer) = (range_factor.max(Fixed::ZERO), range_factor);
                 let trigger = opportunity != Opportunity::No || self.ordered_target(u.id, opportunity).is_some() || self.guard_target(u.id).is_some();
                 let rogue = specials.rogue(u.id, tick);
-                let cannon_search = !resupply && trigger && !temporary && w.cannon_targets.is_some();
+                let cannon_search = !resupply && trigger && w.cannon_targets.is_some();
                 let point_aim = point_order.filter(|_| artillery);
                 let needs_sight = point_aim.is_some() || !resupply && trigger && (!rogue || cannon_search);
                 let seen = (needs_sight && !teams.players.is_empty()).then(|| {
@@ -448,7 +460,7 @@ impl Weapons {
                         |target| arc.allows(u, target.pos))
                 } else if cannon_search {
                     // As if on search and destroy: a cannon still hits a derelict beside its target (TODO `docs/todo/combat-auto-targets.md`).
-                    self.cannon_targets(tick, db, units, u, w, Some(i as u8), arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen,
+                    self.cannon_targets(tick, db, units, u, w, (!temporary).then_some(i as u8), arc, target, &|t| fires_from(t).is_some(), (switches, derelicts.searching()), teams, perception, seen,
                         &|id| matches!(specials.cloak_state(id), Some(CloakState::Engaging(_) | CloakState::Disengaging(_))), w.range * range_factor, affordable, rng)
                 } else {
                     Vec::new()
@@ -487,58 +499,9 @@ impl Weapons {
                 {
                     alerts.set_aim(u.id, t.id);
                 }
-                if temporary {
-                    let reload = shot_reload(db.weapon_features(w).weapon_shot_timing, w, Fixed::ONE, rng);
-                    specials.fleet_cool_extra(u.id, w.key, tick.saturating_add(reload));
-                } else if self.mounts.get(u.id).is_none() {
-                    self.mounts
-                        .insert(u.id, vec![Mount { ready: 0 }; def.hardpoints.len()]);
-                }
                 let chant = specials.a2_chant(db, u.id, tick);
-                if !temporary && let Some(m) = self.mounts.get_mut(u.id) {
-                    let crew = if db.weapon_features(w).crew_weapon_delay
-                        && w.base.crew_affects_weapon_delay != Some(false)
-                        && let Ok(i) = self.crew_delay.binary_search_by_key(&u.id, |r| r.0)
-                    {
-                        self.crew_delay[i].1
-                    } else {
-                        Fixed::ONE
-                    };
-                    // `ignoreShotDelayEffects` (Evolution and Roots) drops the team modifier and
-                    // the hyper factor on every weapon class and keeps the crew factor (read from
-                    // the hooks, static).
-                    let upgrade = if w.ignore_shot_delay_effects { Fixed::ONE } else { upgrades.multiplier(u.owner, Effect::WeaponReload) };
-                    let timing = db.weapon_features(w).weapon_shot_timing;
-                    let cannon = fleet_ops_cycle(db, w);
-                    let mut reload = if let Some(cycle) = cannon {
-                        let jitter = !w.ignore_shot_delay_effects;
-                        let factor = crew * upgrade;
-                        let progress = self.cannon_cycles.entry((u.id, i as u8)).or_default();
-                        if w.fleet_policy.shift_hardpoint && progress.reset_at.is_some_and(|reset| tick >= reset) {
-                            self.shift_nodes.remove(&(u.id, i as u8));
-                            events.push(SimEvent::CannonMuzzleReset {
-                                shooter: u.id, weapon: w.key, hardpoint: i as u8,
-                            });
-                        }
-                        progress.shot(tick, cycle, jitter, factor, rng)
-                    } else if stock_upgrades && upgrade != Fixed::ONE {
-                        shot_reload(timing, w, crew * upgrade, rng)
-                    } else {
-                        let base = shot_reload(timing, w, Fixed::ONE, rng);
-                        let crew_adjusted = if crew == Fixed::ONE { base } else { scaled(base, crew).max(1) };
-                        if upgrade == Fixed::ONE { crew_adjusted } else { scaled(crew_adjusted, upgrade).max(1) }
-                    };
-                    if let Some(sta_content::A2Effect::DeathChant { fire, .. }) = chant
-                        && !w.ignore_shot_delay_effects
-                        && fire > Fixed::ZERO && fire != Fixed::ONE
-                    {
-                        reload = scaled(reload, Fixed::ONE / fire).max(1);
-                    }
-                    m[i].ready = tick.saturating_add(reload);
-                    if let Some(cycle) = cannon && let Some(progress) = self.cannon_cycles.get_mut(&(u.id, i as u8)) {
-                        progress.reset_at = (cycle.ready_idle_reset > 0).then(|| m[i].ready.saturating_add(cycle.ready_idle_reset - 1));
-                    }
-                }
+                let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant, armada1, stock_upgrades };
+                self.start_reload(&launch, temporary, progress, specials, rng, events);
                 if let Some(at) = impact {
                     if self.ammunition.spend(u, def, w.ammunition_cost) {
                         let id = crate::specials::follows_artillery(db.profile()).then(|| {
@@ -550,7 +513,6 @@ impl Weapons {
                     }
                     continue;
                 }
-                let launch = Launch { tick, db, units, teams, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant, armada1, stock_upgrades };
                 for (t, muzzle) in first.into_iter().chain(targets) {
                     if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
                     if shift && let Some(node) = muzzle.index() {
@@ -588,6 +550,100 @@ pub(super) struct Launch<'a> {
 }
 
 impl Weapons {
+    /// The weapon of `volley` has gone off: it waits its `shotDelay`, or the next delay of its numbered cycle, by the
+    /// crew's and the upgrades' factors. `progress`: its place in that cycle before.
+    #[allow(clippy::too_many_arguments)]
+    fn start_reload(&mut self, volley: &Launch<'_>, granted: bool, progress: Option<CannonProgress>, specials: &mut Specials,
+        rng: &mut Rng, events: &mut Vec<SimEvent>)
+    {
+        let &Launch { tick, db, upgrades, u, def, w, i, chant, stock_upgrades, .. } = volley;
+        let crew = if db.weapon_features(w).crew_weapon_delay
+            && w.base.crew_affects_weapon_delay != Some(false)
+            && let Ok(i) = self.crew_delay.binary_search_by_key(&u.id, |r| r.0)
+        {
+            self.crew_delay[i].1
+        } else {
+            Fixed::ONE
+        };
+        // `ignoreShotDelayEffects` (Evolution and Roots) drops the team modifier and
+        // the hyper factor on every weapon class and keeps the crew factor (read from
+        // the hooks, static).
+        let upgrade = if w.ignore_shot_delay_effects { Fixed::ONE } else { upgrades.multiplier(u.owner, Effect::WeaponReload) };
+        let timing = db.weapon_features(w).weapon_shot_timing;
+        let cannon = fleet_ops_cycle(db, w);
+        let mut progress = progress.unwrap_or_default();
+        let mut reload = if let Some(cycle) = cannon {
+            let jitter = !w.ignore_shot_delay_effects;
+            let factor = crew * upgrade;
+            if w.fleet_policy.shift_hardpoint && progress.reset_at.is_some_and(|reset| tick >= reset) {
+                self.shift_nodes.remove(&(u.id, i as u8));
+                events.push(SimEvent::CannonMuzzleReset {
+                    shooter: u.id, weapon: w.key, hardpoint: i as u8,
+                });
+            }
+            progress.shot(tick, cycle, jitter, factor, rng)
+        } else if stock_upgrades && upgrade != Fixed::ONE {
+            shot_reload(timing, w, crew * upgrade, rng)
+        } else {
+            let base = shot_reload(timing, w, Fixed::ONE, rng);
+            let crew_adjusted = if crew == Fixed::ONE { base } else { scaled(base, crew).max(1) };
+            if upgrade == Fixed::ONE { crew_adjusted } else { scaled(crew_adjusted, upgrade).max(1) }
+        };
+        if let Some(sta_content::A2Effect::DeathChant { fire, .. }) = chant
+            && !w.ignore_shot_delay_effects
+            && fire > Fixed::ZERO && fire != Fixed::ONE
+        {
+            reload = scaled(reload, Fixed::ONE / fire).max(1);
+        }
+        let ready = tick.saturating_add(reload);
+        if let Some(cycle) = cannon {
+            progress.reset_at = (cycle.ready_idle_reset > 0).then(|| ready.saturating_add(cycle.ready_idle_reset - 1));
+        }
+        if granted {
+            specials.fleet_cool_extra(u.id, w.key, ready);
+            if cannon.is_some() {
+                specials.set_granted_cycle(u.id, w.key, progress);
+            }
+        } else {
+            self.set_mount_ready(u.id, def.hardpoints.len(), i, ready);
+            if cannon.is_some() {
+                self.cannon_cycles.insert((u.id, i as u8), progress);
+            }
+        }
+    }
+
+    /// A granted area launcher goes off: it pays first, then searches around its carrier as one of an effect object
+    /// does (`effect_objects`).
+    #[allow(clippy::too_many_arguments)]
+    fn fire_granted_area<'p>(&mut self, area: sta_content::def::AreaVolley, volley: &Launch<'_>, affordable: usize, progress: Option<CannonProgress>,
+        planets: &dyn Fn() -> &'p super::fire_node::Planets, specials: &mut Specials, rng: &mut Rng, events: &mut Vec<SimEvent>,
+        impact_rules: &mut Vec<(usize, super::damage::ImpactRule)>)
+    {
+        let &Launch { db, units, teams, u, def, w, i, .. } = volley;
+        if w.shot_energy > Fixed::ZERO && specials.energy_left(u.id, def) < w.shot_energy {
+            return;
+        }
+        if w.shot_energy != Fixed::ZERO {
+            specials.pay_energy(u.id, def, w.shot_energy);
+        }
+        self.start_reload(volley, true, progress, specials, rng, events);
+        let targets = match self.area_volley(db, units, u, w, area, teams, planets, specials, rng) {
+            None => return,
+            Some(Volley::At(targets)) => targets,
+            Some(Volley::Point(at)) => {
+                if self.ammunition.spend(u, def, w.ammunition_cost) {
+                    events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
+                }
+                return;
+            }
+        };
+        for t in targets.into_iter().take(affordable).filter_map(|t| units.get(t)) {
+            let Some(muzzle) = super::fire_node::choose(db, def, i, u, t, planets(), None) else { continue };
+            if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
+            self.launch(volley, t, muzzle, specials, rng, events, impact_rules);
+        }
+    }
+
     /// One shot of a volley at `t`, leaving from `muzzle`: the hit roll, the hit location, and the projectile, beam or
     /// hit it becomes.
     #[allow(clippy::too_many_arguments)]
