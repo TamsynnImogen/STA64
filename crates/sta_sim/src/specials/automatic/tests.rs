@@ -714,8 +714,9 @@ fn a_craft_on_its_way_chooses_only_near_the_end_of_its_course() {
                 (Guarding(-3000), false), (Guarding(-300), true), (Attacking(-2000), true),
             ] {
                 let tag = format!("{profile:?} {control:?} {doing:?}");
-                let (mut sim, _, [craft, other], foe) = scene_with_weapon(
+                let (mut sim, _, [craft, other], foe) = scene_with(
                     profile, control.clone(), true, A2Effect::Polaron, A2Target::Entity, |w| w.range = Fixed::from_int(1000),
+                    |user, _| user.movement = sta_content::MoveStats::default(),
                 );
                 for id in [craft, other] {
                     sim.autonomy.set_for_test(id, [0, 0]);
