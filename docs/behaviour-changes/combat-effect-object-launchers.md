@@ -1,4 +1,4 @@
-# PR #0: Effect objects fire the cannons that find their own targets
+# PR #2735: Effect objects fire the cannons that find their own targets
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
