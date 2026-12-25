@@ -303,6 +303,58 @@ mod tests {
         }
     }
 
+    /// The same through whole steps of the sim: the ship is ordered onto a decoy, and the unit beside it engages and
+    /// later disengages its real cloak.
+    #[test]
+    fn the_weapons_step_sees_a_real_cloak_change() {
+        use crate::command::{Command, CommandKind, Order};
+        use crate::event::{SimEvent, Target};
+        use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+        use crate::{Sim, WorldSource, specials::CloakState};
+        let n = Fixed::from_int;
+        for (profile, counts) in [(Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, false)] {
+            for cloaked in [0, 2] {
+                let mut gun = WeaponDef::new("fx_gun", "cannonimp", WeaponKind::Beam);
+                (gun.range, gun.damage, gun.refire, gun.duration) = (n(500), n(1), 5, 2);
+                gun.cannon_targets = Some(CannonTargets { base: 2, extra: 0, primary: false, repeat_targets: false,
+                    self_target: false, closest: true, relation: 4, invalid: 0, cloaked });
+                let mut device = WeaponDef::new("fx_cloak", "cloakingdevice", WeaponKind::Beam);
+                device.effect_ticks = 60;
+                let craft = |name: &str, mount: Option<&str>| {
+                    let mut unit = UnitDef::new(name, "craft");
+                    (unit.hull, unit.crew, unit.sensor, unit.special_energy_max) = (n(100_000), n(40), n(2000), n(200));
+                    unit.system_hit_points = [n(100); 5];
+                    unit.hardpoints = mount.map(|m| Hardpoint { weapon: DefRef::new(m), node: "hp01".into(), arc: None }).into_iter().collect();
+                    unit
+                };
+                let db = std::sync::Arc::new(ContentDb::builder().profile(profile).features(profile.features()).weapon(gun).weapon(device)
+                    .unit(craft("fx_ship", Some("fx_gun"))).unit(craft("fx_decoy", None)).unit(craft("fx_cloaker", Some("fx_cloak"))).build().unwrap());
+                let seat = |p: u8| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "fx".into(), control: Control::Idle };
+                let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: db.clone(), map: std::sync::Arc::new(sta_content::MapDef::empty()),
+                    options: GameOptions::default(), players: vec![seat(0), seat(1)] });
+                let mut spawn = |odf: &str, player, x, z| sim.spawn_def(db.key(odf).unwrap(), PlayerId(player),
+                    Vec3 { x: n(x), y: Fixed::ZERO, z: n(z) }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+                let (ship, decoy, cloaker) = (spawn("fx_ship", 0, 2000, 2000), spawn("fx_decoy", 1, 2000, 2150), spawn("fx_cloaker", 1, 2060, 2150));
+                sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: decoy }) }]);
+                for on in [true, false] {
+                    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![cloaker], on }) }]);
+                    // Well inside the change, whatever the order of the systems in a tick.
+                    for _ in 0..5 {
+                        sim.step(&[]);
+                    }
+                    let hit = (0..40).filter(|_| sim.step(&[]).events.iter().any(|e|
+                        matches!(e, SimEvent::Fired { shooter, target: Target::Entity(t), .. } if *shooter == ship && *t == cloaker))).count();
+                    let state = sim.specials.cloak_state(cloaker);
+                    assert!(if on { matches!(state, Some(CloakState::Engaging(_))) } else { matches!(state, Some(CloakState::Disengaging(_))) }, "{profile:?}: {state:?}");
+                    assert_eq!(hit > 0, (cloaked == 2) == counts, "{profile:?} hitCloaked {cloaked}, cloaking {on}");
+                    for _ in 0..30 {
+                        sim.step(&[]);
+                    }
+                }
+            }
+        }
+    }
+
     /// The reach and the order go by the distance in 3D: height counts, and a unit across a wide map neither
     /// wraps into reach nor in front of a near one.
     #[test]

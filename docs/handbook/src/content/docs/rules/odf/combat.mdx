@@ -642,9 +642,9 @@ A `cannonimp` weapon (Fleet Operations 3.x, 4.0 and Roots) looks for its further
 targets among the units in range. `hitMode` decides how:
 
 - `0` (the default) takes any enemy the ship could pick on its own: one its side
-  sees, that a mission has not taken off limits, and that is not marked (see
-  above), unless the weapon sets `ignoreValidAsTarget = 1`. `hitInvalid` and
-  `hitCloaked` do nothing here.
+  sees, that no nebula hides from it, that a mission has not taken off limits, and
+  that is not marked (see above). With `ignoreValidAsTarget = 1` the weapon takes
+  marked units too. `hitInvalid` and `hitCloaked` do nothing here.
 - `1` every unit, `2` all but allies, `3` all but enemies, `4` enemies, `5`
   allies, `6` the owner's own units. These modes ask the two keys below, and not
   whether a mission has taken the unit off limits, whether the ship's side sees it or
