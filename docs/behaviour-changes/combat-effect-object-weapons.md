@@ -1,4 +1,4 @@
-# PR #0000: Effect objects fire their area launchers
+# PR #2717: Effect objects fire their area launchers
 
 Evidence grade: read from the executables, static; the hooks change nothing in the trigger. First shot measured in Roots.
 
