@@ -328,9 +328,10 @@ impl Sim {
                 let planned = on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real);
                 // An attacker's legs wait until its attack ends.
                 let more_legs = flows && self.weapons.attack_of(id).is_none() && self.movement.course(id).is_some_and(|c| !c.waypoints.is_empty());
+                let full = self.content.as_deref().and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
                 let reach = match (planned, more_legs) {
                     (true, _) => crate::production::deploy_reach(&u.stats, model),
-                    (false, true) => crate::production::arrival_reach(&u.stats, model, u.speed).max(u.stats.path_lead),
+                    (false, true) => crate::production::arrival_reach(&u.stats, model, u.speed).max(model.waypoint_radius(&u.stats, full)),
                     (false, false) => crate::production::arrival_reach(&u.stats, model, u.speed),
                 };
                 let (dx, dz) = ((t.x - p.x).abs(), (t.z - p.z).abs());

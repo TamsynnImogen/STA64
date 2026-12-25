@@ -1266,7 +1266,7 @@ impl Sim {
                 Fixed::ZERO
             };
             let lead = if queued {
-                u.stats.path_lead.max(arrive)
+                model.waypoint_radius(&u.stats, self.content.as_deref().and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius)).max(arrive)
             } else {
                 arrive
             };

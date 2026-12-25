@@ -403,6 +403,64 @@ fn a_craft_with_a_leg_queued_goes_round_a_field_before_it_turns_to_that_leg() {
     }
 }
 
+/// Slow ships, wider than their path lead distance is long, whose bodies push each other apart.
+fn wide_ships() -> Arc<ContentDb> {
+    let mut craft = sta_content::UnitDef::new("craft", "craft");
+    craft.hull = Fixed::from_int(100);
+    craft.radius = Fixed::from_int(300);
+    craft.movement = sta_content::MoveStats::from_f32(80.0, 1.0, 1.0, 1.0, 1.0);
+    craft.movement.too_close_to_turn = Fixed::from_int(50);
+    craft.movement.path_lead = Fixed::from_int(150);
+    Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta2Classic).unit(craft).build().unwrap())
+}
+
+/// Eight wide ships on one patrol push each other off its points. Each counts a point as reached
+/// from its own radius away, so the patrol goes on and no order is ended.
+#[test]
+fn wide_ships_on_one_patrol_do_not_jam_at_its_points() {
+    let mut sim = sim_with(Vec::new(), wide_ships());
+    let ids: Vec<EntityId> = (0..8).map(|i| put(&mut sim, "craft", 1, v(i % 3 * 586, -(i / 3) * 586))).collect();
+    let points = vec![v(0, 1800), v(1500, 1800), v(0, 0)];
+    let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Patrol { units: ids.clone(), points }) };
+    let mut legs = [0; 8];
+    let mut last = [0; 8];
+    for tick in 0..6000 {
+        let out = WorldSource::step(&mut sim, if tick == 0 { std::slice::from_ref(&order) } else { &[] });
+        assert!(!out.events.iter().any(|e| matches!(e, crate::SimEvent::OrderAbandoned { .. })), "tick {tick}: an order was ended");
+        for (i, &id) in ids.iter().enumerate() {
+            let Some(crate::orders::Job::Patrol { leg, .. }) = sim.scripted.job(id) else { panic!("tick {tick}: ship {i} has no patrol") };
+            legs[i] += usize::from(*leg != last[i]);
+            last[i] = *leg;
+        }
+    }
+    assert!(legs.iter().all(|&n| n >= 3), "points passed: {legs:?}");
+}
+
+/// A wide ship turns at a waypoint from its own radius away. Where that is a sharp corner round a
+/// solid, it still goes round the solid and never into it.
+#[test]
+fn a_wide_ship_does_not_cut_a_sharp_corner_into_a_field() {
+    let mut sim = sim_with(vec![field(0, 0)], wide_ships());
+    let id = put(&mut sim, "craft", 1, v(-750, -2000));
+    let to = v(750, -1500);
+    // Up one side of the field, then back down on the other: the last leg crosses it.
+    for (seq, to) in [v(-700, 700), to].into_iter().enumerate() {
+        let kind = CommandKind::Order(Order::Move { units: vec![id], to, queue: seq > 0, mode: None });
+        sim.step(&[Command { player: PlayerId(1), seq: seq as u32, kind }]);
+    }
+    for tick in 0..6000 {
+        sim.step(&[]);
+        let u = sim.unit(id).unwrap();
+        // The field's radius and the body: three quarters of the ship's own.
+        assert!(gap(u.pos, v(0, 0)) >= 625.0 - 1.0, "tick {tick}: in the field at {:?}", u.pos);
+        if u.target.is_none() {
+            assert!(gap(u.pos, to) < 60.0, "ended at {:?}", u.pos);
+            return;
+        }
+    }
+    panic!("stands at {:?}", sim.unit(id).unwrap().pos);
+}
+
 /// Order a craft that stops far from its point (`tooCloseToTurn` above the rigs' reach) to a point
 /// at the edge of a field from (`from`, 3000), with `legs` queued behind it, or as an attacker. Its speed when the point counted as reached.
 fn speed_at_a_point_at_a_field(from: i32, legs: &[Vec3], attacks: bool) -> f64 {
@@ -454,6 +512,27 @@ fn a_waypoint_at_a_field_is_flown_through() {
 #[test]
 fn an_attacker_with_legs_queued_does_not_pass_its_approach_point() {
     assert!(speed_at_a_point_at_a_field(600, &[v(1500, 4500)], true) < 76.0);
+}
+
+/// In open space too: an attacker does not turn to a queued leg near its approach point, it flies
+/// straight there and stops.
+#[test]
+fn an_attacker_with_legs_queued_stops_at_its_approach_point() {
+    let mut sim = sim_with(Vec::new(), wide_ships());
+    let id = put(&mut sim, "craft", 1, v(0, 0));
+    let enemy = put(&mut sim, "craft", 1, v(3000, 0));
+    sim.movement.set_waypoints(id, vec![v(1500, 3000)]);
+    sim.weapons.set_attack(id, enemy);
+    let point = v(1500, 0);
+    let u = sim.units.get_mut(id).unwrap();
+    (u.heading, u.target) = ((Fixed::ONE, Fixed::ZERO), Some(point));
+    for tick in 0..2000 {
+        sim.step_kinematics(&[], &[], &[], &[]);
+        let u = sim.unit(id).unwrap();
+        assert!(u.pos.z.abs() < Fixed::from_int(5), "tick {tick}: turned to its queued leg at {:?}", u.pos);
+    }
+    let u = sim.unit(id).unwrap();
+    assert!(gap(u.pos, point) <= 60.0 && u.speed < Fixed::ONE, "at {:?}, speed {:?}", u.pos, u.speed);
 }
 
 /// Whatever a player orders across and into a field of obstacles, the order
