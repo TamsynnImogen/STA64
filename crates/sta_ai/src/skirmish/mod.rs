@@ -1294,7 +1294,7 @@ impl SkirmishController {
 
         let db = &self.cfg.content;
         let Some(map) = self.cfg.map.as_ref().filter(|_| {
-            db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2()
+            db.profile().is_original_game()
         }) else {
             return Some((self.sites_used, site::aligned(db, what, self.site(self.sites_used))));
         };
@@ -1325,7 +1325,7 @@ impl SkirmishController {
                 .is_ok().then_some((n, at))
         });
         let first = candidates.next()?;
-        let Some(rig) = view.unit(builder).filter(|_| matches!(db.profile(), sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4)) else {
+        let Some(rig) = view.unit(builder).filter(|_| db.profile().is_fleet_ops4_family()) else {
             return Some(first);
         };
         let radius = db.unit(rig.def).map_or(Fixed::ZERO, |def| def.radius);
