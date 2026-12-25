@@ -824,7 +824,7 @@ fn panel_text_colour(layout: &StockLayout, own: &str, keys: &[&str]) -> Option<C
 /// display the hook's routine feeds is not traced; STA64 takes the hull picture's.
 pub(super) fn hull_tip(profile: sta_content::Profile, def: Option<&sta_content::UnitDef>, texts: &sta_content::strings::StringTable, name: &str) -> String {
     let key = def
-        .filter(|_| matches!(profile, sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4))
+        .filter(|_| profile.is_fleet_ops4_family())
         .and_then(|d| d.raw.str("hullTooltip"))
         .map(str::trim)
         .filter(|k| !k.is_empty());

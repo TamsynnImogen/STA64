@@ -49,6 +49,12 @@ impl OwnerVariants {
 }
 
 impl ContentDb {
+    /// Content built in code, with its races' `factionTextureSuffix` as (race, lower-case suffix).
+    pub fn with_owner_suffixes(mut self, suffixes: &[(String, String)]) -> ContentDb {
+        self.owner_variants = Arc::new(OwnerVariants::resolve(&self, suffixes));
+        self
+    }
+
     /// Whether this installation has at least one usable ODF pair.
     pub fn has_owner_variants(&self) -> bool {
         !self.owner_variants.targets.is_empty()

@@ -826,3 +826,12 @@ fn armada_one_recrew_does_not_pause_when_the_station_is_hit() {
         assert_eq!(crew(&sim, id) == before, held, "{profile:?}: {before:?} -> {:?}", crew(&sim, id));
     }
 }
+
+#[test]
+fn a_recrewing_station_changes_sides() {
+    let mut sim = game(Some(n(100)));
+    let id = spawn(&mut sim, "station", ME, n(40));
+    accepted(&mut sim, &[order(ME, 0, &[id], Some(true))]);
+    let running = |s: &Sim| s.is_recrewing(id);
+    crate::snapshot::hand_over::Scene { what: "recrew", units: &[id], state: &running, ticks: [1, 20], after: 3 }.hand_over(sim);
+}

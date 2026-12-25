@@ -183,7 +183,7 @@ const FLEET_OPS_TYPE_KEYS: [&str; 7] = ["ShieldDown", "ShieldAdd", "ShieldSub", 
 /// family compare the name without regard to letter case (read from the executables, static); Native compares it
 /// exactly.
 pub fn shield_type(profile: Profile, def: &WeaponDef) -> Option<usize> {
-    let legacy = profile == Profile::Sta1Classic || profile.is_armada2();
+    let legacy = profile.is_original_game();
     let same = |t: &str, name: &str| if legacy { t.eq_ignore_ascii_case(name) } else { t == name };
     match def.look.shield_geometry.as_deref() {
         None => Some(0),
@@ -287,7 +287,7 @@ pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>, drawn: Option<
 /// static: they all go through the same draw. FO 3.x has its own patch of that draw, not measured for the other
 /// drawings, so there only the caps double (docs/todo/odf-roots-shield-draw.md); Roots and FO 4 share it.
 pub fn shield_shell_scale(profile: Profile, shots: &sta_content::rules::ShotCfg, def: Option<&UnitDef>, drawn: Option<Vec3>) -> Vec3 {
-    let doubling = if matches!(profile, Profile::Fo4 | Profile::FleetOps4) { cap_scale(profile, shots) } else { 1.0 };
+    let doubling = if profile.is_fleet_ops4_family() { cap_scale(profile, shots) } else { 1.0 };
     doubling * shield_draw_scale(profile, def, drawn)
 }
 
@@ -1131,7 +1131,7 @@ pub(super) fn load_assets(
         Some(ShieldCapAssets {
             mesh: meshes.add(geo.mesh), texture, flipbook: geo.flipbook,
             r_db: geo.r_db, smooth_ripple: geo.smooth_ripple,
-            extras: CapExtras { layers, sprites, quad, legacy: profile != Profile::Native, tint_style: shield_tint_style(profile), from_hit: flipbook_starts_at_hit(profile) },
+            extras: CapExtras { layers, sprites, quad, legacy: profile.is_original_game(), tint_style: shield_tint_style(profile), from_hit: flipbook_starts_at_hit(profile) },
         })
     };
     let Some(assets) = load(default, &mut problems) else {

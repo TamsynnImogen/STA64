@@ -148,7 +148,7 @@ const DEFAULT_FIREBALL: &str = "xfirebal";
 /// craft-derived class does, in every game profile; Native content names its own. The craft-derived classes are the
 /// ones that carry the key in the games' data (read from data); planets carry it only in the Armada II family.
 fn takes_default_fireball(class: &str, profile: Profile) -> bool {
-    profile != Profile::Native
+    profile.is_original_game()
         && (CRAFT_CLASSES.contains(&class)
             || matches!(class, "pod" | "research")
             || profile.is_armada2() && matches!(class, "colony" | "trading_station" | "minearray" | "planet"))
@@ -651,7 +651,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
         // says (their profiles leave that switch off): the engines test it for every weapon with
         // `restrictFireArc` (read from the executables, static). A weapon's own
         // `Feature_fire_arcs` key still decides.
-        def.legacy_fire_arcs = fire_arcs.or((profile != Profile::Native && arc.is_some()).then_some(true));
+        def.legacy_fire_arcs = fire_arcs.or((profile.is_original_game() && arc.is_some()).then_some(true));
         lookups.share(&mut def.base);
         weapon_arcs.insert(stem(s), arc);
         weapon_names.insert(stem(s));
@@ -712,7 +712,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
                 // The engine's default is not the data's choice: an install or mod without it has no death explosion.
                 Err(_) if default_fireball => {}
                 // Native content can name an explosion effect directly.
-                Err(e) if !f.eq_ignore_ascii_case("null") && (profile != Profile::Native
+                Err(e) if !f.eq_ignore_ascii_case("null") && (profile.is_original_game()
                     || f.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("odf"))) => warnings.push(Warning::new(format!("{s}.odf"), format!(
                     "Explosion ODF unavailable: {target}.odf (fireball). {e}",
                 ))),
@@ -905,7 +905,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
                 });
             }
         }
-        if profile == Profile::Sta1Classic || profile.is_armada2() || a1_module {
+        if profile.is_original_game() || a1_module {
             // Resolve once for both the blast and the client's explosion table.
             // Explicit null (including an inherited one) suppresses the default.
             if odf.raw("selfDestruct").is_none()
@@ -967,7 +967,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
             }
             // A Native definition without transfer keys retains its default
             // rates, including the synthetic pack shared with fake::db().
-            if profile != Profile::Native || keys.iter().any(|key| odf.raw(key).is_some()) {
+            if profile.is_original_game() || keys.iter().any(|key| odf.raw(key).is_some()) {
                 def.freight_transfer = Some(rates.map(|rate| rate.unwrap_or(Fixed::ZERO)));
             }
             let mut reader = Reader { odf, file: &file, warnings: &mut warnings };

@@ -41,7 +41,7 @@ pub(crate) fn read_unit(d: &mut UnitDef, odf: &Odf, r: &mut Reader, profile: Pro
             stop_resumes_mining: profile == Profile::Fo4 && odf.f32(units) == Some(ROOTS_RESUME_MINING_MARKER),
         });
     }
-    if matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4) {
+    if profile.has_fo_hook() {
         let mut signed = |key: &str| Fixed::from_f64(r.num(key).unwrap_or(0.0));
         let cost = DestroyedCost {
             resources: std::array::from_fn(|slot| signed(&format!("destroyed{}Cost", KEYS[slot]))),
