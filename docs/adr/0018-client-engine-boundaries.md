@@ -47,7 +47,7 @@ Repeat metadata with the deployment target and with
 headless tools. The checker follows resolved package IDs, including build
 and test dependencies, and reports a path from each offending member.
 Device-specific features need their own build. To locate source-level
-exposure, run `rg -l 'bevy::' crates/{sta64,sta_tools}/src` and inspect
+exposure, run `rg -l 'bevy::' crates/{sta64,sta64_shared,sta64_render,sta64_ui,sta_tools}/src` and inspect
 prelude imports alongside derives, queries, shader imports and schedules.
 
 ### Current and transitional dependencies
@@ -77,21 +77,21 @@ flowchart TD
 | Core and simulation | sta_core owns EntityId, ContentKey, Tick and fixed-point values. sta_sim owns commands, views, events and digests. An ID is scoped to its world or content database. Never serialise a Bevy Entity or Handle in their place. |
 | Runtime and scheduling | lib, app and plugins own modes, AppState and plugin installation. Update orders Bench → Input → SimLink → Interpolate → Render → Ui → Audio. Keep the single step authority in the link. Clock owns AnimClock, Time inputs and animation debt. engine::pace owns profile speed conversion. |
 | ECS bridge | sim_link owns SimEntity, SimEntities, Selection, CommandQueue and the two shared views. Queries, Commands, local change detection, Res and ResMut remain host-side. SimMsg, OrderIssued and SelectionChanged are delivery mechanisms. Preserve their order and lifetime. |
-| Assets and legacy compatibility | sta_vfs, sta_content, sta_assets, sta_odf, sta_bzn, sta_surface and sta_media own lookup, profile rules, formats and decoding. viewer::Mounted exposes the mount as a resource. Leave AssetServer, Assets, Handle, caches and uploads at the client edge. Invalidate by mount before reusing an identity. |
+| Assets and legacy compatibility | sta_vfs, sta_content, sta_assets, sta_odf, sta_bzn, sta_surface and sta_media own lookup, profile rules, formats and decoding. shared::mounted::Mounted exposes the mount as a resource. Leave AssetServer, Assets, Handle, caches and uploads at the client edge. Invalidate by mount before reusing an identity. |
 | Rendering and animation | render/units, map and render/fx own Transform, Mesh, materials, scene nodes, GPU buffers and shader bindings. Share engine::presentation filtering with audio and footage. Animation samples the existing clock. Keep map-space coordinates until conversion. Keep shader checks from ARCHITECTURE.md. |
 | Audio | engine::audio carries map-space playback, bus and script requests. sim_link implements Message and registers each queue once. audio owns readers, resolver, event gates, duration reports, Mixer and device lifecycle. |
-| Input, platform and UI | engine::actions owns persisted names. input/keys maps ButtonInput and KeyCode. platform maps AppLifecycle to engine::lifecycle and clears pending input. Frontend, editor and UI own window picking, GUI capture, Node, HudFeed and sprite painting. |
+| Input, platform and UI | engine::actions owns persisted names. shared/keys maps ButtonInput and KeyCode. platform maps AppLifecycle to engine::lifecycle and clears pending input. Frontend, editor and UI own window picking, GUI capture, Node, HudFeed and sprite painting. |
 | Networking and tools | sta_net and controllers keep lockstep and protocol outside Bevy. Client game systems drive the connection. Sim-only runs without App. Windowless bench uses MinimalPlugins, and offscreen frames additionally need GPU resources. |
 
-Cross-dependencies still exist. LocalPlayer and SelectRadius live in
-render/units, settings in frontend, CineractiveState in UI and camera
-markers in map. Game flow also touches UnitModels. Keep those on the
+LocalPlayer, settings, CineractiveState and the camera markers live in
+sta64_shared since the crate split (ADR 0016). SelectRadius stays in
+render/units, and game flow also touches UnitModels. Keep those on the
 adapter side until a specific consumer can be moved with its tests.
 
 ## Decision
 
 **B1.** Keep the active Bevy backend. Put client decisions with multiple
-consumers in `crates/sta64/src/engine/` when they can run with plain Rust,
+consumers in `crates/sta64_shared/src/engine/` when they can run with plain Rust,
 sta_content and sta_sim. Keep physical device APIs, ECS traits and host
 resources in adapters. Re-export existing names at S8 and S9. Pass the
 existing payloads directly. No extra queue, per-entity dispatch, snapshot
