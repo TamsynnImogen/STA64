@@ -199,8 +199,12 @@ mod tests {
         hidden_class: bool,
         /// The target's class sets `ignoredAsTarget`.
         ignored_class: bool,
-        /// The target is seat 0's own instead, and everyone's enemy (the enemy-of-all-unlike flag).
+        /// The target is everyone's enemy (the enemy-of-all-unlike flag), and seat 0's own unless it is `alike`.
         everyones_enemy: bool,
+        /// The same for the shooter instead of the target.
+        shooter_everyones_enemy: bool,
+        /// The target is of the shooter's class.
+        alike: bool,
     }
 
     fn takes(profile: Profile, meets: &Meets) -> bool {
@@ -221,10 +225,15 @@ mod tests {
         let mut units = Entities::default();
         let mut spawn = |odf: &str, player, z| units.spawn(Entity::from_def(db.unit(db.key(odf).unwrap()).unwrap(), db.features(), PlayerId(player),
             Vec3 { z: Fixed::from_int(z), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)));
-        let (source, target) = (spawn("fighter_fixture", 0, 0), spawn("victim_fixture", u8::from(!meets.everyones_enemy), 10));
+        let (source, target) = (spawn("fighter_fixture", 0, 0), spawn(
+            if meets.alike { "fighter_fixture" } else { "victim_fixture" },
+            u8::from(meets.alike || !(meets.everyones_enemy || meets.shooter_everyones_enemy)), 10));
         let mut unlike = crate::relations::EnemyOfAll::default();
         if meets.everyones_enemy {
             unlike.insert(target);
+        }
+        if meets.shooter_everyones_enemy {
+            unlike.insert(source);
         }
         if meets.hidden {
             let unit = units.get_mut(target).unwrap();
@@ -281,6 +290,17 @@ mod tests {
         for profile in HOOKS {
             for (mode, taken) in [(0, true), (1, true), (2, false), (3, false), (4, true), (5, true), (6, true)] {
                 assert_eq!(takes(profile, &Meets { mode, everyones_enemy: true, ..Meets::default() }), taken, "{profile:?} hitMode {mode}");
+            }
+            // Seat 0's own target of another class is no ally of a shooter that carries the flag.
+            for (mode, taken) in [(2, true), (3, false), (4, true), (5, false), (6, false)] {
+                let meets = Meets { mode, shooter_everyones_enemy: true, ..Meets::default() };
+                assert_eq!(takes(profile, &meets), taken, "{profile:?} hitMode {mode}, flagged shooter");
+            }
+            // The other seat's unit of the shooter's class is no enemy, and the ally of a flagged shooter.
+            for (mode, target_flagged, shooter_flagged) in [(2, true, false), (3, true, true), (4, false, false), (5, false, true), (6, false, false)] {
+                let alike = |target, shooter| Meets { mode, alike: true, everyones_enemy: target, shooter_everyones_enemy: shooter, ..Meets::default() };
+                assert_eq!(takes(profile, &alike(true, false)), target_flagged, "{profile:?} hitMode {mode}, alike");
+                assert_eq!(takes(profile, &alike(false, true)), shooter_flagged, "{profile:?} hitMode {mode}, alike, flagged shooter");
             }
         }
     }

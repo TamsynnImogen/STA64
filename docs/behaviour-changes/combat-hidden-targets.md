@@ -5,7 +5,7 @@ Profiles: Fo3, FleetOps4, Fo4. Native too: the marker, the replacement and the w
 | key / rule | before (STA64) | after |
 |---|---|---|
 | `hitMode` 1 to 6 on a cannon that searches its own targets | Passed over a target whose class sets `hidden = 1` or `ignoredAsTarget = 1` | Takes it; `validTargets` still decides, and `hitMode` 0 still passes over it |
-| `hitMode` 2 to 6 and a unit that is everyone's enemy (`replacementEnemyOfAll`), or a cannon of such a unit | The owners' relation decided | The relation of the two units decides, as with `hitMode` 0: units of different classes are enemies, whoever owns them |
+| `hitMode` 2 to 6 and a unit that is everyone's enemy (`replacementEnemyOfAll`), or a cannon of such a unit | The owners' relation decided | The relation of the two units decides, as with `hitMode` 0: units of different classes are enemies, whoever owns them, and units of one class are not, even when their owners are |
 | A map's resource marker whose `replaceweapon` makes more than the moon (mode 0, `replacement1class0` and on) | Only the moon was placed | The further objects are placed too, at their offset, without an owner |
 | An object that is no craft or station, such as an effect object (class `u_ball_obj`), with a `replaceweapon` that acts by `replacementInstant*` | Did nothing if its class has no hull, because it counted as dead | Builds its classes, as on any other object. **What you notice:** in Roots the ships such an effect calls in arrive |
 | Roots: the moons at the start of a match | Unexplored until a ship came near | A human or idle seat has them explored within the first seconds. For a computer seat the mod places short-lived hidden craft of its own around every moon instead |
