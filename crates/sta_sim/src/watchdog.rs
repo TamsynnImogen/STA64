@@ -212,6 +212,15 @@ impl Watchdog {
         }
     }
 
+    /// `id`'s goal was moved from `from` to `to` off a stopped object (`avoid::goal`): the same
+    /// order, so its clock and replans go on. The rule keeps the distance to the goal, so the way
+    /// left so far still holds. A row for another target than `from` belongs to an earlier order.
+    pub(crate) fn goal_displaced(&mut self, id: EntityId, from: Vec3, to: Vec3) {
+        if let Some(r) = self.rows.get_mut(id).filter(|r| r.target == from) {
+            r.target = to;
+        }
+    }
+
     /// Whether some craft plans round a replan's keep-out.
     pub(crate) fn any_keep_out(&self) -> bool {
         self.keep_outs

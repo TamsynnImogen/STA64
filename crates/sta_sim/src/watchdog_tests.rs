@@ -577,3 +577,43 @@ fn the_path_debug_give_up_time_is_when_a_replanned_order_ends() {
     let left = w.give_up_after - w.stalled;
     assert!(left.abs() <= tick, "ended {left:?} s before the give-up time shown ({w:?})");
 }
+
+/// A goal moved off a stopped craft every tick is still the goal of the same order: big craft
+/// sent between two parked ones, which hand the goal to and fro, end their orders in time.
+#[test]
+fn a_goal_handed_to_and_fro_between_parked_craft_does_not_restart_the_watch() {
+    let mut sim = sim_with(Vec::new(), content(200, 60));
+    for x in [-200, 200] {
+        put(&mut sim, v(x, 3000));
+    }
+    let ids: Vec<EntityId> = (0..3).map(|i| put(&mut sim, v(i * 450 - 450, 1800))).collect();
+    let orders: Vec<Command> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| Command { player: PlayerId(1), seq: i as u32, kind: CommandKind::Order(Order::Move { units: vec![id], to: v(0, 3100), queue: false, mode: None }) })
+        .collect();
+    sim.step(&orders);
+    let mut goals = 0;
+    for _ in 0..4500 {
+        let before = sim.unit(ids[1]).unwrap().target;
+        sim.step(&[]);
+        goals += u32::from(sim.unit(ids[1]).unwrap().target != before);
+    }
+    assert!(goals > 100, "the goal should keep moving: {goals}");
+    for &id in &ids {
+        assert!(sim.unit(id).unwrap().target.is_none(), "{id:?} still has its order at {:?}", sim.unit(id).unwrap().pos.to_f32());
+    }
+}
+
+/// An order given while the old goal is being moved starts a watch of its own.
+#[test]
+fn a_new_order_does_not_take_over_the_row_of_a_displaced_goal() {
+    let mut watch = Watchdog::default();
+    let id = EntityId(1);
+    let old = Row { target: v(0, 100), best: Fixed::ZERO, since: 5, reported: false, keep_out: Vec3::ZERO, replanned: 7, keep_out_radius: Fixed::ZERO, born: 1, replans: 0, own_keep_out: Vec3::ZERO, headway: false };
+    watch.rows.insert(id, old);
+    watch.goal_displaced(id, v(0, 900), v(0, 1000));
+    assert_eq!(watch.row(id), Some(old), "the displaced goal is another order's");
+    watch.goal_displaced(id, v(0, 100), v(0, 200));
+    assert_eq!(watch.row(id), Some(Row { target: v(0, 200), ..old }));
+}
