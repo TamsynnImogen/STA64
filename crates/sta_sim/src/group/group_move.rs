@@ -11,7 +11,8 @@
 //! follower's slot at the destination, is left where it is, in a nebula or not.
 //! A point on the way that would put the follower's body into a solid the leader's point is
 //! clear of is left out the same way (ADR 0011 G5, the solids rule; `crate::group::solids`), and
-//! a shifted leg that meets such a solid follows the leader's track past it, in file.
+//! a shifted leg that meets such a solid follows the leader's track past it, in file (not in
+//! Armada I).
 //!
 //! Evidence: read from the executable, static, not measured (TOOL-26). Measured
 //! on stock Armada I: an outer column passing beside a hazard nebula at most
@@ -135,8 +136,8 @@ impl Sim {
                 let from = out[n].1.last().copied().unwrap_or(start);
                 legs.push((n, ShiftedLeg { follower: id, dock, reach: body + crate::avoid::clearance_margin(), from, to: point, last: i == last }));
             }
-            // ADR 0011 G5, the solids rule: past a solid the leader's track, in file.
-            if let Some((lanes, track)) = lanes.as_ref().zip(Track::new(prev, pt, radius, lead, followers.len())) {
+            // ADR 0011 G5, the solids rule: past a solid the leader's track, in file. Armada I has none.
+            if !is_a1 && let Some((lanes, track)) = lanes.as_ref().zip(Track::new(prev, pt, radius, lead, followers.len())) {
                 let extents: Vec<Vec<(Fixed, Fixed)>> = legs.iter().map(|(_, leg)| lanes.in_the_way(leg, &track)).collect();
                 let stretches = track.merge(extents.concat());
                 if !stretches.is_empty() {

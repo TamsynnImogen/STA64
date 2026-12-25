@@ -307,39 +307,33 @@ fn a_file_never_waits_for_a_craft_out_of_the_move_and_holds_only_on_its_stretch(
     }
 }
 
-/// Armada I's plain moves warp on a long way: a craft at warp beside another gives way in file as
-/// one at impulse does.
+/// Armada I has no file (G5): its group move past a narrow gap gives every follower only its own
+/// shifted points, and a small leader plans for itself, though the same move files in Armada II.
 #[test]
-fn an_armada_one_craft_at_warp_gives_way_in_file() {
-    let mut ship = UnitDef::new("ship", "craft");
-    ship.hull = fx(100);
-    ship.radius = fx(4);
-    ship.movement = MoveStats::from_f32(24.0, 1.0, 3.0, 1.0, 2.0);
-    ship.movement.warp_speed = fx(96);
-    let content = ContentDb::builder().profile(Profile::Sta1Classic).a1_play_physics(Some(crate::kinematics::a1_tests::play())).unit(ship).build().unwrap();
-    let key = content.key("ship").unwrap();
-    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human };
-    let mut sim = Sim::from_setup(&GameSetup { seed: 7, map: Arc::new(MapDef::empty()), content: Arc::new(content), players: vec![seat], options: GameOptions::default() });
-    let ids = [v(-8, 1), v(8, 0)].map(|p| sim.spawn_def(key, PlayerId(0), p, (Fixed::ZERO, Fixed::ONE)).unwrap());
-    sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Move { units: ids.to_vec(), to: v(0, 20000), queue: false, mode: Some(MoveMode::Group) }) }]);
-    for _ in 0..200 {
-        sim.step(&[]);
-    }
-    let at = |sim: &Sim, i: usize| sim.units.get(ids[i]).unwrap().pos.z;
-    assert!(ids.iter().all(|&id| sim.units.get(id).unwrap().speed > fx(24)), "both at warp");
-    for (i, id) in ids.into_iter().enumerate() {
-        let u = sim.units.get_mut(id).unwrap();
-        (u.pos, u.target) = (v(16 * i as i32 - 8, 5000 - i as i32), Some(v(0, 20000)));
-    }
-    let mut free = sim.clone();
-    sim.groups.groups[0].files = vec![Stretch { from: v(0, 0), to: v(0, 19000), gap: fx(40) }];
-    for _ in 0..300 {
-        sim.step(&[]);
-        free.step(&[]);
-    }
-    let gap = |sim: &Sim| at(sim, 0) - at(sim, 1);
-    assert!(gap(&free) < fx(5), "side by side without a file: {:?}", gap(&free));
-    assert!(gap(&sim) > fx(30), "the one behind drops back: {:?}", gap(&sim));
+fn an_armada_one_group_move_has_no_file() {
+    let files = |profile| {
+        let ship = |name: &str, radius| {
+            let mut ship = UnitDef::new(name, "craft");
+            (ship.hull, ship.radius) = (fx(100), fx(radius));
+            ship.movement = MoveStats::from_f32(100.0, 1.0, 3.0, 1.0, 2.0);
+            ship
+        };
+        let content = ContentDb::builder().profile(profile).a1_play_physics(Some(crate::kinematics::a1_tests::play())).unit(ship("small", 8)).unit(ship("large", 30)).build().unwrap();
+        let [small, large] = ["small", "large"].map(|n| content.key(n).unwrap());
+        let mut map = MapDef::empty();
+        for side in [-1, 1] {
+            map.regions.extend((0..6).map(|i| Region { kind: RegionKind::AsteroidField, odf: "rocks".into(), shape: RegionShape::Sphere { centre: v(side * (310 + i * 400), 2200), radius: fx(250) } }));
+        }
+        let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 7, map: Arc::new(map), content: Arc::new(content), players: vec![seat], options: GameOptions::default() });
+        let ids: Vec<EntityId> = (0..6).map(|i| sim.spawn_def(if i == 1 { small } else { large }, PlayerId(0), v((i % 3 - 1) * 150, -(i / 3) * 150), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
+        sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Move { units: ids.clone(), to: v(0, 5000), queue: false, mode: Some(MoveMode::Group) }) }]);
+        sim.groups.groups[0].leader = ids[1];
+        (sim.groups.groups[0].files.len(), sim.groups.filed().count(), sim.group_max_body_radius(ids[1]).is_some())
+    };
+    let (stretches, craft, largest) = files(Profile::Sta2Classic);
+    assert!(stretches > 0 && craft > 0 && largest, "Armada II files: {stretches} {craft} {largest}");
+    assert_eq!(files(Profile::Sta1Classic), (0, 0, false));
 }
 
 /// A craft that stands in the file without progress leaves it after a while for its own way to the

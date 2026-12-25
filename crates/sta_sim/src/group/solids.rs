@@ -22,6 +22,29 @@
 //! solid the leader's leg is clear of, the follower gets points on the leader's track before and
 //! after it ([`Lanes::file_past`]) and keeps its place in the file there ([`Sim::file_pace`]).
 //!
+//! The file of a group move, in full (STA64's own; none of it measured):
+//! - The points lie before, beside and after the solid, placed by slot, so no two members share
+//!   one. The file starts just far enough before the solid for every member to fall in behind the
+//!   next and ends where the solid ends; then the shifted route resumes. A shifted point between
+//!   two files is left out, so the craft stays on the track from one to the next.
+//! - In it, near the track, a craft with another less than a file gap (two of the largest craft's
+//!   radii) ahead of it slows, down to a fifth of the cruise speed of the slower of the two. The
+//!   one behind gives way, so none waits for one behind it, nor for one that is dead, disabled,
+//!   captured, under another order or at a stand (under a tenth of the top speed of the group's
+//!   slowest craft; a held craft keeps at least twice that).
+//! - Not getting stuck comes first: a craft that stands without progress for 10 s leaves the file
+//!   for its own way to the point after it, one that still moves without getting on after 20 s,
+//!   when the stuck-order watch replans it. This holds while it has points in the file, also as
+//!   the new leader or after its group has dissolved. The watch measures a held craft by the
+//!   speed it is held to.
+//! - Craft on a warp move order are not held. A queued move gets no file: it has no shared route.
+//!   The file is fixed when the order is given, so round a station built later each craft plans
+//!   its own way.
+//! - The leader plans for the group's largest member in a group move too.
+//! - **Armada I has none of this:** its group moves fly as they did without the file, each
+//!   follower planning its own way past the solid and the leader planning for itself. In STA64's
+//!   scenes the file only cost time there and kept no group together.
+//!
 //! What is not moved (as the nebula rule, #1543): the slot at the destination, so a member
 //! whose destination slot touches a solid still flies to it as before, and slots while the
 //! leader has no move order.
@@ -367,9 +390,6 @@ impl Sim {
         if self.groups.groups.iter().all(|g| g.files.is_empty()) {
             return out;
         }
-        let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
-        // The speed a craft cruises at now: Armada I's plain moves fly at warp on a long way.
-        let cruise = |u: &crate::world::Entity| if armada_one && u.speed > u.stats.max_speed { u.stats.warp_speed.max(u.stats.max_speed) } else { u.stats.max_speed };
         for g in self.groups.groups.iter().filter(|g| !g.files.is_empty()) {
             // A member may have become a larger class since the order.
             let largest = g.members.iter().filter_map(|m| self.units.get(m.entity)).map(|u| self.full_radius(u.def)).fold(Fixed::ZERO, Fixed::max);
@@ -392,7 +412,7 @@ impl Sim {
                         u.target.is_some() && bound && self.watchdog.row(u.id).is_none_or(|r| r.replanned == 0) && Some(u.owner) == owner && u.mobile() && !self.dying.contains(u.id)
                             && !self.specials.engines_held(u.id, self.clock) && !self.is_group_member_warping(u)
                     })
-                    .map(|u| (along(u.pos, file.from, dir), u.id, cruise(u), u.speed >= stand))
+                    .map(|u| (along(u.pos, file.from, dir), u.id, u.stats.max_speed, u.speed >= stand))
                     .filter(|(s, ..)| *s >= Fixed::ZERO && *s <= length)
                     .collect();
                 line.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -470,17 +490,15 @@ impl Sim {
         }
     }
 
-    /// Adds [`Sim::file_pace`]'s caps to the tick's pace caps; a slower cap stays. In Armada I the
-    /// cap is on the speed flown: lowering the impulse alone leaves its warp as it is.
+    /// Adds [`Sim::file_pace`]'s caps to the tick's pace caps; a slower cap stays.
     pub(crate) fn add_file_pace(&self, out: &mut Vec<(EntityId, crate::group::pace::PaceCap)>) {
         use crate::group::pace::PaceCap;
-        let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
         for &(id, cap) in &self.nav.file_pace {
-            let held = if armada_one { PaceCap::A1FollowerSpeed(cap) } else { PaceCap::MaxSpeeds { impulse: Some(cap), warp: None } };
             match out.iter_mut().find(|c| c.0 == id) {
-                Some((_, PaceCap::MaxSpeeds { impulse, .. })) if !armada_one => *impulse = Some(impulse.map_or(cap, |i| i.min(cap))),
-                Some(other) => other.1 = held,
-                None => out.push((id, held)),
+                Some((_, PaceCap::MaxSpeeds { impulse, .. })) => *impulse = Some(impulse.map_or(cap, |i| i.min(cap))),
+                // Armada I's own cap: no file there.
+                Some(_) => {}
+                None => out.push((id, PaceCap::MaxSpeeds { impulse: Some(cap), warp: None })),
             }
         }
         out.sort_by_key(|(id, _)| *id);

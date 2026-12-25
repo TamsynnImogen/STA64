@@ -77,9 +77,7 @@ handled.
 
 **G1. A move order to more than one craft creates groups in the simulation.**
 A group records its members, its leader, its formation, each member's slot
-offset, the destination, the move mode (G4), its pace speeds (G7) and, in a
-group move, the stretches it flies in file past a solid (G5). Each craft's
-points in a file are kept beside the group, as it may outlive it. It is
+offset, the destination, the move mode (G4) and its pace speeds (G7). It is
 simulation state: in snapshots and in the digest (ADR 0002). Craft are
 clustered as the originals do: a craft joins the nearest cluster whose centre
 is within 1200 and which has the same formation, otherwise it starts one.
@@ -87,6 +85,17 @@ Clusters of one order get destinations side by side, shifted by
 `FORMATION_SPACING` × ceil(√n) across the mean bearing from the craft to the
 target. A craft ordered alone gets no group. Evidence: read from the
 executable, static; 1200 is a constant of the executable, not a config key.
+
+*Amendment (movement/group-through-gate; accepted by merging).* An
+order onto a wormhole gate makes no group: every craft gets the gate itself as
+its destination and flies there on its own, so the ships are not kept together
+on the way in. Evidence: read from the executables of all five games, static,
+not measured: a command to a target object goes to each selected craft by
+itself, and only a command to a point goes through the formation code. A
+move order in STA64 carries only the point, so a point right beside the gate
+counts as the gate too. A gate closed to the craft's owner is an ordinary point.
+STA64's own rule: when the gate is lost the craft still bound for it get an
+ordinary group move to its place.
 
 **G2. The leader is a real craft.**
 There is no virtual anchor point. Armada II family: the leader is the craft in
@@ -121,7 +130,7 @@ the slot with the lowest rank. Armada I: the slowest member of the cluster
 - *Formation move:* followers hold their slot relative to the leader for the
   whole trip.
 - *Group move:* followers fly the leader's route shifted by their slot
-  offset, each at its own speed except in file past a solid (G5).
+  offset, each at its own speed.
 
 The default is the content's `cfgDEFAULT_TO_FORMATION_MOVE`
 (`DEFAULT_TO_FORMATION_MOVE` in Armada I): 1 in stock Armada II and Roots, 0
@@ -181,8 +190,8 @@ across the way is planned round at once.
 Solids (amended; approved by Cedric, 2026-12-20). The leader's route is one
 its largest member can fly, but a member's offset can put its body into a
 solid the leader passes beside: an asteroid field, a station or a planet at
-the side of a narrow gap. Then the member follows the leader's track past
-the solid, in both modes:
+the side of a narrow gap. Then, in a formation move, the member follows the
+leader's track instead of its slot:
 
 - *Formation move.* While the leader has a move order, a follower whose slot
   beside the leader, carried a short way along the leader's leg, or whose way
@@ -203,41 +212,9 @@ the solid, in both modes:
   leader's track instead of being held at the solid. Nothing is stored; the
   rule is judged each tick, and the follower returns to its slot as soon as
   the lane and its way back are clear.
-- *Group move: points.* A shifted point on the way (not the last one) within
-  a member's body radius of a solid that the leader's matching point is clear
-  of is left out, as one in a hazard nebula is.
-- *Group move: file* (amended, movement/group-follows-track; accepted by
-  merging). Where a follower's shifted leg meets a solid that the leader's leg
-  is clear of, the follower files past it on the leader's track, because its
-  own planning from beside the track would take it round the outside and split
-  the group. When the order is given it gets points on the track before, beside
-  and after the solid, placed by slot so that no two members share one; its
-  shifted route resumes after the solid; a shifted point between two such
-  stretches is left out, so it stays on the track from one to the next. The
-  file starts just far enough before the solid for every member to fall in
-  behind the next. It ends where
-  the solid ends. In it, a craft with another less than a file gap (two of the
-  largest craft's radii) ahead of it slows, because two craft side by side do
-  not fit. It never slows below a fifth of the cruise speed of the slower of
-  the two. The craft behind gives way, so none waits for one behind it, and
-  never for one that is dead, disabled, captured or under another order.
-  Not getting stuck comes before keeping the group together. No craft waits
-  for one that has come to a stand (under a tenth of the top speed of the
-  group's slowest craft; a held craft keeps at least twice that). A craft that
-  stands without progress for 10 s leaves the file and plans its own way to the
-  point after it. One that still moves without getting on leaves it after 20 s,
-  when the stuck-order watch replans it. Both hold as long as a craft has
-  points in the file, also when it has become the leader or its group has
-  dissolved. Being held does not excuse a craft from the watch, but the watch
-  measures its progress by the speed it is held to, so a slow craft is not
-  taken out of a file that works. A craft that finds no other way ends its
-  order as any other stuck craft does.
-  Craft on a warp move order are not held. A move queued behind another gets
-  no file: it has no shared route, each craft plans its own legs. The file is
-  fixed when the order is given: round a station built later each craft plans
-  its own way.
-  Where no solid stands in a follower's way there is no file. The leader plans
-  for the group's largest member in this mode too (the first sentence of G5).
+- *Group move.* A follower whose shifted route would take another side of a
+  solid than the leader follows the leader's track past it, where the game's
+  rules allow it; not getting stuck comes before keeping the group together.
 - *The destination.* As for nebulae, a slot at the destination is not moved:
   a member whose destination slot touches a solid flies to it as before.
 
@@ -321,11 +298,7 @@ a member's cloak changes on the way.
 Armada II family: a follower more than 1000 from its slot point with under 100
 of progress in 8 s, or more than 500 from it with none in 16 s, plans its own
 route to the slot point, and plans again when that point has moved more than
-1500 since. Once the leader has nowhere left to go, a follower short of its slot
-that makes no headway for 20 s leaves the group and plans its own way there; if
-it then makes none for 40 s, its order ends. One already on a route of its own
-replans it instead and leaves the group when its order ends (both STA64's own,
-not measured). Times are counted in ticks and kept in the group record. Evidence:
+1500 since. Times are counted in ticks and kept in the group record. Evidence:
 read from the executable, static. Armada I shows no such fallback (weak
 evidence: not found); STA64 applies the same rule there, marked as STA64's
 own.
@@ -342,8 +315,7 @@ own.
   slot is not capped and catches up at its own speed; one level with or ahead
   of its slot flies at the leader's speed × (0.8·f + 0.2), where f falls from
   1 on the slot to 0 a full leader lead ahead of it, so never below a fifth.
-  In a group move followers are not paced (inferred), except in file past a
-  solid (G5): only the leader is held
+  In a group move followers are not paced (inferred): only the leader is held
   to the slowest member's speed, so faster followers arrive first. A player
   or a mod that wants the group to arrive together uses the formation move
   (G4).
@@ -458,7 +430,7 @@ formation groups, which STA64 deliberately does not copy.
 
 **G14. Evidence.**
 Every rule above is read statically or inferred, except G5's solids rule
-(amended 2026-12-20 and 2026-12-24), which is STA64's own; none is measured. Each
+(amended 2026-12-20), which is STA64's own; none is measured. Each
 implementing package states its rule's grade in code comments. TOOL-26 and
 TOOL-27 measure the rules per game. A measured value replaces a static one of
 the same shape without an amendment; a rule of a different shape is an
@@ -512,7 +484,7 @@ on one side and arrives in formation.
   `nav` call site and the speed cap in `kinematics.rs` are touched by several
   packages, which therefore land in the order their rows state.
 - Fleet Operations 3.2.7's default stays the group move without follower
-  pace, as in that game, except in file past a solid (G5).
+  pace, as in that game.
 - Until TOOL-26 and TOOL-27 have run, the rules rest on static reading, and
   several per-profile differences are interim (G3 Roots scale, G9, G10).
 
@@ -531,8 +503,8 @@ on one side and arrives in formation.
    planning for its largest craft, so a group still takes a gap a column of
    its members can fly. In a formation move, members whose slots would put
    them into a solid follow the leader's track there and return to their
-   slots after it (G5, "Solids"). In a group move they file past it on the
-   leader's track too (amended 2026-12-24).
+   slots after it (G5, "Solids"). In a group move they follow its track
+   past the solid as well.
 
 Raised by the first implementing package (CON-59, #1306) for the deciders;
 the decisions above are unchanged:

@@ -60,7 +60,6 @@ impl Sim {
         if is_a1_profile(self.content.as_deref()) {
             let mut out = self.a1_group_pace_caps(nebula_caps);
             self.trail_pace(&mut out);
-            self.add_file_pace(&mut out);
             return out;
         }
         let rules = self.group_rules();
