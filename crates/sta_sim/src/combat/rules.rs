@@ -6,6 +6,21 @@
 
 use sta_content::Profile;
 
+/// Whether a regular shot needs and takes special energy from its owner's pool
+/// ([`sta_content::WeaponDef::shot_energy`]).
+pub(crate) fn shots_cost_energy(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables and the hooks, static.
+        Profile::Sta2Classic | Profile::Fo3 => true,
+        // Measured.
+        Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
 /// Whose own picks leave derelicts alone. An attack order on a derelict is not a pick and always fires.
 pub(crate) struct DerelictPicks {
     pub humans_leave: bool,

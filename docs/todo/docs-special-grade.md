@@ -11,5 +11,4 @@ Rules read from the executables and the hooks, static, unless a line says otherw
 - [ ] `[Roots]` `special`: an area missile with a holo-emitter ordnance is unknown. The launcher searches around itself and ignores the unit that was clicked, and it pays before the search (#2574).
 - [ ] `[A2 FO3 FO4 Roots]` The computer has no score for the hologram emitter, on either area launcher: none below three assessed enemies, otherwise a tenth of their summed `attackPower` plus a random part up to a half (#2574).
 - [ ] `[Roots]` `special`: an area missile with an energy converter, on an effect object only (#2573).
-- [ ] `[FO3]` `specialEnergyCost`: regular shots of ordinary craft need and spend it too; STA64 fires them for free (#2250 covers effect objects only).
 - [ ] `[A2 FO4]` `special`: a plain cannon with a cannon shot is unknown to STA64 as well; what these weapons do was not looked at.

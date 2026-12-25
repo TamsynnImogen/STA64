@@ -2202,6 +2202,9 @@ pub struct WeaponDef {
     pub energy_drain: Fixed,
     /// Special energy to trigger the weapon (`specialEnergyCost`).
     pub energy_cost: Fixed,
+    /// Special energy a regular shot needs and takes, once per volley: the ordnance's `specialEnergyCost` (zero when
+    /// absent). A negative one gives energy. Which games charge it is `sta_sim`'s rule.
+    pub shot_energy: Fixed,
     /// The special energy the Evolution and Roots hooks measure a special-weapon button's recharge fill against:
     /// the weapon's own `specialEnergyCost` (zero when absent; the engine's weapon default) plus its ordnance's
     /// `specialEnergyCost` when it has an ordnance (read from the Roots hook and the executable, static).
@@ -3020,6 +3023,7 @@ impl WeaponDef {
             effect_ticks: 0,
             energy_drain: Fixed::ZERO,
             energy_cost: Fixed::ZERO,
+            shot_energy: Fixed::ZERO,
             recharge_need: Fixed::ZERO,
             a1_special: None,
             a2_special: None,
