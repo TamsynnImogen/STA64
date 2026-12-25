@@ -8,6 +8,10 @@ use super::loading_stock::tests::{WINDOWS, grid, mount, strips};
 use super::loading_stock::{BarCfg, LoadScreenCfg, TipCfg, TipLayout};
 use super::*;
 
+#[allow(clippy::duplicate_mod)] // Its two users end in two crates.
+#[path = "../../ui/layout_app.rs"]
+mod layout_app;
+
 /// What the camera systems do in the game: a camera's target is the window.
 fn size_cameras(window: Single<&Window, With<PrimaryWindow>>, mut cameras: Query<&mut Camera>) {
     for mut camera in &mut cameras {
@@ -59,7 +63,7 @@ fn rig_with(quads: Vec<LogoQuad>, size: [f32; 2], scale: f32, files: &[(String, 
         write_png(&root.join("tiles/textures/skin.png"), 8, 8);
     }
     vfs.push_dir("tiles".into(), root.join("tiles")).unwrap();
-    let mut app = crate::testsupport::ui_layout_app();
+    let mut app = layout_app::ui_layout_app();
     crate::app::configure_sets(&mut app);
     app.init_resource::<Assets<Image>>()
         .init_resource::<Assets<Mesh>>()

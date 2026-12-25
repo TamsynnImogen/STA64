@@ -62,6 +62,7 @@ pub(crate) mod a1;
 mod a2;
 mod a1_support;
 pub(crate) mod automatic;
+pub(crate) mod ordnance_effects;
 pub(crate) mod probe;
 pub(crate) mod rules;
 pub(crate) mod weapon_hold;
@@ -319,6 +320,8 @@ pub struct Specials {
     pub(crate) a2: a2::State,
     /// The live probe torpedoes, in launch order ([`probe`]); saved as a record of their own.
     probes: Vec<probe::Probe>,
+    /// Running shield charges ([`ordnance_effects`]); saved as a record of their own.
+    pub(crate) ordnance: ordnance_effects::State,
     /// Craft whose weapons are down and whose running `overrideSubSystem` weapons went off for
     /// it, ascending ([`weapon_hold`]); saved as a record of their own.
     pub(crate) weapons_dropped: Vec<EntityId>,
@@ -413,7 +416,7 @@ impl Specials {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty() && self.probes.is_empty() && self.weapons_dropped.is_empty()
+        self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty() && self.probes.is_empty() && self.ordnance.is_empty() && self.weapons_dropped.is_empty()
     }
 
     pub fn energy_of(&self, id: EntityId) -> Option<Fixed> {
@@ -649,6 +652,7 @@ impl Specials {
             }
         }
         self.hash_probes(h);
+        self.ordnance.hash_into(h);
         // Absent while no such craft is down, so digests without one stay as they were.
         if !self.weapons_dropped.is_empty() {
             h.str("weapons-dropped");
@@ -672,6 +676,7 @@ impl Specials {
             max: _,
             invincible: _,
             probes: _,
+            ordnance: _,
             weapons_dropped: _,
             // `snapshot::NextTickRec`.
             recloak_due: _,
@@ -710,6 +715,7 @@ impl Specials {
             a1: a1::State::from_rec(r.a1)?,
             a2: r.a2,
             probes: Vec::new(),
+            ordnance: Default::default(),
             weapons_dropped: Vec::new(),
         })
     }
@@ -1026,6 +1032,7 @@ impl Specials {
     /// ([`Specials::cloak_enhanced`]); their weapons are not held off. `unresearched`: units
     /// with a request or a fully cloaked Fleet Operations cloak whose device their team has not
     /// researched, ascending ([`crate::Sim::unresearched_cloaks`]).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(
         &mut self,
         units: &mut Entities,
@@ -1034,6 +1041,7 @@ impl Specials {
         events: &mut Vec<SimEvent>,
         enhanced: &[EntityId],
         unresearched: &[EntityId],
+        tick: Tick,
     ) {
         let gone: Vec<EntityId> = self
             .energy
@@ -1056,8 +1064,10 @@ impl Specials {
             self.pending.remove(id);
             self.recloak.remove(id);
         }
+        // The device's step is one of its craft's weapons', and those are skipped with the craft.
+        let skipped = |specials: &Self, id: EntityId| specials.update_skipped(db.profile(), id, tick);
         // The recloak timers run down whatever the cloak does.
-        let timers: Vec<(EntityId, Tick)> = self.recloak.iter().map(|(i, n)| (i, *n)).collect();
+        let timers: Vec<(EntityId, Tick)> = self.recloak.iter().map(|(i, n)| (i, *n)).filter(|r| !skipped(self, r.0)).collect();
         for (id, n) in timers {
             if n <= 1 {
                 self.recloak.remove(id);
@@ -1076,8 +1086,10 @@ impl Specials {
             else {
                 continue;
             };
+            let paused = skipped(self, id);
             match self.energy.get_mut(id) {
                 Some(_) if keeps => {}
+                Some(_) if paused => {}
                 // No refill in any cloak state (read from the executable, static).
                 Some(_) if self.cloak.get(id).is_some() => {}
                 Some(v) => {
@@ -1098,7 +1110,7 @@ impl Specials {
         // missing waits; a stock one is dropped). A request made while the device engages or
         // disengages waits for the end of that; the Fleet Operations cloak drops any while its
         // recloak timer runs.
-        let waiting: Vec<EntityId> = self.pending.iter().map(|r| r.0).collect();
+        let waiting: Vec<EntityId> = self.pending.iter().map(|r| r.0).filter(|&id| !skipped(self, id)).collect();
         for id in waiting {
             let def = units.get(id).and_then(|u| self.effective_cloak(db, u));
             let Some((def, flags)) = def.zip(units.get(id).map(|u| u.flags)) else {
@@ -1127,7 +1139,7 @@ impl Specials {
             }
         }
         let cloaking: Vec<(EntityId, CloakState)> =
-            self.cloak.iter().map(|(i, c)| (i, *c)).collect();
+            self.cloak.iter().map(|(i, c)| (i, *c)).filter(|r| !skipped(self, r.0)).collect();
         for (id, state) in cloaking {
             let Some(def) = units
                 .get(id)
@@ -1552,3 +1564,5 @@ mod probe_tests;
 mod weapon_hold_tests;
 #[cfg(test)]
 mod cloak_gate_tests;
+#[cfg(test)]
+mod pause_tests;

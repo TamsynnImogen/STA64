@@ -997,7 +997,7 @@ mod tests {
         }
     }
 
-    /// With `STA64_TEST_INSTALL` and/or `STA64_TEST_A1_INSTALL` (install roots, read at run time): the
+    /// With any of `STA64_TEST_A2_STOCK_INSTALL`, `STA64_TEST_ROOTS_INSTALL` and `STA64_TEST_A1_INSTALL` (install roots, read at run time): the
     /// adjacency rule over every installed `gui*.cfg` and every piece set it declares.
     #[test]
     fn installed_gui_cfgs_have_no_gap_or_overlap_between_adjacent_pieces() {
