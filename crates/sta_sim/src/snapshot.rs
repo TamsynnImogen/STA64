@@ -2167,7 +2167,7 @@ impl Sim {
         }) {
             return Err(corrupt("autonomy entity"));
         }
-        if watch_rows.iter().any(|(_, r)| r.since > clock || r.replanned > clock || r.born > clock) {
+        if watch_rows.iter().any(|(_, r)| r.since > clock || r.replanned > clock || r.born > clock || r.look.asked > clock || r.look.after > clock.saturating_add(crate::watchdog::LOOK_AGAIN)) {
             return Err(SnapshotError::Corrupt("order watch row from the future".into()));
         }
         if next_tick.closing.iter().any(|(id, c)| c.since > clock || units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {

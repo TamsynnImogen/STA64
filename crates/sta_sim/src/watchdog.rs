@@ -106,6 +106,13 @@ const REPLANS: u8 = 2;
 pub(crate) const LEAVE_FILE: u64 = 10 * TICK_HZ as u64;
 /// Ticks with no progress after the replan before the order ends: 40 s.
 pub(crate) const GIVE_UP: u64 = 40 * TICK_HZ as u64;
+/// Ticks before a craft whose goal the planner's second look (`nav`, narrow ways) did not reach
+/// gets another one: 5 s. A look costs a grid, and near a solid that moves it would otherwise be
+/// repeated every tick.
+pub(crate) const LOOK_AGAIN: u64 = 5 * TICK_HZ as u64;
+/// A target this near the last one, in units, is the same goal for [`LOOK_AGAIN`]: a craft after a
+/// moving target gets a new one every tick.
+const SAME_GOAL: i32 = 100;
 /// Units nearer than the least way left so far that count as progress: the margin the
 /// Armada II planner asks of a unit before it replans (read from the executable, static).
 const PROGRESS: i32 = 100;
@@ -123,6 +130,38 @@ const JUMPS: u32 = 3;
 const SLOT_SHIFT: i32 = 100;
 /// `best` before the way left was first measured.
 const UNSET: Fixed = Fixed::from_bits(i64::MAX);
+
+/// A craft's looks for a narrow way (`nav`, the opened grid). Saved, because they decide when it
+/// looks. Not in the digest, like the rest of the row: every value follows from digested state, and
+/// what they decide shows there at once, as where the craft flies.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub(crate) struct Look {
+    /// No look before this tick, after one that did not reach the goal ([`LOOK_AGAIN`]).
+    pub after: u64,
+    /// The tick the craft came to need its next look; 0: it needs none. The oldest are served first.
+    pub asked: u64,
+    /// Looks in a row that did not reach the goal.
+    pub failed: u8,
+    /// Where the last look that reached the goal sends the craft; it flies on there until its turn.
+    pub aim: Option<Vec3>,
+    /// A look of this order has reached the goal: the way left is measured along that way.
+    pub found: bool,
+}
+
+/// How a craft's look for a narrow way went this tick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Looked {
+    /// The plain grid reaches the goal: none was needed.
+    NotNeeded,
+    /// The last one failed a short while ago ([`LOOK_AGAIN`]).
+    TooSoon,
+    /// This tick's looks went to others.
+    Waits,
+    /// It found no way.
+    Failed,
+    /// It found one; the point to fly to, if the plan has one.
+    Reached(Option<Vec3>),
+}
 
 /// One craft's watch on its current move order. (The field order is the
 /// snapshot record's.)
@@ -151,6 +190,8 @@ pub(crate) struct Row {
     pub own_keep_out: Vec3,
     /// The craft made progress of its own since the last replan (an excuse is none).
     pub headway: bool,
+    /// The craft's looks for a narrow way.
+    pub look: Look,
 }
 
 /// A replan's keep-out: the one planned round and the centre of the craft's own.
@@ -203,6 +244,11 @@ pub(crate) struct Watchdog {
 fn distance(a: Vec3, b: Vec3) -> Fixed {
     let (dx, dz) = ((a.x - b.x).abs(), (a.z - b.z).abs());
     dx.max(dz) + dx.min(dz) / Fixed::from_int(2)
+}
+
+/// Whether two targets are one goal for [`LOOK_AGAIN`].
+fn same_goal(a: Vec3, b: Vec3) -> bool {
+    distance(a, b) <= Fixed::from_int(SAME_GOAL)
 }
 
 /// The way left for a craft whose straight leg is clear.
@@ -349,11 +395,68 @@ impl Watchdog {
     }
 
     /// The order of `id` goes on to `target`, a later point of the same move: the way left is
-    /// measured anew, but the time without progress runs on.
+    /// measured anew and a narrow way looked for anew, but the time without progress runs on.
     pub(crate) fn carry_over(&mut self, id: EntityId, target: Vec3) {
         if let Some(r) = self.rows.get_mut(id) {
             r.target = target;
             r.best = UNSET;
+            // The looks for a narrow way were for the old point.
+            r.look = Look::default();
+        }
+    }
+
+    /// Whether the planner may look for a narrow way for `id` flying to `target` ([`LOOK_AGAIN`]).
+    pub(crate) fn may_look(&self, id: EntityId, target: Vec3, tick: u64) -> bool {
+        self.rows.get(id).is_none_or(|r| tick >= r.look.after || !same_goal(r.target, target))
+    }
+
+    /// The craft whose turn for a look it is this tick, ascending: of those that need one, the
+    /// `turns` that have needed it longest (then the lowest ids). They go to the end of the queue,
+    /// so one that is not planned this tick (it joined a formation, say) blocks nobody.
+    pub(crate) fn look_turns(&mut self, turns: usize, tick: u64) -> Vec<EntityId> {
+        let mut asked: Vec<(u64, EntityId)> = self.rows.iter().filter(|(_, r)| r.look.asked != 0).map(|(id, r)| (r.look.asked, id)).collect();
+        asked.sort_unstable();
+        asked.truncate(turns);
+        let mut ids: Vec<EntityId> = asked.into_iter().map(|(_, id)| id).collect();
+        ids.sort_unstable();
+        for &id in &ids {
+            if let Some(r) = self.rows.get_mut(id) {
+                r.look.asked = tick.max(1);
+            }
+        }
+        ids
+    }
+
+    /// The looks of `id` flying to `target` so far.
+    pub(crate) fn look(&self, id: EntityId, target: Vec3) -> Look {
+        self.rows.get(id).filter(|r| same_goal(r.target, target)).map_or(Look::default(), |r| r.look)
+    }
+
+    /// Note how the look for `id` flying to `target` went.
+    pub(crate) fn note_look(&mut self, id: EntityId, target: Vec3, tick: u64, looked: Looked) {
+        let Some(r) = self.rows.get_mut(id).filter(|r| same_goal(r.target, target)) else { return };
+        match looked {
+            Looked::NotNeeded => r.look = Look { found: r.look.found, ..Look::default() },
+            Looked::TooSoon => {}
+            Looked::Waits => {
+                if r.look.asked == 0 {
+                    r.look.asked = tick.max(1);
+                }
+                // Not looked yet: standing here is waiting. After a failed look it is not, or a
+                // craft with an unreachable goal would keep its order as long as others look too.
+                if r.look.aim.is_none() && r.look.failed == 0 {
+                    r.since = tick;
+                }
+            }
+            Looked::Failed => r.look = Look { after: tick + LOOK_AGAIN, asked: 0, failed: r.look.failed.saturating_add(1), aim: None, found: r.look.found },
+            Looked::Reached(aim) => {
+                // Until now the way left was measured to the nearest point outside. Once per order:
+                // an entrance that opens and shuts must not keep a stuck order alive.
+                if !r.look.found {
+                    r.best = UNSET;
+                }
+                r.look = Look { after: 0, asked: tick.max(1), failed: 0, aim: aim.or(Some(target)), found: true };
+            }
         }
     }
 
@@ -582,8 +685,9 @@ impl Sim {
             }
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
-                _ => {
-                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false };
+                old => {
+                    let look = old.filter(|r| same_goal(r.target, target)).map_or(Look::default(), |r| r.look);
+                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look };
                     self.watchdog.rows.insert(id, fresh);
                     continue;
                 }
@@ -634,6 +738,7 @@ impl Sim {
                 self.events.push(SimEvent::OrderBlocked { id });
             }
         }
+        self.nav.start_looks(&mut self.watchdog, tick);
         // A row that held a keep-out may have gone (a new target, an ended order).
         self.watchdog.refresh_keep_outs();
     }

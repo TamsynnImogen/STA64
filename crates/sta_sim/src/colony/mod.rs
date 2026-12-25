@@ -220,25 +220,10 @@ pub struct ColoniesRec {
 
 // ---- small rules, each tested ----
 
-/// Integer square root of a `u128` (Newton, exact floor).
-fn isqrt(n: u128) -> u128 {
-    if n < 2 {
-        return n;
-    }
-    let mut x = 1u128 << (128 - n.leading_zeros()).div_ceil(2);
-    loop {
-        let y = (x + n / x) >> 1;
-        if y >= x {
-            return x;
-        }
-        x = y;
-    }
-}
-
 /// Distance in 128-bit arithmetic so map-sized separations cannot wrap a 32.32 square.
 fn distance(a: Vec3, b: Vec3) -> Fixed {
     let square = |a: Fixed, b: Fixed| (i128::from(a.to_bits()) - i128::from(b.to_bits())).unsigned_abs().pow(2);
-    let d = isqrt(square(a.x, b.x).saturating_add(square(a.y, b.y)).saturating_add(square(a.z, b.z)));
+    let d = square(a.x, b.x).saturating_add(square(a.y, b.y)).saturating_add(square(a.z, b.z)).isqrt();
     Fixed::from_bits(i64::try_from(d).unwrap_or(i64::MAX))
 }
 
