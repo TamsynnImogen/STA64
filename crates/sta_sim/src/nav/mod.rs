@@ -109,7 +109,12 @@
 //! border), the unit heads for the reachable cell nearest the goal and its
 //! order ends once within its deploy reach of that cell's centre. A craft in
 //! a pocket of fewer than [`POCKET`] cells (wedged between solids, its grid
-//! cell blocked) is left to SIM-21 rather than stopped.
+//! cell blocked) is left to SIM-21 rather than stopped. Before either, the
+//! planner looks for a narrow way its cell centres miss
+//! ([`Grid::opened`]), so a goal behind an entrance the craft fits through
+//! is reached wherever the entrance lies against the cells. A craft whose
+//! goal stays out of reach gets no other such look for a while
+//! (`watchdog::LOOK_AGAIN`).
 //!
 //! Grids, fields, paths and nearest-cell answers are cached by the full set of
 //! inputs that build them ([`grid::Spec`] equality and exact keys), never by
@@ -135,6 +140,7 @@ use sta_core::{EntityId, Fixed, Vec3};
 use crate::Sim;
 use crate::movement::gravity::GravityWells;
 use crate::spatial::{Shape, Solid};
+use crate::watchdog::{Looked, Watchdog};
 use crate::world::EntityKind;
 use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec, ceil_units, floor_units};
 
@@ -147,6 +153,15 @@ const PAD: i64 = 512;
 const SNAP: i64 = 1024;
 /// World coordinates the grid may span (keeps `cell << 32` in an `i64`).
 const LIMIT: i64 = 1 << 30;
+/// How many craft get a look for a narrow way per tick ([`Grid::opened`]; a grid each,
+/// one more with a keep-out to judge);
+/// craft with the same spec look along. The others wait their turn, longest first, and fly on
+/// where their last look sent them. Counted by looks and not by grids built, so that a sim just
+/// loaded, whose cache is empty, does what the others do.
+const LOOKS: usize = 2;
+/// How many looks in a row must fail before a craft that stands at the nearest point it can reach
+/// gives up its order: a solid drifting by may shut an entrance for a moment.
+const GIVE_UP_LOOKS: u8 = 2;
 /// How many cells ahead along the path a unit looks for its aim point.
 const LOOK: usize = 48;
 /// A passable region smaller than this many cells is a pocket.
@@ -182,11 +197,33 @@ struct Way {
     cells: Vec<(u32, u64)>,
 }
 
+/// How many of the grids with `cells`, newest first, fit in [`GRID_CELLS`] (the newest always stays).
+fn fitting(cells: impl Iterator<Item = usize>) -> usize {
+    let mut all = 0;
+    cells.take_while(|c| { all += c; all <= GRID_CELLS }).count().max(1)
+}
+
 /// Grids and fields from earlier ticks; a memo, outside the digest.
 #[derive(Clone, Default)]
 pub(crate) struct Cache {
     /// `(grid id, grid)`, most recent first.
     grids: Vec<(u64, Arc<Grid>)>,
+    /// What [`Grid::opened`] gave for a spec, most recent first; the ids are those of `grids`' own
+    /// count. Kept by the exact spec: where a cell opens depends on where the solids are.
+    opened: Vec<(Spec, Option<Numbered>)>,
+    /// The craft being planned may look for a narrow way ([`Turn`]).
+    turn: Turn,
+    /// How the last look asked for went (its aim is not known here).
+    looked: Option<Looked>,
+    /// The craft whose turn it is this tick, ascending ([`Watchdog::look_turns`]).
+    turns: Vec<sta_core::EntityId>,
+    /// Turns nobody needed when the tick began, for craft that come to need one during it.
+    spare_turns: usize,
+    /// The specs looked at this tick: another craft with the same one looks along.
+    looked_at: Vec<Spec>,
+    /// Looks taken, for the tests.
+    #[cfg(test)]
+    looks: u64,
     /// `(grid id, field)`, most recent first.
     fields: Vec<(u64, Arc<Field>)>,
     /// `(grid id, component, target x, target z)` -> the cells of the nearest band.
@@ -280,19 +317,116 @@ impl Cache {
         self.next += 1;
         let g = Arc::new(g);
         self.grids.insert(0, (id, g.clone()));
-        // Keep the newest within the cell budget (the newest always stays).
-        let mut cells = 0;
-        let over = self.grids.iter().position(|(_, g)| {
-            cells += g.len();
-            cells > GRID_CELLS
-        });
-        if let Some(over) = over.map(|i| i.max(1)).filter(|&i| i < self.grids.len()) {
-            let gone: Vec<u64> = self.grids.drain(over..).map(|(id, _)| id).collect();
-            self.fields.retain(|(id, _)| !gone.contains(id));
-            self.nearest.retain(|(k, _)| !gone.contains(&k.0));
-            self.ways.retain(|w| !gone.contains(&w.grid));
+        let keep = fitting(self.grids.iter().map(|(_, g)| g.len()));
+        if keep < self.grids.len() {
+            let gone: Vec<u64> = self.grids.drain(keep..).map(|(id, _)| id).collect();
+            self.forget(&gone);
         }
         (id, g)
+    }
+
+    /// Drop what was read from the grids `gone`.
+    fn forget(&mut self, gone: &[u64]) {
+        self.fields.retain(|(id, _)| !gone.contains(id));
+        self.nearest.retain(|(k, _)| !gone.contains(&k.0));
+        self.ways.retain(|w| !gone.contains(&w.grid));
+    }
+
+    /// `grid` (the one [`Cache::grid_for`] gives for `spec`) with its narrow ways opened, if it
+    /// has any.
+    fn opened_for(&mut self, spec: &Spec, grid: &Grid) -> Option<Numbered> {
+        if let Some(i) = self.opened.iter().position(|(s, _)| s == spec) {
+            self.opened[..=i].rotate_right(1);
+            return self.opened[0].1.clone();
+        }
+        let made = grid.opened(spec).map(|g| {
+            // A solid that creeps leaves most openings as they were: the same cells keep their fields.
+            let same = self.opened.iter().filter_map(|(_, o)| o.as_ref()).find(|(_, o)| o.same_opened(&g)).map(|(id, _)| *id);
+            let id = same.unwrap_or_else(|| {
+                self.next += 1;
+                self.next - 1
+            });
+            (id, Arc::new(g))
+        });
+        self.opened.insert(0, (spec.clone(), made.clone()));
+        // One without a narrow way holds only its spec; a drifting solid makes a new one every tick.
+        let keep = fitting(self.opened.iter().map(|(_, o)| o.as_ref().map_or(0, |(_, g)| g.len()).max(GRID_CELLS / 256)));
+        if keep < self.opened.len() {
+            let kept = |cache: &Cache, id: u64| cache.opened.iter().any(|(_, o)| o.as_ref().is_some_and(|(k, _)| *k == id));
+            let gone: Vec<u64> = self.opened.drain(keep..).filter_map(|(_, o)| o.map(|(id, _)| id)).collect();
+            let gone: Vec<u64> = gone.into_iter().filter(|&id| !kept(self, id)).collect();
+            self.forget(&gone);
+        }
+        made
+    }
+
+    /// Where a craft at `p` stands on `grid` and the cell it can fly to for `t`. `None` where it
+    /// has no cell to plan from or sits in a pocket ([`POCKET`]).
+    fn ends(&mut self, id: u64, grid: &Grid, p: Vec3, t: Vec3) -> Option<Ends> {
+        let start = grid.entry(p)?;
+        let component = grid.component(start)?;
+        // Wedged in a pocket between solids: SIM-21 gets it out, not an order end.
+        if grid.size(component) < POCKET {
+            return None;
+        }
+        let g = grid.cell_of(t);
+        if grid.component(g) == Some(component) {
+            return Some(Ends { start, goal: g, exact: true });
+        }
+        let goal = self.nearest(id, grid, component, t, start)?;
+        // A goal just inside a solid's edge is reached by SIM-21's final
+        // approach; only a goal two cells beyond is out of reach.
+        let cell = Fixed::from_int(grid.spec.cell as i32);
+        Some(Ends { start, goal, exact: within(grid.centre(goal, t.y), t, cell + cell) })
+    }
+
+    /// The grid a craft at `p` plans its way to `t` on: the plain one, or, where that one cannot
+    /// reach `t` or leaves the craft in a pocket, the one with the narrow ways opened, if that can.
+    fn grid_to(&mut self, spec: &Spec, p: Vec3, t: Vec3) -> (u64, Arc<Grid>, Option<Ends>) {
+        let (id, grid) = self.grid_for(spec);
+        let ends = self.ends(id, &grid, p, t);
+        if ends.is_some_and(|e| e.exact) {
+            self.looked = Some(Looked::NotNeeded);
+            return (id, grid, ends);
+        }
+        let seen = self.looked_at.contains(spec);
+        match self.turn {
+            Turn::TooSoon => {
+                self.looked = Some(Looked::TooSoon);
+                return (id, grid, ends);
+            }
+            Turn::Later if !seen && self.spare_turns == 0 => {
+                self.looked = Some(Looked::Waits);
+                return (id, grid, ends);
+            }
+            Turn::Later if !seen => {
+                self.spare_turns -= 1;
+                self.turn = Turn::Now;
+            }
+            Turn::Later | Turn::Now | Turn::Free => {}
+        }
+        if !seen {
+            self.looked_at.push(spec.clone());
+        }
+        #[cfg(test)]
+        {
+            self.looks += 1;
+        }
+        let better = self.opened_for(spec, &grid).and_then(|(id, open)| Some((id, self.ends(id, &open, p, t)?, open)));
+        let reached = better.as_ref().is_some_and(|b| b.1.exact);
+        self.looked = Some(if reached { Looked::Reached(None) } else { Looked::Failed });
+        match better {
+            Some((id, better, open)) if better.exact || ends.is_none() => (id, open, Some(better)),
+            _ => (id, grid, ends),
+        }
+    }
+
+    /// Start of the tick: whose turn it is to look for a narrow way ([`LOOKS`]).
+    pub(crate) fn start_looks(&mut self, watch: &mut Watchdog, tick: u64) {
+        self.turns = watch.look_turns(LOOKS, tick);
+        self.spare_turns = LOOKS - self.turns.len();
+        self.looked_at.clear();
+        self.turn = Turn::Free;
     }
 
     /// The field of `goal` on grid `id`, searched until `start`'s cost is final.
@@ -370,6 +504,33 @@ impl Cache {
         k
     }
 }
+
+/// Whether the craft being planned may look for a narrow way.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum Turn {
+    /// Planned outside the craft's own pass (a group's route, once per order): always.
+    #[default]
+    Free,
+    /// Its turn is this tick.
+    Now,
+    /// It takes a spare turn, or looks along with a craft of the same spec, or waits.
+    Later,
+    /// Its last look failed a short while ago.
+    TooSoon,
+}
+
+/// The two ends of a craft's way on a grid.
+#[derive(Debug, Clone, Copy)]
+struct Ends {
+    start: u32,
+    /// The target's cell, or the nearest the craft can reach.
+    goal: u32,
+    /// The target is reached there, or by the final approach from there.
+    exact: bool,
+}
+
+/// A grid and its id in the cache.
+type Numbered = (u64, Arc<Grid>);
 
 /// What a unit does this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1198,6 +1359,13 @@ impl Sim {
                 || self.approach_warp.contains(id)
                 || approach.is_some_and(|a| a.wants_warp);
             let costing = self.costing(u, t, wants_warp, approach.is_some_and(|a| a.a1_no_warp));
+            self.nav.turn = if !self.watchdog.may_look(id, t, self.clock) {
+                Turn::TooSoon
+            } else if self.nav.turns.binary_search(&id).is_ok() {
+                Turn::Now
+            } else {
+                Turn::Later
+            };
             // A stuck-order replan's keep-out is planned round like a blocking field.
             let keep_out = if watch { self.watchdog.keep_out(id) } else { None };
             let own_fields: Vec<Hazard> = match keep_out {
@@ -1228,12 +1396,15 @@ impl Sim {
             if keep_out.is_some() {
                 let plain = spec_with(&black_holes);
                 let open = |cache: &mut Cache, nav: &Option<(Spec, Vec3)>| nav.as_ref().is_none_or(|(s, g)| reachable(cache, s, p, *g));
-                if !open(&mut self.nav, &planned) && open(&mut self.nav, &plain) {
+                // While the craft waits for its look, nobody knows: the keep-out stays.
+                if !open(&mut self.nav, &planned) && self.nav.looked != Some(Looked::Waits) && open(&mut self.nav, &plain) {
                     self.watchdog.drop_keep_out(id);
                     planned = plain;
                 }
             }
             let Some((spec, goal)) = planned else {
+                self.nav.turn = Turn::Free;
+                self.watchdog.note_look(id, t, self.clock, Looked::NotNeeded);
                 if watch {
                     let way = crate::watchdog::flat_way(p, t);
                     self.watch_progress(id, t, way, t, body, Some(cell));
@@ -1261,8 +1432,23 @@ impl Sim {
                 arrive
             };
             let mut left = None;
-            let plan = plan(&mut self.nav, spec, p, goal, reach, lead, costing, &mut left);
-            if watch {
+            let mut plan = plan(&mut self.nav, spec, p, goal, reach, lead, costing, &mut left);
+            self.nav.turn = Turn::Free;
+            let mut looked = self.nav.looked.take().unwrap_or(Looked::NotNeeded);
+            if let (Looked::Reached(aim), Plan::Aim(a)) = (&mut looked, plan) {
+                *aim = Some(a);
+            }
+            self.watchdog.note_look(id, t, self.clock, looked);
+            let look = self.watchdog.look(id, t);
+            let waits = looked == Looked::Waits;
+            if waits && let Some(aim) = look.aim {
+                plan = if aim == t { Plan::Keep } else { Plan::Aim(aim) };
+            } else if plan == Plan::Stop && looked != Looked::NotNeeded && look.failed < GIVE_UP_LOOKS {
+                // At the nearest point it can reach, and not yet sure that it is.
+                plan = Plan::Aim(p);
+            }
+            // The way left is not known while the craft waits.
+            if watch && !waits {
                 let aim = match plan {
                     Plan::Aim(a) => a,
                     Plan::Keep | Plan::Stop => t,
@@ -1357,29 +1543,11 @@ fn frame_with(spec: &mut Spec, p: Vec3, t: Vec3, extent: Option<nebulae::Extent>
 #[allow(clippy::too_many_arguments)]
 fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fixed, costing: Costing, left: &mut Option<Fixed>) -> Plan {
     // The exact leg test reads this tick's solids (`spec`): a cached grid may hold where they were.
-    let (id, grid) = cache.grid_for(&spec);
-    let Some(start) = grid.entry(p) else {
+    let (id, grid, ends) = cache.grid_to(&spec, p, t);
+    let Some(Ends { start, goal, exact }) = ends else {
         return Plan::Keep;
     };
-    let Some(component) = grid.component(start) else {
-        return Plan::Keep;
-    };
-    // Wedged in a pocket between solids: SIM-21 gets it out, not an order end.
-    if grid.size(component) < POCKET {
-        return Plan::Keep;
-    }
     let cell = Fixed::from_int(grid.spec.cell as i32);
-    let g = grid.cell_of(t);
-    let (goal, exact) = if grid.component(g) == Some(component) {
-        (g, true)
-    } else {
-        let Some(n) = cache.nearest(id, &grid, component, t, start) else {
-            return Plan::Keep;
-        };
-        // A goal just inside a solid's edge is reached by SIM-21's final
-        // approach; only a goal two cells beyond is out of reach.
-        (n, within(grid.centre(n, t.y), t, cell + cell))
-    };
     if start == goal {
         if exact {
             return Plan::Keep;
@@ -1460,14 +1628,8 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
 /// lies in a cell whose centre is off it, so its own cell may be blocked (true
 /// when `p` has no cell to plan from, or sits in a pocket the planner leaves to SIM-21).
 fn reachable(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
-    let (id, grid) = cache.grid_for(spec);
-    let Some(start) = grid.entry(p) else { return true };
-    let Some(component) = grid.component(start) else { return true };
-    if grid.size(component) < POCKET || grid.component(grid.cell_of(t)) == Some(component) {
-        return true;
-    }
-    let cell = Fixed::from_int(grid.spec.cell as i32);
-    cache.nearest(id, &grid, component, t, start).is_some_and(|n| within(grid.centre(n, t.y), t, cell + cell))
+    let (_, _, ends) = cache.grid_to(spec, p, t);
+    ends.is_none_or(|e| e.exact)
 }
 
 /// A cost to go as units of open space: `cost` over a step's cost per unit.
@@ -1481,24 +1643,9 @@ fn way_left(cost: u64, cell: i64, default_cost: u32) -> Fixed {
 /// sequence of turn waypoints ending at `final_dest` (SIM-79, ADR 0011 G5).
 fn plan_points(cache: &mut Cache, spec: Spec, p: Vec3, goal: Vec3, final_dest: Vec3, costing: Costing) -> Vec<Vec3> {
     // The exact leg test reads this tick's solids (`spec`): a cached grid may hold where they were.
-    let (id, grid) = cache.grid_for(&spec);
-    let Some(start) = grid.entry(p) else {
+    let (id, grid, ends) = cache.grid_to(&spec, p, goal);
+    let Some(Ends { start, goal: goal_cell, .. }) = ends else {
         return vec![final_dest];
-    };
-    let Some(component) = grid.component(start) else {
-        return vec![final_dest];
-    };
-    if grid.size(component) < POCKET {
-        return vec![final_dest];
-    }
-    let g = grid.cell_of(goal);
-    let goal_cell = if grid.component(g) == Some(component) {
-        g
-    } else {
-        let Some(n) = cache.nearest(id, &grid, component, goal, start) else {
-            return vec![final_dest];
-        };
-        n
     };
     if start == goal_cell {
         return vec![final_dest];
