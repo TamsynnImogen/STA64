@@ -184,6 +184,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: true # MEASUREMENT ONLY, revert
+          key: lto-off-measure
       - name: Build (main)
         if: github.event_name != 'pull_request'
         run: cargo build --locked -p sta64 --release
