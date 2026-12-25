@@ -19,7 +19,8 @@ fn each_game_gets_what_its_computer_craft_do_at_red() {
 }
 
 #[test]
-fn only_armada_one_craft_break_off_or_flee_by_their_alert() {
+fn only_armada_one_ties_these_to_the_alert() {
     assert_eq!(games(a_lower_alert_ends_the_attack), [Sta1Classic]);
     assert_eq!(games(idle_green_craft_flee), [Sta1Classic]);
+    assert_eq!(games(a_guard_order_sets_red), [Sta1Classic]);
 }

@@ -70,6 +70,11 @@ impl InvalidMarks {
     }
 }
 
+/// Whether the game has the marks at all, so that a save may hold some.
+pub(crate) fn units_get_marked(profile: Profile) -> bool {
+    InvalidMarks::of(profile) != InvalidMarks::None
+}
+
 /// The marks as the snapshot stores them: `(unit, team bits)`, ascending unit, no zero bits.
 pub(crate) type InvalidTargetRows = Vec<(EntityId, u32)>;
 
@@ -285,7 +290,7 @@ impl Sim {
     /// `forceInvalidateTarget` marks the target for the caster's team at once (seen by the
     /// readers of this update; the clear of the ordnance phase applies to it).
     pub(crate) fn mark_on_commanded_special(&mut self, db: &ContentDb, w: &WeaponDef, caster: EntityId, target: EntityId) {
-        if InvalidMarks::of(db.profile()) == InvalidMarks::None || w.base.force_invalidate_target != Some(true) {
+        if !units_get_marked(db.profile()) || w.base.force_invalidate_target != Some(true) {
             return;
         }
         let Some(team) = self.units.get(caster).map(|u| u.owner).filter(|&p| self.is_seat_owner(p)) else { return };

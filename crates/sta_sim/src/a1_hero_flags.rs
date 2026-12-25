@@ -288,6 +288,12 @@ mod tests {
     use crate::WorldSource;
 
     #[test]
+    fn only_armada_one_players_move_hero_flags() {
+        let games: Vec<Profile> = Profile::ALL.into_iter().filter(|&p| players_move_hero_flags(p)).collect();
+        assert_eq!(games, [Profile::Sta1Classic]);
+    }
+
+    #[test]
     fn transport_checks_ownership_shields_range_and_saved_flag_restrictions() {
         let mut craft = UnitDef::new("craft", "craft");
         craft.hull = Fixed::from_int(100);

@@ -60,7 +60,7 @@ use crate::world::{EntityKind, Fnv, Table};
 
 pub(crate) mod a1;
 pub(crate) mod a2;
-mod rules;
+pub(crate) mod rules;
 
 /// Yellow alert fires at other targets for 15 s after an enemy hit.
 pub const YELLOW_WINDOW_TICKS: u64 = 15 * TICK_HZ as u64;

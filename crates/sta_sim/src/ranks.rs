@@ -241,6 +241,12 @@ mod tests {
     }
 
     #[test]
+    fn craft_earn_ranks_in_the_fleet_operations_family_only() {
+        let games: Vec<Profile> = Profile::ALL.into_iter().filter(|&p| craft_earn_ranks(p)).collect();
+        assert_eq!(games, [Profile::Fo4, Profile::FleetOps4, Profile::Fo3]);
+    }
+
+    #[test]
     fn promotion_payouts_ignore_the_seat_race_cost_rules() {
         // A race freed of latinum by name or of every resource by `uses<resource>` still receives a
         // promotion's whole payout: the hooks pay it as authored.

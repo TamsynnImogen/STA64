@@ -52,6 +52,15 @@ pub(crate) fn idle_green_craft_flee(profile: Profile) -> bool {
     }
 }
 
+/// Whether a player's order to guard sets the guards to red.
+pub(crate) fn a_guard_order_sets_red(profile: Profile) -> bool {
+    match profile {
+        Profile::Native => false, // ours
+        Profile::Sta1Classic => true, // ?
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false, // ?
+    }
+}
+
 #[cfg(test)]
 #[path = "rules_tests.rs"]
 mod tests;
