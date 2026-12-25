@@ -516,13 +516,24 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
     }));
     let hybrid_host = |odf: &Odf| odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("hybridbuild")) && *hybrid;
     let a1_officers = profile == Profile::Sta1Classic || a1_module || a1_features;
+    let mut unclosed = std::collections::HashSet::new();
     let mut get = |name: &str, warn: &mut Vec<Warning>, loader: &mut Loader<'_>| -> Option<Arc<Odf>> {
         let key = stem(name);
         if let Some(o) = resolved.get(&key) {
             return o.clone();
         }
         let odf = match resolve_for_profile(&key, profile, loader) {
-            Ok(o) => Some(Arc::new(o)),
+            Ok(o) => {
+                if o.value_rules() == sta_odf::ValueRules::Classic {
+                    for (name, value, at) in o.unclosed_strings() {
+                        // A file many definitions include is named once.
+                        if unclosed.insert(at.clone()) {
+                            warn.push(Warning::new(&*at.file, format!("line {}: {name} = {value} has no closing quote; the engines ignore it", at.line)));
+                        }
+                    }
+                }
+                Some(Arc::new(o))
+            }
             Err(e) => {
                 let detail = match e {
                     sta_odf::OdfError::IncludeNotFound(ref missing) if stem(missing) != key =>
@@ -1092,6 +1103,22 @@ mod tests {
     use super::*;
     use crate::def::WeaponKind;
     use std::collections::HashMap;
+
+    /// The engines ignore a string without its closing quote: each such line is named once, however many files
+    /// include it. Native content reads it as text.
+    #[test]
+    fn a_string_without_its_closing_quote_is_reported_once() {
+        let stems = ["one".to_owned(), "two".to_owned()];
+        for (profile, reports) in [(Profile::Sta2Classic, 1), (Profile::Fo4, 1), (Profile::Native, 0)] {
+            let (_, warnings) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| Some(match name {
+                "base.odf" => "classLabel = \"cruiser\"\n\nfixtureKey = \"open\n",
+                _ => "#include \"base.odf\"\nunitName = \"Ship\"\n",
+            }.to_owned())).unwrap();
+            let named: Vec<_> = warnings.iter().filter(|w| w.message.contains("no closing quote")).map(ToString::to_string).collect();
+            assert_eq!(named.len(), reports, "{profile:?}: {named:?}");
+            assert!(named.iter().all(|w| w.starts_with("base.odf: line 3: fixtureKey")), "{named:?}");
+        }
+    }
 
     #[test]
     fn artillery_in_every_profile_resolves_an_explosion_that_is_itself_a_shockwave() {

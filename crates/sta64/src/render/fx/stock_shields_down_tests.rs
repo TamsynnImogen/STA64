@@ -531,6 +531,16 @@ fn fleet_operations_crafts_name_their_own_shields_down_model() {
     let mut empty = UnitDef::new("empty", "cruiser");
     empty.raw = Arc::new(sta_odf::resolve("empty", &mut |_| Some("ShieldDown = \"\"".into())).unwrap());
     assert_eq!(down_model_name(Profile::Fo4, &empty), None);
+    // The engines read a string between its first two quotes: a value that lacks one is ignored, and a second key
+    // run into the same line does not become part of the name.
+    let read = |text: &str| {
+        let mut unit = UnitDef::new("fixture", "cruiser");
+        let odf = sta_odf::resolve("fixture", &mut |_| Some(text.to_owned())).unwrap();
+        unit.raw = Arc::new(odf.with_value_rules(sta_odf::ValueRules::Classic));
+        down_model_name(Profile::Fo4, &unit)
+    };
+    assert_eq!(read("ShieldDown = \"own_down\n"), None);
+    assert_eq!(read("ShieldDown = \"own_down\"other = \"thing\"\n").as_deref(), Some("own_down"));
 }
 
 #[test]

@@ -87,7 +87,7 @@ const FLEET_OPS_DOWN_KEY: &str = "ShieldDown";
 /// Operations hook, `None` (the default, [`default_model`]) otherwise or without the key.
 pub fn down_model_name(profile: sta_content::Profile, def: &sta_content::UnitDef) -> Option<String> {
     profile.has_fo_hook().then_some(())?;
-    let name = def.raw.str(FLEET_OPS_DOWN_KEY)?.trim();
+    let name = def.raw.quoted(FLEET_OPS_DOWN_KEY)?.trim();
     (!name.is_empty()).then(|| name.to_ascii_lowercase().trim_end_matches(".sod").to_owned())
 }
 
