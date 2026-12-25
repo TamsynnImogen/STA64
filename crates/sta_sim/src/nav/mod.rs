@@ -1465,13 +1465,19 @@ fn plan(cache: &mut Cache, spec: Spec, p: Vec3, t: Vec3, reach: Fixed, lead: Fix
     }
 }
 
-/// Whether the goal `t` lies in the component of `p`'s cell on the grid `spec` builds (true
+/// Whether the goal `t` can be reached from `p`'s cell on the grid `spec` builds, as [`plan`]
+/// takes it: the goal's own cell, or one within two cells of it. A goal at the edge of the map
+/// lies in a cell whose centre is off it, so its own cell may be blocked (true
 /// when `p` has no cell to plan from, or sits in a pocket the planner leaves to SIM-21).
 fn reachable(cache: &mut Cache, spec: &Spec, p: Vec3, t: Vec3) -> bool {
-    let (_, grid) = cache.grid_for(spec);
+    let (id, grid) = cache.grid_for(spec);
     let Some(start) = grid.entry(p) else { return true };
     let Some(component) = grid.component(start) else { return true };
-    grid.size(component) < POCKET || grid.component(grid.cell_of(t)) == Some(component)
+    if grid.size(component) < POCKET || grid.component(grid.cell_of(t)) == Some(component) {
+        return true;
+    }
+    let cell = Fixed::from_int(grid.spec.cell as i32);
+    cache.nearest(id, &grid, component, t, start).is_some_and(|n| within(grid.centre(n, t.y), t, cell + cell))
 }
 
 /// A cost to go as units of open space: `cost` over a step's cost per unit.

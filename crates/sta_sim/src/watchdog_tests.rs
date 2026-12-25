@@ -5,7 +5,7 @@ use std::sync::Arc;
 use sta_content::{AsteroidBelt, BeltPath, ContentDb, MapDef, Region, RegionKind, RegionShape};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
-use super::{GIVE_UP, REPLAN};
+use super::{GIVE_UP, REPLAN, REPLANS, Row, UNSET, Watchdog};
 use crate::command::{Command, CommandKind, Edit, MoveMode, Order};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, SimEvent, WorldSource};
@@ -159,16 +159,46 @@ fn a_craft_pinned_a_second_time_replans_again_and_arrives() {
     assert_eq!(replans, 2, "the scene should pin the craft twice");
 }
 
-/// Pinned at a third place, the order ends, reported: the replans of one order are bounded.
+/// A craft with a goal at the edge of the map replans round what pins it. (The centre of the
+/// goal's cell is off the map there, so the goal counted as cut off by the keep-out, which was
+/// dropped, and the craft stayed where it was until its order ended.)
 #[test]
-fn a_craft_pinned_a_third_time_ends_its_order() {
-    let mut sim = plugged_walls(content(100, 120), 2400, &[500, 4500, 8500]);
+fn a_pinned_craft_with_a_goal_at_the_edge_of_the_map_gets_past() {
+    let mut sim = plugged_wall(content(100, 120), 2400);
     let ship = put(&mut sim, v(0, 0));
-    go(&mut sim, &[ship], v(0, 10_500), None);
-    let (ticks, events) = run(&mut sim, ship, 30_000);
+    go(&mut sim, &[ship], v(0, 10_000), None);
+    let goal = sim.unit(ship).unwrap().target.unwrap();
+    let (ticks, events) = run(&mut sim, ship, 20_000);
     let end = sim.unit(ship).unwrap().pos;
-    assert_eq!(abandoned(&events), 1, "at {end:?} after {ticks} ticks");
-    assert!(end.z > Fixed::from_int(7000) && end.z < Fixed::from_int(8500), "it ends at the third wall: {end:?}");
+    assert_eq!(abandoned(&events), 0, "ended as stuck at {end:?} after {ticks} ticks");
+    assert!(gap(end, goal) < 200.0, "ended at {end:?}, goal {goal:?}");
+}
+
+/// The replans of one order are bounded: the first stall gives one, a second one only after
+/// headway since, and a third stall none, so the order's end comes.
+#[test]
+fn an_order_replans_twice_at_most_and_only_after_headway() {
+    let mut w = Watchdog::default();
+    let id = EntityId(1);
+    let target = v(0, 9000);
+    w.rows.insert(id, Row { target, best: UNSET, since: 1, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 1, replans: 0 });
+    let mut tick = 1;
+    // Whether the craft, `way` units from its goal and standing there, gets a replan within `ticks`.
+    let mut stall = |w: &mut Watchdog, way: i32, ticks: u64| {
+        for _ in 0..ticks {
+            tick += 1;
+            if w.progress(id, target, Fixed::from_int(way), Fixed::from_int(100), tick) {
+                w.replan(id, tick, None);
+                return true;
+            }
+        }
+        false
+    };
+    assert!(stall(&mut w, 8000, REPLAN + 1), "pinned at a first place");
+    assert!(!stall(&mut w, 8000, 3 * REPLAN), "no headway since: no second replan");
+    assert!(stall(&mut w, 5000, REPLAN + 1), "pinned at a second place");
+    assert!(!stall(&mut w, 2000, 3 * REPLAN), "pinned at a third place: no more");
+    assert_eq!(w.row(id).unwrap().replans, REPLANS);
 }
 
 /// With no route to try (the planner off), the order ends after both windows, with the
