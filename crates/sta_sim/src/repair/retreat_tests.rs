@@ -570,7 +570,7 @@ fn a_craft_parked_at_a_crowded_base_stays_parked() {
 fn craft_look_for_a_spot_once_a_second() {
     for profile in HOOKS {
         let (mut sim, ships) = idle_at_base(profile, &[v(1500, 0), v(-1500, 0), v(0, 4000)]);
-        let mut left = Vec::new();
+        let mut left = vec![0];
         for _ in 0..TICK_HZ {
             sim.step(&[]);
             left.push(ships.iter().filter(|&&ship| sim.unit(ship).unwrap().target.is_some()).count());
