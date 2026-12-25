@@ -914,12 +914,10 @@ impl Sim {
         }
         let out_of_reach = reach == Reach::Range && data.kind == Kind::Stasis
             && matches!(target, Target::Point(at) if !in_range(caster.pos, at, w.range));
-        if out_of_reach
-            || self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0
-            || !self.cast_a1(db, &caster, w, data, slot, target)
-        {
+        if out_of_reach || self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0 {
             return Some(false);
         }
+        let Some(target) = self.cast_a1(db, &caster, w, data, slot, target) else { return Some(false) };
         if self.units.contains(id) {
             self.weapons.ammunition.spend(&caster, def, w.ammunition_cost);
         }
@@ -943,6 +941,7 @@ impl Sim {
         Some(true)
     }
 
+    /// The effect of a cast. Where its shot goes, or `None` for a cast that is refused.
     fn cast_a1(
         &mut self,
         db: &ContentDb,
@@ -951,7 +950,7 @@ impl Sim {
         data: A1SpecialDef,
         slot: u8,
         target: Target,
-    ) -> bool {
+    ) -> Option<Target> {
         let until = self
             .clock
             .saturating_add(u64::from(data.duration_ticks.max(1)));
@@ -1017,7 +1016,11 @@ impl Sim {
                         && in_range(u.pos, t.pos, w.range)
                         && (data.kind != Kind::Gemini || !self.specials.is_gemini(id))
                 }) {
-                    return false;
+                    return None;
+                }
+                // The Armada II family's launchers of these two ask the hit roll. A miss costs what a hit does.
+                if self.special_misses(db, u, w, target) {
+                    return Some(self.past(u, w, id).map_or(target, Target::Point));
                 }
                 if data.kind == Kind::EngineeringTeam {
                     self.a1_engineering(db, id, data.shields_returned);
@@ -1048,9 +1051,9 @@ impl Sim {
                     until,
                 });
             }
-            _ => return false,
+            _ => return None,
         }
-        true
+        Some(target)
     }
 
     fn a1_area_targets(

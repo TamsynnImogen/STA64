@@ -843,6 +843,23 @@ fn an_effect_objects_pause_holds_the_enemies_around_its_target() {
     }
 }
 
+/// The ordnance that acts at once asks the hit roll from a cannon that finds its targets, never from an area launcher.
+#[test]
+fn an_effect_objects_pause_can_miss_from_a_searching_cannon_only() {
+    for profile in HOOKS {
+        for (mut weapon, hits) in [(cannon(1), false), (launcher("areamissile"), true)] {
+            weapon.base.hit_chance = Some(sta_content::Lookup { base: Fixed::ZERO, rows: std::iter::empty::<(Arc<str>, Fixed)>().collect() });
+            let class = weapon.launcher.0.clone();
+            let mut sim = effect_sim(profile, with_effect(weapon, OrdnanceEffect::Pause { radius: Fixed::from_int(50), duration: 30 }), |_| {});
+            let object = spawn(&mut sim, "ball", 0, 0);
+            let enemy = spawn(&mut sim, "craft", 1, 100);
+            let fired = sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == object));
+            assert!(fired, "{profile:?} {class}: fires");
+            assert_eq!(sim.specials.stasis(enemy, sim.clock), hits, "{profile:?} {class}");
+        }
+    }
+}
+
 #[test]
 fn an_effect_object_chants_at_its_target_and_charges_its_shields() {
     for profile in FAMILY {

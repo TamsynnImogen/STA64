@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Fractional change to hit chance of ordnance aimed at affected craft (affectorType 2)"
 
 [support]
-status = { A2 = "partial", FO3 = "yes", FO4 = "partial", Roots = "partial" }
-note = "Ranged affector class, sensor scrambler, neutral default when absent. No such key in Armada I (string check). Limit in Armada II, Fleet Operations 4 and Roots: a special weapon launched by order or by the computer asks no hit roll in STA64; in the original it asks the same roll as any other weapon (read from the executable, static), and the game has such specials this key would act on. Fleet Operations 3.x: no special of the game is touched by this, no craft carries a sensor scrambler, so nothing is missing there."
+status = { A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Ranged affector class, sensor scrambler, neutral default when absent. No such key in Armada I (string check). A special weapon launched by order or by the computer asks the roll too when it is fired at an object by the cannon, launcher or (Fleet Operations hooks) cannonimp class; the other special classes, a shot at a point and an area launcher ask none (read from the executables, static)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
