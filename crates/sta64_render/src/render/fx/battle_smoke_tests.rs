@@ -247,27 +247,27 @@ fn build_model(app: &mut App, model: &Model, root: Entity) {
 /// The ticks of the script. Unit 1 shoots at unit 2 (shielded), unit 3 dies, unit 4 goes to warp and back.
 mod at {
     /// A beam, a pulse and a torpedo that flies and hits are fired at unit 2; a second torpedo is fired later and expires.
-    pub const FIRE: u64 = 5;
-    pub const BEAM_HIT: u64 = 12;
-    pub const PULSE_HIT: u64 = 14;
+    pub(super) const FIRE: u64 = 5;
+    pub(super) const BEAM_HIT: u64 = 12;
+    pub(super) const PULSE_HIT: u64 = 14;
     /// The first torpedo is in flight from `FIRE` until it hits.
-    pub const TORPEDO_HIT: u64 = 25;
+    pub(super) const TORPEDO_HIT: u64 = 25;
     /// A beam at the craft that has no shield: it ends in an impact flare, not a shield cap.
-    pub const SECOND_BEAM: u64 = 50;
-    pub const SECOND_TORPEDO: u64 = 40;
-    pub const SECOND_TORPEDO_ENDS: u64 = 60;
+    pub(super) const SECOND_BEAM: u64 = 50;
+    pub(super) const SECOND_TORPEDO: u64 = 40;
+    pub(super) const SECOND_TORPEDO_ENDS: u64 = 60;
     /// Unit 2's shield pool is empty from `SHIELDS_DOWN` for the hold.
-    pub const SHIELDS_DOWN: u64 = 70;
-    pub const SHIELDS_UP: u64 = 110;
+    pub(super) const SHIELDS_DOWN: u64 = 70;
+    pub(super) const SHIELDS_UP: u64 = 110;
     /// Unit 3 starts to die, and is gone (destroyed) later.
-    pub const DYING: u64 = 100;
-    pub const DESTROYED: u64 = 160;
+    pub(super) const DYING: u64 = 100;
+    pub(super) const DESTROYED: u64 = 160;
     /// Unit 4's warp: the entry ramp, then at warp, then the exit ramp.
-    pub const WARP_ENTER: u64 = 20;
-    pub const WARP_AT: u64 = 40;
-    pub const WARP_LEAVE: u64 = 90;
-    pub const WARP_END: u64 = 110;
-    pub const FRAMES: u32 = 280;
+    pub(super) const WARP_ENTER: u64 = 20;
+    pub(super) const WARP_AT: u64 = 40;
+    pub(super) const WARP_LEAVE: u64 = 90;
+    pub(super) const WARP_END: u64 = 110;
+    pub(super) const FRAMES: u32 = 280;
 }
 
 /// The scripted source with its views patched: the things the scripted source does not carry.

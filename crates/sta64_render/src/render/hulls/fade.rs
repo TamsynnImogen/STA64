@@ -34,11 +34,11 @@ use crate::render::fx::stock_cloak::CloakShimmer;
 use crate::render::stock::wave_lights::{UnitWaves, MAX_WAVES};
 
 /// Units that can be faded on hull-lit parts at once; a unit beyond them stays opaque (and is logged).
-pub const FADE_SLOTS: usize = 1024;
+pub(crate) const FADE_SLOTS: usize = 1024;
 
 /// Lanes of four floats per slot: `[opacity, wave count, wave clock, 0]`, then per wave its colour and angular speed,
 /// then its direction scaled by the wave number (`hulls.wesl`, `unit_waves`), then the cloak ripple's lane.
-pub const SLOT_VEC4S: usize = 2 + 2 * MAX_WAVES;
+pub(crate) const SLOT_VEC4S: usize = 2 + 2 * MAX_WAVES;
 
 /// The cloak ripple's lane in a slot: `[cloak opacity, construction opacity, ripple phase, ripple rule]`.
 const RIPPLE_LANE: usize = SLOT_VEC4S - 1;

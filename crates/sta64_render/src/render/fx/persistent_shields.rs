@@ -59,8 +59,9 @@ impl Material for PersistentShieldMaterial {
     }
 }
 
+/// Only `Debug` output reads the unit id.
 #[derive(Component, Debug, Clone, Copy)]
-pub struct PersistentShield(#[expect(dead_code, reason = "only `Debug` output reads the unit id")] pub EntityId);
+pub struct PersistentShield(pub EntityId);
 
 #[derive(Resource, Default)]
 struct OutlineState {

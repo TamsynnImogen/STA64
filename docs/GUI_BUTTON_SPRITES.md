@@ -63,7 +63,7 @@ The install audit is opt-in and ships no game assets:
 
 ```sh
 STA64_TEST_ROOTS_INSTALL=/path/to/install STA64_TEST_ROOTS_MOD='mod name' \
-  cargo test -p sta64 --lib ui::gui_sprites::tests::installed_button_atlases --jobs 2 -- --nocapture
+  cargo test -p sta64_render --lib render::gui_sprites::tests::installed_button_atlases --jobs 2 -- --nocapture
 ```
 
 Optional `STA64_TEST_GUI_TABLES` and `STA64_TEST_GUI_BUTTONS` are comma-separated
