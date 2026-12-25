@@ -1,6 +1,6 @@
 # Persistent shield visibility
 
-Status: implemented (RND-32) in `crates/sta64/src/render/fx/persistent_shields.rs` and `persistent_shields.wesl`.
+Status: implemented (RND-32) in `crates/sta64_render/src/render/fx/persistent_shields.rs` and `persistent_shields.wesl`.
 
 RND-32 adds the optional A2FOExtensions object ODF command
 `alwaysShowShields = 1`. The default is off. The renderer reads the effective

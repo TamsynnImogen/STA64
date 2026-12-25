@@ -115,8 +115,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked --workspace --exclude sta64 --exclude sta64_shared
-      - run: cargo clippy --locked --workspace --exclude sta64 --exclude sta64_shared --all-targets -- -D warnings
+      - run: cargo test --locked --workspace --exclude sta64 --exclude sta64_render --exclude sta64_shared
+      - run: cargo clippy --locked --workspace --exclude sta64 --exclude sta64_render --exclude sta64_shared --all-targets -- -D warnings
       # TOOL-06: the bench report, with its per-tick digests, so a platform that
       # drifts can be compared with `sta-bench diff`. `cargo test` above already
       # ran every tier-1 scenario, including the `golden-*` ones that pin a
@@ -180,7 +180,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
-          printf '[profile.release.package.%s]\ncodegen-units = 16\nopt-level = 1\n' sta64 sta64_shared >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          printf '[profile.release.package.%s]\ncodegen-units = 16\nopt-level = 1\n' sta64 sta64_render sta64_shared >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -189,7 +189,7 @@ jobs:
         run: cargo build --locked -p sta64 --release
       # No separate `cargo check` on PRs: clippy --all-targets compiles the same
       # targets and fails on the same errors.
-      - run: cargo clippy --locked -p sta64 -p sta64_shared --all-targets -- -D warnings
+      - run: cargo clippy --locked -p sta64 -p sta64_render -p sta64_shared --all-targets -- -D warnings
       # main only: on PRs `tests/sim_only.rs` (part of the release tests below)
       # runs the same scene through the binary and checks its digest.
       - name: Bench smoke (sim-only)
@@ -200,9 +200,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
-          printf '[profile.release.package.%s]\ncodegen-units = 16\n' sta64 sta64_shared >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          printf '[profile.release.package.%s]\ncodegen-units = 16\n' sta64 sta64_render sta64_shared >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - name: Tests (release profile, no LTO)
-        run: cargo test --locked -p sta64 -p sta64_shared --release
+        run: cargo test --locked -p sta64 -p sta64_render -p sta64_shared --release
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
 

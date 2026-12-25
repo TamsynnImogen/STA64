@@ -1,6 +1,6 @@
 # Native GUI button sprites (UI-27)
 
-Status: implemented (`crates/sta64/src/render/gui_sprites.rs`); the stock HUD (UI-18) now builds on it, see [STOCK_HUD_CFG.md](STOCK_HUD_CFG.md).
+Status: implemented (`crates/sta64_render/src/render/gui_sprites.rs`); the stock HUD (UI-18) now builds on it, see [STOCK_HUD_CFG.md](STOCK_HUD_CFG.md).
 
 This is the bounded artwork foundation for UI-18, not the stock HUD layout or
 UI-profile switch. Existing grid cells, capabilities, orders, tooltips and

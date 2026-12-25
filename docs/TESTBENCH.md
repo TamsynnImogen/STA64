@@ -631,7 +631,7 @@ sta-bench pair move --game a2 --refit-out <earlier>/refit --install ...   # reus
   would change what a scene measures, and the original's marks name only the scene's
   objects. A pair with no map and no `Launch=` draws on the empty map, as before.
 - **Wireframe renders** (`--wireframe[=overlay|lines|only]`, `--wireframe-color RRGGBB`,
-  `--wireframe-width <px>`; `crates/sta64/src/render/wireframe.rs`): a debug and
+  `--wireframe-width <px>`; `crates/sta64_render/src/render/wireframe.rs`): a debug and
   promotional view that draws the models of the sim's units (ships, stations, the
   objects the sim has; not the sky, nebulae, planets' art or effects) as lines, with
   Bevy's own `WireframePlugin`, so the lines are the mesh the engine draws, whatever its
