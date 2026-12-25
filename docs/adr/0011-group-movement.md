@@ -80,9 +80,10 @@ modifier key. `Order::Move` carries the mode.
 ### The route
 
 **G5. One route per group: only the leader plans.**
-The route is one the group's largest member can fly. In both modes every
-member passes an obstacle on the leader's side. The leader's route is not
-stored, so it goes round something built across the way at once.
+The route is one the group's largest member can fly, and in both modes every
+member passes an obstacle on the leader's side (Armada I: only in a formation
+move). The leader's route is not stored, so it goes round something built
+across the way at once.
 
 A member's place can still lead into something the leader passes beside. A
 place at the destination is never moved for that. On the way:
