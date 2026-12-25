@@ -151,8 +151,11 @@ const LIMIT: i64 = 1 << 30;
 const LOOK: usize = 48;
 /// A passable region smaller than this many cells is a pocket.
 const POCKET: u32 = 16;
-/// Cache sizes: grids, field cells in all (about 64 MB), nearest answers.
-const GRIDS: usize = 24;
+/// Cache sizes: grid cells in all (about 64 MB: 32 grids of [`MAX_SIDE`] a side, far more on a
+/// usual map), field cells in all (about 64 MB), nearest answers. A match needs one grid per body
+/// radius and per stuck-order keep-out at the same time; with room for fewer, each one asked for
+/// pushes out the next, and all of them are built again every tick.
+const GRID_CELLS: usize = 8 << 20;
 const FIELD_CELLS: usize = 8 << 20;
 const NEAREST: usize = 256;
 /// Paths kept (a [`Way`], up to 3 KB each): more than the craft that plan in one tick, and few
@@ -276,8 +279,14 @@ impl Cache {
         self.next += 1;
         let g = Arc::new(g);
         self.grids.insert(0, (id, g.clone()));
-        if self.grids.len() > GRIDS {
-            let gone: Vec<u64> = self.grids.drain(GRIDS..).map(|(id, _)| id).collect();
+        // Keep the newest within the cell budget (the newest always stays).
+        let mut cells = 0;
+        let over = self.grids.iter().position(|(_, g)| {
+            cells += g.len();
+            cells > GRID_CELLS
+        });
+        if let Some(over) = over.map(|i| i.max(1)).filter(|&i| i < self.grids.len()) {
+            let gone: Vec<u64> = self.grids.drain(over..).map(|(id, _)| id).collect();
             self.fields.retain(|(id, _)| !gone.contains(id));
             self.nearest.retain(|(k, _)| !gone.contains(&k.0));
             self.ways.retain(|w| !gone.contains(&w.grid));
