@@ -150,7 +150,8 @@ impl Sim {
         }
     }
 
-    /// The hits among the events since `from` whose ordnance acts when it hits.
+    /// The hits among the events since `from` whose ordnance acts when it hits. A ship's special switches the weapons off
+    /// on its own too (`a2_impact`); the two are one effect, which lasts as long as the later one.
     pub(crate) fn land_hit_effects(&mut self, db: &ContentDb, from: usize) {
         let hits: Vec<_> = self.events[from..].iter().filter_map(|event| match *event {
             SimEvent::Hit { by, target, weapon, .. }

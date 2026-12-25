@@ -35,6 +35,11 @@ fn files() -> Vec<(&'static str, String)> {
         ("charge_o", "classLabel = \"esconverter\"\nspecialValue = 40\nlifeSpan = 1\n".to_owned()),
         ("halt", gun("halt_o")),
         ("halt_o", "classLabel = \"temporal\"\nRadius = 100\nlifeSpan = 90\n".to_owned()),
+        ("stinger", format!("{SHIP}rangeScan = 1000\naiName = \"{}\"\nweapon1 = \"sting\"\n", sta_content::Controller::Craft.ai_name())),
+        ("sting", "classLabel = \"cannon\"\nordName = \"sting_o\"\nrange = 300\nshotDelay = 100\n".to_owned()),
+        ("sting_o", "classLabel = \"myotron\"\nspecialValue = 10\nshotSpeed = 100\nlifeSpan = 9\n".to_owned()),
+        ("ghost", format!("{SHIP}weapon1 = \"veil\"\n")),
+        ("veil", "classLabel = \"phasecloakdevice\"\n".to_owned()),
         ("make", gun("make_o")),
         ("make_o", "classLabel = \"utribeam\"\nobjectName = \"ball\"\n".to_owned()),
     ]
@@ -42,7 +47,7 @@ fn files() -> Vec<(&'static str, String)> {
 
 fn sim(profile: Profile) -> (Sim, Arc<ContentDb>) {
     let files = files();
-    let stems: Vec<String> = ["ship", "mover", "ball", "orb", "mote", "sing", "hum", "charge", "halt", "make"].map(String::from).to_vec();
+    let stems: Vec<String> = ["ship", "mover", "ball", "orb", "mote", "sing", "hum", "charge", "halt", "make", "stinger", "ghost"].map(String::from).to_vec();
     let (db, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &stems, &mut |file, layer| {
         let name = file.trim_end_matches(".odf");
         files.iter().find(|(stem, _)| layer == 0 && stem.eq_ignore_ascii_case(name)).map(|(_, text)| text.clone())
@@ -158,6 +163,49 @@ fn a_shield_charge_ends_with_its_shooter_and_out_of_reach() {
         steps(&mut sim, 5);
         assert_eq!(sim.units.get(b).unwrap().shields.now[0], had, "gone: {gone}");
         assert!(sim.specials.ordnance.is_empty(), "gone: {gone}");
+    }
+}
+
+/// A ship's regular disruptor flies, and does nothing to a craft that is held, phased or invulnerable when it arrives.
+#[test]
+fn a_ships_disruptor_flies_and_spares_a_protected_craft() {
+    use crate::command::Subsystem::Weapons;
+    for profile in FAMILY {
+        for protection in ["none", "held", "phased", "invulnerable"] {
+            let case = format!("{profile:?}, {protection}");
+            let (mut sim, db) = sim(profile);
+            let shooter = craft(&mut sim, &db, "stinger", 1, 0);
+            let target = craft(&mut sim, &db, "ghost", 2, 200);
+            let attack = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) };
+            let mut orders = vec![attack];
+            let fired = (0..400).any(|_| {
+                let events = sim.step(&std::mem::take(&mut orders)).events;
+                events.iter().any(|e| matches!(e, SimEvent::Fired { shooter: by, .. } if *by == shooter))
+            });
+            assert!(fired, "{case}: fires");
+            let off = |sim: &Sim| sim.specials.a2_held(target, Weapons, sim.clock);
+            assert!(!off(&sim), "{case}: not in the tick of the shot");
+            let end = sim.clock + 200;
+            match protection {
+                "held" => sim.specials.a1.pause(target, end),
+                "phased" => {
+                    let u = sim.units.get_mut(target).unwrap();
+                    u.flags = u.flags.with(UnitFlags::CLOAKED, true);
+                    sim.specials.cloak.insert(target, crate::specials::CloakState::Cloaked);
+                    assert!(sim.specials.phased(&db, sim.units.get(target).unwrap()), "{case}");
+                }
+                "invulnerable" => {
+                    sim.specials.a2.protect(target, end);
+                    assert!(sim.specials.a2_invulnerable(target, sim.clock), "{case}");
+                }
+                _ => {}
+            }
+            let went_off = (0..120).any(|_| {
+                steps(&mut sim, 1);
+                off(&sim)
+            });
+            assert_eq!(went_off, protection == "none", "{case}");
+        }
     }
 }
 

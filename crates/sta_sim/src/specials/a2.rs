@@ -215,6 +215,12 @@ struct Effect {
 }
 
 impl State {
+    /// Test hook: `target` is invulnerable until `until`.
+    #[cfg(test)]
+    pub(super) fn protect(&mut self, target: EntityId, until: Tick) {
+        self.effects.push(Effect { target, source: target, weapon: ContentKey::NONE, status: Status::Remodulate, until });
+    }
+
     /// The waits of the specials and of the granted weapons, by owner: the tick each ends.
     pub(super) fn weapon_waits(&mut self) -> impl Iterator<Item = (EntityId, &mut Tick)> {
         let granted = self.effects.iter_mut().filter_map(|e| match &mut e.status {

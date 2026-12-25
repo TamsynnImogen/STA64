@@ -967,11 +967,17 @@ fn an_effect_objects_disruptor_switches_weapons_off() {
         let mut weapon = with_effect(launcher("areacannon"), OrdnanceEffect::DisableWeapons { duration: 60 });
         weapon.area_volley = Some(AreaVolley { max_targets: 1, hit_condition: 2 });
         (weapon.class, weapon.damage) = (ClassLabel::new("myotron"), Fixed::ZERO);
-        (weapon.refire, weapon.shot_energy) = (1000, Fixed::from_int(7));
+        (weapon.refire, weapon.shot_energy, weapon.shot_speed) = (1000, Fixed::from_int(7), Fixed::from_int(100));
         let mut sim = effect_sim(profile, weapon, |object| object.special_energy_rate = Fixed::ZERO);
         let object = spawn(&mut sim, "ball", 0, 0);
         let (ally, enemy) = (spawn(&mut sim, "craft", 0, 50), spawn(&mut sim, "craft", 1, 100));
-        steps(&mut sim, 20);
+        assert!(sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == object)), "{profile:?}: fires");
+        // The shot takes a second to its target.
+        for _ in 0..15 {
+            assert!(!sim.specials.a2_held(enemy, Weapons, sim.clock), "{profile:?}: still in flight");
+            steps(&mut sim, 1);
+        }
+        steps(&mut sim, 25);
         let mut sim = Sim::from_snapshot(&sim.snapshot(), sim.content().cloned()).expect("loads");
         let db = sim.content().unwrap();
         let def = db.unit(sim.units.get(object).unwrap().def).unwrap();
